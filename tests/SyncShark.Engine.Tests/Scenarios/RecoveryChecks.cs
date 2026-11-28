@@ -313,7 +313,7 @@ public static class RecoveryChecks
         await x.Queue.AdmitAsync(x.Pair,local,async (_,ct)=>{
             var remote=await ItemChecks.ReadPrefixAsync(x.Cloud,new([first,second],"after",null),ct);
             children=x.Queue.AdmitAsync(x.Pair,remote,(_,_)=>{Interlocked.Increment(ref independent);return Task.CompletedTask;},null,ct);
-            var coverage=FolderChecks.RemovalCoverage(x.Pc,x.Cloud,Side.Dropbox,dbRoot,local,remote,ct);
+            var coverage=FolderChecks.RemovalCoverage(x.Pc,x.Cloud,Side.Dropbox,dbRoot,local,remote);
             var result=await new FolderDelete().ApplyAsync(x.Pair,ItemChecks.Settings,_=>{},x.Paths,binding,Side.Local,x.Pc,x.Cloud,x.Store,x.Queue.Held,populate,hop,ct,coversThrough:coverage);
             Check.Require(result.Outcome==RemovalOutcome.Retained && x.Cloud.History.Any(h=>h.Entry==dbRoot),"Failed put-back did not retain settlement after the selected physical removal");
             var pending=x.Store.OpenNotices.Single(n=>n.Kind==NoticeKind.PutBack && n.Path==child);

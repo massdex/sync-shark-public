@@ -257,7 +257,7 @@ public static class RepairCompletionChecks
         Check.Require(second.Count==1 && second[0].Id==first[0].Id && second[0].Cause==TextKey.ReadDropboxFailed && strict==4,$"A second Repair did not re-raise the same notice after its own turns (strict reads {strict}; notices {second.Count})");
     });
 
-    // L14b R7 Part 4 (e5): a Dropbox-departed bound folder is recycled at once; an isolated Dropbox file vetoes only its own subtree, so the
+    // A Dropbox-departed bound folder is recycled at once; an isolated Dropbox file vetoes only its own subtree, so the
     // departed PC folder still recycles while the unread file keeps its own notice and stays on Dropbox. Deletion safety: the recycled folder
     // and file are in the Recycle Bin history, never nowhere.
     public static async Task IsolatedFileVetoesOnlyItsSubtreeAsync() { await IsolatedPcAsync(true); await IsolatedPcAsync(false); }

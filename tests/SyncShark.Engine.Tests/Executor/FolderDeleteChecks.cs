@@ -12,7 +12,7 @@ public static class FolderDeleteChecks
     public static async Task RunAsync()
     {
         var failures=new List<string>();var missing=new List<string>();
-        foreach(var test in new Func<Task>[]{()=>SelectedCloudWindowAsync(["latest"]),()=>SelectedCloudWindowAsync(["unverified"]),()=>SelectedCloudWindowAsync(["moved"]),()=>SelectedCloudWindowAsync(["missing"]),SelectedChildrenAsync,DefiniteNoEffectAsync,SameIdRetryAsync,MovedOutEvidenceAsync,LocatedFileRetryAsync,ExcludedPhysicalAsync,IgnoredPhysicalAsync,NestedPhysicalAsync,AncestorAsync,()=>OutsideFolderAsync(true),()=>OutsideFolderAsync(false),RemovalHopLeavesLiveDescendant,ArmedSiblingsAsync,ImmediateBoundaryAsync,SupersededRevisionAsync,RecoveryAsync,PartialAsync,OutsideAsync,TombstoneAsync,ForeignTombstoneAsync,ExcludedAsync,UnreadableAsync,CostAsync,NamespaceAsync,MappedAsync,FolderRetryAsync,ReceiptOrderAsync,LateMergeAsync,CrashAfterFirstAsync,LostReplyAsync,NewerAsync,KeptTreeAsync,()=>FirstWarningAsync(null),()=>FirstWarningAsync(Reset()),()=>PutBackTargetAsync(null),()=>PutBackTargetAsync(new InventoryIncompleteException("p",new IOException())),()=>PutBackTargetAsync(Reset()),()=>PutBackTargetAsync(new InventoryIncompleteException(nameof(RemovalOutcome),null)),CoveredAsync,ConflictAsync,DifferingIdLocalAsync,ReceiptCoverageAsync,ConflictingLiveAsync,SubstituteAsync,StrandedAsync,SubFolderAsync,QuietAsync,RecycleBeforeReaderSeesItAsync,RootProofAsync,UnreadableVetoAsync,RecycleBeforeReaderSplitAsync,RemovalCommitCloseAsync,NoTokenZeroWorkAsync})
+        foreach(var test in new Func<Task>[]{()=>SelectedCloudWindowAsync(["latest"]),()=>SelectedCloudWindowAsync(["unverified"]),()=>SelectedCloudWindowAsync(["moved"]),()=>SelectedCloudWindowAsync(["missing"]),SelectedChildrenAsync,DefiniteNoEffectAsync,SameIdRetryAsync,MovedOutEvidenceAsync,LocatedFileRetryAsync,ExcludedPhysicalAsync,IgnoredPhysicalAsync,NestedPhysicalAsync,AncestorAsync,()=>OutsideFolderAsync(true),()=>OutsideFolderAsync(false),RemovalHopLeavesLiveDescendant,ArmedSiblingsAsync,ImmediateBoundaryAsync,HeldTombstoneWinsAsync,SupersededRevisionAsync,RecoveryAsync,PartialAsync,OutsideAsync,TombstoneAsync,ForeignTombstoneAsync,ExcludedAsync,UnreadableAsync,CostAsync,NamespaceAsync,MappedAsync,FolderRetryAsync,ReceiptOrderAsync,LateMergeAsync,CrashAfterFirstAsync,LostReplyAsync,NewerAsync,KeptTreeAsync,()=>FirstWarningAsync(null),()=>FirstWarningAsync(Reset()),()=>PutBackTargetAsync(null),()=>PutBackTargetAsync(new InventoryIncompleteException("p",new IOException())),()=>PutBackTargetAsync(Reset()),()=>PutBackTargetAsync(new InventoryIncompleteException(nameof(RemovalOutcome),null)),CoveredAsync,ConflictAsync,DifferingIdLocalAsync,ReceiptCoverageAsync,ConflictingLiveAsync,SubstituteAsync,StrandedAsync,SubFolderAsync,QuietAsync,RecycleBeforeReaderSeesItAsync,RootProofAsync,UnreadableVetoAsync,RecycleBeforeReaderSplitAsync,RemovalCommitCloseAsync,NoTokenZeroWorkAsync})
         {
             try {await test();}
             catch(NotImplementedException) {missing.Add(test.Method.Name);}
@@ -353,16 +353,31 @@ public static class FolderDeleteChecks
         await new FolderDelete().ApplyAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),root,null,Side.Local,ActionKind.DeleteLocal,side,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,coversThrough:Admitted(pc,db));
         Check.Require(pc.Mutations.SequenceEqual(new[]{"a","b"}) && pc.Items.ContainsKey("p/kept") && await store.ArmedAsync(pair.PairId,default)==null,"Successful sibling removal did not settle its exact note");
     }
-    // T2: a sent folder delete settles in the same attempt and puts the held child back on both sides.
+    // A sent folder delete settles in the same attempt and puts the held child back on both sides.
     private static async Task ImmediateBoundaryAsync()
     {
         var pair=ItemChecks.Pair();using var store=new InMemoryStateStore();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);var root=ItemChecks.File(Side.Dropbox,"p",0,"folder",true);db.Seed(root,[]);var saved=SyncedEntries.From(root with {Id="pc"},root);await store.CommitAsync(pair.PairId,null,saved,null,null,default);
+        var mark=new JournalPosition(1,42);pc.Pages.Enqueue(new([],null,mark));
         var v=ItemChecks.File(Side.Dropbox,"p/late",1,"child");db.Seed(v,[1]);db.Recoverable[(v.Id,v.Revision,v.ContentHash)]=new Recovery.File(v,new MemoryStream([1]));bool ack=false,compared=false;
         var edit=new Change(Side.Dropbox,ChangeKind.Changed,v.Path,null,v.Id,v,false,false){ConsumeHeld=()=>ack=true};var cloud=Observe.On(DeleteSide(db),(op,_)=>op==nameof(ISide.BoundaryAsync)?Task.FromResult<(string?,JournalPosition?)>((db.Mutations.Count==0?"before":"after",null)):null);
         var result=await new FolderDelete().ApplyAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),root,saved,Side.Dropbox,ActionKind.DeleteDropbox,pc,cloud,store,_=>[edit],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>{compared=true;return Task.CompletedTask;},default,coversThrough:f=>f.Dropbox=="before");
         Check.Require(result.Outcome==RemovalOutcome.Removed && ack && compared && db.Mutations.SequenceEqual(new[]{root.Id}) && !db.Items.Values.Any(v=>v.Entry==root) && db.History.Any(h=>h.Entry==root),"A sent folder delete did not settle in the same attempt with its binding retired");
         Check.Require(db.Items.TryGetValue(v.Path,out var dbLate) && dbLate.Bytes.SequenceEqual(new byte[]{1}) && pc.Items.TryGetValue(v.Path,out var pcLate) && pcLate.Bytes.SequenceEqual(new byte[]{1}),"Put-back did not restore the held child's bytes on both sides");
         Check.Require(await store.FindAsync(pair.PairId,Side.Local,PathNames.Key(root.Path),default)==null && await store.FindAsync(pair.PairId,Side.Local,PathNames.Key(v.Path),default) is {} childBinding && childBinding.LocalId==pc.Items[v.Path].Entry.Id && childBinding.DropboxId==db.Items[v.Path].Entry.Id && !store.OpenNotices.Any(n=>n.Kind==NoticeKind.PutBack),"The old folder binding survived, the child was not bound to live ids, or a PutBack notice stayed open");
+    }
+    // A held child edit whose own later path-only Dropbox tombstone is already held is not restored: the tombstone wins and the removal still settles once.
+    private static async Task HeldTombstoneWinsAsync()
+    {
+        var pair=ItemChecks.Pair();using var store=new InMemoryStateStore();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);var root=ItemChecks.File(Side.Dropbox,"p",0,"folder",true);db.Seed(root,[]);var saved=SyncedEntries.From(root with {Id="pc"},root);await store.CommitAsync(pair.PairId,null,saved,null,null,default);
+        var mark=new JournalPosition(1,42);pc.Pages.Enqueue(new([],null,mark));
+        var v=ItemChecks.File(Side.Dropbox,"p/late",1,"child");db.Seed(v,[1]);bool ack=false;
+        var edit=new Change(Side.Dropbox,ChangeKind.Changed,v.Path,null,v.Id,v,false,false){ConsumeHeld=()=>ack=true};
+        var tombstone=new Change(Side.Dropbox,ChangeKind.Deleted,v.Path,null,null,null,false,false);
+        var cloud=Observe.On(DeleteSide(db),(op,_)=>op==nameof(ISide.BoundaryAsync)?Task.FromResult<(string?,JournalPosition?)>(("before",null)):null);
+        var result=await new FolderDelete().ApplyAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),root,saved,Side.Dropbox,ActionKind.DeleteDropbox,pc,cloud,store,_=>[edit,tombstone],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,coversThrough:f=>f.Dropbox=="before");
+        Check.Require(result.Outcome==RemovalOutcome.Removed && ack && db.Mutations.SequenceEqual(new[]{root.Id}) && !db.Items.Values.Any(v=>v.Entry==root) && db.History.Any(h=>h.Entry==root),"A held later tombstone did not settle the folder removal with one terminal send and the root in history");
+        Check.Require(!db.Items.ContainsKey(v.Path) && !pc.Items.ContainsKey(v.Path),"A later held tombstone did not win; the child was resurrected");
+        Check.Require(await store.FindAsync(pair.PairId,Side.Local,PathNames.Key(root.Path),default)==null,"The folder binding survived a held-tombstone removal");
     }
     internal static Func<(JournalPosition? Local,string? Dropbox),bool> Admitted(FakeSide pc,FakeSide db)
     {

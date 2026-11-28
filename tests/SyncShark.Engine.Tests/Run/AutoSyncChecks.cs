@@ -228,9 +228,9 @@ public static class AutoSyncChecks
         finally {stop.Cancel();try{await live;}catch(OperationCanceledException) when(stop.IsCancellationRequested){} }
     }
 
-    // T1: a PC folder delete without a read-proof gate now sends and settles at once.
+    // A PC folder delete without a read-proof gate now sends and settles at once.
     public static Task UnprovedFolderDeleteSettlesAsync() => FolderProofAsync(null);
-    // T3: a sent folder delete recovers the held child edit registered behind it.
+    // A sent folder delete recovers the held child edit registered behind it.
     public static Task SentFolderDeleteRecoversHeldChildAsync() => FolderProofAsync(true);
     public static Task ProofAfterIndexAsync() => FolderProofAsync(false);
 
@@ -246,7 +246,7 @@ public static class AutoSyncChecks
         var binding=SyncedEntries.From(removed,target);await store.CommitAsync(pair.PairId,null,binding,null,null,ct);
         var projected=new JournalPosition(1,11);var raw=new JournalPosition(1,30);const string cloud="acquired";
         var cloudRegistered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var tried=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);int visits=0;
-        int cloudReads=0;
+        int cloudReads=0;int sent=0;
         Task<ChangePage> Cloud()
         {
             bool second=++cloudReads==2;
@@ -274,7 +274,7 @@ public static class AutoSyncChecks
         });
         var remote=Observation.Wrap<ISide>((m,args)=>{
             if(m.Name==nameof(ISide.ReadChangesAsync) && args.Length==4) return Cloud();
-            if(m.Name==nameof(ISide.BoundaryAsync)) return Task.FromResult(((string?)cloud,(JournalPosition?)null));
+            if(m.Name==nameof(ISide.BoundaryAsync)) return Task.FromResult(((string?)(duringOriginal==true?(Volatile.Read(ref sent)>0?"moved":"acquired2"):cloud),(JournalPosition?)null));
             if(m.Name==nameof(ISide.ReadByIdAsync) && (string?)args[0]==target.Id && Volatile.Read(ref callbacks)==1 && Interlocked.Increment(ref visits)==1){tried.TrySetResult();if(duringOriginal==true) return AfterAdmission((CancellationToken)args[^1]!);}
             if(m.Name==nameof(ISide.DeleteAsync)) return Delete((Entry)args[0]!, (Task<RemovalResult>)Observation.Forward(db,m,args)!);
             return Observation.Forward(db,m,args);
@@ -283,9 +283,10 @@ public static class AutoSyncChecks
         async Task<RemovalResult> Delete(Entry selected,Task<RemovalResult> request)
         {
             var result=await request;
+            if(result.Outcome==RemovalOutcome.Removed && selected.Id==target.Id) Interlocked.Increment(ref sent);
             return result.Outcome==RemovalOutcome.Removed ? result with {Reply=new JobReply.Terminal([(selected,null,null)])} : result;
         }
-        var run=AutoSync.ReadThroughAsync(pair,ItemChecks.Settings,_=>{},paths,queue,local,remote,observed,(raw,cloud),()=>{
+        var run=AutoSync.ReadThroughAsync(pair,ItemChecks.Settings,_=>{},paths,queue,local,remote,observed,(raw,duringOriginal==true?"acquired2":cloud),()=>{
             if(duringOriginal==true) Check.Require(callbacks==1 && visits==1 && tried.Task.IsCompletedSuccessfully && journalReads==1 && cloudReads==2 && !db.Mutations.Contains(target.Id) && queue.Held(new(removed.Path,target.Path)).Any(c=>c.Id==child.Id),"Proof did not arrive while the original removal callback was held");
             admitted.TrySetResult();
         },ct);
@@ -293,7 +294,7 @@ public static class AutoSyncChecks
         {
             await run.WaitAsync(ct);
             if(duringOriginal==true)
-                Check.Require(db.Mutations.Count(id=>id==target.Id)==1 && !db.Items.Values.Any(v=>v.Entry==target) && db.History.Any(h=>h.Entry==target) && db.Items.TryGetValue(child.Path,out var dbChild) && dbChild.Bytes.SequenceEqual(new byte[]{payload}) && pc.Items.TryGetValue(child.Path,out var pcChild) && pcChild.Bytes.SequenceEqual(new byte[]{payload}) && await store.PositionAsync("1",ct)==raw && await store.FindAsync(pair.PairId,Side.Local,PathNames.Key(removed.Path),ct)==null && await store.FindAsync(pair.PairId,Side.Local,PathNames.Key(child.Path),ct) is {} cb && cb.LocalId==pc.Items[child.Path].Entry.Id && cb.DropboxId==db.Items[child.Path].Entry.Id,"Sent folder delete did not put back the held child edit");
+                Check.Require(Volatile.Read(ref sent)==1 && db.Mutations.Count(id=>id==target.Id)==1 && !db.Items.Values.Any(v=>v.Entry==target) && db.History.Any(h=>h.Entry==target) && db.Items.TryGetValue(child.Path,out var dbChild) && dbChild.Bytes.SequenceEqual(new byte[]{payload}) && pc.Items.TryGetValue(child.Path,out var pcChild) && pcChild.Bytes.SequenceEqual(new byte[]{payload}) && await store.PositionAsync("1",ct)==raw && await store.FindAsync(pair.PairId,Side.Local,PathNames.Key(removed.Path),ct)==null && await store.FindAsync(pair.PairId,Side.Local,PathNames.Key(child.Path),ct) is {} cb && cb.LocalId==pc.Items[child.Path].Entry.Id && cb.DropboxId==db.Items[child.Path].Entry.Id,"Sent folder delete did not put back the held child edit");
             else if(duringOriginal==false)
                 Check.Require(db.Mutations.Count(id=>id==target.Id)==1 && !db.Items.Values.Any(v=>v.Entry==target) && await store.PositionAsync("1",ct)==raw && tried.Task.IsCompletedSuccessfully && admitted.Task.IsCompletedSuccessfully && callbacks>=1,"A proof-admitted folder delete did not settle after indexing");
             else

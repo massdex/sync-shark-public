@@ -18,7 +18,7 @@ public static class RepairChecks
         await BoundedAdmissionAsync(); await AncestorCaseRecordedOnceAsync();
         await ObservedAncestorCaseAsync(); await BilateralCaseRenameAsync(); await UnreadableFolderSkippedAsync();
         await RetirementGuardAsync(); await BoundaryWaitRetriesInPlaceAsync(); await PageWaitNoticeAsync(); await ReplacedRootStopsRepairAsync();
-        await CleanupHopProvesRootAsync(); await IsolatedFileKeepsFolderAsync(); await HopOwesOnceAsync(); await OwedHistoryAfterFirstAsync();
+        await CleanupHopProvesRootAsync(); await DepartedFolderRemovesAtOnceAsync(); await HopOwesOnceAsync(); await OwedHistoryAfterFirstAsync();
         await StampRestoredEditBeatsDeleteAsync(); await PcDeletedFolderRemovesWithoutProofAsync();
         await ExactFailureRetirementAsync();
     }
@@ -1204,7 +1204,7 @@ public static class RepairChecks
     });
 
     // A departed bound folder is removed at once into Dropbox's deleted files; a listing-isolated child's version stays in that history.
-    public static async Task IsolatedFileKeepsFolderAsync() { await IsolatedAsync(true); await IsolatedAsync(false); }
+    public static async Task DepartedFolderRemovesAtOnceAsync() { await IsolatedAsync(true); await IsolatedAsync(false); }
     private static Task IsolatedAsync(bool isolated) => WithRepairStore(async (store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
@@ -1220,7 +1220,7 @@ public static class RepairChecks
         Check.Require(db.Items.ContainsKey("new") && !db.Items.ContainsKey("F") && db.History.Any(h=>h.Entry.Path=="F/m" && h.Bytes.SequenceEqual(new byte[]{1})),"A departed bound folder was not removed into Dropbox's deleted files with its child's version kept");
     });
 
-    // T5: a full Repair with no proveable interval removes a PC-deleted bound folder at once into Dropbox's deleted files, with no retained WaitItemRetry.
+    // A full Repair with no proveable interval removes a PC-deleted bound folder at once into Dropbox's deleted files, with no retained WaitItemRetry.
     public static Task PcDeletedFolderRemovesWithoutProofAsync() => WithRepairStore(async (store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
