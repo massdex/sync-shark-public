@@ -16,6 +16,8 @@ internal sealed class RepairRun
 
     internal readonly PairConfig pair; internal readonly EngineSettings settings; private readonly Action<RunEvent> events; internal readonly PathScope paths;
     internal readonly WorkQueue queue; internal readonly ISide local, dropbox; internal readonly IStore store; private readonly Scope? scope;
+    /// <summary>The scope this run was dispatched for, or null for a full run; the owed leaf comparison is the one that releases a file's unknown-outcome notice.</summary>
+    internal Scope? RunScope => scope;
     internal readonly (SyncedEntry? Binding, Scope Before, Scope? After)? physicalHop; internal readonly CancellationToken ct; private readonly bool? caughtUp; private readonly Action? localRepaired; private readonly Action<RunEvent>? progress; // caughtUp null: AutoSync is still catching up and owns the journal and the unfinished-job visit
     internal readonly string id; internal readonly Guid scan; private readonly DateTimeOffset started; internal readonly bool removal; private readonly bool full, mapped;
     private readonly Scope selected, logical;

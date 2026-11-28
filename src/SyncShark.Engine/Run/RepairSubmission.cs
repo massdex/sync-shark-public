@@ -280,12 +280,13 @@ internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<Rena
                     PathNames.Same(n.Path,expected.Path) && n.Subject.HasSameItems(expected.Subject))
                     await new Notices().CloseAsync(run.store,run.id,n,token).ConfigureAwait(false);
     }
-    // A positive settlement proves this bound file's outcome; release the exact, still-current unknown-effect notice for the same file. A move notice, a newer generation (raised after this attempt started), or a live job or held input keeps it.
+    // A positive settlement proves this bound file's outcome; release the exact, still-current unknown-effect notice for the same file. Only the owed leaf comparison for that file does this. A move notice, a newer generation (raised after this attempt started), or a live job or held input keeps it.
     private async Task ClosePriorUnknownAsync(DateTimeOffset since,CancellationToken token)
     {
         if(row?.Synced is not {IsFolder:false} bound) return;
-        var subject=RowExecution.Subject(row,candidates);
         var footprint=new Scope(bound.LocalPath,bound.DropboxPath);
+        if(run.RunScope!=footprint) return;
+        var subject=RowExecution.Subject(row,candidates);
         var keys=subject.Items.Select(i=>PathNames.KeyFor(i.Side,i.Path)).Append(PathNames.Key(PathOf())).Distinct(StringComparer.Ordinal);
         var seen=new HashSet<long>();
         foreach(var key in keys)
