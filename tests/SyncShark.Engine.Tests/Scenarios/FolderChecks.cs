@@ -100,9 +100,9 @@ public static class FolderChecks
         }
         else if(unreadable)
         {
-            // The unreadable file goes with its Dropbox-deleted folder into the Recycle Bin and keeps its read failure.
+            // The unreadable, unedited file goes with its Dropbox-deleted folder into the Recycle Bin; gone from both sides, its read failure closes.
             Check.Require(!pc.Items.ContainsKey(root) && !pc.Items.ContainsKey(child) && cloud.Items.Count==0 && pc.History.Any(v=>v.Entry.Path==child && v.Bytes.SequenceEqual(new byte[]{1})),"A Dropbox-deleted folder holding an unreadable PC file was held instead of recycled with it");
-            Check.Require(store.OpenNotices.Any(n=>n is {Kind:NoticeKind.Failure,Cause:TextKey.ReadLocalFailed,Path:child}),"The unreadable file's read failure was not reported");
+            Check.Require(store.OpenNotices.All(n=>n.Path!=child),"A read failure stayed open for a file gone from both sides");
         }
         else
         {
