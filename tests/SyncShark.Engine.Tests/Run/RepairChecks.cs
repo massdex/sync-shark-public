@@ -833,7 +833,7 @@ public static class RepairChecks
         var idle = new TaskCompletionSource<ChangePage>(TaskCreationOptions.RunContinuationsAsynchronously);
         ISide CountStarts(FakeSide side,Action started)=>AutoSyncChecks.Observation.Wrap<ISide>((m,args)=>{
             if(m.Name==nameof(ISide.ReadAllAsync)) return Started((IAsyncEnumerable<Listed>)AutoSyncChecks.Observation.Forward(side,m,args)!,started);
-            if(m.Name==nameof(ISide.ReadChangesAsync) && args.Length==3) return idle.Task.WaitAsync((CancellationToken)args[2]!);
+            if(m.Name==nameof(ISide.ReadChangesAsync) && (args.Length==3 || args[2] is Action)) return idle.Task.WaitAsync((CancellationToken)args[^1]!);
             return AutoSyncChecks.Observation.Forward(side,m,args);
         });
         var local=CountStarts(pc,()=>Interlocked.Increment(ref localListings)); var remote=CountStarts(db,()=>Interlocked.Increment(ref remoteListings));
@@ -1051,7 +1051,7 @@ public static class RepairChecks
         var disposition=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         async Task<ChangePage> Quiet(CancellationToken t){await Task.Delay(Timeout.Infinite,t);throw new InvalidOperationException();}
         ISide Endpoint(FakeSide side)=>AutoSyncChecks.Observation.Wrap<ISide>((m,args)=>{
-            if(m.Name==nameof(ISide.ReadChangesAsync) && args.Length==3) return Quiet((CancellationToken)args[2]!);
+            if(m.Name==nameof(ISide.ReadChangesAsync) && (args.Length==3 || args[2] is Action)) return Quiet((CancellationToken)args[^1]!);
             if(side==pc && m.Name==nameof(ISide.RootAsync))
             {
                 if(Volatile.Read(ref rootFaults)!=0) Interlocked.Increment(ref rootReads);
