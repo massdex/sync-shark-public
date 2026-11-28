@@ -265,30 +265,34 @@ public sealed class Host(Func<bool,CancellationToken,Task<IStore?>> openStore,
     }
     private static Notice Project(Notice n) => n with {Choices=Resolutions.Choices(n),Reviewed=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(n with {Reviewed=null,At=n.Kind==NoticeKind.Failure?default:n.At})))};
     /// <summary>Apply only an allowed choice to the same version the caller reviewed.</summary>
-    public Task ResolveAsync(string pairId,long id,string reviewed,ResolutionChoice choice,string? name,CancellationToken ct) => Command(async () =>
+    public Task ResolveAsync(string pairId,long id,string reviewed,ResolutionChoice choice,string? name,CancellationToken ct)
     {
-        var p=await Required(pairId,ct); var n=await store!.NoticeAsync(pairId,id,ct);
-        if (n==null || Project(n).Reviewed!=reviewed) throw new EngineRequestException(TextKey.ResolveStale,(TextArg.Id,id.ToString()));
-        if (!Resolutions.Choices(n).Contains(choice)) throw new EngineRequestException(TextKey.ResolveBadChoice,(TextArg.Id,id.ToString()),(TextArg.Choice,choice.ToString()));
-        if (choice is ResolutionChoice.Ignore or ResolutionChoice.Unignore)
+        var drive=choice is ResolutionChoice.FirstSync or ResolutionChoice.SyncNormally; // drive resolution drains its member (Resolutions.cs:16)
+        return Command(async () =>
         {
-            if(!await store.UpdateNoticeVisibilityAsync(pairId,n,choice==ResolutionChoice.Ignore,ct)) throw new EngineRequestException(TextKey.ResolveStale,(TextArg.Id,id.ToString()));
-            return;
-        }
-        if (n.Kind==NoticeKind.DriveChange && choice is ResolutionChoice.FirstSync or ResolutionChoice.SyncNormally) { await ResolveDriveChangeAsync(pairId,p,n,choice,ct); return; }
-        var m=await Life.Ready(p,ct);
-        if(choice==ResolutionChoice.Retry)
-        {
-            try { await GatedWork(m,ct,async work=>{ await RetryNoticeAsync(p,m,n,work); return true; }); }
-            catch(Exception error) when(PartialSettlement(error)) { await Life.HandOff(m,null,ct); throw; } // a settled job may have owed a scope before an independent failure
-            await Life.HandOff(m,null,ct); return;
-        }
-        if (choice==ResolutionChoice.BindRoots) { await Life.Membership(m,false,ct); Life.Start(m); return; }
-        var outcome=await GatedWork(m,ct,work=>new Resolve().ApplyAsync(p,settings,m.Event,m.Paths,n,choice,name,m.Local,m.Dropbox,store!,
-            (s,side,f,token)=>Populate(m,s,side,f,token),(b,before,after,token)=>Compare(m,b,before,after,token),work,m.Queue.Held));
-        await Life.HandOff(m,null,ct); // a page-independent hop can owe a scope before the enclosing settle returns
-        if(outcome!=EffectOutcome.Applied) throw new EngineRequestException(n.Cause,(TextArg.Path,n.Path));
-    },ct,preempt:choice is ResolutionChoice.FirstSync or ResolutionChoice.SyncNormally); // drive resolution drains its member (Resolutions.cs:16)
+            var p=await Required(pairId,ct); var n=await store!.NoticeAsync(pairId,id,ct);
+            if (n==null || Project(n).Reviewed!=reviewed) throw new EngineRequestException(TextKey.ResolveStale,(TextArg.Id,id.ToString()));
+            if (!Resolutions.Choices(n).Contains(choice)) throw new EngineRequestException(TextKey.ResolveBadChoice,(TextArg.Id,id.ToString()),(TextArg.Choice,choice.ToString()));
+            if (choice is ResolutionChoice.Ignore or ResolutionChoice.Unignore)
+            {
+                if(!await store.UpdateNoticeVisibilityAsync(pairId,n,choice==ResolutionChoice.Ignore,ct)) throw new EngineRequestException(TextKey.ResolveStale,(TextArg.Id,id.ToString()));
+                return;
+            }
+            if (n.Kind==NoticeKind.DriveChange && drive) { await ResolveDriveChangeAsync(pairId,p,n,choice,ct); return; }
+            var m=await Life.Ready(p,ct);
+            if(choice==ResolutionChoice.Retry)
+            {
+                try { await GatedWork(m,ct,async work=>{ await RetryNoticeAsync(p,m,n,work); return true; }); }
+                catch(Exception error) when(PartialSettlement(error)) { await Life.HandOff(m,null,ct); throw; } // a settled job may have owed a scope before an independent failure
+                await Life.HandOff(m,null,ct); return;
+            }
+            if (choice==ResolutionChoice.BindRoots) { await Life.Membership(m,false,ct); Life.Start(m); return; }
+            var outcome=await GatedWork(m,ct,work=>new Resolve().ApplyAsync(p,settings,m.Event,m.Paths,n,choice,name,m.Local,m.Dropbox,store!,
+                (s,side,f,token)=>Populate(m,s,side,f,token),(b,before,after,token)=>Compare(m,b,before,after,token),work,m.Queue.Held));
+            await Life.HandOff(m,null,ct); // a page-independent hop can owe a scope before the enclosing settle returns
+            if(outcome!=EffectOutcome.Applied) throw new EngineRequestException(n.Cause,(TextArg.Path,n.Path));
+        },ct,preempt:drive);
+    }
     // Accept the drive the pair now reads only when the Dropbox root is unchanged, then re-admit the member on it.
     private async Task ResolveDriveChangeAsync(string pairId,PairConfig p,Notice n,ResolutionChoice choice,CancellationToken ct)
     {

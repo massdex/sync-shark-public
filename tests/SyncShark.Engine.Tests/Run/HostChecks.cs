@@ -69,33 +69,38 @@ public static class HostChecks
         }
         finally{release.TrySetResult();await host.StopAsync(default);}
     }
-    // A stored pair whose accepted folder job stalls on its read; the manual Retry holds the command gate until a command cancels it.
-    private static async Task<(Host Host, InMemoryStateStore Store, Notice Selected, SemaphoreSlim Entered)> StalledHost(
-        PairConfig? other=null, Func<PairConfig,CancellationToken,Task<(ISide,ISide)>>? otherSides=null)
+    // A stored pair whose accepted folder job stalls on a read that ends only by cancellation; the manual Retry holds the gate until a command cancels it.
+    private static async Task<(ISide Local,ISide Dropbox,SemaphoreSlim Entered)> InstallStalled(InMemoryStateStore store,bool enabled)
     {
-        var store=new InMemoryStateStore();var p=Bound("stalled",@"T:\Stalled",1);await store.SavePairAsync(p,default);
+        var p=Bound("stalled",@"T:\Stalled",1) with {Enabled=enabled};await store.SavePairAsync(p,default);
         var pc=new FakeSide(Side.Local){Root=(p.Roots!.Local,null,null,DriveType.Fixed)};
         var cloud=new FakeSide(Side.Dropbox){Root=(null,p.Roots.Dropbox,null,null)};
         var entered=new SemaphoreSlim(0);
         var proxy=System.Reflection.DispatchProxy.Create<ISide,JournalProbe>();var probe=(JournalProbe)(object)proxy;
-        probe.Local=cloud;probe.Job=async ct=>{entered.Release();await Task.Delay(Timeout.Infinite,ct);return new JobReply.Running();}; // ends only by cancellation
-        var parent=ItemChecks.File(Side.Local,"local-folder",0,"local-folder-id",true);
-        var remote=ItemChecks.File(Side.Dropbox,"cloud-folder",0,"cloud-folder-id",true);
-        await store.CommitAsync(p.PairId,null,SyncedEntries.From(parent,remote),null,null,default);
-        var notice=new Notice(1,NoticeKind.Failure,TextKey.FailChanged,"local-folder/item",new([new(Side.Dropbox,"other-leg","other-id"),new(Side.Local,"local-folder/item","item-id")],Side.Local),DateTimeOffset.UnixEpoch,false);
-        await store.SaveNoticeAsync(p.PairId,notice,default);await store.SaveJobAsync(new(p.PairId,"files/delete_batch","job",[new("cloud-folder-id","cloud-folder",null)]),default);
+        probe.Local=cloud;probe.Job=async ct=>{entered.Release();await Task.Delay(Timeout.Infinite,ct);return new JobReply.Running();}; // the read blocks only on its token
+        await store.CommitAsync(p.PairId,null,SyncedEntries.From(ItemChecks.File(Side.Local,"local-folder",0,"local-folder-id",true),ItemChecks.File(Side.Dropbox,"cloud-folder",0,"cloud-folder-id",true)),null,null,default);
+        await store.SaveNoticeAsync(p.PairId,new(1,NoticeKind.Failure,TextKey.FailChanged,"local-folder/item",new([new(Side.Dropbox,"other-leg","other-id"),new(Side.Local,"local-folder/item","item-id")],Side.Local),DateTimeOffset.UnixEpoch,false),default);
+        await store.SaveJobAsync(new(p.PairId,"files/delete_batch","job",[new("cloud-folder-id","cloud-folder",null)]),default);
+        return (pc,proxy,entered);
+    }
+    // A host whose stalled pair and accepted job come from InstallStalled; the notice is selected before any barrier.
+    private static async Task<(Host Host, InMemoryStateStore Store, Notice Selected, SemaphoreSlim Entered)> StalledHost(
+        PairConfig? other=null, Func<PairConfig,CancellationToken,Task<(ISide,ISide)>>? otherSides=null)
+    {
+        var store=new InMemoryStateStore();
+        var (local,cloud,entered)=await InstallStalled(store,true);
         if(other!=null) await store.SavePairAsync(other,default);
         var host=new Host((_,_)=>Task.FromResult<IStore?>(store),async (pair,_,_,_,ct)=>
-            pair.PairId==p.PairId ? ((ISide)pc,proxy) : await otherSides!(pair,ct),
+            pair.PairId=="stalled" ? (local,cloud) : await otherSides!(pair,ct),
             ItemChecks.Settings,new MemoryLogs(),TimeProvider.System,_=>Task.FromResult(""),(_,_)=>Task.CompletedTask);
-        Notice? selected=null;await foreach(var n in host.NoticesAsync(p.PairId,default)) selected=n;
+        Notice? selected=null;await foreach(var n in host.NoticesAsync("stalled",default)) selected=n;
         return (host,store,selected!,entered);
     }
-    // The manual Retry reaches the fake job read exactly as the real one reaches a refused page.
+    // The manual Retry reaches the same cancellation-only job read; the block ends only when the token cancels.
     private static Task Press(Host host,Notice selected) => host.ResolveAsync("stalled",selected.Id,selected.Reviewed!,ResolutionChoice.Retry,null,default);
     // A command on an absent pair still proves its gate entry when it reaches the preempting wait; only PairUnknown is expected.
     private static async Task Unknown(Task t){ try { await t; } catch(EngineRequestException e) when(e.Key==TextKey.PairUnknown) { } }
-    // A Retry whose job read retries in place holds the command gate; Pause of another pair and Stop must still end it and reply.
+    // A Retry blocked in a cancellation-only job read holds the command gate; Pause of another pair and Stop must still end it and reply.
     private static Task RetryStallPauseOtherPairAsync() => RetryStall(host=>host.PauseAsync("other",default),false);
     private static Task RetryStallHostStopAsync() => RetryStall(host=>host.StopAsync(default),true);
     private static async Task RetryStall(Func<Host,Task> decisive,bool stops)
@@ -121,12 +126,12 @@ public static class HostChecks
     private static Task RetryStallDisconnectAsync() => RetryStall(h=>h.DisconnectAsync("other-connection",default),false);
     private static Task RetryStallRemoveAsync() => RetryStall(h=>Unknown(h.RemovePairAsync("other",default)),false);
     private static Task RetryStallDriveResolutionAsync() => RetryStall(h=>Unknown(h.ResolveAsync("other",1,"",ResolutionChoice.FirstSync,null,default)),false);
-    // Both Bind gate waits: the entry (:192) and the retake after the drain (:197) must preempt the stalled Retry.
+    // Both Bind gate waits: the entry and the retake after the drain must preempt the stalled Retry.
     private static async Task RetryStallBindAsync()
     {
         var other=Bound("other",@"T:\Other",2);var opened=Signal();var draining=Signal();var release=Signal();int opens=0;
         var (host,store,selected,entered)=await StalledHost(other,async (p,ct)=>{
-            if(Interlocked.Increment(ref opens)==1){ct.Register(()=>draining.TrySetResult());opened.TrySetResult();await release.Task;} // ignores ct on purpose: holds Bind's Drain at m.Setup (HostLifecycle.cs:423)
+            if(Interlocked.Increment(ref opens)==1){ct.Register(()=>draining.TrySetResult());opened.TrySetResult();await release.Task;} // ignores ct on purpose: holds Bind's Drain at m.Setup (HostLifecycle)
             return (QuietSide(new(Side.Local){Root=(p.Roots!.Local,null,null,DriveType.Fixed)}),QuietSide(new(Side.Dropbox){Root=(null,p.Roots.Dropbox,null,null)}));});
         Task? first=null;Task? retry=null;
         try
@@ -136,7 +141,7 @@ public static class HostChecks
             var bind=host.BindAsync("other",default);
             if(await Task.WhenAny(draining.Task,Task.Delay(TimeSpan.FromSeconds(10)))!=draining.Task) throw new InvalidDataException("Bind's entry waited forever behind a stalled gated Retry");
             if(await Task.WhenAny(retry,Task.Delay(TimeSpan.FromSeconds(10)))!=retry) throw new InvalidDataException("The stalled Retry was not cancelled by Bind's entry");
-            retry=Press(host,selected);Check.Require(await entered.WaitAsync(TimeSpan.FromSeconds(5)),"The second stalled Retry did not enter its job read"); // takes the free gate while Bind awaits its drain (:195): preempting is 0
+            retry=Press(host,selected);Check.Require(await entered.WaitAsync(TimeSpan.FromSeconds(5)),"The second stalled Retry did not enter its job read"); // takes the free gate while Bind awaits its drain: preempting is 0
             release.SetResult();
             if(await Task.WhenAny(bind,Task.Delay(TimeSpan.FromSeconds(10)))!=bind) throw new InvalidDataException("Bind's second gate wait waited forever behind a stalled gated Retry");
             await bind; // must not throw
@@ -158,35 +163,27 @@ public static class HostChecks
         var child=Bound("child",Path.Combine(parent.LocalRoot,"child"),1);
         await db.SavePairAsync(parent,default);await db.SavePairAsync(child,default);
         await db.CommitAsync(parent.PairId,null,SyncedEntries.From(ItemChecks.File(Side.Local,"child",0,"pc-child",true),ItemChecks.File(Side.Dropbox,"child",0,"db-child",true)),null,null,default);
-        var pc=new FakeSide(Side.Local){Root=(null,null,null,DriveType.Fixed)};
-        var cloud=new FakeSide(Side.Dropbox);
-        var entered=new SemaphoreSlim(0);
-        var proxy=System.Reflection.DispatchProxy.Create<ISide,JournalProbe>();var probe=(JournalProbe)(object)proxy;
-        probe.Local=cloud;probe.Job=async ct=>{entered.Release();await Task.Delay(Timeout.Infinite,ct);return new JobReply.Running();};
         var wrapped=System.Reflection.DispatchProxy.Create<IStore,PublicationStore>();var gate=(PublicationStore)(object)wrapped;gate.Store=db;
-        var opened=Signal();var held=Signal();var release=Signal();int opens=0;var childKey=PathNames.KeyFor(Side.Local,"child");
+        var opened=Signal();var held=Signal();var release=Signal();var childKey=PathNames.KeyFor(Side.Local,"child");
+        ISide local=null!,cloud=null!;
         var host=new Host((_,_)=>Task.FromResult<IStore?>(wrapped),(p,_,_,_)=>{
-            if(p.PairId==child.PairId){Interlocked.Increment(ref opens);opened.TrySetResult();}
-            return p.PairId=="stalled" ? ((ISide)pc,proxy) : (QuietSide(new(Side.Local){Root=(p.Roots!.Local,null,null,DriveType.Fixed)}),QuietSide(new(Side.Dropbox){Root=(null,p.Roots.Dropbox,null,null)}));
+            if(p.PairId==child.PairId) opened.TrySetResult();
+            return p.PairId=="stalled" ? (local,cloud) : (QuietSide(new(Side.Local){Root=(p.Roots!.Local,null,null,DriveType.Fixed)}),QuietSide(new(Side.Dropbox){Root=(null,p.Roots.Dropbox,null,null)}));
         },ItemChecks.Settings,new MemoryLogs(),TimeProvider.System,_=>Task.FromResult(""),(_,_)=>Task.CompletedTask);
-        Task<TextKey?>? remove=null;Task? press=null;TextKey? cause=null;
+        Task<TextKey?>? remove=null;Task? press=null;TextKey? cause=null;SemaphoreSlim entered=null!;
         try
         {
             await host.StartAsync(default);await opened.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            // Save the stalled pair after boot: its job read can only be the pressed Retry, never a background visit (M1).
-            var stalled=Bound("stalled",@"T:\Stalled",1) with {Enabled=false};await db.SavePairAsync(stalled,default);
-            pc.Root=(stalled.Roots!.Local,null,null,DriveType.Fixed);cloud.Root=(null,stalled.Roots.Dropbox,null,null);
-            await db.CommitAsync(stalled.PairId,null,SyncedEntries.From(ItemChecks.File(Side.Local,"local-folder",0,"local-folder-id",true),ItemChecks.File(Side.Dropbox,"cloud-folder",0,"cloud-folder-id",true)),null,null,default);
-            await db.SaveNoticeAsync(stalled.PairId,new(1,NoticeKind.Failure,TextKey.FailChanged,"local-folder/item",new([new(Side.Dropbox,"other-leg","other-id"),new(Side.Local,"local-folder/item","item-id")],Side.Local),DateTimeOffset.UnixEpoch,false),default);
-            await db.SaveJobAsync(new(stalled.PairId,"files/delete_batch","job",[new("cloud-folder-id","cloud-folder",null)]),default);
-            Notice? selected=null;await foreach(var n in host.NoticesAsync(stalled.PairId,default)) selected=n;
-            if(retake) gate.OnRemovePair=()=>{held.TrySetResult();return release.Task;}; // hold the commit after it owns the gate
+            // Install the stalled pair after boot and disabled, so only the pressed Retry can enter its job read (M1).
+            (local,cloud,entered)=await InstallStalled(db,false);
+            Notice? selected=null;await foreach(var n in host.NoticesAsync("stalled",default)) selected=n;
+            if(retake) gate.OnRemovePair=()=>{held.TrySetResult();return release.Task;}; // hold after the commit owns the gate
             else gate.FindAt=key=>{if(key==childKey){held.TrySetResult();return release.Task;}return Task.CompletedTask;}; // hold the publication lookup, outside the gate
             remove=host.RemovePairAsync(child.PairId,default);
             await held.Task.WaitAsync(TimeSpan.FromSeconds(10));
             press=Press(host,selected!);
-            if(!retake) { Check.Require(await entered.WaitAsync(TimeSpan.FromSeconds(5)),"The stalled Retry did not enter its job read"); release.TrySetResult(); } // the press takes the free gate and stalls; the commit's preempt (:84) must cancel it
-            else release.TrySetResult(); // the press queues behind the commit; OutsideCommands' retake (:184) must cancel it
+            if(!retake) { Check.Require(await entered.WaitAsync(TimeSpan.FromSeconds(5)),"The stalled Retry did not enter its job read"); release.TrySetResult(); } // the press takes the free gate and stalls; the commit must preempt it
+            else release.TrySetResult(); // the press queues behind the commit; OutsideCommands' retake must preempt it
             if(await Task.WhenAny(remove,Task.Delay(TimeSpan.FromSeconds(10)))!=remove) throw new InvalidDataException(retake?"Remove's gate retake waited forever behind a stalled Retry":"Remove's commit waited forever behind a stalled Retry");
             cause=await remove;
             Check.Require(cause==null,"Removal reported a cause");
