@@ -9,7 +9,7 @@ public static class ItemSyncChecks
     public static async Task SupersededInputAsync()
     {
         var pair=ItemChecks.Pair(); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-        using var store=new InMemoryStateStore(); var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox);
+        using var store=new InMemoryStateStore(); await store.SavePairAsync(pair,default); var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox);
         var queue=await ItemChecks.StartQueueAsync(pair,paths,pc,db,store);
         var replacement=ItemChecks.File(Side.Local,"doc",2,"replacement"); pc.Seed(replacement,[2]);
         var stale=new Change(Side.Local,ChangeKind.Changed,"doc",null,"temporary",null,true,false,1,JournalId:1);
