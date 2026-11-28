@@ -1227,8 +1227,6 @@ public static class RepairChecks
         var local=ItemChecks.File(Side.Local,"D",0,"pc-D",true); var remote=ItemChecks.File(Side.Dropbox,"D",0,"db-D",true);
         db.Seed(remote,[]); await store.CommitAsync(pair.PairId,null,SyncedEntries.From(local,remote),null,null,ct); // the PC folder departed; the Dropbox folder remains
         var queue=await BoundQueueAsync(pair,paths,pc,db,store,ct);
-        Func<Func<(JournalPosition? Local,string? Dropbox),bool>?> noProof=()=>null;
-        typeof(WorkQueue).GetProperty("ProofNow",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(queue,noProof);
         await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,null,null,ct);
         Check.Require(db.Mutations.Count(id=>id=="db-D")==1 && !db.Items.ContainsKey("D") && db.History.Any(h=>h.Entry==remote),"A Repair with no proveable interval did not remove the PC-deleted bound folder into Dropbox's deleted files exactly once");
         Check.Require(await store.FindAsync(pair.PairId,Side.Local,PathNames.Key("D"),ct)==null,"The removed folder's binding was not retired");

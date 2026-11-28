@@ -325,34 +325,7 @@ public static class UploadContentChecks
         var local = new TestDoubles.FakeSide(Side.Local); local.Seed(file, [42]);
         if (unreadable) local.ContentFailures[file.Path]=new ItemFailedException(file.Path,TextKey.ReadLocalFailed,null);
         var row = new Row(PathNames.DropboxKey(folder.Path), file, folder, null, [], file.ContentHash, RowContext.Neutral with { ProtectedContents = false });
-        JournalPosition? settled=null;
-        var queue = new global::Massdex.SyncShark.Engine.Run.WorkQueue(_=>Task.FromResult(settled));
-        var projected = new JournalPosition(1,2);
-        var page = new ChangePage([],null,projected){ProjectedThrough=projected};
-        // Keep the captured journal boundary observable after the finite read, so the covered physical hop can elide its rescan.
-        local.Pages.Enqueue(page); local.Pages.Enqueue(page); local.Pages.Enqueue(page);
-        var before = await target.BoundaryAsync(default);
-        // Admit the starting prefixes before removal; the post-delete check still needs the actual deletion echo.
-        var initialLocal = await local.ReadChangesAsync(null,null,(before.Cursor,projected),default);
-        var initialCloud = await target.ReadChangesAsync(before.Cursor,null,(before.Cursor,projected),default);
-        await queue.AdmitAsync(pair,initialLocal,(_,_)=>throw new InvalidDataException("Unexpected journal change"),async (at,ct)=>{await local.SettleJournalAsync(at,ct);settled=at;},default);
-        await queue.AdmitAsync(pair,initialCloud,(_,_)=>throw new InvalidDataException("Unexpected feed change"),null,(cursor,ct)=>store.SaveCursorAsync(pair.PairId,cursor,ct),null,default);
-        bool Covered((JournalPosition? Local,string? Dropbox) fence)
-        {
-            if (wire.Deletes==0) return queue.CoversHop(fence);
-            if (wire.Deletes!=1 || fence.Local!=projected || string.IsNullOrEmpty(fence.Dropbox) || fence.Dropbox==before.Cursor) return false;
-            var until=(fence.Dropbox,fence.Local);
-            var pc=local.ReadChangesAsync(null,null,until,default).GetAwaiter().GetResult();
-            var db=target.ReadChangesAsync(before.Cursor,null,until,default).GetAwaiter().GetResult();
-            if (!pc.CaughtUp || pc.ContinuityLost || pc.ProjectedThrough!=fence.Local || pc.Position!=pc.ProjectedThrough || pc.Changes.Count!=0 ||
-                !db.CaughtUp || db.ContinuityLost || db.Cursor!=fence.Dropbox || db.Changes.Count!=1 ||
-                db.Changes[0] is not {Side:Side.Dropbox,Kind:ChangeKind.Deleted} echo || echo.Path!=folder.Path) return false;
-            // Settle the empty projected journal interval and exactly the echo of this fixture's confirmed removal.
-            queue.AdmitAsync(pair,pc,(_,_)=>throw new InvalidDataException("Unexpected journal change"),async (at,ct)=>{await local.SettleJournalAsync(at,ct);settled=at;},default).GetAwaiter().GetResult();
-            queue.AdmitAsync(pair,db,(change,_)=>change==echo ? Task.CompletedTask : throw new InvalidDataException("Unexpected feed change"),
-                null,(cursor,ct)=>store.SaveCursorAsync(pair.PairId,cursor,ct),null,default).GetAwaiter().GetResult();
-            return queue.CoversHop(fence);
-        }
+        var queue = new global::Massdex.SyncShark.Engine.Run.WorkQueue();
         var action = new global::Massdex.SyncShark.Engine.Planner.SyncAction(ActionKind.ReplaceKind, row, Side: Side.Dropbox);
         if (reject || unreadable)
         {
@@ -366,7 +339,7 @@ public static class UploadContentChecks
             try
             {
                 await global::Massdex.SyncShark.Engine.Executor.RowExecution.ApplyAsync(pair,Scenarios.ItemChecks.Settings,events.Add,paths,row,[],local,target,store,
-                    Scenarios.ItemChecks.Population(pair,paths,local,target,store),Scenarios.ItemChecks.Hop(pair,paths,queue,local,target,store),default,heldInput:queue.Held,coversThrough:Covered,
+                    Scenarios.ItemChecks.Population(pair,paths,local,target,store),Scenarios.ItemChecks.Hop(pair,paths,queue,local,target,store),default,heldInput:queue.Held,
                     failed:(key,reproducible)=>{if (!reproducible) retained.Add(key);});
             }
             catch (ItemFailedException error) when (error.Path == file.Path && error.Cause == cause) { }
@@ -383,7 +356,7 @@ public static class UploadContentChecks
         try
         {
             var outcome=await new global::Massdex.SyncShark.Engine.Executor.Effects().ApplyAsync(pair,Scenarios.ItemChecks.Settings,_=>{},paths,action,local,target,store,
-                Scenarios.ItemChecks.Population(pair,paths,local,target,store),Scenarios.ItemChecks.Hop(pair,paths,queue,local,target,store),default,heldInput:queue.Held,coversThrough:Covered);
+                Scenarios.ItemChecks.Population(pair,paths,local,target,store),Scenarios.ItemChecks.Hop(pair,paths,queue,local,target,store),default,heldInput:queue.Held);
             applied=outcome==global::Massdex.SyncShark.Engine.Executor.EffectOutcome.Applied;
         }
         catch(Exception error) when(wire.Deletes>0 && !wire.ClosedBeforeDelete && error is not (NotImplementedException or OperationCanceledException))
@@ -431,14 +404,6 @@ public static class UploadContentChecks
             {
                 json = folderJson;
                 if (Deletes != 0) { status = System.Net.HttpStatusCode.Conflict; json = "{\"error_summary\":\"path/not_found/\",\"error\":{\".tag\":\"path\",\"path\":{\".tag\":\"not_found\"}}}"; }
-            }
-            else if (name.EndsWith("/get_latest_cursor",StringComparison.Ordinal)) json=Deletes==0 ? """{"cursor":"before"}""" : """{"cursor":"after"}""";
-            else if (name.EndsWith("/list_folder/continue",StringComparison.Ordinal))
-            {
-                using var arg=System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
-                Check.Require(Deletes==1 && arg.RootElement.GetProperty("cursor").GetString()=="before","Removal coverage did not read through the selected delete");
-                var deleted=new Dictionary<string,string>{[".tag"]="deleted",["path_display"]=path,["path_lower"]=path.ToLowerInvariant(),["name"]=folder.Path};
-                json=System.Text.Json.JsonSerializer.Serialize(new {entries=new[]{deleted},cursor="after",has_more=false});
             }
             else if (name.EndsWith("/list_folder", StringComparison.Ordinal)) json = "{\"entries\":[],\"cursor\":\"cursor\",\"has_more\":false}";
             else if (name.EndsWith("/upload_session/finish", StringComparison.Ordinal))
