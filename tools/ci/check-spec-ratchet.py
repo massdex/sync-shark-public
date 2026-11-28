@@ -175,9 +175,9 @@ PROTOCOL_FACTS = {
     (ENGINE + 'Dropbox/DropboxApi.cs', 'DropboxApi.DateResolutionSeconds'): (
         '1', 'RFC 9110 section 5.6.7: HTTP-date has one-second resolution'),
     (ENGINE + 'Dropbox/DropboxApi.cs', 'DropboxApi.LongpollClientAllowanceSeconds'): (
-        '90', 'Dropbox files/list_folder/longpoll (files.stone API spec) and the SDK socket-timeout default: up to 90 s jitter, socket allowance = requested timeout + 90 s'),
+        '90', 'Dropbox Python SDK dropbox/dropbox-sdk-python@a8abfc98d dropbox/dropbox_client.py:337-345: for files/list_folder/longpoll with no client timeout set, socket timeout = request timeout + 90 s (spec documents up to 90 s jitter)'),
     (ENGINE + 'Dropbox/DropboxApi.cs', 'DropboxApi.LongpollMaxSeconds'): (
-        '480', 'Dropbox files/list_folder/longpoll (files.stone API spec): longpoll_timeout 30-480 s'),
+        '480', 'Dropbox API spec dropbox/dropbox-api-spec@4653733a2 files.stone ListFolderLongpollArg.timeout: 30-480 s'),
     (ENGINE + 'Dropbox/RateLimit.cs', 'RateLimit.MinimumLevel'): (
         '1', 'one busy period halves the admission level, never below one'),
     (ENGINE + 'Dropbox/ResponseStream.cs', 'ResponseStream.ReadAllowanceSeconds'): (
