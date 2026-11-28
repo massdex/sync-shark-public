@@ -10,7 +10,7 @@ public static class Render
     public static string Notice(Notice notice, string? account = null)
     {
         var reason = notice.Cause == TextKey.InfoLinks ? Links(notice) :
-            notice.Cause == TextKey.InfoKeptBoth ? KeptBoth(notice) :
+            notice.Cause is TextKey.InfoKeptBoth or TextKey.InfoKeptBothRetained ? KeptBoth(notice) :
             Text.Get(notice.Cause, (TextArg.Path, notice.Path), (TextArg.Message, string.Empty),
                 (TextArg.Id, notice.Id.ToString(CultureInfo.InvariantCulture)), (TextArg.Account, account ?? string.Empty));
         if (notice.Cause == TextKey.FailLocalInUse && !string.IsNullOrWhiteSpace(notice.Subject.Holder))

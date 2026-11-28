@@ -187,6 +187,8 @@ internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<Rena
                 if(prepared.Local is {} a && a.Id!=left?.Id || prepared.Dropbox is {} b && b.Id!=right?.Id) return (null,[],true);
                 prepared=prepared with {Local=left,Dropbox=right,LocalHash=null,Deletion=null,DeletionClock=null,
                     Context=prepared.Context with {Skipped=left?.Skip!=null || right?.Skip!=null}};
+                // The scan leaves a peer bound elsewhere out of an unbound row; the re-read finds it, so decide it as AutoSync intake does.
+                if(row is {Synced:null} && (row.Local==null)!=(row.Dropbox==null)) prepared=await ItemSync.BoundPeerAsync(run.pair,prepared,row.Local!=null?Side.Local:Side.Dropbox,run.store,token).ConfigureAwait(false);
             }
             prepared=prepared with {Context=prepared.Context with {OutOfScope=current.Excludes(lp,dp,prepared.IsFolder())}};
         }

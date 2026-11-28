@@ -1,4 +1,5 @@
 using Massdex.SyncShark.Engine.Executor;
+using Massdex.SyncShark.Engine.Planner;
 using Massdex.SyncShark.Engine.Run;
 using Massdex.SyncShark.Engine.Tests.Scenarios;
 using Massdex.SyncShark.Engine.Tests.TestDoubles;
@@ -22,7 +23,34 @@ public static class RepairChecks
         await StampRestoredEditBeatsDeleteAsync(); await PcDeletedFolderRemovesWithoutProofAsync();
         await ExactFailureRetirementAsync();
         await UnreadFolderPopulateFaultsAsync();
+        foreach(var incoming in new[]{Side.Local,Side.Dropbox}) await BoundPeerRepairAsync(incoming);
     }
+
+    // After crossed keep-both, an unbound file at the name the other side's binding holds, found only by Repair's scan:
+    // no feed event and no Retry. Repair copies it once beside the bound peer, links it, and leaves no failure.
+    private static Task BoundPeerRepairAsync(Side incoming) => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed); var settings=ItemChecks.Settings;
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var a=ItemChecks.File(Side.Local,"cross",1,"a"); var d=ItemChecks.File(Side.Dropbox,a.Path,2,"d");
+        var b=ItemChecks.File(Side.Dropbox,ConflictName.For(a.Path,Side.Local,a.Modified,settings.ComputerName,settings,1),1,"b");
+        var c=ItemChecks.File(Side.Local,ConflictName.For(a.Path,Side.Dropbox,d.Modified,settings.ComputerName,settings,1),2,"c");
+        await BindAsync(store,pair,pc,db,a,b,1,1,ct); await BindAsync(store,pair,pc,db,c,d,2,2,ct);
+        var stray=ItemChecks.File(incoming,incoming==Side.Local?b.Path:c.Path,9,"stray");
+        (incoming==Side.Local?pc:db).Seed(stray,[9]);
+        await ScopedRepairAsync(pair,store,pc,db,queue,paths,new Scope("",""),ct);
+        var to=incoming==Side.Local?db:pc;
+        var label=ConflictName.For(stray.Path,incoming,stray.Modified,settings.ComputerName,settings,1);
+        Check.Require(to.Items.TryGetValue(label,out var copy) && copy.Bytes.SequenceEqual(new byte[]{9}) && pc.Items.Count+db.Items.Count==6,
+            $"{incoming}: Repair did not copy the unbound file once beside the bound peer, or copied the bound peer back");
+        var link=await store.FindAsync(pair.PairId,incoming,PathNames.KeyFor(incoming,stray.Path),ct);
+        var first=await store.FindAsync(pair.PairId,Side.Local,PathNames.KeyFor(Side.Local,a.Path),ct); var second=await store.FindAsync(pair.PairId,Side.Local,PathNames.KeyFor(Side.Local,c.Path),ct);
+        Check.Require(link!=null && link.IdOn(incoming)==stray.Id && link.IdOn(PathNames.Other(incoming))==copy.Entry.Id &&
+            first is {LocalId:"a",DropboxId:"b"} && second is {LocalId:"c",DropboxId:"d"},$"{incoming}: Repair did not link the copy to the unbound file or changed the crossed links");
+        var open=await OpenNoticesAsync(store,pair.PairId,ct);
+        Check.Require(open is [{Kind:NoticeKind.Info,Cause:TextKey.InfoKeptBothRetained} kept] && Resolutions.Choices(kept).All(x=>x is ResolutionChoice.Dismiss or ResolutionChoice.Ignore),
+            $"{incoming}: Repair left a failure, or the kept-both notice offers choices its subject cannot support");
+    });
 
     // A non-receipt consumer still joins its whole listing before any effect, so a fault keeps the folder unpublished.
     public static Task UnreadFolderPopulateFaultsAsync() => WithRepairStore(async (store,pair,ct)=>

@@ -94,8 +94,7 @@ public static class ItemSync
             if(observed.Settled is {} replaced) return replaced;
             debt=observed.Historical?.Subject.FirstRunDeletion??IssueSubject.FirstRunDeletionKind.None;
             var row=observed.Row;
-            // An unbound input's same-name peer that another binding owns is not its counterpart; Repair groups that peer under its owner too.
-            if(saved==null && row.EntryOn(other) is {} peer && await store.FindAsync(pair.PairId,other,PathNames.KeyFor(other,peer.Path),ct) is {} owner && owner.IdOn(change.Side)!=row.EntryOn(change.Side)?.Id) row=row with {CounterpartElsewhere=true};
+            if(saved==null) row=await BoundPeerAsync(pair,row,change.Side,store,ct);
             if(row.Synced==null && row.Local is {IsFolder:false} file && row.Dropbox==null && debt==IssueSubject.FirstRunDeletionKind.Item &&
                 observed.Historical is {} historical && historical.Subject.Items.Any(i=>i.Side==Side.Local && i.Id==file.Id && PathNames.Same(i.Path,file.Path)))
             {
@@ -128,6 +127,14 @@ public static class ItemSync
             if(!await ReportChangeFailureAsync(pair,events,change,path,key,saved,endpoints,debt,store,heldInput,failed,reviewed,error,ct)) throw;
             return false;
         }
+    }
+
+    /// <summary>An unbound entry's same-name peer that another binding owns is not its counterpart: the row carries that owner, so KeepBoth copies only the unbound entry. AutoSync intake and Repair re-observation both decide it here.</summary>
+    internal static async Task<Row> BoundPeerAsync(PairConfig pair,Row row,Side unbound,IStore store,CancellationToken ct)
+    {
+        var other=PathNames.Other(unbound);
+        return row.Synced==null && row.EntryOn(other) is {} peer && await store.FindAsync(pair.PairId,other,PathNames.KeyFor(other,peer.Path),ct) is {} owner && owner.IdOn(unbound)!=row.EntryOn(unbound)?.Id
+            ? row with {CounterpartElsewhere=owner} : row;
     }
 
     private static bool SelectedRemoval(Change change,SyncedEntry? saved) =>

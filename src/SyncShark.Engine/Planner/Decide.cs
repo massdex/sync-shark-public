@@ -74,7 +74,7 @@ public static class Decide
         }
         if (dropbox is null) return FirstRunDeletions.ForLocalOnly(row, local, policy, comparedAt);
         // A file created at a name another binding holds is a conflict that renames one; equal bytes cannot be recorded onto a bound peer.
-        if (row.CounterpartElsewhere && !local.IsFolder && !dropbox.IsFolder) return KeepBoth(row);
+        if (row.CounterpartElsewhere != null && !local.IsFolder && !dropbox.IsFolder) return KeepBoth(row);
 
         var context = row.Context;
         var chosen = context.FirstRun ? policy : FirstRunPolicy.NewestWins;

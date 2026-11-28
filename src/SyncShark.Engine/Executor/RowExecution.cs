@@ -231,8 +231,8 @@ public static class RowExecution
         }
         if(row.Synced is {} linked && action.Kind is (ActionKind.DeleteLocal or ActionKind.DeleteDropbox) && row.EntryOn(action.WrittenSide())?.Id!=linked.IdOn(action.WrittenSide())) throw new ChangedUnderneathException(Row.Path(row));
         var currentBinding=await store.FindAsync(pair.PairId,Side.Local,row.Synced?.LocalKey??PathNames.Key(endpoints.Local),ct);
-        // A KeepBoth beside a peer bound elsewhere expects that binding; its commit still refuses any key taken since.
-        if(currentBinding!=row.Synced && !(action.Kind==ActionKind.KeepBoth && row.CounterpartElsewhere)) throw new ChangedUnderneathException(Row.Path(row));
+        // A KeepBoth beside a peer bound elsewhere expects exactly that binding; its commit still refuses any key taken since.
+        if(currentBinding!=row.Synced && !(action.Kind==ActionKind.KeepBoth && currentBinding==row.CounterpartElsewhere)) throw new ChangedUnderneathException(Row.Path(row));
         if(action.Kind is ActionKind.NeedLocalHash or ActionKind.NeedDeletionEvidence) throw new InventoryIncompleteException(action.Kind.ToString(),null);
         if(successor is {IsFolder:true} && action.Kind==ActionKind.Record && row.Local is {IsFolder:true} leftFolder && row.Dropbox is {IsFolder:true} rightFolder)
         {

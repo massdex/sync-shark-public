@@ -23,8 +23,8 @@ public sealed record Row(string Key, Entry? Local, Entry? Dropbox, SyncedEntry? 
     // An absent observation still has an exact path; its comparison key cannot recover the spelling.
     internal string? ObservationPath { get; init; }
 
-    // A counterpart was observed but omitted because another key owns it; the row does not prove absence.
-    internal bool CounterpartElsewhere { get; init; }
+    // The binding that owns this unbound row's same-name peer; that peer is not this row's counterpart. Null when none.
+    internal SyncedEntry? CounterpartElsewhere { get; init; }
 
     /// <summary>True when more than one entry shares this row's key.</summary>
     public bool Ambiguous => Extra.Count > 0;

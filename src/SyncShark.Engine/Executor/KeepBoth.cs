@@ -18,10 +18,8 @@ public sealed class KeepBoth
     {
         await ItemLocks.PromoteAsync(ct);
         if (row.Local is not {} pc || row.Dropbox is not {} db) throw new ChangedUnderneathException(Row.Path(row));
-        // Without a baseline, an entry another binding already owns is synced; only the unbound entry gets a copy beside it.
-        if (receiving==null && row.Synced==null)
-            receiving=await store.FindAsync(pair.PairId,Side.Dropbox,PathNames.KeyFor(Side.Dropbox,db.Path),ct) is not null ? Side.Dropbox
-                : await store.FindAsync(pair.PairId,Side.Local,PathNames.KeyFor(Side.Local,pc.Path),ct) is not null ? Side.Local : null;
+        // Beside a peer another binding owns, the peer is synced; only the unbound entry gets a copy, on the peer's side.
+        if (receiving==null && row.CounterpartElsewhere is {} owner) receiving=owner.LocalKey==PathNames.KeyFor(Side.Local,pc.Path) ? Side.Local : Side.Dropbox;
         List<NoticeItem> items=[new(Side.Local,pc.Path,pc.Id),new(Side.Dropbox,db.Path,db.Id)];
         var from=receiving==Side.Local?dropbox:local; var to=receiving==Side.Local?local:dropbox;
         return await StageCopyAsync(pair,settings,events,row,from,to,store,items,null,populate,receiving,settle,ct);
@@ -47,7 +45,8 @@ public sealed class KeepBoth
             items.Add(new(to.Side,final.Path,final.Id));
             events(new(RunEventKind.Effect,nameof(ActionKind.KeepBoth),final.Path,source.Path,nameof(RemovalOutcome.Published)){Side=to.Side});
             if(receiving==null && previous==null) return await StageCopyAsync(pair,settings,events,row,to,from,store,items,link,populate,receiving,settle,ct);
-            var notice=new Notice(0,NoticeKind.Info,TextKey.InfoKeptBoth,row.Local!.Path,new(items,null),DateTimeOffset.UtcNow,false);
+            // The bound peer's own link is not in this subject, so its choices could not validate: inform only (Dismiss).
+            var notice=new Notice(0,NoticeKind.Info,row.CounterpartElsewhere==null?TextKey.InfoKeptBoth:TextKey.InfoKeptBothRetained,row.Local!.Path,new(items,null),DateTimeOffset.UtcNow,false);
             return await settle(previous??link,previous==null?null:link,notice);
         }
     }
