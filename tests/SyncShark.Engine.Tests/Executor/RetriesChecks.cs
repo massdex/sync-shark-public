@@ -62,7 +62,7 @@ public static class RetriesChecks
         await store.SaveJobAsync(job,default);
         try { await new Retries().RetryAsync(pair,ItemChecks.Settings,_=>{},paths,notice,pc,cloud,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default); }
         catch(InvalidOperationException) { } catch(NotImplementedException) { }
-        Check.Require(cloud.Requests[nameof(ISide.ReadByIdAsync)]==0 && store.OpenNotices.Single().Matches(notice),"R3-6 ordinary retry entered item execution without its pair job owner");
+        Check.Require(cloud.Requests[nameof(ISide.ReadByIdAsync)]==0 && store.OpenNotices.Single().Matches(notice),"Ordinary retry entered item execution without its pair job owner");
         var owner=new Unfinished();cloud.JobReplies[job.JobId]=new Queue<JobReply>([new JobReply.Running()]);
         await owner.CheckAsync(pair,ItemChecks.Settings,_=>{},paths,new Change(Side.Dropbox,ChangeKind.Changed,remote.Path,null,remote.Id,null,false,false),pc,cloud,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default);
         await new Retries(owner).RetryAsync(pair,ItemChecks.Settings,_=>{},paths,notice,pc,cloud,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default);
@@ -307,8 +307,8 @@ public static class RetriesChecks
         await store.SaveNoticeAsync(pair.PairId,renamed,default);renamed=store.OpenNotices.Single(n=>n.Path=="caption");
         pc.ReadFailures["caption"]=new InvalidDataException("unrelated replacement"); pc.Seed(ItemChecks.File(Side.Local,"renamed",1,"moved-id"),[1]);
         lock(reads) reads.Clear();
-        try { await Ordinary(new Retries(pairOwner),renamed); } catch(InvalidDataException){defects.Add("R2-8 ordinary Retry followed caption instead of reviewed subject");} catch(NotImplementedException) { }
-        if(!NameFirst(reads,renamed.Subject.Items[0])) defects.Add("R2-8 did not select the reviewed member at its own name before any ID lookup");
+        try { await Ordinary(new Retries(pairOwner),renamed); } catch(InvalidDataException){defects.Add("Ordinary Retry followed caption instead of reviewed subject");} catch(NotImplementedException) { }
+        if(!NameFirst(reads,renamed.Subject.Items[0])) defects.Add("Did not select the reviewed member at its own name before any ID lookup");
         pc.ReadFailures.Remove("caption"); await store.CloseNoticeAsync(pair.PairId,renamed,default);
         var unknown=renamed with {Path="source",Subject=new([new(Side.Dropbox,"source","cloud-move")],Side.Dropbox){Move=new("cloud-move","source","destination",null,false)}};
         await store.SaveNoticeAsync(pair.PairId,unknown,default);unknown=store.OpenNotices.Single(n=>n.Path=="source");
@@ -316,7 +316,7 @@ public static class RetriesChecks
         await store.CommitAsync(pair.PairId,null,SyncedEntries.From(movePc,moveDb),null,null,default);pc.Seed(movePc,[1]);cloud.Seed(moveDb,[1]);
         long beforeId=cloud.Requests[nameof(ISide.ReadByIdAsync)];
         try { await Ordinary(new Retries(pairOwner),unknown); } catch(NotImplementedException) { }
-        if(cloud.Requests[nameof(ISide.ReadByIdAsync)]==beforeId) defects.Add("R3-6 unaccepted unknown move was not observed by id");
+        if(cloud.Requests[nameof(ISide.ReadByIdAsync)]==beforeId) defects.Add("Unaccepted unknown move was not observed by id");
         Check.Require(defects.Count==0,string.Join("; ",defects));
         // Both checks use other groups. Run the custody check even when the notice owner is still a stub.
         NotImplementedException? missing=null;

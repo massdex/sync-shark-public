@@ -128,7 +128,7 @@ public static class RepairCompletionChecks
         Check.Require(db.History.Any(h=>h.Entry.Id=="db-f/c" && h.Bytes.SequenceEqual(new byte[]{1})) && db.History.Any(h=>h.Entry.Id=="db-f"),"The removed descendant's version is not in Dropbox's deleted files");
         Check.Require(await store.FindAsync(pair.PairId,Side.Local,PathNames.Key("f"),ct)==null,"The removed folder's binding was not retired");
         Notice? still=null; await foreach(var n in store.NoticesAsync(pair.PairId,ct)) if(n.Id==exact.Id) still=n;
-        // Amended pin (coordinator 2026-11-27, as at bdb8c6f85): the removal's cleanup hop retires f/c as absent on both sides and closes its notice.
+        // The removal's cleanup hop retires f/c as absent on both sides and closes its notice.
         Check.Require(still is not {Dismissed:false},"The removed descendant's exact Failure stayed open after the cleanup hop retired it");
     });
 

@@ -430,7 +430,7 @@ public static class ItemSyncChecks
         await UncertainDeleteAsync(defects);
         await ComparedNoticesAsync(defects);
         await RetriesChecks.MoveObservationAsync(defects);
-        if(typeof(ItemSync).GetMethod("CounterpartAsync")==null || typeof(ItemSync).GetMethods(System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public).Single(m=>m.Name=="ReportFailureAsync").IsPrivate) defects.Add("R3-8 shared callers cannot bind the mapper and exact failure owner");
+        if(typeof(ItemSync).GetMethod("CounterpartAsync")==null || typeof(ItemSync).GetMethods(System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public).Single(m=>m.Name=="ReportFailureAsync").IsPrivate) defects.Add("Shared callers cannot bind the mapper and exact failure owner");
         try { await ItemSync.RequireRemovalAsync(Task.FromResult(new RemovalResult(RemovalOutcome.Pending,null,null))); defects.Add("MF2 pending removal settled"); }
         catch(InventoryIncompleteException) { }
         pc.Seed(a,[1]); db.Seed(b,[1]);
@@ -440,18 +440,18 @@ public static class ItemSyncChecks
         var waitingRow=new Row("held",a,b,null,[],null,RowContext.Neutral);
         bool retained=false;
         try { ItemSync.FinishDecision(new(ActionKind.None,waitingRow,global::Massdex.SyncShark.Engine.Planner.NoneReason.Unfinished),(key,reproducible)=>retained=key==waitingRow.Key && !reproducible); } catch(InventoryIncompleteException) { }
-        if(!retained) defects.Add("R2-4 unfinished planner input did not notify the retained-work route");
+        if(!retained) defects.Add("Unfinished planner input did not notify the retained-work route");
         var original=ItemChecks.File(Side.Local,"dir",0,"old-folder",true); var peer=ItemChecks.File(Side.Dropbox,"dir",0,"peer-folder",true);
         await store.CommitAsync(pair.PairId,null,SyncedEntries.From(original,peer),null,null,default);
         pc.Seed(original with {Id="replacement"},[]); db.Seed(peer,[]);
         db.Items[peer.Path]=(peer with {Id="new-cloud-folder"},[]);
         var cloudProbes=db.Requests[nameof(ISide.ReadByIdAsync)];
         try { await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,new Change(Side.Dropbox,ChangeKind.Deleted,peer.Path,null,null,null,false,false),pc,db,store,(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,_=>[]); } catch(NotImplementedException) { } catch(InventoryIncompleteException) { }
-        if(db.Requests[nameof(ISide.ReadByIdAsync)]==cloudProbes || db.Items[peer.Path].Entry.Id!="new-cloud-folder") defects.Add("R3-1 path tombstone did not select the original Dropbox folder by id");
+        if(db.Requests[nameof(ISide.ReadByIdAsync)]==cloudProbes || db.Items[peer.Path].Entry.Id!="new-cloud-folder") defects.Add("Path tombstone did not select the original Dropbox folder by id");
         db.Items.Remove(b.Path);db.Seed(b with {Path="cloud-new"},[1]);
         cloudProbes=db.Requests[nameof(ISide.ReadByIdAsync)];
         await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,new Change(Side.Dropbox,ChangeKind.Deleted,b.Path,null,null,null,false,false),pc,db,store,(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,_=>[]);
-        if(db.Requests[nameof(ISide.ReadByIdAsync)]==cloudProbes || pc.Requests[nameof(ISide.DeleteAsync)]!=0 || pc.Items.ContainsKey(a.Path) || !pc.Items.TryGetValue("cloud-new",out var landed) || landed.Entry.Id!=a.Id || !landed.Bytes.SequenceEqual(new byte[]{1})) defects.Add("R3-3 old-name feed tombstone bypassed native move identity");
+        if(db.Requests[nameof(ISide.ReadByIdAsync)]==cloudProbes || pc.Requests[nameof(ISide.DeleteAsync)]!=0 || pc.Items.ContainsKey(a.Path) || !pc.Items.TryGetValue("cloud-new",out var landed) || landed.Entry.Id!=a.Id || !landed.Bytes.SequenceEqual(new byte[]{1})) defects.Add("Old-name feed tombstone bypassed native move identity");
         Check.Require(defects.Count==0,string.Join("; ",defects));
 
     }

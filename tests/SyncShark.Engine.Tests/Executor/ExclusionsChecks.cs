@@ -381,7 +381,7 @@ public static class ExclusionsChecks
             Check.Require(held.Outcome != ExclusionOutcome.Applied && held.Pc.Items.ContainsKey("dir") && held.Pc.Items.ContainsKey("dir/child") && held.Pc.History.Count == 0,
                 $"A still-unreadable file under a user-selected PC removal was recycled ({members.Length} members)");
         }
-        // Owner decision: an edit not yet synced when the recycle runs goes to the Recycle Bin with the rest (no edit guard).
+        // An edit not yet synced when the recycle runs goes to the Recycle Bin with the rest (no edit guard).
         var behind = await Apply(false, queued: _ => [new Change(Side.Local, ChangeKind.Changed, "dir", null, "pc", null, true, false)]);
         Check.Require(behind.Outcome == ExclusionOutcome.Applied && !behind.Pc.Items.ContainsKey("dir"), "A PC change still queued under the root held the recycle");
         using (var store = new TestDoubles.InMemoryStateStore())

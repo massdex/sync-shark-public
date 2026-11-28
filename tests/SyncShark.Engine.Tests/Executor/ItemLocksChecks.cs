@@ -69,7 +69,7 @@ public static class ItemLocksChecks
         {
             using var stop=new CancellationTokenSource();
             var contender=new ItemLocks().AcquireAsync([(Side.Local,ItemLocks.Physical(pair,Side.Local,"before/child"),false)],stop.Token);
-            if(contender.IsCompletedSuccessfully){ using var unexpected=await contender; throw new InvalidDataException("R3-5 recursive folder rebind left the old child range unlocked"); }
+            if(contender.IsCompletedSuccessfully){ using var unexpected=await contender; throw new InvalidDataException("Recursive folder rebind left the old child range unlocked"); }
             stop.Cancel(); try { using var unexpected=await contender; } catch(OperationCanceledException) { }
         }
         var settings=Scenarios.ItemChecks.Settings;
@@ -106,7 +106,7 @@ public static class ItemLocksChecks
                 var nested=new ItemLocks().RunAsync(pair,new(ActionKind.Upload,childRow),[],()=>{entered=true;return Task.FromResult(true);},cts.Token);
                 if(!entered) cts.Cancel();
                 try { await nested; } catch(OperationCanceledException) { }
-                Check.Require(entered,explicitFootprint?"Explicit footprint blocked its own covered child":"R2-2 parent recovery blocked on its own covered child");return true;
+                Check.Require(entered,explicitFootprint?"Explicit footprint blocked its own covered child":"Parent recovery blocked on its own covered child");return true;
             }
             if(explicitFootprint) await new ItemLocks().RunAsync([(Side.Local,ItemLocks.Physical(pair,Side.Local,pc.Path),true),(Side.Dropbox,ItemLocks.Physical(pair,Side.Dropbox,db.Path),true)],VerifyOwner,default);
             else await new ItemLocks().RunAsync(pair,parentAction,[],VerifyOwner,default);

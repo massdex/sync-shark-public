@@ -171,13 +171,13 @@ PROTOCOL_FACTS = {
     (ENGINE + 'Dropbox/CredentialStore.cs', 'CredentialStore.MaximumTokenBytes'): (
         '2560', 'wincred.h CRED_MAX_CREDENTIAL_BLOB_SIZE = 5 * 512 bytes'),
     (ENGINE + 'Dropbox/ConnectionListFormat.cs', 'ConnectionListFormat.MaximumAppendRecords'): (
-        '100', 'released append format physical record maximum, src/SyncShark.Core/AppendOnlyJsonStore.cs PhysicalMaximumRecords'),
+        '100', 'released append format physical record maximum, 08a9d06b2 src/SyncShark.Core/AppendOnlyJsonStore.cs PhysicalMaximumRecords'),
     (ENGINE + 'Dropbox/DropboxApi.cs', 'DropboxApi.DateResolutionSeconds'): (
         '1', 'RFC 9110 section 5.6.7: HTTP-date has one-second resolution'),
     (ENGINE + 'Dropbox/DropboxApi.cs', 'DropboxApi.LongpollClientAllowanceSeconds'): (
-        '90', 'up to 90 s longpoll jitter, socket allowance = requested timeout + 90 s'),
+        '90', 'Dropbox longpoll allowance: up to 90 s jitter, socket allowance = requested timeout + 90 s'),
     (ENGINE + 'Dropbox/DropboxApi.cs', 'DropboxApi.LongpollMaxSeconds'): (
-        '480', 'files/list_folder/longpoll timeout 30-480 s'),
+        '480', 'Dropbox files/list_folder/longpoll timeout 30-480 s'),
     (ENGINE + 'Dropbox/RateLimit.cs', 'RateLimit.MinimumLevel'): (
         '1', 'one busy period halves the admission level, never below one'),
     (ENGINE + 'Dropbox/ResponseStream.cs', 'ResponseStream.ReadAllowanceSeconds'): (
@@ -185,7 +185,7 @@ PROTOCOL_FACTS = {
     (ENGINE + 'Dropbox/Routes.cs', 'Routes.BytesPerMiB'): (
         '1024L * 1024L', 'IEC 80000-13: 1 MiB = 2^20 bytes'),
     (ENGINE + 'Edge/PipeFrame.cs', 'PipeFrame.MaximumPayload'): (
-        '1024 * 1024', 'released host frame maximum, src/SyncShark.Core/V2/Adapters/AutoSyncHostProtocol.cs MaximumFrameBytes'),
+        '1024 * 1024', 'released host frame maximum, 08a9d06b2 src/SyncShark.Core/V2/Adapters/AutoSyncHostProtocol.cs MaximumFrameBytes'),
     (ENGINE + 'Local/DirectoryListing.cs', 'DirectoryListing.EaSizeOffset'): (
         '64', 'ntifs.h FILE_ID_BOTH_DIR_INFORMATION: EaSize follows the 64 bytes of preceding fields'),
     (ENGINE + 'Local/DirectoryListing.cs', 'DirectoryListing.MaxNameCharacters'): (
@@ -205,9 +205,9 @@ PROTOCOL_FACTS = {
     (ENGINE + 'Local/UsnJournal.cs', 'UsnJournal.ReadJournalDataBytes'): ('40', 'winioctl.h READ_USN_JOURNAL_DATA_V0 is 40 bytes'),
     (ENGINE + 'Local/UsnJournal.cs', 'UsnJournal.UsnRecordHeaderBytes'): ('60', 'winioctl.h USN_RECORD_V2: FileName starts at offset 60'),
     (ENGINE + 'Storage/DeletedNamesCodec.cs', 'DeletedNamesCodec.DeletedBlockRows'): (
-        '5000', 'released v16 DDL CHECK(name_count BETWEEN 1 AND 5000), src/SyncShark.Engine/Storage/StateSchema.cs:554'),
+        '5000', 'released v16 DDL CHECK(name_count BETWEEN 1 AND 5000), 08a9d06b2 src/SyncShark.Engine/Storage/StateSchema.cs:554'),
     (ENGINE + 'Dropbox/Connections.cs', 'Connections.LegacyMaximumBytes'): (
-        '1024 * 1024', 'released connection-list maximum, src/SyncShark.Core/AppendOnlyJsonStore.cs PhysicalMaximumBytes and DualSlotJsonStore.cs MaximumBytes'),
+        '1024 * 1024', 'released connection-list maximum, 08a9d06b2 src/SyncShark.Core/AppendOnlyJsonStore.cs PhysicalMaximumBytes and DualSlotJsonStore.cs MaximumBytes'),
     (ENGINE + 'Dropbox/DropboxHttp.cs', 'DropboxHttp.ConnectAllowanceSeconds'): (
         '20', 'connect timeout 20 s, dropbox-sdk-java HttpRequestor.DEFAULT_CONNECT_TIMEOUT_MILLIS'),
     (ENGINE + 'Dropbox/ReplyTokens.cs', 'ReplyTokens.ControlLimit'): (
