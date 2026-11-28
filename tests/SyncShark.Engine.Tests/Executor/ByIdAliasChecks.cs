@@ -40,6 +40,14 @@ public static class ByIdAliasChecks
         await ItemSync.ApplyAsync(f.Pair,ItemChecks.Settings,_=>{},f.Paths,change,f.Pc,f.Db,f.Store,
             ItemChecks.Population(f.Pair,f.Paths,f.Pc,f.Db,f.Store),ItemChecks.Hop(f.Pair,f.Paths,queue,f.Pc,f.Db,f.Store),default,queue.Held);
 
+    // After a move commits B's binding, the file is re-read by id, which may return another of its names (Windows picks one), so the input
+    // retains once and the queue's immediate retry of the same input settles it, as in T2. Returns the retains; a second one throws.
+    private static async Task<int> RetriedOnceAsync(Fixture f,WorkQueue queue,Change change)
+    {
+        try { await ApplyAsync(f,queue,change); return 0; }
+        catch(InventoryIncompleteException) { await ApplyAsync(f,queue,change); return 1; }
+    }
+
     /// <summary>T1: a new hard link next to two bound names, all still present, uploads as a new Dropbox file; no move.</summary>
     public static async Task NewNameNextToAliasesAsync()
     {
@@ -67,7 +75,7 @@ public static class ByIdAliasChecks
             f.Pc.Seed(c,[1]); f.Pc.Seed(b,[1]); f.Db.Seed(edited?Cloud("A","dA",2):dbA,[edited?(byte)2:(byte)1]); f.Db.Seed(dbC,[1]); f.Pc.LinkNames[Id]=["C","B"];
             var queue=await ItemChecks.StartQueueAsync(f.Pair,f.Paths,f.Pc,f.Db,f.Store);
             var moves=f.Db.Requests[nameof(ISide.MoveAsync)];
-            await ApplyAsync(f,queue,Changed(b,1));
+            Check.Require(await RetriedOnceAsync(f,queue,Changed(b,1))==(edited?0:1),$"{what}: wrong number of retains before the input settled");
             if(!edited) Check.Require(f.Db.Requests[nameof(ISide.MoveAsync)]-moves==1 && f.Db.Items.TryGetValue("B",out var moved) && moved.Entry.Id=="dA" && !f.Db.Items.ContainsKey("A") && await BoundAsync(f,"B") is {DropboxId:"dA"},$"{what}: Dropbox A did not move to B on its own id");
             else Check.Require(f.Db.Requests[nameof(ISide.MoveAsync)]==moves && f.Db.Items["A"].Bytes.SequenceEqual(new byte[]{2}) && f.Db.Items["B"].Bytes.SequenceEqual(new byte[]{1}) && f.Pc.Items["A"].Bytes.SequenceEqual(new byte[]{2}),$"{what}: both versions are not on both sides");
             Check.Require(await BoundAsync(f,"C")==bindC && f.Db.Items["C"].Entry==dbC,$"{what}: the other bound name changed");
