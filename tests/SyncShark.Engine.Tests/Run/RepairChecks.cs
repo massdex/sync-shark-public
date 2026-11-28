@@ -50,13 +50,6 @@ public static class RepairChecks
         });
     private static async Task<(RemovalSelection Victim,StageProof? Stage)?> RecordArmedAsync(Task<(RemovalSelection Victim,StageProof? Stage)?> armed,StoreCalls calls)
     { var value=await armed; calls.AddArm(value); return value; }
-    // The queue is loaded before the fixture, as at the end-of-Repair end turn.
-    private static async Task<WorkQueue> ReadyQueueAsync(PairConfig pair,PathScope paths,FakeSide pc,FakeSide db,IStore store,CancellationToken ct)
-    {
-        var queue=new WorkQueue();
-        await new PairRunner().CatchUpAsync(pair,(null,null),ItemChecks.Settings,_=>{},paths,queue,pc,db,store,static()=>{},ct);
-        return queue;
-    }
     private static async Task BindAsync(IStore store,PairConfig pair,FakeSide pc,FakeSide db,Entry local,Entry drop,byte localValue,byte dropValue,CancellationToken ct)
     {
         pc.Seed(local,[localValue]); db.Seed(drop,[dropValue]);
@@ -78,7 +71,7 @@ public static class RepairChecks
         await WithRepairStore(async(store,pair,ct)=>
         {
             var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-            var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
             for(int i=0;i<size;i++)
             {
                 var path=$"f{i:D4}"; var local=ItemChecks.File(Side.Local,path,1,"pc-"+path); var drop=ItemChecks.File(Side.Dropbox,path,1,"db-"+path);
@@ -111,7 +104,7 @@ public static class RepairChecks
     private static Task WaitItemShapeRetiresAsync() => WithRepairStore(async(store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-        var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
         var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
         await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
         await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.WaitItemRetry,Item(Side.Local,"item",local)),ct);
@@ -124,7 +117,7 @@ public static class RepairChecks
     private static Task MismatchedMemberStaysOpenAsync() => WithRepairStore(async(store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-        var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
         var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
         await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
         await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,new NoticeItem(Side.Local,"item","other"),Item(Side.Dropbox,"item",drop)),ct);
@@ -139,7 +132,7 @@ public static class RepairChecks
         await WithRepairStore(async(store,pair,ct)=>
         {
             var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-            var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
             var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
             await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
             pc.ReadFailures["item"]=new ItemFailedException("item",TextKey.ReadLocalFailed,null);
@@ -151,7 +144,7 @@ public static class RepairChecks
         await WithRepairStore(async(store,pair,ct)=>
         {
             var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-            var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
             var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
             await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
             await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),Item(Side.Dropbox,"item",drop)),ct);
@@ -167,7 +160,7 @@ public static class RepairChecks
     private static Task ScanTouchedStaysOpenAsync() => WithRepairStore(async(store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-        var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
         var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
         await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
         await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),Item(Side.Dropbox,"item",drop)),ct);
@@ -182,7 +175,7 @@ public static class RepairChecks
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
         var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
-        var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
         await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
         await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),Item(Side.Dropbox,"item",drop)),ct);
         var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); Task page=Task.CompletedTask; bool admitted=false;
@@ -202,7 +195,7 @@ public static class RepairChecks
     private static Task AppliedUploadClosesAsync() => WithRepairStore(async(store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-        var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
         var bound=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
         await BindAsync(store,pair,pc,db,bound,drop,1,1,ct);
         var local=ItemChecks.File(Side.Local,"item",2,"pc-item"); pc.Items["item"]=(local,new byte[]{2});
@@ -216,7 +209,7 @@ public static class RepairChecks
     private static Task FailedUploadKeepsOneNoticeAsync() => WithRepairStore(async(store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-        var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
         var bound=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
         await BindAsync(store,pair,pc,db,bound,drop,1,1,ct);
         var local=ItemChecks.File(Side.Local,"item",2,"pc-item"); pc.Items["item"]=(local,new byte[]{2});
@@ -234,7 +227,7 @@ public static class RepairChecks
     private static Task HardLinkMemberStaysOpenAsync() => WithRepairStore(async(store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-        var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
         var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
         await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
         await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),new NoticeItem(Side.Local,"alias","pc-item"),Item(Side.Dropbox,"item",drop)),ct);
@@ -247,7 +240,7 @@ public static class RepairChecks
     private static Task ReraisedAtCloseStaysOpenAsync() => WithRepairStore(async(store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-        var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
         var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
         await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
         var stored=(await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),Item(Side.Dropbox,"item",drop)),ct))!;
@@ -264,7 +257,7 @@ public static class RepairChecks
     private static Task ArmedVictimAsync(bool parent,bool staged,string what) => WithRepairStore(async(store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-        var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
         var local=ItemChecks.File(Side.Local,"folder/item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"folder/item",1,"db-item");
         await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
         await store.SaveNoticeAsync(pair.PairId,Failure("folder/item",TextKey.DropboxRefused,Item(Side.Local,"folder/item",local),Item(Side.Dropbox,"folder/item",drop)),ct);
@@ -282,7 +275,7 @@ public static class RepairChecks
     private static Task UnarmedClosesAsync() => WithRepairStore(async(store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-        var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
         var local=ItemChecks.File(Side.Local,"folder/item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"folder/item",1,"db-item");
         await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
         await store.SaveNoticeAsync(pair.PairId,Failure("folder/item",TextKey.DropboxRefused,Item(Side.Local,"folder/item",local),Item(Side.Dropbox,"folder/item",drop)),ct);
@@ -298,7 +291,7 @@ public static class RepairChecks
     private static Task UnrelatedArmClosesAsync() => WithRepairStore(async(store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-        var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
         var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
         await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
         await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),Item(Side.Dropbox,"item",drop)),ct);
@@ -317,7 +310,7 @@ public static class RepairChecks
         await WithRepairStore(async(store,pair,ct)=>
         {
             var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-            var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
             await store.SaveNoticeAsync(pair.PairId,Failure("gone",TextKey.FailChanged),ct);
             var calls=new StoreCalls();
             await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
@@ -326,7 +319,7 @@ public static class RepairChecks
         await WithRepairStore(async(store,pair,ct)=>
         {
             var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-            var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
             await store.SaveNoticeAsync(pair.PairId,Failure("gone",TextKey.FailChanged),ct);
             var victim=ItemChecks.File(Side.Local,"gone",1,"arm-victim");
             var selection=new RemovalSelection(new RemovalProof(victim,"1",victim.ContentHash),null);
@@ -342,7 +335,7 @@ public static class RepairChecks
     private static Task CaseAliasStaysOpenAsync() => WithRepairStore(async(store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-        var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
         var local=ItemChecks.File(Side.Local,"Item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"Item",1,"db-item");
         await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
         await store.SaveNoticeAsync(pair.PairId,Failure("Item",TextKey.DropboxRefused,Item(Side.Local,"Item",local),new NoticeItem(Side.Local,"item","pc-item"),Item(Side.Dropbox,"Item",drop)),ct);
@@ -358,7 +351,7 @@ public static class RepairChecks
         await WithRepairStore(async(store,pair,ct)=>
         {
             var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-            var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
             var folder=ItemChecks.File(Side.Local,"P",0,"pc-p",true); var folderDrop=ItemChecks.File(Side.Dropbox,"P",0,"db-p",true);
             pc.Seed(folder,[]); db.Seed(folderDrop,[]); await store.CommitAsync(pair.PairId,null,SyncedEntries.From(folder,folderDrop),null,null,ct);
             var bound=ItemChecks.File(Side.Local,"P/c",1,"pc-c"); var drop=ItemChecks.File(Side.Dropbox,"P/c",1,"db-c");
@@ -375,7 +368,7 @@ public static class RepairChecks
         await WithRepairStore(async(store,pair,ct)=>
         {
             var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-            var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
             var folder=ItemChecks.File(Side.Local,"P",0,"pc-p",true); var folderDrop=ItemChecks.File(Side.Dropbox,"P",0,"db-p",true);
             pc.Seed(folder,[]); db.Seed(folderDrop,[]); await store.CommitAsync(pair.PairId,null,SyncedEntries.From(folder,folderDrop),null,null,ct);
             var bound=ItemChecks.File(Side.Local,"P/c",1,"pc-c"); var drop=ItemChecks.File(Side.Dropbox,"P/c",1,"db-c");
@@ -393,7 +386,7 @@ public static class RepairChecks
     private static Task KeptFolderStaysOpenAsync() => WithRepairStore(async(store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
-        var queue=await ReadyQueueAsync(pair,paths,pc,db,store,ct);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
         var local=ItemChecks.File(Side.Local,"F",0,"pc-F",true); var drop=ItemChecks.File(Side.Dropbox,"F",0,"db-F",true);
         db.Seed(drop,[]);
         await store.CommitAsync(pair.PairId,null,SyncedEntries.From(local,drop),null,null,ct);
