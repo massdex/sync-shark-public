@@ -33,8 +33,8 @@ public sealed class Host(Func<bool,CancellationToken,Task<IStore?>> openStore,
     private readonly ConcurrentDictionary<string,HostMember> members = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string,byte> paused = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource stopped = new();
-    // The provider work of the command now holding `commands`, and the Pauses waiting for it; Pause cancels the first.
-    private CancellationTokenSource? gatedWork; private int pausing;
+    // The provider work of the command now holding `commands`, and the preempting commands waiting for it; each cancels the first.
+    private CancellationTokenSource? gatedWork; private int preempting;
     private volatile bool allPaused, refused;
     private string? startupMessage;
     private IStore? store;
@@ -108,9 +108,7 @@ public sealed class Host(Func<bool,CancellationToken,Task<IStore?>> openStore,
     /// <summary>Pause the selected pair or all pairs in this session.</summary>
     public async Task PauseAsync(string? pairId,CancellationToken ct)
     {
-        Interlocked.Increment(ref pausing); // from here a gated operation that takes the gate first is cancelled (Hold)
-        try { try { Volatile.Read(ref gatedWork)?.Cancel(); } catch(ObjectDisposedException) { } await commands.WaitAsync(ct); }
-        finally { Interlocked.Decrement(ref pausing); }
+        await Preempt(ct);
         try
         {
         if (pairId == null) allPaused=true; else paused[pairId]=0;
@@ -131,9 +129,16 @@ public sealed class Host(Func<bool,CancellationToken,Task<IStore?>> openStore,
     private IEnumerable<HostMember> Selected(string? id) => id == null ? members.Values : members.TryGetValue(id,out var m) ? [m] : [];
     /// <summary>Global pause outranks a per-pair resume.</summary>
     public bool IsPaused(string pairId) => allPaused || paused.ContainsKey(pairId);
-    internal async Task Command(Func<Task> body,CancellationToken ct)
-    { await commands.WaitAsync(ct); try { await body(); } finally { commands.Release(); } }
-    // Gated provider work ends with the host, its member's lifetime, or a waiting Pause; ordinary commands still queue behind it.
+    // Ends the gated provider work now holding the gate before waiting; Hold ends one that takes the gate while this waits.
+    private async Task Preempt(CancellationToken ct)
+    {
+        Interlocked.Increment(ref preempting);
+        try { try { Volatile.Read(ref gatedWork)?.Cancel(); } catch(ObjectDisposedException) { } await commands.WaitAsync(ct); }
+        finally { Interlocked.Decrement(ref preempting); }
+    }
+    internal async Task Command(Func<Task> body,CancellationToken ct,bool preempt=false)
+    { await (preempt ? Preempt(ct) : commands.WaitAsync(ct)); try { await body(); } finally { commands.Release(); } }
+    // Gated provider work ends with the host, its member's lifetime, or a preempting command; ordinary commands still queue behind it.
     internal async Task<T> GatedWork<T>(HostMember m,CancellationToken ct,Func<CancellationToken,Task<T>> work)
     {
         CancellationTokenSource source; lock(m) source=CancellationTokenSource.CreateLinkedTokenSource(ct,shutdown.Token,m.Opening?.Token ?? CancellationToken.None);
@@ -144,7 +149,7 @@ public sealed class Host(Func<bool,CancellationToken,Task<IStore?>> openStore,
             finally { Interlocked.CompareExchange(ref gatedWork,null,source); }
         }
     }
-    private void Hold(CancellationTokenSource source) { Interlocked.Exchange(ref gatedWork,source); if(Volatile.Read(ref pausing)!=0) source.Cancel(); }
+    private void Hold(CancellationTokenSource source) { Interlocked.Exchange(ref gatedWork,source); if(Volatile.Read(ref preempting)!=0) source.Cancel(); }
     internal async Task<IStore?> Open(bool firstAdd,CancellationToken ct)
     {
         if (refused || stopped.IsCancellationRequested) return null;
@@ -181,7 +186,7 @@ public sealed class Host(Func<bool,CancellationToken,Task<IStore?>> openStore,
     internal async Task OutsideCommands(Func<Task> work)
     {
         var held=Interlocked.Exchange(ref gatedWork,null); commands.Release();
-        try {await work();} finally {await commands.WaitAsync(CancellationToken.None); if(held!=null) Hold(held);}
+        try {await work();} finally {await Preempt(CancellationToken.None); if(held!=null) Hold(held);}
     }
     /// <summary>Remove atomically with the returned owner scopes; keep a refused pair intact.</summary>
     public Task<TextKey?> RemovePairAsync(string pairId,CancellationToken ct) => Pairs.RemovePairAsync(pairId,ct);
@@ -189,12 +194,12 @@ public sealed class Host(Func<bool,CancellationToken,Task<IStore?>> openStore,
     public async Task BindAsync(string pairId,CancellationToken ct)
     {
         HostMember m; Task drain;
-        await commands.WaitAsync(ct);
+        await Preempt(ct);
         try {var p=await Required(pairId,ct);m=members.TryGetValue(pairId,out var existing)?existing:Life.Attach(p);drain=HostLifecycle.Drain(m);}
         finally {commands.Release();}
         await drain;
         Task setup;
-        await commands.WaitAsync(ct);
+        await Preempt(ct);
         try
         {
             if(stopped.IsCancellationRequested || Volatile.Read(ref m.Closing)!=0 || !members.TryGetValue(pairId,out var current) || current!=m) throw Unknown(pairId);
@@ -260,30 +265,34 @@ public sealed class Host(Func<bool,CancellationToken,Task<IStore?>> openStore,
     }
     private static Notice Project(Notice n) => n with {Choices=Resolutions.Choices(n),Reviewed=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(n with {Reviewed=null,At=n.Kind==NoticeKind.Failure?default:n.At})))};
     /// <summary>Apply only an allowed choice to the same version the caller reviewed.</summary>
-    public Task ResolveAsync(string pairId,long id,string reviewed,ResolutionChoice choice,string? name,CancellationToken ct) => Command(async () =>
+    public Task ResolveAsync(string pairId,long id,string reviewed,ResolutionChoice choice,string? name,CancellationToken ct)
     {
-        var p=await Required(pairId,ct); var n=await store!.NoticeAsync(pairId,id,ct);
-        if (n==null || Project(n).Reviewed!=reviewed) throw new EngineRequestException(TextKey.ResolveStale,(TextArg.Id,id.ToString()));
-        if (!Resolutions.Choices(n).Contains(choice)) throw new EngineRequestException(TextKey.ResolveBadChoice,(TextArg.Id,id.ToString()),(TextArg.Choice,choice.ToString()));
-        if (choice is ResolutionChoice.Ignore or ResolutionChoice.Unignore)
+        var drive=choice is ResolutionChoice.FirstSync or ResolutionChoice.SyncNormally; // drive resolution drains its member (Resolutions.cs:16)
+        return Command(async () =>
         {
-            if(!await store.UpdateNoticeVisibilityAsync(pairId,n,choice==ResolutionChoice.Ignore,ct)) throw new EngineRequestException(TextKey.ResolveStale,(TextArg.Id,id.ToString()));
-            return;
-        }
-        if (n.Kind==NoticeKind.DriveChange && choice is ResolutionChoice.FirstSync or ResolutionChoice.SyncNormally) { await ResolveDriveChangeAsync(pairId,p,n,choice,ct); return; }
-        var m=await Life.Ready(p,ct);
-        if(choice==ResolutionChoice.Retry)
-        {
-            try { await GatedWork(m,ct,async work=>{ await RetryNoticeAsync(p,m,n,work); return true; }); }
-            catch(Exception error) when(PartialSettlement(error)) { await Life.HandOff(m,null,ct); throw; } // a settled job may have owed a scope before an independent failure
-            await Life.HandOff(m,null,ct); return;
-        }
-        if (choice==ResolutionChoice.BindRoots) { await Life.Membership(m,false,ct); Life.Start(m); return; }
-        var outcome=await GatedWork(m,ct,work=>new Resolve().ApplyAsync(p,settings,m.Event,m.Paths,n,choice,name,m.Local,m.Dropbox,store!,
-            (s,side,f,token)=>Populate(m,s,side,f,token),(b,before,after,token)=>Compare(m,b,before,after,token),work,m.Queue.Held));
-        await Life.HandOff(m,null,ct); // a page-independent hop can owe a scope before the enclosing settle returns
-        if(outcome!=EffectOutcome.Applied) throw new EngineRequestException(n.Cause,(TextArg.Path,n.Path));
-    },ct);
+            var p=await Required(pairId,ct); var n=await store!.NoticeAsync(pairId,id,ct);
+            if (n==null || Project(n).Reviewed!=reviewed) throw new EngineRequestException(TextKey.ResolveStale,(TextArg.Id,id.ToString()));
+            if (!Resolutions.Choices(n).Contains(choice)) throw new EngineRequestException(TextKey.ResolveBadChoice,(TextArg.Id,id.ToString()),(TextArg.Choice,choice.ToString()));
+            if (choice is ResolutionChoice.Ignore or ResolutionChoice.Unignore)
+            {
+                if(!await store.UpdateNoticeVisibilityAsync(pairId,n,choice==ResolutionChoice.Ignore,ct)) throw new EngineRequestException(TextKey.ResolveStale,(TextArg.Id,id.ToString()));
+                return;
+            }
+            if (n.Kind==NoticeKind.DriveChange && drive) { await ResolveDriveChangeAsync(pairId,p,n,choice,ct); return; }
+            var m=await Life.Ready(p,ct);
+            if(choice==ResolutionChoice.Retry)
+            {
+                try { await GatedWork(m,ct,async work=>{ await RetryNoticeAsync(p,m,n,work); return true; }); }
+                catch(Exception error) when(PartialSettlement(error)) { await Life.HandOff(m,null,ct); throw; } // a settled job may have owed a scope before an independent failure
+                await Life.HandOff(m,null,ct); return;
+            }
+            if (choice==ResolutionChoice.BindRoots) { await Life.Membership(m,false,ct); Life.Start(m); return; }
+            var outcome=await GatedWork(m,ct,work=>new Resolve().ApplyAsync(p,settings,m.Event,m.Paths,n,choice,name,m.Local,m.Dropbox,store!,
+                (s,side,f,token)=>Populate(m,s,side,f,token),(b,before,after,token)=>Compare(m,b,before,after,token),work,m.Queue.Held));
+            await Life.HandOff(m,null,ct); // a page-independent hop can owe a scope before the enclosing settle returns
+            if(outcome!=EffectOutcome.Applied) throw new EngineRequestException(n.Cause,(TextArg.Path,n.Path));
+        },ct,preempt:drive);
+    }
     // Accept the drive the pair now reads only when the Dropbox root is unchanged, then re-admit the member on it.
     private async Task ResolveDriveChangeAsync(string pairId,PairConfig p,Notice n,ResolutionChoice choice,CancellationToken ct)
     {
@@ -339,5 +348,5 @@ public sealed class Host(Func<bool,CancellationToken,Task<IStore?>> openStore,
     public Task<string> ConnectAsync(CancellationToken ct) => connect(ct);
     /// <summary>Pause affected pairs before disconnecting; leave files and bindings intact.</summary>
     public Task DisconnectAsync(string connectionId,CancellationToken ct) => Command(async () =>
-    { var affected=members.Values.Where(m=>m.Pair.ConnectionId==connectionId).ToArray(); foreach(var m in affected) paused[m.Pair.PairId]=0; await Task.WhenAll(affected.Select(async m=>{ await HostLifecycle.Drain(m); await Life.Membership(m,false,ct); m.Local=null!; m.Dropbox=null!; m.Admitted=false; })); await disconnect(connectionId,ct); },ct);
+    { var affected=members.Values.Where(m=>m.Pair.ConnectionId==connectionId).ToArray(); foreach(var m in affected) paused[m.Pair.PairId]=0; await Task.WhenAll(affected.Select(async m=>{ await HostLifecycle.Drain(m); await Life.Membership(m,false,ct); m.Local=null!; m.Dropbox=null!; m.Admitted=false; })); await disconnect(connectionId,ct); },ct,preempt:true);
 }

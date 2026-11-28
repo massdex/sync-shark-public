@@ -86,7 +86,7 @@ internal sealed class HostPairs(Host host)
                 if(host.Stopped.IsCancellationRequested || !ReferenceEquals(before,host.PublishedPairs)) throw new EngineRequestException(TextKey.PairChangedDuringRequest);
                 if(!await commit()) return;
                 lock(host.Members) {host.PublishedPairs=pairs; foreach(var outer in parents) outer.Paths=new(outer.Pair,pairs,outer.Type,host.Settings.DefaultIgnoreRules);}
-            },ct);
+            },ct,preempt:true);
         }
     }
     private static string? Under(PairConfig parent,PairConfig child,Side side) => side == Side.Local ? PathNames.RelativeUnderLocalRoot(parent.LocalRoot,child.LocalRoot) :
@@ -126,7 +126,7 @@ internal sealed class HostPairs(Host host)
                     }
                 } else {Interlocked.Decrement(ref m.Closing);if(!host.Stopped.IsCancellationRequested && !host.IsPaused(pairId)) host.Life.Launch(m,all);}
             }
-        },ct); return cause;
+        },ct,preempt:true); return cause;
     }
     internal async Task<Scope> Mapped(PairConfig pair,Side side,string path,CancellationToken ct)
     {
