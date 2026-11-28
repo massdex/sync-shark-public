@@ -65,15 +65,16 @@ public static class ItemSyncChecks
             await queue.RetryHeldAsync(new("moved/child","moved/child"),ct);
             await first; await second;
             Check.Require(await store.CursorAsync(pair.PairId,ct)=="parent-gone" && !pc.Items.ContainsKey("moved/child"),"An ancestor tombstone did not settle the departed child");
-            // pend-133: a reset can drop the tombstone; a later report of another id at the same name still proves the arrival left.
-            var old=arrival with {Path="reused",Id="old-id",Observed=ItemChecks.File(Side.Dropbox,"reused",7,"old-id")};
-            var held=Page(new([old],"old",null));
-            Check.Require(!held.IsCompleted,"An unbound arrival without departure evidence was not retained");
-            var successor=ItemChecks.File(Side.Dropbox,"reused",8,"new-id"); db.Seed(successor,[8]);
-            var next=Page(new([old with {Id=successor.Id,Observed=successor}],"reused",null));
-            await queue.RetryHeldAsync(new("reused","reused"),ct);
-            await held; await next;
-            Check.Require(await store.CursorAsync(pair.PairId,ct)=="reused" && pc.Items["reused"].Bytes.SequenceEqual(new byte[]{8}),"A later report of another id at the name did not settle the departed arrival");
+            // A reset drops the child's departure; its owed Repair takes the vanished arrival over, so a replacement parent advances the new cursor.
+            var orphan=arrival with {Path="replaced/child",Id="orphan-id",Observed=ItemChecks.File(Side.Dropbox,"replaced/child",7,"orphan-id")};
+            var held=Page(new([orphan],"orphan",null));
+            Check.Require(queue.Held(new(orphan.Path,orphan.Path)).Any(c=>c.Id==orphan.Id),"An unbound arrival without departure evidence was not retained");
+            await Page(new([],"fresh",null){ContinuityLost=true});
+            Check.Require(!queue.Held(new(orphan.Path,orphan.Path)).Any(),"The reset left the vanished arrival holding its queue slot");
+            await held;
+            var parent=ItemChecks.File(Side.Dropbox,"replaced",0,"parent-id",true); db.Seed(parent,[]);
+            await Page(new([new(Side.Dropbox,ChangeKind.Changed,parent.Path,null,parent.Id,parent,false,false)],"replaced",null));
+            Check.Require(await store.CursorAsync(pair.PairId,ct)=="replaced" && pc.Items.ContainsKey("replaced") && !pc.Items.ContainsKey(orphan.Path),"A replacement parent waited behind the vanished arrival or the new cursor did not advance");
         },"Departed unbound Dropbox arrival");
     }
 

@@ -184,8 +184,8 @@ public static class ItemSync
         if(member!=null && incoming?.Id!=member.Id) return (false,null!,null,false,null);
         if(!selectedRemoval && change.Id is {Length:>0} expected && incoming?.Id!=expected)
         {
-            // Without a binding or an occupant, a missing feed identity can still become visible, unless a later tombstone at its name or an ancestor says it left.
-            if(incoming==null && saved==null && change is {Side:Side.Dropbox,Kind:ChangeKind.Changed} && !Departed(heldInput,endpoints.LocalPath,path,expected)) Retain(key,failed);
+            // Without a binding or an occupant, a missing feed identity can still become visible, unless a later tombstone at its name or an ancestor says it left; a Dropbox reset releases it (WorkQueue.Obsolete).
+            if(incoming==null && saved==null && change is {Side:Side.Dropbox,Kind:ChangeKind.Changed} && !Departed(heldInput,endpoints.LocalPath,path)) Retain(key,failed);
             return (true,null!,null,false,null);
         }
         bool Matches(Notice n) => n.Subject.Items.Any(i=>i.Id==(i.Side==Side.Local?pc:db)?.Id);
@@ -195,14 +195,12 @@ public static class ItemSync
         return (null,new Row(key,pc,db,saved,[],null,context){ObservationPath=path},successor,safeSave,historical);
     }
 
-    // Held input is the not-yet-started acquired reports in receipt order, so a tombstone there arrived after this arrival;
-    // so did a report of another id at its own name, which a reset cannot drop the way it drops the tombstone.
-    private static bool Departed(Func<Scope,IEnumerable<Change>>? heldInput,string localPath,string path,string expected)
+    // Held input is the not-yet-started acquired reports in receipt order, so a tombstone there arrived after this arrival.
+    private static bool Departed(Func<Scope,IEnumerable<Change>>? heldInput,string localPath,string path)
     {
         if(heldInput==null) return false;
         for(var at=path; at.Length!=0; at=PathNames.Parent(at))
-            if(heldInput(new Scope(localPath,at)).Any(c=>c is {Side:Side.Dropbox,Path:{} gone} && PathNames.Same(gone,at) &&
-                (c.Kind==ChangeKind.Deleted || at==path && c is {Kind:ChangeKind.Changed,Id:{Length:>0} other} && other!=expected))) return true;
+            if(heldInput(new Scope(localPath,at)).Any(c=>c is {Side:Side.Dropbox,Kind:ChangeKind.Deleted,Path:{} gone} && PathNames.Same(gone,at))) return true;
         return false;
     }
 

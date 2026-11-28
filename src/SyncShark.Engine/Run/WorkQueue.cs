@@ -38,10 +38,13 @@ public sealed class WorkQueue
             // A Dropbox reset replaces the base, so a held pre-reset page cannot publish; a Local one may not replace it.
             lock(gate){gap[index]=true;resetAt[index]=++graph.Order;if(source==Side.Dropbox) prefix[index]=Task.CompletedTask;}
             await Monitor.ObserveAsync(pair,source,reset,store,ct);
+            lock(gate) foreach(var held in graph.HeldByKey.Values.SelectMany(h=>h).Distinct().Where(i=>i.Failed && !i.Started && Obsolete(i)).ToArray()) Release(held);
         }
         finally {publish.Release();}
         WakeOwedRepair?.Invoke(source==Side.Local ? reset.Position : null);
     }
+    // The reset's Repair debt, saved with its cursor (PairTable.ResetCursorAsync), owns every earlier Dropbox report: a parked one keeps no queue custody.
+    private bool Obsolete(WorkInput item) => item.Change?.Side==Side.Dropbox && item.Order<resetAt[(int)Side.Dropbox];
     internal async Task<JournalPosition?> RewindJournalAsync(JournalPosition wake,Func<Task> rewind,CancellationToken ct)
     {
         int source=(int)Side.Local;var publish=publishPosition[source];await publish.WaitAsync(ct);
@@ -323,7 +326,8 @@ public sealed class WorkQueue
                 ReversePublications(item);
                 // A successor in the same acquired page may sit behind another tail when this input first fails.
                 foreach(var key in item.Keys.SelectMany(graph.Matches)) if(graph.ByKey[key].Last!.Value is {Publication:false} last) item.LastOverlap=Math.Max(item.LastOverlap,last.Order);
-                item.Failed=true; item.Started=false; item.Retry=apply; item.Floor=u.Floor?.Invoke(item.Refusals==int.MaxValue ? item.Refusals : item.Refusals++); graph.Hold(item); item.Changed?.TrySetResult(); }
+                item.Failed=true; item.Started=false; item.Retry=apply; item.Floor=u.Floor?.Invoke(item.Refusals==int.MaxValue ? item.Refusals : item.Refusals++); graph.Hold(item); item.Changed?.TrySetResult();
+                if(Obsolete(item)) Release(item); }
             // Replaying this input after indexing lets its callback observe proof received while it ran.
             try
             {
@@ -366,6 +370,7 @@ public sealed class WorkQueue
                     item.Floor=u.Floor?.Invoke(item.Refusals==int.MaxValue ? item.Refusals : item.Refusals++); // a refusal: the page frame retries at the floor's end; the count saturates
                     ReversePublications(item);
                     item.Started=false; item.Changed?.TrySetResult();
+                    if(Obsolete(item)) {Release(item); return;}
                     if(item.LastOverlap<=through) return;
                     if(observed==null) {item.Floor??=Task.CompletedTask; return;} // news reached another caller's attempt: the page frame, which outlives that caller, owns the rerun as it owns a due floor
                     through=item.LastOverlap;
