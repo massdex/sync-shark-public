@@ -1117,7 +1117,8 @@ public static class FolderDeleteChecks
         if(arm=="pre-send") pc.RecycleRefusals[root.Path]=new ItemFailedException(root.Path,TextKey.FailLocalInUse,null); // refused before arming
         pc.Seed(fresh,[3]);pc.Seed(ignored,[4]);pc.Seed(sibling with {ContentHash=""},[6]);
         var saved=SyncedEntries.From(root,root with {Id="gone"});await store.CommitAsync(pair.PairId,null,saved,null,null,default);
-        var child=SyncedEntries.From(synced,synced with {Id="gone-c",Path=arm=="mapped-ignore"?"p/cdb":synced.Path}); // mapped-ignore: the Dropbox name is ignoredawait store.CommitAsync(pair.PairId,null,child,null,null,default);
+        var child=SyncedEntries.From(synced,synced with {Id="gone-c",Path=arm=="mapped-ignore"?"p/cdb":synced.Path}); // mapped-ignore: the Dropbox name is ignored
+        await store.CommitAsync(pair.PairId,null,child,null,null,default);
         await store.CommitAsync(pair.PairId,null,SyncedEntries.From(ignoredOld,ignoredOld with {Id="gone-s"}),null,null,default);await store.CommitAsync(pair.PairId,null,SyncedEntries.From(sibSynced,sibSynced with {Id="gone-d"}),null,null,default);
         int receiptReads=0;bool lookupFault=false;
         async IAsyncEnumerable<Listed> Faulty(){await Task.CompletedTask;receiptReads++;throw new ItemFailedException("p/bad",TextKey.RecycleUnchecked,null);
