@@ -124,7 +124,7 @@ public sealed class Store : IStore
     public Task SaveCursorAsync(string pairId, string cursor, CancellationToken ct) => Locked(() => pairs.SaveCursorAsync(Connection, pairId, cursor, ct), ct);
     /// <summary>Save the settled change cursor and append its page's deleted names in the same transaction.</summary>
     public Task SaveCursorAsync(string pairId, string cursor, IReadOnlyList<string> deletedKeys, CancellationToken ct) => Locked(() => pairs.SaveCursorAsync(Connection, pairId, cursor, deletedKeys, ct), ct);
-    /// <summary>Append deleted names to the saved deleted-name history without moving any cursor.</summary>
+    /// <summary>Append deleted names to the saved deleted-name history without moving any cursor; a name only selects a history check.</summary>
     public Task AppendDeletedAsync(string pairId, IReadOnlyList<string> deletedKeys, CancellationToken ct) => Locked(() => pairs.SaveCursorAsync(Connection, pairId, null, deletedKeys, ct), ct);
     /// <summary>Advance the Repair revision with its reason.</summary>
     public Task<long> OweRepairAsync(string pairId, Side side, string reason, CancellationToken ct) => Locked(() => pairs.OweRepairAsync(Connection, pairId, side, reason, ct), ct);

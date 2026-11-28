@@ -423,7 +423,8 @@ public static class RepairChecks
     // A first-run rerun after the history was published still sees a Dropbox deletion the feed never admitted, and moves no cursor.
     public static Task FirstRunRerunReadsUnadmittedDeletionAsync() => WithRepairStore(async (store,pair,ct)=>
     {
-        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        // A measured Dropbox clock, so the deletion can be proved later than the PC edit; without one the edit wins and the file is uploaded.
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox){ClockOffset=(TimeSpan.Zero,TimeSpan.Zero)}; var paths=new PathScope(pair,[pair],DriveType.Fixed);
         var gone=ItemChecks.File(Side.Local,"gone",1,"gone"); pc.Seed(gone,[1]);
         await store.SaveCursorAsync(pair.PairId,"feed",ct); var scan=ResourceNames.NewScanToken();
         static async IAsyncEnumerable<Listed> Empty() { await Task.CompletedTask; yield break; }

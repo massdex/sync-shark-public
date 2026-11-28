@@ -862,7 +862,7 @@ public static class CheckRegistry
             new("A02 create file", () => Scenarios.ItemChecks.ChangeAsync(false, 3, null, Side.Local, 3)),
             new("A02 create empty folder", () => Scenarios.ItemChecks.ChangeAsync(false, null, 1, Side.Dropbox, 1, folder: true)),
             new("A112 first-run live save: newest wins, no conflict copy", () => Scenarios.ItemChecks.ChangeAsync(false, 3, 1, Side.Local, 3)),
-            new("A112 first-run live save: the pair's side policy wins", () => Scenarios.ItemChecks.ChangeAsync(false, 3, 1, Side.Local, 1, policy: FirstRunPolicy.DropboxWins)),
+            new("A112 first-run live save: the pair's side policy wins", () => Scenarios.ItemChecks.ChangeAsync(false, 1, 3, Side.Dropbox, 1, policy: FirstRunPolicy.LocalWins)),
             new("A05 pc edit", () => Scenarios.ItemChecks.ChangeAsync(true, 2, 1, Side.Local, 2)),
             new("A05 cloud edit", () => Scenarios.ItemChecks.ChangeAsync(true, 1, 3, Side.Dropbox, 3)),
             new("A07 same edits", () => Scenarios.ItemChecks.ChangeAsync(true, 4, 4, Side.Local, 4)),

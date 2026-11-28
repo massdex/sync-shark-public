@@ -122,8 +122,8 @@ public static class ItemChecks
         Check.Require(store.Records.Count == (expected.HasValue ? 1 : 0), "Record count");
         if (expected.HasValue) Check.Require(store.Records.Values.Single() == SyncedEntries.From(local.Items[path].Entry,remote.Items[path].Entry), "Stale saved binding");
         Check.Require(store.OpenNotices.Select(n => n.Cause).SequenceEqual(notice.HasValue ? new[]{notice.Value} : Array.Empty<TextKey>()), "Wrong notices");
-        if (!baseline && pc is { } edited && cloud is { } kept && expected == kept && edited != kept)
-            Check.Require(local.History.Any(v => v.Entry.Path == path && v.Bytes.SequenceEqual(new[]{edited})), "Replaced first-run PC version not recoverable");
+        if (!baseline && pc.HasValue && cloud.HasValue && (source == Side.Local ? pc : cloud) is { } edited && expected != edited)
+            Check.Require(from.History.Any(v => v.Entry.Path == path && v.Bytes.SequenceEqual(new[]{edited})), "Replaced first-run live edit not recoverable");
         if (baseline && expected != 1 && (pc == 1 || cloud == 1))
             Check.Require((pc == 1 ? local : remote).History.Any(v => v.Entry.Path == path && (folder || v.Bytes.SequenceEqual(new byte[]{1}))), "Displaced version not recoverable");
     }
