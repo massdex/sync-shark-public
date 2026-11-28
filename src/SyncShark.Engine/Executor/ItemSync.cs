@@ -363,12 +363,6 @@ public static class ItemSync
         return change.Usn is {} usn && saved.LocalPublished is {} boundary && change.JournalId==boundary.JournalId && usn<=boundary.NextUsn && (e.IsFolder || e.Size==saved.LocalSize && e.Modified.UtcTicks==saved.LocalModifiedTicks);
     }
 
-    public static async Task<string> CounterpartAsync(PairConfig pair,Side side,string path,IStore store,CancellationToken ct)
-    {
-        var other=PathNames.Other(side);
-        foreach(var parent in PathNames.Ancestors(path))
-            if (await store.FindAsync(pair.PairId,side,PathNames.KeyFor(side,parent),ct) is {} binding)
-                return PathNames.Child(binding.PathOn(other),PathNames.SpellingOn(other,path[(parent.Length+1)..]));
-        return PathNames.SpellingOn(other,path);
-    }
+    public static Task<string> CounterpartAsync(PairConfig pair,Side side,string path,IStore store,CancellationToken ct) =>
+        PathNames.CounterpartAsync(pair.PairId,side,path,store,ct);
 }

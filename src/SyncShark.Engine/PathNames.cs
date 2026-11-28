@@ -145,6 +145,17 @@ public static class PathNames
         return Child(saved?.PathOn(to) ?? MappedDestination(to, parent, state, readSaved), SpellingOn(to, name));
     }
 
+    /// <summary>The other side's path for a saved or unbound item: under its nearest bound parent, else the same spelling at the root.
+    /// The one mapping the reader and the executor share, so a cross-mapped ancestor maps the same everywhere.</summary>
+    public static async Task<string> CounterpartAsync(string pairId, Side side, string path, IStore store, CancellationToken ct)
+    {
+        var other = Other(side);
+        foreach (var parent in Ancestors(path))
+            if (await store.FindAsync(pairId, side, KeyFor(side, parent), ct) is { } binding)
+                return Child(binding.PathOn(other), SpellingOn(other, path[(parent.Length + 1)..]));
+        return SpellingOn(other, path);
+    }
+
     /// <summary>The non-root folders strictly above a relative path, deepest first.</summary>
     public static IEnumerable<string> Ancestors(string path)
     {

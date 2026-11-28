@@ -78,7 +78,7 @@ internal sealed class JournalProjection
             { await store.OweScopeAsync(pair.PairId,new(at.LocalPath,at.DropboxPath),ct).ConfigureAwait(false); return; }
         foreach(var end in ends)
             await store.OweScopeAsync(pair.PairId,await Saved(end).ConfigureAwait(false) is { } at ? new(at.LocalPath,at.DropboxPath) :
-                new(end,await Executor.ItemSync.CounterpartAsync(pair,Side.Local,end,store,ct).ConfigureAwait(false)),ct).ConfigureAwait(false);
+                new(end,await PathNames.CounterpartAsync(pair.PairId,Side.Local,end,store,ct).ConfigureAwait(false)),ct).ConfigureAwait(false);
         Task<SyncedEntry?> Saved(string path) => store.FindAsync(pair.PairId,Side.Local,PathNames.KeyFor(Side.Local,path),ct);
     }
 
