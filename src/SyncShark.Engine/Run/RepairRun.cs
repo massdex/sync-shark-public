@@ -151,8 +151,9 @@ internal sealed class RepairRun
             // Descendant listings omit the hop's own root; its caller owns that binding (Record, Relink or meeting).
             if(physicalHop is {} owner && raw.Local==null && raw.Dropbox==null && (owner.Binding is {} binding ? raw.Synced==binding : raw.Synced==null && PathNames.Same(Row.Path(raw),selected.DropboxPath))) continue;
             await FinishFolders(raw.Key);
-            // Every listed child counts toward its first-run folder's content, an in-sync bound one included (its folder is kept).
-            var parent=NearestPending(raw.Key);
+            // A listed child counts toward its first-run folder's content, an in-sync bound one included (its folder is kept). Only while a
+            // mark is open, so the uncovered hot path skips the lookup and its capture.
+            var parent=folders.Count!=0 ? NearestPending(raw.Key) : null;
             if(parent!=null && raw.Local is {} child)
             {
                 if(child.Skip==nameof(TextKey.SkipUnreadable)) parent.Unreadable=TextKey.ReadLocalFailed;

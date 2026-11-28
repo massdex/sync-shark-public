@@ -41,8 +41,6 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
             if(!userSelected && deleting==Side.Dropbox && n.Cause==TextKey.ReadDropboxFailed) return new(RemovalOutcome.Retained,folder,TextKey.ReadLocalFailed); // no automatic Dropbox folder delete over an unread Dropbox file; the returned cause is the unreadable-content one the row settles on
             if(n.Cause==TextKey.InfoLinks || n.Subject.Move!=null || n.Kind==NoticeKind.PutBack)
                 foreach(var item in n.Subject.Items) await Protect(item.Side,item.Path);
-            // An unconfirmed Dropbox move may have landed at either end or at its case hop; its members are only the pre-send candidates.
-            if(n.Subject.Move is {} move) foreach(var end in new[]{move.Source,move.Destination,move.Intermediate}.OfType<string>()) await Protect(Side.Dropbox,end);
         }
         if(!userSelected && binding!=null && !pair.Exclusions.Any(ex=>!ex.Keep && ex.Side==deleting && PathNames.Same(ex.Path,folder.Path)) && await peer.ReadOneAsync(binding.PathOn(peer.Side),ct) is {IsFolder:true} reused && origin is ActionKind.DeleteLocal or ActionKind.DeleteDropbox)
         {
