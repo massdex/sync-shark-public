@@ -428,10 +428,20 @@ public static class FolderChecks
             await Repair.RunAsync(run.Pair, ItemChecks.Settings, _ => { }, run.Paths, run.Queue, run.Pc, run.Db, run.Store, null, null, budget.Token);
         }
         else await RepairAsync(run);
-        Check.Require(folderAdapter.Items["item"].Entry.IsFolder && folderAdapter.Items.ContainsKey("item/child"), "The protected target folder or its child was replaced");
-        Check.Require(folderAdapter.History.Count == 0, "Protected descendants were removed");
-        Check.Require(run.Store.Records.Values.Single().IsFolder, "The folder binding was replaced");
-        Check.Require(run.Store.OpenNotices.Any(n => n.Kind == NoticeKind.Failure), "The retained replacement raised no failure notice");
+        if (folderSide == Side.Dropbox && childSkip != null)
+        {
+            // A Dropbox-side replacement over a skipped or unreadable child now removes the folder at once; the child's version is kept in history.
+            Check.Require(folderAdapter.Items.TryGetValue("item", out var replaced) && !replaced.Entry.IsFolder && !folderAdapter.Items.ContainsKey("item/child") &&
+                folderAdapter.History.Any(h => h.Entry.Path == "item/child"), "A Dropbox-side replacement did not delete the folder at once with the child's version kept");
+            Check.Require(!run.Store.Records.Values.Single().IsFolder, "The folder binding was not replaced by the file");
+        }
+        else
+        {
+            Check.Require(folderAdapter.Items["item"].Entry.IsFolder && folderAdapter.Items.ContainsKey("item/child"), "The protected target folder or its child was replaced");
+            Check.Require(folderAdapter.History.Count == 0, "Protected descendants were removed");
+            Check.Require(run.Store.Records.Values.Single().IsFolder, "The folder binding was replaced");
+            Check.Require(run.Store.OpenNotices.Any(n => n.Kind == NoticeKind.Failure), "The retained replacement raised no failure notice");
+        }
     }
 
     public static Task A08ProtectedExclusionPcAsync() => ReplacementRetainedAsync(Side.Local,

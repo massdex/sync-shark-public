@@ -456,8 +456,8 @@ public static class ItemSyncChecks
         var child=ItemChecks.File(Side.Local,"dir/item",2,"child");pc.Seed(child,[2]);
         var held=new Change(Side.Local,ChangeKind.Changed,child.Path,null,child.Id,child,true,false);
         var ack=false; held=held with {ConsumeHeld=()=>{Check.Require(pc.Items[child.Path].Bytes.SequenceEqual(new byte[]{2}) && db.Items[child.Path].Bytes.SequenceEqual(new byte[]{2}),"Held child acknowledged before recovery");ack=true;}};
-        var queue=new global::Massdex.SyncShark.Engine.Run.WorkQueue();var projected=new List<Change>();
-        await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,new Change(Side.Dropbox,ChangeKind.Deleted,cloudDir.Path,null,null,null,false,false),pc,db,store,ItemChecks.Population(pair,paths,pc,db,store),ItemChecks.Hop(pair,paths,queue,pc,db,store),default,_=>projected,coversThrough:RemovalCoverage(pc,db,Side.Local,directory,projected,[held]));
+        var queue=new global::Massdex.SyncShark.Engine.Run.WorkQueue();
+        await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,new Change(Side.Dropbox,ChangeKind.Deleted,cloudDir.Path,null,null,null,false,false),pc,db,store,ItemChecks.Population(pair,paths,pc,db,store),ItemChecks.Hop(pair,paths,queue,pc,db,store),default,_=>[held]);
         Check.Require(ack && pc.History.Any(h=>h.Entry.Id==directory.Id) && db.Items[cloudDir.Path].Entry.Id=="new-folder" && db.Requests[nameof(ISide.DeleteAsync)]==remoteDeletes,"Old parent or its successor was mistaken for the other identity");
     }
 

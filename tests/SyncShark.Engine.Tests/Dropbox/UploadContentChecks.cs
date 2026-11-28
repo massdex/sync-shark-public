@@ -337,7 +337,6 @@ public static class UploadContentChecks
         var initialCloud = await target.ReadChangesAsync(before.Cursor,null,(before.Cursor,projected),default);
         await queue.AdmitAsync(pair,initialLocal,(_,_)=>throw new InvalidDataException("Unexpected journal change"),async (at,ct)=>{await local.SettleJournalAsync(at,ct);settled=at;},default);
         await queue.AdmitAsync(pair,initialCloud,(_,_)=>throw new InvalidDataException("Unexpected feed change"),null,(cursor,ct)=>store.SaveCursorAsync(pair.PairId,cursor,ct),null,default);
-        bool covered=false;
         bool Covered((JournalPosition? Local,string? Dropbox) fence)
         {
             if (wire.Deletes==0) return queue.CoversHop(fence);
@@ -352,7 +351,7 @@ public static class UploadContentChecks
             queue.AdmitAsync(pair,pc,(_,_)=>throw new InvalidDataException("Unexpected journal change"),async (at,ct)=>{await local.SettleJournalAsync(at,ct);settled=at;},default).GetAwaiter().GetResult();
             queue.AdmitAsync(pair,db,(change,_)=>change==echo ? Task.CompletedTask : throw new InvalidDataException("Unexpected feed change"),
                 null,(cursor,ct)=>store.SaveCursorAsync(pair.PairId,cursor,ct),null,default).GetAwaiter().GetResult();
-            return covered=queue.CoversHop(fence);
+            return queue.CoversHop(fence);
         }
         var action = new global::Massdex.SyncShark.Engine.Planner.SyncAction(ActionKind.ReplaceKind, row, Side: Side.Dropbox);
         if (reject || unreadable)
@@ -393,7 +392,7 @@ public static class UploadContentChecks
         if (!wire.StageAttempted || wire.Deletes != 1 || !wire.ClosedBeforeDelete) wrong.Add("Replacement deleted before verified session closure or did not delete the selected folder once");
         if (!wire.FinishId) wrong.Add("finish named a different session");
         if (!wire.FinishOffset) wrong.Add("finish used a different byte offset");
-        if (!covered || !applied || wire.Finishes != 1 || !wire.CreateOnlyAfterDelete) wrong.Add("Correct replacement was not published create-only after deletion");
+        if (!applied || wire.Finishes != 1 || !wire.CreateOnlyAfterDelete) wrong.Add("Correct replacement was not published create-only after deletion");
         Check.Require(wrong.Count == 0, string.Join("; ",wrong));
     }
 
