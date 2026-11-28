@@ -82,8 +82,8 @@ public static class AutoSync
             }
         }
     }
-    // A fault that restarted the whole pair: a PC journal fault, or a decided Dropbox server refusal. Only its own source backs off.
-    private static bool Lasting(Side source,Exception error) => source==Side.Local ? error is Local.JournalSourceException :
+    // A fault that restarted the whole pair: a PC journal fault (the Local feed surfaces it as an IOException), or a decided Dropbox server refusal. Only its own source backs off.
+    private static bool Lasting(Side source,Exception error) => source==Side.Local ? error is IOException :
         error is ItemFailedException {Disposition:FailureDisposition.Permanent,InnerException:HttpRequestException {StatusCode:>=System.Net.HttpStatusCode.InternalServerError}};
 
     /// <summary>The logged wait of a source or pair retry: the scheduled delay, the failure, and Dropbox's reply when it sent one.</summary>
