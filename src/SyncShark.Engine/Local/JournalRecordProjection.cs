@@ -155,7 +155,7 @@ internal sealed class JournalRecordProjection
     }
 
     // The branch and the lookup error's type and code, for the uncertain record's run-log line.
-    private static string Failure(string branch,Exception error) => branch+" "+error.GetType().Name+" 0x"+error.HResult.ToString("X8",System.Globalization.CultureInfo.InvariantCulture);
+    private static string Failure(string branch,Exception error) => branch+" "+error.GetType().Name+" 0x"+((error as System.ComponentModel.Win32Exception)?.NativeErrorCode ?? error.HResult).ToString("X8",System.Globalization.CultureInfo.InvariantCulture);
 
     private void RecoveryEvidence(bool absent,bool incomplete)
     {
