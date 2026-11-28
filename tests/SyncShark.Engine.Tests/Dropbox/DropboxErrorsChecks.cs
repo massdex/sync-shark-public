@@ -109,6 +109,7 @@ public static class DropboxErrorsChecks
         SingleRefusals(errors);
         UnknownWrites(errors, writeDispatched, writeNoEffect, writeTransient);
         TransientAndContention(errors, readTransient, readPreDispatchTransient, readPermanent, writeDispatched);
+        AuthRefusal(errors, readPermanent);
         BatchMembers(errors);
         RoundThree(errors, writeDispatched);
         SafeFact();
@@ -448,6 +449,29 @@ public static class DropboxErrorsChecks
             "A transient read that failed before dispatch is still temporary");
         Check.Require(errors.Classify(HttpStatusCode.InternalServerError, default, DropboxProtocol.GetMetadata, false,
                 readPermanent).Disposition == FailureDisposition.Permanent, "A decided 500 read stays a failure");
+    }
+
+    // A read 401 waits only for a token the refresh owner can replace; a missing-scope or per-call 401 stays a
+    // permanent per-file refusal. Uses literal error tags so the check compiles and runs against the base build.
+    private static void AuthRefusal(DropboxErrors errors, DropboxErrors.RequestEvidence read)
+    {
+        foreach (var tag in new[] { "expired_access_token", "invalid_access_token" })
+        {
+            var recoverable = errors.Classify(HttpStatusCode.Unauthorized, Reply(tag + "/", Union(tag)),
+                DropboxProtocol.GetMetadata, false, read);
+            Check.Require(recoverable.Disposition == FailureDisposition.TemporaryNoEffect &&
+                recoverable.Cause == TextKey.RootDropboxAccessUnavailable && recoverable.ProvenNoEffect,
+                $"A read 401 carrying {tag} did not wait for the token refresh");
+        }
+        var actionable = errors.Classify(HttpStatusCode.Unauthorized, Reply("missing_scope/", Union("missing_scope")),
+            DropboxProtocol.GetMetadata, false, read);
+        Check.Require(actionable.Disposition == FailureDisposition.Permanent && actionable.Cause == TextKey.DropboxRefused,
+            "A missing-scope read 401 stopped being the permanent per-file refusal");
+        var summary = errors.Classify(HttpStatusCode.Unauthorized, SummaryOnly("expired_access_token/"),
+            DropboxProtocol.GetMetadata, false, read);
+        Check.Require(summary.Disposition == FailureDisposition.TemporaryNoEffect &&
+            summary.Cause == TextKey.RootDropboxAccessUnavailable,
+            "A summary-only expired-token 401 did not wait for the token refresh");
     }
 
     private static void BatchMembers(DropboxErrors errors)

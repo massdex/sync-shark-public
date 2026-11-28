@@ -100,6 +100,8 @@ internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<Rena
         }
         catch(ItemFailedException failure) when(!ChangedUnderneathException.RootLost(run.pair,failure))
         {
+            // An account-wide auth refusal is the pair's wait, never this row's notice: the run's own wait owns it.
+            if(failure is {Disposition:FailureDisposition.TemporaryNoEffect, Cause:TextKey.RootDropboxAccessUnavailable}) throw;
             var error=this.error=failure;
             if(error.Disposition==FailureDisposition.TemporaryNoEffect)
             { // Honour a positive provider wait in full; none given waits the adopted schedule's first step

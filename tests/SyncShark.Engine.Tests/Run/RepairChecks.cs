@@ -956,6 +956,28 @@ public static class RepairChecks
             Check.Require(n.Kind!=NoticeKind.Failure || !PathNames.Same(n.Path,"range/a"),"A throttled write settled by its in-place retry kept a failure notice");
     });
 
+    /// <summary>A transient account-wide auth refusal in a Repair row is the run's wait, never a per-row Failure notice.</summary>
+    public static Task AuthWaitNoRowFailureAsync() => WithRepairStore(async (store,pair,ct)=>
+    {
+        pair=pair with {Roots=ItemChecks.SavedRoots};
+        var pc=Rooted(new FakeSide(Side.Local),pair); var db=Rooted(new FakeSide(Side.Dropbox),pair);
+        await store.SavePairAsync(pair,ct); await store.FinishRepairAsync(pair.PairId,(0,0),"{}",ct);
+        const string path="cloud-auth"; db.Seed(ItemChecks.File(Side.Dropbox,path,1,"c1"),[1]);
+        await store.SavePositionAsync("1",new JournalPosition(7,24),ct); await store.SaveCursorAsync(pair.PairId,"current",ct);
+        var paths=new PathScope(pair,[pair],DriveType.Fixed); var queue=new WorkQueue();
+        // The listing succeeds, then the per-item download read carries the classified auth refusal.
+        var remote=AutoSyncChecks.Observation.Wrap<ISide>((m,args)=>
+            m.Name==nameof(ISide.OpenReadAsync) && args[0] is Entry {Path:path}
+                ? Task.FromException<System.IO.Stream>(new ItemFailedException(path,TextKey.RootDropboxAccessUnavailable,null){Disposition=FailureDisposition.TemporaryNoEffect})
+                : AutoSyncChecks.Observation.Forward(db,m,args));
+        var waited=false;
+        try { await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,remote,store,null,null,ct,caughtUp:true); }
+        catch(ItemFailedException e) when(e is {Cause:TextKey.RootDropboxAccessUnavailable,Disposition:FailureDisposition.TemporaryNoEffect}) { waited=true; }
+        Check.Require(waited,"A transient auth refusal in a Repair row did not reach the run's own wait");
+        await foreach(var n in store.NoticesAsync(pair.PairId,ct))
+            Check.Require(!(n.Kind==NoticeKind.Failure && PathNames.Same(n.Path,path)),$"A transient auth wait wrote a per-row failure notice ({n.Cause})");
+    });
+
     /// <summary>A write may have landed before the source error arrived. Its queued retry must compare, not publish twice.</summary>
     public static Task SelectedStreamRaceAsync() => WithRepairStore(async (store,pair,ct)=>
     {
@@ -1158,6 +1180,29 @@ public static class RepairChecks
         pc.Seed(child,[1]);
         await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,null,null,ct);
         Check.Require(await Raised("P/private")==0,"The missing-kept-child notice stayed after the item came back");
+    });
+
+    /// <summary>The KEEP advisory is raised only when absence holds across the confirming second read.</summary>
+    public static Task KeepRuleSecondReadAsync() => WithRepairStore(async (store,pair,ct)=>
+    {
+        pair=pair with {Exclusions=[new(Side.Local,"kept",true)]}; await store.SavePairAsync(pair,ct);
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var kept=ItemChecks.File(Side.Local,"kept",1,"kept-id");
+        async Task<int> Count() { var n=0; await foreach(var x in store.NoticesAsync(pair.PairId,ct)) if(x.Cause==TextKey.KeepRuleItemMissing && x.Path=="kept") n++; return n; }
+        // One side: a miss, then a present read. No advisory is raised.
+        var seen=0;
+        var missedThenBack=AutoSyncChecks.Observation.Wrap<ISide>((m,args)=>
+            m.Name==nameof(ISide.ReadOneAsync) && (string?)args[0]=="kept"
+                ? Task.FromResult(seen++==0 ? null : (Entry?)kept)
+                : AutoSyncChecks.Observation.Forward(pc,m,args));
+        await Notices.CheckKeepRulesAsync(pair,missedThenBack,db,store,ct);
+        Check.Require(await Count()==0,"A single KEEP miss that the second read contradicts still raised an advisory");
+        // Absent on both reads: the advisory is raised.
+        var absent=AutoSyncChecks.Observation.Wrap<ISide>((m,args)=>
+            m.Name==nameof(ISide.ReadOneAsync) && (string?)args[0]=="kept"
+                ? Task.FromResult((Entry?)null)
+                : AutoSyncChecks.Observation.Forward(pc,m,args));
+        await Notices.CheckKeepRulesAsync(pair,absent,db,store,ct);
+        Check.Require(await Count()==1,"A KEEP item absent on both reads raised no advisory");
     });
 
     private static PairConfig Bound(PairConfig pair) => pair with {Roots=ItemChecks.SavedRoots};

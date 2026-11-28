@@ -37,7 +37,8 @@ public sealed class Notices
         expected.Kind == NoticeKind.PutBack || expected.Cause == TextKey.RecycleUnchecked ? Task.FromResult(false) : store.CloseNoticeAsync(pairId, expected, ct, free);
 
     /// <summary>A never-synced KEEP rule is a path rule only: when its item is gone from that path, raise one Failure asking
-    /// for an exclusion at the new place; close it when the item is back or the rule is gone. One probe per rule.</summary>
+    /// for an exclusion at the new place; close it when the item is back or the rule is gone. At most two probes for an
+    /// absent, unnotified rule.</summary>
     public static async Task CheckKeepRulesAsync(PairConfig pair, ISide local, ISide dropbox, IStore store, CancellationToken ct)
     {
         var open = new List<Notice>();
@@ -45,17 +46,19 @@ public sealed class Notices
         // A rule riding a synced ancestor's row (nonempty tail) never synced its own item either; probe it on its configured side.
         foreach (var rule in pair.Exclusions.Where(e => e.Keep && (e.KeptBy is null || e.KeptBy is { Tail.Length: > 0 } leg && e.Side == leg.Origin)))
         {
+            var side = rule.Side == Side.Local ? local : dropbox;
             var raised = open.Find(n => n.Subject.Incoming == rule.Side && PathNames.Same(n.Path, rule.Path));
             if (raised != null) open.Remove(raised);
             Entry? at;
-            try { at = await (rule.Side == Side.Local ? local : dropbox).ReadOneAsync(rule.Path, ct); }
+            try { at = await side.ReadOneAsync(rule.Path, ct); }
             catch (Exception e) when (e is ItemFailedException or IOException or ChangedUnderneathException) { continue; } // Unread is not absent.
             if (at != null && raised != null) await store.CloseNoticeAsync(pair.PairId, raised, ct);
             if (at == null && raised == null)
             {
-                // A single miss can be a move or a provider blip; tell the user only when a second read agrees.
-                try { at = await (rule.Side == Side.Local ? local : dropbox).ReadOneAsync(rule.Path, ct); }
-                catch (Exception e) when (e is ItemFailedException or IOException or ChangedUnderneathException) { continue; } // Unread is not absent.
+                // One same-side miss can be a move or a provider blip; a second observation is the only corroboration
+                // available, because a listing prunes at the kept name. Unread on either read is not absence.
+                try { at = await side.ReadOneAsync(rule.Path, ct); }
+                catch (Exception e) when (e is ItemFailedException or IOException or ChangedUnderneathException) { continue; }
                 if (at == null)
                     await store.SaveNoticeAsync(pair.PairId, new(0, NoticeKind.Failure, TextKey.KeepRuleItemMissing, rule.Path, new([], rule.Side), DateTimeOffset.UtcNow, false), ct);
             }

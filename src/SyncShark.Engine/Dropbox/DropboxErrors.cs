@@ -49,10 +49,11 @@ public sealed class DropboxErrors
     private static Classified Decode(HttpStatusCode status, JsonElement body, string route, bool expectedIsNull,
         RequestEvidence evidence, bool hasError, JsonElement failure, string stated, string? reason)
     {
-        // An account-wide auth refusal (HTTP 401) on a read is a temporary wait for the attempt owner, never a
-        // permanent per-file failure: a token gap would otherwise write one Failure notice per file.
-        var fallback = Unclassified(status == HttpStatusCode.Unauthorized && evidence.Read
-            ? evidence with { Transient = true } : evidence);
+        // A 401 on a read is the attempt owner's wait only when the access token can refresh; a missing-scope or
+        // per-call 401 stays the permanent per-file refusal, as before.
+        var fallback = status == HttpStatusCode.Unauthorized && evidence.Read && RefreshableAuth(failure, stated)
+            ? new Classified(TextKey.RootDropboxAccessUnavailable, FailureDisposition.TemporaryNoEffect, true)
+            : Unclassified(evidence);
         // A documented summary-only refusal: no error union and no tag; anything else proves nothing from its summary.
         var summary = hasError || body.ValueKind != JsonValueKind.Object || body.TryGetProperty(DropboxProtocol.Tag, out _) ? string.Empty : stated;
         // RateLimitError is an untagged struct. An unrelated tagged error may carry its own reason.
@@ -117,6 +118,11 @@ public sealed class DropboxErrors
         return new Classified(TextKey.DropboxRefused,
             evidence.Transient ? FailureDisposition.TemporaryNoEffect : FailureDisposition.Permanent, true);
     }
+
+    // A 401 is the attempt owner's wait only for a token the refresh owner can replace; every other 401 needs the user.
+    private static bool RefreshableAuth(JsonElement failure, string stated) =>
+        DropboxErrorCauses.UnionTag(failure) is DropboxProtocol.ExpiredAccessTag or DropboxProtocol.InvalidAccessTag ||
+        Prefixed(stated, DropboxProtocol.ExpiredAccessTag) || Prefixed(stated, DropboxProtocol.InvalidAccessTag);
 
     private static Classified Unproven() => new(TextKey.DropboxRefused, FailureDisposition.UnknownEffect, false);
 

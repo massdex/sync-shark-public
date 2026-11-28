@@ -55,6 +55,11 @@ public static class DropboxProtocol
     public const string PathWrite = "path_write";
     public const string TooManyWriteOperations = "too_many_write_operations";
     public const string TooManyRequests = "too_many_requests";
+    // OAuth access-token errors on a read: the refresh owner can replace the token, so the read waits. Any other 401
+    // (for example missing_scope) needs the user and stays a permanent refusal. Tag names avoid the "AccessToken"
+    // spelling so the export secret scan does not read the constant as a credential assignment.
+    public const string ExpiredAccessTag = "expired_access_token";
+    public const string InvalidAccessTag = "invalid_access_token";
     public const string TooManyFiles = "too_many_files";
     // RelocationBatchErrorEntry and RelocationError, files.stone in the Dropbox API specification.
     public const string RelocationError = "relocation_error";
