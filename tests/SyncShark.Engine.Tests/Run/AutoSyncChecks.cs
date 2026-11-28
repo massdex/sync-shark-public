@@ -298,12 +298,12 @@ public static class AutoSyncChecks
             else if(duringOriginal==false)
                 Check.Require(db.Mutations.Count(id=>id==target.Id)==1 && !db.Items.Values.Any(v=>v.Entry==target) && await store.PositionAsync("1",ct)==raw && tried.Task.IsCompletedSuccessfully && admitted.Task.IsCompletedSuccessfully && callbacks>=1,"A proof-admitted folder delete did not settle after indexing");
             else
-                Check.Require(db.Mutations.Count(id=>id==target.Id)==1 && !db.Items.Values.Any(v=>v.Entry==target) && db.History.Any(h=>h.Entry==target) && db.History.Any(h=>h.Entry.Id==child.Id && h.Bytes.SequenceEqual(new byte[]{7})) && await store.PositionAsync("1",ct)==raw && await store.FindAsync(pair.PairId,Side.Local,PathNames.Key(removed.Path),ct)==null,"Unproved PC folder delete parked; the journal position is held at the delete record");
+                Check.Require(db.Mutations.Count(id=>id==target.Id)==1 && !db.Items.Values.Any(v=>v.Entry==target) && !db.Items.ContainsKey(child.Path) && db.History.Any(h=>h.Entry==target) && db.History.Any(h=>h.Entry.Id==child.Id && h.Bytes.SequenceEqual(new byte[]{7})) && await store.PositionAsync("1",ct)==raw && await store.FindAsync(pair.PairId,Side.Local,PathNames.Key(removed.Path),ct)==null,"Unproved PC folder delete parked; the journal position is held at the delete record");
         }
         catch(OperationCanceledException e) when(ct.IsCancellationRequested)
         {
             var message=duringOriginal switch {
-                true=>db.Mutations.Contains(target.Id)?"Sent folder delete did not put back the held child edit":"Folder delete never sent",
+                true=>Volatile.Read(ref sent)>0?"Sent folder delete did not put back the held child edit":"Folder delete never sent",
                 false=>"Proof admitted after indexing did not wake the held removal",
                 _=>"Unproved PC folder delete parked; the journal position is held at the delete record"};
             throw new InvalidDataException(message,e);
