@@ -55,7 +55,7 @@ public static class WorkQueueChecks
         Check.Require(await queue.RetryHeldAsync(null,default),"Repair consumed or dropped the other owner's held input");
     }
 
-    // X is still running when Repair meets the unsent rename x->y. Repair goes first without waiting or declining, and the rename still waits for X (0040).
+    // X is still running when Repair meets the unsent rename x->y. Repair goes first without waiting or declining, and the rename still waits for X.
     public static async Task RepairLateParkedPrerequisiteAsync()
     {
         using var store=new InMemoryStateStore();
@@ -226,7 +226,7 @@ public static class WorkQueueChecks
         Check.Require(settled==new JournalPosition(1,7),"The follower's page did not publish its position");
     }
 
-    // (d) A Repair move C/x->B/x goes first while X runs at A/x (outside its footprint); a later add W at B/x still waits behind the earlier unsent rename U, and a real departure V follows them in receipt order (0040).
+    // (d) A Repair move C/x->B/x goes first while X runs at A/x (outside its footprint); a later add W at B/x still waits behind the earlier unsent rename U, and a real departure V follows them in receipt order.
     private static async Task RepairMoveKeepsArrivalOrderAsync()
     {
         var queue=new WorkQueue(); var pair=ItemChecks.Pair();
@@ -630,10 +630,10 @@ public static class WorkQueueChecks
         }
     }
 
-    // T4 through the store: a scope publication whose store save fails or is cancelled before commit leaves the scope in force.
-    // L15 R5 2A: "(a) and (b) run in both timing orders (P's fault before and after the dependant is claimed), through the real failing
-    // store publication, with no scope update observed"; "the dependant re-reads CurrentScope (unchanged) at its run; A's retry runs once
-    // and settles; both pages publish".
+    // Through the store: a scope publication whose store save fails or is cancelled before commit leaves the scope in force.
+    // The dependant's fault runs in both timing orders, before and after the dependant is claimed, through the real failing
+    // store publication, with no scope update observed; the dependant re-reads CurrentScope (unchanged) at its run, A's retry
+    // runs once and settles, and both pages publish.
     private static async Task FailedStorePublicationReleasesHeldInputAsync()
     {
         var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;

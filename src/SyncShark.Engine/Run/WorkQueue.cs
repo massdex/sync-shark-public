@@ -236,7 +236,7 @@ public sealed class WorkQueue
         }
     }
 
-    // Like a publication (:80-82): a granted row goes first; unsent overlapping work waits behind it, never beside it (0485).
+    // Like a publication (:80-82): a granted row goes first; unsent overlapping work waits behind it, never beside it.
     private void Grant(WorkInput item,WorkInput[] unsent)
     {
         graph.Register(item); item.Before.RemoveWhere(p=>!p.Started && !p.Publication);
