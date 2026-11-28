@@ -1496,7 +1496,7 @@ public static class FolderChecks
         finally { Directory.Delete(root, true); }
     }
     // NI: needs the shared Host VolumeTrim gate across two pairs on one volume; recovery-before-trim
-    // ordering is already proven green by Run/HostChecks.TrimAtHostAsync. Owner: harness lane (shared Host trim double).
+    // ordering is already proven green by Run/HostChecks.TrimAtHostAsync.
     public static Task A48TwoPairsOneVolumeAsync() => StartupTrimAsync("two pairs");
     public static async Task A48DriveRootScopeAsync()
     {
@@ -1673,10 +1673,10 @@ public static class FolderChecks
         finally { Directory.Delete(root, true); }
     }
     // NI: needs the shared Host VolumeTrim gate holding an accepted job across trim; proven green by
-    // Run/HostChecks.TrimAtHostAsync. Owner: harness lane.
+    // Run/HostChecks.TrimAtHostAsync.
     public static Task A48QuietJobBeforeTrimAsync() => StartupTrimAsync("quiet job");
     // NI: needs the Host trim gate and a recorded expected outcome for a failed put-back relative to
-    // trim (none exists; writing one would invent a product decision). Owner: designer (outcome) + harness (gate).
+    // trim (none exists; writing one would invent a product decision).
     public static Task A48FailedPutBackBeforeTrimAsync() => throw new NotImplementedException();
     public static async Task A48BinOnNativeBinVolumeNotTrimmedAsync()
     {
@@ -1725,10 +1725,9 @@ public static class FolderChecks
         finally { Directory.Delete(rootA, true); Directory.Delete(rootB, true); }
     }
     // NI: needs the shared Host trim gate held across a pending bind / long catch-up; proven green by
-    // Run/HostChecks.TrimAtHostAsync. Owner: harness lane.
+    // Run/HostChecks.TrimAtHostAsync.
     public static Task A48LongDowntimeRecoverBeforeTrimAsync() => throw new NotImplementedException();
     // NI: expected trim behaviour when a member's journal history is unavailable is not recorded.
-    // Owner: designer (outcome) + harness (gate).
     public static Task A48UnavailableHistoryAsync() => throw new NotImplementedException();
     public static Task A48UnknownDriveUsesShellOrAbortAsync() => throw new NotImplementedException();
     public static async Task A48StampBeforeNonreplacingMoveAsync()

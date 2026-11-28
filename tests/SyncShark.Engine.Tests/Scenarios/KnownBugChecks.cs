@@ -422,7 +422,7 @@ public static class KnownBugChecks
         "The gated folder-echo backlog fixture must be built before treating this as covered.");
 
     public static Task B229ScopedJournalRepairAsync() => throw new NotImplementedException(
-        "Not a defect: this is not a defect by product decision; no scoped Repair path is required.");
+        "Not a defect: no scoped Repair path is required.");
 
     /// <summary>An unrelated successful sync of a different identity at a move notice's path must not close that
     /// notice. The close matches the compared identity (ItemSync.CloseComparedNoticesAsync), never the path alone.</summary>

@@ -68,6 +68,6 @@ public sealed record EngineSettings(string ConflictLabelFormat, string ConflictL
     public int DropboxConnectAllowanceSeconds { get; init; }
     /// <summary>How long before expiry an access token is refreshed. Source: the documented policy of both official Dropbox SDKs, 5 minutes (https://github.com/dropbox/dropbox-sdk-java/blob/03eb97984df6/core/src/main/java/com/dropbox/core/oauth/DbxCredential.java#L42-L45; https://github.com/dropbox/dropbox-sdk-python/blob/a8abfc98d76a/dropbox/dropbox_client.py#L52); an SDK policy, not a service contract or a runtime measurement.</summary>
     public int TokenRefreshMarginMinutes { get; init; }
-    /// <summary>Age by creation time after which items in a removable drive's root Recycle Bin folder are deleted at host start. Source: the owner-approved trim rule first implemented by 1a3ae9c9d (RecycleBin.TrimAsync); the approval is recorded in the owner's decisions ledger, outside this repository.</summary>
+    /// <summary>Age by creation time after which items in a removable drive's root Recycle Bin folder are deleted at host start. Source: the trim rule first implemented by 1a3ae9c9d (RecycleBin.TrimAsync).</summary>
     public int RecycleBinTrimDays { get; init; }
 }
