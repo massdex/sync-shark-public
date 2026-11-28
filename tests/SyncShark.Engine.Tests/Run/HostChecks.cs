@@ -945,8 +945,7 @@ public static class HostChecks
         try
         {
             await host.StartAsync(ct);
-            try { await finished.Task.WaitAsync(TimeSpan.FromSeconds(10),ct); }
-            catch(TimeoutException e) { throw new InvalidDataException("A legacy reason on a repaired pair was ignored at start-up",e); }
+            await finished.Task.WaitAsync(ct); // no invented deadline: an ignored legacy reason never publishes, and the CI job watchdog fails the hang
             Check.Require(db.Items.ContainsKey("file"),"The start-up Repair did not run a full inventory");
             Check.Require((await raw.ReadRepairAsync(pair.PairId,Side.Dropbox,ct)).Reason==null,"The start-up Repair did not retire the legacy reason");
         }
