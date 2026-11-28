@@ -477,7 +477,7 @@ public static class AutoSyncChecks
     /// <summary>A Dropbox edit of a name the PC renamed away, admitted before that rename, settles and owes the moved file's folder; that Repair keeps both versions.</summary>
     public static Task MovedNameEditAsync() => WithinDeadline(async ct=>
     {
-        using var store=new InMemoryStateStore(); var pair=ItemChecks.Pair(); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        using var store=new InMemoryStateStore(); var pair=ItemChecks.Pair(); await store.SavePairAsync(pair,ct); var paths=new PathScope(pair,[pair],DriveType.Fixed);
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox);
         var a=ItemChecks.File(Side.Local,"a",1,"pc"); var peer=ItemChecks.File(Side.Dropbox,"a",1,"cloud");
         pc.Seed(a with {Path="b"},[1]); var edited=ItemChecks.File(Side.Dropbox,"a",2,peer.Id); db.Seed(edited,[2]);
