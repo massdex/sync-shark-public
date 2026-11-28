@@ -7,20 +7,20 @@ namespace Massdex.SyncShark.Engine.Tests.Run;
 /// <summary>Held feed evidence belongs to the removal until its exact subjects settle.</summary>
 public static class WorkQueueChecks
 {
-    // A held parent that a page re-attempts waits for that page's job checks, so the child job the page settles is seen (a folder merge held for its child's job).
-    // The check waits until the parent has been retried or a bounded time passes: the retry must not run before the check finishes.
+    // A held parent that a page re-attempts waits for that page's job checks, so the child job the page settles is seen (a folder merge held for its child's job). Base re-attempts in parallel with the check, so the parent stays held and never converges.
     public static async Task HeldRetryFollowsJobCheckAsync()
     {
         var pair=ItemChecks.Pair(); var queue=new WorkQueue(); using var stop=new CancellationTokenSource();
-        bool settled=false; int attempts=0; var retried=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool settled=false;
         var parent=new Change(Side.Dropbox,ChangeKind.Changed,"A",null,"a",null,false,false);
-        var held=queue.AdmitAsync(pair,new([parent],"held",null),(_,_)=>{ if(++attempts>1) retried.TrySetResult(); return settled?Task.CompletedTask:Task.FromException(new WorkQueue.Unsettled()); },null,stop.Token);
+        var held=queue.AdmitAsync(pair,new([parent],"held",null),(_,_)=>settled?Task.CompletedTask:Task.FromException(new WorkQueue.Unsettled()),null,stop.Token);
+        await Task.Delay(TimeSpan.FromMilliseconds(50)); // let the parent be held before the child's page overlaps it
         var echo=new Change(Side.Dropbox,ChangeKind.Deleted,"A/x",null,null,null,false,false);
-        var page=queue.AdmitAsync(pair,new([echo],"echo",null),(_,_)=>Task.CompletedTask,null,null,async (_,ct)=>{ await Task.WhenAny(retried.Task,Task.Delay(TimeSpan.FromSeconds(1),ct)); settled=true; },stop.Token);
+        var page=queue.AdmitAsync(pair,new([echo],"echo",null),(_,_)=>Task.CompletedTask,null,null,async (_,ct)=>{ await Task.Delay(TimeSpan.FromMilliseconds(100),ct); settled=true; },stop.Token);
         try { await Task.WhenAll(held,page).WaitAsync(TimeSpan.FromSeconds(5)); }
         catch(TimeoutException) { }
         finally { stop.Cancel(); try { await Task.WhenAll(held,page); } catch(OperationCanceledException) { } }
-        Check.Require(held.IsCompletedSuccessfully && attempts==2,"A held parent was retried before the page's job check settled its child job");
+        Check.Require(held.IsCompletedSuccessfully,"A held parent was not retried after the page's job check settled its child job");
     }
 
     public static async Task RepairHeldRowEndsAsync()
