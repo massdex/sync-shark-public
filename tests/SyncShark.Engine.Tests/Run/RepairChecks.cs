@@ -468,7 +468,7 @@ public static class RepairChecks
         Check.Require(notices.Count(n=>n.Path=="bad" && n.Cause==TextKey.SkipUnreadable)==1 && notices.All(n=>n.Cause!=TextKey.RootUnavailable) && !db.Items.ContainsKey("bad/pc") && !pc.Items.ContainsKey("bad/db") &&
             (await store.PairAsync(pair.PairId,ct))?.OwedScopes is {} still && still.Contains(new Scope("bad","bad")),
             $"A denied folder listing was not a skip of that folder: {string.Join(",",notices.Select(n=>n.Cause+"@"+n.Path))}");
-        // R219-1: a PC-only nested boundary prunes the PC member's own proof; the healthy Dropbox member must not close its notice in its place.
+        // A PC-only nested boundary prunes the PC member's own proof; the healthy Dropbox member must not close its notice in its place.
         var inner=pair with {PairId="inner",LocalRoot=Path.Combine(pair.LocalRoot,"bad"),DropboxRoot="/elsewhere",Roots=null};
         var noticeId=(await OpenAsync()).Single(n=>n.Path=="bad" && n.Cause==TextKey.SkipUnreadable).Id;
         var pruned=AutoSyncChecks.Observation.Wrap<ISide>((m,args)=>m.Name==nameof(ISide.ReadAllAsync) && (string?)args[0]=="bad" ? Empty() : AutoSyncChecks.Observation.Forward(pc,m,args));
