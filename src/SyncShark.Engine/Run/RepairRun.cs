@@ -361,7 +361,7 @@ internal sealed class RepairRun
         await slots.WaitAsync(ct).ConfigureAwait(false);
         Schedule(AdmitAsync(submission,row,candidates));
     }
-    // A row that still fails after its in-place retry is tried once more at the end of this Repair, then ends.
+    // A row that still fails (a real failure, noticed) after its in-place retry is tried once more at the end of this Repair, then ends.
     private async Task AdmitAsync(RepairSubmission submission,Row? row,IReadOnlyList<RenameCandidate> candidates)
     {
         bool owesEnd;
@@ -369,11 +369,12 @@ internal sealed class RepairRun
         finally { slots.Release(); } // a failed row's notice is saved; waiting for its end turn must not stall discovery
         if(!owesEnd) return;
         try {await discoveryEnded.Task.WaitAsync(ct).ConfigureAwait(false);} catch(OperationCanceledException) {return;} // a failed or cancelled scan leaves the notice
-        // A row still waiting on Dropbox takes another end turn after each wait, until it settles, fails or is declined.
-        while(submission.Failed && await submission.EndAsync(ct).ConfigureAwait(false) &&
-            await queue.AdmitRepairAsync(pair,row,candidates,submission.Apply,ct,bypassNoEffect:true).ConfigureAwait(false) && submission.Waited) {}
+        if(!submission.Failed || !await submission.EndAsync(ct).ConfigureAwait(false)) return;
+        await settings.Backoff.WaitAsync(submission.FloorLeft(),TimeProvider.System,ct).ConfigureAwait(false);
+        await queue.AdmitRepairAsync(pair,row,candidates,submission.Apply,ct,bypassNoEffect:true).ConfigureAwait(false);
     }
-    // The first turn and its in-place retry; true when the row still failed or was declined and owes the end turn.
+    // The first turn and its in-place retries, inside this row's discovery slot (which bounds the rows waiting at once); true when the
+    // row still failed or was declined and owes the end turn. A no-effect wait takes another in-place turn after it, never a notice.
     private async Task<bool> TurnsAsync(RepairSubmission submission,Row? row,IReadOnlyList<RenameCandidate> candidates)
     {
         if(!await queue.AdmitRepairAsync(pair,row,candidates,submission.Apply,ct).ConfigureAwait(false))
@@ -382,10 +383,11 @@ internal sealed class RepairRun
             await submission.DeclinedAsync(ct).ConfigureAwait(false);
             return submission.Failed;
         }
-        if(submission.OwesInPlace)
+        while(submission.OwesInPlace)
         {
-            // A distinct turn: the first write no longer holds Started, so a waiting publication can commit first.
+            // A distinct turn: the first write no longer holds Started, so a waiting publication can commit first. The wait holds no claim.
             submission.InPlace();
+            await settings.Backoff.WaitAsync(submission.FloorLeft(),TimeProvider.System,ct).ConfigureAwait(false);
             if(!await queue.AdmitRepairAsync(pair,row,candidates,submission.Apply,ct).ConfigureAwait(false))
             {
                 await submission.DeclinedAsync(ct).ConfigureAwait(false);

@@ -212,5 +212,6 @@ internal sealed class HeldCandidate(HeldRun run,Entry version)
 
     private Task Notice(NoticeKind kind,TextKey cause)=>run.Store.SaveNoticeAsync(run.Pair.PairId,new(0,kind,cause,version.Path,IssueSubject.FromDistinct(items,run.Side) with {DropboxVersion=kind==NoticeKind.PutBack?exact:null},owner?.At??run.IdentifiedAt,false),run.Ct);
 
-    private static bool ClassifiedFailure(Exception ex)=>ex is ItemFailedException or ChangedUnderneathException or PathOccupiedException or IOException;
+    // A proved no-effect wait is no PutBack: it goes to the recovery's caller, which waits it out, and the held reports stay unacknowledged.
+    private static bool ClassifiedFailure(Exception ex)=>ex is ItemFailedException {Disposition:not FailureDisposition.TemporaryNoEffect} or ChangedUnderneathException or PathOccupiedException or IOException;
 }

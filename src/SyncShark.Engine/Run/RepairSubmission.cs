@@ -5,17 +5,15 @@ namespace Massdex.SyncShark.Engine.Run;
 /// <summary>One Repair row or move group handed to the queue: one distinct turn per admission, its one notice and its end turn.</summary>
 internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<RenameCandidate> candidates,List<(Scope Footprint,Notice Notice)>? retiring,bool coveredFolder)
 {
-    private bool reobserve, final, settled, retained, uncertain;
+    private bool reobserve, final, settled, retained, uncertain, waited; // waited: the last turn's write was refused with a proved no-effect wait
     private Notice? own;
     private ItemFailedException? error; // the last turn's failure, for its logged reason
-    private TimeSpan? floor; private long floorStart; private int waits;
+    private TimeSpan? floor; private long floorStart; private int waits; // floor is set only by a no-effect wait, so it also says one happened
 
-    /// <summary>The first turn failed; the in-place reobservation is owed.</summary>
+    /// <summary>The first turn failed, or the last turn waited on Dropbox: another in-place turn is owed after the floor.</summary>
     internal bool OwesInPlace { get; private set; }
-    /// <summary>Failed after its in-place retry, was declined, or is still waiting on Dropbox, and owes an end-of-Repair attempt.</summary>
+    /// <summary>Failed after its in-place retry (a real failure with a stored notice), or was declined, and owes one end-of-Repair attempt.</summary>
     internal bool Failed { get; private set; }
-    /// <summary>The last turn ended on a proved no-effect refusal: a logged wait, never a notice.</summary>
-    internal bool Waited { get; private set; }
 
     /// <summary>The next admission is the in-place retry.</summary>
     internal void InPlace() => reobserve = true;
@@ -24,8 +22,7 @@ internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<Rena
     {
         if(run.physicalHop!=null) {await HopAsync(token); return;} // a hop keeps today's single attempt and split
         var since=DateTimeOffset.UtcNow; var endOwn=own;
-        TextKey? cause; Notice? raised;
-        await run.settings.Backoff.WaitAsync(FloorLeft(),TimeProvider.System,token).ConfigureAwait(false); // the rest of the last failure's wait before this turn resends
+        TextKey? cause; Notice? raised; OwesInPlace=false;
         try { (cause,raised)=await OnceAsync(token).ConfigureAwait(false); }
         catch(Exception error) when(own!=null && !final && error is not (OperationCanceledException or WorkQueue.Unsettled))
         {
@@ -36,13 +33,18 @@ internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<Rena
         {
             if(settled)
             {
-                if(!reobserve && retiring!=null) await run.retirement.CloseSelected(retiring,token).ConfigureAwait(false);
+                // A later turn reached after waits alone keeps the first turn's retirement proof: the identity guard re-checked the same entries.
+                if((!reobserve || floor!=null && own==null) && retiring!=null) await run.retirement.CloseSelected(retiring,token).ConfigureAwait(false);
                 if(final && endOwn!=null) await CloseAsync(endOwn,since,token).ConfigureAwait(false);
             }
-            else if(own!=null && !final) await SaveAsync(own,token).ConfigureAwait(false); // the retry could not reach the row: the earlier failure keeps its notice
-            Failed=false; OwesInPlace=false; return;
+            else
+            {
+                if(own!=null && !final) await SaveAsync(own,token).ConfigureAwait(false); // the retry could not reach the row: the earlier failure keeps its notice
+                if(floor!=null) await OweAsync(token).ConfigureAwait(false); // after a wait an earlier effect may have landed (a delete before the refused create): compare afresh
+            }
+            Failed=false; return;
         }
-        if(Waited) { if(!final) own=null; if(reobserve) Failed=true; else OwesInPlace=true; return; } // a wait owes the next turn, never a notice
+        if(waited) { if(final) await OweAsync(token).ConfigureAwait(false); else { own=null; OwesInPlace=true; } return; } // a wait is never a notice: retry in place after it
         // A witnessed unknown effect keeps its specific notice and its footprint; Repair never resends it.
         if(uncertain || raised?.Subject.Move!=null)
         {
@@ -50,7 +52,7 @@ internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<Rena
             throw new WorkQueue.Unsettled();
         }
         own=raised ?? FallbackNotice(cause.Value);
-        if(final && endOwn!=null) { if(raised!=null) await SaveAsync(raised with {Path=endOwn!.Path},token,replacing:endOwn).ConfigureAwait(false); return; } // the end turn's cause replaces only its own exact notice
+        if(final) { if(raised!=null) await SaveAsync(raised with {Path=endOwn!.Path},token,replacing:endOwn).ConfigureAwait(false); return; } // the end turn's cause replaces only its own exact notice
         if(!reobserve) { OwesInPlace=true; return; }   // the first turn failed: the in-place reobservation is owed
         Failed=await SaveAsync(own,token).ConfigureAwait(false) is not null; return; // one deduplicated save; the end turn is owed only for a stored notice
     }
@@ -62,11 +64,11 @@ internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<Rena
         catch(ChangedUnderneathException race) when(!PathNames.Same(race.Path,run.pair.LocalRoot) && !PathNames.Same(race.Path,run.pair.DropboxRoot)) {}
     }
 
-    /// <summary>The end turn is owed while this row's own notice is still open, or while it waits on Dropbox without one.</summary>
+    /// <summary>The end turn is owed only while this row's own notice is still open.</summary>
     internal async Task<bool> EndAsync(CancellationToken token)
     {
         final=true; reobserve=true;
-        if(own==null) return Waited;
+        if(own==null) return false;
         if(await Repair.CurrentRetryAsync(run.store,run.id,own,token).ConfigureAwait(false) is not {} current) return false;
         own=current;
         return true;
@@ -89,7 +91,7 @@ internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<Rena
     // One attempt: null when done; otherwise the failure cause to consider.
     private async Task<(TextKey? Cause,Notice? Raised)> OnceAsync(CancellationToken token)
     {
-        settled=false; retained=false; uncertain=false; error=null; Waited=false;
+        settled=false; retained=false; uncertain=false; error=null; waited=false;
         try
         {
             var (ok,_,raised)=await ExecAsync(token).ConfigureAwait(false);
@@ -107,7 +109,7 @@ internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<Rena
             if(error.Disposition==FailureDisposition.TemporaryNoEffect)
             { // AutoSync's one wait rule and log line: the provider's remaining wait, else the adopted schedule
                 floor=AutoSync.NoEffectWait(error,run.settings,ref waits); floorStart=TimeProvider.System.GetTimestamp();
-                Waited=true; AutoSync.JobRefused(run.settings,run.Log)(error);
+                waited=true; AutoSync.JobRefused(run.settings,run.Log)(error);
                 return (error.Cause,null);
             }
             own=null;
@@ -250,7 +252,15 @@ internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<Rena
     }
     private Notice FallbackNotice(TextKey cause) => new(0,NoticeKind.Failure,cause,PathOf(),RowExecution.Subject(row,candidates),DateTimeOffset.UtcNow,false);
     private string PathOf() => row!=null ? Row.Path(row) : candidates.Count!=0 ? candidates[0].Moved.Path : string.Empty;
-    private TimeSpan FloorLeft() => floor is {} wait ? wait-TimeProvider.System.GetElapsedTime(floorStart) : TimeSpan.Zero;
+    /// <summary>The rest of the last refusal's wait; the next turn waits it out before it is admitted, holding no queue claim.</summary>
+    internal TimeSpan FloorLeft() => floor is {} wait ? wait-TimeProvider.System.GetElapsedTime(floorStart) : TimeSpan.Zero;
+    // RepairRun.OweSelectedAsync's pattern for this row alone: its owed scoped Repair compares it afresh after this run.
+    private async Task OweAsync(CancellationToken token)
+    {
+        var scope=row!=null ? new Scope(Row.Paths(row).Local,Row.Paths(row).Dropbox) : await run.retirement.Footprint(candidates[0].Side,candidates[0].Moved.Path,token).ConfigureAwait(false);
+        await run.store.OweScopeAsync(run.id,scope,token).ConfigureAwait(false);
+        if(run.queue.ProofNow?.Invoke()!=null) run.queue.WakeOwedRepair?.Invoke(null);
+    }
 
     private async Task<Notice?> SaveAsync(Notice proposed,CancellationToken token,RunEventKind kind=RunEventKind.Failed,Notice? replacing=null)
     {

@@ -54,7 +54,8 @@ public static class Collisions
     private static async Task CompareMergedAsync(SyncedEntry root,Scope merged,string target,Func<SyncedEntry?,Scope,Scope?,CancellationToken,Task> compare,CancellationToken ct)
     {
         try { await compare(root,merged,null,ct); }
-        catch (Exception e) when (!ct.IsCancellationRequested && e is (ItemFailedException or ChangedUnderneathException or InventoryIncompleteException or IOException))
+        // A proved no-effect wait keeps its disposition and provider wait for the merge's owner, which waits it out.
+        catch (Exception e) when (!ct.IsCancellationRequested && e is (ItemFailedException {Disposition:not FailureDisposition.TemporaryNoEffect} or ChangedUnderneathException or InventoryIncompleteException or IOException))
         { throw new ItemFailedException(target,(e as ItemFailedException)?.Cause??TextKey.FailChanged,e); }
     }
 

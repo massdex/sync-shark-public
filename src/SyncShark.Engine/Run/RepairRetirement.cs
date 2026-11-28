@@ -8,7 +8,7 @@ internal sealed class RepairRetirement(RepairRun run)
     private static bool Retirable(Notice notice)=>notice.Kind is (NoticeKind.Failure or NoticeKind.Tie or NoticeKind.NameClash) &&
         notice.Subject.Move==null && notice.Cause is not (TextKey.FailDropboxDeleteJobInvalid or TextKey.FailDropboxOutcomeUnknown); // an unresolved effect only positive settlement releases
 
-    private async Task<Scope> Footprint(Side side,string path,CancellationToken token)
+    internal async Task<Scope> Footprint(Side side,string path,CancellationToken token)
     {
         var binding=await run.store.FindAsync(run.id,side,PathNames.KeyFor(side,path),token);
         var peer=binding?.PathOn(PathNames.Other(side))??await ItemSync.CounterpartAsync(run.pair,side,path,run.store,token);
