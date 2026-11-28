@@ -178,8 +178,8 @@ public static class AutoSync
         }
         // Each gained task and each covered job reports its own fault at once; every join stays.
         async Task Rethrown(Task work) { try { await work; } catch(Exception e) when(fatal!=null && !ct.IsCancellationRequested) { fatal(e); throw; } }
-        // The existing proof-gated owed wake: proof now, and an owed scope.
-        async Task WakeOwed() { if(queue.WakeOwedRepair!=null && currentProof?.Invoke()!=null && await store.ReadRepairAsync(pair.PairId,Side.Dropbox,ct) is (var revision,_) &&
+        // The owed scope re-acquires its real endpoints; it does not need a reader watermark.
+        async Task WakeOwed() { if(queue.WakeOwedRepair!=null && await store.ReadRepairAsync(pair.PairId,Side.Dropbox,ct) is (var revision,_) &&
             (await store.PairAsync(pair.PairId,ct))?.OwedScopes is {Count:>0}) queue.WakeRepairOnce(revision); }
     }
 

@@ -453,6 +453,10 @@ public static class AutoSyncChecks
         // A newer scope revision must get its own wake (once per newer revision, not once per queue).
         await store.OweScopeAsync(pair.PairId,new("t","t"),ct); await Pages("i","j");
         Check.Require(wakes==2,"A newer scope revision did not get its own wake");
+        await store.OweScopeAsync(pair.PairId,new("u","u"),ct);
+        await AutoSync.ApplyPageAsync(pair,ItemChecks.Settings,_=>{},paths,queue,Side.Dropbox,new([],"k",null),pc,db,store,ct);
+        await AutoSync.ApplyPageAsync(pair,ItemChecks.Settings,_=>{},paths,queue,Side.Dropbox,new([],"l",null),pc,db,store,ct);
+        Check.Require(wakes==3,"A scope owed without reader proof was not woken exactly once");
     });
 
     public static async Task RunAsync()

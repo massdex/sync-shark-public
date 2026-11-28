@@ -369,7 +369,7 @@ public static class RepairCompletionChecks
             pc.Seed(ItemChecks.File(Side.Local,"old/add",3,"pc-add"),[3]);
         },ct);
         m.Pc.Items["new/both"]=(ItemChecks.File(Side.Local,"new/both",4,"pc-both"),[4]); // both present, PC edited: its upload fails
-        m.Db.Items.Remove("new/half"); // half present: its standalone recycle does not need reader proof
+        m.Db.Items.Remove("new/half"); // half present: its removal cannot settle without a proof the queue does not give
         bool refuse=true;
         var remote=Obs.Wrap<ISide>((mi,args)=>refuse && mi.Name==nameof(ISide.PublishAsync) && args[0] is IStaged {Path:"new/both" or "new/add"} staged ?
             Task.FromException<RemovalResult>(new ItemFailedException(staged.Path,TextKey.FailLocalInUse,null)) : Obs.Forward(m.Db,mi,args));
@@ -379,12 +379,13 @@ public static class RepairCompletionChecks
         try { await HopAsync(m,m.Pc,remote,CountOwes(store,()=>Interlocked.Increment(ref owes),()=>Interlocked.Increment(ref faults)==1),ct); throw new InvalidDataException("A faulted owe did not fail the hop"); }
         catch(IOException e) when(e.Message=="owe interrupted") { }
         Check.Require((await store.PairAsync(pair.PairId,ct))!.OwedScopesRevision==revision && m.Pc.Items.ContainsKey("new/half"),"A faulted owe still advanced the owed scopes or the half-present child took an effect");
-        // The failed uploads owe once; the half-present bound row recycles on its own turn.
+        // The next execution owes once for all three rows; only the half-present bound row shows a Wait.
         owes=0; await HopAsync(m,m.Pc,remote,CountOwes(store,()=>Interlocked.Increment(ref owes)),ct);
         var owed=(await store.PairAsync(pair.PairId,ct))!; var waits=await Waits();
         Check.Require(owes==1 && owed.OwedScopesRevision==revision+1 && owed.OwedScopes?.Contains(new Scope("new","new"))==true,$"The next hop execution owed {owes} times (revision +{owed.OwedScopesRevision-revision})");
-        Check.Require(waits.Count==0,"The standalone recycle left a proof-wait notice");
-        Check.Require(!m.Pc.Items.ContainsKey("new/half") && m.Pc.History.Any(h=>h.Entry.Id=="pc-half" && h.Bytes.SequenceEqual(new byte[]{2})),"The half-present child did not recycle its exact bytes");
+        Check.Require(waits.Count==1 && waits[0].Path=="new/half",$"Wait notices were not exactly the half-present row's: {string.Join(",",waits.Select(n=>n.Path))}");
+        // Deletion safety: an unproved removal is Pending under its armed recovery; the version is on the PC or in its Recycle Bin, never nowhere.
+        Check.Require(m.Pc.Items.ContainsKey("new/half") || m.Pc.History.Any(h=>h.Entry.Id=="pc-half" && h.Bytes.SequenceEqual(new byte[]{2})),"The half-present child's version ended up nowhere");
         // The owed scoped Repair: uploads now succeed and the add reaches Dropbox.
         refuse=false;
         await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},m.Paths,m.Queue,m.Pc,remote,store,new("new","new"),null,ct);

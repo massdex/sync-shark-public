@@ -15,7 +15,7 @@ internal static class RemovalReceipts
         throw new ItemFailedException(path,result.Cause ?? TextKey.FailChanged,null) {Disposition=result.Outcome==RemovalOutcome.Unknown?FailureDisposition.UnknownEffect:FailureDisposition.Permanent, Move=result.Outcome==RemovalOutcome.Unknown?move:null, Provider=result.Provider};
     }
 
-    internal static async Task<RemovalResult> CheckReceiptAsync(PairConfig pair,Scope footprint,RemovalSelection? selection,StageProof? stage,RemovalResult result,Entry? peerBefore,ActionKind origin,ISide local,ISide dropbox,IStore store,Func<Scope,IEnumerable<Change>> heldInput,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,Func<Scope,Side,Entry,CancellationToken,Task<EffectOutcome>> resolveConflict,Func<(JournalPosition? Local,string? Dropbox),bool>? coversThrough,CancellationToken ct,bool userSelected=false)
+    internal static async Task<RemovalResult> CheckReceiptAsync(PairConfig pair,Scope footprint,RemovalSelection? selection,StageProof? stage,RemovalResult result,Entry? peerBefore,ActionKind origin,ISide local,ISide dropbox,IStore store,Func<Scope,IEnumerable<Change>> heldInput,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,Func<Scope,Side,Entry,CancellationToken,Task<EffectOutcome>> resolveConflict,Func<(JournalPosition? Local,string? Dropbox),bool>? coversThrough,CancellationToken ct,bool userSelected=false,bool exactFileRemoval=false)
     {
         if (selection==null) return result;
         var proof=selection.Proof;
@@ -28,8 +28,7 @@ internal static class RemovalReceipts
         }
         if (result.Outcome==RemovalOutcome.NoEffect) await store.DisarmAsync(pair.PairId,selection,stage,ct);
         if (result.Outcome is not (RemovalOutcome.Removed or RemovalOutcome.Published)) return result;
-        // A standalone recycle pins the selected file bytes; a different receipt is recovered above.
-        if (!userSelected && (origin!=ActionKind.DeleteLocal || peerBefore!=null))
+        if (!userSelected && !exactFileRemoval)
         {
             var pcFence=local.BoundaryAsync(ct); var dbFence=dropbox.BoundaryAsync(ct);
             await Task.WhenAll(pcFence,dbFence);
@@ -75,10 +74,12 @@ internal static class RemovalReceipts
         var row = action.Row; var saved = row.Synced;
         if (victim.IsFolder) return await new FolderDelete().ApplyAsync(pair,settings,events,paths,victim,saved,written,action.Kind,local,dropbox,store,held,populate,compareOldBinding,ct,covered:row,
             resolveConflict:(scope,side,version,token)=>effects.RecoverConflictAsync(pair,settings,events,paths,scope,side,version,local,dropbox,store,populate,compareOldBinding,token),coversThrough:coversThrough,userSelected:userSelected);
-        if (written==Side.Local && (action.Kind!=ActionKind.DeleteLocal || source!=null) && !userSelected && (coversThrough==null || heldInput==null)) return new(RemovalOutcome.Pending,victim,TextKey.WaitItemRetry);
+        // Only an exact acquisition, never a projected absence, can rely on the native file receipt alone.
+        bool exactFileRemoval=action.Kind==ActionKind.DeleteLocal && source==null && row.Context.CompleteInventory;
+        if (written==Side.Local && !userSelected && !exactFileRemoval && (coversThrough==null || heldInput==null)) return new(RemovalOutcome.Pending,victim,TextKey.WaitItemRetry);
         var armed = await SelectAsync(pair,to,victim,saved,row.LocalHash,ct,paths);
         arm(armed);
         var removed = written==Side.Dropbox ? await to.DeleteAsync(victim,armed,action.Kind,ct) : await to.DeleteAsync(victim,armed,ct);
-        return await CheckReceiptAsync(pair,new(victim.Path,source?.Path ?? saved?.DropboxPath ?? victim.Path),armed,null,removed,source,action.Kind,local,dropbox,store,held,populate,(scope,side,version,token)=>effects.RecoverConflictAsync(pair,settings,events,paths,scope,side,version,local,dropbox,store,populate,compareOldBinding,token),coversThrough,ct,userSelected);
+        return await CheckReceiptAsync(pair,new(victim.Path,source?.Path ?? saved?.DropboxPath ?? victim.Path),armed,null,removed,source,action.Kind,local,dropbox,store,held,populate,(scope,side,version,token)=>effects.RecoverConflictAsync(pair,settings,events,paths,scope,side,version,local,dropbox,store,populate,compareOldBinding,token),coversThrough,ct,userSelected,exactFileRemoval);
     }
 }

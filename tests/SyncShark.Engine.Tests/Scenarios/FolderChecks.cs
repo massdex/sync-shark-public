@@ -662,9 +662,8 @@ public static class FolderChecks
         var pcC = Seed(run.Pc, "New/Child", 1); var dbC = ItemChecks.File(Side.Dropbox, "New/Child", 1, "db-child");
         await run.Store.CommitAsync(run.Pair.PairId, null, SyncedEntries.From(pcC, dbC), null, null, default);
         await run.Store.OweScopeAsync(run.Pair.PairId, new Scope("New", "New"), default);
-        // Drive only the persisted scope, with the same proof a live reader would supply; never a whole-pair Repair.
+        // Drive only the persisted scope on a quiet pair, without supplying reader proof.
         using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        AdmitFullRepair(run.Queue, run.Pc, run.Db);
         await Repair.RunAsync(run.Pair, ItemChecks.Settings, _ => { }, run.Paths, run.Queue, run.Pc, run.Db, run.Store, new Scope("New", "New"), null, budget.Token);
         Check.Require(!run.Pc.Items.ContainsKey("New/Child") && run.Pc.History.Any(v => v.Entry.Id == pcC.Id && v.Entry.Path == "New/Child" && v.Bytes.SequenceEqual(new byte[] { 1 })),
             "A scoped Repair did not recycle the moved child under its existing identity");

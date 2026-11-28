@@ -208,7 +208,7 @@ public static class EffectsChecks
         var recovered=await effects.RecoverConflictAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),new("lost","lost"),Side.Local,held,pc,db,store,(_,_,_,_)=>throw new InvalidOperationException(),(_,_,_,_)=>throw new InvalidOperationException(),default);
         Check.Require(recovered==EffectOutcome.Pending && !pc.Items.ContainsKey("lost") && !db.Items.ContainsKey("lost"),"Ordinary conflict independently staged a bin-only last copy");
         var noFence=ItemChecks.File(Side.Local,"no-fence",7,"victim"); pc.Seed(noFence,[7]);
-        var missing=new SyncAction(ActionKind.DeleteLocal,new(noFence.Path,noFence,null,null,[],noFence.ContentHash,RowContext.Neutral));
+        var missing=new SyncAction(ActionKind.DeleteLocal,new(noFence.Path,noFence,null,null,[],noFence.ContentHash,RowContext.Neutral with {CompleteInventory=true}));
         Check.Require(await Apply(missing)==EffectOutcome.Applied && !pc.Items.ContainsKey(noFence.Path) && pc.History.Single(h=>h.Entry.Id==noFence.Id).Bytes.SequenceEqual(new byte[]{7}),"Standalone removal did not recycle the selected bytes without a reader");
         pc.History.RemoveAll(h=>h.Entry.Id==noFence.Id); pc.Seed(noFence,[7]);
         var click=await effects.ApplyAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),missing,pc,db,store,(_,_,_,_)=>throw new InvalidOperationException(),(_,_,_,_)=>throw new InvalidOperationException(),default,userSelected:true);

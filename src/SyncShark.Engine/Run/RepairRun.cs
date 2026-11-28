@@ -177,7 +177,7 @@ internal sealed class RepairRun
                 if(current.Excludes(pcPath,dbPath,raw.IsFolder()) || link!=null && current.ExcludesBinding(link)) continue;
                 if(undecided || Touched(raw,false)) { if((left==null)!=(right==null)) await OweSelectedAsync(); continue; } // the owed scoped Repair applies this child's own notices, holds and proof
                 var actual=raw with {Local=left is null?null:left with {Path=pcPath},Dropbox=right is null?null:right with {Path=dbPath},
-                    Context=raw.Context with {Destination=left is null?pcPath:dbPath}};
+                    Context=raw.Context with {Destination=left is null?pcPath:dbPath, CompleteInventory=false}};
                 var proof=queue.ProofNow?.Invoke();
                 try { await RowExecution.ApplyAsync(pair,settings,Log,current,actual,[],local,dropbox,store,Populate,Hop,ct,queue.Held,(_,_)=>throw new WorkQueue.Unsettled(),coversThrough:proof); }
                 catch(WorkQueue.Unsettled)
@@ -233,7 +233,7 @@ internal sealed class RepairRun
             // Coverage only: touch is decided at Attempt, which keeps the confirmed-removal exception for absent rows.
             // A first-run file that is eligible for deletion carries the Item marker into every own Failure notice; a folder never does.
             var debt=historical==IssueSubject.FirstRunDeletionKind.None && eligible && row.Local is {IsFolder:false} ? IssueSubject.FirstRunDeletionKind.Item : historical;
-            row=row with {Context=row.Context with {FirstRun=first, CompleteInventory=coveredLocal&&coveredRemote, DeletionEligible=eligible,FirstRunDeletion=debt,
+            row=row with {Context=row.Context with {FirstRun=first, CompleteInventory=coveredLocal&&coveredRemote && (physicalHop==null || row.Synced==null || row.Local is not {IsFolder:false} || row.Dropbox!=null), DeletionEligible=eligible,FirstRunDeletion=debt,
                 Held=hold!=null,HeldKind=hold?.Kind,OutOfScope=paths.Excludes(lp,dp,row.IsFolder()),Skipped=row.Local?.Skip!=null || row.Dropbox?.Skip!=null,Destination=row.Local==null?lp:dp}};
             if (eligible && row.Local is {IsFolder:true})
             {
@@ -323,7 +323,7 @@ internal sealed class RepairRun
     private static bool BelowUnread(PrefixSet unread,string key) => unread.Keys.Any(folder=>PathNames.IsUnderKey(key,folder));
     internal bool Unread(Side side,string path) => (side==Side.Local?unreadLocal:unreadRemote).Covers(PathNames.KeyFor(side,path)); // the listing proved nothing at or under it
     private async Task OweSelectedAsync()
-    { if(owedSelected) return; await store.OweScopeAsync(id,selected,ct); owedSelected=true; if(queue.ProofNow?.Invoke()!=null) queue.WakeOwedRepair?.Invoke(null); }
+    { if(owedSelected) return; await store.OweScopeAsync(id,selected,ct); owedSelected=true; queue.WakeOwedRepair?.Invoke(null); }
     private FolderMark? NearestPending(string key) => folders.FindLast(mark=>PathNames.IsUnderKey(key,mark.Row.Key));
     private async Task FinishFolders(string? next)
     {

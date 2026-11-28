@@ -191,7 +191,8 @@ public static class ItemSync
         bool Matches(Notice n) => n.Subject.Items.Any(i=>i.Id==(i.Side==Side.Local?pc:db)?.Id);
         var tie=notices.FirstOrDefault(n=>n.Kind==NoticeKind.Tie && Matches(n));
         var historical=reviewed!=null && reviewed.Subject.FirstRunDeletion!=IssueSubject.FirstRunDeletionKind.None && Matches(reviewed) ? reviewed : notices.FirstOrDefault(n=>n.Kind==NoticeKind.Failure && n.Subject.FirstRunDeletion!=IssueSubject.FirstRunDeletionKind.None && Matches(n));
-        var context=RowContext.Neutral with { Destination=mapped, OutOfScope=paths.Excludes(endpoints.LocalPath,endpoints.DropboxPath,(pc??db)?.IsFolder??saved?.IsFolder??false),Skipped=pc?.Skip!=null || db?.Skip!=null,Held=tie!=null,HeldKind=tie?.Kind, FirstRunDeletion=historical?.Subject.FirstRunDeletion??IssueSubject.FirstRunDeletionKind.None, DeletionEligible=historical!=null };
+        var context=RowContext.Neutral with { Destination=mapped, OutOfScope=paths.Excludes(endpoints.LocalPath,endpoints.DropboxPath,(pc??db)?.IsFolder??saved?.IsFolder??false),Skipped=pc?.Skip!=null || db?.Skip!=null,Held=tie!=null,HeldKind=tie?.Kind, FirstRunDeletion=historical?.Subject.FirstRunDeletion??IssueSubject.FirstRunDeletionKind.None, DeletionEligible=historical!=null,
+            CompleteInventory=selectedRemoval && change.Side==Side.Dropbox && db==null };
         return (null,new Row(key,pc,db,saved,[],null,context){ObservationPath=path},successor,safeSave,historical);
     }
 

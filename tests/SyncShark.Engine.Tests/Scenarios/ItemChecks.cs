@@ -88,7 +88,8 @@ public static class ItemChecks
         await queue.AdmitAsync(pair,remote,(input,ct)=>ItemSync.ApplyAsync(pair,Settings,_=>{},paths,input,pc,cloud,store,
             Population(pair,paths,pc,cloud,store),Hop(pair,paths,queue,pc,cloud,store),ct,heldInput:queue.Held,
             coversThrough:Covered),null,default);
-        Check.Require(expectEffect?verified:after==null,"Unexpected effect or missing post-effect acquisition");
+        Check.Require(expectEffect ? after!=null && (change.Kind==ChangeKind.Deleted || verified) : after==null,
+            "Unexpected effect or missing required post-effect acquisition");
     }
     internal static Entry File(Side side, string path, byte value, string id, bool folder = false)
     {
