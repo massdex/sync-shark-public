@@ -19,7 +19,7 @@ public static class AtomicReplaceChecks
             return Task.FromResult(new NtfsUsnPage(NtfsUsnPageStatus.Complete,records.Length==0 ? end?.NextUsn ?? from.NextUsn+10 : records.Max(r=>r.Usn)+1,null,records));
         }
     }
-    const uint Extend=2, Create=0x100, Delete=0x200, Old=0x1000, New=0x2000, Close=0x80000000;
+    const uint Extend=2, Content=7, Create=0x100, Delete=0x200, Old=0x1000, New=0x2000, Links=0x10000, Close=0x80000000;
     const ulong Root=11, Dir=40, Target=50, Tmp=60, Fresh=70;
 
     private static UsnRecord R(ulong usn,uint reason,ulong id)=>new(id,Dir,usn,reason,FileAttributes.Normal,null);
@@ -118,9 +118,92 @@ public static class AtomicReplaceChecks
         Check.Require(wrong.Count==0,"a redacted hop at its saved names settled or owed wrongly: "+string.Join("; ",wrong));
     }
 
-    private static async Task<(List<Change> Changes,long Revision,ulong? Settled,int Uncertain)> Read(UsnRecord[] records,bool moved,bool tmpGone=false)
+    // A redacted hop whose only live alias is the saved place up to ancestor case is an ordinary change, not a Repair owe.
+    public static async Task AncestorCaseHopAsync()
     {
-        var f=await OpenAsync(records,moved,tmpGone); using var store=f.Store;
+        var (changes,revision,settled,uncertain)=await Read([R(11,Old,Target),R(12,New,Target),R(13,New|Close,Target)],moved:true,saved:"Dir/renamed");
+        Check.Require(changes.Any(c=>c is {Kind:ChangeKind.Changed,Id:"50",Path:"dir/renamed",OldPath:null}),"an ancestor-case hop at the saved place lost its ordinary change");
+        Check.Require(!changes.Any(c=>c is {Kind:ChangeKind.Renamed,Id:"50"}),"an ancestor-case hop at the saved place was reported as a move");
+        Check.Require(revision==0 && uncertain==0 && settled==14,"a redacted hop at its saved place up to ancestor case owed Repair or held the journal");
+    }
+
+    // A leaf-capitals rename is a different place: the redacted hop still owes Repair (preservation control).
+    public static async Task LeafCaseHopAsync()
+    {
+        var (_,revision,_,uncertain)=await Read([R(11,Old,Target),R(12,New,Target),R(13,New|Close,Target)],moved:true,saved:"dir/Renamed");
+        Check.Require(revision==1 && uncertain!=0,"a leaf-capitals redacted rename settled as the same place");
+    }
+
+    // Two saved links whose live aliases are the saved places up to ancestor case: admitted per alias; one missing saved place still owes Repair.
+    public static async Task TwoLinkHopAsync()
+    {
+        var records=new[]{R(11,Old,Target),R(12,New|Links,Target),R(13,New|Close|Links,Target)};
+        var f=await OpenAsync(records,moved:true,tmpGone:false,saved:"Dir/a",savedNames:["Dir/a","Dir/b"],links:["dir/a","dir/b"]); using var store=f.Store;
+        var (changes,revision,_,uncertain)=await ReadAsync(f,14);
+        Check.Require(uncertain==0 && revision==0,"two saved places, both live up to ancestor case, owed Repair");
+        Check.Require(changes.Count(c=>c is {Kind:ChangeKind.Changed,Id:"50",Path:"dir/a",OldPath:null})==2 &&
+            changes.Count(c=>c is {Kind:ChangeKind.Changed,Id:"50",Path:"dir/b",OldPath:null})==2,
+            "an admitted two-link hop did not emit one ordinary change per alias per record");
+        Check.Require(!changes.Any(c=>c is {Kind:ChangeKind.Renamed,Id:"50"}),"a two-link hop at the saved places was reported as a move");
+        var partial=await OpenAsync(records,moved:true,tmpGone:false,saved:"Dir/a",savedNames:["Dir/a","Dir/b"],links:["dir/a"]); using var partialStore=partial.Store;
+        var (_,partialRevision,_,partialUncertain)=await ReadAsync(partial,14);
+        Check.Require(partialRevision==1 && partialUncertain!=0,"a saved place with no live alias was admitted as already at the saved places");
+    }
+
+    // T1's unacknowledged page through ordinary intake: unchanged content at the saved place up to ancestor case records the spelling.
+    public static Task AncestorCaseRecordAsync() => Run.AutoSyncChecks.WithinDeadline(async ct =>
+    {
+        var saved=ItemChecks.File(Side.Local,"Dir/renamed",5,"50"); var db=ItemChecks.File(Side.Dropbox,"Dir/renamed",5,"db");
+        var current=saved with {Path="dir/renamed"};
+        var f=await HopPageAsync([R(11,Old,Target),R(12,New,Target),R(13,New|Close,Target)],SyncedEntries.From(saved,db),current,[5],db,[5]);
+        using var store=f.Store;
+        await AutoSync.ApplyPageAsync(f.Pair,ItemChecks.Settings,_=>{},f.Paths,f.Queue,Side.Local,f.Page,NameSpelling(f.Pc),f.Db,store,ct);
+        var binding=store.Records.Values.Single();
+        Check.Require(binding.LocalPath=="dir/renamed" && binding.LocalId=="50" && binding.DropboxId=="db","an unchanged ancestor-case hop did not record at the observed place");
+        Check.Require(f.Pc.Mutations.Count==0 && f.Db.Mutations.Count==0 && store.OpenNotices.Count==0,"an unchanged ancestor-case hop wrote an endpoint or raised a notice");
+    });
+
+    // A same-size edit with the saved stamp needs the dirty flag and the hash: one upload to the saved Dropbox name, no move.
+    public static Task AncestorCaseEditAsync() => Run.AutoSyncChecks.WithinDeadline(async ct =>
+    {
+        var saved=ItemChecks.File(Side.Local,"Dir/renamed",1,"50"); var db=ItemChecks.File(Side.Dropbox,"Dir/renamed",1,"db");
+        var current=ItemChecks.File(Side.Local,"dir/renamed",2,"50") with {Modified=saved.Modified};
+        var f=await HopPageAsync([R(11,Old,Target),R(12,New,Target),R(13,New|Close|Content,Target)],SyncedEntries.From(saved,db),current,[2],db,[1]);
+        using var store=f.Store;
+        await AutoSync.ApplyPageAsync(f.Pair,ItemChecks.Settings,_=>{},f.Paths,f.Queue,Side.Local,f.Page,NameSpelling(f.Pc),f.Db,store,ct);
+        var binding=store.Records.Values.Single();
+        Check.Require(f.Db.Requests[nameof(ISide.PublishAsync)]==1 && f.Db.Items.TryGetValue("Dir/renamed",out var up) && up.Entry.Path=="Dir/renamed" && up.Bytes.SequenceEqual(new byte[]{2}),
+            "a same-size ancestor-case edit was not uploaded exactly once to the saved Dropbox name");
+        Check.Require(binding.LocalPath=="dir/renamed" && binding.LocalId=="50","a same-size ancestor-case edit did not settle at the observed place");
+        Check.Require(f.Db.Requests[nameof(ISide.MoveAsync)]==0 && f.Pc.Mutations.Count==0 && store.OpenNotices.Count==0,"a same-size ancestor-case edit moved a file or raised a notice");
+    });
+
+    // T1's records read through the real projection; the caller supplies the saved binding and both endpoint states.
+    private static async Task<(InMemoryStateStore Store,PairConfig Pair,PathScope Paths,FakeSide Pc,FakeSide Db,WorkQueue Queue,ChangePage Page)> HopPageAsync(
+        UsnRecord[] records,SyncedEntry binding,Entry pcCurrent,byte[] pcBytes,Entry dbEntry,byte[] dbBytes)
+    {
+        var pair=ItemChecks.Pair(); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var store=new InMemoryStateStore(); await store.SavePairAsync(pair,default);
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox);
+        pc.Seed(pcCurrent,pcBytes); db.Seed(dbEntry,dbBytes);
+        await store.CommitAsync(pair.PairId,null,binding,null,null,default);
+        var queue=await ItemChecks.StartQueueAsync(pair,paths,pc,db,store);
+        await store.SavePositionAsync("1",new JournalPosition(1,10),default);
+        var root=pair.LocalRoot; var reader=new JournalReader(new Source{Records=records});
+        reader.Attach(pair,store,()=>paths,
+            (id,_,_)=>id==Target ? (Path.Join(root,"dir","renamed"),(IReadOnlyList<string>?)null) : ((string?)null,(IReadOnlyList<string>?)null),
+            path=>path=="dir/renamed"?pcCurrent:null);
+        var page=await reader.ReadPageAsync(pair,new(1,10),new(1,14),ItemChecks.Settings,default);
+        return (store,pair,paths,pc,db,queue,page);
+    }
+
+    // NTFS answers a differently-cased ancestor with the requested spelling; the underlying bytes/hash keep the seeded path.
+    private static ISide NameSpelling(FakeSide pc)=>Executor.FolderDeleteChecks.Observe.On(pc,(op,args)=>
+        op==nameof(ISide.ReadOneAsync) && args[0] is string path && pc.Items.TryGetValue(path,out var held) ? Task.FromResult<Entry?>(held.Entry with {Path=path}) : null);
+
+    private static async Task<(List<Change> Changes,long Revision,ulong? Settled,int Uncertain)> Read(UsnRecord[] records,bool moved,bool tmpGone=false,string saved="dir/name")
+    {
+        var f=await OpenAsync(records,moved,tmpGone,saved); using var store=f.Store;
         return await ReadAsync(f,records.Max(r=>r.Usn)+1);
     }
 
@@ -132,7 +215,7 @@ public static class AtomicReplaceChecks
         return (page.Changes.ToList(),debt.Revision,(await f.Reader.SettledJournalAsync(f.Pair,default))?.NextUsn,page.Uncertain.Count);
     }
 
-    private static async Task<(InMemoryStateStore Store,JournalReader Reader,PairConfig Pair,EngineSettings Settings)> OpenAsync(UsnRecord[] records,bool moved,bool tmpGone,string saved="dir/name",string[]? links=null,Exclusion[]? rules=null)
+    private static async Task<(InMemoryStateStore Store,JournalReader Reader,PairConfig Pair,EngineSettings Settings)> OpenAsync(UsnRecord[] records,bool moved,bool tmpGone,string saved="dir/name",string[]? links=null,Exclusion[]? rules=null,string[]? savedNames=null)
     {
         var store=new InMemoryStateStore(); var src=new Source{Records=records}; var reader=new JournalReader(src);
         var root=Path.Join(Path.GetTempPath(),"Pair A"); var identity=new RootIdentity(root,"/a","test",new(1,Root,null),new("a","b","c","d"));
@@ -140,7 +223,8 @@ public static class AtomicReplaceChecks
         var scope=new PathScope(a,[a],DriveType.Fixed); var settings=SettingsParser.Load();
         var start=new JournalPosition(1,10); await store.SavePositionAsync("1",start,default);
         await store.CommitAsync("a",null,new(PathNames.Key("dir"),"dir","dir","dir",true,Dir.ToString(),0,0,"d",""),null,null,default);
-        await store.CommitAsync("a",null,new(PathNames.Key(saved),saved,saved,saved,false,Target.ToString(),0,0,"c",""),null,null,default);
+        foreach(var name in savedNames ?? [saved])
+            await store.CommitAsync("a",null,new(PathNames.Key(name),name,name,name,false,Target.ToString(),0,0,"c",""),null,null,default);
         await store.SavePairAsync(a,default);
         reader.Attach(a,store,()=>scope,(id,_,_)=>id switch {
                 Tmp=>tmpGone ? (null,null) : (Path.Join(root,"dir","name"),null),

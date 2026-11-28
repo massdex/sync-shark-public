@@ -76,13 +76,15 @@ internal sealed class JournalRecordProjection
         catch(Exception e) when(MetadataFailure(e) && !BoundRootChanged(e,p.pair)) { return false; /* An unproved hop goes to Repair. */ }
     }
 
-    // A hop that already ends at exactly the id's saved names (a Repair relinked them) leaves nothing to reconstruct.
+    // A hop that already ends at the id's saved places (a Repair relinked them) leaves nothing to reconstruct. Places compare as
+    // elsewhere (PathNames.SamePlace): saved keys fold uniquely (synced_key), so one lookup per alias, each place matched once.
     private bool AtBindings()
     {
         if (rows.Count==0 || Locate() is not null) return false;
         var aliases=MatchPaths();
+        var places=new HashSet<string>(aliases.Saved,PathNames.Comparer);
         // A Repair binds no ignored, excluded or stage name, so an UNSAVED alias there never blocks "already at the saved names".
-        return aliases.Paths.Where(x=>affected || aliases.Saved.Contains(x) || !p.Excluded(x,folder) && !IsStagePath(x)).ToHashSet(StringComparer.Ordinal).SetEquals(aliases.Saved);
+        return aliases.Paths.Where(x=>affected || aliases.Saved.Contains(x) || !p.Excluded(x,folder) && !IsStagePath(x)).All(x=>places.TryGetValue(x,out var s) && PathNames.SamePlace(s,x) && places.Remove(s)) && places.Count==0;
     }
 
     // A redacted intermediate destination cannot be reconstructed from today's final alias.
@@ -164,7 +166,7 @@ internal sealed class JournalRecordProjection
         if(incomplete && !p.firstOnly) p.Uncertain(record.Usn,id,record.Name,nameof(RecoveryEvidence));
     }
 
-    // Exact surviving aliases cannot be the predecessor of a different new link.
+    // Exact surviving aliases cannot be the predecessor of a different new link; two ends at the same place are no move.
     private Aliases MatchPaths()
     {
         var paths=new HashSet<string>(StringComparer.Ordinal);
@@ -182,7 +184,7 @@ internal sealed class JournalRecordProjection
         var added=paths.Where(path=>!savedPaths.Contains(path)).ToArray();
         var source=prior.Path!=null && !paths.Contains(prior.Path) ? prior.Path : missing.Length==1 ? missing[0].LocalPath : null;
         var destination=history!=null && paths.Contains(history) ? history : added.Length==1 ? added[0] : null;
-        var matched=renaming && !namedHop && !outsideHop && source!=null && destination!=null && !savedPaths.Contains(destination);
+        var matched=renaming && !namedHop && !outsideHop && source!=null && destination!=null && !savedPaths.Contains(destination) && !PathNames.SamePlace(source,destination);
         return new(paths,savedPaths,missing,source,destination,matched,new HashSet<string>(StringComparer.Ordinal));
     }
 

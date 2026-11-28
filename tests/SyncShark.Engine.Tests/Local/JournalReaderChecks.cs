@@ -110,7 +110,7 @@ public static class JournalReaderChecks
     private static async Task ReviewCases()
     {
         var failures=new List<string>();
-        foreach(var test in new[]{"rename","rename-file","rename-keep","unreadable","outside-file","outside-unresolved","outside-folder","settled-hops","reset-wrap","reset-id","root","skip","remove","skew","live-skew","early-write","child-hop","redacted-hop","locate-fails","entry-fails","join-reset","leave-reset","mismatch-fence","backlog16","backlog32","name-race","after-observation","alias-old","alias-new","alias-unbound","armed-child","link-race","link-unlink","cold-high","stale-valid","member-bound","paused-alias-write","paused-alias-write-excluded","armed-missing","armed-substitute","reset-crash","settlement-surface","armed-delete","lookup-hold","entry-hold","failed-order","child-lookup-failed","child-exact-absent","child-exact-substitute","stage-lookup-failure","stage-entry-failure","armed-stage-entry-failure","retired-stage-create","retired-stage-delete"})
+        foreach(var test in new[]{"rename","rename-file","rename-keep","unreadable","outside-file","outside-unresolved","outside-folder","settled-hops","reset-wrap","reset-id","root","skip","remove","skew","live-skew","early-write","child-hop","redacted-hop","locate-fails","entry-fails","join-reset","leave-reset","mismatch-fence","backlog16","backlog32","name-race","after-observation","alias-old","alias-new","alias-unbound","armed-child","link-race","link-unlink","cold-high","stale-valid","member-bound","paused-alias-write","paused-alias-write-excluded","paused-ancestor-case","armed-missing","armed-substitute","reset-crash","settlement-surface","armed-delete","lookup-hold","entry-hold","failed-order","child-lookup-failed","child-exact-absent","child-exact-substitute","stage-lookup-failure","stage-entry-failure","armed-stage-entry-failure","retired-stage-create","retired-stage-delete"})
         {
             try { await RunCase(test); }
             catch(Exception error) { failures.Add(test+": "+error.GetType().Name+" "+error.Message); }
@@ -171,6 +171,20 @@ public static class JournalReaderChecks
             Check.Require(replay.Changes.Where(c=>c is {Id:"12",Usn:11,LocalContentDirty:true}).Select(c=>c.Path).ToHashSet().SetEquals(names),"resumed member missed the original content write");
             await reader.SettleAsync(b,replay.Position!,store,default);
             Check.Require(await store.PositionAsync("1",default)==active.Position,"acknowledged replay did not release the volume cursor");return;
+        }
+        if(test=="paused-ancestor-case")
+        {
+            // Two saved links under an unbound parent: the unnamed OLD half is not a probe stop; the NEW is a relevant change at 12.
+            foreach(var name in new[]{"Dir/a","Dir/b"}) await store.CommitAsync(b.PairId,null,new(PathNames.Key(name),name,name,name,false,"12",0,0,"d",""),null,null,default);
+            reader.Attach(b,actual,()=>scope,(id,_,_)=>id==12 ? (Path.Join(root,"dir","renamed"),new[]{Path.Join(root,"dir","a"),Path.Join(root,"dir","b")}) : (null,null),
+                path=>path is "dir/a" or "dir/b" ? new(path,false,1,DateTimeOffset.UnixEpoch,"12","","",null) : null);
+            pages[10]=[R(11,0x1000,null,12,98),R(12,0x2000,null,12,98)];
+            await reader.Membership(b,true);
+            var page=await Fetch(a,20);
+            await reader.SettleAsync(a,page.Position!,store,default);
+            var stop=new JournalPosition(1,12);
+            Check.Require(await reader.SettledJournalAsync(b,default)==stop && await store.PositionAsync("1",default)==stop,"a paused member's ancestor-case probe did not stop at its first relevant NEW");
+            return;
         }
         if(test=="member-bound")
         {
