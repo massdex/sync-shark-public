@@ -39,8 +39,10 @@ public static class RetriesChecks
         pc.Seed(left,[]); db.Seed(right,[]); await store.CommitAsync(pair.PairId,null,SyncedEntries.From(left,right),null,null,default);
         var file=ItemChecks.File(Side.Dropbox,"cloud-parent/child",1,"child"); db.Seed(file,[1]);
         var failure=await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.ReadDropboxFailed,file.Path,new([],null),DateTimeOffset.UnixEpoch,false),default) ?? throw new InvalidDataException();
-        var reads=new List<(string,string)>();
-        await new Retries(new Unfinished()).RetryAsync(pair,ItemChecks.Settings,_=>{},paths,failure,Recording(pc,reads),db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default);
+        var reads=new List<(string,string)>(); var owner=new Unfinished();
+        // A loaded owner with no open job covers nothing; an unloaded one covers every path and never reaches the retry.
+        await owner.CheckAsync(pair,ItemChecks.Settings,_=>{},paths,null,pc,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default);
+        await new Retries(owner).RetryAsync(pair,ItemChecks.Settings,_=>{},paths,failure,Recording(pc,reads),db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default);
         Check.Require(pc.Items.TryGetValue("pc-parent/child",out var copied) && copied.Bytes.SequenceEqual(new byte[]{1}) && store.OpenNotices.Count==0 &&
             !reads.Contains((nameof(ISide.ReadOneAsync),file.Path)),"Path-only Dropbox Retry used the notice path as a PC name");
     }
