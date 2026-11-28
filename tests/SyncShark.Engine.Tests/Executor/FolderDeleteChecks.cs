@@ -663,7 +663,7 @@ public static class FolderDeleteChecks
     {
         var pair=BoundPair();using var store=new InMemoryStateStore();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);
         var local=ItemChecks.File(Side.Local,"p",0,"folder",true);var remote=ItemChecks.File(Side.Dropbox,"p",0,"db-folder",true);var saved=SyncedEntries.From(local,remote);
-        pc.Seed(local,[]);db.Seed(remote,[]);await store.CommitAsync(pair.PairId,null,saved,null,null,default);
+        db.Seed(remote,[]);await store.CommitAsync(pair.PairId,null,saved,null,null,default); // the PC peer is gone; a live peer folder would retain the removal as reused
         await new Notices().RaiseAsync(store,pair.PairId,new(0,NoticeKind.Failure,TextKey.RecycleUnchecked,"p",new([new(Side.Local,"p",local.Id)],Side.Local),DateTimeOffset.UnixEpoch,false),default);
         var result=await new FolderDelete().ApplyAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),remote,saved,Side.Dropbox,ActionKind.DeleteDropbox,pc,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,coversThrough:Admitted(pc,db));
         Check.Require(result.Outcome==RemovalOutcome.Removed && !db.Items.ContainsKey("p") && !store.Records.Values.Contains(saved),"The removal did not complete or did not retire its binding");
