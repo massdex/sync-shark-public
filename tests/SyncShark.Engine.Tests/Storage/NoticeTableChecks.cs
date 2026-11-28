@@ -307,7 +307,7 @@ public static class NoticeTableChecks
                 if(detail.StartsWith("SCAN issue",StringComparison.Ordinal) || detail=="SCAN i" || detail.StartsWith("SCAN i ",StringComparison.Ordinal) || detail.Contains("issue_path_key (pair_id=?)",StringComparison.Ordinal) || detail.Contains("(pair_id=? AND side=?)",StringComparison.Ordinal)) errors.Add("R2 unbounded scope plan: "+detail);
             }
         }
-        // Replay the actual bounded statement before JSON decoding so this selection also runs in the isolated storage lane.
+        // Replay the actual bounded statement before JSON decoding so this selection also runs against an isolated store.
         cmd.CommandText="""
             INSERT INTO issue(issue_id,pair_id,kind,cause,path,subject_json,at_ticks) VALUES
             (11,1,0,'FailChanged','A/B/legacy','{"Items":[{"Side":0,"Path":"other","Id":"1"}],"Incoming":null}',0),
