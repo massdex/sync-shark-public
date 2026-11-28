@@ -752,7 +752,7 @@ Export-ModuleMember -Function Get-SyncSharkSha256, Get-SyncSharkNormalizedPath,
     Assert-SyncSharkTreeMatch, Get-SyncSharkTreeIdentity, Get-SyncSharkJunctionTarget, Assert-SyncSharkJunction,
     Resolve-SyncSharkProductRoot, Read-SyncSharkJournal, Write-SyncSharkJournal,
     Get-SyncSharkAtomicReplacePolicy, Copy-SyncSharkTreeToStaging,
-    Invoke-SyncSharkCrashPoint, Invoke-SyncSharkJournalStep, Get-SyncSharkSignatureObservation,
+    Invoke-SyncSharkJournalStep, Get-SyncSharkSignatureObservation,
     Assert-SyncSharkSignatureObservation, Get-SyncSharkSignedMemberHashes, Assert-SyncSharkExactPackage,
     Resolve-SyncSharkDataRoot, Resolve-SyncSharkRuntimeRoot, Invoke-SyncSharkAppRegistration,
     Invoke-SyncSharkWithInstanceMaintenanceLease, Enter-SyncSharkMaintenanceMutex
