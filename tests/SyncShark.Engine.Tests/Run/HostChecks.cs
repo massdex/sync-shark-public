@@ -817,7 +817,7 @@ public static class HostChecks
                 var stored=(await store.PairAsync(pair.PairId,ct))!;
                 Check.Require(left==1 && await store.FindAsync(pair.PairId,Side.Dropbox,PathNames.KeyFor(Side.Dropbox,"ex"),ct)!=null && stored.Exclusions.Any(e=>e.Path=="ex") && stored.OwedScopes is not {Count:>0},
                     "An interrupted Include lost a durable retirement, the top mapping or its exclusion, or owed a scope");
-                await host.ResumeAsync(pair.PairId,ct);
+                await host.ResumeAsync(pair.PairId,ct);await host.BindAsync(pair.PairId,ct); // waits for the relaunched member to re-admit its roots
             }
             var included=await host.SetExclusionAsync(pair.PairId,new(Side.Dropbox,"ex",false),true,false,ct);
             // A failed scoped Repair can save a notice without finishing or recycling anything.

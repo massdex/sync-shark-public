@@ -280,7 +280,7 @@ public sealed class Store : IStore
     /// <summary>Open the published image; only explicit first-add may request staged creation.</summary>
     public static Task<Store?> OpenAsync(string productRoot, bool firstPairAdd, EngineSettings settings, CancellationToken ct) => OpenAsync(productRoot, firstPairAdd, settings, ct, false, false);
 
-    /// <summary>Open the published image; a read-only query store never creates it and, as a snapshot, reads every table at one committed state until disposed.</summary>
+    /// <summary>Open the published image; only explicit first-add may request staged creation. A read-only query store never creates it and, as a snapshot, reads every table at one committed state until disposed.</summary>
     public static async Task<Store?> OpenAsync(string productRoot, bool firstPairAdd, EngineSettings settings, CancellationToken ct, bool readOnly, bool snapshot)
     {
         ct.ThrowIfCancellationRequested();
