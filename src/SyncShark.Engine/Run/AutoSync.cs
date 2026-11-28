@@ -174,7 +174,8 @@ public static class AutoSync
         await (gained ? Task.WhenAll(settlement,Gained()) : settlement);
         await WakeOwed(); // debt owed while this page settled (the later-debt probe)
         // A clash lookup this page's job checks parked is followed by this page's task, which the reader's drain joins.
-        if(source==Side.Dropbox) await queue.Unfinished.SettleLookupsAsync(pair,settings,events,queue.CurrentScope(paths),local,dropbox,store,queue.Held,Populate,Hop,ct,jobRefused);
+        // A bare queue has no job owner to follow with; the runner always wires one before the reader runs.
+        if(source==Side.Dropbox && queue.Unfinished != null) await queue.Unfinished.SettleLookupsAsync(pair,settings,events,queue.CurrentScope(paths),local,dropbox,store,queue.Held,Populate,Hop,ct,jobRefused);
         async Task Gained()
         {
             await Task.WhenAll(Rethrown(WakeOwed()),Rethrown(queue.Unfinished.CheckLiveStageAsync(pair,settings,events,queue.CurrentScope(paths),local,dropbox,store,queue.Held,Populate,Hop,ct,jobRefused,Rethrown)));
