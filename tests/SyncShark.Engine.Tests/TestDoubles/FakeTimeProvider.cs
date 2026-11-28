@@ -53,7 +53,7 @@ public sealed class FakeTimeProvider(DateTimeOffset initial) : TimeProvider
         public bool Disposed { get; private set; }
         public bool Fired { get; private set; }
         public void Fire() { if (Disposed || Fired) return; Fired = true; callback(state); }
-        public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+        public bool Change(TimeSpan dueTime, TimeSpan period) => !Disposed && !Fired; // a re-armed allowance only elapses when a check fires it
         public void Dispose() { if (!Disposed) { Disposed = true; disposed(this); } }
         public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
     }

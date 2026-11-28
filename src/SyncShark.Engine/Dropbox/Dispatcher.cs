@@ -111,6 +111,8 @@ public sealed class Dispatcher
                 { Disposition = error.Disposition, ProviderWait = error.ProviderWait, ProviderWaitStarted = error.ProviderWaitStarted, Provider = error.Provider });
         }
         catch (ChangedUnderneathException) { throw; } // Reobserve the local version and the possibly committed remote write.
+        // Stopped while held or queued, before the transport send: nothing reached Dropbox, so there is no outcome to keep.
+        catch (OperationCanceledException) when (ct.IsCancellationRequested && api is not null && !request.Options.TryGetValue(DropboxHttp.SentKey, out _)) { throw; }
         catch (Exception error) when (error is not NotImplementedException)
         {
             if (!many && await ReadBackAsync(pair, first, ct).ConfigureAwait(false)) return; // no receipt: only the read can settle it

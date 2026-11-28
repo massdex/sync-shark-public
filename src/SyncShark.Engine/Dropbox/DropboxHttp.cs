@@ -9,6 +9,7 @@ internal static class DropboxHttp
 {
     private const int ConnectAllowanceSeconds = 20;
     internal static readonly HttpRequestOptionsKey<(long Timestamp, DateTimeOffset Wall)> ReceiptKey = new(nameof(ReceiptKey));
+    internal static readonly HttpRequestOptionsKey<bool> SentKey = new(nameof(SentKey)); // set when the transport send starts
 
     internal static HttpClient CreateHttpClient(Func<SocketsHttpPlaintextStreamFilterContext, CancellationToken, ValueTask<Stream>> filter)
     {

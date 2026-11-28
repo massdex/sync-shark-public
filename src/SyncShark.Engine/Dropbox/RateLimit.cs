@@ -118,7 +118,7 @@ public sealed class RateLimit
         return _backoff.WaitAsync(delay, clock, ct);
     }
 
-    /// <summary>Wait a provider-stated time without a run-log line; the refusal that stated it was already logged.</summary>
+    /// <summary>Wait a provider-stated time without a run-log line: a held call adds no Wait line of its own.</summary>
     internal Task HoldAsync(TimeSpan delay, TimeProvider clock, CancellationToken ct) => _backoff.WaitAsync(delay, clock, ct);
 
     // Callers hold _gate.

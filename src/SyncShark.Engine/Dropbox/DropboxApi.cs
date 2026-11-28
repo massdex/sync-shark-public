@@ -148,6 +148,7 @@ public sealed class DropboxApi
     private async Task<T> ReadReplyAsync<T>(string route, string argumentJson, Func<DropboxReply<T>> decoder, CancellationToken ct)
     {
         Routes.RequireStyle(route, Routes.Style.Rpc);
+        await PauseAsync(route, ct).ConfigureAwait(false); // the poll's allowance is for its reply, not for waiting unsent
         using var request = DropboxHttp.BuildRequest(route, argumentJson);
         using var deadline = route == DropboxProtocol.ListFolderLongpoll ? new CancellationTokenSource(LongpollAllowance, _clock) : null;
         using var poll = deadline is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
@@ -219,20 +220,20 @@ public sealed class DropboxApi
     private async Task<HttpResponseMessage> SendPreparedAsync(HttpRequestMessage request, string? route,
         CancellationToken ct, Action<IAsyncDisposable>? retainPermit = null)
     {
-        await PauseAsync(route, ct).ConfigureAwait(false);
-        await ApplyBindingAsync(request, route, ct).ConfigureAwait(false);
         // A change read's next page must not wait behind item work for a slot; everything else queues as before.
         var takePermit = route is not (null or DropboxProtocol.ListFolderLongpoll or DropboxProtocol.ListFolderContinue);
         IAsyncDisposable? permit = null;
         try
         {
-            if (takePermit) permit = await _limiter.Value.AdmitAsync(ct).ConfigureAwait(false);
-            while (PauseLeft(route) > TimeSpan.Zero) // paused while binding or queued: wait it out without a slot, then queue again
+            while (true) // paused while binding or queued: give the slot back, wait it out, then bind a current token and queue again
             {
-                if (permit is not null) { await permit.DisposeAsync().ConfigureAwait(false); permit = null; }
                 await PauseAsync(route, ct).ConfigureAwait(false);
+                await ApplyBindingAsync(request, route, ct).ConfigureAwait(false);
                 if (takePermit) permit = await _limiter.Value.AdmitAsync(ct).ConfigureAwait(false);
+                if (PauseLeft(route) <= TimeSpan.Zero) break;
+                if (permit is not null) { await permit.DisposeAsync().ConfigureAwait(false); permit = null; }
             }
+            request.Options.Set(DropboxHttp.SentKey, true); // from here a stopped send may have reached Dropbox
             var started = _clock.GetTimestamp();
             var response = await _transport
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
@@ -271,6 +272,7 @@ public sealed class DropboxApi
         if (route == DropboxProtocol.GetCurrentAccount) return;
         if (token is null) throw new InvalidOperationException(nameof(_accessToken));
         if (_pathRootNamespaceId is null) throw new InvalidOperationException(nameof(_pathRootNamespaceId));
+        request.Headers.Remove(DropboxProtocol.PathRootHeader); // a resumed attempt binds again
         request.Headers.Add(DropboxProtocol.PathRootHeader, DropboxHttp.PathRootJson(_pathRootNamespaceId));
     }
 
@@ -287,8 +289,8 @@ public sealed class DropboxApi
         }
     }
 
-    // A route pause Dropbox stated holds every call of that route, unsent, until it ends. Only the caller
-    // that got the 429 logs the wait, so a pause is one log line, not one per held call.
+    // A route pause Dropbox stated holds every call of that route, unsent, until it ends. A held call adds no
+    // Wait line of its own; only real refusals are logged.
     private async Task PauseAsync(string? route, CancellationToken ct)
     {
         for (TimeSpan left; (left = PauseLeft(route)) > TimeSpan.Zero;) await _limiter.Value.HoldAsync(left, _clock, ct).ConfigureAwait(false);

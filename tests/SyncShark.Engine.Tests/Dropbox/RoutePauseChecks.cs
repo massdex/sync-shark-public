@@ -46,14 +46,15 @@ public static class RoutePauseChecks
 
     private static HttpResponseMessage Ok(string body = "{}") => new(HttpStatusCode.OK) { Content = new StringContent(body) };
 
-    private static (HeldWire Wire, FakeTimeProvider Clock, DropboxApi Api) Create() => Create(new FakeTimeProvider(DateTimeOffset.UnixEpoch));
+    private static (HeldWire Wire, FakeTimeProvider Clock, DropboxApi Api) Create() => Create(_ => ValueTask.FromResult<string?>("token"));
 
-    private static (HeldWire Wire, T Clock, DropboxApi Api) Create<T>(T clock) where T : TimeProvider
+    private static (HeldWire Wire, FakeTimeProvider Clock, DropboxApi Api) Create(Func<CancellationToken, ValueTask<string?>> token)
     {
+        var clock = new FakeTimeProvider(DateTimeOffset.UnixEpoch);
         var settings = SettingsParser.Load() with { InitialLimiterLevel = 2 };
         var wire = new HeldWire();
         var host = new DropboxApi(new HttpClient(wire) { Timeout = Timeout.InfiniteTimeSpan }, clock, settings, _ => { });
-        return (wire, clock, host.CreateAccountScope("acct-a", _ => ValueTask.FromResult<string?>("token"), "root"));
+        return (wire, clock, host.CreateAccountScope("acct-a", token, "root"));
     }
 
     private static async Task Call(DropboxApi api, string route) => (await api.CallJsonAsync(route, "{}", default)).Dispose();
@@ -81,12 +82,15 @@ public static class RoutePauseChecks
     private static async Task HeldUnsentAsync()
     {
         var (wire, clock, api) = Create();
-        // Two in-flight refusals: a later, longer stated end wins; a later, shorter one does not shorten it.
         var first = Call(api, Paused);
         await wire.Arrivals(1);
-        var second = Call(api, Paused);
+        var second = Call(api, Paused); // in flight when the pause opens
+        await wire.Arrivals(2);
         await wire.Reply(0, Refusal(DropboxProtocol.TooManyRequests, 10));
         await Refused(first);
+        var held = Call(api, Paused);
+        Check.Require(await HoldOf(clock, held) == TimeSpan.FromSeconds(10) && wire.Count == 2, "a paused call was answered instead of held");
+        // A later, longer stated end extends the pause while the call is held.
         await wire.Reply(1, Refusal(DropboxProtocol.TooManyRequests, 300));
         await Refused(second);
 
@@ -95,23 +99,11 @@ public static class RoutePauseChecks
         await wire.Reply(2, Ok());
         await other;
 
-        // Stop releases a held call unsent.
-        clock.Advance(TimeSpan.FromSeconds(100));
-        using (var stop = new CancellationTokenSource())
-        {
-            var stopped = api.CallJsonAsync(Paused, "{}", stop.Token);
-            Check.Require(await HoldOf(clock, stopped) == TimeSpan.FromSeconds(200), "a paused call was answered instead of held");
-            stop.Cancel();
-            try { (await stopped).Dispose(); throw new InvalidDataException("a stopped held call completed"); }
-            catch (OperationCanceledException) { }
-            Check.Require(wire.Count == 3, "a stopped held call reached Dropbox");
-        }
-
-        // A raw caller is held the remaining time too, then its request is sent: the pause ends at the stated time.
-        var raw = api.SendAsync(new HttpRequestMessage(HttpMethod.Post, Routes.Endpoint(Paused)), default);
-        await Held(wire, clock, raw, 3, TimeSpan.FromSeconds(200), "raw");
+        // At the first stated end the held call waits the rest of the extended pause, then is sent and completes.
+        clock.ElapseScheduledDelay();
+        await Held(wire, clock, held, 3, TimeSpan.FromSeconds(290), "extended");
         await wire.Reply(3, Ok());
-        (await raw).Dispose();
+        await held;
     }
 
     private static async Task LaterShorterAsync()
@@ -124,10 +116,11 @@ public static class RoutePauseChecks
         await Refused(first);
         await wire.Reply(1, Refusal(DropboxProtocol.TooManyRequests, 10));
         await Refused(second);
-        var third = Call(api, Paused);
+        // A raw caller is held the whole remaining wait too, then sent.
+        var third = api.SendAsync(new HttpRequestMessage(HttpMethod.Post, Routes.Endpoint(Paused)), default);
         await Held(wire, clock, third, 2, TimeSpan.FromSeconds(300), "later shorter");
         await wire.Reply(2, Ok());
-        await third;
+        (await third).Dispose();
     }
 
     // Write contention never pauses, whether its wait is in the header and body or the header alone (summary-only body).
@@ -175,17 +168,38 @@ public static class RoutePauseChecks
         Check.Require(wire.Count == 1, "a pause beyond the delta header reached Dropbox");
     }
 
-    // A write through the dispatcher is held inside its route's pause, then sent.
+    // A write through the dispatcher is held inside its route's pause. Stopped there it was never sent, so it ends cancelled,
+    // not with an unknown outcome to keep; otherwise it is sent when the pause ends and settles from its receipt.
+    // Fails on 78e0e21e2: there the stopped write ends as an unknown-outcome failure.
     private static async Task DispatcherHeldAsync()
     {
         var (wire, clock, api) = Create();
         using var store = new InMemoryStateStore();
         var dispatcher = new Dispatcher(api, store);
-        Task Submit() => dispatcher.SubmitAsync("pair", DropboxProtocol.Delete, new JobMember("id:selected", "item", null), "rev", false, null, default);
-        var first = Submit();
+        var pair = Scenarios.ItemChecks.Pair();
+        pair = pair with { Roots = new(pair.LocalRoot, pair.DropboxRoot, pair.ConnectionId, new(1, 1, null), new("account", "namespace", "home", "id:root")) };
+        var member = new JobMember("id:selected", "item", null);
+        Task<(AcceptedJob? Accepted, JobReply MemberReply)> Submit(CancellationToken ct) =>
+            dispatcher.SubmitAsync(pair, DropboxProtocol.Delete, member, "rev", false, null, ct);
+        var first = Submit(default);
         await wire.Reply(0, Refusal(DropboxProtocol.TooManyRequests, 300));
         await Refused(first);
-        await Held(wire, clock, Submit(), 1, TimeSpan.FromSeconds(300), "dispatcher");
+        using (var stop = new CancellationTokenSource())
+        {
+            var stopped = Submit(stop.Token);
+            Check.Require(await HoldOf(clock, stopped) == TimeSpan.FromSeconds(300), "dispatcher: a paused write was not held");
+            stop.Cancel();
+            try { await stopped; throw new InvalidDataException("a stopped held write completed"); }
+            catch (OperationCanceledException) { }
+            Check.Require(wire.Count == 1, "dispatcher: a stopped held write reached Dropbox");
+        }
+        var sent = Submit(default);
+        await Held(wire, clock, sent, 1, TimeSpan.FromSeconds(300), "dispatcher");
+        var path = pair.DropboxRoot + "/item";
+        var metadata = new Dictionary<string, string> { [".tag"] = "folder", ["id"] = member.Id!, ["name"] = "item", ["path_display"] = path, ["path_lower"] = path.ToLowerInvariant() };
+        await wire.Reply(1, Ok(System.Text.Json.JsonSerializer.Serialize(new { metadata })));
+        Check.Require((await sent).MemberReply is JobReply.Terminal { Members.Count: 1 } reply && reply.Members[0].Entry?.Id == member.Id,
+            "dispatcher: a released write did not settle from its receipt");
     }
 
     // A session slice is held inside its route's pause, then sent, like every other caller.
@@ -197,7 +211,10 @@ public static class RoutePauseChecks
         var first = Stage();
         await wire.Reply(0, Refusal(DropboxProtocol.TooManyRequests, 300));
         await Refused(first);
-        await Held(wire, clock, Stage(), 1, TimeSpan.FromSeconds(300), "staging");
+        var staged = new UploadContent().StageAsync(api, source.Path, new MemoryStream([42]), source, source with { IsFolder = true }, default);
+        await Held(wire, clock, staged, 1, TimeSpan.FromSeconds(300), "staging");
+        await wire.Reply(1, Ok("""{"session_id":"session"}"""));
+        Check.Require((await staged).SessionId == "session", "staging: a released slice did not complete");
     }
 
     // A 429 that names no reason is not confirmed to bind its route: Dropbox kept answering get_metadata inside such
@@ -228,13 +245,19 @@ public static class RoutePauseChecks
         var first = Call(api, Paused);
         await wire.Reply(0, reasoned);
         await Refused(first);
-        await Held(wire, clock, Call(api, Paused), 1, TimeSpan.FromSeconds(300), "reasoned");
+        var next = Call(api, Paused);
+        await Held(wire, clock, next, 1, TimeSpan.FromSeconds(300), "reasoned");
+        await wire.Reply(1, Ok());
+        await next;
     }
 
     // A call that passed the first check and queued for a slot rechecks after admission, gives the slot back and is held.
+    // When the pause ends it binds again: a token that aged during the wait is refreshed and the path root is not repeated.
+    // Fails on 78e0e21e2: there the resumed call is sent with the token it bound before the pause.
     private static async Task PausedWhileQueuedAsync()
     {
-        var (wire, clock, api) = Create();
+        var token = "old";
+        var (wire, clock, api) = Create(_ => ValueTask.FromResult<string?>(token));
         var holder = Call(api, Other);
         await wire.Arrivals(1);
         var refused = Call(api, Paused);
@@ -247,45 +270,66 @@ public static class RoutePauseChecks
         await holder;
         await wire.Reply(2, Ok());
         await next;
+        token = "new";
         await Held(wire, clock, queued, 3, TimeSpan.FromSeconds(300), "queued");
+        Check.Require(wire.Binding(2) == ("old", 1) && wire.Binding(3) == ("new", 1), "a resumed call kept its old token or repeated its path root");
+        await wire.Reply(3, Ok());
+        await queued;
     }
 
-    // Longpoll carries the same route pause. Its refusal read needs a resettable timer, so this runs on the system clock.
+    // Longpoll carries the same route pause. Stop releases a held poll unsent; otherwise it is sent when the pause ends with its
+    // whole reply allowance (480 s requested poll + 90 s client margin), and completes.
+    // Fails on 78e0e21e2: there the allowance timer starts before the hold, so none is armed at the send.
     private static async Task LongpollAsync()
     {
-        var (wire, _, api) = Create(TimeProvider.System);
+        var (wire, clock, api) = Create();
         var first = api.LongpollAsync("a", default);
-        await wire.Arrivals(1);
-        var second = api.LongpollAsync("b", default);
-        await wire.Arrivals(2);
-        await wire.Reply(0, Refusal(DropboxProtocol.TooManyRequests, 2));
+        await wire.Reply(0, Refusal(DropboxProtocol.TooManyRequests, 300));
         await Refused(first);
-        var third = api.LongpollAsync("c", default);
-        Check.Require(await Task.WhenAny(third, Task.Delay(TimeSpan.FromMilliseconds(200))) != third && wire.Count == 2,
-            "a paused longpoll was not held");
-        await wire.Arrivals(3); // sent once the stated 2 s end
+        using (var stop = new CancellationTokenSource())
+        {
+            var stopped = api.LongpollAsync("b", stop.Token);
+            Check.Require(clock.ScheduledDelay == TimeSpan.FromSeconds(300) && wire.Count == 1, "a paused longpoll was not held");
+            stop.Cancel();
+            try { await stopped; throw new InvalidDataException("a stopped held longpoll completed"); }
+            catch (OperationCanceledException) { }
+            Check.Require(wire.Count == 1, "a stopped held longpoll reached Dropbox");
+        }
+        var held = api.LongpollAsync("c", default);
+        Check.Require(clock.ScheduledDelay == TimeSpan.FromSeconds(300) && wire.Count == 1, "a paused longpoll was not held");
+        clock.ElapseScheduledDelay();
+        await wire.Arrivals(2);
+        Check.Require(clock.ScheduledDelay == TimeSpan.FromSeconds(480 + 90), "a held longpoll's reply allowance started before it was sent");
         await wire.Reply(1, Ok("""{"changes":false}"""));
-        await second;
-        await wire.Reply(2, Ok("""{"changes":false}"""));
-        await third;
+        Check.Require(await held is (false, null), "a released longpoll did not complete");
     }
 
     private sealed class HeldWire : HttpMessageHandler
     {
         private readonly object _gate = new();
         private readonly List<TaskCompletionSource<HttpResponseMessage>> _calls = [];
+        private readonly List<(string? Token, int Roots)> _bindings = [];
         private TaskCompletionSource _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         internal int Count { get { lock (_gate) return _calls.Count; } }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        // Sends the body as a transport does, then waits for the check's reply.
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (request.Content is not null) await request.Content.CopyToAsync(Stream.Null, ct);
             var reply = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var roots = request.Headers.TryGetValues(DropboxProtocol.PathRootHeader, out var values) ? values.Count() : 0;
             TaskCompletionSource arrived;
-            lock (_gate) { _calls.Add(reply); arrived = _arrived; _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously); }
+            lock (_gate)
+            {
+                _calls.Add(reply); _bindings.Add((request.Headers.Authorization?.Parameter, roots));
+                arrived = _arrived; _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
             arrived.TrySetResult();
-            return reply.Task.WaitAsync(ct);
+            return await reply.Task.WaitAsync(ct);
         }
+
+        internal (string? Token, int Roots) Binding(int index) { lock (_gate) return _bindings[index]; }
 
         private Task Next() { lock (_gate) return _arrived.Task; }
 
