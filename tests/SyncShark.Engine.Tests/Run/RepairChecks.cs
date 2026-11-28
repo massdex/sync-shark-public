@@ -959,8 +959,9 @@ public static class RepairChecks
     private static ItemFailedException Wait(string path,TimeSpan wait) => new(path,TextKey.DropboxRefused,null)
         {Disposition=FailureDisposition.TemporaryNoEffect,ProviderWait=wait,ProviderWaitStarted=TimeProvider.System.GetTimestamp(),Provider=Refusal};
 
-    // range/a's first refusals are proved no-effect waits, then its publish takes `last`.
-    private static async Task<(int Tries,FakeSide Dropbox,RunEvent[] Events)> RefusedThenAsync(IStore store,PairConfig pair,int waits,Exception? last,CancellationToken ct)
+    // range/a's publish number n (from 1) gets answer(n): an exception, or null to publish. The scoped Repair serves the owed scope
+    // "range"; with `owedPass` every scope it owes is then run as the host's owed pass would run it, on the same sides and log.
+    private static async Task<(int Tries,FakeSide Dropbox,RunEvent[] Events,Scope[] Owed)> RefusedThenAsync(IStore store,PairConfig pair,Func<int,Exception?> answer,bool owedPass,CancellationToken ct)
     {
         var pc=new FakeSide(Side.Local);var dbSide=new FakeSide(Side.Dropbox);var queue=new WorkQueue();var paths=new PathScope(pair,[pair],DriveType.Fixed);
         await SeedRangeAsync(store,pair,pc,dbSide,ct);
@@ -968,13 +969,15 @@ public static class RepairChecks
         var remote=AutoSyncChecks.Observation.Wrap<ISide>((m,args)=>
         {
             if(m.Name!=nameof(ISide.PublishAsync) || args[0] is not IStaged {Path:"range/a"}) return AutoSyncChecks.Observation.Forward(dbSide,m,args);
-            if(++tries<=waits) return Task.FromException<RemovalResult>(Wait("range/a",TimeSpan.FromMilliseconds(50)));
-            return last is null ? AutoSyncChecks.Observation.Forward(dbSide,m,args) : Task.FromException<RemovalResult>(last);
+            return answer(Interlocked.Increment(ref tries)) is {} refused ? Task.FromException<RemovalResult>(refused) : AutoSyncChecks.Observation.Forward(dbSide,m,args);
         });
         await new PairRunner().CatchUpAsync(pair,(null,null),ItemChecks.Settings,_=>{},paths,queue,pc,remote,store,static()=>{},ct);
         pc.Seed(ItemChecks.File(Side.Local,"range/a",1,"11"),[1]);
-        await Repair.RunAsync(pair,ItemChecks.Settings,events.Enqueue,paths,queue,pc,remote,store,new("range","range"),null,ct);
-        return (tries,dbSide,events.ToArray());
+        var range=new Scope("range","range"); await store.OweScopeAsync(pair.PairId,range,ct);
+        await Repair.RunAsync(pair,ItemChecks.Settings,events.Enqueue,paths,queue,pc,remote,store,range,null,ct);
+        var owed=(await store.PairAsync(pair.PairId,ct))?.OwedScopes?.ToArray() ?? [];
+        if(owedPass) foreach(var scope in owed) await Repair.RunAsync(pair,ItemChecks.Settings,events.Enqueue,paths,queue,pc,remote,store,scope,null,ct);
+        return (tries,dbSide,events.ToArray(),owed);
     }
 
     private static async Task<Notice[]> FailuresAtAsync(IStore store,PairConfig pair,string path,CancellationToken ct)
@@ -983,55 +986,94 @@ public static class RepairChecks
         await foreach(var n in store.NoticesAsync(pair.PairId,ct)) if(n.Kind==NoticeKind.Failure && PathNames.Same(n.Path,path)) found.Add(n);
         return found.ToArray();
     }
+    private static RunEvent[] Lines(RunEvent[] events,RunEventKind kind) => events.Where(e=>e.Kind==kind && PathNames.Same(e.Path,"range/a")).ToArray();
 
-    /// <summary>A write refused with a no-effect wait on every turn is a logged wait, never a Failure: Repair resends it in place after
-    /// each wait until Dropbox takes it.</summary>
+    /// <summary>A write refused with a no-effect wait is a logged wait, never a Failure: its end turn after the wait publishes it.</summary>
     public static Task WaitsUntilAcceptedAsync() => WithRepairStore(async (store,pair,ct)=>
     {
-        var (tries,db,events)=await RefusedThenAsync(store,pair,3,null,ct);
-        var mine=events.Where(e=>PathNames.Same(e.Path,"range/a")).ToArray();
-        Check.Require(tries==4 && db.Items.ContainsKey("range/a"),"Repair stopped resending a write Dropbox only asked it to wait for");
-        Check.Require(!mine.Any(e=>e.Kind==RunEventKind.Failed) && mine.Count(e=>e.Kind==RunEventKind.Wait && e.Provider==Refusal)==3,"A no-effect wait was logged as a Failure, or a wait was not logged");
+        var (tries,db,events,owed)=await RefusedThenAsync(store,pair,n=>n==1 ? Wait("range/a",TimeSpan.FromMilliseconds(50)) : null,false,ct);
+        Check.Require(tries==2 && db.Items.ContainsKey("range/a") && owed.Length==0,$"A waited write was not published by its end turn: tries {tries}, owed {owed.Length}");
+        Check.Require(Lines(events,RunEventKind.Failed).Length==0 && Lines(events,RunEventKind.Wait).Count(e=>e.Provider==Refusal)==1,"A no-effect wait was logged as a Failure, or was not logged");
         Check.Require((await FailuresAtAsync(store,pair,"range/a",ct)).Length==0,"A no-effect wait raised a Failure notice");
     });
 
-    /// <summary>A real failure after waits gets exactly the 0427 sequence of its own cause: one notice, saved after its in-place turn and
-    /// re-saved by the end turn. No wait ever appears as a Failure or a notice.</summary>
-    public static Task WaitThenFailureNoticedAsync() => WithRepairStore(async (store,pair,ct)=>
+    /// <summary>A write Dropbox still refuses on its end turn is owed to the scoped pass, which publishes it; no Failure on the way.</summary>
+    public static Task WaitHandedOffAsync() => WithRepairStore(async (store,pair,ct)=>
     {
-        var (tries,_,events)=await RefusedThenAsync(store,pair,2,new ItemFailedException("range/a",TextKey.FailLocalInUse,null),ct);
-        var failed=events.Where(e=>e.Kind==RunEventKind.Failed && PathNames.Same(e.Path,"range/a")).ToArray();
-        var notices=await FailuresAtAsync(store,pair,"range/a",ct);
-        Check.Require(tries==4 && failed.Length==2 && failed.All(e=>e.Cause==TextKey.FailLocalInUse),$"A failure after waits did not get exactly its own two Failure lines: tries {tries}, {string.Join(",",failed.Select(e=>e.Cause))}");
-        Check.Require(notices.Length==1 && notices[0].Cause==TextKey.FailLocalInUse,$"A failure after waits did not keep exactly its one notice: {string.Join(",",notices.Select(n=>n.Cause))}");
+        var (tries,db,events,owed)=await RefusedThenAsync(store,pair,n=>n<=2 ? Wait("range/a",TimeSpan.FromMilliseconds(50)) : null,true,ct);
+        Check.Require(owed.SequenceEqual([new Scope("range/a","range/a")]) && tries==3 && db.Items.ContainsKey("range/a"),$"A write still refused at the end was not owed and published by the scoped pass: tries {tries}, owed {string.Join(",",owed.Select(s=>s.ToString()))}");
+        Check.Require(Lines(events,RunEventKind.Failed).Length==0 && Lines(events,RunEventKind.Wait).Length==2 && (await FailuresAtAsync(store,pair,"range/a",ct)).Length==0,"A handed-off wait was logged or noticed as a Failure");
     });
 
-    /// <summary>Stop ends a Repair whose write waits a long provider time, and an independent row is not held behind that wait.</summary>
-    public static Task StopDuringLongWaitAsync() => WithRepairStore(async (store,pair,ct)=>
+    /// <summary>The hand-off waits out Dropbox's stated time first, so the owed pass, which may start at once, never resends early.</summary>
+    public static Task HandOffAfterWaitAsync() => WithRepairStore(async (store,pair,ct)=>
     {
+        var stated=TimeSpan.FromMilliseconds(400); long refused=0, owedAt=0;
+        var watched=Executor.FolderDeleteChecks.Observe.Wrap<IStore>(store,(op,args)=>{ if(op==nameof(IStore.OweScopesAsync)) Interlocked.Exchange(ref owedAt,TimeProvider.System.GetTimestamp()); return null; });
+        var (_,_,_,owed)=await RefusedThenAsync(watched,pair,n=>
+        {
+            if(n==1) return Wait("range/a",TimeSpan.FromMilliseconds(50));
+            if(n==2) { Interlocked.Exchange(ref refused,TimeProvider.System.GetTimestamp()); return Wait("range/a",stated); }
+            return null;
+        },false,ct);
+        // Windows timers can fire up to one default clock tick (1/64 s) before the requested time.
+        Check.Require(owed.Length==1 && owedAt!=0 && TimeProvider.System.GetElapsedTime(refused,owedAt)>=stated-TimeSpan.FromSeconds(1d/64),"The end turn handed a refused write to the owed pass before Dropbox's wait ended");
+    });
+
+    /// <summary>A real failure after a wait still gets its immediate in-place retry, then exactly one notice of its own cause.</summary>
+    public static Task WaitThenFailureNoticedAsync() => WithRepairStore(async (store,pair,ct)=>
+    {
+        var (tries,_,events,_)=await RefusedThenAsync(store,pair,n=>n==1 ? Wait("range/a",TimeSpan.FromMilliseconds(50)) : new ItemFailedException("range/a",TextKey.FailLocalInUse,null),false,ct);
+        var failed=Lines(events,RunEventKind.Failed); var notices=await FailuresAtAsync(store,pair,"range/a",ct);
+        Check.Require(tries==3 && failed.Length==1 && failed[0].Cause==TextKey.FailLocalInUse,$"A failure after a wait did not get its retry and then one Failure line: tries {tries}, {string.Join(",",failed.Select(e=>e.Cause))}");
+        Check.Require(notices.Length==1 && notices[0].Cause==TextKey.FailLocalInUse,$"A failure after a wait did not keep exactly its one notice: {string.Join(",",notices.Select(n=>n.Cause))}");
+    });
+
+    /// <summary>A wait never takes a real failure's in-place retry: a failure that clears on that retry leaves no Failure.</summary>
+    public static Task WaitThenPassingFailureAsync() => WithRepairStore(async (store,pair,ct)=>
+    {
+        var (tries,db,events,_)=await RefusedThenAsync(store,pair,n=>n switch {1=>Wait("range/a",TimeSpan.FromMilliseconds(50)),2=>new ItemFailedException("range/a",TextKey.FailLocalInUse,null),_=>null},false,ct);
+        Check.Require(tries==3 && db.Items.ContainsKey("range/a") && Lines(events,RunEventKind.Failed).Length==0 && (await FailuresAtAsync(store,pair,"range/a",ct)).Length==0,
+            $"A wait used up the in-place retry of a failure that then passed: tries {tries}");
+    });
+
+    /// <summary>A real failure followed by a wait keeps its evidence: its next real failure is the one after its retry, and is noticed.</summary>
+    public static Task FailureThenWaitNoticedAsync() => WithRepairStore(async (store,pair,ct)=>
+    {
+        var (tries,_,events,_)=await RefusedThenAsync(store,pair,n=>n==2 ? Wait("range/a",TimeSpan.FromMilliseconds(50)) : new ItemFailedException("range/a",TextKey.FailLocalInUse,null),false,ct);
+        var failed=Lines(events,RunEventKind.Failed); var notices=await FailuresAtAsync(store,pair,"range/a",ct);
+        Check.Require(tries==3 && failed.Length==1 && notices.Length==1 && notices[0].Cause==TextKey.FailLocalInUse,$"A failure, a wait and a failure did not end in exactly one notice of its cause: tries {tries}, failed {failed.Length}, {string.Join(",",notices.Select(n=>n.Cause))}");
+    });
+
+    /// <summary>Every slot of a page holds a row whose write waits an hour; a later row still runs, nothing is resent early, and Stop ends it.</summary>
+    public static Task WaitingPageDoesNotStallAsync() => WithRepairStore(async (store,pair,ct)=>
+    {
+        var settings=ItemChecks.Settings with {StoragePageSize=2};
         var pc=new FakeSide(Side.Local);var dbSide=new FakeSide(Side.Dropbox);var queue=new WorkQueue();var paths=new PathScope(pair,[pair],DriveType.Fixed);
         await SeedRangeAsync(store,pair,pc,dbSide,ct);
-        using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        int waiting=0,published=0; var events=new System.Collections.Concurrent.ConcurrentQueue<RunEvent>();
-        void StopWhenBoth() { if(Volatile.Read(ref waiting)>0 && Volatile.Read(ref published)>0) _=Task.Run(stop.Cancel); }
-        async Task<RemovalResult> Published(Task<RemovalResult> publish) { var result=await publish; Interlocked.Increment(ref published); StopWhenBoth(); return result; }
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct); stop.CancelAfter(TimeSpan.FromSeconds(30)); // a stalled page fails the check, not the suite
+        int refused=0,published=0; var events=new System.Collections.Concurrent.ConcurrentQueue<RunEvent>();
+        void StopWhenDone() { if(Volatile.Read(ref published)>0 && events.Count(e=>e.Kind==RunEventKind.Wait && e.Provider==Refusal)==2) _=Task.Run(stop.Cancel); }
+        void Log(RunEvent e) { events.Enqueue(e); if(e.Kind==RunEventKind.Wait) StopWhenDone(); }
+        async Task<RemovalResult> Published(Task<RemovalResult> publish) { var result=await publish; Interlocked.Increment(ref published); StopWhenDone(); return result; }
         var remote=AutoSyncChecks.Observation.Wrap<ISide>((m,args)=>
         {
             if(m.Name!=nameof(ISide.PublishAsync) || args[0] is not IStaged stage) return AutoSyncChecks.Observation.Forward(dbSide,m,args);
-            if(stage.Path=="range/b") return Published((Task<RemovalResult>)AutoSyncChecks.Observation.Forward(dbSide,m,args)!);
-            Interlocked.Increment(ref waiting); StopWhenBoth();
-            return Task.FromException<RemovalResult>(Wait("range/a",TimeSpan.FromHours(1)));
+            if(stage.Path=="range/c") return Published((Task<RemovalResult>)AutoSyncChecks.Observation.Forward(dbSide,m,args)!);
+            Interlocked.Increment(ref refused);
+            return Task.FromException<RemovalResult>(Wait(stage.Path,TimeSpan.FromHours(1)));
         });
-        await new PairRunner().CatchUpAsync(pair,(null,null),ItemChecks.Settings,_=>{},paths,queue,pc,remote,store,static()=>{},ct);
-        pc.Seed(ItemChecks.File(Side.Local,"range/a",1,"11"),[1]); pc.Seed(ItemChecks.File(Side.Local,"range/b",2,"12"),[2]);
-        try { await Repair.RunAsync(pair,ItemChecks.Settings,events.Enqueue,paths,queue,pc,remote,store,new("range","range"),null,stop.Token); throw new InvalidDataException("A Repair finished while its write waited an hour"); }
+        await new PairRunner().CatchUpAsync(pair,(null,null),settings,_=>{},paths,queue,pc,remote,store,static()=>{},ct);
+        pc.Seed(ItemChecks.File(Side.Local,"range/a",1,"11"),[1]); pc.Seed(ItemChecks.File(Side.Local,"range/b",2,"12"),[2]); pc.Seed(ItemChecks.File(Side.Local,"range/c",3,"13"),[3]);
+        try { await Repair.RunAsync(pair,settings,Log,paths,queue,pc,remote,store,new("range","range"),null,stop.Token); throw new InvalidDataException("A Repair finished while its writes waited an hour"); }
         catch(OperationCanceledException) when(stop.IsCancellationRequested && !ct.IsCancellationRequested) { }
-        Check.Require(waiting==1 && dbSide.Items.ContainsKey("range/b") && !dbSide.Items.ContainsKey("range/a"),"A long wait resent early or held an independent row");
-        Check.Require(!events.Any(e=>e.Kind==RunEventKind.Failed && PathNames.Same(e.Path,"range/a")) && (await FailuresAtAsync(store,pair,"range/a",ct)).Length==0,"A stopped wait became a Failure");
+        Check.Require(published==1 && dbSide.Items.ContainsKey("range/c"),"Rows waiting on Dropbox filled the page and stalled a later row");
+        Check.Require(refused==2 && !dbSide.Items.ContainsKey("range/a") && !dbSide.Items.ContainsKey("range/b"),$"A long wait was resent early: {refused} sends");
+        Check.Require(Lines(events.ToArray(),RunEventKind.Failed).Length==0 && (await FailuresAtAsync(store,pair,"range/a",ct)).Length==0,"A stopped wait became a Failure");
     });
 
     // One bound file range/a; `change` edits the PC side after catch-up; the Dropbox call `refused` on `path` is refused once with a wait.
-    // Every scope the Repair owes is then run as the host's owed pass would run it.
+    // The scoped Repair serves the owed scope "range"; every scope it owes is then run as the host's owed pass would run it.
     private static async Task<(FakeSide Dropbox,Scope[] Owed)> PartialAsync(IStore store,PairConfig pair,Action<FakeSide> change,string refused,string path,CancellationToken ct)
     {
         var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);var queue=new WorkQueue();var paths=new PathScope(pair,[pair],DriveType.Fixed);
@@ -1043,14 +1085,15 @@ public static class RepairChecks
             ? Task.FromException<RemovalResult>(Wait(path,TimeSpan.FromMilliseconds(50))) : AutoSyncChecks.Observation.Forward(db,m,args));
         await new PairRunner().CatchUpAsync(pair,(null,null),ItemChecks.Settings,_=>{},paths,queue,pc,remote,store,static()=>{},ct);
         change(pc);
-        await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,remote,store,new("range","range"),null,ct);
+        var range=new Scope("range","range"); await store.OweScopeAsync(pair.PairId,range,ct);
+        await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,remote,store,range,null,ct);
         var owed=(await store.PairAsync(pair.PairId,ct))?.OwedScopes?.ToArray() ?? [];
         foreach(var scope in owed) await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,remote,store,scope,null,ct);
         return (db,owed);
     }
 
     /// <summary>A kind change whose Dropbox delete lands and whose folder create is refused with a wait is finished by its owed compare,
-    /// never left PC-only and never re-deleted.</summary>
+    /// never left PC-only.</summary>
     public static Task PartialReplacementFinishedAsync() => WithRepairStore(async (store,pair,ct)=>
     {
         var (db,owed)=await PartialAsync(store,pair,pc=>{ pc.Items.Remove("range/a"); pc.Seed(ItemChecks.File(Side.Local,"range/a",0,"a-folder",true),[]); },
@@ -1067,6 +1110,35 @@ public static class RepairChecks
         Check.Require(owed.Contains(new Scope("range/c","range/c")) && !db.Items.ContainsKey("range/a") && db.Items.TryGetValue("range/c",out var now) && now.Bytes.SequenceEqual(new byte[]{2}),
             "A renamed file's refused content was left unsynced after a wait");
     });
+
+    /// <summary>The merged root's compare passes a proved wait on whole (disposition and provider wait); a real failure still takes the
+    /// root's attribution. Reached through the one reflection seam: the engine has no InternalsVisibleTo.</summary>
+    public static async Task MergedCompareKeepsWaitAsync()
+    {
+        var compare=typeof(Collisions).GetMethod("CompareMergedAsync",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!;
+        var root=SyncedEntries.From(ItemChecks.File(Side.Local,"new",0,"pc-new",true),ItemChecks.File(Side.Dropbox,"new",0,"db-new",true));
+        async Task<Exception?> Thrown(Exception inner)
+        {
+            Func<SyncedEntry?,Scope,Scope?,CancellationToken,Task> failing=(_,_,_,_)=>Task.FromException(inner);
+            try { await (Task)compare.Invoke(null,[root,new Scope("new","new"),"new",failing,CancellationToken.None])!; return null; }
+            catch(Exception e) { return e; }
+        }
+        var wait=Wait("new/c",TimeSpan.FromSeconds(7));
+        Check.Require(ReferenceEquals(await Thrown(wait),wait),"A merged compare's no-effect wait lost its disposition or provider wait");
+        Check.Require(await Thrown(new ItemFailedException("new/c",TextKey.FailLocalInUse,null)) is ItemFailedException {Path:"new",Cause:TextKey.FailLocalInUse,Disposition:FailureDisposition.Permanent},
+            "A merged compare's real failure lost the root's attribution");
+    }
+
+    /// <summary>A held recovery's proved wait is no put-back cause, so it reaches the recovery's caller; real failures still are causes.</summary>
+    public static Task HeldWaitIsNoPutBackAsync()
+    {
+        var classified=typeof(Collisions).Assembly.GetType("Massdex.SyncShark.Engine.Executor.HeldCandidate")!
+            .GetMethod("ClassifiedFailure",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!;
+        bool Classified(Exception e) => (bool)classified.Invoke(null,[e])!;
+        Check.Require(!Classified(Wait("a",TimeSpan.FromSeconds(7))) && Classified(new ItemFailedException("a",TextKey.FailLocalInUse,null)),
+            "A held recovery took a no-effect wait for a put-back cause, or stopped classifying a real failure");
+        return Task.CompletedTask;
+    }
 
     // One bound file with an old Failure naming both of its current entries; the PC edit's upload waits `waits` times, then lands.
     private static async Task<bool> OldNoticeClosedAsync(int waits)

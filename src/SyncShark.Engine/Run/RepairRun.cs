@@ -24,6 +24,8 @@ internal sealed class RepairRun
     private readonly List<(NoticeItem Member,bool Present)> linkWrites=new();
     private readonly HashSet<Exclusion> recreated=new(); // filled by the PC listing's one sequential enumerator
     private readonly List<Scope> skipped=new(); // unreadable folders, owed again after the finish
+    private readonly List<Scope> unfinished=new(); // rows Dropbox still refused at the end, owed together after the finish
+    private readonly CancellationTokenSource faulted; // Stop, or a row's fault: ends the end turns' waits so the fault surfaces at once
     internal readonly TaskCompletionSource discoveryEnded=new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly HashSet<Task> admitted=new();
     private readonly SemaphoreSlim slots; // discovery waits for the queue: at most one storage page of differences in memory
@@ -45,7 +47,7 @@ internal sealed class RepairRun
         selected=physicalHop is {} hop ? hop.After??hop.Before : scope??new Scope("","");
         logical=physicalHop is {Binding:{} owner,After:{} to} step && step.Before!=to ? new Scope(owner.LocalPath,owner.DropboxPath) : selected;
         mapped=logical!=selected;
-        retirement=new(this);
+        retirement=new(this); faulted=CancellationTokenSource.CreateLinkedTokenSource(ct);
         slots=new(settings.StoragePageSize);
     }
 
@@ -77,7 +79,7 @@ internal sealed class RepairRun
         async Task Retire()
         {
             try { await work; }
-            catch(Exception error) {lock(admitted) admissionError??=error;}
+            catch(Exception error) {lock(admitted) admissionError??=error; try {faulted.Cancel();} catch(ObjectDisposedException) {}} // after Cleanup nothing waits on it
             finally {lock(admitted) admitted.Remove(work);}
         }
     }
@@ -284,7 +286,7 @@ internal sealed class RepairRun
     }
     internal async Task CleanupAsync()
     {
-        discoveryEnded.TrySetCanceled(); try {await Drain();} finally {Volatile.Write(ref scanCleared,true);await store.ClearScanAsync(id,scan,ct);}
+        discoveryEnded.TrySetCanceled(); try {await Drain();} finally {faulted.Dispose();Volatile.Write(ref scanCleared,true);await store.ClearScanAsync(id,scan,ct);}
     }
 
     private async Task Finish()
@@ -300,6 +302,8 @@ internal sealed class RepairRun
         if(completed) Completion=Repair.Completed(effects,started);
         // Owed only after the finish, so the next owed Repair retries each skipped folder; nothing wakes it now.
         if(completed) foreach(var s in skipped) await store.OweScopeAsync(id,s,ct);
+        // One write for every row still refused, after the finish so this run cannot retire them; their waits are already over.
+        if(completed && unfinished.Count!=0) { await store.OweScopesAsync(id,unfinished,ct); if(queue.ProofNow?.Invoke()!=null) queue.WakeOwedRepair?.Invoke(null); }
         if(full)
         {
             if(matched.Local) localRepaired?.Invoke();
@@ -361,39 +365,47 @@ internal sealed class RepairRun
         await slots.WaitAsync(ct).ConfigureAwait(false);
         Schedule(AdmitAsync(submission,row,candidates));
     }
-    // A row that still fails (a real failure, noticed) after its in-place retry is tried once more at the end of this Repair, then ends.
+    // A row that still fails (a real failure, noticed) after its in-place retry, or that waited on Dropbox, is tried once more at the end
+    // of this Repair, a waited row after its wait. A row still unfinished then goes to the owed scoped pass once its wait is over.
     private async Task AdmitAsync(RepairSubmission submission,Row? row,IReadOnlyList<RenameCandidate> candidates)
     {
         bool owesEnd;
-        try { owesEnd=await TurnsAsync(submission,row,candidates).ConfigureAwait(false); }
-        finally { slots.Release(); } // a failed row's notice is saved; waiting for its end turn must not stall discovery
+        try { owesEnd=await TurnsAsync(submission,row,candidates,false).ConfigureAwait(false); }
+        finally { slots.Release(); } // a failed row's notice is saved and a waiting row holds nothing: its end turn must not stall discovery
         if(!owesEnd) return;
         try {await discoveryEnded.Task.WaitAsync(ct).ConfigureAwait(false);} catch(OperationCanceledException) {return;} // a failed or cancelled scan leaves the notice
-        if(!submission.Failed || !await submission.EndAsync(ct).ConfigureAwait(false)) return;
-        await settings.Backoff.WaitAsync(submission.FloorLeft(),TimeProvider.System,ct).ConfigureAwait(false);
-        await queue.AdmitRepairAsync(pair,row,candidates,submission.Apply,ct,bypassNoEffect:true).ConfigureAwait(false);
+        try
+        {
+            if(submission.Unfinished) { submission.InPlace(); await FloorAsync(submission).ConfigureAwait(false); await TurnsAsync(submission,row,candidates,true).ConfigureAwait(false); }
+            else if(submission.Failed && await submission.EndAsync(ct).ConfigureAwait(false)) await queue.AdmitRepairAsync(pair,row,candidates,submission.Apply,ct,bypassNoEffect:true).ConfigureAwait(false);
+            if(!submission.Unfinished) return;
+            await FloorAsync(submission).ConfigureAwait(false); // hand off only once Dropbox's wait is over: the owed pass may start at once
+            var owed=await submission.ScopeAsync(ct).ConfigureAwait(false);
+            lock(unfinished) unfinished.Add(owed);
+        }
+        catch(OperationCanceledException) when(faulted.IsCancellationRequested && !ct.IsCancellationRequested) { } // a sibling's fault ends this Repair; its debt keeps the row
     }
-    // The first turn and its in-place retries, inside this row's discovery slot (which bounds the rows waiting at once); true when the
-    // row still failed or was declined and owes the end turn. A no-effect wait takes another in-place turn after it, never a notice.
-    private async Task<bool> TurnsAsync(RepairSubmission submission,Row? row,IReadOnlyList<RenameCandidate> candidates)
+    private Task FloorAsync(RepairSubmission submission) => settings.Backoff.WaitAsync(submission.FloorLeft(),settings.Clock,faulted.Token);
+    // The first turn, and an immediate in-place retry after its first real failure; true when the row still failed, waited or was declined
+    // and owes the end turn. At the end (`end`) a decline leaves the row to the work that owns its path.
+    private async Task<bool> TurnsAsync(RepairSubmission submission,Row? row,IReadOnlyList<RenameCandidate> candidates,bool end)
     {
-        if(!await queue.AdmitRepairAsync(pair,row,candidates,submission.Apply,ct).ConfigureAwait(false))
+        if(!await queue.AdmitRepairAsync(pair,row,candidates,submission.Apply,ct,bypassNoEffect:end).ConfigureAwait(false))
         {
             // A held or blocked path owns this difference; give it its own notice and never join the other work. Its end turn compares afresh.
-            await submission.DeclinedAsync(ct).ConfigureAwait(false);
+            if(!end) await submission.DeclinedAsync(ct).ConfigureAwait(false);
             return submission.Failed;
         }
-        while(submission.OwesInPlace)
+        if(submission.OwesInPlace)
         {
-            // A distinct turn: the first write no longer holds Started, so a waiting publication can commit first. The wait holds no claim.
+            // A distinct turn: the first write no longer holds Started, so a waiting publication can commit first.
             submission.InPlace();
-            await settings.Backoff.WaitAsync(submission.FloorLeft(),TimeProvider.System,ct).ConfigureAwait(false);
-            if(!await queue.AdmitRepairAsync(pair,row,candidates,submission.Apply,ct).ConfigureAwait(false))
+            if(!await queue.AdmitRepairAsync(pair,row,candidates,submission.Apply,ct,bypassNoEffect:end).ConfigureAwait(false))
             {
-                await submission.DeclinedAsync(ct).ConfigureAwait(false);
+                if(!end) await submission.DeclinedAsync(ct).ConfigureAwait(false);
                 return submission.Failed;
             }
         }
-        return submission.Failed;
+        return submission.Failed || submission.Unfinished;
     }
 }

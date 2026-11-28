@@ -127,10 +127,11 @@ public sealed class Store : IStore
     /// <summary>Advance the Repair revision with its reason.</summary>
     public Task<long> OweRepairAsync(string pairId, Side side, string reason, CancellationToken ct) => Locked(() => pairs.OweRepairAsync(Connection, pairId, side, reason, ct), ct);
     /// <summary>Owe one scoped Repair at the stored pair in one transaction.</summary>
-    public Task OweScopeAsync(string pairId, Scope scope, CancellationToken ct) => Locked(async () =>
+    public Task OweScopeAsync(string pairId, Scope scope, CancellationToken ct) => OweScopesAsync(pairId, [scope], ct);
+    public Task OweScopesAsync(string pairId, IReadOnlyCollection<Scope> scopes, CancellationToken ct) => Locked(async () =>
     {
         using var tx=Connection.BeginTransaction(deferred:false);
-        await pairs.OweScopesAsync(tx, pairId, [scope], ct);
+        await pairs.OweScopesAsync(tx, pairId, scopes, ct);
         tx.Commit();
     }, ct);
     /// <summary>Read the existing source revision and whole-pair reason before acquisition.</summary>

@@ -41,6 +41,8 @@ public interface IStore : IDisposable
     Task<long> OweRepairAsync(string pairId, Side side, string reason, CancellationToken ct);
     /// <summary>Owe one scoped Repair at the stored pair in one transaction.</summary>
     Task OweScopeAsync(string pairId, Scope scope, CancellationToken ct);
+    /// <summary>Owe several scoped Repairs at the stored pair in one transaction.</summary>
+    Task OweScopesAsync(string pairId, IReadOnlyCollection<Scope> scopes, CancellationToken ct);
     /// <summary>Read the existing source revision and whole-pair reason before acquisition.</summary>
     Task<(long Revision, string? Reason)> ReadRepairAsync(string pairId, Side side, CancellationToken ct);
     /// <summary>Read the Dropbox revision net of owed-scope advances, with its reason, in one coherent read; only the full finish matches it.</summary>

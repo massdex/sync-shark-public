@@ -244,6 +244,35 @@ public static class HostChecks
             Check.Require((await host.StatusAsync(pair.PairId,ct)).Contains(empty,StringComparison.Ordinal),"Settled changes stayed pending");
         }finally{stop.Cancel();await host.StopAsync(default);}
     }
+    // A put-back Retry whose PC restore is refused once with a proved no-effect wait waits it out in the same Retry and restores.
+    public static async Task PutBackRetryWaitsAsync()
+    {
+        var pair=Bound("putback-wait",@"T:\PutBackWait",1);using var store=new InMemoryStateStore();
+        await store.SavePairAsync(pair,default);await store.FinishRepairAsync(pair.PairId,(0,0),"{}",default);
+        var logs=new MemoryLogs();using(var preflight=new RunLog(logs,"putback-wait",ItemChecks.Settings)){}
+        var local=System.Reflection.DispatchProxy.Create<ISide,JournalProbe>();var pc=(JournalProbe)(object)local;
+        pc.Local=new(Side.Local){Root=(pair.Roots!.Local,null,null,DriveType.Fixed)};pc.Quiet=true;
+        var remote=System.Reflection.DispatchProxy.Create<ISide,JournalProbe>();var db=(JournalProbe)(object)remote;
+        db.Local=new(Side.Dropbox){Root=(null,pair.Roots.Dropbox,null,null)};db.Quiet=true;
+        var v=ItemChecks.File(Side.Dropbox,"item",3,"original");var admitted=Signal();
+        db.Feed=async (cursor,token)=>{if(cursor==null)return new([new(Side.Dropbox,ChangeKind.Changed,v.Path,null,v.Id,v,false,false)],"one",null);
+            admitted.TrySetResult();await Task.Delay(Timeout.Infinite,token);throw new InvalidOperationException();};
+        int publishes=0;
+        pc.Before=(m,args)=>m.Name==nameof(ISide.PublishAsync) && args[0] is IStaged {Path:"item"} && Interlocked.Increment(ref publishes)==1
+            ? Task.FromException<RemovalResult>(new ItemFailedException("item",TextKey.DropboxRefused,null){Disposition=FailureDisposition.TemporaryNoEffect,ProviderWait=TimeSpan.FromMilliseconds(50),ProviderWaitStarted=TimeProvider.System.GetTimestamp()})
+            : null;
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(10));var ct=stop.Token;
+        var host=new Host((_,_)=>Task.FromResult<IStore?>(store),(_,_,_,_)=>(local,remote),ItemChecks.Settings,logs,TimeProvider.System,_=>Task.FromResult(""),(_,_)=>Task.CompletedTask);
+        try{
+            await host.StartAsync(ct);await admitted.Task.WaitAsync(ct);
+            db.Local.Recoverable[(v.Id,v.Revision,v.ContentHash)]=new Recovery.File(v,new MemoryStream([3]));
+            await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.PutBack,TextKey.FailChanged,v.Path,new([new(Side.Dropbox,v.Path,v.Id)],Side.Dropbox),DateTimeOffset.UnixEpoch,false),ct);
+            Notice? selected=null;await foreach(var n in host.NoticesAsync(pair.PairId,ct))if(n.Kind==NoticeKind.PutBack)selected=n;
+            await host.ResolveAsync(pair.PairId,selected!.Id,selected.Reviewed!,ResolutionChoice.Retry,null,ct);
+            Check.Require(publishes==2 && !store.OpenNotices.Any(n=>n.Kind==NoticeKind.PutBack) && pc.Local.Items.TryGetValue(v.Path,out var a) && a.Bytes.SequenceEqual(new byte[]{3}) && db.Local.Items.TryGetValue(v.Path,out var b) && b.Bytes.SequenceEqual(new byte[]{3}),
+                $"A put-back Retry refused once with a wait did not wait it out and restore: {publishes} PC publishes");
+        }finally{stop.Cancel();await host.StopAsync(default);}
+    }
     // Two failed reads for one account, then the next successful page without restarting the Host.
     public static async Task FailedMemberReadAsync()
     {
@@ -1310,6 +1339,7 @@ public static class HostChecks
         internal Func<string?,CancellationToken,Task<ChangePage>>? Feed;
         internal bool Quiet;
         internal Func<CancellationToken,Task<(string? Cursor,JournalPosition? Position)>>? Boundary;
+        internal Func<System.Reflection.MethodInfo,object?[],object?>? Before; // a non-null answer replaces the call
         internal Func<JournalPosition,JournalPosition>? OnSettle;
         private JournalPosition? committed;
         private static async Task<ChangePage> WaitForStop(CancellationToken ct){await Task.Delay(Timeout.Infinite,ct);return new([],null,null);}
@@ -1323,6 +1353,7 @@ public static class HostChecks
         }
         protected override object? Invoke(System.Reflection.MethodInfo? method,object?[]? args)
         {
+            if(Before?.Invoke(method!,args!) is {} early) return early;
             if(method!.Name==nameof(ISide.BoundaryAsync) && Boundary!=null) return Boundary((CancellationToken)args![0]!);
             if(method.Name==nameof(ISide.ReadJobAsync) && Job!=null){Interlocked.Increment(ref JobReads);return Job((CancellationToken)args![1]!);}
             if(Quiet && method.Name==nameof(ISide.SettleJournalAsync)) return Settle(method,args!);

@@ -319,8 +319,17 @@ public sealed class Host(Func<bool,CancellationToken,Task<IStore?>> openStore,
         if(await store!.NoticeAsync(pairId,id,ct) is not {} saved) return;
         if(!saved.Matches(n)) throw new EngineRequestException(TextKey.ResolveStale,(TextArg.Id,id.ToString()));
         if(found && n.Kind!=NoticeKind.PutBack) { await Life.HandOff(m,null,ct); throw new EngineRequestException(TextKey.WaitItemRetry,(TextArg.Id,id.ToString())); } // still open: its attempt waits or is parked
-        await new Retries(m.Runner.Unfinished).RetryAsync(m.Pair,settings,m.Event,m.Paths,n,m.Local,m.Dropbox,store,m.Queue.Held,
-            (s,side,f,token)=>Populate(m,s,side,f,token),(b,before,after,token)=>Compare(m,b,before,after,token),ct,m.Queue.CoversHop);
+        // A proved no-effect wait keeps the notice and its custody: this Retry logs it, waits it out and tries again, while the notice stands.
+        for(int waits=0;;)
+            try { await new Retries(m.Runner.Unfinished).RetryAsync(m.Pair,settings,m.Event,m.Paths,n,m.Local,m.Dropbox,store,m.Queue.Held,
+                (s,side,f,token)=>Populate(m,s,side,f,token),(b,before,after,token)=>Compare(m,b,before,after,token),ct,m.Queue.CoversHop); break; }
+            catch(ItemFailedException wait) when(wait.Disposition==FailureDisposition.TemporaryNoEffect && !ct.IsCancellationRequested)
+            {
+                AutoSync.JobRefused(settings,m.Event)(wait); var left=AutoSync.NoEffectWait(wait,settings,ref waits);
+                await OutsideCommands(()=>settings.Backoff.WaitAsync(left,settings.Clock,ct));
+                if(await RetriedAsync(pairId,n,ct) is not {} next) break; // settled or replaced meanwhile: the checks below answer
+                n=next; id=n.Id;
+            }
         if(n.Kind==NoticeKind.PutBack && await store.NoticeAsync(pairId,id,ct) is {} remaining)
             throw new EngineRequestException(remaining.Matches(n)?TextKey.WaitItemRetry:TextKey.ResolveStale,(TextArg.Id,id.ToString()));
         // A closed put-back ends its ancestor removal's custody; re-attempt only held inputs overlapping this notice's footprint.
@@ -330,6 +339,15 @@ public sealed class Host(Func<bool,CancellationToken,Task<IStore?>> openStore,
             if(!owners.IsCompleted) await OutsideCommands(()=>owners);
             await owners;
         }
+    }
+    // The notice a waiting Retry continues: the reviewed one while it stands, else the put-back its own checkpoint saved in its place
+    // (same name and version, every reviewed item), as one uninterrupted Retry continues it.
+    private async Task<Notice?> RetriedAsync(string pairId,Notice reviewed,CancellationToken ct)
+    {
+        if(await store!.NoticeAsync(pairId,reviewed.Id,ct) is {} same && same.Matches(reviewed)) return reviewed;
+        await foreach(var n in store.NoticesAtAsync(pairId,PathNames.Key(reviewed.Path),ct))
+            if(n.Kind==NoticeKind.PutBack && n.Kind==reviewed.Kind && n.Subject.DropboxVersion==reviewed.Subject.DropboxVersion && reviewed.Subject.HasItemsWithin(n.Subject)) return n;
+        return null;
     }
     internal Task Populate(HostMember m,Scope s,Side side,Recovery.Folder f,CancellationToken ct) => AutoSync.PopulateAsync(m.Pair,settings,m.Event,m.Paths,s,side,f,m.Local,m.Dropbox,store!,ct);
     internal Task Compare(HostMember m,SyncedEntry? b,Scope before,Scope? after,CancellationToken ct) => Repair.RunAsync(m.Pair,settings,m.Event,m.Paths,m.Queue,m.Local,m.Dropbox,store!,null,(b,before,after),ct);

@@ -271,13 +271,14 @@ public sealed class InMemoryStateStore : IStore
         lock(pairs) { return Task.FromResult(Owe(pairId,side,reason)); }
     }
     /// <summary>OweScope operation on the supplied facts.</summary>
-    public Task OweScopeAsync(string pairId, Scope scope, CancellationToken ct)
+    public Task OweScopeAsync(string pairId, Scope scope, CancellationToken ct) => OweScopesAsync(pairId,[scope],ct);
+    public Task OweScopesAsync(string pairId, IReadOnlyCollection<Scope> scopes, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         lock(pairs)
         {
             var pair=pairs.GetValueOrDefault(pairId) ?? throw new InvalidDataException("Unknown pair");
-            pairs[pairId]=pair with { OwedScopes=(pair.OwedScopes??[]).Union([scope]).ToArray(), OwedScopesRevision=pair.OwedScopesRevision+1 };
+            pairs[pairId]=pair with { OwedScopes=(pair.OwedScopes??[]).Union(scopes).ToArray(), OwedScopesRevision=pair.OwedScopesRevision+1 };
             var key=(pairId,Side.Dropbox); var old=repairs.GetValueOrDefault(key); repairs[key]=(old.Revision+1,old.Reason);
         }
         return Task.CompletedTask;
