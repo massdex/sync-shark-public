@@ -137,7 +137,9 @@ internal sealed class HeldCandidate(HeldRun run,Entry version)
         if(location==null || await run.Source.RecoverAsync(location,version,run.Ct) is not Recovery.Folder folder || folder.Root.Id!=version.Id) throw new ChangedUnderneathException(version.Path);
         var keepPc=Keep(Side.Local,endpoints.LocalPath);var keepDb=Keep(Side.Dropbox,endpoints.DropboxPath);
         if(!(run.Side==Side.Local?keepDb:keepPc)) throw new ItemFailedException(version.Path,TextKey.RetryRecoveryRequired,null);
-        await run.Populate(endpoints,run.Side,folder,run.Ct);
+        // A put-back listing that cannot acquire its folder carries the cause; the engine's retain signals carry none and pass on.
+        try {await run.Populate(endpoints,run.Side,folder,run.Ct);}
+        catch(InventoryIncompleteException e) when(e.InnerException!=null) {throw new ItemFailedException(version.Path,TextKey.RetryRecoveryRequired,e);}
         return true;
     }
 

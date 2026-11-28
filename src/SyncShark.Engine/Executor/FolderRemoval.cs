@@ -1,7 +1,7 @@
 namespace Massdex.SyncShark.Engine.Executor;
 
 /// <summary>One selected folder removal: gather protected paths, acquire the inventory once, then remove, split or keep under that evidence.</summary>
-internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder,SyncedEntry? binding,Side deleting,ActionKind origin,ISide local,ISide dropbox,ISide target,ISide peer,Scope scope,IStore store,Func<Scope,IEnumerable<Change>> heldInput,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,Func<SyncedEntry?,Scope,Scope?,CancellationToken,Task> compareOldBinding,CancellationToken ct,bool splitSelected,Row? covered,Func<Scope,Side,Entry,CancellationToken,Task<EffectOutcome>>? resolveConflict,Func<(JournalPosition? Local,string? Dropbox),bool>? coversThrough,bool userSelected,TimeProvider clock)
+internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder,SyncedEntry? binding,Side deleting,ActionKind origin,ISide local,ISide dropbox,ISide target,ISide peer,Scope scope,IStore store,Func<Scope,IEnumerable<Change>> heldInput,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,Func<SyncedEntry?,Scope,Scope?,CancellationToken,Task> compareOldBinding,CancellationToken ct,bool splitSelected,Row? covered,Func<Scope,Side,Entry,CancellationToken,Task<EffectOutcome>>? resolveConflict,bool userSelected,TimeProvider clock)
 {
     private readonly PrefixSet protectedPaths=new();
     private Dictionary<string,Entry>? frozen;
@@ -105,13 +105,6 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
         return new(RemovalOutcome.Retained,folder,applied?null:TextKey.FailReplacementRetained);
     }
 
-    private async Task<bool> Admitted()
-    {
-        if(coversThrough is not {} admits) return false;
-        var pc=local.BoundaryAsync(ct);var db=dropbox.BoundaryAsync(ct);await Task.WhenAll(pc,db);
-        return (await pc).Position is {} position && (await db).Cursor is {Length:>0} cursor && admits((position,cursor));
-    }
-
     // Remove one entry of the selected tree; a partially protected or oversized folder is removed child by child.
     private async Task<RemovalResult> Remove(Entry entry,SyncedEntry? saved)
     {
@@ -138,7 +131,6 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
             if(pair.Roots!=null && pair.Roots.LocalVolumeKey()!=volume) return new(RemovalOutcome.Unknown,entry,TextKey.RootLocalIdentityChanged);
             selection=new(new(entry,volume,entry.IsFolder || entry.Skip==nameof(TextKey.SkipOnlineOnly)?null:await local.ContentHashAsync(entry,ct)),saved);
         }
-        if(!userSelected && coversThrough==null) return new(RemovalOutcome.Retained,entry,TextKey.RetryRecoveryRequired);
         var splitRoot=splitSelected && entry==folder;
         string? cursor=null;
         RemovalResult removal;
@@ -204,7 +196,6 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
                 if(counts.Any(x=>frozenChildren!.GetValueOrDefault(x.Key)!=x.Value)) return (new(RemovalOutcome.Retained,entry,TextKey.FailChanged),cursor);
             }
         }
-        else if(!await Admitted()) return (new(RemovalOutcome.Retained,entry,TextKey.RetryRecoveryRequired),cursor);
         return (deleting==Side.Dropbox?await target.DeleteAsync(entry,null,origin,ct):await target.DeleteAsync(entry,selection,ct),cursor);
     }
 
@@ -226,7 +217,6 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
         var suffix=entry.Path[folder.Path.Length..]; var footprint=new Scope(saved?.LocalPath??scope.LocalPath+suffix,saved?.DropboxPath??scope.DropboxPath+suffix);
         // The launch checker recovers the whole split only after its post-effect capture.
         if(splitSelected && deleting==Side.Dropbox && origin==ActionKind.DeleteDropbox) return removal;
-        if(!userSelected && !await Admitted()) return entry==folder ? new(RemovalOutcome.Pending,null,null) : new(RemovalOutcome.Retained,null,TextKey.RetryRecoveryRequired);
         var receiptEntry=removal.Reply is JobReply.Terminal {Members:[({Skip:null} hit,null,null)],AbsentOrdinals.Count:0} && hit.Id==entry.Id && hit.IsFolder==entry.IsFolder?hit:null;
         bool uncertain=deleting==Side.Dropbox && (receiptEntry==null || !PathNames.Same(receiptEntry.Path,entry.Path));
         var capturedAt=DateTimeOffset.UtcNow;

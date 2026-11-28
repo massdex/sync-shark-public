@@ -456,10 +456,10 @@ public static class ItemSyncChecks
 
     }
     // Each side advertises its current finite page. The next fence becomes visible only after projection.
-    private static Func<(JournalPosition? Local,string? Dropbox),bool> RemovalCoverage(FakeSide pc,FakeSide db,Side victimSide,Entry victim,List<Change>? projected=null,Change[]? held=null,bool postProof=true)
+    private static Func<(JournalPosition? Local,string? Dropbox),bool> RemovalCoverage(FakeSide pc,FakeSide db,Side victimSide,Entry victim)
     {
         var beforeLocal=new ChangePage([],null,new(3,10));var beforeCloud=new ChangePage([],"before-removal",null);
-        var afterLocal=new ChangePage(victimSide==Side.Local?[..(held??[]),new Change(Side.Local,ChangeKind.Deleted,victim.Path,null,victim.Id,null,false,true,12,JournalId:3)]:[],null,new(3,13));
+        var afterLocal=new ChangePage(victimSide==Side.Local?[new Change(Side.Local,ChangeKind.Deleted,victim.Path,null,victim.Id,null,false,true,12,JournalId:3)]:[],null,new(3,13));
         var afterCloud=new ChangePage(victimSide==Side.Dropbox?[new Change(Side.Dropbox,ChangeKind.Deleted,victim.Path,null,victim.Id,null,false,false)]:[],"after-removal",null);
         pc.Pages.Enqueue(beforeLocal);db.Pages.Enqueue(beforeCloud);
         return fence=>
@@ -469,8 +469,6 @@ public static class ItemSyncChecks
             var cloud=db.ReadChangesAsync(null,null,default).GetAwaiter().GetResult();
             if(journal!=(removed?afterLocal:beforeLocal) || cloud!=(removed?afterCloud:beforeCloud) || fence.Local!=journal.Position || fence.Dropbox!=cloud.Cursor) return false;
             if(!removed) { pc.Pages.Enqueue(afterLocal);db.Pages.Enqueue(afterCloud); }
-            else if(!postProof) return false;
-            projected?.AddRange(journal.Changes);projected?.AddRange(cloud.Changes);
             return true;
         };
     }
@@ -497,8 +495,8 @@ public static class ItemSyncChecks
         var child=ItemChecks.File(Side.Local,"dir/item",2,"child");pc.Seed(child,[2]);
         var held=new Change(Side.Local,ChangeKind.Changed,child.Path,null,child.Id,child,true,false);
         var ack=false; held=held with {ConsumeHeld=()=>{Check.Require(pc.Items[child.Path].Bytes.SequenceEqual(new byte[]{2}) && db.Items[child.Path].Bytes.SequenceEqual(new byte[]{2}),"Held child acknowledged before recovery");ack=true;}};
-        var queue=new global::Massdex.SyncShark.Engine.Run.WorkQueue();var projected=new List<Change>();
-        await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,new Change(Side.Dropbox,ChangeKind.Deleted,cloudDir.Path,null,null,null,false,false),pc,db,store,ItemChecks.Population(pair,paths,pc,db,store),ItemChecks.Hop(pair,paths,queue,pc,db,store),default,_=>projected,coversThrough:RemovalCoverage(pc,db,Side.Local,directory,projected,[held]));
+        var queue=new global::Massdex.SyncShark.Engine.Run.WorkQueue();
+        await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,new Change(Side.Dropbox,ChangeKind.Deleted,cloudDir.Path,null,null,null,false,false),pc,db,store,ItemChecks.Population(pair,paths,pc,db,store),ItemChecks.Hop(pair,paths,queue,pc,db,store),default,_=>[held]);
         Check.Require(ack && pc.History.Any(h=>h.Entry.Id==directory.Id) && db.Items[cloudDir.Path].Entry.Id=="new-folder" && db.Requests[nameof(ISide.DeleteAsync)]==remoteDeletes,"Old parent or its successor was mistaken for the other identity");
     }
 
@@ -513,7 +511,7 @@ public static class ItemSyncChecks
             try { await RowExecution.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,row,[],pc,db,store,(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,_=>[],(_,_)=>retained=true,coversThrough:RemovalCoverage(pc,db,Side.Local,folder)); }
             catch(InventoryIncompleteException) when(retained && mark==null) { }
             catch(ChangedUnderneathException) when(retained && cause!=null) { }
-            if(mark==false) Check.Require(db.Requests[nameof(ISide.DeletedAsync)]==1 && pc.History.Count(h=>h.Entry==folder)==1 && !pc.Items.ContainsKey(folder.Path) && !db.Items.ContainsKey(folder.Path) && pc.Requests[nameof(ISide.ReadChangesAsync)]==2 && db.Requests[nameof(ISide.ReadChangesAsync)]==2,"Empty folder removal needs both exact fences and its history receipt");
+            if(mark==false) Check.Require(db.Requests[nameof(ISide.DeletedAsync)]==1 && pc.History.Count(h=>h.Entry==folder)==1 && !pc.Items.ContainsKey(folder.Path) && !db.Items.ContainsKey(folder.Path),"Empty folder removal did not settle into the other side's history");
             else Check.Require(pc.Items[folder.Path].Entry==folder && pc.History.Count==0 && db.Requests[nameof(ISide.DeletedAsync)]==0 && (mark==true?db.Items[folder.Path].Entry.IsFolder:cause!=null?store.OpenNotices.Any(n=>n.Cause==cause):retained),"Protected, missing or unreadable evidence must not select folder removal");
         }
     }
@@ -630,29 +628,25 @@ public static class ItemSyncChecks
 
     private static async Task UncertainDeleteAsync(List<string> defects)
     {
-        foreach(bool postProof in new[]{true,false})
+        var pair=ItemChecks.Pair();var paths=new PathScope(pair,[pair],DriveType.Fixed);var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);using var store=new InMemoryStateStore();
+        var old=ItemChecks.File(Side.Local,"dir",0,"12",true);var peer=ItemChecks.File(Side.Dropbox,"dir",0,"peer",true);var replacement=old with {Id="13"};
+        await store.CommitAsync(pair.PairId,null,SyncedEntries.From(old,peer),null,null,default);pc.Seed(replacement,[]);db.Seed(peer,[]);
+        var input=new Change(Side.Local,ChangeKind.Deleted,old.Path,null,old.Id,null,false,false,11,JournalId:3);
+        bool retained=false;
+        var coverage=RemovalCoverage(pc,db,Side.Dropbox,peer);
+        async Task Apply(Change change)
         {
-            var pair=ItemChecks.Pair();var paths=new PathScope(pair,[pair],DriveType.Fixed);var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);using var store=new InMemoryStateStore();
-            var old=ItemChecks.File(Side.Local,"dir",0,"12",true);var peer=ItemChecks.File(Side.Dropbox,"dir",0,"peer",true);var replacement=old with {Id="13"};
-            await store.CommitAsync(pair.PairId,null,SyncedEntries.From(old,peer),null,null,default);pc.Seed(replacement,[]);db.Seed(peer,[]);
-            var input=new Change(Side.Local,ChangeKind.Deleted,old.Path,null,old.Id,null,false,false,11,JournalId:3);
-            bool retained=false;
-            var coverage=RemovalCoverage(pc,db,Side.Dropbox,peer,postProof:postProof);
-            async Task Apply(Change change)
-            {
-                retained=false;
-                try {await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,change,pc,db,store,(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,_=>[],(_,_)=>retained=true,coversThrough:coverage);}
-                catch(InventoryIncompleteException) when(retained) { }
-            }
-            pc.Seed(old with {Path="elsewhere"},[]);await Apply(input);
-            if(!retained || db.Mutations.Contains(peer.Id)) defects.Add("Uncertain delete of an identity still present elsewhere must not remove its peer");
-            pc.Items.Remove("elsewhere");await Apply(input with {Kind=ChangeKind.Changed});
-            if(!retained || db.Mutations.Contains(peer.Id)) defects.Add("Missing identity after Changed must not become a deletion");
-            await Apply(input);
-            if(db.Items.ContainsKey(peer.Path) || db.History.Count(v=>v.Entry==peer)!=1) defects.Add("Confirmed absence did not remove the selected old peer exactly once");
-            if(retained==postProof || pc.Requests[nameof(ISide.ReadChangesAsync)]!=2 || db.Requests[nameof(ISide.ReadChangesAsync)]!=2) defects.Add("Selected removal must read each pre/post fence and retain on insufficient post-proof");
-            if(pc.Items[old.Path].Entry!=replacement || pc.Mutations.Contains(replacement.Id)) defects.Add("Selected removal touched the local successor");
+            retained=false;
+            try {await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,change,pc,db,store,(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,_=>[],(_,_)=>retained=true,coversThrough:coverage);}
+            catch(InventoryIncompleteException) when(retained) { }
         }
+        pc.Seed(old with {Path="elsewhere"},[]);await Apply(input);
+        if(!retained || db.Mutations.Contains(peer.Id)) defects.Add("Uncertain delete of an identity still present elsewhere must not remove its peer");
+        pc.Items.Remove("elsewhere");await Apply(input with {Kind=ChangeKind.Changed});
+        if(!retained || db.Mutations.Contains(peer.Id)) defects.Add("Missing identity after Changed must not become a deletion");
+        await Apply(input);
+        if(db.Items.ContainsKey(peer.Path) || db.History.Count(v=>v.Entry==peer)!=1) defects.Add("Confirmed absence did not remove the selected old peer exactly once");
+        if(pc.Items[old.Path].Entry!=replacement || pc.Mutations.Contains(replacement.Id)) defects.Add("Selected removal touched the local successor");
     }
 
     private static async Task ComparedNoticesAsync(List<string> defects)

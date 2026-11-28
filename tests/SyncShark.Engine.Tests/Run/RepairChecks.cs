@@ -18,8 +18,8 @@ public static class RepairChecks
         await BoundedAdmissionAsync(); await AncestorCaseRecordedOnceAsync();
         await ObservedAncestorCaseAsync(); await BilateralCaseRenameAsync(); await UnreadableFolderSkippedAsync();
         await RetirementGuardAsync(); await BinWarningStaysOpenAsync(TextKey.RecycleUnchecked); await BinWarningStaysOpenAsync(TextKey.FailRecycledLate); await RestoredLateChildClosesAsync(); await BoundaryWaitRetriesInPlaceAsync(); await PageWaitNoticeAsync(); await ReplacedRootStopsRepairAsync();
-        await CleanupHopProvesRootAsync(); await IsolatedFileKeepsFolderAsync(); await HopOwesOnceAsync(); await OwedHistoryAfterFirstAsync();
-        await StampRestoredEditBeatsDeleteAsync();
+        await CleanupHopProvesRootAsync(); await DepartedFolderRemovesAtOnceAsync(); await HopOwesOnceAsync(); await OwedHistoryAfterFirstAsync();
+        await StampRestoredEditBeatsDeleteAsync(); await PcDeletedFolderRemovesWithoutProofAsync();
         await ExactFailureRetirementAsync();
         await UnreadFolderPopulateFaultsAsync();
     }
@@ -1269,8 +1269,8 @@ public static class RepairChecks
         Check.Require(pc.Requests[nameof(ISide.ReadAllAsync)]+db.Requests[nameof(ISide.ReadAllAsync)]==0,"A cleanup hop listed under a replaced root");
     });
 
-    // An undecodable Dropbox file isolated by the listing proves no removal: its folder stays on Dropbox while other work syncs.
-    public static async Task IsolatedFileKeepsFolderAsync() { await IsolatedAsync(true); await IsolatedAsync(false); }
+    // A departed bound folder is removed at once into Dropbox's deleted files; a listing-isolated child's version stays in that history.
+    public static async Task DepartedFolderRemovesAtOnceAsync() { await IsolatedAsync(true); await IsolatedAsync(false); }
     private static Task IsolatedAsync(bool isolated) => WithRepairStore(async (store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
@@ -1283,7 +1283,21 @@ public static class RepairChecks
         if(isolated) db.ReadFailures["F/m"]=new ItemFailedException("F/m",TextKey.ReadDropboxFailed,null);
         var queue=await BoundQueueAsync(pair,paths,pc,db,store,ct); FolderChecks.AdmitFullRepair(queue,pc,db);
         await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,null,null,ct);
-        Check.Require(db.Items.ContainsKey("new") && db.Items.ContainsKey("F")==isolated,isolated?"A folder holding an isolated Dropbox file was removed":"The control did not mirror the PC folder removal");
+        Check.Require(db.Items.ContainsKey("new") && !db.Items.ContainsKey("F") && db.History.Any(h=>h.Entry.Path=="F/m" && h.Bytes.SequenceEqual(new byte[]{1})),"A departed bound folder was not removed into Dropbox's deleted files with its child's version kept");
+    });
+
+    // A full Repair with no proveable interval removes a PC-deleted bound folder at once into Dropbox's deleted files, with no retained WaitItemRetry.
+    public static Task PcDeletedFolderRemovesWithoutProofAsync() => WithRepairStore(async (store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var local=ItemChecks.File(Side.Local,"D",0,"pc-D",true); var remote=ItemChecks.File(Side.Dropbox,"D",0,"db-D",true);
+        db.Seed(remote,[]); await store.CommitAsync(pair.PairId,null,SyncedEntries.From(local,remote),null,null,ct); // the PC folder departed; the Dropbox folder remains
+        var queue=await BoundQueueAsync(pair,paths,pc,db,store,ct);
+        await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,null,null,ct);
+        Check.Require(db.Mutations.Count(id=>id=="db-D")==1 && !db.Items.ContainsKey("D") && db.History.Any(h=>h.Entry==remote),"A Repair with no proveable interval did not remove the PC-deleted bound folder into Dropbox's deleted files exactly once");
+        Check.Require(await store.FindAsync(pair.PairId,Side.Local,PathNames.Key("D"),ct)==null,"The removed folder's binding was not retired");
+        int retained=0; await foreach(var n in store.NoticesAsync(pair.PairId,ct)) if(n.Path=="D" && n.Cause==TextKey.WaitItemRetry) retained++;
+        Check.Require(retained==0,"A PC-deleted folder removal without proof left a retained WaitItemRetry");
     });
 
     // One mapped hop owes its scope once, however many of its children leave it to the owed Repair.

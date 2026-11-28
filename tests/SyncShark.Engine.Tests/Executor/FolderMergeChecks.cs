@@ -39,7 +39,7 @@ public static class FolderMergeChecks
         var admitted=FolderDeleteChecks.Admitted(pc,db);int fences=0;
         var result=await new FolderMerge().ApplyAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),source,dest,Side.Local,pc,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,coversThrough:f=>{fences++;return admitted(f);});
         Check.Require(await store.FindAsync(pair.PairId,Side.Local,PathNames.Key("new/free"),default)==SyncedEntries.Relink(before,child with {Path="new/free"},peer) && await store.FindAsync(pair.PairId,Side.Local,before.LocalKey,default)==null,"Moved child binding did not follow its verified identity");
-        Check.Require(result.Outcome==RemovalOutcome.Removed && fences==4 && !pc.Items.ContainsKey("old/sub") && !pc.Items.ContainsKey("old") && pc.Items["new/sub"].Entry.Id=="new/sub","Nested merge lost the caller's post-effect coverage for source cleanup");
+        Check.Require(result.Outcome==RemovalOutcome.Removed && fences==0 && !pc.Items.ContainsKey("old/sub") && !pc.Items.ContainsKey("old") && pc.Items["new/sub"].Entry.Id=="new/sub","Nested merge did not remove the emptied source at once");
     }
     // A retained kept child whose user-side peer already moved with the rename is settled on the moved side only; the
     // receiving endpoint stays, an ordinary sibling relinks, and the moved name stays covered by the kept row's leg (K01).

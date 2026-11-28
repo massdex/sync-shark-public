@@ -43,7 +43,7 @@ public sealed class FolderDelete
         var scope=new Scope(binding?.LocalPath??PathNames.LocalSpelling(folder.Path),binding?.DropboxPath??folder.Path);
         if(splitSelected && (deleting!=Side.Dropbox || origin!=ActionKind.DeleteDropbox || coversThrough==null)) return new(RemovalOutcome.Retained,folder,TextKey.FailChanged);
         if(!folder.IsFolder || folder.Path.Length==0 || binding!=null && (binding.IdOn(deleting)!=folder.Id || !PathNames.Same(binding.PathOn(deleting),folder.Path))) return new(RemovalOutcome.Unknown,folder,TextKey.FailChanged);
-        return await new FolderRemoval(pair,paths,folder,binding,deleting,origin,local,dropbox,target,peer,scope,store,heldInput,populate,compareOldBinding,ct,splitSelected,covered,resolveConflict,coversThrough,userSelected,settings.Clock).RunAsync();
+        return await new FolderRemoval(pair,paths,folder,binding,deleting,origin,local,dropbox,target,peer,scope,store,heldInput,populate,compareOldBinding,ct,splitSelected,covered,resolveConflict,userSelected,settings.Clock).RunAsync();
     }
 
     internal static async Task<string> MapAsync(PairConfig pair,IStore store,Side side,string path,CancellationToken ct)
