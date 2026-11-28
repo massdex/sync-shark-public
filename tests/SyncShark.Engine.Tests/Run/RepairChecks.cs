@@ -1352,7 +1352,7 @@ public static class RepairChecks
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
         var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
         var local=ItemChecks.File(Side.Local,"c",1,"pc-c"); await BindAsync(store,pair,pc,db,local,ItemChecks.File(Side.Dropbox,"c",1,"db-c"),1,1,ct);
-        pc.Seed(ItemChecks.File(Side.Local,"c",2,"pc-c"),[2]); // edited on the PC
+        pc.Items["c"]=(ItemChecks.File(Side.Local,"c",2,"pc-c"),new byte[]{2}); // edited on the PC
         db.PublishFailures["c"]=new ItemFailedException("c",TextKey.FailDropboxOutcomeUnknown,null){Disposition=FailureDisposition.UnknownEffect};
         await ScopedRepairAsync(pair,store,pc,db,queue,paths,new Scope("",""),ct);
         Check.Require(db.Requests[nameof(ISide.PublishAsync)]==1 && (await store.PairAsync(pair.PairId,ct))?.OwedScopes?.Contains(new Scope("c","c"))==true,
