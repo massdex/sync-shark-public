@@ -29,7 +29,7 @@ public static class HostChecks
         var stop=host.Stopping; await host.StopAsync(default); Check.Require(stop.IsCancellationRequested,"Host did not notify the pipe owner of stop");
         var errors=new List<string>();
         System.Runtime.ExceptionServices.ExceptionDispatchInfo? missing=null;
-        foreach(var check in new Func<Task>[]{IndependentBind,MemberRewind,ForeignCancellation,DisconnectedAdapter,ExplicitBind,PendingOuterScope,RemovingMember,ReleaseFailure,FailedFirstRead,OldPublicationFence,FailedExplicitRepairAsync,FailedNoticeWriteAsync,UnexpectedFailureLogged,StopAfterDrainFailure,NoticeStreamReleasesCommands,MalformedPairRemovable,OwedScopeIsolationAsync,OwedScopeHandOffAsync,OwedLegacyReasonStartupAsync,OwedScopeReadFailureAsync,ExplicitRepairPartialInventoryWakesAsync,DirectSettlementFailureWakesAsync,FullRepairOwedScopeCompletesAsync,ExclusionWakeDoesNotShortenRepairBackoffAsync,RetryStallPauseOtherPairAsync,RetryStallHostStopAsync,RetryStallDisconnectAsync,RetryStallRemoveAsync,RetryStallDriveResolutionAsync,RetryStallBindAsync,RemoveCommitPreemptsAsync,RemoveRetakePreemptsAsync})
+        foreach(var check in new Func<Task>[]{IndependentBind,MemberRewind,ForeignCancellation,DisconnectedAdapter,ExplicitBind,PendingOuterScope,RemovingMember,ReleaseFailure,FailedFirstRead,OldPublicationFence,FailedExplicitRepairAsync,FailedNoticeWriteAsync,UnexpectedFailureLogged,StopAfterDrainFailure,NoticeStreamReleasesCommands,MalformedPairRemovable,OwedScopeIsolationAsync,OwedScopeHandOffAsync,OwedLegacyReasonStartupAsync,OwedScopeReadFailureAsync,ExplicitRepairPartialInventoryWakesAsync,DirectSettlementFailureWakesAsync,FullRepairOwedScopeCompletesAsync,ExclusionWakeDoesNotShortenRepairBackoffAsync,ScopedRetryDoesNotDelayNewlyOwedScopeAsync,RetryStallPauseOtherPairAsync,RetryStallHostStopAsync,RetryStallDisconnectAsync,RetryStallRemoveAsync,RetryStallDriveResolutionAsync,RetryStallBindAsync,RemoveCommitPreemptsAsync,RemoveRetakePreemptsAsync})
             try { await check(); }
             catch(NotImplementedException e) {missing??=System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e);}
             catch(InvalidDataException e) {errors.Add($"{check.Method.Name}: {e}");}
@@ -1154,8 +1154,9 @@ public static class HostChecks
         }
         finally {stop.Cancel();try{await host.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));}catch(TimeoutException){}}
     }
-    // A full Repair waiting out its backoff is not shortened by an external wake: an ignore removal while the retry timer
-    // stands starts no pass, and the armed retry alone resumes the owed Repair when its due time comes.
+    // No second full pass starts before a full Repair's backoff ends: a wake while its retry is pending is deferred,
+    // and the armed retry alone resumes the owed Repair at its due time. The assertion runs after the retry pass
+    // re-arms its own retry, so both the deferred wake and the retry are settled before the count is read.
     private static async Task ExclusionWakeDoesNotShortenRepairBackoffAsync()
     {
         using var raw=new InMemoryStateStore();
@@ -1165,14 +1166,14 @@ public static class HostChecks
         var pc=new FakeSide(Side.Local){Root=(pair.Roots!.Local,null,null,DriveType.Fixed)};
         var db=new FakeSide(Side.Dropbox){Root=(null,pair.Roots.Dropbox,null,null)};
         var clock=new FakeTimeProvider(DateTimeOffset.UnixEpoch);
-        int starts=0, armed=0; var woke=Signal(); var resumed=Signal();
+        int starts=0, armed=0; var woke=Signal();
         var store=AutoSyncChecks.Observation.Wrap<IStore>((m,args)=>{
             if(m.Name==nameof(IDisposable.Dispose)) return null;
             if(m.Name==nameof(IStore.RepairStateAsync) && Volatile.Read(ref armed)!=0) woke.TrySetResult(); // the woken debt dispatch took its snapshot
             // Each full pass publishes its Local scan once; failing it leaves the full debt for the one armed retry.
             if(m.Name==nameof(IStore.AddScanAsync) && args![2] is Side.Local)
             {
-                if(Interlocked.Increment(ref starts)>=2) resumed.TrySetResult();
+                Interlocked.Increment(ref starts);
                 throw new ItemFailedException(string.Empty,TextKey.ReadLocalFailed,null);
             }
             return AutoSyncChecks.Observation.Forward(raw,m,args);
@@ -1186,14 +1187,49 @@ public static class HostChecks
             var starts0=Volatile.Read(ref starts);
             Check.Require(starts0==1,$"the first full Repair did not fail exactly once (starts={starts0})");
             Volatile.Write(ref armed,1);
-            await host.SetIgnoresAsync(pair.PairId,[],ct); // removing the seeded rule broadens the scope and wakes the debt loop
+            await host.SetIgnoresAsync(pair.PairId,[],ct); // broaden the scope and wake the debt loop while the retry stands
+            // The woken dispatch's debt reads are synchronous, so its guard has run once it has read the state; the
+            // retry is not yet due, so it can neither have run nor be the next start.
             await woke.Task.WaitAsync(TimeSpan.FromSeconds(10),ct);
-            // Let the woken dispatch finish: the retry is not yet due, so it can neither run nor be its start.
-            await Task.WhenAny(resumed.Task,Task.Delay(TimeSpan.FromMilliseconds(250)));
-            Check.Require(!resumed.Task.IsCompleted && Volatile.Read(ref starts)==starts0,"an exclusion wake started a full Repair before its backoff ended");
             clock.ElapseScheduledDelay(); // the armed retry's due time
-            await resumed.Task.WaitAsync(TimeSpan.FromSeconds(10),ct);
-            Check.Require(Volatile.Read(ref starts)==starts0+1,$"the backoff retry did not resume the owed Repair (starts={Volatile.Read(ref starts)})");
+            await clock.Registered.WaitAsync(TimeSpan.FromSeconds(10),ct); // the retry pass ran and re-armed its own retry
+            Check.Require(Volatile.Read(ref starts)==starts0+1,$"a second full pass ran before the backoff ended (starts={Volatile.Read(ref starts)})");
+        }
+        finally { stop.Cancel();try{await host.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));}catch(TimeoutException){} }
+    }
+    // A scoped Repair's pending retry does not delay an unrelated scope owed afterwards: only a full Repair's retry
+    // owns the next full pass, so the new scope runs before the retry's due time (the clock never advances).
+    private static async Task ScopedRetryDoesNotDelayNewlyOwedScopeAsync()
+    {
+        using var raw=new InMemoryStateStore();
+        var pair=Bound("scoped",@"T:\Scoped",1) with {IgnoreRules=["FileExtension:.tmp"]};
+        await raw.SavePairAsync(pair,default); await raw.FinishRepairAsync(pair.PairId,(0,0),"{}",default); // no full debt
+        await raw.OweScopeAsync(pair.PairId,new Scope("A","A"),default); // the scope whose pass will fail and arm a retry
+        var pc=new FakeSide(Side.Local){Root=(pair.Roots!.Local,null,null,DriveType.Fixed)};
+        var db=new FakeSide(Side.Dropbox){Root=(null,pair.Roots.Dropbox,null,null)};
+        db.Seed(ItemChecks.File(Side.Dropbox,"A",0,"db-a",true),[]);
+        db.Seed(ItemChecks.File(Side.Dropbox,"B",0,"db-b",true),[]);
+        pc.Seed(ItemChecks.File(Side.Local,"B",0,"pc-b",true),[]); pc.Seed(ItemChecks.File(Side.Local,"B/ok",1,"pc-bok"),[1]);
+        var clock=new FakeTimeProvider(DateTimeOffset.UnixEpoch);
+        var resumed=Signal(); var dbQuiet=QuietSide(db);
+        // The scoped A listing fails with InventoryIncomplete, the production scoped-failure path that arms the one retry.
+        var dbSide=AutoSyncChecks.Observation.Wrap<ISide>((m,args)=>m.Name==nameof(ISide.ReadOneAsync) && (string?)args![0]=="A"
+            ? Task.FromException<Entry?>(new InventoryIncompleteException("A",null)) : AutoSyncChecks.Observation.Forward(dbQuiet,m,args));
+        var store=AutoSyncChecks.Observation.Wrap<IStore>((m,args)=>{
+            if(m.Name==nameof(IDisposable.Dispose)) return null;
+            if(m.Name==nameof(IStore.FinishRepairAsync) && args!.Length==4 && args[1] is Scope s && s==new Scope("B","B")) resumed.TrySetResult();
+            return AutoSyncChecks.Observation.Forward(raw,m,args);
+        });
+        var host=new Host((_,_)=>Task.FromResult<IStore?>(store),(_,_,_,_)=>(QuietSide(pc),dbSide),ItemChecks.Settings,new MemoryLogs(),clock,_=>Task.FromResult(""),(_,_)=>Task.CompletedTask);
+        using var stop=new CancellationTokenSource(); var ct=stop.Token;
+        try
+        {
+            await host.StartAsync(ct);
+            await clock.Registered.WaitAsync(TimeSpan.FromSeconds(10),ct); // the scoped A pass failed and armed its retry (no full debt)
+            await raw.OweScopeAsync(pair.PairId,new Scope("B","B"),default); // a newly owed, unrelated scope
+            await host.SetIgnoresAsync(pair.PairId,[],ct); // broaden the scope and wake the debt loop while the scoped retry stands
+            try { await resumed.Task.WaitAsync(TimeSpan.FromSeconds(10),ct); }
+            catch(TimeoutException e) { throw new InvalidDataException("a scoped Repair's pending retry delayed a newly owed scope past its due time",e); }
         }
         finally { stop.Cancel();try{await host.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));}catch(TimeoutException){} }
     }

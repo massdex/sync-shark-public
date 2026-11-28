@@ -294,7 +294,7 @@ internal sealed class HostLifecycle(Host host)
                 if(remote.Reason!=null) m.Queue.LoseCoverage(Side.Dropbox);
                 if(!full && scopes is not {Count:>0}) return true;
                 if(m.FloorAt>host.Clock.GetTimestamp()) { Retry(m,ct,m.FloorAt.Value,false); return true; } // no automatic owed pass before a live provider floor
-                if(m.BackoffLifetime==ct && m.RetryAt>host.Clock.GetTimestamp()) return true; // a pending Repair retry owns the next pass: an early wake (an exclusion removal) never shortens its backoff
+                if(full && m.BackoffLifetime==ct && m.RetryAt>host.Clock.GetTimestamp()) return true; // a full Repair's pending retry owns the next full pass: an early wake never shortens its backoff
                 return ClaimRepair(m,ct,Run,false)!=null;
             }
         }
