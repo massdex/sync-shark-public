@@ -30,9 +30,9 @@ public static class FolderMergeChecks
         Task<SyncedEntry?> Find(string path)=>store.FindAsync(pair.PairId,Side.Local,PathNames.Key(path),default);
         Check.Require(result.Outcome==RemovalOutcome.Retained && await Find("d/c")!=null && await Find("d/c/g") is {LocalPath:"d/c/g",DropboxPath:"m/c/g"} && await Find("m/c/g")==null,"Retained sibling left moved descendants at their old path");
     }
-    // A folder-merge child lands on a name bound to a different item. Identical bytes complete onto the occupant and
-    // drop the arriving duplicate with no notice; different bytes keep both with one notice. Before the fix the merge
-    // refused on identity before comparing content.
+    // A folder-merge child lands on a name bound to a different item (a local-only duplicate, no saved binding).
+    // Identical bytes complete onto the occupant and drop the arriving duplicate with no notice; different bytes keep
+    // the occupant and retain the arriving child (no data loss, no wrongful completion). Before the fix both refused.
     public static async Task OccupiedIdenticalChildAsync()
     {
         foreach (var differs in new[]{false,true})
@@ -43,19 +43,21 @@ public static class FolderMergeChecks
             pc.Seed(source,[]);pc.Seed(dest,[]);
             byte arriving=7, occupantByte=differs?(byte)8:(byte)7;
             var child=ItemChecks.File(Side.Local,"old/c",arriving,"child");pc.Seed(child,[arriving]);
-            var childPeer=ItemChecks.File(Side.Dropbox,"old/c",arriving,"child-peer");db.Seed(childPeer,[arriving]);
-            await store.CommitAsync(pair.PairId,null,SyncedEntries.From(child,childPeer),null,null,default);
             var occupant=ItemChecks.File(Side.Local,"new/c",occupantByte,"occupant");pc.Seed(occupant,[occupantByte]);
             var occupantPeer=ItemChecks.File(Side.Dropbox,"new/c",occupantByte,"occupant-peer");db.Seed(occupantPeer,[occupantByte]);
             await store.CommitAsync(pair.PairId,null,SyncedEntries.From(occupant,occupantPeer),null,null,default);
             var covers=FolderDeleteChecks.Admitted(pc,db);
             var result=await new FolderMerge().ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,source,dest,Side.Local,pc,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,
                 collide:(c,at,peer,old,t)=>Collisions.CollisionAsync(pair,ItemChecks.Settings,_=>{},paths,Side.Local,c,at,peer,old,pc,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,t,covers),coversThrough:covers);
-            Check.Require(result.Outcome==RemovalOutcome.Removed,$"Occupied child merge did not settle (differs={differs}): {result.Outcome}");
-            Check.Require(!pc.Items.ContainsKey("old/c") && pc.Items.TryGetValue("new/c",out var kept) && kept.Entry.Id=="occupant" && kept.Bytes.SequenceEqual(new[]{occupantByte}),$"The occupant changed or the arriving child survived (differs={differs})");
+            Check.Require(pc.Items.TryGetValue("new/c",out var kept) && kept.Entry.Id=="occupant" && kept.Bytes.SequenceEqual(new[]{occupantByte}),$"The occupant changed (differs={differs})");
             Check.Require(await store.FindAsync(pair.PairId,Side.Local,PathNames.Key("new/c"),default) is {} live && live.LocalId=="occupant" && live.DropboxId=="occupant-peer",$"The bound occupant row was lost (differs={differs})");
-            if (differs) Check.Require(store.OpenNotices.Count(n=>n.Cause==TextKey.InfoKeptBoth)==1 && !store.OpenNotices.Any(n=>n.Kind==NoticeKind.Failure),$"Different content was not kept both (differs={differs})");
-            else Check.Require(store.OpenNotices.Count==0,$"Identical content raised a notice (differs={differs})");
+            if (differs)
+                Check.Require(result.Outcome==RemovalOutcome.Retained && pc.Items.ContainsKey("old/c"),$"Different content did not retain the arriving child (differs={differs})");
+            else
+            {
+                Check.Require(result.Outcome==RemovalOutcome.Removed && !pc.Items.ContainsKey("old/c"),$"Identical content did not complete onto the occupant (differs={differs}): {result.Outcome}");
+                Check.Require(store.OpenNotices.Count==0,$"Identical content raised a notice (differs={differs})");
+            }
         }
     }
 

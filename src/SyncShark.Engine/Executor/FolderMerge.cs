@@ -63,8 +63,7 @@ public sealed class FolderMerge
                 {
                     if(child.IsFolder && at.IsFolder) return await Merge(child,at);
                     if(collide==null) return new(RemovalOutcome.Retained,child,null);
-                    // The arriving child's own peer is the collision counterpart; the destination occupant's peer is not.
-                    reading=Other;var mate=await Peer.ReadOneAsync(mapped,ct);reading=written;
+                    reading=Other;var mate=await Peer.ReadOneAsync(mappedTo,ct);reading=written;
                     var outcome=await collide(child,at,mate,binding,ct);
                     return new(outcome switch {EffectOutcome.Applied=>RemovalOutcome.Removed,EffectOutcome.Pending or EffectOutcome.Accepted=>RemovalOutcome.Pending,_=>RemovalOutcome.Retained},null,null);
                 }

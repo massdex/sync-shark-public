@@ -212,10 +212,9 @@ public static class Collisions
         if (!KeepBoth.SameObservation(to.Side,incumbent,await Effects.ReadOneAsync(to,incumbent.Path,ct))) throw new ChangedUnderneathException(incumbent.Path){FailedSide=to.Side};
         // A destination name bound to a different item than the arriving child is a same-path conflict, not a hold.
         // Compare the two files' bytes first: identical content completes the move onto the occupant and drops the
-        // arriving duplicate with no notice; different content keeps both below.
+        // arriving duplicate with no notice. Different content keeps its existing behaviour.
         var resident=await store.FindAsync(pair.PairId,written,PathNames.KeyFor(written,incumbent.Path),ct);
-        var occupied=resident!=null && resident!=saved && !selected.IsFolder && !incumbent.IsFolder;
-        if (occupied)
+        if (resident!=null && resident!=saved && !selected.IsFolder && !incumbent.IsFolder)
         {
             var arrivingHash=await to.ContentHashAsync(selected,ct);
             if (StringComparer.OrdinalIgnoreCase.Equals(arrivingHash,await to.ContentHashAsync(incumbent,ct)))
@@ -225,7 +224,8 @@ public static class Collisions
                 var dropped=written==Side.Local ? await to.DeleteAsync(selected,selection,ct) : await to.DeleteAsync(selected,null,ActionKind.MoveDropbox,ct);
                 var receipt=await RemovalReceipts.CheckReceiptAsync(pair,new(selected.Path,counterpart?.Path??selected.Path),selection,null,dropped,counterpart,written==Side.Local?ActionKind.MoveLocal:ActionKind.MoveDropbox,local,dropbox,store,heldInput,populate,(scope,side,version,token)=>Nested.RecoverConflictAsync(pair,settings,events,paths,scope,side,version,local,dropbox,store,populate,compareOldBinding,token),coversThrough,ct);
                 if (receipt.Outcome!=RemovalOutcome.Removed) return RemovalReceipts.Incomplete(receipt,selected.Path);
-                if (counterpart!=null && await Effects.ReadOneAsync(from,counterpart.Path,ct)==counterpart)
+                // Drop the arriving peer only when the supplied counterpart is proved to be that peer.
+                if (saved!=null && counterpart!=null && counterpart.Id==saved.IdOn(from.Side) && await Effects.ReadOneAsync(from,counterpart.Path,ct)==counterpart)
                 {
                     var peerSelection=from.Side==Side.Local ? await RemovalReceipts.SelectAsync(pair,from,counterpart,null,await from.ContentHashAsync(counterpart,ct),ct) : null;
                     var peerDropped=from.Side==Side.Local ? await from.DeleteAsync(counterpart,peerSelection,ct) : await from.DeleteAsync(counterpart,null,ActionKind.MoveDropbox,ct);
@@ -238,14 +238,9 @@ public static class Collisions
                 return EffectOutcome.Applied;
             }
         }
-        SyncedEntry? bound=null;
-        if (!occupied)
-        {
-            var admission=await MoveReadyAsync(pair,settings,events,paths,written,selected,incumbent.Path,counterpart,saved,local,dropbox,store,populate,compareOldBinding,ct,grantedIncumbent);
-            if (!admission.Ready) return EffectOutcome.Pending;
-            bound=admission.Owner;
-        }
-        if (bound!=null) return await BoundCollisionAsync(bound,selected,counterpart!,saved!,written,incumbent.Path,pair,settings,events,paths,local,dropbox,store,heldInput,populate,compareOldBinding,coversThrough,ct);
+        var admission=await MoveReadyAsync(pair,settings,events,paths,written,selected,incumbent.Path,counterpart,saved,local,dropbox,store,populate,compareOldBinding,ct,grantedIncumbent);
+        if (!admission.Ready) return EffectOutcome.Pending;
+        if (admission.Owner!=null) return await BoundCollisionAsync(admission.Owner,selected,counterpart!,saved!,written,incumbent.Path,pair,settings,events,paths,local,dropbox,store,heldInput,populate,compareOldBinding,coversThrough,ct);
         var peerPath=counterpart?.Path ?? await ItemSync.CounterpartAsync(pair,written,incumbent.Path,store,ct);
         if (counterpart == null)
         {
