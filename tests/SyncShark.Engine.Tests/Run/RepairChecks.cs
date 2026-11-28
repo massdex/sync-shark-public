@@ -628,8 +628,9 @@ public static class RepairChecks
             wholePairDebt ? "A whole-pair debt after the full capture did not supersede the run" : "Scopes owed at the full capture boundary superseded the full Repair");
         Check.Require((await store.PairAsync(pair.PairId,ct))?.OwedScopes?.Count==2,"The full Repair retired or lost a scope owed at its capture");
     });
-    private static Task CheckScanCompletionAsync() => WithRepairStore(async (store,pair,ct)=>
+    private static Task CheckScanCompletionAsync() => WithRepairStore(async (store,pair,_)=>
     {
+        using var operation=new CancellationTokenSource(); var ct=operation.Token; // real, untimed token: a dropped token no longer equals None
         var local=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox);
         await store.OweRepairAsync(pair.PairId,Side.Local,"requested",ct);
         var paths=new PathScope(pair,[pair],DriveType.Fixed); var queue=new WorkQueue();
