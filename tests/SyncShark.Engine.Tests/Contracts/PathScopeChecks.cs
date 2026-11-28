@@ -38,7 +38,7 @@ public static class PathScopeChecks
         Check.Require(unicode.Excludes("cafe\u0301.txt", null, false) && unicode.Excludes(null, "cafe\u0301.txt", false), "Canonically equal file name escaped ignore");
         Check.Require(unicode.Excludes("de\u0301po\u0302t", null, true) && unicode.Excludes(null, "de\u0301po\u0302t/child", false), "Canonically equal folder name escaped ignore");
         Check.Require(unicode.Excludes(null, "file.re\u0301", false), "Canonically equal extension escaped ignore");
-        Check.Require(unicode.Excludes("préfix.txt", null, false) && !unicode.Excludes("pre\u0301fix.txt", null, false), "Raw prefix semantics changed");
+        Check.Require(unicode.Excludes("préfix.txt", null, false) && unicode.Excludes("pre\u0301fix.txt", null, false), "Canonically equal prefix name escaped ignore");
         Check.Require(!unicode.Excludes(null, "café.txt/child", false) && !unicode.Excludes(null, "other.txt\uD800", false), "Unrelated or malformed path was ignored");
         return LongIgnoreRuleAsync(outer);
     }

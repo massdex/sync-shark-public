@@ -456,7 +456,24 @@ public static class AutoSyncChecks
     {
         await FiniteAttemptAsync(); await SourceRetryAsync(); await SourceFailureWithHeldPageAsync(); await BlockedFinitePageAsync(); await ResetBehindHeldPageAsync();
         await ManualRetryAsync();
+        await PopulationUsesCurrentScopeAsync();
     }
+
+    // A KEEP published after the reader started but before the folder callback runs is already live for population:
+    // the newly kept child is not copied to the peer and its source-only sibling still is.
+    public static Task PopulationUsesCurrentScopeAsync() => WithinDeadline(async ct =>
+    {
+        var pair=ItemChecks.Pair(); using var store=new InMemoryStateStore(); await store.SavePairAsync(pair,ct);
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var kept=pair with {Exclusions=[new(Side.Local,"M/f",true)]}; var keptScope=new PathScope(kept,[kept],DriveType.Fixed);
+        var queue=new WorkQueue();
+        typeof(WorkQueue).GetProperty("ScopeNow",BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(queue,(Func<PathScope>)(()=>keptScope));
+        var folder=ItemChecks.File(Side.Local,"M",0,"M",true); pc.Seed(folder,[]);
+        pc.Seed(ItemChecks.File(Side.Local,"M/f",1,"f"),[1]); pc.Seed(ItemChecks.File(Side.Local,"M/g",2,"g"),[2]);
+        await AutoSync.ApplyPageAsync(pair,ItemChecks.Settings,_=>{},paths,queue,Side.Local,new([new Change(Side.Local,ChangeKind.Changed,"M",null,"M",folder,true,false)],null,new(1,10)),pc,db,store,ct);
+        Check.Require(db.Items.ContainsKey("M") && db.Items.TryGetValue("M/g",out var sibling) && sibling.Bytes.SequenceEqual(new byte[]{2}) && !db.Items.ContainsKey("M/f"),
+            "Population used the reader-start scope: the kept child was copied or its sibling was not");
+    });
 
     public static async Task SourceFailureWithHeldPageAsync()
     {

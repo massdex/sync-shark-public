@@ -152,7 +152,7 @@ public sealed class FolderMerge
         private async Task<bool> Protected(Scope scope)
         {
             if(paths.CoversKey(Side.Local,PathNames.Key(scope.LocalPath)) || paths.CoversKey(Side.Dropbox,PathNames.DropboxKey(scope.DropboxPath)) || paths.HoldsNestedRoot(Side.Local,scope.LocalPath) || paths.HoldsNestedRoot(Side.Dropbox,scope.DropboxPath)) return true;
-            if(pair.Exclusions.Any(ex=>!ex.Keep && PathNames.IsSelfOrUnder(ex.Path,ex.Side==Side.Local?scope.LocalPath:scope.DropboxPath))) return true;
+            if(paths.Exclusions.Any(ex=>!ex.Keep && PathNames.IsSelfOrUnder(ex.Path,ex.Side==Side.Local?scope.LocalPath:scope.DropboxPath))) return true;
             await foreach(var n in store.NoticesUnderAsync(pair.PairId,scope,ct))
                 if(n.Cause==TextKey.InfoLinks || n.Subject.Move!=null || n.Cause is TextKey.ReadLocalFailed or TextKey.SkipUnreadable &&
                    await FolderRemoval.StillUnreadableAsync(local,n,scope,ct)) return true;

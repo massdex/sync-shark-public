@@ -64,14 +64,15 @@ public sealed record IgnoreRule(IgnoreRule.KindName Kind, string Value)
         string path;
         try { path = PathNames.NormalizeInventoryPath(relativePath.Replace('\\', '/')); }
         catch (ArgumentException) { return false; }
-        if (Matches(path, includePrefix: true)) return true;
-        if (Ascii.IsValid(path) || !rules.Any(rule => isDirectory ? rule.Kind == KindName.FolderName : rule.Kind != KindName.FileNamePrefix)) return false;
+        if (Matches(path)) return true;
+        // A canonical retry only adds hits; a directory has no name, extension or prefix of its own to retry.
+        if (Ascii.IsValid(path) || isDirectory && !rules.Any(static rule => rule.Kind == KindName.FolderName)) return false;
         string canonical;
         try { canonical = path.Normalize(); }
         catch (ArgumentException) { return false; } // Preserve the raw result for invalid UTF-16.
-        return !string.Equals(path, canonical, StringComparison.Ordinal) && Matches(canonical, includePrefix: false);
+        return !string.Equals(path, canonical, StringComparison.Ordinal) && Matches(canonical);
 
-        bool Matches(string candidate, bool includePrefix)
+        bool Matches(string candidate)
         {
             var components = candidate.Split('/');
             var name = components[^1];
@@ -81,7 +82,7 @@ public sealed record IgnoreRule(IgnoreRule.KindName Kind, string Value)
                     .Any(component => string.Equals(component, rule.Value, StringComparison.OrdinalIgnoreCase))) return true;
                 if (isDirectory) continue;
                 if (rule.Kind == KindName.FileName && string.Equals(name, rule.Value, StringComparison.OrdinalIgnoreCase)) return true;
-                if (includePrefix && rule.Kind == KindName.FileNamePrefix && name.StartsWith(rule.Value, StringComparison.OrdinalIgnoreCase)) return true;
+                if (rule.Kind == KindName.FileNamePrefix && name.StartsWith(rule.Value, StringComparison.OrdinalIgnoreCase)) return true;
                 if (rule.Kind == KindName.FileExtension && name.EndsWith(rule.Value, StringComparison.OrdinalIgnoreCase)) return true;
             }
             return false;

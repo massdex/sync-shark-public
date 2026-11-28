@@ -12,7 +12,7 @@ public static class FolderDeleteChecks
     public static async Task RunAsync()
     {
         var failures=new List<string>();var missing=new List<string>();
-        foreach(var test in new Func<Task>[]{()=>SelectedCloudWindowAsync(["latest"]),()=>SelectedCloudWindowAsync(["unverified"]),()=>SelectedCloudWindowAsync(["moved"]),()=>SelectedCloudWindowAsync(["missing"]),SelectedChildrenAsync,DefiniteNoEffectAsync,SameIdRetryAsync,MovedOutEvidenceAsync,LocatedFileRetryAsync,ExcludedPhysicalAsync,()=>PhysicalFolderAsync(excluded:true,mapped:true),IgnoredPhysicalAsync,NestedPhysicalAsync,AncestorAsync,()=>OutsideFolderAsync(true),()=>OutsideFolderAsync(false),RemovalHopLeavesLiveDescendant,ArmedSiblingsAsync,ImmediateBoundaryAsync,HeldTombstoneWinsAsync,SupersededRevisionAsync,RecoveryAsync,PartialAsync,OutsideAsync,TombstoneAsync,ForeignTombstoneAsync,ExcludedAsync,UnreadableAsync,CostAsync,NamespaceAsync,MappedAsync,FolderRetryAsync,ReceiptOrderAsync,LateMergeAsync,ReceiptContinuationAsync,ReceiptContinuationHeldAsync,SelectedReceiptContinuationAsync,CrashAfterFirstAsync,LostReplyAsync,NewerAsync,KeptTreeAsync,()=>FirstWarningAsync(null),()=>FirstWarningAsync(Reset()),()=>PutBackTargetAsync(null),()=>PutBackTargetAsync(new InventoryIncompleteException("p",new IOException())),()=>PutBackTargetAsync(Reset()),()=>PutBackTargetAsync(new InventoryIncompleteException(nameof(RemovalOutcome),null)),CoveredAsync,ConflictAsync,DifferingIdLocalAsync,ReceiptCoverageAsync,ConflictingLiveAsync,SubstituteAsync,StrandedAsync,SubFolderAsync,QuietAsync,RecycleBeforeReaderSeesItAsync,RootProofAsync,UnreadableVetoAsync,RecycleBeforeReaderSplitAsync,RemovalCommitCloseAsync,()=>RemovalCommitKeepsBinWarningAsync(TextKey.RecycleUnchecked),()=>RemovalCommitKeepsBinWarningAsync(TextKey.FailRecycledLate),NoTokenZeroWorkAsync})
+        foreach(var test in new Func<Task>[]{()=>SelectedCloudWindowAsync(["latest"]),()=>SelectedCloudWindowAsync(["unverified"]),()=>SelectedCloudWindowAsync(["moved"]),()=>SelectedCloudWindowAsync(["missing"]),SelectedChildrenAsync,DefiniteNoEffectAsync,SameIdRetryAsync,MovedOutEvidenceAsync,LocatedFileRetryAsync,ExcludedPhysicalAsync,ScopedKeepPhysicalAsync,()=>PhysicalFolderAsync(excluded:true,mapped:true),IgnoredPhysicalAsync,NestedPhysicalAsync,AncestorAsync,()=>OutsideFolderAsync(true),()=>OutsideFolderAsync(false),RemovalHopLeavesLiveDescendant,ArmedSiblingsAsync,ImmediateBoundaryAsync,HeldTombstoneWinsAsync,SupersededRevisionAsync,RecoveryAsync,PartialAsync,OutsideAsync,TombstoneAsync,ForeignTombstoneAsync,ExcludedAsync,UnreadableAsync,CostAsync,NamespaceAsync,MappedAsync,FolderRetryAsync,ReceiptOrderAsync,LateMergeAsync,ReceiptContinuationAsync,ReceiptContinuationHeldAsync,SelectedReceiptContinuationAsync,CrashAfterFirstAsync,LostReplyAsync,NewerAsync,KeptTreeAsync,()=>FirstWarningAsync(null),()=>FirstWarningAsync(Reset()),()=>PutBackTargetAsync(null),()=>PutBackTargetAsync(new InventoryIncompleteException("p",new IOException())),()=>PutBackTargetAsync(Reset()),()=>PutBackTargetAsync(new InventoryIncompleteException(nameof(RemovalOutcome),null)),CoveredAsync,ConflictAsync,DifferingIdLocalAsync,ReceiptCoverageAsync,ConflictingLiveAsync,SubstituteAsync,StrandedAsync,SubFolderAsync,QuietAsync,RecycleBeforeReaderSeesItAsync,RootProofAsync,UnreadableVetoAsync,RecycleBeforeReaderSplitAsync,RemovalCommitCloseAsync,()=>RemovalCommitKeepsBinWarningAsync(TextKey.RecycleUnchecked),()=>RemovalCommitKeepsBinWarningAsync(TextKey.FailRecycledLate),NoTokenZeroWorkAsync})
         {
             try {await test();}
             catch(NotImplementedException) {missing.Add(test.Method.Name);}
@@ -322,14 +322,17 @@ public static class FolderDeleteChecks
         Check.Require(failures.Count==0,(recycled?"Binned":"Moved out")+": "+string.Join("; ",failures)+$" (outcome={result.Outcome}, cloud={db.Items.Count}, bindings={string.Join(",",store.Records.Values.Select(r=>r.LocalPath))})");
     }
     private static Task ExcludedPhysicalAsync()=>PhysicalFolderAsync(excluded:true);
+    private static Task ScopedKeepPhysicalAsync()=>PhysicalFolderAsync(keepInScopeOnly:true);
     private static Task IgnoredPhysicalAsync()=>PhysicalFolderAsync(ignored:true);
     private static Task NestedPhysicalAsync()=>PhysicalFolderAsync(nested:true);
-    private static async Task PhysicalFolderAsync(bool excluded=false,bool ignored=false,bool nested=false,bool mapped=false)
+    private static async Task PhysicalFolderAsync(bool excluded=false,bool ignored=false,bool nested=false,bool mapped=false,bool keepInScopeOnly=false)
     {
         const string root="p", childPath="p/child";
         var pair=ItemChecks.Pair() with {Exclusions=excluded?[new(mapped?Side.Dropbox:Side.Local,childPath,true)]:[],IgnoreRules=ignored?["FileName:child"]:[]};
-        var inner=pair with {PairId="inner",LocalRoot=Path.Combine(pair.LocalRoot,"p","child"),DropboxRoot=pair.DropboxRoot+"/p/child",Roots=null};
-        var paths=new PathScope(pair,nested?[pair,inner]:[pair],DriveType.Fixed);string name=excluded?"Excluded":ignored?"Ignored":"Nested";
+        // The operation's scope carries the KEEP rule while the reader-start pair does not.
+        var scope=keepInScopeOnly?pair with {Exclusions=[new(Side.Local,childPath,true)]}:pair;
+        var inner=scope with {PairId="inner",LocalRoot=Path.Combine(pair.LocalRoot,"p","child"),DropboxRoot=pair.DropboxRoot+"/p/child",Roots=null};
+        var paths=new PathScope(scope,nested?[scope,inner]:[scope],DriveType.Fixed);string name=excluded?"Excluded":ignored?"Ignored":nested?"Nested":"ScopedKeep";
         foreach(bool available in new[]{false,true})
         {
             using var store=new InMemoryStateStore();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);

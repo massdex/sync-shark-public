@@ -22,7 +22,23 @@ public static class RepairChecks
         await StampRestoredEditBeatsDeleteAsync(); await PcDeletedFolderRemovesWithoutProofAsync();
         await ExactFailureRetirementAsync();
         await UnreadFolderPopulateFaultsAsync();
+        await PopulationUsesCurrentScopeAsync();
     }
+
+    // A KEEP published after the Repair started but before its folder population runs is already live there:
+    // the newly kept child is not copied to the peer and its source-only sibling still is.
+    public static Task PopulationUsesCurrentScopeAsync() => WithRepairStore(async (store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var kept=pair with {Exclusions=[new(Side.Local,"M/f",true)]}; var keptScope=new PathScope(kept,[kept],DriveType.Fixed);
+        var queue=new WorkQueue();
+        typeof(WorkQueue).GetProperty("ScopeNow",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(queue,(Func<PathScope>)(()=>keptScope));
+        var folder=ItemChecks.File(Side.Local,"M",0,"M",true); pc.Seed(folder,[]);
+        pc.Seed(ItemChecks.File(Side.Local,"M/f",1,"f"),[1]); pc.Seed(ItemChecks.File(Side.Local,"M/g",2,"g"),[2]);
+        await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,null,null,ct,caughtUp:true);
+        Check.Require(db.Items.ContainsKey("M") && db.Items.TryGetValue("M/g",out var sibling) && sibling.Bytes.SequenceEqual(new byte[]{2}) && !db.Items.ContainsKey("M/f"),
+            "Repair population used the reader-start scope: the kept child was copied or its sibling was not");
+    });
 
     // A non-receipt consumer still joins its whole listing before any effect, so a fault keeps the folder unpublished.
     public static Task UnreadFolderPopulateFaultsAsync() => WithRepairStore(async (store,pair,ct)=>
