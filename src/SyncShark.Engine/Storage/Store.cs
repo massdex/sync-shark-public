@@ -66,14 +66,16 @@ public sealed class Store : IStore
     /// <summary>Read one pair by identifier.</summary>
     public Task<PairConfig?> PairAsync(string pairId, CancellationToken ct) => Locked(() => pairs.ReadAsync(Connection, pairId, ct), ct);
     /// <summary>Publishes configuration and each distinct returned footprint at its owner in one transaction, advancing the existing Repair revision even if the same scope was already owed.</summary>
-    public Task SavePairAsync(PairConfig pair, CancellationToken ct, IReadOnlyList<(string Owner, Scope Scope)>? returnedScopes = null, Exclusion? selected = null) => Locked(async () =>
+    public Task SavePairAsync(PairConfig pair, CancellationToken ct, IReadOnlyList<(string Owner, Scope Scope)>? returnedScopes = null, Exclusion? selected = null, SyncedEntry? retired = null) => Locked(async () =>
     {
         using (var tx = Connection.BeginTransaction(deferred: false))
         {
+            await Committer.RemoveAsync(tx, pair.PairId, retired, ct);
             if (await pairs.PublishAsync(tx, pair.PairId, pair, returnedScopes ?? [], ct, selected) is {} cause)
                 throw new EngineRequestException(cause);
             await PublishAsync(tx,pair.PairId,ct);
         }
+        if (retired != null) TouchChange(pair.PairId, retired, null);
     }, ct);
     /// <summary>Return the exact refusal cause from the publication transaction (accepted job, armed PC note, or PutBack notice, including ignored). Null means the pair was removed and its scopes returned atomically; refusal changes neither. An unknown pair returns PairUnknown.</summary>
     public Task<TextKey?> RemovePairAsync(string pairId, CancellationToken ct, IReadOnlyList<(string Owner, Scope Scope)>? returnedScopes = null) => Locked(async () =>
@@ -288,7 +290,7 @@ public sealed class Store : IStore
         try { _ = File.GetAttributes(path); }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            if (!firstPairAdd) return null;
+            if (!firstPairAdd || readOnly) return null;
             await new StoreMove().CreateAsync(productRoot, ct);
         }
         var store = new Store(path, readOnly, settings);

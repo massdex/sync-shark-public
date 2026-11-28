@@ -14,7 +14,7 @@ internal sealed class WorkInput(string[] keys, Change? change)
     internal string? Removal;
     internal bool Started, Failed, Consumed;
     internal bool Repair; // a Repair row: it never advances another input's retry and is never a link in receipt order
-    internal Func<CancellationToken,Task>? Retry; internal CancellationToken Owner; // the retained callback and the token of the frame that owns it
+    internal Func<CancellationToken,Task>? Retry; internal CancellationToken Owner; internal Task Running=Task.CompletedTask; // the retained callback, the token of the frame that owns it, and its claimed attempt
     internal Row? Row;
     internal IReadOnlyList<RenameCandidate> Moves=[];
     internal long LastOverlap;

@@ -163,27 +163,26 @@ internal sealed class HostPairs(Host host)
             var next=p with {Exclusions=list};
             if (!include && !exclusion.Keep) return await Exclude(m,next,exclusion,confirmed,ct,selected);
             var mapped=await Mapped(p,exclusion.Side,exclusion.Path,ct);
-            Func<Task<bool>>? retire=null;
+            Func<CancellationToken,Task<SyncedEntry?>>? retire=null;
             // A no-keep exclusion's removed side was the app's removal: forget leftover bindings so the kept copy comes back.
             if (include && selected is {Keep:false} removed && !new PathScope(next,[],m.Type).Excludes(mapped.LocalPath,mapped.DropboxPath,true))
             {
                 var side=removed.Side==Side.Local?m.Local:m.Dropbox; var root=PathNames.KeyFor(removed.Side,removed.Path);
                 var store=host.Store!;
-                // Gated work in the publication's hold: Pause or Stop ends the walk between durable retirements, the exclusion still stands and a reissued Include walks what remains.
-                retire=()=>host.GatedWork(m,ct,async work=>
+                // Runs as gated work in the publication's hold: Pause or Stop ends the walk between durable retirements, the exclusion still stands and a reissued Include walks what remains.
+                // The proved-absent top binding maps both spellings of the owed scope, so it is returned for the rule's own transaction instead of retired here.
+                retire=async work=>
                 {
                     await foreach(var child in store.DescendantsAsync(p.PairId,removed.Side,root,work))
                         if(await side.ReadOneAsync(child.PathOn(removed.Side),work)==null) { work.ThrowIfCancellationRequested(); await store.CommitAsync(p.PairId,child,null,null,null,work); }
-                    if(await store.FindAsync(p.PairId,removed.Side,root,work) is not {} top || await side.ReadOneAsync(top.PathOn(removed.Side),work)!=null) return false;
-                    // The top binding maps both spellings of the owed scope; once retired, only the rule save in this same hold may follow (no cancellation between them).
-                    await store.CommitAsync(p.PairId,top,null,null,null,CancellationToken.None); return true;
-                });
+                    return await store.FindAsync(p.PairId,removed.Side,root,work) is {} top && await side.ReadOneAsync(top.PathOn(removed.Side),work)==null ? top : null;
+                };
             }
             await Change(m,next,include ? [mapped] : [],ct,mapped,selected:selected,retire:retire); return (ExclusionOutcome.Applied,0,0,0,0,null,null);
         }
         finally { host.Commands.Release(); }
     }
-    private async Task Change(HostMember m,PairConfig next,IReadOnlyList<Scope> returned,CancellationToken ct,Scope? footprint=null,bool excluding=false,Exclusion? selected=null,Func<Task<bool>>? retire=null)
+    private async Task Change(HostMember m,PairConfig next,IReadOnlyList<Scope> returned,CancellationToken ct,Scope? footprint=null,bool excluding=false,Exclusion? selected=null,Func<CancellationToken,Task<SyncedEntry?>>? retire=null)
     {
         var scope=new PathScope(next,await host.Configurations(ct),m.Type,host.Settings.DefaultIgnoreRules);
         var owed=returned.Where(s => excluding || !scope.Excludes(s.LocalPath,s.DropboxPath,true)).Select(s => (next.PairId,s)).Distinct().ToArray();
@@ -193,8 +192,9 @@ internal sealed class HostPairs(Host host)
             if(!host.Members.TryGetValue(next.PairId,out var current) || current!=m || !ReferenceEquals(m.Pair,expected) || !ReferenceEquals(before,host.PublishedPairs))
                 throw new EngineRequestException(TextKey.PairChangedDuringRequest);
             // The store publishes the committed reset view through PairChanged; never overwrite it with this pre-commit snapshot (K04).
-            var retired=retire!=null && await retire();
-            await host.Store!.SavePairAsync(next,retired ? CancellationToken.None : ct,owed,selected);
+            if(retire==null) { await host.Store!.SavePairAsync(next,ct,owed,selected); return; }
+            // One preemptible unit: the walk, then the top retirement, rule and owed scope in one transaction, all or none.
+            await host.GatedWork(m,ct,async work=>{ var top=await retire(work); work.ThrowIfCancellationRequested(); await host.Store!.SavePairAsync(next,work,owed,selected,top); return true; });
         },ct),ct));
         if(owed.Length!=0 && !excluding) host.Life.WakeRepair(m); // A confirmed exclusion runs its own owed scope.
     }

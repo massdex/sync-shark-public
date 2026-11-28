@@ -8,7 +8,7 @@ public sealed class Status
 {
     public Task<string> ReadAsync(IStore store, string? pairId, CancellationToken ct) => ReadAsync(store,pairId,ct,null);
 
-    public async Task<string> ReadAsync(IStore store, string? pairId, CancellationToken ct, string? startupWarning)
+    public async Task<string> ReadAsync(IStore store, string? pairId, CancellationToken ct, string? startupWarning, ISet<string>? shown = null)
     {
         var lines = new List<string>();
         if (startupWarning != null) lines.Add(startupWarning);
@@ -19,6 +19,7 @@ public sealed class Status
 
         async Task AddAsync(PairConfig pair)
         {
+            shown?.Add(pair.PairId);
             var state = await store.RepairStateAsync(pair.PairId,ct);
             int count = 0;
             await foreach (var notice in store.NoticesAsync(pair.PairId,ct)) if (!notice.Dismissed && !notice.Ignored) count++;

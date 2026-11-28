@@ -426,6 +426,7 @@ internal sealed class HostLifecycle(Host host)
         catch (OperationCanceledException) when (m.Stop?.IsCancellationRequested==true || m.ManualStop?.IsCancellationRequested==true) { }
         finally
         {
+            await m.Queue.SettleAttemptsAsync(); // a retained callback another caller started settles before the store or footprint can go
             m.Queue.RestartPrefix(); m.JournalWake=null; lock(m){m.RepairFinished?.Dispose();m.RepairFinished=null; m.Opening?.Dispose(); m.Opening=null; m.Stop?.Dispose(); m.Stop=null;}
             m.ManualStop?.Dispose(); m.ManualStop=null; m.Manual=Task.CompletedTask; m.Log?.Dispose(); m.Log=null;
             if(m.Local!=null && m.Pair.Roots!=null) await m.Local.SetMembershipAsync(m.Pair,true,false,CancellationToken.None);

@@ -4,7 +4,7 @@ namespace Massdex.SyncShark.Engine.Run;
 public sealed class WorkQueue
 {
     /// <summary>The exact input cannot yet be reproduced from its durable notice, or Dropbox refused it with no effect (Floor starts that wait).</summary>
-    public sealed class Unsettled : Exception { internal Func<int,Task>? Floor { get; init; } }
+    public sealed class Unsettled : Exception { internal Func<int,CancellationToken,Task>? Floor { get; init; } } // a refusal's wait, run on the owning frame's token
 
     /// <summary>The runner owns this pair's single pending-job check.</summary>
     public Executor.Unfinished Unfinished { get; internal set; } = null!;
@@ -323,7 +323,7 @@ public sealed class WorkQueue
                 ReversePublications(item);
                 // A successor in the same acquired page may sit behind another tail when this input first fails.
                 foreach(var key in item.Keys.SelectMany(graph.Matches)) if(graph.ByKey[key].Last!.Value is {Publication:false} last) item.LastOverlap=Math.Max(item.LastOverlap,last.Order);
-                item.Failed=true; item.Started=false; item.Retry=apply; item.Owner=ct; item.Floor=u.Floor?.Invoke(item.Refusals==int.MaxValue ? item.Refusals : item.Refusals++); graph.Hold(item); item.Changed?.TrySetResult(); }
+                item.Failed=true; item.Started=false; item.Retry=apply; item.Owner=ct; item.Floor=u.Floor?.Invoke(item.Refusals==int.MaxValue ? item.Refusals : item.Refusals++,ct); graph.Hold(item); item.Changed?.TrySetResult(); }
             // Replaying this input after indexing lets its callback observe proof received while it ran.
             try
             {
@@ -336,10 +336,12 @@ public sealed class WorkQueue
                     if(wake!=changed) await Attempt(item,ct).ConfigureAwait(false); // the floor is due: claim it (Claim takes it once)
                 }
             }
-            catch(Exception error) {lock(gate) Release(item,error); throw;}
+            catch(Exception error) {await item.Running.ConfigureAwait(false); lock(gate) Release(item,error); throw;} // the footprint stays held until another caller's claimed attempt settles
         }
         catch (Exception error) { lock(gate) Release(item,error); throw; }
     }
+    /// <summary>Wait for every claimed retained attempt; a lifetime ends only after their callbacks settle or give up ownership.</summary>
+    internal Task SettleAttemptsAsync() { lock(gate) return Task.WhenAll(graph.HeldByKey.Values.SelectMany(i=>i).Distinct().Select(i=>i.Running).ToArray()); } // Running only completes, never faults
 
     /// <summary>Retry the exact retained callback; never replace an uncommitted move with a synthetic change.</summary>
     public Task<bool> RetryHeldAsync(Scope? scope,CancellationToken ct) => RetryHeldAsync(scope,ct,null);
@@ -357,11 +359,13 @@ public sealed class WorkQueue
         long? through=observed;
         while(await Claim(item,true,ct).ConfigureAwait(false))
         {
-            lock(gate) through??=item.LastOverlap;
-            var owner=item.Owner;
+            Func<CancellationToken,Task>? retry; CancellationToken owner;
+            lock(gate) { through??=item.LastOverlap; retry=item.Retry; owner=item.Owner; } // captured at the claim
+            if(retry==null) return; // the owner already retired the input
             // Another caller's attempt also ends with the owning frame; ending only that caller puts the input back as held, uncounted.
             using var linked=owner==ct ? null : CancellationTokenSource.CreateLinkedTokenSource(owner,ct);
-            try {await item.Retry!(linked?.Token ?? ct).ConfigureAwait(false);lock(gate) Release(item);return;}
+            var attempt=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); lock(gate) item.Running=attempt.Task; // the owner and Drain join this claim
+            try {await retry(linked?.Token ?? ct).ConfigureAwait(false);lock(gate) Release(item);return;}
             catch(OperationCanceledException) when(ct.IsCancellationRequested && !owner.IsCancellationRequested)
             {
                 lock(gate) { ReversePublications(item); item.Started=false; if(item.LastOverlap>through) item.Floor??=Task.CompletedTask; item.Changed?.TrySetResult(); } // news during the attempt is the owning frame's rerun
@@ -371,7 +375,7 @@ public sealed class WorkQueue
             {
                 lock(gate)
                 {
-                    item.Floor=u.Floor?.Invoke(item.Refusals==int.MaxValue ? item.Refusals : item.Refusals++); // a refusal: the page frame retries at the floor's end; the count saturates
+                    item.Floor=u.Floor?.Invoke(item.Refusals==int.MaxValue ? item.Refusals : item.Refusals++,owner); // a refusal: the page frame retries at the floor's end; the count saturates
                     ReversePublications(item);
                     item.Started=false; item.Changed?.TrySetResult();
                     if(item.LastOverlap<=through) return;
@@ -380,6 +384,7 @@ public sealed class WorkQueue
                 }
             }
             catch(Exception error){lock(gate) Release(item,error);throw;}
+            finally {attempt.TrySetResult();}
         }
     }
     private void Release(WorkInput item,Exception? error=null)

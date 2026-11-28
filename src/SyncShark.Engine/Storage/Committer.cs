@@ -150,7 +150,7 @@ public sealed class Committer
         return await cmd.ExecuteScalarAsync(ct) as string;
     }
 
-    private static async Task RemoveAsync(SqliteTransaction tx, string pairId, SyncedEntry? before, CancellationToken ct)
+    internal static async Task RemoveAsync(SqliteTransaction tx, string pairId, SyncedEntry? before, CancellationToken ct)
     {
         if (before == null) return;
         using var cmd = StorageCommand.Create(tx.Connection!, tx,

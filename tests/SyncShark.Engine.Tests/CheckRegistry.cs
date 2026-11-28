@@ -314,6 +314,7 @@ public static class CheckRegistry
             new("Run/IncludeInterruptedRetried", Run.HostChecks.IncludeInterruptedRetriedAsync),
             new("Run/RetryStallQueriesAnswer", Run.HostChecks.RetryStallQueriesAnswerAsync),
             new("Run/RetryCancelKeepsHeld", Run.WorkQueueChecks.RetryCancelKeepsHeldAsync),
+            new("Run/ReaderBesideWriter", Run.HostChecks.ReaderBesideWriterAsync),
             new("Run/PutBackAtHost", Run.HostChecks.PutBackAtHostAsync),
             new("Run/RepairReplaysJournal", Run.HostChecks.RepairReplaysJournalAsync),
             new("Run/FailedMemberRead", Run.HostChecks.FailedMemberReadAsync),

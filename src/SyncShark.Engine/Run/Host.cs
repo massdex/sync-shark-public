@@ -255,23 +255,24 @@ public sealed class Host(Func<bool,CancellationToken,Task<IStore?>> openStore,
     /// <summary>Read stored status and any startup switch refusal or warning.</summary>
     public async Task<string> StatusAsync(string? pairId,CancellationToken ct)
     {
+        var shown=new HashSet<string>(StringComparer.Ordinal); // the pairs the stored result projects; live counters follow only these
         if (openReader!=null)
         {
             if (refused) return startupMessage ?? Text.Get(TextKey.StatusUnavailable);
             using var reader=await Reader(true,ct);
-            return Pending(reader!=null ? await new Status().ReadAsync(reader,pairId,ct) : Text.Get(TextKey.NoPairsYet));
+            return Pending(reader!=null ? await new Status().ReadAsync(reader,pairId,ct,null,shown) : Text.Get(TextKey.NoPairsYet));
         }
         await commands.WaitAsync(ct);
         try
         {
             if (refused) return startupMessage ?? Text.Get(TextKey.StatusUnavailable);
-            return Pending(await Open(false,ct) is { } db ? await new Status().ReadAsync(db,pairId,ct) : Text.Get(TextKey.NoPairsYet));
+            return Pending(await Open(false,ct) is { } db ? await new Status().ReadAsync(db,pairId,ct,null,shown) : Text.Get(TextKey.NoPairsYet));
         }
         finally { commands.Release(); }
         string Pending(string result)
         {
             // Changes admitted but not yet settled: Dropbox changes wait to reach this PC, PC changes wait to reach Dropbox.
-            foreach(var m in Selected(pairId).OrderBy(m=>m.Pair.PairId,StringComparer.Ordinal))
+            foreach(var m in Selected(pairId).Where(m=>shown.Contains(m.Pair.PairId)).OrderBy(m=>m.Pair.PairId,StringComparer.Ordinal))
                 result+=Environment.NewLine+Text.Get(TextKey.StatusPendingIncoming,(TextArg.Pair,m.Pair.PairId),
                     (TextArg.Count,m.Queue.Pending(Side.Dropbox).ToString(CultureInfo.InvariantCulture)),(TextArg.Total,m.Queue.Pending(Side.Local).ToString(CultureInfo.InvariantCulture)));
             return startupMessage==null ? result : startupMessage+Environment.NewLine+result;
@@ -312,7 +313,7 @@ public sealed class Host(Func<bool,CancellationToken,Task<IStore?>> openStore,
             if(choice==ResolutionChoice.Retry)
             {
                 try { await GatedWork(m,ct,async work=>{ await RetryNoticeAsync(p,m,n,work); return true; }); }
-                catch(Exception error) when(PartialSettlement(error)) { await Life.HandOff(m,null,ct); throw; } // a settled job may have owed a scope before an independent failure
+                catch(Exception error) when(PartialSettlement(error) && !shutdown.IsCancellationRequested) { await Life.HandOff(m,null,ct); throw; } // a settled job may have owed a scope before an independent failure; a stopping host has no store to hand off to
                 await Life.HandOff(m,null,ct); return;
             }
             if (choice==ResolutionChoice.BindRoots) { await Life.Membership(m,false,ct); Life.Start(m); return; }
@@ -342,7 +343,7 @@ public sealed class Host(Func<bool,CancellationToken,Task<IStore?>> openStore,
         var jobs=m.Runner.Unfinished.CheckAsync(p,settings,m.Event,m.Paths,null,m.Local,m.Dropbox,store!,m.Queue.Held,
             (s,side,f,token)=>Populate(m,s,side,f,token),(b,before,after,token)=>Compare(m,b,before,after,token),ct,reviewed:n,refused:AutoSync.JobRefused(settings,m.Event));
         try { await jobs; }
-        catch { if(!held.IsCompleted) await OutsideCommands(async ()=>{ try { await held; } catch { } }); throw; } // a started held attempt settles before Stop can close the store; the job failure stays the result
+        catch { try { if(!held.IsCompleted) await OutsideCommands(()=>held); await held; } catch { } throw; } // observe the held attempt's settlement; the job failure stays the result
         if(!held.IsCompleted) await OutsideCommands(()=>held); // A queued publication needs commands to commit.
         var found=await held;
         if(!members.TryGetValue(pairId,out var current) || current!=m || Volatile.Read(ref m.Closing)!=0) throw Unknown(pairId);

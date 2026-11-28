@@ -15,8 +15,8 @@ public interface IStore : IDisposable
     Task FollowKeepAsync(string pairId,SyncedEntry before,SyncedEntry after,Side? departure,CancellationToken ct);
     /// <summary>Enroll the currently stored raw rules, not the admission snapshot.</summary>
     Task<PairConfig> EnrollKeepsAsync(PairConfig pair, CancellationToken ct) => Task.FromResult(pair);
-    /// <summary>Publishes configuration and each distinct returned footprint at its owner in one transaction, advancing the existing Repair revision even if the same scope was already owed.</summary>
-    Task SavePairAsync(PairConfig pair, CancellationToken ct, IReadOnlyList<(string Owner, Scope Scope)>? returnedScopes = null, Exclusion? selected = null);
+    /// <summary>Publishes configuration and each distinct returned footprint at its owner in one transaction, advancing the existing Repair revision even if the same scope was already owed. A retired binding is deleted, identity-checked, in that same transaction.</summary>
+    Task SavePairAsync(PairConfig pair, CancellationToken ct, IReadOnlyList<(string Owner, Scope Scope)>? returnedScopes = null, Exclusion? selected = null, SyncedEntry? retired = null);
     /// <summary>Return the exact refusal cause from the publication transaction (accepted job, armed PC note, or PutBack notice, including ignored). Null means the pair was removed and its scopes returned atomically; refusal changes neither. An unknown pair returns PairUnknown.</summary>
     Task<TextKey?> RemovePairAsync(string pairId, CancellationToken ct, IReadOnlyList<(string Owner, Scope Scope)>? returnedScopes = null);
     /// <summary>Binding projections include the saved PC publication journal and boundary; only the dirty owner compares them.</summary>

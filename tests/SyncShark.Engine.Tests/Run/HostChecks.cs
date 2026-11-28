@@ -123,6 +123,35 @@ public static class HostChecks
         }
         finally { if(!stops && retry?.IsCompleted!=false) await host.StopAsync(default); store.Dispose(); }
     }
+    // The production reader answers from the committed WAL image while another connection holds an open write transaction; a cold read creates nothing.
+    public static async Task ReaderBesideWriterAsync()
+    {
+        var root=Directory.CreateTempSubdirectory();
+        try
+        {
+            var settings=ItemChecks.Settings;
+            Host Composed(IStore? writer) => new((_,_)=>Task.FromResult(writer),(_,_,_,_,_)=>Task.FromException<(ISide,ISide)>(new InvalidOperationException()),settings,new MemoryLogs(),TimeProvider.System,
+                _=>Task.FromResult(""),(_,_)=>Task.CompletedTask,openReader:async (snapshot,ct)=>await Engine.Storage.Store.OpenAsync(root.FullName,false,settings,ct,readOnly:true,snapshot));
+            var image=Path.Combine(root.FullName,ResourceNames.EngineFolder,ResourceNames.DatabaseFile);
+            Check.Require(await Composed(null).StatusAsync(null,default)==Text.Get(TextKey.NoPairsYet) && !File.Exists(image),"A cold read created or invented a store image");
+            using var writer=await Engine.Storage.Store.OpenAsync(root.FullName,true,settings,default) ?? throw new InvalidDataException("No store");
+            var pair=Bound("reader",@"T:\Reader",1);await writer.SavePairAsync(pair,default);
+            await writer.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.FailChanged,"item",new([new(Side.Local,"item","item-id")],Side.Local),DateTimeOffset.UnixEpoch,false),default);
+            using var held=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=image,Pooling=false}.ToString());held.Open();
+            using(var mode=held.CreateCommand()){mode.CommandText="PRAGMA journal_mode";Check.Require((string?)mode.ExecuteScalar()=="wal","The production store image is not in WAL mode");}
+            using(var open=held.CreateCommand()){open.CommandText="BEGIN IMMEDIATE;UPDATE pair SET def_json=def_json;";open.ExecuteNonQuery();} // a writer holding an uncommitted write transaction
+            var host=Composed(writer);
+            async Task<T> Answer<T>(Task<T> query,string what) => await Task.WhenAny(query,Task.Delay(TimeSpan.FromSeconds(10)))==query ? await query : throw new InvalidDataException($"{what} waited behind an open write transaction");
+            var all=await Answer(host.StatusAsync(null,default),"Status");var one=await Answer(host.StatusAsync(pair.PairId,default),"Pair status");
+            Check.Require(all.Contains(pair.PairId,StringComparison.Ordinal) && one.Contains(pair.PairId,StringComparison.Ordinal),"The reader's status lost the committed pair");
+            var ids=await Answer(Collect(host.PairsAsync(default)),"Pairs");var notices=await Answer(Collect(host.NoticesAsync(pair.PairId,default)),"Notices");
+            Check.Require(ids.Any(p=>p.PairId==pair.PairId) && notices.Count==1 && notices[0].Reviewed!=null,"The reader's pairs or notices differ from the committed image");
+            try{await host.StatusAsync("missing",default);throw new InvalidDataException("Status invented an unknown pair");}catch(EngineRequestException e) when(e.Key==TextKey.PairUnknown){}
+            using(var end=held.CreateCommand()){end.CommandText="ROLLBACK";end.ExecuteNonQuery();}
+        }
+        finally { root.Delete(true); }
+        static async Task<List<T>> Collect<T>(IAsyncEnumerable<T> rows) { var list=new List<T>(); await foreach(var row in rows) list.Add(row); return list; }
+    }
     // While a Retry is stalled in its gated job read, status, notices and pairs answer from their own reader without cancelling it.
     public static async Task RetryStallQueriesAnswerAsync()
     {

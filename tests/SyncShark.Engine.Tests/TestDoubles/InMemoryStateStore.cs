@@ -90,13 +90,15 @@ public sealed class InMemoryStateStore : IStore
         return Task.FromResult(pairs.GetValueOrDefault(pairId));
     }
     /// <summary>SavePair operation on the supplied facts.</summary>
-    public Task SavePairAsync(PairConfig pair, CancellationToken ct, IReadOnlyList<(string Owner, Scope Scope)>? returnedScopes = null, Exclusion? selected = null)
+    public Task SavePairAsync(PairConfig pair, CancellationToken ct, IReadOnlyList<(string Owner, Scope Scope)>? returnedScopes = null, Exclusion? selected = null, SyncedEntry? retired = null)
     {
         ct.ThrowIfCancellationRequested();
         PairConfig committed;
         lock (pairs)
         {
             ValidateOwners(returnedScopes, pair.PairId, null);
+            if (retired != null && Records.GetValueOrDefault((pair.PairId, retired.LocalKey)) != retired) throw new ChangedUnderneathException(retired.LocalPath);
+            if (retired != null) { Records.Remove((pair.PairId, retired.LocalKey)); TouchChange(pair.PairId, retired, null); }
             pairs[pair.PairId] = committed = pair with { OwedScopes = pairs.GetValueOrDefault(pair.PairId)?.OwedScopes, OwedScopesRevision = pairs.GetValueOrDefault(pair.PairId)?.OwedScopesRevision ?? 0 };
             PublishScopes(returnedScopes);
         }
