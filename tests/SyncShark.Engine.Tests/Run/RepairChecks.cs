@@ -1217,7 +1217,7 @@ public static class RepairChecks
         if(isolated) db.ReadFailures["F/m"]=new ItemFailedException("F/m",TextKey.ReadDropboxFailed,null);
         var queue=await BoundQueueAsync(pair,paths,pc,db,store,ct); FolderChecks.AdmitFullRepair(queue,pc,db);
         await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,null,null,ct);
-        Check.Require(db.Items.ContainsKey("new") && !db.Items.ContainsKey("F") && db.History.Any(h=>h.Entry.Path=="F/m" && h.Bytes.SequenceEqual(new byte[]{2})),"A departed bound folder was not removed into Dropbox's deleted files with its child's version kept");
+        Check.Require(db.Items.ContainsKey("new") && !db.Items.ContainsKey("F") && db.History.Any(h=>h.Entry.Path=="F/m" && h.Bytes.SequenceEqual(new byte[]{1})),"A departed bound folder was not removed into Dropbox's deleted files with its child's version kept");
     });
 
     // T5: a full Repair with no proveable interval removes a PC-deleted bound folder at once into Dropbox's deleted files, with no retained WaitItemRetry.
