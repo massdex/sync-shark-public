@@ -38,7 +38,7 @@ public sealed class Notices
 
     // An unresolved effect only positive settlement releases: an in-flight move or an explicit unknown Dropbox outcome
     // is never retired by an ordinary comparison or a Repair scan, whatever evidence either holds.
-    internal static bool RequiresPositiveSettlement(Notice notice) => notice.Subject.Move != null || notice.Cause is TextKey.FailDropboxDeleteJobInvalid or TextKey.FailDropboxOutcomeUnknown;
+    public static bool RequiresPositiveSettlement(Notice notice) => notice.Subject.Move != null || notice.Cause is TextKey.FailDropboxDeleteJobInvalid or TextKey.FailDropboxOutcomeUnknown;
 
     /// <summary>A never-synced KEEP rule is a path rule only: when its item is gone from that path, raise one Failure asking
     /// for an exclusion at the new place; close it when the item is back or the rule is gone. One probe per rule.</summary>
