@@ -9,6 +9,7 @@ internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<Rena
     private Notice? own;
     private ItemFailedException? error; // the last turn's failure, for its logged reason
     private TimeSpan? floor; private long floorStart;
+    private readonly HashSet<Scope> owedHere=[]; // this submission's own owes; a repeat of the same scope never rewrites the pair again
 
     /// <summary>The first turn failed; the in-place reobservation is owed.</summary>
     internal bool OwesInPlace { get; private set; }
@@ -36,6 +37,7 @@ internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<Rena
             {
                 if(!reobserve && retiring!=null) await run.retirement.CloseSelected(retiring,token).ConfigureAwait(false);
                 if(final && endOwn!=null) await CloseAsync(endOwn,since,token).ConfigureAwait(false);
+                await ClosePriorUnknownAsync(since,token).ConfigureAwait(false);
             }
             else if(own!=null && !final) await SaveAsync(own,token).ConfigureAwait(false); // the retry could not reach the row: the earlier failure keeps its notice
             Failed=false; OwesInPlace=false; return;
@@ -44,7 +46,11 @@ internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<Rena
         if(uncertain || raised?.Subject.Move!=null)
         {
             // As intake: an unknown effect without a saved job leaves its bound file owed, independent of its notice, so the next owed Repair compares it again.
-            if(uncertain && row?.Synced is {IsFolder:false} bound && candidates.Count==0) await run.store.OweScopeAsync(run.id,new Scope(bound.LocalPath,bound.DropboxPath),CancellationToken.None).ConfigureAwait(false);
+            if(uncertain && row?.Synced is {IsFolder:false} bound && candidates.Count==0)
+            {
+                var scope=new Scope(bound.LocalPath,bound.DropboxPath);
+                if(owedHere.Add(scope)) await run.store.OweScopeAsync(run.id,scope,CancellationToken.None).ConfigureAwait(false);
+            }
             if(raised!=null) await SaveAsync(raised,token,replacing:final && endOwn!=null && PathNames.Same(raised.Path,endOwn.Path) ? endOwn : null).ConfigureAwait(false); // the end turn's unknown result at its own slot replaces only its own exact notice
             throw new WorkQueue.Unsettled();
         }
@@ -273,6 +279,20 @@ internal sealed class RepairSubmission(RepairRun run,Row? row,IReadOnlyList<Rena
                 if(n.Kind==NoticeKind.Failure && !n.Dismissed && n.At<=since && n.Cause==expected.Cause &&
                     PathNames.Same(n.Path,expected.Path) && n.Subject.HasSameItems(expected.Subject))
                     await new Notices().CloseAsync(run.store,run.id,n,token).ConfigureAwait(false);
+    }
+    // A positive settlement proves this bound file's outcome; release the exact, still-current unknown-effect notice for the same file. A move notice, a newer generation (raised after this attempt started), or a live job or held input keeps it.
+    private async Task ClosePriorUnknownAsync(DateTimeOffset since,CancellationToken token)
+    {
+        if(row?.Synced is not {IsFolder:false} bound) return;
+        var subject=RowExecution.Subject(row,candidates);
+        var footprint=new Scope(bound.LocalPath,bound.DropboxPath);
+        var keys=subject.Items.Select(i=>PathNames.KeyFor(i.Side,i.Path)).Append(PathNames.Key(PathOf())).Distinct(StringComparer.Ordinal);
+        var seen=new HashSet<long>();
+        foreach(var key in keys)
+            await foreach(var n in run.store.NoticesAtAsync(run.id,key,token))
+                if(n.Kind==NoticeKind.Failure && n.Cause==TextKey.FailDropboxOutcomeUnknown && !n.Ignored && !n.Dismissed &&
+                    n.Subject.Move==null && n.At<=since && n.Subject.HasSameItems(subject) && seen.Add(n.Id))
+                    await new Notices().CloseAsync(run.store,run.id,n,token,()=>run.queue.Unfinished?.CoversOpenJob(footprint)!=true && !run.queue.Held(footprint).Any()).ConfigureAwait(false);
     }
     private static IEnumerable<string> NoticeKeys(Notice n) =>
         n.Subject.Items.Select(i=>PathNames.KeyFor(i.Side,i.Path)).Append(PathNames.Key(n.Path)).Distinct(StringComparer.Ordinal);

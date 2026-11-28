@@ -1,4 +1,6 @@
 using Massdex.SyncShark.Engine.Executor;
+using Massdex.SyncShark.Engine.Run;
+using Massdex.SyncShark.Engine.Tests.Run;
 using Massdex.SyncShark.Engine.Tests.Scenarios;
 
 namespace Massdex.SyncShark.Engine.Tests.Executor;
@@ -426,6 +428,8 @@ public static class UnfinishedChecks
     {
         await DeleteReceiptAsync("refused");await DeleteReceiptAsync("temporary");
     }
+    /// <summary>A temporary no-effect delete hands its bound member to an owed Repair; the retry then applies the still-valid delete, retires the debt and leaves no reopened job.</summary>
+    public static Task TemporaryDeleteRetrySettlesAsync() => DeleteReceiptAsync("temporary",settleRetry:true);
     public static async Task SplitDeleteJobRetiresAsync()
     {
         foreach(var mode in new[]{"moved","outside","back"}) await DeleteReceiptAsync(mode);
@@ -458,7 +462,7 @@ public static class UnfinishedChecks
         Check.Require(fault!=null && db.Mutations.Count==0 && db.Items[first.Path].Bytes.SequenceEqual(new byte[]{3}) && store.Records.Values.Single()==saved && open==1,
             "A late incomplete inventory deleted an earlier sibling, settled the job, or lost the binding");
     }
-    private static async Task DeleteReceiptAsync(string mode)
+    private static async Task DeleteReceiptAsync(string mode,bool settleRetry=false)
     {
         var pair=FolderDeleteChecks.BoundPair();using var store=new TestDoubles.InMemoryStateStore();
         var pc=new TestDoubles.FakeSide(Side.Local);var db=new TestDoubles.FakeSide(Side.Dropbox);await store.SavePairAsync(pair,default);
@@ -487,6 +491,17 @@ public static class UnfinishedChecks
         var notices=store.OpenNotices.Where(n=>!n.Dismissed).ToArray();Check.Require(mode is "refused" or "temporary" ? notices is [{Kind:NoticeKind.Failure,Path:"p"} n] && n.Cause==(mode=="refused"?TextKey.DropboxRefused:TextKey.WaitTooManyWrites) : notices.Length==0,mode+": wrong notice");
         // Only a temporary refusal hands the bound delete back to an owed Repair; a permanent one waits for the next change or Retry.
         Check.Require(((await store.PairAsync(pair.PairId,default))?.OwedScopes ?? []).SequenceEqual(mode=="temporary"?new[]{range}:[]),mode+": wrong owed scope");
+        if(settleRetry)
+        {
+            // The owed scope is served by the next Repair: both sides end absent, the debt retires, and the settled job is not reopened.
+            var paths=new PathScope(pair,[pair],DriveType.Fixed);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,default);
+            await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,range,null,default,caughtUp:true);
+            Check.Require(!db.Items.ContainsKey("p")&&!db.Items.ContainsKey("p/c"),"The owed retry did not delete the still-present Dropbox folder");
+            Check.Require((await store.PairAsync(pair.PairId,default))?.OwedScopes is not {Count:>0},"The settled retry left its debt owed");
+            int open=0;await foreach(var _ in store.JobsAsync(pair.PairId,default)) open++;
+            Check.Require(open==0,"The retry reopened its settled job");
+        }
     }
 
     /// <summary>A refused job status check returns at once; Dropbox's stated wait is the job's not-before for every later opportunity.</summary>

@@ -160,6 +160,7 @@ public sealed class Unfinished
         bool delete=operation==ActionKind.DeleteDropbox;
         bool covered=!delete || bound.Dropbox is {Length:>0} && bound.Local!=null && AcquiredThrough?.Invoke(bound)==true;
         ItemFailedException? deferred=null;
+        var owedScopes=new HashSet<Scope>(); // one owe per scope for the whole batch, not one per contended member
         for(int i=0;i<job.Launch.Count;i++)
         {
             if(completed.Contains(i)) continue;
@@ -179,7 +180,7 @@ public sealed class Unfinished
                 continue;
             }
             bool success=receipt.Entry!=null && receipt.Cause==null && receipt.Failure==null && (member.Id==null || receipt.Entry.Id==member.Id) && (delete || PathNames.Same(member.Destination??member.Path,receipt.Entry.Path));
-            bool settles=delete?await SettleDeleteAsync(call,member,binding,scope,didSplit,absent,success,covered,receipt.Cause,receipt.Failure):member.Destination!=null && member.Id!=null?await JobMoves.SettleAsync(this,call,member,member.Id,member.Destination,binding,scope):success;
+            bool settles=delete?await SettleDeleteAsync(call,member,binding,scope,didSplit,absent,success,covered,receipt.Cause,receipt.Failure,owedScopes):member.Destination!=null && member.Id!=null?await JobMoves.SettleAsync(this,call,member,member.Id,member.Destination,binding,scope):success;
             if(settles) completed.Add(i);
         }
         if(deferred!=null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(deferred).Throw();
@@ -251,7 +252,7 @@ public sealed class Unfinished
         binding==null?Task.CompletedTask:call.CompareOldBinding(binding,scope,found.InScope?new(scope.LocalPath,found.Location.Entry.Path):scope,call.Ct);
 
     // A terminal refusal retires the job, not the binding or its held input.
-    private static async Task<bool> SettleDeleteAsync(Call call,JobMember member,SyncedEntry? binding,Scope scope,bool didSplit,bool absent,bool success,bool covered,TextKey? cause,FailureDisposition? failure)
+    private static async Task<bool> SettleDeleteAsync(Call call,JobMember member,SyncedEntry? binding,Scope scope,bool didSplit,bool absent,bool success,bool covered,TextKey? cause,FailureDisposition? failure,HashSet<Scope> owedScopes)
     {
         var origin=member.Origin;
         if(didSplit && await call.Dropbox.ReadByIdAsync(member.Id!,call.Ct) is {} back)
@@ -264,8 +265,8 @@ public sealed class Unfinished
             if(member.Id==null || await call.Dropbox.ReadByIdAsync(member.Id,call.Ct) is not null)
             {
                 await new Notices().RaiseAsync(call.Store,call.Pair.PairId,new(0,NoticeKind.Failure,cause??TextKey.FailDropboxOutcomeUnknown,member.Path,new([new(Side.Dropbox,member.Path,member.Id??string.Empty)],Side.Dropbox),DateTimeOffset.UtcNow,false),call.Ct);
-                // A temporary refusal had no effect: the next owed Repair compares the binding afresh; the token is never resent.
-                if(failure==FailureDisposition.TemporaryNoEffect && binding!=null) await call.Store.OweScopeAsync(call.Pair.PairId,scope,call.Ct);
+                // A temporary refusal had no effect: the next owed Repair compares the binding afresh; the token is never resent. One owe covers every member of the batch at the same scope.
+                if(failure==FailureDisposition.TemporaryNoEffect && binding!=null && owedScopes.Add(scope)) await call.Store.OweScopeAsync(call.Pair.PairId,scope,call.Ct);
                 return true;
             }
         }

@@ -1358,6 +1358,30 @@ public static class RepairChecks
         Check.Require(db.Requests[nameof(ISide.PublishAsync)]==1 && (await store.PairAsync(pair.PairId,ct))?.OwedScopes?.Contains(new Scope("c","c"))==true,
             "A Repair row's unknown upload retired without owing its file");
     });
+    /// <summary>The original double-unknown delete: two unclear Dropbox delete replies leave the bound file owed, and the owed Repair then proves and applies the delete, retires the debt and closes the unknown-outcome notice.</summary>
+    public static Task UnknownDeleteSettlesAfterOwedRepairAsync() => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var local=ItemChecks.File(Side.Local,"c",1,"pc-c"); await BindAsync(store,pair,pc,db,local,ItemChecks.File(Side.Dropbox,"c",1,"db-c"),1,1,ct);
+        pc.Items.Remove("c"); // deleted on the PC; the binding and the Dropbox copy remain
+        var unclear=new ItemFailedException("c",TextKey.FailDropboxOutcomeUnknown,null){Disposition=FailureDisposition.UnknownEffect};
+        var scope=new Scope("c","c");
+        db.RecycleRefusals["c"]=unclear;
+        await ScopedRepairAsync(pair,store,pc,db,queue,paths,scope,ct); // the first unclear delete inside the owed Repair
+        Check.Require((await store.PairAsync(pair.PairId,ct))?.OwedScopes?.Contains(scope)==true,"The unclear Dropbox delete did not owe its file");
+        db.RecycleRefusals["c"]=unclear;
+        await ScopedRepairAsync(pair,store,pc,db,queue,paths,scope,ct); // the second unclear delete in the already-owed leaf Repair
+        Check.Require((await store.PairAsync(pair.PairId,ct))?.OwedScopes?.Contains(scope)==true,"The second unclear delete retired the owed file");
+        Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Any(n=>n.Cause==TextKey.FailDropboxOutcomeUnknown&&!n.Dismissed),"Two unclear deletes kept no unknown-outcome notice");
+        db.RecycleRefusals.Remove("c"); // the provider now answers, so the owed comparison proves the delete
+        var before=db.Mutations.Count;
+        await ScopedRepairAsync(pair,store,pc,db,queue,paths,scope,ct);
+        Check.Require(!db.Items.ContainsKey("c")&&!pc.Items.ContainsKey("c"),"The settled owed Repair left the Dropbox file in place");
+        Check.Require((await store.PairAsync(pair.PairId,ct))?.OwedScopes is not {Count:>0},"The settled delete left its debt owed");
+        Check.Require(!(await OpenNoticesAsync(store,pair.PairId,ct)).Any(n=>n.Cause==TextKey.FailDropboxOutcomeUnknown),"The settled delete left its unknown-outcome notice open");
+        Check.Require(db.Mutations.Count-before==1,"The settled retry replayed the delete or deleted more than once");
+    });
     internal static async Task WithRepairStore(Func<IStore,PairConfig,CancellationToken,Task> run,[System.Runtime.CompilerServices.CallerMemberName] string check="")
     {
         var directory=Directory.CreateTempSubdirectory();
