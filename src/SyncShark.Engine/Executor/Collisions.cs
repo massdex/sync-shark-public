@@ -9,15 +9,39 @@ public static class Collisions
     private static readonly Effects Nested = new();
 
     // Only the planner can vacate a binding. A changed prerequisite always causes a fresh decision, not a move in this call.
-    internal static async Task<(bool Ready,SyncedEntry? Owner)> MoveReadyAsync(PairConfig pair,EngineSettings settings,Action<RunEvent> events,PathScope paths,Side written,Entry selected,string target,Entry? peer,SyncedEntry? saved,ISide local,ISide dropbox,IStore store,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,Func<SyncedEntry?,Scope,Scope?,CancellationToken,Task> compare,CancellationToken ct,SyncedEntry? grantedIncumbent)
+    internal static async Task<(bool Ready,SyncedEntry? Owner,EffectOutcome? Settled)> MoveReadyAsync(PairConfig pair,EngineSettings settings,Action<RunEvent> events,PathScope paths,Side written,Entry selected,string target,Entry? peer,SyncedEntry? saved,ISide local,ISide dropbox,IStore store,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,Func<SyncedEntry?,Scope,Scope?,CancellationToken,Task> compare,Func<Scope,IEnumerable<Change>> held,Func<(JournalPosition? Local,string? Dropbox),bool>? coversThrough,CancellationToken ct,SyncedEntry? grantedIncumbent)
     {
         var other=PathNames.Other(written);
         var mapped=await store.FindAsync(pair.PairId,written,PathNames.KeyFor(written,target),ct);
         if (grantedIncumbent!=null && mapped!=grantedIncumbent) throw new ChangedUnderneathException(target);
         var peerPath=peer?.Path ?? await ItemSync.CounterpartAsync(pair,written,target,store,ct);
         var peerOwner=await store.FindAsync(pair.PairId,other,PathNames.KeyFor(other,peerPath),ct);
-        if ((mapped==null || mapped==saved) && (peerOwner==null || peerOwner==saved)) return (true,null);
+        if ((mapped==null || mapped==saved) && (peerOwner==null || peerOwner==saved)) return (true,null,null);
         if (saved==null || selected.Id!=saved.IdOn(written) || peer==null || peer.Id!=saved.IdOn(other)) throw new ItemFailedException(target,TextKey.ClashNameTaken,null);
+        // A bound file moved onto a destination another bound row (R) already owns on both legs, arriving with the same
+        // bytes: identical content means synced, so the move completes onto it by dropping the arriving copy through the removal fence
+        // and retiring only the moving row; R and both its files stay untouched. Never route this through
+        // BoundCollisionAsync/FileCollisionAsync: that would delete R's other leg (FileCollisionAsync:118).
+        if (mapped!=null && mapped!=saved && peerOwner==mapped && !selected.IsFolder && peer.Id==mapped.IdOn(other))
+        {
+            var to=written==Side.Local?local:dropbox;
+            var incumbent=await Effects.ReadOneAsync(to,target,ct);
+            if (incumbent is {Skip:null} && !incumbent.IsFolder && incumbent.Id==mapped.IdOn(written) && incumbent.Id!=selected.Id)
+            {
+                var arrivingHash=await to.ContentHashAsync(selected,ct);
+                if (StringComparer.OrdinalIgnoreCase.Equals(arrivingHash,await to.ContentHashAsync(incumbent,ct)))
+                {
+                    if (written==Side.Local && coversThrough==null) return (false,null,EffectOutcome.Pending);
+                    var selection=written==Side.Local ? await RemovalReceipts.SelectAsync(pair,to,selected,saved,arrivingHash,ct) : null;
+                    var dropped=written==Side.Local ? await to.DeleteAsync(selected,selection,ct) : await to.DeleteAsync(selected,null,ActionKind.MoveDropbox,ct);
+                    var receipt=await RemovalReceipts.CheckReceiptAsync(pair,new(selected.Path,peer.Path),selection,null,dropped,peer,written==Side.Local?ActionKind.MoveLocal:ActionKind.MoveDropbox,local,dropbox,store,held,populate,(scope,side,version,token)=>Nested.RecoverConflictAsync(pair,settings,events,paths,scope,side,version,local,dropbox,store,populate,compare,token),coversThrough,ct);
+                    if (receipt.Outcome!=RemovalOutcome.Removed) return (false,null,RemovalReceipts.Incomplete(receipt,selected.Path));
+                    await Disarm(pair,store,selection,ct);
+                    await store.CommitAsync(pair.PairId,saved,null,null,null,ct);
+                    return (false,null,EffectOutcome.Applied);
+                }
+            }
+        }
         IReadOnlyList<RenameCandidate> candidates=written==Side.Dropbox && PathNames.Same(selected.Path,PathNames.CaseRenamePath(saved.DropboxPath,settings.CaseRenameSuffix))
             ? [new(other,peer,saved),new(written,selected,saved)] : [new(other,peer,saved)];
         var decision=await MoveDecision.DecideMoveAsync(pair,settings,paths,candidates,local,dropbox,store,false,ct,target);
@@ -28,18 +52,19 @@ public static class Collisions
             if (mapped!=null && mapped!=saved && (peerOwner==null || peerOwner==saved) && decision.WrittenSide()==written && decision.Target==target && decision.Row.EntryOn(written)==selected && decision.Row.EntryOn(other)==peer)
             {
                 if(mapped!=grantedIncumbent) throw new ChangedUnderneathException(target);
-                return (true,mapped);
+                return (true,mapped,null);
             }
             throw new ItemFailedException(target,TextKey.ClashNameTaken,null);
         }
-        return (false,null);
+        return (false,null,null);
     }
 
     /// <summary>Merge the selected folder into the folder already at its target; null when the merge settled.</summary>
     internal static async Task<EffectOutcome?> MergeAsync(PairConfig pair,EngineSettings settings,Action<RunEvent> events,PathScope paths,Side written,ISide to,Entry expected,Entry atTarget,Entry? source,SyncedEntry? saved,string target,ISide local,ISide dropbox,IStore store,Func<Scope,IEnumerable<Change>> held,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,Func<SyncedEntry?,Scope,Scope?,CancellationToken,Task> compareOldBinding,Func<(JournalPosition? Local,string? Dropbox),bool>? coversThrough,SyncedEntry? grantedIncumbent,CancellationToken ct)
     {
         await ItemLocks.PromoteAsync(ct);
-        var admission=await MoveReadyAsync(pair,settings,events,paths,written,expected,atTarget.Path,source,saved,local,dropbox,store,populate,compareOldBinding,ct,grantedIncumbent);
+        var admission=await MoveReadyAsync(pair,settings,events,paths,written,expected,atTarget.Path,source,saved,local,dropbox,store,populate,compareOldBinding,held,coversThrough,ct,grantedIncumbent);
+        if(admission.Settled is {} settled) return settled;
         if(!admission.Ready) return EffectOutcome.Pending;
         if(admission.Owner!=null) return await BoundCollisionAsync(admission.Owner,expected,source!,saved!,written,atTarget.Path,pair,settings,events,paths,local,dropbox,store,held,populate,compareOldBinding,coversThrough,ct);
         var result = await new FolderMerge().ApplyAsync(pair,settings,events,paths,expected,atTarget,written,local,dropbox,store,held,populate,compareOldBinding,ct,
@@ -228,7 +253,8 @@ public static class Collisions
                 return EffectOutcome.Applied;
             }
         }
-        var admission=await MoveReadyAsync(pair,settings,events,paths,written,selected,incumbent.Path,counterpart,saved,local,dropbox,store,populate,compareOldBinding,ct,grantedIncumbent);
+        var admission=await MoveReadyAsync(pair,settings,events,paths,written,selected,incumbent.Path,counterpart,saved,local,dropbox,store,populate,compareOldBinding,heldInput,coversThrough,ct,grantedIncumbent);
+        if (admission.Settled is {} settled) return settled;
         if (!admission.Ready) return EffectOutcome.Pending;
         if (admission.Owner!=null) return await BoundCollisionAsync(admission.Owner,selected,counterpart!,saved!,written,incumbent.Path,pair,settings,events,paths,local,dropbox,store,heldInput,populate,compareOldBinding,coversThrough,ct);
         var peerPath=counterpart?.Path ?? await ItemSync.CounterpartAsync(pair,written,incumbent.Path,store,ct);

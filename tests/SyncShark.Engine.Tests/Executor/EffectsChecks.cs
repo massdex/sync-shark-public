@@ -373,6 +373,33 @@ public static class EffectsChecks
         }
     }
 
+    // Live shape (Move path, not folder-merge): a synced file G is moved on Dropbox onto a destination
+    // another synced item R already owns on BOTH legs, byte-identical, and G and R share the one Dropbox identity.
+    // The move must complete onto the occupant: drop the arriving local copy through the removal
+    // fence and retire only G; R and both its files stay untouched. On base MoveReadyAsync:33 throws ClashNameTaken.
+    public static async Task IdenticalMoveOntoSharedOccupantAsync()
+    {
+        var pair=ItemChecks.Pair(); var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); using var store=new InMemoryStateStore();
+        const string shared="D";
+        var arriving=ItemChecks.File(Side.Local,"old",7,"G-local"); pc.Seed(arriving,[7]);
+        var incumbent=ItemChecks.File(Side.Local,"final",7,"R-local"); pc.Seed(incumbent,[7]);
+        var sharedDropbox=ItemChecks.File(Side.Dropbox,"final",7,shared); db.Seed(sharedDropbox,[7]);
+        var moving=SyncedEntries.From(arriving,sharedDropbox with {Path="old"});   // G: local old <-> dropbox old (id D)
+        var occupant=SyncedEntries.From(incumbent,sharedDropbox);                  // R: local final <-> dropbox final (id D)
+        await store.CommitAsync(pair.PairId,null,moving,null,null,default);
+        await store.CommitAsync(pair.PairId,null,occupant,null,null,default);
+        var row=new Row(moving.LocalKey,arriving,sharedDropbox,moving,[],null,RowContext.Neutral);
+        var action=new SyncAction(ActionKind.MoveLocal,row,Target:incumbent.Path);
+        var outcome=await new Effects().ApplyAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),action,pc,db,store,(_,_,_,_)=>throw new InvalidOperationException(),(_,_,_,_)=>throw new InvalidOperationException(),default,_=>[],FolderDeleteChecks.Admitted(pc,db));
+        Check.Require(outcome==EffectOutcome.Applied,"The identical move onto a shared occupant did not complete");
+        Check.Require(!pc.Items.ContainsKey(arriving.Path),"The arriving local copy was not dropped");
+        Check.Require(pc.Items.TryGetValue(incumbent.Path,out var keptLocal) && keptLocal.Entry==incumbent && keptLocal.Bytes.SequenceEqual(new byte[]{7}),"The occupant's local file changed");
+        Check.Require(db.Items.TryGetValue(sharedDropbox.Path,out var keptCloud) && keptCloud.Entry==sharedDropbox && keptCloud.Bytes.SequenceEqual(new byte[]{7}),"The occupant's Dropbox file changed");
+        Check.Require(await store.FindAsync(pair.PairId,Side.Local,PathNames.Key("old"),default)==null,"The moving row was not retired");
+        Check.Require(await store.FindAsync(pair.PairId,Side.Local,PathNames.Key("final"),default)==occupant,"The occupant row changed");
+        Check.Require(store.OpenNotices.Count==0,"The identical move raised a notice");
+    }
+
     public static async Task RecycleEvidenceAsync()
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); using var store=new InMemoryStateStore(); var pair=ItemChecks.Pair(); var effects=new Effects();

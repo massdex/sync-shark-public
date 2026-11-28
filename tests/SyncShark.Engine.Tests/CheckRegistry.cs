@@ -110,6 +110,7 @@ public static class CheckRegistry
             new("Executor/different renames", Executor.EffectsChecks.DifferentRenamesAsync),
             new("Executor/EffectsChecks", Executor.EffectsChecks.RunAsync),
             new("Executor/foreign destination", Executor.EffectsChecks.ForeignDestinationAsync),
+            new("Executor/identical move onto shared occupant", Executor.EffectsChecks.IdenticalMoveOntoSharedOccupantAsync),
             new("Executor/recycle evidence", Executor.EffectsChecks.RecycleEvidenceAsync),
             new("Executor/mapped exclusion protection", Executor.ExclusionsChecks.MappedProtectionAsync),
             new("Executor/exclusion copy estimate", Executor.ExclusionsChecks.CopyEstimateAsync),

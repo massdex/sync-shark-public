@@ -157,7 +157,8 @@ public sealed class Effects
     {
         var saved = action.Row.Synced;
         if (expected == null || action.Target == null || expected.Skip != null) throw new ChangedUnderneathException(target);
-        var admission=await Collisions.MoveReadyAsync(pair,settings,events,paths,written,expected,target,source,saved,local,dropbox,store,populate,compareOldBinding,ct,grantedIncumbent);
+        var admission=await Collisions.MoveReadyAsync(pair,settings,events,paths,written,expected,target,source,saved,local,dropbox,store,populate,compareOldBinding,held,coversThrough,ct,grantedIncumbent);
+        if (admission.Settled is {} settled) return Stop(settled);
         if (!admission.Ready) return Stop(EffectOutcome.Pending);
         if (admission.Owner!=null) return Stop(await Collisions.BoundCollisionAsync(admission.Owner,expected,source!,saved!,written,target,pair,settings,events,paths,local,dropbox,store,held,populate,compareOldBinding,coversThrough,ct));
         var incumbent = await ReadOneAsync(to,target,ct);
