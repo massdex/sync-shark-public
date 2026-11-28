@@ -144,7 +144,8 @@ public static class FolderDeleteChecks
         {
             var pair=ItemChecks.Pair();using var store=new InMemoryStateStore();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);
             bool dropboxSide=arm is "stale" or "relabel" or "selected-dropbox" or "reused";
-            var left=ItemChecks.File(Side.Local,"X",0,"pcX",true);var right=ItemChecks.File(Side.Dropbox,"X",0,"dbX",true);db.Seed(right,[]);
+            var left=ItemChecks.File(Side.Local,"X",0,"pcX",true);var right=ItemChecks.File(Side.Dropbox,"X",0,"dbX",true);
+            if(dropboxSide) db.Seed(right,[]); // a PC-side removal follows a Dropbox delete: the bound Dropbox folder is gone
             if(!dropboxSide || arm=="selected-dropbox") pc.Seed(left,[]);
             if(arm=="reused") {pc.Seed(left with {Id="pc-new"},[]);pc.Seed(ItemChecks.File(Side.Local,"X/x",1,"pc-x"),[1]);pc.ReadFailures["X/x"]=new ItemFailedException("X/x",TextKey.ReadLocalFailed,null);} // a new PC folder at the bound name holds an unreadable, unbound child
             var saved=SyncedEntries.From(left,right);await store.CommitAsync(pair.PairId,null,saved,null,null,default);

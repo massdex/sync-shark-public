@@ -162,8 +162,8 @@ public sealed class FakeSide(Side side, Func<StageProof,Task<bool>>? noteOwns = 
         ct.ThrowIfCancellationRequested(); Requests.Count(nameof(DeleteAsync)); Mutations.Add(expected.Id);var old = Current(expected);
         if (RecycleRefusals.TryGetValue(expected.Path, out var failure)) throw failure;
         var children = Items.Values.Where(v => expected.IsFolder && PathNames.IsUnderKey(PathNames.Key(v.Entry.Path), PathNames.Key(expected.Path))).ToArray();
-        foreach (var child in children) { History.Add(child); Items.Remove(child.Entry.Path); }
-        History.Add(old); Items.Remove(expected.Path); AfterDelete?.Invoke(expected);
+        foreach (var child in children) { History.Add(child); Items.Remove(child.Entry.Path); ReadFailures.Remove(child.Entry.Path); }
+        History.Add(old); Items.Remove(expected.Path); ReadFailures.Remove(expected.Path); AfterDelete?.Invoke(expected); // a recycled path is absent: it no longer fails to read
         var removed = new RemovalResult(RemovalOutcome.Removed, null, null);
         return Task.FromResult(Side == Side.Dropbox
             ? removed with { Reply = new JobReply.Terminal([(old.Entry, null, null)]) }
