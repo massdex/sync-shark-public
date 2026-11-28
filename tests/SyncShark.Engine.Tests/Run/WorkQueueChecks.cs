@@ -631,9 +631,6 @@ public static class WorkQueueChecks
     }
 
     // Through the store: a scope publication whose store save fails or is cancelled before commit leaves the scope in force.
-    // The dependant's fault runs in both timing orders, before and after the dependant is claimed, through the real failing
-    // store publication, with no scope update observed; the dependant re-reads CurrentScope (unchanged) at its run, A's retry
-    // runs once and settles, and both pages publish.
     private static async Task FailedStorePublicationReleasesHeldInputAsync()
     {
         var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
