@@ -80,8 +80,7 @@ internal sealed class JournalRecordProjection
     // elsewhere (PathNames.SamePlace): saved keys fold uniquely (synced_key), so one lookup per alias, each place matched once.
     private bool AtBindings()
     {
-        if (rows.Count==0 || Locate() is not null) return false;
-        if (loc.Path==null) return !affected && !folder; // Unarmed and retired: no lineage to lose, as for unbound ids (RemainderAsync). A move is not proven here: the peer may have moved too.
+        if (rows.Count==0 || Locate() is not null) return false; if (loc.Path==null) return !affected && !folder; // Unarmed and retired: no lineage to lose, as for unbound ids (RemainderAsync). A move is not proven here: the peer may have moved too.
         var aliases=MatchPaths();
         var places=new HashSet<string>(aliases.Saved,PathNames.Comparer);
         // A Repair binds no ignored, excluded or stage name, so an UNSAVED alias there never blocks "already at the saved names".
