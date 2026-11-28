@@ -27,7 +27,8 @@ public static class RepairChecks
     }
 
     // After crossed keep-both, an unbound file at the name the other side's binding holds, found only by Repair's scan:
-    // no feed event and no Retry. Repair copies it once beside the bound peer, links it, and leaves no failure.
+    // no feed event and no Retry. Repair copies it once beside the bound peer on its first turn (no Wait), links it,
+    // and retires the Failure an earlier build left for that file.
     private static Task BoundPeerRepairAsync(Side incoming) => WithRepairStore(async(store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed); var settings=ItemChecks.Settings;
@@ -38,7 +39,10 @@ public static class RepairChecks
         await BindAsync(store,pair,pc,db,a,b,1,1,ct); await BindAsync(store,pair,pc,db,c,d,2,2,ct);
         var stray=ItemChecks.File(incoming,incoming==Side.Local?b.Path:c.Path,9,"stray");
         (incoming==Side.Local?pc:db).Seed(stray,[9]);
-        await ScopedRepairAsync(pair,store,pc,db,queue,paths,new Scope("",""),ct);
+        await store.SaveNoticeAsync(pair.PairId,Failure(stray.Path,TextKey.FailChanged,Item(incoming,stray.Path,stray)),ct);
+        var waits=0;
+        await Repair.RunAsync(pair,settings,e=>{if(e is {Kind:RunEventKind.Wait,What:nameof(ItemSync)}) Interlocked.Increment(ref waits);},paths,queue,pc,db,store,new Scope("",""),null,ct,caughtUp:true);
+        Check.Require(waits==0,$"{incoming}: Repair took a failed first turn ({waits} item waits) before settling the unbound file");
         var to=incoming==Side.Local?db:pc;
         var label=ConflictName.For(stray.Path,incoming,stray.Modified,settings.ComputerName,settings,1);
         Check.Require(to.Items.TryGetValue(label,out var copy) && copy.Bytes.SequenceEqual(new byte[]{9}) && pc.Items.Count+db.Items.Count==6,

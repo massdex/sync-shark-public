@@ -65,7 +65,9 @@ internal sealed class ScanCompare(ScanTable scan)
         using var members=Page(Sql.Get(SqlKey.ScanCompareMemberRows));
         var notices=await ReadNotices(members,ct);
         using var entries=Page(Sql.Get(SqlKey.ScanCompareCompareRows));
-        var rows=await CompareRowsAsync(entries,scope,notices,(side,path,folder)=>Proof(pairId,scanId,evidence,side,path,folder),ct);
+        var owned=new List<(int Row,Side Side,Entry Peer)>();
+        var rows=await CompareRowsAsync(entries,scope,notices,(side,path,folder)=>Proof(pairId,scanId,evidence,side,path,folder),owned,ct);
+        await OwnersAsync(db,tx,pairId,rows,owned,size,ct);
         return (keys[^1],rows);
     }
 
@@ -99,13 +101,13 @@ internal sealed class ScanCompare(ScanTable scan)
         return notice.Subject.Items.FirstOrDefault(Matches) ?? (notice.Cause==TextKey.InfoLinks ? Encoding.DecodeMemberSubject(json).Items.FirstOrDefault(Matches) : null) ?? new NoticeItem(side,key,id);
     }
 
-    private static async Task<List<(Row,IReadOnlyList<Projection>)>> CompareRowsAsync(SqliteCommand command,Scope? scope,NoticeMap notices,ProofFor proof,CancellationToken ct)
+    private static async Task<List<(Row,IReadOnlyList<Projection>)>> CompareRowsAsync(SqliteCommand command,Scope? scope,NoticeMap notices,ProofFor proof,List<(int Row,Side Side,Entry Peer)> owned,CancellationToken ct)
     {
         using var rd=await command.ExecuteReaderAsync(ct);
-        int key=rd.GetOrdinal("k"), bound=rd.GetOrdinal("bound"), local=rd.GetOrdinal("local_path"), first=rd.GetOrdinal("first_done"), side=rd.GetOrdinal("scan_side"), path=rd.GetOrdinal("path");
+        int key=rd.GetOrdinal("k"), bound=rd.GetOrdinal("bound"), local=rd.GetOrdinal("local_path"), first=rd.GetOrdinal("first_done"), side=rd.GetOrdinal("scan_side"), path=rd.GetOrdinal("path"), elsewhere=rd.GetOrdinal("owned");
         var page=new List<(Row,IReadOnlyList<Projection>)>();
         (string Key,bool Bound)? group=null;
-        SyncedEntry? saved=null; Entry? pc=null,cloud=null; List<Entry> extras=[]; bool firstRun=false;
+        SyncedEntry? saved=null; Entry? pc=null,cloud=null; (Side Side,Entry Entry)? peer=null; List<Entry> extras=[]; bool firstRun=false;
         while(await rd.ReadAsync(ct))
         {
             var owner=(rd.GetString(key),rd.GetBoolean(bound));
@@ -113,20 +115,41 @@ internal sealed class ScanCompare(ScanTable scan)
             {
                 Finish(); group=owner;
                 saved=rd.IsDBNull(local)?null:Encoding.ReadSynced(rd,owner.Item1,local);
-                pc=cloud=null; extras=[]; firstRun=!rd.GetBoolean(first);
+                pc=cloud=null; peer=null; extras=[]; firstRun=!rd.GetBoolean(first);
             }
             if(rd.IsDBNull(side)) continue;
             var entry=Encoding.ReadEntry(rd,path,false);
-            if((Side)rd.GetInt32(side)==Side.Local) pc=entry;
+            if(rd.GetBoolean(elsewhere)) peer??=((Side)rd.GetInt32(side),entry); // another binding's entry at this unbound name; its own row keeps it too
+            else if((Side)rd.GetInt32(side)==Side.Local) pc=entry;
             else if(cloud==null) cloud=entry;
             else extras.Add(entry);
         }
         Finish(); return page;
         void Finish()
         {
-            if(group is {} owner && CompareRow(owner,pc,cloud,saved,extras,firstRun,scope,notices,proof) is {} row) page.Add(row);
+            // Beside a lone unbound entry, the owned namesake is observed, not absent; OwnersAsync attaches its binding.
+            bool beside=peer is {} p && extras.Count==0 && (p.Side==Side.Local ? pc==null && cloud!=null : cloud==null && pc!=null);
+            if(beside) { if(peer!.Value.Side==Side.Local) pc=peer.Value.Entry; else cloud=peer.Value.Entry; }
+            if(group is {} owner && CompareRow(owner,pc,cloud,saved,extras,firstRun,scope,notices,proof) is {} row)
+            {
+                page.Add(row);
+                if(beside) owned.Add((page.Count-1,peer!.Value.Side,peer.Value.Entry));
+            }
         }
     }
+
+    // The owned namesake's binding, found by its identity at its exact key, becomes the row's CounterpartElsewhere; unresolved, the namesake leaves the row as before.
+    private static async Task OwnersAsync(SqliteConnection db,SqliteTransaction tx,string pairId,List<(Row,IReadOnlyList<Projection>)> rows,List<(int Row,Side Side,Entry Peer)> owned,int size,CancellationToken ct)
+    {
+        foreach(var (index,side,peer) in owned)
+        {
+            var (row,notices)=rows[index]; SyncedEntry? found=null;
+            await foreach(var binding in Records.ByIdAsync(db,pairId,side,peer.Id,size,ct,tx))
+                if(binding.KeyOn(side)==PathNames.KeyFor(side,peer.Path)) { found=binding; break; }
+            rows[index]=(found!=null ? row with {CounterpartElsewhere=found} : side==Side.Local ? row with {Local=null} : row with {Dropbox=null},notices);
+        }
+    }
+    private static readonly RecordTable Records=new();
 
     private static (Row,IReadOnlyList<Projection>)? CompareRow((string Key,bool Bound) owner,Entry? pc,Entry? cloud,SyncedEntry? saved,List<Entry> extras,bool firstRun,Scope? scope,NoticeMap notices,ProofFor proof)
     {
