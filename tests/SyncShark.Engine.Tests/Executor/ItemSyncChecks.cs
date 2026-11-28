@@ -362,6 +362,7 @@ public static class ItemSyncChecks
     /// <summary>A path-only Dropbox delete admitted while an unqueued copy of that name waits to bind is decided after the bind; an old notice does not bypass that read.</summary>
     private static async Task LeasedCopyTombstoneAsync()
     {
+        // With an existing notice the unpatched branch does not settle from an empty endpoint: it sees the already-published PC copy as a Local-only unbound row and may fault after the lease frees, so that variant flags the regression by a fault or missing final outcome, not necessarily by page completeness while gated.
         foreach(bool notice in new[]{false,true})
         {
             var pair=ItemChecks.Pair(); var paths=new PathScope(pair,[pair],DriveType.Fixed);
