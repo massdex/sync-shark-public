@@ -14,7 +14,7 @@ public sealed class Notices
     };
 
     // Use evidence carried by the failure, not the direction of the planned transfer.
-    internal static Side? FailedSide(ItemFailedException error) => error.InnerException switch
+    public static Side? FailedSide(ItemFailedException error) => error.InnerException switch
     {
         PathOccupiedException { CollidingSide: { } collision } => collision,
         ChangedUnderneathException { FailedSide: { } failed } => failed,
