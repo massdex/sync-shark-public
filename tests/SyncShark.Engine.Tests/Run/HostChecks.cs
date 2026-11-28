@@ -1155,8 +1155,7 @@ public static class HostChecks
         finally {stop.Cancel();try{await host.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));}catch(TimeoutException){}}
     }
     // No second full pass starts before a full Repair's backoff ends: a wake while its retry is pending is deferred,
-    // and the armed retry alone resumes the owed Repair at its due time. The assertion runs after the retry pass
-    // re-arms its own retry, so both the deferred wake and the retry are settled before the count is read.
+    // and the armed retry alone resumes the owed Repair at its due time.
     private static async Task ExclusionWakeDoesNotShortenRepairBackoffAsync()
     {
         using var raw=new InMemoryStateStore();
@@ -1166,14 +1165,14 @@ public static class HostChecks
         var pc=new FakeSide(Side.Local){Root=(pair.Roots!.Local,null,null,DriveType.Fixed)};
         var db=new FakeSide(Side.Dropbox){Root=(null,pair.Roots.Dropbox,null,null)};
         var clock=new FakeTimeProvider(DateTimeOffset.UnixEpoch);
-        int starts=0, armed=0; var woke=Signal();
+        int starts=0, armed=0; var woke=Signal(); var second=Signal();
         var store=AutoSyncChecks.Observation.Wrap<IStore>((m,args)=>{
             if(m.Name==nameof(IDisposable.Dispose)) return null;
             if(m.Name==nameof(IStore.RepairStateAsync) && Volatile.Read(ref armed)!=0) woke.TrySetResult(); // the woken debt dispatch took its snapshot
-            // Each full pass publishes its Local scan once; failing it leaves the full debt for the one armed retry.
+            // Each full pass publishes its Local scan once; failing every pass leaves the full debt for the one retry.
             if(m.Name==nameof(IStore.AddScanAsync) && args![2] is Side.Local)
             {
-                Interlocked.Increment(ref starts);
+                if(Interlocked.Increment(ref starts)>=2) second.TrySetResult();
                 throw new ItemFailedException(string.Empty,TextKey.ReadLocalFailed,null);
             }
             return AutoSyncChecks.Observation.Forward(raw,m,args);
@@ -1188,12 +1187,15 @@ public static class HostChecks
             Check.Require(starts0==1,$"the first full Repair did not fail exactly once (starts={starts0})");
             Volatile.Write(ref armed,1);
             await host.SetIgnoresAsync(pair.PairId,[],ct); // broaden the scope and wake the debt loop while the retry stands
-            // The woken dispatch's debt reads are synchronous, so its guard has run once it has read the state; the
-            // retry is not yet due, so it can neither have run nor be the next start.
+            // The woken dispatch's debt reads are synchronous, so its guard has run once it has read the state.
             await woke.Task.WaitAsync(TimeSpan.FromSeconds(10),ct);
+            // A regressed dispatcher starts this wake's pass now; its run task needs only to be scheduled and reach its
+            // first scan to be seen. The fixed guard never starts one, so this allowance cannot fail the fixed code.
+            await Task.WhenAny(second.Task,Task.Delay(TimeSpan.FromSeconds(5)));
+            Check.Require(!second.Task.IsCompleted && Volatile.Read(ref starts)==starts0,"a second full pass started before the backoff ended");
             clock.ElapseScheduledDelay(); // the armed retry's due time
             await clock.Registered.WaitAsync(TimeSpan.FromSeconds(10),ct); // the retry pass ran and re-armed its own retry
-            Check.Require(Volatile.Read(ref starts)==starts0+1,$"a second full pass ran before the backoff ended (starts={Volatile.Read(ref starts)})");
+            Check.Require(Volatile.Read(ref starts)==starts0+1,$"the backoff retry did not resume the owed Repair (starts={Volatile.Read(ref starts)})");
         }
         finally { stop.Cancel();try{await host.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));}catch(TimeoutException){} }
     }
