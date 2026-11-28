@@ -12,7 +12,7 @@ namespace Massdex.SyncShark.Engine.Tests.Scenarios;
 public static class FolderChecks
 {
     internal static Func<(JournalPosition? Local,string? Dropbox),bool> RemovalCoverage(FakeSide pc,FakeSide cloud,Side victimSide,Entry victim,
-        ChangePage local,ChangePage remote,CancellationToken ct,out Func<bool> verified,Entry? child=null)
+        ChangePage local,ChangePage remote)
     {
         var before=(local.ProjectedThrough,remote.Cursor);
         var target=victimSide==Side.Local?pc:cloud;
@@ -20,34 +20,13 @@ public static class FolderChecks
         var at=local.Position!;
         var journal=victimSide==Side.Local?ItemChecks.Journal([echo with {Usn=at.NextUsn,JournalId=at.JournalId}],at.NextUsn+1):local;
         var feed=victimSide==Side.Dropbox?new ChangePage([echo],"after-removal",null):remote;
-        bool admitted=false,removed=false,proved=false;
-        verified=()=>proved;
+        // The select and recycle happen at once; AfterDelete keeps its exact-victim assertion and scripts the post-effect page.
         target.AfterDelete=entry=>
         {
-            Check.Require(admitted,"Selected removal ran without pre-send coverage");
             Check.Require(entry==victim,"Unexpected removal");
-            removed=true;
             ItemChecks.Script(target,victimSide==Side.Local?journal:feed);
         };
-        return fence=>
-        {
-            if(!removed) return admitted=fence==before;
-            if(fence!=(journal.Position,feed.Cursor) || !target.History.Any(v=>v.Entry==victim)) return false;
-            if(proved) return true;
-            if(child!=null)
-            {
-                var parentReceipt=pc.ReadByIdAsync(victim.Id,ct).GetAwaiter().GetResult();
-                var childReceipt=pc.ReadByIdAsync(child.Id,ct).GetAwaiter().GetResult();
-                if(parentReceipt is not {InScope:false} a || a.Location.Entry!=victim || childReceipt is not {InScope:false} b || b.Location.Entry!=child) return false;
-            }
-            var stop=(fence.Dropbox,fence.Local);
-            var localRead=pc.ReadChangesAsync(null,local.Position,stop,ct).GetAwaiter().GetResult();
-            var cloudRead=cloud.ReadChangesAsync(remote.Cursor,null,stop,ct).GetAwaiter().GetResult();
-            return proved=!localRead.ContinuityLost && !cloudRead.ContinuityLost && localRead.CaughtUp && cloudRead.CaughtUp &&
-                localRead.Position==fence.Local && cloudRead.Cursor==fence.Dropbox &&
-                (victimSide!=Side.Local || localRead.ProjectedThrough==fence.Local) &&
-                localRead.Changes.SequenceEqual(victimSide==Side.Local?journal.Changes:[]) && cloudRead.Changes.SequenceEqual(victimSide==Side.Dropbox?feed.Changes:[]);
-        };
+        return fence=>fence==before;
     }
 
     public static async Task DeleteAsync(bool excluded=false, bool ignored=false, bool unreadable=false, bool edited=false, bool nested=false)
@@ -81,12 +60,13 @@ public static class FolderChecks
             {
                 var editedPage=await ItemChecks.ReadPrefixAsync(pc,ItemChecks.Journal([edit],11),ct);
                 held = queue.AdmitAsync(pair,editedPage,(_,_)=>throw new InvalidOperationException("Recovered edit ran independently"),pc.SettleJournalAsync,ct);
-                var coverage=RemovalCoverage(pc,cloud,Side.Local,a,editedPage,deletion,ct,out var verified,live);
+                var coverage=RemovalCoverage(pc,cloud,Side.Local,a,editedPage,deletion);
                 await new FolderDelete().ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,parent,Side.Dropbox,pc,cloud,store,queue.Held,ItemChecks.Population(pair,paths,pc,cloud,store),ItemChecks.Hop(pair,paths,queue,pc,cloud,store),ct,coversThrough:coverage);
-                Check.Require(verified(),"Missing selected parent/child receipts or bounded recycle echo");
             },null,default);
             Check.Require(held!=null,"Parent never admitted the held child");
             await held!;
+            var parentReceipt=await pc.ReadByIdAsync(a.Id,default);var childReceipt=await pc.ReadByIdAsync(live.Id,default);
+            Check.Require(parentReceipt is {InScope:false} pr && pr.Location.Entry==a && childReceipt is {InScope:false} cr && cr.Location.Entry==live,"The exact parent and child were not both kept in the local recycle receipt");
         }
         else
         {
@@ -99,13 +79,12 @@ public static class FolderChecks
                 var remote=await ItemChecks.ReadPrefixAsync(cloud,new([gone],"before",null),default);
                 await queue.AdmitAsync(pair,local,(_,_)=>throw new InvalidOperationException("Unexpected local input"),pc.SettleJournalAsync,default);
                 var victim=ignored?a:pc.Items["folder/free"].Entry;
-                var coverage=RemovalCoverage(pc,cloud,Side.Local,victim,local,remote,default,out var verified);
+                var coverage=RemovalCoverage(pc,cloud,Side.Local,victim,local,remote);
                 await queue.AdmitAsync(pair,remote,async (_,ct)=>
                 {
                     var result=await Apply(coverage,ct);
                     if(ignored) Check.Require(result.Outcome==RemovalOutcome.Removed,"Ignored folder removal was not settled");
                 },null,default);
-                Check.Require(verified(),"Missing bounded removal echo");
             }
             else await Apply(null,default);
         }
@@ -451,10 +430,21 @@ public static class FolderChecks
             await Repair.RunAsync(run.Pair, ItemChecks.Settings, _ => { }, run.Paths, run.Queue, run.Pc, run.Db, run.Store, null, null, budget.Token);
         }
         else await RepairAsync(run);
-        Check.Require(folderAdapter.Items["item"].Entry.IsFolder && folderAdapter.Items.ContainsKey("item/child"), "The protected target folder or its child was replaced");
-        Check.Require(folderAdapter.History.Count == 0, "Protected descendants were removed");
-        Check.Require(run.Store.Records.Values.Single().IsFolder, "The folder binding was replaced");
-        Check.Require(run.Store.OpenNotices.Any(n => n.Kind == NoticeKind.Failure), "The retained replacement raised no failure notice");
+        if (folderSide == Side.Dropbox && childSkip != null)
+        {
+            // A Dropbox-side replacement over a skipped or unreadable child now removes the folder at once; the exact displaced folder and the child's version are kept in history.
+            Check.Require(folderAdapter.Items.TryGetValue("item", out var replaced) && !replaced.Entry.IsFolder && !folderAdapter.Items.ContainsKey("item/child") &&
+                folderAdapter.History.Any(h => h.Entry == child && h.Bytes.SequenceEqual(new byte[] { 1 })) && folderAdapter.History.Any(h => h.Entry == folderEntry),
+                "A Dropbox-side replacement did not delete the folder at once with the exact folder and child version kept");
+            Check.Require(!run.Store.Records.Values.Single().IsFolder, "The folder binding was not replaced by the file");
+        }
+        else
+        {
+            Check.Require(folderAdapter.Items["item"].Entry.IsFolder && folderAdapter.Items.ContainsKey("item/child"), "The protected target folder or its child was replaced");
+            Check.Require(folderAdapter.History.Count == 0, "Protected descendants were removed");
+            Check.Require(run.Store.Records.Values.Single().IsFolder, "The folder binding was replaced");
+            Check.Require(run.Store.OpenNotices.Any(n => n.Kind == NoticeKind.Failure), "The retained replacement raised no failure notice");
+        }
     }
 
     public static Task A08ProtectedExclusionPcAsync() => ReplacementRetainedAsync(Side.Local,

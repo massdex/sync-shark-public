@@ -187,6 +187,7 @@ public sealed class InMemoryStateStore : IStore
             var slot=notices.Where(x=>x.Key.Pair==pairId).Select(x=>x.Value).FirstOrDefault(n=>n.Path==notice.Path && n.Kind==notice.Kind &&
                 (byCause ? n.Cause==notice.Cause : notice.Kind!=NoticeKind.Failure || n.Cause!=TextKey.KeepRuleItemMissing));
             if(slot?.Kind==NoticeKind.PutBack && slot.At>notice.At) return Task.FromResult<Notice?>(null);
+            if(slot?.Kind==NoticeKind.PutBack && slot.At==notice.At && slot.Subject.Incoming==notice.Subject.Incoming && slot.Subject.Items.FirstOrDefault() is {} original && original==notice.Subject.Items.FirstOrDefault()) notice=notice with {Ignored=slot.Ignored};
             if(replacing!=null && !(slot!=null && slot.Matches(replacing) && slot.At==replacing.At)) return Task.FromResult<Notice?>(null);
             if(slot!=null && notice.Kind==NoticeKind.Failure)
             {

@@ -206,6 +206,57 @@ public static class RecoveryChecks
         Check.Require(x.Store.Records.Count==(folder?3:1) && x.Store.OpenNotices.Count==0,"Occupied destination settlement wrong");
     }
 
+    // The reversed occupied destination: the Dropbox leg moved to q while the PC leg still sits at p and an unbound PC folder occupies q,
+    // so the PC folder merges into q and its own removal's unread receipt rest raises the bin warning on the recycled folder. The first
+    // successful warning save is pinned and the same generation must be open when the removal disarms its selection and at return.
+    public static async Task ReversedOccupiedDestinationAsync()
+    {
+        using var x=new PairState();await x.InitializeAsync();
+        Entry Src(Side side,string path,string id,byte value,bool isFolder=false)=>ItemChecks.File(side,path,value,id,isFolder);
+        var a=Src(Side.Local,"p","moving-a",1,true);var b=Src(Side.Dropbox,"p","moving-b",1,true);
+        await x.Store.CommitAsync(x.Pair.PairId,null,SyncedEntries.From(a,b),null,null,default);
+        x.Pc.Seed(a,[]);x.Cloud.Seed(b with {Path="q"},[]);
+        x.Pc.Seed(Src(Side.Local,"q","existing",1,true),[]);
+        using var budget=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        FolderChecks.AdmitFullRepair(x.Queue,x.Pc,x.Cloud);
+        Notice? pinned=null;RemovalSelection? armed=null;bool disarmed=false;
+        var observed=global::Massdex.SyncShark.Engine.Tests.Run.AutoSyncChecks.Observation.Wrap<IStore>((m,args)=>{
+            if(m.Name==nameof(IStore.SaveNoticeAsync) && args[1] is Notice n && n.Cause==TextKey.RecycleUnchecked) return SaveAndPin(m,args);
+            if(m.Name==nameof(IStore.DisarmAsync) && armed is {} selection && args[1] is RemovalSelection disarming && disarming==selection) return CheckAtDisarm(m,args);
+            return global::Massdex.SyncShark.Engine.Tests.Run.AutoSyncChecks.Observation.Forward(x.Store,m,args);});
+        async Task<Notice?> SaveAndPin(System.Reflection.MethodInfo m,object?[] args)
+        {
+            var saved=await (Task<Notice?>)global::Massdex.SyncShark.Engine.Tests.Run.AutoSyncChecks.Observation.Forward(x.Store,m,args)!;
+            if(pinned==null && saved is {Kind:NoticeKind.Failure,Cause:TextKey.RecycleUnchecked} first && first.Subject.Items.SequenceEqual(new[]{new NoticeItem(Side.Local,"p","moving-a")})) pinned=saved;
+            return saved;
+        }
+        async Task CheckAtDisarm(System.Reflection.MethodInfo m,object?[] args)
+        {
+            Check.Require(pinned is {} warning && x.Store.OpenNotices.Any(n=>n.Id==warning.Id && n.At==warning.At && n.Cause==TextKey.RecycleUnchecked),
+                "The pinned bin warning generation was not open when the removal disarmed its selection");
+            disarmed=true;
+            await (Task)global::Massdex.SyncShark.Engine.Tests.Run.AutoSyncChecks.Observation.Forward(x.Store,m,args)!;
+        }
+        static async IAsyncEnumerable<Listed> Unread(){await Task.CompletedTask;yield return Throw();static Listed Throw()=>throw new ItemFailedException("p/a",TextKey.RecycleUnchecked,null);}
+        var send=Executor.FolderDeleteChecks.Observe.On(x.Pc,(op,args)=>op==nameof(ISide.DeleteAsync) && args.Length==3 && args[1] is RemovalSelection?Send(args):null);
+        async Task<RemovalResult> Send(object?[] args)
+        {
+            var entry=(Entry)args[0]!;var selection=(RemovalSelection)args[1]!;armed=selection;
+            var child=ItemChecks.File(Side.Local,"p/a",5,"p-a");x.Pc.Items[child.Path]=(child,[5]);
+            await x.Store.ArmAsync(x.Pair.PairId,selection,null,default);
+            var sent=await x.Pc.DeleteAsync(entry,selection,default);
+            return sent with {RecycledVictim=new(FakeSide.Volume,"bin",entry),Recycled=Unread()};
+        }
+        await Repair.RunAsync(x.Pair,ItemChecks.Settings,_=>{},x.Paths,x.Queue,send,x.Cloud,observed,null,null,budget.Token);
+        Check.Require(disarmed,"The removal never disarmed the armed selection, so the warning checkpoint was not reached");
+        Check.Require(pinned is {} w2 && x.Store.OpenNotices.Any(n=>n.Id==w2.Id && n.At==w2.At && n.Cause==TextKey.RecycleUnchecked && n.Subject.Items.SequenceEqual(new[]{new NoticeItem(Side.Local,"p","moving-a")})),
+            "The repair route lost or replaced the pinned bin warning generation for the recycled folder");
+        Check.Require(x.Pc.History.Any(h=>h.Entry.Path=="p/a" && h.Bytes.SequenceEqual(new byte[]{5})),"The unread child's bytes did not stay in the bin history");
+        var merged=await x.Store.FindAsync(x.Pair.PairId,Side.Local,PathNames.Key("q"),default);
+        Check.Require(merged is {DropboxPath:"q"},"The merged destination was not bound at q");
+        Check.Require(await x.Store.ArmedAsync(x.Pair.PairId,default)==null,"The settled removal left the selection armed");
+    }
+
     public static async Task EmptyPageAsync()
     {
         using var x=new PairState(); await x.InitializeAsync();await x.LinkAsync("steady",1);
@@ -313,9 +364,8 @@ public static class RecoveryChecks
         await x.Queue.AdmitAsync(x.Pair,local,async (_,ct)=>{
             var remote=await ItemChecks.ReadPrefixAsync(x.Cloud,new([first,second],"after",null),ct);
             children=x.Queue.AdmitAsync(x.Pair,remote,(_,_)=>{Interlocked.Increment(ref independent);return Task.CompletedTask;},null,ct);
-            var coverage=FolderChecks.RemovalCoverage(x.Pc,x.Cloud,Side.Dropbox,dbRoot,local,remote,ct,out var verified);
+            var coverage=FolderChecks.RemovalCoverage(x.Pc,x.Cloud,Side.Dropbox,dbRoot,local,remote);
             var result=await new FolderDelete().ApplyAsync(x.Pair,ItemChecks.Settings,_=>{},x.Paths,binding,Side.Local,x.Pc,x.Cloud,x.Store,x.Queue.Held,populate,hop,ct,coversThrough:coverage);
-            Check.Require(verified(),"Missing bounded Dropbox removal echo");
             Check.Require(result.Outcome==RemovalOutcome.Retained && x.Cloud.History.Any(h=>h.Entry==dbRoot),"Failed put-back did not retain settlement after the selected physical removal");
             var pending=x.Store.OpenNotices.Single(n=>n.Kind==NoticeKind.PutBack && n.Path==child);
             Check.Require(x.Queue.Held(new(parent,parent)).Any(c=>c.Observed==r2 && c.ConsumeHeld!=null),"Failed put-back released its outstanding version");

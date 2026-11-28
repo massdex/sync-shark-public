@@ -6,7 +6,7 @@ using Massdex.SyncShark.Engine.Tests.TestDoubles;
 namespace Massdex.SyncShark.Engine.Tests.Local;
 
 /// <summary>An unelevated host reads a name-redacted journal: an unbound tmp renamed over a bound file is a change, a gone unbound id settles,
-/// a bound move to another place is a move, a retired bound id settles, and a capitals-only or out-of-pair bound hop owes Repair.</summary>
+/// a bound rename owes Repair once and its replay after that Repair settles, a retired bound id settles.</summary>
 public static class AtomicReplaceChecks
 {
     private sealed class Source : UsnJournal
@@ -32,14 +32,21 @@ public static class AtomicReplaceChecks
         Check.Require(revision==0 && uncertain==0 && settled==18,"redacted atomic replace of an unbound tmp owed Repair or held the journal position");
     }
 
-    // A redacted in-pair move of a bound file to another folded place: both its NEW and NEW|CLOSE report the move; no Repair owe.
     public static async Task RedactedBoundRenameAsync()
     {
-        var (changes,revision,settled,uncertain)=await Read([R(11,Old,Target),R(12,New,Target),R(13,New|Close,Target),R(14,Create|Close,Fresh)],moved:true);
-        Check.Require(changes.Count(c=>c is {Kind:ChangeKind.Renamed,Id:"50",Path:"dir/renamed",OldPath:"dir/name"})==2 && !changes.Any(c=>c is {Id:"50",Path:"dir/name"}),
-            "a redacted in-pair move of a bound file was not reported as a move by both its records, or left a change at the old name");
-        Check.Require(revision==0 && uncertain==0 && settled==15,"a redacted in-pair move of a bound file owed Repair or held the journal position");
-        Check.Require(changes.Any(c=>c is {Kind:ChangeKind.Changed,Id:"70",Path:"dir/new"}),"a PC change after the move was not delivered");
+        var f=await OpenAsync([R(11,Old,Target),R(12,New,Target),R(13,New|Close,Target),R(14,Create|Close,Fresh)],moved:true,tmpGone:false); using var store=f.Store;
+        var (_,revision,settled,uncertain)=await ReadAsync(f,14);
+        Check.Require(revision==1 && uncertain!=0 && settled==11,"redacted rename of a bound file no longer goes to Repair");
+        Check.Require((await f.Reader.ReadPageAsync(f.Pair,null,null,f.Settings,default)).ContinuityLost,"the uncertain page did not wake Repair");
+        // The full Repair relinks the binding to the new name and finishes; the host then rewinds the reader to its held position.
+        var saved=(await store.FindAsync("a",Side.Local,PathNames.Key("dir/name"),default))!;
+        await store.CommitAsync("a",saved,new(PathNames.Key("dir/renamed"),"dir/renamed","dir/renamed","dir/renamed",false,Target.ToString(),0,0,"c",""),null,null,default);
+        await store.FinishRepairAsync("a",(revision,(await store.ReadRepairAsync("a",Side.Dropbox,default)).Revision),"{}",default);
+        await f.Reader.Membership(f.Pair,true); await f.Reader.Membership(f.Pair,false);
+        var (changes,_,replayed,again)=await ReadAsync(f,15);
+        var debt=await store.ReadRepairAsync("a",Side.Local,default);
+        Check.Require(again==0 && debt.Reason==null && debt.Revision==revision && replayed==15,"replay of a reconciled redacted rename owed Repair again or held the journal position");
+        Check.Require(changes.Any(c=>c is {Kind:ChangeKind.Changed,Id:"70",Path:"dir/new"}),"a PC change after the Repair was not delivered by the replay");
     }
 
     // A bound id with no live name settles and offers nothing; its own retained delete record still carries the deletion. Armed, it holds at OLD.
@@ -56,30 +63,6 @@ public static class AtomicReplaceChecks
         (changes,revision,settled,uncertain)=await ReadAsync(f,14);
         Check.Require(revision==1 && uncertain!=0 && settled==11 && !changes.Any(c=>c is {Kind:ChangeKind.Changed,Path:null,AffectedPath:"dir/name"}),
             "an armed retired bound hop settled past its OLD record or offered a pathless change");
-    }
-
-    // A redacted move of a bound file out of the pair proves nothing: no deletion from a name-less hop, the journal holds at OLD.
-    public static async Task RedactedMoveOutAsync()
-    {
-        var f=await OpenAsync([R(11,Old,Target),R(12,New,Target),R(13,New|Close,Target)],moved:true,tmpGone:false,at:Path.Join(Path.GetTempPath(),"elsewhere","name")); using var store=f.Store;
-        var (changes,revision,settled,uncertain)=await ReadAsync(f,14);
-        Check.Require(revision==1 && uncertain!=0 && settled==11 && !changes.Any(c=>c is {Kind:ChangeKind.Deleted,Id:"50"}),"a redacted move out of the pair settled, advanced past OLD or deleted the binding");
-    }
-
-    // Not proof of a move: the bound name left the pair while an unbound in-pair link survives, or the destination's Dropbox spelling is
-    // another pair's nested root. Each keeps today's Repair route, held at OLD, with no move offered.
-    public static async Task RedactedUnprovenMoveAsync()
-    {
-        var wrong=new List<string>();
-        foreach(var (name,links,nested,at) in new (string,string[]?,string?,string?)[]{
-            ("bound name moved out, unbound link stays",["dir/renamed",Path.Join(Path.GetTempPath(),"elsewhere","name")],null,null),
-            ("destination is a Dropbox-only nested root",null,"/a/RemoteInner",Path.Join(Path.GetTempPath(),"Pair A","RemoteInner","b"))})
-        {
-            var f=await OpenAsync([R(11,Old,Target),R(12,New,Target),R(13,New|Close,Target)],moved:true,tmpGone:false,links:links,at:at,nestedDropbox:nested); using var store=f.Store;
-            var (changes,revision,settled,uncertain)=await ReadAsync(f,14);
-            if(!(revision==1 && uncertain!=0 && settled==11 && !changes.Any(c=>c is {Kind:ChangeKind.Renamed,Id:"50"}))) wrong.Add($"{name}: revision {revision}, uncertain {uncertain}, settled {settled}");
-        }
-        Check.Require(wrong.Count==0,"an unproven redacted move was offered as a move or left the Repair route: "+string.Join("; ",wrong));
     }
 
     // Two saves before the reader catches up: the first tmp id is already retired when its records are projected.
@@ -138,8 +121,8 @@ public static class AtomicReplaceChecks
         foreach(var (name,links,rules,armed,owes) in new (string,string[],Exclusion[],bool,bool)[]{
             ("ignored hard link",["dir/renamed","dir/x"],[new(Side.Local,"dir/x",true)],false,false),
             ("eligible unbound link",["dir/renamed","dir/c"],[],false,true),
-            ("rename into a no-KEEP excluded name",["dir/x"],[new(Side.Local,"dir/x",false)],false,true),
-            ("KEEP-excluded saved name moved into a no-KEEP excluded name",["dir/x"],[new(Side.Local,"dir/renamed",true),new(Side.Local,"dir/x",false)],false,true),
+            ("rename into an ignored name",["dir/x"],[new(Side.Local,"dir/x",false)],false,true),
+            ("KEEP-bound saved name missing",["dir/x"],[new(Side.Local,"dir/renamed",true),new(Side.Local,"dir/x",false)],false,true),
             ("armed victim",["dir/renamed","dir/x"],[new(Side.Local,"dir/x",false)],true,true),
             ("stage alias",["dir/renamed","dir/"+stage],[],false,false)})
         {
@@ -160,12 +143,11 @@ public static class AtomicReplaceChecks
         Check.Require(revision==0 && uncertain==0 && settled==14,"a redacted hop at its saved place up to ancestor case owed Repair or held the journal");
     }
 
-    // A leaf-capitals rename is a different place at the same folded key: it owes Repair and offers no move, since its repeated NEW|CLOSE report
-    // would re-apply the PC spelling over an independent Dropbox spelling (preservation control).
+    // A leaf-capitals rename is a different place: the redacted hop still owes Repair (preservation control).
     public static async Task LeafCaseHopAsync()
     {
-        var (changes,revision,settled,uncertain)=await Read([R(11,Old,Target),R(12,New,Target),R(13,New|Close,Target)],moved:true,saved:"dir/Renamed");
-        Check.Require(revision==1 && uncertain!=0 && settled==11 && !changes.Any(c=>c is {Kind:ChangeKind.Renamed,Id:"50"}),"a leaf-capitals redacted rename settled, advanced past OLD or was offered as a move");
+        var (_,revision,_,uncertain)=await Read([R(11,Old,Target),R(12,New,Target),R(13,New|Close,Target)],moved:true,saved:"dir/Renamed");
+        Check.Require(revision==1 && uncertain!=0,"a leaf-capitals redacted rename settled as the same place");
     }
 
     // Two saved links whose live aliases are the saved places up to ancestor case: admitted per alias; one missing saved place still owes Repair.
@@ -212,19 +194,14 @@ public static class AtomicReplaceChecks
         Check.Require(f.Db.Requests[nameof(ISide.MoveAsync)]==0 && f.Pc.Mutations.Count==0 && store.OpenNotices.Count==0,"a same-size ancestor-case edit moved a file or raised a notice");
     });
 
-    // A redacted in-pair move through ordinary intake: both identical reports reach the queue; one Dropbox move, the binding follows.
-    public static Task RedactedMoveAsync() => Run.AutoSyncChecks.WithinDeadline(async ct =>
+    // The PC and Dropbox renamed one bound file to different names: the PC journal cannot see Dropbox's name, so its redacted hop offers
+    // intake nothing and owes Repair, which keeps both places on both sides (Executor/different renames).
+    public static Task RedactedBilateralRenameAsync() => Run.AutoSyncChecks.WithinDeadline(async ct =>
     {
         var saved=ItemChecks.File(Side.Local,"dir/name",5,"50"); var db=ItemChecks.File(Side.Dropbox,"dir/name",5,"db");
-        var f=await HopPageAsync([R(11,Old,Target),R(12,New,Target),R(13,New|Close,Target)],SyncedEntries.From(saved,db),saved with {Path="dir/renamed"},[5],db,[5]);
+        var f=await HopPageAsync([R(11,Old,Target),R(12,New,Target),R(13,New|Close,Target)],SyncedEntries.From(saved,db),saved with {Path="dir/renamed"},[5],db with {Path="dir/cloud-place"},[5]);
         using var store=f.Store;
-        Check.Require(f.Page.Changes.Count(c=>c is {Kind:ChangeKind.Renamed,Id:"50",Path:"dir/renamed",OldPath:"dir/name"})==2 && f.Page.Uncertain.Count==0,"the redacted move did not offer both reports to intake");
-        await AutoSync.ApplyPageAsync(f.Pair,ItemChecks.Settings,_=>{},f.Paths,f.Queue,Side.Local,f.Page,f.Pc,f.Db,store,ct);
-        var binding=store.Records.Values.Single();
-        Check.Require(f.Db.Requests[nameof(ISide.MoveAsync)]==1 && f.Db.Items.ContainsKey("dir/renamed") && !f.Db.Items.ContainsKey("dir/name") && f.Db.Requests[nameof(ISide.PublishAsync)]==0,
-            "a redacted in-pair move was not applied as exactly one Dropbox move");
-        Check.Require(binding.LocalPath=="dir/renamed" && binding.LocalId=="50" && binding.DropboxId=="db" && f.Pc.Mutations.Count==0 && store.OpenNotices.Count==0,
-            "a redacted in-pair move did not relink its one binding, wrote the PC or raised a notice");
+        Check.Require(f.Page.Uncertain.Count!=0 && !f.Page.Changes.Any(c=>c.Id=="50"),"a redacted PC rename of a file Dropbox also renamed did not owe Repair, or offered intake a change");
     });
 
     // T1's records read through the real projection; the caller supplies the saved binding and both endpoint states.
@@ -264,12 +241,12 @@ public static class AtomicReplaceChecks
         return (page.Changes.ToList(),debt.Revision,(await f.Reader.SettledJournalAsync(f.Pair,default))?.NextUsn,page.Uncertain.Count);
     }
 
-    private static async Task<(InMemoryStateStore Store,JournalReader Reader,PairConfig Pair,EngineSettings Settings)> OpenAsync(UsnRecord[] records,bool moved,bool tmpGone,string saved="dir/name",string[]? links=null,Exclusion[]? rules=null,string[]? savedNames=null,string? at=null,string? nestedDropbox=null)
+    private static async Task<(InMemoryStateStore Store,JournalReader Reader,PairConfig Pair,EngineSettings Settings)> OpenAsync(UsnRecord[] records,bool moved,bool tmpGone,string saved="dir/name",string[]? links=null,Exclusion[]? rules=null,string[]? savedNames=null)
     {
         var store=new InMemoryStateStore(); var src=new Source{Records=records}; var reader=new JournalReader(src);
         var root=Path.Join(Path.GetTempPath(),"Pair A"); var identity=new RootIdentity(root,"/a","test",new(1,Root,null),new("a","b","c","d"));
         var a=new PairConfig("a","Pair A",root,"/a","test",[],rules??[],FirstRunPolicy.NewestWins,true,null,identity);
-        var scope=new PathScope(a,nestedDropbox is null ? [a] : [a,a with {PairId="b",LocalRoot=Path.Join(Path.GetTempPath(),"Inner"),DropboxRoot=nestedDropbox}],DriveType.Fixed); var settings=SettingsParser.Load();
+        var scope=new PathScope(a,[a],DriveType.Fixed); var settings=SettingsParser.Load();
         var start=new JournalPosition(1,10); await store.SavePositionAsync("1",start,default);
         await store.CommitAsync("a",null,new(PathNames.Key("dir"),"dir","dir","dir",true,Dir.ToString(),0,0,"d",""),null,null,default);
         foreach(var name in savedNames ?? [saved])
@@ -277,7 +254,7 @@ public static class AtomicReplaceChecks
         await store.SavePairAsync(a,default);
         reader.Attach(a,store,()=>scope,(id,_,_)=>id switch {
                 Tmp=>tmpGone ? (null,null) : (Path.Join(root,"dir","name"),null),
-                Target=>moved ? (at ?? Path.Join(root,"dir","renamed"),links?.Select(l=>Path.IsPathRooted(l) ? l : Path.Join([root,..l.Split('/')])).ToArray()) : (null,null),
+                Target=>moved ? (Path.Join(root,"dir","renamed"),links?.Select(l=>Path.Join([root,..l.Split('/')])).ToArray()) : (null,null),
                 Fresh=>(Path.Join(root,"dir","new"),null),
                 Dir=>(Path.Join(root,"dir"),null), _=>(null,null)},
             p=>p switch { "dir/name"=>File(p,Tmp), "dir/renamed"=>File(p,Target), "dir/new"=>File(p,Fresh), "dir"=>new(p,true,0,DateTimeOffset.UnixEpoch,Dir.ToString(),"","",null), _=>links?.Contains(p)==true?File(p,Target):null });

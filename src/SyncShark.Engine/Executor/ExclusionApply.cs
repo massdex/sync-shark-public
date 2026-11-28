@@ -197,9 +197,6 @@ internal sealed class ExclusionApply(PairConfig pair, EngineSettings settings, A
 
     private async Task ReportAsync(ItemFailedException error)
     {
-        // Preserve an uncertain receipt even when cancellation arrived after dispatch.
-        var token = error.Disposition == FailureDisposition.UnknownEffect ? CancellationToken.None : ct;
-        token.ThrowIfCancellationRequested();
         var failedSide = Notices.FailedSide(error) ?? reading;
         var entry = failedSide is { } physical ? row?.EntryOn(physical) : null;
         var id = entry is not null && entry.Path == error.Path ? entry.Id :
@@ -207,7 +204,7 @@ internal sealed class ExclusionApply(PairConfig pair, EngineSettings settings, A
         if (id is null && failedSide is { } known && observedLink is not null && observedLink.PathOn(known) == error.Path)
             id = observedLink.IdOn(known);
         var subject = new IssueSubject(failedSide is { } endpoint && id is not null ? [new(endpoint,error.Path,id)] : [],failedSide);
-        await ItemSync.ReportFailureAsync(pair, store, events, error, subject, PathNames.Key(error.Path), false, null, token);
+        await ItemSync.ReportFailureAsync(pair, store, events, error, subject, PathNames.Key(error.Path), false, null, ct);
         ct.ThrowIfCancellationRequested();
     }
 }

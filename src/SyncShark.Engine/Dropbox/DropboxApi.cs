@@ -221,15 +221,13 @@ public sealed class DropboxApi
     {
         if (Paused(request, route) is { } unsent) return unsent;
         await ApplyBindingAsync(request, route, ct).ConfigureAwait(false);
-        var takePermit = route is not null && !string.Equals(route, DropboxProtocol.ListFolderLongpoll, StringComparison.Ordinal);
+        // A change read's next page must not wait behind item work for a slot; everything else queues as before.
+        var takePermit = route is not (null or DropboxProtocol.ListFolderLongpoll or DropboxProtocol.ListFolderContinue);
         IAsyncDisposable? permit = null;
         try
         {
-            if (takePermit)
-            {
-                permit = await _limiter.Value.AdmitAsync(ct).ConfigureAwait(false);
-                if (Paused(request, route) is { } queued) return queued; // paused while queued: finally releases the slot unsent
-            }
+            if (takePermit) permit = await _limiter.Value.AdmitAsync(ct).ConfigureAwait(false);
+            if (Paused(request, route) is { } queued) return queued; // paused while binding or queued: finally releases any slot unsent
             var started = _clock.GetTimestamp();
             var response = await _transport
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);

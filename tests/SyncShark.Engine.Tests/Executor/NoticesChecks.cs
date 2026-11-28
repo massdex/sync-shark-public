@@ -34,6 +34,12 @@ public static class NoticesChecks
             var putBack = store.OpenNotices.Single();
             var closed = await notices.CloseAsync(store, pair.PairId, putBack, default);
             Check.Require(!closed && store.OpenNotices.Single() == putBack, "Generic close settled a PutBack notice");
+
+            // A Recycle Bin warning is the same kind of warning: only its own Retry or a later change of the identified item settles it.
+            await notices.RaiseAsync(store, pair.PairId, Make(NoticeKind.Failure, TextKey.RecycleUnchecked, "p"), default);
+            var warning = store.OpenNotices.Single(n => n.Cause == TextKey.RecycleUnchecked);
+            var closedWarning = await notices.CloseAsync(store, pair.PairId, warning, default);
+            Check.Require(!closedWarning && store.OpenNotices.Any(n => n.Id == warning.Id), "Generic close settled a Recycle Bin warning");
         }
     }
 }

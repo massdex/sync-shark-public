@@ -48,15 +48,13 @@ internal sealed class ReviewedResolution(PairConfig pair, EngineSettings setting
 
     private Task ReportFailureAsync(ItemFailedException error)
     {
-        var token = error.Disposition == FailureDisposition.UnknownEffect ? CancellationToken.None : ct;
-        token.ThrowIfCancellationRequested();
         var side = Notices.FailedSide(error) ?? selected;
         var entry = side is { } physical ? executing?.Row.EntryOn(physical) : null;
         var member = entry is not null && entry.Path == error.Path ? new NoticeItem(side!.Value, entry.Path, entry.Id) :
             executing is null ? stored.Subject.Items.FirstOrDefault(i => i.Side == side && i.Path == error.Path) : null;
         var key = side is { } endpoint ? PathNames.KeyFor(endpoint, error.Path) : PathNames.Key(error.Path);
         return ItemSync.ReportFailureAsync(pair, store, events, error, new(member is null ? [] : [member], side),
-            key, false, null, token);
+            key, false, null, ct);
     }
 
     private async Task<Entry?> ReadAsync(Side side, string path)

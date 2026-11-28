@@ -257,10 +257,10 @@ public static class RepairCompletionChecks
         Check.Require(second.Count==1 && second[0].Id==first[0].Id && second[0].Cause==TextKey.ReadDropboxFailed && strict==4,$"A second Repair did not re-raise the same notice after its own turns (strict reads {strict}; notices {second.Count})");
     });
 
-    // L14b R7 Part 4 (e5): "PC-side: a Dropbox-departed bound folder elsewhere in the range: PC folder not recycled, RetryRecoveryRequired.
-    // Controls: e1-e5 with no isolated file delete/recycle as today." Deletion safety: the retained folder and its file stay on the PC; the
-    // control's recycled folder and file are in the Recycle Bin history, never nowhere.
-    public static async Task IsolatedFileKeepsPcFolderAsync() { await IsolatedPcAsync(true); await IsolatedPcAsync(false); }
+    // A Dropbox-departed bound folder is recycled at once; an isolated Dropbox file vetoes only its own subtree, so the
+    // departed PC folder still recycles while the unread file keeps its own notice and stays on Dropbox. Deletion safety: the recycled folder
+    // and file are in the Recycle Bin history, never nowhere.
+    public static async Task IsolatedFileVetoesOnlyItsSubtreeAsync() { await IsolatedPcAsync(true); await IsolatedPcAsync(false); }
     private static Task IsolatedPcAsync(bool isolated) => RepairChecks.WithRepairStore(async (store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
@@ -274,7 +274,11 @@ public static class RepairCompletionChecks
         var queue=await BoundQueueAsync(pair,paths,pc,db,store,ct); FolderChecks.AdmitFullRepair(queue,pc,db);
         await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,null,null,ct);
         Check.Require(pc.Items.ContainsKey("F"),"The Dropbox-only folder holding the isolated file was not brought to the PC");
-        if(isolated) Check.Require(pc.Items.ContainsKey("H") && pc.Items.TryGetValue("H/x",out var kept) && kept.Bytes.SequenceEqual(new byte[]{1}) && pc.History.Count==0,"A Repair whose listing isolated a Dropbox file recycled a PC folder");
+        if(isolated)
+        {
+            var notices=new List<Notice>(); await foreach(var n in store.NoticesAsync(pair.PairId,ct)) if(n.Cause==TextKey.ReadDropboxFailed && n.Path=="F/m") notices.Add(n);
+            Check.Require(!pc.Items.ContainsKey("H") && pc.History.Any(h=>h.Entry.Id=="pc-H/x" && h.Bytes.SequenceEqual(new byte[]{1})) && !pc.Items.ContainsKey("F/m") && db.Items.ContainsKey("F/m") && db.Items["F/m"].Bytes.SequenceEqual(new byte[]{2}) && notices.Count==1,"An isolated Dropbox file did not veto only its own subtree: the departed PC folder was not recycled, its file was copied, or its notice was missing");
+        }
         else Check.Require(!pc.Items.ContainsKey("H") && pc.History.Any(h=>h.Entry.Id=="pc-H/x" && h.Bytes.SequenceEqual(new byte[]{1})),"The control did not recycle the Dropbox-departed PC folder with its file");
     });
 

@@ -262,6 +262,20 @@ public static class NoticeTableChecks
         Check.Require(!await table.UpdateNoticeVisibilityAsync(db,"p",reviewed,true,default),"Superseded PutBack accepted visibility change");
         var slots=new List<Notice>(); await foreach(var n in table.NoticesAtAsync(db,"p","DIR/FILE",default)) slots.Add(n);
         if(slots.Count!=1 || slots[0].At!=newer.At || slots[0].Ignored || slots[0].Path!=newer.Path) errors.Add("R1 canonical PutBack or stale visibility");
+        // A checkpoint re-saves the same held item with appended members and keeps Ignore; another item or a newer generation in the slot is visible.
+        var original=new NoticeItem(Side.Local,"held/file","original"); var at=DateTimeOffset.UnixEpoch.AddTicks(5);
+        async Task<Notice> Held(){Notice? s=null; await foreach(var n in table.NoticesAtAsync(db,"p",PathNames.Key(original.Path),default)) s=n; return s ?? throw new InvalidDataException();}
+        await table.SaveNoticeAsync(db,"p",new(0,NoticeKind.PutBack,TextKey.FailChanged,original.Path,new([original],Side.Local),at,false),default);
+        Check.Require(await table.UpdateNoticeVisibilityAsync(db,"p",await Held(),true,default),"Fixture could not ignore the held PutBack");
+        await table.SaveNoticeAsync(db,"p",new(0,NoticeKind.PutBack,TextKey.FailChanged,original.Path,new([original,original with {Id="staged"}],Side.Local),at,false),default);
+        var checkpoint=await Held();
+        if(!checkpoint.Ignored || checkpoint.Subject.Items.Count!=2) errors.Add("R2 checkpoint with an appended member undid Ignore or lost the member");
+        await table.SaveNoticeAsync(db,"p",new(0,NoticeKind.PutBack,TextKey.FailChanged,original.Path,new([original with {Id="other"}],Side.Local),at,false),default);
+        var successor=await Held();
+        if(successor.Ignored || successor.Subject.Items[0].Id!="other") errors.Add("R3 another item inherited the ignored owner's visibility");
+        Check.Require(await table.UpdateNoticeVisibilityAsync(db,"p",successor,true,default),"Fixture could not ignore the successor");
+        await table.SaveNoticeAsync(db,"p",new(0,NoticeKind.PutBack,TextKey.FailChanged,original.Path,successor.Subject,at.AddTicks(1),false),default);
+        if(await Held() is not {Ignored:false} next || next.At!=at.AddTicks(1)) errors.Add("R4 a newer generation of the same item was refused or inherited Ignore");
         Check.Require(errors.Count==0,string.Join("; ",errors));
     }
     internal static async Task ScopePlan()
@@ -293,7 +307,7 @@ public static class NoticeTableChecks
                 if(detail.StartsWith("SCAN issue",StringComparison.Ordinal) || detail=="SCAN i" || detail.StartsWith("SCAN i ",StringComparison.Ordinal) || detail.Contains("issue_path_key (pair_id=?)",StringComparison.Ordinal) || detail.Contains("(pair_id=? AND side=?)",StringComparison.Ordinal)) errors.Add("R2 unbounded scope plan: "+detail);
             }
         }
-        // Replay the actual bounded statement before JSON decoding so this selection also runs in the isolated storage lane.
+        // Replay the actual bounded statement before JSON decoding so this selection also runs against an isolated store.
         cmd.CommandText="""
             INSERT INTO issue(issue_id,pair_id,kind,cause,path,subject_json,at_ticks) VALUES
             (11,1,0,'FailChanged','A/B/legacy','{"Items":[{"Side":0,"Path":"other","Id":"1"}],"Incoming":null}',0),

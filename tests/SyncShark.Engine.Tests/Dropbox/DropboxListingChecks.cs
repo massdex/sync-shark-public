@@ -151,6 +151,15 @@ public static class DropboxListingChecks
             Check.Require(false, "Accepted a nonempty same-cursor inventory page.");
         }
         catch (InventoryIncompleteException) { }
+        // A full-inventory continuation reset is an incomplete inventory with the reset as its cause, not a raw escape.
+        wire.Add("files/list_folder/continue", "a", """{"error":{".tag":"reset"}}""", HttpStatusCode.Conflict);
+        try
+        {
+            await foreach (var row in listing.ReadFolderAsync(api, pair, "id:folder", options with { Cursor = "a" }, ct))
+                Check.Require(false, "Published a row after an inventory continuation reset.");
+            Check.Require(false, "Completed inventory after a continuation reset.");
+        }
+        catch (InventoryIncompleteException e) when (e.InnerException is ListingCursorResetException) { }
         wire.Add("files/list_folder/continue", "a", DropboxStubHandler.Page("a", false));
         await foreach (var row in listing.ReadFolderAsync(api, pair, "id:folder", options with { Cursor = "a" }, ct))
             Check.Require(false, "A quiet terminal inventory reply had rows.");

@@ -34,7 +34,9 @@ public static class ItemSync
                 hasDescendant=true;
                 break;
             }
-            if(!hasDescendant && reviewed==null && notices.Count==0) return true;
+            // A copy in flight revalidates and binds under this name's lease, so "never bound" is read under it; a notice only stops the settle, not the read.
+            if(!hasDescendant && reviewed==null)
+                using(await new ItemLocks().AcquireAsync([(Side.Dropbox,ItemLocks.Physical(pair,Side.Dropbox,path),false)],ct)) if((saved=await store.FindAsync(pair.PairId,change.Side,key,ct))==null && notices.Count==0) return true;
         }
         var other=PathNames.Other(change.Side);
         var mapped=saved?.PathOn(other) ?? await CounterpartAsync(pair,change.Side,path,store,ct);
@@ -264,9 +266,9 @@ public static class ItemSync
         if(change.Id is {Length:>0} id) items.Add(new(change.Side,path,id));
         var subject=reviewed?.Subject ?? (IssueSubject.FromDistinct(items,change.Side) with {FirstRunDeletion=debt});
         bool reproducible=saved is {IsFolder:false} && error.Disposition is FailureDisposition.Permanent or FailureDisposition.UnknownEffect && change.Id==saved.IdOn(change.Side) && change.OldPath==null && change.ConsumeHeld==null && heldInput?.Invoke(endpoints).Any(x=>x.ConsumeHeld!=null)!=true;
+        // An unknown effect without a saved job is not proved; Repair recompares the bound leaf and may resend it. Owed before the report, which ends a cancelled attempt.
+        if(reproducible && error.Disposition==FailureDisposition.UnknownEffect) await store.OweScopeAsync(pair.PairId,endpoints,CancellationToken.None);
         await ReportFailureAsync(pair,store,events,error,subject,key,reproducible,failed,ct,replacing:reviewed);
-        // An unknown effect without a saved job is not proved; Repair recompares the bound leaf and may resend it.
-        if(reproducible && error.Disposition==FailureDisposition.UnknownEffect) await store.OweScopeAsync(pair.PairId,endpoints,ct);
         return reproducible;
     }
 
@@ -294,9 +296,9 @@ public static class ItemSync
         }
     }
 
-    // The two shape predicates of a removal commit's close (lanes widen these in place, never add a closer): a closable Failure, and members that are exactly the binding.
-    // A path-only tombstone's wait names it by an empty-ID Dropbox member; that member is matched by the binding's name.
-    internal static bool Closable(Notice n) => n.Kind==NoticeKind.Failure && n.Subject.Move==null && n.Subject.Items.Count>0 && n.Subject.Items.All(i=>i.Id.Length!=0 || WaitsOnPath(n,i.Side,i.Path));
+    // The two shape predicates of a removal commit's close: a closable Failure, and members that are exactly the binding.
+    // A path-only tombstone's wait names it by an empty-ID Dropbox member; that member is matched by the binding's name. Never a Recycle Bin warning (Notices.CloseAsync).
+    internal static bool Closable(Notice n) => n.Kind==NoticeKind.Failure && n.Cause is not (TextKey.RecycleUnchecked or TextKey.FailRecycledLate) && n.Subject.Move==null && n.Subject.Items.Count>0 && n.Subject.Items.All(i=>i.Id.Length!=0 || WaitsOnPath(n,i.Side,i.Path));
     internal static bool Exact(Notice n,SyncedEntry b) => n.Subject.Items.All(i=>(i.Id.Length==0 || i.Id==b.IdOn(i.Side)) && i.Path==b.PathOn(i.Side));
     public static bool WaitsOnPath(Notice n,Side side,string path) => n is {Kind:NoticeKind.Failure,Cause:TextKey.WaitItemRetry} && n.Subject.Items.Any(i=>i.Side==side && i.Id.Length==0 && PathNames.Same(i.Path,path)); // the path-only input's own identity is its member
 
@@ -327,9 +329,10 @@ public static class ItemSync
     {
         subject=subject with {Holder=error.Holder??subject.Holder,Move=error.Move??subject.Move};
         var original=new Notice(0,NoticeKind.Failure,error.Cause,error.Path,subject,DateTimeOffset.UtcNow,false);
-        await new Notices().RaiseAsync(store,pair.PairId,original,ct,replacing?.Path==original.Path?replacing:null);
+        await new Notices().RaiseAsync(store,pair.PairId,original,error.Disposition==FailureDisposition.UnknownEffect?CancellationToken.None:ct,replacing?.Path==original.Path?replacing:null);
         failedNotice?.Invoke(original);
         events(new(RunEventKind.Failed,NoticeKind.Failure.ToString(),error.Path,error.Message,NoticeKind.Failure.ToString()){Cause=error.Cause,Provider=error.Provider});
+        ct.ThrowIfCancellationRequested(); // an uncertain receipt is saved after a late cancel, but the stopped attempt still ends cancelled, not as an ordinary failure
         failed?.Invoke(key,reproducible);
     }
 

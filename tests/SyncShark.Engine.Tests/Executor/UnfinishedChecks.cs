@@ -244,7 +244,7 @@ public static class UnfinishedChecks
             Check.Require(row==10?db.Items[path].Bytes.SequenceEqual(new byte[]{1}) && found?.LocalId==put.Id && pc.History.All(h=>h.Entry.Id!=put.Id):found?.DropboxId==fresh.Id && pc.Items[path].Bytes.SequenceEqual(new byte[]{2}),"Replacement was not synchronized by replay");
         }
     }
-    private static bool RecycleUnchecked(TestDoubles.InMemoryStateStore store,string path,string id)=>
+    internal static bool RecycleUnchecked(TestDoubles.InMemoryStateStore store,string path,string id)=>
         store.OpenNotices.Where(n=>!n.Dismissed && n.Cause==TextKey.RecycleUnchecked).ToArray() is [{Kind:NoticeKind.Failure} notice]
         && notice.Path==path && notice.Subject.Items.SequenceEqual(new[]{new NoticeItem(Side.Local,path,id)});
     private static async Task MovedPeerAsync()
@@ -316,16 +316,24 @@ public static class UnfinishedChecks
     {
         var pair=FolderDeleteChecks.BoundPair(); using var store=new TestDoubles.InMemoryStateStore();var db=new TestDoubles.FakeSide(Side.Dropbox);var pc=new TestDoubles.FakeSide(Side.Local);
         var folder=ItemChecks.File(Side.Dropbox,"split",0,"selected",true);var child=ItemChecks.File(Side.Dropbox,"split/c",1,"child");db.Seed(folder,[]);db.Seed(child,[1]);
+        db.Recoverable[(child.Id,child.Revision,child.ContentHash)]=new Recovery.File(child,new MemoryStream([1]));
         var job=new AcceptedJob(pair.PairId,"files/delete_batch/check","mixed",[new JobMember("gone","absent",null){Origin=ActionKind.DeleteDropbox},new JobMember(folder.Id,folder.Path,null){Origin=ActionKind.DeleteDropbox},new JobMember("unknown","untouched",null){Origin=ActionKind.DeleteDropbox}]);
         await store.SaveJobAsync(job,default);db.JobReplies[job.JobId]=new([new JobReply.Terminal([(null,TextKey.FailChanged,FailureDisposition.Permanent),(null,TextKey.FailDropboxTooManyFiles,FailureDisposition.Permanent),(null,null,FailureDisposition.UnknownEffect)]){AbsentOrdinals=new HashSet<int>{0}}]);
         db.Seed(ItemChecks.File(Side.Dropbox,"untouched",8,"unknown"),[8]);var seen=new HashSet<string>();var mark=new JournalPosition(1,42);pc.Pages.Enqueue(new([],null,mark));var owner=new Unfinished{AcquiredThrough=f=>f.Local==mark && f.Dropbox!=null && seen.Contains(f.Dropbox)};
+        bool acked=false;var edit=new Change(Side.Dropbox,ChangeKind.Changed,child.Path,null,child.Id,child,false,false){ConsumeHeld=()=>acked=true};
         var side=FolderDeleteChecks.Observe.On(FolderDeleteChecks.DeleteSide(db),(op,_)=>op==nameof(ISide.BoundaryAsync)?Task.FromResult<(string?,JournalPosition?)>((db.Mutations.Count==0?"initial":"split",null)):null);
-        Task Visit()=>owner.CheckAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),null,pc,side,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default);
-        await Visit();Check.Require(db.Mutations.Count==0,"Terminal size refusal split before acquisition");seen.Add("initial");await Visit();seen.Add("split");await Visit();await Visit();
-        Check.Require(db.Mutations.SequenceEqual(new[]{child.Id,folder.Id}) && db.Items["untouched"].Bytes.SequenceEqual(new byte[]{8}) && db.Requests[nameof(ISide.ReadJobAsync)]==1,"Typed refusal not split exactly once or wrong ordinal mutated");
-        int pending=0;await foreach(var _ in store.JobsAsync(pair.PairId,default))pending++;Check.Require(pending==0,"Finished job with a refused live neighbour stayed open");db.Items.Remove("untouched");await store.SaveJobAsync(job,default);
+        Task Visit(Change[] held)=>owner.CheckAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),null,pc,side,store,_=>held,(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default);
+        await Visit([]);Check.Require(db.Mutations.Count==0,"Terminal size refusal split before acquisition");
+        seen.Add("initial");await Visit([edit]);
+        int open=0;await foreach(var _ in store.JobsAsync(pair.PairId,default))open++;
+        Check.Require(db.Mutations.SequenceEqual(new[]{child.Id,folder.Id}) && db.History.Any(v=>v.Entry.Id==child.Id) && !acked && open==1 && owner.CoversOpenJob(new(folder.Path,folder.Path)),"Split members did not both send before the saved post-split fence, or the job closed early or the exact held revision was consumed");
+        seen.Add("split");await Visit([edit]);
+        Check.Require(acked && db.Items.TryGetValue("split/c",out var dbChild) && dbChild.Bytes.SequenceEqual(new byte[]{1}) && pc.Items.TryGetValue("split/c",out var pcChild) && pcChild.Bytes.SequenceEqual(new byte[]{1}) && db.Items["untouched"].Bytes.SequenceEqual(new byte[]{8}) && db.Requests[nameof(ISide.ReadJobAsync)]==1 && db.Mutations.SequenceEqual(new[]{child.Id,folder.Id}),"Saved post-split fence did not recover the held child exactly once or resent a member");
+        int pending=0;await foreach(var _ in store.JobsAsync(pair.PairId,default))pending++;Check.Require(pending==0,"Finished job with a refused live neighbour stayed open");
+        // Restart runs against the original absent split root and child, not the synthetic put-back's recreated parent.
+        db.Items.Remove("split");db.Items.Remove("split/c");pc.Items.Remove("split");pc.Items.Remove("split/c");db.Items.Remove("untouched");await store.SaveJobAsync(job,default);
         db.JobReplies[job.JobId].Enqueue(new JobReply.Terminal([(null,TextKey.FailChanged,FailureDisposition.Permanent),(null,TextKey.FailDropboxTooManyFiles,FailureDisposition.Permanent),(null,null,FailureDisposition.UnknownEffect)]){AbsentOrdinals=new HashSet<int>{0}});
-        owner=new Unfinished{AcquiredThrough=f=>f.Local==mark && seen.Contains(f.Dropbox!)};await Visit();await Visit();
+        owner=new Unfinished{AcquiredThrough=f=>f.Local==mark && seen.Contains(f.Dropbox!)};await Visit([]);await Visit([]);
         Check.Require(db.Mutations.SequenceEqual(new[]{child.Id,folder.Id}) && db.Requests[nameof(ISide.ReadJobAsync)]==2,"Restart resent a settled split member");await foreach(var _ in store.JobsAsync(pair.PairId,default))throw new InvalidDataException("Settled neighbour ordinals remained in launch");
     }
 
@@ -396,6 +404,11 @@ public static class UnfinishedChecks
         var full=FolderDeleteChecks.Admitted(local,db);bool acquired=false;var owner=new Unfinished{CoversThrough=f=>acquired && full(f)};Task Visit()=>owner.CheckAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),null,local,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>throw new InvalidDataException("Recompared an already settled folder"),default);
         await Visit();Check.Require(await store.ArmedAsync(pair.PairId,default)==null && RecycleUnchecked(store,"p",folder.Id) && local.History.Count==1 && local.History[0].Entry.Id==folder.Id && store.Records.Count==0,"Start-up did not end the waiting folder note with one notice");
         acquired=true;await Visit();Check.Require(await store.ArmedAsync(pair.PairId,default)==null && RecycleUnchecked(store,"p",folder.Id) && local.History.Count==1 && store.Records.Count==0,"A second start-up raised a second notice or changed the bin");
+        // The producer's own warning is settled only by its own Retry seeing the item back in the pair, never by the retry itself.
+        var warning=store.OpenNotices.Single(n=>n.Cause==TextKey.RecycleUnchecked);
+        await new Retries(owner).RetryAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),warning,local,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default);
+        Check.Require(store.OpenNotices.Any(n=>n.Id==warning.Id && n.Cause==TextKey.RecycleUnchecked) && local.History.Count==1 && local.History[0].Entry.Id==folder.Id,
+            "Start-up's bin warning was closed or the bin was changed by its own Retry while the copy was still outside the pair");
     }
     private static Task PlainRecycleAsync()=>ReplayNote(false);
     private static Task UnboundStageAsync()=>ReplayNote(true);

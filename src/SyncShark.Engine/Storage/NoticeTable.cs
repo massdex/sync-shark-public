@@ -112,6 +112,7 @@ public sealed class NoticeTable
             using(var row=await select.ExecuteReaderAsync(ct)) if(await row.ReadAsync(ct))
             {
                 if(putBack && row.GetInt64(5)>notice.At.UtcTicks) return (null,null);
+                if(putBack && row.GetInt64(5)==notice.At.UtcTicks && Row(row) is var kept && kept.Subject.Incoming==notice.Subject.Incoming && kept.Subject.Items.FirstOrDefault() is {} original && original==notice.Subject.Items.FirstOrDefault()) notice=notice with {Ignored=kept.Ignored}; // the same held item re-saved, appended members included, keeps the user's current visibility
                 if(!EnumNames.TryExact<TextKey>(row.GetString(2),out var cause)) throw new InvalidDataException();
                 displaced=(row.GetInt64(0),row.GetString(3),notice.Kind,cause,row.GetString(4));
                 if(notice.Kind==NoticeKind.Failure)

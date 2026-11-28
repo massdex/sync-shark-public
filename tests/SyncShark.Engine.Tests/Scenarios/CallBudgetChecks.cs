@@ -1409,7 +1409,10 @@ public static class CallBudgetChecks
                 }));
             var change = new Change(Side.Dropbox, ChangeKind.Changed, child.Path, null, child.Id, child, false, false);
             var calls = new Dictionary<string, long>();
-            var counted = FolderDeleteChecks.Observe.Wrap<IStore>(store, (op, _) => { calls[op] = calls.GetValueOrDefault(op) + 1; return null; });
+            Notice? unignore = null;
+            // One-shot fixture hook: the user's Unignore commits after the replay loaded its owner and immediately before its real save.
+            async Task<Notice?> Unignored(Notice n, object?[] a) { Check.Require(await store.UpdateNoticeVisibilityAsync(pair.PairId, n, false, default), "Fixture could not Unignore mid-replay"); return await store.SaveNoticeAsync((string)a[0]!, (Notice)a[1]!, (CancellationToken)a[2]!, (Notice?)a[3]); }
+            var counted = FolderDeleteChecks.Observe.Wrap<IStore>(store, (op, args) => { calls[op] = calls.GetValueOrDefault(op) + 1; if (op == nameof(IStore.SaveNoticeAsync) && unignore is { } n) { unignore = null; return Unignored(n, args); } return null; });
             async Task<Handoff> PassAsync()
             {
                 calls.Clear();
@@ -1451,6 +1454,12 @@ public static class CallBudgetChecks
             await foreach (var n in store.NoticesAtAsync(pair.PairId, PathNames.Key(child.Path), default))
                 if (n.Kind == NoticeKind.PutBack && n.Subject.Items.Any(i => i.Id == child.Id && i.Path == child.Path)) after = n;
             Check.Require(after is { Ignored: true }, "Budget: replaying the held hand-off un-hid the ignored notice");
+            unignore = after; await PassAsync();
+            Check.Require(unignore == null, "Fixture Unignore hook did not run");
+            Notice? last = null;
+            await foreach (var n in store.NoticesAtAsync(pair.PairId, PathNames.Key(child.Path), default))
+                if (n.Kind == NoticeKind.PutBack && n.Subject.Items.Any(i => i.Id == child.Id && i.Path == child.Path)) last = n;
+            Check.Require(last is { Ignored: false }, "Budget: a replay in flight undid the user's Unignore");
             return (first, replay);
         }
         finally { trace.Detach(); dir.Delete(true); }

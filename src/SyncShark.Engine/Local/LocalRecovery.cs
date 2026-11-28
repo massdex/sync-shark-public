@@ -28,11 +28,14 @@ internal static class LocalRecovery
     }
     internal static async IAsyncEnumerable<Listed> ReceiptContents(string native,HeldInfo info,string original,PathScope scope,[EnumeratorCancellation] CancellationToken ct)
     {
+        string? unread=null; // readable rows after an unread one are still listed; the receipt fails once, after them, at its first unread row
         await foreach(var child in DirectoryListing.ReadAsync(native,info.Identity,scope,"",new(true,true),ct))
         {
             var path=PathNames.Child(original,child.Path);
-            if(child.Entry is not { } item || item.Skip==nameof(TextKey.SkipUnreadable)) throw new ItemFailedException(path,TextKey.RecycleUnchecked,null);
+            if(child.Entry is not { } item) throw new ItemFailedException(path,TextKey.RecycleUnchecked,null);
+            if(item.Skip==nameof(TextKey.SkipUnreadable)) { unread??=path; continue; }
             yield return new Listed(path,item with {Path=path});
         }
+        if(unread!=null) throw new ItemFailedException(unread,TextKey.RecycleUnchecked,null);
     }
 }

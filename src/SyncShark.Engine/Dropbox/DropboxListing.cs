@@ -215,7 +215,7 @@ public sealed class DropboxListing
     }
 
     private static bool IsIncompleteRead(Exception error) => error is not (OperationCanceledException or NotImplementedException
-        or ListingCursorResetException or ItemFailedException { Disposition: FailureDisposition.TemporaryNoEffect });
+        or ItemFailedException { Disposition: FailureDisposition.TemporaryNoEffect });
 
     private static string CheckedCursor(DropboxPage page, ContinuationCycle cycle, string? previous, string currentPath)
     {

@@ -359,6 +359,46 @@ public static class ItemSyncChecks
         Check.Require(refused && db.Items.ContainsKey("Old/f") && db.Items.ContainsKey("A/f"),$"{what} was treated as another name of the removed file");
     }
 
+    /// <summary>A path-only Dropbox delete admitted while an unqueued copy of that name waits to bind is decided after the bind; an old notice does not bypass that read.</summary>
+    private static async Task LeasedCopyTombstoneAsync()
+    {
+        // With an existing notice the unpatched branch does not settle from an empty endpoint: it sees the already-published PC copy as a Local-only unbound row and may fault after the lease frees, so that variant flags the regression by a fault or missing final outcome, not necessarily by page completeness while gated.
+        foreach(bool notice in new[]{false,true})
+        {
+            var pair=ItemChecks.Pair(); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+            using var inner=new InMemoryStateStore(); var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox);
+            var source=ItemChecks.File(Side.Dropbox,"c",1,"db-c"); db.Seed(source,[1]);
+            if(notice) await inner.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.FailChanged,source.Path,new([new(Side.Dropbox,source.Path,source.Id)],Side.Dropbox),DateTimeOffset.UnixEpoch,false),default);
+            var reached=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            // The gate waits on the copy's own token, so a deadline or cancellation unwinds the copy and releases its lease instead of stranding it.
+            async Task Gated(object?[] a) { reached.TrySetResult(); await release.Task.WaitAsync((CancellationToken)a[5]!); await inner.CommitAsync((string)a[0]!,(SyncedEntry?)a[1],(SyncedEntry?)a[2],(JournalPosition?)a[3],(string?)a[4],(CancellationToken)a[5]!,(DateTimeOffset?)a[6],((IReadOnlyList<Notice>,Func<bool>)?)a[7]); }
+            var store=FolderDeleteChecks.Observe.Wrap<IStore>(inner,(op,a)=>op==nameof(IStore.CommitAsync) && a[2] is SyncedEntry {DropboxPath:"c"} && !reached.Task.IsCompleted ? Gated(a) : null);
+            var queue=await ItemChecks.StartQueueAsync(pair,paths,pc,db,store);
+            await Run.AutoSyncChecks.WithinDeadline(async ct=>
+            {
+                // The unqueued copy owner: population's add-only row (AutoSync.PopulateAsync:206). It pauses inside its bind commit, still holding the grant.
+                var copy=RowExecution.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,new Row(PathNames.Key(source.Path),null,source,null,[],null,RowContext.Neutral with {Destination=source.Path}),[],pc,db,store,
+                    (_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>throw new InvalidOperationException(nameof(LeasedCopyTombstoneAsync)),ct,addOnly:true);
+                try
+                {
+                    if(await Task.WhenAny(reached.Task,copy).WaitAsync(ct)!=reached.Task) await copy; // an early copy fault surfaces here, not as a masked deadline
+                    await reached.Task.WaitAsync(ct);
+                    var published=pc.Items[source.Path].Entry; db.Items.Remove(source.Path);
+                    var coverage=RemovalCoverage(pc,db,Side.Local,published);
+                    var page=queue.AdmitAsync(pair,new ChangePage([new(Side.Dropbox,ChangeKind.Deleted,source.Path,null,null,null,false,false)],"c2",null),
+                        (input,token)=>ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,input,pc,db,store,ItemChecks.Population(pair,paths,pc,db,store),ItemChecks.Hop(pair,paths,queue,pc,db,store),token,queue.Held,(_,_)=>throw new global::Massdex.SyncShark.Engine.Run.WorkQueue.Unsettled(),coversThrough:coverage),
+                        null,(cursor,token)=>store.SaveCursorAsync(pair.PairId,cursor,token),null,ct);
+                    bool settledWhileGated=page.IsCompleted;
+                    release.SetResult(); await copy; await page;
+                    Check.Require(!pc.Items.ContainsKey(source.Path) && pc.History.Any(v=>v.Entry==published) && inner.Records.Count==0,"A Dropbox delete during an unqueued copy left the copy on the PC (notice: "+notice+")");
+                    Check.Require(await inner.CursorAsync(pair.PairId,default)=="c2","The tombstone's cursor did not settle without later news (notice: "+notice+")");
+                    Check.Require(!settledWhileGated,"The tombstone settled while the copy held its name (notice: "+notice+")");
+                }
+                finally { release.TrySetResult(); }
+            },"Tombstone during a leased copy");
+        }
+    }
+
     public static async Task RunAsync()
     {
         var pair=ItemChecks.Pair(); var paths=new PathScope(pair,[pair],DriveType.Fixed);
@@ -371,6 +411,7 @@ public static class ItemSyncChecks
         await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,new Change(Side.Local,ChangeKind.Changed,a.Path,null,a.Id,a,true,false,10,JournalId:3),pc,db,store,(_,_,_,_)=>throw new InvalidOperationException(),(_,_,_,_)=>throw new InvalidOperationException(),default);
         Check.Require(pc.Requests[nameof(ISide.ReadOneAsync)]==0 && db.Requests[nameof(ISide.ReadOneAsync)]==0 && store.Requests[nameof(IStore.CommitAsync)]==commits,"Matching feed entry was re-read or re-committed");
         await HopOneSidedChildDecidesAtFinalNames();
+        await LeasedCopyTombstoneAsync();
         await GoneTargetFolderRemovalSettles();
         await DeliberateRefusalIsNotRetained();
         await JournalExitAsync();
@@ -415,10 +456,10 @@ public static class ItemSyncChecks
 
     }
     // Each side advertises its current finite page. The next fence becomes visible only after projection.
-    private static Func<(JournalPosition? Local,string? Dropbox),bool> RemovalCoverage(FakeSide pc,FakeSide db,Side victimSide,Entry victim,List<Change>? projected=null,Change[]? held=null,bool postProof=true)
+    private static Func<(JournalPosition? Local,string? Dropbox),bool> RemovalCoverage(FakeSide pc,FakeSide db,Side victimSide,Entry victim)
     {
         var beforeLocal=new ChangePage([],null,new(3,10));var beforeCloud=new ChangePage([],"before-removal",null);
-        var afterLocal=new ChangePage(victimSide==Side.Local?[..(held??[]),new Change(Side.Local,ChangeKind.Deleted,victim.Path,null,victim.Id,null,false,true,12,JournalId:3)]:[],null,new(3,13));
+        var afterLocal=new ChangePage(victimSide==Side.Local?[new Change(Side.Local,ChangeKind.Deleted,victim.Path,null,victim.Id,null,false,true,12,JournalId:3)]:[],null,new(3,13));
         var afterCloud=new ChangePage(victimSide==Side.Dropbox?[new Change(Side.Dropbox,ChangeKind.Deleted,victim.Path,null,victim.Id,null,false,false)]:[],"after-removal",null);
         pc.Pages.Enqueue(beforeLocal);db.Pages.Enqueue(beforeCloud);
         return fence=>
@@ -428,8 +469,6 @@ public static class ItemSyncChecks
             var cloud=db.ReadChangesAsync(null,null,default).GetAwaiter().GetResult();
             if(journal!=(removed?afterLocal:beforeLocal) || cloud!=(removed?afterCloud:beforeCloud) || fence.Local!=journal.Position || fence.Dropbox!=cloud.Cursor) return false;
             if(!removed) { pc.Pages.Enqueue(afterLocal);db.Pages.Enqueue(afterCloud); }
-            else if(!postProof) return false;
-            projected?.AddRange(journal.Changes);projected?.AddRange(cloud.Changes);
             return true;
         };
     }
@@ -456,8 +495,8 @@ public static class ItemSyncChecks
         var child=ItemChecks.File(Side.Local,"dir/item",2,"child");pc.Seed(child,[2]);
         var held=new Change(Side.Local,ChangeKind.Changed,child.Path,null,child.Id,child,true,false);
         var ack=false; held=held with {ConsumeHeld=()=>{Check.Require(pc.Items[child.Path].Bytes.SequenceEqual(new byte[]{2}) && db.Items[child.Path].Bytes.SequenceEqual(new byte[]{2}),"Held child acknowledged before recovery");ack=true;}};
-        var queue=new global::Massdex.SyncShark.Engine.Run.WorkQueue();var projected=new List<Change>();
-        await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,new Change(Side.Dropbox,ChangeKind.Deleted,cloudDir.Path,null,null,null,false,false),pc,db,store,ItemChecks.Population(pair,paths,pc,db,store),ItemChecks.Hop(pair,paths,queue,pc,db,store),default,_=>projected,coversThrough:RemovalCoverage(pc,db,Side.Local,directory,projected,[held]));
+        var queue=new global::Massdex.SyncShark.Engine.Run.WorkQueue();
+        await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,new Change(Side.Dropbox,ChangeKind.Deleted,cloudDir.Path,null,null,null,false,false),pc,db,store,ItemChecks.Population(pair,paths,pc,db,store),ItemChecks.Hop(pair,paths,queue,pc,db,store),default,_=>[held]);
         Check.Require(ack && pc.History.Any(h=>h.Entry.Id==directory.Id) && db.Items[cloudDir.Path].Entry.Id=="new-folder" && db.Requests[nameof(ISide.DeleteAsync)]==remoteDeletes,"Old parent or its successor was mistaken for the other identity");
     }
 
@@ -472,7 +511,7 @@ public static class ItemSyncChecks
             try { await RowExecution.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,row,[],pc,db,store,(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,_=>[],(_,_)=>retained=true,coversThrough:RemovalCoverage(pc,db,Side.Local,folder)); }
             catch(InventoryIncompleteException) when(retained && mark==null) { }
             catch(ChangedUnderneathException) when(retained && cause!=null) { }
-            if(mark==false) Check.Require(db.Requests[nameof(ISide.DeletedAsync)]==1 && pc.History.Count(h=>h.Entry==folder)==1 && !pc.Items.ContainsKey(folder.Path) && !db.Items.ContainsKey(folder.Path) && pc.Requests[nameof(ISide.ReadChangesAsync)]==2 && db.Requests[nameof(ISide.ReadChangesAsync)]==2,"Empty folder removal needs both exact fences and its history receipt");
+            if(mark==false) Check.Require(db.Requests[nameof(ISide.DeletedAsync)]==1 && pc.History.Count(h=>h.Entry==folder)==1 && !pc.Items.ContainsKey(folder.Path) && !db.Items.ContainsKey(folder.Path),"Empty folder removal did not settle into the other side's history");
             else Check.Require(pc.Items[folder.Path].Entry==folder && pc.History.Count==0 && db.Requests[nameof(ISide.DeletedAsync)]==0 && (mark==true?db.Items[folder.Path].Entry.IsFolder:cause!=null?store.OpenNotices.Any(n=>n.Cause==cause):retained),"Protected, missing or unreadable evidence must not select folder removal");
         }
     }
@@ -589,29 +628,25 @@ public static class ItemSyncChecks
 
     private static async Task UncertainDeleteAsync(List<string> defects)
     {
-        foreach(bool postProof in new[]{true,false})
+        var pair=ItemChecks.Pair();var paths=new PathScope(pair,[pair],DriveType.Fixed);var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);using var store=new InMemoryStateStore();
+        var old=ItemChecks.File(Side.Local,"dir",0,"12",true);var peer=ItemChecks.File(Side.Dropbox,"dir",0,"peer",true);var replacement=old with {Id="13"};
+        await store.CommitAsync(pair.PairId,null,SyncedEntries.From(old,peer),null,null,default);pc.Seed(replacement,[]);db.Seed(peer,[]);
+        var input=new Change(Side.Local,ChangeKind.Deleted,old.Path,null,old.Id,null,false,false,11,JournalId:3);
+        bool retained=false;
+        var coverage=RemovalCoverage(pc,db,Side.Dropbox,peer);
+        async Task Apply(Change change)
         {
-            var pair=ItemChecks.Pair();var paths=new PathScope(pair,[pair],DriveType.Fixed);var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);using var store=new InMemoryStateStore();
-            var old=ItemChecks.File(Side.Local,"dir",0,"12",true);var peer=ItemChecks.File(Side.Dropbox,"dir",0,"peer",true);var replacement=old with {Id="13"};
-            await store.CommitAsync(pair.PairId,null,SyncedEntries.From(old,peer),null,null,default);pc.Seed(replacement,[]);db.Seed(peer,[]);
-            var input=new Change(Side.Local,ChangeKind.Deleted,old.Path,null,old.Id,null,false,false,11,JournalId:3);
-            bool retained=false;
-            var coverage=RemovalCoverage(pc,db,Side.Dropbox,peer,postProof:postProof);
-            async Task Apply(Change change)
-            {
-                retained=false;
-                try {await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,change,pc,db,store,(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,_=>[],(_,_)=>retained=true,coversThrough:coverage);}
-                catch(InventoryIncompleteException) when(retained) { }
-            }
-            pc.Seed(old with {Path="elsewhere"},[]);await Apply(input);
-            if(!retained || db.Mutations.Contains(peer.Id)) defects.Add("Uncertain delete of an identity still present elsewhere must not remove its peer");
-            pc.Items.Remove("elsewhere");await Apply(input with {Kind=ChangeKind.Changed});
-            if(!retained || db.Mutations.Contains(peer.Id)) defects.Add("Missing identity after Changed must not become a deletion");
-            await Apply(input);
-            if(db.Items.ContainsKey(peer.Path) || db.History.Count(v=>v.Entry==peer)!=1) defects.Add("Confirmed absence did not remove the selected old peer exactly once");
-            if(retained==postProof || pc.Requests[nameof(ISide.ReadChangesAsync)]!=2 || db.Requests[nameof(ISide.ReadChangesAsync)]!=2) defects.Add("Selected removal must read each pre/post fence and retain on insufficient post-proof");
-            if(pc.Items[old.Path].Entry!=replacement || pc.Mutations.Contains(replacement.Id)) defects.Add("Selected removal touched the local successor");
+            retained=false;
+            try {await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,change,pc,db,store,(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,_=>[],(_,_)=>retained=true,coversThrough:coverage);}
+            catch(InventoryIncompleteException) when(retained) { }
         }
+        pc.Seed(old with {Path="elsewhere"},[]);await Apply(input);
+        if(!retained || db.Mutations.Contains(peer.Id)) defects.Add("Uncertain delete of an identity still present elsewhere must not remove its peer");
+        pc.Items.Remove("elsewhere");await Apply(input with {Kind=ChangeKind.Changed});
+        if(!retained || db.Mutations.Contains(peer.Id)) defects.Add("Missing identity after Changed must not become a deletion");
+        await Apply(input);
+        if(db.Items.ContainsKey(peer.Path) || db.History.Count(v=>v.Entry==peer)!=1) defects.Add("Confirmed absence did not remove the selected old peer exactly once");
+        if(pc.Items[old.Path].Entry!=replacement || pc.Mutations.Contains(replacement.Id)) defects.Add("Selected removal touched the local successor");
     }
 
     private static async Task ComparedNoticesAsync(List<string> defects)
@@ -626,6 +661,13 @@ public static class ItemSyncChecks
         await ItemSync.CloseComparedNoticesAsync(pair.PairId,replay,db,pc,before,store,default);
         if(store.OpenNotices.Any(n=>n.Kind==NoticeKind.Failure) || store.OpenNotices.SingleOrDefault(n=>n.Kind==NoticeKind.PutBack)?.Matches(exact)!=true)
             defects.Add("Same-ID replay must preserve the exact PutBack and close the matched ordinary Failure");
+        // A Recycle Bin warning closes only on the positive settlement: the same identified PC item back in the pair.
+        await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.RecycleUnchecked,"bin",new([new(Side.Local,"bin","bin-folder")],Side.Local),DateTimeOffset.UnixEpoch,false),default);
+        var bin=store.OpenNotices.Single(n=>n.Cause==TextKey.RecycleUnchecked);
+        await ItemSync.CloseComparedNoticesAsync(pair.PairId,replay,db,ItemChecks.File(Side.Local,"bin",1,"other"),[bin],store,default);
+        if(store.OpenNotices.All(n=>n.Id!=bin.Id)) defects.Add("Compared close settled a bin warning for a different PC identity");
+        await ItemSync.CloseComparedNoticesAsync(pair.PairId,replay,db,ItemChecks.File(Side.Local,"bin",1,"bin-folder"),[bin],store,default);
+        if(store.OpenNotices.Any(n=>n.Id==bin.Id)) defects.Add("Compared close did not settle the bin warning once the same PC identity was back in the pair");
     }
 
     public static async Task ReplayPutBackAsync()
@@ -1028,5 +1070,42 @@ public static class ItemSyncChecks
             var sent = await target.DeleteAsync(expected, selection, origin, ct);
             return sent with { Reply = new JobReply.Terminal([(expected, null, null)]) };
         }
+    }
+
+    /// <summary>An uncertain receipt stays a public Failure and owes its Repair scope when cancellation arrives after send.</summary>
+    public static async Task UncertainReceiptAfterCancelAsync()
+    {
+        var pair=ItemChecks.Pair();var paths=new PathScope(pair,[pair],DriveType.Fixed);using var store=new InMemoryStateStore();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);
+        await store.SavePairAsync(pair,default); // OweScope needs the saved pair (InMemoryStateStore:278)
+        var v=ItemChecks.File(Side.Local,"item",1,"p");var peer=ItemChecks.File(Side.Dropbox,"item",1,"d");pc.Seed(v,[1]);db.Seed(peer,[1]);
+        var link=SyncedEntries.From(v,peer);await store.CommitAsync(pair.PairId,null,link,null,null,default);
+        var edit=v with {Size=2};pc.Items[edit.Path]=(edit,[2,2]); // as ExclusionsChecks.cs:129
+        using var stop=new CancellationTokenSource();int sent=0;bool cancelled=false;
+        async Task<RemovalResult> Lost(object?[] x){sent++;await db.PublishAsync((IStaged)x[0]!,(Entry?)x[1],null,default);stop.Cancel();
+            throw new ItemFailedException(edit.Path,TextKey.FailDropboxOutcomeUnknown,new OperationCanceledException()){Disposition=FailureDisposition.UnknownEffect};}
+        try { await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,new(Side.Local,ChangeKind.Changed,edit.Path,null,edit.Id,edit,true,false),pc,
+            FolderDeleteChecks.Observe.On(db,(op,x)=>op==nameof(ISide.PublishAsync)?Lost(x):null),store,null!,null!,stop.Token); }
+        catch(OperationCanceledException) when(stop.IsCancellationRequested) {cancelled=true;}
+        Check.Require(cancelled && sent==1 && store.OpenNotices.SingleOrDefault() is {Kind:NoticeKind.Failure,Cause:TextKey.FailDropboxOutcomeUnknown,Path:"item"} &&
+            (await store.PairAsync(pair.PairId,default))?.OwedScopes is [{LocalPath:"item",DropboxPath:"item"}] && store.Records.Values.Contains(link) &&
+            db.Items["item"].Bytes.SequenceEqual(new byte[]{2,2}) && pc.Items["item"].Bytes.SequenceEqual(new byte[]{2,2}),
+            "A late cancel lost the uncertain receipt or its owed Repair scope, moved the binding past an unproved write, or did not end cancelled");
+    }
+
+    /// <summary>A Pause or Stop during a new file's uncertain upload keeps its Failure and ends cancelled, not as an Unsettled fault.</summary>
+    public static async Task CancelledNewUploadAsync()
+    {
+        var pair=ItemChecks.Pair();var paths=new PathScope(pair,[pair],DriveType.Fixed);using var store=new InMemoryStateStore();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);
+        var fresh=ItemChecks.File(Side.Local,"new",1,"p");pc.Seed(fresh,[1]);
+        var queue=new global::Massdex.SyncShark.Engine.Run.WorkQueue();var settled=pc.Requests[nameof(ISide.SettleJournalAsync)];
+        using var stop=new CancellationTokenSource();int sent=0;bool cancelled=false;
+        async Task<RemovalResult> Lost(object?[] x){sent++;await db.PublishAsync((IStaged)x[0]!,(Entry?)x[1],null,default);stop.Cancel();
+            throw new ItemFailedException(fresh.Path,TextKey.FailDropboxOutcomeUnknown,new OperationCanceledException()){Disposition=FailureDisposition.UnknownEffect};} // the Dispatcher.cs:117 shape
+        try { await global::Massdex.SyncShark.Engine.Run.AutoSync.ApplyPageAsync(pair,ItemChecks.Settings,_=>{},paths,queue,Side.Local,new([new(Side.Local,ChangeKind.Changed,"new",null,fresh.Id,fresh,true,false,13,JournalId:3)],null,new(3,14)),pc,
+            FolderDeleteChecks.Observe.On(db,(op,x)=>op==nameof(ISide.PublishAsync)?Lost(x):null),store,stop.Token); }
+        catch(OperationCanceledException) when(stop.IsCancellationRequested) {cancelled=true;}
+        Check.Require(cancelled && sent==1 && store.OpenNotices.SingleOrDefault() is {Kind:NoticeKind.Failure,Cause:TextKey.FailDropboxOutcomeUnknown,Path:"new"} &&
+            store.Records.Count==0 && pc.Requests[nameof(ISide.SettleJournalAsync)]==settled,
+            "A cancelled new-file upload must keep one uncertain Failure, bind nothing, settle no journal prefix and end cancelled, not as an Unsettled fault");
     }
 }

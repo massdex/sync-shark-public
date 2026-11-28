@@ -42,7 +42,7 @@ internal sealed class JournalRecordProjection
         if(renaming && history==null && (hasPrior && (prior.Path!=null || folder) || rows.Count!=0))
         {
             outsideHop=record.Name!=null && OutsideHop();
-            if(!outsideHop && !ProvenHop()) { UnclassifiedHop(); return Task.CompletedTask; }
+            if(!outsideHop && !AtBindings()) { UnclassifiedHop(); return Task.CompletedTask; }
         }
         if (hasPrior && (renaming || prior.BeforeOld && (flags&Delete)!=0))
         { p.old.Remove(record.FileId); p.paired?.Add(new(prior.Usn,record.Usn,record.FileId,renaming && folder?history:null)); }
@@ -77,16 +77,15 @@ internal sealed class JournalRecordProjection
     }
 
     // A hop that already ends at the id's saved places (a Repair relinked them) leaves nothing to reconstruct. Places compare as
-    // elsewhere (PathNames.SamePlace): saved keys fold uniquely (synced_key), so one lookup per alias, each place matched once. An unarmed bound
-    // file is also proven with no live name (as unbound ids, RemainderAsync) or, with one saved and one native name (an unbound link could pose as the destination), moved to another folded place in scope on both sides (not capitals-only: a repeated report would re-apply it over Dropbox's spelling).
-    private bool ProvenHop()
+    // elsewhere (PathNames.SamePlace): saved keys fold uniquely (synced_key), so one lookup per alias, each place matched once.
+    private bool AtBindings()
     {
         if (rows.Count==0 || Locate() is not null) return false;
+        if (loc.Path==null) return !affected && !folder; // Unarmed and retired: no lineage to lose, as for unbound ids (RemainderAsync). A move is not proven here: the peer may have moved too.
         var aliases=MatchPaths();
         var places=new HashSet<string>(aliases.Saved,PathNames.Comparer);
         // A Repair binds no ignored, excluded or stage name, so an UNSAVED alias there never blocks "already at the saved names".
-        return aliases.Paths.Where(x=>affected || aliases.Saved.Contains(x) || !p.Excluded(x,folder) && !IsStagePath(x)).All(x=>places.TryGetValue(x,out var s) && PathNames.SamePlace(s,x) && places.Remove(s)) && places.Count==0
-            || !affected && !folder && (loc.Path==null || rows.Count==1 && (loc.Links?.Count ?? 1)==1 && aliases.Matched && !PathNames.Same(aliases.Source,aliases.Destination) && !p.scope.Excludes(aliases.Destination,aliases.Destination,folder) && !IsStagePath(aliases.Destination!));
+        return aliases.Paths.Where(x=>affected || aliases.Saved.Contains(x) || !p.Excluded(x,folder) && !IsStagePath(x)).All(x=>places.TryGetValue(x,out var s) && PathNames.SamePlace(s,x) && places.Remove(s)) && places.Count==0;
     }
 
     // A redacted intermediate destination cannot be reconstructed from today's final alias.

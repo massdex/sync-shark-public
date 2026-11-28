@@ -127,6 +127,30 @@ public static class DropboxSideChecks
         Check.Require(calls == 1 && page.CaughtUp && page.Cursor == "saved" && !page.ContinuityLost, "Quiet finite page did not settle");
     }
 
+    /// <summary>A held file-transfer slot must not hold the live change read: its next page arrives while the transfer runs.</summary>
+    public static async Task ChangeReadSkipsTransferSlotAsync()
+    {
+        var reads = 0;
+        using var http = new HttpClient(new ReplyWire((req, _) =>
+        {
+            var download = req.RequestUri!.AbsolutePath.EndsWith("/files/download", StringComparison.Ordinal);
+            if (req.RequestUri.AbsolutePath.EndsWith("/files/list_folder/continue", StringComparison.Ordinal)) reads++;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = download
+                ? new StreamContent(new MemoryStream([1])) : new StringContent("""{"entries":[],"cursor":"next","has_more":false}""") });
+        }));
+        var api = new DropboxApi(http, TimeProvider.System, ItemChecks.Settings with { InitialLimiterLevel = 1 }, _ => { },
+            _ => ValueTask.FromResult<string?>("test-token"), "root");
+        await using var held = await api.DownloadAsync(DropboxProtocol.Download, "{}", default); // owns the only slot until disposed
+        var side = new DropboxSide(ItemChecks.Pair(), () => throw new InvalidOperationException(), api, null!);
+        using var stop = new CancellationTokenSource();
+        var read = side.ReadChangesAsync("saved", null, stop.Token); // the live AutoSync change read
+        var sent = reads; // a free send reaches the wire inline, as CheckAdmissionAsync relies on
+        if (sent == 0) stop.Cancel(); // at base the read waits for the slot; cancelling ends it
+        ChangePage? page = null;
+        try { page = await read; } catch (OperationCanceledException) { }
+        Check.Require(sent == 1 && page?.Cursor == "next", "The change read waited for a file transfer slot");
+    }
+
     // All replies complete inline: a pending probe is waiting for the unread recovery's permit.
     private static async Task RecoveredFileAsync()
     {

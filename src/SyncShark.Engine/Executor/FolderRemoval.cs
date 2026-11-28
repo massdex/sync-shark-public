@@ -1,7 +1,7 @@
 namespace Massdex.SyncShark.Engine.Executor;
 
 /// <summary>One selected folder removal: gather protected paths, acquire the inventory once, then remove, split or keep under that evidence.</summary>
-internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder,SyncedEntry? binding,Side deleting,ActionKind origin,ISide local,ISide dropbox,ISide target,ISide peer,Scope scope,IStore store,Func<Scope,IEnumerable<Change>> heldInput,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,Func<SyncedEntry?,Scope,Scope?,CancellationToken,Task> compareOldBinding,CancellationToken ct,bool splitSelected,Row? covered,Func<Scope,Side,Entry,CancellationToken,Task<EffectOutcome>>? resolveConflict,Func<(JournalPosition? Local,string? Dropbox),bool>? coversThrough,bool userSelected,TimeProvider clock)
+internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder,SyncedEntry? binding,Side deleting,ActionKind origin,ISide local,ISide dropbox,ISide target,ISide peer,Scope scope,IStore store,Func<Scope,IEnumerable<Change>> heldInput,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,Func<SyncedEntry?,Scope,Scope?,CancellationToken,Task> compareOldBinding,CancellationToken ct,bool splitSelected,Row? covered,Func<Scope,Side,Entry,CancellationToken,Task<EffectOutcome>>? resolveConflict,bool userSelected,TimeProvider clock)
 {
     private readonly PrefixSet protectedPaths=new();
     private Dictionary<string,Entry>? frozen;
@@ -105,13 +105,6 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
         return new(RemovalOutcome.Retained,folder,applied?null:TextKey.FailReplacementRetained);
     }
 
-    private async Task<bool> Admitted()
-    {
-        if(coversThrough is not {} admits) return false;
-        var pc=local.BoundaryAsync(ct);var db=dropbox.BoundaryAsync(ct);await Task.WhenAll(pc,db);
-        return (await pc).Position is {} position && (await db).Cursor is {Length:>0} cursor && admits((position,cursor));
-    }
-
     // Remove one entry of the selected tree; a partially protected or oversized folder is removed child by child.
     private async Task<RemovalResult> Remove(Entry entry,SyncedEntry? saved)
     {
@@ -138,7 +131,6 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
             if(pair.Roots!=null && pair.Roots.LocalVolumeKey()!=volume) return new(RemovalOutcome.Unknown,entry,TextKey.RootLocalIdentityChanged);
             selection=new(new(entry,volume,entry.IsFolder || entry.Skip==nameof(TextKey.SkipOnlineOnly)?null:await local.ContentHashAsync(entry,ct)),saved);
         }
-        if(!userSelected && coversThrough==null) return new(RemovalOutcome.Retained,entry,TextKey.RetryRecoveryRequired);
         var splitRoot=splitSelected && entry==folder;
         string? cursor=null;
         RemovalResult removal;
@@ -204,7 +196,6 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
                 if(counts.Any(x=>frozenChildren!.GetValueOrDefault(x.Key)!=x.Value)) return (new(RemovalOutcome.Retained,entry,TextKey.FailChanged),cursor);
             }
         }
-        else if(!await Admitted()) return (new(RemovalOutcome.Retained,entry,TextKey.RetryRecoveryRequired),cursor);
         return (deleting==Side.Dropbox?await target.DeleteAsync(entry,null,origin,ct):await target.DeleteAsync(entry,selection,ct),cursor);
     }
 
@@ -226,7 +217,6 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
         var suffix=entry.Path[folder.Path.Length..]; var footprint=new Scope(saved?.LocalPath??scope.LocalPath+suffix,saved?.DropboxPath??scope.DropboxPath+suffix);
         // The launch checker recovers the whole split only after its post-effect capture.
         if(splitSelected && deleting==Side.Dropbox && origin==ActionKind.DeleteDropbox) return removal;
-        if(!userSelected && !await Admitted()) return entry==folder ? new(RemovalOutcome.Pending,null,null) : new(RemovalOutcome.Retained,null,TextKey.RetryRecoveryRequired);
         var receiptEntry=removal.Reply is JobReply.Terminal {Members:[({Skip:null} hit,null,null)],AbsentOrdinals.Count:0} && hit.Id==entry.Id && hit.IsFolder==entry.IsFolder?hit:null;
         bool uncertain=deleting==Side.Dropbox && (receiptEntry==null || !PathNames.Same(receiptEntry.Path,entry.Path));
         var capturedAt=DateTimeOffset.UtcNow;
@@ -242,7 +232,7 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
             }
         }
         // A later held delete must supersede a receipt, not be overwritten by it.
-        if(!userSelected && removal.Recycled!=null && !cleanCoverage && origin is (ActionKind.MoveLocal or ActionKind.MoveDropbox)) reports=(await ArrivalsAsync(removal.Recycled)).Concat(reports);
+        if(!userSelected && removal.Recycled!=null && !cleanCoverage && origin is (ActionKind.MoveLocal or ActionKind.MoveDropbox)) reports=(await ArrivalsAsync(entry,removal.Recycled)).Concat(reports);
         if(uncertain) return removal with {Outcome=RemovalOutcome.Unknown,Cause=TextKey.FailDropboxOutcomeUnknown};
         if(!await HeldRecovery.RecoverHeldAsync(pair,footprint,deleting,local,dropbox,store,_=>reports,populate,ct,capturedAt:capturedAt,origin:origin,resolveConflict:resolveConflict,selectedCloudWindow:frozen!=null && deleting==Side.Dropbox)) return new(RemovalOutcome.Retained,null,TextKey.RetryRecoveryRequired);
         return await RetireAsync(entry,saved,key,selection,removal,footprint);
@@ -252,12 +242,16 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
     private async Task<RemovalResult?> RecycledLateAsync(Entry entry,RemovalSelection? selection,RemovalResult removal,Dictionary<string,Entry> acquired)
     {
         if(removal.RecycledVictim is not {} receipt || receipt.Domain!=selection?.Proof.VolumeId || receipt.Entry.Id!=entry.Id || !receipt.Entry.IsFolder || removal.Recycled==null) return new(RemovalOutcome.Unknown,null,TextKey.RecycleUnchecked);
-        await foreach(var row in removal.Recycled.WithCancellation(ct))
+        try
         {
-            if(row.Entry is not {} item || item.Skip==nameof(TextKey.SkipUnreadable)) return new(RemovalOutcome.Unknown,null,TextKey.RecycleUnchecked);
-            if(acquired.GetValueOrDefault(PathNames.Key(row.Path))!=item)
-                await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.FailRecycledLate,row.Path,new([new(deleting,row.Path,item.Id)],deleting),DateTimeOffset.UtcNow,false),ct);
+            await foreach(var row in removal.Recycled.WithCancellation(ct))
+            {
+                if(row.Entry is not {} item || item.Skip==nameof(TextKey.SkipUnreadable)) throw new ItemFailedException(row.Path,TextKey.RecycleUnchecked,null); // the PC receipt's own contract (LocalRecovery)
+                if(acquired.GetValueOrDefault(PathNames.Key(row.Path))!=item)
+                    await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.FailRecycledLate,row.Path,new([new(deleting,row.Path,item.Id)],deleting),DateTimeOffset.UtcNow,false),ct);
+            }
         }
+        catch(ItemFailedException unread) when(unread.Cause==TextKey.RecycleUnchecked) { await Unfinished.Unchecked(store,pair,entry,ct); } // the folder is removed; its unread rest is the user's bin check, warned on the folder itself
         return null;
     }
 
@@ -293,16 +287,20 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
     }
 
     // A moved tree's recycled children that differ from their records arrive as Local changes.
-    private async Task<List<Change>> ArrivalsAsync(IAsyncEnumerable<Listed> recycled)
+    private async Task<List<Change>> ArrivalsAsync(Entry folder,IAsyncEnumerable<Listed> recycled)
     {
         var arrivals=new List<Change>();
-        await foreach(var row in recycled.WithCancellation(ct))
+        try
         {
-            if(row.Entry is not {Skip:null} child) continue;
-            var record=await store.FindAsync(pair.PairId,Side.Local,PathNames.Key(row.Path),ct);
-            if(record==null || record.LocalId==child.Id && !child.IsFolder && (record.LocalSize!=child.Size || record.LocalModifiedTicks!=child.Modified.UtcTicks || ContentHash.IsValid(child.ContentHash) && child.ContentHash!=record.DropboxContentHash))
-                arrivals.Add(new(Side.Local,ChangeKind.Changed,row.Path,null,child.Id,child,true,false));
+            await foreach(var row in recycled.WithCancellation(ct))
+            {
+                if(row.Entry is not {Skip:null} child) continue;
+                var record=await store.FindAsync(pair.PairId,Side.Local,PathNames.Key(row.Path),ct);
+                if(record==null || record.LocalId==child.Id && !child.IsFolder && (record.LocalSize!=child.Size || record.LocalModifiedTicks!=child.Modified.UtcTicks || ContentHash.IsValid(child.ContentHash) && child.ContentHash!=record.DropboxContentHash))
+                    arrivals.Add(new(Side.Local,ChangeKind.Changed,row.Path,null,child.Id,child,true,false));
+            }
         }
+        catch(ItemFailedException unread) when(unread.Cause==TextKey.RecycleUnchecked) { await Unfinished.Unchecked(store,pair,folder,ct); } // as RecycledLateAsync: every readable row still arrives
         return arrivals;
     }
 

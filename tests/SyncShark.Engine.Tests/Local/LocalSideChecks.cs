@@ -428,6 +428,28 @@ public static class LocalSideChecks
         }
         finally { Directory.Delete(root,true); }
     }
+    // A receipt keeps listing readable rows after the first unreadable one, then fails once at that row.
+    public static async Task ReceiptContinuationAsync()
+    {
+        var root=Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var side=BoundSide(root);var native=Directory.CreateDirectory(Path.Combine(root,"receipt")).FullName;
+            var unread=Path.Combine(native,"a");File.WriteAllBytes(unread,[1]);File.WriteAllBytes(Path.Combine(native,"b"),[2]);
+            var invalid=DateTime.SpecifyKind(DateTime.MaxValue,DateTimeKind.Utc).ToFileTimeUtc()+1;
+            using(var handle=File.OpenHandle(unread,FileMode.Open,FileAccess.Write,FileShare.ReadWrite))
+                if(!SetFileTime(handle,IntPtr.Zero,IntPtr.Zero,ref invalid)) throw new System.ComponentModel.Win32Exception();
+            var folder=(await side.ReadOneAsync("receipt",default))!;
+            var actual=new IdentityLocation(DriveIdentity.Read(root).Identity.VolumeSerialNumber.ToString(System.Globalization.CultureInfo.InvariantCulture),native,folder);
+            var tree=(Recovery.Folder)(await side.RecoverAsync(actual,folder,default))!;
+            var names=new List<string>();ItemFailedException? failure=null;
+            try { await foreach(var child in tree.Contents) names.Add(PathNames.Name(child.Path)); }
+            catch(ItemFailedException e) { failure=e; }
+            Check.Require(names.SequenceEqual(["b"]) && failure is {Cause:TextKey.RecycleUnchecked} && failure.Path=="receipt/a",
+                $"Receipt continuation listed [{string.Join(",",names)}] and failed at {failure?.Path}/{failure?.Cause}");
+        }
+        finally { Directory.Delete(root,true); }
+    }
     public static async Task SelectedReceiptAsync()
     {
         var root=Directory.CreateTempSubdirectory().FullName;

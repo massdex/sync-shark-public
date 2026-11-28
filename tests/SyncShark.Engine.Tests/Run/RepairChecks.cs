@@ -17,11 +17,33 @@ public static class RepairChecks
         await CoveredFolderAsync(true); await CoveredFolderAsync(false);
         await BoundedAdmissionAsync(); await AncestorCaseRecordedOnceAsync();
         await ObservedAncestorCaseAsync(); await BilateralCaseRenameAsync(); await UnreadableFolderSkippedAsync();
-        await RetirementGuardAsync(); await BoundaryWaitRetriesInPlaceAsync(); await PageWaitNoticeAsync(); await ReplacedRootStopsRepairAsync();
-        await CleanupHopProvesRootAsync(); await IsolatedFileKeepsFolderAsync(); await HopOwesOnceAsync(); await OwedHistoryAfterFirstAsync();
-        await StampRestoredEditBeatsDeleteAsync();
+        await RetirementGuardAsync(); await BinWarningStaysOpenAsync(TextKey.RecycleUnchecked); await BinWarningStaysOpenAsync(TextKey.FailRecycledLate); await RestoredLateChildClosesAsync(); await BoundaryWaitRetriesInPlaceAsync(); await PageWaitNoticeAsync(); await ReplacedRootStopsRepairAsync();
+        await CleanupHopProvesRootAsync(); await DepartedFolderRemovesAtOnceAsync(); await HopOwesOnceAsync(); await OwedHistoryAfterFirstAsync();
+        await StampRestoredEditBeatsDeleteAsync(); await PcDeletedFolderRemovesWithoutProofAsync();
         await ExactFailureRetirementAsync();
+        await UnreadFolderPopulateFaultsAsync();
     }
+
+    // A non-receipt consumer still joins its whole listing before any effect, so a fault keeps the folder unpublished.
+    public static Task UnreadFolderPopulateFaultsAsync() => WithRepairStore(async (store,pair,ct)=>
+    {
+        var local=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var folder=ItemChecks.File(Side.Local,"folder",0,"folder",true);local.Seed(folder,[]);local.Seed(ItemChecks.File(Side.Local,"folder/b",2,"b"),[2]);
+        db.Seed(ItemChecks.File(Side.Dropbox,"folder",0,"peer-folder",true),[]);
+        async IAsyncEnumerable<Listed> Contents(bool fail)
+        {
+            await foreach(var row in local.ReadAllAsync(folder.Path,new(true,false),ct)) yield return row;
+            if(fail) throw new ItemFailedException("folder/x",TextKey.RecycleUnchecked,null);
+        }
+        int cleared=0;
+        var observed=AutoSyncChecks.Observation.Wrap<IStore>((m,args)=>{if(m.Name==nameof(IStore.ClearScanAsync)) cleared++;return AutoSyncChecks.Observation.Forward(store,m,args);});
+        bool threw=false;
+        try { await AutoSync.PopulateAsync(pair,ItemChecks.Settings,_=>{},paths,new(folder.Path,folder.Path),Side.Local,new(folder,Contents(true)),local,db,observed,ct); }
+        catch(ItemFailedException x) when(x.Path=="folder/x") { threw=true; }
+        Check.Require(threw && cleared==1 && !db.Items.ContainsKey("folder/b") && db.Requests[nameof(ISide.PublishAsync)]==0,"A faulted folder listing published or completed while it still owed rows");
+        await AutoSync.PopulateAsync(pair,ItemChecks.Settings,_=>{},paths,new(folder.Path,folder.Path),Side.Local,new(folder,Contents(false)),local,db,observed,ct);
+        Check.Require(db.Items.TryGetValue("folder/b",out var copy) && copy.Bytes.SequenceEqual(new byte[]{2}) && db.Requests[nameof(ISide.PublishAsync)]==1,"A clean folder listing did not publish its readable child");
+    });
 
     // An earlier exact Failure on a file row closes only once that row's own claimed turn settles in sync or applied.
     public static async Task ExactFailureRetirementAsync()
@@ -468,12 +490,32 @@ public static class RepairChecks
         Check.Require(notices.Count(n=>n.Path=="bad" && n.Cause==TextKey.SkipUnreadable)==1 && notices.All(n=>n.Cause!=TextKey.RootUnavailable) && !db.Items.ContainsKey("bad/pc") && !pc.Items.ContainsKey("bad/db") &&
             (await store.PairAsync(pair.PairId,ct))?.OwedScopes is {} still && still.Contains(new Scope("bad","bad")),
             $"A denied folder listing was not a skip of that folder: {string.Join(",",notices.Select(n=>n.Cause+"@"+n.Path))}");
+        // A PC-only nested boundary prunes the PC member's own proof; the healthy Dropbox member must not close its notice in its place.
+        var inner=pair with {PairId="inner",LocalRoot=Path.Combine(pair.LocalRoot,"bad"),DropboxRoot="/elsewhere",Roots=null};
+        var noticeId=(await OpenAsync()).Single(n=>n.Path=="bad" && n.Cause==TextKey.SkipUnreadable).Id;
+        var pruned=AutoSyncChecks.Observation.Wrap<ISide>((m,args)=>m.Name==nameof(ISide.ReadAllAsync) && (string?)args[0]=="bad" ? Empty() : AutoSyncChecks.Observation.Forward(pc,m,args));
+        await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},new PathScope(pair,[pair,inner],DriveType.Fixed),new WorkQueue(),pruned,db,store,new Scope("bad","bad"),null,ct,caughtUp:true);
+        notices=await OpenAsync();
+        Check.Require(notices.Any(n=>n.Id==noticeId && n.Path=="bad" && n.Cause==TextKey.SkipUnreadable) && !db.Items.ContainsKey("bad/pc") && !pc.Items.ContainsKey("bad/db"),
+            $"A pruned PC member let the healthy Dropbox counterpart close its notice or move a child: {string.Join(",",notices.Select(n=>n.Cause+"@"+n.Path))}");
         // Readable again with the same identity: its contents sync and its notice closes.
         await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,new WorkQueue(),pc,db,store,new Scope("bad","bad"),null,ct,caughtUp:true);
         notices=await OpenAsync();
         Check.Require(db.Items.ContainsKey("bad/pc") && pc.Items.ContainsKey("bad/db") && notices.All(n=>n.Path!="bad"),$"The readable folder did not sync or kept its notice: {string.Join(",",notices.Select(n=>n.Cause+"@"+n.Path))}");
+        // An ignored path on the Dropbox member: a Dropbox folder observed at an ignored path retires its PC-origin notice, and nothing is deleted or transferred.
+        pc.ReadFailures["bad"]=new ItemFailedException("bad",TextKey.ReadLocalFailed,null);
+        await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,new WorkQueue(),pc,db,store,null,null,ct,caughtUp:true);
+        var resumed=(await OpenAsync()).Single(n=>n.Path=="bad" && n.Cause==TextKey.SkipUnreadable).Id;
+        foreach(var gone in pc.Items.Keys.Where(p=>PathNames.IsSelfOrUnder(p,"bad")).ToArray()) pc.Items.Remove(gone);
+        pc.ReadFailures.Clear();
+        var ip=pair with {IgnoreRules=["FolderName:bad"]}; await store.SavePairAsync(ip,ct);
+        await Repair.RunAsync(ip,ItemChecks.Settings,_=>{},new PathScope(ip,[ip],DriveType.Fixed),new WorkQueue(),pc,db,store,new Scope("bad","bad"),null,ct,caughtUp:true);
+        notices=await OpenAsync();
+        Check.Require(notices.All(n=>n.Id!=resumed) && db.Items.ContainsKey("bad") && db.Items.ContainsKey("bad/db") && db.Items.ContainsKey("bad/pc") && !pc.Items.Keys.Any(p=>PathNames.IsSelfOrUnder(p,"bad")),
+            $"The ignored Dropbox folder did not retire its PC-origin notice or an endpoint was mutated: {string.Join(",",notices.Select(n=>n.Cause+"@"+n.Path))}");
         async Task<List<Notice>> OpenAsync() { var open=new List<Notice>(); await foreach(var n in store.NoticesAsync(pair.PairId,ct)) if(!n.Dismissed) open.Add(n); return open; }
         static async IAsyncEnumerable<Listed> Denied() { await Task.FromException(new InventoryIncompleteException("denied",null)); yield break; }
+        static async IAsyncEnumerable<Listed> Empty() { await Task.CompletedTask; yield break; }
     });
 
     // A parent's new case is saved with no Dropbox call and no subtree work; the next Repair finds no difference.
@@ -1136,6 +1178,30 @@ public static class RepairChecks
         Check.Require(pc.Requests[nameof(ISide.ReadAllAsync)]==1 && open==ruleAtClose,ruleAtClose?"A rule published while the retirement close waited did not keep the notice":"A bilaterally absent notice was not retired");
     });
 
+    // A Recycle Bin warning on a bilaterally absent row is not retired by Repair; only its own Retry or the item's return settles it.
+    private static Task BinWarningStaysOpenAsync(TextKey cause) => WithRepairStore(async (store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed); await store.FinishRepairAsync(pair.PairId,(0,0),"{}",ct);
+        var folder=ItemChecks.File(Side.Local,"p",0,"folder",true);
+        await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,cause,"p",new([new(Side.Local,"p",folder.Id)],Side.Local),DateTimeOffset.UnixEpoch,false),ct);
+        var queue=await BoundQueueAsync(pair,paths,pc,db,store,ct);
+        await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,null,null,ct,caughtUp:true);
+        var open=false; await foreach(var n in store.NoticesAsync(pair.PairId,ct)) open|=n.Cause==cause;
+        Check.Require(pc.Requests[nameof(ISide.ReadAllAsync)]==1 && open,"Repair retirement closed a Recycle Bin warning, or did not take the listed path: "+cause);
+    });
+
+    // A late child restored to its own name and synced by Repair settles its bin warning: the exact member is live on the settled row.
+    private static Task RestoredLateChildClosesAsync() => WithRepairStore(async (store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed); await store.FinishRepairAsync(pair.PairId,(0,0),"{}",ct);
+        var file=ItemChecks.File(Side.Local,"p",1,"late"); pc.Seed(file,[1]);
+        await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.FailRecycledLate,"p",new([new(Side.Local,"p",file.Id)],Side.Local),DateTimeOffset.UnixEpoch,false),ct);
+        var queue=await BoundQueueAsync(pair,paths,pc,db,store,ct);
+        await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,null,null,ct,caughtUp:true);
+        var open=false; await foreach(var n in store.NoticesAsync(pair.PairId,ct)) open|=n.Cause==TextKey.FailRecycledLate;
+        Check.Require(db.Items.ContainsKey("p") && !open,"Repair synced a restored late child but kept its bin warning, or did not sync it");
+    });
+
     // The listed Repair's Dropbox boundary waits out a provider refusal in place, and that wait observes the caller's cancellation.
     public static async Task BoundaryWaitRetriesInPlaceAsync() { await BoundaryWaitAsync(true); await BoundaryWaitAsync(false); }
     private static Task BoundaryWaitAsync(bool refuse) => WithRepairStore(async (store,pair,ct)=>
@@ -1203,8 +1269,8 @@ public static class RepairChecks
         Check.Require(pc.Requests[nameof(ISide.ReadAllAsync)]+db.Requests[nameof(ISide.ReadAllAsync)]==0,"A cleanup hop listed under a replaced root");
     });
 
-    // An undecodable Dropbox file isolated by the listing proves no removal: its folder stays on Dropbox while other work syncs.
-    public static async Task IsolatedFileKeepsFolderAsync() { await IsolatedAsync(true); await IsolatedAsync(false); }
+    // A departed bound folder is removed at once into Dropbox's deleted files; a listing-isolated child's version stays in that history.
+    public static async Task DepartedFolderRemovesAtOnceAsync() { await IsolatedAsync(true); await IsolatedAsync(false); }
     private static Task IsolatedAsync(bool isolated) => WithRepairStore(async (store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
@@ -1217,7 +1283,21 @@ public static class RepairChecks
         if(isolated) db.ReadFailures["F/m"]=new ItemFailedException("F/m",TextKey.ReadDropboxFailed,null);
         var queue=await BoundQueueAsync(pair,paths,pc,db,store,ct); FolderChecks.AdmitFullRepair(queue,pc,db);
         await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,null,null,ct);
-        Check.Require(db.Items.ContainsKey("new") && db.Items.ContainsKey("F")==isolated,isolated?"A folder holding an isolated Dropbox file was removed":"The control did not mirror the PC folder removal");
+        Check.Require(db.Items.ContainsKey("new") && !db.Items.ContainsKey("F") && db.History.Any(h=>h.Entry.Path=="F/m" && h.Bytes.SequenceEqual(new byte[]{1})),"A departed bound folder was not removed into Dropbox's deleted files with its child's version kept");
+    });
+
+    // A full Repair with no proveable interval removes a PC-deleted bound folder at once into Dropbox's deleted files, with no retained WaitItemRetry.
+    public static Task PcDeletedFolderRemovesWithoutProofAsync() => WithRepairStore(async (store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var local=ItemChecks.File(Side.Local,"D",0,"pc-D",true); var remote=ItemChecks.File(Side.Dropbox,"D",0,"db-D",true);
+        db.Seed(remote,[]); await store.CommitAsync(pair.PairId,null,SyncedEntries.From(local,remote),null,null,ct); // the PC folder departed; the Dropbox folder remains
+        var queue=await BoundQueueAsync(pair,paths,pc,db,store,ct);
+        await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,null,null,ct);
+        Check.Require(db.Mutations.Count(id=>id=="db-D")==1 && !db.Items.ContainsKey("D") && db.History.Any(h=>h.Entry==remote),"A Repair with no proveable interval did not remove the PC-deleted bound folder into Dropbox's deleted files exactly once");
+        Check.Require(await store.FindAsync(pair.PairId,Side.Local,PathNames.Key("D"),ct)==null,"The removed folder's binding was not retired");
+        int retained=0; await foreach(var n in store.NoticesAsync(pair.PairId,ct)) if(n.Path=="D" && n.Cause==TextKey.WaitItemRetry) retained++;
+        Check.Require(retained==0,"A PC-deleted folder removal without proof left a retained WaitItemRetry");
     });
 
     // One mapped hop owes its scope once, however many of its children leave it to the owed Repair.

@@ -30,11 +30,11 @@ public sealed class Notices
     public Task<Notice?> RaiseAsync(IStore store, string pairId, Notice notice, CancellationToken ct, Notice? replacing = null) =>
         store.SaveNoticeAsync(pairId, notice, ct, replacing);
 
-    /// <summary>Close one ordinary notice only when the exact reviewed identity still matches the stored row. A PutBack
-    /// notice is never closed here: only its own successful Retry or a later change of the same identified item settles
-    /// it.</summary>
+    /// <summary>Close one ordinary notice only when the exact reviewed identity still matches the stored row. A PutBack notice and a Recycle Bin
+    /// warning are never closed here: each is the warning for a copy outside the pair, so only its own Retry or a later change of the same
+    /// identified item settles it.</summary>
     public Task<bool> CloseAsync(IStore store, string pairId, Notice expected, CancellationToken ct, Func<bool>? free = null) =>
-        expected.Kind == NoticeKind.PutBack ? Task.FromResult(false) : store.CloseNoticeAsync(pairId, expected, ct, free);
+        expected.Kind == NoticeKind.PutBack || expected.Cause == TextKey.RecycleUnchecked ? Task.FromResult(false) : store.CloseNoticeAsync(pairId, expected, ct, free);
 
     /// <summary>A never-synced KEEP rule is a path rule only: when its item is gone from that path, raise one Failure asking
     /// for an exclusion at the new place; close it when the item is back or the rule is gone. One probe per rule.</summary>

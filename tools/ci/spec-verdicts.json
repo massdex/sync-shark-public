@@ -19769,6 +19769,73 @@
         "type:Host"
       ],
       "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "src/SyncShark.Engine/Executor/FolderRemoval.cs",
+        "class-size",
+        "SyncShark.Engine:Massdex.SyncShark.Engine.Executor.FolderRemoval",
+        ""
+      ],
+      "hash": "fcbf518506c6~cd2b44ebdfd2~21d8e17aca15~8c8ece636f41~a0e883a388c1~8e77",
+      "size": 328,
+      "members": [
+        "FolderRemoval:Admitted()",
+        "FolderRemoval:ArrivalsAsync(Entry,IAsyncEnumerable<Listed>)",
+        "FolderRemoval:DeleteSelected(Entry,string,RemovalSelection?)",
+        "FolderRemoval:DropboxEditsAsync(Entry,Entry?,string?,DateTimeOffset,Dictionary<string, Entry>)",
+        "FolderRemoval:FreezeAsync()",
+        "FolderRemoval:HandOffAsync()",
+        "FolderRemoval:Protect(Side,string)",
+        "FolderRemoval:ProtectedPathsAsync()",
+        "FolderRemoval:RecycledLateAsync(Entry,RemovalSelection?,RemovalResult,Dictionary<string, Entry>)",
+        "FolderRemoval:Remove(Entry,SyncedEntry?)",
+        "FolderRemoval:RetireAsync(Entry,SyncedEntry?,string,RemovalSelection?,RemovalResult,Scope)",
+        "FolderRemoval:RunAsync()",
+        "FolderRemoval:SettleAsync(Entry,SyncedEntry?,string,RemovalSelection?,RemovalResult,string?)",
+        "FolderRemoval:SplitAsync(Entry,bool)",
+        "FolderRemoval:field:cleanCoverage",
+        "FolderRemoval:field:frozen",
+        "FolderRemoval:field:frozenChildren",
+        "FolderRemoval:field:protectedPaths",
+        "FolderRemoval:field:tokens",
+        "FolderRemoval:static StillUnreadableAsync(ISide,Notice,Scope,CancellationToken)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "src/SyncShark.Engine/Executor/FolderRemoval.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "2ed3a307d773~2f94726fcc82~dda1ed90a4ce~abb49c8f3c41~87a9b910b0b0~c0d0",
+      "size": 331,
+      "members": [
+        "FolderRemoval:Admitted()",
+        "FolderRemoval:ArrivalsAsync(Entry,IAsyncEnumerable<Listed>)",
+        "FolderRemoval:DeleteSelected(Entry,string,RemovalSelection?)",
+        "FolderRemoval:DropboxEditsAsync(Entry,Entry?,string?,DateTimeOffset,Dictionary<string, Entry>)",
+        "FolderRemoval:FreezeAsync()",
+        "FolderRemoval:HandOffAsync()",
+        "FolderRemoval:Protect(Side,string)",
+        "FolderRemoval:ProtectedPathsAsync()",
+        "FolderRemoval:RecycledLateAsync(Entry,RemovalSelection?,RemovalResult,Dictionary<string, Entry>)",
+        "FolderRemoval:Remove(Entry,SyncedEntry?)",
+        "FolderRemoval:RetireAsync(Entry,SyncedEntry?,string,RemovalSelection?,RemovalResult,Scope)",
+        "FolderRemoval:RunAsync()",
+        "FolderRemoval:SettleAsync(Entry,SyncedEntry?,string,RemovalSelection?,RemovalResult,string?)",
+        "FolderRemoval:SplitAsync(Entry,bool)",
+        "FolderRemoval:field:cleanCoverage",
+        "FolderRemoval:field:frozen",
+        "FolderRemoval:field:frozenChildren",
+        "FolderRemoval:field:protectedPaths",
+        "FolderRemoval:field:tokens",
+        "FolderRemoval:static StillUnreadableAsync(ISide,Notice,Scope,CancellationToken)",
+        "type:FolderRemoval"
+      ],
+      "verdict": "REASON-RECORDED"
     }
   ],
   "register_reviews": [

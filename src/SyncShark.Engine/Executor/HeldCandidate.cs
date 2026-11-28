@@ -137,7 +137,9 @@ internal sealed class HeldCandidate(HeldRun run,Entry version)
         if(location==null || await run.Source.RecoverAsync(location,version,run.Ct) is not Recovery.Folder folder || folder.Root.Id!=version.Id) throw new ChangedUnderneathException(version.Path);
         var keepPc=Keep(Side.Local,endpoints.LocalPath);var keepDb=Keep(Side.Dropbox,endpoints.DropboxPath);
         if(!(run.Side==Side.Local?keepDb:keepPc)) throw new ItemFailedException(version.Path,TextKey.RetryRecoveryRequired,null);
-        await run.Populate(endpoints,run.Side,folder,run.Ct);
+        // A put-back listing that cannot acquire its folder carries the cause; the engine's retain signals carry none and pass on.
+        try {await run.Populate(endpoints,run.Side,folder,run.Ct);}
+        catch(InventoryIncompleteException e) when(e.InnerException!=null) {throw new ItemFailedException(version.Path,TextKey.RetryRecoveryRequired,e);}
         return true;
     }
 
@@ -208,8 +210,7 @@ internal sealed class HeldCandidate(HeldRun run,Entry version)
         throw new ChangedUnderneathException(version.Path);
     }
 
-    // Re-saving the existing PutBack owner keeps the user's Ignore: the same item has not changed, so it stays hidden until Unignore. A new notice is visible.
-    private Task Notice(NoticeKind kind,TextKey cause)=>run.Store.SaveNoticeAsync(run.Pair.PairId,new(0,kind,cause,version.Path,IssueSubject.FromDistinct(items,run.Side) with {DropboxVersion=kind==NoticeKind.PutBack?exact:null},owner?.At??run.IdentifiedAt,false,kind==NoticeKind.PutBack && owner is {} kept && kept.Ignored),run.Ct);
+    private Task Notice(NoticeKind kind,TextKey cause)=>run.Store.SaveNoticeAsync(run.Pair.PairId,new(0,kind,cause,version.Path,IssueSubject.FromDistinct(items,run.Side) with {DropboxVersion=kind==NoticeKind.PutBack?exact:null},owner?.At??run.IdentifiedAt,false),run.Ct);
 
     private static bool ClassifiedFailure(Exception ex)=>ex is ItemFailedException or ChangedUnderneathException or PathOccupiedException or IOException;
 }
