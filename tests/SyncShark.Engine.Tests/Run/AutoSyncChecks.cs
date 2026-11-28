@@ -409,7 +409,7 @@ public static class AutoSyncChecks
         async Task Reset(string fresh,string reason,CancellationToken t){await store.ResetCursorAsync(pair.PairId,fresh,reason,t);resetSaved.TrySetResult();}
         async Task<ChangePage> Idle(CancellationToken t){await Task.Delay(Timeout.Infinite,t);throw new InvalidOperationException();}
         var local=Observation.Wrap<ISide>((m,args)=>m.Name==nameof(ISide.BoundaryAsync) ? Task.FromResult(((string?)null,(JournalPosition?)end)) : m.Name==nameof(ISide.ReadChangesAsync) ? (args.Length==4 ? FinishLocal((CancellationToken)args[3]!) : LocalLive((JournalPosition?)args[1],(CancellationToken)args[2]!)) : Observation.Forward(pc,m,args));
-        var remote=Observation.Wrap<ISide>((m,args)=>m.Name==nameof(ISide.BoundaryAsync) ? Task.FromResult(((string?)(live.Task.IsCompleted?"after":"fresh"),(JournalPosition?)null)) : m.Name==nameof(ISide.ReadChangesAsync) && args.Length==3 ? Live((string?)args[0],(CancellationToken)args[2]!) : Observation.Forward(db,m,args));
+        var remote=Observation.Wrap<ISide>((m,args)=>m.Name==nameof(ISide.BoundaryAsync) ? Task.FromResult(((string?)(live.Task.IsCompleted?"after":"fresh"),(JournalPosition?)null)) : m.Name==nameof(ISide.ReadChangesAsync) && (args.Length==3 || args[2] is Action) ? Live((string?)args[0],(CancellationToken)args[^1]!) : Observation.Forward(db,m,args));
         Task<ChangePage> LocalLive(JournalPosition? from,CancellationToken t){localLive.TrySetResult(from);return Idle(t);}
         async Task<ChangePage> Live(string? cursor,CancellationToken t)
         {
@@ -470,7 +470,7 @@ public static class AutoSyncChecks
         Task<ChangePage> Live(CancellationToken t)=>Interlocked.Increment(ref liveReads) switch {1=>Task.FromResult(new ChangePage([],"reset",null){ContinuityLost=true}),2=>Resumed(t),_=>Idle(t)};
         Task<ChangePage> Resumed(CancellationToken t){resumed.TrySetResult();return Idle(t);}
         var local=Observation.Wrap<ISide>((m,args)=>m.Name==nameof(ISide.ReadChangesAsync) ? (args.Length==4 ? FinishLocal((CancellationToken)args[3]!) : Idle((CancellationToken)args[2]!)) : Observation.Forward(pc,m,args));
-        var remote=Observation.Wrap<ISide>((m,args)=>m.Name==nameof(ISide.ReadChangesAsync) && args.Length==3 ? Live((CancellationToken)args[2]!) : Observation.Forward(db,m,args));
+        var remote=Observation.Wrap<ISide>((m,args)=>m.Name==nameof(ISide.ReadChangesAsync) && (args.Length==3 || args[2] is Action) ? Live((CancellationToken)args[^1]!) : Observation.Forward(db,m,args));
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
         var intake=AutoSync.ReadThroughAsync(pair,ItemChecks.Settings,_=>{},paths,queue,local,remote,store,(end,"end"),()=>{Interlocked.Increment(ref count);attempted.TrySetResult();},stop.Token,continueLive:true);
         try
@@ -596,7 +596,7 @@ public static class AutoSyncChecks
         async Task<(IdentityLocation Location,bool InScope)?> MissingAfterAdmission(){await admitted.Task.WaitAsync(ct); return await pc.ReadByIdAsync(old.Id,ct);}
         var cloud=Observation.Wrap<ISide>((m,args)=>{
             if(m.Name==nameof(ISide.BoundaryAsync)) return Task.FromResult(((string?)"after",(JournalPosition?)null));
-            if(m.Name==nameof(ISide.ReadChangesAsync) && args.Length==3) return Idle((CancellationToken)args[2]!);
+            if(m.Name==nameof(ISide.ReadChangesAsync) && (args.Length==3 || args[2] is Action)) return Idle((CancellationToken)args[^1]!);
             if(m.Name==nameof(ISide.ReadChangesAsync) && (string?)args[0]=="held") admitted.TrySetResult();
             // Of the page's reports only the id-less tombstone reads the bound file by id after its lookup; that one is not a same-file revision.
             if(m.Name==nameof(ISide.ReadByIdAsync) && ownFlow.Value is {} read) read.Value=true;

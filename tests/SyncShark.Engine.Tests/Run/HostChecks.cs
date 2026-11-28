@@ -1327,7 +1327,7 @@ public static class HostChecks
             if(method.Name==nameof(ISide.ReadJobAsync) && Job!=null){Interlocked.Increment(ref JobReads);return Job((CancellationToken)args![1]!);}
             if(Quiet && method.Name==nameof(ISide.SettleJournalAsync)) return Settle(method,args!);
             if(Quiet && method.Name==nameof(ISide.SettledJournalAsync)) return Task.FromResult(committed);
-            if(Quiet && method.Name==nameof(ISide.ReadChangesAsync) && args?.Length==3) return Feed?.Invoke((string?)args[0],(CancellationToken)args[2]!) ?? WaitForStop((CancellationToken)args[2]!);
+            if(Quiet && method.Name==nameof(ISide.ReadChangesAsync) && (args?.Length==3 || args?[2] is Action)) return Feed?.Invoke((string?)args[0],(CancellationToken)args[^1]!) ?? WaitForStop((CancellationToken)args[^1]!);
             if(method.Name==nameof(ISide.RootAsync)) ReadRoot?.Invoke();
             if(method.Name==nameof(ISide.RootAsync) && FailRoot) throw new IOException("unavailable root");
             if(method.Name==nameof(ISide.SetMembershipAsync))
