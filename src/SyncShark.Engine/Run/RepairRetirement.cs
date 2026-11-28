@@ -22,7 +22,7 @@ internal sealed class RepairRetirement(RepairRun run)
         var current=run.physicalHop==null && !raw.IsFolder() && notice.Kind==NoticeKind.Failure && member!=null && member==items[0] && items.Select(i=>i.Side).Distinct().Count()==items.Count &&
             items.All(i=>raw.EntryOn(i.Side) is {Skip:null} now && now.Id==i.Id && PathNames.Same(now.Path,i.Path));
         if(Retirable(notice) && !notice.Ignored && !notice.Dismissed && !raw.CounterpartElsewhere && !raw.Ambiguous && raw.Context.CompleteInventory &&
-            (current || (member==null ? items.Count==0 : items.Count==1 && items[0]==member ||
+            (current || notice.Cause!=TextKey.FailRecycledLate && (member==null ? items.Count==0 : items.Count==1 && items[0]==member || // a late child's bin warning retires only when its own file is live on this row
                 // Every member of a multi-member notice sits on this bilaterally absent row (A51/A52).
                 items.Count>1 && raw.Local==null && raw.Dropbox==null && items.Contains(member) && items.All(i=>PathNames.Same(i.Path,i.Side==Side.Local?left:right)))))
         {

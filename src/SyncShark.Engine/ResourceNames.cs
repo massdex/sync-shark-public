@@ -54,6 +54,7 @@ public static class ResourceNames
     });
 
     public const string RootBinFolder = "Recycle Bin";
+    public const string WindowsBinFolder = "$Recycle.Bin";
     public const string Cli = "SyncShark.EngineCli.json";
     public const string Routes = "SyncShark.DropboxRoutes.json";
     public const string EngineFolder = "engine";

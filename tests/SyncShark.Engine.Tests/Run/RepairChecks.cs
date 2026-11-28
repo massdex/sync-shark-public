@@ -17,7 +17,7 @@ public static class RepairChecks
         await CoveredFolderAsync(true); await CoveredFolderAsync(false);
         await BoundedAdmissionAsync(); await AncestorCaseRecordedOnceAsync();
         await ObservedAncestorCaseAsync(); await BilateralCaseRenameAsync(); await UnreadableFolderSkippedAsync();
-        await RetirementGuardAsync(); await BinWarningStaysOpenAsync(); await BoundaryWaitRetriesInPlaceAsync(); await PageWaitNoticeAsync(); await ReplacedRootStopsRepairAsync();
+        await RetirementGuardAsync(); await BinWarningStaysOpenAsync(TextKey.RecycleUnchecked); await BinWarningStaysOpenAsync(TextKey.FailRecycledLate); await RestoredLateChildClosesAsync(); await BoundaryWaitRetriesInPlaceAsync(); await PageWaitNoticeAsync(); await ReplacedRootStopsRepairAsync();
         await CleanupHopProvesRootAsync(); await IsolatedFileKeepsFolderAsync(); await HopOwesOnceAsync(); await OwedHistoryAfterFirstAsync();
         await StampRestoredEditBeatsDeleteAsync();
         await ExactFailureRetirementAsync();
@@ -1179,15 +1179,27 @@ public static class RepairChecks
     });
 
     // A Recycle Bin warning on a bilaterally absent row is not retired by Repair; only its own Retry or the item's return settles it.
-    private static Task BinWarningStaysOpenAsync() => WithRepairStore(async (store,pair,ct)=>
+    private static Task BinWarningStaysOpenAsync(TextKey cause) => WithRepairStore(async (store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed); await store.FinishRepairAsync(pair.PairId,(0,0),"{}",ct);
         var folder=ItemChecks.File(Side.Local,"p",0,"folder",true);
-        await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.RecycleUnchecked,"p",new([new(Side.Local,"p",folder.Id)],Side.Local),DateTimeOffset.UnixEpoch,false),ct);
+        await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,cause,"p",new([new(Side.Local,"p",folder.Id)],Side.Local),DateTimeOffset.UnixEpoch,false),ct);
         var queue=await BoundQueueAsync(pair,paths,pc,db,store,ct);
         await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,null,null,ct,caughtUp:true);
-        var open=false; await foreach(var n in store.NoticesAsync(pair.PairId,ct)) open|=n.Cause==TextKey.RecycleUnchecked;
-        Check.Require(pc.Requests[nameof(ISide.ReadAllAsync)]==1 && open,"Repair retirement closed a Recycle Bin warning, or did not take the listed path");
+        var open=false; await foreach(var n in store.NoticesAsync(pair.PairId,ct)) open|=n.Cause==cause;
+        Check.Require(pc.Requests[nameof(ISide.ReadAllAsync)]==1 && open,"Repair retirement closed a Recycle Bin warning, or did not take the listed path: "+cause);
+    });
+
+    // A late child restored to its own name and synced by Repair settles its bin warning: the exact member is live on the settled row.
+    private static Task RestoredLateChildClosesAsync() => WithRepairStore(async (store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed); await store.FinishRepairAsync(pair.PairId,(0,0),"{}",ct);
+        var file=ItemChecks.File(Side.Local,"p",1,"late"); pc.Seed(file,[1]);
+        await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.FailRecycledLate,"p",new([new(Side.Local,"p",file.Id)],Side.Local),DateTimeOffset.UnixEpoch,false),ct);
+        var queue=await BoundQueueAsync(pair,paths,pc,db,store,ct);
+        await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,null,null,ct,caughtUp:true);
+        var open=false; await foreach(var n in store.NoticesAsync(pair.PairId,ct)) open|=n.Cause==TextKey.FailRecycledLate;
+        Check.Require(db.Items.ContainsKey("p") && !open,"Repair synced a restored late child but kept its bin warning, or did not sync it");
     });
 
     // The listed Repair's Dropbox boundary waits out a provider refusal in place, and that wait observes the caller's cancellation.

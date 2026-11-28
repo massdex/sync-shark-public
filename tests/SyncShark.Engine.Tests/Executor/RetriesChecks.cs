@@ -205,13 +205,13 @@ public static class RetriesChecks
     }
 
     // A Recycle Bin warning's own Retry decides by the recycling id, and only a copy back in the pair settles it.
-    public static async Task BinWarningRetryAsync()
+    public static async Task BinWarningRetryAsync(TextKey cause)
     {
         var pair=ItemChecks.Pair();var paths=new PathScope(pair,[pair],DriveType.Fixed);
         async Task<Notice> Seed(TestDoubles.InMemoryStateStore store,Entry folder)
         {
-            await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.RecycleUnchecked,folder.Path,new([new(Side.Local,folder.Path,folder.Id)],Side.Local),DateTimeOffset.UnixEpoch,false),default);
-            return store.OpenNotices.Single(n=>n.Cause==TextKey.RecycleUnchecked);
+            await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,cause,folder.Path,new([new(Side.Local,folder.Path,folder.Id)],Side.Local),DateTimeOffset.UnixEpoch,false),default);
+            return store.OpenNotices.Single(n=>n.Cause==cause);
         }
         async Task Retry(FakeSide pc,FakeSide db,TestDoubles.InMemoryStateStore store,Notice failure)
         {
@@ -225,7 +225,7 @@ public static class RetriesChecks
         using(var store=new InMemoryStateStore()){var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);pc.History.Add((folder,[]));
             var warning=await Seed(store,folder);
             await Retry(pc,db,store,warning);
-            Check.Require(store.OpenNotices.Any(n=>n.Id==warning.Id && n.Cause==TextKey.RecycleUnchecked && n.At==warning.At) && pc.History.Count==1 && pc.Mutations.Count==0 && db.Mutations.Count==0,
+            Check.Require(store.OpenNotices.Any(n=>n.Id==warning.Id && n.Cause==cause && n.At==warning.At) && pc.History.Count==1 && pc.Mutations.Count==0 && db.Mutations.Count==0,
                 "Retry on a still-binned folder warning closed or replaced it, or touched a version");}
         // (b) binding at p kept: the warning stays while the copy is outside the pair.
         using(var store=new InMemoryStateStore()){var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);
@@ -233,18 +233,18 @@ public static class RetriesChecks
             await store.CommitAsync(pair.PairId,null,binding,null,null,default);pc.History.Add((folder,[]));
             var warning=await Seed(store,folder);
             await Retry(pc,db,store,warning);
-            Check.Require(store.OpenNotices.Any(n=>n.Id==warning.Id && n.Cause==TextKey.RecycleUnchecked && n.At==warning.At) && store.Records.Values.Contains(binding) && pc.Mutations.Count==0 && db.Mutations.Count==0,
+            Check.Require(store.OpenNotices.Any(n=>n.Id==warning.Id && n.Cause==cause && n.At==warning.At) && store.Records.Values.Contains(binding) && pc.Mutations.Count==0 && db.Mutations.Count==0,
                 "Retry on a kept binding turned the bin warning over or touched a version");}
         // (c) control: the same folder back at its own name settles the warning.
         using(var store=new InMemoryStateStore()){var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);pc.Seed(folder,[]);
             var warning=await Seed(store,folder);
             await Retry(pc,db,store,warning);
-            Check.Require(store.OpenNotices.All(n=>n.Cause!=TextKey.RecycleUnchecked),"A folder back at its own name did not settle its bin warning");}
+            Check.Require(store.OpenNotices.All(n=>n.Cause!=cause),"A folder back at its own name did not settle its bin warning");}
         // (d) purge: once the copy left the bin, the warning turns over instead of closing.
         using(var store=new InMemoryStateStore()){var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);
             var warning=await Seed(store,folder);
             await Retry(pc,db,store,warning);
-            Check.Require(store.OpenNotices.All(n=>n.Cause!=TextKey.RecycleUnchecked),"A purged copy left its bin warning open");}
+            Check.Require(store.OpenNotices.All(n=>n.Cause!=cause) && store.OpenNotices.Any(n=>n.Id==warning.Id && n.Cause==TextKey.FailChanged && n.At>warning.At && n.Subject.HasSameItems(warning.Subject)),"A purged copy did not turn its bin warning over to the same item's FailChanged: "+cause);}
         // (e) an unreadable new occupant at p is not the recycled item; the old warning generation survives.
         using(var store=new InMemoryStateStore()){var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);
             pc.History.Add((folder,[]));pc.History.Add((ItemChecks.File(Side.Local,"p/a",5,"p-a"),[5]));
@@ -253,7 +253,7 @@ public static class RetriesChecks
             var warning=await Seed(store,folder);bool threw=false;
             try { await Retry(pc,db,store,warning); }
             catch(ItemFailedException x) when(x.Path=="p" && x.Cause==TextKey.ReadLocalFailed) { threw=true; }
-            Check.Require(!threw && store.OpenNotices.Any(n=>n.Id==warning.Id && n.Cause==TextKey.RecycleUnchecked && n.At==warning.At) && store.OpenNotices.All(n=>n.Cause!=TextKey.ReadLocalFailed),
+            Check.Require(!threw && store.OpenNotices.Any(n=>n.Id==warning.Id && n.Cause==cause && n.At==warning.At) && store.OpenNotices.All(n=>n.Cause!=TextKey.ReadLocalFailed),
                 "Retry turned an unreadable new occupant at the warning's name into a replacement failure");
             Check.Require(pc.History.Count==2 && pc.History[1].Bytes.SequenceEqual(new byte[]{5}) && pc.Mutations.Count==0 && db.Mutations.Count==0,
                 "The old warning generation, the bin bytes or the no-effect control was lost");}
@@ -266,6 +266,12 @@ public static class RetriesChecks
             catch(ItemFailedException x) when(x.Path=="p" && x.Cause==TextKey.ReadLocalFailed) { threw=true; }
             var replacement=store.OpenNotices.SingleOrDefault(n=>n.Path=="p");
             Check.Require(threw && replacement is {Cause:TextKey.ReadLocalFailed} && replacement.At>generic.At,"An ordinary Failure's unreadable name no longer reports in the reviewed slot");}
+        // (g) the same id live at another in-pair name: not a return to its own name, so the warning turns over instead of closing or holding.
+        using(var store=new InMemoryStateStore()){var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);pc.Seed(folder with {Path="q"},[]);
+            var warning=await Seed(store,folder);
+            await Retry(pc,db,store,warning);
+            Check.Require(store.OpenNotices.Any(n=>n.Id==warning.Id && n.Cause==TextKey.FailChanged && n.At>warning.At && n.Subject.HasSameItems(warning.Subject)) && store.OpenNotices.All(n=>n.Cause!=cause) && pc.Mutations.Count==0 && db.Mutations.Count==0,
+                "A bin warning whose item lives elsewhere in the pair was held, closed or acted on: "+cause);}
     }
 
     public static async Task RunAsync()

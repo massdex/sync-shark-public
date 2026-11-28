@@ -25,10 +25,10 @@
 <!-- spec-source: f2789f81c849~7910d2a4bc2c~213ebdbaf7f0~57d02069abe5~a713499e523c~54f5 -->
 
 ## src/SyncShark.Engine/Executor/ItemSync.cs
-<!-- spec-source: 1010b7126ae6~bb3dea20ffe6~4c01565cc193~5f0e0012d70e~6aab13e8379c~e679 -->
+<!-- spec-source: 5e3054d70549~2335da1f7f2e~759d5c7e8989~98f8c25c7efe~d6e6f11f9af9~0a23 -->
 
 ## src/SyncShark.Engine/Executor/Retries.cs
-<!-- spec-source: 74fe384fdc1a~c1776197070f~8b1218cbfe63~359cbcdbc76b~313fc6d60710~89b1 -->
+<!-- spec-source: 589b3869f76f~1faa09f4b771~fa6ebdbc1d5d~21411d331e7c~30dd30419013~6b3a -->
 
 ## src/SyncShark.Engine/Executor/RowExecution.cs
 <!-- spec-source: 0bae3dfa74ab~dd107abbf6bf~ec5022f041c4~41f1d4162651~3dafef5b1494~e6bb -->

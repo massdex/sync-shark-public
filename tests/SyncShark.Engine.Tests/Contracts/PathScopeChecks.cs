@@ -30,6 +30,7 @@ public static class PathScopeChecks
         var saved = parent with { LocalKey="OUTSIDE/FILE",LocalPath="Outside/file",DropboxKey="INNER/FILE",DropboxPath="Inner/file" };
         Check.Require(!scope.ExcludesChange(incoming,saved,static (p,side,key)=>side==Side.Dropbox && key==p.DropboxKey?p:null),"Coincidental spelling excluded a safe saved endpoint");
         Check.Require(!new PathScope(outer,[outer],DriveType.Fixed).ExcludesChange(incoming with { Path="Recycle Bin/item" },0,static (_,_,_)=>null),"Native-bin volume treated as removable");
+        Check.Require(new PathScope(outer,[outer],DriveType.Fixed).Excludes("$Recycle.Bin/S-1-5-21-1-2-3-1001/$R1.txt",null,false) && !new PathScope(outer,[outer],DriveType.Fixed).Excludes("$Recycle.Bin Extra/item",null,false) && !new PathScope(outer with {LocalRoot=@"T:\Inner"},[outer],DriveType.Fixed).Excludes("$Recycle.Bin/item",null,false),"Windows bin at a fixed volume root not held out, or held out where it is not the bin");
         Check.Require(!scope.Excludes("innermost/file", null, false), "Unrelated sibling");
         var legacy=System.Text.Json.JsonSerializer.Deserialize<IssueSubject>("""{"Items":[],"Incoming":null,"LocalHash":{"Size":1,"ModifiedTicks":1,"Hash":"unverified"}}""")!;
         Check.Require(legacy.Items.Count==0 && legacy.Incoming==null && !System.Text.Json.JsonSerializer.Serialize(legacy).Contains("LocalHash",StringComparison.Ordinal),"Retired hash proof survived a legacy read");

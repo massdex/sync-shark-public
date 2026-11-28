@@ -26,13 +26,11 @@ public sealed class PathScope
     {
         this.pair = pair;
         this.localDriveType = localDriveType;
-        if (localDriveType == DriveType.Removable)
-        {
-            var root = PathNames.NormalizeLocalPath(pair.LocalRoot);
-            var bin = Path.Combine(Path.GetPathRoot(root)!, ResourceNames.RootBinFolder);
-            if (PathNames.RelativeUnderLocalRoot(root, bin) is { } relative) localBoundaries.Add(PathNames.Key(relative));
-            else if (PathNames.Same(root, bin) || PathNames.RelativeUnderLocalRoot(bin, root) is not null) localBoundaries.Add(string.Empty);
-        }
+        // The PC bin is never a pair member: the root bin folder on a drive without one, Windows' own bin elsewhere.
+        var root = PathNames.NormalizeLocalPath(pair.LocalRoot);
+        var bin = Path.Combine(Path.GetPathRoot(root)!, localDriveType == DriveType.Removable ? ResourceNames.RootBinFolder : ResourceNames.WindowsBinFolder);
+        if (PathNames.RelativeUnderLocalRoot(root, bin) is { } relative) localBoundaries.Add(PathNames.Key(relative));
+        else if (PathNames.Same(root, bin) || PathNames.RelativeUnderLocalRoot(bin, root) is not null) localBoundaries.Add(string.Empty);
         this.allPairs = allPairs;
         this.defaultIgnoreRules = defaultIgnoreRules;
         ignoreRules = IgnoreRule.Normalize(IgnoreRule.Parse(defaultIgnoreRules ?? "")

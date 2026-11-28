@@ -204,7 +204,7 @@ public sealed class RecycleBin
             version.Skip is not null || actual.Entry.Skip is not null || !version.IsFolder && !ContentHash.IsValid(version.ContentHash)) throw new ChangedUnderneathException(originalPath);
         var volume=Path.GetPathRoot(src)!;
         if(PathNames.RelativeUnderLocalRoot(Path.Combine(volume,ResourceNames.RootBinFolder),src) is not {Length:>0} &&
-            PathNames.RelativeUnderLocalRoot(Path.Combine(volume,"$Recycle.Bin"),src) is not {Length:>0}) throw new ChangedUnderneathException(originalPath);
+            PathNames.RelativeUnderLocalRoot(Path.Combine(volume,ResourceNames.WindowsBinFolder),src) is not {Length:>0}) throw new ChangedUnderneathException(originalPath);
         using var target=LocalSide.Parents(root,bound,dest); using var source=new ParentHandles(Path.GetDirectoryName(src)!);
         using var held=LocalNative.Open(src,LocalNative.DeleteAccess|LocalNative.ReadAttributes,FileShare.Read);
         var info=LocalNative.Verify(held,version,actual.Domain);

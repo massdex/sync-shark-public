@@ -43,11 +43,11 @@ public sealed class Retries
             // The notice saw this member at its own name: that (name, id) is the member. By id only when it moved or left.
             string? present=null;
             try { if(await endpoint.ReadOneAsync(subject.Path,ct) is {} named && named.Id==subject.Id) present=named.Path; }
-            catch(ItemFailedException) { if(failure.Cause!=TextKey.RecycleUnchecked || subject.Side!=Side.Local) present=subject.Path; } // ChangeAsync reads it again and reports this failure on the notice; a bin warning's PC member is decided by id below, never by an unreadable name
+            catch(ItemFailedException) { if(failure.Cause is not (TextKey.RecycleUnchecked or TextKey.FailRecycledLate) || subject.Side!=Side.Local) present=subject.Path; } // ChangeAsync reads it again and reports this failure on the notice; a bin warning's PC member is decided by id below, never by an unreadable name
             if(present==null)
             {
                 var at=await endpoint.ReadByIdAsync(subject.Id,ct);
-                if(failure.Cause==TextKey.RecycleUnchecked && subject.Side==Side.Local && at is {InScope:false}) return; // its own Retry: the item is still outside the pair, so the warning is still current
+                if(failure.Cause is (TextKey.RecycleUnchecked or TextKey.FailRecycledLate) && subject.Side==Side.Local && at is {InScope:false}) return; // its own Retry: the item is still outside the pair, so the warning is still current
                 // A PC item proven out of the pair under its own id: decide its binding by identity, as for a move retry.
                 // Only both bound identities gone reaches the planner; a live peer is our own recycle's peer, not a user delete.
                 if(subject.Side==Side.Local && at is {InScope:false} binned && binned.Location.Entry.Id==subject.Id && await local.ReadOneAsync(subject.Path,ct)==null)
