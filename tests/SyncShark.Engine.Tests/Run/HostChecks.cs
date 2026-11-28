@@ -1049,7 +1049,7 @@ public static class HostChecks
         }
         finally {stop.Cancel();try{await host.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));}catch(TimeoutException){}}
     }
-    // pend-204: a floorless park -- a non-reproducible item failure, here the first two publishes of a new
+    // pend-204: a floorless park -- a non-reproducible item failure, here the first three publishes of a new
     // Dropbox file -- is re-attempted by the automatic Retry pass on the shared retry backoff. The later same-name report
     // queued behind it then claims, with no further page and no user Retry. At cc4eff812 the park strands: only a later
     // page or a user Retry wakes it.
@@ -1066,10 +1066,12 @@ public static class HostChecks
         await raw.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.DropboxRefused,stuck.Path,new([new(Side.Local,stuck.Path,stuck.Id)],Side.Local),DateTimeOffset.UtcNow,false),default);
         var later=ItemChecks.File(Side.Dropbox,"later",2,"db-later"); db.Seed(later,[2]);
         Change Report()=>new(Side.Dropbox,ChangeKind.Changed,later.Path,null,later.Id,later,false,false);
-        // saved==null makes ReportChangeFailureAsync call a new file's refusal not reproducible: Refresh raises Unsettled with no floor.
+        // saved==null makes ReportChangeFailureAsync call a new file's refusal not reproducible: the failed apply raises
+        // Unsettled with no floor. The page frame replays once, and the same-page successor's order advances LastOverlap so it
+        // replays a third time; three failures exhaust that frame, so only the added pass can publish and settle the input.
         int publishes=0; var localBase=QuietSide(pc);
         var local=AutoSyncChecks.Observation.Wrap<ISide>((m,args)=>{
-            if(m.Name==nameof(ISide.PublishAsync) && args[0] is IStaged staged && staged.Path==later.Path && Interlocked.Increment(ref publishes)<=2)
+            if(m.Name==nameof(ISide.PublishAsync) && args[0] is IStaged staged && staged.Path==later.Path && Interlocked.Increment(ref publishes)<=3)
                 return Task.FromException<RemovalResult>(new ItemFailedException(later.Path,TextKey.DropboxRefused,null));
             return AutoSyncChecks.Observation.Forward(localBase,m,args);
         });
