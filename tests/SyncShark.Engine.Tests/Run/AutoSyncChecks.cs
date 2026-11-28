@@ -12,7 +12,7 @@ namespace Massdex.SyncShark.Engine.Tests.Run;
 
 public static class AutoSyncChecks
 {
-    // No fixed deadline: fixture setup lives inside each lambda, so a wall-clock budget would also time the setup; the CI job timeout backstops a genuine hang.
+    /// <summary>Runs the check body as-is; a hang is bounded only by the CI job's timeout.</summary>
     internal static Task WithinDeadline(Func<CancellationToken,Task> run,[System.Runtime.CompilerServices.CallerMemberName] string check="")
         => run(CancellationToken.None);
 

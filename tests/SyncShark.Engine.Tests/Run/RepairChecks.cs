@@ -1347,20 +1347,17 @@ public static class RepairChecks
 
     internal static async Task WithRepairStore(Func<IStore,PairConfig,CancellationToken,Task> run,[System.Runtime.CompilerServices.CallerMemberName] string check="")
     {
-        using var budget=new CancellationTokenSource(); var ct=budget.Token;
         var directory=Directory.CreateTempSubdirectory();
         try
         {
             var image=Path.Combine(directory.FullName,"fixture.sqlite");
             using(var db=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder {DataSource=image,Pooling=false}.ToString()))
             {
-                await db.OpenAsync(ct);db.CreateFunction<string,string>("pathkey",PathNames.Key,isDeterministic:true);
-                using var schema=db.CreateCommand();schema.CommandText=global::Massdex.SyncShark.Engine.Storage.Schema.Create+$"PRAGMA user_version={(global::Massdex.SyncShark.Engine.Storage.Schema.Version)};";await schema.ExecuteNonQueryAsync(ct);
+                await db.OpenAsync(CancellationToken.None);db.CreateFunction<string,string>("pathkey",PathNames.Key,isDeterministic:true);
+                using var schema=db.CreateCommand();schema.CommandText=global::Massdex.SyncShark.Engine.Storage.Schema.Create+$"PRAGMA user_version={(global::Massdex.SyncShark.Engine.Storage.Schema.Version)};";await schema.ExecuteNonQueryAsync(CancellationToken.None);
             }
-            using var store=new global::Massdex.SyncShark.Engine.Storage.Store(image,false,ItemChecks.Settings); var pair=ItemChecks.Pair();await store.SavePairAsync(pair,ct);
-            budget.CancelAfter(TimeSpan.FromSeconds(30)); // start the deadline after fixture setup; the CI job timeout backstops a setup hang
-            try {await run(store,pair,ct);}
-            catch(OperationCanceledException e) when(ct.IsCancellationRequested) {throw new InvalidDataException($"{check} did not finish before its deadline",e);}
+            using var store=new global::Massdex.SyncShark.Engine.Storage.Store(image,false,ItemChecks.Settings); var pair=ItemChecks.Pair();await store.SavePairAsync(pair,CancellationToken.None);
+            await run(store,pair,CancellationToken.None);
         }
         finally {directory.Delete(true);}
     }

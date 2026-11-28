@@ -21,6 +21,7 @@ jobs:
   build:
     name: build and run all checks
     runs-on: windows-latest
+    timeout-minutes: 24  # twice the 11m35s of last good run 46187182518, rounded up; bounds a hang
     steps:
       - uses: actions/checkout@v4
         with:
