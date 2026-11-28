@@ -291,7 +291,7 @@ public static class ItemSync
         foreach(var n in notices)
         {
             // A matching identity is not proof of an unresolved move or Dropbox receipt.
-            if(n.Kind==NoticeKind.Failure && n.Subject.Move==null && n.Cause is not (TextKey.FailDropboxDeleteJobInvalid or TextKey.FailDropboxOutcomeUnknown) &&
+            if(n.Kind==NoticeKind.Failure && !Notices.RequiresPositiveSettlement(n) &&
                 n.Subject.Items.Any(i=>i.Id==(i.Side==input.Side?incoming:counterpart)?.Id))
                 await store.CloseNoticeAsync(pairId,n,ct);
         }

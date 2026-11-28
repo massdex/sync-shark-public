@@ -5,8 +5,7 @@ namespace Massdex.SyncShark.Engine.Run;
 /// <summary>Which of a Repair run's notices its scan proved retirable, and their closing.</summary>
 internal sealed class RepairRetirement(RepairRun run)
 {
-    private static bool Retirable(Notice notice)=>notice.Kind is (NoticeKind.Failure or NoticeKind.Tie or NoticeKind.NameClash) &&
-        notice.Subject.Move==null && notice.Cause is not (TextKey.FailDropboxDeleteJobInvalid or TextKey.FailDropboxOutcomeUnknown); // an unresolved effect only positive settlement releases
+    private static bool Retirable(Notice notice)=>notice.Kind is (NoticeKind.Failure or NoticeKind.Tie or NoticeKind.NameClash) && !Notices.RequiresPositiveSettlement(notice);
 
     private async Task<Scope> Footprint(Side side,string path,CancellationToken token)
     {
