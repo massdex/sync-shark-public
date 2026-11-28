@@ -413,7 +413,7 @@ public static class FolderChecks
         catch (ItemFailedException e) when (e.Cause == TextKey.ReadLocalFailed) { }
         Check.Require(pc.Requests[nameof(ISide.OpenReadAsync)]+pc.Requests[nameof(ISide.ContentHashAsync)]>0 && db.Items[folder.Path].Entry==folder && db.Requests[nameof(ISide.DeleteAsync)]==0 && store.OpenNotices.Any(n=>n.Kind==NoticeKind.Failure),"Failed content read removed the target or went unreported");
     }
-    /// <summary>A target folder holding protected or known-unreadable content is not replaced; a failure notice names it.</summary>
+    /// <summary>A target folder holding protected content is not replaced; one holding unreadable content is replaced and its read failure is reported.</summary>
     private static async Task ReplacementRetainedAsync(Side folderSide, Func<PairConfig, PairConfig> configure, string? childSkip)
     {
         var pair = configure(ItemChecks.Pair());
@@ -430,17 +430,17 @@ public static class FolderChecks
         otherAdapter.Items["item"] = (ItemChecks.File(otherAdapter.Side, "item", 9, "incoming-file"), [9]);
         if (childSkip == nameof(TextKey.SkipUnreadable))
         {
-            // An unreadable file is its own item's failure: the Repair completes and the folder holding it is kept.
+            // An unreadable file is its own item's failure: the Repair completes and the folder holding it is replaced on either side.
             using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await Repair.RunAsync(run.Pair, ItemChecks.Settings, _ => { }, run.Paths, run.Queue, run.Pc, run.Db, run.Store, null, null, budget.Token);
         }
         else await RepairAsync(run);
         if (folderSide == Side.Dropbox && childSkip != null || childSkip == nameof(TextKey.SkipUnreadable))
         {
-            // A Dropbox-side replacement over a skipped or unreadable child now removes the folder at once; the exact displaced folder and the child's version are kept in history.
+            // A replacement over a skipped or unreadable child removes the folder at once; the exact displaced folder and the child's version are kept in the bin or history.
             Check.Require(folderAdapter.Items.TryGetValue("item", out var replaced) && !replaced.Entry.IsFolder && !folderAdapter.Items.ContainsKey("item/child") &&
                 folderAdapter.History.Any(h => h.Entry == child && h.Bytes.SequenceEqual(new byte[] { 1 })) && folderAdapter.History.Any(h => h.Entry == folderEntry),
-                "A Dropbox-side replacement did not delete the folder at once with the exact folder and child version kept");
+                "A replacement did not delete the folder at once with the exact folder and child version kept");
             Check.Require(!run.Store.Records.Values.Single().IsFolder, "The folder binding was not replaced by the file");
         }
         else

@@ -120,6 +120,8 @@ public static class CheckRegistry
             new("Executor/WholeSubstitute", Executor.FolderDeleteChecks.WholeSubstituteAsync),
             new("Executor/RetryConsumesSupersededRevision", Executor.FolderDeleteChecks.SupersededRevisionAsync),
             new("Executor/FolderDeleteChecks", Executor.FolderDeleteChecks.RunAsync),
+            new("Executor/too-many-files split inventory", Executor.FolderDeleteChecks.TooManyFilesSplitInventoryAsync),
+            new("Executor/too-many-files split changed child", Executor.FolderDeleteChecks.TooManyFilesSplitChangedChildAsync),
             new("Executor/native folder merge collision", Executor.FolderMergeChecks.NativeCollisionAsync),
             new("Executor/FolderMergeChecks", Executor.FolderMergeChecks.RunAsync),
             new("Executor/ItemLocksChecks", Executor.ItemLocksChecks.RunAsync),

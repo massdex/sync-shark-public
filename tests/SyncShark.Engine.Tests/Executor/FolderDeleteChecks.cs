@@ -12,7 +12,7 @@ public static class FolderDeleteChecks
     public static async Task RunAsync()
     {
         var failures=new List<string>();var missing=new List<string>();
-        foreach(var test in new Func<Task>[]{()=>SelectedCloudWindowAsync(["latest"]),()=>SelectedCloudWindowAsync(["unverified"]),()=>SelectedCloudWindowAsync(["moved"]),()=>SelectedCloudWindowAsync(["missing"]),SelectedChildrenAsync,DefiniteNoEffectAsync,SameIdRetryAsync,MovedOutEvidenceAsync,LocatedFileRetryAsync,ExcludedPhysicalAsync,IgnoredPhysicalAsync,NestedPhysicalAsync,AncestorAsync,()=>OutsideFolderAsync(true),()=>OutsideFolderAsync(false),RemovalHopLeavesLiveDescendant,ArmedSiblingsAsync,ImmediateBoundaryAsync,HeldTombstoneWinsAsync,SupersededRevisionAsync,RecoveryAsync,PartialAsync,OutsideAsync,TombstoneAsync,ForeignTombstoneAsync,ExcludedAsync,UnreadableAsync,CostAsync,NamespaceAsync,MappedAsync,FolderRetryAsync,ReceiptOrderAsync,LateMergeAsync,ReceiptContinuationAsync,ReceiptContinuationHeldAsync,SelectedReceiptContinuationAsync,CrashAfterFirstAsync,LostReplyAsync,NewerAsync,KeptTreeAsync,()=>FirstWarningAsync(null),()=>FirstWarningAsync(Reset()),()=>PutBackTargetAsync(null),()=>PutBackTargetAsync(new InventoryIncompleteException("p",new IOException())),()=>PutBackTargetAsync(Reset()),()=>PutBackTargetAsync(new InventoryIncompleteException(nameof(RemovalOutcome),null)),CoveredAsync,ConflictAsync,DifferingIdLocalAsync,ReceiptCoverageAsync,ConflictingLiveAsync,SubstituteAsync,StrandedAsync,SubFolderAsync,QuietAsync,RecycleBeforeReaderSeesItAsync,RootProofAsync,UnreadableVetoAsync,RecycleBeforeReaderSplitAsync,RemovalCommitCloseAsync,()=>RemovalCommitKeepsBinWarningAsync(TextKey.RecycleUnchecked),()=>RemovalCommitKeepsBinWarningAsync(TextKey.FailRecycledLate),NoTokenZeroWorkAsync,()=>DropboxDeletedFolderEditAsync("clean"),()=>DropboxDeletedFolderEditAsync("dropbox-refused"),()=>DropboxDeletedFolderEditAsync("pc-refused"),()=>DropboxDeletedFolderEditAsync("lookup-refused"),()=>DropboxDeletedFolderEditAsync("root-lost"),()=>DropboxDeletedFolderEditAsync("unread"),()=>DropboxDeletedFolderEditAsync("unproved-delete"),()=>DropboxDeletedFolderEditAsync("unreadable"),()=>DropboxDeletedFolderEditAsync("stale-walk"),()=>SplitEditPutBackAsync(true,true),()=>SplitEditPutBackAsync(true),()=>SplitEditPutBackAsync(false)})
+        foreach(var test in new Func<Task>[]{()=>SelectedCloudWindowAsync(["latest"]),()=>SelectedCloudWindowAsync(["unverified"]),()=>SelectedCloudWindowAsync(["moved"]),()=>SelectedCloudWindowAsync(["missing"]),SelectedChildrenAsync,DefiniteNoEffectAsync,SameIdRetryAsync,MovedOutEvidenceAsync,LocatedFileRetryAsync,ExcludedPhysicalAsync,IgnoredPhysicalAsync,NestedPhysicalAsync,AncestorAsync,()=>OutsideFolderAsync(true),()=>OutsideFolderAsync(false),RemovalHopLeavesLiveDescendant,ArmedSiblingsAsync,ImmediateBoundaryAsync,HeldTombstoneWinsAsync,SupersededRevisionAsync,RecoveryAsync,PartialAsync,OutsideAsync,TombstoneAsync,ForeignTombstoneAsync,ExcludedAsync,UnreadableAsync,CostAsync,NamespaceAsync,MappedAsync,FolderRetryAsync,ReceiptOrderAsync,LateMergeAsync,ReceiptContinuationAsync,ReceiptContinuationHeldAsync,SelectedReceiptContinuationAsync,CrashAfterFirstAsync,LostReplyAsync,NewerAsync,KeptTreeAsync,()=>FirstWarningAsync(null),()=>FirstWarningAsync(Reset()),()=>PutBackTargetAsync(null),()=>PutBackTargetAsync(new InventoryIncompleteException("p",new IOException())),()=>PutBackTargetAsync(Reset()),()=>PutBackTargetAsync(new InventoryIncompleteException(nameof(RemovalOutcome),null)),CoveredAsync,ConflictAsync,DifferingIdLocalAsync,ReceiptCoverageAsync,ConflictingLiveAsync,SubstituteAsync,StrandedAsync,SubFolderAsync,QuietAsync,RecycleBeforeReaderSeesItAsync,RootProofAsync,UnreadableVetoAsync,RecycleBeforeReaderSplitAsync,RemovalCommitCloseAsync,UnknownMoveArrivalKeptAsync,ReceivingSideEditAsync,()=>RemovalCommitKeepsBinWarningAsync(TextKey.RecycleUnchecked),()=>RemovalCommitKeepsBinWarningAsync(TextKey.FailRecycledLate),NoTokenZeroWorkAsync,()=>DropboxDeletedFolderEditAsync("clean"),()=>DropboxDeletedFolderEditAsync("dropbox-refused"),()=>DropboxDeletedFolderEditAsync("pc-refused"),()=>DropboxDeletedFolderEditAsync("lookup-refused"),()=>DropboxDeletedFolderEditAsync("root-lost"),()=>DropboxDeletedFolderEditAsync("unread"),()=>DropboxDeletedFolderEditAsync("unproved-delete"),()=>DropboxDeletedFolderEditAsync("unreadable"),()=>DropboxDeletedFolderEditAsync("stale-walk"),()=>DropboxDeletedFolderEditAsync("touched"),()=>DropboxDeletedFolderEditAsync("pre-send"),()=>DropboxDeletedFolderEditAsync("unlisted"),()=>DropboxDeletedFolderEditAsync("replaced"),()=>DropboxDeletedFolderEditAsync("mapped-ignore"),()=>SplitEditPutBackAsync(true,true),()=>SplitEditPutBackAsync(true),()=>SplitEditPutBackAsync(false),()=>SplitEditPutBackAsync(false,unreadable:true)})
         {
             try {await test();}
             catch(NotImplementedException) {missing.Add(test.Method.Name);}
@@ -51,6 +51,87 @@ public static class FolderDeleteChecks
             // No version ends up nowhere: the kept child and the folder binding stay.
             Check.Require(pc.Items[root.Path].Entry==root && pc.Items[kept.Path].Bytes.SequenceEqual(new byte[]{3}) && store.Records.Values.Contains(saved) && (refusedFirst?pc.Items[a.Path].Bytes.SequenceEqual(new byte[]{1}):pc.History.Any(v=>v.Entry.Id==a.Id && v.Bytes.SequenceEqual(new byte[]{1}))),
                 $"A split removal lost a child version or its folder binding (refusedFirst={refusedFirst})");
+        }
+    }
+
+    /// <summary>An automatic Dropbox folder delete refused with too-many-files splits only over an acquired inventory: a listing that fails partway deletes no child.</summary>
+    internal static async Task TooManyFilesSplitInventoryAsync()
+    {
+        var pair=ItemChecks.Pair();using var store=new InMemoryStateStore();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);
+        var root=ItemChecks.File(Side.Dropbox,"p",0,"root",true);var first=ItemChecks.File(Side.Dropbox,"p/a",3,"a");var later=ItemChecks.File(Side.Dropbox,"p/zz",1,"zz");
+        db.Seed(root,[]);db.Seed(first,[3]);db.Seed(later,[1]);
+        // Production Dropbox throws an incomplete inventory mid-listing: the first row is readable, the next page fails.
+        async IAsyncEnumerable<Listed> Partway(string under,ListOptions options,[System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            int seen=0;
+            await foreach(var row in db.ReadAllAsync(under,options,ct)) {yield return row;if(++seen==1) throw new InventoryIncompleteException(under,null);}
+        }
+        var cloud=Observe.On(DeleteSide(db),(op,args)=>op==nameof(ISide.DeleteAsync) && args[0] is Entry {Path:"p"}?throw new ItemFailedException("p",TextKey.FailDropboxTooManyFiles,null){Disposition=FailureDisposition.Permanent}
+            :op==nameof(ISide.ReadAllAsync) && PathNames.Same((string)args[0]!,"p")?Partway((string)args[0]!,(ListOptions)args[1]!,(CancellationToken)args[2]!):null);
+        Exception? fault=null;
+        try {await new FolderDelete().ApplyAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),root,null,Side.Dropbox,ActionKind.DeleteDropbox,pc,cloud,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,coversThrough:_=>true);}
+        catch(InventoryIncompleteException e) {fault=e;}
+        Check.Require(fault!=null && db.Mutations.Count==0 && db.Items[first.Path].Bytes.SequenceEqual(new byte[]{3}) && db.Items[later.Path].Bytes.SequenceEqual(new byte[]{1}),
+            "A too-many-files split deleted a sibling before its inventory proved complete");
+    }
+
+    /// <summary>A too-many-files split keeps a bound Dropbox file changed since the sync; an unchanged bound file and an unsynced file go with the folder.</summary>
+    internal static async Task TooManyFilesSplitChangedChildAsync()
+    {
+        var pair=ItemChecks.Pair();using var store=new InMemoryStateStore();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);
+        var root=ItemChecks.File(Side.Dropbox,"p",0,"root",true);var same=ItemChecks.File(Side.Dropbox,"p/a",3,"a");var r1=ItemChecks.File(Side.Dropbox,"p/zz",1,"zz");var r2=ItemChecks.File(Side.Dropbox,"p/zz",2,"zz");var fresh=ItemChecks.File(Side.Dropbox,"p/new",4,"new");
+        db.Seed(root,[]);db.Seed(same,[3]);db.Seed(r2,[2]);db.Seed(fresh,[4]);
+        foreach(var e in new[]{root,same,r1}) await store.CommitAsync(pair.PairId,null,SyncedEntries.From(e with {Id="pc-"+e.Id},e),null,null,default); // p/zz was synced at R1; Dropbox now holds R2
+        var cloud=Observe.On(DeleteSide(db),(op,args)=>op==nameof(ISide.DeleteAsync) && args[0] is Entry {Path:"p"}?throw new ItemFailedException("p",TextKey.FailDropboxTooManyFiles,null){Disposition=FailureDisposition.Permanent}:null);
+        var result=await new FolderDelete().ApplyAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),root,null,Side.Dropbox,ActionKind.DeleteDropbox,pc,cloud,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,coversThrough:_=>true);
+        Check.Require(!db.Items.ContainsKey(same.Path) && db.Items[r2.Path].Bytes.SequenceEqual(new byte[]{2}) && !db.Items.ContainsKey(fresh.Path) && result is {Outcome:RemovalOutcome.Retained,Cause:TextKey.FailExcludeHoldsProtected},
+            $"A too-many-files split deleted a Dropbox version the PC never had: {result.Outcome}/{result.Cause}");
+    }
+
+    /// <summary>A Dropbox folder delete keeps an unconfirmed move's arrival only when its content changed on Dropbox since the sync, found by identity at the
+    /// case hop; an unchanged arrival of the PC's own move, an unrelated file at a recorded name and a sibling go with the folder.</summary>
+    internal static async Task UnknownMoveArrivalKeptAsync()
+    {
+        var pair=BoundPair();using var store=new InMemoryStateStore();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);
+        var local=ItemChecks.File(Side.Local,"p",0,"folder",true);var remote=ItemChecks.File(Side.Dropbox,"p",0,"db-folder",true);var saved=SyncedEntries.From(local,remote);
+        var arrived=ItemChecks.File(Side.Dropbox,"p/name.syncshark-case",2,"db-file");var occupant=ItemChecks.File(Side.Dropbox,"p/Name",3,"db-other"); // landed at the hop, then changed on Dropbox; an unrelated file took the final name
+        var plain=ItemChecks.File(Side.Dropbox,"p/moved",4,"db-moved");var sibling=ItemChecks.File(Side.Dropbox,"p/sib",5,"db-sib");
+        db.Seed(remote,[]);db.Seed(arrived,[2]);db.Seed(occupant,[3]);db.Seed(plain,[4]);db.Seed(sibling,[5]);await store.CommitAsync(pair.PairId,null,saved,null,null,default);
+        // Both moved files are still bound at their pre-move names; the hop arrival was synced with other bytes.
+        await store.CommitAsync(pair.PairId,null,SyncedEntries.From(ItemChecks.File(Side.Local,"a/name",1,"pc-file"),ItemChecks.File(Side.Dropbox,"a/name",1,arrived.Id)),null,null,default);
+        await store.CommitAsync(pair.PairId,null,SyncedEntries.From(ItemChecks.File(Side.Local,"a/moved",4,"pc-moved"),plain with {Path="a/moved"}),null,null,default);
+        foreach(var e in new[]{occupant,sibling}) await store.CommitAsync(pair.PairId,null,SyncedEntries.From(e with {Id="pc-"+e.Id},e),null,null,default);
+        // The production shape: the notice's member is the PC candidate; the move records a case-only source and destination with their hop.
+        var subject=new IssueSubject([new(Side.Local,"p/name","pc-file")],Side.Local){Move=new IssueSubject.UnknownMove(arrived.Id,"p/name","p/Name","p/name.syncshark-case",false)};
+        await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.FailDropboxOutcomeUnknown,"p/name",subject,DateTimeOffset.UnixEpoch,false),default);
+        await new FolderDelete().ApplyAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),remote,saved,Side.Dropbox,ActionKind.DeleteDropbox,pc,DeleteSide(db),store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,coversThrough:Admitted(pc,db));
+        Check.Require(db.Items.TryGetValue(arrived.Path,out var kept) && kept.Bytes.SequenceEqual(new byte[]{2}),"A move arrival changed on Dropbox was removed with its folder");
+        Check.Require(!db.Items.ContainsKey(plain.Path) && !db.Items.ContainsKey(occupant.Path) && !db.Items.ContainsKey(sibling.Path),"An unchanged moved file, an unrelated file at a recorded move name, or a sibling was kept");
+    }
+
+    /// <summary>A folder delete keeps a child changed on the side receiving it; an edit made on the deleting side before its delete is deleted on both sides and never restored.</summary>
+    internal static async Task ReceivingSideEditAsync()
+    {
+        foreach(var receiving in new[]{Side.Dropbox,Side.Local})
+        foreach(var editedOn in new[]{"receiving","deleting"})
+        {
+            var pair=ItemChecks.Pair();using var store=new InMemoryStateStore();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);
+            var target=receiving==Side.Local?pc:db;var root=ItemChecks.File(receiving,"p",0,"root",true);var synced=ItemChecks.File(receiving,"p/c",1,"c");var edited=ItemChecks.File(receiving,"p/c",2,"c");var other=ItemChecks.File(receiving,"p/d",3,"d");
+            // The deleting side's tree is already gone; its last edit of p/c reaches only the held input, as a report from that side.
+            Entry Live(Entry e)=>receiving==Side.Local?e with {ContentHash=""}:e; // PC listings carry no digest
+            target.Seed(root,[]);target.Seed(Live(editedOn=="receiving"?edited:synced),editedOn=="receiving"?[2]:[1]);target.Seed(Live(other),[3]);
+            var peerSide=receiving==Side.Local?Side.Dropbox:Side.Local;var peerEdit=ItemChecks.File(peerSide,"p/c",2,"peer-c");
+            var saved=receiving==Side.Local?SyncedEntries.From(root,root with {Id="peer-root"}):SyncedEntries.From(root with {Id="peer-root"},root);await store.CommitAsync(pair.PairId,null,saved,null,null,default);
+            foreach(var e in new[]{synced,other}) await store.CommitAsync(pair.PairId,null,receiving==Side.Local?SyncedEntries.From(e,e with {Id="peer-"+e.Id}):SyncedEntries.From(e with {Id="peer-"+e.Id},e),null,null,default);
+            // On a Dropbox removal the held input also carries the echo of our own upload of that edit: it equals the binding and is no Dropbox change.
+            IEnumerable<Change> held=editedOn=="deleting"?[new Change(peerSide,ChangeKind.Changed,peerEdit.Path,null,peerEdit.Id,peerEdit,true,false),..(receiving==Side.Dropbox?new[]{new Change(Side.Dropbox,ChangeKind.Changed,synced.Path,null,synced.Id,synced,true,false)}:[])]:[];
+            ISide local=receiving==Side.Local?NativeRecovery(pc,(edited,new byte[]{2})):pc;ISide cloud=receiving==Side.Dropbox?DeleteSide(db):db;
+            var result=await new FolderDelete().ApplyAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),root,saved,receiving,receiving==Side.Local?ActionKind.DeleteLocal:ActionKind.DeleteDropbox,local,cloud,store,_=>held,(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,coversThrough:Admitted(pc,db));
+            bool on(FakeSide side,byte value)=>side.Items.TryGetValue("p/c",out var v) && v.Bytes.SequenceEqual(new[]{value});
+            var label=$"{receiving} receiving, edited on the {editedOn} side: {result.Outcome}/{result.Cause}";
+            Check.Require(!target.Items.ContainsKey(other.Path),"An unchanged sibling survived the folder delete: "+label);
+            if(editedOn=="receiving") Check.Require(receiving==Side.Dropbox?on(db,2):on(pc,2) && on(db,2),"A change on the receiving side was not kept: "+label);
+            else Check.Require(!pc.Items.ContainsKey("p/c") && !db.Items.ContainsKey("p/c") && !store.OpenNotices.Any(n=>n.Path=="p/c" && n.Kind==NoticeKind.PutBack || n.Cause==TextKey.InfoEditBeatsDelete),"An edit followed by its delete on the same side was restored: "+label);
         }
     }
 
@@ -136,7 +217,7 @@ public static class FolderDeleteChecks
         Check.Require(counts.Distinct().Count()==1,"The Dropbox root proof grew with the folder tree: "+string.Join(",",counts));
     }
 
-    /// <summary>An open read notice vetoes an automatic removal only while its failed PC name, under the removal's PC path, may still be unreadable.</summary>
+    /// <summary>An unreadable child or open read notice never holds an automatic removal; a user-selected Dropbox-side removal re-reads nothing.</summary>
     internal static async Task UnreadableVetoAsync()
     {
         var failures=new List<string>();
@@ -814,8 +895,11 @@ public static class FolderDeleteChecks
         var c=new Change(Side.Local,ChangeKind.Changed,root.Path,null,root.Id,root,false,false);
         Task<bool> Retry()=>HeldRecovery.RetryHeldAsync(pair,new("p","p"),store.OpenNotices.Single(),pc,cloud,store,_=>[c],ItemChecks.Population(pair,paths,pc,cloud,store),default,(_,_,_,_)=>throw new InvalidOperationException("conflict owner"));
         if(listing is {InnerException:null}){try{await Retry();}catch(InventoryIncompleteException e) when(e==listing){return;}throw new InvalidOperationException("A retain signal from a put-back listing became a notice");}
+        // The binned folder goes back whole on the PC first; its bin-only child then reaches Dropbox, which gets its missing receiving root.
+        bool restored=pc.Items.TryGetValue(child.Path,out var live) && live.Bytes.SequenceEqual(new byte[]{4}) && pc.Items.ContainsKey(root.Path);
+        if(listing==null){Check.Require(await Retry() && restored && db.Items.TryGetValue(child.Path,out var copy) && copy.Bytes.SequenceEqual(new byte[]{4}) && store.OpenNotices.Count==0,"A bin-only child of a folder put-back was not restored to both sides");return;}
         Check.Require(!await Retry() && store.OpenNotices.Single() is {Kind:NoticeKind.PutBack,Cause:TextKey.RetryRecoveryRequired} n && n.Subject.Items.Single()==new NoticeItem(Side.Local,root.Path,root.Id) &&
-            pc.Items.Count==0 && db.Items.Count==(listing==null?0:1) && pc.History.Any(v=>v.Entry==child && v.Bytes.SequenceEqual(new byte[]{4})),"A failed folder put-back target raised no Retry notice or wrote outside it");
+            restored && db.Items.Count==1,"A failed folder put-back listing raised no Retry notice or wrote outside its target");
     }
 
     private static async Task ConflictAsync()
@@ -1023,14 +1107,17 @@ public static class FolderDeleteChecks
     /// <summary>A Dropbox folder delete recycles the PC folder whole. Each bound child holding a released PC edit has its PutBack saved before the recycle; it is put back to both sides with InfoEditBeatsDelete and the PutBack closes, even when the queue holds a failed-read report (Changed or Deleted) for it. A refused leg, a refused by-ID lookup or a lost pair root leaves the PutBack open (the root failure escapes, nothing more is published), and its Retry converges once the fault clears while that failed-read report is still queued; a readable sibling is not held back by a refused one; the receipt is never read; unsynced and ignored children go with the folder.</summary>
     private static async Task DropboxDeletedFolderEditAsync(string arm)
     {
-        var pair=ItemChecks.Pair() with {IgnoreRules=["FileName:skip"]};using var store=new InMemoryStateStore();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);
+        var pair=ItemChecks.Pair() with {IgnoreRules=["FileName:skip","FileName:cdb"]};using var store=new InMemoryStateStore();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);
         var root=ItemChecks.File(Side.Local,"p",0,"root",true);var synced=ItemChecks.File(Side.Local,"p/c",1,"c");var edited=ItemChecks.File(Side.Local,"p/c",2,"c");
+        var touched=synced with {Modified=edited.Modified}; // touched: a new stamp over the synced bytes
         var fresh=ItemChecks.File(Side.Local,"p/new",3,"new");var ignored=ItemChecks.File(Side.Local,"p/skip",4,"skip");var ignoredOld=ItemChecks.File(Side.Local,"p/skip",5,"skip");
         var sibSynced=ItemChecks.File(Side.Local,"p/d",1,"d");var sibling=ItemChecks.File(Side.Local,"p/d",6,"d");
-        pc.Seed(root,[]);pc.Seed((arm=="stale-walk"?synced:edited) with {ContentHash="",Skip=arm=="unreadable"?nameof(TextKey.SkipUnreadable):null},[2]); // stale-walk: the walk's cached row still shows the record's size/stamp
+        pc.Seed(root,[]);pc.Seed((arm switch {"stale-walk"=>synced,"touched"=>touched,_=>edited}) with {ContentHash="",Skip=arm=="unreadable"?nameof(TextKey.SkipUnreadable):null},arm=="touched"?[1]:[2]); // stale-walk: the walk's cached row still shows the record's size/stamp
+        if(arm=="unlisted") pc.Seed(ItemChecks.File(Side.Local,"p/locked",0,"locked",true) with {Skip=nameof(TextKey.SkipUnreadable)},[]); // a directory the walk could not list
+        if(arm=="pre-send") pc.RecycleRefusals[root.Path]=new ItemFailedException(root.Path,TextKey.FailLocalInUse,null); // refused before arming
         pc.Seed(fresh,[3]);pc.Seed(ignored,[4]);pc.Seed(sibling with {ContentHash=""},[6]);
         var saved=SyncedEntries.From(root,root with {Id="gone"});await store.CommitAsync(pair.PairId,null,saved,null,null,default);
-        var child=SyncedEntries.From(synced,synced with {Id="gone-c"});await store.CommitAsync(pair.PairId,null,child,null,null,default);
+        var child=SyncedEntries.From(synced,synced with {Id="gone-c",Path=arm=="mapped-ignore"?"p/cdb":synced.Path}); // mapped-ignore: the Dropbox name is ignoredawait store.CommitAsync(pair.PairId,null,child,null,null,default);
         await store.CommitAsync(pair.PairId,null,SyncedEntries.From(ignoredOld,ignoredOld with {Id="gone-s"}),null,null,default);await store.CommitAsync(pair.PairId,null,SyncedEntries.From(sibSynced,sibSynced with {Id="gone-d"}),null,null,default);
         int receiptReads=0;bool lookupFault=false;
         async IAsyncEnumerable<Listed> Faulty(){await Task.CompletedTask;receiptReads++;throw new ItemFailedException("p/bad",TextKey.RecycleUnchecked,null);
@@ -1039,14 +1126,14 @@ public static class FolderDeleteChecks
 #pragma warning restore CS0162
         }
         async Task<RemovalResult> Recycle(object?[] a){var r=(await pc.DeleteAsync((Entry)a[0]!,(RemovalSelection?)a[1],default)) with {Recycled=Faulty()};lookupFault=arm is "lookup-refused" or "root-lost";return r;} // the folder is gone before the lookup is refused
-        var local=Observe.On(NativeRecovery(pc,(arm=="stale-walk"?synced with {ContentHash=edited.ContentHash}:edited,new byte[]{2}),(sibling,new byte[]{6})),(op,args)=>op==nameof(ISide.DeleteAsync)?Recycle(args):arm=="unreadable" && op==nameof(ISide.RecoverAsync) && args[1] is Entry {Id:"c"}?Task.FromException<Recovery?>(new IOException("unreadable")):lookupFault && op==nameof(ISide.ReadByIdAsync) && (string?)args[0]==edited.Id?Task.FromException<(IdentityLocation Location,bool InScope)?>(arm=="root-lost"?new ChangedUnderneathException(pair.LocalRoot):new System.ComponentModel.Win32Exception(5)):(object?)null); // OpenFileById access denied, raw as IdentityPaths throws it
+        var local=Observe.On(NativeRecovery(pc,arm=="touched"?(touched,new byte[]{1}):(arm=="stale-walk"?synced with {ContentHash=edited.ContentHash}:edited,new byte[]{2}),(sibling,new byte[]{6})),(op,args)=>op==nameof(ISide.DeleteAsync)?Recycle(args):arm=="unreadable" && op==nameof(ISide.RecoverAsync) && args[1] is Entry {Id:"c"}?Task.FromException<Recovery?>(new IOException("unreadable")):lookupFault && op==nameof(ISide.ReadByIdAsync) && (string?)args[0]==edited.Id?Task.FromException<(IdentityLocation Location,bool InScope)?>(arm=="root-lost"?new ChangedUnderneathException(pair.LocalRoot):new System.ComponentModel.Win32Exception(5)):(object?)null); // OpenFileById access denied, raw as IdentityPaths throws it
         var fault=new ItemFailedException(edited.Path,TextKey.FailLocalInUse,null);
         if(arm=="dropbox-refused") db.PublishFailures[edited.Path]=fault;
         if(arm=="pc-refused") pc.PublishFailures[edited.Path]=fault;
         var unread=new Change(Side.Local,ChangeKind.Changed,edited.Path,null,edited.Id,null,true,false); // a journal report whose lookup failed (JournalRecordProjection.RetainFailure)
         var unproved=unread with {Kind=ChangeKind.Deleted}; // the same failed lookup on a FILE_DELETE record: nothing observed, no departure proved
         IEnumerable<Change> queued=arm switch {"unread" or "unreadable"=>[unread],"stale-walk"=>[unread with {Observed=edited},unread],"unproved-delete"=>[unproved],_=>[]};
-        Task<RemovalResult> Apply()=>new FolderDelete().ApplyAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),root,saved,Side.Local,ActionKind.DeleteLocal,local,db,store,_=>queued,(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,coversThrough:Admitted(pc,db));
+        Task<RemovalResult> Apply()=>new FolderDelete().ApplyAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),root,saved,Side.Local,arm=="replaced"?ActionKind.ReplaceKind:ActionKind.DeleteLocal,local,db,store,_=>queued,(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,coversThrough:Admitted(pc,db));
         bool Converged(string path,byte value)=>pc.Items.TryGetValue(path,out var a) && a.Bytes.SequenceEqual(new[]{value}) && db.Items.TryGetValue(path,out var b) && b.Bytes.SequenceEqual(new[]{value}) && PutBack(path)==null && store.OpenNotices.Any(n=>n.Cause==TextKey.InfoEditBeatsDelete && n.Path==path);
         Notice? PutBack(string path)=>store.OpenNotices.SingleOrDefault(n=>n.Kind==NoticeKind.PutBack && n.Path==path);
         // The user's Retry while the queue still holds that subject's failed-read report.
@@ -1060,9 +1147,23 @@ public static class FolderDeleteChecks
             Check.Require(await Retry(edited.Path) && await Retry(sibling.Path) && Converged(edited.Path,2) && Converged(sibling.Path,6),"Retry after the root returned did not put the identified edits back");
             return;
         }
+        if(arm=="pre-send")
+        {
+            try {await Apply();} catch(ItemFailedException) {}
+            Check.Require(PutBack(edited.Path)==null && PutBack(sibling.Path)==null && pc.Items[edited.Path].Bytes.SequenceEqual(new byte[]{2}),"A refusal before arming left a PutBack over a live edit");
+            pc.RecycleRefusals.Clear();
+            var again=await Apply();
+            Check.Require(again.Outcome==RemovalOutcome.Removed && Converged(edited.Path,2) && Converged(sibling.Path,6),$"Once the refusal cleared, the folder delete did not put the edits back: {again.Outcome}/{again.Cause}");
+            return;
+        }
+        // An edit under a PC folder replaced by a Dropbox file goes to the conflict owner; with none, the folder and the edit stay.
+        if(arm=="replaced"){var kept=await Apply();Check.Require(kept.Outcome==RemovalOutcome.Retained && pc.Items.ContainsKey(root.Path) && pc.Items[edited.Path].Bytes.SequenceEqual(new byte[]{2}),$"A replaced folder recycled an identified edit: {kept.Outcome}/{kept.Cause}");return;}
         var result=await Apply();
         Check.Require(receiptReads==0 && !pc.Items.ContainsKey(fresh.Path) && pc.History.Any(v=>v.Entry.Id==fresh.Id) && !pc.Items.ContainsKey(ignored.Path) && pc.History.Any(v=>v.Entry.Id==ignored.Id) && !db.Items.ContainsKey(fresh.Path) && !db.Items.ContainsKey(ignored.Path) && Converged(sibling.Path,6),$"Receipt read, unsynced/ignored content put back, or the readable sibling not put back ({arm})");
         // An edited child listed unreadable (des-237 lets the folder recycle over it): its PutBack was saved before the recycle and stays open with Retry while the bytes stay unreadable.
+        if(arm=="touched"){Check.Require(result.Outcome==RemovalOutcome.Removed && !pc.Items.ContainsKey(edited.Path) && !db.Items.ContainsKey(edited.Path) && PutBack(edited.Path)==null && !store.OpenNotices.Any(n=>n.Path==edited.Path && n.Cause==TextKey.InfoEditBeatsDelete),$"A stamp-only change beat a Dropbox delete: {result.Outcome}/{result.Cause}");return;}
+        if(arm=="unlisted"){Check.Require(result.Outcome==RemovalOutcome.Removed && store.OpenNotices.Any(n=>n is {Kind:NoticeKind.Failure,Cause:TextKey.RecycleUnchecked,Path:"p/locked"}),$"An unlisted directory was recycled without its bin warning: {result.Outcome}/{result.Cause}");return;}
+        if(arm=="mapped-ignore"){Check.Require(result.Outcome==RemovalOutcome.Removed && PutBack(edited.Path)==null && !db.Items.ContainsKey("p/cdb") && !pc.Items.ContainsKey(edited.Path),$"An edit bound to an ignored Dropbox name was put back: {result.Outcome}/{result.Cause}");return;}
         if(arm=="unreadable"){Check.Require(PutBack(edited.Path)!=null && !pc.Items.ContainsKey(edited.Path) && !db.Items.ContainsKey(edited.Path),$"An unreadable identified edit was left without its open PutBack: {result.Outcome}/{result.Cause}");return;}
         // stale-walk: the earlier held observation is the evidence; a later failed read does not erase it, so the edit is put back or keeps its PutBack.
         if(arm=="stale-walk"){Check.Require(Converged(edited.Path,2) || PutBack(edited.Path)!=null,$"A held edit with a stale walk row was recycled without put-back or PutBack: {result.Outcome}/{result.Cause}");return;}
@@ -1072,16 +1173,17 @@ public static class FolderDeleteChecks
         Check.Require(await Retry(edited.Path) && Converged(edited.Path,2),$"Retry of the refused put-back ({arm}), with its failed-read report still queued, did not converge");
     }
 
-    /// <summary>pend-174 split route: protected content splits the folder; a recycled bound child that differed from its record is put back to both sides with its notice; an unchanged bound child and an unbound child go.</summary>
-    private static async Task SplitEditPutBackAsync(bool edited,bool sameStamp=false)
+    /// <summary>Split route: protected content splits the folder; a recycled bound child that differed from its record is put back to both sides with its notice; an unchanged bound child and an unbound child go.</summary>
+    private static async Task SplitEditPutBackAsync(bool edited,bool sameStamp=false,bool unreadable=false)
     {
         var pair=ItemChecks.Pair() with {Exclusions=[new(Side.Local,"p/kept",true)]};using var store=new InMemoryStateStore();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);
         var root=ItemChecks.File(Side.Local,"p",0,"root",true);var synced=ItemChecks.File(Side.Local,"p/a",1,"a");var changed=ItemChecks.File(Side.Local,"p/a",2,"a");var free=ItemChecks.File(Side.Local,"p/b",3,"b");
         pc.Seed(root,[]);pc.Seed(ItemChecks.File(Side.Local,"p/kept",4,"kept"),[4]);pc.Seed(free,[3]);pc.Seed((edited && !sameStamp?changed:synced) with {ContentHash=""},edited?[2]:[1]); // sameStamp: new bytes under the record's size/stamp; only the split's digest shows it
+        if(unreadable) pc.Seed(ItemChecks.File(Side.Local,"p/u",5,"u") with {Skip=nameof(TextKey.SkipUnreadable)},[5]); // goes to the bin by identity, never refuses the split
         var saved=SyncedEntries.From(root,root with {Id="gone"});await store.CommitAsync(pair.PairId,null,saved,null,null,default);
         await store.CommitAsync(pair.PairId,null,SyncedEntries.From(synced,synced with {Id="gone-a"}),null,null,default);
         var result=await new FolderDelete().ApplyAsync(pair,ItemChecks.Settings,_=>{},new(pair,[pair],DriveType.Fixed),root,saved,Side.Local,ActionKind.DeleteLocal,NativeRecovery(pc,(sameStamp?synced with {ContentHash=changed.ContentHash}:changed,new byte[]{2})),db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,coversThrough:Admitted(pc,db));
-        Check.Require(result is {Outcome:RemovalOutcome.Retained,Cause:TextKey.FailExcludeHoldsProtected} && pc.Items.ContainsKey("p/kept") && !pc.Items.ContainsKey(free.Path) && pc.History.Any(v=>v.Entry.Id=="a") &&
+        Check.Require(result is {Outcome:RemovalOutcome.Retained,Cause:TextKey.FailExcludeHoldsProtected} && pc.Items.ContainsKey("p/kept") && !pc.Items.ContainsKey(free.Path) && pc.History.Any(v=>v.Entry.Id=="a") && (!unreadable || !pc.Items.ContainsKey("p/u") && pc.History.Any(v=>v.Entry.Id=="u")) &&
             (edited?pc.Items.TryGetValue("p/a",out var a) && a.Bytes.SequenceEqual(new byte[]{2}) && db.Items.TryGetValue("p/a",out var b) && b.Bytes.SequenceEqual(new byte[]{2}) && store.OpenNotices.Any(n=>n.Cause==TextKey.InfoEditBeatsDelete && n.Path=="p/a"):!pc.Items.ContainsKey("p/a") && !db.Items.ContainsKey("p/a")),
             $"Split removal of a bound child (edited={edited}): {result.Outcome}/{result.Cause}");
     }

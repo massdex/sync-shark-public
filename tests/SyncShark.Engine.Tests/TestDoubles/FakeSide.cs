@@ -156,6 +156,17 @@ public sealed class FakeSide(Side side, Func<StageProof,Task<bool>>? noteOwns = 
         if (Items.TryGetValue(path,out var old)) return old.Entry.IsFolder ? Task.FromResult(new RemovalResult(RemovalOutcome.Published,old.Entry,null)) : throw new PathOccupiedException(path);
         var folder = Folder(path); Seed(folder, []); return Task.FromResult(new RemovalResult(RemovalOutcome.Published,folder,null));
     }
+    /// <summary>RestoreRecycled operation on the supplied facts: the retained version and, for a folder, its retained descendants return under the original name.</summary>
+    public Task<RemovalResult> RestoreRecycledAsync(IdentityLocation actual, Entry version, string originalPath, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested(); Requests.Count(nameof(RestoreRecycledAsync));
+        if (Items.ContainsKey(originalPath)) throw new PathOccupiedException(originalPath);
+        foreach (var v in History.Where(v => v.Entry.Id == version.Id || version.IsFolder && PathNames.IsUnderKey(PathNames.Key(v.Entry.Path), PathNames.Key(version.Path))).ToArray())
+        {
+            History.Remove(v); var path = originalPath + v.Entry.Path[version.Path.Length..]; Items[path] = (v.Entry with { Path = path }, v.Bytes);
+        }
+        return Task.FromResult(new RemovalResult(RemovalOutcome.Published, Items[originalPath].Entry, null));
+    }
     /// <summary>Delete operation on the supplied facts.</summary>
     public Task<RemovalResult> DeleteAsync(Entry expected, RemovalSelection? selection, CancellationToken ct)
     {

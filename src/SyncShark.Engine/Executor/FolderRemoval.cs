@@ -4,10 +4,14 @@ namespace Massdex.SyncShark.Engine.Executor;
 internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder,SyncedEntry? binding,Side deleting,ActionKind origin,ISide local,ISide dropbox,ISide target,ISide peer,Scope scope,IStore store,Func<Scope,IEnumerable<Change>> heldInput,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,Func<SyncedEntry?,Scope,Scope?,CancellationToken,Task> compareOldBinding,CancellationToken ct,bool splitSelected,Row? covered,Func<Scope,Side,Entry,CancellationToken,Task<EffectOutcome>>? resolveConflict,bool userSelected,TimeProvider clock)
 {
     private readonly PrefixSet protectedPaths=new();
+    private bool inventoried; // the acquisition below has read the whole tree before any effect
     private Dictionary<string,Entry>? frozen;
     private Dictionary<string,int>? frozenChildren;
     private bool cleanCoverage;
-    private readonly List<Notice?> putBacks=[]; // identified edits' PutBacks: built by the acquisition, saved just before their recycle (Id set), null once handled
+    private readonly List<Notice?> custody=[]; // identified edits' PutBacks and unlisted directories' bin warnings: built by the acquisition, saved just before their recycle (Id set), null once handled
+    private readonly Dictionary<string,List<int>> custodyUnder=new(PathNames.Comparer); // each custody slot under its own key and every ancestor key in the folder: a branch reads only its own slots
+    private readonly HashSet<string> moving=new(StringComparer.Ordinal); // PC identities of unconfirmed moves under the scope: a receiving-side change kept wherever the acquisition finds it
+    private readonly List<Change> replacedEdits=[]; // identified edits under a replaced PC folder, handed to the conflict owner with the held reports
     private readonly Dictionary<(Side,string),List<Notice>> tokens=[]; // closable notices read by the protection pass before any effect, keyed by their first member
 
     /// <summary>Protect, acquire, hand off a replaced parent's held edits, then remove.</summary>
@@ -36,8 +40,11 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
         await foreach(var n in store.NoticesUnderAsync(pair.PairId,scope,ct))
         {
             if(ItemSync.Closable(n) && n.Subject.Items[0] is var first) { var at=(first.Side,PathNames.KeyFor(first.Side,first.Path)); (tokens.TryGetValue(at,out var bucket)?bucket:tokens[at]=[]).Add(n); }
-            if(n.Cause==TextKey.InfoLinks || n.Subject.Move!=null || n.Kind==NoticeKind.PutBack)
+            if(n.Cause==TextKey.InfoLinks || n.Kind==NoticeKind.PutBack)
                 foreach(var item in n.Subject.Items) await Protect(item.Side,item.Path);
+            // A PC move not yet confirmed on Dropbox is a change on the PC: a PC removal keeps that identity wherever it is, never the names the move recorded.
+            // On a Dropbox removal it is the deleting side's own move, so its arrival is kept only by its content (BindingAsync).
+            if(n.Subject.Move!=null && deleting==Side.Local) foreach(var item in n.Subject.Items) if(item.Side==Side.Local && item.Id.Length!=0) moving.Add(item.Id);
         }
         if(!userSelected && binding!=null && !pair.Exclusions.Any(ex=>!ex.Keep && ex.Side==deleting && PathNames.Same(ex.Path,folder.Path)) && await peer.ReadOneAsync(binding.PathOn(peer.Side),ct) is {IsFolder:true} reused && origin is ActionKind.DeleteLocal or ActionKind.DeleteDropbox)
         {
@@ -66,12 +73,14 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
     }
 
     // Acquire once before mutation. An unreadable item is a bug reported by its own notice, never a hold on the delete.
-    private async Task<RemovalResult?> FreezeAsync()
+    private async Task<RemovalResult?> FreezeAsync(bool split=false)
     {
         frozen=userSelected?new(PathNames.Comparer):null;
         frozenChildren=userSelected?new(PathNames.Comparer):null;
         cleanCoverage=!userSelected && covered is {Context:{CompleteInventory:true,ProtectedContents:false,UnreadableCause:null}} && covered.Synced==binding && covered.EntryOn(deleting)==folder && covered.EntryOn(peer.Side)==null && !protectedPaths.Overlaps(PathNames.Key(folder.Path));
-        if(!cleanCoverage && (userSelected || splitSelected || deleting==Side.Local || protectedPaths.Overlaps(PathNames.Key(folder.Path))))
+        // An automatic folder delete keeps each child changed on this, the receiving, side since the sync: it reads that side's live tree, never the deleting side's reports.
+        inventoried=split || !cleanCoverage && (userSelected || splitSelected || deleting==Side.Local || origin==ActionKind.DeleteDropbox || protectedPaths.Overlaps(PathNames.Key(folder.Path)));
+        if(inventoried)
         {
             await foreach(var row in target.ReadAllAsync(folder.Path,new(true,true),ct))
             {
@@ -83,20 +92,52 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
                     frozen.Add(PathNames.KeyFor(deleting,row.Path),child);
                     var parent=PathNames.KeyFor(deleting,PathNames.Parent(row.Path));frozenChildren![parent]=frozenChildren!.GetValueOrDefault(parent)+1;
                 }
-                if(child.Skip==nameof(TextKey.SkipLink)) await Protect(deleting,row.Path);
-                // Edit beats delete: a bound in-scope PC file that differs from its record is identified here, before any effect.
-                else if(!userSelected && origin==ActionKind.DeleteLocal && child is {IsFolder:false,Skip:null or nameof(TextKey.SkipUnreadable)} && !paths.Excludes(row.Path,null,false) && await store.FindAsync(pair.PairId,deleting,PathNames.KeyFor(deleting,row.Path),ct) is {} record && record.LocalId==child.Id && (record.LocalSize!=child.Size || record.LocalModifiedTicks!=child.Modified.UtcTicks))
-                    putBacks.Add(new(0,NoticeKind.PutBack,TextKey.RetryRecoveryRequired,row.Path,new([new(Side.Local,row.Path,child.Id)],Side.Local),DateTimeOffset.UtcNow,false));
+                if(child.Skip==nameof(TextKey.SkipLink) || moving.Contains(child.Id)) await Protect(deleting,row.Path);
+                else if(userSelected || child.IsFolder && child.Skip!=nameof(TextKey.SkipUnreadable)) continue;
+                else if(deleting==Side.Local && origin is ActionKind.DeleteLocal or ActionKind.ReplaceKind)
+                {
+                    // A directory the walk could not list goes to the bin unchecked: its warning outlives the read failure.
+                    if(child.IsFolder) Hold(new(0,NoticeKind.Failure,TextKey.RecycleUnchecked,row.Path,new([new(Side.Local,row.Path,child.Id)],Side.Local),DateTimeOffset.UtcNow,false));
+                    // Edit beats delete: a bound in-scope PC file that differs from its record is identified here, before any effect.
+                    else if(child.Skip is null or nameof(TextKey.SkipUnreadable) && await store.FindAsync(pair.PairId,deleting,PathNames.KeyFor(deleting,row.Path),ct) is {} record && !paths.Excludes(row.Path,record.DropboxPath,false) && record.LocalId==child.Id && (record.LocalSize!=child.Size || record.LocalModifiedTicks!=child.Modified.UtcTicks))
+                    {
+                        if(origin==ActionKind.ReplaceKind) replacedEdits.Add(new(Side.Local,ChangeKind.Changed,row.Path,null,child.Id,child,true,false));
+                        else Hold(new(0,NoticeKind.PutBack,TextKey.RetryRecoveryRequired,row.Path,new([new(Side.Local,row.Path,child.Id)],Side.Local),DateTimeOffset.UtcNow,false));
+                    }
+                }
+                // Edit beats delete on Dropbox: a bound file whose listed digest is not the synced one stays live; unsynced content goes with the folder.
+                else if(deleting==Side.Dropbox && origin==ActionKind.DeleteDropbox && !child.IsFolder && await BindingAsync(row.Path,child.Id) is {} record && !Unchanged(record,child)) await Protect(deleting,row.Path);
             }
         }
         return null;
     }
 
+    private void Hold(Notice n)
+    {
+        custody.Add(n);
+        for(var at=n.Path;;at=PathNames.Parent(at))
+        {
+            var k=PathNames.KeyFor(deleting,at); (custodyUnder.TryGetValue(k,out var slots)?slots:custodyUnder[k]=[]).Add(custody.Count-1);
+            if(at.Length<=folder.Path.Length) break;
+        }
+    }
+
+    // A listed Dropbox file's binding: at its path with its id, else by its id (the arrival of a move not yet confirmed); another file at a bound name is unsynced.
+    private async Task<SyncedEntry?> BindingAsync(string path,string id)
+    {
+        if(await store.FindAsync(pair.PairId,Side.Dropbox,PathNames.DropboxKey(path),ct) is {} at) return at.IdOn(Side.Dropbox)==id?at:null;
+        await foreach(var moved in store.ByIdAsync(pair.PairId,Side.Dropbox,id,ct)) return moved;
+        return null;
+    }
+
+    // A listed Dropbox file is the synced version only with the bound id and digest; the delete's revision guard covers only the listed revision.
+    private static bool Unchanged(SyncedEntry saved,Entry listed)=>saved.IdOn(Side.Dropbox)==listed.Id && ContentHash.IsValid(listed.ContentHash) && string.Equals(listed.ContentHash,saved.DropboxContentHash,StringComparison.OrdinalIgnoreCase);
+
     // The conflict owner may move either version. Never continue the stale parent replacement after handing it off.
     private async Task<RemovalResult?> HandOffAsync()
     {
         var capturedAt=DateTimeOffset.UtcNow;
-        var before=heldInput(scope);
+        var before=heldInput(scope).Concat(replacedEdits);
         if(!before.Any(c=>c.Kind!=ChangeKind.Deleted && c.Side==deleting && c.Path!=null && PathNames.IsSelfOrUnder(c.Path,folder.Path))) return null;
         var applied=await HeldRecovery.RecoverHeldAsync(pair,scope,deleting,local,dropbox,store,_=>before,populate,ct,preRemoval:true,capturedAt:capturedAt,origin:origin,resolveConflict:resolveConflict);
         return new(RemovalOutcome.Retained,folder,applied?null:TextKey.FailReplacementRetained);
@@ -119,14 +160,16 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
         RemovalSelection? selection=null;
         if(deleting==Side.Local)
         {
-            if(!entry.IsFolder) ItemFailedException.RequireReadable(Side.Local,entry); // an unreadable file has no exact-version proof: a read failure before any send, so split siblings continue
             if(await RemovalReceipts.NamedAsync(local,entry,paths,ct) is not {} named) return new(RemovalOutcome.Unknown,entry,TextKey.FailChanged);
             var volume=named.Domain;
             if(pair.Roots!=null && pair.Roots.LocalVolumeKey()!=volume) return new(RemovalOutcome.Unknown,entry,TextKey.RootLocalIdentityChanged);
-            selection=new(new(entry,volume,entry.IsFolder || entry.Skip==nameof(TextKey.SkipOnlineOnly)?null:await local.ContentHashAsync(entry,ct)),saved);
+            selection=new(new(entry,volume,entry.IsFolder || entry.Skip!=null?null:await local.ContentHashAsync(entry,ct)),saved); // a skipped file is removed by identity and metadata, as inside a whole-folder recycle
             // The split already proves each file's exact digest: a bound child whose metadata matched its record but whose digest differs is an identified edit too.
-            if(!userSelected && origin==ActionKind.DeleteLocal && !entry.IsFolder && saved?.LocalId==entry.Id && saved.LocalSize==entry.Size && saved.LocalModifiedTicks==entry.Modified.UtcTicks && !paths.Excludes(entry.Path,null,false) && selection.Proof.ContentHash is {} digest && ContentHash.IsValid(digest) && digest!=saved.DropboxContentHash) putBacks.Add(new(0,NoticeKind.PutBack,TextKey.RetryRecoveryRequired,entry.Path,new([new(Side.Local,entry.Path,entry.Id)],Side.Local),DateTimeOffset.UtcNow,false));
+            if(!userSelected && origin==ActionKind.DeleteLocal && !entry.IsFolder && saved?.LocalId==entry.Id && saved.LocalSize==entry.Size && saved.LocalModifiedTicks==entry.Modified.UtcTicks && !paths.Excludes(entry.Path,saved.DropboxPath,false) && selection.Proof.ContentHash is {} digest && ContentHash.IsValid(digest) && digest!=saved.DropboxContentHash) Hold(new(0,NoticeKind.PutBack,TextKey.RetryRecoveryRequired,entry.Path,new([new(Side.Local,entry.Path,entry.Id)],Side.Local),DateTimeOffset.UtcNow,false));
         }
+        // Each split Dropbox file is compared with its binding at its own delete: a bound version changed since the acquisition stays live as
+        // protected content, and an unreadable one too, since its delete has no revision to guard.
+        else if(!userSelected && origin==ActionKind.DeleteDropbox && entry!=folder && !entry.IsFolder && (entry.Skip!=null || saved?.IdOn(Side.Dropbox)==entry.Id && !Unchanged(saved,entry))) {protectedPaths.Add(key);return new(RemovalOutcome.Retained,entry,TextKey.FailExcludeHoldsProtected);}
         var splitRoot=splitSelected && entry==folder;
         string? cursor=null;
         RemovalResult removal;
@@ -134,8 +177,10 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
         catch(ItemFailedException e) when(entry.IsFolder && e.Cause==TextKey.FailDropboxTooManyFiles && e.Disposition==FailureDisposition.Permanent) {removal=new(RemovalOutcome.NoEffect,entry,e.Cause);}
         if(partial || splitRoot || removal is {Outcome:RemovalOutcome.NoEffect,Cause:TextKey.FailDropboxTooManyFiles} && entry.IsFolder && origin is (ActionKind.DeleteLocal or ActionKind.DeleteDropbox))
         {
+            if(!inventoried && await FreezeAsync(split:true) is {} unread) return unread; // a too-many-files split deletes no child before the whole-tree acquisition a saved split makes
+            partial|=protectedPaths.Overlaps(key); // the acquisition may protect changed content
             if(await SplitAsync(entry,partial) is {} unsettled) return unsettled;
-            if(partial) return removal with {Cause=TextKey.FailExcludeHoldsProtected}; // every removable child is gone; only protected content keeps the folder
+            if(partial) return removal with {Outcome=RemovalOutcome.Retained,Cause=TextKey.FailExcludeHoldsProtected}; // every removable child is gone; only protected content keeps the folder
             (removal,cursor)=await DeleteSelected(entry,key,selection);
         }
         return await SettleAsync(entry,saved,key,selection,removal,cursor);
@@ -147,7 +192,7 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
         RemovalResult? unsettled=null;ItemFailedException? deferred=null;
         await foreach(var row in target.ReadAllAsync(entry.Path,new(false,true),ct))
         {
-            if(row.Entry is not {} child) return new(RemovalOutcome.Retained,entry,TextKey.ReadLocalFailed);
+            if(row.Entry is not {} child) throw new InventoryIncompleteException(row.Path,null); // after sibling effects: the input stays queued and replays, and its acquisition reports the failure
             try
             {
                 if(frozen!=null && frozen.GetValueOrDefault(PathNames.KeyFor(deleting,child.Path))!=child) return new(RemovalOutcome.Retained,entry,TextKey.FailChanged);
@@ -193,8 +238,13 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
             }
         }
         // Edit beats delete: each identified edit's PutBack is saved before the recycle; recovery and Retry consume it, and any failure leaves it open.
-        for(var i=0;i<putBacks.Count;i++) if(putBacks[i] is {Id:0} edit && PathNames.IsSelfOrUnder(edit.Path,entry.Path)) putBacks[i]=await store.SaveNoticeAsync(pair.PairId,edit,ct);
-        return (deleting==Side.Dropbox?await target.DeleteAsync(entry,null,origin,ct):await target.DeleteAsync(entry,selection,ct),cursor);
+        if(custodyUnder.TryGetValue(key,out var slots)) foreach(var i in slots) if(custody[i] is {Id:0} n) custody[i]=await store.SaveNoticeAsync(pair.PairId,n,ct);
+        try {return (deleting==Side.Dropbox?await target.DeleteAsync(entry,null,origin,ct):await target.DeleteAsync(entry,selection,ct),cursor);}
+        catch(Exception) when(!ct.IsCancellationRequested && selection!=null)
+        {
+            if((await store.ArmedAsync(pair.PairId,ct))?.Victim!=selection) await PutBacksAsync(key,false); // refused before arming: nothing was sent, so these edits are still live
+            throw;
+        }
     }
 
     // A wrong bin occupant is put back; only a proved removal goes on to settlement.
@@ -204,13 +254,13 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
         {
             var subject=new Scope(entry.Path,saved?.DropboxPath??entry.Path);
             var restored=await HeldRecovery.PutBackSubstituteAsync(pair,subject,victim,local,dropbox,store,populate,ct);
-            if(restored) {await store.DisarmAsync(pair.PairId,selection,null,ct);await PutBacksAsync(entry,false);}
+            if(restored) {await store.DisarmAsync(pair.PairId,selection,null,ct);await PutBacksAsync(key,false);}
             return removal with {Outcome=restored?RemovalOutcome.WrongRestored:RemovalOutcome.Unknown};
         }
         if(removal.Outcome!=RemovalOutcome.Removed)
         {
             if(removal.Outcome==RemovalOutcome.NoEffect && selection!=null) await store.DisarmAsync(pair.PairId,selection,null,ct);
-            if(removal.Outcome==RemovalOutcome.NoEffect) await PutBacksAsync(entry,false); // nothing was recycled; any other outcome keeps them open
+            if(removal.Outcome is RemovalOutcome.NoEffect or RemovalOutcome.Pending) await PutBacksAsync(key,false); // nothing was recycled; any other outcome keeps them open
             return removal;
         }
         var suffix=entry.Path[folder.Path.Length..]; var footprint=new Scope(saved?.LocalPath??scope.LocalPath+suffix,saved?.DropboxPath??scope.DropboxPath+suffix);
@@ -234,19 +284,19 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
         if(!userSelected && removal.Recycled!=null && !cleanCoverage && origin is (ActionKind.MoveLocal or ActionKind.MoveDropbox)) reports=(await ArrivalsAsync(entry,removal.Recycled)).Concat(reports);
         if(uncertain) return removal with {Outcome=RemovalOutcome.Unknown,Cause=TextKey.FailDropboxOutcomeUnknown};
         var held=await HeldRecovery.RecoverHeldAsync(pair,footprint,deleting,local,dropbox,store,_=>reports,populate,ct,capturedAt:capturedAt,origin:origin,resolveConflict:resolveConflict,selectedCloudWindow:frozen!=null && deleting==Side.Dropbox);
-        await PutBacksAsync(entry,true);
+        await PutBacksAsync(key,true);
         if(!held) return new(RemovalOutcome.Retained,null,TextKey.RetryRecoveryRequired);
         return await RetireAsync(entry,saved,key,selection,removal,footprint);
     }
 
-    // Each saved PutBack under the entry is handled once: closed when nothing was recycled, else retried as its own Retry would be while still open (no item lock: this removal holds the tree).
-    private async Task PutBacksAsync(Entry entry,bool recycled)
+    // Each saved custody notice under the key is handled once: closed when nothing was recycled; once recycled a bin warning stays and a PutBack is retried as its own Retry would be while still open (no item lock: this removal holds the tree).
+    private async Task PutBacksAsync(string key,bool recycled)
     {
-        for(var i=0;i<putBacks.Count;i++) if(putBacks[i] is {Id:not 0} n && PathNames.IsSelfOrUnder(n.Path,entry.Path))
+        if(custodyUnder.TryGetValue(key,out var slots)) foreach(var i in slots) if(custody[i] is {Id:not 0} n)
         {
-            putBacks[i]=null;
+            custody[i]=null;
             if(!recycled) await store.CloseNoticeAsync(pair.PairId,n,ct);
-            else if(await store.NoticeAsync(pair.PairId,n.Id,ct) is {} open && open.Matches(n)) await HeldRecovery.RecoverHeldAsync(pair,new(n.Path,await FolderDelete.MapAsync(pair,store,Side.Local,n.Path,ct)),Side.Local,local,dropbox,store,heldInput,populate,ct,n,resolveConflict:resolveConflict);
+            else if(n.Kind==NoticeKind.PutBack && await store.NoticeAsync(pair.PairId,n.Id,ct) is {} open && open.Matches(n)) await HeldRecovery.RecoverHeldAsync(pair,new(n.Path,await FolderDelete.MapAsync(pair,store,Side.Local,n.Path,ct)),Side.Local,local,dropbox,store,heldInput,populate,ct,n,resolveConflict:resolveConflict);
         }
     }
     // A recycled folder's receipt must name the selection; every item that arrived after acquisition is reported.

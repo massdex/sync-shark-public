@@ -7,7 +7,7 @@ public static class Placeholders
     private const FileAttributes RecallOnOpen = (FileAttributes)0x00040000;
     private const FileAttributes RecallOnDataAccess = (FileAttributes)0x00400000;
     // With placeholders exposed (Expose) a plain Offline file is treated as resident; Offline still counts on a reparse
-    // point or a directory, so an Offline directory stays unreadable and keeps stopping a folder delete.
+    // point or a directory.
     private static bool IsOnlineOnlyAttributes(FileAttributes attributes) =>
         (attributes & (RecallOnDataAccess | RecallOnOpen)) != 0 ||
         ((attributes & FileAttributes.Offline) != 0 && (attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0);

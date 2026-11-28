@@ -118,7 +118,7 @@ public sealed class RecycleBin
         if(arm is null || selection?.Proof.Expected!=expected) throw new ChangedUnderneathException(expected.Path);
         var full=LocalSide.Full(root,expected.Path);
         bool managed=driveType==DriveType.Removable;
-        bool metadata=expected.IsFolder || expected.Skip==nameof(TextKey.SkipOnlineOnly);
+        bool metadata=expected.IsFolder || expected.Skip is not null; // no caller can hold a digest for a skipped file
         uint access=LocalNative.ReadAttributes | (managed? LocalNative.WriteAttributes|LocalNative.DeleteAccess:0);
         using var held=LocalNative.Open(full,access,managed?FileShare.Read:FileShare.Read|FileShare.Delete);
         var selected=LocalNative.Verify(held,expected,selection!.Proof.VolumeId,allowPlaceholder:metadata);

@@ -61,6 +61,8 @@ internal sealed class HeldCandidate(HeldRun run,Entry version)
             if(!ContentHash.IsValid(provenFile.Version.ContentHash) || (provenFile.Version with {ContentHash=candidateVersion.ContentHash})!=candidateVersion || ContentHash.IsValid(candidateVersion.ContentHash) && provenFile.Version.ContentHash!=candidateVersion.ContentHash) throw new ChangedUnderneathException(version.Path);
             version=provenFile.Version;
         }
+        // A version equal to its binding is no change on this, the receiving, side (a moved stamp, or the echo of our own write of the deleting side's edit): the delete stands and the owner closes.
+        if(!substitute && !version.IsFolder && saved is {} synced && synced.IdOn(run.Side)==version.Id && (run.Side==Side.Dropbox || synced.LocalSize==version.Size) && ContentHash.IsValid(version.ContentHash) && string.Equals(version.ContentHash,synced.DropboxContentHash,StringComparison.OrdinalIgnoreCase)) return await ReleaseOwner();
         if(location==null && run.Side==Side.Dropbox && !version.IsFolder && !string.IsNullOrEmpty(version.Revision) && run.Pair.Roots?.Dropbox.RootNamespaceId is {Length:>0} ns) location=new(ns,PathNames.RootedDropboxPath(run.Pair.DropboxRoot,version.Path),version);
         if(substitute) return await SubstituteAsync();
         if(run.Side==Side.Local && (run.Origin==ActionKind.ReplaceKind && !run.SelectedCloudWindow || await Competing())) return await Resolve();
@@ -137,6 +139,12 @@ internal sealed class HeldCandidate(HeldRun run,Entry version)
         if(location==null || await run.Source.RecoverAsync(location,version,run.Ct) is not Recovery.Folder folder || folder.Root.Id!=version.Id) throw new ChangedUnderneathException(version.Path);
         var keepPc=Keep(Side.Local,endpoints.LocalPath);var keepDb=Keep(Side.Dropbox,endpoints.DropboxPath);
         if(!(run.Side==Side.Local?keepDb:keepPc)) throw new ItemFailedException(version.Path,TextKey.RetryRecoveryRequired,null);
+        // A binned PC folder goes back whole first, so the ordinary compare reads every child, bin-only ones included, from live names.
+        if(run.Side==Side.Local && located is {InScope:false} && keepPc)
+        {
+            if(await run.Local.RestoreRecycledAsync(location,version,endpoints.LocalPath,run.Ct) is not {Outcome:RemovalOutcome.Published,Final:{IsFolder:true} final} || final.Id!=version.Id) throw new ChangedUnderneathException(version.Path);
+            folder=new(final,run.Local.ReadAllAsync(endpoints.LocalPath,new(true,true),run.Ct));
+        }
         // A put-back listing that cannot acquire its folder carries the cause; the engine's retain signals carry none and pass on.
         try {await run.Populate(endpoints,run.Side,folder,run.Ct);}
         catch(InventoryIncompleteException e) when(e.InnerException!=null) {throw new ItemFailedException(version.Path,TextKey.RetryRecoveryRequired,e);}

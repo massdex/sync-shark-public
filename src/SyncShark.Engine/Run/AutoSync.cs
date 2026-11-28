@@ -190,6 +190,8 @@ public static class AutoSync
     {
         var target = source==Side.Local ? dropbox : local;
         var destination = target.Side==Side.Local ? scope.LocalPath : scope.DropboxPath;
+        if (paths.Excludes(scope.LocalPath,scope.DropboxPath,true)) return; // an ignored receiving folder is never created or mirrored
+        if ((await target.EnsureFolderAsync(destination,ct)).Outcome!=RemovalOutcome.Published) throw new ChangedUnderneathException(destination); // a missing receiving root is created before its listing
         var scan = Guid.NewGuid();
         store.BeginScan(pair.PairId,scan);
         try
