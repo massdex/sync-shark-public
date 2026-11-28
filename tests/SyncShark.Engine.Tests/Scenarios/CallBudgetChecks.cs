@@ -980,6 +980,31 @@ public static class CallBudgetChecks
             "Scoped compare altered an out-of-scope item");
     }
 
+    // A focused probe on the ignore matcher's changed path: a non-ASCII raw miss adds one Normalize and a second
+    // rule walk; an ASCII name and a raw hit stop at the first pass. Durations are printed for the section 4.4
+    // record only; the check asserts results, so it never depends on machine speed.
+    public static Task IgnoreMatcherProbeAsync()
+    {
+        var rules=IgnoreRule.Normalize(IgnoreRule.Parse("FileName:café.txt;FolderName:dépôt;FileExtension:.ré;FileNamePrefix:pré"));
+        const string ascii="plain.txt"; const string nfc="préfix.txt"; const string nfd="pre\u0301fix.txt";
+        Check.Require(!IgnoreRule.IsIgnored(ascii,false,rules),"An unrelated ASCII name was ignored");
+        Check.Require(IgnoreRule.IsIgnored(nfc,false,rules),"A raw prefix hit was lost");
+        Check.Require(IgnoreRule.IsIgnored(nfd,false,rules),"A decomposed prefix name was not ignored");
+        foreach(var count in new[]{1000,5000})
+        {
+            (long Ticks,long Bytes) Measure(string name)
+            {
+                var before=GC.GetAllocatedBytesForCurrentThread();var watch=System.Diagnostics.Stopwatch.StartNew();
+                for(var i=0;i<count;i++) IgnoreRule.IsIgnored(name,false,rules);
+                watch.Stop();
+                return (watch.ElapsedTicks,GC.GetAllocatedBytesForCurrentThread()-before);
+            }
+            var a=Measure(ascii); var n=Measure(nfc); var d=Measure(nfd);
+            Console.WriteLine($"IGNORE-PROBE names={count} ascii_ticks={a.Ticks} ascii_bytes={a.Bytes} nfc_ticks={n.Ticks} nfc_bytes={n.Bytes} nfd_ticks={d.Ticks} nfd_bytes={d.Bytes}");
+        }
+        return Task.CompletedTask;
+    }
+
     // ---- Failure and notices ------------------------------------------------------------------------------
 
     public static async Task FailureNewAndRefreshedAsync(int size)

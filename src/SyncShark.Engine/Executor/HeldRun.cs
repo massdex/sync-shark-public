@@ -1,9 +1,11 @@
 namespace Massdex.SyncShark.Engine.Executor;
 
 /// <summary>One recovery of the reports held under a scope: keep each subject's latest report, settle it, then acknowledge only settled reports.</summary>
-internal sealed class HeldRun(PairConfig pair,Scope scope,Side side,ISide local,ISide dropbox,IStore store,Func<Scope,IEnumerable<Change>> heldInput,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,CancellationToken ct,Notice? retry,ActionKind origin,Func<Scope,Side,Entry,CancellationToken,Task<EffectOutcome>>? resolveConflict,IdentityLocation? actualVictim,bool selectedCloudWindow,DateTimeOffset? capturedAt,bool preRemoval)
+internal sealed class HeldRun(PairConfig pair,PathScope? paths,Scope scope,Side side,ISide local,ISide dropbox,IStore store,Func<Scope,IEnumerable<Change>> heldInput,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,CancellationToken ct,Notice? retry,ActionKind origin,Func<Scope,Side,Entry,CancellationToken,Task<EffectOutcome>>? resolveConflict,IdentityLocation? actualVictim,bool selectedCloudWindow,DateTimeOffset? capturedAt,bool preRemoval)
 {
     internal readonly PairConfig Pair=pair;
+    /// <summary>The operation's scope when the caller has one; null keeps the captured pair (test-only callers).</summary>
+    internal readonly PathScope? Paths=paths;
     internal readonly Scope Scope=scope;
     internal readonly Side Side=side;
     internal readonly ISide Local=local,Dropbox=dropbox,Source=side==Side.Local?local:dropbox;

@@ -267,7 +267,7 @@ public sealed class Unfinished
                 return true;
             }
         }
-        if(!covered || !await HeldRecovery.RecoverHeldAsync(call.Pair,scope,Side.Dropbox,call.Local,call.Dropbox,call.Store,call.HeldInput,call.Populate,call.Ct,origin:origin.GetValueOrDefault(),resolveConflict:(range,side,version,token)=>new Effects().RecoverConflictAsync(call.Pair,call.Settings,call.Events,call.Paths,range,side,version,call.Local,call.Dropbox,call.Store,call.Populate,call.CompareOldBinding,token))) return false;
+        if(!covered || !await HeldRecovery.RecoverHeldAsync(call.Pair,scope,Side.Dropbox,call.Local,call.Dropbox,call.Store,call.HeldInput,call.Populate,call.Ct,origin:origin.GetValueOrDefault(),paths:call.Paths,resolveConflict:(range,side,version,token)=>new Effects().RecoverConflictAsync(call.Pair,call.Settings,call.Events,call.Paths,range,side,version,call.Local,call.Dropbox,call.Store,call.Populate,call.CompareOldBinding,token))) return false;
         if(binding!=null) await call.CompareOldBinding(binding,scope,scope,call.Ct);
         if(binding is {IsFolder:true} && origin==ActionKind.DeleteDropbox && await call.Store.FindAsync(call.Pair.PairId,Side.Dropbox,binding.DropboxKey,call.Ct)==binding) await call.Store.CommitAsync(call.Pair.PairId,binding,null,null,null,call.Ct);
         return true;

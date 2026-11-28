@@ -238,7 +238,7 @@ public sealed class Effects
         var armed=await RemovalReceipts.SelectAsync(pair,to,expected,action.Row.Synced,action.Row.LocalHash,ct,paths);
         var result=await to.PublishAsync(stage,expected,armed,ct);
         var proof=stage.Proof;
-        result=await RemovalReceipts.CheckReceiptAsync(pair,new(expected.Path,source.Path),armed,proof,result,source,action.Kind,local,dropbox,store,held,populate,
+        result=await RemovalReceipts.CheckReceiptAsync(pair,paths,new(expected.Path,source.Path),armed,proof,result,source,action.Kind,local,dropbox,store,held,populate,
             (scope,side,version,token)=>RecoverConflictAsync(pair,settings,events,paths,scope,side,version,local,dropbox,store,populate,compareOldBinding,token),coversThrough,ct,userSelected);
         return Published(written,source,target,result,armed,proof);
     }

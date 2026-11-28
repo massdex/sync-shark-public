@@ -63,7 +63,7 @@ internal sealed class StageRecovery(Unfinished owner,PairConfig pair,EngineSetti
             if(proof.Expected.IsFolder)
             {
                 var range=new Scope(proof.Expected.Path,cloudPath); bool occupied=current!=null || other!=null;
-                if(!occupied && !await HeldRecovery.RecoverHeldAsync(pair,range,Side.Local,local,dropbox,store,heldInput,populate,ct)) return;
+                if(!occupied && !await HeldRecovery.RecoverHeldAsync(pair,range,Side.Local,local,dropbox,store,heldInput,populate,ct,paths:paths)) return;
                 if(saved!=null) await compareOldBinding(saved,range,range,ct);
                 if(occupied) await Unfinished.Unchecked(store,pair,proof.Expected,ct);
             }

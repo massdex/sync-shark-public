@@ -373,6 +373,7 @@ public static class CheckRegistry
             new("Run/WorkQueueChecks", Run.WorkQueueChecks.RunAsync)
         ],
         ["call-budget"] = [
+            new("Budget ignore matcher probe", Scenarios.CallBudgetChecks.IgnoreMatcherProbeAsync),
             new("Budget unchanged autosync 5110", () => Scenarios.CallBudgetChecks.UnchangedAutosyncAsync(5110)),
             new("Budget unchanged autosync 20440", () => Scenarios.CallBudgetChecks.UnchangedAutosyncAsync(20440)),
             new("Budget changed upload direct 5110", () => Scenarios.CallBudgetChecks.ChangedUploadDirectAsync(5110)),

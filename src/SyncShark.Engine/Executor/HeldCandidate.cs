@@ -92,7 +92,7 @@ internal sealed class HeldCandidate(HeldRun run,Entry version)
         if(sameId && owner!=null && provenFile!=null && ContentHash.IsValid(provenFile.Version.ContentHash) && !string.Equals(armed!.Value.Victim.Proof.ContentHash,provenFile.Version.ContentHash,StringComparison.OrdinalIgnoreCase)) substitute=true;
     }
 
-    private bool Keep(Side leg,string path)=>!run.Pair.Exclusions.Any(ex=>!ex.Keep && ex.Side==leg && PathNames.IsSelfOrUnder(path,ex.Path));
+    private bool Keep(Side leg,string path)=>!(run.Paths?.Exclusions ?? run.Pair.Exclusions).Any(ex=>!ex.Keep && ex.Side==leg && PathNames.IsSelfOrUnder(path,ex.Path));
 
     // A substitute is restored whole under its original name, never as the planned replacement.
     private async Task<bool> SubstituteAsync()

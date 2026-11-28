@@ -112,7 +112,7 @@ public static class Collisions
             var pc=row.Local!; var db=row.Dropbox!;
             var selection=await RemovalReceipts.SelectAsync(pair,local,pc,saved,row.LocalHash,ct);
             var recycled=await local.DeleteAsync(pc,selection,ct);
-            var receipt=await RemovalReceipts.CheckReceiptAsync(pair,new(pc.Path,db.Path),selection,null,recycled,db,ActionKind.DeleteLocal,local,dropbox,store,held,populate,
+            var receipt=await RemovalReceipts.CheckReceiptAsync(pair,paths,new(pc.Path,db.Path),selection,null,recycled,db,ActionKind.DeleteLocal,local,dropbox,store,held,populate,
                 (scope,side,version,t)=>Nested.RecoverConflictAsync(pair,settings,events,paths,scope,side,version,local,dropbox,store,populate,compare,t),covers,ct);
             if(receipt.Outcome!=RemovalOutcome.Removed) return (RemovalReceipts.Incomplete(receipt,pc.Path),row,transfer);
             var retired=await dropbox.DeleteAsync(db,null,ActionKind.DeleteDropbox,ct);
@@ -288,7 +288,7 @@ public static class Collisions
         var removal = selected.IsFolder
             ? await new FolderDelete().ApplyAsync(pair,settings,events,paths,selected,saved,written,written==Side.Local?ActionKind.MoveLocal:ActionKind.MoveDropbox,local,dropbox,store,heldInput,populate,compareOldBinding,token,coversThrough:coversThrough)
             : written==Side.Dropbox ? await to.DeleteAsync(selected,null,ActionKind.MoveDropbox,token) : await to.DeleteAsync(selected,cleanupSelection=await RemovalReceipts.SelectAsync(pair,to,selected,saved,selectedHash,token),token);
-        var receipt = await RemovalReceipts.CheckReceiptAsync(pair,new(selected.Path,counterpart.Path),cleanupSelection,null,removal,counterpart,written==Side.Local?ActionKind.MoveLocal:ActionKind.MoveDropbox,local,dropbox,store,heldInput,populate,(scope,side,version,t)=>Nested.RecoverConflictAsync(pair,settings,events,paths,scope,side,version,local,dropbox,store,populate,compareOldBinding,t),coversThrough,token);
+        var receipt = await RemovalReceipts.CheckReceiptAsync(pair,paths,new(selected.Path,counterpart.Path),cleanupSelection,null,removal,counterpart,written==Side.Local?ActionKind.MoveLocal:ActionKind.MoveDropbox,local,dropbox,store,heldInput,populate,(scope,side,version,t)=>Nested.RecoverConflictAsync(pair,settings,events,paths,scope,side,version,local,dropbox,store,populate,compareOldBinding,t),coversThrough,token);
         return (receipt.Outcome == RemovalOutcome.Removed ? EffectOutcome.Applied : RemovalReceipts.Incomplete(receipt,selected.Path),cleanupSelection);
     }
 

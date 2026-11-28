@@ -13,6 +13,7 @@ public static class FolderMergeChecks
         await NestedCoverageAsync();
         await RetainedKeptFollowAsync();
         await UnreadableVetoAsync();
+        await ScopedExclusionVetoAsync();
         var failures=new List<string>();foreach(var mode in new[]{0,2,3,5,7,8})try{await Verify(mode);}catch(Exception ex){failures.Add(ex.Message);}Check.Require(failures.Count==0,string.Join("; ",failures));
     }
     public static async Task MergeChildRepathsDescendantsAsync()
@@ -92,6 +93,19 @@ public static class FolderMergeChecks
         if(mode==7){Check.Require(waited && db.Items.ContainsKey("new/z-free") && db.Items.ContainsKey("old") && !store.OpenNotices.Any(),"Child provider wait lost before independent sibling completed");return;}
         if(mode==8){var notice=store.OpenNotices.Single();Check.Require(notice.Subject.Incoming==pc.Side && notice.Subject.Items.SequenceEqual(new[]{new NoticeItem(db.Side,"old/a-taken","old/a-taken")}) && db.Items.ContainsKey("new/z-free"),"Peer failure lost its actual side or selected child retry identity");return;}
         Check.Require(collisions==1 && (result?.Outcome is RemovalOutcome.Retained or RemovalOutcome.Pending) && db.Items.ContainsKey("new/z-free") && db.Items["new/z-free"].Entry.Id=="old/z-free" && db.Items["old/a-taken"].Entry.Id=="old/a-taken" && db.Items["new/a-taken"].Entry.Id=="new/a-taken" && pc.Items.Count==0,mode switch {1=>"Native PC leaf collision bypassed collision owner",2=>"Pending child starved free sibling",3=>"Classified child failure starved free sibling",5=>"Changed child starved free sibling",6=>"Size fallback lost final-name collision or free sibling",_=>"Merge lost a collision or free child"});
+    }
+    // A child folder whose subtree holds a no-keep rule published only in the operation's scope is retained with the
+    // change; reading the reader-start pair would move it, and the excluded descendant, as a unit into the destination.
+    private static async Task ScopedExclusionVetoAsync()
+    {
+        var pair=ItemChecks.Pair();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);using var store=new InMemoryStateStore();
+        var scoped=pair with {Exclusions=[new(Side.Dropbox,"old/c/x",false)]};var paths=new PathScope(scoped,[scoped],DriveType.Fixed);
+        var old=ItemChecks.File(Side.Dropbox,"old",0,"src",true);var dest=old with {Path="new",Id="dest"};
+        var child=ItemChecks.File(Side.Dropbox,"old/c",0,"child",true);var grand=ItemChecks.File(Side.Dropbox,"old/c/x",1,"x");
+        db.Seed(old,[]);db.Seed(dest,[]);db.Seed(child,[]);db.Seed(grand,[1]);
+        var result=await new FolderMerge().ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,old,dest,Side.Dropbox,pc,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default);
+        Check.Require(result.Outcome==RemovalOutcome.Retained && db.Items.ContainsKey("old/c") && db.Items.ContainsKey("old/c/x") && !db.Items.ContainsKey("new/c") && !db.Items.ContainsKey("new/c/x"),
+            "A child under a scope-only exclusion moved with the folder merge");
     }
     // A PC read notice vetoes a merge child only while its failed PC name, under the child's PC scope, may still be unreadable.
     // A notice found through a member under the source or destination scope whose failed name lies outside vetoes without any PC read.

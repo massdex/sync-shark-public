@@ -15,14 +15,14 @@ internal static class RemovalReceipts
         throw new ItemFailedException(path,result.Cause ?? TextKey.FailChanged,null) {Disposition=result.Outcome==RemovalOutcome.Unknown?FailureDisposition.UnknownEffect:FailureDisposition.Permanent, Move=result.Outcome==RemovalOutcome.Unknown?move:null, Provider=result.Provider};
     }
 
-    internal static async Task<RemovalResult> CheckReceiptAsync(PairConfig pair,Scope footprint,RemovalSelection? selection,StageProof? stage,RemovalResult result,Entry? peerBefore,ActionKind origin,ISide local,ISide dropbox,IStore store,Func<Scope,IEnumerable<Change>> heldInput,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,Func<Scope,Side,Entry,CancellationToken,Task<EffectOutcome>> resolveConflict,Func<(JournalPosition? Local,string? Dropbox),bool>? coversThrough,CancellationToken ct,bool userSelected=false)
+    internal static async Task<RemovalResult> CheckReceiptAsync(PairConfig pair,PathScope paths,Scope footprint,RemovalSelection? selection,StageProof? stage,RemovalResult result,Entry? peerBefore,ActionKind origin,ISide local,ISide dropbox,IStore store,Func<Scope,IEnumerable<Change>> heldInput,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,Func<Scope,Side,Entry,CancellationToken,Task<EffectOutcome>> resolveConflict,Func<(JournalPosition? Local,string? Dropbox),bool>? coversThrough,CancellationToken ct,bool userSelected=false)
     {
         if (selection==null) return result;
         var proof=selection.Proof;
         if (result.RecycledVictim is {} receipt && (proof.VolumeId!=receipt.Domain || proof.Expected.Id!=receipt.Entry.Id || proof.Expected.IsFolder!=receipt.Entry.IsFolder ||
             result.Outcome==RemovalOutcome.Retained && !receipt.Entry.IsFolder && ContentHash.IsValid(receipt.Entry.ContentHash) && !StringComparer.OrdinalIgnoreCase.Equals(proof.ContentHash,receipt.Entry.ContentHash)))
         {
-            if (!await HeldRecovery.PutBackSubstituteAsync(pair,footprint,receipt,local,dropbox,store,populate,ct)) throw new ItemFailedException(footprint.LocalPath,TextKey.RetryRecoveryRequired,null);
+            if (!await HeldRecovery.PutBackSubstituteAsync(pair,footprint,receipt,local,dropbox,store,populate,ct,paths:paths)) throw new ItemFailedException(footprint.LocalPath,TextKey.RetryRecoveryRequired,null);
             await store.DisarmAsync(pair.PairId,selection,stage,ct);
             return result with { Outcome=RemovalOutcome.Retained, Cause=TextKey.FailChanged };
         }
@@ -34,7 +34,7 @@ internal static class RemovalReceipts
             await Task.WhenAll(pcFence,dbFence);
             var fence=((await pcFence).Position,(await dbFence).Cursor);
             if (fence.Position==null || fence.Cursor==null || coversThrough?.Invoke(fence)!=true ||
-                !await HeldRecovery.RecoverHeldAsync(pair,footprint,Side.Local,local,dropbox,store,heldInput,populate,ct,origin:origin,resolveConflict:resolveConflict))
+                !await HeldRecovery.RecoverHeldAsync(pair,footprint,Side.Local,local,dropbox,store,heldInput,populate,ct,origin:origin,resolveConflict:resolveConflict,paths:paths))
                 return result with {Outcome=RemovalOutcome.Pending};
         }
         var current=await Effects.ReadOneAsync(local,footprint.LocalPath,ct);
@@ -78,6 +78,6 @@ internal static class RemovalReceipts
         var armed = await SelectAsync(pair,to,victim,saved,row.LocalHash,ct,paths);
         arm(armed);
         var removed = written==Side.Dropbox ? await to.DeleteAsync(victim,armed,action.Kind,ct) : await to.DeleteAsync(victim,armed,ct);
-        return await CheckReceiptAsync(pair,new(victim.Path,source?.Path ?? saved?.DropboxPath ?? victim.Path),armed,null,removed,source,action.Kind,local,dropbox,store,held,populate,(scope,side,version,token)=>effects.RecoverConflictAsync(pair,settings,events,paths,scope,side,version,local,dropbox,store,populate,compareOldBinding,token),coversThrough,ct,userSelected);
+        return await CheckReceiptAsync(pair,paths,new(victim.Path,source?.Path ?? saved?.DropboxPath ?? victim.Path),armed,null,removed,source,action.Kind,local,dropbox,store,held,populate,(scope,side,version,token)=>effects.RecoverConflictAsync(pair,settings,events,paths,scope,side,version,local,dropbox,store,populate,compareOldBinding,token),coversThrough,ct,userSelected);
     }
 }

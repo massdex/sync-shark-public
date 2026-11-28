@@ -1,5 +1,6 @@
 using Massdex.SyncShark.Engine.Executor;
 using Massdex.SyncShark.Engine.Run;
+using Massdex.SyncShark.Engine.Tests.Executor;
 using Massdex.SyncShark.Engine.Tests.Scenarios;
 using Massdex.SyncShark.Engine.Tests.TestDoubles;
 
@@ -23,10 +24,11 @@ public static class RepairChecks
         await ExactFailureRetirementAsync();
         await UnreadFolderPopulateFaultsAsync();
         await PopulationUsesCurrentScopeAsync();
+        await RepairPopulationVisitAsync();
+        await BootPopulationVisitAsync();
     }
 
-    // A KEEP published after the Repair started but before its folder population runs is already live there:
-    // the newly kept child is not copied to the peer and its source-only sibling still is.
+    // The covered-folder Repair path (PopulateCovered) already read the live scope; this case pins that contract.
     public static Task PopulationUsesCurrentScopeAsync() => WithRepairStore(async (store,pair,ct)=>
     {
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
@@ -39,6 +41,72 @@ public static class RepairChecks
         Check.Require(db.Items.ContainsKey("M") && db.Items.TryGetValue("M/g",out var sibling) && sibling.Bytes.SequenceEqual(new byte[]{2}) && !db.Items.ContainsKey("M/f"),
             "Repair population used the reader-start scope: the kept child was copied or its sibling was not");
     });
+
+    // An unfinished folder population under a KEEP published after the run started: the armed folder M is recovered
+    // from the bin and its held report settles through the populate callback. The live scope keeps M/f; M/g copies.
+    private sealed record VisitFixture(PairConfig Pair,PathScope Stale,FakeSide Pc,ISide ObservedPc,FakeSide Db,InMemoryStateStore Store,WorkQueue Queue)
+    {
+        internal Task ArmAsync(CancellationToken ct) =>
+            Store.ArmAsync(Pair.PairId,new RemovalSelection(new(ItemChecks.File(Side.Local,"M",0,"M",true),FakeSide.Volume,null),null),null,ct);
+        internal Task HoldAsync(CancellationToken ct)
+        {
+            var folder=ItemChecks.File(Side.Local,"M",0,"M",true);
+            return Queue.AdmitAsync(Pair,new([new Change(Side.Local,ChangeKind.Changed,"M",null,folder.Id,folder,true,false)],null,new(7,31)),(_,_)=>throw new WorkQueue.Unsettled(),null,null,null,ct);
+        }
+    }
+    // A completed empty page on each side proves the hop boundary an armed folder note requires; the queue's live
+    // scope keeps M/f while the reader-start pair and the paths handed to the run do not.
+    private static async Task WithVisitAsync(Func<VisitFixture,CancellationToken,Task> run,CancellationToken ct)
+    {
+        var folder=ItemChecks.File(Side.Local,"M",0,"M",true);
+        var pair=ItemChecks.Pair() with {Roots=ItemChecks.SavedRoots};
+        using var store=new InMemoryStateStore(); await store.SavePairAsync(pair,ct);
+        var stale=new PathScope(pair,[pair],DriveType.Fixed);
+        var kept=pair with {Exclusions=[new(Side.Local,"M/f",true)]}; var keptScope=new PathScope(kept,[kept],DriveType.Fixed);
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox);
+        pc.Seed(ItemChecks.File(Side.Local,"M/f",1,"f"),[1]); pc.Seed(ItemChecks.File(Side.Local,"M/g",2,"g"),[2]);
+        pc.Recoverable[(folder.Id,folder.Revision,folder.ContentHash)]=new Recovery.Folder(folder,Contents());
+        var otherPc=ItemChecks.File(Side.Local,"other",0,"other-pc",true); var otherDb=ItemChecks.File(Side.Dropbox,"other",0,"other-db",true);
+        pc.Seed(otherPc,[]); db.Seed(otherDb,[]); await store.CommitAsync(pair.PairId,null,SyncedEntries.From(otherPc,otherDb),null,null,ct);
+        var queue=new WorkQueue(t=>store.PositionAsync("1",t));
+        typeof(WorkQueue).GetProperty("ScopeNow",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(queue,(Func<PathScope>)(()=>keptScope));
+        await store.SavePositionAsync("1",new JournalPosition(7,32),ct);
+        await queue.AdmitAsync(pair,new([],null,new(7,32)),(_,_)=>Task.CompletedTask,(p,t)=>store.SavePositionAsync("1",p,t),null,null,ct);
+        await queue.AdmitAsync(pair,new([],"opaque",null),(_,_)=>Task.CompletedTask,null,(c,t)=>store.SaveCursorAsync(pair.PairId,c,t),null,ct);
+        pc.IdleBoundary=new([],null,new(7,31)); db.IdleBoundary=new([],"opaque",null);
+        pc.Pages.Enqueue(new([],null,new(7,31))); db.Pages.Enqueue(new([],"opaque",null));
+        var observed=FolderDeleteChecks.Observe.On(pc,(op,args)=>op==nameof(ISide.ReadByIdAsync) && Equals(args[0],folder.Id)
+            ?Task.FromResult<(IdentityLocation,bool)?>((new(FakeSide.Volume,"bin",folder),false)):null);
+        await run(new(pair,stale,pc,observed,db,store,queue),ct);
+        static async IAsyncEnumerable<Listed> Contents()
+        {
+            await Task.CompletedTask;
+            yield return new Listed("M/f",ItemChecks.File(Side.Local,"M/f",1,"f"));
+            yield return new Listed("M/g",ItemChecks.File(Side.Local,"M/g",2,"g"));
+        }
+    }
+    // Repair's own unfinished-job visit (caughtUp:false) must pass the live scope to RepairRun.Populate.
+    public static Task RepairPopulationVisitAsync() => AutoSyncChecks.WithinDeadline(ct => WithVisitAsync(async (f,ct)=>
+    {
+        await new PairRunner().CatchUpAsync(f.Pair,(new JournalPosition(7,31),"opaque"),ItemChecks.Settings,_=>{},f.Stale,f.Queue,f.ObservedPc,f.Db,f.Store,static()=>{},ct);
+        f.Queue.Unfinished!.CoversThrough=_=>true;
+        await f.ArmAsync(ct);
+        var held=f.HoldAsync(ct);
+        await Repair.RunAsync(f.Pair,ItemChecks.Settings,_=>{},f.Stale,f.Queue,f.ObservedPc,f.Db,f.Store,new Scope("other","other"),null,ct,caughtUp:false);
+        await held;
+        Check.Require(f.Db.Items.TryGetValue("M/g",out var sibling) && sibling.Bytes.SequenceEqual(new byte[]{2}) && !f.Db.Items.ContainsKey("M/f"),
+            "Repair's unfinished-job visit used the start scope: the kept child was copied or its sibling was not");
+    },ct));
+    // The PairRunner boot visit must pass the live scope to its population lambda.
+    public static Task BootPopulationVisitAsync() => AutoSyncChecks.WithinDeadline(ct => WithVisitAsync(async (f,ct)=>
+    {
+        await f.ArmAsync(ct);
+        var held=f.HoldAsync(ct);
+        await new PairRunner().CatchUpAsync(f.Pair,(new JournalPosition(7,31),"opaque"),ItemChecks.Settings,_=>{},f.Stale,f.Queue,f.ObservedPc,f.Db,f.Store,static()=>{},ct);
+        await held;
+        Check.Require(f.Db.Items.TryGetValue("M/g",out var sibling) && sibling.Bytes.SequenceEqual(new byte[]{2}) && !f.Db.Items.ContainsKey("M/f"),
+            "The boot visit used the start scope: the kept child was copied or its sibling was not");
+    },ct));
 
     // A non-receipt consumer still joins its whole listing before any effect, so a fault keeps the folder unpublished.
     public static Task UnreadFolderPopulateFaultsAsync() => WithRepairStore(async (store,pair,ct)=>

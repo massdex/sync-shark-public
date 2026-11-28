@@ -16,7 +16,7 @@ public sealed class Retries
             return;
         }
         var scope = new Scope(failure.Path,failure.Path);
-        await HeldRecovery.RetryHeldAsync(pair,scope,failure,local,dropbox,store,heldInput,populate,ct,resolveConflict:(where,source,version,token)=>new Effects().RecoverConflictAsync(pair,settings,events,paths,where,source,version,local,dropbox,store,populate,compareOldBinding,token));
+        await HeldRecovery.RetryHeldAsync(pair,scope,failure,local,dropbox,store,heldInput,populate,ct,resolveConflict:(where,source,version,token)=>new Effects().RecoverConflictAsync(pair,settings,events,paths,where,source,version,local,dropbox,store,populate,compareOldBinding,token),paths:paths);
     }
 
     private async Task RetryFailureAsync(PairConfig pair, EngineSettings settings, Action<RunEvent> events, PathScope paths, Notice failure, ISide local, ISide dropbox, IStore store, Func<Scope,IEnumerable<Change>> heldInput, Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate, Func<SyncedEntry?,Scope,Scope?,CancellationToken,Task> compareOldBinding, CancellationToken ct,Func<(JournalPosition? Local,string? Dropbox),bool>? coversThrough)

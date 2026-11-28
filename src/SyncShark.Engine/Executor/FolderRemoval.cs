@@ -108,7 +108,7 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
         var capturedAt=DateTimeOffset.UtcNow;
         var before=heldInput(scope);
         if(!before.Any(c=>c.Kind!=ChangeKind.Deleted && c.Side==deleting && c.Path!=null && PathNames.IsSelfOrUnder(c.Path,folder.Path))) return null;
-        var applied=await HeldRecovery.RecoverHeldAsync(pair,scope,deleting,local,dropbox,store,_=>before,populate,ct,preRemoval:true,capturedAt:capturedAt,origin:origin,resolveConflict:resolveConflict);
+        var applied=await HeldRecovery.RecoverHeldAsync(pair,scope,deleting,local,dropbox,store,_=>before,populate,ct,preRemoval:true,capturedAt:capturedAt,origin:origin,resolveConflict:resolveConflict,paths:paths);
         return new(RemovalOutcome.Retained,folder,applied?null:TextKey.FailReplacementRetained);
     }
 
@@ -212,7 +212,7 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
         if(removal.RecycledVictim is {} victim && selection!=null && victim.Domain==selection.Proof.VolumeId && (victim.Entry.Id!=entry.Id || removal.Outcome==RemovalOutcome.Retained && ContentHash.IsValid(victim.Entry.ContentHash) && victim.Entry.ContentHash!=selection.Proof.ContentHash))
         {
             var subject=new Scope(entry.Path,saved?.DropboxPath??entry.Path);
-            var restored=await HeldRecovery.PutBackSubstituteAsync(pair,subject,victim,local,dropbox,store,populate,ct);
+            var restored=await HeldRecovery.PutBackSubstituteAsync(pair,subject,victim,local,dropbox,store,populate,ct,paths:paths);
             if(restored) await store.DisarmAsync(pair.PairId,selection,null,ct);
             return removal with {Outcome=restored?RemovalOutcome.WrongRestored:RemovalOutcome.Unknown};
         }
@@ -241,7 +241,7 @@ internal sealed class FolderRemoval(PairConfig pair,PathScope paths,Entry folder
         // A later held delete must supersede a receipt, not be overwritten by it.
         if(!userSelected && removal.Recycled!=null && !cleanCoverage && origin is (ActionKind.MoveLocal or ActionKind.MoveDropbox)) reports=(await ArrivalsAsync(entry,removal.Recycled)).Concat(reports);
         if(uncertain) return removal with {Outcome=RemovalOutcome.Unknown,Cause=TextKey.FailDropboxOutcomeUnknown};
-        if(!await HeldRecovery.RecoverHeldAsync(pair,footprint,deleting,local,dropbox,store,_=>reports,populate,ct,capturedAt:capturedAt,origin:origin,resolveConflict:resolveConflict,selectedCloudWindow:frozen!=null && deleting==Side.Dropbox)) return new(RemovalOutcome.Retained,null,TextKey.RetryRecoveryRequired);
+        if(!await HeldRecovery.RecoverHeldAsync(pair,footprint,deleting,local,dropbox,store,_=>reports,populate,ct,capturedAt:capturedAt,origin:origin,resolveConflict:resolveConflict,selectedCloudWindow:frozen!=null && deleting==Side.Dropbox,paths:paths)) return new(RemovalOutcome.Retained,null,TextKey.RetryRecoveryRequired);
         return await RetireAsync(entry,saved,key,selection,removal,footprint);
     }
 
