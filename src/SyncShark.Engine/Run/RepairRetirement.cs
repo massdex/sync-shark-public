@@ -18,15 +18,18 @@ internal sealed class RepairRetirement(RepairRun run)
     internal async Task<Scope?> RetiringFootprint(Row raw,Notice notice,NoticeItem? member,CancellationToken token)
     {
         var (left,right)=Row.Paths(raw); var items=notice.Subject.Items;
+        // A Failure naming exactly this file row's current entries, one per side, stops describing current state once the row's own claimed turn settles: for a file, settled means in sync or applied.
+        var current=run.physicalHop==null && !raw.IsFolder() && notice.Kind==NoticeKind.Failure && member!=null && member==items[0] && items.Select(i=>i.Side).Distinct().Count()==items.Count &&
+            items.All(i=>raw.EntryOn(i.Side) is {Skip:null} now && now.Id==i.Id && PathNames.Same(now.Path,i.Path));
         if(Retirable(notice) && !notice.Ignored && !notice.Dismissed && !raw.CounterpartElsewhere && !raw.Ambiguous && raw.Context.CompleteInventory &&
-            (member==null ? items.Count==0 : items.Count==1 && items[0]==member ||
+            (current || (member==null ? items.Count==0 : items.Count==1 && items[0]==member ||
                 // Every member of a multi-member notice sits on this bilaterally absent row (A51/A52).
-                items.Count>1 && raw.Local==null && raw.Dropbox==null && items.Contains(member) && items.All(i=>PathNames.Same(i.Path,i.Side==Side.Local?left:right))))
+                items.Count>1 && raw.Local==null && raw.Dropbox==null && items.Contains(member) && items.All(i=>PathNames.Same(i.Path,i.Side==Side.Local?left:right)))))
         {
             var footprint=await Footprint(member?.Side??notice.Subject.Incoming??Side.Local,member?.Path??notice.Path,token);
             if(PathNames.Same(left,footprint.LocalPath) && PathNames.Same(right,footprint.DropboxPath) && CanClose(footprint) &&
                 !run.store.ScanTouched(run.id,run.scan,Side.Local,left,raw.IsFolder()) && !run.store.ScanTouched(run.id,run.scan,Side.Dropbox,right,raw.IsFolder()) &&
-                (raw.Local==null && raw.Dropbox==null || member!=null && notice.Kind!=NoticeKind.Tie && raw.EntryOn(member.Side) is {Skip:null} currentMember && currentMember.Id!=member.Id && raw.EntryOn(PathNames.Other(member.Side))==null))
+                (current || raw.Local==null && raw.Dropbox==null || member!=null && notice.Kind!=NoticeKind.Tie && raw.EntryOn(member.Side) is {Skip:null} currentMember && currentMember.Id!=member.Id && raw.EntryOn(PathNames.Other(member.Side))==null))
             {
                 return footprint;
             }
@@ -35,7 +38,9 @@ internal sealed class RepairRetirement(RepairRun run)
     }
     internal async Task CloseSelected(List<(Scope Footprint,Notice Notice)> selectedNotices,CancellationToken token)
     {
+        // An armed removal is the pair's pending note; a snapshot: a removal armed after this read by work outside this row's queue claim is not seen (deferred).
+        var armed=(await run.store.ArmedAsync(run.id,token))?.Victim.Proof.Expected.Path;
         foreach(var (footprint,notice) in selectedNotices)
-            if(CanClose(footprint)) await new Notices().CloseAsync(run.store,run.id,notice,token,()=>CanClose(footprint)); // re-decided inside the close transaction
+            if(CanClose(footprint) && (armed==null || !PathNames.IsSelfOrUnder(armed,footprint.LocalPath) && !PathNames.IsSelfOrUnder(footprint.LocalPath,armed))) await new Notices().CloseAsync(run.store,run.id,notice,token,()=>CanClose(footprint)); // job, held input and scope re-decided inside the close transaction
     }
 }

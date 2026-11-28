@@ -20,7 +20,383 @@ public static class RepairChecks
         await RetirementGuardAsync(); await BoundaryWaitRetriesInPlaceAsync(); await PageWaitNoticeAsync(); await ReplacedRootStopsRepairAsync();
         await CleanupHopProvesRootAsync(); await IsolatedFileKeepsFolderAsync(); await HopOwesOnceAsync(); await OwedHistoryAfterFirstAsync();
         await StampRestoredEditBeatsDeleteAsync();
+        await ExactFailureRetirementAsync();
     }
+
+    // An earlier exact Failure on a file row closes only once that row's own claimed turn settles in sync or applied.
+    public static async Task ExactFailureRetirementAsync()
+    {
+        await ExactRetiresAsync(); await WaitItemShapeRetiresAsync(); await MismatchedMemberStaysOpenAsync();
+        await SkippedOrExcludedStaysOpenAsync(); await ScanTouchedStaysOpenAsync(); await HeldAtCloseStaysOpenAsync();
+        await AppliedUploadClosesAsync(); await FailedUploadKeepsOneNoticeAsync(); await HardLinkMemberStaysOpenAsync();
+        await ReraisedAtCloseStaysOpenAsync(); await ArmedOverlapStaysOpenAsync(); await UnrelatedArmClosesAsync();
+        await ScopedDiscoveryArmAsync(); await CaseAliasStaysOpenAsync(); await HopExclusionAsync(); await KeptFolderStaysOpenAsync();
+    }
+
+    private sealed class StoreCalls
+    {
+        internal int Close,Armed,Find; internal readonly List<(RemovalSelection Victim,StageProof? Stage)?> Arms=[];
+        internal void AddArm((RemovalSelection Victim,StageProof? Stage)? armed) { lock(Arms) Arms.Add(armed); }
+    }
+    // Counts the retirement's store calls and records the armed receipt each CloseSelected read returned.
+    private static IStore Watch(IStore store,StoreCalls calls,Action<System.Reflection.MethodInfo,object?[]>? hook=null,Func<System.Reflection.MethodInfo,object?[],object?>? answer=null) =>
+        AutoSyncChecks.Observation.Wrap<IStore>((m,args)=>{
+            if(m.Name==nameof(IStore.CloseNoticeAsync)) Interlocked.Increment(ref calls.Close);
+            else if(m.Name==nameof(IStore.FindAsync)) Interlocked.Increment(ref calls.Find);
+            hook?.Invoke(m,args);
+            if(m.Name==nameof(IStore.ArmedAsync))
+            { Interlocked.Increment(ref calls.Armed); return RecordArmedAsync((Task<(RemovalSelection Victim,StageProof? Stage)?>)AutoSyncChecks.Observation.Forward(store,m,args)!,calls); }
+            return answer is {} a && a(m,args) is {} value ? value : AutoSyncChecks.Observation.Forward(store,m,args);
+        });
+    private static async Task<(RemovalSelection Victim,StageProof? Stage)?> RecordArmedAsync(Task<(RemovalSelection Victim,StageProof? Stage)?> armed,StoreCalls calls)
+    { var value=await armed; calls.AddArm(value); return value; }
+    private static async Task BindAsync(IStore store,PairConfig pair,FakeSide pc,FakeSide db,Entry local,Entry drop,byte localValue,byte dropValue,CancellationToken ct)
+    {
+        pc.Seed(local,[localValue]); db.Seed(drop,[dropValue]);
+        await store.CommitAsync(pair.PairId,null,SyncedEntries.From(local,drop),null,null,ct);
+    }
+    private static Notice Failure(string path,TextKey cause,params NoticeItem[] items)=>new(0,NoticeKind.Failure,cause,path,new(items,null),DateTimeOffset.UnixEpoch,false);
+    private static NoticeItem Item(Side side,string path,Entry entry)=>new(side,path,entry.Id);
+    private static async Task<List<Notice>> OpenNoticesAsync(IStore store,string pairId,CancellationToken ct)
+    {
+        var open=new List<Notice>(); await foreach(var n in store.NoticesAsync(pairId,ct)) open.Add(n); return open;
+    }
+    private static Task ScopedRepairAsync(PairConfig pair,IStore store,FakeSide pc,FakeSide db,WorkQueue queue,PathScope paths,Scope scope,CancellationToken ct) =>
+        Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,store,scope,null,ct,caughtUp:true);
+
+    // The historical two-member shape, counted against the same fixture whose non-retirable cause keeps the base's selection.
+    private static async Task<(int Close,int Armed,int Find,int Open,Dictionary<string,long> Provider)> SizedRetireAsync(int size,bool retire)
+    {
+        (int Close,int Armed,int Find,int Open,Dictionary<string,long> Provider) result=default;
+        await WithRepairStore(async(store,pair,ct)=>
+        {
+            var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+            for(int i=0;i<size;i++)
+            {
+                var path=$"f{i:D4}"; var local=ItemChecks.File(Side.Local,path,1,"pc-"+path); var drop=ItemChecks.File(Side.Dropbox,path,1,"db-"+path);
+                await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
+                await store.SaveNoticeAsync(pair.PairId,Failure(path,retire?TextKey.DropboxRefused:TextKey.FailDropboxOutcomeUnknown,Item(Side.Local,path,local),Item(Side.Dropbox,path,drop)),ct);
+            }
+            var calls=new StoreCalls();
+            await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+            var provider=new Dictionary<string,long>();
+            foreach(var name in typeof(ISide).GetMethods().Select(m=>m.Name).Distinct()) provider[name]=pc.Requests[name]+db.Requests[name];
+            result=(calls.Close,calls.Armed,calls.Find,(await OpenNoticesAsync(store,pair.PairId,ct)).Count,provider);
+        });
+        return result;
+    }
+    private static async Task ExactRetiresAsync()
+    {
+        foreach(var size in new[]{1,100})
+        {
+            var active=await SizedRetireAsync(size,true); var control=await SizedRetireAsync(size,false);
+            Check.Require(active.Close==size && active.Armed==size && active.Find==size && active.Open==0,
+                $"An in-sync file's exact earlier Failure was not retired at size {size} (closed {active.Close}, armed {active.Armed}, finds {active.Find}, open {active.Open})");
+            Check.Require(control.Close==0 && control.Armed==0 && control.Find==0 && control.Open==size,
+                $"The non-retirable control closed or searched at size {size} (closed {control.Close}, armed {control.Armed}, finds {control.Find}, open {control.Open})");
+            Check.Require(active.Provider.Count==control.Provider.Count && active.Provider.All(kv=>control.Provider[kv.Key]==kv.Value),
+                $"Retiring a file Failure changed provider work at size {size}");
+        }
+    }
+
+    // The WaitItemRetry one-member file shape closes on the same settled turn.
+    private static Task WaitItemShapeRetiresAsync() => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
+        await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
+        await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.WaitItemRetry,Item(Side.Local,"item",local)),ct);
+        var calls=new StoreCalls();
+        await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+        Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Count==0 && calls.Close==1,"The one-member Failure of a settled file row was not closed");
+    });
+
+    // A member whose id differs from the row's live entry stays open.
+    private static Task MismatchedMemberStaysOpenAsync() => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
+        await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
+        await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,new NoticeItem(Side.Local,"item","other"),Item(Side.Dropbox,"item",drop)),ct);
+        var calls=new StoreCalls();
+        await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+        Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Any(n=>n.Cause==TextKey.DropboxRefused) && calls.Close==0,"A Failure naming a different member identity was retired");
+    });
+
+    // A skipped PC entry and an excluded footprint both keep the Failure.
+    private static async Task SkippedOrExcludedStaysOpenAsync()
+    {
+        await WithRepairStore(async(store,pair,ct)=>
+        {
+            var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+            var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
+            await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
+            pc.ReadFailures["item"]=new ItemFailedException("item",TextKey.ReadLocalFailed,null);
+            await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),Item(Side.Dropbox,"item",drop)),ct);
+            var calls=new StoreCalls();
+            await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+            Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Count(n=>n.Kind==NoticeKind.Failure && n.Path=="item")==1 && calls.Close==0,"A Failure on an unreadable PC entry was closed or lost");
+        });
+        await WithRepairStore(async(store,pair,ct)=>
+        {
+            var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+            var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
+            await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
+            await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),Item(Side.Dropbox,"item",drop)),ct);
+            var ruled=pair with {Exclusions=[new(Side.Local,"item",false)]}; var excluded=new PathScope(ruled,[ruled],DriveType.Fixed);
+            typeof(WorkQueue).GetProperty("ScopeNow",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.SetValue(queue,(Func<PathScope>)(()=>excluded));
+            var calls=new StoreCalls();
+            await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+            Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Any(n=>n.Cause==TextKey.DropboxRefused) && calls.Close==0,"A Failure whose footprint is excluded was retired");
+        });
+    }
+
+    // A scan touch on the member keeps the Failure open.
+    private static Task ScanTouchedStaysOpenAsync() => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
+        await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
+        await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),Item(Side.Dropbox,"item",drop)),ct);
+        var calls=new StoreCalls();
+        var watched=Watch(store,calls,answer:(m,args)=>m.Name==nameof(IStore.ScanTouched) && args[3] is string path && PathNames.Same(path,"item") ? true : null);
+        await ScopedRepairAsync(pair,watched,pc,db,queue,paths,new Scope("",""),ct);
+        Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Any(n=>n.Cause==TextKey.DropboxRefused) && calls.Close==0,"A touched member's Failure was retired");
+    });
+
+    // A held input published while the row closes keeps the Failure open.
+    private static Task HeldAtCloseStaysOpenAsync() => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
+        await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),Item(Side.Dropbox,"item",drop)),ct);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); Task page=Task.CompletedTask; bool admitted=false;
+        var calls=new StoreCalls();
+        var watched=Watch(store,calls,hook:(m,args)=>{
+            if(m.Name!=nameof(IStore.ArmedAsync) || admitted) return;
+            admitted=true;
+            var held=new[]{ new Change(Side.Local,ChangeKind.Changed,"item",null,"held-a",local,true,false), new Change(Side.Local,ChangeKind.Changed,"item",null,"held-b",local,true,false) };
+            page=queue.AdmitAsync(pair,new ChangePage(held,"held",null),async(_,token)=>await release.Task.WaitAsync(token),null,ct);
+        });
+        await ScopedRepairAsync(pair,watched,pc,db,queue,paths,new Scope("",""),ct);
+        release.TrySetResult(); await page.WaitAsync(ct);
+        Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Any(n=>n.Cause==TextKey.DropboxRefused) && calls.Close==0,"A held input published at the close did not keep the Failure");
+    });
+
+    // A PC-newer upload that applies settles the row and closes its exact earlier Failure.
+    private static Task AppliedUploadClosesAsync() => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var bound=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
+        await BindAsync(store,pair,pc,db,bound,drop,1,1,ct);
+        var local=ItemChecks.File(Side.Local,"item",2,"pc-item"); pc.Items["item"]=(local,new byte[]{2});
+        await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),Item(Side.Dropbox,"item",drop)),ct);
+        var calls=new StoreCalls();
+        await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+        Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Count==0 && calls.Close==1 && db.Items.TryGetValue("item",out var sent) && sent.Bytes.SequenceEqual(new byte[]{2}),"A settled upload did not close the exact earlier Failure");
+    });
+
+    // A permanently failing upload keeps exactly one actionable notice: the same slot's replacement generation.
+    private static Task FailedUploadKeepsOneNoticeAsync() => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var bound=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
+        await BindAsync(store,pair,pc,db,bound,drop,1,1,ct);
+        var local=ItemChecks.File(Side.Local,"item",2,"pc-item"); pc.Items["item"]=(local,new byte[]{2});
+        var stored=(await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),Item(Side.Dropbox,"item",drop)),ct))!;
+        db.PublishFailures["item"]=new ItemFailedException("item",TextKey.DropboxRefused,null);
+        var calls=new StoreCalls();
+        await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+        var open=await OpenNoticesAsync(store,pair.PairId,ct);
+        Check.Require(open.Count==1 && open[0].Kind==NoticeKind.Failure && open[0].Path=="item" && open[0].Cause==TextKey.DropboxRefused && !open[0].Ignored && !open[0].Dismissed && open[0].Id==stored.Id && open[0].At>stored.At,
+            $"A permanently failing upload left nothing or more than one actionable notice ({string.Join(",",open.Select(n=>n.Cause+"@"+n.Path))})");
+        Check.Require(calls.Close==0 && db.Items.TryGetValue("item",out var kept) && kept.Bytes.SequenceEqual(new byte[]{1}),"A failing upload closed the earlier notice or changed the Dropbox copy");
+    });
+
+    // A duplicate-side member with the same PC id at another name keeps the Failure open.
+    private static Task HardLinkMemberStaysOpenAsync() => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
+        await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
+        await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),new NoticeItem(Side.Local,"alias","pc-item"),Item(Side.Dropbox,"item",drop)),ct);
+        var calls=new StoreCalls();
+        await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+        Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Any(n=>n.Cause==TextKey.DropboxRefused) && calls.Close==0,"A Failure naming a hard-link alias member was retired");
+    });
+
+    // A re-raise between selection and close keeps the newer generation open.
+    private static Task ReraisedAtCloseStaysOpenAsync() => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
+        await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
+        var stored=(await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),Item(Side.Dropbox,"item",drop)),ct))!;
+        var calls=new StoreCalls(); bool reraised=false;
+        var watched=Watch(store,calls,hook:(m,args)=>{
+            if(m.Name!=nameof(IStore.ArmedAsync) || reraised) return;
+            reraised=true; store.SaveNoticeAsync(pair.PairId,stored,ct).GetAwaiter().GetResult();
+        });
+        await ScopedRepairAsync(pair,watched,pc,db,queue,paths,new Scope("",""),ct);
+        var open=await OpenNoticesAsync(store,pair.PairId,ct);
+        Check.Require(open.Count==1 && open[0].Id==stored.Id && open[0].At>stored.At && calls.Close==1,"A re-raised Failure was closed by its stale selection");
+    });
+
+    private static Task ArmedVictimAsync(bool parent,bool staged,string what) => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var local=ItemChecks.File(Side.Local,"folder/item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"folder/item",1,"db-item");
+        await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
+        await store.SaveNoticeAsync(pair.PairId,Failure("folder/item",TextKey.DropboxRefused,Item(Side.Local,"folder/item",local),Item(Side.Dropbox,"folder/item",drop)),ct);
+        var victim=parent?ItemChecks.File(Side.Local,"folder",0,"arm-parent",true):local;
+        StageProof? stage=staged?new StageProof("stage-item","1","file-item",1,local.ContentHash):null;
+        var selection=new RemovalSelection(new RemovalProof(victim,"1",victim.IsFolder?null:victim.ContentHash),null);
+        await store.ArmAsync(pair.PairId,selection,stage,ct);
+        var calls=new StoreCalls();
+        await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+        var after=await store.ArmedAsync(pair.PairId,ct);
+        Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Any(n=>n.Cause==TextKey.DropboxRefused) && calls.Close==0 && calls.Arms.Any(a=>a==(selection,stage)) && after==(selection,stage),
+            $"An overlapping armed removal did not keep the Failure with its receipt unchanged ({what})");
+    });
+    // The paired no-arm control and an unrelated arm both close and leave the receipt.
+    private static Task UnarmedClosesAsync() => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var local=ItemChecks.File(Side.Local,"folder/item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"folder/item",1,"db-item");
+        await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
+        await store.SaveNoticeAsync(pair.PairId,Failure("folder/item",TextKey.DropboxRefused,Item(Side.Local,"folder/item",local),Item(Side.Dropbox,"folder/item",drop)),ct);
+        var calls=new StoreCalls();
+        await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+        Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Count==0 && calls.Close==1,"The no-arm control did not close the exact earlier Failure");
+    });
+    private static async Task ArmedOverlapStaysOpenAsync()
+    {
+        await ArmedVictimAsync(false,false,"PC path"); await ArmedVictimAsync(false,true,"PC path, staged"); await ArmedVictimAsync(true,false,"parent folder");
+        await UnarmedClosesAsync();
+    }
+    private static Task UnrelatedArmClosesAsync() => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var local=ItemChecks.File(Side.Local,"item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"item",1,"db-item");
+        await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
+        await store.SaveNoticeAsync(pair.PairId,Failure("item",TextKey.DropboxRefused,Item(Side.Local,"item",local),Item(Side.Dropbox,"item",drop)),ct);
+        var elsewhere=ItemChecks.File(Side.Local,"elsewhere",1,"arm-elsewhere");
+        var selection=new RemovalSelection(new RemovalProof(elsewhere,"1",elsewhere.ContentHash),null);
+        await store.ArmAsync(pair.PairId,selection,null,ct);
+        var calls=new StoreCalls();
+        await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+        Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Count==0 && calls.Close==1 && calls.Arms.Any(a=>a==(selection,(StageProof?)null)) && await store.ArmedAsync(pair.PairId,ct)==(selection,(StageProof?)null),
+            "An unrelated armed removal blocked the close or was changed");
+    });
+
+    // A bilaterally absent, member-less notice closes on discovery unless an overlapping arm is present.
+    private static async Task ScopedDiscoveryArmAsync()
+    {
+        await WithRepairStore(async(store,pair,ct)=>
+        {
+            var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+            await store.SaveNoticeAsync(pair.PairId,Failure("gone",TextKey.FailChanged),ct);
+            var calls=new StoreCalls();
+            await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+            Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Count==0 && calls.Close==1,"A bilaterally absent notice was not retired on discovery");
+        });
+        await WithRepairStore(async(store,pair,ct)=>
+        {
+            var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+            await store.SaveNoticeAsync(pair.PairId,Failure("gone",TextKey.FailChanged),ct);
+            var victim=ItemChecks.File(Side.Local,"gone",1,"arm-victim");
+            var selection=new RemovalSelection(new RemovalProof(victim,"1",victim.ContentHash),null);
+            await store.ArmAsync(pair.PairId,selection,null,ct);
+            var calls=new StoreCalls();
+            await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+            Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Any(n=>n.Path=="gone") && calls.Close==0 && await store.ArmedAsync(pair.PairId,ct)==(selection,(StageProof?)null),
+                "An overlapping arm did not keep the bilaterally absent notice");
+        });
+    }
+
+    // Two same-id PC members differing only by case are the alias shape ScanCompare projects, and stay open.
+    private static Task CaseAliasStaysOpenAsync() => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var local=ItemChecks.File(Side.Local,"Item",1,"pc-item"); var drop=ItemChecks.File(Side.Dropbox,"Item",1,"db-item");
+        await BindAsync(store,pair,pc,db,local,drop,1,1,ct);
+        await store.SaveNoticeAsync(pair.PairId,Failure("Item",TextKey.DropboxRefused,Item(Side.Local,"Item",local),new NoticeItem(Side.Local,"item","pc-item"),Item(Side.Dropbox,"Item",drop)),ct);
+        var calls=new StoreCalls();
+        await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+        var open=await OpenNoticesAsync(store,pair.PairId,ct);
+        Check.Require(open.Count==1 && open[0].Cause==TextKey.DropboxRefused && calls.Close==0,"A case-variant alias member's Failure was retired or replaced");
+    });
+
+    // A hop over the parent applies the child's upload but never closes the Failure; the same seed without the hop closes it.
+    private static async Task HopExclusionAsync()
+    {
+        await WithRepairStore(async(store,pair,ct)=>
+        {
+            var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+            var folder=ItemChecks.File(Side.Local,"P",0,"pc-p",true); var folderDrop=ItemChecks.File(Side.Dropbox,"P",0,"db-p",true);
+            pc.Seed(folder,[]); db.Seed(folderDrop,[]); await store.CommitAsync(pair.PairId,null,SyncedEntries.From(folder,folderDrop),null,null,ct);
+            var bound=ItemChecks.File(Side.Local,"P/c",1,"pc-c"); var drop=ItemChecks.File(Side.Dropbox,"P/c",1,"db-c");
+            await BindAsync(store,pair,pc,db,bound,drop,1,1,ct);
+            var local=ItemChecks.File(Side.Local,"P/c",2,"pc-c"); pc.Items["P/c"]=(local,new byte[]{2});
+            var stored=(await store.SaveNoticeAsync(pair.PairId,Failure("P/c",TextKey.DropboxRefused,Item(Side.Local,"P/c",local),Item(Side.Dropbox,"P/c",drop)),ct))!;
+            var bindingP=SyncedEntries.From(folder,folderDrop); var calls=new StoreCalls();
+            await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},paths,queue,pc,db,Watch(store,calls),new Scope("P","P"),(bindingP,new Scope("P","P"),null),ct,caughtUp:true);
+            var after=await store.FindAsync(pair.PairId,Side.Local,PathNames.Key("P/c"),ct);
+            Check.Require(db.Requests[nameof(ISide.PublishAsync)]==1 && db.Items.TryGetValue("P/c",out var uploaded) && uploaded.Bytes.SequenceEqual(new byte[]{2}) && after is {} saved && saved.DropboxId=="db-c" && saved.DropboxContentHash==uploaded.Entry.ContentHash,
+                "The hop over the parent did not apply and record the child's upload");
+            Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Any(n=>n.Id==stored.Id),"A hop closed the child's exact Failure");
+        });
+        await WithRepairStore(async(store,pair,ct)=>
+        {
+            var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+            var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+            var folder=ItemChecks.File(Side.Local,"P",0,"pc-p",true); var folderDrop=ItemChecks.File(Side.Dropbox,"P",0,"db-p",true);
+            pc.Seed(folder,[]); db.Seed(folderDrop,[]); await store.CommitAsync(pair.PairId,null,SyncedEntries.From(folder,folderDrop),null,null,ct);
+            var bound=ItemChecks.File(Side.Local,"P/c",1,"pc-c"); var drop=ItemChecks.File(Side.Dropbox,"P/c",1,"db-c");
+            await BindAsync(store,pair,pc,db,bound,drop,1,1,ct);
+            var local=ItemChecks.File(Side.Local,"P/c",2,"pc-c"); pc.Items["P/c"]=(local,new byte[]{2});
+            await store.SaveNoticeAsync(pair.PairId,Failure("P/c",TextKey.DropboxRefused,Item(Side.Local,"P/c",local),Item(Side.Dropbox,"P/c",drop)),ct);
+            var calls=new StoreCalls();
+            await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("P","P"),ct);
+            Check.Require(db.Requests[nameof(ISide.PublishAsync)]==1 && (await OpenNoticesAsync(store,pair.PairId,ct)).Count==0 && calls.Close==1,
+                "The non-hop scoped Repair did not apply the upload and close the child's Failure");
+        });
+    }
+
+    // A bound folder absent on the PC keeps its earlier read Failure even when its removal is retained.
+    private static Task KeptFolderStaysOpenAsync() => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var local=ItemChecks.File(Side.Local,"F",0,"pc-F",true); var drop=ItemChecks.File(Side.Dropbox,"F",0,"db-F",true);
+        db.Seed(drop,[]);
+        await store.CommitAsync(pair.PairId,null,SyncedEntries.From(local,drop),null,null,ct);
+        var stored=(await store.SaveNoticeAsync(pair.PairId,Failure("F",TextKey.ReadDropboxFailed,Item(Side.Dropbox,"F",drop)),ct))!;
+        var calls=new StoreCalls();
+        await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("F","F"),ct);
+        var open=await OpenNoticesAsync(store,pair.PairId,ct);
+        Check.Require(open.Count==1 && open[0].Id==stored.Id && open[0].At==stored.At && open[0].Cause==TextKey.ReadDropboxFailed,"A retained one-sided folder lost its Failure or its generation");
+        Check.Require(calls.Close==0 && db.Items.ContainsKey("F") && !pc.Items.ContainsKey("F"),"A one-sided folder's Failure was retired or its Dropbox copy removed");
+    });
 
     // A Dropbox name Windows cannot use fails at the local side's path check: one notice for that item, and the Repair completes for the rest.
     public static Task InvalidLocalNameAsync() => WithRepairStore(async (store,pair,ct)=>
