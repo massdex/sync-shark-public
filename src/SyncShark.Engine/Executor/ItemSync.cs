@@ -130,7 +130,7 @@ public static class ItemSync
     }
 
     /// <summary>An unbound entry's same-name peer that another binding owns is not its counterpart: the row carries that owner, so KeepBoth copies only the unbound entry. AutoSync intake and Repair re-observation both decide it here.</summary>
-    internal static async Task<Row> BoundPeerAsync(PairConfig pair,Row row,Side unbound,IStore store,CancellationToken ct)
+    public static async Task<Row> BoundPeerAsync(PairConfig pair,Row row,Side unbound,IStore store,CancellationToken ct)
     {
         var other=PathNames.Other(unbound);
         return row.Synced==null && row.EntryOn(other) is {} peer && await store.FindAsync(pair.PairId,other,PathNames.KeyFor(other,peer.Path),ct) is {} owner && owner.IdOn(unbound)!=row.EntryOn(unbound)?.Id
