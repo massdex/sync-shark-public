@@ -213,5 +213,5 @@ internal sealed class HeldCandidate(HeldRun run,Entry version)
     private Task Notice(NoticeKind kind,TextKey cause)=>run.Store.SaveNoticeAsync(run.Pair.PairId,new(0,kind,cause,version.Path,IssueSubject.FromDistinct(items,run.Side) with {DropboxVersion=kind==NoticeKind.PutBack?exact:null},owner?.At??run.IdentifiedAt,false),run.Ct);
 
     // An item failure fails only this subject; a lost pair root is the member's refusal and leaves at once (RootLost owns that distinction).
-    internal static bool ClassifiedFailure(PairConfig pair,Exception ex)=>(ex is ItemFailedException or ChangedUnderneathException or PathOccupiedException || Local.LocalErrors.IsFileFailure(ex)) && !ChangedUnderneathException.RootLost(pair,ex);
+    internal static bool ClassifiedFailure(PairConfig pair,Exception ex)=>(ex is ItemFailedException or ChangedUnderneathException or PathOccupiedException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) && !ChangedUnderneathException.RootLost(pair,ex);
 }
