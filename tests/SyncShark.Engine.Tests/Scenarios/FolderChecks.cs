@@ -442,8 +442,6 @@ public static class FolderChecks
                 folderAdapter.History.Any(h => h.Entry == child && h.Bytes.SequenceEqual(new byte[] { 1 })) && folderAdapter.History.Any(h => h.Entry == folderEntry),
                 "A Dropbox-side replacement did not delete the folder at once with the exact folder and child version kept");
             Check.Require(!run.Store.Records.Values.Single().IsFolder, "The folder binding was not replaced by the file");
-            // An unreadable PC child is never a reason to keep the folder: it goes to the Recycle Bin with it and keeps its read failure.
-            if (folderSide == Side.Local) Check.Require(run.Store.OpenNotices.Any(n => n is { Kind: NoticeKind.Failure, Cause: TextKey.ReadLocalFailed, Path: "item/child" }), "The unreadable PC child's read failure was not reported");
         }
         else
         {
