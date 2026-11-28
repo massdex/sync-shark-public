@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -31,6 +32,41 @@ public sealed class Connections
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes("dropbox\n" + accountId));
         return ConnectionPrefix + Convert.ToHexString(hash).ToLowerInvariant()[..ConnectionHashLength];
     }
+
+    /// <summary>A bound account's last clean limiter level, stored as
+    /// <c>&lt;stateRoot&gt;/state/limiter-&lt;connection id&gt;.level</c>. An unreadable, torn, non-positive or
+    /// out-of-range record reads as null, so the caller falls back to its first-run level.</summary>
+    public static int? ReadLimiterLevel(string stateRoot, string accountId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(stateRoot, nameof(stateRoot));
+        return ParseLimiterLevel(ReadLevelText(LimiterLevelPath(stateRoot, accountId)));
+    }
+
+    /// <summary>Save a bound account's reached limiter level when it differs from the stored value: one small text file,
+    /// written only on a change. Truncate-then-write leaves a torn record as a prefix of the new digits, which parses to a
+    /// value no higher than the one intended, or the previous complete value when the write is lost — both no worse than a
+    /// restart.</summary>
+    public static void SaveLimiterLevel(string stateRoot, string accountId, int level)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(stateRoot, nameof(stateRoot));
+        var path = LimiterLevelPath(stateRoot, accountId);
+        if (ParseLimiterLevel(ReadLevelText(path)) == level) return;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, level.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static string LimiterLevelPath(string stateRoot, string accountId) =>
+        Path.Combine(stateRoot, StateFolder, "limiter-" + CreateConnectionId(accountId) + ".level");
+
+    private static string? ReadLevelText(string path)
+    {
+        try { return File.ReadAllText(path); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    // Platform range-checked parse: overflow, sign, junk and non-digits fail; a non-positive value is rejected.
+    private static int? ParseLimiterLevel(string? text) =>
+        int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var level) && level > 0 ? level : null;
 
     /// <summary>The product's present connection ids: the canonical array line when present, otherwise the 0.3.95
     /// authoritative value of this root (slots first, then the typed append log). A missing list is empty; a malformed

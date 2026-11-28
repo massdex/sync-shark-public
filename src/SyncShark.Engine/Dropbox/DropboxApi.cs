@@ -67,7 +67,7 @@ public sealed class DropboxApi
         _limiterStateRoot = limiterStateRoot;
         _events = events;
         _accountLimiter = accountId => new RateLimit(
-            limiterStateRoot is null ? settings.InitialLimiterLevel : ReadSavedLevel(accountId, settings.InitialLimiterLevel),
+            limiterStateRoot is null ? settings.InitialLimiterLevel : Connections.ReadLimiterLevel(limiterStateRoot, accountId) ?? settings.InitialLimiterLevel,
             settings.Backoff, events);
     }
 
@@ -108,7 +108,7 @@ public sealed class DropboxApi
         foreach (var (accountId, account) in _accounts)
         {
             if (!account._limiter.IsValueCreated) continue; // no transfer reached this account, so its level never changed
-            try { SaveLevel(root, accountId, account._limiter.Value.Level); }
+            try { Connections.SaveLimiterLevel(root, accountId, account._limiter.Value.Level); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 // One log line; the stored value is left readable and the next drain tries again.
@@ -117,33 +117,6 @@ public sealed class DropboxApi
             }
         }
     }
-
-    // A level is a throughput hint, never a file version: an unreadable, torn, non-positive or out-of-range record reads as the
-    // first-run level. Truncate-then-write leaves a torn record as a prefix of the new digits, which parses to a
-    // value no higher than the one intended, or the previous complete value when the write is lost — both no worse than a restart.
-    private int ReadSavedLevel(string accountId, int firstRunLevel) =>
-        ParseLevel(ReadLevelText(SavedLevelPath(_limiterStateRoot!, accountId))) ?? firstRunLevel;
-
-    private static void SaveLevel(string root, string accountId, int level)
-    {
-        var path = SavedLevelPath(root, accountId);
-        if (ParseLevel(ReadLevelText(path)) == level) return;
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, level.ToString(CultureInfo.InvariantCulture));
-    }
-
-    private static string? ReadLevelText(string path)
-    {
-        try { return File.ReadAllText(path); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
-    }
-
-    // Platform range-checked parse: overflow, sign, junk and non-digits fail; a non-positive value is rejected.
-    private static int? ParseLevel(string? text) =>
-        int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var level) && level > 0 ? level : null;
-
-    private static string SavedLevelPath(string root, string accountId) =>
-        Path.Combine(root, Connections.StateFolder, "limiter-" + Connections.CreateConnectionId(accountId) + ".level");
 
     /// <summary>Latest successful dated reply clock sample (signed offset and measured uncertainty).</summary>
     public (TimeSpan Offset, TimeSpan Uncertainty)? ClockOffset
