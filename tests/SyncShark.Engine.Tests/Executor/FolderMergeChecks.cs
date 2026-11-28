@@ -30,33 +30,53 @@ public static class FolderMergeChecks
         Task<SyncedEntry?> Find(string path)=>store.FindAsync(pair.PairId,Side.Local,PathNames.Key(path),default);
         Check.Require(result.Outcome==RemovalOutcome.Retained && await Find("d/c")!=null && await Find("d/c/g") is {LocalPath:"d/c/g",DropboxPath:"m/c/g"} && await Find("m/c/g")==null,"Retained sibling left moved descendants at their old path");
     }
-    // A folder-merge child lands on a name bound to a different item (a local-only duplicate, no saved binding).
-    // Identical bytes complete onto the occupant and drop the arriving duplicate with no notice; different bytes keep
-    // the occupant and retain the arriving child (no data loss, no wrongful completion). Before the fix both refused.
+    // A folder-merge child lands where a different item is already bound. Only an UNBOUND arriving duplicate (no saved
+    // row) with identical bytes is dropped with no notice, leaving the occupant untouched. A bound arriving child or
+    // different bytes keeps the existing refusal (retained; its row and the other side's destination file untouched).
     public static async Task OccupiedIdenticalChildAsync()
     {
-        foreach (var differs in new[]{false,true})
+        await Case(Side.Local,false,false);    // unbound identical, written Local -> dropped, no notice
+        await Case(Side.Dropbox,false,false);  // unbound identical, written Dropbox -> dropped, no notice
+        await Case(Side.Local,true,false);     // bound identical -> retained, row + occupant leg untouched
+        await Case(Side.Local,false,true);     // unbound, different bytes -> retained (control)
+
+        static async Task Case(Side written, bool bound, bool differs)
         {
             var pair=ItemChecks.Pair();var paths=new PathScope(pair,[pair],DriveType.Fixed);
             var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);using var store=new InMemoryStateStore();
-            var source=ItemChecks.File(Side.Local,"old",0,"source",true);var dest=ItemChecks.File(Side.Local,"new",0,"dest",true);
-            pc.Seed(source,[]);pc.Seed(dest,[]);
+            var to=written==Side.Local?pc:db; var from=written==Side.Local?db:pc;
+            var source=ItemChecks.File(written,"old",0,"source",true);to.Seed(source,[]);
+            var dest=ItemChecks.File(written,"new",0,"dest",true);to.Seed(dest,[]);
             byte arriving=7, occupantByte=differs?(byte)8:(byte)7;
-            var child=ItemChecks.File(Side.Local,"old/c",arriving,"child");pc.Seed(child,[arriving]);
-            var occupant=ItemChecks.File(Side.Local,"new/c",occupantByte,"occupant");pc.Seed(occupant,[occupantByte]);
-            var occupantPeer=ItemChecks.File(Side.Dropbox,"new/c",occupantByte,"occupant-peer");db.Seed(occupantPeer,[occupantByte]);
-            await store.CommitAsync(pair.PairId,null,SyncedEntries.From(occupant,occupantPeer),null,null,default);
+            var child=ItemChecks.File(written,"old/c",arriving,"child");to.Seed(child,[arriving]);
+            SyncedEntry? arrivingBinding=null;
+            if (bound)
+            {
+                var childPeer=ItemChecks.File(written==Side.Local?Side.Dropbox:Side.Local,"old/c",arriving,"child-peer");from.Seed(childPeer,[arriving]);
+                arrivingBinding=SyncedEntries.From(written,child,childPeer);await store.CommitAsync(pair.PairId,null,arrivingBinding,null,null,default);
+            }
+            var occupant=ItemChecks.File(written,"new/c",occupantByte,"occupant");to.Seed(occupant,[occupantByte]);
+            var occupantPeer=ItemChecks.File(written==Side.Local?Side.Dropbox:Side.Local,"new/c",occupantByte,"occupant-peer");from.Seed(occupantPeer,[occupantByte]);
+            var occupantBinding=SyncedEntries.From(written,occupant,occupantPeer);await store.CommitAsync(pair.PairId,null,occupantBinding,null,null,default);
             var covers=FolderDeleteChecks.Admitted(pc,db);
-            var result=await new FolderMerge().ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,source,dest,Side.Local,pc,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,
-                collide:(c,at,peer,old,t)=>Collisions.CollisionAsync(pair,ItemChecks.Settings,_=>{},paths,Side.Local,c,at,peer,old,pc,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,t,covers),coversThrough:covers);
-            Check.Require(pc.Items.TryGetValue("new/c",out var kept) && kept.Entry.Id=="occupant" && kept.Bytes.SequenceEqual(new[]{occupantByte}),$"The occupant changed (differs={differs})");
-            Check.Require(await store.FindAsync(pair.PairId,Side.Local,PathNames.Key("new/c"),default) is {} live && live.LocalId=="occupant" && live.DropboxId=="occupant-peer",$"The bound occupant row was lost (differs={differs})");
-            if (differs)
-                Check.Require(result.Outcome==RemovalOutcome.Retained && pc.Items.ContainsKey("old/c"),$"Different content did not retain the arriving child (differs={differs})");
+            var result=await new FolderMerge().ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,source,dest,written,pc,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,
+                collide:(c,at,peer,old,t)=>Collisions.CollisionAsync(pair,ItemChecks.Settings,_=>{},paths,written,c,at,peer,old,pc,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,t,covers),coversThrough:covers);
+            var tag=$"(written={written}, bound={bound}, differs={differs})";
+            Check.Require(to.Items.TryGetValue("new/c",out var kept) && kept.Entry.Id=="occupant" && kept.Bytes.SequenceEqual(new[]{occupantByte}),$"The occupant changed {tag}");
+            Check.Require(await store.FindAsync(pair.PairId,written,PathNames.Key("new/c"),default)==occupantBinding,$"The occupant row changed {tag}");
+            if (!bound && !differs)
+            {
+                Check.Require(result.Outcome==RemovalOutcome.Removed && !to.Items.ContainsKey("old/c"),$"Identical unbound duplicate did not drop {tag}: {result.Outcome}");
+                Check.Require(store.OpenNotices.Count==0,$"Identical unbound duplicate raised a notice {tag}");
+            }
             else
             {
-                Check.Require(result.Outcome==RemovalOutcome.Removed && !pc.Items.ContainsKey("old/c"),$"Identical content did not complete onto the occupant (differs={differs}): {result.Outcome}");
-                Check.Require(store.OpenNotices.Count==0,$"Identical content raised a notice (differs={differs})");
+                Check.Require(result.Outcome==RemovalOutcome.Retained && to.Items.TryGetValue("old/c",out var held) && held.Entry==child,$"The {tag} case did not retain the arriving child");
+                if (bound)
+                {
+                    Check.Require(await store.FindAsync(pair.PairId,written,PathNames.Key("old/c"),default)==arrivingBinding,$"A bound arriving row changed {tag}");
+                    Check.Require(from.Items.TryGetValue("new/c",out var op) && op.Entry==occupantPeer && op.Bytes.SequenceEqual(new[]{occupantByte}),$"The other-side destination file changed {tag}");
+                }
             }
         }
     }
