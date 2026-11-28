@@ -172,7 +172,7 @@ public static class AtomicReplaceChecks
         using var store=f.Store;
         await AutoSync.ApplyPageAsync(f.Pair,ItemChecks.Settings,_=>{},f.Paths,f.Queue,Side.Local,f.Page,NameSpelling(f.Pc),f.Db,store,ct);
         var binding=store.Records.Values.Single();
-        Check.Require(f.Db.Requests[nameof(ISide.PublishAsync)]==1 && f.Db.Items.TryGetValue("Dir/renamed",out var up) && up.Bytes.SequenceEqual(new byte[]{2}),
+        Check.Require(f.Db.Requests[nameof(ISide.PublishAsync)]==1 && f.Db.Items.TryGetValue("Dir/renamed",out var up) && up.Entry.Path=="Dir/renamed" && up.Bytes.SequenceEqual(new byte[]{2}),
             "a same-size ancestor-case edit was not uploaded exactly once to the saved Dropbox name");
         Check.Require(binding.LocalPath=="dir/renamed" && binding.LocalId=="50","a same-size ancestor-case edit did not settle at the observed place");
         Check.Require(f.Db.Requests[nameof(ISide.MoveAsync)]==0 && f.Pc.Mutations.Count==0 && store.OpenNotices.Count==0,"a same-size ancestor-case edit moved a file or raised a notice");
