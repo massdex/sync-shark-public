@@ -52,6 +52,7 @@ public static class RepairChecks
         await SkippedOrExcludedStaysOpenAsync(); await ScanTouchedStaysOpenAsync(); await HeldAtCloseStaysOpenAsync();
         await AppliedUploadClosesAsync(); await FailedUploadKeepsOneNoticeAsync(); await HardLinkMemberStaysOpenAsync();
         await ReraisedAtCloseStaysOpenAsync(); await ArmedOverlapStaysOpenAsync(); await UnrelatedArmClosesAsync();
+        await MappedPathOnlyReadRetiresAsync();
         await ScopedDiscoveryArmAsync(); await CaseAliasStaysOpenAsync(); await HopExclusionAsync(); await KeptFolderStaysOpenAsync();
     }
 
@@ -133,6 +134,21 @@ public static class RepairChecks
         var calls=new StoreCalls();
         await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
         Check.Require((await OpenNoticesAsync(store,pair.PairId,ct)).Count==0 && calls.Close==1,"The one-member Failure of a settled file row was not closed");
+    });
+
+    // An old path-only Dropbox read failure on a mapped parent retires once Repair syncs its file.
+    private static Task MappedPathOnlyReadRetiresAsync() => WithRepairStore(async(store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var queue=await RepairCompletionChecks.BoundQueueAsync(pair,paths,pc,db,store,ct);
+        var pcParent=ItemChecks.File(Side.Local,"pc-parent",0,"pc-parent",true); var dbParent=ItemChecks.File(Side.Dropbox,"cloud-parent",0,"db-parent",true);
+        await BindAsync(store,pair,pc,db,pcParent,dbParent,0,0,ct); // the parent names differ, so the child's PC path is derived
+        var drop=ItemChecks.File(Side.Dropbox,"cloud-parent/item",1,"db-item"); db.Seed(drop,[1]); // Dropbox-only child
+        var notice=await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.ReadDropboxFailed,"cloud-parent/item",new([],null),DateTimeOffset.UnixEpoch,false),ct) ?? throw new InvalidDataException();
+        var calls=new StoreCalls();
+        await ScopedRepairAsync(pair,Watch(store,calls),pc,db,queue,paths,new Scope("",""),ct);
+        Check.Require(pc.Items.TryGetValue("pc-parent/item",out var copied) && copied.Bytes.SequenceEqual(new byte[]{1}) && (await OpenNoticesAsync(store,pair.PairId,ct)).All(n=>n.Id!=notice.Id),
+            "An old path-only Dropbox read failure on a mapped parent stayed open after Repair synced its file");
     });
 
     // A member whose id differs from the row's live entry stays open.

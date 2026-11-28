@@ -26,7 +26,7 @@ internal sealed class RepairRetirement(RepairRun run)
                 // Every member of a multi-member notice sits on this bilaterally absent row (A51/A52).
                 items.Count>1 && raw.Local==null && raw.Dropbox==null && items.Contains(member) && items.All(i=>PathNames.Same(i.Path,i.Side==Side.Local?left:right)))))
         {
-            var footprint=await Footprint(member?.Side??notice.Subject.Incoming??Side.Local,member?.Path??notice.Path,token);
+            var footprint=await Footprint(member?.Side??Notices.RetrySide(notice),member?.Path??notice.Path,token);
             if(PathNames.Same(left,footprint.LocalPath) && PathNames.Same(right,footprint.DropboxPath) && CanClose(footprint) &&
                 !run.store.ScanTouched(run.id,run.scan,Side.Local,left,raw.IsFolder()) && !run.store.ScanTouched(run.id,run.scan,Side.Dropbox,right,raw.IsFolder()) &&
                 (current || raw.Local==null && raw.Dropbox==null || member!=null && notice.Kind!=NoticeKind.Tie && raw.EntryOn(member.Side) is {Skip:null} currentMember && currentMember.Id!=member.Id && raw.EntryOn(PathNames.Other(member.Side))==null))

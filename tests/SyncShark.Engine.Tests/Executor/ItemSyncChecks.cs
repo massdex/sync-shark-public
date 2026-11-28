@@ -399,6 +399,17 @@ public static class ItemSyncChecks
         }
     }
 
+    // A new path-only failure whose Dropbox side comes only from the exception (not the cause) must still record it.
+    public static async Task ItemlessFailureRecordsFailedSideAsync()
+    {
+        var pair=ItemChecks.Pair(); using var store=new InMemoryStateStore();
+        var error=new ItemFailedException("cloud-parent/child",TextKey.FailChanged,new ChangedUnderneathException("cloud-parent/child"){FailedSide=Side.Dropbox});
+        var report=typeof(ItemSync).GetMethod("ReportFailureAsync",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic) ?? throw new InvalidOperationException("ReportFailureAsync");
+        var task=(Task)report.Invoke(null,new object?[]{pair,store,(Action<RunEvent>)(_=>{}),error,new IssueSubject([],null),"cloud-parent/child",false,null,CancellationToken.None,null,null})!;
+        await task;
+        Check.Require(store.OpenNotices.SingleOrDefault() is {} saved && saved.Subject.Incoming==Side.Dropbox,"An itemless Dropbox-side failure did not record the Dropbox endpoint");
+    }
+
     public static async Task RunAsync()
     {
         var pair=ItemChecks.Pair(); var paths=new PathScope(pair,[pair],DriveType.Fixed);
@@ -414,6 +425,7 @@ public static class ItemSyncChecks
         await LeasedCopyTombstoneAsync();
         await GoneTargetFolderRemovalSettles();
         await DeliberateRefusalIsNotRetained();
+        await ItemlessFailureRecordsFailedSideAsync();
         await JournalExitAsync();
         await MoveBeforeRecheckAsync();
         await HardLinkUnlinkAsync();

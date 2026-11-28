@@ -45,6 +45,20 @@ public static class RetriesChecks
         await new Retries(owner).RetryAsync(pair,ItemChecks.Settings,_=>{},paths,failure,Recording(pc,reads),db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default);
         Check.Require(pc.Items.TryGetValue("pc-parent/child",out var copied) && copied.Bytes.SequenceEqual(new byte[]{1}) && store.OpenNotices.Count==0 &&
             !reads.Contains((nameof(ISide.ReadOneAsync),file.Path)),"Path-only Dropbox Retry used the notice path as a PC name");
+        // The itemless notice's reviewed footprint is the Dropbox path even when the PC spelling maps elsewhere.
+        {
+            var pair2=ItemChecks.Pair(); var paths2=new PathScope(pair2,[pair2],DriveType.Fixed); using var store2=new InMemoryStateStore();
+            var pc2=new FakeSide(Side.Local); var db2=new FakeSide(Side.Dropbox);
+            var localParent=ItemChecks.File(Side.Local,"cloud-parent",0,"lp",true); var cloudParent=ItemChecks.File(Side.Dropbox,"elsewhere",0,"ep",true);
+            pc2.Seed(localParent,[]); db2.Seed(cloudParent,[]);
+            await store2.CommitAsync(pair2.PairId,null,SyncedEntries.From(localParent,cloudParent),null,null,default);
+            var reviewed=await store2.SaveNoticeAsync(pair2.PairId,new(0,NoticeKind.Failure,TextKey.ReadDropboxFailed,"cloud-parent/child",new([],null),DateTimeOffset.UnixEpoch,false),default) ?? throw new InvalidDataException();
+            var job=new AcceptedJob(pair2.PairId,"files/upload","open",[new(null,"cloud-parent/child",null)]);
+            await store2.SaveJobAsync(job,default); db2.JobReplies[job.JobId]=new Queue<JobReply>([new JobReply.Running()]);
+            var owner2=new Unfinished();
+            await owner2.CheckAsync(pair2,ItemChecks.Settings,_=>{},paths2,null,pc2,db2,store2,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,reviewed:reviewed);
+            Check.Require(db2.Requests[nameof(ISide.ReadJobAsync)]==1 && owner2.CoversOpenJob(new("cloud-parent/child","cloud-parent/child")),"A reviewed itemless Dropbox notice did not cover its open Dropbox job");
+        }
     }
 
     // The ordered member reads one side receives: ReadOneAsync by path, ReadByIdAsync by id.
