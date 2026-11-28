@@ -138,13 +138,13 @@ public sealed class WorkQueue
     {
         var wakes = received == null ? Task.CompletedTask : Task.WhenAll(entries.Select(i => Wake(i.Change!)));
         async Task Wake(Change change) { try { await received!(change, ct).ConfigureAwait(false); } catch(Exception e) when(fault!=null && !ct.IsCancellationRequested) { fault(e); throw; } } // a wake fault, Unsettled included, reaches Abort before `previous` can hide it
-        // A held input retries after this page's job checks: a parent held for a child's job sees the job this page settles.
-        var retries=opportunities.Length==0 ? Task.CompletedTask : RetryAfter(wakes);
+        // A held input is re-attempted after this page's job checks: a parent held for a child's job sees the job this page settles.
+        var afterChecks=opportunities.Length==0 ? Task.CompletedTask : RetryAfter(wakes);
         async Task RetryAfter(Task checks) { await checks.ConfigureAwait(false); await Task.WhenAll(opportunities.Select(i=>Attempt(i,ct))).ConfigureAwait(false); }
         var jobs = entries.Select(item => Execute(item, () => apply(item.Change!, ct), ct)).ToArray();
         try
         {
-            await Task.WhenAll(previous, wakes, retries).ConfigureAwait(false);
+            await Task.WhenAll(previous, wakes, afterChecks).ConfigureAwait(false);
             for (var i = 0; i < jobs.Length; i++)
             {
                 await jobs[i].ConfigureAwait(false);
