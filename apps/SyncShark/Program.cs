@@ -28,7 +28,7 @@ public static class Program
             var accounts = new DropboxApi(transport, clock, settings, e => Console.Error.WriteLine(e.Detail));
             var verified = new System.Collections.Concurrent.ConcurrentDictionary<string,(string AccountId,string RootNamespaceId,string HomeNamespaceId)>(StringComparer.Ordinal);
             Host? host = null;
-            host = new Host(async (access,ct) => await Store.OpenAsync(root,access==Host.StoreAccess.FirstAdd,settings,ct,readOnly:access>=Host.StoreAccess.Read,snapshot:access==Host.StoreAccess.Snapshot), async (pair,store,scope,events,ct) => {
+            host = new Host(async (access,ct) => await Store.OpenAsync(root,access==StoreAccess.FirstAdd,settings,ct,readOnly:access>=StoreAccess.Read,snapshot:access==StoreAccess.Snapshot), async (pair,store,scope,events,ct) => {
                 if (!connections.Read(Volatile.Read(ref readRoot)).Contains(pair.ConnectionId,StringComparer.Ordinal))
                     throw new EngineRequestException(TextKey.AccountMissing,(TextArg.Account,pair.ConnectionId));
                 var bound = pair.Roots?.Dropbox;

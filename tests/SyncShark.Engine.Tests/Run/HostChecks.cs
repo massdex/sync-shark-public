@@ -9,13 +9,13 @@ public static class HostChecks
 {
     public static async Task RunAsync()
     {
-        var opens = new List<Host.StoreAccess>();
+        var opens = new List<StoreAccess>();
         var host = new Host((access,_) => {opens.Add(access);return Task.FromResult<IStore?>(null);},
             (_,_,_,_)=>throw new InvalidOperationException(),ItemChecks.Settings,new MemoryLogs(),TimeProvider.System,
             _=>Task.FromResult("connection"),(_,_)=>Task.CompletedTask);
         await host.StartAsync(default);
         await foreach(var _ in host.PairsAsync(default)) throw new InvalidDataException("Invented pair");
-        Check.Require(opens.Count>0 && !opens.Contains(Host.StoreAccess.FirstAdd),"Read-only command requested store creation");
+        Check.Require(opens.Count>0 && !opens.Contains(StoreAccess.FirstAdd),"Read-only command requested store creation");
         await host.PauseAsync(null,default); await host.ResumeAsync("pair",default);
         Check.Require(host.IsPaused("pair"),"Pair resume undid global pause");
         await host.PauseAsync("other",default); await host.ResumeAsync(null,default);
@@ -129,7 +129,7 @@ public static class HostChecks
         try
         {
             var settings=ItemChecks.Settings;
-            Host Composed(IStore? writer) => new(async (access,ct)=>access>=Host.StoreAccess.Read ? await Engine.Storage.Store.OpenAsync(root.FullName,false,settings,ct,readOnly:true,access==Host.StoreAccess.Snapshot) : writer,
+            Host Composed(IStore? writer) => new(async (access,ct)=>access>=StoreAccess.Read ? await Engine.Storage.Store.OpenAsync(root.FullName,false,settings,ct,readOnly:true,access==StoreAccess.Snapshot) : writer,
                 (_,_,_,_,_)=>Task.FromException<(ISide,ISide)>(new InvalidOperationException()),settings,new MemoryLogs(),TimeProvider.System,_=>Task.FromResult(""),(_,_)=>Task.CompletedTask);
             var image=Path.Combine(root.FullName,ResourceNames.EngineFolder,ResourceNames.DatabaseFile);
             Check.Require(await Composed(null).StatusAsync(null,default)==Text.Get(TextKey.NoPairsYet) && !File.Exists(image),"A cold read created or invented a store image");
@@ -186,8 +186,8 @@ public static class HostChecks
             var removed=0;
             var host=new Host(async (access,ct)=>
             {
-                if(access<Host.StoreAccess.Read) return writer;
-                var reader=await Engine.Storage.Store.OpenAsync(root.FullName,false,settings,ct,readOnly:true,access==Host.StoreAccess.Snapshot) ?? throw new InvalidDataException("No image");
+                if(access<StoreAccess.Read) return writer;
+                var reader=await Engine.Storage.Store.OpenAsync(root.FullName,false,settings,ct,readOnly:true,access==StoreAccess.Snapshot) ?? throw new InvalidDataException("No image");
                 // The writer commits the removal after Status read the configuration and before it reads the pair's Repair state.
                 return AutoSyncChecks.Observation.Wrap<IStore>((m,args)=>{
                     if(m.Name==nameof(IStore.RepairStateAsync) && Interlocked.Exchange(ref removed,1)==0 && writer.RemovePairAsync(pair.PairId,default).GetAwaiter().GetResult() is {} refused) throw new InvalidDataException($"Fixture removal refused: {refused}");
@@ -846,7 +846,7 @@ public static class HostChecks
         var local=new FakeSide(Side.Local){Root=(pair.Roots!.Local,null,pair.Drive,DriveType.Fixed)};var remote=new FakeSide(Side.Dropbox){Root=(null,pair.Roots.Dropbox,null,null)};
         var moved=pc with {Path="moved"};local.Seed(moved,[1]);remote.Seed(db,[1]);
         Func<PathScope>? live=null;
-        var host=new Host((access,_)=>Task.FromResult<IStore?>(access>=Host.StoreAccess.Read ? new Engine.Storage.Store(sql.Connection!.DataSource,true,ItemChecks.Settings) : store),(_,_,scope,_)=>{live=scope;return(local,remote);},ItemChecks.Settings,new MemoryLogs(),TimeProvider.System,_=>Task.FromResult(""),(_,_)=>Task.CompletedTask);
+        var host=new Host((access,_)=>Task.FromResult<IStore?>(access>=StoreAccess.Read ? new Engine.Storage.Store(sql.Connection!.DataSource,true,ItemChecks.Settings) : store),(_,_,scope,_)=>{live=scope;return(local,remote);},ItemChecks.Settings,new MemoryLogs(),TimeProvider.System,_=>Task.FromResult(""),(_,_)=>Task.CompletedTask);
         try
         {
             await host.PauseAsync(null,default);await host.StartAsync(default);

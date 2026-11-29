@@ -9,13 +9,11 @@ using Massdex.SyncShark.Engine.Planner;
 namespace Massdex.SyncShark.Engine.Run;
 
 /// <summary>Owns the store, pair membership and the lifetime of the pair runners.</summary>
-public sealed class Host(Func<Host.StoreAccess,CancellationToken,Task<IStore?>> openStore,
+public sealed class Host(Func<StoreAccess,CancellationToken,Task<IStore?>> openStore,
     Func<PairConfig,IStore,Func<PathScope>,Action<RunEvent>,(ISide Local,ISide Dropbox)> sides,
     EngineSettings settings, ILogFiles logs, TimeProvider clock, Func<CancellationToken,Task<string>> connect,
     Func<string,CancellationToken,Task> disconnect)
 {
-    /// <summary>How the one store composition opens the published image: the writer, the writer that may create it on first add, or a query's own read-only connection (Snapshot: every read at one committed state), which the query owns and disposes.</summary>
-    public enum StoreAccess { Writer, FirstAdd, Read, Snapshot }
     private readonly Func<PairConfig,IStore,Func<PathScope>,Action<RunEvent>,CancellationToken,Task<(ISide Local,ISide Dropbox)>> openSides =
         (pair,db,scope,events,_) => Task.FromResult(sides(pair,db,scope,events));
 

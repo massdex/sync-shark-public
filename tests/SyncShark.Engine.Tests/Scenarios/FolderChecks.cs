@@ -129,9 +129,9 @@ public static class FolderChecks
         try
         {
             var pair=ItemChecks.Pair();var local=new FakeSide(Side.Local){Root=(new(1,1,null),null,null,DriveType.Fixed)};var cloud=new FakeSide(Side.Dropbox){Root=(null,new("account","bound-namespace","home","root"),null,null)};
-            async Task<IStore?> Open(Host.StoreAccess access,CancellationToken ct)
+            async Task<IStore?> Open(StoreAccess access,CancellationToken ct)
             {
-                var create=access==Host.StoreAccess.FirstAdd; if(!File.Exists(path) && !create) return null;
+                var create=access==StoreAccess.FirstAdd; if(!File.Exists(path) && !create) return null;
                 if(create && !File.Exists(path))
                 {
                     creates++;
@@ -150,7 +150,7 @@ public static class FolderChecks
                     }
                     await new global::Massdex.SyncShark.Engine.Storage.StoreMove().CreateAsync(scratch,ct);
                 }
-                return new global::Massdex.SyncShark.Engine.Storage.Store(path,access>=Host.StoreAccess.Read,ItemChecks.Settings);
+                return new global::Massdex.SyncShark.Engine.Storage.Store(path,access>=StoreAccess.Read,ItemChecks.Settings);
             }
             Host Start()=>new(Open,(_,_,_,_)=>(local,cloud),ItemChecks.Settings,null!,TimeProvider.System,_=>throw new InvalidOperationException(),(_,_)=>throw new InvalidOperationException());
             host=Start();
