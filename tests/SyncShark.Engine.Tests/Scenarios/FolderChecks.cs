@@ -1040,24 +1040,9 @@ public static class FolderChecks
     }
 
     /// <summary>A first-run PC folder whose only file is bound to another Dropbox name (in sync there) is kept and synced: the folder is
-    /// created on Dropbox and the cross-mapped child's binding stays, rather than the folder being recycled with that file.</summary>
-    public static async Task A36CrossMappedBoundChildAsync()
-    {
-        var run = await DeletedFolderRunAsync(ItemChecks.Pair(), null, "item");
-        Seed(run.Pc, "item", 0, folder: true);
-        var pc = Seed(run.Pc, "item/c", 3);
-        Seed(run.Db, "other", 0, folder: true);
-        var db = Seed(run.Db, "other/c", 3);
-        await run.Store.CommitAsync(run.Pair.PairId, null, SyncedEntries.From(pc, db), null, null, default);
-        await RepairWithProofAsync(run);
-        Check.Require(Is(run.Pc, "item/c", false, 3) && run.Pc.History.All(v => v.Entry.Id != pc.Id), "The in-sync cross-mapped file was recycled with its first-run folder");
-        Check.Require(Is(run.Db, "other/c", false, 3), "The cross-mapped Dropbox copy did not stay in place");
-        Check.Require(Is(run.Db, "item", true) && !run.Db.Items.ContainsKey("item/c"), "The kept first-run folder was not created on Dropbox, or the cross-mapped child was copied beside it");
-        Check.Require(run.Store.Records.Values.Any(r => r.LocalPath == "item/c" && r.DropboxPath == "other/c" && r.LocalId == pc.Id && r.DropboxId == db.Id), "The cross-mapped child's binding was not kept");
-    }
-
-    /// <summary>The kept cross-mapped child is then rewritten in place (same id, size and stamp). The journal's dirty report reaches its
-    /// existing owner, intake, which hashes it and uploads to the mapped Dropbox name; Repair's equal-metadata skip is not on this path.</summary>
+    /// created on Dropbox and the cross-mapped child's binding stays, rather than the folder being recycled with that file. The kept child is
+    /// then rewritten in place (same id, size and stamp); the journal's dirty report reaches its existing owner, intake, which hashes it and
+    /// uploads to the mapped Dropbox name; Repair's equal-metadata skip is not on this path.</summary>
     public static async Task A36CrossMappedDirtyChildAsync()
     {
         var run = await DeletedFolderRunAsync(ItemChecks.Pair(), null, "item");
@@ -1068,6 +1053,10 @@ public static class FolderChecks
         await run.Store.CommitAsync(run.Pair.PairId, null, SyncedEntries.From(pc, db), null, null, default);
         await RepairWithProofAsync(run);
         Check.Require(run.Pc.Items.TryGetValue("item/c", out var kept) && kept.Entry == pc, "The cross-mapped child was recycled with its first-run folder");
+        Check.Require(Is(run.Pc, "item/c", false, 3) && run.Pc.History.All(v => v.Entry.Id != pc.Id), "The in-sync cross-mapped file was recycled with its first-run folder");
+        Check.Require(Is(run.Db, "other/c", false, 3), "The cross-mapped Dropbox copy did not stay in place");
+        Check.Require(Is(run.Db, "item", true) && !run.Db.Items.ContainsKey("item/c"), "The kept first-run folder was not created on Dropbox, or the cross-mapped child was copied beside it");
+        Check.Require(run.Store.Records.Values.Any(r => r.LocalPath == "item/c" && r.DropboxPath == "other/c" && r.LocalId == pc.Id && r.DropboxId == db.Id), "The cross-mapped child's binding was not kept");
         run.Pc.Items["item/c"] = (pc, new byte[] { 4 });
         await ItemSync.ApplyAsync(run.Pair, ItemChecks.Settings, _ => { }, run.Paths, new Change(Side.Local, ChangeKind.Changed, "item/c", null, pc.Id, pc, true, false),
             run.Pc, run.Db, run.Store, ItemChecks.Population(run.Pair, run.Paths, run.Pc, run.Db, run.Store), ItemChecks.Hop(run.Pair, run.Paths, run.Queue, run.Pc, run.Db, run.Store), default);

@@ -620,7 +620,6 @@ public static class CheckRegistry
             new("A36 ignored file only", Scenarios.FolderChecks.A36IgnoredFileOnlyAsync),
             new("A36 ignored folder with content", Scenarios.FolderChecks.A36IgnoredFolderWithContentAsync),
             new("A36 ordinary file in folder", Scenarios.FolderChecks.A36OrdinaryFileInFolderAsync),
-            new("A36 cross-mapped bound child", Scenarios.FolderChecks.A36CrossMappedBoundChildAsync),
             new("A36 cross-mapped dirty child", Scenarios.FolderChecks.A36CrossMappedDirtyChildAsync),
             new("A36 excluded child", Scenarios.FolderChecks.A36ExcludedChildAsync),
             new("A36 nested root child", Scenarios.FolderChecks.A36NestedRootChildAsync),
