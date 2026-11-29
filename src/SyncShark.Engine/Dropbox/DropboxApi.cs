@@ -28,6 +28,7 @@ public sealed class DropboxApi
     private readonly ConcurrentDictionary<string, DropboxApi>? _accounts; // process host only: one root per verified AccountId
     private readonly Func<string, RateLimit>? _accountLimiter;            // process host only: builds an account root's limiter
     private readonly string? _limiterStateRoot;                           // process host only: where each account's reached level is saved
+    private readonly int _initialLimiterLevel;                            // process host only: an unreadable record's fallback, as for a first run
     private long? _busyStarted;
     private long _busyFloorReceipt;
     private TimeSpan _busyDuration;
@@ -63,6 +64,7 @@ public sealed class DropboxApi
         ArgumentNullException.ThrowIfNull(events);
         _accounts = new(StringComparer.Ordinal);
         _limiterStateRoot = limiterStateRoot;
+        _initialLimiterLevel = settings.InitialLimiterLevel;
         _accountLimiter = accountId => new RateLimit(
             limiterStateRoot is null ? settings.InitialLimiterLevel : Connections.ReadLimiterLevel(limiterStateRoot, accountId) ?? settings.InitialLimiterLevel,
             settings.Backoff, events);
@@ -106,7 +108,7 @@ public sealed class DropboxApi
         Exception? first = null;
         foreach (var (accountId, account) in _accounts)
         {
-            try { Connections.SaveLimiterLevel(root, accountId, account._limiter.Value.Level); }
+            try { Connections.SaveLimiterLevel(root, accountId, account._limiter.Value.Level, _initialLimiterLevel); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { first ??= error; }
         }
         return first;

@@ -63,8 +63,8 @@ public static class Program
             }
             catch (Exception e) when (e is not OperationCanceledException) { startupMessage=e.Message; refused=true; }
             if (startupMessage != null) host.SetStartupMessage(startupMessage,refused);   // Status carries it; a console write here could block startup
-            Exception? saveFailure = null; // reported only after the claim is released: a blocked stderr must not hold the pipe
-            var serving = server.ServeAsync(host, (failures,ct) => settings.Backoff.WaitAsync(settings.Backoff.RetryDelay(failures),clock,ct), lifetime.Token, () => saveFailure = accounts.SaveLimiterLevels());
+            // A save failure is not reported on the exit path: a blocked stderr after the claim must never stall process exit for a later host.
+            var serving = server.ServeAsync(host, (failures,ct) => settings.Backoff.WaitAsync(settings.Backoff.RetryDelay(failures),clock,ct), lifetime.Token, () => { accounts.SaveLimiterLevels(); });
             HostServer.Ready(args);
             try {
                 if (refused) { await serving; return 1; }
@@ -72,7 +72,7 @@ public static class Program
                 if (await Task.WhenAny(startup, serving) == serving) { lifetime.Cancel(); await serving; }
                 await startup;
                 await serving;
-            } finally { await lifetime.CancelAsync(); await serving; if (saveFailure != null) Console.Error.WriteLine(saveFailure.Message); }
+            } finally { await lifetime.CancelAsync(); await serving; }
             return 0;
 
         } catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return 0; }

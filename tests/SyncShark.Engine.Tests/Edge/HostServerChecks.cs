@@ -75,21 +75,23 @@ public static class HostServerChecks
         await DrainedBeforeReleaseAsync();
     }
 
-    /// <summary>The host's drained callback (the limiter save) runs while this process still holds the pipe name, so a successor
-    /// cannot claim and bind an account before it ends.</summary>
+    /// <summary>The host's drained callback (the limiter save) runs after the host has drained its transfers and while this
+    /// process still holds the pipe name, so a successor cannot claim and bind an account before it ends.</summary>
     private static async Task DrainedBeforeReleaseAsync()
     {
         var saving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var saved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var drained = false;
         var host = new global::Massdex.SyncShark.Engine.Run.Host((_, _) => Task.FromResult<IStore?>(null), (_, _, _, _) => throw new InvalidOperationException(),
             Scenarios.ItemChecks.Settings, new Run.HostChecks.MemoryLogs(), TimeProvider.System, _ => Task.FromResult(""), (_, _) => Task.CompletedTask);
         using var stop = new CancellationTokenSource();
         using (var server = new HostServer())
         {
             await ClaimAsync(server, "Drain fixture could not claim the pipe");
-            var serving = server.ServeAsync(host, (_, t) => Task.Delay(Bound, t), stop.Token, () => { saving.SetResult(); saved.Task.Wait(Bound); });
+            var serving = server.ServeAsync(host, (_, t) => Task.Delay(Bound, t), stop.Token, () => { drained = host.Stopping.IsCancellationRequested; saving.SetResult(); saved.Task.Wait(Bound); });
             await CancelAsync(stop);
             await Within(saving.Task, "The drained callback did not run at shutdown");
+            Check.Require(drained, "The drained callback ran before the host had drained its transfers");
             using (var contender = new HostServer())
                 Check.Require(await Refused(contender), "A successor claimed the pipe before the drained callback ended");
             saved.SetResult();

@@ -43,14 +43,15 @@ public sealed class Connections
         return ParseLimiterLevel(ReadLevelText(LimiterLevelPath(stateRoot, accountId)));
     }
 
-    /// <summary>Save a bound account's reached limiter level when it differs from the stored value: one small text file,
-    /// written only on a change, through the same staged publication as the connection list, so a failed save leaves the
-    /// previous record in place.</summary>
-    public static void SaveLimiterLevel(string stateRoot, string accountId, int level)
+    /// <summary>Save a bound account's reached limiter level when it differs from the stored value, a missing or invalid
+    /// record standing for the first-run level: one small text file, written only on a change, through the same staged
+    /// publication as the connection list, so a failed save leaves the previous record in place.</summary>
+    public static void SaveLimiterLevel(string stateRoot, string accountId, int level, int fallbackLevel)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(stateRoot, nameof(stateRoot));
         var path = LimiterLevelPath(stateRoot, accountId);
-        if (ParseLimiterLevel(ReadLevelText(path)) == level) return;
+        // A missing or invalid record stands for the first-run level, so an idle account at that level writes nothing.
+        if ((ParseLimiterLevel(ReadLevelText(path)) ?? fallbackLevel) == level) return;
         if (!Publish(path, output => output.Write(Encoding.ASCII.GetBytes(LevelRecord(level))), overwrite: true)) throw new IOException();
     }
 

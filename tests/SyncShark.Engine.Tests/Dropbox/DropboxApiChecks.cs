@@ -735,6 +735,11 @@ public static class DropboxApiChecks
 
             // Run 1: one completed download grows acct-a 1 -> 2; the clean drain saves the reached level.
             var first = Host();
+            // A freshly bound account still at the first-run level, with no transfer, must write nothing at the clean drain.
+            first.CreateAccountScope("acct-idle", _ => ValueTask.FromResult<string?>("i"), "root-i");
+            var stateDir = Path.Combine(root, "state");
+            Check.Require(first.SaveLimiterLevels() is null && !(Directory.Exists(stateDir) && Directory.EnumerateFiles(stateDir, "limiter-*.level").Any()),
+                "an idle first-run account wrote a level record");
             await using (var complete = await first.CreateAccountScope("acct-a", _ => ValueTask.FromResult<string?>("a"), "root-a")
                 .DownloadAsync("files/download", "{}", default))
                 await complete.CopyToAsync(Stream.Null);
