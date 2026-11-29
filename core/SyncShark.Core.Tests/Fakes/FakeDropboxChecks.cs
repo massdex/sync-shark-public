@@ -11,6 +11,7 @@ internal static class FakeDropboxChecks
         await TreeAndHistory();
         await ListingAndMoves();
         await WriteFaults();
+        await LostCheckpoint();
         await Limits();
     }
 
@@ -49,7 +50,7 @@ internal static class FakeDropboxChecks
     {
         var db = new FakeDropbox(TimeProvider.System) { MoveFileLimit = 1 };
         db.User.Create("/Root/A", [1]); db.User.Create("/Root/B", [2]);
-        db.Faults.Add(new(nameof(db.ListAsync), 1, 1, FaultKind.ListingFailed));
+        db.Faults.Add(new(nameof(db.ListAsync), 0, 1, FaultKind.ListingFailed));
         await using (var pages = db.ListAsync("/root", false, Ct).GetAsyncEnumerator())
         {
             Check.Require(await pages.MoveNextAsync() && pages.Current.HasMore, "Listing failed before its first page");
@@ -106,6 +107,22 @@ internal static class FakeDropboxChecks
             var batch = await db.UploadAsync([Upload("/One", 4), Upload("/Two", 5)], Ct);
             Check.Require(batch[0].Outcome == Outcome.Done && batch[1].Outcome == Outcome.Changed && (await db.ReadOneAsync("/Two", Ct)).Facts != null, "Racing user edit was not retained");
         }
+    }
+
+    private static async Task LostCheckpoint()
+    {
+        var db = new FakeDropbox(TimeProvider.System);
+        var old = db.User.Create("/A", [1]);
+        var key = new Fault(nameof(db.MoveAsync), 0, 1, FaultKind.LostAfterWrite);
+        db.Faults.Add(key);
+        using var stop = new CancellationTokenSource();
+        db.AfterLostWrite = fired =>
+        {
+            Check.Require(fired == key, "Wrong crash checkpoint");
+            db.User.Create("/A", [2]); stop.Cancel();
+        };
+        await Throws<OperationCanceledException>(() => db.MoveAsync([new("/A", "/B"), new("/A", "/C")], stop.Token));
+        Check.Require((await db.ReadOneAsync("/B", Ct)).Facts == old && (await db.ReadOneAsync("/A", Ct)).Facts?.Id != old.Id && (await db.ReadOneAsync("/C", Ct)).Facts == null, "Lost reply checkpoint did not isolate batch prefix");
     }
 
     private sealed class Clock : TimeProvider

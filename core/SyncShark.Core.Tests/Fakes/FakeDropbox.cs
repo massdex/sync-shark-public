@@ -25,6 +25,8 @@ public sealed class FakeDropbox(TimeProvider clock) : IRemoteReader, IRemoteWrit
     public int PageSize { get; init; } = 1;
     public int MoveFileLimit { get; init; } = 10_000; // Dropbox move_batch_v2 too_many_files limit.
     public TimeSpan RetryAfter { get; init; } = TimeSpan.FromSeconds(1);
+    /// <summary>Runs after an uncertain write took effect, before its reply or the next member.</summary>
+    public Action<Fault>? AfterLostWrite { get; set; }
     public Action<string>? RacingEdit { get; set; }
     private DateTimeOffset Now => clock.GetUtcNow() + ServerOffset;
     private static TaskCompletionSource NewPulse() => new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -148,17 +150,18 @@ public sealed class FakeDropbox(TimeProvider clock) : IRemoteReader, IRemoteWrit
         if (kind == FaultKind.NamespaceBusy) writesReady = until; else accountReady = until;
         return new(Outcome.Transient, null, nameof(TextKey.DropboxRefused) + "\t" + (kind == FaultKind.NamespaceBusy ? "too_many_write_operations" : "too_many_requests"), RetryAfter);
     }
-    private async Task ReadFault(string call, int index, int occurrence, CancellationToken ct)
+    private async Task<bool> ReadFault(string call, int index, int occurrence, CancellationToken ct)
     {
         await Ready(false, ct);
         switch (Faults.Take(call, index, occurrence))
         {
-            case null: return;
+            case null: return false;
             case FaultKind.RateLimited:
                 lock (tree) Limit(FaultKind.RateLimited);
-                await Ready(false, ct); return;
+                await Ready(false, ct); return false;
             case FaultKind.CursorReset: throw new ListingCursorResetException(new IOException("reset"));
-            case FaultKind.ListingFailed: throw new InventoryIncompleteException("Listing interrupted", null);
+            case FaultKind.ListingFailed when call == nameof(ListAsync): return true;
+            case FaultKind.LostBeforeWrite when call == nameof(DownloadAsync): throw new IOException("Download interrupted");
             default: throw new InvalidOperationException(call);
         }
     }
@@ -197,7 +200,7 @@ public sealed class FakeDropbox(TimeProvider clock) : IRemoteReader, IRemoteWrit
     {
         string root = PathOf(remotePath), call = nameof(ListAsync);
         int occurrence = Faults.Begin(call);
-        await ReadFault(call, 0, occurrence, ct);
+        bool interrupted = await ReadFault(call, 0, occurrence, ct);
         RemoteSeen[] snapshot; string cursor;
         lock (tree)
         {
@@ -210,11 +213,12 @@ public sealed class FakeDropbox(TimeProvider clock) : IRemoteReader, IRemoteWrit
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(PageSize);
         for (int at = 0, page = 0; ; page++)
         {
-            if (page != 0) await ReadFault(call, page, occurrence, ct);
+            if (page != 0) interrupted = await ReadFault(call, page, occurrence, ct);
             int count = Math.Min(PageSize, snapshot.Length - at);
             var rows = snapshot[at..(at + count)]; at += count;
             bool more = at < snapshot.Length;
-            yield return new(rows, cursor, more);
+            yield return new(rows, cursor, more || interrupted);
+            if (interrupted) throw new InventoryIncompleteException("Listing interrupted", null);
             if (!more) yield break;
         }
     }
@@ -271,7 +275,13 @@ public sealed class FakeDropbox(TimeProvider clock) : IRemoteReader, IRemoteWrit
                 if (fault is not (null or FaultKind.LostAfterWrite)) throw new InvalidOperationException(call);
             }
             var result = await apply(item, fault, ct);
-            results[i] = result.Outcome == Outcome.Done && fault == FaultKind.LostAfterWrite ? Lost : result;
+            if (result.Outcome == Outcome.Done && fault == FaultKind.LostAfterWrite)
+            {
+                AfterLostWrite?.Invoke(new(call, i, occurrence, fault.Value));
+                ct.ThrowIfCancellationRequested();
+                result = Lost;
+            }
+            results[i] = result;
         }
         return results;
     }
