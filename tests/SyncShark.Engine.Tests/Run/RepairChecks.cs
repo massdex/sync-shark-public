@@ -61,6 +61,7 @@ public static class RepairChecks
         var folder=ItemChecks.File(Side.Local,"M",0,"M",true);
         var pair=ItemChecks.Pair() with {Roots=ItemChecks.SavedRoots};
         using var store=new InMemoryStateStore(); await store.SavePairAsync(pair,ct);
+        await store.FinishRepairAsync(pair.PairId,(0,await store.OweRepairAsync(pair.PairId,Side.Dropbox,"requested",ct)),"{}",ct);
         var stale=new PathScope(pair,[pair],DriveType.Fixed);
         var kept=pair with {Exclusions=[new(Side.Local,"M/f",true)]}; var keptScope=new PathScope(kept,[kept],DriveType.Fixed);
         var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox);
@@ -85,6 +86,8 @@ public static class RepairChecks
             yield return new Listed("M/g",ItemChecks.File(Side.Local,"M/g",2,"g"));
         }
     }
+    private static string VisitState(VisitFixture f,Task held) =>
+        $"held={held.Status} begin={f.Store.Requests[nameof(IStore.BeginScan)]} recover={f.Pc.Requests[nameof(ISide.RecoverAsync)]} readId={f.Pc.Requests[nameof(ISide.ReadByIdAsync)]} publish={f.Db.Requests[nameof(ISide.PublishAsync)]} notices=[{string.Join("|",f.Store.OpenNotices.Select(n=>$"{n.Kind}:{n.Cause}:{n.Path}"))}]";
     // Repair's own unfinished-job visit (caughtUp:false) must pass the live scope to RepairRun.Populate.
     public static Task RepairPopulationVisitAsync() => AutoSyncChecks.WithinDeadline(ct => WithVisitAsync(async (f,ct)=>
     {
@@ -92,20 +95,22 @@ public static class RepairChecks
         f.Queue.Unfinished!.CoversThrough=_=>true;
         await f.ArmAsync(ct);
         var held=f.HoldAsync(ct);
-        await Repair.RunAsync(f.Pair,ItemChecks.Settings,_=>{},f.Stale,f.Queue,f.ObservedPc,f.Db,f.Store,new Scope("other","other"),null,ct,caughtUp:false);
-        await held;
+        try { await Repair.RunAsync(f.Pair,ItemChecks.Settings,_=>{},f.Stale,f.Queue,f.ObservedPc,f.Db,f.Store,new Scope("other","other"),null,ct,caughtUp:false).WaitAsync(TimeSpan.FromSeconds(10),ct); }
+        catch(TimeoutException) { throw new InvalidDataException("Repair did not return within its visit deadline"); }
+        Check.Require(await f.Store.ArmedAsync(f.Pair.PairId,default)==null,"The Repair visit did not settle the armed folder note: "+VisitState(f,held));
         Check.Require(f.Db.Items.TryGetValue("M/g",out var sibling) && sibling.Bytes.SequenceEqual(new byte[]{2}) && !f.Db.Items.ContainsKey("M/f"),
-            "Repair's unfinished-job visit used the start scope: the kept child was copied or its sibling was not");
+            "Repair's unfinished-job visit used the start scope: the kept child was copied or its sibling was not. "+VisitState(f,held));
     },ct));
     // The PairRunner boot visit must pass the live scope to its population lambda.
     public static Task BootPopulationVisitAsync() => AutoSyncChecks.WithinDeadline(ct => WithVisitAsync(async (f,ct)=>
     {
         await f.ArmAsync(ct);
         var held=f.HoldAsync(ct);
-        await new PairRunner().CatchUpAsync(f.Pair,(new JournalPosition(7,31),"opaque"),ItemChecks.Settings,_=>{},f.Stale,f.Queue,f.ObservedPc,f.Db,f.Store,static()=>{},ct);
-        await held;
+        try { await new PairRunner().CatchUpAsync(f.Pair,(new JournalPosition(7,31),"opaque"),ItemChecks.Settings,_=>{},f.Stale,f.Queue,f.ObservedPc,f.Db,f.Store,static()=>{},ct).WaitAsync(TimeSpan.FromSeconds(10),ct); }
+        catch(TimeoutException) { throw new InvalidDataException("The boot visit did not return within its deadline"); }
+        Check.Require(await f.Store.ArmedAsync(f.Pair.PairId,default)==null,"The boot visit did not settle the armed folder note: "+VisitState(f,held));
         Check.Require(f.Db.Items.TryGetValue("M/g",out var sibling) && sibling.Bytes.SequenceEqual(new byte[]{2}) && !f.Db.Items.ContainsKey("M/f"),
-            "The boot visit used the start scope: the kept child was copied or its sibling was not");
+            "The boot visit used the start scope: the kept child was copied or its sibling was not. "+VisitState(f,held));
     },ct));
 
     // A non-receipt consumer still joins its whole listing before any effect, so a fault keeps the folder unpublished.
