@@ -14,6 +14,7 @@
   "StoragePageSize": 100,
   "StoreBatchRows": 20000,
   "DropboxConnectAllowanceSeconds": 20,
+  "HostPipeConnectTimeoutMilliseconds": 300,
   "TokenRefreshMarginMinutes": 5,
   "RecycleBinTrimDays": 30
 }

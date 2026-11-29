@@ -54,6 +54,7 @@ public static class SettingsParser
             LogReadBufferBytes = ReadInt(root,nameof(EngineSettings.LogReadBufferBytes)),
             JournalPageBufferBytes = ReadInt(root,nameof(EngineSettings.JournalPageBufferBytes)),
             DropboxConnectAllowanceSeconds = ReadInt(root,nameof(EngineSettings.DropboxConnectAllowanceSeconds)),
+            HostPipeConnectTimeoutMilliseconds = ReadInt(root,nameof(EngineSettings.HostPipeConnectTimeoutMilliseconds)),
             TokenRefreshMarginMinutes = ReadInt(root,nameof(EngineSettings.TokenRefreshMarginMinutes)),
             RecycleBinTrimDays = ReadInt(root,nameof(EngineSettings.RecycleBinTrimDays))
         };

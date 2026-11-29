@@ -64,6 +64,8 @@ public sealed record EngineSettings(string CaseRenameSuffix,
     public int JournalPageBufferBytes { get; init; }
     /// <summary>Time allowed to open a Dropbox connection, not a read or transfer limit. Source: dropbox-sdk-java HttpRequestor.DEFAULT_CONNECT_TIMEOUT_MILLIS, 20 s.</summary>
     public int DropboxConnectAllowanceSeconds { get; init; }
+    /// <summary>Time allowed for the incumbent host probe and a client command to open the local pipe, not a read or transfer limit. Source: the original local connection window, retained by e563a0e39.</summary>
+    public int HostPipeConnectTimeoutMilliseconds { get; init; }
     /// <summary>How long before expiry an access token is refreshed. Source: the documented policy of both official Dropbox SDKs, 5 minutes (https://github.com/dropbox/dropbox-sdk-java/blob/03eb97984df6/core/src/main/java/com/dropbox/core/oauth/DbxCredential.java#L42-L45; https://github.com/dropbox/dropbox-sdk-python/blob/a8abfc98d76a/dropbox/dropbox_client.py#L52); an SDK policy, not a service contract or a runtime measurement.</summary>
     public int TokenRefreshMarginMinutes { get; init; }
     /// <summary>Age by creation time after which items in a removable drive's root Recycle Bin folder are deleted at host start. Source: the trim rule first implemented by 1a3ae9c9d (RecycleBin.TrimAsync).</summary>
