@@ -323,11 +323,16 @@ public static class RecycleBinChecks
         var culture=System.Globalization.CultureInfo.InvariantCulture;
         var bin=(RecycleBin)Activator.CreateInstance(typeof(RecycleBin),System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance,
             null,[(Func<Task<bool>>)(()=>Task.FromResult(true)),null],null)!;
-        RemovalSelection Tagged(string name,byte[] data)
+        // A tagged file cannot be reopened normally, so the post-selection size change is written through the handle that tags it.
+        RemovalSelection Tagged(string name,byte[] data,byte[]? grow=null)
         {
-            var full=Path.Combine(volume,name); File.WriteAllBytes(full,data);
-            using(var handle=File.OpenHandle(full,FileMode.Open,FileAccess.ReadWrite,FileShare.None)) PlaceholdersChecks.Tag(handle);
-            var stamp=File.GetLastWriteTimeUtc(full); var id=new byte[24];
+            var full=Path.Combine(volume,name); File.WriteAllBytes(full,data); DateTimeOffset stamp=default;
+            using(var handle=File.OpenHandle(full,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+            {
+                PlaceholdersChecks.Tag(handle); stamp=File.GetLastWriteTimeUtc(full);
+                if(grow is not null) RandomAccess.Write(handle,grow,data.Length);
+            }
+            var id=new byte[24];
             using(var handle=OpenMetadata(full,0x80,FileShare.ReadWrite|FileShare.Delete,IntPtr.Zero,3,0x00300000,IntPtr.Zero))
                 Check.Require(GetFileInformationByHandleEx(handle,18,id,24),"metadata-only fixture identity unavailable");
             var entry=new Entry(name,false,data.Length,stamp,BitConverter.ToInt64(id,8).ToString(culture),"","",nameof(TextKey.SkipSpecial));
@@ -337,8 +342,7 @@ public static class RecycleBinChecks
         var result=await bin.RemoveAsync(volume,DriveType.Removable,kept.Proof.Expected,kept,default);
         Check.Require(result.Outcome==RemovalOutcome.Removed && !File.Exists(Path.Combine(volume,"tagged.txt")) &&
             File.Exists(Path.Combine(volume,ResourceNames.RootBinFolder,"tagged.txt")),"metadata-only tagged file was not recycled");
-        var changed=Tagged("changed.txt",[5,8]);
-        File.WriteAllBytes(Path.Combine(volume,"changed.txt"),[5,8,9]);
+        var changed=Tagged("changed.txt",[5,8],grow:[9]);
         try { await bin.RemoveAsync(volume,DriveType.Removable,changed.Proof.Expected,changed,default); throw new InvalidDataException("changed metadata-only file was recycled"); }
         catch(ChangedUnderneathException) { }
         Check.Require(File.Exists(Path.Combine(volume,"changed.txt")),"changed metadata-only file was not preserved");
