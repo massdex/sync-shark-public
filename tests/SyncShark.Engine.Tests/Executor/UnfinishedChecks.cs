@@ -157,7 +157,7 @@ public static class UnfinishedChecks
     {
         var pair=FolderDeleteChecks.BoundPair();using var store=new TestDoubles.InMemoryStateStore();var pc=new TestDoubles.FakeSide(Side.Local);var db=new TestDoubles.FakeSide(Side.Dropbox);
         var folder=ItemChecks.File(Side.Local,"f",0,"folder",true);var victim=new RemovalSelection(new(folder,TestDoubles.FakeSide.Volume,null),null);await store.ArmAsync(pair.PairId,victim,null,default);
-        var paths=new PathScope(pair,[pair],DriveType.Fixed);var owner=new Unfinished{CoversThrough=_=>false};
+        var paths=new PathScope(pair,[pair],DriveType.Fixed);var owner=new Unfinished{AcquiredThrough=_=>true};
         if(owned)
         {
             pc.Seed(folder,[]);using var lease=await new ItemLocks().AcquireAsync([(Side.Local,ItemLocks.Physical(pair,Side.Local,folder.Path),false)],default);
@@ -167,7 +167,10 @@ public static class UnfinishedChecks
         else
         {
             pc.History.Add((folder,[]));var child=PathNames.Child(folder.Path,"child");await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.WaitItemRetry,child,new([new(Side.Local,child,"child")],Side.Local),DateTimeOffset.UtcNow,false),default);
-            var reviewed=store.OpenNotices.Single();await owner.CheckAsync(pair,ItemChecks.Settings,_=>{},paths,null,pc,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,reviewed);
+            var reviewed=store.OpenNotices.Single();
+            // An id-only held child keeps the attempt unfinished, so the tail must end the note with the folder warning.
+            var pathless=new Change(Side.Local,ChangeKind.Changed,null,null,"child",null,true,false){AffectedPath=folder.Path};
+            await owner.CheckAsync(pair,ItemChecks.Settings,_=>{},paths,null,pc,db,store,_=>[pathless],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default,reviewed);
             Check.Require(await store.ArmedAsync(pair.PairId,default)==null && RecycleUnchecked(store,folder.Path,folder.Id) && store.OpenNotices.Contains(reviewed),"Unrelated reviewed notice suppressed the victim notice");
         }
     }
