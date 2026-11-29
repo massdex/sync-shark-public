@@ -15,26 +15,20 @@ public sealed class PairRunner
     {
         queue.Unfinished = Unfinished;
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        await Following(AutoSync.RunAsync(pair, settings, events, paths, queue, local, dropbox, store, lifetime.Token,JournalReplay),lifetime,pair,settings,events,paths,queue,local,dropbox,store).ConfigureAwait(false);
+        var read=AutoSync.RunAsync(pair, settings, events, paths, queue, local, dropbox, store, lifetime.Token,JournalReplay);
+        Attend(pair,settings,events,paths,queue,local,dropbox,store,lifetime);
+        await Following(read,lifetime).ConfigureAwait(false);
     }
 
-    // The attempt follows parked clash lookups while its reader runs: the reader's end cancels the follow, and a follow fault ends the attempt.
-    private async Task Following(Task read,CancellationTokenSource lifetime,PairConfig pair,EngineSettings settings,Action<RunEvent> events,PathScope paths,WorkQueue queue,ISide local,ISide dropbox,IStore store)
+    // The attempt owns the job work parked while its reader runs: the reader's end cancels and joins it, and a follow's fault ends the attempt.
+    private void Attend(PairConfig pair,EngineSettings settings,Action<RunEvent> events,PathScope paths,WorkQueue queue,ISide local,ISide dropbox,IStore store,CancellationTokenSource lifetime) =>
+        Unfinished.Attend(new(pair,settings,events,queue.CurrentScope(paths),local,dropbox,store,queue.Held,
+            (scope,side,folder,token)=>AutoSync.PopulateAsync(pair,settings,events,paths,scope,side,folder,local,dropbox,store,token),
+            (binding,before,after,token)=>Repair.RunAsync(pair,settings,events,paths,queue,local,dropbox,store,null,(binding,before,after),token),lifetime.Token,AutoSync.JobRefused(settings,events),false,null),lifetime);
+    private async Task Following(Task read,CancellationTokenSource lifetime)
     {
-        var follow=Follow();
         try {await read.ConfigureAwait(false);}
-        finally {lifetime.Cancel(); await follow.ConfigureAwait(false);}
-        async Task Follow()
-        {
-            try
-            {
-                await Unfinished.SettleLookupsAsync(pair,settings,events,queue.CurrentScope(paths),local,dropbox,store,queue.Held,
-                    (scope,side,folder,token)=>AutoSync.PopulateAsync(pair,settings,events,paths,scope,side,folder,local,dropbox,store,token),
-                    (binding,before,after,token)=>Repair.RunAsync(pair,settings,events,paths,queue,local,dropbox,store,null,(binding,before,after),token),lifetime.Token,AutoSync.JobRefused(settings,events)).ConfigureAwait(false);
-            }
-            catch(OperationCanceledException) when(lifetime.IsCancellationRequested) { }
-            catch {lifetime.Cancel(); throw;}
-        }
+        finally {lifetime.Cancel(); await Unfinished.LeaveAsync().ConfigureAwait(false);}
     }
 
     /// <summary>A changed drive outranks a root refusal; the one verdict for one observation.</summary>
@@ -91,15 +85,16 @@ public sealed class PairRunner
                 (binding,before,after,token)=>Repair.RunAsync(pair,settings,events,paths,queue,local,dropbox,store,null,(binding,before,after),token),visit.Token,refused:AutoSync.JobRefused(settings,events));
             ct.ThrowIfCancellationRequested(); if(Decide(null)) attempted(); else lock(gate) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first!).Throw();
         }
+        Attend(pair,settings,events,paths,queue,local,dropbox,store,lifetime);
         try {await Notify().ConfigureAwait(false);}
         catch(Exception visitError)
         {
             if(!(visitError is OperationCanceledException && visit.IsCancellationRequested)) Decide(visitError); // a cancellation is ours only when our token was cancelled
             // A failed boot visit must not leave the continuous reader running during the Host retry.
-            lifetime.Cancel();try {await read.ConfigureAwait(false);} catch { /* Propagate the boot failure. */ }
+            lifetime.Cancel();try {await Following(read,lifetime).ConfigureAwait(false);} catch { /* Propagate the boot failure. */ }
             lock(gate) if(first!=null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw();
             throw;
         }
-        await Following(read,lifetime,pair,settings,events,paths,queue,local,dropbox,store).ConfigureAwait(false); // the finite boot visit returned; its attempt follows what it parked
+        await Following(read,lifetime).ConfigureAwait(false); // the finite boot visit returned; its attempt keeps custody of what it parked
     }
 }

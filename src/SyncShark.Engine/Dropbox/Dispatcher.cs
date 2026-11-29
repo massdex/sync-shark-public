@@ -286,15 +286,10 @@ public sealed class Dispatcher
     public async Task<JobReply.Terminal> ResolveCreateClashAsync(PairConfig pair, JobMember member, JobReply.Terminal reply, CancellationToken ct)
     {
         if (member.ExclusiveCreate || reply.Members.Count != 1 || reply.Members[0] is not (null, TextKey.ClashNameTaken, FailureDisposition.Permanent)) return reply;
-        try
-        {
-            var existing = await new DropboxListing().ReadOneAsync(api ?? throw new InvalidOperationException(), pair, member.Path, ct).ConfigureAwait(false);
-            return existing is {IsFolder:true} && !string.IsNullOrWhiteSpace(existing.Id) && PathNames.Same(existing.Path, member.Path)
-                ? new JobReply.Terminal([(existing, null, null)]) : reply;
-        }
-        catch (Exception error) when (error is not (OperationCanceledException or NotImplementedException or
-            ItemFailedException { Disposition: FailureDisposition.TemporaryNoEffect }))
-        { return UnusableReceipt(error); }
+        // A failed occupant read is the caller's failed observation, never an outcome of the create, whose clash stands.
+        var existing = await new DropboxListing().ReadOneAsync(api ?? throw new InvalidOperationException(), pair, member.Path, ct).ConfigureAwait(false);
+        return existing is {IsFolder:true} && !string.IsNullOrWhiteSpace(existing.Id) && PathNames.Same(existing.Path, member.Path)
+            ? new JobReply.Terminal([(existing, null, null)]) : reply;
     }
 
     private async Task SettleAsync(PairConfig? pair, Pending item, string route,

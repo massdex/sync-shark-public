@@ -73,18 +73,22 @@ public static class UnfinishedChecks
         Check.Require(original && lookups==1,"Deferred ensure did not preserve the selected lookup wait");Check.Require(goodLookups==1,"Deferred ensure blocked a good neighbour before its wait expired");clock.Advance(delay);await Visit();
         Check.Require(goodLookups==1 && lookups==2 && db.Requests[nameof(ISide.ReadJobAsync)]==1 && db.Mutations.Count==0 && db.Requests[nameof(ISide.EnsureFolderAsync)]==0 && db.Requests[nameof(ISide.CreateFolderExclusiveAsync)]==0,"A settled ensure neighbour, mutation or job poll was replayed");await foreach(var _ in store.JobsAsync(pair.PairId,default))throw new InvalidDataException("Resolved ensure still owns its job");
     }
-    // On a quiet pair the attempt follows the boot visit's parked clash lookup to settlement, across a stated wait; Stop never waits for it.
+    // The running attempt keeps custody of a parked clash lookup, whoever parked it, and follows it to settlement on a quiet pair: across
+    // repeated stated waits with one timer at a time, through the ordinary comparison when another item holds the name, and to the attempt's
+    // own failure on a failed read. The attempt's end cancels the lookup's own token. "install" runs first: it fails at once without custody.
     public static Task ParkedEnsureFollowedAsync() => Run.AutoSyncChecks.WithinDeadline(async ct=>
     {
-        foreach(var arm in new[]{"found","wait","file","stop"})
+        foreach(var arm in new[]{"install","file","found","wait","error","stop"})
         {
             var pair=FolderDeleteChecks.BoundPair();using var memory=new TestDoubles.InMemoryStateStore();await memory.SavePairAsync(pair,ct);
-            var pc=new TestDoubles.FakeSide(Side.Local);var db=new TestDoubles.FakeSide(Side.Dropbox);
+            var pc=new TestDoubles.FakeSide(Side.Local);var db=new TestDoubles.FakeSide(Side.Dropbox);var paths=new PathScope(pair,[pair],DriveType.Fixed);
             var clock=new TestDoubles.FakeTimeProvider(DateTimeOffset.UnixEpoch);var settings=ItemChecks.Settings with {Clock=clock};var delay=TimeSpan.FromSeconds(7);
-            var job=new AcceptedJob(pair.PairId,"files/create_folder_batch",arm,[new(null,"taken",null)]);await memory.SaveJobAsync(job,ct);
+            var job=new AcceptedJob(pair.PairId,"files/create_folder_batch",arm,[new(null,"taken",null)]);if(arm!="install") await memory.SaveJobAsync(job,ct);
             var clash=new JobReply.Terminal([(null,TextKey.ClashNameTaken,FailureDisposition.Permanent)]);db.JobReplies[job.JobId]=new([clash]);
             var folder=new JobReply.Terminal([(ItemChecks.File(Side.Dropbox,"taken",0,"taken-id",true),null,null)]);
-            var held=new TaskCompletionSource<JobReply.Terminal>(TaskCreationOptions.RunContinuationsAsynchronously);int lookups=0; // the held lookup ignores its token, like a reply that never finishes
+            var held=new TaskCompletionSource<JobReply.Terminal>(TaskCreationOptions.RunContinuationsAsynchronously);int lookups=0;CancellationToken lookup=default; // the held lookup ignores its token, like a reply that never finishes
+            ItemFailedException Refusal()=>new("taken",TextKey.FailChanged,null){Disposition=FailureDisposition.TemporaryNoEffect,ProviderWait=delay,ProviderWaitStarted=clock.GetTimestamp()};
+            Task<JobReply.Terminal> Lookup(CancellationToken t){lookup=t;return ++lookups switch{1=>held.Task,2 when arm=="wait"=>Task.FromException<JobReply.Terminal>(Refusal()),_=>Task.FromResult(folder)};}
             var settled=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             async Task Settle(AcceptedJob j,CancellationToken t){await memory.SettleJobAsync(j,t);settled.TrySetResult();}
             var store=FolderDeleteChecks.Observe.Wrap<IStore>(memory,(op,args)=>op==nameof(IStore.SettleJobAsync)?Settle((AcceptedJob)args[0]!,(CancellationToken)args[1]!):null);
@@ -93,30 +97,49 @@ public static class UnfinishedChecks
             var dropbox=FolderDeleteChecks.Observe.On(db,(op,args)=>op switch
             {
                 nameof(ISide.ReadChangesAsync)=>Idle((CancellationToken)args[^1]!),
-                nameof(ISide.ResolveCreateClashAsync)=>++lookups==1?held.Task:Task.FromResult(folder),
+                nameof(ISide.ResolveCreateClashAsync)=>Lookup((CancellationToken)args[^1]!),
                 _=>null
             });
             var runner=new global::Massdex.SyncShark.Engine.Run.PairRunner();var attempted=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var attempt=runner.CatchUpAsync(pair,(null,null),settings,_=>{},new(pair,[pair],DriveType.Fixed),new global::Massdex.SyncShark.Engine.Run.WorkQueue(),local,dropbox,store,()=>attempted.TrySetResult(),stop.Token,continueLive:true);
+            var attempt=runner.CatchUpAsync(pair,(null,null),settings,_=>{},paths,new global::Massdex.SyncShark.Engine.Run.WorkQueue(),local,dropbox,store,()=>attempted.TrySetResult(),stop.Token,continueLive:true);
             await attempted.Task.WaitAsync(ct);
-            Check.Require(lookups==1 && runner.Unfinished.CoversOpenJob(new("taken","taken")),arm+": the finite boot visit waited for its clash lookup");
+            if(arm=="install") // the submitting install wakes the job on no token at all, after the boot visit
+            {
+                await memory.SaveJobAsync(job,ct);var touch=new Change(Side.Dropbox,ChangeKind.Changed,"taken",null,null,null,false,false);
+                await runner.Unfinished.InstalledAsync(job,_=>[touch],c=>runner.Unfinished.CheckAsync(pair,settings,_=>{},paths,c,local,dropbox,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,CancellationToken.None,refused:_=>{}));
+            }
+            Check.Require(lookups==1 && lookup.CanBeCanceled && runner.Unfinished.CoversOpenJob(new("taken","taken")),arm+": the visit waited for its clash lookup, or the lookup ran outside the attempt's custody");
             switch(arm)
             {
-                case "found": held.SetResult(folder);break;
+                case "found": case "install": held.SetResult(folder);break;
                 case "file": held.SetResult(clash);break;
+                case "error": held.SetException(new ItemFailedException("taken",TextKey.ReadDropboxFailed,null));break;
                 case "wait":
-                    held.SetException(new ItemFailedException("taken",TextKey.FailChanged,null){Disposition=FailureDisposition.TemporaryNoEffect,ProviderWait=delay,ProviderWaitStarted=clock.GetTimestamp()});
-                    Check.Require(await clock.Registered.WaitAsync(ct)==delay && lookups==1,"The follow did not wait the stated time before its next lookup");
-                    clock.ElapseScheduledDelay();break;
+                    held.SetException(Refusal());
+                    for(int refusal=1;refusal<=2;refusal++)
+                    {
+                        Check.Require(await clock.Registered.WaitAsync(ct)==delay && lookups==refusal && clock.Live==1,"The follow did not wait out each stated time, on one timer, before its next lookup");
+                        clock.ElapseScheduledDelay();
+                    }
+                    break;
             }
-            if(arm!="stop") await settled.Task.WaitAsync(ct); // no page, Repair or Retry follows
-            stop.Cancel();
-            try {await attempt.WaitAsync(ct);} catch(OperationCanceledException) when(!ct.IsCancellationRequested) { }
+            if(arm=="error")
+            {
+                bool failed=false;
+                try {await attempt.WaitAsync(ct);} catch(ItemFailedException e) when(e.Cause==TextKey.ReadDropboxFailed) {failed=true;}
+                Check.Require(failed,"A failed occupant read did not end the attempt through its failure path");
+            }
+            else
+            {
+                if(arm!="stop") await settled.Task.WaitAsync(ct); // no page, Repair or Retry follows
+                stop.Cancel();
+                try {await attempt.WaitAsync(ct);} catch(OperationCanceledException) when(!ct.IsCancellationRequested) { }
+            }
             int open=0;await foreach(var _ in memory.JobsAsync(pair.PairId,ct)) open++;
-            Check.Require(db.Requests[nameof(ISide.ReadJobAsync)]==1 && db.Mutations.Count==0,arm+": the follow re-polled the job or resent the create");
-            Check.Require(arm=="stop" ? open==1 && !held.Task.IsCompleted : open==0 && !runner.Unfinished.CoversOpenJob(new("taken","taken")) && lookups==(arm=="wait"?2:1),arm+": the parked job did not settle on a quiet pair");
-            Check.Require(arm=="file" ? memory.OpenNotices.Single() is {Kind:NoticeKind.Failure,Cause:TextKey.ClashNameTaken,Subject:{Items.Count:0,Incoming:Side.Dropbox}} : memory.OpenNotices.Count==0,arm+": a final clash did not end with one memberless notice");
+            Check.Require(lookup.IsCancellationRequested && db.Requests[nameof(ISide.ReadJobAsync)]==1 && db.Mutations.Count==0,arm+": the attempt's end left its lookup live, or the follow re-polled the job or resent the create");
+            Check.Require(arm is "stop" or "error" ? open==1 && (arm=="error" || !held.Task.IsCompleted) : open==0 && !runner.Unfinished.CoversOpenJob(new("taken","taken")) && lookups==(arm=="wait"?3:1),arm+": the parked job did not settle on a quiet pair");
+            Check.Require(memory.OpenNotices.Count==0 && (arm!="file" || pc.Requests[nameof(ISide.ReadOneAsync)]>0),arm+": a final clash raised a notice instead of the ordinary comparison of its name");
         }
     });
 

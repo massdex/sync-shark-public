@@ -39,6 +39,7 @@ public static class CheckRegistry
             new("Dropbox/throttled write", Dropbox.DispatcherChecks.ThrottledWriteAsync),
             new("Dropbox/deferred create", Dropbox.DispatcherChecks.DeferredCreateAsync),
             new("Dropbox/deferred settlement", Dropbox.DispatcherChecks.DeferredSettlementAsync),
+            new("Dropbox/malformed clash lookup", Dropbox.DispatcherChecks.MalformedClashLookupAsync),
             new("Dropbox/SelectedDigest", Dropbox.DispatcherChecks.SelectedDigestAsync),
             new("Dropbox/BodyWait", Dropbox.DispatcherChecks.BodyWaitAsync),
             new("Dropbox/FinishCursor", Dropbox.DispatcherChecks.FinishCursorAsync),

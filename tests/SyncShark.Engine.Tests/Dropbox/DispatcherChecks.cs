@@ -556,6 +556,21 @@ public static class DispatcherChecks
             var reply=new HttpResponseMessage(HttpStatusCode.TooManyRequests){Content=new StringContent("")};reply.Headers.RetryAfter=new(delay);return reply;
         }
     }
+    // A malformed occupant read is a failed observation for the job's owner, never an outcome of the accepted create.
+    public static async Task MalformedClashLookupAsync()
+    {
+        using var store=new InMemoryStateStore();int reads=0;
+        Task<HttpResponseMessage> Send(HttpRequestMessage request,CancellationToken ct)
+        {
+            reads++; Check.Require(request.RequestUri!.AbsolutePath.EndsWith("/get_metadata",StringComparison.Ordinal),"Unexpected occupant read route");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{")});
+        }
+        var clock=new ReceiptClock(); using var http=new HttpClient(new ReceiptWire(Send,clock));
+        var api=new global::Massdex.SyncShark.Engine.Dropbox.DropboxApi(http,clock,Scenarios.ItemChecks.Settings,_=>{},_=>ValueTask.FromResult<string?>("synthetic"),"test-namespace");
+        try { await new Dispatch(api,store).ResolveCreateClashAsync(Scenarios.ItemChecks.Pair(),new(null,"lookup",null),new JobReply.Terminal([(null,TextKey.ClashNameTaken,FailureDisposition.Permanent)]),default); }
+        catch(ItemFailedException e) when(reads==1 && e.Cause==TextKey.ReadDropboxFailed && e.Disposition!=FailureDisposition.TemporaryNoEffect) {return;}
+        throw new InvalidDataException("A malformed occupant read became a create outcome");
+    }
     private static async Task UnreadableThrottleAsync()
     {
         using var store=new InMemoryStateStore();

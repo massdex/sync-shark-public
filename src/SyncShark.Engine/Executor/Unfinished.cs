@@ -4,7 +4,7 @@ namespace Massdex.SyncShark.Engine.Executor;
 public sealed class Unfinished
 {
     private readonly Dictionary<(string Route,string Id),AcceptedJob> jobs=[];
-    private readonly HashSet<(string Route,string Id)> checking=[], again=[], invalid=[], following=[];
+    private readonly HashSet<(string Route,string Id)> checking=[], again=[], invalid=[];
     private readonly SemaphoreSlim refresh=new(1);
     /// <summary>The reader has projected both endpoints through the removal capture.</summary>
     public Func<(JournalPosition? Local,string? Dropbox),bool>? AcquiredThrough { get; set; }
@@ -14,6 +14,8 @@ public sealed class Unfinished
     private readonly Dictionary<(string Route,string Id),HashSet<int>> settled=[], split=[];
     private readonly Dictionary<(string Route,string Id,int Ordinal),Task<JobReply.Terminal>> createReads=[];
     private readonly Dictionary<(string Route,string Id),(long Since,TimeSpan Wait,int Refusals)> refused=[]; // a refused check's not-before on settings.Clock, and its consecutive refusals
+    private (Call Call,CancellationTokenSource Life)? attempt; // the running attempt: its token owns every lookup parked meanwhile
+    private readonly Dictionary<(string Route,string Id),Task> followers=[]; // the attempt's one follow per folder-create job
     /// <summary>The pair queue's contiguous-prefix proof, for boundaries observed after terminal status.</summary>
     public Func<(JournalPosition? Local,string? Dropbox),bool>? CoversThrough { get; set; }
 
@@ -118,7 +120,7 @@ public sealed class Unfinished
         // A refused check had no effect: its wait is this job's not-before for every caller; only a user Retry answers with it.
         catch(ItemFailedException e) when(e.Disposition==FailureDisposition.TemporaryNoEffect && call.Refused!=null)
         {
-            lock(jobs) { var now=call.Settings.Clock.GetTimestamp(); var n=refused.GetValueOrDefault(key).Refusals; refused[key]=(now,e.WaitLeft(call.Settings.Clock,now)??call.Settings.Backoff.RetryDelay(n),n==int.MaxValue?n:n+1); checking.Remove(key); again.Remove(key); }
+            lock(jobs) { var now=call.Settings.Clock.GetTimestamp(); var n=refused.GetValueOrDefault(key).Refusals; refused[key]=(now,e.WaitLeft(call.Settings.Clock,now)??call.Settings.Backoff.RetryDelay(n),n==int.MaxValue?n:n+1); checking.Remove(key); again.Remove(key); Hand(job); }
             call.Refused(e); // logged after the wait is recorded: a log fault cannot change the wait
             if(call.Answers) throw;
         }
@@ -195,13 +197,13 @@ public sealed class Unfinished
             try
             {
                 // One active check owns this job. Other jobs share the index, not the provider call.
-                Task<JobReply.Terminal>? read;
-                lock(jobs) createReads.TryGetValue(ordinal,out read);
+                Task<JobReply.Terminal>? read; CancellationToken owner;
+                lock(jobs) {createReads.TryGetValue(ordinal,out read);owner=attempt?.Call.Ct??call.Ct;} // the running attempt owns the lookup, whoever visits
                 if(read is {IsCanceled:true}) read=null; // a cancelled lookup observed nothing: this visit starts its own
-                read??=call.Dropbox.ResolveCreateClashAsync(member,new JobReply.Terminal([receipt]),call.Ct);
+                read??=call.Dropbox.ResolveCreateClashAsync(member,new JobReply.Terminal([receipt]),owner);
                 if(!read.IsCompleted)
                 {
-                    lock(jobs) createReads[ordinal]=read;
+                    lock(jobs) {createReads[ordinal]=read;Hand(job);}
                     return null;
                 }
                 lock(jobs) createReads.Remove(ordinal);
@@ -210,10 +212,10 @@ public sealed class Unfinished
             catch(ItemFailedException error) when(error.Disposition==FailureDisposition.TemporaryNoEffect) {return error;}
         }
         if(receipt is ({IsFolder:true,Skip:null} folder,null,null) && !string.IsNullOrWhiteSpace(folder.Id) && PathNames.Same(folder.Path,member.Path)) completed.Add(i);
-        else if(receipt is (null,TextKey.ClashNameTaken,FailureDisposition.Permanent)) // a final clash ends the member through one notice, never a held footprint
+        else if(receipt is (null,TextKey.ClashNameTaken,FailureDisposition.Permanent)) // another item holds the name: the ordinary comparison of that name decides, as a memberless Retry does
         {
-            // No member: a create has no launch ID, so Retry compares by path. A refused save still ends the definitive ordinal.
-            await new Notices().RaiseAsync(call.Store,call.Pair.PairId,new(0,NoticeKind.Failure,TextKey.ClashNameTaken,member.Path,new([],Side.Dropbox),DateTimeOffset.UtcNow,false),call.Ct);
+            try {await ItemSync.ChangeAsync(call.Pair,call.Settings,call.Events,call.Paths,new(Side.Dropbox,ChangeKind.Changed,member.Path,null,null,null,false,false),call.Local,call.Dropbox,call.Store,call.Populate,call.CompareOldBinding,call.Ct,call.HeldInput);}
+            catch(ItemFailedException error) when(error.Disposition==FailureDisposition.TemporaryNoEffect) {return error;}
             completed.Add(i);
         }
         return null;
@@ -316,47 +318,61 @@ public sealed class Unfinished
         }
     }
 
-    /// <summary>Follow each open folder-create job whose clash lookup is registered, or whose settle was refused after its terminal reply, until it
-    /// settles or nothing is outstanding. The caller's lifetime owns every wait; a job has at most one follower.</summary>
-    public async Task SettleLookupsAsync(PairConfig pair,EngineSettings settings,Action<RunEvent> events,PathScope paths,ISide local,ISide dropbox,IStore store,Func<Scope,IEnumerable<Change>> heldInput,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> populate,Func<SyncedEntry?,Scope,Scope?,CancellationToken,Task> compareOldBinding,CancellationToken ct,Action<ItemFailedException> refusedLog)
+    /// <summary>The running attempt takes custody of parked job work until <see cref="LeaveAsync"/>: every clash lookup parked meanwhile runs
+    /// on <paramref name="life"/>'s token, and a folder-create job that parks one or records a refusal is followed until it settles.</summary>
+    internal void Attend(Call call,CancellationTokenSource life)
     {
-        AcceptedJob[] open;
         lock(jobs)
         {
-            if(createReads.Count==0 && refused.Count==0) return;
-            open=[..finished.Keys.Where(k=>jobs.ContainsKey(k) && (refused.ContainsKey(k) || createReads.Keys.Any(r=>(r.Route,r.Id)==k))).Select(k=>jobs[k])];
+            attempt=(call,life);
+            foreach(var key in createReads.Keys.Select(r=>(r.Route,r.Id)).Concat(refused.Keys).Distinct().ToArray()) if(jobs.TryGetValue(key,out var job)) Hand(job); // left by an earlier attempt
         }
-        open=Array.FindAll(open,j=>dropbox.JobOperation(j)==ActionKind.EnsureDropboxFolder);
-        if(open.Length==0) return;
-        var call=new Call(pair,settings,events,paths,local,dropbox,store,heldInput,populate,compareOldBinding,ct,refusedLog,false,null);
-        await Task.WhenAll(Array.ConvertAll(open,j=>Follow(call,j)));
     }
 
-    // Each registered lookup and each recorded refusal is followed once, so a check that coalesced into another owner's never spins.
-    private async Task Follow(Call call,AcceptedJob job)
+    /// <summary>After the attempt's token is cancelled: end custody and join every follow; a follow's fault is the attempt's.</summary>
+    internal async Task LeaveAsync()
     {
-        var key=(job.Route,job.JobId); HashSet<Task> seen=[]; long? followed=null;
-        lock(jobs) if(!following.Add(key)) return;
+        Task[] left;
+        lock(jobs) {attempt=null;left=[..followers.Values];followers.Clear();}
+        try {await Task.WhenAll(left).ConfigureAwait(false);}
+        catch(OperationCanceledException) { }
+    }
+
+    // Under lock(jobs): one follow per folder-create job with a terminal reply, while an attempt runs.
+    private void Hand(AcceptedJob job)
+    {
+        var key=(job.Route,job.JobId);
+        if(attempt is {} a && finished.ContainsKey(key) && !followers.ContainsKey(key) && a.Call.Dropbox.JobOperation(job)==ActionKind.EnsureDropboxFolder) followers[key]=Follow(a,job);
+    }
+
+    // Wait for this job's next unfollowed parked lookup, or out its unfollowed refusal, then check. Only lookups still parked are remembered,
+    // so a coalesced or refused check never spins and nothing finished is retained. The terminal reply is cached, so the job is never re-polled.
+    private async Task Follow((Call Call,CancellationTokenSource Life) a,AcceptedJob job)
+    {
+        await Task.Yield(); // started under lock(jobs)
+        ItemLocks.Detach(); // it outlives the visit that parked the lookup; settlement acquires its own keys
+        var key=(job.Route,job.JobId); HashSet<Task> seen=[]; long? since=null; var ct=a.Call.Ct;
         try
         {
             while(true)
             {
-                Task wait;
+                Task? wait=null;
                 lock(jobs)
                 {
-                    var reads=createReads.Where(r=>(r.Key.Route,r.Key.Id)==key).Select(r=>(Task)r.Value).Where(seen.Add).ToArray();
-                    if(!jobs.ContainsKey(key)) {following.Remove(key);return;}
-                    if(reads.Length!=0) wait=Task.WhenAll(reads);
-                    // The terminal reply is cached, so this waits out a settle refusal and never re-polls the job.
-                    else if(refused.TryGetValue(key,out var w) && w.Since!=followed) {followed=w.Since;wait=call.Settings.Backoff.WaitAsync(w.Wait-call.Settings.Clock.GetElapsedTime(w.Since),call.Settings.Clock,call.Ct);}
-                    else {following.Remove(key);return;} // nothing outstanding: the job waits for its next opportunity, as every job does
+                    if(!jobs.ContainsKey(key)) {Leave();return;}
+                    var parked=Enumerable.Range(0,job.Launch.Count).Select(i=>createReads.GetValueOrDefault((job.Route,job.JobId,i))).OfType<Task>().ToArray();
+                    seen.IntersectWith(parked);
+                    foreach(var read in parked) if(seen.Add(read)) {wait=read;break;}
+                    if(wait==null && refused.TryGetValue(key,out var w) && w.Since!=since) {since=w.Since;wait=a.Call.Settings.Backoff.WaitAsync(w.Wait-a.Call.Settings.Clock.GetElapsedTime(w.Since),a.Call.Settings.Clock,ct);}
+                    if(wait==null) {Leave();return;} // nothing outstanding: the job waits for its next opportunity, as every job does
                 }
-                try {await wait.WaitAsync(call.Ct).ConfigureAwait(false);}
-                catch(Exception) when(!call.Ct.IsCancellationRequested) { /* the check reads the lookup's own outcome */ }
-                await Check(call,job);
+                try {await wait.WaitAsync(ct).ConfigureAwait(false);}
+                catch(Exception) when(!ct.IsCancellationRequested) { } // the check reads the lookup's own outcome
+                await Check(a.Call,job);
             }
         }
-        catch {lock(jobs) following.Remove(key); throw;}
+        catch {a.Life.Cancel();throw;} // a settle fault ends the attempt, whose LeaveAsync reports it
+        void Leave() {if(attempt?.Life==a.Life) followers.Remove(key);}
     }
 
     internal static Task Unchecked(IStore store,PairConfig pair,Entry v,CancellationToken ct) => new Notices().RaiseAsync(store,pair.PairId,
