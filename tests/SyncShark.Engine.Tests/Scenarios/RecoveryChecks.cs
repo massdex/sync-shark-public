@@ -823,7 +823,7 @@ public static class RecoveryChecks
         await InstallJobAsync(x,a);await InstallJobAsync(x,b);
         x.Cloud.JobReplies["t1"]=new([new JobReply.Invalid()]);x.Cloud.JobReplies["t2"]=new([new JobReply.Invalid()]);
         await JobCheck(x,NewsAt("gone"));
-        Check.Require(x.Store.OpenNotices.Count(n=>n.Cause==TextKey.FailDropboxDeleteJobInvalid)==1,"Two invalid tokens at one path did not coalesce to one notice");
+        Check.Require(x.Store.OpenNotices.Count(n=>n.Cause==TextKey.FailDropboxDeleteJobInvalid)==2,"Two invalid tokens for two files at one path did not each keep their own notice");
         Check.Require((await PendingJobs(x)).Count==2,"An invalid token was settled or dropped");
     }
     public static async Task A45OneTokenClearsOtherRemainsAsync()

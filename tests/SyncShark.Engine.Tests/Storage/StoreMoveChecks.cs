@@ -245,8 +245,14 @@ public static class StoreMoveChecks
         const string Members="SELECT member_id,issue_id,side,path_key,identity,subject_json FROM issue_member ORDER BY member_id";
         const string Sequence="SELECT seq FROM sqlite_sequence WHERE name='issue'";
         var headers=Rows(source,Header);var members=Rows(source,Members);var sequence=Rows(source,Sequence);
+        // A start stopped after the mark and the built stage, before publication, leaves the v18 rows and no N; the next start publishes.
+        using(var stop=new CancellationTokenSource())
+            Check.Require(await Start(root,(_,_,_)=>{stop.Cancel();return null;},stop.Token) is OperationCanceledException && !File.Exists(target) && !Fx.Staged(root) && Fx.UserVersion(source)==1018 && Rows(source,Header)==headers && Rows(source,Members)==members,
+                "A start stopped before publication published, kept its stage or changed the v18 store");
         await new StoreMove().MoveWithOutcomeAsync(root,root,(_,_,_)=>null,default);
         Check.Require(Fx.UserVersion(source)==1018 && Fx.UserVersion(target)==Schema.Version,"The fixed-root v18 store was not retired and published at the current schema");
+        var published=await File.ReadAllBytesAsync(target);var retired=await File.ReadAllBytesAsync(source);
+        Check.Require(await Start(root) is null && published.SequenceEqual(await File.ReadAllBytesAsync(target)) && retired.SequenceEqual(await File.ReadAllBytesAsync(source)),"A second start migrated again or touched the v18 store");
         Check.Require(Rows(target,Header)==headers && Rows(target,Sequence)==sequence,"The rebuild changed a notice row, its id or the id sequence");
         Check.Require(Rows(target,Members).StartsWith(members,StringComparison.Ordinal),"The rebuild lost or renumbered a member");
         if(!seeded) { Check.Require(sequence.Length==0,"Fixture: the never-used table must have no sequence row"); return; }
@@ -418,7 +424,7 @@ public static class StoreMoveChecks
         using(new FileStream(o,FileMode.Open,FileAccess.Read,FileShare.Read)) held=await Start(root);
         Check.Require(held?.Message==Text.Get(TextKey.StoreMoveInUse,(TextArg.Path,o)) && Fx.UserVersion(l)==1017 && Fx.UserVersion(o)==16 && !File.Exists(n) && !Fx.Staged(root),
             "A held v16 backup was not refused naming it after the predecessor's mark, or N was published: "+held?.Message);
-        Check.Require(await Start(root) is null && Fx.UserVersion(o)==1016 && Fx.UserVersion(n)==18,"Release did not mark the backup and publish N");
+        Check.Require(await Start(root) is null && Fx.UserVersion(o)==1016 && Fx.UserVersion(n)==Schema.Version,"Release did not mark the backup and publish N");
     }
 
     /// <summary>A v16 image with a mark in flight is recovered by SQLite at the next start, migrated from its rolled-back state and marked.</summary>

@@ -131,7 +131,7 @@ public static class StoreMoveChecks
             // N beside a marked L is current; L is never read again and later facts in N survive.
             var lBytes=await File.ReadAllBytesAsync(Engine(a,"state.db"));
             using(var db=Connect(Engine(a,ResourceNames.DatabaseFile))) Exec(db,"INSERT INTO pair(pair_id,def_json) VALUES('later','{\"ConnectionId\":\"c\"}')");
-            if(await Start(a) is {} wb || !lBytes.SequenceEqual(await File.ReadAllBytesAsync(Engine(a,"state.db"))) || UserVersion(Engine(a,ResourceNames.DatabaseFile))!=18) wrong.Add("a second start migrated again or touched L");
+            if(await Start(a) is {} wb || !lBytes.SequenceEqual(await File.ReadAllBytesAsync(Engine(a,"state.db"))) || UserVersion(Engine(a,ResourceNames.DatabaseFile))!=global::Massdex.SyncShark.Engine.Storage.Schema.Version) wrong.Add("a second start migrated again or touched L");
             using(var db=Connect(Engine(a,ResourceNames.DatabaseFile),SqliteOpenMode.ReadOnly)) if(Convert.ToInt32(Scalar(db,"SELECT count(*) FROM pair WHERE pair_id='later'"))!=1) wrong.Add("a fact written into N after the first start was lost");
             // O only, and L(17) beside O(16).
             var o=Next();var oPath=Engine(o,"state.v16.db");Directory.CreateDirectory(Path.GetDirectoryName(oPath)!);await ReleaseImageAsync(oPath);

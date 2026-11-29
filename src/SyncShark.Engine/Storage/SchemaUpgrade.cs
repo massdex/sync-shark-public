@@ -32,6 +32,11 @@ internal static class SchemaUpgrade
         if (version == 16) UpgradeV16(db, ct);
         if (version <= V17) UpgradeV17(db, ct);
         UpgradeV18(db, ct);
+        // Drained once after the last body, by reading: one row per freed page; never plain VACUUM, which can renumber rowids.
+        using var vacuum = db.CreateCommand();
+        vacuum.CommandText = Sql.Get(SqlKey.SchemaUpgradeVacuum);
+        using var pages = vacuum.ExecuteReader();
+        while (pages.Read()) { }
     }
 
     // The per-path UNIQUE is part of the issue table, so only a rebuild lifts it. Every row, id, member and the id sequence are kept.
@@ -71,7 +76,10 @@ internal static class SchemaUpgrade
         var holds = new List<(long Id, string Pair, IssueSubject Subject)>();
         using (var read = StorageCommand.Create(db, tx, Sql.Get(SqlKey.SchemaUpgradeIssueHolds)))
         using (var rd = read.ExecuteReader())
-            while (rd.Read()) holds.Add((rd.GetInt64(0), rd.GetString(1), Encoding.DecodeSubject(rd.GetString(2))));
+        {
+            int idAt = rd.GetOrdinal("issue_id"), pairAt = rd.GetOrdinal("pair_id"), subjectAt = rd.GetOrdinal("subject_json");
+            while (rd.Read()) holds.Add((rd.GetInt64(idAt), rd.GetString(pairAt), Encoding.DecodeSubject(rd.GetString(subjectAt))));
+        }
         foreach (var (id, pair, subject) in holds)
             foreach (var item in subject.Footprint.Except(subject.Items))
             {
@@ -117,11 +125,6 @@ internal static class SchemaUpgrade
             tx.Commit();
         }
         Execute(db, Sql.Get(SqlKey.SchemaUpgradeUpgrade12));
-        // Drained by reading: one row per freed page; never plain VACUUM, which can renumber rowids.
-        using var vacuum = db.CreateCommand();
-        vacuum.CommandText = Sql.Get(SqlKey.SchemaUpgradeVacuum);
-        using var pages = vacuum.ExecuteReader();
-        while (pages.Read()) { }
     }
 
     private static void UpgradeV16(SqliteConnection db, CancellationToken ct)

@@ -388,7 +388,7 @@ public static class NoticeTableChecks
         var wrong=new List<string>();var t1=DateTimeOffset.UnixEpoch.AddTicks(100);var item=new NoticeItem(Side.Local,"f","1");
         static Notice Fail(TextKey cause,string path,DateTimeOffset at,params NoticeItem[] items)=>new(0,NoticeKind.Failure,cause,path,new(items,null),at,false);
         static long Count(Microsoft.Data.Sqlite.SqliteConnection db,string sql){using var c=db.CreateCommand();c.CommandText=sql;return (long)c.ExecuteScalar()!;}
-        static string Rows(Microsoft.Data.Sqlite.SqliteConnection db){using var c=db.CreateCommand();c.CommandText="SELECT coalesce(group_concat(issue_id||'|'||kind||'|'||cause||'|'||path||'|'||subject_json||'|'||at_ticks||'|'||ignored||'|'||dismissed,';'),'') FROM (SELECT * FROM issue ORDER BY issue_id)";return (string)c.ExecuteScalar()!;}
+        static string Rows(Microsoft.Data.Sqlite.SqliteConnection db){using var c=db.CreateCommand();c.CommandText="SELECT coalesce(group_concat(issue_id||'|'||kind||'|'||cause||'|'||path||'|'||subject_json||'|'||at_ticks||'|'||ignored||'|'||dismissed||'|'||coalesce(local_item,'')||'|'||coalesce(dropbox_item,''),';'),'') FROM (SELECT * FROM issue ORDER BY issue_id)";return (string)c.ExecuteScalar()!;}
         // FailureReRaiseMovesRaised: every accepted branch keeps its Id and moves the raised time past the stored one.
         foreach(var (name,next) in new (string Name,Func<Notice,Notice> Next)[]{("identical",n=>n),("holder",n=>n with {Subject=n.Subject with {Holder="editor"}}),
             ("cause",n=>n with {Cause=TextKey.PublishFailed}),("subject",n=>n with {Subject=new([item,new(Side.Dropbox,"f","2")],null)}),("recycled late",n=>n)})
@@ -433,7 +433,12 @@ public static class NoticeTableChecks
             if(Count(db,"SELECT count(*) FROM issue WHERE path='r'")!=3 || Count(db,"SELECT count(*) FROM issue WHERE path='r' AND kind=0 AND cause='ReadLocalFailed'")!=1) wrong.Add("A rekey beside the KEEP advisory and an Info row lost a row");
             Exec(db,"INSERT INTO issue(pair_id,kind,cause,path,subject_json,at_ticks) VALUES(1,0,'FailChanged','c','{\"Items\":[],\"Incoming\":null}',1),(1,0,'PublishFailed','c','{\"Items\":[],\"Incoming\":null}',2)");
             var before=Rows(db);
-            if((await table.SaveNoticeAsync(db,"p",Fail(TextKey.PublishFailed,"c",t1,item),default)).Saved!=null || Rows(db)!=before) wrong.Add("A save whose key another row holds was not refused with both rows untouched");
+            // An item-less Failure keeps its path slot: rewriting it to a cause another row at that path holds is refused.
+            if((await table.SaveNoticeAsync(db,"p",Fail(TextKey.PublishFailed,"c",t1),default)).Saved!=null || Rows(db)!=before) wrong.Add("A save whose key another row holds was not refused with both rows untouched");
+            // A keyed Failure selects its file's row by the Local id; filling a Dropbox key another row holds is refused, both rows untouched.
+            Exec(db,"INSERT INTO issue(pair_id,kind,cause,path,subject_json,at_ticks,local_item) VALUES(1,0,'FailChanged','e','{\"Items\":[],\"Incoming\":null}',1,'L');INSERT INTO issue(pair_id,kind,cause,path,subject_json,at_ticks,dropbox_item) VALUES(1,0,'FailChanged','e2','{\"Items\":[],\"Incoming\":null}',1,'D')");
+            before=Rows(db);
+            if((await table.SaveNoticeAsync(db,"p",Fail(TextKey.PublishFailed,"e",t1,new(Side.Local,"e","L"),new(Side.Dropbox,"e","D")),default)).Saved!=null || Rows(db)!=before) wrong.Add("A save whose file key another row holds was not refused with both rows untouched");
             if((await table.SaveNoticeAsync(db,"p",Fail(TextKey.PublishFailed,"v",t1,item),default,Fail(TextKey.FailChanged,"v",t1,item) with {Id=99})).Saved!=null || Count(db,"SELECT count(*) FROM issue WHERE path='v'")!=0) wrong.Add("A replacing save filled a vacant slot");
             var g1=(await table.SaveNoticeAsync(db,"p",Fail(TextKey.FailChanged,"w",t1,item),default)).Saved!;await table.CloseNoticeAsync(db,"p",g1,default);
             var g2=(await table.SaveNoticeAsync(db,"p",Fail(TextKey.FailChanged,"w",t1,item),default)).Saved!;

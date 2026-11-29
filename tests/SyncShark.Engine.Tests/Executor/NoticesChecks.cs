@@ -22,10 +22,11 @@ public static class NoticesChecks
             Check.Require(!await notices.CloseAsync(store, pair.PairId, stored with { Path = "other" }, default),
                 "Conditional close reported success for a stale subject");
             Check.Require(store.OpenNotices.Count == 1, "A mismatched expected closed the notice");
-            await store.SaveNoticeAsync(pair.PairId, stored with { Subject = new([new(Side.Local, "p", "replacement")], Side.Local) }, default);
+            // A Failure's slot is its file: the same file re-raised with a new diagnosis is the replacement generation of the reviewed notice.
+            await store.SaveNoticeAsync(pair.PairId, stored with { Cause = TextKey.PublishFailed }, default);
             Check.Require(!await notices.CloseAsync(store, pair.PairId, stored, default), "Close consumed a replacement in the reviewed slot");
             stored = store.OpenNotices.Single();
-            Check.Require(stored.Subject.Items.Single().Id == "replacement" && await notices.CloseAsync(store, pair.PairId, stored, default),
+            Check.Require(stored.Cause == TextKey.PublishFailed && await notices.CloseAsync(store, pair.PairId, stored, default),
                 "The matching successor was not closable");
             Check.Require(store.OpenNotices.Count == 0, "The matching expected did not close the notice");
 

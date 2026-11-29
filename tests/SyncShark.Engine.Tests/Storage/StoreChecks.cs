@@ -525,7 +525,8 @@ public static class StoreChecks
                 CREATE TRIGGER fail_writer BEFORE INSERT ON discovery_deleted_delta WHEN new.path_key='BAD' BEGIN SELECT RAISE(ABORT,'synthetic group failure'); END;
                 """;sql.ExecuteNonQuery();
             static SyncedEntry Bound(string name)=>new(PathNames.Key(name),name,PathNames.Key(name),name,false,name,1,1,name+"-r","hash");
-            async Task<Notice> Raise(string path,string member)=>(await store.SaveNoticeAsync("p",new(0,NoticeKind.Failure,TextKey.FailChanged,path,new([new(Side.Local,member,"1")],null),DateTimeOffset.UnixEpoch,false),default))!;
+            // A Failure's slot is its file: each raised file has its own identity, so only a re-raise of the same member makes a token stale.
+            async Task<Notice> Raise(string path,string member)=>(await store.SaveNoticeAsync("p",new(0,NoticeKind.Failure,TextKey.FailChanged,path,new([new(Side.Local,member,member)],null),DateTimeOffset.UnixEpoch,false),default))!;
             async Task<bool> Open(Notice n)=>await store.NoticeAsync("p",n.Id,default)!=null;
             async Task<bool> Linked(string name)=>await store.FindAsync("p",Side.Local,PathNames.Key(name),default)!=null;
             static (IReadOnlyList<Notice> Tokens,Func<bool> Free) Closing(Notice n,Func<bool>? free=null)=>([n],free ?? (()=>true));

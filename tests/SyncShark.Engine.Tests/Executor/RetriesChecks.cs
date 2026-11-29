@@ -107,7 +107,7 @@ public static class RetriesChecks
             await foreach(var n in store.NoticesUnderAsync(pair.PairId,new Scope("unrelated","second"),default)) scoped.Add(n.Id);
             Check.Require(held.SingleOrDefault() is {} moved && moved.Id==notice.Id && moved.Path=="second" && moved.Subject.Move?.Destination=="second" && scoped.Contains(notice.Id),
                 $"occupied={occupied} cancelled={cancelled}: a lost move reply must move the one notice and its hold to the new footprint");
-            Check.Require(store.OpenNotices.Count(n=>n.Kind==NoticeKind.Failure)==(occupied?2:1) && (!occupied || store.OpenNotices.Any(n=>n.Subject.Items.Single().Id=="other")),$"occupied={occupied}: another file's notice was lost or a second notice was raised");
+            Check.Require(store.OpenNotices.Count(n=>n.Kind==NoticeKind.Failure)==(occupied?2:1) && (!occupied || store.OpenNotices.Any(n=>n.Subject.Items.Any(i=>i.Id=="other"))),$"occupied={occupied}: another file's notice was lost or a second notice was raised");
         }
     }
 
