@@ -855,7 +855,8 @@ public static class ItemSyncChecks
 
 
     /// <summary>AutoSync keeps 0.3.104's any-member close after a successful change: an in-sync bound file closes its exact old Failure with no
-    /// extra read; a Failure shown only at the binding's other key stays; a re-raise after the input's notice load keeps the newer generation.</summary>
+    /// Dropbox read (its change carries the entry); a Failure shown only at the binding's other key stays; a re-raise after the input's notice
+    /// load (raised at the intake's PC read) keeps the newer generation.</summary>
     public static async Task AutoSyncCloseTableAsync()
     {
         foreach(var arm in new[]{"in-sync","other-key","re-raised"})
@@ -866,17 +867,17 @@ public static class ItemSyncChecks
             await store.CommitAsync(pair.PairId,null,SyncedEntries.From(a,b),null,null,default);
             var token=(await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.FailLocalInUse,"item",new([new(Side.Local,"item",a.Id),new(Side.Dropbox,dbPath,b.Id)],Side.Local),DateTimeOffset.UnixEpoch,false),default))!;
             bool raised=false,started=false;
-            var cloud=FolderDeleteChecks.Observe.On(db,(op,args)=>
+            var local=FolderDeleteChecks.Observe.On(pc,(op,args)=>
             {
                 if(arm=="re-raised" && started && !raised && op==nameof(ISide.ReadOneAsync)) { raised=true; store.SaveNoticeAsync(pair.PairId,token with {Id=0,At=DateTimeOffset.UtcNow},default).GetAwaiter().GetResult(); }
                 return null;
             });
-            var queue=await ItemChecks.StartQueueAsync(pair,paths,pc,cloud,store);started=true;
+            var queue=await ItemChecks.StartQueueAsync(pair,paths,local,db,store);started=true;
             long reads=db.Requests[nameof(ISide.ReadOneAsync)],byId=db.Requests[nameof(ISide.ReadByIdAsync)];
-            await Run.AutoSyncChecks.WithinDeadline(ct=>global::Massdex.SyncShark.Engine.Run.AutoSync.ApplyPageAsync(pair,ItemChecks.Settings,_=>{},paths,queue,Side.Dropbox,new([new Change(Side.Dropbox,ChangeKind.Changed,dbPath,null,b.Id,b,false,false)],"next",null),pc,cloud,store,ct),"AutoSync close "+arm);
+            await Run.AutoSyncChecks.WithinDeadline(ct=>global::Massdex.SyncShark.Engine.Run.AutoSync.ApplyPageAsync(pair,ItemChecks.Settings,_=>{},paths,queue,Side.Dropbox,new([new Change(Side.Dropbox,ChangeKind.Changed,dbPath,null,b.Id,b,false,false)],"next",null),local,db,store,ct),"AutoSync close "+arm);
             var open=store.OpenNotices.SingleOrDefault(n=>n.Id==token.Id);
             Check.Require(await store.CursorAsync(pair.PairId,default)=="next" && store.Records.Values.Single()==SyncedEntries.From(a,b),"An in-sync input did not settle its page: "+arm);
-            if(arm=="in-sync") Check.Require(open==null && db.Requests[nameof(ISide.ReadOneAsync)]==reads+1 && db.Requests[nameof(ISide.ReadByIdAsync)]==byId,"An in-sync bound file did not close its exact old Failure, or read more than today");
+            if(arm=="in-sync") Check.Require(open==null && db.Requests[nameof(ISide.ReadOneAsync)]==reads && db.Requests[nameof(ISide.ReadByIdAsync)]==byId,"An in-sync bound file did not close its exact old Failure, or read Dropbox although its change carried the entry");
             else if(arm=="other-key") Check.Require(open!=null && open.Matches(token),"A Failure shown only at the binding's other key was closed by the input at this key");
             else Check.Require(raised && open!=null && open.At>token.At,"The input's close removed a Failure re-raised after its notice load");
         }

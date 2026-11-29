@@ -18,20 +18,33 @@ public static class RetriesChecks
         Check.Require(store.OpenNotices.Count==0 && db.Items["doc.txt"].Bytes.SequenceEqual(new byte[]{2}),"Case-only rename turned the retry stale");
     }
 
-    // A Dropbox member's exact-name read is handed to the change it retries: one name lookup before the freshness check, not two.
+    // A Dropbox member's exact-name read is handed to the change it retries: Retry costs no more Dropbox name reads than the
+    // same edit applied as a change without its entry (one intake read), not one more.
     public static async Task RetryDropboxMemberReadOnceAsync()
     {
+        var retried=await DropboxEditNameReadsAsync(retry:true);
+        var direct=await DropboxEditNameReadsAsync(retry:false);
+        Check.Require(retried==direct,$"Retry looked its Dropbox member up by name again: {retried} name reads, a plain change {direct}");
+    }
+
+    private static async Task<int> DropboxEditNameReadsAsync(bool retry)
+    {
         var pair=ItemChecks.Pair(); var paths=new PathScope(pair,[pair],DriveType.Fixed); using var store=new InMemoryStateStore();
-        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var reads=new List<(string,string)>();
+        var pc=new FakeSide(Side.Local); var db=new FakeSide(Side.Dropbox); var reads=new List<(string,string)>(); var cloud=Recording(db,reads);
         var local=ItemChecks.File(Side.Local,"Doc.txt",1,"file"); var peer=ItemChecks.File(Side.Dropbox,local.Path,1,"peer");
         await store.CommitAsync(pair.PairId,null,SyncedEntries.From(local,peer),null,null,default);
         pc.Seed(local,[1]); db.Seed(ItemChecks.File(Side.Dropbox,peer.Path,2,peer.Id),[2]);
-        await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.ReadDropboxFailed,peer.Path,new([new(Side.Dropbox,peer.Path,peer.Id)],Side.Dropbox),DateTimeOffset.UnixEpoch,false),default);
-        var failure=store.OpenNotices.Single(); var owner=new Unfinished();
-        await owner.CheckAsync(pair,ItemChecks.Settings,_=>{},paths,null,pc,db,store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default);
-        await new Retries(owner).RetryAsync(pair,ItemChecks.Settings,_=>{},paths,failure,pc,Recording(db,reads),store,_=>[],(_,_,_,_)=>Task.CompletedTask,(_,_,_,_)=>Task.CompletedTask,default);
-        Check.Require(pc.Items[local.Path].Bytes.SequenceEqual(new byte[]{2}) && store.OpenNotices.Count==0,"The retried Dropbox edit did not reach the PC");
-        lock(reads) Check.Require(reads.Count(r=>r==(nameof(ISide.ReadOneAsync),peer.Path))==2,"Retry looked its Dropbox member up by name again before the freshness check");
+        var q=await ItemChecks.StartQueueAsync(pair,paths,pc,cloud,store);
+        lock(reads) reads.Clear();
+        var populate=ItemChecks.Population(pair,paths,pc,cloud,store); var hop=ItemChecks.Hop(pair,paths,q,pc,cloud,store);
+        if(retry)
+        {
+            await store.SaveNoticeAsync(pair.PairId,new(0,NoticeKind.Failure,TextKey.ReadDropboxFailed,peer.Path,new([new(Side.Dropbox,peer.Path,peer.Id)],Side.Dropbox),DateTimeOffset.UnixEpoch,false),default);
+            await new Retries(q.Unfinished).RetryAsync(pair,ItemChecks.Settings,_=>{},paths,store.OpenNotices.Single(),pc,cloud,store,q.Held,populate,hop,default,_=>true);
+        }
+        else await ItemSync.ApplyAsync(pair,ItemChecks.Settings,_=>{},paths,new Change(Side.Dropbox,ChangeKind.Changed,peer.Path,null,peer.Id,null,false,false),pc,cloud,store,populate,hop,default,q.Held,coversThrough:_=>true);
+        Check.Require(pc.Items[local.Path].Bytes.SequenceEqual(new byte[]{2}) && store.OpenNotices.Count==0,"The Dropbox edit did not reach the PC: "+(retry?"retry":"change"));
+        lock(reads) return reads.Count(r=>r==(nameof(ISide.ReadOneAsync),peer.Path));
     }
 
     public static async Task RetryCarryingFolderAsync()
