@@ -614,7 +614,7 @@ public static class DispatcherChecks
     }
 
     // Release the scheduled send only once the three callers are ready, without a timer or a scheduler race.
-    private sealed class ReadyWrites : SynchronizationContext
+    internal sealed class ReadyWrites : SynchronizationContext
     {
         private readonly Queue<Action> ready = [];
         public override void Post(SendOrPostCallback callback, object? state) => ready.Enqueue(() => callback(state));
