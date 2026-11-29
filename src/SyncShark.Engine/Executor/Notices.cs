@@ -26,7 +26,7 @@ public sealed class Notices
     };
 
     // Old path-only read notices did not persist an endpoint; their read cause still identifies it.
-    public static Side RetrySide(Notice notice) => notice.Subject.EndpointSide(notice.Path) ??
+    internal static Side RetrySide(Notice notice) => notice.Subject.EndpointSide(notice.Path) ??
         (notice.Cause == TextKey.ReadDropboxFailed ? Side.Dropbox : Side.Local);
 
     /// <summary>Raise or refresh one notice; the store keeps an unrelated Failure from displacing a PutBack notice and
