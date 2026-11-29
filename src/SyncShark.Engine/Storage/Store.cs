@@ -65,7 +65,7 @@ public sealed class Store : IStore
     }
     /// <summary>Read one pair by identifier.</summary>
     public Task<PairConfig?> PairAsync(string pairId, CancellationToken ct) => Locked(() => pairs.ReadAsync(Connection, pairId, ct), ct);
-    /// <summary>Publishes configuration and each distinct returned footprint at its owner in one transaction, advancing the existing Repair revision even if the same scope was already owed.</summary>
+    /// <summary>Publishes configuration and each distinct returned footprint at its owner in one transaction, advancing the existing Repair revision even if the same scope was already owed. A retired binding is deleted, identity-checked, in that same transaction.</summary>
     public Task SavePairAsync(PairConfig pair, CancellationToken ct, IReadOnlyList<(string Owner, Scope Scope)>? returnedScopes = null, Exclusion? selected = null, SyncedEntry? retired = null) => Locked(async () =>
     {
         using (var tx = Connection.BeginTransaction(deferred: false))
