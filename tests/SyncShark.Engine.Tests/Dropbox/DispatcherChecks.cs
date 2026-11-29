@@ -520,20 +520,17 @@ public static class DispatcherChecks
         Check.Require(accepted.All(x=>x.Accepted?.JobId=="accepted" && x.MemberReply is JobReply.Running),"Deferred ensure was not accepted");
         var owner=new global::Massdex.SyncShark.Engine.Executor.Unfinished();
         Task Attempt()=>owner.CheckAsync(pair,Scenarios.ItemChecks.Settings,_=>{},paths,null,pc,db,store,_=>[],Scenarios.ItemChecks.Population(pair,paths,pc,db,store),Scenarios.ItemChecks.Hop(pair,paths,new global::Massdex.SyncShark.Engine.Run.WorkQueue(),pc,db,store),default);
-        bool sawWait=false;
-        try {await Attempt();}
-        catch(ItemFailedException e) when(e.Path=="lookup" && e.Cause==TextKey.DropboxRefused && e.Disposition==FailureDisposition.TemporaryNoEffect && e.ProviderWait==delay && e.ProviderWaitStarted==original){sawWait=true;}
-        // The lookup's 429 names no reason, so its wait binds only the lookup: the good neighbour's read still reaches Dropbox.
-        Check.Require(wire.GoodReads==1 && wire.Reads==1 && clock.GetTimestamp()==original,"Good deferred ensure was blocked behind the held lookup");
-        Check.Require(sawWait && wire.Submits==1 && wire.Polls==1,"Deferred ensure lost its original wait or replayed the launch/token");
-        clock.Advance(delay); await Attempt();
+        // A terminal clash is a final no-effect: the job settles at its first check beside the good create, with no occupant read (whose 429 would
+        // otherwise be met first) and no wait; the occupant is the feed's ordinary news.
+        await Attempt();
         var jobs=new List<AcceptedJob>(); await foreach(var job in store.JobsAsync(pair.PairId,default)) jobs.Add(job);
-        Check.Require(jobs.Count==0 && wire.GoodReads==1 && wire.Reads==2 && wire.Submits==1 && wire.Polls==1,"Deferred retry repeated a settled ordinal, mutation or job poll, or left the job unsettled");
+        Check.Require(jobs.Count==0 && wire.Reads==0 && clock.GetTimestamp()==original,"A terminal deferred create reply read its occupant, waited, or left the job unsettled");
+        Check.Require(wire.Submits==1 && wire.Polls==1,"Deferred ensure replayed the launch or job poll");
     }
 
     private sealed class EnsureWire(string root,TimeSpan delay,bool deferred=false):HttpMessageHandler
     {
-        internal int Submits,Reads,Polls,GoodReads;
+        internal int Submits,Reads,Polls;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
         {
             var route=request.RequestUri!.AbsolutePath;
@@ -545,14 +542,12 @@ public static class DispatcherChecks
                 Submits++;
                 return deferred ? Ok("""{".tag":"async_job_id","async_job_id":"accepted"}""") : Ok("{\".tag\":\"complete\",\"entries\":[{\".tag\":\"success\",\"metadata\":"+Folder("created")+"},"+clash+"]}");
             }
-            if(deferred && route.EndsWith("/create_folder_batch/check",StringComparison.Ordinal)){Polls++;return Ok("{\".tag\":\"complete\",\"entries\":["+clash+","+clash+"]}");}
+            if(deferred && route.EndsWith("/create_folder_batch/check",StringComparison.Ordinal)){Polls++;return Ok("{\".tag\":\"complete\",\"entries\":["+clash+",{\".tag\":\"success\",\"metadata\":"+Folder("created")+"}]}");}
             if(deferred && route.EndsWith("/get_latest_cursor",StringComparison.Ordinal)) return Ok("""{"cursor":"head"}""");
             using var read=JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             Check.Require(route.EndsWith("/get_metadata",StringComparison.Ordinal),"Unexpected lookup route");
             var selected=read.RootElement.GetProperty("path").GetString();
-            if(deferred && selected==root.TrimEnd('/')+"/created"){GoodReads++;return Ok(Folder("created"));}
             Check.Require(selected==root.TrimEnd('/')+"/lookup","Unexpected lookup"); Reads++;
-            if(deferred && Reads>1)return Ok(Folder("lookup"));
             var reply=new HttpResponseMessage(HttpStatusCode.TooManyRequests){Content=new StringContent("")};reply.Headers.RetryAfter=new(delay);return reply;
         }
     }
