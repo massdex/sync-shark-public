@@ -25,7 +25,7 @@ internal sealed class RepairRun
     private readonly HashSet<Exclusion> recreated=new(); // filled by the PC listing's one sequential enumerator
     private readonly List<Scope> skipped=new(); // unreadable folders, owed again after the finish
     private readonly HashSet<Task> admitted=new();
-    private bool ending, endOwed; // ending: the end pass, which re-reads this scan for rows whose own failure notice is still open; endOwed: a first pass row owes it
+    private bool ending, endRows, endMoves; // ending: the end pass, which re-reads this scan for work whose own failure notice is still open; endRows/endMoves: a first-pass row or move group owes it
     private readonly SemaphoreSlim slots; // discovery waits for the queue: at most one storage page of differences in memory
     private readonly Dictionary<string,int> effects=new(), issues=new();
     private (long Revision,string? Reason) localDebt, remoteDebt;
@@ -131,14 +131,15 @@ internal sealed class RepairRun
     {
         await PassAsync();
         // The end turns read their rows again from this scan and their notices from the store, after every first turn: nothing waits in memory.
-        await Repair.Staged(async()=>{ await Drain(); if(!endOwed) return; ending=true; await PassAsync(); await Drain(); },physicalHop==null?events:null,TextKey.StageExecution,effects);
+        await Repair.Staged(async()=>{ await Drain(); if(!endRows && !endMoves) return; ending=true; await PassAsync(); await Drain(); },physicalHop==null?events:null,TextKey.StageExecution,effects);
     }
     private async Task PassAsync()
     {
         var stage=physicalHop==null && !ending?events:null; var shown=ending?null:progress;
         var moves=new List<RenameCandidate>();
         HashSet<(Side,string)>? movedNames=null;
-        await foreach(var move in Repair.Counted(store.RenamesAsync(id,scan,physicalHop!=null?logical:scope,ct),stage,shown,TextKey.StageRenames,static move=>move.Moved.Path,ct))
+        // The end pass reads only the half that owes an end turn: a move group's from the rename groups, a row's from the compare.
+        if(!ending || endMoves) await foreach(var move in Repair.Counted(store.RenamesAsync(id,scan,physicalHop!=null?logical:scope,ct),stage,shown,TextKey.StageRenames,static move=>move.Moved.Path,ct))
         {
             if(mapped)
             {
@@ -151,6 +152,7 @@ internal sealed class RepairRun
             moves.Add(move);
         }
         if(moves.Count!=0) await Submit(null,moves);
+        if(ending && !endRows) return;
         bool? canonical=null; // the hop's final mapping does not change within one pass
         async ValueTask<bool> Canonical() => canonical ??= await MissingPath(Side.Dropbox,selected.LocalPath)==selected.DropboxPath;
         await foreach(var (raw,notices) in Repair.Counted(store.CompareAsync(id,scan,physicalHop!=null?logical:scope,Evidence,ct),stage,shown,TextKey.StageRows,static row=>Row.Path(row.Row),ct))
@@ -373,7 +375,7 @@ internal sealed class RepairRun
     {
         try
         {
-            if(!end) { if(await TurnsAsync(submission,row,candidates).ConfigureAwait(false)) endOwed=true; return; }
+            if(!end) { if(await TurnsAsync(submission,row,candidates).ConfigureAwait(false)) { if(row==null) endMoves=true; else endRows=true; } return; }
             if(await submission.EndAsync(ct).ConfigureAwait(false))
                 await queue.AdmitRepairAsync(pair,row,candidates,submission.Apply,ct,bypassNoEffect:true).ConfigureAwait(false);
         }

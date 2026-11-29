@@ -15,7 +15,7 @@ public static class RepairChecks
         await BilateralNoticeAsync(); await RecoveryChecks.ClosedNoticeAsync(true); await RecoveryChecks.PutBackSurvivesRepairAsync(true);
         await RetainedAttemptAsync(); await SelectedStreamRaceAsync(); await ReplacedDuringRepairAsync();
         await CoveredFolderAsync(true); await CoveredFolderAsync(false);
-        await BoundedAdmissionAsync(); await FailedRowsHoldNothingAsync(); await AncestorCaseRecordedOnceAsync();
+        await BoundedAdmissionAsync(); await FailedRowsHoldNothingAsync(); await FailedMoveEndTurnAsync(); await AncestorCaseRecordedOnceAsync();
         await ObservedAncestorCaseAsync(); await BilateralCaseRenameAsync(); await UnreadableFolderSkippedAsync();
         await RetirementGuardAsync(); await BinWarningStaysOpenAsync(TextKey.RecycleUnchecked); await BinWarningStaysOpenAsync(TextKey.FailRecycledLate); await RestoredLateChildClosesAsync(); await BoundaryWaitRetriesInPlaceAsync(); await PageWaitNoticeAsync(); await ReplacedRootStopsRepairAsync();
         await CleanupHopProvesRootAsync(); await DepartedFolderRemovesAtOnceAsync(); await HopOwesOnceAsync(); await OwedHistoryAfterFirstAsync();
@@ -650,6 +650,25 @@ public static class RepairChecks
         await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},new PathScope(pair,[pair],DriveType.Fixed),new WorkQueue(),pc,remote,store,null,null,ct,caughtUp:true);
         Check.Require(alive>=0 && alive<=page,$"Failed rows stayed in memory during discovery ({alive} failures alive, slots {page})");
         Check.Require(calls.Count==count && calls.Values.All(n=>n==3),$"A failed row missed its in-place retry or its end turn ({string.Join(",",calls.Values.Distinct())})");
+    });
+
+    // A move group that fails both turns owes the end turn, so the end pass reads the rename groups again (a failed row alone does not).
+    private static Task FailedMoveEndTurnAsync() => WithRepairStore(async (store,pair,ct)=>
+    {
+        var pc=new FakeSide(Side.Local); var dbSide=new FakeSide(Side.Dropbox);
+        var oldPc=ItemChecks.File(Side.Local,"item",1,"pc"); var oldDb=ItemChecks.File(Side.Dropbox,"item",1,"cloud");
+        pc.Seed(ItemChecks.File(Side.Local,"renamed",1,oldPc.Id),[1]); dbSide.Seed(oldDb,[1]);
+        await store.FinishRepairAsync(pair.PairId,(0,0),"{}",ct);
+        await store.CommitAsync(pair.PairId,null,SyncedEntries.From(oldPc,oldDb),null,null,ct);
+        int renames=0, moves=0;
+        var counted=AutoSyncChecks.Observation.Wrap<IStore>((m,args)=>{ if(m.Name==nameof(IStore.RenamesAsync)) Interlocked.Increment(ref renames); return AutoSyncChecks.Observation.Forward(store,m,args); });
+        var remote=AutoSyncChecks.Observation.Wrap<ISide>((m,args)=>
+        {
+            if(m.Name!=nameof(ISide.MoveAsync)) return AutoSyncChecks.Observation.Forward(dbSide,m,args);
+            Interlocked.Increment(ref moves); return Task.FromException<RemovalResult>(new ItemFailedException("item",TextKey.FailLocalInUse,null));
+        });
+        await Repair.RunAsync(pair,ItemChecks.Settings,_=>{},new PathScope(pair,[pair],DriveType.Fixed),new WorkQueue(),pc,remote,counted,null,null,ct,caughtUp:true);
+        Check.Require(renames==2 && moves>=2,$"A failed move group was not read again for its end turn (rename reads {renames}, move attempts {moves})");
     });
 
     // After a journal reset a full Repair finds a present no-keep root by its own pruning, completes once, and only then owes the root to the rule's owner.

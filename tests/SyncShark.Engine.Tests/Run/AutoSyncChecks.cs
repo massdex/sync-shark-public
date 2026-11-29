@@ -167,12 +167,13 @@ public static class AutoSyncChecks
     public static Task ReusedRecycleNameAsync() => WithinDeadline(ct=>LiveRecyclesAsync(ct,reuseName:true));
 
     // A source reads on only while less than one storage page of its work is in hand; the waiting page then syncs.
-    public static Task IntakeWaitsForRoomAsync() => WithinDeadline(async ct=>
+    // The SQLite store: a whole page of downloads commits at once, which the in-memory double does not support.
+    public static Task IntakeWaitsForRoomAsync() => RepairChecks.WithRepairStore(async (store,pair,ct)=>
     {
-        using var store=new InMemoryStateStore();var pair=ItemChecks.Pair();var paths=new PathScope(pair,[pair],DriveType.Fixed);
+        var paths=new PathScope(pair,[pair],DriveType.Fixed);
         var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);var queue=await ItemChecks.StartQueueAsync(pair,paths,pc,db,store);
         var journal=System.Threading.Channels.Channel.CreateUnbounded<ChangePage>();var cloud=System.Threading.Channels.Channel.CreateUnbounded<ChangePage>();
-        int page=ItemChecks.Settings.StoragePageSize, held=0;
+        int page=ItemChecks.Settings.StoragePageSize, held=0, done=0;
         var open=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var full=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var first=new List<Change>(); Change? late=null;
         for(int i=0;i<=page;i++)
@@ -186,7 +187,7 @@ public static class AutoSyncChecks
         {
             if(Interlocked.Increment(ref held)==page) full.TrySetResult();
             await open.Task.WaitAsync(ct);
-            return await (Task<RemovalResult>)Locked(pc,m,args)!;
+            try { return await (Task<RemovalResult>)Locked(pc,m,args)!; } finally { Interlocked.Increment(ref done); }
         }
         var at=new JournalPosition(1,1);
         var local=Observation.Wrap<ISide>((m,args)=>m.Name switch {
@@ -207,8 +208,8 @@ public static class AutoSyncChecks
             await full.Task.WaitAsync(ct);
             Check.Require(cloud.Reader.Count==1,"AutoSync read the next page while a whole storage page of its work was still in hand");
             open.TrySetResult();
-            while(!pc.Items.ContainsKey(late!.Path!)){ct.ThrowIfCancellationRequested();await Task.Yield();}
-            Check.Require(first.All(c=>pc.Items.ContainsKey(c.Path!)),"A held page lost a download");
+            while(Volatile.Read(ref done)<=page){ if(live.IsCompleted) await live; ct.ThrowIfCancellationRequested(); await Task.Yield(); } // every download returned; a faulted run fails here
+            lock(pc) Check.Require(first.Append(late!).All(c=>pc.Items.ContainsKey(c.Path!)),"A held page lost a download");
         }
         finally {open.TrySetResult();stop.Cancel();try{await live;}catch(OperationCanceledException) when(stop.IsCancellationRequested){} }
     });
