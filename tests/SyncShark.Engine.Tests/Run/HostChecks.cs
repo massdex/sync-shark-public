@@ -1226,8 +1226,10 @@ public static class HostChecks
         pc.Seed(ItemChecks.File(Side.Local,"B",0,"pc-b",true),[]); pc.Seed(ItemChecks.File(Side.Local,"B/ok",1,"pc-bok"),[1]);
         var clock=new FakeTimeProvider(DateTimeOffset.UnixEpoch);
         var retired=Signal(); var repaired=Signal(); var dbQuiet=QuietSide(db);
-        // The scoped A listing fails with InventoryIncomplete, the production scoped-failure path that arms the one retry.
-        var dbSide=AutoSyncChecks.Observation.Wrap<ISide>((m,args)=>m.Name==nameof(ISide.ReadOneAsync) && (string?)args![0]=="A"
+        // The scoped A pass fails once with InventoryIncomplete, the production scoped-failure path that arms the one retry; the
+        // later full pass reads A normally, so only the scoped failure is injected.
+        int aFaulted=0;
+        var dbSide=AutoSyncChecks.Observation.Wrap<ISide>((m,args)=>m.Name==nameof(ISide.ReadOneAsync) && (string?)args![0]=="A" && Interlocked.Exchange(ref aFaulted,1)==0
             ? Task.FromException<Entry?>(new InventoryIncompleteException("A",null)) : AutoSyncChecks.Observation.Forward(dbQuiet,m,args));
         // ScopedStore signals once B has retired; a full settlement signals once it has retired the fresh Dropbox reason.
         var scoped=ScopedStore(raw,pair.PairId,null,null,new Scope("B","B"),retired);
