@@ -211,7 +211,7 @@ public static class RoutePauseChecks
             var holder = Call(api, Other); // holds the one slot at the wire
             await wire.Arrivals(1);
             using var stop = new CancellationTokenSource();
-            var gate = new ReadyWrites();
+            var gate = new DispatcherChecks.ReadyWrites();
             var previous = SynchronizationContext.Current;
             Task queued;
             try
@@ -329,14 +329,6 @@ public static class RoutePauseChecks
         Same(real, local, local.ProviderWait!.Value, "longpoll", 60, DropboxProtocol.ListFolderLongpoll);
         await wire.Reply(1, Ok("""{"changes":false}"""));
         await second;
-    }
-
-    // Runs the dispatcher's yielded drain synchronously so a queued write reaches the admission wait, not just the scheduler.
-    private sealed class ReadyWrites : SynchronizationContext
-    {
-        private readonly Queue<Action> ready = [];
-        public override void Post(SendOrPostCallback callback, object? state) => ready.Enqueue(() => callback(state));
-        internal void SendReady() { while (ready.TryDequeue(out var action)) action(); }
     }
 
     private sealed class HeldWire : HttpMessageHandler
