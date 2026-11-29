@@ -1,0 +1,107 @@
+using SyncShark.Core.Decide;
+
+namespace SyncShark.Core.Tests.Decide;
+
+internal static class DecideChecks
+{
+    internal static readonly DateTimeOffset Stamp = DateTimeOffset.UnixEpoch.AddDays(1);
+    internal static readonly ItemRow Synced = new("DIR/FILE", "Dir/File", "File", "File",
+        new(false, 1, 3, Stamp.UtcTicks), new(false, "id", "rev", "base", 3, Stamp.ToUnixTimeSeconds()),
+        new(false, 1, 3, Stamp.UtcTicks, "id", "rev", "base", 3, Stamp.ToUnixTimeSeconds()), 0, null);
+    private static DecideInput Input(ItemRow row) => new(row, FirstRunPolicy.NewestWins, false, Stamp.AddDays(1), null, false, null, null, ".hop");
+    private static void Expect(DecideInput input, Op op, string? note = null, string? target = null)
+    {
+        var actual = Decider.For(input);
+        Check.Require(actual == new Step(op, input.Row, target, note), $"Expected {op}/{note}/{target}, got {actual}");
+    }
+
+    public static Task Run()
+    {
+        var row = Synced;
+        var local = row.Local!;
+        var remote = row.Remote!;
+        var pcEdit = local with { Size = local.Size + 1 };
+        var cloudEdit = remote with { Hash = "edited", Modified = remote.Modified + 1 };
+        var gone = row with { Local = null, Remote = null };
+        Expect(Input(gone), Op.Record);
+        Expect(Input(gone with { Base = null }), Op.Record);
+        Expect(Input(row), Op.Record);
+        Expect(Input(row with { Remote = remote with { Rev = "echo" } }), Op.Record);
+        Expect(Input(row with { Local = pcEdit }), Op.Upload);
+        Expect(Input(row with { Remote = cloudEdit }), Op.Download);
+        Expect(Input(row with { Local = null }), Op.DeleteRemote);
+        Expect(Input(row with { Local = null, Remote = cloudEdit }), Op.Download, "InfoEditBeatsDelete");
+        Expect(Input(row with { Local = null, Remote = remote with { Id = "replacement" } }), Op.Download, "InfoEditBeatsDelete");
+        Expect(Input(row with { Local = pcEdit, Remote = null }), Op.Upload, "InfoEditBeatsDelete");
+        Expect(Input(row with { Local = local with { FileId = 2 }, Remote = null }), Op.Upload, "InfoEditBeatsDelete");
+        var deletion = Input(row with { Remote = null });
+        Expect(deletion, Op.NeedHash);
+        Expect(deletion with { LocalHash = "edited" }, Op.Upload, "InfoEditBeatsDelete");
+        Expect(deletion with { LocalHash = "base" }, Op.DeleteLocal);
+        Expect(deletion with { Row = deletion.Row with { Base = row.Base! with { RemoteHash = null } } }, Op.DeleteLocal);
+        var touched = Input(row with { Local = local with { MtimeTicks = local.MtimeTicks + 1 } });
+        Expect(touched, Op.NeedHash);
+        Expect(touched with { LocalHash = "base" }, Op.Record);
+        Expect(touched with { LocalHash = "edited" }, Op.Upload);
+        var unbased = Input(row with { Base = null });
+        Expect(unbased, Op.NeedHash);
+        Expect(unbased with { LocalHash = "base" }, Op.Record);
+        Expect(unbased with { FirstSync = true }, Op.Record);
+        Expect(unbased with { Row = unbased.Row with { Remote = null } }, Op.Upload);
+        Expect(unbased with { Row = unbased.Row with { Local = null } }, Op.Download);
+        var conflict = Input(row with { Local = pcEdit, Remote = cloudEdit });
+        Expect(conflict with { FirstSync = true, Policy = FirstRunPolicy.LocalWins }, Op.Download, "InfoNewestRemoteWon");
+        Expect(conflict with { Row = conflict.Row with { Remote = cloudEdit with { Modified = remote.Modified - 1 } } }, Op.Upload, "InfoNewestPcWon");
+        Expect(conflict with { Row = conflict.Row with { Remote = cloudEdit with { Modified = remote.Modified } } }, Op.Upload, "InfoTiePcWon");
+        Expect(conflict with { Now = Stamp }, Op.Upload, "InfoTiePcWon");
+        var equalEdits = Input(row with { Local = pcEdit, Remote = cloudEdit with { Size = pcEdit.Size } });
+        Expect(equalEdits, Op.NeedHash);
+        Expect(equalEdits with { LocalHash = "edited" }, Op.Record);
+        var first = conflict with { FirstSync = true, Row = conflict.Row with { Base = null } };
+        Expect(first with { Policy = FirstRunPolicy.LocalWins }, Op.Upload);
+        Expect(first with { Policy = FirstRunPolicy.DropboxWins }, Op.Download);
+        CheckFoldersAndNames(row);
+        CheckHistory(deletion with { FirstSync = true, IsDeletedName = true, Row = deletion.Row with { Base = null }, Clock = (TimeSpan.Zero, TimeSpan.Zero) });
+        return Task.CompletedTask;
+    }
+
+    private static void CheckFoldersAndNames(ItemRow row)
+    {
+        var localFolder = row.Local! with { IsFolder = true };
+        var remoteFolder = row.Remote! with { IsFolder = true };
+        var savedFolder = row.Base! with { IsFolder = true };
+        Expect(Input(row with { Local = localFolder }), Op.DeleteRemote, "KindChange");
+        Expect(Input(row with { Remote = remoteFolder }), Op.DeleteLocal, "KindChange");
+        Expect(Input(row with { Local = localFolder, Base = savedFolder }), Op.Download, "KindChange");
+        Expect(Input(row with { Base = savedFolder }) with { LocalHash = "base" }, Op.Record);
+        Expect(Input(row with { Local = localFolder, Base = null }), Op.Fail, "FailKindDiffers");
+        Expect(Input(row with { Local = localFolder, Remote = remoteFolder }), Op.Record);
+        Expect(Input(row with { Local = localFolder, Remote = null, Base = savedFolder }), Op.DeleteLocal);
+        Expect(Input(row with { Local = null, Remote = remoteFolder, Base = null }), Op.CreateLocalFolder);
+        Expect(Input(row with { LocalName = "FILE" }), Op.RenameCaseRemote, target: "Dir/FILE");
+        Expect(Input(row with { RemoteName = "file" }), Op.RenameCaseLocal, target: "Dir/file");
+        Expect(Input(row with { LocalName = "FILE", RemoteName = "File.hop" }), Op.RenameCaseRemote, target: "Dir/FILE");
+        Expect(Input(row with { LocalName = "FILE", RemoteName = "file" }), Op.Record, "InfoCapitalsDiffer");
+    }
+
+    private static void CheckHistory(DecideInput input)
+    {
+        Expect(input, Op.NeedDeletion);
+        var history = input with { Deletion = new(true, Stamp.AddSeconds(1), "base") };
+        Expect(history, Op.NeedHash);
+        var matching = history with { LocalHash = "base" };
+        Expect(matching, Op.DeleteLocal);
+        Expect(matching with { LocalHash = "edited" }, Op.Upload);
+        Expect(matching with { FirstSync = false }, Op.Upload);
+        Expect(matching with { IsDeletedName = false }, Op.Upload);
+        Expect(matching with { Now = Stamp.AddSeconds(-1) }, Op.Upload);
+        Expect(matching with { Clock = null }, Op.Upload);
+        Expect(matching with { Clock = (TimeSpan.Zero, TimeSpan.FromSeconds(1)) }, Op.Upload);
+        Expect(matching with { Deletion = new(false, Stamp.AddSeconds(1), "base") }, Op.Upload);
+        Expect(matching with { Deletion = new(true, null, "base") }, Op.Upload);
+        Expect(matching with { Deletion = new(true, Stamp.AddSeconds(1), null) }, Op.Upload);
+        var folder = input.Row with { Local = input.Row.Local! with { IsFolder = true } };
+        Expect(input with { Row = folder }, Op.DeleteLocal);
+        Expect(input with { Row = folder with { LastError = "InfoFolderKept" } }, Op.CreateRemoteFolder);
+    }
+}
