@@ -705,9 +705,9 @@ public static class FolderDeleteChecks
     {
         var pair=ItemChecks.Pair();var pc=new FakeSide(Side.Local);var db=new FakeSide(Side.Dropbox);using var store=new InMemoryStateStore();
         var folder=ItemChecks.File(Side.Local,"p",0,"root",true);var first=ItemChecks.File(Side.Local,"p/child",1,"selected");var last=ItemChecks.File(Side.Local,first.Path,2,first.Id);
-        var held=ItemChecks.File(Side.Local,"p/held",3,"held");var heldPeer=ItemChecks.File(Side.Dropbox,"p/held",3,"held-peer");
-        pc.Seed(folder,[]);pc.Seed(held,[3]);db.Seed(heldPeer,[3]);
-        await store.CommitAsync(pair.PairId,null,SyncedEntries.From(held,heldPeer),null,null,default);
+        var held=ItemChecks.File(Side.Local,"p/held",3,"held");var heldBound=ItemChecks.File(Side.Dropbox,"p/held",2,"held-peer");var heldLive=ItemChecks.File(Side.Dropbox,"p/held",3,"held-peer");
+        pc.Seed(folder,[]);pc.Seed(held,[3]);db.Seed(heldLive,[3]);
+        await store.CommitAsync(pair.PairId,null,SyncedEntries.From(held,heldBound),null,null,default);
         pc.Recoverable[(held.Id,held.Revision,held.ContentHash)]=new Recovery.File(held,new MemoryStream([3]));
         pc.Recoverable[(last.Id,last.Revision,last.ContentHash)]=new Recovery.File(last,new MemoryStream([2]));
         async IAsyncEnumerable<Listed> Receipt(){await Task.CompletedTask;yield return new(last.Path,last);throw new ItemFailedException("p/a",TextKey.RecycleUnchecked,null);}
