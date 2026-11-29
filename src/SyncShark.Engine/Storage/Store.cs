@@ -128,6 +128,7 @@ public sealed class Store : IStore
     public Task<long> OweRepairAsync(string pairId, Side side, string reason, CancellationToken ct) => Locked(() => pairs.OweRepairAsync(Connection, pairId, side, reason, ct), ct);
     /// <summary>Owe one scoped Repair at the stored pair in one transaction.</summary>
     public Task OweScopeAsync(string pairId, Scope scope, CancellationToken ct) => OweScopesAsync(pairId, [scope], ct);
+    /// <summary>Owe several scoped Repairs at the stored pair in one transaction.</summary>
     public Task OweScopesAsync(string pairId, IReadOnlyCollection<Scope> scopes, CancellationToken ct) => Locked(async () =>
     {
         using var tx=Connection.BeginTransaction(deferred:false);
