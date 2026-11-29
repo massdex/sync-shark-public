@@ -59,6 +59,7 @@ public static class JournalReaderChecks
         var pair=ItemChecks.Pair(); var root=pair.LocalRoot;
         pair=pair with {Roots=new(root,pair.DropboxRoot,pair.ConnectionId,new(1,11,null),new("a","b","c","d"))};
         var paths=new PathScope(pair,[pair],DriveType.Fixed); using var store=new InMemoryStateStore();
+        await store.SavePairAsync(pair,default);
         var local=new FakeSide(Side.Local); var cloud=new FakeSide(Side.Dropbox);
         var queue=await ItemChecks.StartQueueAsync(pair,paths,local,cloud,store);
         var old=ItemChecks.File(Side.Local,"item",1,"12"); var peer=ItemChecks.File(Side.Dropbox,"item",1,"peer");
