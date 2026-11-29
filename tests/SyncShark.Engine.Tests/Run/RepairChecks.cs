@@ -44,7 +44,7 @@ public static class RepairChecks
 
     // An unfinished folder population under a KEEP published after the run started: the armed folder M is recovered
     // from the bin and its held report settles through the populate callback. The live scope keeps M/f; M/g copies.
-    private sealed record VisitFixture(PairConfig Pair,PathScope Stale,FakeSide Pc,ISide ObservedPc,FakeSide Db,InMemoryStateStore Store,WorkQueue Queue)
+    private sealed record VisitFixture(PairConfig Pair,PathScope Stale,FakeSide Pc,ISide ObservedPc,FakeSide Db,ISide ObservedDb,InMemoryStateStore Store,WorkQueue Queue,List<string> Ops)
     {
         internal Task ArmAsync(CancellationToken ct) =>
             Store.ArmAsync(Pair.PairId,new RemovalSelection(new(ItemChecks.File(Side.Local,"M",0,"M",true),FakeSide.Volume,null),null),null,ct);
@@ -76,9 +76,12 @@ public static class RepairChecks
         await queue.AdmitAsync(pair,new([],"opaque",null),(_,_)=>Task.CompletedTask,null,(c,t)=>store.SaveCursorAsync(pair.PairId,c,t),null,ct);
         pc.IdleBoundary=new([],null,new(7,31)); db.IdleBoundary=new([],"opaque",null);
         pc.Pages.Enqueue(new([],null,new(7,31))); db.Pages.Enqueue(new([],"opaque",null));
-        var observed=FolderDeleteChecks.Observe.On(pc,(op,args)=>op==nameof(ISide.ReadByIdAsync) && Equals(args[0],folder.Id)
-            ?Task.FromResult<(IdentityLocation,bool)?>((new(FakeSide.Volume,"bin",folder),false)):null);
-        await run(new(pair,stale,pc,observed,db,store,queue),ct);
+        var ops=new List<string>();
+        ISide Record(ISide side)=>FolderDeleteChecks.Observe.Wrap<ISide>(side,(op,args)=>{ops.Add(op+"("+string.Join(",",args.Take(2).Select(a=>a?.ToString()??""))+")");return null;});
+        var observed=Record(FolderDeleteChecks.Observe.On(pc,(op,args)=>op==nameof(ISide.ReadByIdAsync) && Equals(args[0],folder.Id)
+            ?Task.FromResult<(IdentityLocation,bool)?>((new(FakeSide.Volume,"bin",folder),false)):null));
+        var observedDb=Record(db);
+        await run(new(pair,stale,pc,observed,db,observedDb,store,queue,ops),ct);
         static async IAsyncEnumerable<Listed> Contents()
         {
             await Task.CompletedTask;
@@ -87,15 +90,15 @@ public static class RepairChecks
         }
     }
     private static string VisitState(VisitFixture f,Task held) =>
-        $"held={held.Status} begin={f.Store.Requests[nameof(IStore.BeginScan)]} recover={f.Pc.Requests[nameof(ISide.RecoverAsync)]} readId={f.Pc.Requests[nameof(ISide.ReadByIdAsync)]} publish={f.Db.Requests[nameof(ISide.PublishAsync)]} notices=[{string.Join("|",f.Store.OpenNotices.Select(n=>$"{n.Kind}:{n.Cause}:{n.Path}"))}]";
+        $"held={held.Status} recover={f.Pc.Requests[nameof(ISide.RecoverAsync)]} publish={f.Db.Requests[nameof(ISide.PublishAsync)]} history={f.Pc.History.Count} dbItems=[{string.Join(",",f.Db.Items.Keys)}] notices=[{string.Join("|",f.Store.OpenNotices.Select(n=>$"{n.Kind}:{n.Cause}:{n.Path}"))}] ops=[{string.Join(" ",f.Ops)}]";
     // Repair's own unfinished-job visit (caughtUp:false) must pass the live scope to RepairRun.Populate.
     public static Task RepairPopulationVisitAsync() => AutoSyncChecks.WithinDeadline(ct => WithVisitAsync(async (f,ct)=>
     {
-        await new PairRunner().CatchUpAsync(f.Pair,(new JournalPosition(7,31),"opaque"),ItemChecks.Settings,_=>{},f.Stale,f.Queue,f.ObservedPc,f.Db,f.Store,static()=>{},ct);
+        await new PairRunner().CatchUpAsync(f.Pair,(new JournalPosition(7,31),"opaque"),ItemChecks.Settings,_=>{},f.Stale,f.Queue,f.ObservedPc,f.ObservedDb,f.Store,static()=>{},ct);
         f.Queue.Unfinished!.CoversThrough=_=>true;
         await f.ArmAsync(ct);
         var held=f.HoldAsync(ct);
-        try { await Repair.RunAsync(f.Pair,ItemChecks.Settings,_=>{},f.Stale,f.Queue,f.ObservedPc,f.Db,f.Store,new Scope("other","other"),null,ct,caughtUp:false).WaitAsync(TimeSpan.FromSeconds(10),ct); }
+        try { await Repair.RunAsync(f.Pair,ItemChecks.Settings,_=>{},f.Stale,f.Queue,f.ObservedPc,f.ObservedDb,f.Store,new Scope("other","other"),null,ct,caughtUp:false).WaitAsync(TimeSpan.FromSeconds(10),ct); }
         catch(TimeoutException) { throw new InvalidDataException("Repair did not return within its visit deadline"); }
         Check.Require(await f.Store.ArmedAsync(f.Pair.PairId,default)==null,"The Repair visit did not settle the armed folder note: "+VisitState(f,held));
         Check.Require(f.Db.Items.TryGetValue("M/g",out var sibling) && sibling.Bytes.SequenceEqual(new byte[]{2}) && !f.Db.Items.ContainsKey("M/f"),
@@ -106,7 +109,7 @@ public static class RepairChecks
     {
         await f.ArmAsync(ct);
         var held=f.HoldAsync(ct);
-        try { await new PairRunner().CatchUpAsync(f.Pair,(new JournalPosition(7,31),"opaque"),ItemChecks.Settings,_=>{},f.Stale,f.Queue,f.ObservedPc,f.Db,f.Store,static()=>{},ct).WaitAsync(TimeSpan.FromSeconds(10),ct); }
+        try { await new PairRunner().CatchUpAsync(f.Pair,(new JournalPosition(7,31),"opaque"),ItemChecks.Settings,_=>{},f.Stale,f.Queue,f.ObservedPc,f.ObservedDb,f.Store,static()=>{},ct).WaitAsync(TimeSpan.FromSeconds(10),ct); }
         catch(TimeoutException) { throw new InvalidDataException("The boot visit did not return within its deadline"); }
         Check.Require(await f.Store.ArmedAsync(f.Pair.PairId,default)==null,"The boot visit did not settle the armed folder note: "+VisitState(f,held));
         Check.Require(f.Db.Items.TryGetValue("M/g",out var sibling) && sibling.Bytes.SequenceEqual(new byte[]{2}) && !f.Db.Items.ContainsKey("M/f"),
