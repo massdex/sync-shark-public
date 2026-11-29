@@ -1,0 +1,21 @@
+using SyncShark.Core.Contracts;
+
+namespace SyncShark.Core.Decide;
+
+/// <summary>Mirrors a matched move only while the other side holds the original and its destination is free.</summary>
+public sealed class MoveRule
+{
+    internal static (Step? Move, string? Note) For(ItemRow from, ItemRow to, Side movedOn, bool movedTwice)
+    {
+        if (movedTwice) return (null, $"InfoMovedTwice\t{from.Path}");
+        if (from.Base is not { } saved) return (null, null);
+        var localMove = movedOn == Side.Local;
+        if (localMove ? from.Remote is null : from.Local is null) return (null, null);
+        var changed = localMove
+            ? Decider.RemoteChanged(from.Remote!, saved) || (saved.RemoteId is not null && from.Remote!.Id != saved.RemoteId)
+            : Decider.LocalChanged(from.Local!, saved, null) != false || (saved.LocalFileId is not null && from.Local!.FileId != saved.LocalFileId);
+        if (changed) return (null, $"InfoMoveEdited\t{from.Path}");
+        if (localMove ? to.Remote is not null : to.Local is not null) return (null, null);
+        return (new(localMove ? Op.MoveRemote : Op.MoveLocal, from, to.Path, Other: to), null);
+    }
+}
