@@ -82,7 +82,7 @@ public sealed class Unfinished
     }
 
     // One CheckAsync call's endpoints and callbacks, shared by the job checks it starts.
-    internal sealed record Call(PairConfig Pair,EngineSettings Settings,Action<RunEvent> Events,PathScope Paths,ISide Local,ISide Dropbox,IStore Store,Func<Scope,IEnumerable<Change>> HeldInput,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> Populate,Func<SyncedEntry?,Scope,Scope?,CancellationToken,Task> CompareOldBinding,CancellationToken Ct,Action<ItemFailedException>? Refused,bool Answers,Func<Task,Task>? Watched);
+    public sealed record Call(PairConfig Pair,EngineSettings Settings,Action<RunEvent> Events,PathScope Paths,ISide Local,ISide Dropbox,IStore Store,Func<Scope,IEnumerable<Change>> HeldInput,Func<Scope,Side,Recovery.Folder,CancellationToken,Task> Populate,Func<SyncedEntry?,Scope,Scope?,CancellationToken,Task> CompareOldBinding,CancellationToken Ct,Action<ItemFailedException>? Refused,bool Answers,Func<Task,Task>? Watched);
 
     // One active check per job; a request that arrives during it repeats the check once.
     private async Task Check(Call call,AcceptedJob job)
@@ -320,7 +320,7 @@ public sealed class Unfinished
 
     /// <summary>The running attempt takes custody of parked job work until <see cref="LeaveAsync"/>: every clash lookup parked meanwhile runs
     /// on <paramref name="life"/>'s token, and a folder-create job that parks one or records a refusal is followed until it settles.</summary>
-    internal void Attend(Call call,CancellationTokenSource life)
+    public void Attend(Call call,CancellationTokenSource life)
     {
         lock(jobs)
         {
@@ -330,7 +330,7 @@ public sealed class Unfinished
     }
 
     /// <summary>After the attempt's token is cancelled: end custody and join every follow; a follow's fault is the attempt's.</summary>
-    internal async Task LeaveAsync()
+    public async Task LeaveAsync()
     {
         Task[] left;
         lock(jobs) {attempt=null;left=[..followers.Values];followers.Clear();}
