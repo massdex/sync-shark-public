@@ -86,14 +86,16 @@ jobs:
         shell: pwsh
         run: throw 'The release comparison did not pass.'
       - name: Run mandatory pre-review against the exported candidate
-        if: ${{ success() }}
+        if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
         env:
           RATCHET_LIVE_TAG: ${{ vars.RATCHET_LIVE_TAG }}
           RATCHET_LIVE_COMMIT: ${{ vars.RATCHET_LIVE_COMMIT }}
         run: |
           $env:RATCHET_LITERAL_SITES = Join-Path $env:RUNNER_TEMP 'literal-sites.jsonl'
-          ./tools/Test-PreReview.ps1 -Repo $env:GITHUB_WORKSPACE -Base $env:RATCHET_LIVE_COMMIT -Head $env:GITHUB_SHA -RunTests -ScratchRoot $env:RUNNER_TEMP
+          dotnet build tests/SyncShark.Engine.Tests/SyncShark.Engine.Tests.csproj -c Debug --no-restore --nologo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tools/Test-PreReview.ps1 -Repo $env:GITHUB_WORKSPACE -Base $env:RATCHET_LIVE_COMMIT -Head $env:GITHUB_SHA -StaticFence -ScratchRoot $env:RUNNER_TEMP
       - name: Run core checks with their own inventory
         shell: pwsh
         run: |

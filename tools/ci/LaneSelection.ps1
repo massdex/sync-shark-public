@@ -79,7 +79,8 @@ function Get-GroupsForChangedFiles {
             $exact = @(Get-RegisteredGroups -Path $file.Path -Groups $Groups)
             foreach ($group in $exact) { [void]$selected.Add($group) }
             if ($exact.Count -eq 0 -and -not $isShared -and $file.Path -match '^(?:tests/SyncShark\.Engine\.Tests|src/SyncShark\.Engine)/.+\.cs$') { $unmapped.Add($file.Path) }
-            elseif ($exact.Count -eq 0 -and $file.Path -match '^(?:src|apps)/' -or ($exact.Count -eq 0 -and $file.Path -match '^core/')) { $outside.Add($file.Path) }
+            elseif ($exact.Count -eq 0 -and $file.Path -match '^(?:src|apps)/') { $outside.Add($file.Path) }
+            elseif ($exact.Count -eq 0 -and $file.Path -match '^core/') { $outside.Add($file.Path) }
         }
         if ($isShared) {
             $shared.Add($file.Path)
