@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SyncShark.Core/SyncShark.Core.csproj" />
+    <Using Include="SyncShark.Core.Contracts" />
+    <EmbeddedResource Include="dropbox-routes.json" LogicalName="SyncShark.DropboxRoutes.json" />
+  </ItemGroup>
+</Project>
