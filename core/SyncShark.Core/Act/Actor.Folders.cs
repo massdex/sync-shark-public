@@ -1,0 +1,102 @@
+using SyncShark.Core.LocalFeed;
+using SyncShark.Core.Store;
+
+namespace SyncShark.Core.Act;
+
+public sealed partial class Actor
+{
+    private static bool Eligible(ItemRow r,Side side)
+    {
+        if(r.Base is not {} b || r.Local?.Size<0 || r.Remote?.Size<0) return false;
+        if(side==Side.Remote) return r.Local==null && r.Remote is {} f && f.IsFolder==b.IsFolder && (b.RemoteId==null || b.RemoteId==f.Id) && (f.IsFolder || (f.Hash!=null && f.Hash==b.RemoteHash));
+        return r.Remote==null && r.Local is {} l && l.IsFolder==b.IsFolder && b.LocalFileId==l.FileId && (l.IsFolder || (l.Size==b.LocalSize && l.MtimeTicks==b.LocalMtimeTicks));
+    }
+    private async Task<bool> SafeFolder(ItemRow root,Side side,bool caught,CancellationToken ct,List<Recorded>? removed=null)
+    {
+        var rules=scope();
+        if(!MayDelete(root,side) || rules.HasRuleAtOrUnder(side,root.Key) || !caught) return false;
+        bool rootSeen=false;
+        await foreach(var r in observed.SubtreeAsync(pair.Id,root.Key,ct))
+        {
+            if(r.Key==root.Key) { rootSeen=true; if(r.Local!=root.Local || r.Remote!=root.Remote || r.Base!=root.Base) throw new ChangedUnderneathException(root.Path); continue; }
+            if(r.Local?.Size<0 || r.Remote?.Size<0) return false;
+            if(r.Local==null && r.Remote==null) continue;
+            if(!Eligible(r,side))
+            {
+                if(root.Base!=null || r.Base!=null || (side==Side.Local ? r.Remote!=null : r.Local!=null)) return false;
+                if(!KindChange(root) && (side!=Side.Local || r.Local?.IsFolder!=true || !await observed.IsDeletedNameAsync(pair.Id,r.Key,ct))) return false;
+            }
+            removed?.Add(Done(new(Op.Record,r),null,null));
+        }
+        if(!rootSeen) throw new ChangedUnderneathException(root.Path);
+        return true;
+    }
+    private async Task<Recorded?> Whole(Step s,Side side,bool caught,CancellationToken ct)
+    {
+        var r=s.Row; var removed=new List<Recorded>();
+        if(!await SafeFolder(r,side,caught,ct,removed)) return null;
+        if(side==Side.Local) {using var t=new LocalWrites.Target(pair,On(r,side)); await LocalWrites.Recycle(t,r.Local!,ct);}
+        else
+        {
+            if(observed.DirtyInside(pair.Id,r.Key))
+            {
+                var leaves=removed.Where(x=>x.Read.Remote is {IsFolder:false,Rev:not null}).Select(x=>new Step(Op.DeleteRemote,x.Read)).ToList();
+                var results=new List<Recorded>();
+                if(leaves.Count==0)
+                {
+                    var parents=removed.Select(x=>PathNames.Parent(x.Read.Key)).ToHashSet();
+                    foreach(var child in removed.Select(x=>x.Read))
+                        if(child.Remote?.IsFolder==true && !parents.Contains(child.Key) && !observed.DirtyInside(pair.Id,child.Key) &&
+                            await DeleteRemoteFolder(new(Op.DeleteRemote,child),ct) is {} deleted) results.Add(deleted);
+                    if(results.Count==0) return null;
+                }
+                else
+                    await Submit(leaves,[],[],[],leaves.Select(x=>new DeleteItem(Remote(On(x.Row,side)),x.Row.Remote!.Rev)).ToList(),results,ct);
+                await Record(results,ct);
+                return Status(s,RecordKind.Waiting);
+            }
+            var result=await DeleteRemoteFolder(s,ct);
+            if(result?.Kind is not (RecordKind.Synced or RecordKind.Unbase)) return result;
+        }
+        await Record(removed,ct); return Deleted(s,side);
+    }
+    private async Task<Recorded?> DeleteRemoteFolder(Step s,CancellationToken ct)
+    {
+        IReadOnlyList<WriteResult> answer;
+        try {answer=await writer.DeleteAsync([new(Remote(On(s.Row,Side.Remote)),null)],ct);}
+        catch(Exception) when(!ct.IsCancellationRequested) {return Status(s,RecordKind.Lost);}
+        if(answer.Count!=1) return Status(s,RecordKind.Lost);
+        if(answer[0].Error is "too_many_files" or nameof(TextKey.FailDropboxTooManyFiles)) return null;
+        if(answer[0].Outcome!=Outcome.Done) return RemoteError(s,answer[0]);
+        return Deleted(s,Side.Remote);
+    }
+    // One action batch holds execution results until store recording; order and cancellation apply to the same steps.
+    private async Task<Recorded> FolderDelete(Step s,Side side,bool caught,CancellationToken ct)
+    {
+        var r=s.Row;
+        if(await Whole(s,side,caught,ct) is {} done) return done;
+        if(!caught && (r.Base==null || KindChange(r))) return Status(s,RecordKind.Waiting);
+        if(KindChange(r)) return Status(s,RecordKind.Failed,nameof(TextKey.FailKindDiffers));
+        if(r.Base==null) return Status(s,RecordKind.Unbase,nameof(TextKey.InfoFolderKept));
+        var children=new List<Step>();
+        await foreach(var child in observed.SubtreeAsync(pair.Id,r.Key,ct))
+        {
+            if(PathNames.Parent(child.Key)!=r.Key || !Eligible(child,side) || scope().Excludes(child.Path,child.Path,child.Base!.IsFolder)) continue;
+            children.Add(new(s.Op,child));
+        }
+        var batch=new List<Recorded>();
+        if(side==Side.Remote) await RemoteBatch(children.Where(c=>!c.Row.Base!.IsFolder).ToList(),batch,ct);
+        foreach(var child in children.Where(c=>side==Side.Local || c.Row.Base!.IsFolder))
+        {
+            try {batch.Add(await One(child,caught,ct));}
+            catch(Exception e) when(!ct.IsCancellationRequested) {batch.Add(Error(child,e,side));}
+        }
+        foreach(var child in batch.Where(x=>x.Kind is RecordKind.Synced or RecordKind.Unbase && x.Note!=nameof(TextKey.InfoFolderKept)))
+            log.Line(LogLine.Of("Effect",s.Op.ToString(),child.Read.Path,child.Note ?? "",side.ToString()));
+        await Record(batch,ct);
+        if(batch.Any(x=>x.Kind is RecordKind.Refused or RecordKind.Lost or RecordKind.Waiting or RecordKind.Failed)) return Status(s,RecordKind.Waiting);
+        if(batch.Count!=0 && await Whole(s,side,caught,ct) is {} after) return after;
+        if(!caught && await SafeFolder(r,side,true,ct)) return Status(s,RecordKind.Waiting);
+        return Status(s,RecordKind.Unbase,nameof(TextKey.InfoFolderKept));
+    }
+}
