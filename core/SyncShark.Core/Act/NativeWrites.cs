@@ -1,0 +1,46 @@
+using SyncShark.Core.LocalFeed;
+using System.ComponentModel;
+using System.Globalization;
+using System.Security.AccessControl;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace SyncShark.Core.Act;
+
+/// <summary>Pinned-handle Win32 I/O: opens that never follow the leaf, identity reads, verification, rename and discard by handle.</summary>
+internal static class NativeWrites
+{
+    internal static SafeFileHandle Open(string path,uint access,FileShare share,bool create=false)
+    {
+        var handle=CreateFileW(DriveIdentity.ToExtendedWindowsPath(path),access,(uint)share,IntPtr.Zero,(uint)(create?FileMode.CreateNew:FileMode.Open),LocalNative.NoRecallAndOpenReparsePoint|LocalNative.BackupSemantics,IntPtr.Zero);
+        if(!handle.IsInvalid) return handle;
+        var code=Marshal.GetLastWin32Error(); handle.Dispose(); throw LocalNative.Native(code);
+    }
+    internal static void Rename(SafeFileHandle source,SafeFileHandle parent,string name)
+    {
+        // ntifs.h FILE_RENAME_INFORMATION: pointer-aligned ReplaceIfExists, RootDirectory, then FileNameLength.
+        var text=System.Text.Encoding.Unicode.GetBytes(name); int length=IntPtr.Size*2,offset=length+sizeof(int);
+        var buffer=Marshal.AllocHGlobal(offset+text.Length+IntPtr.Size);
+        bool added=false;
+        try
+        {
+            Marshal.WriteIntPtr(buffer,IntPtr.Zero); parent.DangerousAddRef(ref added);
+            Marshal.WriteIntPtr(buffer,IntPtr.Size,parent.DangerousGetHandle()); Marshal.WriteInt32(buffer,length,text.Length);
+            Marshal.Copy(text,0,buffer+offset,text.Length);
+            var status=NtSetInformationFile(source,out _,buffer,(uint)(offset+text.Length+IntPtr.Size),10); // ntifs.h FileRenameInformation
+            if(status<0)
+            { var code=(int)RtlNtStatusToDosError(status); throw LocalNative.Native(code); } // winerror.h ERROR_FILE_EXISTS / ERROR_ALREADY_EXISTS
+        }
+        finally { if(added) parent.DangerousRelease(); Marshal.FreeHGlobal(buffer); }
+    }
+    internal static void Discard(SafeFileHandle handle)
+    {
+        byte delete=1; if(!SetFileInformationByHandle(handle,4,ref delete,sizeof(byte))) throw LocalNative.Native(Marshal.GetLastWin32Error()); // minwinbase.h FileDispositionInfo
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct IoStatus { public IntPtr Status,Information; }
+    [DllImport("kernel32",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)] internal static extern bool CreateDirectoryW(string path,IntPtr security);
+    [DllImport("kernel32",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)] private static extern SafeFileHandle CreateFileW(string path,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
+    [DllImport("kernel32",SetLastError=true)] private static extern bool SetFileInformationByHandle(SafeFileHandle handle,int kind,ref byte value,uint length);
+    [DllImport("ntdll")] private static extern int NtSetInformationFile(SafeFileHandle handle,out IoStatus status,IntPtr info,uint size,int kind);
+    [DllImport("ntdll")] private static extern uint RtlNtStatusToDosError(int status);
+}

@@ -1,0 +1,195 @@
+using System.Threading.Channels;
+using SyncShark.Core.Act;
+using SyncShark.Core.Decide;
+using SyncShark.Core.LocalFeed;
+using SyncShark.Core.Store;
+
+namespace SyncShark.Core.Loop;
+
+// One pair owns observation, wakeups and the ordered turn that records its results.
+public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemoteReader, IRemoteWriter)> provider,
+    EngineSettings settings, ILog log, TimeProvider clock)
+{
+    private readonly Channel<bool> wake = Channel.CreateBounded<bool>(1);
+    private PairDef current = pair;
+    private volatile PathScope scope = new(pair, new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType);
+    private volatile PairStatus status = new(pair.Id, PairPhase.Observing, 0, 0, null);
+    private string? repair;
+    public PairStatus Status => status;
+    private void Signal() => wake.Writer.TryWrite(true);
+    public void RequestRepair(string? rangeKey = null)
+    {
+        if (Interlocked.CompareExchange(ref repair, rangeKey ?? "", null) != null) Interlocked.Exchange(ref repair, "");
+        Signal();
+    }
+    public async Task UpdateRulesAsync(PairRules rules, string range, CancellationToken ct)
+    {
+        await db.Pairs.SetRulesAsync(current.Id, rules, ct);
+        scope = new(current with { Rules = rules }, new DriveInfo(Path.GetPathRoot(current.LocalRoot)!).DriveType);
+        RequestRepair(range);
+    }
+    // Repair selects the cursors for this feed session; attachment, cancellation and detachment must share its retry boundary.
+    public async Task RunAsync(CancellationToken ct)
+    {
+        int failures = 0;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            using var session = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            Task? feed = null;
+            try
+            {
+                var (reader, writer) = provider();
+                var pc = await db.Observed.LocalCursorAsync(current.Id, ct);
+                var cloud = await db.Observed.RemoteCursorAsync(current.Id, ct);
+                var range = Interlocked.Exchange(ref repair, null);
+                if (pc == null || cloud == null) range = "";
+                if (range != null)
+                {
+                    var result = await RequestedRepair(range,reader,ct);
+                    if (range.Length == 0) (pc, cloud) = (result.LocalStart, result.RemoteStart);
+                }
+                await volume.AttachAsync(current, () => scope, pc!, Signal, () => { RequestRepair(); session.Cancel(); }, ct);
+                var remote = new RemoteFeed.RemoteFeed(current, () => scope, reader, db.Observed);
+                feed = remote.RunAsync(cloud!, Signal, session.Token);
+                await RunTurnsAsync(reader, writer, remote, feed, () => failures = 0, session, ct);
+            }
+            catch (RemoteReadStoppedException e) when (!ct.IsCancellationRequested)
+            {
+                await db.Pairs.SetPairErrorAsync(current.Id, e.Cause.ToString(), ct);
+                log.Line(LogLine.Of("Failed", nameof(PairLoop), current.RemoteRoot, e.Message, nameof(Outcome.Permanent)));
+                return;
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                status = status with { Phase = PairPhase.Observing };
+                if (e is ListingCursorResetException) RequestRepair();
+                log.Line(LogLine.Of("Wait", nameof(PairLoop), current.LocalRoot, e.Message, nameof(Outcome.Transient)));
+                failures++;
+            }
+            finally
+            {
+                volume.Detach(current.Id); session.Cancel();
+                if (feed != null) try { await feed; } catch (Exception) when (session.IsCancellationRequested) { }
+            }
+            if (failures != 0) await settings.Backoff.WaitAsync(settings.Backoff.RetryDelay(failures), clock, ct);
+        }
+    }
+    private async Task<RepairResult> RequestedRepair(string range,IRemoteReader reader,CancellationToken ct)
+    {
+        status = status with { Phase = PairPhase.Repairing };
+        try
+        {
+            if (!current.FirstSyncDone) await db.Pairs.BeginFirstSyncAsync(current.Id,ct);
+            var result = await Repair.RunAsync(current,scope,volume,db.Observed,reader,!current.FirstSyncDone,range.Length == 0 ? null : range,log,ct);
+            if (!result.LocalComplete || !result.RemoteComplete) throw new IOException(result.LocalComplete ? nameof(TextKey.ReadDropboxFailed) : nameof(TextKey.ReadLocalFailed));
+            status = status with { LastRepairEnd = clock.GetUtcNow(), Phase = PairPhase.Observing };
+            return result;
+        }
+        catch { RequestRepair(range); throw; }
+    }
+    private async Task RunTurnsAsync(IRemoteReader reader, IRemoteWriter writer, RemoteFeed.RemoteFeed remote, Task feed,
+        Action onIdle, CancellationTokenSource session, CancellationToken ct)
+    {
+        var sessionToken=session.Token;
+        // Keep a fixed observation boundary through retries; a fresh feed signal starts a new one.
+        var head = volume.Head();
+        while (Volatile.Read(ref repair) == null)
+        {
+            sessionToken.ThrowIfCancellationRequested();
+            if (feed.IsCompleted) await feed;
+            // Never decide from a tombstone page while its continuation is still being observed.
+            if (!remote.CaughtUp)
+            {
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
+                await Task.WhenAny(feed, wake.Reader.WaitToReadAsync(wait.Token).AsTask());
+                wait.Cancel(); wake.Reader.TryRead(out _); continue;
+            }
+            var now = clock.GetUtcNow();
+            var caught = volume.CaughtUp(current.Id, head);
+            var batch = await db.Observed.TakeDueAsync(current.Id, now.ToUnixTimeMilliseconds(), writer.UploadBatchMaximum, ct);
+            current = batch.Pair; scope = batch.Scope;
+            if (batch.Rows.Count != 0)
+            {
+                status = status with { Phase = PairPhase.Acting, Dirty = batch.Rows.Count };
+                if (await Turn(new(current, () => scope, db.Observed, db.Base, reader, writer, settings, log, clock, session.Cancel), batch, reader, remote, caught, now, sessionToken))
+                    head = volume.Head(); // Cover the intermediate absence of a replaced PC folder.
+                continue;
+            }
+            if (await Idle(feed,onIdle,sessionToken,ct)) head=volume.Head();
+        }
+    }
+    private async Task<bool> Idle(Task feed,Action onIdle,CancellationToken sessionToken,CancellationToken ct)
+    {
+        var due = await db.Observed.NextDueAsync(current.Id, ct);
+        if (!current.FirstSyncDone && await FirstSyncSettled(ct))
+        {
+            await db.Pairs.FinishFirstSyncAsync(current.Id, ct); current = current with { FirstSyncDone = true };
+        }
+        onIdle(); status = status with { Phase = PairPhase.Idle, Dirty = 0 };
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
+        var signal = wake.Reader.WaitToReadAsync(idle.Token).AsTask();
+        if (due is long ms && ms != long.MaxValue)
+            await Task.WhenAny(signal, feed, settings.Backoff.WaitAsync(DateTimeOffset.FromUnixTimeMilliseconds(ms) - clock.GetUtcNow(), clock, idle.Token));
+        else await Task.WhenAny(signal, feed);
+        idle.Cancel();
+        return wake.Reader.TryRead(out _) || due == null || due == long.MaxValue;
+    }
+    private async Task<bool> FirstSyncSettled(CancellationToken ct)
+    {
+        await foreach (var key in db.Observed.DirtyKeysAsync(current.Id, ct))
+        {
+            await using var rows = db.Observed.SubtreeAsync(current.Id, key.Key, ct).GetAsyncEnumerator(ct);
+            if (await rows.MoveNextAsync() && rows.Current.Key == key.Key && rows.Current.LastError == null) return false;
+        }
+        return true;
+    }
+    private static bool Unread(ItemRow r) => r.Local?.Size == -1 || r.Remote?.Size == -1;
+    private void PlanMoves(bool caught, PathScope scope, IReadOnlyList<MoveMatch> moves, Dictionary<string,ItemRow> rows, List<Step> steps, Dictionary<string,string> notes)
+    {
+        bool Outside(ItemRow r) => scope.Excludes(r.Path, r.Path, r.Local?.IsFolder ?? r.Remote?.IsFolder ?? false);
+        foreach (var group in moves.GroupBy(m => m.From.Key))
+        {
+            bool twice = group.Select(m => m.MovedOn).Distinct().Count() > 1;
+            var ordered = group.OrderBy(m => m.To.Key, StringComparer.Ordinal).ToArray();
+            foreach (var m in ordered)
+            {
+                if (!rows.ContainsKey(m.To.Key) || Outside(m.From) || Unread(m.From) || Unread(m.To)) continue;
+                var (move, note) = Decider.ForMove(m.From, m.To, m.MovedOn, twice);
+                if (move != null && m.From.Base?.IsFolder==true && (!caught || db.Observed.DirtyInside(current.Id,m.From.Key) || db.Observed.DirtyInside(current.Id,m.To.Key))) continue;
+                if (move != null) { steps.Add(move); rows.Remove(m.From.Key); rows.Remove(m.To.Key); }
+                else if (note != null && (!twice || m == ordered[0] && ordered[0].To.Key != ordered[^1].To.Key))
+                    notes[m.To.Key] = note;
+            }
+        }
+    }
+    private async Task<bool> Turn(Actor actor, DueBatch batch, IRemoteReader reader, RemoteFeed.RemoteFeed remote, bool caught, DateTimeOffset now, CancellationToken ct)
+    {
+        var rows = batch.Rows.ToDictionary(r => r.Key); var notes = new Dictionary<string,string>();
+        var steps = new List<Step>();
+        PlanMoves(remote.CaughtUp && caught, batch.Scope, batch.Moves, rows, steps, notes);
+        var inputs = new Dictionary<string,DecideInput>();
+        foreach (var r in rows.Values)
+        {
+            if (Unread(r))
+            {
+                var why = r.LastError == nameof(TextKey.FailSkipped) ? TextKey.FailSkipped : r.Local?.Size == -1 ? TextKey.FailLocalUnreadable : TextKey.FailRemoteUnreadable;
+                steps.Add(new(Op.Fail, r, Note: why.ToString())); continue;
+            }
+            var deleted = !current.FirstSyncDone && r.Base == null && r.Local != null && r.Remote == null && await db.Observed.IsDeletedNameAsync(current.Id, r.Key, ct);
+            var input = new DecideInput(r, current.FirstSyncPolicy, !current.FirstSyncDone, now, null, deleted, null, reader.Clock, settings.CaseRenameSuffix);
+            inputs.Add(r.Key, input); steps.Add(Decider.For(input));
+        }
+        var needs = steps.Where(s => s.Op is Op.NeedHash or Op.NeedDeletion).ToArray();
+        if (needs.Length != 0)
+        {
+            steps.RemoveAll(s => s.Op is Op.NeedHash or Op.NeedDeletion);
+            var ready = await actor.PrepareAsync(needs, ct);
+            foreach (var p in ready) steps.Add(Decider.For(inputs[p.Row.Key] with {LocalHash = p.LocalHash, Deletion = p.Deletion}));
+        }
+        for (int i = 0; i < steps.Count; i++)
+            if (steps[i].Note == null && notes.TryGetValue(steps[i].Row.Key, out var note)) steps[i] = steps[i] with {Note = note};
+        await actor.RunAsync(steps, remote.CaughtUp && caught, ct);
+        return caught && steps.Any(s=>s.Op==Op.Download && s.Row.Local?.IsFolder==true);
+    }
+}
