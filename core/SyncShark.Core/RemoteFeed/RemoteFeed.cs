@@ -1,0 +1,32 @@
+using SyncShark.Core.Store;
+
+namespace SyncShark.Core.RemoteFeed;
+
+public sealed class RemoteFeed(PairDef pair, Func<PathScope> scope, IRemoteReader reader, IObservedStore store)
+{
+    public bool CaughtUp => caughtUp;
+    private volatile bool caughtUp;
+
+    public async Task RunAsync(string cursor, Action changed, CancellationToken ct)
+    {
+        var root = PathNames.TrimDropboxRoot(pair.RemoteRoot);
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            caughtUp = false;
+            var page = await reader.ContinueAsync(cursor, ct);
+            if (page.Entries.Any(e => e.Facts == null && PathNames.Same(PathNames.TrimDropboxRoot(e.Path), root)))
+                throw new DirectoryNotFoundException(pair.RemoteRoot);
+            var rules = scope();
+            var rows = page.Entries.Select(e => (Entry:e, Path:PathNames.RelativeUnderDropboxRoot(root, e.Path)))
+                .Where(x => x.Path != null && !StageNames.IsStage(PathNames.Name(x.Path)) && !rules.Excludes(null, x.Path, x.Entry.Facts?.IsFolder ?? false))
+                .Select(x => x.Entry with { Path = PathNames.NormalizeInventoryPath(x.Path!) }).ToArray();
+            await store.ApplyRemoteAsync(pair.Id, rows, page.Cursor, ct);
+            cursor = page.Cursor;
+            caughtUp = !page.HasMore;
+            if (rows.Length != 0 || caughtUp) changed();
+            if (caughtUp) try { while (!await reader.WaitForChangeAsync(cursor, ct)) ct.ThrowIfCancellationRequested(); }
+            finally { caughtUp = false; }
+        }
+    }
+}

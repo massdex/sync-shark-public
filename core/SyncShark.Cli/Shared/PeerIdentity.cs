@@ -1,0 +1,93 @@
+using System.Buffers.Binary;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
+namespace SyncShark.Cli.Shared;
+public static class PeerIdentity
+{
+    /// <summary>Authenticate a local peer by its token SID and the Authenticode signer of its process image.</summary>
+    public static Process? AuthenticatedPeer(PipeStream pipe)
+    {
+        if (!pipe.IsConnected) return null;
+        Process? peer = null;
+        try {
+            uint pid;
+            if (!(pipe is NamedPipeServerStream ? GetNamedPipeClientProcessId(pipe.SafePipeHandle,out pid) : GetNamedPipeServerProcessId(pipe.SafePipeHandle,out pid))) return null;
+            peer = Process.GetProcessById(checked((int)pid)); using var own = Process.GetCurrentProcess();
+            if (pid == own.Id || !OpenProcessToken(peer.SafeHandle, TokenAccessLevels.Query, out var token)) return null;
+            using (token) using (var other = new WindowsIdentity(token.DangerousGetHandle())) using (var me = WindowsIdentity.GetCurrent()) {
+                if (me.User is not { } selfSid || other.User is not { } peerSid || !selfSid.Equals(peerSid)) return null;
+            }
+            var actual = Image(peer);
+            if (actual == null || !(string.Equals(Path.GetFileName(actual), InstallerNames.HostExecutable, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(Path.GetFileName(actual), InstallerNames.CliExecutable, StringComparison.OrdinalIgnoreCase)) ||
+                !SignedProduct(@"\\?\GLOBALROOT" + actual) || peer.HasExited || !pipe.IsConnected) return null;
+            var authenticated = peer; peer = null; return authenticated;
+        } catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception or UnauthorizedAccessException or IOException or CryptographicException) { return null; }
+        finally { peer?.Dispose(); }
+    }
+    // Windows verifies the PE digest. Read the signer from that very trust state (not a separate certificate lookup).
+    private static bool SignedProduct(string image)
+    {
+        var file = new TrustFile { Size = (uint)Marshal.SizeOf<TrustFile>(), Path = image };
+        var ptr = Marshal.AllocHGlobal((int)file.Size);
+        Marshal.StructureToPtr(file, ptr, false);
+        var trust = new TrustData { Size=(uint)Marshal.SizeOf<TrustData>(), Ui=WtdUiNone, Choice=WtdChoiceFile, File=ptr, Action=WtdStateActionVerify, Flags=WtdOfflineUrlRetrieval };
+        var action = new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
+        try {
+            var status = WinVerifyTrust(-1, ref action, ref trust);
+            // winerror.h CERT_E_UNTRUSTEDROOT: only the independently pinned signer is eligible.
+            if (status is not (0 or 0x800B0109) || trust.State == 0) return false;
+            var provider = WTHelperProvDataFromStateData(trust.State);
+            var signer = provider == 0 ? 0 : WTHelperGetProvSignerFromChain(provider, 0, false, 0);
+            var leaf = signer == 0 ? 0 : WTHelperGetProvCertFromChain(signer, 0);
+            if (leaf == 0) return false;
+            using var cert = new X509Certificate2(Marshal.ReadIntPtr(leaf, IntPtr.Size));
+            using var resource = typeof(PeerIdentity).Assembly.GetManifestResourceStream("SyncShark.SignerIdentity.json");
+            if (resource == null) return false;
+            using var pins = JsonDocument.Parse(resource);
+            var pin = pins.RootElement.GetProperty("roles").GetProperty("publisher");
+            var spki = Convert.ToHexString(SHA256.HashData(cert.PublicKey.ExportSubjectPublicKeyInfo()));
+            return cert.Subject == pin.GetProperty("subject").GetString() && cert.Issuer == cert.Subject &&
+                pin.GetProperty("thumbprints").EnumerateArray().Any(x => string.Equals(x.GetString(),cert.Thumbprint,StringComparison.OrdinalIgnoreCase)) &&
+                pin.GetProperty("spki").EnumerateArray().Any(x => string.Equals(x.GetString(),spki,StringComparison.OrdinalIgnoreCase));
+        } finally {
+            trust.Action=WtdStateActionClose; WinVerifyTrust(-1,ref action,ref trust);
+            Marshal.DestroyStructure<TrustFile>(ptr); Marshal.FreeHGlobal(ptr);
+        }
+    }
+    // WINTRUST_DATA values from wintrust.h.
+    private const uint WtdUiNone = 2;
+    private const uint WtdChoiceFile = 1;
+    private const uint WtdStateActionVerify = 1;
+    private const uint WtdStateActionClose = 2;
+    private const uint WtdOfflineUrlRetrieval = 0x1000; // wintrust.h WTD_CACHE_ONLY_URL_RETRIEVAL
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] private struct TrustFile { public uint Size; public string Path; public nint File,Subject; }
+    [StructLayout(LayoutKind.Sequential)] private struct TrustData {
+        public uint Size; public nint Policy,Sip; public uint Ui,Revocation,Choice; public nint File;
+        public uint Action; public nint State,Url; public uint Flags,Context; public nint Settings;
+    }
+    [DllImport("wintrust.dll",ExactSpelling=true)] private static extern uint WinVerifyTrust(nint window,ref Guid action,ref TrustData trust);
+    [DllImport("wintrust.dll")] private static extern nint WTHelperProvDataFromStateData(nint state);
+    [DllImport("wintrust.dll")] private static extern nint WTHelperGetProvSignerFromChain(nint provider,uint index,bool counter,uint counterIndex);
+    [DllImport("wintrust.dll")] private static extern nint WTHelperGetProvCertFromChain(nint signer,uint index);
+    // winbase.h PROCESS_NAME_NATIVE (1) identifies the loaded image without following a mutable active junction.
+    private static string? Image(Process process) {
+        // ProcessImageFileName uses UNICODE_STRING.Length (bytes, ushort); QueryFullProcessImageNameW needs a UTF-16 terminator.
+        const int NativeImagePathCapacity = ushort.MaxValue / sizeof(char) + 1;
+        int length = NativeImagePathCapacity; var path = new StringBuilder(length);
+        return QueryFullProcessImageName(process.SafeHandle, 1, path, ref length) ? path.ToString() : null;
+    }
+    [DllImport("kernel32.dll")] private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint pid);
+    [DllImport("kernel32.dll")] private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint pid);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] private static extern bool QueryFullProcessImageName(SafeProcessHandle process, int flags, StringBuilder path, ref int length);
+    [DllImport("advapi32.dll")] private static extern bool OpenProcessToken(SafeProcessHandle process, TokenAccessLevels rights, out SafeAccessTokenHandle token);
+}
