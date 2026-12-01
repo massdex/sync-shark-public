@@ -1,0 +1,159 @@
+using System.Net;
+using System.Text.Json;
+
+namespace SyncShark.Dropbox;
+
+/// <summary>Sends Dropbox operations, with admission shared by authorization and namespace.</summary>
+public sealed class DropboxApi
+{
+    private const int DateResolutionSeconds = 1;
+    private readonly HttpClient http;
+    private readonly TimeProvider clock;
+    private readonly ILog log;
+    private readonly string ns;
+    private readonly Func<CancellationToken, ValueTask<string?>>? source;
+    public RateLimit Limiter { get; }
+    private readonly object clockLock = new();
+    private long? lastReceipt;
+    private (TimeSpan, TimeSpan)? sample;
+    public (TimeSpan Offset, TimeSpan Uncertainty)? ClockOffset { get { lock (clockLock) return sample; } }
+
+    public DropboxApi(HttpClient http, TimeProvider clock, EngineSettings settings, ILog log)
+        : this(http, clock, log, new RateLimit(clock, settings), null, string.Empty) { }
+    private DropboxApi(HttpClient http, TimeProvider clock, ILog log, RateLimit limiter, Func<CancellationToken, ValueTask<string?>>? source, string ns) =>
+        (this.http, this.clock, this.log, Limiter, this.source, this.ns) = (http, clock, log, limiter, source, ns);
+    /// <summary>Create once per linked authorization, not once per pair or token refresh.</summary>
+    public DropboxApi CreateAccountScope(ILog log, Func<CancellationToken, ValueTask<string?>>? accessToken, string pathRootNamespaceId) =>
+        new(http, clock, log, Limiter.NewAuthorization(), accessToken, pathRootNamespaceId);
+    public DropboxApi ForNamespace(string namespaceId) => new(http, clock, log, Limiter, source, namespaceId);
+
+    /// <summary>The dispatcher holds this through submission and asynchronous job completion.</summary>
+    public async Task<T> CommitAsync<T>(Func<CancellationToken, Task<T>> commit, CancellationToken ct)
+    {
+        var gate = Limiter.Commit(ns);
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try { return await commit(ct).ConfigureAwait(false); } finally { gate.Release(); }
+    }
+    public async Task<(JsonElement Body, WriteResult? Failure)> WriteAsync(string route, string argument, HttpContent? upload, CancellationToken ct, int failures = 1)
+    {
+        if (Routes.PolicyOf(route) != Routes.Policy.Write) throw new ArgumentException(nameof(route));
+        await using var transfer = upload == null ? null : await Limiter.AdmitAsync(ct).ConfigureAwait(false);
+        var result = await SendAsync(route, argument, upload, failures, ct).ConfigureAwait(false);
+        using var response = result.Response;
+        if (result.Failure != null) return (default, result.Failure);
+        try {
+            var body = await DropboxReply.ReadAsync(response!.Content, ct).ConfigureAwait(false);
+            if (route == DropboxProtocol.Upload) Limiter.TransferFinished(true);
+            return (body, null);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is JsonException or IOException or HttpRequestException or OperationCanceledException)
+        { return (default, DropboxErrors.Unknown); }
+    }
+    public Task<JsonElement> CallJsonAsync(string route, string argument, CancellationToken ct) =>
+        CallJsonAsync(route, argument, static body => body, ct);
+    internal async Task<T> CallJsonAsync<T>(string route, string argument, Func<JsonElement,T> decode, CancellationToken ct)
+    {
+        Routes.RequireStyle(route, Routes.Style.Rpc);
+        if (Routes.PolicyOf(route) != Routes.Policy.Read) throw new ArgumentException(nameof(route));
+        bool feed = route is DropboxProtocol.ListFolder or DropboxProtocol.ListFolderContinue or DropboxProtocol.ListFolderLongpoll;
+        for (int failures = 1; ; failures++)
+        {
+            try
+            {
+                using var response = (await SendAsync(route, argument, null, failures, ct).ConfigureAwait(false)).Response!;
+                return decode(await DropboxReply.ReadAsync(response.Content, ct).ConfigureAwait(false));
+            }
+            catch (Exception e) when (feed && !ct.IsCancellationRequested && e is not (ListingCursorResetException or RemoteReadStoppedException or FileNotFoundException))
+            {
+                log.Line(LogLine.Of("Wait", route, "", string.Concat(e.GetType().Name, ": ", e.Message), nameof(Outcome.Transient)));
+                await Limiter.WaitForRetryAsync(failures, e.Data[nameof(DropboxProtocol.RetryAfter)] as TimeSpan?, ct).ConfigureAwait(false);
+            }
+        }
+    }
+    /// <summary>Send the prepared sign-in or refresh request; only the bootstrap endpoints accept it.</summary>
+    public async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        if (request.RequestUri == Routes.Endpoint(DropboxProtocol.TokenPath))
+            return await http.SendAsync(request, ct).ConfigureAwait(false);
+        if (Routes.NameOf(request.RequestUri) != DropboxProtocol.GetCurrentAccount) throw new ArgumentException(nameof(request));
+        await Limiter.WaitAsync(ns, false, ct).ConfigureAwait(false);
+        var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        try {
+            if (response.StatusCode == HttpStatusCode.TooManyRequests) await RefusalAsync(response, 1, ct).ConfigureAwait(false);
+            return response;
+        } catch { response.Dispose(); throw; }
+    }
+    public Task<(bool Changes, TimeSpan? Backoff)> LongpollAsync(string cursor, CancellationToken ct) =>
+        CallJsonAsync<(bool, TimeSpan?)>(DropboxProtocol.ListFolderLongpoll,
+            JsonSerializer.Serialize(new { cursor, timeout = DropboxHttp.LongpollMaxSeconds }),
+            body => (body.GetProperty(DropboxProtocol.Changes).GetBoolean(), body.TryGetProperty(DropboxProtocol.Backoff, out var backoff)
+                ? TimeSpan.FromSeconds(backoff.GetInt32()) : null), ct);
+    public async Task<Stream> DownloadAsync(string route, string argument, CancellationToken ct)
+    {
+        Routes.RequireStyle(route, Routes.Style.Download);
+        var slot = await Limiter.AdmitAsync(ct).ConfigureAwait(false);
+        try {
+            var response = await ReadAsync(route, argument, ct).ConfigureAwait(false);
+            try { return new ResponseStream().Open(response, await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false), ct,
+                outcome => { Limiter.TransferFinished(outcome == ResponseStream.BodyOutcome.Completed); slot.DisposeAsync().GetAwaiter().GetResult(); }); }
+            catch { response.Dispose(); throw; }
+        } catch { await slot.DisposeAsync().ConfigureAwait(false); throw; }
+    }
+    private async Task<HttpResponseMessage> ReadAsync(string route, string argument, CancellationToken ct)
+    {
+        if (Routes.PolicyOf(route) != Routes.Policy.Read) throw new ArgumentException(nameof(route));
+        return (await SendAsync(route, argument, null, 1, ct).ConfigureAwait(false)).Response!;
+    }
+    // One send owns the request, the token refresh and the transient retry of that same request.
+    private async Task<(HttpResponseMessage? Response, WriteResult? Failure)> SendAsync(string route, string argument, HttpContent? upload, int failures, CancellationToken ct)
+    {
+        using var request = DropboxHttp.Request(route, argument, upload);
+        bool write = Routes.PolicyOf(route) == Routes.Policy.Write;
+        bool sent = false;
+        HttpResponseMessage? response = null;
+        try
+        {
+            await DropboxHttp.BindAsync(request, route, ns, source, ct).ConfigureAwait(false);
+            await Limiter.WaitAsync(ns, write, ct).ConfigureAwait(false);
+            var start = clock.GetTimestamp(); sent = true;
+            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            var receipt = clock.GetTimestamp(); var now = clock.GetUtcNow();
+            if (response.Headers.Date is { } date && response.IsSuccessStatusCode)
+                lock (clockLock) if (lastReceipt == null || receipt >= lastReceipt) {
+                    lastReceipt = receipt; sample = (date - now, clock.GetElapsedTime(start, receipt) + TimeSpan.FromSeconds(DateResolutionSeconds)); // HTTP Date has second precision.
+                }
+            if (response.IsSuccessStatusCode) { var ok = response; response = null; return (ok, null); }
+            var status = response.StatusCode;
+            if (status == HttpStatusCode.Unauthorized && request.Headers.Authorization is { Scheme: DropboxProtocol.BearerScheme, Parameter: {} rejected }
+                && source?.Target is RefreshingAccessTokenSource cache)
+                await cache.ExpireAsync(rejected, ct).ConfigureAwait(false);
+            var (body, wait) = await RefusalAsync(response, failures, ct).ConfigureAwait(false);
+            if (route is DropboxProtocol.ListFolderContinue or DropboxProtocol.ListFolderLongpoll && status == HttpStatusCode.Conflict &&
+                DropboxErrors.Union(DropboxErrors.Field(body, DropboxProtocol.Error)) == DropboxProtocol.TagReset)
+                throw new ListingCursorResetException(new HttpRequestException(null, null, status));
+            // A missing pair root is caught by RootIdAsync at every Repair start; a missing sub-folder only ends that listing.
+            if (DropboxErrors.MissingRead(route, status, body)) throw new FileNotFoundException();
+            var failure = DropboxErrors.Classify(status, body, write, wait);
+            if (write) return (null, failure);
+            if (route == DropboxProtocol.Download && failure.Outcome == Outcome.Changed) throw new FileNotFoundException();
+            var refusal = new HttpRequestException(Text.Get(TextKey.ProviderFailure, (TextArg.Name, route),
+                (TextArg.Count, ((int)status).ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                (TextArg.Message, failure.Error!)), null, status);
+            if (wait != null) refusal.Data[nameof(DropboxProtocol.RetryAfter)] = wait;
+            throw refusal;
+        }
+        catch (Exception ex) when (write && !ct.IsCancellationRequested && ex is HttpRequestException or IOException or OperationCanceledException)
+        { return (null, sent ? DropboxErrors.Unknown : DropboxErrors.Failure(Outcome.Transient, TextKey.DropboxRefused)); }
+        finally { response?.Dispose(); }
+    }
+    private async Task<(JsonElement Body, TimeSpan? Wait)> RefusalAsync(HttpResponseMessage response, int failures, CancellationToken ct)
+    {
+        JsonElement body = default;
+        try { body = await DropboxReply.ReadAsync(response.Content, ct).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is JsonException or IOException or HttpRequestException) { /* Status and headers remain evidence. */ }
+        var status = response.StatusCode;
+        var wait = DropboxProtocol.ProviderWait(DropboxHttp.RetryAfter(response, clock), body);
+        if (status == HttpStatusCode.TooManyRequests) wait = Limiter.Pause(ns, DropboxErrors.NamespaceBusy(body), wait, failures, log);
+        return (body, wait);
+    }
+}
