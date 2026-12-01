@@ -1,0 +1,101 @@
+using SyncShark.Core.Act;
+using SyncShark.Core.LocalFeed;
+using SyncShark.Core.Store;
+
+namespace SyncShark.Core.Tests.Host;
+
+internal static class NoticeActionsChecks
+{
+    private static async Task ForbiddenName(HostContractChecks.Fixture f, PairDef pair, Db db)
+    {
+        const string leaf = "CON"; var id = pair.Id;
+        await db.Observed.ApplyRemoteAsync(id, [new(leaf, new(false, "remote", "r1", "hash", 1, 1))], null, default);
+        var row = (await db.Observed.TakeDueAsync(id, 0, 1, default)).Rows.Single();
+        await db.Base.RecordAsync(id, [new(row, RecordKind.Failed, null, row.Remote, null, nameof(TextKey.FailNameForbidden), long.MaxValue)], default);
+        await f.Call(0, "notices", "ignore", "--pair", id, "--rel", leaf);
+        Check.Require((await f.Call(0, "notices", "ignored", "--pair", id)).Contains(leaf), "Forbidden provider name could not be ignored");
+        await f.Call(0, "notices", "restore", "--pair", id, "--rel", leaf);
+        await f.Call(2, "notices", "exclude", "--pair", id, "--rel", "../CON", "--side", "dropbox");
+        await f.Call(2, "notices", "ignore", "--pair", id, "--rel", "/CON");
+        await f.Call(0, "notices", "exclude", "--pair", id, "--rel", leaf, "--side", "dropbox");
+        Check.Require(!(await f.Call(0, "notices", "--pair", id)).Contains(leaf), "Excluded provider name remained visible");
+        await f.Call(0, "pairs", "include", "--pair", id, "--rel", leaf, "--side", "dropbox");
+        Check.Require((await f.Call(0, "notices", "--pair", id)).Contains(leaf), "Including the provider name did not restore its notice");
+    }
+
+    public static async Task Run()
+    {
+        await using var f = new HostContractChecks.Fixture();
+        await f.Start(); await f.Call(0, "pause");
+        var pair = await f.Add("A"); var id = pair.Id; var db = f.Host.Store!;
+        const string leaf = "file";
+        Check.Require((await f.Call(2, "notices", "ignore", "--pair", id)).Contains("Pair-level notices have no item path"), "Pathless notice action did not explain the refusal");
+        var path = Path.Combine(pair.LocalRoot, leaf);
+        await File.WriteAllTextAsync(path, "original");
+        async Task<ItemRow> Observe()
+        {
+            await db.Observed.ApplyLocalAsync(id, [new(leaf, LocalStat.Read(path))], null, default);
+            await foreach (var row in db.Observed.SubtreeAsync(id, PathNames.Key(leaf), default)) return row;
+            throw new InvalidDataException("Missing fixture file row");
+        }
+        Task Fail(ItemRow row, string cause) => db.Base.RecordAsync(id,
+            [new(row, RecordKind.Failed, row.Local, row.Remote, null, cause, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())], default);
+        Task<string> Act(int expected, string verb, params string[] options) =>
+            f.Call(expected, ["notices", verb, "--pair", id, "--rel", leaf, .. options]);
+        async Task<bool> Due() => (await db.Observed.TakeDueAsync(id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default)).Rows.Any(r => r.Path == leaf);
+        var item = await Observe(); await Fail(item, nameof(TextKey.FailLocalInUse));
+        await Act(2, "delete", "--version", "unbound");
+        await Act(0, "ignore");
+        Check.Require((await f.Call(0, "notices", "--pair", id)).Length == 0 && await Due() &&
+            (await f.Call(0, "notices", "ignored", "--pair", id)).Contains("notices restore"), "Hide stopped retry or lost the restorable notice");
+        await Act(0, "restore");
+        Check.Require((await f.Call(0, "notices", "--pair", id)).Contains("notices exclude"), "Restore did not show the notice");
+        await Act(0, "exclude", "--side", "local");
+        Check.Require(!await Due() && (await f.Call(0, "notices", "--pair", id)).Length == 0, "Excluded notice remained visible or eligible");
+        await f.Call(0, "pairs", "include", "--pair", id, "--rel", leaf, "--side", "local");
+        Check.Require(await Due() && (await f.Call(0, "notices", "--pair", id)).Contains(leaf), "Include did not restore eligibility and notice");
+        await Fail(item, nameof(TextKey.RecycleUnavailable));
+        var legacy = await f.Call(0, "notices", "--pair", id);
+        Check.Require(legacy.Contains("Retry the item") && !legacy.Contains("notices delete"), "Unbound refusal offered permanent deletion");
+        await Act(2, "delete", "--version", "unbound");
+        var oldToken = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("old metadata"u8));
+        await Fail(item, nameof(TextKey.RecycleUnavailable) + "\t" + oldToken);
+        Check.Require(!(await f.Call(0, "notices", "--pair", id)).Contains("notices delete"), "Metadata-only confirmation must require Retry");
+        await Act(2, "delete", "--version", oldToken);
+        await Act(0, "retry");
+        Check.Require((await db.Observed.TakeDueAsync(id, 0, 1, default)).Rows.Single().Path == leaf, "Retry did not make the legacy refusal due");
+        async Task<string> Refusal(ItemRow row)
+        {
+            using var hash = new SyncShark.Dropbox.ContentHash();
+            hash.Append(await File.ReadAllBytesAsync(path));
+            await Fail(row, RecycleRefusal.Note(pair, row, hash.Finish()));
+            var notice = await f.Call(0, "notices", "--pair", id);
+            Check.Require(notice.Contains("Kept") && notice.Contains("Permanently delete"), "Bound refusal omitted the action or kept-file outcome");
+            return notice.TrimEnd().Split("--version ").Last();
+        }
+        var version = await Refusal(item);
+        var mtime = File.GetLastWriteTimeUtc(path);
+        await File.WriteAllTextAsync(path, "modified");
+        File.SetLastWriteTimeUtc(path, mtime);
+        Check.Require(item.Local == LocalStat.Read(path), "Fixture must preserve observed metadata");
+        await Act(2, "delete", "--version", version);
+        Check.Require(await File.ReadAllTextAsync(path) == "modified", "An old confirmation discarded changed bytes");
+        await File.WriteAllTextAsync(path, "replacement bytes");
+        await Act(2, "delete", "--version", version); // Disk moved ahead of observation.
+        item = await Observe();
+        await Act(2, "delete", "--version", version); // Now both the store and disk describe the replacement.
+        var stale = await f.Call(0, "notices", "--pair", id);
+        Check.Require(stale.Contains("Retry the item") && !stale.Contains("notices delete"), "Stale refusal still offered permanent deletion");
+        var next = await Refusal(item);
+        await Act(2, "delete", "--version", version); // The previous notice cannot confirm a new refusal.
+        Check.Require(await File.ReadAllTextAsync(path) == "replacement bytes", "A stale notice removed the replacement");
+        await Act(0, "delete", "--version", next);
+        Check.Require(!File.Exists(path), "Verified refusal did not remove the PC copy");
+        await f.Call(0, "resume"); await f.Call(0, "repair", "--pair", id);
+        while (f.Host.Progress(id)?.Phase != SyncShark.Core.Loop.PairPhase.Idle) await Task.Yield();
+        var remaining = await f.Call(0, "notices", "--pair", id);
+        Check.Require(remaining.Length == 0 && !await Due(), "Normal loop did not settle the deleted file: " + remaining);
+        await f.Call(0, "pause");
+        await ForbiddenName(f, pair, db);
+    }
+}
