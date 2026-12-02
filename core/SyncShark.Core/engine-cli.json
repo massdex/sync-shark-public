@@ -1,0 +1,398 @@
+{
+  "commands": [
+    {
+      "command": "pairs list",
+      "usage": "pairs list",
+      "effect": "List the configured pairs.",
+      "key": "PairsList",
+      "options": []
+    },
+    {
+      "command": "pairs add",
+      "usage": "pairs add --name <name> --local <folder> --path <folder> --account <id> [--first-sync newest|pc|dropbox]",
+      "effect": "Add a pair and select how its first comparison treats differences.",
+      "key": "PairsAdd",
+      "options": [
+        "Account",
+        "FirstSync",
+        "Local",
+        "Name",
+        "Path"
+      ]
+    },
+    {
+      "command": "pairs remove",
+      "usage": "pairs remove --pair <id> [--choice cancel|download|now]",
+      "effect": "Remove the pair without changing Dropbox. With online-only files, omit --choice to see the choices, cancel to keep the pair, download to keep local copies, or now to remove without downloading.",
+      "key": "PairsRemove",
+      "options": [
+        "Pair",
+        "Choice"
+      ]
+    },
+    {
+      "command": "pairs new-files",
+      "usage": "pairs new-files --pair <id> --choice online-only|download",
+      "effect": "Choose how new Dropbox files arrive in this pair.",
+      "key": "PairsNewFiles",
+      "options": [
+        "Pair",
+        "Choice"
+      ]
+    },
+    {
+      "command": "make online-only",
+      "usage": "make online-only --pair <id> --rel <path>",
+      "effect": "Mark a file or folder as online-only. Check progress with online-only list.",
+      "key": "MakeOnlineOnly",
+      "options": [
+        "Pair",
+        "Rel"
+      ]
+    },
+    {
+      "command": "keep on this pc",
+      "usage": "keep on this pc --pair <id> --rel <path>",
+      "effect": "Mark a file or folder to keep on this PC. Check progress with online-only list.",
+      "key": "KeepOnThisPc",
+      "options": [
+        "Pair",
+        "Rel"
+      ]
+    },
+    {
+      "command": "online-only list",
+      "usage": "online-only list [--pair <id>]",
+      "effect": "Show online-only files and folder pin states without starting the host.",
+      "key": "OnlineOnlyList",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "pairs exclude",
+      "usage": "pairs exclude --pair <id> --side local|dropbox --rel <path>",
+      "effect": "Exclude the path without removing files.",
+      "key": "PairsExclude",
+      "options": [
+        "Pair",
+        "Side",
+        "Rel"
+      ]
+    },
+    {
+      "command": "pairs include",
+      "usage": "pairs include --pair <id> --side local|dropbox --rel <path>",
+      "effect": "Remove the exclusion and compare the newly included scope.",
+      "key": "PairsInclude",
+      "options": [
+        "Pair",
+        "Rel",
+        "Side"
+      ]
+    },
+    {
+      "command": "pairs exclusions",
+      "usage": "pairs exclusions --pair <id>",
+      "effect": "List the configured exclusions.",
+      "key": "PairsExclusions",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "ignores list",
+      "usage": "ignores list --pair <id>",
+      "effect": "List the ignore rules.",
+      "key": "IgnoresList",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "ignores set",
+      "usage": "ignores set --pair <id> --rules <rules>",
+      "effect": "Replace this pair’s ignore rules.",
+      "key": "IgnoresSet",
+      "options": [
+        "Pair",
+        "Rules"
+      ]
+    },
+    {
+      "command": "host start",
+      "usage": "host start",
+      "effect": "Start the background host or attach to the one already running.",
+      "key": "HostStart",
+      "options": []
+    },
+    {
+      "command": "host stop",
+      "usage": "host stop",
+      "effect": "Stop the background host.",
+      "key": "HostStop",
+      "options": []
+    },
+    {
+      "command": "status",
+      "usage": "status [--pair <id>]",
+      "effect": "Read current status without starting the host.",
+      "key": "Status",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "pause",
+      "usage": "pause [--pair <id>]",
+      "effect": "Pause one pair or all pairs until resume or restart.",
+      "key": "Pause",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "resume",
+      "usage": "resume [--pair <id>]",
+      "effect": "Resume one pair or all pairs.",
+      "key": "Resume",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "repair",
+      "usage": "repair --pair <id> [--show-files]",
+      "effect": "Compare both sides against the saved records, optionally showing individual file operations as they happen.",
+      "key": "Repair",
+      "options": [
+        "Pair",
+        "ShowFiles"
+      ]
+    },
+    {
+      "command": "notices",
+      "usage": "notices --pair <id>",
+      "effect": "List current notices for a pair.",
+      "key": "Notices",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "notices ignored",
+      "usage": "notices ignored --pair <id>",
+      "effect": "List hidden item notices for a pair.",
+      "key": "IgnoredNotices",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "notices exclude",
+      "usage": "notices exclude --pair <id> --side local|dropbox --rel <path>",
+      "effect": "Exclude the path without removing files.",
+      "key": "PairsExclude",
+      "options": [
+        "Pair",
+        "Side",
+        "Rel"
+      ]
+    },
+    {
+      "command": "notices restore",
+      "usage": "notices restore --pair <id> --rel <path>",
+      "effect": "Show a hidden notice again.",
+      "key": "RestoreNotice",
+      "options": [
+        "Pair",
+        "Rel"
+      ]
+    },
+    {
+      "command": "notices delete",
+      "usage": "notices delete --pair <id> --rel <path> --version <version>",
+      "effect": "Permanently delete only the PC file named by this recycle refusal.",
+      "key": "DeleteNotice",
+      "options": [
+        "Pair",
+        "Rel",
+        "Version"
+      ]
+    },
+    {
+      "command": "logs",
+      "usage": "logs --pair <id> --run <id> [--show-files]",
+      "effect": "Read run logs, optionally including individual file operations.",
+      "key": "Logs",
+      "options": [
+        "Pair",
+        "Run",
+        "ShowFiles"
+      ]
+    },
+    {
+      "command": "accounts connect",
+      "usage": "accounts connect",
+      "effect": "Connect a Dropbox account through browser sign-in.",
+      "key": "AccountsConnect",
+      "options": []
+    },
+    {
+      "command": "accounts disconnect",
+      "usage": "accounts disconnect --account <id>",
+      "effect": "Disconnect the account and pause affected pairs without deleting files.",
+      "key": "AccountsDisconnect",
+      "options": [
+        "Account"
+      ]
+    },
+    {
+      "command": "pairs enable",
+      "usage": "pairs enable --pair <id>",
+      "effect": "Enable the pair.",
+      "key": "PairsEnable",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "pairs disable",
+      "usage": "pairs disable --pair <id>",
+      "effect": "Disable the pair.",
+      "key": "PairsDisable",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "pairs root",
+      "usage": "pairs root --pair <id> --choice keep|first-sync",
+      "effect": "Accept the observed roots and choose how to resume.",
+      "key": "PairsRoot",
+      "options": [
+        "Pair",
+        "Choice"
+      ]
+    },
+    {
+      "command": "retry",
+      "usage": "retry --pair <id> --rel <path>",
+      "effect": "Retry the path.",
+      "key": "Retry",
+      "options": [
+        "Pair",
+        "Rel"
+      ]
+    },
+    {
+      "command": "ignore",
+      "usage": "ignore --pair <id> --rel <path>",
+      "effect": "Hide the notice for the path.",
+      "key": "Ignore",
+      "options": [
+        "Pair",
+        "Rel"
+      ]
+    }
+  ],
+  "options": [
+    {
+      "key": "Account",
+      "flag": "--account",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Choice",
+      "flag": "--choice",
+      "takesValue": true,
+      "values": [
+        "keep",
+        "first-sync",
+        "cancel",
+        "download",
+        "now",
+        "online-only"
+      ]
+    },
+    {
+      "key": "FirstSync",
+      "flag": "--first-sync",
+      "takesValue": true,
+      "values": [
+        "newest",
+        "pc",
+        "dropbox"
+      ]
+    },
+    {
+      "key": "Local",
+      "flag": "--local",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Name",
+      "flag": "--name",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Pair",
+      "flag": "--pair",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Path",
+      "flag": "--path",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Rel",
+      "flag": "--rel",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Rules",
+      "flag": "--rules",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Run",
+      "flag": "--run",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "ShowFiles",
+      "flag": "--show-files",
+      "takesValue": false,
+      "values": []
+    },
+    {
+      "key": "Side",
+      "flag": "--side",
+      "takesValue": true,
+      "values": [
+        "local",
+        "dropbox"
+      ]
+    },
+    {
+      "key": "Version",
+      "flag": "--version",
+      "takesValue": true,
+      "values": []
+    }
+  ],
+  "firstRunPolicies": {
+    "NewestWins": "newest",
+    "LocalWins": "pc",
+    "DropboxWins": "dropbox"
+  }
+}
