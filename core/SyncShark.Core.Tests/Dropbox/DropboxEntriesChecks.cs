@@ -1,0 +1,11 @@
+using static SyncShark.Core.Tests.Dropbox.DropboxProviderChecks;
+namespace SyncShark.Core.Tests.Dropbox;
+internal static class DropboxEntriesChecks
+{
+    public static async Task Run()
+    {
+        using var http = new HttpClient(new ReplyWire((_, _) => Json("""{"entries":[{".tag":"file","id":"a","path_display":"/First","rev":"r","size":3,"client_modified":"1970-01-01T00:00:07Z"},{".tag":"deleted","path_display":"/Gone"},{".tag":"file","id":"b","path_display":"/Unknown"},{".tag":"file","id":"c","path_display":"/Export","is_downloadable":false}],"cursor":"end","has_more":false}""")));
+        await foreach (var page in Provider(http).ListAsync("", true, default))
+            Check.Require(page.Entries is [{ Facts: { Modified: 7, Size: 3, Rev: "r" } }, { Facts: null }, { Facts.Size: -1 }, { Facts.Size: RemoteFacts.NonDownloadable }], "unknown entry became absent or time lost");
+    }
+}
