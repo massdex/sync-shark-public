@@ -12,7 +12,6 @@ public static class Repair
         IRemoteReader reader, bool firstSync, string? rangeKey, ILog log, CancellationToken ct, bool owned = false)
     {
         var range = rangeKey ?? "";
-        Diag.Note($"Repair-start pair={pair.Id} firstSync={firstSync} range='{range}'");
         int marked = 0; long localRows = default, remoteRows = default;
         bool local = false, remote = false;
         var walk = new Stopwatch(); var list = new Stopwatch(); var merge = new Stopwatch();
@@ -98,7 +97,6 @@ public static class Repair
                 finally { list.Stop(); }
             }
             await Task.WhenAll(Task.Run(Walk, ct), List());
-            Diag.Note($"Repair-walk-start pair={pair.Id} start={start.JournalId}:{start.NextUsn} local={local} remote={remote}");
             if (owned && local) local = CloudFiles.Binding(pair.LocalRoot, pair.Id) == true;
             merge.Start(); marked = await session.MergeAsync(local, remote, ct); merge.Stop();
             return new(local, remote, marked, start, cursor);

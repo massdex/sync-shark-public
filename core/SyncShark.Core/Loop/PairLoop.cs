@@ -87,7 +87,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
                 if (owned && pc == null) await ActorFor((reader, writer), Signal).RestoreAsync(ct);
                 var cloud = await db.Observed.RemoteCursorAsync(current.Id, ct);
                 var range = Interlocked.Exchange(ref repair, null);
-                if (pc == null || cloud == null) { Diag.Note($"first-repair id={current.Id} pcNull={pc == null} cloudNull={cloud == null}"); range = ""; }
+                if (pc == null || cloud == null) range = "";
                 if (range != null)
                 {
                     var result = await RequestedRepair(range,reader,owned,ct);

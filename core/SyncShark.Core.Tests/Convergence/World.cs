@@ -749,10 +749,7 @@ public sealed class World(WorldKind kind, int seed)
                 if (previous == current)
                 {
                     if (quiet && stable)
-                    {
-                        SyncShark.Core.Diag.Note($"settle-done case={row.Id} elapsedMs={watchdog.ElapsedMilliseconds} samples={samples}");
                         return;
-                    }
                     clock.AdvanceToNextTimer();
                 }
 
