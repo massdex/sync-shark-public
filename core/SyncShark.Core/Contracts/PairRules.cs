@@ -1,0 +1,14 @@
+using System.Text.Json.Serialization;
+
+namespace SyncShark.Core.Contracts;
+
+public sealed record PairRules(IReadOnlyList<Exclusion> Exclusions, IReadOnlyList<IgnoreRule> Ignores,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool NewFilesOnlineOnly = false)
+{
+    public PrefixSet ExcludedPaths()
+    {
+        var paths = new PrefixSet();
+        foreach (var rule in Exclusions) paths.Add(PathNames.Key(rule.Path));
+        return paths;
+    }
+}
