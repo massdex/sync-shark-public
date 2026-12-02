@@ -6,6 +6,14 @@ namespace SyncShark.Core.Tests.Convergence;
 internal static class ConvergenceChecks
 {
     public static async Task Run(CheckArguments options) {
+        // investigator-829 throwaway: repeat the whole convergence suite to gather samples per CI run.
+        for (int round = 0; round < 4; round++)
+        {
+            Console.WriteLine($"conv round {round}");
+            await RunOnce(options);
+        }
+    }
+    private static async Task RunOnce(CheckArguments options) {
         int seed=options.Seed??0;
         foreach (var cap in new[] {2, 3, 4}) foreach (var row in Cases.FolderOperations())
             await new World(row.World, seed).RunAsync(row with {TurnSize = cap}, CancellationToken.None);

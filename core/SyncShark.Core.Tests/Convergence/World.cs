@@ -176,10 +176,13 @@ public sealed class World(WorldKind kind, int seed)
         }
         finally
         {
-            try { await execution.Shutdown(); } finally { execution.UnregisterFixture(); }
-            if (execution.Started)
-                RecycleBinReader.Clean(pc);
-            SyncShark.Core.Diag.Sink = null;
+            try
+            {
+                try { await execution.Shutdown(); } finally { execution.UnregisterFixture(); }
+                if (execution.Started)
+                    RecycleBinReader.Clean(pc);
+            }
+            finally { SyncShark.Core.Diag.Sink = null; }
         }
     }
 

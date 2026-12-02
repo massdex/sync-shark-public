@@ -12,6 +12,17 @@ internal static class Program
             Console.Error.WriteLine($"GLOBAL-TIMEOUT current={SyncShark.Core.Diag.CurrentCase}");
             Environment.Exit(3);
         }, null, TimeSpan.FromMinutes(20), Timeout.InfiniteTimeSpan);
+        if (options.ConvergenceRepeat > 0)
+        {
+            int convFails = 0;
+            for (int i = 0; i < options.ConvergenceRepeat; i++)
+            {
+                try { await SyncShark.Core.Tests.Convergence.ConvergenceChecks.Run(options); Console.WriteLine($"CONV-OK round {i}"); }
+                catch (Exception error) { convFails++; Console.Error.WriteLine($"CONV-FAIL round {i}: {error.GetType().Name}: {error.Message}"); }
+            }
+            Console.WriteLine($"DIAG-CONV repeat={options.ConvergenceRepeat} fails={convFails}");
+            return convFails == 0 ? 0 : 1;
+        }
         if (options.Case != null)
         {
             var rows = SyncShark.Core.Tests.Convergence.Cases.FolderOperations().Concat(SyncShark.Core.Tests.Convergence.Cases.Rows).ToArray();
