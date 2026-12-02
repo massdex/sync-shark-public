@@ -1,0 +1,27 @@
+using SyncShark.Dropbox;
+namespace SyncShark.Core.Tests.Dropbox;
+internal static class RateLimitChecks
+{
+    private sealed class Clock : TimeProvider
+    {
+        public long Ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Ticks;
+    }
+    public static async Task Run()
+    {
+        var clock = new Clock(); var settings = SettingsParser.Load(); var limiter = new RateLimit(clock, settings);
+        var wait = TimeSpan.FromSeconds(7);
+        limiter.Pause("a", true, wait, 1);
+        Check.Require(limiter.Remaining("a", true) == wait && limiter.Remaining("a", false) == default && limiter.Remaining("b", true) == default, "namespace write scope");
+        limiter.Pause("b", false, wait, 1); clock.Ticks += wait.Ticks / 2;
+        limiter.Pause("a", false, TimeSpan.Zero, 1);
+        Check.Require(limiter.Remaining("a", false) == wait / 2 && limiter.Remaining("b", true) == wait / 2, "overlap shortened authorization floor");
+        clock.Ticks += wait.Ticks; Check.Require(limiter.Remaining("a", true) == default, "expired floor");
+        Check.Require(limiter.Pause("a", false, null, 1) > TimeSpan.Zero, "missing delay must back off");
+        var single = new RateLimit(clock, settings with { InitialLimiterLevel = 1 });
+        var first = await single.AdmitAsync(default); var next = single.AdmitAsync(default);
+        Check.Require(!next.IsCompleted, "second transfer bypassed capacity"); await first.DisposeAsync(); await (await next).DisposeAsync();
+        single.TransferFinished(true); Check.Require(single.Level == 2, "successful transfer did not grow capacity");
+    }
+}
