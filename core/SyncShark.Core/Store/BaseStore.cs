@@ -1,0 +1,126 @@
+using Microsoft.Data.Sqlite;
+using SyncShark.Core.Contracts;
+
+namespace SyncShark.Core.Store;
+
+internal sealed class BaseStore(Db db) : IBaseStore
+{
+    public Task RecordAsync(string pairId, IReadOnlyList<Recorded> results, CancellationToken ct) => db.Write(c =>
+    {
+        foreach (var result in results)
+        {
+            ct.ThrowIfCancellationRequested();
+            Record(c, pairId, result, ct);
+        }
+
+        return results.Count;
+    }, ct);
+    // A recorded effect updates its baseline and observed sides in the same transaction.
+    private static void Record(StoreConnection c, string p, Recorded a, CancellationToken ct)
+    {
+        var row = a.Read;
+        if (a.Kind == RecordKind.Synced && a.Other is { } to)
+        {
+            var localTarget = row.Remote == null;
+            PairStore.MoveExclusions(c, p, row.Path, to.Path);
+            Move(c, p, row, to, localTarget, a.Local, a.Remote);
+            if (row.Base?.IsFolder == true)
+            {
+                var after = row.Key;
+                while (c.Rows(SqlKey.MoveDescendant, StoreConnection.Row, ("p", p), ("k", row.Key), ("after", after)).SingleOrDefault()is { } child)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    after = child.Key;
+                    var path = to.Path + child.Path[row.Path.Length..];
+                    var key = PathNames.Key(path);
+                    c.Exec(SqlKey.SeedMove, ("p", p), ("k", key), ("path", path));
+                    var dest = c.Find(p, key)!;
+                    // Descendants have no captured snapshot: compare the source against the moved base, never a newly arrived observation.
+                    var b = child.Base!;
+                    var l = b.LocalFileId is long id ? new LocalFacts(b.IsFolder, id, b.LocalSize ?? 0, b.LocalMtimeTicks ?? 0) : null;
+                    var r = b.RemoteId is string rid ? new RemoteFacts(b.IsFolder, rid, b.RemoteRev, b.RemoteHash, b.RemoteSize ?? 0, b.RemoteModified ?? 0) : null;
+                    var leaf = PathNames.Name(child.Path);
+                    var expected = child with
+                    {
+                        Local = localTarget ? l : child.Local,
+                        Remote = localTarget ? child.Remote : r,
+                        LocalName = localTarget ? leaf : child.LocalName,
+                        RemoteName = localTarget ? child.RemoteName : leaf
+                    };
+                    if (localTarget) Move(c, p, expected, dest with { Local = null, LocalName = null }, true, l, r);
+                    else Move(c, p, expected, dest, false, l, r, (dest.Remote, dest.RemoteName));
+                }
+            }
+
+            return;
+        }
+
+        var statement = a.Kind switch
+        {
+            RecordKind.Synced or RecordKind.Unbase => SqlKey.Record,
+            RecordKind.Refused or RecordKind.Lost => SqlKey.Refused,
+            RecordKind.Waiting => SqlKey.Waiting,
+            RecordKind.Failed => SqlKey.Failed,
+            RecordKind.ExportOnly => SqlKey.ExportOnly,
+            RecordKind.Split => SqlKey.Split,
+            _ => throw new ArgumentOutOfRangeException(nameof(a))};
+        using var cmd = c.Cmd(statement, ("p", p), ("k", row.Key), ("note", a.Note), ("next", a.NextTryMs), ("dirty", a.Kind == RecordKind.Unbase), ("new", a.NewPath), ("path", row.Path));
+        StoreConnection.Facts(cmd, row.Local, row.Remote, row.LocalName, row.RemoteName, "old_");
+        var name = a.NewPath == null ? null : PathNames.Name(a.NewPath);
+        StoreConnection.Facts(cmd, a.Local, a.Remote, a.Local == null ? null : name ?? row.LocalName ?? PathNames.Name(row.Path), a.Remote == null ? null : name ?? row.RemoteName ?? PathNames.Name(row.Path));
+        BindBase(cmd, a.Kind != RecordKind.Synced || a.Local == null && a.Remote == null ? null : new(a.Local?.IsFolder ?? a.Remote!.IsFolder, a.Local?.FileId, a.Local?.Size, a.Local?.MtimeTicks, a.Remote?.Id, a.Remote?.Rev, a.Remote?.Hash, a.Remote?.Size, a.Remote?.Modified));
+        var written = cmd.ExecuteNonQuery();
+        if (written != 0 && a.NewPath != null && a.Kind is RecordKind.Synced or RecordKind.Unbase)
+            PairStore.MoveExclusions(c, p, row.Path, a.NewPath);
+        if (a.Kind == RecordKind.Synced)
+            c.Exec(SqlKey.Prune, ("p", p), ("k", row.Key));
+    }
+
+    // seen: the Dropbox facts left on the destination row. The reply names the moved item itself; what is inside a moved folder is named only by the feed.
+    private static void Move(StoreConnection c, string p, ItemRow from, ItemRow to, bool local, LocalFacts? l, RemoteFacts? r, (RemoteFacts? Facts, string? Name)? seen = null)
+    {
+        var b = from.Base ?? throw new InvalidDataException();
+        var moved = local ? b with
+        {
+            LocalFileId = l?.FileId,
+            LocalSize = l?.Size,
+            LocalMtimeTicks = l?.MtimeTicks
+        }
+
+        : b with
+        {
+            RemoteId = r?.Id,
+            RemoteRev = r?.Rev,
+            RemoteHash = r?.Hash,
+            RemoteSize = r?.Size,
+            RemoteModified = r?.Modified
+        };
+        void Leg(ItemRow old, BaseFacts? basis, LocalFacts? left, RemoteFacts? right, string? name, string? remoteName)
+        {
+            using var cmd = c.Cmd(local ? SqlKey.MoveLegLocal : SqlKey.MoveLegRemote, ("p", p), ("k", old.Key));
+            StoreConnection.Facts(cmd, old.Local, old.Remote, old.LocalName, old.RemoteName, "old_");
+            StoreConnection.Facts(cmd, left, right, name, remoteName);
+            BindBase(cmd, basis);
+            cmd.ExecuteNonQuery();
+        }
+
+        Leg(from, null, null, null, null, null);
+        Leg(to, moved, l, seen is { } s ? s.Facts : r, PathNames.Name(to.Path), seen is { } n ? n.Name : PathNames.Name(to.Path));
+        c.Exec(SqlKey.PruneMove, ("p", p), ("k", from.Key));
+    }
+
+    private static void BindBase(SqliteCommand cmd, BaseFacts? b)
+    {
+        void Add(string n, object? v) => StoreConnection.Bind(cmd, n, v);
+        Add("base_exists", b != null);
+        Add("base_is_folder", b?.IsFolder == true);
+        Add("base_local_file_id", b?.LocalFileId);
+        Add("base_local_size", b?.LocalSize);
+        Add("base_local_mtime", b?.LocalMtimeTicks);
+        Add("base_remote_id", b?.RemoteId);
+        Add("base_remote_rev", b?.RemoteRev);
+        Add("base_remote_hash", b?.RemoteHash);
+        Add("base_remote_size", b?.RemoteSize);
+        Add("base_remote_modified", b?.RemoteModified);
+    }
+}
