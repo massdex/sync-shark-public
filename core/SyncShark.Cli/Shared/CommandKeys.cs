@@ -1,0 +1,32 @@
+namespace SyncShark.Cli.Shared;
+
+/// <summary>Stable keys in the embedded CLI catalog.</summary>
+public static class CommandKeys
+{
+    public const string PairsList = nameof(PairsList);
+    public const string PairsAdd = nameof(PairsAdd);
+    public const string PairsRemove = nameof(PairsRemove);
+    public const string PairsExclude = nameof(PairsExclude);
+    public const string PairsInclude = nameof(PairsInclude);
+    public const string PairsExclusions = nameof(PairsExclusions);
+    public const string IgnoresList = nameof(IgnoresList);
+    public const string IgnoresSet = nameof(IgnoresSet);
+    public const string HostStart = nameof(HostStart);
+    public const string HostStop = nameof(HostStop);
+    public const string Status = nameof(Status);
+    public const string Pause = nameof(Pause);
+    public const string Resume = nameof(Resume);
+    public const string Repair = nameof(Repair);
+    public const string Notices = nameof(Notices);
+    public const string IgnoredNotices = nameof(IgnoredNotices);
+    public const string RestoreNotice = nameof(RestoreNotice);
+    public const string DeleteNotice = nameof(DeleteNotice);
+    public const string Logs = nameof(Logs);
+    public const string AccountsConnect = nameof(AccountsConnect);
+    public const string AccountsDisconnect = nameof(AccountsDisconnect);
+    public const string PairsEnable = nameof(PairsEnable);
+    public const string PairsDisable = nameof(PairsDisable);
+    public const string PairsRoot = nameof(PairsRoot);
+    public const string Retry = nameof(Retry);
+    public const string Ignore = nameof(Ignore);
+}
