@@ -1,0 +1,107 @@
+using Massdex.SyncShark.Desktop.Host;
+using Massdex.SyncShark.Desktop.Host.Contracts;
+using Massdex.SyncShark.Desktop.Services;
+
+namespace Massdex.SyncShark.Desktop.ViewModels;
+
+/// <summary>
+/// One small owner for reply freshness. A caller takes a generation when it starts a read or
+/// command, then passes the reply to <see cref="ApplyAsync"/>; the final generation check and the
+/// apply run together inside one UI-dispatcher invocation. Advancing the generation drops every
+/// older reply still in flight. A background check followed by a later apply is never allowed (R02,
+/// R03, R05, R07, R20).
+/// </summary>
+public sealed class FreshnessGate
+{
+    private readonly IUiDispatcher _dispatcher;
+    private long _generation;
+
+    /// <summary>Creates a gate on one UI dispatcher.</summary>
+    public FreshnessGate(IUiDispatcher dispatcher)
+    {
+        _dispatcher = dispatcher;
+    }
+
+    /// <summary>Read a marked snapshot and publish its accepted rows before any pending live rows.</summary>
+    internal Task<bool> ReadRunAsync(IHostClient host, long generation, string run,
+        RunLineDetail detail, List<RunLine> pending, Action<RunLinesResult, IEnumerable<RunLine>> publish, Action<Exception> failed) =>
+        ApplyAsync(generation, ct => host.GetRunLinesAsync(run, detail, ct), answer => {
+            if (answer is null) { failed(new InvalidOperationException(Massdex.SyncShark.Desktop.Text.DesktopText.Get("RunDetailsUnavailable"))); return; }
+            publish(answer, answer.Lines.Concat(pending));
+            pending.Clear();
+        }, cancellationToken: default, onError: failed);
+
+    /// <summary>The current generation.</summary>
+    public long Generation => Interlocked.Read(ref _generation);
+
+    /// <summary>Starts a new scope; every reply carrying an older generation is dropped.</summary>
+    public long Advance()
+    {
+        return Interlocked.Increment(ref _generation);
+    }
+
+    /// <summary>Whether a generation is still the current one.</summary>
+    public bool IsCurrent(long generation)
+    {
+        return generation == Generation;
+    }
+
+    /// <summary>
+    /// Reads a reply, then checks its generation and applies it in one UI-dispatcher callback. The
+    /// accept predicate also runs in that callback, so it sees the same state as the apply. Returns
+    /// true only when the reply was applied.
+    /// </summary>
+    public async Task<bool> ApplyAsync<T>(long generation, Func<CancellationToken, Task<T>> read,
+        Action<T> apply, Func<T, bool>? accept = null, CancellationToken cancellationToken = default,
+        Action<Exception>? onError = null)
+    {
+        T result;
+        try
+        {
+            result = await read(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException exception)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return false;
+            }
+
+            return onError is not null && Apply(generation, exception, onError);
+        }
+        catch (Exception exception)
+        {
+            return onError is not null && Apply(generation, exception, onError);
+        }
+
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _dispatcher.Invoke(() =>
+        {
+            var applied = false;
+            try
+            {
+                applied = ApplyCurrent(generation, result, apply, accept);
+            }
+            finally
+            {
+                completion.TrySetResult(applied);
+            }
+        });
+        return await completion.Task.ConfigureAwait(false);
+    }
+
+    /// <summary>Checks and applies one already-received reply on the UI thread.</summary>
+    public bool Apply<T>(long generation, T value, Action<T> apply, Func<T, bool>? accept = null)
+    {
+        var applied = false;
+        _dispatcher.Invoke(() => applied = ApplyCurrent(generation, value, apply, accept));
+        return applied;
+    }
+
+    private bool ApplyCurrent<T>(long generation, T value, Action<T> apply, Func<T, bool>? accept)
+    {
+        if (!IsCurrent(generation) || (accept != null && !accept(value))) return false;
+        apply(value);
+        return true;
+    }
+}
