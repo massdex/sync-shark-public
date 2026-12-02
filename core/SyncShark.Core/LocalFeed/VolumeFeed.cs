@@ -1,0 +1,178 @@
+using SyncShark.Core.Store;
+
+namespace SyncShark.Core.LocalFeed;
+
+public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log) : IAsyncDisposable
+{
+    // winioctl.h USN_REASON_DATA_*, FILE_CREATE, FILE_DELETE, RENAME_*, HARD_LINK_CHANGE, REPARSE_POINT_CHANGE, CLOSE.
+    private const uint Content=7, Create=0x100, Delete=0x200, Old=0x1000, New=0x2000, Links=0x10000, Reparse=0x100000, Close=0x80000000;
+    private sealed record Member(PairDef Pair, Func<PathScope> Scope, JournalPosition Start, Action Changed, Action Repair, bool Owned)
+    {
+        internal JournalPosition Cursor = Start;
+        internal (JournalPosition Head, TaskCompletionSource Done)? Wait;
+    }
+    private readonly Dictionary<string,Member> pairs=[];
+    private readonly UsnJournal journal=new();
+    private readonly EngineSettings settings=SettingsParser.Load();
+    private readonly CancellationTokenSource lifetime=new();
+    private CancellationTokenSource? wake;
+    private Task? running;
+
+    public JournalPosition Head() => journal.Current(volumeRoot);
+    internal string Describe(string id)
+    {
+        lock(pairs)
+        {
+            if(!pairs.TryGetValue(id,out var m)) return "detached";
+            try { var r=journal.Retained(volumeRoot); return $"cursor={m.Cursor.JournalId}:{m.Cursor.NextUsn} first={r.First} tail={r.Tail.JournalId}:{r.Tail.NextUsn}"; }
+            catch(Exception e) { return $"cursor={m.Cursor.JournalId}:{m.Cursor.NextUsn} retained-error={e.GetType().Name}"; }
+        }
+    }
+    public bool CaughtUp(string id,JournalPosition head)
+    {
+        lock(pairs) return pairs.TryGetValue(id,out var m) && m.Cursor.JournalId==head.JournalId && m.Cursor.NextUsn>=head.NextUsn;
+    }
+    // Completes when this pair's reader has passed the given journal position.
+    public Task ReachedAsync(string id,JournalPosition head)
+    {
+        lock(pairs)
+        {
+            if(!pairs.TryGetValue(id,out var m) || m.Cursor.JournalId==head.JournalId && m.Cursor.NextUsn>=head.NextUsn) return Task.CompletedTask;
+            m.Wait ??= (head,new(TaskCreationOptions.RunContinuationsAsynchronously));
+            return m.Wait.Value.Done.Task;
+        }
+    }
+    public async Task AttachAsync(PairDef pair, Func<PathScope> scope, JournalPosition start, Action changed, Action repair, CancellationToken ct, bool owned = false)
+    {
+        await store.ApplyLocalAsync(pair.Id,[],start,ct);
+        lock(pairs) { pairs[pair.Id]=new(pair,scope,start,changed,repair,owned); wake?.Cancel(); }
+    }
+    public void Detach(string id) { lock(pairs) { pairs.Remove(id); wake?.Cancel(); } }
+    private void Retry(Member m) { Diag.NoteCapped("retry:" + m.Pair.Id, $"Retry id={m.Pair.Id} cursor={m.Cursor.JournalId}:{m.Cursor.NextUsn}"); lock(pairs) if(pairs.GetValueOrDefault(m.Pair.Id)==m) { Detach(m.Pair.Id); m.Repair(); } }
+    public Task RunAsync(CancellationToken ct) { lock(pairs) return running ??= Task.Run(()=>Pump(ct)); }
+    private async Task Pump(CancellationToken ct)
+    {
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct,lifetime.Token);
+        int failures=0;
+        while(!stop.IsCancellationRequested)
+        {
+            using var interrupt=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            Member[] members; lock(pairs) { wake=interrupt; members=pairs.Values.ToArray(); }
+            try
+            {
+                if(members.Length==0) { await Task.Delay(Timeout.Infinite,interrupt.Token); continue; }
+                var range=journal.Retained(volumeRoot);
+                var valid=members.Where(m=>m.Cursor.JournalId==range.Tail.JournalId && m.Cursor.NextUsn>=range.First && m.Cursor.NextUsn<=range.Tail.NextUsn).ToArray();
+                foreach(var m in members.Except(valid)) { Diag.NoteCapped("invalid:"+m.Pair.Id, $"invalid-cursor id={m.Pair.Id} cursor={m.Cursor.JournalId}:{m.Cursor.NextUsn} first={range.First} tail={range.Tail.JournalId}:{range.Tail.NextUsn}"); Retry(m); }
+                if(valid.Length==0) { await Task.Delay(Timeout.Infinite,interrupt.Token); continue; }
+                var start=valid.MinBy(m=>m.Cursor.NextUsn)!.Cursor;
+                var page=await journal.ReadAsync(volumeRoot,start,start==range.Tail ? null : range.Tail,settings.JournalPageBufferBytes,interrupt.Token);
+                if(page.Status is NtfsUsnPageStatus.HistoryLost or NtfsUsnPageStatus.JournalChanged) { foreach(var m in valid) Diag.NoteCapped("page:"+m.Pair.Id, $"page-status id={m.Pair.Id} status={page.Status} cursor={m.Cursor.JournalId}:{m.Cursor.NextUsn}"); foreach(var m in valid) Retry(m); continue; }
+                if(page.Records==null) throw UsnJournal.Failure(page.Status,page.NativeError);
+                var next=start with {NextUsn=page.ConsumedNextUsn};
+                foreach(var m in valid.Where(m=>m.Cursor.NextUsn<next.NextUsn))
+                    await Apply(m,page.Records,next,interrupt.Token);
+                failures=0;
+            }
+            catch(OperationCanceledException) when(interrupt.IsCancellationRequested) { }
+            catch(Exception e) when(!stop.IsCancellationRequested)
+            {
+                log.Line(LogLine.Of("Wait",nameof(Apply),volumeRoot,e.Message,nameof(Outcome.Transient)));
+                await settings.Backoff.WaitAsync(settings.Backoff.RetryDelay(++failures),settings.Clock,stop.Token);
+            }
+            finally { lock(pairs) wake=null; }
+        }
+    }
+    // A journal page must be applied to attached pairs before its cursor advances.
+    private async Task Apply(Member m,IReadOnlyList<UsnRecord> records,JournalPosition next,CancellationToken ct)
+    {
+        var pair=m.Pair; var scope=m.Scope(); var expected=LocalWalk.Expected(pair.Roots!);
+        var names=await PlaceRecords(m,records,expected,scope,ct);
+        List<LocalSeen> seen=[], folders=[]; List<(string Key,bool IsFolder)> skipped=[];
+        foreach(var (path,entry) in names)
+        {
+            ct.ThrowIfCancellationRequested(); LocalFacts? facts;
+            try {
+                facts=LocalStat.Read(Path.Combine(pair.LocalRoot,path));
+                if(facts is {Size:<0}) { skipped.Add((path,facts.IsFolder)); continue; }
+            }
+            catch(Exception e) when(LocalErrors.IsFileFailure(e)) { facts=LocalFacts.Unread(entry.Folder); }
+            if(entry.Folder && (facts==null || entry.Arrival && facts is {IsFolder:true, Size:>=0})) folders.Add(new(path,facts));
+            else seen.Add(new(path,facts));
+        }
+        if (m.Owned && (seen.Any(p=>p.Facts==null) || folders.Any(p=>p.Facts==null)))
+        {
+            bool ours;
+            try { ours = CloudFiles.Binding(pair.LocalRoot,pair.Id) == true; }
+            catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is System.Runtime.InteropServices.COMException or InvalidDataException) { ours = false; }
+            if (!ours) { Diag.Note($"binding-lost id={pair.Id}"); Retry(m); return; }
+        }
+        if(folders.Any(p=>p.Facts!=null))
+        {
+            // Carry the old folder's exclusions before publishing anything observed beneath its new name.
+            await store.ApplyLocalAsync(pair.Id,folders,null,ct);
+            foreach(var parent in folders.Where(p=>p.Facts!=null))
+            {
+                await using var walk=LocalWalk.WalkAsync(pair.LocalRoot,pair.Roots!,scope,parent.Path,ct).GetAsyncEnumerator();
+                while(true)
+                {
+                    try { if(!await walk.MoveNextAsync()) break; }
+                    // Missing or replaced folders replay the page; only a failed read marks the folder unreadable.
+                    catch(Exception e) when(LocalErrors.IsFileFailure(e) || e is InventoryIncompleteException || e is ChangedUnderneathException changed && !PathNames.Comparer.Equals(changed.Path,parent.Path) && changed.Path!=pair.LocalRoot)
+                    { seen.Add(new(parent.Path,LocalFacts.Unread(true))); break; }
+                    var batch=walk.Current;
+                    var rows=batch.Seen.Concat(batch.Unread.Select(row=>new LocalSeen(row.Key,LocalFacts.Unread(row.IsFolder)))).ToArray();
+                    await store.ApplyLocalAsync(pair.Id,rows,null,ct,batch.Skipped); m.Changed();
+                }
+            }
+        }
+        else seen.AddRange(folders);
+        // Advance only after all chunks; cursor-only acknowledgements of unrelated activity would feed the journal.
+        if(names.Count!=0) await store.ApplyLocalAsync(pair.Id,seen,next,ct,skipped);
+        lock(pairs) { m.Cursor=next; if(m.Wait is {} w && next.JournalId==w.Head.JournalId && next.NextUsn>=w.Head.NextUsn) { m.Wait=null; w.Done.SetResult(); } }
+        if(names.Count!=0) m.Changed();
+    }
+    private async Task<Dictionary<string,(bool Folder,bool Arrival)>> PlaceRecords(Member m,IReadOnlyList<UsnRecord> records,DirectoryIdentity expected,PathScope scope,CancellationToken ct)
+    {
+        var pair=m.Pair;
+        var relevant=records.Where(r=>r.Usn>=m.Cursor.NextUsn && (r.Reason&(Content|Create|Delete|Old|New|Links|Reparse|Close))!=0 && r.FileId!=expected.FileId).ToArray();
+        var ids=relevant.SelectMany(r=>new[]{unchecked((long)r.FileId),unchecked((long)r.ParentId)}).Distinct().ToArray();
+        var bindings=await store.PathsByLocalIdAsync(pair.Id,ids,ct);
+        var names=new Dictionary<string,(bool Folder,bool Arrival)>(PathNames.Comparer);
+        void Add(string path,UsnRecord r)
+        {
+            var folder=(r.Attributes&FileAttributes.Directory)!=0;
+            if(path.Length==0 || scope.Excludes(path,null,folder) || (!folder && StageNames.IsStage(PathNames.Name(path)))) return;
+            var arrives=names.GetValueOrDefault(path).Arrival || folder && (r.Reason&(New|Create))!=0;
+            if((r.Reason&New)!=0) names.Remove(path); // Keep the new leaf spelling on a case-only rename.
+            names[path]=(folder,arrives);
+        }
+        foreach(var r in relevant)
+        {
+            ct.ThrowIfCancellationRequested();
+            foreach(var path in bindings[unchecked((long)r.FileId)]) Add(path,r);
+            if(PathNames.IsSingleSegment(r.Name))
+            {
+                IEnumerable<string> parents=r.ParentId==expected.FileId ? [string.Empty] : bindings[unchecked((long)r.ParentId)];
+                foreach(var parent in parents) Add(PathNames.Child(parent,r.Name!),r);
+            }
+            // The unprivileged journal can omit the leaf even for a rename under a bound parent.
+            if((r.Reason&Links)!=0 || r.Name==null && (r.ParentId==expected.FileId || bindings.Contains(unchecked((long)r.ParentId))))
+            {
+                try
+                {
+                    foreach(var full in IdentityPaths.NamesById(pair.LocalRoot,expected,r.FileId,(r.Reason&Links)!=0,ct))
+                        if(PathNames.RelativeUnderLocalRoot(pair.LocalRoot,full) is {} rel) Add(rel,r);
+                }
+                catch(Exception e) when(LocalErrors.IsFileFailure(e)) { } // Keep already placed names.
+            }
+        }
+        return names;
+    }
+    public async ValueTask DisposeAsync()
+    {
+        lifetime.Cancel(); Task? task; lock(pairs) task=running;
+        try { if(task is not null) await task; } catch(OperationCanceledException) when(lifetime.IsCancellationRequested) { }
+        finally { lifetime.Dispose(); }
+    }
+}
