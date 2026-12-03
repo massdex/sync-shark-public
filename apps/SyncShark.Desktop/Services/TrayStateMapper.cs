@@ -14,8 +14,8 @@ public static class TrayStateMapper
             return TrayState.Starting;
         }
 
-        if (status.Host is { State:"starting" }) return TrayState.Starting;
-        if (status.Host is { State:"refused" })
+        if (status.Host is { State:HostInfo.Starting }) return TrayState.Starting;
+        if (status.Host is { State:ApiResult.Refused })
         {
             return TrayState.Refused;
         }
@@ -25,7 +25,7 @@ public static class TrayStateMapper
             return TrayState.Unreachable;
         }
 
-        if (status.Reply.Status != "ok")
+        if (!status.Reply.IsOk())
         {
             return TrayState.Unreachable;
         }

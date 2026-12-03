@@ -32,7 +32,7 @@ public sealed class PairsViewModel : ViewModelBase
         });
         Remove = Command(async () => { if (Selected is {} p && await ResolveDraft() && Confirm(p,"RemoveConfig")) {
             var result=await host.Call("pair.remove",new RemovePair(p.Definition.Id));
-            if(result.Status=="choice" && HostOutcomeText.Data<Removal>(result) is {Choices:{} choices}) {
+            if(result.Status==ApiResult.Choice && HostOutcomeText.Data<Removal>(result) is {Choices:{} choices}) {
                 if (!choices.Contains("download") || !choices.Contains("now")) { Output=HostOutcomeText.ForPair(p.Definition.Name,result); return; }
                 var answer=dialogs.Choose(new(DesktopText.Get("Remove"),p.Definition.Name+Environment.NewLine+DesktopText.Get("RemoveCloudCopies"),DesktopText.Get("RemoveDownload"),DesktopText.Get("Cancel"),false,DesktopText.Get("RemoveNow")));
                 if(answer==null) return;
@@ -145,14 +145,14 @@ public sealed class PairsViewModel : ViewModelBase
         var submitted=Draft;
         try { var rules=IgnoreRule.Normalize(IgnoreRule.ParseForEdit(submitted)).ToArray();
             var reply=await host.Call("pair.update",new PairUpdate(p.Definition.Id,Ignores:rules)); Output=HostOutcomeText.ForPair(p.Definition.Name,reply);
-            if(reply.Status!="ok") return false; if(Selected?.Definition.Id!=p.Definition.Id) return false; baseline=string.Join(';',rules.Select(IgnoreRule.Format)); if(Draft!=submitted) return false; Draft=baseline; return true;
+            if(!reply.IsOk()) return false; if(Selected?.Definition.Id!=p.Definition.Id) return false; baseline=string.Join(';',rules.Select(IgnoreRule.Format)); if(Draft!=submitted) return false; Draft=baseline; return true;
         } catch(InvalidDataException e) { Output=HostOutcomeText.ForPair(p.Definition.Name,e.Message); return false; }
     }
     private void LoadDraft(PairInfo? target) => Draft=baseline=target==null?"":string.Join(';',target.Definition.Rules.Ignores.Select(IgnoreRule.Format));
     private bool Confirm(PairInfo p,string label)=>dialogs.Confirm(new(DesktopText.Get(label),string.Join(Environment.NewLine,DesktopText.Get(label),p.Definition.Id,p.Definition.Name,p.Definition.LocalRoot,p.Definition.RemoteRoot),DesktopText.Get("ConfirmChange"),DesktopText.Get("Cancel"),true));
     private async Task Roots(string choice,string label) { if(Selected is {} p && Confirm(p,label)) Output=HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.acceptRoots",new AcceptRoots(p.Definition.Id,choice))); }
     private async Task PausePair(bool paused) { if(Selected is {} p) Output=HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.setPaused",new SetPaused(paused,p.Definition.Id))); }
-    private async Task Exclusion(bool excluded) { if(Selected is {} p) { Output=HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.setExclusion",new SetExclusion(p.Definition.Id,Side=="dropbox"?"remote":"local",PathText,excluded))); Refresh(); } }
+    private async Task Exclusion(bool excluded) { if(Selected is {} p) { Output=HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.setExclusion",new SetExclusion(p.Definition.Id,Side=="dropbox"?SetExclusion.Remote:"local",PathText,excluded))); Refresh(); } }
     /// <summary>Refreshes the page's displayed values after a command or selection change.</summary>
     public void Refresh() { var next=host.Pairs.FirstOrDefault(p=>p.Definition.Id==selected?.Definition.Id)??host.Pairs.FirstOrDefault(); if (!ReferenceEquals(next,selected)) { if(Draft==baseline) LoadDraft(next); if(selected?.Definition.Id!=next?.Definition.Id && Draft!=baseline) return; selected=next; } OnPropertyChanged(nameof(Pairs)); OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(EditorTitle)); OnPropertyChanged(nameof(ExcludedPaths)); }
 }

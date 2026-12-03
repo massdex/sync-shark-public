@@ -37,27 +37,27 @@ public sealed partial class Host
         }
     }
     internal async Task<ApiResult> Lines(RunLines input,CancellationToken ct) {
-        if (!Guid.TryParseExact(input.Log,ResourceNames.IdFormat,out _) || input.After < 0 || input.End < input.After) return new("invalid");
-        var path = files.Resolve(logs,input.Pair,input.Log); if (path == null) return new("invalid");
+        if (!Guid.TryParseExact(input.Log,ResourceNames.IdFormat,out _) || input.After < 0 || input.End < input.After) return new(ApiResult.Invalid);
+        var path = files.Resolve(logs,input.Pair,input.Log); if (path == null) return new(ApiResult.Invalid);
         try {
             var log = CurrentLog(input.Pair); var end = log?.Id == input.Log ? log.Snapshot.Position : new FileInfo(path).Length;
-            if (log?.Id == input.Log && !log.Snapshot.Available) return new("unreadable");
+            if (log?.Id == input.Log && !log.Snapshot.Available) return new(ApiResult.Unreadable);
             if (input.End.HasValue) end = Math.Min(end,input.End.Value);
-            if (input.After>end) return new("invalid");
+            if (input.After>end) return new(ApiResult.Invalid);
             var items = new List<LogLineInfo>(); var position = input.After;
-            var bytes = ApiWire.Frame(PipeFrame.Result,new ApiResult("ok",new LinePage([],long.MaxValue,long.MaxValue))).Length;
+            var bytes = ApiWire.Frame(PipeFrame.Result,new ApiResult(ApiResult.Ok,new LinePage([],long.MaxValue,long.MaxValue))).Length;
             await foreach (var (text,valid,next) in files.Positioned(path,input.After,end,Settings.LogReadBufferBytes,ct)) {
-                if (!valid || !RunEvent.TryParseStored(text,out var at,out var evt)) return new("malformed",new LinePage(items,position,null));
+                if (!valid || !RunEvent.TryParseStored(text,out var at,out var evt)) return new(ApiResult.Malformed,new LinePage(items,position,null));
                 if (input.ShowFiles || evt.Kind != RunEventKind.Effect) {
                     var row = new LogLineInfo(at,evt); bytes += JsonSerializer.SerializeToUtf8Bytes(row,ApiWire.Json).Length+1;
-                    if (bytes>PipeFrame.MaximumPayload) return position == input.After ? new("unrepresentable") : new("ok",new LinePage(items,position,position));
+                    if (bytes>PipeFrame.MaximumPayload) return position == input.After ? new(ApiResult.Unrepresentable) : new(ApiResult.Ok,new LinePage(items,position,position));
                     items.Add(row);
                 }
                 position = next;
                 if (position-input.After>=Settings.LogReadBufferBytes) break;
             }
-            return new("ok",new LinePage(items,position,position<end && position>input.After ? position : null));
-        } catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return new("missing"); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new("unreadable"); }
+            return new(ApiResult.Ok,new LinePage(items,position,position<end && position>input.After ? position : null));
+        } catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return new(ApiResult.Missing); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new(ApiResult.Unreadable); }
     }
 }

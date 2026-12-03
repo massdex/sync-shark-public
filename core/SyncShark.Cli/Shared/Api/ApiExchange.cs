@@ -20,6 +20,6 @@ public static class ApiExchange
             }
         } catch (Exception e) when (e is IOException or InvalidDataException or OperationCanceledException or JsonException) { }
         // A late terminal must never be mistaken for the result of another call.
-        pipe.Dispose(); return new("unknown");
+        pipe.Dispose(); return new(ApiResult.Unknown);
     }
 }

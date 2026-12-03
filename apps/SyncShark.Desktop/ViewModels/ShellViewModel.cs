@@ -285,7 +285,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         SetHostUsable(false);
         _pendingStartResult = null;
         BannerText = null;
-        StatusRead unavailable=(new("unknown"),null,[]);
+        StatusRead unavailable=(new(ApiResult.Unknown),null,[]);
         Tray.ApplyStatus(unavailable, false, false);
         if(CurrentViewModel==Runs) _=Runs.ApplyPairsAsync([],false);
         ShowConnectionPanel = true;
@@ -322,7 +322,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         var hostUsable = HostConnectionStateMapper.IsUsable(connection);
         SetHostUsable(hostUsable);
         StatusRead consumerStatus = !hostUsable
-            ? (new("unavailable"),status.Host,[])
+            ? (new(ApiResult.Unavailable),status.Host,[])
             : status;
         Tray.ApplyStatus(consumerStatus, IsStarting, hostUsable);
         if(CurrentViewModel==Runs) _=Runs.ApplyPairsAsync(consumerStatus.Pairs,hostUsable && !IsStarting,refreshHistory);
@@ -374,7 +374,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
             ConnectionDetail = connection switch
             {
                 HostConnectionState.NotRunning => DesktopText.Get("ConnectionNotRunningDetail"),
-                HostConnectionState.NoAnswer => status.Host?.State == "starting" ? DesktopText.Get("StartingHint") : DesktopText.Get("ConnectionNoAnswerDetail"),
+                HostConnectionState.NoAnswer => status.Host?.State == HostInfo.Starting ? DesktopText.Get("StartingHint") : DesktopText.Get("ConnectionNoAnswerDetail"),
                 HostConnectionState.NotTrusted => null,
                 HostConnectionState.Incompatible =>
                     (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText"),

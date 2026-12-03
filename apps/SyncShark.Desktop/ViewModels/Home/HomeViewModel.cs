@@ -27,7 +27,7 @@ public sealed class HomeViewModel : ViewModelBase
     /// <summary>The number of non-ignored notices for the selected pair.</summary>
     public long NoticeCount => Selected?.Notices ?? 0;
     /// <summary>Reports the selected pair's known configuration and notice state, not an inferred transfer outcome.</summary>
-    public string PairState => Selected?.Phase is {} phase ? phase : DesktopText.Get(Selected == null ? "NoPairSelected" : NoticeCount > 0 || Selected.Definition.LastError != null ? "NeedsAttentionTab" : !Selected.Definition.Enabled ? "NotRunningLabel" : !Selected.Running ? "NotRunningLabel" : "ReadyLabel");
+    public string PairState => DesktopText.Get(Selected == null ? "NoPairSelected" : NoticeCount > 0 || Selected.Definition.LastError != null ? "NeedsAttentionTab" : !Selected.Definition.Enabled ? "NotRunningLabel" : !Selected.Running ? "NotRunningLabel" : "ReadyLabel");
     /// <summary>The selected pair's reported last Repair time, or the no-repair label.</summary>
     public string LastFinish => Selected?.LastSuccessfulFullEnd?.ToLocalTime().ToString("g") ?? DesktopText.Get("Unavailable");
     /// <summary>The returned command text displayed on this page.</summary>

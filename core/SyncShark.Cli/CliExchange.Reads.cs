@@ -45,7 +45,7 @@ internal sealed partial class CliExchange
                         await output.WriteLineAsync(item.Path + "  " + Text.Get(Enum.Parse<TextKey>(item.Residency!)) +
                             (item.LastObserved == true ? "  " + Text.Get(TextKey.OnlineOnlyLastObserved) : "") +
                             (excluded.Covers(item.Path!) ? "  " + Text.Get(TextKey.OnlineOnlyExcluded) : ""));
-                    } catch (Unsuccessful e) when (e.Result.Status == "notBound") { }
+                    } catch (Unsuccessful e) when (e.Result.Status == ApiResult.NotBound) { }
                     break;
                 case Notices: case IgnoredNotices:
                     await WriteNotices(pair);
@@ -64,7 +64,7 @@ internal sealed partial class CliExchange
             if (!hidden && item.Code == nameof(TextKey.RecycleUnavailable)) await output.WriteLineAsync(item.Version is {} version ?
                 Text.Get(TextKey.NoticeDeleteAction,(TextArg.Pair,pair.Id),(TextArg.Value,version)) : Text.Get(TextKey.NoticeRetryRefusal));
             if (item.Code == nameof(TextKey.InfoFolderKept))
-                await foreach (var child in Pages<ItemInfo>(Key,a => new ItemList(pair.Id,"folderKept",a,item.Path)))
+                await foreach (var child in Pages<ItemInfo>(Key,a => new ItemList(pair.Id,ItemList.FolderKept,a,item.Path)))
                     await output.WriteLineAsync(child.Side == null ? child.Path : CommandText.Excluded(new(Enum.Parse<Side>(child.Side),child.Path!)));
         }
     }

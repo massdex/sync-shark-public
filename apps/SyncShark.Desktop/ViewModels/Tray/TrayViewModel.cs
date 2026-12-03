@@ -214,7 +214,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         IsStarting = starting;
         SelectActivityRun(hostUsable && status.Pairs.Select(p=>p.RunningFull).FirstOrDefault(s=>s!=null) is {} span ? LiveHost.SpanKey(span) : null);
         Pairs.Clear();
-        if (status.Reply.Status=="ok")
+        if (status.Reply.IsOk())
         {
             foreach (var pair in status.Pairs)
             {
@@ -282,7 +282,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         _ = activityReads.ReadRunAsync(_host, generation, run, RunLineDetail.Detailed, pending,
             (answer, rows) => {
                 pendingActivity = null;
-                if (answer.Status != "ok") ErrorMessage = answer.Reason ?? DesktopText.Get("LastRepairUnavailable");
+                if (!answer.IsOk()) ErrorMessage = answer.Reason ?? DesktopText.Get("LastRepairUnavailable");
                 if (_host is LiveHost live && HostOutcomeText.Data<LinePage>(answer) is {} page) {
                     live.Activity.Select(run,page.Position,page.Items.Count); live.Follow(live.Activity,e=>{ if(e==null) ErrorMessage=DesktopText.Get("LastRepairUnavailable"); else OnLiveLinesReceived(this,e); });
                 }

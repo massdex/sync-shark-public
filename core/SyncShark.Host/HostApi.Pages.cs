@@ -9,15 +9,15 @@ namespace SyncShark.Host;
 internal sealed partial class HostApi
 {
     private static async Task<ApiResult> Page<T>(IAsyncEnumerable<(string Key,T Row)> source,CancellationToken ct) {
-        var items = new List<T>(); var bytes = ApiWire.Frame(PipeFrame.Result,new ApiResult("ok",new Page<T>([],null))).Length - sizeof(byte);
+        var items = new List<T>(); var bytes = ApiWire.Frame(PipeFrame.Result,new ApiResult(ApiResult.Ok,new Page<T>([],null))).Length - sizeof(byte);
         string? last = null;
         await foreach (var (key,row) in source.WithCancellation(ct)) {
             int size = JsonSerializer.SerializeToUtf8Bytes(row,ApiWire.Json).Length + (items.Any() ? ",".Length : string.Empty.Length);
             if (bytes+size+JsonSerializer.SerializeToUtf8Bytes(key).Length-"null".Length > PipeFrame.MaximumPayload)
-                return last == null ? new("unrepresentable") : new("ok",new Page<T>(items,last));
+                return last == null ? new(ApiResult.Unrepresentable) : new(ApiResult.Ok,new Page<T>(items,last));
             items.Add(row); bytes += size; last = key;
         }
-        return new("ok",new Page<T>(items,null));
+        return new(ApiResult.Ok,new Page<T>(items,null));
     }
     private async Task<PairInfo> Info(PairDef pair,bool definitionOnly,CancellationToken ct) {
         var phase = host.Progress(pair.Id)?.Phase.ToString();
@@ -33,12 +33,12 @@ internal sealed partial class HostApi
     }
     private async Task<ApiResult> ListItems(ItemList input,CancellationToken ct) {
         var pair = await Pair(input.Pair,ct);
-        if (input.View == ItemList.OnlineOnly && !Host.BoundIfAvailable(pair)) return new("notBound");
+        if (input.View == ItemList.OnlineOnly && !Host.BoundIfAvailable(pair)) return new(ApiResult.NotBound);
         return await Page(Items(pair,input,ct),ct);
     }
     private async IAsyncEnumerable<(string,ItemInfo)> Items(PairDef pair,ItemList input,[EnumeratorCancellation] CancellationToken ct) {
         var store = host.Store!;
-        if (input.View == "folderKept") {
+        if (input.View == ItemList.FolderKept) {
             var path = PathNames.NormalizeCommandPath(input.Path ?? throw new ArgumentException(nameof(input.Path)));
             var root = PathNames.Key(path);
             if (new PathScope(pair,new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType).CoversKey(Side.Local,root)) throw new KeyNotFoundException();

@@ -37,7 +37,7 @@ public sealed class AddPairViewModel : ViewModelBase
             new FirstSyncOption(FirstSyncRule.DropboxWins, DesktopText.Get("FirstSyncDropbox")),
         ];
         _selectedFirstSync = FirstSyncOptions[0];
-        ConnectAccount = Command(async () => { var reply = await connections.ConnectAccount(); RefusalMessage = HostOutcomeText.Display(reply); if (reply.Status == "ok") { Load(); SelectedAccount = HostOutcomeText.Data<AccountId>(reply)?.Id; } });
+        ConnectAccount = Command(async () => { var reply = await connections.ConnectAccount(); RefusalMessage = HostOutcomeText.Display(reply); if (reply.IsOk()) { Load(); SelectedAccount = HostOutcomeText.Data<AccountId>(reply)?.Id; } });
         BrowseLocalCommand = Command(BrowseLocal);
         CreateCommand = Command(Create);
     }
@@ -183,6 +183,6 @@ public sealed class AddPairViewModel : ViewModelBase
         var request=new AddPair(NameText,LocalRoot,DropboxPath,SelectedAccount,policy);
         var reply = await released.Call("pair.add",request);
         RefusalMessage = HostOutcomeText.ForPair(request.Name,reply);
-        if (reply.Status == "ok") { Created = true; CreatedPairId = HostOutcomeText.Data<PairDef>(reply)?.Id; CloseRequested?.Invoke(); }
+        if (reply.IsOk()) { Created = true; CreatedPairId = HostOutcomeText.Data<PairDef>(reply)?.Id; CloseRequested?.Invoke(); }
     }
 }

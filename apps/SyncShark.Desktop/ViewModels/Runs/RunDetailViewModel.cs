@@ -151,12 +151,12 @@ public sealed class RunDetailViewModel : ViewModelBase, IDisposable
 
     private void ApplySnapshot(ApiResult result, IEnumerable<RunLine> merged)
     {
-        LinesClosed = result.Status!="ok";
+        LinesClosed = !result.IsOk();
         OnPropertyChanged(nameof(LinesClosed));
         if (LinesClosed)
         {
             _loaded.Clear(); _history.Clear(); Lines.Clear(); ReadFailed = false;
-            ErrorMessage = result.Status is "missing" or "unreadable" ? DesktopText.Get("RunDetailsUnavailable") : result.Reason ?? DesktopText.Get("SyncSharkRefusedRead");
+            ErrorMessage = result.Status is ApiResult.Missing or ApiResult.Unreadable ? DesktopText.Get("RunDetailsUnavailable") : result.Reason ?? DesktopText.Get("SyncSharkRefusedRead");
             return;
         }
         if(_host is LiveHost live && HostOutcomeText.Data<LinePage>(result) is {} page) {

@@ -17,7 +17,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
     private sealed class Unsuccessful(ApiResult result) : Exception { public ApiResult Result => result; }
     private async Task<ApiResult> Call(string key, object input, Func<RunEvent?,Task>? progress = null) {
         var r = await ApiExchange.Send(pipe, Method(key), input, instance, ct, progress);
-        if (r.Status != "ok" && !(key == PairsRemove && r.Status == "choice") && !(key == Repair && r.Status == "failed" && r.Value is JsonElement)) throw new Unsuccessful(r);
+        if (!r.IsOk() && !(key == PairsRemove && r.Status == ApiResult.Choice) && !(key == Repair && r.Status == ApiResult.Failed && r.Value is JsonElement)) throw new Unsuccessful(r);
         return r;
     }
     private async Task<HostInfo> Discover() {
@@ -25,14 +25,14 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
             var host = Value<HostInfo>(await Call(Status,new Empty()));
             if (host.Version != ApiWire.Version || string.IsNullOrEmpty(host.Instance)) throw new InvalidDataException(nameof(host.Version));
             instance = host.Instance;
-            if (host.State != "starting" || Key == HostStop) return host;
+            if (host.State != HostInfo.Starting || Key == HostStop) return host;
             await Call(HostWatch,new Watch(host.Generation));
         }
     }
     internal async Task<(int? ExitCode,bool ReceivedExit)> Run() {
         try {
             var host = await Discover();
-            if (Key != HostStop && host.State != "ready") {
+            if (Key != HostStop && host.State != HostInfo.Ready) {
                 await (Key == Status ? output : error).WriteLineAsync(host.Reason ?? host.State);
                 return (Key == Status && host.Reason != null ? SuccessExitCode : TransientExitCode,true);
             }
@@ -40,15 +40,15 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
             if (IsRead(Key)) { await Read(); return (SuccessExitCode,true); }
             var r = await Call(Key,Input(),Key == Repair ? Progress : null);
             await RenderResult(r);
-            return (r.Status == "failed" ? TransientExitCode : SuccessExitCode,true);
+            return (r.Status == ApiResult.Failed ? TransientExitCode : SuccessExitCode,true);
         } catch (Unsuccessful failure) {
             var r = failure.Result;
             var reason = r.Reason ?? (r.Status,Key) switch {
-                ("stale",CommandKeys.DeleteNotice) => Text.Get(TextKey.NoticeDeleteRefused,(TextArg.Path,PathNames.NormalizeCommandPath(Rel))),
-                ("absent",Retry or Ignore or RestoreNotice) => Text.Get(TextKey.ItemNotFound,(TextArg.Path,PathNames.NormalizeCommandPath(Rel))),
-                ("absent",_) when Id != null => Text.Get(TextKey.PairUnknown,(TextArg.Pair,Id)), _ => r.Status };
+                (ApiResult.Stale,CommandKeys.DeleteNotice) => Text.Get(TextKey.NoticeDeleteRefused,(TextArg.Path,PathNames.NormalizeCommandPath(Rel))),
+                (ApiResult.Absent,Retry or Ignore or RestoreNotice) => Text.Get(TextKey.ItemNotFound,(TextArg.Path,PathNames.NormalizeCommandPath(Rel))),
+                (ApiResult.Absent,_) when Id != null => Text.Get(TextKey.PairUnknown,(TextArg.Pair,Id)), _ => r.Status };
             if (!(Key == Repair && r.Reason == RepairPair.MemberEnded)) await error.WriteLineAsync(reason);
-            return (r.Status is "invalid" or "refused" or "absent" || r.Status == "stale" && Key == CommandKeys.DeleteNotice ? UsageExitCode : TransientExitCode,r.Status != "unknown");
+            return (r.Status is ApiResult.Invalid or ApiResult.Refused or ApiResult.Absent || r.Status == ApiResult.Stale && Key == CommandKeys.DeleteNotice ? UsageExitCode : TransientExitCode,r.Status != ApiResult.Unknown);
         } catch (InvalidDataException e) { await error.WriteLineAsync(e.Message); return (UsageExitCode,true); }
     }
 
@@ -61,7 +61,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
             PairsNewFiles => new PairUpdate(Id,NewFilesOnlineOnly:V(OptionKeys.Choice)==OptionKeys.OnlineOnlyValue),
             PairsEnable or PairsDisable => new PairUpdate(Id,Enabled:Key==PairsEnable),
             IgnoresSet => new PairUpdate(Id,Ignores:IgnoreRule.ParseForEdit(V(OptionKeys.Rules)).ToArray()),
-            PairsExclude or PairsInclude => new SetExclusion(Id,V(OptionKeys.Side)==OptionKeys.LocalValue ? OptionKeys.LocalValue : "remote",Rel,Key==PairsExclude),
+            PairsExclude or PairsInclude => new SetExclusion(Id,V(OptionKeys.Side)==OptionKeys.LocalValue ? OptionKeys.LocalValue : SetExclusion.Remote,Rel,Key==PairsExclude),
             MakeOnlineOnly or KeepOnThisPc => new Pin(Id,Rel,Key==KeepOnThisPc), Pause or Resume => new SetPaused(Key==Pause,cmd.Value(OptionKeys.Pair)),
             Retry => new ItemPath(Id,Rel), Ignore or RestoreNotice => new SetIgnored(Id,Rel,Key==Ignore),
             CommandKeys.DeleteNotice => new DeleteRefusedVersion(Id,Rel,V(OptionKeys.Version)), Repair => new RepairPair(Id,cmd.Flag(OptionKeys.ShowFiles)),

@@ -17,7 +17,7 @@ public class ReleasedWorkspaceTests
     [Fact]
     public void Pair_heading_and_status_follow_the_actual_target()
     {
-        var host = new ReleasedCommandHost(new[] { pair });
+        var host = new ReleasedCommandHost(new[] { pair with { Phase = "Idle" } });
         var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host, _ => {}, _ => {}, _ => {});
         Assert.Equal("Ready", home.PairState);
         home.Pause.Execute(null);

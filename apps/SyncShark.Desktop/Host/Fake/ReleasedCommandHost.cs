@@ -47,31 +47,31 @@ public sealed class ReleasedCommandHost : IStructuredHost
     private ReleasedCommandHost(IEnumerable<PairInfo> seed,FakeHostState state) { this.state=state; pairs=new(); accounts=new(); foreach(var p in seed) Put(p); }
     private void Put(PairInfo p) {pairs[p.Definition.Id]=p; accounts.Add(p.Definition.ConnectionId);items.TryAdd(p.Definition.Id,[]);}
     public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default, Action<string>? progress=null) {
-        ct.ThrowIfCancellationRequested(); if(!Present) return Task.FromResult(new ApiResult("notRunning")); Sends++;
-        if(StartupRefusal is {} reason || state.Reachability!=HostReachability.Ok) return Task.FromResult(new ApiResult("unavailable",Reason:StartupRefusal??FakeHostText.HostDidNotAnswer));
+        ct.ThrowIfCancellationRequested(); if(!Present) return Task.FromResult(new ApiResult(ApiResult.NotRunning)); Sends++;
+        if(StartupRefusal is {} reason || state.Reachability!=HostReachability.Ok) return Task.FromResult(new ApiResult(ApiResult.Unavailable,Reason:StartupRefusal??FakeHostText.HostDidNotAnswer));
         ApiResult reply;
-        try { reply=Apply(method,input); } catch(Exception e) when(e is InvalidDataException or ArgumentException or KeyNotFoundException) { reply=new("invalid",Reason:e.Message); }
-        if(LoseNextReply) { LoseNextReply=false; return Task.FromResult(new ApiResult("unknown")); }
-        if(reply.Status=="ok" && input is not (ItemList or RepairPair)) Changed?.Invoke();
+        try { reply=Apply(method,input); } catch(Exception e) when(e is InvalidDataException or ArgumentException or KeyNotFoundException) { reply=new(ApiResult.Invalid,Reason:e.Message); }
+        if(LoseNextReply) { LoseNextReply=false; return Task.FromResult(new ApiResult(ApiResult.Unknown)); }
+        if(reply.IsOk() && input is not (ItemList or RepairPair)) Changed?.Invoke();
         return Task.FromResult(reply);
     }
     private ApiResult Apply<T>(string method,T input) {
         switch(input) {
-        case RepairPair r: var p=pairs[r.Id]; return !p.Running||state.GlobalPaused||p.Definition.LastError!=null ? new("failed",Reason:p.Definition.LastError??FakeHostText.RepairBlocked):new("ok",Reason:FakeHostText.RepairCompleted);
+        case RepairPair r: var p=pairs[r.Id]; return !p.Running||state.GlobalPaused||p.Definition.LastError!=null ? new(ApiResult.Failed,Reason:p.Definition.LastError??FakeHostText.RepairBlocked):new(ApiResult.Ok,Reason:FakeHostText.RepairCompleted);
         case SetPaused s: if(s.Id==null) state.GlobalPaused=s.Paused; else pairs[s.Id]=pairs[s.Id] with {Running=!s.Paused && pairs[s.Id].Definition.Enabled}; break;
-        case AccountId a: accounts.Remove(a.Id); return new("ok",a);
-        case Empty when method=="account.connect": var id=Guid.NewGuid().ToString("N"); accounts.Add(id); return new("ok",new AccountId(id));
-        case AddPair a: if(!accounts.Contains(a.Account)) return new("refused",Reason:FakeHostText.AccountNotConnected); var def=new PairDef(Guid.NewGuid().ToString("N"),a.Name,true,a.Local,a.Remote,"dropbox",a.Account,new([],[]),a.FirstSync switch {"pc"=>global::SyncShark.Core.Contracts.FirstRunPolicy.LocalWins,"dropbox"=>global::SyncShark.Core.Contracts.FirstRunPolicy.DropboxWins,_=>global::SyncShark.Core.Contracts.FirstRunPolicy.NewestWins},false,null,null); Put(new(def,true,null,0,null));return new("ok",def);
+        case AccountId a: accounts.Remove(a.Id); return new(ApiResult.Ok,a);
+        case Empty when method=="account.connect": var id=Guid.NewGuid().ToString("N"); accounts.Add(id); return new(ApiResult.Ok,new AccountId(id));
+        case AddPair a: if(!accounts.Contains(a.Account)) return new(ApiResult.Refused,Reason:FakeHostText.AccountNotConnected); var def=new PairDef(Guid.NewGuid().ToString("N"),a.Name,true,a.Local,a.Remote,"dropbox",a.Account,new([],[]),a.FirstSync switch {"pc"=>global::SyncShark.Core.Contracts.FirstRunPolicy.LocalWins,"dropbox"=>global::SyncShark.Core.Contracts.FirstRunPolicy.DropboxWins,_=>global::SyncShark.Core.Contracts.FirstRunPolicy.NewestWins},false,null,null); Put(new(def,true,null,0,null));return new(ApiResult.Ok,def);
         case RemovePair r: pairs.Remove(r.Id); items.Remove(r.Id); break;
         case AcceptRoots r: _=pairs[r.Id]; break;
         case PairUpdate u: var old=pairs[u.Id]; pairs[u.Id]=old with {Running=u.Enabled??old.Running,Definition=old.Definition with {Enabled=u.Enabled??old.Definition.Enabled, Rules=old.Definition.Rules with {Ignores=u.Ignores==null?old.Definition.Rules.Ignores:IgnoreRule.Normalize(u.Ignores)}}}; break;
-        case SetExclusion e: var pair=pairs[e.Id]; var path=global::SyncShark.Core.Contracts.PathNames.NormalizeCommandPath(e.Path);var side=e.Side=="remote"?global::SyncShark.Core.Contracts.Side.Remote:global::SyncShark.Core.Contracts.Side.Local; var rules=pair.Definition.Rules; var xs=rules.Exclusions.Where(x=>x.Side!=side || !x.Path.Equals(path,StringComparison.OrdinalIgnoreCase)).ToList(); if(e.Excluded)xs.Add(new(side,path)); pairs[e.Id]=pair with {Definition=pair.Definition with {Rules=rules with {Exclusions=xs}}}; break;
-        case ItemList q:return new("ok",new Page<ItemInfo>(Items(q.Pair).Where(n=>n.Hidden==(q.View==ItemList.Ignored)).Select(n=>n.Item).ToArray(),null));
-        case DeleteRefusedVersion d: if(Items(d.Pair).RemoveAll(n=>!n.Hidden&&n.Item.Path==d.Path&&n.Item.Version==d.Version)!=1)return new("stale");break;
-        case SetIgnored s:var notices=Items(s.Pair);var i=notices.FindIndex(n=>n.Item.Path==s.Path&&n.Hidden!=s.Ignored);if(i<0)return new("absent");notices[i]=(notices[i].Item with {Actions=s.Ignored?["restore"]:notices[i].Item.Version==null?["retry","ignore"]:["retry","ignore","deleteRefusedVersion"]},s.Ignored);break;
-        case ItemPath v: if(!Items(v.Pair).Any(n=>n.Item.Path==v.Path&&!n.Hidden))return new("absent");break;
-        default: return new("unsupported");
+        case SetExclusion e: var pair=pairs[e.Id]; var path=global::SyncShark.Core.Contracts.PathNames.NormalizeCommandPath(e.Path);var side=e.Side==SetExclusion.Remote?global::SyncShark.Core.Contracts.Side.Remote:global::SyncShark.Core.Contracts.Side.Local; var rules=pair.Definition.Rules; var xs=rules.Exclusions.Where(x=>x.Side!=side || !x.Path.Equals(path,StringComparison.OrdinalIgnoreCase)).ToList(); if(e.Excluded)xs.Add(new(side,path)); pairs[e.Id]=pair with {Definition=pair.Definition with {Rules=rules with {Exclusions=xs}}}; break;
+        case ItemList q:return new(ApiResult.Ok,new Page<ItemInfo>(Items(q.Pair).Where(n=>n.Hidden==(q.View==ItemList.Ignored)).Select(n=>n.Item).ToArray(),null));
+        case DeleteRefusedVersion d: if(Items(d.Pair).RemoveAll(n=>!n.Hidden&&n.Item.Path==d.Path&&n.Item.Version==d.Version)!=1)return new(ApiResult.Stale);break;
+        case SetIgnored s:var notices=Items(s.Pair);var i=notices.FindIndex(n=>n.Item.Path==s.Path&&n.Hidden!=s.Ignored);if(i<0)return new(ApiResult.Absent);notices[i]=(notices[i].Item with {Actions=s.Ignored?["restore"]:notices[i].Item.Version==null?["retry","ignore"]:["retry","ignore","deleteRefusedVersion"]},s.Ignored);break;
+        case ItemPath v: if(!Items(v.Pair).Any(n=>n.Item.Path==v.Path&&!n.Hidden))return new(ApiResult.Absent);break;
+        default: return new(ApiResult.Unsupported);
         }
-        return new("ok");
+        return new(ApiResult.Ok);
     }
 }

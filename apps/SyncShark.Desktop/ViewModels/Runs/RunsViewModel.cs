@@ -227,7 +227,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
 
     private void ApplyRecentRuns(string pairId, ApiResult result)
     {
-        if (result.Status!="ok" || HostOutcomeText.Data<Page<RunInfo>>(result) is not {} page)
+        if (!result.IsOk() || HostOutcomeText.Data<Page<RunInfo>>(result) is not {} page)
         {
             ClearRuns();
             ErrorMessage = result.Reason ?? DesktopText.Get("SyncSharkCouldNotRead");

@@ -1,3 +1,4 @@
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Cli.Shared;
 using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
@@ -24,7 +25,7 @@ public sealed partial class Host(Func<PairDef, (IRemoteReader, IRemoteWriter)> p
     private readonly Dictionary<string, SyncRoot> roots = [];
     private volatile IReadOnlyList<PairDef> topology = [];
     internal bool AllPaused => allPaused;
-    internal string StartupState => stopped ? "stopping" : Refusal != null ? "refused" : started ? "ready" : "starting";
+    internal string StartupState => stopped ? HostInfo.Stopping : Refusal != null ? ApiResult.Refused : started ? HostInfo.Ready : HostInfo.Starting;
     private volatile bool allPaused, started, stopped;
     internal readonly SemaphoreSlim Gate = new(1);
     internal EngineSettings Settings { get; } = SettingsParser.Load();

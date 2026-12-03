@@ -14,25 +14,25 @@ internal sealed partial class HostApi
     {
         this.host = host;
         var rows = Catalog();
-        Bind<Empty>("HostGet", (_,_) => { var generation = host.Generation; return Task.FromResult(new ApiResult("ok", new HostInfo(instance, ApiWire.Version, routes.Keys.ToArray(), host.StartupState, host.AllPaused, host.Refusal,generation))); });
-        Bind<Empty>("HostStop", (_,_) => { host.StopIntake(); return Task.FromResult(new ApiResult("ok")); });
-        Bind<PairId>("PairGet", async (p,ct) => new("ok", await Info(await Pair(p.Id,ct),p.DefinitionOnly,ct)));
-        Bind<SetPaused>("PairSetPaused", (p,ct) => Mutate(async () => { if (p.Id != null) await Pair(p.Id,ct); await host.Pause(p.Id,p.Paused,ct); return new("ok"); },ct));
+        Bind<Empty>("HostGet", (_,_) => { var generation = host.Generation; return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, routes.Keys.ToArray(), host.StartupState, host.AllPaused, host.Refusal,generation))); });
+        Bind<Empty>("HostStop", (_,_) => { host.StopIntake(); return Task.FromResult(new ApiResult(ApiResult.Ok)); });
+        Bind<PairId>("PairGet", async (p,ct) => new(ApiResult.Ok, await Info(await Pair(p.Id,ct),p.DefinitionOnly,ct)));
+        Bind<SetPaused>("PairSetPaused", (p,ct) => Mutate(async () => { if (p.Id != null) await Pair(p.Id,ct); await host.Pause(p.Id,p.Paused,ct); return new(ApiResult.Ok); },ct));
         Bind<PairUpdate>("PairUpdate", Update);
         Bind<SetExclusion>("PairSetExclusion", Exclude);
         Bind<AcceptRoots>("PairAcceptRoots", Roots);
-        Bind<ItemPath>("ItemRetry", (p,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Retry(p.Pair,PathNames.NormalizeCommandPath(p.Path),ct) ? "ok" : "absent"); },ct));
-        Bind<SetIgnored>("ItemSetIgnored", (p,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Store!.Pairs.IgnoreAsync(p.Pair,PathNames.NormalizeCommandPath(p.Path),ct,p.Ignored) ? "ok" : "absent"); },ct));
-        Bind<Pin>("ItemPin", (p,ct) => Mutate(async () => { host.Pin(await Pair(p.Pair,ct),PathNames.NormalizeCommandPath(p.Path),p.Pinned); return new("ok"); },ct));
+        Bind<ItemPath>("ItemRetry", (p,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Retry(p.Pair,PathNames.NormalizeCommandPath(p.Path),ct) ? ApiResult.Ok : ApiResult.Absent); },ct));
+        Bind<SetIgnored>("ItemSetIgnored", (p,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Store!.Pairs.IgnoreAsync(p.Pair,PathNames.NormalizeCommandPath(p.Path),ct,p.Ignored) ? ApiResult.Ok : ApiResult.Absent); },ct));
+        Bind<Pin>("ItemPin", (p,ct) => Mutate(async () => { host.Pin(await Pair(p.Pair,ct),PathNames.NormalizeCommandPath(p.Path),p.Pinned); return new(ApiResult.Ok); },ct));
         Bind<DeleteRefusedVersion>("ItemDeleteRefusedVersion", Delete);
         Bind<Empty>("AccountConnect",(_,ct) => commands.Connect(host,ct));
-        Bind<AccountId>("AccountDisconnect",async (p,ct) => await commands.Disconnect(host,p.Id,ct) is {} reason ? new("partial",p,reason) : new("ok",p));
-        Bind<RemovePair>("PairRemove",(p,ct) => Mutate(async () => { await Pair(p.Id,ct); var result = await host.Remove(p.Id,p.Choice,ct); return new(result.Choices == null ? "ok" : "choice",result); },ct));
-        Bind<AddPair>("PairAdd",async (p,ct) => new("ok",await commands.Add(host,p,ct)));
+        Bind<AccountId>("AccountDisconnect",async (p,ct) => await commands.Disconnect(host,p.Id,ct) is {} reason ? new(ApiResult.Partial,p,reason) : new(ApiResult.Ok,p));
+        Bind<RemovePair>("PairRemove",(p,ct) => Mutate(async () => { await Pair(p.Id,ct); var result = await host.Remove(p.Id,p.Choice,ct); return new(result.Choices == null ? ApiResult.Ok : ApiResult.Choice,result); },ct));
+        Bind<AddPair>("PairAdd",async (p,ct) => new(ApiResult.Ok,await commands.Add(host,p,ct)));
         Bind<PageFrom>("PairList", (p,ct) => Page(Pairs(p,ct),ct));
         Bind<ItemList>("ItemList", ListItems);
         BindProgress<RepairPair>("PairRepair",Repair);
-        Bind<Watch>("HostWatch",async (p,ct) => new("ok",await host.Watch(p,ct)));
+        Bind<Watch>("HostWatch",async (p,ct) => new(ApiResult.Ok,await host.Watch(p,ct)));
         Bind<RunList>("RunList",async (p,ct) => { await Pair(p.Pair,ct); return await Page(host.Runs(p,ct),ct); });
         Bind<RunLines>("RunLines",async (p,ct) => { await Pair(p.Pair,ct); return await host.Lines(p,ct); });
         void Bind<T>(string key, Func<T,CancellationToken,Task<ApiResult>> handler) where T : class {
@@ -43,7 +43,7 @@ internal sealed partial class HostApi
             var act = row.GetProperty("kind").GetString() switch { "act" => true, "watch" or "read" => false, _ => throw new InvalidDataException(key) };
             routes.Add(row.GetProperty("method").GetString()!,async (body,progress,ct) => {
                 var input = ApiWire.Input<T>(body); var result = await handler(input,progress,ct);
-                if (act && key != "ItemDeleteRefusedVersion" && result.Status is "ok" or "partial") host.Changed(); return result;
+                if (act && result.Status is ApiResult.Ok or ApiResult.Partial) host.Changed(); return result;
             });
         }
         if (rows.Count != 0) throw new InvalidDataException(string.Join(",",rows.Keys));
@@ -59,50 +59,50 @@ internal sealed partial class HostApi
     }
     private Task<ApiResult> Update(PairUpdate p,CancellationToken ct) => Mutate(async () => {
         var pair = await Pair(p.Id,ct);
-        if ((p.Enabled.HasValue ? 1 : 0) + (p.Ignores != null ? 1 : 0) + (p.NewFilesOnlineOnly.HasValue ? 1 : 0) != 1) return new("invalid");
-        if (p.Ignores?.Any(i => i == null || i.Value == null) == true) return new("invalid");
+        if ((p.Enabled.HasValue ? 1 : 0) + (p.Ignores != null ? 1 : 0) + (p.NewFilesOnlineOnly.HasValue ? 1 : 0) != 1) return new(ApiResult.Invalid);
+        if (p.Ignores?.Any(i => i == null || i.Value == null) == true) return new(ApiResult.Invalid);
         if (p.Enabled is {} enabled) { await host.Store!.Pairs.SetEnabledAsync(p.Id,enabled,ct); await host.Restart(p.Id,ct); }
         else await host.Rules(pair,p.Ignores != null ? pair.Rules with { Ignores = IgnoreRule.Normalize(p.Ignores) } : pair.Rules with { NewFilesOnlineOnly = p.NewFilesOnlineOnly!.Value },"",ct);
-        return new("ok",await Pair(p.Id,ct));
+        return new(ApiResult.Ok,await Pair(p.Id,ct));
     },ct);
     private Task<ApiResult> Exclude(SetExclusion p,CancellationToken ct) => Mutate(async () => {
         var pair = await Pair(p.Id,ct); var path = PathNames.NormalizeCommandPath(p.Path);
-        var side = p.Side switch { OptionKeys.LocalValue => Side.Local, "remote" => Side.Remote, _ => throw new ArgumentException(nameof(p.Side)) };
-        await host.Exclusion(pair,side,path,p.Excluded,ct); return new("ok",(await Pair(p.Id,ct)).Rules);
+        var side = p.Side switch { OptionKeys.LocalValue => Side.Local, SetExclusion.Remote => Side.Remote, _ => throw new ArgumentException(nameof(p.Side)) };
+        await host.Exclusion(pair,side,path,p.Excluded,ct); return new(ApiResult.Ok,(await Pair(p.Id,ct)).Rules);
     },ct);
     private async Task<ApiResult> Roots(AcceptRoots p,CancellationToken ct) {
-        if (p.Choice is not (OptionKeys.KeepValue or OptionKeys.FirstSyncValue)) return new("invalid");
-        await Pair(p.Id,ct); return new("ok",await Commands.AcceptRoots(host,p.Id,p.Choice == OptionKeys.KeepValue,ct));
+        if (p.Choice is not (OptionKeys.KeepValue or OptionKeys.FirstSyncValue)) return new(ApiResult.Invalid);
+        await Pair(p.Id,ct); return new(ApiResult.Ok,await Commands.AcceptRoots(host,p.Id,p.Choice == OptionKeys.KeepValue,ct));
     }
     private async Task<ApiResult> Delete(DeleteRefusedVersion p,CancellationToken ct) {
         var pair = await Pair(p.Pair,ct); var path = PathNames.NormalizeCommandPath(p.Path);
-        if (host.Store!.Pairs.VisibleNotice(p.Pair,path) is not {} row) return new("stale");
-        try { await Commands.DeleteNotice(host,pair,row,p.Version,ct); return new("ok"); } catch (InvalidDataException e) { return new("stale",Reason:e.Message); }
+        if (host.Store!.Pairs.VisibleNotice(p.Pair,path) is not {} row) return new(ApiResult.Stale);
+        try { await Commands.DeleteNotice(host,pair,row,p.Version,ct); return new(ApiResult.Ok); } catch (InvalidDataException e) { return new(ApiResult.Stale,Reason:e.Message); }
     }
     private async Task<ApiResult> Repair(RepairPair p,Func<RunEvent?,Task> progress,CancellationToken ct) {
         Task<RunEvent?> waiting;
         await host.Gate.WaitAsync(ct);
         try { waiting = host.Follow(await Pair(p.Id,ct),p.ShowFiles,progress,ct); }
         finally { host.Gate.Release(); }
-        var end = await waiting; return new(end?.SuccessfulRepairEnd == true ? "ok" : "failed",end,end == null ? RepairPair.MemberEnded : null);
+        var end = await waiting; return new(end?.SuccessfulRepairEnd == true ? ApiResult.Ok : ApiResult.Failed,end,end == null ? RepairPair.MemberEnded : null);
     }
     private Task<PairDef> Pair(string id,CancellationToken ct) { ct.ThrowIfCancellationRequested(); return Task.FromResult(host.Store?.Pairs.Find(id) ?? throw new KeyNotFoundException(Text.Get(TextKey.PairUnknown,(TextArg.Pair,id)))); }
     private async Task<ApiResult> Mutate(Func<Task<ApiResult>> apply,CancellationToken ct) {
         await host.Gate.WaitAsync(ct);
-        try { return host.StartupState == "ready" ? await apply() : new("notReady",Reason:host.Refusal); }
+        try { return host.StartupState == HostInfo.Ready ? await apply() : new(ApiResult.NotReady,Reason:host.Refusal); }
         finally { host.Gate.Release(); }
     }
     internal async Task<ApiResult> Call(byte[] frame,CancellationToken ct,Func<RunEvent?,Task>? progress = null) {
         try {
             using var doc = JsonDocument.Parse(frame.AsMemory(1)); var call = ApiWire.Input<ApiCall>(doc.RootElement);
-            if (call.Version != ApiWire.Version || !routes.TryGetValue(call.Method,out var handler)) return new("unsupported");
-            if (call.Instance != instance && (call.Method != "host.get" || call.Instance != null)) return new("stale");
-            if (call.Method is not ("host.get" or "host.stop" or "host.watch") && host.StartupState != "ready") return new("notReady",Reason:host.Refusal);
+            if (call.Version != ApiWire.Version || !routes.TryGetValue(call.Method,out var handler)) return new(ApiResult.Unsupported);
+            if (call.Instance != instance && (call.Method != "host.get" || call.Instance != null)) return new(ApiResult.Stale);
+            if (call.Method is not ("host.get" or "host.stop" or "host.watch") && host.StartupState != HostInfo.Ready) return new(ApiResult.NotReady,Reason:host.Refusal);
             return await handler(call.Params,progress ?? (_ => Task.CompletedTask),ct);
-        } catch (KeyNotFoundException e) { return new("absent",Reason:e.Message); }
-        catch (InvalidDataException e) { return new("refused",Reason:e.Message); }
-        catch (ArgumentException e) { return new("invalid",Reason:e.Message); }
-        catch (Exception e) when (e is JsonException or FormatException) { return new("invalid"); }
-        catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { return new("failed",Reason:RunLog.FailureTag(e)); }
+        } catch (KeyNotFoundException e) { return new(ApiResult.Absent,Reason:e.Message); }
+        catch (InvalidDataException e) { return new(ApiResult.Refused,Reason:e.Message); }
+        catch (ArgumentException e) { return new(ApiResult.Invalid,Reason:e.Message); }
+        catch (Exception e) when (e is JsonException or FormatException) { return new(ApiResult.Invalid); }
+        catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { return new(ApiResult.Failed,Reason:RunLog.FailureTag(e)); }
     }
 }

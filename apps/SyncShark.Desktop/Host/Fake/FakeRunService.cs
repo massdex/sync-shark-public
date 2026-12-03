@@ -25,18 +25,18 @@ internal sealed class FakeRunService
         {
             if (_state.TryGetUnavailable(out var outcome, out var text))
             {
-                return Task.FromResult(new ApiResult(outcome==ChangeOutcome.HostNotRunning?"notRunning":"unavailable",Reason:text));
+                return Task.FromResult(new ApiResult(outcome==ChangeOutcome.HostNotRunning?ApiResult.NotRunning:ApiResult.Unavailable,Reason:text));
             }
 
             var pair = _state.FindPair(pairId);
             if (pair is null)
             {
-                return Task.FromResult(new ApiResult("refused",Reason:
+                return Task.FromResult(new ApiResult(ApiResult.Refused,Reason:
                     FakeHostText.PairMissing));
             }
 
             var runs = pair.RunIds.Select(id => _state.Runs.GetValueOrDefault(id)).OfType<FakeRunState>().ToArray();
-            return Task.FromResult(new ApiResult("ok",new Page<RunInfo>(runs.Where(run=>run.Kind==RunKind.AutoSync).OrderByDescending(run=>run.StartedAt).Select(run=>new RunInfo(run.RunId,run.StartedAt.UtcDateTime,run.IsLive)).ToArray(),null)));
+            return Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>(runs.Where(run=>run.Kind==RunKind.AutoSync).OrderByDescending(run=>run.StartedAt).Select(run=>new RunInfo(run.RunId,run.StartedAt.UtcDateTime,run.IsLive)).ToArray(),null)));
         }
     }
 
@@ -48,26 +48,26 @@ internal sealed class FakeRunService
         {
             if (_state.TryGetUnavailable(out var outcome, out var text))
             {
-                return Task.FromResult(new ApiResult(outcome==ChangeOutcome.HostNotRunning?"notRunning":"unavailable",Reason:text));
+                return Task.FromResult(new ApiResult(outcome==ChangeOutcome.HostNotRunning?ApiResult.NotRunning:ApiResult.Unavailable,Reason:text));
             }
 
             if (!_state.Runs.TryGetValue(runId.EndsWith(":0",StringComparison.Ordinal)?runId[..^2]:runId, out var run))
             {
-                return Task.FromResult(new ApiResult("missing"));
+                return Task.FromResult(new ApiResult(ApiResult.Missing));
             }
 
             if (run.LinesRefusalText is { } refusal)
             {
-                return Task.FromResult(new ApiResult("refused",Reason:refusal));
+                return Task.FromResult(new ApiResult(ApiResult.Refused,Reason:refusal));
             }
 
             if (!run.LinesAvailable)
             {
-                return Task.FromResult(new ApiResult("missing"));
+                return Task.FromResult(new ApiResult(ApiResult.Missing));
             }
 
             var lines=run.Lines.Select(line=>new LogLineInfo(run.StartedAt,new(line.IsPerFile?global::SyncShark.Cli.Shared.RunEventKind.Effect:global::SyncShark.Cli.Shared.RunEventKind.Stage,line.Text,"","",""))).ToArray();
-            return Task.FromResult(new ApiResult("ok",new LinePage(lines,lines.Length,null)));
+            return Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(lines,lines.Length,null)));
         }
     }
 

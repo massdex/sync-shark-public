@@ -26,7 +26,7 @@ public sealed class NoticesViewModel : ViewModelBase
         {
             if (Ignored || Row?.Path is not { Length: > 0 } path || Pair is not {} target) return;
             var side = dialogs.ChooseExclusionSide(target.Definition.Id, path);
-            if (side is "local" or "dropbox") Finish(target.Definition.Name,await host.Call("pair.setExclusion",new SetExclusion(target.Definition.Id,side=="dropbox"?"remote":"local",path,true)));
+            if (side is "local" or "dropbox") Finish(target.Definition.Name,await host.Call("pair.setExclusion",new SetExclusion(target.Definition.Id,side=="dropbox"?SetExclusion.Remote:"local",path,true)));
         }, () => HasTarget && !Ignored);
         Delete = Command(async () => {
             if (Ignored || Row?.Version is not {} token || Row.Path is not {} path || Pair is not {} target) return;
@@ -63,7 +63,7 @@ public sealed class NoticesViewModel : ViewModelBase
         if(Pair is not {} target || Row?.Path is not {} path) return;
         Finish(target.Definition.Name,method=="item.retry" ? await host.Call(method,new ItemPath(target.Definition.Id,path)) : await host.Call(method,new SetIgnored(target.Definition.Id,path,!Ignored)));
     }
-    private void Finish(string name,ApiResult reply) { if(reply.Status=="ok") Refresh(); Output=HostOutcomeText.ForPair(name,reply); }
+    private void Finish(string name,ApiResult reply) { if(reply.IsOk()) Refresh(); Output=HostOutcomeText.ForPair(name,reply); }
     /// <summary>Refreshes the page's displayed values after a command or selection change.</summary>
     public void Refresh()
     {
@@ -77,7 +77,7 @@ public sealed class NoticesViewModel : ViewModelBase
     private async Task ReadNotices(PairInfo target,bool hidden,long read) {
         try { var items=new List<ItemInfo>(); string? after=null;
             do { var r=await host.Call("item.list",new ItemList(target.Definition.Id,hidden?ItemList.Ignored:ItemList.Notices,after));
-                if(r.Status!="ok" || HostOutcomeText.Data<Page<ItemInfo>>(r) is not {} page) throw new InvalidDataException(r.Reason??r.Status);
+                if(!r.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(r) is not {} page) throw new InvalidDataException(r.Reason??r.Status);
                 items.AddRange(page.Items); after=page.Next;
             } while(after!=null); if(read!=generation || !ReferenceEquals(target,Pair)||hidden!=Ignored) return;
             Rows=items; OnPropertyChanged(nameof(Rows));

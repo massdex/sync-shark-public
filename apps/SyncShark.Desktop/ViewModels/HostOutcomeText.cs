@@ -9,7 +9,7 @@ public static class HostOutcomeText
 {
     internal static string ForPair(string name,string text) => name + ": " + text;
     internal static string ForPair(string name,ApiResult result) => ForPair(name,Display(result));
-    internal static string Display(ApiResult result) => result.Reason ?? (result.Status switch { "ok" => DesktopText.Get("RunOutcomeCompleted"), "unknown"=>DesktopText.Get("ResultUnknown"), _=>result.Status });
+    internal static string Display(ApiResult result) => result.Reason ?? (result.Status switch { ApiResult.Ok => DesktopText.Get("RunOutcomeCompleted"), ApiResult.Unknown=>DesktopText.Get("ResultUnknown"), _=>result.Status });
     internal static T? Data<T>(ApiResult reply) where T:class => reply.Value is System.Text.Json.JsonElement json ? System.Text.Json.JsonSerializer.Deserialize<T>(json.GetRawText(),new System.Text.Json.JsonSerializerOptions(ApiWire.Json){UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip}) : reply.Value as T;
     /// <summary>The host's refusal text, or the honest fallback sentence for each non-success outcome.</summary>
     public static string? Message(ChangeOutcome outcome, string? refusalText)

@@ -15,14 +15,14 @@ public sealed class ConnectionsViewModel : ViewModelBase
     public ConnectionsViewModel(IStructuredHost host)
     {
         this.host = host; Connect = Command(async () => {
-            var reply = await ConnectAccount(); Output = HostOutcomeText.Display(reply); if (reply.Status == "ok") Selected = HostOutcomeText.Data<AccountId>(reply)?.Id;
+            var reply = await ConnectAccount(); Output = HostOutcomeText.Display(reply); if (reply.IsOk()) Selected = HostOutcomeText.Data<AccountId>(reply)?.Id;
         });
-        Disconnect = Command(async () => { if (Selected is not {} id) return; var reply = await host.Call("account.disconnect",new AccountId(id)); Output = HostOutcomeText.Display(reply); if (reply.Status is "ok" or "partial") { connected.Remove(id); Refresh(); if(reply.Status=="ok") Output = Text.DesktopText.Format("AccountDisconnected", id); } });
+        Disconnect = Command(async () => { if (Selected is not {} id) return; var reply = await host.Call("account.disconnect",new AccountId(id)); Output = HostOutcomeText.Display(reply); if (reply.Status is ApiResult.Ok or ApiResult.Partial) { connected.Remove(id); Refresh(); if(reply.IsOk()) Output = Text.DesktopText.Format("AccountDisconnected", id); } });
     }
     internal async Task<ApiResult> ConnectAccount()
     {
         var reply = await host.Call("account.connect",new Empty());
-        if (reply.Status == "ok") { if (HostOutcomeText.Data<AccountId>(reply) is {} account) connected.Add(account.Id); Refresh(); }
+        if (reply.IsOk()) { if (HostOutcomeText.Data<AccountId>(reply) is {} account) connected.Add(account.Id); Refresh(); }
         return reply;
     }
 

@@ -21,11 +21,11 @@ internal sealed class LiveHost : IHostClient, IStructuredHost, IDisposable
     private Display? Active => Detail.Deliver!=null && Detail.Log!=null ? Detail : Activity.Deliver!=null && Activity.Log!=null ? Activity : null;
     private void StopWatch() { watch?.Cancel(); watch=null; }
     internal void Follow(Display display,Action<LiveLinesEventArgs?>? deliver) { StopWatch(); display.Deliver=deliver; RestartWatch(); }
-    private void RestartWatch() { if(info?.State!="ready" || watch!=null || lifetime.IsCancellationRequested) return; watch=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); _=WatchState(info.Generation,watch); }
+    private void RestartWatch() { if(info?.State!=HostInfo.Ready || watch!=null || lifetime.IsCancellationRequested) return; watch=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); _=WatchState(info.Generation,watch); }
 
     private readonly int timeout = SettingsParser.Load().HostPipeConnectTimeoutMilliseconds;
     public IReadOnlyCollection<PairInfo> Pairs { get; private set; } = [];
-    public string? UnavailableReason => info?.State=="ready"?null:info?.Reason??"unavailable";
+    public string? UnavailableReason => info?.State==HostInfo.Ready?null:info?.Reason??ApiResult.Unavailable;
     public event EventHandler? HostChanged;
     public event Action? Changed;
     public event EventHandler<LiveLinesEventArgs>? LiveLinesReceived { add {} remove {} }
@@ -37,16 +37,16 @@ internal sealed class LiveHost : IHostClient, IStructuredHost, IDisposable
     {
         var ui=SynchronizationContext.Current;
         var current = info;
-        if (method != "host.get" && current?.Methods.Contains(method) != true) return new("unsupported");
+        if (method != "host.get" && current?.Methods.Contains(method) != true) return new(ApiResult.Unsupported);
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct,lifetime.Token);
         using var pipe = new NamedPipeClientStream(".",PipeName.Name,PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
         try { await pipe.ConnectAsync(timeout,cancel.Token).ConfigureAwait(false); }
-        catch (TimeoutException) { return new(!WaitNamedPipe(@"\\.\pipe\"+PipeName.Name,1) && Marshal.GetLastWin32Error()==2 ? "notRunning" : "unavailable"); }
+        catch (TimeoutException) { return new(!WaitNamedPipe(@"\\.\pipe\"+PipeName.Name,1) && Marshal.GetLastWin32Error()==2 ? ApiResult.NotRunning : ApiResult.Unavailable); }
         using var peer = PeerIdentity.AuthenticatedPeer(pipe);
-        if (peer == null) return new("notTrusted");
+        if (peer == null) return new(ApiResult.NotTrusted);
         return await ApiExchange.Send(pipe,method,input,method == "host.get" ? null : current?.Instance,cancel.Token,evt=>{ if(evt is {} line && progress!=null) { var text=string.Join(" ",line.What,line.Path,line.Detail,line.Outcome); if(ui==null) progress(text); else ui.Post(_=>progress(text),null); } return Task.CompletedTask; }).ConfigureAwait(false);
     }
-    internal static T Value<T>(ApiResult result) where T:class => result.Status == "ok" && result.Value is JsonElement json && json.Deserialize<T>(ReadJson) is {} value ? value : throw new InvalidDataException(result.Reason ?? result.Status);
+    internal static T Value<T>(ApiResult result) where T:class => result.IsOk() && result.Value is JsonElement json && json.Deserialize<T>(ReadJson) is {} value ? value : throw new InvalidDataException(result.Reason ?? result.Status);
     private static readonly JsonSerializerOptions ReadJson = new(ApiWire.Json) { UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip };
     private async Task<List<T>> Pages<T,U>(string method,Func<string?,U> request,CancellationToken ct)
     {
@@ -57,10 +57,10 @@ internal sealed class LiveHost : IHostClient, IStructuredHost, IDisposable
     public async Task<StatusRead> GetStatusAsync(CancellationToken ct)
     {
         var answer=await Call("host.get",new Empty(),ct);
-        info=answer.Status=="ok" ? Value<HostInfo>(answer) : null;
-        var rows=info?.State=="ready" ? await Pages<PairInfo,PageFrom>("pair.list",a=>new(a),ct) : [];
+        info=answer.IsOk() ? Value<HostInfo>(answer) : null;
+        var rows=info?.State==HostInfo.Ready ? await Pages<PairInfo,PageFrom>("pair.list",a=>new(a),ct) : [];
         Pairs=rows;
-        if(info?.State!="ready") StopWatch(); else RestartWatch();
+        if(info?.State!=HostInfo.Ready) StopWatch(); else RestartWatch();
         foreach(var p in rows) foreach(var span in new[]{p.RunningFull,p.LastEndedFull}.OfType<RepairSpan>()) runTargets[SpanKey(span)]=new(p.Definition.Id,span.Log,span.Start,End:span.End);
         return (answer,info,rows);
     }
@@ -73,7 +73,7 @@ internal sealed class LiveHost : IHostClient, IStructuredHost, IDisposable
             while(!ct.IsCancellationRequested) {
                 var r=await Call("host.watch",new Watch(generation,target?.Pair,target?.Log,published),ct);
                 if(ct.IsCancellationRequested) return;
-                if(r.Status!="ok") { if(r.Status is not ("unsupported" or "notReady")) HostChanged?.Invoke(this,EventArgs.Empty); return; }
+                if(!r.IsOk()) { if(r.Status is not (ApiResult.Unsupported or ApiResult.NotReady)) HostChanged?.Invoke(this,EventArgs.Empty); return; }
                 var w=Value<Wake>(r);
                 if(target!=null && w.Position!=published && w.Available) {
                     try {
@@ -97,14 +97,14 @@ internal sealed class LiveHost : IHostClient, IStructuredHost, IDisposable
     public async Task<ApiResult> GetRecentRunsAsync(string pair,CancellationToken ct) {
         var rows=await Pages<RunInfo,RunList>("run.list",a=>new(pair,a),ct);
         foreach(var row in rows) runTargets[row.Log]=new(pair,row.Log);
-        return new("ok",new Page<RunInfo>(rows,null));
+        return new(ApiResult.Ok,new Page<RunInfo>(rows,null));
     }
     public async Task<ApiResult> GetRunLinesAsync(string log,RunLineDetail detail,CancellationToken ct) {
-        if(!runTargets.TryGetValue(log,out var target)) return new("missing");
+        if(!runTargets.TryGetValue(log,out var target)) return new(ApiResult.Missing);
         List<LogLineInfo> lines=[]; long after=target.After;
-        while(true) { var r=await Call("run.lines",target with { After=after,ShowFiles=true },ct); if(r.Status!="ok") return r;
+        while(true) { var r=await Call("run.lines",target with { After=after,ShowFiles=true },ct); if(!r.IsOk()) return r;
             var page=Value<LinePage>(r); lines.AddRange(page.Items); after=page.Position; if(page.Next is not {} next) break; after=next; }
-        return new("ok",new LinePage(lines,after,null));
+        return new(ApiResult.Ok,new LinePage(lines,after,null));
     }
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string,RunLines> runTargets=new();
     public async Task<HostStartResult> StartHostAsync(CancellationToken ct) {

@@ -1,3 +1,4 @@
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Cli.Shared;
 using SyncShark.Dropbox;
 
@@ -25,15 +26,15 @@ public sealed class Commands
         signIn = new SignIn(credentials);
     }
 
-    internal Task<SyncShark.Cli.Shared.Api.ApiResult> Connect(Host host,CancellationToken ct) => signIn.PrepareAccountAsync(Api,ct,openBrowser,async (id,account,ns,home,refresh,token) => {
+    internal Task<ApiResult> Connect(Host host,CancellationToken ct) => signIn.PrepareAccountAsync(Api,ct,openBrowser,async (id,account,ns,home,refresh,token) => {
         await host.Gate.WaitAsync(token);
         try {
-            if (host.StartupState != "ready") throw new InvalidOperationException(host.StartupState);
+            if (host.StartupState != HostInfo.Ready) throw new InvalidOperationException(host.StartupState);
             var root = ProductRoot; Credentials.Save(id,refresh);
-            var accountId = new SyncShark.Cli.Shared.Api.AccountId(id);
+            var accountId = new AccountId(id);
             try { Connections.SetConnected(ProductRoot,ref root,id,true); }
-            catch (Exception e) when (e is not OutOfMemoryException) { return new SyncShark.Cli.Shared.Api.ApiResult("partial",accountId,RunLog.FailureTag(e)); }
-            Verified[id] = (account,ns,home); host.Changed(); return new("ok",accountId);
+            catch (Exception e) when (e is not OutOfMemoryException) { return new ApiResult(ApiResult.Partial,accountId,RunLog.FailureTag(e)); }
+            Verified[id] = (account,ns,home); host.Changed(); return new(ApiResult.Ok,accountId);
         } finally { host.Gate.Release(); }
     });
 
@@ -42,7 +43,7 @@ public sealed class Commands
         Func<CancellationToken,Task> cleanup;
         await host.Gate.WaitAsync(ct);
         try {
-            if (host.StartupState != "ready") throw new InvalidOperationException(host.StartupState);
+            if (host.StartupState != HostInfo.Ready) throw new InvalidOperationException(host.StartupState);
             await host.DetachAccount(await host.List(ct), id);
             cleanup = SignIn.PrepareDisconnect((legacy,token) => SignIn.OpenIdentityAsync(Api.SendAsync,id,legacy,token),Credentials,id);
             var root = ProductRoot; Connections.SetConnected(ProductRoot,ref root,id,false); Verified.TryRemove(id,out _); host.Changed();
@@ -51,7 +52,7 @@ public sealed class Commands
         catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) { return RunLog.FailureTag(e); }
     }
 
-    internal async Task<PairDef> Add(Host host,SyncShark.Cli.Shared.Api.AddPair p,CancellationToken ct) {
+    internal async Task<PairDef> Add(Host host,AddPair p,CancellationToken ct) {
         if (!Directory.Exists(p.Local) || !Path.IsPathFullyQualified(p.Local)) throw new InvalidDataException(Text.Get(TextKey.LocalRootMissing,(TextArg.Path,p.Local)));
         if (!p.Remote.StartsWith('/')) throw new InvalidDataException(Text.Get(TextKey.DropboxPathInvalid,(TextArg.Path,p.Remote)));
         ArgumentException.ThrowIfNullOrWhiteSpace(p.Name);
@@ -61,7 +62,7 @@ public sealed class Commands
             DropboxProtocol.ProviderId,p.Account,new([],[]),policy,false,null,null);
         var reader = host.RootReader(pair); pair = pair with { Roots = await Host.ReadRootsAsync(pair.LocalRoot,pair.RemoteRoot,reader,ct) };
         await host.Gate.WaitAsync(ct);
-        try { if (host.StartupState != "ready" || !host.StillBound(pair,reader)) throw new InvalidDataException(nameof(p.Account));
+        try { if (host.StartupState != HostInfo.Ready || !host.StillBound(pair,reader)) throw new InvalidDataException(nameof(p.Account));
             await host.Add(pair,ct); host.Changed(); return host.Store!.Pairs.Find(pair.Id)!; }
         finally { host.Gate.Release(); }
     }
@@ -71,7 +72,7 @@ public sealed class Commands
         var ids = await Host.ReadRootsAsync(original.LocalRoot,original.RemoteRoot,reader,ct);
         await host.Gate.WaitAsync(ct);
         try { var pair = Current();
-            if (host.StartupState != "ready" || !host.StillBound(pair,reader) || pair.LocalRoot != original.LocalRoot || pair.RemoteRoot != original.RemoteRoot || pair.Roots != original.Roots) throw new InvalidDataException(nameof(pair.Roots));
+            if (host.StartupState != HostInfo.Ready || !host.StillBound(pair,reader) || pair.LocalRoot != original.LocalRoot || pair.RemoteRoot != original.RemoteRoot || pair.Roots != original.Roots) throw new InvalidDataException(nameof(pair.Roots));
             await host.Root(pair,keep,ids,ct); host.Changed(); return Current(); }
         finally { host.Gate.Release(); }
     }
@@ -86,7 +87,7 @@ public sealed class Commands
             try {
                 if (host.Store == null || !await host.Store.Pairs.WithVisibleNoticeAsync(pair.Id, row.Path, discard, ct))
                     throw Refused(row.Path);
-                await host.Retry(pair.Id, row.Path, ct); host.Changed();
+                await host.Retry(pair.Id, row.Path, ct);
             } finally { host.Gate.Release(); }
         }, ct);
     }

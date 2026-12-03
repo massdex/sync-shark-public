@@ -18,15 +18,15 @@ internal sealed class FakeStatusReader
         cancellationToken.ThrowIfCancellationRequested();
         lock (_state.Gate)
         {
-            var status=_state.Reachability switch {HostReachability.Ok=>"ok",HostReachability.NotRunning=>"notRunning",HostReachability.NotTrusted=>"notTrusted",HostReachability.VersionMismatch=>"unsupported",_=>"unknown"};
-            HostInfo? host=status=="ok"?new("fake-host",_state.Compatibility==HostCompatibility.Compatible?ApiWire.Version:0,[],_state.StartupRefused?"refused":"ready",_state.GlobalPaused,_state.CompatibilityMessage??_state.StartupNotice,0):null;
+            var status=_state.Reachability switch {HostReachability.Ok=>ApiResult.Ok,HostReachability.NotRunning=>ApiResult.NotRunning,HostReachability.NotTrusted=>ApiResult.NotTrusted,HostReachability.VersionMismatch=>ApiResult.Unsupported,_=>ApiResult.Unknown};
+            HostInfo? host=status==ApiResult.Ok?new("fake-host",_state.Compatibility==HostCompatibility.Compatible?ApiWire.Version:0,[],_state.StartupRefused?ApiResult.Refused:HostInfo.Ready,_state.GlobalPaused,_state.CompatibilityMessage??_state.StartupNotice,0):null;
             PairInfo Pair(PairInfo pair) {
                 var runs=_state.Runs.Values.Where(x=>x.PairId==pair.Definition.Id && x.Kind!=RunKind.AutoSync);
                 RepairSpan? Span(FakeRunState? run)=>run==null?null:new(run.RunId,0,run.IsLive?null:run.Lines.Count(),run.EndedAt,run.IsLive?null:run.Outcome==RunOutcome.Completed);
                 var sample=_state.FindPair(pair.Definition.Id);
                 return pair with { Phase=sample?.State==SyncState.Working?"Acting":"Idle", RunningFull=Span(runs.FirstOrDefault(x=>x.IsLive)), LastEndedFull=Span(runs.Where(x=>!x.IsLive).MaxBy(x=>x.EndedAt)),HistoryReadable=true };
             }
-            return Task.FromResult<StatusRead>((new(status,host),host,host?.State=="ready"?_commands.Pairs.Select(Pair).ToArray():[]));
+            return Task.FromResult<StatusRead>((new(status,host),host,host?.State==HostInfo.Ready?_commands.Pairs.Select(Pair).ToArray():[]));
         }
     }
 }
