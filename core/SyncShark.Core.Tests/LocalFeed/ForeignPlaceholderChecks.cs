@@ -19,7 +19,8 @@ internal static class ForeignPlaceholderChecks
     {
         var before=row(); var bytes=File.ReadAllBytes(path); var file=new FileInfo(path);
         using var restore=new FileStream(LocalNative.Open(path,(uint)(FileSystemRights.ReadPermissions|FileSystemRights.ChangePermissions),FileShare.ReadWrite|FileShare.Delete),FileAccess.Read);
-        var original=file.GetAccessControl(); var denied=file.GetAccessControl();
+        var original=new FileSecurity(); var denied=file.GetAccessControl();
+        original.SetSecurityDescriptorBinaryForm(denied.GetSecurityDescriptorBinaryForm(),AccessControlSections.Access);
         // OWNER RIGHTS suppresses the owner's implicit WRITE_DAC; the pre-opened handle can restore the ACL.
         denied.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.WinCreatorOwnerRightsSid,null),FileSystemRights.ChangePermissions,AccessControlType.Deny));
         try
@@ -56,21 +57,24 @@ internal static class ForeignPlaceholderChecks
         },()=>Row(matched));
         File.WriteAllBytes(Full(added),body); IdentityPathsChecks.Link(Full(alias),Full(added));
         File.WriteAllBytes(Full(single),body); File.SetAttributes(Full(single),FileAttributes.ReadOnly);
-        await List(); var due=await db.Observed.TakeDueAsync(pair.Id,long.MaxValue,int.MaxValue,default);
-        Check.Require(due.Rows.Count==4,"Repair lost a nomination or an ordinary local arrival");
-        await actor.RunAsync(due.Rows.Select(r=>new Step(r.Base==null?Op.Upload:Op.Record,r)).ToArray(),true,default,true);
-        foreach(var p in new[]{added,alias})
+        try
         {
-            using var bytes=account.OpenRevision(Row(p).Base!.RemoteRev!); using var copy=new MemoryStream(); bytes.CopyTo(copy);
-            Check.Require(copy.ToArray().SequenceEqual(body) && !LocalStat.Read(Full(p))!.Cloud.HasFlag(FileAttributes.ReparsePoint),"Shared file marked or transfer lost");
+            await List(); var due=await db.Observed.TakeDueAsync(pair.Id,long.MaxValue,int.MaxValue,default);
+            Check.Require(due.Rows.Count==4,"Repair lost a nomination or an ordinary local arrival");
+            await actor.RunAsync(due.Rows.Select(r=>new Step(r.Base==null?Op.Upload:Op.Record,r)).ToArray(),true,default,true);
+            foreach(var p in new[]{added,alias})
+            {
+                using var bytes=account.OpenRevision(Row(p).Base!.RemoteRev!); using var copy=new MemoryStream(); bytes.CopyTo(copy);
+                Check.Require(copy.ToArray().SequenceEqual(body) && !LocalStat.Read(Full(p))!.Cloud.HasFlag(FileAttributes.ReparsePoint),"Shared file marked or transfer lost");
+            }
+            using(var h=LocalNative.Open(Full(single),LocalNative.ReadAttributes,FileShare.ReadWrite))
+                Check.Require(CloudFiles.CfGetPlaceholderInfo(h,out var tick).Version?.Rev==Row(single).Base?.RemoteRev && tick,"Read-only upload was not marked");
+            using(var h=LocalNative.Open(Full(matched),LocalNative.ReadAttributes,FileShare.ReadWrite))
+                Check.Require(CloudFiles.CfGetPlaceholderInfo(h,out var synced).Version?.Rev==remote.Rev && synced,"Settled metadata did not mark the resident file");
+            Check.Require((await List()).MarkedDirty==0,"Unchanged Repair scheduled badge work");
         }
-        using(var h=LocalNative.Open(Full(single),LocalNative.ReadAttributes,FileShare.ReadWrite))
-            Check.Require(CloudFiles.CfGetPlaceholderInfo(h,out var tick).Version?.Rev==Row(single).Base?.RemoteRev && tick,"Read-only upload was not marked");
-        using(var h=LocalNative.Open(Full(matched),LocalNative.ReadAttributes,FileShare.ReadWrite))
-            Check.Require(CloudFiles.CfGetPlaceholderInfo(h,out var synced).Version?.Rev==remote.Rev && synced,"Settled metadata did not mark the resident file");
-        Check.Require((await List()).MarkedDirty==0,"Unchanged Repair scheduled badge work");
-        File.SetAttributes(Full(single),FileAttributes.Normal);
-        File.WriteAllBytes(Full(matched),body);
+        finally { File.SetAttributes(Full(single),File.GetAttributes(Full(single)) & ~FileAttributes.ReadOnly); }
+        using(var edit=File.Open(Full(matched),FileMode.Open,FileAccess.Write,FileShare.Read)) edit.Write(body);
         using var held=LocalNative.Open(Full(matched),LocalNative.ReadAttributes,FileShare.ReadWrite);
         CloudFiles.CfGetPlaceholderInfo(held,out var stillSynced); Check.Require(!stillSynced,"Local edit retained the tick");
     }

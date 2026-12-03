@@ -8,7 +8,7 @@ using System.Runtime.CompilerServices;
 namespace SyncShark.Core.LocalFeed;
 /// <summary>Enumerates native directory metadata and shares classification with exact-name reads.</summary>
 // Full walks and range reads share the same handle-relative directory lookup so neither follows a replaced child.
-public static class LocalWalk
+public static partial class LocalWalk
 {
     private sealed record DirectoryEntryInfo(string Name,long FileId,long Size,long LastWriteFileTime,FileAttributes Attributes,uint ReparseTag);
     private const int FileIdBothDirectoryInfo = 10;
@@ -82,20 +82,8 @@ public static class LocalWalk
         var limit = SettingsParser.Load().StoreBatchRows;
         try
         {
-            var dir = root; var path = string.Empty;
-            if (!string.IsNullOrEmpty(underKey))
-            {
-                ArgumentNullException.ThrowIfNull(scope);
-                foreach (var part in PathNames.NormalizeRelative(underKey).Split('/'))
-                {
-                    var row = Named(dir,part) ?? throw new ChangedUnderneathException(underKey);
-                    path = PathNames.Child(path, row.Name);
-                    if (scope.Excludes(path, null, true)) yield break;
-                    dir = OpenListed(dir,row.Name,row.FileId,path,out _,out var skip,out _,out _); held.Push(dir);
-                    if (skip is not null) throw new ChangedUnderneathException(path);
-                }
-            }
-            frames.Push((path,dir,Enumerate(dir,string.IsNullOrEmpty(path) && scope is not null ? pcRoot : null).GetEnumerator()));
+            var path = Start(root,pcRoot,scope,underKey,held,frames);
+            if (path is null) yield break;
             while (frames.TryPeek(out var frame))
             {
                 ct.ThrowIfCancellationRequested();
@@ -109,31 +97,7 @@ public static class LocalWalk
                         unread.Add((frame.Path,true));
                     }
                 }
-                else
-                {
-                    var row = frame.Rows.Current; var child = PathNames.Child(frame.Path,row.Name);
-                    var folder = row.Attributes.HasFlag(FileAttributes.Directory);
-                    if ((!folder && StageNames.IsStage(row.Name)) || scope?.Excludes(child,null,folder) == true) continue;
-                    if (KnownSpecial(row))
-                        skipped.Add((child,folder)); // The listed tag proves this is not a provider placeholder; never follow it.
-                    else try
-                    {
-                        var handle = OpenListed(frame.Handle,row.Name,row.FileId,child,out var basic,out var skip,out var blocks,out var needsMark,folder);
-                        if (skip is not null)
-                        {
-                            handle.Dispose();
-                            (scope is null && blocks ? unread : skipped).Add((child,folder));
-                        }
-                        else
-                        {
-                            if (folder) { held.Push(handle); frames.Push((child,handle,Enumerate(handle,null).GetEnumerator())); }
-                            else handle.Dispose();
-                            var time = ((long)basic.LastWriteTime.dwHighDateTime << 32) | (uint)basic.LastWriteTime.dwLowDateTime;
-                            seen.Add(new(child,new(folder,row.FileId,folder ? 0 : ((long)basic.FileSizeHigh << 32) | basic.FileSizeLow,folder ? 0 : DateTime.FromFileTimeUtc(time).Ticks,basic.FileAttributes),nominate && needsMark && basic.NumberOfLinks == 1));
-                        }
-                    }
-                    catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException) { unread.Add((child,folder)); }
-                }
+                else Visit(frame,scope,nominate,held,frames,seen,unread,skipped);
                 if (seen.Count+unread.Count+skipped.Count >= limit) { yield return new(seen,unread,skipped); seen=[]; unread=[]; skipped=[]; }
             }
             if (seen.Count+unread.Count+skipped.Count != 0) yield return new(seen,unread,skipped);
