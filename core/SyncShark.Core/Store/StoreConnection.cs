@@ -1,0 +1,77 @@
+using Microsoft.Data.Sqlite;
+
+namespace SyncShark.Core.Store;
+
+internal sealed class StoreConnection : IDisposable
+{
+    internal SqliteConnection Connection { get; }
+    internal SqliteTransaction? Transaction { get; set; }
+
+    internal StoreConnection(string configuration)
+    {
+        Connection = new(configuration);
+        Connection.Open();
+    }
+
+    internal SqliteCommand Cmd(SqlKey key, params (string, object? )[] args)
+    {
+        var cmd = Connection.CreateCommand();
+        cmd.Transaction = Transaction;
+        cmd.CommandText = Sql.Get(key);
+        foreach (var(name, value)in args)
+            Bind(cmd, name, value);
+        return cmd;
+    }
+
+    internal static void Bind(SqliteCommand cmd, string name, object? value) => cmd.Parameters.AddWithValue("$" + name, value ?? DBNull.Value);
+    internal int Exec(SqlKey key, params (string, object? )[] args)
+    {
+        using var cmd = Cmd(key, args);
+        return cmd.ExecuteNonQuery();
+    }
+
+    internal object? Scalar(SqlKey key, params (string, object? )[] args)
+    {
+        using var cmd = Cmd(key, args);
+        var v = cmd.ExecuteScalar();
+        return v is DBNull ? null : v;
+    }
+
+    internal List<T> Rows<T>(SqlKey key, Func<SqliteDataReader, T> map, params (string, object? )[] args)
+    {
+        using var cmd = Cmd(key, args);
+        using var r = cmd.ExecuteReader();
+        var rows = new List<T>();
+        while (r.Read())
+            rows.Add(map(r));
+        return rows;
+    }
+
+    internal static string? Str(SqliteDataReader r, string name) => r[name] as string;
+    internal static long? Num(SqliteDataReader r, string name) => r[name] as long? ;
+    // For files, every stored cloud bit except kept and reparse marks a pointer or a pending release.
+    internal const int OnlineFileMask = (int)(LocalFacts.CloudMask & ~(LocalFacts.Pinned | FileAttributes.ReparsePoint));
+    internal static ItemRow Row(SqliteDataReader r) => new((string)r["key"], (string)r["path"], Str(r, "local_name"), Str(r, "remote_name"), Num(r, "local_exists") == 1 ? new(Num(r, "local_is_folder") == 1, Num(r, "local_file_id") ?? 0, Num(r, "local_size") ?? -1, Num(r, "local_mtime") ?? 0, (FileAttributes)(long)r["local_cloud"]) : null, Num(r, "remote_exists") == 1 ? new(Num(r, "remote_is_folder") == 1, Str(r, "remote_id") ?? string.Empty, Str(r, "remote_rev"), Str(r, "remote_hash"), Num(r, "remote_size") ?? -1, Num(r, "remote_modified") ?? 0) : null, Num(r, "base_exists") == 1 ? new(Num(r, "base_is_folder") == 1, Num(r, "base_local_file_id"), Num(r, "base_local_size"), Num(r, "base_local_mtime"), Str(r, "base_remote_id"), Str(r, "base_remote_rev"), Str(r, "base_remote_hash"), Num(r, "base_remote_size"), Num(r, "base_remote_modified")) : null, checked((int)(long)r["tries"]), Str(r, "last_error"));
+    internal static void Facts(SqliteCommand cmd, LocalFacts? l, RemoteFacts? r, string? ln, string? rn, string prefix = "")
+    {
+        void Add(string n, object? v) => Bind(cmd, prefix + n, v);
+        Add("local_name", ln);
+        Add("local_exists", l != null);
+        Add("local_is_folder", l?.IsFolder == true);
+        Add("local_file_id", l?.FileId);
+        Add("local_size", l?.Size);
+        Add("local_mtime", l?.MtimeTicks);
+        Add("local_cloud", (int)(l?.Cloud ?? default));
+        Add("remote_name", rn);
+        Add("remote_exists", r != null);
+        Add("remote_is_folder", r?.IsFolder == true);
+        Add("remote_id", r?.Id);
+        Add("remote_rev", r?.Rev);
+        Add("remote_hash", r?.Hash);
+        Add("remote_size", r?.Size);
+        Add("remote_modified", r?.Modified);
+    }
+
+    internal ItemRow? Find(string p, string k) => Rows(SqlKey.ReadRow, Row, ("p", p), ("k", k)).SingleOrDefault();
+    public void Dispose() => Connection.Dispose();
+}
