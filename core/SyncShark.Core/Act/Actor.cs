@@ -117,16 +117,20 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                 await EnsureParents(remote,results,failed,ensured,ct);
             }
             await RemoteBatch(remote,results,ct);
-            foreach(var x in results)
-            {
-                if(group.Key.Op==Op.CreateRemoteFolder && x.Kind==RecordKind.Synced) ensured.Add(x.Read.Key);
-                if(x.Kind is not (RecordKind.Synced or RecordKind.Unbase)) failed.Add((side,x.Read.Key));
-                else if(group.Key.phase!=0 && x.Note!=nameof(TextKey.InfoFolderKept)) log.Line(LogLine.Of("Effect",group.Key.Op.ToString(),x.Read.Path,x.Note ?? "",side.ToString()));
-            }
+            TrackResults(group.Key.Op,group.Key.phase,side,results,ensured,failed);
             await RecordGroup(results,ownedRoot,ct);
         }
         await Record(owned.Where(s=>PathNames.Ancestors(s.Row.Key).Any(a=>failed.Contains((Destination(s.Op),a)))).Select(s=>Status(s,RecordKind.Waiting)).ToList(),ct);
         return held;
+    }
+    private void TrackResults(Op op,int phase,Side side,List<Recorded> results,HashSet<string> ensured,HashSet<(Side,string)> failed)
+    {
+        foreach(var x in results)
+        {
+            if(op==Op.CreateRemoteFolder && x.Kind==RecordKind.Synced) ensured.Add(x.Read.Key);
+            if(x.Kind is not (RecordKind.Synced or RecordKind.Unbase)) failed.Add((side,x.Read.Key));
+            else if(phase!=0 && x.Note!=nameof(TextKey.InfoFolderKept)) log.Line(LogLine.Of("Effect",op.ToString(),x.Read.Path,x.Note ?? "",side.ToString()));
+        }
     }
     private Task RecordGroup(List<Recorded> results,bool ownedRoot,CancellationToken ct)
     {

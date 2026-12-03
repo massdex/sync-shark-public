@@ -82,14 +82,16 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
                 failures=0;
             }
             catch(OperationCanceledException) when(interrupt.IsCancellationRequested) { }
-            catch(Exception e) when(!stop.IsCancellationRequested)
-            {
-                log.Line(LogLine.Of("Wait",nameof(Apply),volumeRoot,e.Message,nameof(Outcome.Transient)));
-                await settings.Backoff.WaitAsync(settings.Backoff.RetryDelay(++failures),settings.Clock,stop.Token);
-                foreach(var m in unread) Retry(m);
-            }
+            catch(Exception e) when(!stop.IsCancellationRequested) { failures=await BackOffAsync(e,unread,failures+1,stop.Token); }
             finally { lock(pairs) wake=null; }
         }
+    }
+    private async Task<int> BackOffAsync(Exception e,Member[] unread,int attempts,CancellationToken ct)
+    {
+        log.Line(LogLine.Of("Wait",nameof(Apply),volumeRoot,e.Message,nameof(Outcome.Transient)));
+        await settings.Backoff.WaitAsync(settings.Backoff.RetryDelay(attempts),settings.Clock,ct);
+        foreach(var m in unread) Retry(m);
+        return attempts;
     }
     // A journal page must be applied to attached pairs before its cursor advances.
     private async Task Apply(Member m,IReadOnlyList<UsnRecord> records,JournalPosition next,CancellationToken ct)

@@ -38,7 +38,7 @@ public sealed class HostClient
 
     private static SafeProcessHandle Launch(string exe, string arguments, SafePipeHandle stdout)
     {
-        nint size = 0;
+        nint size = default;
         InitializeProcThreadAttributeList(0, 1, 0, ref size);
         var list = Marshal.AllocHGlobal(size);
         nint handles = 0;
