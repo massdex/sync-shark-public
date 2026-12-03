@@ -37,7 +37,7 @@ internal static class HostChecks
         await f.Call(0,"pairs","disable","--pair",b.Id); await f.Call(0,"pairs","enable","--pair",b.Id);
         Check.Require(Runs(a.Id).SequenceEqual([runA]) && Runs(b.Id).Length == 3, "Pair enable restarted an unrelated loop");
         await Idle(a.Id); await Idle(b.Id);
-        var commands = new Commands(); var args = new[] {"repair", "--pair", a.Id};
+        var api = new HostApi(f.Host,f.Commands); var args = new[] {"repair", "--pair", a.Id};
         // Hold the range root read. A full request arriving here cannot finish on the range end.
         async Task Range(string rel, bool ignored)
         {
@@ -53,7 +53,7 @@ internal static class HostChecks
             finally { if (ignored) hold.Release.TrySetResult(); }
             if (ignored) { await Idle(a.Id); return; }
             using var client = new CancellationTokenSource(); using var output = new Output(client);
-            var waiting = commands.ExecuteAsync(args, f.Host, output, TextWriter.Null, client.Token);
+            var waiting = FixtureCommand.Run(args, api, output, TextWriter.Null, client.Token);
             var full = probe.Hold(nameof(IRemoteReader.ListAsync)); hold.Release.TrySetResult();
             var next = await Task.WhenAny(full.Entered.Task, waiting);
             try { Check.Require(next == full.Entered.Task && !waiting.IsCompleted, "Range completion released a full Repair waiter"); }
@@ -73,7 +73,7 @@ internal static class HostChecks
         await Idle(a.Id);
         await Range("unread", false); await Range("ignored", true);
         var depart = probe!.Hold(nameof(IRemoteReader.ListAsync)); using (var client = new CancellationTokenSource()) {
-            var waiting = commands.ExecuteAsync(args, f.Host, TextWriter.Null, TextWriter.Null, client.Token); await depart.Entered.Task;
+            var waiting = FixtureCommand.Run(args, api, TextWriter.Null, TextWriter.Null, client.Token); await depart.Entered.Task;
             client.Cancel(); try { await waiting; throw new InvalidDataException("Client departure retained the waiter"); }
             catch (OperationCanceledException) when (client.IsCancellationRequested) { }
             Check.Require(f.Host.Progress(a.Id)?.Phase == PairPhase.Repairing, "Client departure stopped the pair"); depart.Release.TrySetResult();
@@ -99,9 +99,8 @@ internal static class HostChecks
         try {
             Directory.Delete(missing.LocalRoot);
             try {
-                using var output = new StringWriter();
-                await host.OnlineOnlyList(null, output, default);
-                Check.Require(output.ToString().StartsWith(pair.Name + "  ", StringComparison.Ordinal), "Unavailable pair hid the registered pair");
+                var output = await f.Call(0,"online-only","list");
+                Check.Require(output.StartsWith(pair.Name + "  ", StringComparison.Ordinal), "Unavailable pair hid the registered pair");
                 await host.Remove(missing.Id, null, default);
                 Check.Require((await host.List(default)).Single().Id == pair.Id, "Unavailable pair was not removed");
             } finally { Directory.CreateDirectory(missing.LocalRoot); }
@@ -116,11 +115,11 @@ internal static class HostChecks
             await host.Store!.Observed.ApplyLocalAsync(pair.Id, [new("excluded/file", LocalStat.Read(path))], null, default);
             await host.Rules(pair, pair.Rules with { Exclusions = [new(Side.Local, "excluded")] }, "", default);
             pair = (await host.List(default)).Single();
-            using var listing = new StringWriter(); await host.OnlineOnlyList(pair, listing, default);
-            var lines = listing.ToString().Split(Environment.NewLine);
+            var listing = await f.Call(0,"online-only","list","--pair",pair.Id);
+            var lines = listing.Split(Environment.NewLine);
             Check.Require(lines.Where(l => l.Length != 0).Skip(1).Single() == "excluded/file  " + Text.Get(TextKey.OnlineOnlyPointer) + "  " + Text.Get(TextKey.OnlineOnlyExcluded), "List must show only the stored candidate");
             Check.Require(lines[0].Contains(Text.Get(TextKey.OnlineOnlyPaused)) && LocalFacts.IsOnlineOnlyAttributes(LocalStat.Read(path)!.Cloud), "List recalled data or omitted pause state");
-            Check.Require(await host.Remove(pair.Id, null, default) == Text.Get(TextKey.OnlineOnlyRemoveChoices), "Remove did not present the choices");
+            Check.Require((await host.Remove(pair.Id, null, default)).Effect == "needsChoice", "Remove did not present the choices");
             await host.Remove(pair.Id, "cancel", default);
             Check.Require(SyncRoot.Binding(pair) == true && (await host.List(default)).Count == 1, "Cancel changed the pair");
             var blocked = Path.Combine(pair.LocalRoot, "blocked"); File.WriteAllText(blocked, "fixture");
@@ -130,8 +129,8 @@ internal static class HostChecks
                 catch (InvalidDataException e) { Check.Require(e.Message.Contains("blocked") && SyncRoot.Binding(pair) == true && (await host.List(default)).Count == 1, "Failure lost registration, rows or failing path"); }
             } finally { TestDoubles.AclFixture.Restore(blocked, acl); }
             Check.Require(File.ReadAllBytes(path).SequenceEqual(new byte[] {1, 2}), "Paused open returned wrong bytes");
-            listing.GetStringBuilder().Clear(); await host.OnlineOnlyList(pair, listing, default);
-            Check.Require(!listing.ToString().Split(Environment.NewLine).Single(l => l.StartsWith("excluded/file  ")).Contains(Text.Get(TextKey.OnlineOnlyPointer)), "Paused open still shown cold");
+            listing = await f.Call(0,"online-only","list","--pair",pair.Id);
+            Check.Require(!listing.Split(Environment.NewLine).Single(l => l.StartsWith("excluded/file  ")).Contains(Text.Get(TextKey.OnlineOnlyPointer)), "Paused open still shown cold");
             await host.Remove(pair.Id, "download", default);
             Check.Require(SyncRoot.Binding(pair) == null && File.ReadAllBytes(path).SequenceEqual(new byte[] {1, 2}) && File.Exists(Path.Combine(folder.FullName, "empty")), "Download lost an excluded or empty file");
             pair = await f.Add("B"); CloudFiles.Register(pair.LocalRoot, pair.Id);
@@ -188,7 +187,7 @@ internal static class HostChecks
             await host.Pause(a.Id, true, default);
             var r = f.Cloud.User.Create("/first/reset", [4]); var file = Path.Combine(a.LocalRoot, "reset");
             CloudFiles.CfCreatePlaceholders(a.LocalRoot, "reset", (r.Rev!, r.Hash!, r.Size), DateTimeOffset.UtcNow);
-            await host.Root(a, false, default);
+            await host.Root(a, false, await host.ReadRoots(a,default), default);
             Check.Require(SyncRoot.Binding(a) == null && File.ReadAllBytes(file).SequenceEqual(new byte[]{4}) && !(await host.List(default)).Single(p => p.Id == a.Id).FirstSyncDone, "First-sync reset discarded a pointer before materializing it");
             await host.Pause(a.Id, false, default); await Idle(f,a);
             Check.Require(SyncRoot.Binding(a) == true, "Reset did not bind again");

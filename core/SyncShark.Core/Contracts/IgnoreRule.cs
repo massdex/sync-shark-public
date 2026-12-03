@@ -1,7 +1,7 @@
 namespace SyncShark.Core.Contracts;
 
 /// <summary>One normalized ignore rule, shared by configuration edits and path filtering.</summary>
-public sealed record IgnoreRule(IgnoreRule.KindName Kind, string Value)
+public sealed record IgnoreRule([property: System.Text.Json.Serialization.JsonRequired] IgnoreRule.KindName Kind, [property: System.Text.Json.Serialization.JsonRequired] string Value)
 {
     /// <summary>Matches a file extension, file name, folder component or file prefix.</summary>
     public enum KindName { FileExtension, FileName, FolderName, FileNamePrefix }

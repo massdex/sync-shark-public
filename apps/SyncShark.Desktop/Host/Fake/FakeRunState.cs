@@ -51,8 +51,4 @@ internal sealed class FakeRunState
         EndedAt = endedAt;
     }
 
-    internal RunSummary ToSummary()
-    {
-        return new RunSummary(RunId, PairId, Kind, StartedAt, EndedAt, Outcome);
-    }
 }

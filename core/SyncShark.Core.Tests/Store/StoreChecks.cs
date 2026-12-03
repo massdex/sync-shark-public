@@ -66,10 +66,10 @@ internal static class StoreChecks
         await using (var existing = await Db.OpenAsync(path, default))
         {
             using var c = existing.Connect();
-            using var cmd = c.Cmd(SqlKey.OnlineOnlyList, ("p", p));
+            using var cmd = c.Cmd(SqlKey.OnlineOnlyList, ("p", p),("after",""));
             cmd.CommandText = "EXPLAIN QUERY PLAN " + cmd.CommandText;
             using (var plan = cmd.ExecuteReader())
-                Check.Require(plan.Read() && plan.GetString(3).Contains("SEARCH item USING INDEX item_online_only (pair_id=?)", StringComparison.Ordinal) && !plan.Read(),
+                Check.Require(plan.Read() && plan.GetString(3).Contains("SEARCH item USING INDEX item_online_only (pair_id=? AND key>?)", StringComparison.Ordinal) && !plan.Read(),
                     "Online-only list must seek the candidate index in key order on an upgraded store");
             cmd.Parameters.Clear();
             cmd.CommandText = "DROP INDEX item_online_only; ALTER TABLE item DROP COLUMN local_cloud; DROP INDEX item_due; PRAGMA user_version=1";
@@ -116,6 +116,12 @@ internal static class StoreChecks
         restore.Clear();
         await foreach (var row in db.Base.RestoreRowsAsync(p, default)) restore.Add(row);
         Check.Require(restore.Count == 0, "Restore included an observed absence");
+        const string bmp = "dir/\uE000", supplementary = "dir/\U0001F4C4";
+        await Local(db,p,bmp,pushed); await Local(db,p,supplementary,pushed);
+        foreach (var rows in new[] { o.SubtreeAsync(p,PathNames.Key("dir"),default,PathNames.Key(bmp)), o.OnlineOnlyListAsync(p,default,PathNames.Key(bmp)) }) {
+            await using var page = rows.GetAsyncEnumerator();
+            Check.Require(await page.MoveNextAsync() && page.Current.Path == supplementary,"Resume must follow SQLite key order across the BMP boundary");
+        }
         await CloudMove(db, p, pointer, remote, false);
         await CloudMove(db, p, resident with { Cloud = LocalFacts.Pinned }, remote, true);
     }
@@ -150,14 +156,7 @@ internal static class StoreChecks
             "Folder rekey lost the child's observed representation or base");
     }
 
-    private static async Task<ItemRow?> Row(Db db, string p, string name)
-    {
-        var key = PathNames.Key(name);
-        await foreach (var r in db.Observed.SubtreeAsync(p, key, default))
-            if (r.Key == key)
-                return r;
-        return null;
-    }
+    private static Task<ItemRow?> Row(Db db, string p, string name) => Task.FromResult(db.Pairs.Find(p,PathNames.Key(name)));
 
     private static Task Local(Db db, string p, string name, LocalFacts? f) => db.Observed.ApplyLocalAsync(p, [new(name, f)], null, default);
     private static Task Remote(Db db, string p, string name, RemoteFacts? f) => db.Observed.ApplyRemoteAsync(p, [new(name, f)], null, default);

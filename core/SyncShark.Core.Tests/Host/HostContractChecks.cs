@@ -1,4 +1,6 @@
+using System.Text.Json;
 using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Store;
 using SyncShark.Core.Tests.Fakes;
@@ -32,7 +34,7 @@ internal static class HostContractChecks
         public async Task<string> Call(int expected, params string[] args)
         {
             using var output = new StringWriter(); using var error = new StringWriter();
-            var result = await Commands.ExecuteAsync(args, Host, output, error, default);
+            var result = await FixtureCommand.Run(args, new HostApi(Host,Commands), output, error, default);
             if (error.ToString().Trim() == "NOT IMPLEMENTED") throw new NotImplementedException(string.Join(' ', args));
             Check.Require(result == expected, $"{string.Join(' ', args)} returned {result}: {error}");
             return output.ToString() + error.ToString();
@@ -60,10 +62,35 @@ internal static class HostContractChecks
     {
         await using (var fresh = new Fixture()) {
             await fresh.Start();
+            var api = new HostApi(fresh.Host,fresh.Commands);
+            Task<ApiResult> Call(string method,object input,string? instance = null) => api.Call(ApiWire.Frame(PipeFrame.Call,
+                new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input),instance)),default);
+            var hello = (HostInfo)(await Call("host.get",new {})).Value!;
+            Check.Require(hello.State == "ready" && hello.Methods.Contains("run.lines"),"Missing authenticated discovery facts");
+            var ended = await fresh.Host.Watch(new(hello.Generation,"pair","old-log",0),default);
+            Check.Require(!ended.Available && ended.Position == null,"Ended log still supplied a position");
+            var watching = fresh.Host.Watch(new(ended.Generation,"pair","old-log",ended.Position),default);
+            Check.Require(!watching.IsCompleted,"Unchanged unavailable tail woke immediately");
+            fresh.Host.Changed(); Check.Require((await watching).Generation != ended.Generation,"Ended selection lost state watches");
+            await fresh.Host.Gate.WaitAsync();
+            try { Check.Require((await Call("pair.list",new {},hello.Instance)).Status == "ok","Read required mutation gate"); }
+            finally { fresh.Host.Gate.Release(); }
+            Check.Require((await Call("pair.setPaused",new {paused=true},"old")).Status == "stale" && !fresh.Host.AllPaused,"Stale act took effect");
+            Check.Require((await Call("pair.setPaused",new {},hello.Instance)).Status == "invalid" &&
+                (await Call("pair.setPaused",new {paused=true,other=true},hello.Instance)).Status == "invalid" && !fresh.Host.AllPaused,"Invalid act took effect");
+            Check.Require((await Call("host.unknown",new {},hello.Instance)).Status == "unsupported","Unknown operation accepted");
             foreach (var args in new[] {new[] {"status"}, new[] {"pairs", "list"}})
                 Check.Require((await fresh.Call(0, args)).Contains(Text.Get(TextKey.NoPairsYet)) && !File.Exists(fresh.PathToStore), "Fresh read created a store");
             await fresh.Call(0, "host", "start"); await fresh.Call(0, "pause");
             var pair = await fresh.Add("First"); Check.Require(File.Exists(fresh.PathToStore) && pair.Roots != null && pair.FirstSyncPolicy == FirstRunPolicy.LocalWins, "First add did not create and bind the pair");
+            var id = pair.Id;
+            Check.Require((await Call("pair.update",new {id,newFilesOnlineOnly=true},hello.Instance)).Status == "ok" && fresh.Host.Store!.Pairs.Find(id)!.Rules.NewFilesOnlineOnly,"Update did not commit");
+            Check.Require((await Call("pair.setExclusion",new {id,side="local",path="Folder",excluded=true},hello.Instance)).Status == "ok" && fresh.Host.Store!.Pairs.Find(id)!.Rules.Exclusions.Count == 1,"Typed exclusion missing");
+            Check.Require((await Call("item.list",new {pair=id,view="notices"},hello.Instance)).Value is Page<ItemInfo> { Items.Count:0, Next:null },"Empty notice page changed meaning");
+            Check.Require((await Call("item.deleteRefusedVersion",new {pair=id,path="missing",version="old"},hello.Instance)).Status == "stale","Missing refusal was accepted");
+            Check.Require((await Call("pair.repair",new {id},hello.Instance)).Status == "refused","Inactive repair reported completion");
+            Check.Require((await Call("run.list",new {pair=id},hello.Instance)).Value is Page<RunInfo> { Items.Count:0 },"Missing membership fabricated run history");
+            Check.Require((await Call("run.lines",new {pair=id,log=ResourceNames.NewId()},hello.Instance)).Status == "missing","Missing log was treated as readable");
             await fresh.Call(2, "repair", "--pair", "unknown"); await fresh.Call(2, "repair", "--pair", pair.Id);
             await fresh.Call(0, "pairs", "disable", "--pair", pair.Id); await fresh.Call(0, "resume");
             Check.Require((await fresh.Call(2, "repair", "--pair", pair.Id)).Contains(Text.Get(TextKey.PairDisabled, (TextArg.Pair, pair.Id))), "Disabled pair repair not refused");

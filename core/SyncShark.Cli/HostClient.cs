@@ -1,10 +1,8 @@
-using System.Buffers.Binary;
 using System.IO.Pipes;
 using System.ComponentModel;
 using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.Json;
 
 using SyncShark.Cli.Shared;
 
@@ -95,7 +93,7 @@ public sealed class HostClient
     private static extern bool CloseHandle(nint handle);
 
     /// <summary>Null exit means definite pre-send absence; ReceivedExit distinguishes a command failure from a broken exchange.</summary>
-    public async Task<(int? ExitCode, bool ReceivedExit)> SendAsync(string[] args, TextWriter output, TextWriter error, CancellationToken ct, bool waitForHostExit = false)
+    public async Task<(int? ExitCode, bool ReceivedExit)> SendAsync(CliInvocation invocation, TextWriter output, TextWriter error, CancellationToken ct)
     {
         var name = PipeName.Name;
         using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -106,26 +104,10 @@ public sealed class HostClient
             throw;
         }
         using var peer = PeerIdentity.AuthenticatedPeer(pipe) ?? throw new UnauthorizedAccessException();
-        var result = await ExchangeAsync(pipe, args, output, error, ct);
+        var result = await new CliExchange(pipe, invocation, output, error, ct).Run();
         pipe.Dispose();
-        if (waitForHostExit && result is (0, true)) await peer.WaitForExitAsync(ct);
+        if (invocation.CommandKey == CommandKeys.HostStop && result is (0, true)) await peer.WaitForExitAsync(ct);
         return result;
-    }
-
-    /// <summary>Run the one-command protocol on an already authenticated stream.</summary>
-    private static async Task<(int? ExitCode, bool ReceivedExit)> ExchangeAsync(Stream pipe, string[] args, TextWriter output, TextWriter error, CancellationToken ct)
-    {
-        byte[] request = [PipeFrame.Arguments, ..JsonSerializer.SerializeToUtf8Bytes(args)];
-        try {
-            await PipeFrame.WriteAsync(pipe, request, ct);
-            if ((await PipeFrame.ReadAsync(pipe, ct))[0] != PipeFrame.Accepted) throw new InvalidDataException(nameof(PipeFrame.Accepted));
-            while (true) {
-                var reply = await PipeFrame.ReadAsync(pipe, ct);
-                if (reply[0] == PipeFrame.Exit) return (BinaryPrimitives.ReadInt32LittleEndian(reply.AsSpan(1)), true);
-                var writer = reply[0] switch { PipeFrame.Output => output, PipeFrame.Error => error, _ => throw new InvalidDataException(nameof(reply)) };
-                await writer.WriteAsync(Encoding.UTF8.GetString(reply, 1, reply.Length - 1));
-            }
-        } catch (IOException) { return (1, false); }
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

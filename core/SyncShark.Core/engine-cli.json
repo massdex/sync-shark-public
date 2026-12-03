@@ -1,4 +1,27 @@
 {
+  "operations": [
+    {"key":"HostWatch","method":"host.watch","kind":"watch","cli":[]},
+    {"key":"RunList","method":"run.list","kind":"read","cli":[]},
+    {"key":"RunLines","method":"run.lines","kind":"read","cli":[]},
+    {"key": "AccountConnect", "method": "account.connect", "kind": "act", "cli": ["AccountsConnect"]},
+    {"key": "AccountDisconnect", "method": "account.disconnect", "kind": "act", "cli": ["AccountsDisconnect"]},
+    {"key": "PairAdd", "method": "pair.add", "kind": "act", "cli": ["PairsAdd"]},
+    {"key": "PairRemove", "method": "pair.remove", "kind": "act", "cli": ["PairsRemove"]},
+    {"key": "PairList", "method": "pair.list", "kind": "read", "cli": ["PairsList"]},
+    {"key": "ItemList", "method": "item.list", "kind": "read", "cli": ["Notices", "IgnoredNotices", "OnlineOnlyList"]},
+    {"key": "PairRepair", "method": "pair.repair", "kind": "act", "cli": ["Repair"]},
+    {"key": "HostGet", "method": "host.get", "kind": "read", "cli": ["Status"]},
+    {"key": "HostStop", "method": "host.stop", "kind": "act", "cli": ["HostStop"]},
+    {"key": "PairGet", "method": "pair.get", "kind": "read", "cli": ["PairsExclusions", "IgnoresList"]},
+    {"key": "PairSetPaused", "method": "pair.setPaused", "kind": "act", "cli": ["Pause", "Resume"]},
+    {"key": "PairUpdate", "method": "pair.update", "kind": "act", "cli": ["PairsEnable", "PairsDisable", "IgnoresSet", "PairsNewFiles"]},
+    {"key": "PairSetExclusion", "method": "pair.setExclusion", "kind": "act", "cli": ["PairsInclude", "PairsExclude"]},
+    {"key": "PairAcceptRoots", "method": "pair.acceptRoots", "kind": "act", "cli": ["PairsRoot"]},
+    {"key": "ItemRetry", "method": "item.retry", "kind": "act", "cli": ["Retry"]},
+    {"key": "ItemSetIgnored", "method": "item.setIgnored", "kind": "act", "cli": ["Ignore", "RestoreNotice"]},
+    {"key": "ItemPin", "method": "item.pin", "kind": "act", "cli": ["MakeOnlineOnly", "KeepOnThisPc"]},
+    {"key": "ItemDeleteRefusedVersion", "method": "item.deleteRefusedVersion", "kind": "act", "cli": ["DeleteNotice"]}
+  ],
   "commands": [
     {
       "command": "pairs list",

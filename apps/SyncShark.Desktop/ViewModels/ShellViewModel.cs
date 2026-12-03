@@ -38,12 +38,12 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
 
     /// <summary>Creates the shell with its services and builds the workspace and tray.</summary>
     public ShellViewModel(IHostClient host, IUiDispatcher dispatcher, IDialogService dialogs,
-        IExternalActions external, IStructuredHost released, ThemeService? themes = null)
+        IExternalActions external, IStructuredHost released, ThemeService? themes = null, bool fixture=false)
     {
         _host = host; releaseHost = released;
         _dispatcher = dispatcher;
         _statusFreshness = new FreshnessGate(dispatcher);
-        Runs = new RunsViewModel(host, dispatcher, released);
+        Runs = new RunsViewModel(host, dispatcher, released,fixture);
         var runsItem = new NavigationItem(DesktopText.Get("ActivityTab"), "activity", Runs);
         released.Changed += OnReleasedChanged;
         var notices = new Notices.NoticesViewModel(released, dialogs);
@@ -51,26 +51,29 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         var pairs = new PairsViewModel(released, dialogs, external, connections);
         PairsPage = pairs;
         Tray = new TrayViewModel(host, dispatcher, released, OpenMainWindow, OpenRuns, OpenPairFromTray,
-            () => { if (PairsPage.ResolveDraft()) QuitRequested?.Invoke(); }, PairsPage.ResolveDraft);
+            () => QuitRequested?.Invoke(), PairsPage.ResolveDraft,fixture);
         Navigation = new() { runsItem, new(DesktopText.Get("NavFolderPairs"), "folder", pairs) };
-        var home = new Home.HomeViewModel(released, id => { SelectView(pairs); pairs.SelectPair(id); }, id => { SelectView(Runs); if (id != null) Runs.SelectPair(id); }, id => { notices.Pair = released.Pairs.FirstOrDefault(p => p.Id == id); SelectView(notices); });
+        var home = new Home.HomeViewModel(released, id => { SelectView(pairs); pairs.SelectPair(id); }, id => { SelectView(Runs, id); }, id => { notices.Pair = released.Pairs.FirstOrDefault(p => p.Definition.Id == id); SelectView(notices); });
         Navigation.Insert(0, new(DesktopText.Get("HomePage"), NavGlyph.home.ToString(), home));
         Navigation.Add(new(DesktopText.Get("NeedsAttentionTab"), NavGlyph.attention.ToString(), notices));
         Navigation.Add(new(DesktopText.Get("ConnectionsPage"), NavGlyph.cloud.ToString(), connections));
         if (themes != null) Navigation.Add(new(DesktopText.Get("SettingsPage"), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes)));
         _selectedNavigation = Navigation[0]; _currentViewModel = home; home.Refresh();
-        navigate = Command<NavigationItem>(value => {
-            if (_currentViewModel == PairsPage && !PairsPage.ResolveDraft()) { OnPropertyChanged(nameof(SelectedNavigation)); return; }
+        navigate = Bind(async item => {
+            var (value,pairId)=item is ValueTuple<NavigationItem,string> request ? request : ((NavigationItem)item!,null);
+            if (_currentViewModel == PairsPage && !await PairsPage.ResolveDraft()) { OnPropertyChanged(nameof(SelectedNavigation)); return; }
             if (SetProperty(ref _selectedNavigation, value, nameof(SelectedNavigation)) && value is not null)
             {
+                if(CurrentViewModel == Runs) _=Runs.ApplyPairsAsync([],false);
                 CurrentViewModel = value.ViewModel;
                 OnPropertyChanged(nameof(ActivityRetryVisible));
                 if (CurrentViewModel is Home.HomeViewModel home) home.Refresh();
                 if (CurrentViewModel is Notices.NoticesViewModel notices) notices.Refresh();
+                if (CurrentViewModel == Runs) _=Runs.ApplyPairsAsync(released.Pairs,_hostUsable && !IsStarting,true,pairId);
                 if (CurrentViewModel == connections) connections.Refresh();
             }
-        });
-        HideWindow = Command<Action>(hide => { if (PairsPage.ResolveDraft()) hide(); });
+        },item => item is NavigationItem or ValueTuple<NavigationItem,string>);
+        HideWindow = Bind(async hide => { if (await PairsPage.ResolveDraft()) ((Action)hide!)(); },hide=>hide is Action);
         ConnectionsPage = Command(() => SelectView(connections));
         Tray.ConnectionsPage = Command(() => { SelectView(connections); ShowWindowRequested?.Invoke(); });
         if (themes != null)
@@ -80,7 +83,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         }
         StartHostCommand = Command(async () => await StartHostInternalAsync(),
             () => !IsStarting && ShowStartButton);
-        CheckAgainCommand = Command(RefreshAsync, () => !IsStarting);
+        CheckAgainCommand = Command(() => RefreshAsync(true), () => !IsStarting);
         host.HostChanged += OnHostChanged;
     }
 
@@ -244,7 +247,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
     }
 
     /// <summary>Reads status and applies it; signals during a read coalesce into one more read.</summary>
-    public async Task RefreshAsync()
+    public async Task RefreshAsync(bool refreshHistory=false)
     {
         if (_refreshing)
         {
@@ -260,23 +263,9 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
             {
                 _refreshPending = false;
                 generation = _statusFreshness.Advance();
-                var reply = releaseHost.Execute("status");
                 var status = await _host.GetStatusAsync(CancellationToken.None);
-                if (status.Reachability is not (HostReachability.NotTrusted or HostReachability.VersionMismatch))
-                {
-                    if (!reply.Succeeded) status = status with
-                    {
-                        StartupNotice = HostOutcomeText.Display(reply), StartupRefused = reply.State == ReplyState.Refused,
-                        Reachability = reply.State switch
-                        {
-                            ReplyState.NotSent => HostReachability.NotRunning,
-                            ReplyState.Refused => HostReachability.Ok,
-                            _ => HostReachability.NoAnswer,
-                        },
-                    };
-                    else status = status with { Pairs = releaseHost.Pairs.Select(p => ProjectPair(p,status.Pairs.FirstOrDefault(x => x.PairId == p.Id))).ToArray() };
-                }
-                _statusFreshness.Apply(generation, status, ApplyStatus);
+                _statusFreshness.Apply(generation, status, s=>ApplyStatus(s,refreshHistory));
+                refreshHistory=false;
             }
             while (_refreshPending);
         }
@@ -296,10 +285,9 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         SetHostUsable(false);
         _pendingStartResult = null;
         BannerText = null;
-        var unavailable = new HostStatusResult(HostReachability.NoAnswer, null, null, false, false,
-            HostCompatibility.Compatible, null, []);
+        StatusRead unavailable=(new(ApiResult.Unknown),null,[]);
         Tray.ApplyStatus(unavailable, false, false);
-        Runs.ApplyStatus(unavailable, false, false);
+        if(CurrentViewModel==Runs) _=Runs.ApplyPairsAsync([],false);
         ShowConnectionPanel = true;
         ConnectionTitle = DesktopText.Get("ConnectionFailedTitle");
         ConnectionDetail = exception.Message;
@@ -318,21 +306,26 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         _disposed = true;
         _host.HostChanged -= OnHostChanged;
         releaseHost.Changed -= OnReleasedChanged;
+        (_host as IDisposable)?.Dispose();
         Runs.Dispose();
         Tray.Dispose();
     }
 
-    private void ApplyStatus(HostStatusResult status)
+    private void ApplyStatus(StatusRead status,bool refreshHistory)
     {
         IsConnecting = false;
+        PairsPage.Refresh();
+        if(CurrentViewModel is Home.HomeViewModel home) home.Refresh();
+        if(CurrentViewModel is Notices.NoticesViewModel notices) notices.Refresh();
+        if(CurrentViewModel is Connections.ConnectionsViewModel accounts) accounts.Refresh();
         var connection = HostConnectionStateMapper.Map(status);
         var hostUsable = HostConnectionStateMapper.IsUsable(connection);
         SetHostUsable(hostUsable);
-        var consumerStatus = connection is HostConnectionState.Incompatible or HostConnectionState.StartupRefused
-            ? status with { Reachability = HostReachability.NoAnswer, Pairs = [] }
+        StatusRead consumerStatus = !hostUsable
+            ? (new(ApiResult.Unavailable),status.Host,[])
             : status;
         Tray.ApplyStatus(consumerStatus, IsStarting, hostUsable);
-        Runs.ApplyStatus(consumerStatus, IsStarting, hostUsable);
+        if(CurrentViewModel==Runs) _=Runs.ApplyPairsAsync(consumerStatus.Pairs,hostUsable && !IsStarting,refreshHistory);
         OnPropertyChanged(nameof(ActivityRetryVisible));
 
         if (!hostUsable && _pendingStartResult is { } pending &&
@@ -348,7 +341,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         {
             ShowConnectionPanel = true;
             ConnectionTitle = DesktopText.Get("ConnectionIncompatibleTitle");
-            ConnectionDetail = status.CompatibilityMessage;
+            ConnectionDetail = (status.Host?.Reason??status.Reply.Reason);
             ShowStartButton = false;
             ShowCheckAgainButton = false;
             BannerText = null;
@@ -360,31 +353,31 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
             ShowConnectionPanel = false;
             ShowStartButton = false;
             ShowCheckAgainButton = false;
-            BannerText = status.StartupNotice;
+            BannerText = status.Host?.Reason;
             return;
         }
 
-        if (status.Reachability != HostReachability.Ok)
+        if (connection != HostConnectionState.Connected)
         {
             ShowConnectionPanel = true;
-            ShowStartButton = status.Reachability == HostReachability.NotRunning;
-            ShowCheckAgainButton = status.Reachability == HostReachability.NoAnswer;
-            ConnectionTitle = status.Reachability switch
+            ShowStartButton = connection == HostConnectionState.NotRunning;
+            ShowCheckAgainButton = connection == HostConnectionState.NoAnswer;
+            ConnectionTitle = connection switch
             {
-                HostReachability.NotRunning => DesktopText.Get("ConnectionNotRunningTitle"),
-                HostReachability.NoAnswer => DesktopText.Get("ConnectionNoAnswerTitle"),
-                HostReachability.NotTrusted => DesktopText.Get("ConnectionNotTrustedTitle"),
-                HostReachability.VersionMismatch =>
-                    status.CompatibilityMessage ?? DesktopText.Get("ConnectionVersionMismatchText"),
+                HostConnectionState.NotRunning => DesktopText.Get("ConnectionNotRunningTitle"),
+                HostConnectionState.NoAnswer => DesktopText.Get("ConnectionNoAnswerTitle"),
+                HostConnectionState.NotTrusted => DesktopText.Get("ConnectionNotTrustedTitle"),
+                HostConnectionState.Incompatible =>
+                    (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText"),
                 _ => DesktopText.Get("ConnectionNoAnswerTitle"),
             };
-            ConnectionDetail = status.Reachability switch
+            ConnectionDetail = connection switch
             {
-                HostReachability.NotRunning => DesktopText.Get("ConnectionNotRunningDetail"),
-                HostReachability.NoAnswer => DesktopText.Get("ConnectionNoAnswerDetail"),
-                HostReachability.NotTrusted => null,
-                HostReachability.VersionMismatch =>
-                    status.CompatibilityMessage ?? DesktopText.Get("ConnectionVersionMismatchText"),
+                HostConnectionState.NotRunning => DesktopText.Get("ConnectionNotRunningDetail"),
+                HostConnectionState.NoAnswer => status.Host?.State == HostInfo.Starting ? DesktopText.Get("StartingHint") : DesktopText.Get("ConnectionNoAnswerDetail"),
+                HostConnectionState.NotTrusted => null,
+                HostConnectionState.Incompatible =>
+                    (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText"),
                 _ => null,
             };
             BannerText = null;
@@ -394,9 +387,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         ShowConnectionPanel = false;
         ShowStartButton = false;
         ShowCheckAgainButton = false;
-        BannerText = status.StartupRefused || !string.IsNullOrEmpty(status.StartupNotice)
-            ? status.StartupNotice
-            : null;
+        BannerText = status.Host?.Reason;
     }
 
     private void SetHostUsable(bool usable)
@@ -518,21 +509,15 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         ShowWindowRequested?.Invoke();
     }
 
-    private void SelectView(object viewModel)
+    private void SelectView(object viewModel,string? pairId=null)
     {
         var item = Navigation.FirstOrDefault(entry => ReferenceEquals(entry.ViewModel, viewModel));
         if (item is not null)
         {
-            SelectedNavigation = item;
+            if(pairId==null) SelectedNavigation=item; else navigate.Execute((item,pairId));
         }
     }
 
-    private static PairStatus ProjectPair(ReleasedPair p, PairStatus? fixture)
-    {
-        var state = fixture == null ? null : !p.Enabled ? SyncState.Off : p.Paused ? SyncState.Paused : fixture.State;
-        var policy = p.FirstSync switch { "pc" => FirstSyncRule.ThisPcWins, "dropbox" => FirstSyncRule.DropboxWins, _ => FirstSyncRule.NewestWins };
-        return new(p.Id,p.Name,p.Account,p.Account,p.Local,p.Remote,policy,p.Enabled,state,p.Paused,p.Paused ? PauseScope.Pair : PauseScope.None,fixture?.LastRepairFinished,p.OpenNoticeCount,fixture?.WaitsForNoticeDecision,fixture?.ChangesWaitingToThisPc,fixture?.ChangesWaitingToDropbox);
-    }
     private void OnReleasedChanged() => _dispatcher.Invoke(() => _ = RefreshAsync());
 
     private void OnHostChanged(object? sender, EventArgs e)

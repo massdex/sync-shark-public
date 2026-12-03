@@ -11,4 +11,6 @@ public enum RunKind
 
     /// <summary>A full Repair the host started on its own.</summary>
     RepairAutomatic,
+    Repair,
+    Unavailable,
 }

@@ -165,14 +165,14 @@ internal static partial class VolumeFeedChecks
         }
         public Task ForgetLocalCursorAsync(string pairId, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool?> PinnedAncestorAsync(string pairId, string key, CancellationToken ct) => throw new NotSupportedException();
-        public IAsyncEnumerable<ItemRow> OnlineOnlyListAsync(string pairId, CancellationToken ct) => throw new NotSupportedException();
+        public IAsyncEnumerable<ItemRow> OnlineOnlyListAsync(string pairId, CancellationToken ct, string after = "") => throw new NotSupportedException();
         public Task ApplyRemoteAsync(string pairId, IReadOnlyList<RemoteSeen> seen, string? cursor, CancellationToken ct) => throw new NotSupportedException();
         public Task<IRepairSession> OpenRepairAsync(string pairId, bool firstSync, string? rangeKey, CancellationToken ct) => throw new NotSupportedException();
         public Task<DueBatch> TakeDueAsync(string pairId, long nowMs, int limit, CancellationToken ct) => throw new NotSupportedException();
         public IAsyncEnumerable<DirtyKey> DirtyKeysAsync(string pairId, CancellationToken ct) => throw new NotSupportedException();
         public Task<JournalPosition?> LocalCursorAsync(string pairId, CancellationToken ct) => throw new NotSupportedException();
         public Task<string?> RemoteCursorAsync(string pairId, CancellationToken ct) => throw new NotSupportedException();
-        public IAsyncEnumerable<ItemRow> SubtreeAsync(string pairId, string key, CancellationToken ct) => throw new NotSupportedException();
+        public IAsyncEnumerable<ItemRow> SubtreeAsync(string pairId, string key, CancellationToken ct, string after = "") => throw new NotSupportedException();
         public Task<long?> NextDueAsync(string pairId, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> IsDeletedNameAsync(string pairId, string key, CancellationToken ct) => throw new NotSupportedException();
     }

@@ -4,7 +4,7 @@
       <TextBlock Text="{text:Text Key=NoticesPage}" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,16"/>
       <Border Style="{StaticResource Card}" Padding="20">
         <StackPanel>
-          <ComboBox MinWidth="160" HorizontalAlignment="Left" ItemsSource="{Binding Pairs}" SelectedItem="{Binding Pair}" DisplayMemberPath="Name"/>
+          <ComboBox MinWidth="160" HorizontalAlignment="Left" ItemsSource="{Binding Pairs}" SelectedItem="{Binding Pair}" DisplayMemberPath="Definition.Name"/>
           <CheckBox Content="{text:Text Key=IgnoredRows}" IsChecked="{Binding Ignored}" Margin="0,12"/>
           <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding Row}" Background="{DynamicResource RaisedSurface}" Foreground="{DynamicResource Ink}" BorderThickness="0" MaxHeight="260">
             <ListBox.ItemTemplate>

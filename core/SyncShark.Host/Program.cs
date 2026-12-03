@@ -27,7 +27,7 @@ public static class Program
                 return (provider, provider);
             });
             host.Attach(existing, refusal, path, ResourceNames.LogDirectory(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)), lifetime.Cancel);
-            var serving = server.ServeAsync((a, o, e, token) => commands.ExecuteAsync(a, host, o, e, token), host.StopAsync, lifetime.Token);
+            var serving = server.ServeAsync(new HostApi(host,commands), host.StopAsync, lifetime.Token);
             try {
                 HostServer.Ready(args);
                 if (refusal != null) { await serving; return CliSyntax.TransientExitCode; }

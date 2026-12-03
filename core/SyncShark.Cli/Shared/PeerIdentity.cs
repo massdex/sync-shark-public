@@ -27,13 +27,16 @@ public static class PeerIdentity
                 if (me.User is not { } selfSid || other.User is not { } peerSid || !selfSid.Equals(peerSid)) return null;
             }
             var actual = Image(peer);
-            if (actual == null || !(string.Equals(Path.GetFileName(actual), InstallerNames.HostExecutable, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(Path.GetFileName(actual), InstallerNames.CliExecutable, StringComparison.OrdinalIgnoreCase)) ||
+            if (actual == null || !ExpectedImage(Path.GetFileName(actual), pipe is NamedPipeServerStream) ||
                 !SignedProduct(@"\\?\GLOBALROOT" + actual) || peer.HasExited || !pipe.IsConnected) return null;
             var authenticated = peer; peer = null; return authenticated;
         } catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception or UnauthorizedAccessException or IOException or CryptographicException) { return null; }
         finally { peer?.Dispose(); }
     }
+    internal static bool ExpectedImage(string name, bool client) => client
+        ? name.Equals(InstallerNames.CliExecutable, StringComparison.OrdinalIgnoreCase) || name.Equals(InstallerNames.DesktopExecutable, StringComparison.OrdinalIgnoreCase)
+        : name.Equals(InstallerNames.HostExecutable, StringComparison.OrdinalIgnoreCase);
+
     // Windows verifies the PE digest. Read the signer from that very trust state (not a separate certificate lookup).
     private static bool SignedProduct(string image)
     {

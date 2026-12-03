@@ -7,7 +7,7 @@ namespace Massdex.SyncShark.Desktop.Host.Fake;
 /// raises the same signals a real adapter will, so the Desktop runs end to end with no host, engine, CLI,
 /// Dropbox or network. Its jobs live in small services; this type is the IHostClient seam and the demo hooks.
 /// </summary>
-public sealed class FakeHostClient : IHostClient
+public sealed class FakeHostClient : IHostClient, IStructuredHost
 {
     private readonly FakeHostState _state = new();
     private readonly FakeHostSignals _signals = new();
@@ -17,6 +17,11 @@ public sealed class FakeHostClient : IHostClient
 
     /// <summary>The offline command port sharing this fixture's availability and pause state.</summary>
     public ReleasedCommandHost Commands { get; }
+
+    public string? UnavailableReason => Commands.UnavailableReason;
+    public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default, Action<string>? progress=null) => Commands.Call(method,input,ct,progress);
+    public IReadOnlyCollection<PairInfo> Pairs => Commands.Pairs;
+    public event Action? Changed { add => Commands.Changed+=value; remove => Commands.Changed-=value; }
 
     /// <summary>Creates the fake with the neutral sample data and one offline acceptance scenario.</summary>
     /// <param name="scenario">The offline acceptance case the running Desktop should show.</param>
@@ -29,9 +34,9 @@ public sealed class FakeHostClient : IHostClient
     {
         _state.SimulateLive = simulateLive;
         _state.LoadSample(FakeHostSamples.Create());
-        _status = new FakeStatusReader(_state);
         _runs = new FakeRunService(_state, _signals, liveDelay);
         Commands = ReleasedCommandHost.Sample(_state);
+        _status=new(_state,Commands);
         _starter = new FakeHostStarter(_state, Commands);
         ApplyScenario(scenario);
     }
@@ -137,21 +142,21 @@ public sealed class FakeHostClient : IHostClient
 
     /// <inheritdoc />
     /// <summary>Returns the fixture's current reachability and pair status.</summary>
-    public Task<HostStatusResult> GetStatusAsync(CancellationToken cancellationToken)
+    public Task<StatusRead> GetStatusAsync(CancellationToken cancellationToken)
     {
         return _status.GetStatusAsync(cancellationToken);
     }
 
     /// <inheritdoc />
     /// <summary>Lists the selected pair's retained fixture runs.</summary>
-    public Task<RecentRunsResult> GetRecentRunsAsync(string pairId, CancellationToken cancellationToken)
+    public Task<ApiResult> GetRecentRunsAsync(string pairId, CancellationToken cancellationToken)
     {
         return _runs.GetRecentRunsAsync(pairId, cancellationToken);
     }
 
     /// <inheritdoc />
     /// <summary>Reads the full retained fixture log in the selected detail.</summary>
-    public Task<RunLinesResult> GetRunLinesAsync(string runId, RunLineDetail detail, CancellationToken cancellationToken) =>
+    public Task<ApiResult> GetRunLinesAsync(string runId, RunLineDetail detail, CancellationToken cancellationToken) =>
         _runs.GetRunLinesAsync(runId, detail, cancellationToken);
 
     /// <inheritdoc />

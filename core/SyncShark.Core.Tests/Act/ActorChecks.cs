@@ -196,13 +196,13 @@ internal static class ActorChecks
                         }
                         using var c = db.Connect();
                         await vetoActor.RunAsync([new(op,c.Find(vetoPair.Id,PathNames.Key("leaf"))!)],true,default);
-                        using var output = new StringWriter();
+                        var count = 0;
                         await foreach (var n in db.Pairs.NoticesAsync(vetoPair.Id,default)) {
                             Check.Require(RecycleRefusal.BoundHash(vetoPair,n.Item,n.Argument) == refused, "Refusal bound the wrong bytes");
-                            await SyncShark.Host.Render.Notice(n,vetoPair,db.Observed,output,default);
+                            count++; Check.Require(SyncShark.Host.Render.Reason(n,vetoPair).Contains("the Recycle Bin is not available"), "Missing shell veto reason");
                         }
-                        Check.Require(output.ToString().Contains("the Recycle Bin is not available") && output.ToString().Contains("notices delete") && (await File.ReadAllBytesAsync(leaf)).SequenceEqual(bytes),
-                            "Shell veto did not keep the original and report why: " + output);
+                        Check.Require(count == 1 && (await File.ReadAllBytesAsync(leaf)).SequenceEqual(bytes),
+                            "Shell veto did not keep the original and report why");
                     }
                 }
                 finally { root.Delete(true); }

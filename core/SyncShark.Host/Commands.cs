@@ -1,10 +1,10 @@
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Cli.Shared;
-using SyncShark.Core.Loop;
 using SyncShark.Dropbox;
 
 namespace SyncShark.Host;
 
-/// <summary>Dispatches the shared CLI grammar. A waiting repair does not own the membership gate.</summary>
+/// <summary>Applies account, root and confirmed notice changes for the typed host API.</summary>
 public sealed class Commands
 {
     private static readonly Lazy<DropboxApi> DefaultApi = new(() => {
@@ -26,122 +26,60 @@ public sealed class Commands
         signIn = new SignIn(credentials);
     }
 
-    private async Task<string> Connect(CancellationToken ct)
-    {
-        var account = await (openBrowser == null ? signIn.ConnectAccountAsync(Api, ct) : signIn.ConnectAccountAsync(Api, ct, openBrowser));
-        var root = ProductRoot;
-        Connections.SetConnected(ProductRoot, ref root, account.ConnectionId, true);
-        Verified[account.ConnectionId] = (account.AccountId, account.RootNamespaceId, account.HomeNamespaceId);
-        return account.ConnectionId;
-    }
-
-    private async Task Disconnect(Host host, IReadOnlyList<PairDef> pairs, string id, CancellationToken ct)
-    {
-        _ = CredentialStore.AccountTarget(id);
-        await host.DetachAccount(pairs, id);
-        var root = ProductRoot;
-        Connections.SetConnected(ProductRoot, ref root, id, false);
-        Verified.TryRemove(id, out _);
-        await SignIn.DisconnectAsync((legacy, token) => SignIn.OpenIdentityAsync(Api.SendAsync, id, legacy, token), Credentials, id, ct);
-    }
-
-    // Dispatch holds one membership gate for every command, releasing it before a deferred repair or confirmed deletion.
-    public async Task<int> ExecuteAsync(string[] args, Host host, TextWriter output, TextWriter error, CancellationToken ct)
-    {
-        var cmd = CliSyntax.Parse(args, out var problem);
-        if (cmd == null || !OptionKeys.AcceptsChoice(cmd)) { await error.WriteLineAsync(problem ?? CliSyntax.Help()); return CliSyntax.UsageExitCode; }
-        if (cmd.CommandKey == CommandKeys.HostStop) { host.StopIntake(); return CliSyntax.SuccessExitCode; }
-        Task<int>? repair = null;
-        Func<Task>? delete = null;
+    internal Task<ApiResult> Connect(Host host,CancellationToken ct) => signIn.PrepareAccountAsync(Api,ct,openBrowser,async (id,account,ns,home,refresh,token) => {
+        await host.Gate.WaitAsync(token);
         try {
-            await host.Gate.WaitAsync(ct);
-            try {
-                if (host.Refusal is {} refusal) {
-                    await (cmd.CommandKey == CommandKeys.Status ? output : error).WriteLineAsync(refusal);
-                    return cmd.CommandKey == CommandKeys.Status ? CliSyntax.SuccessExitCode : CliSyntax.TransientExitCode;
-                }
-                var id = cmd.Value(OptionKeys.Pair);
-                var pairs = await host.List(ct);
-                var pair = id == null ? null : pairs.FirstOrDefault(p => p.Id == id) ?? throw new InvalidDataException(Text.Get(TextKey.PairUnknown, (TextArg.Pair, id)));
-                string Value(string key) => cmd.Value(key)!;
-                string Rel() => PathNames.NormalizeCommandPath(Value(OptionKeys.Rel));
-                switch (cmd.CommandKey) {
-                    case CommandKeys.HostStart: await host.StartLocked(ct); break;
-                    case CommandKeys.PairsList:
-                        if (pairs.Count == 0) await output.WriteLineAsync(Text.Get(TextKey.NoPairsYet));
-                        foreach (var p in pairs) await output.WriteLineAsync(CommandText.Pair(p));
-                        break;
-                    case CommandKeys.PairsAdd:
-                        var remote = Value(OptionKeys.Path); var local = Value(OptionKeys.Local);
-                        if (!Directory.Exists(local) || !Path.IsPathFullyQualified(local)) throw new InvalidDataException(Text.Get(TextKey.LocalRootMissing, (TextArg.Path, local)));
-                        if (!remote.StartsWith('/')) throw new InvalidDataException(Text.Get(TextKey.DropboxPathInvalid, (TextArg.Path, remote)));
-                        if (remote.Trim('/').Length != 0) remote = "/" + PathNames.NormalizeRelative(remote);
-                        var policy = cmd.Value(OptionKeys.FirstSync) switch { OptionKeys.PcValue => FirstRunPolicy.LocalWins, OptionKeys.DropboxValue => FirstRunPolicy.DropboxWins,
-                            OptionKeys.NewestValue => FirstRunPolicy.NewestWins, _ => host.Settings.DefaultFirstRunPolicy };
-                        var added = new PairDef(ResourceNames.NewId(), Value(OptionKeys.Name), true, PathNames.NormalizeLocalPath(local), remote,
-                            DropboxProtocol.ProviderId, Value(OptionKeys.Account), new([], []), policy, false, null, null);
-                        await host.Add(added, ct); await output.WriteLineAsync(CommandText.Pair(added)); break;
-                    case CommandKeys.PairsRemove:
-                        var result = await host.Remove(id!, cmd.Value(OptionKeys.Choice), ct);
-                        await output.WriteLineAsync(result); break;
-                    case CommandKeys.MakeOnlineOnly: case CommandKeys.KeepOnThisPc:
-                        host.Pin(pair!, Rel(), cmd.CommandKey == CommandKeys.KeepOnThisPc);
-                        await output.WriteLineAsync(Text.Get(TextKey.OnlineOnlyMarked)); break;
-                    case CommandKeys.PairsNewFiles:
-                        await host.Rules(pair!, pair!.Rules with {NewFilesOnlineOnly = Value(OptionKeys.Choice) == OptionKeys.OnlineOnlyValue}, "", ct); break;
-                    case CommandKeys.OnlineOnlyList: await host.OnlineOnlyList(pair, output, ct); break;
-                    case CommandKeys.PairsEnable: case CommandKeys.PairsDisable:
-                        await host.Store!.Pairs.SetEnabledAsync(id!, cmd.CommandKey == CommandKeys.PairsEnable, ct); await host.Restart(id!, ct); break;
-                    case CommandKeys.PairsRoot: await host.Root(pair!, Value(OptionKeys.Choice) == OptionKeys.KeepValue, ct); break;
-                    case CommandKeys.PairsExclude: case CommandKeys.PairsInclude:
-                        var rel = Rel(); var side = Value(OptionKeys.Side) == OptionKeys.LocalValue ? Side.Local : Side.Remote;
-                        var rules = pair!.Rules.Exclusions.Where(e => e.Side != side || !PathNames.Same(e.Path, rel));
-                        if (cmd.CommandKey == CommandKeys.PairsExclude) rules = rules.Append(new(side, rel));
-                        await host.Rules(pair, pair.Rules with {Exclusions = rules.ToArray()}, PathNames.Key(rel), ct); break;
-                    case CommandKeys.PairsExclusions:
-                        foreach (var rule in pair!.Rules.Exclusions) await output.WriteLineAsync(CommandText.Excluded(rule)); break;
-                    case CommandKeys.IgnoresList: await output.WriteLineAsync(CommandText.Ignores(pair!)); break;
-                    case CommandKeys.IgnoresSet: await host.Rules(pair!, pair!.Rules with {Ignores = IgnoreRule.Normalize(IgnoreRule.ParseForEdit(Value(OptionKeys.Rules)))}, "", ct); break;
-                    case CommandKeys.Pause: case CommandKeys.Resume: await host.Pause(id, cmd.CommandKey == CommandKeys.Pause, ct); break;
-                    case CommandKeys.Status:
-                        if (pairs.Count == 0) await output.WriteLineAsync(Text.Get(TextKey.NoPairsYet));
-                        bool diskFull = false;
-                        foreach (var p in pairs.Where(p => id == null || p.Id == id)) {
-                            diskFull |= host.Progress(p.Id)?.Phase == PairPhase.DiskFull;
-                            await output.WriteLineAsync(await Status.Line(p, await host.LastRepairEnd(p.Id, ct), host.Store!.Pairs, ct));
-                            if (p.LastError != null) await output.WriteLineAsync(p.LastError);
-                            foreach (var rule in p.Rules.Exclusions) await output.WriteLineAsync(CommandText.Excluded(rule));
-                        }
-                        if (diskFull) await output.WriteLineAsync(Text.Get(TextKey.StatusDiskFull));
-                        break;
-                    case CommandKeys.Repair: repair = host.Repair(pair!, cmd.Flag(OptionKeys.ShowFiles), output, ct); break;
-                    case CommandKeys.IgnoredNotices: case CommandKeys.Notices:
-                        var hidden = cmd.CommandKey == CommandKeys.IgnoredNotices;
-                        await foreach (var n in host.Store!.Pairs.NoticesAsync(id, ct, hidden))
-                            await Render.Notice(n, pair!, host.Store.Observed, output, ct, hidden);
-                        break;
-                    case CommandKeys.DeleteNotice:
-                        var target = Rel();
-                        var row = host.Store!.Pairs.VisibleNotice(id!, target) ?? throw Refused(target);
-                        delete = () => DeleteNotice(host, pair!, row, Value(OptionKeys.Version), ct); break;
-                    case CommandKeys.Retry: case CommandKeys.Ignore: case CommandKeys.RestoreNotice:
-                        var path = Rel(); var found = cmd.CommandKey == CommandKeys.Retry ? await host.Retry(id!, path, ct) : await host.Store!.Pairs.IgnoreAsync(id!, path, ct, cmd.CommandKey == CommandKeys.Ignore);
-                        if (!found) throw new InvalidDataException(Text.Get(TextKey.ItemNotFound, (TextArg.Path, path))); break;
-                    case CommandKeys.AccountsConnect: await output.WriteLineAsync(await Connect(ct)); break;
-                    case CommandKeys.AccountsDisconnect: await Disconnect(host, pairs, Value(OptionKeys.Account), ct); break;
-                    default: return CliSyntax.UsageExitCode;
-                }
-            } finally { host.Gate.Release(); }
-            if (delete != null) await delete();
-            return repair == null ? CliSyntax.SuccessExitCode : await repair;
-        } catch (Exception e) when (e is ArgumentException or InvalidDataException) {
-            await error.WriteLineAsync(e.Message); return CliSyntax.UsageExitCode;
-        } catch (NotImplementedException) { await error.WriteLineAsync(Text.Get(TextKey.CommandNotImplemented)); return CliSyntax.TransientExitCode; }
+            if (host.StartupState != HostInfo.Ready) throw new InvalidOperationException(host.StartupState);
+            var root = ProductRoot; Credentials.Save(id,refresh);
+            var accountId = new AccountId(id);
+            try { Connections.SetConnected(ProductRoot,ref root,id,true); }
+            catch (Exception e) when (e is not OutOfMemoryException) { return new ApiResult(ApiResult.Partial,accountId,RunLog.FailureTag(e)); }
+            Verified[id] = (account,ns,home); host.Changed(); return new(ApiResult.Ok,accountId);
+        } finally { host.Gate.Release(); }
+    });
+
+    internal async Task<string?> Disconnect(Host host,string id,CancellationToken ct) {
+        _ = CredentialStore.AccountTarget(id);
+        Func<CancellationToken,Task> cleanup;
+        await host.Gate.WaitAsync(ct);
+        try {
+            if (host.StartupState != HostInfo.Ready) throw new InvalidOperationException(host.StartupState);
+            await host.DetachAccount(await host.List(ct), id);
+            cleanup = SignIn.PrepareDisconnect((legacy,token) => SignIn.OpenIdentityAsync(Api.SendAsync,id,legacy,token),Credentials,id);
+            var root = ProductRoot; Connections.SetConnected(ProductRoot,ref root,id,false); Verified.TryRemove(id,out _); host.Changed();
+        } finally { host.Gate.Release(); }
+        try { await cleanup(ct); return null; }
+        catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) { return RunLog.FailureTag(e); }
+    }
+
+    internal async Task<PairDef> Add(Host host,AddPair p,CancellationToken ct) {
+        if (!Directory.Exists(p.Local) || !Path.IsPathFullyQualified(p.Local)) throw new InvalidDataException(Text.Get(TextKey.LocalRootMissing,(TextArg.Path,p.Local)));
+        if (!p.Remote.StartsWith('/')) throw new InvalidDataException(Text.Get(TextKey.DropboxPathInvalid,(TextArg.Path,p.Remote)));
+        ArgumentException.ThrowIfNullOrWhiteSpace(p.Name);
+        var policy = p.FirstSync switch { null => host.Settings.DefaultFirstRunPolicy, OptionKeys.PcValue => FirstRunPolicy.LocalWins,
+            OptionKeys.DropboxValue => FirstRunPolicy.DropboxWins,OptionKeys.NewestValue => FirstRunPolicy.NewestWins, _ => throw new ArgumentException(nameof(p.FirstSync)) };
+        var pair = new PairDef(ResourceNames.NewId(),p.Name,true,PathNames.NormalizeLocalPath(p.Local),p.Remote.Trim('/').Length == 0 ? "/" : "/"+PathNames.NormalizeRelative(p.Remote),
+            DropboxProtocol.ProviderId,p.Account,new([],[]),policy,false,null,null);
+        var reader = host.RootReader(pair); pair = pair with { Roots = await Host.ReadRootsAsync(pair.LocalRoot,pair.RemoteRoot,reader,ct) };
+        await host.Gate.WaitAsync(ct);
+        try { if (host.StartupState != HostInfo.Ready || !host.StillBound(pair,reader)) throw new InvalidDataException(nameof(p.Account));
+            await host.Add(pair,ct); host.Changed(); return host.Store!.Pairs.Find(pair.Id)!; }
+        finally { host.Gate.Release(); }
+    }
+    internal static async Task<PairDef> AcceptRoots(Host host,string id,bool keep,CancellationToken ct) {
+        PairDef Current() => host.Store?.Pairs.Find(id) ?? throw new InvalidDataException(Text.Get(TextKey.PairUnknown,(TextArg.Pair,id)));
+        var original = Current(); var reader = host.RootReader(original);
+        var ids = await Host.ReadRootsAsync(original.LocalRoot,original.RemoteRoot,reader,ct);
+        await host.Gate.WaitAsync(ct);
+        try { var pair = Current();
+            if (host.StartupState != HostInfo.Ready || !host.StillBound(pair,reader) || pair.LocalRoot != original.LocalRoot || pair.RemoteRoot != original.RemoteRoot || pair.Roots != original.Roots) throw new InvalidDataException(nameof(pair.Roots));
+            await host.Root(pair,keep,ids,ct); host.Changed(); return Current(); }
+        finally { host.Gate.Release(); }
     }
 
     private static InvalidDataException Refused(string path) => new(Text.Get(TextKey.NoticeDeleteRefused, (TextArg.Path, path)));
 
-    private static async Task DeleteNotice(Host host, PairDef pair, ItemRow row, string version, CancellationToken ct)
+    internal static async Task DeleteNotice(Host host, PairDef pair, ItemRow row, string version, CancellationToken ct)
     {
         using var hash = new ContentHash();
         await SyncShark.Core.Act.RecycleRefusal.Delete(pair, row, version, hash, async discard => {

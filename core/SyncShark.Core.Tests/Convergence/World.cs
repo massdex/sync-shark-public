@@ -345,7 +345,7 @@ public sealed class World(WorldKind kind, int seed)
                         host.Attach(await Db.OpenAsync(DatabaseFile, ct, clock), null, DatabaseFile, pc.Root, () => { });
                         try {
                             await host.Pause(null, true, ct);
-                            await host.Root(p.Def, false, ct);
+                            await host.Root(p.Def, false, await host.ReadRoots(p.Def,ct), ct);
                         } finally { await host.StopAsync(CancellationToken.None); }
                         await Reopen(p, new Restart(s.Pair, RestartKind.Clean));
                         break;
@@ -550,10 +550,7 @@ public sealed class World(WorldKind kind, int seed)
             {
                 await StopPair(p.Def.Id);
                 var ids = await SyncShark.Host.Host.ReadRootsAsync(p.Def.LocalRoot, p.Def.RemoteRoot, p.Account, ct);
-                if (x.Operation == StimulusKind.AcceptRootsFirstSync)
-                    await db.Pairs.ResetForFirstSyncAsync(p.Def.Id, ct);
-                await db.Pairs.SetRootsAsync(p.Def.Id, ids, ct);
-                await db.Pairs.SetPairErrorAsync(p.Def.Id, null, ct);
+                await db.Pairs.AcceptRootsAsync(p.Def.Id, ids, x.Operation == StimulusKind.AcceptRootsKeep, ct);
                 RestartLoop(p, (await db.Pairs.ListAsync(ct)).Single(d => d.Id == p.Def.Id));
                 if (x.Operation == StimulusKind.AcceptRootsKeep)
                     pairs[p.Def.Id].Loop.RequestRepair();

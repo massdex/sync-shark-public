@@ -16,6 +16,9 @@ internal sealed class PairStore(Db db) : IPairStore
         return Task.FromResult<IReadOnlyList<PairDef>>(c.Rows(SqlKey.ListPairs, Pair));
     }
 
+    public ItemRow? Find(string pairId,string key) { using var c = db.Connect(); return c.Find(pairId,key); }
+    public PairDef? Find(string id) { using var c = db.Connect(); return c.Rows(SqlKey.OnePair,Pair,("p",id)).SingleOrDefault(); }
+    public IAsyncEnumerable<PairDef> After(string after,CancellationToken ct) => db.Stream(SqlKey.PairsAfter,Pair,[("after",after)],ct);
     public Task AddAsync(PairDef pair, CancellationToken ct) => db.Write(c => Add(c, pair), ct);
     public Task RemoveAsync(string pairId, CancellationToken ct) => db.Write(c =>
     {
@@ -44,11 +47,11 @@ internal sealed class PairStore(Db db) : IPairStore
     public Task SetEnabledAsync(string pairId, bool enabled, CancellationToken ct) => Set(SqlKey.SetEnabled, pairId, enabled, ct);
     public Task SetPairErrorAsync(string pairId, string? error, CancellationToken ct) => Set(SqlKey.SetError, pairId, error, ct);
     private Task Set(SqlKey key, string p, object? value, CancellationToken ct) => db.Write(c => c.Exec(key, ("p", p), ("v", value)), ct);
-    public Task SetRootsAsync(string pairId, RootIds roots, CancellationToken ct) => db.Write(c => c.Exec(SqlKey.SetRoots, ("p", pairId), ("serial", roots.VolumeSerial), ("local", roots.LocalRootFileId), ("remote", roots.RemoteRootId), ("ns", roots.RemoteNamespaceId)), ct);
-    public Task ResetForFirstSyncAsync(string pairId, CancellationToken ct) => db.Write(c =>
+    public Task AcceptRootsAsync(string pairId, RootIds roots, bool keep, CancellationToken ct) => db.Write(c =>
     {
-        ClearNames(c, pairId);
-        return c.Exec(SqlKey.ResetPair, ("p", pairId));
+        if (!keep) { ClearNames(c, pairId); c.Exec(SqlKey.ResetPair, ("p", pairId)); }
+        c.Exec(SqlKey.SetRoots, ("p", pairId), ("serial", roots.VolumeSerial), ("local", roots.LocalRootFileId), ("remote", roots.RemoteRootId), ("ns", roots.RemoteNamespaceId));
+        return c.Exec(SqlKey.SetError, ("p", pairId), ("v", null));
     }, ct);
     public Task BeginFirstSyncAsync(string pairId, CancellationToken ct) => db.Write(c => c.Exec(SqlKey.BeginNames, ("p", pairId)), ct);
     public Task FinishFirstSyncAsync(string pairId, CancellationToken ct) => db.Write(c =>
@@ -64,14 +67,14 @@ internal sealed class PairStore(Db db) : IPairStore
             c.Exec(SqlKey.ClearNames, ("p", p));
     }
 
-    public async IAsyncEnumerable<Notice> NoticesAsync(string? pairId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool ignored = false)
+    public async IAsyncEnumerable<Notice> NoticesAsync(string? pairId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool ignored = false, string? after = null)
     {
         using var c = db.Connect();
         var pairs = pairId == null ? c.Rows(SqlKey.ListPairs, Pair) : c.Rows(SqlKey.OnePair, Pair, ("p", pairId));
         foreach (var pair in pairs)
         {
             var scope = new PathScope(pair, new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType);
-            await foreach (var notice in db.Stream(ignored ? SqlKey.IgnoredNotices : SqlKey.Notices, ReadNotice, [("p", pair.Id)], ct))
+            await foreach (var notice in db.Stream(ignored ? SqlKey.IgnoredNotices : SqlKey.Notices, ReadNotice, [("p", pair.Id),("after",after)], ct))
                 if (notice.Path == null || !scope.CoversKey(Side.Local, PathNames.Key(notice.Path)))
                     yield return !ignored && notice is { Error: nameof(TextKey.RecycleUnavailable), Argument: not null, Path: {} path }
                         ? notice with { Item = c.Find(pair.Id, PathNames.Key(path)) } : notice;

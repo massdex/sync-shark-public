@@ -37,7 +37,7 @@ public sealed class AddPairViewModel : ViewModelBase
             new FirstSyncOption(FirstSyncRule.DropboxWins, DesktopText.Get("FirstSyncDropbox")),
         ];
         _selectedFirstSync = FirstSyncOptions[0];
-        ConnectAccount = Command(() => { var reply = connections.ConnectAccount(); RefusalMessage = HostOutcomeText.Display(reply); if (reply.Succeeded) { Load(); SelectedAccount = reply.Stdout; } });
+        ConnectAccount = Command(async () => { var reply = await connections.ConnectAccount(); RefusalMessage = HostOutcomeText.Display(reply); if (reply.IsOk()) { Load(); SelectedAccount = HostOutcomeText.Data<AccountId>(reply)?.Id; } });
         BrowseLocalCommand = Command(BrowseLocal);
         CreateCommand = Command(Create);
     }
@@ -157,9 +157,7 @@ public sealed class AddPairViewModel : ViewModelBase
     /// <summary>Reads the connected accounts.</summary>
     public void Load()
     {
-        var listed = released.Execute("pairs list");
-        if (!listed.Succeeded) { AccountsError = HostOutcomeText.Display(listed); return; }
-        Accounts.Clear();
+        Accounts.Clear(); AccountsError=released.UnavailableReason; if(AccountsError!=null) { HasAccounts=false; SelectedAccount=null; return; }
         foreach (var id in connections.Ids) Accounts.Add(id);
         HasAccounts = Accounts.Count != 0;
         SelectedAccount = Accounts.FirstOrDefault();
@@ -174,16 +172,17 @@ public sealed class AddPairViewModel : ViewModelBase
         }
     }
 
-    private void Create()
+    private async Task Create()
     {
         ClearError();
         RefusalMessage = null;
         if (string.IsNullOrWhiteSpace(NameText) || !Path.IsPathFullyQualified(LocalRoot) || !Directory.Exists(LocalRoot) || !DropboxPath.StartsWith('/') || SelectedAccount == null) { RefusalMessage = DesktopText.Get("InvalidPairFields"); return; }
-        var policy = ReleasedPair.Policy(SelectedFirstSync.Rule);
+        var policy = SelectedFirstSync.Rule switch {FirstSyncRule.ThisPcWins=>"pc",FirstSyncRule.DropboxWins=>"dropbox",_=>"newest"};
         var message = string.Join(Environment.NewLine, NameText, LocalRoot, DropboxPath, SelectedAccount, policy);
         if (!_dialogs.Confirm(new(DesktopText.Get("AddPair"),message,DesktopText.Get("CreatePair"),DesktopText.Get("Cancel"),false))) return;
-        var reply = released.Execute("pairs add", ("--name",NameText),("--local",LocalRoot),("--path",DropboxPath),("--account",SelectedAccount),("--first-sync",policy));
-        RefusalMessage = HostOutcomeText.Display(reply);
-        if (reply.Succeeded) { Created = true; CreatedPairId = reply.CreatedPairId; CloseRequested?.Invoke(); }
+        var request=new AddPair(NameText,LocalRoot,DropboxPath,SelectedAccount,policy);
+        var reply = await released.Call("pair.add",request);
+        RefusalMessage = HostOutcomeText.ForPair(request.Name,reply);
+        if (reply.IsOk()) { Created = true; CreatedPairId = HostOutcomeText.Data<PairDef>(reply)?.Id; CloseRequested?.Invoke(); }
     }
 }

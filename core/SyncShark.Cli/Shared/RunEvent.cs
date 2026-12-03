@@ -5,9 +5,11 @@ public readonly record struct RunEvent(RunEventKind Kind, string What, string Pa
 {
     public static RunEvent Parse(string line) => TryParse(line, out var item) ? item : throw new FormatException(nameof(RunEvent));
 
+    internal bool FullRepair => Kind == RunEventKind.Stage && What == nameof(TextKey.StageRepair) && Path.Length == 0;
+
     internal bool SuccessfulRepairEnd {
         get {
-            if (Kind != RunEventKind.Stage || What != nameof(TextKey.StageRepair) || Outcome != LogLine.EndedOutcome) return false;
+            if (!FullRepair || Outcome != LogLine.EndedOutcome) return false;
             var facts = Detail.Split("; ", StringSplitOptions.None);
             return facts.Contains("local=1") && facts.Contains("remote=1");
         }

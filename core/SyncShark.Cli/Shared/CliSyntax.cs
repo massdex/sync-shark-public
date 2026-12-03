@@ -19,9 +19,9 @@ public static class CliSyntax
 
     private sealed record Option(string Key, string Flag, bool TakesValue, string[] Values);
     private sealed record Command(string Key, string CommandText, string Usage, string Effect, string[] Options);
-    private static readonly (Command[] Commands, Dictionary<string, Option> Options) Catalog = Load();
+    private static readonly (Command[] Commands, Dictionary<string, Option> Options, Dictionary<string,string> Methods) Catalog = Load();
 
-    private static (Command[], Dictionary<string, Option>) Load()
+    private static (Command[], Dictionary<string, Option>, Dictionary<string,string>) Load()
     {
         using var doc = CliCatalogResource.Load(typeof(Text).Assembly, ResourceNames.Cli);
         var root = doc.RootElement;
@@ -32,7 +32,9 @@ public static class CliSyntax
             Word(e, "command"), Word(e, "usage"), Word(e, "effect"), Words(e, "options"))).ToArray();
         var options = root.GetProperty("options").EnumerateArray().Select(e => new Option(Word(e, "key"),
             Word(e, "flag"), e.GetProperty("takesValue").GetBoolean(), Words(e, "values"))).ToDictionary(o => o.Flag, StringComparer.Ordinal);
-        return (commands, options);
+        var methods = root.GetProperty("operations").EnumerateArray().SelectMany(row =>
+            Words(row,"cli").Append(Word(row,"key")).Distinct().Select(key => (key, method: Word(row,"method")))).ToDictionary(x => x.key,x => x.method);
+        return (commands, options, methods);
     }
 
     /// <summary>Each usage is a full line, followed by its catalog description.</summary>
@@ -72,4 +74,9 @@ public static class CliSyntax
             }
         return new CliInvocation(command.Key, values, flags);
     }
+    internal static string Method(string key) => Catalog.Methods[key];
+
+    public static bool IsRead(string key) =>
+        key == CommandKeys.Status || key == CommandKeys.Notices || key == CommandKeys.IgnoredNotices || key == CommandKeys.PairsList ||
+        key == CommandKeys.PairsExclusions || key == CommandKeys.IgnoresList || key == CommandKeys.OnlineOnlyList;
 }

@@ -1,3 +1,4 @@
+using Massdex.SyncShark.Desktop.ViewModels.SyncAll;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Presentation;
@@ -13,25 +14,14 @@ public sealed class PairsViewModel : ViewModelBase
     private readonly IStructuredHost host;
     private readonly IDialogService dialogs;
     private string search = "", draft = "", baseline = "", output = "";
-    private ReleasedPair? selected;
-    private readonly AsyncRelayCommand selectPair;
+    private PairInfo? selected;
+
     /// <summary>Connects the pair list and inline editor to host commands, dialogs, and location actions.</summary>
     public PairsViewModel(IStructuredHost host, IDialogService dialogs, IExternalActions external, Connections.ConnectionsViewModel accounts)
     {
         this.host = host; this.dialogs = dialogs;
-        selectPair = Command(value => {
-            var next = (ReleasedPair?)value;
-            if (ResolveDraft() && LoadDraft(next))
-            {
-                selected = next;
-                if (next != null && !Pairs.Contains(next)) Search = string.Empty;
-            }
-            OnPropertyChanged(nameof(Selected));
-            OnPropertyChanged(nameof(EditorTitle));
-            OnPropertyChanged(nameof(ExcludedPaths));
-        });
-        Add = Command(() => {
-            if (!ResolveDraft()) return;
+        Add = Command(async () => {
+            if (!await ResolveDraft()) return;
             ClearError();
             var dialog = new AddPairViewModel(host, dialogs, accounts);
             dialog.Load();
@@ -40,50 +30,61 @@ public sealed class PairsViewModel : ViewModelBase
             OnPropertyChanged(nameof(Pairs));
             SelectPair(id);
         });
-        Remove = Command(() => ConfirmThen("pairs remove", "RemoveConfig"));
-        KeepRoots = Command(() => ConfirmThen("pairs root", "ConfirmKeepRoots", ("--choice","keep")));
-        ResetRoots = Command(() => ConfirmThen("pairs root", "ConfirmResetRoots", ("--choice","first-sync")));
-        Exclude = Command(() => Send("pairs exclude", ("--rel",PathText),("--side",Side)));
-        Include = Command(() => Send("pairs include", ("--rel",PathText),("--side",Side)));
-        Save = Command(() => SaveDraft()); Discard = Command(() => Draft = baseline);
-        Live = Command(() => Send(Selected?.Enabled == true ? "pairs disable" : "pairs enable"));
-        Sync = Command(() => { if (ResolveDraft()) Send("repair"); });
-        Pause = Command(() => Send("pause")); Resume = Command(() => Send("resume"));
-        OpenLocal = Command(() => { if (Selected != null) external.OpenLocalFolder(Selected.Local); });
-        CopyLocal = Command(() => { if (Selected != null) external.CopyText(Selected.Local); });
-        OpenRemote = Command(() => { if (Selected != null) external.OpenDropboxFolder(DropboxFolderLink.Build(Selected.Remote)); });
-        CopyRemote = Command(() => { if (Selected != null) external.CopyText(DropboxFolderLink.Build(Selected.Remote)); });
-        SyncAll = Command(() => { if (ResolveDraft()) Output = Massdex.SyncShark.Desktop.ViewModels.SyncAll.SyncAllCoordinator.RepairEnabledPairs(host); });
+        Remove = Command(async () => { if (Selected is {} p && await ResolveDraft() && Confirm(p,"RemoveConfig")) {
+            var result=await host.Call("pair.remove",new RemovePair(p.Definition.Id));
+            if(result.Status==ApiResult.Choice && HostOutcomeText.Data<Removal>(result) is {Choices:{} choices}) {
+                if (!choices.Contains("download") || !choices.Contains("now")) { Output=HostOutcomeText.ForPair(p.Definition.Name,result); return; }
+                var answer=dialogs.Choose(new(DesktopText.Get("Remove"),p.Definition.Name+Environment.NewLine+DesktopText.Get("RemoveCloudCopies"),DesktopText.Get("RemoveDownload"),DesktopText.Get("Cancel"),false,DesktopText.Get("RemoveNow")));
+                if(answer==null) return;
+                result=await host.Call("pair.remove",new RemovePair(p.Definition.Id,answer.Value?"download":"now"));
+            }
+            Output=HostOutcomeText.ForPair(p.Definition.Name,result); } });
+        KeepRoots = Command(()=>Roots("keep","ConfirmKeepRoots")); ResetRoots=Command(()=>Roots("first-sync","ConfirmResetRoots"));
+        Exclude=Command(()=>Exclusion(true)); Include=Command(()=>Exclusion(false));
+        Save=Command(()=>SaveDraft()); Discard=Command(()=>Draft=baseline);
+        Live=Bind(async target=>{ if((target as PairInfo??Selected) is {} p && await SelectAsync(p)) Output=HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.update",new PairUpdate(p.Definition.Id,!p.Definition.Enabled))); },_=>true);
+        Sync=Command(async ()=>{ if(Selected is {} p && await ResolveDraft()) Output=await SyncAllCoordinator.Repair(host,p.Definition.Id,p.Definition.Name,text=>Output=text); });
+        Pause=Command(()=>PausePair(true)); Resume=Command(()=>PausePair(false));
+        OpenLocal = Command(() => { if (Selected != null) external.OpenLocalFolder(Selected.Definition.LocalRoot); });
+        CopyLocal = Command(() => { if (Selected != null) external.CopyText(Selected.Definition.LocalRoot); });
+        OpenRemote = Command(() => { if (Selected != null) external.OpenDropboxFolder(DropboxFolderLink.Build(Selected.Definition.RemoteRoot)); });
+        CopyRemote = Command(() => { if (Selected != null) external.CopyText(DropboxFolderLink.Build(Selected.Definition.RemoteRoot)); });
+        SyncAll = Command(async () => { if (await ResolveDraft()) Output = await Massdex.SyncShark.Desktop.ViewModels.SyncAll.SyncAllCoordinator.RepairEnabledPairs(host); });
         Clear = Command(() => Search = ""); Selected = host.Pairs.FirstOrDefault();
     }
     /// <summary>Filters the displayed pairs by name without changing configuration.</summary>
     public string Search
     {
         get => search;
-        set
-        {
-            if (Selected is {} previous && !previous.Name.Contains(value, StringComparison.CurrentCultureIgnoreCase))
-            {
-                Selected = host.Pairs.FirstOrDefault(item => item.Name.Contains(value, StringComparison.CurrentCultureIgnoreCase));
-                if (Selected == previous) { OnPropertyChanged(nameof(Search)); return; }
-            }
-            if (SetProperty(ref search, value))
-            {
-                OnPropertyChanged(nameof(Pairs));
-                if (Selected == null) Selected = Pairs.FirstOrDefault();
-            }
+        set => _ = Filter(value);
+    }
+    private async Task Filter(string value) {
+        var next=host.Pairs.FirstOrDefault(p=>p.Definition.Name.Contains(value,StringComparison.CurrentCultureIgnoreCase));
+        if (selected==null || !selected.Definition.Name.Contains(value,StringComparison.CurrentCultureIgnoreCase)) {
+            if(!await SelectAsync(next)) { OnPropertyChanged(nameof(Search)); return; }
         }
+        if(SetProperty(ref search,value,nameof(Search))) OnPropertyChanged(nameof(Pairs));
+    }
+    internal async Task<bool> SelectAsync(PairInfo? next) {
+        if(next?.Definition.Id!=selected?.Definition.Id) {
+            if(!await ResolveDraft()) { OnPropertyChanged(nameof(Selected)); return false; }
+            selected=next==null?null:host.Pairs.FirstOrDefault(p=>p.Definition.Id==next.Definition.Id);
+            LoadDraft(selected);
+            if(selected!=null&&!Pairs.Contains(selected)) Search="";
+        }
+        OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(EditorTitle)); OnPropertyChanged(nameof(ExcludedPaths));
+        return next?.Definition.Id==selected?.Definition.Id;
     }
     /// <summary>The configured pairs available for display or command targeting.</summary>
-    public IEnumerable<ReleasedPair> Pairs => host.Pairs.Where(p => p.Name.Contains(Search, StringComparison.CurrentCultureIgnoreCase));
+    public IEnumerable<PairInfo> Pairs => host.Pairs.Where(p => p.Definition.Name.Contains(Search, StringComparison.CurrentCultureIgnoreCase));
     /// <summary>The currently selected target for the page's commands.</summary>
-    public ReleasedPair? Selected { get => selected; set { if (selected == value) return; selectPair.Execute(value); } }
+    public PairInfo? Selected { get => selected; set { if (selected != value) _=SelectAsync(value); } }
     /// <summary>Opens a configured pair by host identity, including one outside the current filter.</summary>
-    public void SelectPair(string? id) => Selected = host.Pairs.FirstOrDefault(pair => pair.Id == id);
+    public void SelectPair(string? id) => Selected = host.Pairs.FirstOrDefault(pair => pair.Definition.Id == id);
     /// <summary>The name of the open editor, formatted as a heading.</summary>
-    public string EditorTitle => DesktopText.Format("EditPairFormat", Selected?.Name);
+    public string EditorTitle => DesktopText.Format("EditPairFormat", Selected?.Definition.Name);
     /// <summary>Readable exclusions for the selected pair, without command output.</summary>
-    public IEnumerable<string> ExcludedPaths => Selected?.Exclusions.Select(x => DesktopText.Format("EndpointPathFormat", x.Side, x.Path)) ?? Enumerable.Empty<string>();
+    public IEnumerable<string> ExcludedPaths => Selected?.Definition.Rules.Exclusions.Select(x => DesktopText.Format("EndpointPathFormat", x.Side, x.Path)) ?? Enumerable.Empty<string>();
     /// <summary>Editable ignore rules that have not necessarily been saved.</summary>
     public string Draft { get => draft; set => SetProperty(ref draft,value); }
     /// <summary>The relative path used for the next exclusion or inclusion.</summary>
@@ -131,29 +132,27 @@ public sealed class PairsViewModel : ViewModelBase
     /// <summary>Clears the name filter without changing pair configuration.</summary>
     public AsyncRelayCommand Clear {get;}
     /// <summary>Resolves pending ignore edits and reports whether the requested navigation may proceed.</summary>
-    public bool ResolveDraft()
+    public async Task<bool> ResolveDraft()
     {
         if (Draft == baseline) return true;
         var answer = dialogs.ResolveDraft();
-        if (answer == DraftChoice.Save) return SaveDraft();
+        if (answer == DraftChoice.Save) return await SaveDraft();
         if (answer == DraftChoice.Cancel) return false;
         Draft = baseline; return true;
     }
-    private bool SaveDraft() { if (!Send("ignores set",("--rules",Draft))) return false; return LoadDraft(Selected); }
-    private bool LoadDraft(ReleasedPair? target)
-    {
-        if (target == null) { Draft = baseline = ""; return true; }
-        var reply = host.ForPair("ignores list", target.Id);
-        Output = HostOutcomeText.Display(reply);
-        if (reply.Succeeded) Draft = baseline = target.Rules;
-        return reply.Succeeded;
+    private async Task<bool> SaveDraft() {
+        if(Selected is not {} p) return false;
+        var submitted=Draft;
+        try { var rules=IgnoreRule.Normalize(IgnoreRule.ParseForEdit(submitted)).ToArray();
+            var reply=await host.Call("pair.update",new PairUpdate(p.Definition.Id,Ignores:rules)); Output=HostOutcomeText.ForPair(p.Definition.Name,reply);
+            if(!reply.IsOk()) return false; if(Selected?.Definition.Id!=p.Definition.Id) return false; baseline=string.Join(';',rules.Select(IgnoreRule.Format)); if(Draft!=submitted) return false; Draft=baseline; return true;
+        } catch(InvalidDataException e) { Output=HostOutcomeText.ForPair(p.Definition.Name,e.Message); return false; }
     }
-    private void ConfirmThen(string cmd,string label,params (string,string)[] args)
-    {
-        if (Selected is not {} p || !dialogs.Confirm(new(DesktopText.Get(label), string.Join(Environment.NewLine,DesktopText.Get(label),p.Id,p.Name,p.Local,p.Remote),DesktopText.Get("ConfirmChange"),DesktopText.Get("Cancel"),true))) return;
-        if (Send(cmd,args) && cmd == "pairs remove") { Draft = baseline = ""; Selected = Pairs.FirstOrDefault(); }
-    }
-    private bool Send(string cmd, params (string,string)[] args) { if (Selected == null) return false; var r = host.ForPair(cmd, Selected.Id, args); Output = HostOutcomeText.Display(r); if (r.Succeeded) Refresh(); return r.Succeeded; }
+    private void LoadDraft(PairInfo? target) => Draft=baseline=target==null?"":string.Join(';',target.Definition.Rules.Ignores.Select(IgnoreRule.Format));
+    private bool Confirm(PairInfo p,string label)=>dialogs.Confirm(new(DesktopText.Get(label),string.Join(Environment.NewLine,DesktopText.Get(label),p.Definition.Id,p.Definition.Name,p.Definition.LocalRoot,p.Definition.RemoteRoot),DesktopText.Get("ConfirmChange"),DesktopText.Get("Cancel"),true));
+    private async Task Roots(string choice,string label) { if(Selected is {} p && Confirm(p,label)) Output=HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.acceptRoots",new AcceptRoots(p.Definition.Id,choice))); }
+    private async Task PausePair(bool paused) { if(Selected is {} p) Output=HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.setPaused",new SetPaused(paused,p.Definition.Id))); }
+    private async Task Exclusion(bool excluded) { if(Selected is {} p) { Output=HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.setExclusion",new SetExclusion(p.Definition.Id,Side=="dropbox"?SetExclusion.Remote:"local",PathText,excluded))); Refresh(); } }
     /// <summary>Refreshes the page's displayed values after a command or selection change.</summary>
-    public void Refresh() { OnPropertyChanged(nameof(Pairs)); OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(EditorTitle)); OnPropertyChanged(nameof(ExcludedPaths)); }
+    public void Refresh() { var next=host.Pairs.FirstOrDefault(p=>p.Definition.Id==selected?.Definition.Id)??host.Pairs.FirstOrDefault(); if (!ReferenceEquals(next,selected)) { if(Draft==baseline) LoadDraft(next); if(selected?.Definition.Id!=next?.Definition.Id && Draft!=baseline) return; selected=next; } OnPropertyChanged(nameof(Pairs)); OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(EditorTitle)); OnPropertyChanged(nameof(ExcludedPaths)); }
 }

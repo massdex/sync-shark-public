@@ -33,3 +33,13 @@
 | `pairs root` | `pairs root --pair <id> --choice keep\|first-sync` | Accept the observed roots and choose how to resume. |
 | `retry` | `retry --pair <id> --rel <path>` | Retry the path. |
 | `ignore` | `ignore --pair <id> --rel <path>` | Hide the notice for the path. |
+
+## Local API wire format
+
+Use the existing local, user-scoped named pipe. Verify the host process and its pinned publisher; the host checks the calling process on every new connection. Only explicitly admitted signed client images can attach. Do not treat a busy pipe, refusal, or EOF as an absent host.
+
+A frame starts with one kind byte and a four-byte unsigned little-endian payload length, followed by exactly that many bytes (at most 1 MiB). Kind 5 is a Call; kind 6 is its terminal Result. Bodies are UTF-8 JSON. Send one complete exchange at a time; wait for the terminal before writing another call. Use another checked connection for a blocking watch. Only Repair can emit progress (kind 2, a structured run event or `null` for the quiet interval). Progress does not mean completion.
+
+First send `{"version":1,"method":"host.get","params":{}}`. An `ok` result's `value` contains the instance and available methods; read the startup state before treating empty data as authoritative. Example subsequent call: `{"version":1,"instance":"<observed instance>","method":"pair.setExclusion","params":{"id":"<pair>","side":"local","path":"Folder","excluded":true}}`. Action arguments are exact, case-sensitive fields. Unknown methods and versions are unsupported; a replaced instance is stale. An absent target, not-ready host, choice, partial effect or failure is not success. Ignore extra result fields; never assume an unknown choice is actionable. Losing a terminal after a possible write leaves the outcome unknown: reattach and read current state, **do not replay**.
+
+[Shared contract records](SyncShark.Cli/Shared/Api/) define message bodies; [operations](SyncShark.Core/engine-cli.json) identifies their wire names. Read pages using the returned exclusive `next` until null. Positions in log lines are complete-record byte offsets scoped to that log. Preserve `position` even on an empty filtered page. Changing the target or filter starts a new read. A missing or unreadable log is not an empty successful read. Watches compare the generation from before the visible read and, optionally, the selected log's consumed position; a log-only append does not advance the state generation.

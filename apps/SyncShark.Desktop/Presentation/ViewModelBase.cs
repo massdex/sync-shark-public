@@ -39,7 +39,7 @@ public abstract class ViewModelBase : ObservableObject
     protected AsyncRelayCommand Command<T>(Action<T> action, Func<bool>? allowed = null) =>
         Bind(value => { action((T)value!); return Task.CompletedTask; }, value => value is T && (allowed?.Invoke() ?? true));
 
-    private AsyncRelayCommand Bind(Func<object?, Task> execute, Func<object?, bool> allowed) =>
+    protected AsyncRelayCommand Bind(Func<object?, Task> execute, Func<object?, bool> allowed) =>
         new(execute, allowed, ex => ErrorMessage = ex.Message);
 
     /// <summary>Clears the last error before a new attempt.</summary>

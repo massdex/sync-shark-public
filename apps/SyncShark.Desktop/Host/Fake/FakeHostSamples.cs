@@ -16,8 +16,6 @@ internal static class FakeHostSamples
         var design = new FakePairState(
             "pair-design", "Design assets", "acct-work", "Work account", @"C:\Sample\Studio\Design assets",
             "/Design assets", FirstSyncRule.NewestWins, SyncState.Watching, At(11, 27, 8, 55));
-        design.ChangesWaitingToThisPc = 2;
-        design.ChangesWaitingToDropbox = 1;
         design.StoredExclusions.Add(new("ex-design-scratch", ExclusionSide.ThisPc,
             @"C:\Sample\Studio\Design assets\Scratch", ExclusionKind.Keep));
         design.StoredExclusions.Add(new("ex-design-refs", ExclusionSide.Dropbox,
@@ -39,9 +37,6 @@ internal static class FakeHostSamples
         var team = new FakePairState(
             "pair-team", "Team documents", "acct-work", "Work account", @"C:\Sample\Team documents",
             "/Team documents", FirstSyncRule.NewestWins, SyncState.NeedsAttention, At(11, 26, 17, 40));
-        team.ChangesWaitingToThisPc = 5;
-        team.ChangesWaitingToDropbox = 3;
-        team.WaitsForNoticeDecision = true;
         team.StoredExclusions.Add(new("ex-team-old", ExclusionSide.ThisPc,
             @"C:\Sample\Team documents\Old drafts", ExclusionKind.Removing));
         team.StoredExclusions.Add(new("ex-team-shared", ExclusionSide.Dropbox,

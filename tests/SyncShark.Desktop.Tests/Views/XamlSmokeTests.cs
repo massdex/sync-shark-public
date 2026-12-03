@@ -36,6 +36,7 @@ public sealed class XamlSmokeTests
 
             var main = new MainWindow { DataContext = shell };
             var folderPairs = new PairsView { DataContext = shell.PairsPage };
+            shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel==shell.Runs);
             var runs = new RunsView { DataContext = shell.Runs };
             var detail = new RunDetailView { DataContext = shell.Runs.Detail };
             var add = new AddPairWindow
@@ -74,7 +75,7 @@ public sealed class XamlSmokeTests
             Layout(runs);
             var selector = Assert.Single(FindVisualChildren<ComboBox>(runs));
             shell.Runs.SyncNowCommand.Execute(null);
-            Assert.Equal(FakeHostText.RepairCompleted, shell.Runs.ActionMessage);
+            Assert.Equal(shell.Runs.SelectedPair!.Name+": "+FakeHostText.RepairCompleted, shell.Runs.ActionMessage);
             Assert.Same(shell.Runs.SelectedPair, selector.SelectedItem);
 
             GC.KeepAlive(new object[]
@@ -96,17 +97,17 @@ public sealed class XamlSmokeTests
             main.Show(); shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.PairsPage); main.UpdateLayout();
             var view = FindVisualChildren<PairsView>(main).Single();
             var list = FindVisualChildren<ListBox>(view).First(); var rail = FindVisualChildren<ListBox>(main).First();
-            var search = (TextBox)view.FindName("SearchBox"); var a = shell.PairsPage.Selected!; var b = host.Commands.Pairs.First(row => row.Name == "Team documents");
+            var search = (TextBox)view.FindName("SearchBox"); var a = shell.PairsPage.Selected!; var b = host.Commands.Pairs.First(row => row.Definition.Name == "Team documents");
             shell.PairsPage.Draft = "FileName:unsaved.txt"; var before = host.Commands.Sends;
             shell.PairsPage.Add.Execute(null); Assert.Empty(dialogs.AddPairDialogs);
-            list.SelectedItem = b; Drain(); Assert.Same(a, list.SelectedItem); Assert.Same(a, shell.PairsPage.Selected);
-            search.Text = b.Name; Drain(); Assert.Empty(search.Text); Assert.Contains(a, shell.PairsPage.Pairs);
+            list.SelectedItem = b; Drain(); Assert.Equal(a.Definition.Id,Assert.IsType<PairInfo>(list.SelectedItem).Definition.Id); Assert.Equal(a.Definition.Id,shell.PairsPage.Selected?.Definition.Id);
+            search.Text = b.Definition.Name; Drain(); Assert.Empty(search.Text); Assert.Contains(a, shell.PairsPage.Pairs);
             rail.SelectedItem = shell.Navigation[0]; Drain(); Assert.Same(shell.PairsPage, shell.CurrentViewModel); Assert.Same(shell.SelectedNavigation, rail.SelectedItem);
             main.Close(); Assert.True(main.IsVisible); Assert.Equal("FileName:unsaved.txt", shell.PairsPage.Draft); Assert.Equal(before, host.Commands.Sends);
-            dialogs.DraftAnswer = DraftChoice.Discard; list.SelectedItem = b; Drain(); Assert.Same(b, shell.PairsPage.Selected);
+            dialogs.DraftAnswer = DraftChoice.Discard; list.SelectedItem = b; Drain(); Assert.Equal(b.Definition.Id,shell.PairsPage.Selected?.Definition.Id);
             shell.PairsPage.Draft = "FileName:saved.txt"; shell.PairsPage.Save.Execute(null); Drain();
             list.SelectedItem = a; Drain(); Assert.Same(a, shell.PairsPage.Selected);
-            shell.PairsPage.Selected = b; Drain(); Assert.Same(b, list.SelectedItem); Assert.Equal("FileName:saved.txt", shell.PairsPage.Draft);
+            shell.PairsPage.Selected = b; Drain(); Assert.Equal(b.Definition.Id,Assert.IsType<PairInfo>(list.SelectedItem).Definition.Id); Assert.Equal("FileName:saved.txt", shell.PairsPage.Draft);
         }
         finally { main.Hide(); main.DataContext = null; main.Close(); }
         void Drain() => main.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
@@ -129,7 +130,7 @@ public sealed class XamlSmokeTests
             Assert.True(selector.TranslatePoint(new Point(), page).X >= 0);
             Assert.True(repair.TranslatePoint(new Point(repair.ActualWidth, 0), page).X <= page.ActualWidth);
             selector.SelectedItem = shell.Runs.PairOptions.Single(item => item.PairId == TestHost.TeamPairId);
-            repair.Command.Execute(null); Assert.Equal(host.Commands.Pairs.Single(row => row.Id == TestHost.TeamPairId).Problem, shell.Runs.ActionMessage);
+            repair.Command.Execute(null); var team=host.Commands.Pairs.Single(row=>row.Definition.Id==TestHost.TeamPairId).Definition; Assert.Equal(team.Name+": "+team.LastError,shell.Runs.ActionMessage);
             main.UpdateLayout();
             var label = FindVisualChildren<TextBlock>(selector).First(t => t.Text == shell.Runs.SelectedPair!.Name);
             var presenter = (ContentPresenter)selector.Template.FindName("SelectedContent", selector);
@@ -152,15 +153,13 @@ public sealed class XamlSmokeTests
 
     private static void AssertScrollback(FakeHostClient host)
     {
-        var summary = host.GetRecentRunsAsync(TestHost.DesignPairId, CancellationToken.None)
-            .GetAwaiter().GetResult().Runs.Single(run => run.RunId == "run-design-autosync");
+        var summary = TestHost.DesignAutoSyncSummaryAsync(host).GetAwaiter().GetResult();
         var lines = Enumerable.Range(1, 100)
             .Select(sequence => new RunLine(sequence, "line " + sequence, false))
             .ToArray();
         var proxy = new TestHostProxy(host)
         {
-            LinesHook = (_, _, _) => Task.FromResult(new RunLinesResult(
-                RunLinesStatus.Available, lines, ChangeOutcome.Done, null)),
+            LinesHook = (_, _, _) => Task.FromResult(TestHost.Lines(lines)),
         };
         var viewModel = new RunDetailViewModel(proxy, new SynchronousDispatcher(), summary);
         viewModel.LoadAsync().GetAwaiter().GetResult();

@@ -10,6 +10,7 @@ public interface IDialogService
 
     /// <summary>Asks whether to save the current draft, discard it, or cancel leaving the editor.</summary>
     DraftChoice ResolveDraft();
+    bool? Choose(ConfirmRequest request);
 
     /// <summary>Asks which copy to exclude for this exact pair and path; null means cancel.</summary>
     string? ChooseExclusionSide(string pairId, string path);

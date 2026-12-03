@@ -17,4 +17,5 @@ public enum RunOutcome
 
     /// <summary>The host stopped while the run was going.</summary>
     StoppedByHostStop,
+    Unavailable,
 }

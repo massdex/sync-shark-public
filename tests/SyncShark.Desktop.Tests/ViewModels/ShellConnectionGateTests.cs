@@ -11,6 +11,22 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 /// <summary>R07: one effective connection state gates every surface, including after a prior success.</summary>
 public sealed class ShellConnectionGateTests
 {
+    [Theory]
+    [InlineData("starting")]
+    [InlineData("stopping")]
+    public async Task A_transient_host_can_be_checked_again(string state)
+    {
+        var proxy = new TestHostProxy(TestHost.CreateHost());
+        proxy.StatusHook = _ => Task.FromResult<StatusRead>((new("ok"), new("fixture", ApiWire.Version, [], state, false, null, 0), []));
+        using var shell = Create(proxy);
+        await shell.LoadAsync();
+        Assert.False(shell.IsInteractionEnabled);
+        Assert.True(shell.ShowCheckAgainButton);
+        proxy.StatusHook = null;
+        await shell.CheckAgainCommand.ExecuteAsync();
+        Assert.True(shell.IsInteractionEnabled);
+    }
+
     [Fact]
     public async Task A_startup_refusal_after_a_successful_read_disables_every_surface()
     {

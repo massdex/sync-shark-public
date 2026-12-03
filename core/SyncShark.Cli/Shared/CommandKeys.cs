@@ -15,6 +15,7 @@ public static class CommandKeys
     public const string PairsExclusions = nameof(PairsExclusions);
     public const string IgnoresList = nameof(IgnoresList);
     public const string IgnoresSet = nameof(IgnoresSet);
+    public const string HostWatch = nameof(HostWatch);
     public const string HostStart = nameof(HostStart);
     public const string HostStop = nameof(HostStop);
     public const string Status = nameof(Status);

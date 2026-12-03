@@ -24,12 +24,7 @@ public sealed class RunDetailCompletenessTests
 
         var proxy = new TestHostProxy(host)
         {
-            LinesHook = (_, detail, _) => Task.FromResult(new RunLinesResult(
-                RunLinesStatus.Available,
-                detail == RunLineDetail.Simple
-                    ? lines.Where(line => !line.IsPerFile).ToArray()
-                    : lines.ToArray(), ChangeOutcome.Done,
-                null)),
+            LinesHook = (_, detail, _) => Task.FromResult(TestHost.Lines(lines)),
         };
         var viewModel = new RunDetailViewModel(proxy, new SynchronousDispatcher(), summary);
 
@@ -85,12 +80,7 @@ public sealed class RunDetailCompletenessTests
 
         var proxy = new TestHostProxy(host)
         {
-            LinesHook = (_, detail, _) => Task.FromResult(new RunLinesResult(
-                RunLinesStatus.Available,
-                detail == RunLineDetail.Simple
-                    ? lines.Where(line => !line.IsPerFile).ToArray()
-                    : lines.ToArray(), ChangeOutcome.Done,
-                null)),
+            LinesHook = (_, detail, _) => Task.FromResult(TestHost.Lines(lines)),
         };
         var viewModel = new RunDetailViewModel(proxy, new SynchronousDispatcher(), summary);
 
@@ -113,8 +103,7 @@ public sealed class RunDetailCompletenessTests
             LinesHook = async (_, _, _) =>
             {
                 await gate.Task;
-                return new RunLinesResult(RunLinesStatus.Available,
-                    new[] { new RunLine(1, "summary") }, ChangeOutcome.Done, null);
+                return TestHost.Lines(new[] { new RunLine(1, "summary") });
             },
         };
         var viewModel = new RunDetailViewModel(proxy, new SynchronousDispatcher(), summary);
@@ -136,11 +125,6 @@ public sealed class RunDetailCompletenessTests
     {
         var host = TestHost.CreateHost();
         var summary = await TestHost.DesignAutoSyncSummaryAsync(host);
-        var simple = new[]
-        {
-            new RunLine(1, "summary 1"), new RunLine(4, "summary 4"),
-            new RunLine(5, "summary 5"),
-        };
         var detailed = new[]
         {
             new RunLine(1, "summary 1"), new RunLine(2, "file 2", true),
@@ -154,18 +138,16 @@ public sealed class RunDetailCompletenessTests
             {
                 if (detail == RunLineDetail.Simple)
                 {
-                    return Task.FromResult(new RunLinesResult(RunLinesStatus.Available,
-                        simple, ChangeOutcome.Done, null));
+                    return Task.FromResult(TestHost.Lines(detailed));
                 }
 
                 if (Interlocked.Increment(ref detailedCalls) == 1)
                 {
-                    return Task.FromException<RunLinesResult>(
+                    return Task.FromException<ApiResult>(
                         new System.IO.IOException("detailed read failed"));
                 }
 
-                return Task.FromResult(new RunLinesResult(RunLinesStatus.Available,
-                    detailed, ChangeOutcome.Done, null));
+                return Task.FromResult(TestHost.Lines(detailed));
             },
         };
         var viewModel = new RunDetailViewModel(proxy, new SynchronousDispatcher(), summary);
@@ -177,11 +159,11 @@ public sealed class RunDetailCompletenessTests
         Assert.True(viewModel.RetryLogCommand.CanExecute(null));
         host.EmitLiveLineWithSequence(summary.RunId, 7, "observed while failed");
         Assert.Equal(new long[] { 1, 4, 5 }, viewModel.Lines.Select(row => row.Sequence));
-        proxy.LinesHook = (_, _, _) => Task.FromResult<RunLinesResult>(null!);
+        proxy.LinesHook = (_, _, _) => Task.FromResult<ApiResult>(null!);
         await viewModel.RetryLogCommand.ExecuteAsync();
         Assert.Equal(3, viewModel.Lines.Count);
         Assert.True(viewModel.RetryLogCommand.CanExecute(null));
-        proxy.LinesHook = (_, _, _) => Task.FromResult(new RunLinesResult(RunLinesStatus.Available, detailed, ChangeOutcome.Done, null));
+        proxy.LinesHook = (_, _, _) => Task.FromResult(TestHost.Lines(detailed));
         await viewModel.RetryLogCommand.ExecuteAsync();
 
         Assert.Equal(Enumerable.Range(1, 7).Select(i => (long)i), viewModel.Lines.Select(row => row.Sequence));

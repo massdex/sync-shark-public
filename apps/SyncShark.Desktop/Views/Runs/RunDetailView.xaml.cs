@@ -62,6 +62,7 @@ public partial class RunDetailView : UserControl
         {
             _viewModel.Lines.CollectionChanged += OnLinesChanged;
             _linesSubscribed = true;
+            _viewModel.SetFollowing(_autoScroll);
         }
     }
 
@@ -71,6 +72,7 @@ public partial class RunDetailView : UserControl
         {
             _viewModel.Lines.CollectionChanged -= OnLinesChanged;
             _linesSubscribed = false;
+            _viewModel.SetFollowing(false);
         }
     }
 
@@ -89,7 +91,8 @@ public partial class RunDetailView : UserControl
             return;
         }
 
-        _autoScroll = _scrollViewer.VerticalOffset >= _scrollViewer.ScrollableHeight - 1;
+        var follow = _scrollViewer.VerticalOffset >= _scrollViewer.ScrollableHeight - 1;
+        if (_autoScroll != follow) { _autoScroll=follow; _viewModel?.SetFollowing(follow); }
     }
 
     private static ScrollViewer? FindScrollViewer(DependencyObject parent)

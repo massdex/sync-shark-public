@@ -1,3 +1,4 @@
+using Massdex.SyncShark.Desktop.ViewModels.SyncAll;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Presentation;
@@ -9,26 +10,26 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Home;
 public sealed class HomeViewModel : ViewModelBase
 {
     private readonly IStructuredHost host;
-    private ReleasedPair? selected;
+    private PairInfo? selected;
     private string output = string.Empty;
     /// <summary>Binds Home actions and navigation to the supplied host and page callbacks.</summary>
     public HomeViewModel(IStructuredHost host, Action<string?> openPairs, Action<string?> openRuns, Action<string?> openNotices)
     {
         this.host = host; selected = host.Pairs.FirstOrDefault();
-        Sync = Command(() => Run("repair")); Pause = Command(() => Run("pause")); Resume = Command(() => Run("resume"));
-        SyncAll = Command(() => Output = Massdex.SyncShark.Desktop.ViewModels.SyncAll.SyncAllCoordinator.RepairEnabledPairs(host));
-        PairsPage = Command(() => openPairs(Selected?.Id)); RunsPage = Command(() => openRuns(Selected?.Id)); NoticesPage = Command(() => openNotices(Selected?.Id));
+        Sync = Command(async () => { if(Selected is {} p) Output=await SyncAllCoordinator.Repair(host,p.Definition.Id,p.Definition.Name,text=>Output=text); }); Pause = Command(()=>PausePair(true)); Resume=Command(()=>PausePair(false));
+        SyncAll = Command(async () => Output = await Massdex.SyncShark.Desktop.ViewModels.SyncAll.SyncAllCoordinator.RepairEnabledPairs(host));
+        PairsPage = Command(() => openPairs(Selected?.Definition.Id)); RunsPage = Command(() => openRuns(Selected?.Definition.Id)); NoticesPage = Command(() => openNotices(Selected?.Definition.Id));
     }
     /// <summary>The configured pairs available for display or command targeting.</summary>
-    public IReadOnlyCollection<ReleasedPair> Pairs => host.Pairs;
+    public IReadOnlyCollection<PairInfo> Pairs => host.Pairs;
     /// <summary>The currently selected target for the page's commands.</summary>
-    public ReleasedPair? Selected { get => selected; set { if (SetProperty(ref selected, value)) NotifySelectedFacts(); } }
+    public PairInfo? Selected { get => selected; set { if (SetProperty(ref selected, value)) NotifySelectedFacts(); } }
     /// <summary>The number of non-ignored notices for the selected pair.</summary>
-    public int NoticeCount => Selected?.OpenNoticeCount ?? 0;
+    public long NoticeCount => Selected?.Notices ?? 0;
     /// <summary>Reports the selected pair's known configuration and notice state, not an inferred transfer outcome.</summary>
-    public string PairState => DesktopText.Get(Selected == null ? "NoPairSelected" : NoticeCount > 0 || Selected.Problem != null ? "NeedsAttentionTab" : Selected.Paused ? "Paused" : !Selected.Enabled ? "NotRunningLabel" : "ReadyLabel");
+    public string PairState => DesktopText.Get(Selected == null ? "NoPairSelected" : NoticeCount > 0 || Selected.Definition.LastError != null ? "NeedsAttentionTab" : !Selected.Definition.Enabled ? "NotRunningLabel" : !Selected.Running ? "NotRunningLabel" : "ReadyLabel");
     /// <summary>The selected pair's reported last Repair time, or the no-repair label.</summary>
-    public string LastFinish => DateTimeOffset.TryParse(Selected?.LastRepairFinish, out var end) ? end.ToLocalTime().ToString("g") : DesktopText.Get("NeverRepair");
+    public string LastFinish => Selected?.LastSuccessfulFullEnd?.ToLocalTime().ToString("g") ?? DesktopText.Get("Unavailable");
     /// <summary>The returned command text displayed on this page.</summary>
     public string Output { get => output; private set => SetProperty(ref output, value); }
     /// <summary>Requests a terminal Repair for the selected pair.</summary>
@@ -46,8 +47,8 @@ public sealed class HomeViewModel : ViewModelBase
     /// <summary>Opens the selected pair's notices.</summary>
     public AsyncRelayCommand NoticesPage { get; }
     /// <summary>Refreshes the page's displayed values after a command or selection change.</summary>
-    public void Refresh() { if (Selected == null || !Pairs.Contains(Selected)) Selected = Pairs.FirstOrDefault(); var reply = host.Execute("pairs list"); Output = !reply.Succeeded || Pairs.Count == 0 ? HostOutcomeText.Display(reply) : string.Empty; OnPropertyChanged(nameof(Pairs)); NotifySelectedFacts(); }
+    public void Refresh() { selected=Pairs.FirstOrDefault(p=>p.Definition.Id==selected?.Definition.Id)??Pairs.FirstOrDefault(); OnPropertyChanged(nameof(Selected));  OnPropertyChanged(nameof(Pairs)); NotifySelectedFacts(); }
     private void NotifySelectedFacts() { OnPropertyChanged(nameof(NoticeCount)); OnPropertyChanged(nameof(LastFinish)); OnPropertyChanged(nameof(PairState)); }
-    private void Run(string spelling) { if (Selected is {} p) { Output = HostOutcomeText.Display(host.ForPair(spelling, p.Id)); NotifySelectedFacts(); } }
+    private async Task PausePair(bool paused) { if (Selected is {} p) { Output = HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.setPaused",new SetPaused(paused,p.Definition.Id))); Refresh(); } }
 
 }

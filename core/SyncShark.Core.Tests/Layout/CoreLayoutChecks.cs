@@ -74,7 +74,7 @@ internal static class CoreLayoutChecks
     private static string Module(INamedTypeSymbol type) => type.ContainingNamespace.ToDisplayString() switch
     {
         "SyncShark.Core.Loop" when type.Name is "Repair" or "RepairResult" => "Repair",
-        "SyncShark.Cli.Shared" => "Shared",
+        "SyncShark.Cli.Shared" or "SyncShark.Cli.Shared.Api" => "Shared",
         var ns when ns.StartsWith("SyncShark.", StringComparison.Ordinal) => ns.Split('.')[^1],
         _ => ""
     };
@@ -132,14 +132,14 @@ internal static class CoreLayoutChecks
         if (to == "Contracts") return true;
         if (to == "LocalFeed" && type == "CloudFiles") return (from is "Host" or "Loop" or "Repair" or "Act") && (!member || CloudAccess(from, name));
         if (from == "Host" && file == "Render.cs" && to == "LocalFeed" && type == "LocalStat") return !member || name == "Read";
-        if (to == "Store" && type == "IObservedStore") return (from is "Act" or "Loop" or "Repair" or "LocalFeed" or "RemoteFeed") && (!member || Observed(from, name)) || from == "Host" && (!member || file == "Render.cs" && name is "SubtreeAsync" or "OnlineOnlyListAsync");
+        if (to == "Store" && type == "IObservedStore") return (from is "Act" or "Loop" or "Repair" or "LocalFeed" or "RemoteFeed") && (!member || Observed(from, name)) || from == "Host" && (!member || file is ("Render.cs" or "HostApi.Pages.cs") && name is "SubtreeAsync" or "OnlineOnlyListAsync");
         return from switch
         {
             "Act" => to == "Store" && type is "IBaseStore" or "Recorded" or "RecordKind" || to == "LocalFeed" && type is "LocalStat" or "LocalWalk" or "WalkBatch" or "LocalNative" or "HeldInfo" or "LocalErrors" or "ChangedUnderneathException" or "ItemFailedException" || to == "LocalFeed" && (type == "DriveIdentity" && (!member || name == "ToExtendedWindowsPath") || file == "LocalWrites.cs" && (type, name) is ("DriveIdentity", "Open") or ("DirectoryIdentity", "FileId")),
             "Repair" => to == "Store" && type == "IRepairSession" || to == "LocalFeed" && (type is "LocalWalk" or "WalkBatch" or "LocalStat" || type == "VolumeFeed" && (!member || name == "Head")),
             "Loop" => to is "Repair" or "RemoteFeed" || to == "Decide" && type is "Decider" or "DecideInput" || to == "Act" && type == "Actor" || to == "LocalFeed" && (type == "VolumeFeed" && (!member || name is "AttachAsync" or "Detach" or "CaughtUp" or "Head" or "ReachedAsync") || type is "DriveIdentity" or "DirectoryIdentity" or "ItemFailedException" || type == "LocalErrors" && (!member || name == "RootReadCause")) || to == "Store" && (type is "Db" or "IPairStore" or "DueBatch" or "MoveMatch" or "DirtyKey" or "RecordKind" || type == "IBaseStore" && !member),
             "Import" => to == "Store" && (type == "IBaseStore" && (!member || name == "ImportAsync") || type == "SqlKey" || type == "Sql" && (!member || name == "Get")),
-            "Host" => to is "Dropbox" or "Import" or "Shared" || to == "Loop" && type is "PairLoop" or "PairStatus" or "PairPhase" || to == "Act" && (type == "RecycleBin" && (!member || name == "TrimAsync") || type == "RecycleRefusal" && (!member || (file, name) is ("Commands.cs", "Delete") or ("Render.cs", "BoundHash"))) || to == "LocalFeed" && (type == "VolumeFeed" || type == "DriveIdentity" && (!member || name == "Read") || type == "DirectoryIdentity" && (!member || name is "FileIdHigh" or "FileId" or "VolumeSerialNumber")) || to == "Store" && (type == "Db" && (!member || name is "OpenAsync" or "DisposeAsync" or "Base" or "Pairs" or "Observed") || type is "IPairStore" or "Notice"),
+            "Host" => to is "Dropbox" or "Import" or "Shared" || to == "Loop" && type is "PairLoop" or "PairStatus" or "PairPhase" || to == "Act" && (type == "RecycleBin" && (!member || name == "TrimAsync") || type == "RecycleRefusal" && (!member || (file, name) is ("Commands.cs", "Delete") or ("Render.cs", "BoundHash") or ("HostApi.Pages.cs", "BoundHash"))) || to == "LocalFeed" && (type == "VolumeFeed" || type == "DriveIdentity" && (!member || name == "Read") || type == "DirectoryIdentity" && (!member || name is "FileIdHigh" or "FileId" or "VolumeSerialNumber")) || to == "Store" && (type == "Db" && (!member || name is "OpenAsync" or "DisposeAsync" or "Base" or "Pairs" or "Observed") || type is "IPairStore" or "Notice"),
             "Cli" => to == "Shared", _ => false
         };
     }

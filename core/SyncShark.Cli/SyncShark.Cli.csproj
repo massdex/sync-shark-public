@@ -12,6 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../SyncShark.Core/SyncShark.Core.csproj" />
+    <InternalsVisibleTo Include="SyncShark.Core.Tests" />
     <Using Include="SyncShark.Core.Contracts" />
     <EmbeddedResource Include="../../tools/SyncShark.SignerIdentity.json" LogicalName="SyncShark.SignerIdentity.json" />
   </ItemGroup>

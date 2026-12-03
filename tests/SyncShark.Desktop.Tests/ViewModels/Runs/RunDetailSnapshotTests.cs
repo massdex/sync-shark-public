@@ -10,6 +10,14 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels.Runs;
 public sealed class RunDetailSnapshotTests
 {
     [Fact]
+    public async Task Paused_detail_does_not_append_a_matching_live_event() {
+        var host=TestHost.CreateHost(); var summary=await TestHost.DesignAutoSyncSummaryAsync(host);
+        using var detail=new RunDetailViewModel(host,new SynchronousDispatcher(),summary);
+        await detail.LoadAsync(); detail.SetFollowing(false); var count=detail.Lines.Count;
+        host.EmitLiveLine(summary.RunId,"same log while paused"); Assert.Equal(count,detail.Lines.Count);
+    }
+
+    [Fact]
     public async Task A_live_line_received_during_a_delayed_snapshot_survives_the_merge()
     {
         var host = TestHost.CreateHost();

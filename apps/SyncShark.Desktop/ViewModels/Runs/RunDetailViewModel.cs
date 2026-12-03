@@ -14,16 +14,17 @@ public sealed class RunDetailViewModel : ViewModelBase, IDisposable
     private readonly IUiDispatcher _dispatcher;
     private readonly FreshnessGate _freshness;
     private readonly List<RunLine> _history = [], _pending = [];
-    private RunSummary _summary;
+    private RunRowViewModel _summary;
     private RunLineDetail _detail = RunLineDetail.Simple;
     private bool _isLoading;
     private bool _readFailed;
+    private bool following=true;
     private readonly HashSet<RunLineDetail> _loaded = [];
     /// <summary>Only an explicit closed-log answer replaces the table with a centered message.</summary>
     public bool LinesClosed { get; private set; }
 
     /// <summary>Creates the detail and subscribes to run-marked live lines.</summary>
-    public RunDetailViewModel(IHostClient host, IUiDispatcher dispatcher, RunSummary summary)
+    public RunDetailViewModel(IHostClient host, IUiDispatcher dispatcher, RunRowViewModel summary)
     {
         _host = host;
         _dispatcher = dispatcher;
@@ -42,13 +43,13 @@ public sealed class RunDetailViewModel : ViewModelBase, IDisposable
     /// <summary>The run kind and start.</summary>
     public string HeaderText => DesktopText.Format("RunHeaderFormat",
         RunRowViewModel.RunKindText(_summary.Kind),
-        RunRowViewModel.LocalTime(_summary.StartedAt));
+        _summary.StartText);
 
     /// <summary>The end and outcome.</summary>
     public string EndText => _summary.EndedAt is { } endedAt
         ? DesktopText.Format("EndedFormat",
             RunRowViewModel.LocalTime(endedAt))
-        : DesktopText.Get("StillRunning");
+        : DesktopText.Get(IsRunning ? "StillRunning" : "Unavailable");
 
     /// <summary>How the run ended in words.</summary>
     public string OutcomeText => RunRowViewModel.RunOutcomeText(_summary.Outcome);
@@ -104,7 +105,7 @@ public sealed class RunDetailViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>Updates the run's end and outcome when the observation moves forward.</summary>
-    public void UpdateSummary(RunSummary summary)
+    public void UpdateSummary(RunRowViewModel summary)
     {
         if (!RunStateRules.IsForward(_summary, summary))
         {
@@ -128,9 +129,14 @@ public sealed class RunDetailViewModel : ViewModelBase, IDisposable
     public void Dispose()
     {
         _freshness.Advance();
+        SetFollowing(false);
         _host.LiveLinesReceived -= OnLiveLinesReceived;
     }
 
+    internal void SetFollowing(bool enabled) {
+        following=enabled;
+        if(_host is LiveHost live) live.Follow(live.Detail,enabled && IsRunning && live.Detail.Log==RunId ? e=>{ if(e==null) ShowReadError(DesktopText.Get("RunDetailsUnavailable")); else OnLiveLinesReceived(this,e); } : null);
+    }
     private async Task SetDetailAsync(RunLineDetail detail)
     {
         if (_detail == detail) return;
@@ -143,15 +149,18 @@ public sealed class RunDetailViewModel : ViewModelBase, IDisposable
 
     private void ShowReadError(string reason) { ErrorMessage = reason; ReadFailed = true; }
 
-    private void ApplySnapshot(RunLinesResult result, IEnumerable<RunLine> merged)
+    private void ApplySnapshot(ApiResult result, IEnumerable<RunLine> merged)
     {
-        LinesClosed = result.Status != RunLinesStatus.Available;
+        LinesClosed = !result.IsOk();
         OnPropertyChanged(nameof(LinesClosed));
         if (LinesClosed)
         {
             _loaded.Clear(); _history.Clear(); Lines.Clear(); ReadFailed = false;
-            ErrorMessage = result.Status == RunLinesStatus.Unavailable ? DesktopText.Get("RunDetailsUnavailable") : result.RefusalText ?? DesktopText.Get("SyncSharkRefusedRead");
+            ErrorMessage = result.Status is ApiResult.Missing or ApiResult.Unreadable ? DesktopText.Get("RunDetailsUnavailable") : result.Reason ?? DesktopText.Get("SyncSharkRefusedRead");
             return;
+        }
+        if(_host is LiveHost live && HostOutcomeText.Data<LinePage>(result) is {} page) {
+            live.Detail.Select(RunId,page.Position,page.Items.Count); SetFollowing(following);
         }
         foreach (var line in merged) Remember(line);
         _loaded.Add(_detail);
@@ -169,7 +178,7 @@ public sealed class RunDetailViewModel : ViewModelBase, IDisposable
 
     private void OnLiveLinesReceived(object? sender, LiveLinesEventArgs e)
     {
-        if (e.RunId != RunId) return;
+        if (!following || e.RunId != RunId) return;
         _dispatcher.Invoke(() => {
             if (LinesClosed) return;
             if (IsLoading || !_loaded.Contains(_detail)) { _pending.AddRange(e.Lines); if (!IsLoading && _loaded.Count != 0) ProjectHistory(); return; }

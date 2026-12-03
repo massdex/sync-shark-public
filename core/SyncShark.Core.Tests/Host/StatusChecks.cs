@@ -11,8 +11,6 @@ internal static class StatusChecks
         await using var f = new HostContractChecks.Fixture(); await f.Start(); await f.Call(0, "pause"); var p = await f.Add("A");
         var text = await f.Call(0, "status", "--pair", p.Id); Check.Require(text.Contains("no Repair yet") && text.Contains(p.Id) && text.Contains("open notices: 0"), "Fresh status");
         var now = DateTimeOffset.UnixEpoch;
-        text = await Status.Line(p, now, f.Host.Store!.Pairs, default);
-        Check.Require(text.Contains(now.ToString("O")), "Status did not show the current Repair time");
         var logs = Path.Combine(f.Folder.FullName, ResourceNames.LogsFolder);
         var files = new LogFiles();
         var log = files.Resolve(logs, p.Id, ResourceNames.NewId())!;
@@ -23,15 +21,15 @@ internal static class StatusChecks
         var restarted = new SyncShark.Host.Host(_ => throw new InvalidOperationException());
         restarted.Attach(f.Host.Store, null, f.PathToStore, logs, () => {});
         using (File.Open(log, FileMode.Open, FileAccess.Read, FileShare.None))
-            Check.Require(await restarted.LastRepairEnd(p.Id, default) == null, "Locked history was reported as readable");
+            Check.Require((await restarted.History(p.Id, default)).Success == null, "Locked history was reported as readable");
+        await restarted.Pause(null,true,default); await restarted.StartAsync(default);
         using var output = new StringWriter();
-        Check.Require(await f.Commands.ExecuteAsync(["status", "--pair", p.Id], restarted, output, TextWriter.Null, default) == 0, "Restarted status failed");
+        Check.Require(await FixtureCommand.Run(["status", "--pair", p.Id], new HostApi(restarted,f.Commands), output, TextWriter.Null, default) == 0, "Restarted status failed");
         text = output.ToString();
         Check.Require(text.Contains(now.ToString("O")) && !text.Contains("no Repair yet"), "Status did not show last observed Repair end");
 
-        using var notice = new StringWriter();
-        await Render.Notice(new(p.Id,"item",nameof(TextKey.FailLocalNoSpace),null,1,0),p,f.Host.Store.Observed,notice,default);
-        Check.Require(notice.ToString().Contains("not enough disk space") && !notice.ToString().Contains("paused") && !notice.ToString().Contains("Repair"),
+        var notice = Render.Reason(new(p.Id,"item",nameof(TextKey.FailLocalNoSpace),null,1,0),p);
+        Check.Require(notice.Contains("not enough disk space") && !notice.Contains("paused") && !notice.Contains("Repair"),
             "A historical disk-space notice must not claim that syncing is paused or needs Repair");
         var other = await f.Add("B");
         f.Cloud.DuringDownload = () => throw new System.ComponentModel.Win32Exception(112);

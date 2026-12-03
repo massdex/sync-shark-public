@@ -31,6 +31,10 @@ public sealed class LogFiles : ILogFiles
 
     public async IAsyncEnumerable<(string? Text, bool WellFormed)> ReadAsync(string path, long start, long end, int bufferBytes, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
+        await foreach (var row in Positioned(path,start,end,bufferBytes,ct)) yield return (row.Text,row.WellFormed);
+    }
+    internal async IAsyncEnumerable<(string? Text,bool WellFormed,long Position)> Positioned(string path,long start,long end,int bufferBytes,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) {
         ArgumentOutOfRangeException.ThrowIfNegative(start); ArgumentOutOfRangeException.ThrowIfLessThan(end, start); ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferBytes);
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferBytes, true);
         stream.Position = start; var first = start == 0; var pending = new ArrayBufferWriter<byte>(); var bytes = new byte[bufferBytes];
@@ -40,25 +44,41 @@ public sealed class LogFiles : ILogFiles
                 ct.ThrowIfCancellationRequested(); int nl = Array.IndexOf(bytes,NewLineByte,at,read-at); int stop = nl < 0 ? read : nl;
                 pending.Write(bytes.AsSpan(at, stop-at)); if (nl < 0) break;
                 bool ok = TryDecode(pending.WrittenSpan, first && IsByteOrderMark(pending.WrittenSpan) ? Utf8Preamble.Length : 0, out var text);
-                first = false; pending.Clear(); at = nl+1; yield return (ok ? text : null, ok);
+                first = false; pending.Clear(); at = nl+1; yield return (ok ? text : null, ok,stream.Position-read+at);
             }
         }
-        if (pending.WrittenCount != 0) yield return (null,false);
+        if (pending.WrittenCount != 0) yield return (null,false,stream.Position);
     }
-    internal async Task<(DateTimeOffset? End, bool Complete)> LastRepairEnd(string folder, string pair, int bufferBytes, CancellationToken ct)
-    {
-        DateTimeOffset? last = null; bool complete = true;
-        var stages = LogLine.FieldSeparator + nameof(RunEventKind.Stage) + LogLine.FieldSeparator + nameof(TextKey.StageRepair) + LogLine.FieldSeparator;
+    internal IEnumerable<(string Id,FileInfo File)> Retained(string folder,string pair) {
+        var root = new DirectoryInfo(folder); if (!root.Exists) yield break;
+        var prefix = pair+ResourceNames.LogNameSeparator;
+        foreach (var file in root.EnumerateFiles(prefix+ResourceNames.LogPattern)) {
+            var name = Path.GetFileNameWithoutExtension(file.Name);
+            if (name.StartsWith(prefix,StringComparison.Ordinal) && Guid.TryParseExact(name[prefix.Length..],ResourceNames.IdFormat,out _)) yield return (name[prefix.Length..],file);
+        }
+    }
+    internal async Task<(Api.RepairSpan? Latest,DateTimeOffset? Success,bool Complete)> History(string folder,string pair,int buffer,CancellationToken ct) {
+        Api.RepairSpan? latest = null; DateTimeOffset? success = null; bool complete = true;
         try {
-            foreach (var file in new DirectoryInfo(folder).EnumerateFiles(pair + ResourceNames.LogNameSeparator + ResourceNames.LogPattern)) {
+            foreach (var (id,file) in Retained(folder,pair)) {
+                long from = 0; long? start = null;
                 try {
-                    await foreach (var (line, valid) in ReadAsync(file.FullName, 0, file.Length, bufferBytes, ct))
-                        if (valid && line!.Contains(stages, StringComparison.Ordinal) && RunEvent.TryParseStored(line, out var at, out var item) &&
-                            item.SuccessfulRepairEnd && (last == null || at > last)) last = at;
+                    await foreach (var (line,valid,next) in Positioned(file.FullName,0,file.Length,buffer,ct)) {
+                        if (!valid || !RunEvent.TryParseStored(line,out var at,out var evt)) { complete = false; start = null; }
+                        else if (evt.FullRepair) {
+                            if (evt.Outcome == LogLine.InProgressOutcome) start = from;
+                            if (evt.Outcome == LogLine.EndedOutcome) {
+                                if (start.HasValue && (latest == null || at >= latest.EndTime)) latest = new(id,start.Value,next,at,evt.SuccessfulRepairEnd);
+                                if (evt.SuccessfulRepairEnd && (success == null || at > success)) success = at;
+                                start = null;
+                            }
+                        }
+                        from = next;
+                    }
                 } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { complete = false; }
             }
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { complete = false; }
-        return (last, complete);
+        return (latest,success,complete);
     }
 
     private const byte NewLineByte = (byte)'\n';

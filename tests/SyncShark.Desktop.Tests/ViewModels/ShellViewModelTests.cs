@@ -12,6 +12,23 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 public sealed class ShellViewModelTests
 {
     [Fact]
+    public async Task Status_wakes_read_history_only_for_changed_visible_membership()
+    {
+        var host=TestHost.CreateHost(); var proxy=new TestHostProxy(host);
+        using var shell=new ShellViewModel(proxy,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
+        await shell.LoadAsync(); await shell.RefreshAsync(); Assert.Equal(0,proxy.RecentRunsCalls);
+        shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel==shell.Runs);
+        Assert.Equal(1,proxy.RecentRunsCalls);
+        var status=await host.GetStatusAsync(CancellationToken.None);
+        proxy.StatusHook=_=>Task.FromResult<StatusRead>((status.Reply,status.Host,status.Pairs.Select(p=>p with {Phase="Acting"}).ToArray()));
+        await shell.RefreshAsync(); Assert.Equal(1,proxy.RecentRunsCalls);
+        proxy.StatusHook=_=>Task.FromResult<StatusRead>((status.Reply,status.Host,status.Pairs.Select(p=>p with {Running=!p.Running}).ToArray()));
+        await shell.RefreshAsync(); Assert.Equal(2,proxy.RecentRunsCalls);
+        shell.SelectedNavigation=shell.Navigation[0]; proxy.StatusHook=null;
+        await shell.RefreshAsync(); Assert.Equal(2,proxy.RecentRunsCalls);
+    }
+
+    [Fact]
     public async Task The_first_status_read_fills_both_screens_and_leaves_connecting()
     {
         var (_, shell) = Create();
@@ -103,7 +120,7 @@ public sealed class ShellViewModelTests
         using var shell = new ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
         await shell.LoadAsync(); Assert.Equal(0, host.Commands.Sends); Assert.True(shell.ShowStartButton);
         await shell.StartHostCommand.ExecuteAsync(); Assert.True(host.Commands.Present); Assert.True(shell.IsInteractionEnabled);
-        Assert.Equal(2, host.Commands.Sends);
+        Assert.Equal(0, host.Commands.Sends);
     }
 
     private static (FakeHostClient Host, ShellViewModel Shell) Create()

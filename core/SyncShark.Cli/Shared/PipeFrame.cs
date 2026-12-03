@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Text;
 using System.Text.Unicode;
 
 namespace SyncShark.Cli.Shared;
@@ -7,7 +6,7 @@ namespace SyncShark.Cli.Shared;
 /// <summary>One kind byte and a little-endian payload length. The predecessor protocol caps payloads at one MiB.</summary>
 public static class PipeFrame
 {
-    internal const byte Arguments = 0, Accepted = 1, Output = 2, Error = 3, Exit = 4;
+    internal const byte Output = 2, Call = 5, Result = 6;
     internal const int MaximumPayload = 1024 * 1024;
     internal const int Header = sizeof(byte) + sizeof(uint);
 
@@ -41,9 +40,6 @@ public static class PipeFrame
     {
         if (message.IsEmpty || message.Length - 1 > MaximumPayload) throw new InvalidDataException(nameof(message));
         var payload = message[sizeof(byte)..];
-        if (!(message[0] switch {
-            Arguments => !payload.IsEmpty && Utf8.IsValid(payload), Accepted => payload.IsEmpty,
-            Output or Error => Utf8.IsValid(payload), Exit => payload.Length == sizeof(int), _ => false
-        })) throw new InvalidDataException(nameof(message));
+        if (message[0] is not (Call or Result or Output) || payload.IsEmpty || !Utf8.IsValid(payload)) throw new InvalidDataException(nameof(message));
     }
 }

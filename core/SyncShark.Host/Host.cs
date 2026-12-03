@@ -1,3 +1,4 @@
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Cli.Shared;
 using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
@@ -7,7 +8,7 @@ using SyncShark.Core.Store;
 namespace SyncShark.Host;
 
 /// <summary>Owns the store, shared providers and feeds, and the cancellable membership of each pair.</summary>
-public sealed class Host(Func<PairDef, (IRemoteReader, IRemoteWriter)> providerFor)
+public sealed partial class Host(Func<PairDef, (IRemoteReader, IRemoteWriter)> providerFor)
 {
     private sealed record Member(RunLog Log, CancellationTokenSource Stop, PairLoop Loop, Task Running);
     internal sealed class DiagnosticLog : ILog
@@ -16,14 +17,16 @@ public sealed class Host(Func<PairDef, (IRemoteReader, IRemoteWriter)> providerF
         internal static readonly AsyncLocal<ILog?> PairLog = new();
         public void Line(string text) { if (PairLog.Value is {} log) log.Line(text); else Console.Error.WriteLine(text); }
     }
-    private readonly Dictionary<string, Member> members = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Member> members = new();
     private readonly Dictionary<string, VolumeFeed> feeds = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (IRemoteReader Reader, IRemoteWriter Writer)> accounts = new();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset?> lastRepairs = new(); // Cancel runs for several pairs at once on stop/disconnect
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (SyncShark.Cli.Shared.Api.RepairSpan? Latest,DateTimeOffset? Success,bool Complete)> lastRepairs = new(); // Cancel runs for several pairs at once on stop/disconnect
     private readonly LogFiles files = new();
     private readonly Dictionary<string, SyncRoot> roots = [];
     private volatile IReadOnlyList<PairDef> topology = [];
-    private bool allPaused, started, stopped;
+    internal bool AllPaused => allPaused;
+    internal string StartupState => stopped ? HostInfo.Stopping : Refusal != null ? ApiResult.Refused : started ? HostInfo.Ready : HostInfo.Starting;
+    private volatile bool allPaused, started, stopped;
     internal readonly SemaphoreSlim Gate = new(1);
     internal EngineSettings Settings { get; } = SettingsParser.Load();
     internal Db? Store { get; private set; }
@@ -47,14 +50,14 @@ public sealed class Host(Func<PairDef, (IRemoteReader, IRemoteWriter)> providerF
         await Gate.WaitAsync(ct);
         try { await StartLocked(ct); } finally { Gate.Release(); }
     }
-    internal async Task StartLocked(CancellationToken ct)
+    private async Task StartLocked(CancellationToken ct)
     {
         if (started || stopped || Refusal != null) return;
         var pairs = await List(ct);
         files.Prune(logs, TimeSpan.FromDays(Settings.LogRetentionDays), Settings.Clock.GetUtcNow());
         topology = pairs;
         foreach (var pair in pairs) Launch(pair);
-        started = true;
+        started = true; Changed();
         await RecycleBin.TrimAsync(pairs.Where(p => p.Enabled).Select(p => p.LocalRoot), Settings.Clock, ct);
     }
     private PairLoop Entry(PairDef pair, ILog log)
@@ -66,7 +69,7 @@ public sealed class Host(Func<PairDef, (IRemoteReader, IRemoteWriter)> providerF
         }
         if (!roots.TryGetValue(pair.Id, out var binding)) roots.Add(pair.Id, binding = new(pair, new DiagnosticLog()));
         return binding.Entry = new PairLoop(pair, Store!, feed, () => Provider(pair), Settings, log, Settings.Clock,
-            () => binding.State(SyncRoot.Eligible(pair.Id, SyncRoot.Paths(topology))), binding.SetBound);
+            () => binding.State(SyncRoot.Eligible(pair.Id, SyncRoot.Paths(topology))), binding.SetBound,() => Changed());
     }
     private SyncRoot BindingFor(PairDef pair)
     {
@@ -75,21 +78,29 @@ public sealed class Host(Func<PairDef, (IRemoteReader, IRemoteWriter)> providerF
     }
     private void Launch(PairDef pair, bool repair = false)
     {
-        if (stopped || !pair.Enabled || allPaused || members.ContainsKey(pair.Id)) return;
-        var path = files.Resolve(logs, pair.Id, ResourceNames.NewId()) ?? throw new InvalidDataException(pair.Id);
-        var log = new RunLog(files, path, Settings.LogBufferCharacters);
+        if (stopped || !pair.Enabled || allPaused) return;
+        if (members.TryGetValue(pair.Id,out var previous)) {
+            if (!previous.Running.IsCompleted) return;
+            members.TryRemove(pair.Id,out _); previous.Log.Dispose(); previous.Stop.Dispose();
+        }
+        var run = ResourceNames.NewId();
+        var path = files.Resolve(logs, pair.Id, run) ?? throw new InvalidDataException(pair.Id);
+        var log = new RunLog(files, path, Settings.LogBufferCharacters,run,Changed);
         var stop = new CancellationTokenSource();
         var loop = Entry(pair, log);
         if (repair) loop.RequestRepair();
-        members.Add(pair.Id, new(log, stop, loop, Task.Run(async () => { DiagnosticLog.PairLog.Value = log; await loop.RunAsync(stop.Token); }, stop.Token)));
+        var running = Task.Run(async () => { DiagnosticLog.PairLog.Value = log; await loop.RunAsync(stop.Token); }, stop.Token);
+        members[pair.Id] = new(log,stop,loop,running);
+        Changed();
+        _ = running.ContinueWith(task => { log.End(); lastRepairs.TryRemove(pair.Id,out _); Changed(); },CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
     }
     private async Task Cancel(string id)
     {
-        if (!members.Remove(id, out var member)) return;
+        if (!members.TryRemove(id, out var member)) return;
         try { await member.Stop.CancelAsync(); await member.Running; }
         catch (OperationCanceledException) when (member.Stop.IsCancellationRequested) { }
         finally {
-            if (member.Loop.Status.LastRepairEnd is {} at) lastRepairs[id] = at;
+            lastRepairs.TryRemove(id,out _);
             member.Log.Dispose(); member.Stop.Dispose();
         }
     }
@@ -108,8 +119,7 @@ public sealed class Host(Func<PairDef, (IRemoteReader, IRemoteWriter)> providerF
     internal async Task Add(PairDef pair, CancellationToken ct)
     {
         if (Store == null) { Directory.CreateDirectory(Path.GetDirectoryName(database)!); Store = await Db.OpenAsync(database, ct); }
-        var reader = Provider(pair).Reader;
-        pair = pair with { Roots = await ReadRootsAsync(pair.LocalRoot, pair.RemoteRoot, reader, ct) };
+        if (pair.Roots == null) pair = pair with { Roots = await ReadRoots(pair,ct) };
         await Change(await List(ct), pair, false, false, () => Store.Pairs.AddAsync(pair, ct), ct);
     }
     internal async Task DetachAccount(IReadOnlyList<PairDef> pairs, string connectionId)
@@ -119,18 +129,18 @@ public sealed class Host(Func<PairDef, (IRemoteReader, IRemoteWriter)> providerF
             if (roots.Remove(p.Id, out var root)) root.Disconnect();
         lock (accounts) accounts.Remove(connectionId);
     }
-    internal async Task<string> Remove(string id, string? choice, CancellationToken ct)
+    internal async Task<SyncShark.Cli.Shared.Api.Removal> Remove(string id, string? choice, CancellationToken ct)
     {
-        if (choice == OptionKeys.CancelValue) return Text.Get(TextKey.ResultPairNotRemoved, (TextArg.Pair, id), (TextArg.Reason, choice));
+        if (choice == OptionKeys.CancelValue) return new("cancelled");
         if (choice is not (null or OptionKeys.DownloadValue or OptionKeys.NowValue)) throw new ArgumentException(nameof(choice));
         var before = await List(ct);
         var pair = before.Single(p => p.Id == id);
-        if (choice == null && BoundIfAvailable(pair)) return Text.Get(TextKey.OnlineOnlyRemoveChoices);
+        if (choice == null && BoundIfAvailable(pair)) return new(SyncShark.Cli.Shared.Api.Removal.NeedsChoice,[OptionKeys.DownloadValue,OptionKeys.NowValue,OptionKeys.CancelValue]);
         await Change(before, pair, true, true, () => Store!.Pairs.RemoveAsync(id, ct), ct, now: choice == OptionKeys.NowValue, requireChoice: choice == null);
         lastRepairs.TryRemove(id, out _);
-        return choice is null ? Text.Get(TextKey.ResultPairRemoved, (TextArg.Pair, id)) : Text.Get(TextKey.HumanResultForgotten);
+        return new(choice is null ? "removed" : "forgotten");
     }
-    private static bool BoundIfAvailable(PairDef pair)
+    internal static bool BoundIfAvailable(PairDef pair)
     {
         try { return SyncRoot.Binding(pair) == true; }
         catch (Exception e) when (e is DirectoryNotFoundException or FileNotFoundException) { return false; } // missing root folder or drive
@@ -142,20 +152,13 @@ public sealed class Host(Func<PairDef, (IRemoteReader, IRemoteWriter)> providerF
         if (SyncRoot.Binding(pair) != true) throw new InvalidDataException(Text.Get(TextKey.OnlineOnlyNotEligible));
         BindingFor(pair).Entry.Pin(rel, pinned);
     }
-    internal async Task OnlineOnlyList(PairDef? pair, TextWriter output, CancellationToken ct)
+    internal IRemoteReader RootReader(PairDef pair) => Provider(pair).Reader;
+    internal bool StillBound(PairDef pair,IRemoteReader reader) { lock(accounts) return accounts.TryGetValue(pair.ConnectionId,out var p) && ReferenceEquals(reader,p.Reader); }
+    internal Task<RootIds> ReadRoots(PairDef pair,CancellationToken ct) => ReadRootsAsync(pair.LocalRoot,pair.RemoteRoot,Provider(pair).Reader,ct);
+    internal async Task Root(PairDef pair, bool keep, RootIds ids, CancellationToken ct)
     {
-        foreach (var p in pair == null ? await List(ct) : new[] { pair })
-            if (BoundIfAvailable(p)) await Render.OnlineOnly(p, !members.ContainsKey(p.Id), Store!.Observed, output, ct);
-    }
-    internal async Task Root(PairDef pair, bool keep, CancellationToken ct)
-    {
-        var ids = await ReadRootsAsync(pair.LocalRoot, pair.RemoteRoot, Provider(pair).Reader, ct);
         var updated = pair with { Roots = ids, FirstSyncDone = keep && pair.FirstSyncDone, LastError = null };
-        await Change(await List(ct), updated, false, !keep || pair.Roots != ids, async () => {
-            if (!keep) await Store!.Pairs.ResetForFirstSyncAsync(pair.Id, ct);
-            await Store!.Pairs.SetRootsAsync(pair.Id, ids, ct);
-            await Store.Pairs.SetPairErrorAsync(pair.Id, null, ct);
-        }, ct, repair: keep);
+        await Change(await List(ct), updated, false, !keep || pair.Roots != ids, () => Store!.Pairs.AcceptRootsAsync(pair.Id, ids, keep, ct), ct, repair: keep);
     }
 
     // Drain the old sessions first; keep every registration until every required physical walk has succeeded.
@@ -193,6 +196,11 @@ public sealed class Host(Func<PairDef, (IRemoteReader, IRemoteWriter)> providerF
                 Launch(p, committed && repair && p.Id == target.Id);
         }
     }
+    internal Task Exclusion(PairDef pair, Side side, string path, bool excluded, CancellationToken ct) {
+        var rules = pair.Rules.Exclusions.Where(e => e.Side != side || !PathNames.Same(e.Path,path));
+        if (excluded) rules = rules.Append(new(side,path));
+        return Rules(pair,pair.Rules with { Exclusions = rules.ToArray() },PathNames.Key(path),ct);
+    }
     internal Task Rules(PairDef pair, PairRules rules, string range, CancellationToken ct) =>
         members.GetValueOrDefault(pair.Id)?.Loop is {} loop ? loop.UpdateRulesAsync(rules, range, ct) : Store!.Pairs.SetRulesAsync(pair.Id, rules, ct);
     internal async Task Pause(string? id, bool pause, CancellationToken ct)
@@ -202,21 +210,22 @@ public sealed class Host(Func<PairDef, (IRemoteReader, IRemoteWriter)> providerF
             if (pause) await Cancel(pair.Id); else Launch(pair);
         }
     }
-    internal PairStatus? Progress(string id) => members.GetValueOrDefault(id)?.Loop?.Status;
-    internal async Task<DateTimeOffset?> LastRepairEnd(string id, CancellationToken ct)
-    {
-        if (Progress(id)?.LastRepairEnd is {} live) return live;
-        if (lastRepairs.TryGetValue(id, out var end)) return end;
-        var history = await files.LastRepairEnd(logs, id, Settings.LogReadBufferBytes, ct);
-        if (history.Complete) lastRepairs[id] = history.End;
-        return history.End;
+    internal PairStatus? Progress(string id) => members.TryGetValue(id,out var m) && !m.Running.IsCompleted ? m.Loop.Status : null;
+    internal async Task<(SyncShark.Cli.Shared.Api.RepairSpan? Latest,DateTimeOffset? Success,bool Complete)> History(string id,CancellationToken ct) {
+        if (!lastRepairs.TryGetValue(id,out var prior)) {
+            prior = await files.History(logs,id,Settings.LogReadBufferBytes,ct);
+            if (prior.Complete) lastRepairs.TryAdd(id,prior);
+        }
+        var live = CurrentLog(id)?.Snapshot.Last;
+        if (live != null && (prior.Latest == null || live.EndTime >= prior.Latest.EndTime)) prior.Latest = live;
+        if (Progress(id)?.LastRepairEnd is {} at && (prior.Success == null || at>prior.Success)) prior.Success = at;
+        return prior;
     }
-    internal Task<int> Repair(PairDef pair, bool showFiles, TextWriter output, CancellationToken ct)
-    {
-        var member = members.GetValueOrDefault(pair.Id);
-        if (!pair.Enabled || member?.Loop is not {} loop || member.Running.IsCompleted)
-            throw new InvalidDataException(pair.LastError ?? Text.Get(TextKey.PairDisabled, (TextArg.Pair, pair.Id)));
-        return new LiveOutput().WaitAsync(member.Log, () => loop.RequestRepair(), showFiles, output, Settings, member.Stop.Token, ct);
+    private Member Active(PairDef pair) => pair.Enabled && members.TryGetValue(pair.Id,out var member) && !member.Running.IsCompleted ? member :
+        throw new InvalidDataException(pair.LastError ?? Text.Get(TextKey.PairDisabled,(TextArg.Pair,pair.Id)));
+    internal Task<RunEvent?> Follow(PairDef pair,bool showFiles,Func<RunEvent?,Task> progress,CancellationToken ct) {
+        var member = Active(pair);
+        return new LiveOutput().FollowAsync(member.Log,() => member.Loop.RequestRepair(),showFiles,progress,Settings,member.Log.Ended,ct);
     }
     internal async Task<bool> Retry(string id, string rel, CancellationToken ct)
     {
@@ -229,7 +238,7 @@ public sealed class Host(Func<PairDef, (IRemoteReader, IRemoteWriter)> providerF
         await Gate.WaitAsync(ct);
         try {
             if (stopped) return;
-            stopped = true;
+            stopped = true; Changed();
             try { await Task.WhenAll(members.Keys.ToArray().Select(Cancel)); }
             finally { try { foreach (var root in roots.Values) root.Disconnect();
                     await Task.WhenAll(feeds.Values.Select(f => f.DisposeAsync().AsTask())); }

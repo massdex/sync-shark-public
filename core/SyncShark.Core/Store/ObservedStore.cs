@@ -109,8 +109,8 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         return Task.FromResult(pin is long value ? (bool?)(value != 0) : null);
     }
 
-    public IAsyncEnumerable<ItemRow> OnlineOnlyListAsync(string pairId, CancellationToken ct) =>
-        db.Stream(SqlKey.OnlineOnlyList, StoreConnection.Row, [("p", pairId)], ct);
+    public IAsyncEnumerable<ItemRow> OnlineOnlyListAsync(string pairId, CancellationToken ct, string after = "") =>
+        db.Stream(SqlKey.OnlineOnlyList, StoreConnection.Row, [("p", pairId),("after",after)], ct);
 
     public Task ApplyLocalAsync(string pairId, IReadOnlyList<LocalSeen> seen, JournalPosition? cursor, CancellationToken ct, IReadOnlyList<(string Key, bool IsFolder)>? skipped = null) => db.Write(c =>
     {
@@ -200,7 +200,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         return Task.FromResult(c.Scalar(SqlKey.CursorRemote, ("p", pairId)) as string);
     }
 
-    public IAsyncEnumerable<ItemRow> SubtreeAsync(string pairId, string key, CancellationToken ct) => db.Stream(SqlKey.Subtree, StoreConnection.Row, [("p", pairId), ("k", key)], ct);
+    public IAsyncEnumerable<ItemRow> SubtreeAsync(string pairId, string key, CancellationToken ct, string after = "") => db.Stream(SqlKey.Subtree, StoreConnection.Row, [("p", pairId), ("k", key),("after",after)], ct);
     public Task<long?> NextDueAsync(string pairId, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

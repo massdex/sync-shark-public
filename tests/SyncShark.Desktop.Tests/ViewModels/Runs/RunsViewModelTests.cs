@@ -9,6 +9,20 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels.Runs;
 /// <summary>The Runs screen: recent runs, both line views, the unavailable answer, Sync Now and reachability.</summary>
 public sealed class RunsViewModelTests
 {
+    [Theory]
+    [InlineData(false, "Unavailable")]
+    [InlineData(true, "NoRecentRuns")]
+    public async Task Empty_history_depends_on_the_hosts_completeness_fact(bool readable,string textKey)
+    {
+        var host=TestHost.CreateHost();
+        var status=await host.GetStatusAsync(CancellationToken.None);
+        status.Pairs=[status.Pairs.First() with { HistoryReadable=readable, RunningFull=null, LastEndedFull=null }];
+        var proxy=new TestHostProxy(host) { RecentRunsHook=(_,_)=>Task.FromResult(new ApiResult("ok",new Page<RunInfo>([],null))) };
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host);
+        await vm.ApplyPairsAsync(status.Pairs,true,true);
+        Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get(textKey),vm.RunsEmptyState);
+    }
+
     [Fact]
     public async Task Status_populates_the_pair_filter_runs_and_the_selected_runs_lines()
     {
@@ -40,7 +54,7 @@ public sealed class RunsViewModelTests
     {
         var viewModel = await CreateAsync();
         viewModel.SelectPair(TestHost.TeamPairId);
-        var repair = viewModel.Runs.Single(run => run.RunId == "run-team-repair");
+        var repair = viewModel.Runs.Single(run => run.Kind == RunKind.Repair);
 
         viewModel.SelectedRun = repair;
         await viewModel.Detail!.LoadAsync();
@@ -58,9 +72,10 @@ public sealed class RunsViewModelTests
 
         viewModel.SyncNowCommand.Execute(null);
 
-        Assert.Equal(ReleasedCommandHost.Sample().Pairs.Single(p => p.Id == TestHost.TeamPairId).Problem, viewModel.ActionMessage);
+        var team=ReleasedCommandHost.Sample().Pairs.Single(p => p.Definition.Id == TestHost.TeamPairId).Definition;
+        Assert.Equal(team.Name+": "+team.LastError, viewModel.ActionMessage);
         viewModel.SelectPair(TestHost.DesignPairId);
-        Assert.False(viewModel.HasActionMessage);
+        Assert.Equal(team.Name+": "+team.LastError,viewModel.ActionMessage);
     }
 
     [Fact]
@@ -83,14 +98,14 @@ public sealed class RunsViewModelTests
         var status = await TestHost.ReadStatusAsync(host);
         var proxy = new TestHostProxy(host);
         var viewModel = new RunsViewModel(proxy, new SynchronousDispatcher(), ReleasedCommandHost.Sample());
-        await viewModel.ApplyStatusAsync(status, false, true);
+        await viewModel.ApplyPairsAsync(status.Pairs,true,true);
         viewModel.SyncNowCommand.Execute(null);
-        proxy.RecentRunsHook = (_, _) => Task.FromResult(new RecentRunsResult(
-            ChangeOutcome.Refused, Array.Empty<RunSummary>(), "recent refused"));
+        proxy.RecentRunsHook = (_, _) => Task.FromResult(new ApiResult(
+            "refused", null, "recent refused"));
 
-        await viewModel.ApplyStatusAsync(status, false, true);
+        await viewModel.ApplyPairsAsync(status.Pairs,true,true);
 
-        Assert.Contains("recent refused", viewModel.ActionMessage);
+        Assert.Contains("recent refused", viewModel.ErrorMessage);
         Assert.Empty(viewModel.Runs);
     }
 
@@ -101,15 +116,15 @@ public sealed class RunsViewModelTests
         var status = await TestHost.ReadStatusAsync(host);
         var proxy = new TestHostProxy(host);
         var viewModel = new RunsViewModel(proxy, new SynchronousDispatcher(), ReleasedCommandHost.Sample());
-        await viewModel.ApplyStatusAsync(status, false, true);
+        await viewModel.ApplyPairsAsync(status.Pairs,true,true);
         viewModel.SyncNowCommand.Execute(null);
-        Assert.Equal(FakeHostText.RepairCompleted, viewModel.ActionMessage);
-        proxy.RecentRunsHook = (_, _) => Task.FromException<RecentRunsResult>(
+        Assert.Equal(viewModel.SelectedPair!.Name+": "+FakeHostText.RepairCompleted, viewModel.ActionMessage);
+        proxy.RecentRunsHook = (_, _) => Task.FromException<ApiResult>(
             new InvalidOperationException("recent read failed"));
 
-        await viewModel.ApplyStatusAsync(status, false, true);
+        await viewModel.ApplyPairsAsync(status.Pairs,true,true);
 
-        Assert.Contains("recent read failed", viewModel.ActionMessage);
+        Assert.Contains("recent read failed", viewModel.ErrorMessage);
         Assert.Empty(viewModel.Runs);
     }
 
@@ -120,14 +135,16 @@ public sealed class RunsViewModelTests
         var status = await TestHost.ReadStatusAsync(host);
         var proxy = new TestHostProxy(host)
         {
-            RecentRunsHook = (_, _) => Task.FromException<RecentRunsResult>(
+            RecentRunsHook = (_, _) => Task.FromException<ApiResult>(
                 new InvalidOperationException("recent read failed")),
         };
         var viewModel = new RunsViewModel(proxy, new SynchronousDispatcher(), ReleasedCommandHost.Sample());
 
-        await viewModel.ApplyStatusAsync(status, false, true);
+        await viewModel.ApplyPairsAsync(status.Pairs,true,true);
 
-        Assert.Contains("recent read failed", viewModel.ActionMessage);
+        viewModel.SyncNowCommand.Execute(null);
+        Assert.Equal(viewModel.SelectedPair!.Name+": "+FakeHostText.RepairCompleted, viewModel.ActionMessage);
+        Assert.Contains("recent read failed", viewModel.ErrorMessage);
     }
 
 
@@ -135,7 +152,7 @@ public sealed class RunsViewModelTests
     {
         host ??= TestHost.CreateHost();
         var viewModel = new RunsViewModel(host, new SynchronousDispatcher(), ReleasedCommandHost.Sample());
-        var statusForApply = await TestHost.ReadStatusAsync(host); viewModel.ApplyStatus(statusForApply, false, TestHost.Usable(statusForApply));
+        var statusForApply = await TestHost.ReadStatusAsync(host); await viewModel.ApplyPairsAsync(statusForApply.Pairs, TestHost.Usable(statusForApply));
         return viewModel;
     }
 }

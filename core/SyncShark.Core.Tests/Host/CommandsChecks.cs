@@ -77,6 +77,12 @@ internal static class CommandsChecks
         await f.Call(0, "accounts", "disconnect", "--account", id);
         Check.Require(connections.Read(root).SequenceEqual([other]) && !f.Commands.Verified.ContainsKey(id) && credentials.ReadOwn(id) == null &&
             credentials.ReadLegacy() == null && credentials.ReadOwn(other) != null, "Disconnect failed to isolate membership, identity or credentials");
+        // A file cannot be used as the parent folder of the connection list.
+        var blocked = Path.Combine(root,"blocked"); await File.WriteAllTextAsync(blocked,"");
+        var result = await new SyncShark.Host.Commands(blocked,DropboxProviderChecks.BoundApi(http,TimeProvider.System),credentials,browser.Open).Connect(f.Host,default);
+        await browser.Receipt!;
+        Check.Require(result.Status == "partial" && result.Value is SyncShark.Cli.Shared.Api.AccountId saved && saved.Id == id && credentials.ReadOwn(id) != null,
+            "Saved grant and failed membership publication were not distinguished");
         Check.Require(!File.Exists(f.PathToStore), "Account commands created a pair database");
     }
 }

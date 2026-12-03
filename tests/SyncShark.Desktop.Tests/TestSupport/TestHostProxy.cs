@@ -28,15 +28,15 @@ public sealed class TestHostProxy : IHostClient
     public Func<CancellationToken, Task<HostStartResult>>? StartHook { get; set; }
 
     /// <summary>Optional status hook.</summary>
-    public Func<CancellationToken, Task<HostStatusResult>>? StatusHook { get; set; }
+    public Func<CancellationToken, Task<StatusRead>>? StatusHook { get; set; }
 
     /// <summary>Optional recent-runs hook.</summary>
-    public Func<string, CancellationToken, Task<RecentRunsResult>>? RecentRunsHook { get; set; }
+    public Func<string, CancellationToken, Task<ApiResult>>? RecentRunsHook { get; set; }
 
 
 
     /// <summary>Optional run-lines hook for the complete selected detail.</summary>
-    public Func<string, RunLineDetail, CancellationToken, Task<RunLinesResult>>? LinesHook { get; set; }
+    public Func<string, RunLineDetail, CancellationToken, Task<ApiResult>>? LinesHook { get; set; }
 
 
 
@@ -56,7 +56,7 @@ public sealed class TestHostProxy : IHostClient
     }
 
     /// <inheritdoc />
-    public Task<HostStatusResult> GetStatusAsync(CancellationToken cancellationToken)
+    public Task<StatusRead> GetStatusAsync(CancellationToken cancellationToken)
     {
         return StatusHook is not null
             ? StatusHook(cancellationToken)
@@ -71,7 +71,7 @@ public sealed class TestHostProxy : IHostClient
 
 
     /// <inheritdoc />
-    public Task<RecentRunsResult> GetRecentRunsAsync(string pairId, CancellationToken cancellationToken)
+    public Task<ApiResult> GetRecentRunsAsync(string pairId, CancellationToken cancellationToken)
     {
         RecentRunsCalls++;
         return RecentRunsHook is not null
@@ -81,7 +81,7 @@ public sealed class TestHostProxy : IHostClient
 
 
     /// <inheritdoc />
-    public Task<RunLinesResult> GetRunLinesAsync(string runId, RunLineDetail detail,
+    public Task<ApiResult> GetRunLinesAsync(string runId, RunLineDetail detail,
         CancellationToken cancellationToken)
     {
         return LinesHook is not null

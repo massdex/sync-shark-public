@@ -12,6 +12,6 @@ public static class RunStateRules
     public static bool IsTerminal(RunOutcome outcome) => outcome != RunOutcome.Running;
 
     /// <summary>Only a running fixture may advance for the same identity.</summary>
-    public static bool IsForward(RunSummary? current, RunSummary candidate) =>
+    public static bool IsForward(RunRowViewModel? current, RunRowViewModel candidate) =>
         current == null || current.RunId != candidate.RunId || !IsTerminal(current.Outcome);
 }

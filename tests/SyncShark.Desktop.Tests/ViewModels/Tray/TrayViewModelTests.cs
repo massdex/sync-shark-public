@@ -34,6 +34,7 @@ public sealed class TrayViewModelTests
         var team = viewModel.Pairs.Single(pair => pair.PairId == TestHost.TeamPairId);
         Assert.Contains("Last Repair finished", design.LastRepairLine);
         Assert.Contains("Last Repair finished", team.LastRepairLine);
+        Assert.Equal(DesktopText.Get("Unavailable"), new TrayPairItem(team.Status with { Notices = null }).NoticeText);
     }
 
     [Fact]

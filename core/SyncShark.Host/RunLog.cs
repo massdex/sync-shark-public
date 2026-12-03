@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
 
 namespace SyncShark.Host;
 
@@ -13,11 +14,19 @@ public sealed class RunLog : ILog, IDisposable
     private readonly int bufferCharacters;
     private TextWriter? writer;
     private Action<RunEvent, long>? watchers;
+    private readonly CancellationTokenSource ended = new();
+    internal CancellationToken Ended => ended.Token;
+    internal void End() { lock (gate) if (!disposed) ended.Cancel(); }
+    private readonly Action<bool>? publish;
+    internal string Id { get; }
+    private RepairSpan? full,last;
+    internal (long Position,bool Available,RepairSpan? Full,RepairSpan? Last) Snapshot { get { lock(gate) return (offset,writer != null,full,last); } }
     private long offset;
     private bool partial, disposed;
 
-    public RunLog(ILogFiles files, string path, int bufferCharacters)
+    public RunLog(ILogFiles files, string path, int bufferCharacters,string id = "",Action<bool>? publish = null)
     {
+        Id = id; this.publish = publish;
         Files = files; Path = path; this.bufferCharacters = bufferCharacters;
         try {
             writer = files.Open(path, bufferCharacters);
@@ -31,12 +40,15 @@ public sealed class RunLog : ILog, IDisposable
     {
         lock (gate) {
             if (disposed) return;
+            var before = offset; var recordStart = before; var available = writer != null; var at = DateTimeOffset.UtcNow;
             try {
                 writer ??= Files.Open(Path, bufferCharacters);
-                var record = DateTimeOffset.UtcNow.ToString(LogLine.TimestampFormat, CultureInfo.InvariantCulture) + LogLine.FieldSeparator + text;
+                var record = at.ToString(LogLine.TimestampFormat, CultureInfo.InvariantCulture) + LogLine.FieldSeparator + text;
                 if (partial && (writer is not StreamWriter reopened || reopened.BaseStream.Position != offset)) {
                     // Extra columns make even a torn final field unreadable as a complete event.
-                    record = new string(LogLine.FieldSeparator, LogLine.RecordFieldCount) + writer.NewLine + record;
+                    var separator = new string(LogLine.FieldSeparator, LogLine.RecordFieldCount) + writer.NewLine;
+                    recordStart = writer is StreamWriter streamAt ? streamAt.BaseStream.Position + Encoding.UTF8.GetByteCount(separator) : before;
+                    record = separator + record;
                 }
                 writer.WriteLine(record);
                 writer.Flush();
@@ -47,7 +59,14 @@ public sealed class RunLog : ILog, IDisposable
                 if (writer != null) { partial = true; CloseWriter(); }
             }
             // Repair completion is an engine event even if the file never opened or the flush failed.
-            watchers?.Invoke(RunEvent.Parse(text), offset);
+            if (watchers != null || publish != null) {
+                var item = RunEvent.Parse(text);
+                bool marker = item.FullRepair && item.Outcome is LogLine.InProgressOutcome or LogLine.EndedOutcome;
+                if (marker && item.Outcome == LogLine.InProgressOutcome) full = before < offset ? new(Id,recordStart) : null;
+                else if (marker) { if (full != null && before < offset) last = full with { End = offset,EndTime = at,Successful = item.SuccessfulRepairEnd }; full = null; }
+                watchers?.Invoke(item,offset);
+                if (marker || before != offset || available != (writer != null)) publish?.Invoke(marker);
+            }
         }
     }
 
@@ -69,6 +88,7 @@ public sealed class RunLog : ILog, IDisposable
     {
         lock (gate) {
             if (disposed) return;
+            ended.Cancel(); ended.Dispose();
             disposed = true; watchers = null;
             CloseWriter();
         }

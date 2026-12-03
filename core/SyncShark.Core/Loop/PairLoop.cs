@@ -9,12 +9,13 @@ namespace SyncShark.Core.Loop;
 // One pair owns observation, wakeups and the ordered turn that records its results.
 public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemoteReader, IRemoteWriter)> provider,
     EngineSettings settings, ILog log, TimeProvider clock, Func<(bool Eligible, bool? Binding)>? rootState = null,
-    Func<bool, CancellationToken, Task>? setBound = null)
+    Func<bool, CancellationToken, Task>? setBound = null, Action? statusChanged = null)
 {
     private readonly Channel<bool> wake = Channel.CreateBounded<bool>(1);
     private PairDef current = pair;
     private volatile PathScope scope = new(pair, new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType);
     private volatile PairStatus status = new(pair.Id, PairPhase.Observing, 0, 0, null);
+    private PairStatus Published { set { if (value != status) { status = value; statusChanged?.Invoke(); } } }
     private string? repair;
     private volatile Func<bool>? journalDiskFull;
     public PairStatus Status
@@ -74,7 +75,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
             Task? feed = null;
             try
             {
-                if (status.Phase != PairPhase.DiskFull) status = status with { Phase = PairPhase.Observing };
+                if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Observing };
                 var (eligible, binding) = rootState?.Invoke() ?? (false, (bool?)null);
                 if (eligible && binding == false)
                 {
@@ -109,7 +110,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
                 var full = InsufficientSpaceException.IsDiskFull(e);
-                status = status with { Phase = full ? PairPhase.DiskFull : PairPhase.Observing };
+                Published = status with { Phase = full ? PairPhase.DiskFull : PairPhase.Observing };
                 if (!full && e is (ListingCursorResetException or FileNotFoundException)) RequestRepair(); // A vanished listing path is settled by a full Repair, which checks the root first.
                 log.Line(LogLine.Of("Wait", nameof(PairLoop), current.LocalRoot, e.Message, nameof(Outcome.Transient)));
                 failures++;
@@ -124,13 +125,13 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
     }
     private async Task<RepairResult> RequestedRepair(string range,IRemoteReader reader,bool owned,CancellationToken ct)
     {
-        status = status with { Phase = PairPhase.Repairing };
+        Published = status with { Phase = PairPhase.Repairing };
         try
         {
             if (!current.FirstSyncDone) await db.Pairs.BeginFirstSyncAsync(current.Id,ct);
             var result = await Repair.RunAsync(current,scope,volume,db.Observed,reader,!current.FirstSyncDone,range.Length == 0 ? null : range,log,ct,owned);
             if (!result.LocalComplete || !result.RemoteComplete) throw new IOException(result.LocalComplete ? nameof(TextKey.ReadDropboxFailed) : nameof(TextKey.ReadLocalFailed));
-            status = status with { LastRepairEnd = clock.GetUtcNow(), Phase = PairPhase.Observing };
+            Published = status with { LastRepairEnd = range.Length == 0 ? clock.GetUtcNow() : status.LastRepairEnd, Phase = PairPhase.Observing };
             return result;
         }
         catch { RequestRepair(range); throw; }
@@ -159,9 +160,9 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
             if (batch.Rows.Count != 0)
             {
                 var acting = status with { Phase = PairPhase.Acting, Dirty = batch.Rows.Count };
-                if (status.Phase != PairPhase.DiskFull) status = acting;
+                if (status.Phase != PairPhase.DiskFull) Published = acting;
                 var (refreshHead, held) = await Turn(ActorFor((reader, writer), session.Cancel), batch, reader, remote, caught, owned, now, sessionToken);
-                status = acting;
+                Published = acting;
                 if (held) { using var wait = CancellationTokenSource.CreateLinkedTokenSource(sessionToken); await Task.WhenAny(volume.ReachedAsync(current.Id, head), feed, wake.Reader.WaitToReadAsync(wait.Token).AsTask()); wait.Cancel(); wake.Reader.TryRead(out _); } // Wait for the feed to arrive, not for a timer.
                 if (refreshHead) head = volume.Head(); // A replacement or moved subtree can look absent until its journal page completes.
                 continue;
@@ -176,7 +177,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
         {
             await db.Pairs.FinishFirstSyncAsync(current.Id, ct); current = current with { FirstSyncDone = true };
         }
-        onIdle(); status = status with { Phase = PairPhase.Idle, Dirty = 0 };
+        onIdle(); Published = status with { Phase = PairPhase.Idle, Dirty = 0 };
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
         var signal = wake.Reader.WaitToReadAsync(idle.Token).AsTask();
         if (due is long ms && ms != long.MaxValue)

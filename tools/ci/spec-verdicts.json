@@ -336,14 +336,14 @@
         "core/SyncShark.Host/HostServer.cs",
         "magic-tunables",
         "HostServer",
-        "static DispatchAsync(Stream,Func<string[], TextWriter, TextWriter, CancellationToken, Task<int>>,CancellationToken)"
+        "static DispatchAsync(Stream,Func<string[], TextWriter, TextWriter, CancellationToken, Task<int>>,CancellationToken,HostApi?)"
       ],
       "hash": "8667e677cf90~d5ba937b1b8a~6d3d8e82da9f~b75d85d18317~57f6c24ca430~7372",
       "size": 1,
       "members": [],
       "verdict": "FALSE-POSITIVE",
       "occurrence": 0,
-      "use": "ecc2375e0f3c~f8056104ec31~76879e45d2e9~4550c99f2a6f~acf9c6712670~8476",
+      "use": "09726eb9c1b6~f0c8cec21cc7~6643cf74b9e7~bcdea4a292f8~e662a13fe6c3~14d8",
       "reason": "Initial count 1 makes the gate a mutex that serialises the output and error frames on one pipe; not a concurrency tunable."
     },
     {
@@ -351,14 +351,14 @@
         "core/SyncShark.Host/LiveOutput.cs",
         "magic-tunables",
         "LiveOutput",
-        "WaitAsync(RunLog,Action,bool,TextWriter,EngineSettings,CancellationToken,CancellationToken)"
+        "FollowAsync(RunLog,Action,bool,Func<RunEvent?, Task>,EngineSettings,CancellationToken,CancellationToken)"
       ],
       "hash": "2d86f38246a9~926acf578567~beeb88795a0f~97a681d43df1~112f6e4db355~62cb",
       "size": 1,
       "members": [],
       "verdict": "FALSE-POSITIVE",
       "occurrence": 0,
-      "use": "d9d8827daf18~73d991085f06~c98ad4e53fd7~ebc74d7b184a~fbf317ca3696~7c4e",
+      "use": "a4cf076ac16b~f9180cd6ecda~10801f4c7286~642c117f8165~5c80cd767ec4~87e4",
       "reason": "A binary wake signal starts empty and coalesces events."
     },
     {

@@ -26,10 +26,10 @@ public sealed class RunsRefreshFenceTests
         };
         var viewModel = new RunsViewModel(proxy, new SynchronousDispatcher(), Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost.Sample());
         var reachable = await TestHost.ReadStatusAsync(host);
-        var firstLoad = viewModel.ApplyStatusAsync(reachable, false, true);
+        var firstLoad = viewModel.ApplyPairsAsync(reachable.Pairs,true,true);
         host.SetReachability(HostReachability.NotRunning);
         var down = await TestHost.ReadStatusAsync(host);
-        await viewModel.ApplyStatusAsync(down, false, false);
+        await viewModel.ApplyPairsAsync(down.Pairs,false,true);
 
         gate.SetResult();
         await firstLoad;

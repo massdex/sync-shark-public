@@ -13,7 +13,8 @@ public sealed class WpfDialogService : IDialogService
 {
     /// <inheritdoc />
     /// <summary>Shows a confirmation with Cancel as the safe default.</summary>
-    public bool Confirm(ConfirmRequest request) => ConfirmWindow.Ask(request) == true;
+    public bool? Choose(ConfirmRequest request) => ConfirmWindow.Ask(request);
+    public bool Confirm(ConfirmRequest request) => Choose(request) == true;
 
     /// <inheritdoc />
     /// <summary>Asks which copy to exclude for this exact pair and path; null means cancel.</summary>

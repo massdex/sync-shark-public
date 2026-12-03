@@ -14,22 +14,22 @@ public sealed class ConnectionsViewModel : ViewModelBase
     /// <summary>Binds connection commands to the supplied released host.</summary>
     public ConnectionsViewModel(IStructuredHost host)
     {
-        this.host = host; Connect = Command(() => {
-            var reply = ConnectAccount(); Output = HostOutcomeText.Display(reply); if (reply.Succeeded) Selected = reply.Stdout;
+        this.host = host; Connect = Command(async () => {
+            var reply = await ConnectAccount(); Output = HostOutcomeText.Display(reply); if (reply.IsOk()) Selected = HostOutcomeText.Data<AccountId>(reply)?.Id;
         });
-        Disconnect = Command(() => { if (Selected is not {} id) return; var reply = host.Execute("accounts disconnect", ("--account", id)); Output = HostOutcomeText.Display(reply); if (reply.Succeeded) { connected.Remove(id); Refresh(); if (Output.Length == 0) Output = Text.DesktopText.Format("AccountDisconnected", id); } });
+        Disconnect = Command(async () => { if (Selected is not {} id) return; var reply = await host.Call("account.disconnect",new AccountId(id)); Output = HostOutcomeText.Display(reply); if (reply.Status is ApiResult.Ok or ApiResult.Partial) { connected.Remove(id); Refresh(); if(reply.IsOk()) Output = Text.DesktopText.Format("AccountDisconnected", id); } });
     }
-    internal CommandReply ConnectAccount()
+    internal async Task<ApiResult> ConnectAccount()
     {
-        var reply = host.Execute("accounts connect");
-        if (reply.Succeeded) { connected.Add(reply.Stdout); Refresh(); }
+        var reply = await host.Call("account.connect",new Empty());
+        if (reply.IsOk()) { if (HostOutcomeText.Data<AccountId>(reply) is {} account) connected.Add(account.Id); Refresh(); }
         return reply;
     }
 
     internal void Refresh() { OnPropertyChanged(nameof(Ids)); if (Selected != null && !Ids.Contains(Selected)) Selected = null; }
 
     /// <summary>Lists distinct pair-referenced IDs and IDs obtained by connecting in this session.</summary>
-    public IEnumerable<string> Ids => host.Pairs.Select(p => p.Account).Concat(connected).Distinct(StringComparer.Ordinal);
+    public IEnumerable<string> Ids => host.Pairs.Select(p => p.Definition.ConnectionId).Concat(connected).Distinct(StringComparer.Ordinal);
     /// <summary>The currently selected target for the page's commands.</summary>
     public string? Selected { get => selected; set => SetProperty(ref selected, value); }
     /// <summary>The returned command text displayed on this page.</summary>

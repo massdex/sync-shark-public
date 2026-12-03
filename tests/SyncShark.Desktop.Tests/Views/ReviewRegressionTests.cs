@@ -14,7 +14,7 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 
 public sealed class ReviewRegressionTests
 {
-    private static ReleasedCommandHost Host() => new(new[] { new ReleasedPair("sample", "Documents", @"C:\sample", "/Documents", "account", "newest") });
+    private static ReleasedCommandHost Host() => new(new[] { TestHost.Pair("sample", "Documents", @"C:\sample", "/Documents", "account") });
 
     [Fact]
     public void Pairs_shows_refusals_in_the_page() => WpfTestApp.Run(app =>
@@ -26,9 +26,9 @@ public sealed class ReviewRegressionTests
             vm.Pause.Execute(null); vm.Sync.Execute(null);
             AssertVisibleReply(view, vm.Output, "Repair is blocked");
             vm.Draft = "invalid rule"; vm.Save.Execute(null);
-            AssertVisibleReply(view, vm.Output, "ignore rule is not valid");
+            AssertVisibleReply(view, vm.Output, "must use kind:value");
             vm.PathText = "../outside"; vm.Exclude.Execute(null);
-            AssertVisibleReply(view, vm.Output, "path must be inside");
+            AssertVisibleReply(view, vm.Output, "contained relative");
         });
     });
 
@@ -50,7 +50,7 @@ public sealed class ReviewRegressionTests
         var editor = new PairsViewModel(host, new RecordingDialogService(), external, new(host));
         WithView(new PairsView {DataContext = editor}, view => {
             editor.OpenRemote.Execute(null); editor.CopyRemote.Execute(null);
-            Assert.Equal(DropboxFolderLink.Build(editor.Selected!.Remote), Assert.Single(external.OpenedDropboxFolders));
+            Assert.Equal(DropboxFolderLink.Build(editor.Selected!.Definition.RemoteRoot), Assert.Single(external.OpenedDropboxFolders));
             Assert.Equal(Assert.Single(external.CopiedTexts), external.OpenedDropboxFolders[0]);
         });
     });
@@ -72,7 +72,7 @@ public sealed class ReviewRegressionTests
             var peer = new System.Windows.Automation.Peers.ButtonAutomationPeer(retry);
             ((System.Windows.Automation.Provider.IInvokeProvider)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke)!).Invoke();
             window.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            Assert.Equal(sends + 1, host.Commands.Sends); Assert.True(shell.HasBanner); Assert.False(shell.Tray.CanAct);
+            Assert.Equal(sends, host.Commands.Sends); Assert.True(shell.HasBanner); Assert.False(shell.Tray.CanAct);
         }
         finally { window.Hide(); window.DataContext = null; window.Close(); }
     });

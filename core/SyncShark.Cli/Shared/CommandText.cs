@@ -1,7 +1,12 @@
-namespace SyncShark.Host;
+namespace SyncShark.Cli.Shared;
 
 public sealed class CommandText
 {
+    public static string Removed(string effect, string id) => effect switch {
+        Api.Removal.NeedsChoice => Text.Get(TextKey.OnlineOnlyRemoveChoices),
+        "cancelled" => Text.Get(TextKey.ResultPairNotRemoved,(TextArg.Pair,id),(TextArg.Reason,OptionKeys.CancelValue)),
+        "removed" => Text.Get(TextKey.ResultPairRemoved,(TextArg.Pair,id)),
+        "forgotten" => Text.Get(TextKey.HumanResultForgotten), _ => throw new System.Text.Json.JsonException() };
     public static string Pair(PairDef pair) => Text.Get(pair.Enabled ? TextKey.ResultPairLine : TextKey.ResultPairLineOff,
         (TextArg.Pair, pair.Id), (TextArg.Name, pair.Name), (TextArg.LocalRoot, pair.LocalRoot), (TextArg.DropboxRoot, pair.RemoteRoot),
         (TextArg.Account, pair.ConnectionId), (TextArg.FirstRun, pair.FirstSyncPolicy.ToString()));

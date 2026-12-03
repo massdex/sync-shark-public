@@ -26,6 +26,9 @@
     </AssemblyAttribute>
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../../core/SyncShark.Core/SyncShark.Core.csproj" />
+    <Compile Include="../../core/SyncShark.Cli/Shared/Api/*.cs;../../core/SyncShark.Cli/Shared/PipeFrame.cs;../../core/SyncShark.Cli/Shared/PipeName.cs;../../core/SyncShark.Cli/Shared/RunEvent*.cs;../../core/SyncShark.Cli/Shared/PeerIdentity.cs;../../core/SyncShark.Cli/Shared/InstallerNames.Images.cs" LinkBase="Shared" />
+    <EmbeddedResource Include="../../tools/SyncShark.SignerIdentity.json" LogicalName="SyncShark.SignerIdentity.json" />
     <Resource Include="Assets\SyncShark.ico" />
     <Resource Include="Assets\SyncShark-64.png" />
     <EmbeddedResource Include="Text\desktop-strings.json" />

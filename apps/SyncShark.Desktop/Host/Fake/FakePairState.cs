@@ -47,11 +47,8 @@ internal sealed class FakePairState
 
     internal DateTimeOffset? LastRepairFinished { get; set; }
 
-    internal bool WaitsForNoticeDecision { get; set; }
 
-    internal int ChangesWaitingToThisPc { get; set; }
 
-    internal int ChangesWaitingToDropbox { get; set; }
 
     internal List<StoredExclusion> StoredExclusions { get; } = [];
 
@@ -62,26 +59,5 @@ internal sealed class FakePairState
     internal List<string> RunIds { get; } = [];
 
     internal int OpenNoticeCount => Notices.Count;
-
-    internal PairStatus ToStatus()
-    {
-        return new PairStatus(
-            PairId,
-            Name,
-            AccountId,
-            AccountName,
-            LocalRoot,
-            DropboxRoot,
-            FirstSyncRule,
-            IsOn,
-            IsOn ? State : SyncState.Off,
-            false,
-            PauseScope.None,
-            LastRepairFinished,
-            OpenNoticeCount,
-            WaitsForNoticeDecision,
-            ChangesWaitingToThisPc,
-            ChangesWaitingToDropbox);
-    }
 
 }

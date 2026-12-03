@@ -7,6 +7,7 @@ internal enum SqlKey
     DueIndexUpgrade,
     PairColumns,
     ListPairs,
+    PairsAfter,
     OnePair,
     AddPair,
     SetRules,

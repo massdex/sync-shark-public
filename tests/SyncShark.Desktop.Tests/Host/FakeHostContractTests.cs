@@ -14,7 +14,7 @@ public sealed class FakeHostContractTests
         var host = TestHost.CreateHost();
         var status = await TestHost.ReadStatusAsync(host);
 
-        Assert.Equal(TestHost.WorkAccountId, TestHost.Pair(status, TestHost.DesignPairId).AccountId);
+        Assert.Equal(TestHost.WorkAccountId, TestHost.Pair(status, TestHost.DesignPairId).Definition.ConnectionId);
     }
 
     [Fact]
@@ -26,8 +26,8 @@ public sealed class FakeHostContractTests
         var lines = await host.GetRunLinesAsync("run-design-autosync", RunLineDetail.Simple,
             CancellationToken.None);
 
-        Assert.Equal(RunLinesStatus.Refused, lines.Status);
-        Assert.Equal(ChangeOutcome.HostNotRunning, lines.Outcome);
+        Assert.Equal("notRunning", lines.Status);
+        Assert.Null(lines.Value);
     }
 
     [Fact]
@@ -41,9 +41,9 @@ public sealed class FakeHostContractTests
         var pruned = await host.GetRunLinesAsync("run-team-repair", RunLineDetail.Simple,
             CancellationToken.None);
 
-        Assert.Equal(RunLinesStatus.Refused, refused.Status);
-        Assert.Equal("The host refused this read.", refused.RefusalText);
-        Assert.Equal(RunLinesStatus.Unavailable, pruned.Status);
+        Assert.Equal("refused", refused.Status);
+        Assert.Equal("The host refused this read.", refused.Reason);
+        Assert.Equal("missing", pruned.Status);
     }
 
     [Theory]
@@ -69,9 +69,9 @@ public sealed class FakeHostContractTests
         var incompatibleStatus = await TestHost.ReadStatusAsync(incompatible);
         var refusedStatus = await TestHost.ReadStatusAsync(refused);
 
-        Assert.Equal(HostReachability.NotRunning, notRunningStatus.Reachability);
-        Assert.Equal(HostCompatibility.Incompatible, incompatibleStatus.Compatibility);
-        Assert.True(refusedStatus.StartupRefused);
+        Assert.Equal("notRunning", notRunningStatus.Reply.Status);
+        Assert.NotEqual(ApiWire.Version,incompatibleStatus.Host!.Version);
+        Assert.Equal("refused",refusedStatus.Host!.State);
     }
 
     [Fact]
@@ -80,20 +80,15 @@ public sealed class FakeHostContractTests
         var host = TestHost.CreateHost(FakeHostScenario.LiveAutoSyncAndRepair);
         var runs = await host.GetRecentRunsAsync(TestHost.DesignPairId, CancellationToken.None);
 
-        Assert.Contains(runs.Runs, run => run.RunId == "run-design-live-autosync" &&
-                                          run.Kind == RunKind.AutoSync &&
-                                          run.Outcome == RunOutcome.Running);
-        Assert.Contains(runs.Runs, run => run.RunId == "run-design-live-repair" &&
-                                          run.Kind == RunKind.RepairRequested &&
-                                          run.Outcome == RunOutcome.Running);
-
+        Assert.Contains(Assert.IsType<Page<RunInfo>>(runs.Value).Items,r=>r.Log=="run-design-live-autosync" && r.Current);
+        Assert.Equal("run-design-live-repair",TestHost.Pair(await TestHost.ReadStatusAsync(host),TestHost.DesignPairId).RunningFull?.Log);
         var autoLines = await host.GetRunLinesAsync("run-design-live-autosync",
             RunLineDetail.Simple, CancellationToken.None);
         var repairLines = await host.GetRunLinesAsync("run-design-live-repair",
             RunLineDetail.Simple, CancellationToken.None);
-        Assert.Contains(autoLines.Lines, line => line.Text == "AutoSync started");
-        Assert.Contains(repairLines.Lines, line => line.Text == "Repair started (asked for)");
-        Assert.DoesNotContain(repairLines.Lines, line => line.Text == "AutoSync started");
+        Assert.Contains(Assert.IsType<LinePage>(autoLines.Value).Items, line => line.Event.What == "AutoSync started");
+        Assert.Contains(Assert.IsType<LinePage>(repairLines.Value).Items, line => line.Event.What == "Repair started (asked for)");
+        Assert.DoesNotContain(Assert.IsType<LinePage>(repairLines.Value).Items, line => line.Event.What == "AutoSync started");
 
         LiveLinesEventArgs? received = null;
         host.LiveLinesReceived += (_, args) => received = args;

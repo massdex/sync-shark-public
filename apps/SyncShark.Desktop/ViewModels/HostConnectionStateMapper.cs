@@ -6,26 +6,11 @@ namespace Massdex.SyncShark.Desktop.ViewModels;
 public static class HostConnectionStateMapper
 {
     /// <summary>The effective state; refusal and incompatibility win over a reachable transport.</summary>
-    public static HostConnectionState Map(HostStatusResult status)
+    public static HostConnectionState Map(StatusRead status)
     {
-        if (status.Reachability != HostReachability.Ok)
-        {
-            return status.Reachability switch
-            {
-                HostReachability.NotRunning => HostConnectionState.NotRunning,
-                HostReachability.NoAnswer => HostConnectionState.NoAnswer,
-                HostReachability.NotTrusted => HostConnectionState.NotTrusted,
-                HostReachability.VersionMismatch => HostConnectionState.Incompatible,
-                _ => HostConnectionState.NoAnswer,
-            };
-        }
-
-        if (status.Compatibility == HostCompatibility.Incompatible)
-        {
-            return HostConnectionState.Incompatible;
-        }
-
-        return status.StartupRefused ? HostConnectionState.StartupRefused : HostConnectionState.Connected;
+        if(!status.Reply.IsOk()) return status.Reply.Status switch {ApiResult.NotRunning=>HostConnectionState.NotRunning,ApiResult.NotTrusted=>HostConnectionState.NotTrusted,ApiResult.Unsupported=>HostConnectionState.Incompatible,_=>HostConnectionState.NoAnswer};
+        if(status.Host?.Version!=ApiWire.Version) return HostConnectionState.Incompatible;
+        return status.Host.State switch { HostInfo.Ready=>HostConnectionState.Connected,ApiResult.Refused=>HostConnectionState.StartupRefused,_=>HostConnectionState.NoAnswer };
     }
 
     /// <summary>Whether changing actions are allowed in this state.</summary>

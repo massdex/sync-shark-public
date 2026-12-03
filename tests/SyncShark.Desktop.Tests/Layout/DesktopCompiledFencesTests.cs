@@ -17,7 +17,7 @@ public sealed class DesktopCompiledFencesTests
     private static readonly HashSet<string> NonUiLiterals = new(StringComparer.Ordinal)
     {
         // OS executable/argument syntax, settings filename, and released CLI option values are not UI wording.
-        "--cli-path", "pairs", "cancel", "download", "now", "online-only",
+        "missing", "unreadable", "notReady", "refused", "starting", ":0", "Idle", "Acting", "ok", "unsupported", "invalid", "failed", "notRunning", "unavailable", "notTrusted", "stale", "absent", "partial", "ready", "remote", "retry", "ignore", "restore", "deleteRefusedVersion", "active", "1", " ", "pairs", "cancel", "download", "now", "online-only",
         "explorer.exe", "\"", "theme.txt", ".new", "{Run}", "{Finished}", "{Count}", "{Value}", "none", "*.", "-", ":", "O", "choice", "..", "g", "local", "dropbox", "pc", "keep", "first-sync", "newest",
         "{Pair}", "{Name}", "{LocalRoot}", "{DropboxRoot}", "{Account}", "{FirstRun}", "{Side}", "{Path}",
         "ddd d MMM yyyy HH:mm",
@@ -174,7 +174,6 @@ public sealed class DesktopCompiledFencesTests
             return false;
         }
 
-        if (Massdex.SyncShark.Desktop.Host.ReleasedCommand.Catalog.Any(c => c.Key == value || c.Spelling == value || c.Options == value || c.Options.Split(' ').Any(o => o.TrimStart('?') == value))) return false;
         if (NonUiLiterals.Contains(value) || ResourceKeys.Contains(value) || InternalNames.Contains(value))
         {
             return false;
@@ -212,6 +211,8 @@ public sealed class DesktopCompiledFencesTests
             using var document = JsonDocument.Parse(stream);
             keys.UnionWith(document.RootElement.EnumerateObject().Select(p => p.Name));
         }
+        using var catalog=global::SyncShark.Core.Contracts.CliCatalogResource.Load(typeof(global::SyncShark.Core.Contracts.PairDef).Assembly,"SyncShark.EngineCli.json");
+        keys.UnionWith(catalog.RootElement.GetProperty("operations").EnumerateArray().Select(row=>row.GetProperty("method").GetString()!));
         return keys;
     }
 
@@ -451,6 +452,7 @@ public sealed class DesktopCompiledFencesTests
     {
         foreach (var type in assembly.GetTypes())
         {
+            if (type.Namespace is "SyncShark.Cli.Shared" or "SyncShark.Cli.Shared.Api") continue; // Linked protocol code is not Desktop UI text.
             if (type.FullName is "Massdex.SyncShark.Desktop.Host.Fake.FakeHostSamples" or
                 "Massdex.SyncShark.Desktop.Host.Fake.FakeHostText")
             {

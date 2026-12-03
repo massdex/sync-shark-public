@@ -12,6 +12,7 @@ public sealed class RecordingDialogService : IDialogService
     public string? ChooseExclusionSide(string pairId, string path) { SidePrompts.Add((pairId, path)); return ExclusionSideAnswer; }
     public DraftChoice DraftAnswer { get; set; } = DraftChoice.Cancel;
     public DraftChoice ResolveDraft() => DraftAnswer;
+    public bool? Choose(ConfirmRequest request) { Confirmations.Add(request); return null; }
     public bool ConfirmResult { get; set; } = true;
 
 

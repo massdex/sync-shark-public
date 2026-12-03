@@ -92,27 +92,10 @@ public sealed class TrayStateMapperTests
         Assert.Equal("Unavailable", TrayStateMapper.StateText(TrayState.Unreachable));
     }
 
-    private static HostStatusResult MakeStatus(HostReachability reachability, bool globalPaused,
+    private static StatusRead MakeStatus(HostReachability reachability, bool globalPaused,
         bool startupRefused, params SyncState[] states)
     {
-        var pairs = states.Select((state, index) => new PairStatus(
-            "pair-" + index,
-            "Pair " + index,
-            "acct",
-            "Account",
-            @"C:\Sample\Pair " + index,
-            "/Pair " + index,
-            FirstSyncRule.NewestWins,
-            state != SyncState.Off,
-            state,
-            state == SyncState.Paused,
-            state == SyncState.Paused ? PauseScope.Global : PauseScope.None,
-            null,
-            0,
-            false,
-            0,
-            0)).ToArray();
-        return new HostStatusResult(reachability, "fake-host", null, startupRefused, globalPaused,
-            HostCompatibility.Compatible, null, pairs);
+        var pairs=states.Select((state,i)=>new PairInfo(new("pair-"+i,"Pair "+i,state!=SyncState.Off,"C:/Pair","/Pair","dropbox","acct",new([],[]),default,false,null,null),state==SyncState.Working,state==SyncState.Working?"Acting":"Idle",state==SyncState.NeedsAttention?1:0,null)).ToArray();
+        return (new(reachability==HostReachability.Ok?"ok":"unavailable"),new("sample",ApiWire.Version,[],startupRefused?"refused":"ready",globalPaused,null,0),pairs);
     }
 }

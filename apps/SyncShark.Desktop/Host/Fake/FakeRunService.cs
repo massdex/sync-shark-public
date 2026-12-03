@@ -2,7 +2,7 @@ using Massdex.SyncShark.Desktop.Host.Contracts;
 
 namespace Massdex.SyncShark.Desktop.Host.Fake;
 
-/// <summary>Reads fixture history and publishes the current AutoSync fixture’s live lines.</summary>
+/// <summary>Reads fixture history and publishes the current AutoSync fixture's live lines.</summary>
 internal sealed class FakeRunService
 {
     private const int SampleLiveLineDelayMilliseconds = 400;
@@ -18,35 +18,29 @@ internal sealed class FakeRunService
         _liveDelay = liveDelay ?? (() => Task.Delay(SampleLiveLineDelayMilliseconds));
     }
 
-    internal Task<RecentRunsResult> GetRecentRunsAsync(string pairId, CancellationToken cancellationToken)
+    internal Task<ApiResult> GetRecentRunsAsync(string pairId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_state.Gate)
         {
             if (_state.TryGetUnavailable(out var outcome, out var text))
             {
-                return Task.FromResult(new RecentRunsResult(outcome, [], text));
+                return Task.FromResult(new ApiResult(outcome==ChangeOutcome.HostNotRunning?ApiResult.NotRunning:ApiResult.Unavailable,Reason:text));
             }
 
             var pair = _state.FindPair(pairId);
             if (pair is null)
             {
-                return Task.FromResult(new RecentRunsResult(ChangeOutcome.Refused, [],
+                return Task.FromResult(new ApiResult(ApiResult.Refused,Reason:
                     FakeHostText.PairMissing));
             }
 
             var runs = pair.RunIds.Select(id => _state.Runs.GetValueOrDefault(id)).OfType<FakeRunState>().ToArray();
-            var candidates = new[] {
-                runs.Where(run => run.IsLive).MaxBy(run => run.StartedAt),
-                runs.Where(run => run.Kind == RunKind.AutoSync).MaxBy(run => run.StartedAt),
-                runs.Where(run => !run.IsLive && run.Kind != RunKind.AutoSync).MaxBy(run => run.EndedAt ?? run.StartedAt),
-            };
-            return Task.FromResult(new RecentRunsResult(ChangeOutcome.Done,
-                candidates.OfType<FakeRunState>().DistinctBy(run => run.RunId).Select(run => run.ToSummary()).ToArray(), null));
+            return Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>(runs.Where(run=>run.Kind==RunKind.AutoSync).OrderByDescending(run=>run.StartedAt).Select(run=>new RunInfo(run.RunId,run.StartedAt.UtcDateTime,run.IsLive)).ToArray(),null)));
         }
     }
 
-    internal Task<RunLinesResult> GetRunLinesAsync(string runId, RunLineDetail detail,
+    internal Task<ApiResult> GetRunLinesAsync(string runId, RunLineDetail detail,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -54,30 +48,26 @@ internal sealed class FakeRunService
         {
             if (_state.TryGetUnavailable(out var outcome, out var text))
             {
-                return Task.FromResult(new RunLinesResult(RunLinesStatus.Refused, [], outcome, text));
+                return Task.FromResult(new ApiResult(outcome==ChangeOutcome.HostNotRunning?ApiResult.NotRunning:ApiResult.Unavailable,Reason:text));
             }
 
-            if (!_state.Runs.TryGetValue(runId, out var run))
+            if (!_state.Runs.TryGetValue(runId.EndsWith(":0",StringComparison.Ordinal)?runId[..^2]:runId, out var run))
             {
-                return Task.FromResult(new RunLinesResult(RunLinesStatus.Unavailable, [],
-                    ChangeOutcome.Done, null));
+                return Task.FromResult(new ApiResult(ApiResult.Missing));
             }
 
             if (run.LinesRefusalText is { } refusal)
             {
-                return Task.FromResult(new RunLinesResult(RunLinesStatus.Refused, [],
-                    ChangeOutcome.Refused, refusal));
+                return Task.FromResult(new ApiResult(ApiResult.Refused,Reason:refusal));
             }
 
             if (!run.LinesAvailable)
             {
-                return Task.FromResult(new RunLinesResult(RunLinesStatus.Unavailable, [],
-                    ChangeOutcome.Done, null));
+                return Task.FromResult(new ApiResult(ApiResult.Missing));
             }
 
-            var lines = run.Lines.Where(line => detail != RunLineDetail.Simple || !line.IsPerFile).ToArray();
-            return Task.FromResult(new RunLinesResult(RunLinesStatus.Available, lines,
-                ChangeOutcome.Done, null));
+            var lines=run.Lines.Select(line=>new LogLineInfo(run.StartedAt,new(line.IsPerFile?global::SyncShark.Cli.Shared.RunEventKind.Effect:global::SyncShark.Cli.Shared.RunEventKind.Stage,line.Text,"","",""))).ToArray();
+            return Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(lines,lines.Length,null)));
         }
     }
 
@@ -86,7 +76,7 @@ internal sealed class FakeRunService
         RunLine line;
         lock (_state.Gate)
         {
-            if (!_state.Runs.TryGetValue(runId, out var run))
+            if (!_state.Runs.TryGetValue(runId.EndsWith(":0",StringComparison.Ordinal)?runId[..^2]:runId, out var run))
             {
                 throw new InvalidOperationException(FakeHostText.NoRun(runId));
             }

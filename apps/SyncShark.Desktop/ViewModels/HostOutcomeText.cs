@@ -7,12 +7,10 @@ namespace Massdex.SyncShark.Desktop.ViewModels;
 /// <summary>Turns a changing-call outcome into the sentence the Desktop shows.</summary>
 public static class HostOutcomeText
 {
-    /// <summary>Show both command streams without changing their content.</summary>
-    internal static string Display(CommandReply reply) => string.Join(Environment.NewLine, new[] {reply.Stdout,reply.Stderr}.Where(s => s.Length != 0));
-
-    /// <summary>Show a terminal code even when the command has no output.</summary>
-    internal static string Terminal(CommandReply reply) => DesktopText.Format("CliExit", reply.ExitCode) + Environment.NewLine + (reply.State == ReplyState.Lost ? DesktopText.Get("CliUncertain") + Environment.NewLine : "") + Display(reply);
-
+    internal static string ForPair(string name,string text) => name + ": " + text;
+    internal static string ForPair(string name,ApiResult result) => ForPair(name,Display(result));
+    internal static string Display(ApiResult result) => result.Reason ?? (result.Status switch { ApiResult.Ok => DesktopText.Get("RunOutcomeCompleted"), ApiResult.Unknown=>DesktopText.Get("ResultUnknown"), _=>result.Status });
+    internal static T? Data<T>(ApiResult reply) where T:class => reply.Value is System.Text.Json.JsonElement json ? System.Text.Json.JsonSerializer.Deserialize<T>(json.GetRawText(),new System.Text.Json.JsonSerializerOptions(ApiWire.Json){UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip}) : reply.Value as T;
     /// <summary>The host's refusal text, or the honest fallback sentence for each non-success outcome.</summary>
     public static string? Message(ChangeOutcome outcome, string? refusalText)
     {

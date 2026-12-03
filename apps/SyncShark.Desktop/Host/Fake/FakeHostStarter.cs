@@ -40,14 +40,8 @@ internal sealed class FakeHostStarter
                         _state.CompatibilityMessage));
             }
 
-            var reply = _commands.Execute("host start");
-            result = new HostStartResult(reply.State switch
-            {
-                ReplyState.Lost => HostStartStatus.Uncertain,
-                ReplyState.Refused => HostStartStatus.ReadyButRefused,
-                _ when reply.Succeeded => HostStartStatus.Ready,
-                _ => HostStartStatus.Failed,
-            }, reply.Succeeded ? null : reply.Stderr.Length != 0 ? reply.Stderr : reply.Stdout);
+            _commands.Present=true;
+            result=new HostStartResult(_state.StartupRefused?HostStartStatus.ReadyButRefused:HostStartStatus.Ready,_state.StartupNotice);
         }
 
         return Task.FromResult(result);

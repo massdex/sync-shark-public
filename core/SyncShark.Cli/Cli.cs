@@ -19,10 +19,9 @@ public static class Cli
         if (invocation.CommandKey == CommandKeys.Logs)
             return await LogRead.ReadAsync(invocation, files, output, ct);
 
-        var result = await new HostClient().SendAsync(args, output, error, ct, waitForHostExit: invocation.CommandKey == CommandKeys.HostStop).ConfigureAwait(false);
-        return await ResolveSend(invocation, result, output,
-            c => new HostClient().SendAsync(args, output, error, c, waitForHostExit: invocation.CommandKey == CommandKeys.HostStop),
-            c => HostClient.StartAsync(c), ct).ConfigureAwait(false);
+        Task<(int? ExitCode, bool ReceivedExit)> Send(CancellationToken token) =>
+            new HostClient().SendAsync(invocation, output, error, token);
+        return await ResolveSend(invocation, await Send(ct), output, Send, HostClient.StartAsync, ct);
     }
 
     /// <summary>Decides a send outcome. A non-null exit is terminal (even a failure, or a lost reply) and is
@@ -48,9 +47,5 @@ public static class Cli
         output.WriteLine(Text.Get(TextKey.HostNotRunning));
         return HostAbsentExitCode;
     }
-
-    private static bool IsRead(string key) =>
-        key == CommandKeys.Status || key == CommandKeys.Notices || key == CommandKeys.IgnoredNotices || key == CommandKeys.PairsList ||
-        key == CommandKeys.PairsExclusions || key == CommandKeys.IgnoresList || key == CommandKeys.OnlineOnlyList;
 
 }

@@ -7,44 +7,45 @@ namespace Massdex.SyncShark.Desktop.Services;
 public static class TrayStateMapper
 {
     /// <summary>Derives the tray state; never infers a state the host did not send.</summary>
-    public static TrayState Map(HostStatusResult status, bool starting)
+    public static TrayState Map(StatusRead status, bool starting)
     {
         if (starting)
         {
             return TrayState.Starting;
         }
 
-        if (status.StartupRefused)
+        if (status.Host is { State:HostInfo.Starting }) return TrayState.Starting;
+        if (status.Host is { State:ApiResult.Refused })
         {
             return TrayState.Refused;
         }
 
-        if (status.Compatibility == HostCompatibility.Incompatible)
+        if (status.Host is { Version:not ApiWire.Version })
         {
             return TrayState.Unreachable;
         }
 
-        if (status.Reachability != HostReachability.Ok)
+        if (!status.Reply.IsOk())
         {
             return TrayState.Unreachable;
         }
 
-        if (status.Pairs.Any(pair => pair.State == SyncState.NeedsAttention))
+        if (status.Pairs.Any(pair => pair.Notices>0 || pair.Definition.LastError!=null))
         {
             return TrayState.NeedsAttention;
         }
 
-        if (status.GlobalPaused || status.Pairs.Any(pair => pair.IsPaused))
+        if (status.Host?.Paused==true)
         {
             return TrayState.Paused;
         }
 
-        if (status.Pairs.Any(pair => pair.State == SyncState.Working))
+        if (status.Pairs.Any(pair => pair.Running && pair.Phase is not (null or "Idle")))
         {
             return TrayState.Working;
         }
 
-        if (status.Pairs.Count > 0 && status.Pairs.All(pair => pair.State == SyncState.Off))
+        if (status.Pairs.Count > 0 && status.Pairs.All(pair => !pair.Definition.Enabled))
         {
             return TrayState.Off;
         }

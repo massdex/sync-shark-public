@@ -47,23 +47,21 @@ public sealed class SignIn
     // One authorization flow at a time: never queue an invisible second browser flow behind an abandoned first one.
     private static readonly SemaphoreSlim AuthorizationGate = new(1, 1);
 
-    /// <summary>Receives the browser return on loopback; token exchange and account requests go through DropboxApi.
-    /// Uses the catalog acknowledgement on receipt, not a success claim, and does not echo callback values. Saves the
-    /// refresh token through CredentialStore before returning the connection id.</summary>
-    public async Task<string> ConnectAsync(DropboxApi api, CancellationToken ct) =>
-        (await ConnectAccountAsync(api, ct)).ConnectionId;
-
-    /// <summary>The first-bind form of <see cref="ConnectAsync"/>: also returns the verified account and namespace ids,
-    /// so a caller can build the pair's saved root identity before one exists. The refresh token is saved first.</summary>
-    public Task<(string ConnectionId, string AccountId, string RootNamespaceId, string HomeNamespaceId)>
-        ConnectAccountAsync(DropboxApi api, CancellationToken ct) => ConnectAccountAsync(api, ct, StartBrowser);
-
     /// <summary>Connects using the supplied browser launcher; the callback and grant checks are unchanged.</summary>
     public Task<(string ConnectionId, string AccountId, string RootNamespaceId, string HomeNamespaceId)>
         ConnectAccountAsync(DropboxApi api, CancellationToken ct, Action<Uri> openBrowser)
     {
+        return PrepareAccountAsync(api,ct,openBrowser,(id, account, root, home, refresh, _) => {
+            credentials.Save(id, refresh); return Task.FromResult((id,account,root,home));
+        });
+    }
+
+    /// <summary>Verify a single browser grant, then admit it in the caller's mutation boundary.</summary>
+    public Task<T> PrepareAccountAsync<T>(DropboxApi api, CancellationToken ct, Action<Uri>? openBrowser,
+        Func<string,string,string,string,string,CancellationToken,Task<T>> admit)
+    {
         ArgumentNullException.ThrowIfNull(api, nameof(api));
-        ArgumentNullException.ThrowIfNull(openBrowser);
+        openBrowser ??= StartBrowser;
         return RunAuthorizationAttemptAsync(ct, AuthorizationBound, async attempt =>
         {
             var redirect = RedirectUri;
@@ -85,8 +83,7 @@ public sealed class SignIn
             if (token.AccountId is not null && !string.Equals(token.AccountId, account.AccountId, StringComparison.Ordinal))
                 throw new InvalidDataException(Text.Get(TextKey.RootDropboxIdentityInvalid));
             var connectionId = Connections.CreateConnectionId(account.AccountId);
-            credentials.Save(connectionId, token.RefreshToken);
-            return (connectionId, account.AccountId, account.RootNamespaceId, account.HomeNamespaceId);
+            return await admit(connectionId,account.AccountId,account.RootNamespaceId,account.HomeNamespaceId,token.RefreshToken,attempt);
         });
     }
 
@@ -202,15 +199,24 @@ public sealed class SignIn
     /// disconnect. When the legacy owner cannot be reached (offline or an unproven ownership), the local disconnect still
     /// completes and the fixed entry is left in place (R41); a revoked token is removed as unusable; caller cancellation
     /// and native-store failures are not swallowed.</summary>
-    public static async Task DisconnectAsync(
+    public static Task DisconnectAsync(
         Func<string, CancellationToken, Task<(string AccountId, string RootNamespaceId, string HomeNamespaceId)>> verify,
         CredentialStore credentials, string connectionId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(verify, nameof(verify));
         ArgumentNullException.ThrowIfNull(credentials, nameof(credentials));
+        return PrepareDisconnect(verify,credentials,connectionId)(ct);
+    }
+
+    /// <summary>Capture just the credentials present at membership removal; verify and remove them later.</summary>
+    public static Func<CancellationToken,Task> PrepareDisconnect(
+        Func<string,CancellationToken,Task<(string AccountId,string RootNamespaceId,string HomeNamespaceId)>> verify,
+        CredentialStore credentials,string connectionId)
+    {
         var target = CredentialStore.AccountTarget(connectionId);
-        var observed = credentials.Observe(target);
-        if (credentials.Observe(CredentialStore.RegisteredTarget) is { } legacy)
+        var observed = credentials.Observe(target); var captured = credentials.Observe(CredentialStore.RegisteredTarget);
+        return async ct => {
+        if (captured is { } legacy)
         {
             try
             {
@@ -235,6 +241,7 @@ public sealed class SignIn
             }
         }
         if (observed is { } entry) credentials.RemoveObserved(target, entry);
+        };
     }
 
     /// <summary>Reads the opened account's identity; incomplete identity information refuses.</summary>

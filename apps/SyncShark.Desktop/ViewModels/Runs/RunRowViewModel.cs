@@ -1,3 +1,4 @@
+using Massdex.SyncShark.Desktop.Host;
 using System.Globalization;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Text;
@@ -5,41 +6,34 @@ using Massdex.SyncShark.Desktop.Text;
 namespace Massdex.SyncShark.Desktop.ViewModels.Runs;
 
 /// <summary>One row of a pair's recent runs.</summary>
-public sealed class RunRowViewModel
+public sealed record RunRowViewModel(string RunId,RunKind Kind,DateTimeOffset? EndedAt,RunOutcome Outcome)
 {
-    /// <summary>Wraps one run summary.</summary>
-    public RunRowViewModel(RunSummary summary)
-    {
-        Summary = summary;
+    internal static IEnumerable<RunRowViewModel> Recent(IReadOnlyList<RunInfo> rows,PairInfo? facts) {
+        var member=rows.FirstOrDefault(r=>r.Current)??rows.FirstOrDefault();
+        if(member!=null) yield return new(member.Log,RunKind.AutoSync,null,member.Current?RunOutcome.Running:RunOutcome.Unavailable);
+        foreach(var span in new[]{facts?.RunningFull,facts?.LastEndedFull}.OfType<RepairSpan>().Distinct()) yield return new(LiveHost.SpanKey(span),RunKind.Repair,span.EndTime,span==facts?.RunningFull?RunOutcome.Running:span.Successful switch {true=>RunOutcome.Completed,false=>RunOutcome.Failed,_=>RunOutcome.Unavailable});
     }
-
-    /// <summary>The host's run summary.</summary>
-    public RunSummary Summary { get; }
-
-    /// <summary>The run identity.</summary>
-    public string RunId => Summary.RunId;
-
-    internal static string LocalTime(DateTimeOffset time) => time.ToLocalTime().ToString("ddd d MMM yyyy HH:mm", CultureInfo.CurrentCulture);
+    internal static string LocalTime(DateTimeOffset? time) => time?.ToLocalTime().ToString("ddd d MMM yyyy HH:mm", CultureInfo.CurrentCulture) ?? DesktopText.Get("Unavailable");
 
     /// <summary>The kind in words.</summary>
-    public string KindText => RunKindText(Summary.Kind);
+    public string KindText => RunKindText(Kind);
 
     /// <summary>When the run started.</summary>
-    public string StartText => LocalTime(Summary.StartedAt);
+    public string StartText => DesktopText.Get("Unavailable");
 
     /// <summary>When the run ended, or the honest running answer.</summary>
-    public string EndText => Summary.EndedAt is { } endedAt
+    public string EndText => EndedAt is { } endedAt
         ? LocalTime(endedAt)
-        : DesktopText.Get("StillRunning");
+        : DesktopText.Get(IsRunning ? "StillRunning" : "Unavailable");
 
     /// <summary>How the run ended in words.</summary>
-    public string OutcomeText => RunOutcomeText(Summary.Outcome);
+    public string OutcomeText => RunOutcomeText(Outcome);
 
     /// <summary>The theme resource key for the outcome colour.</summary>
-    public string OutcomeBrushKey => RunOutcomeBrushKey(Summary.Outcome);
+    public string OutcomeBrushKey => RunOutcomeBrushKey(Outcome);
 
     /// <summary>Whether the run is still going.</summary>
-    public bool IsRunning => Summary.Outcome == RunOutcome.Running;
+    public bool IsRunning => Outcome == RunOutcome.Running;
     /// <summary>The run kind in words.</summary>
     public static string RunKindText(RunKind kind)
     {
@@ -47,7 +41,9 @@ public sealed class RunRowViewModel
         {
             RunKind.RepairRequested => DesktopText.Get("RunKindRepairRequested"),
             RunKind.RepairAutomatic => DesktopText.Get("RunKindRepairAutomatic"),
-            _ => DesktopText.Get("RunKindAutoSync"),
+            RunKind.Repair => DesktopText.Get("RunKindRepair"),
+            RunKind.AutoSync => DesktopText.Get("RunKindAutoSync"),
+            _ => DesktopText.Get("Unavailable"),
         };
     }
 

@@ -8,70 +8,44 @@ public sealed class TrayPairItem
 {
 
     /// <summary>Wraps one pair status value.</summary>
-    public TrayPairItem(PairStatus status)
+    public TrayPairItem(PairInfo status)
     {
         Status = status;
     }
 
     /// <summary>The host's pair status.</summary>
-    public PairStatus Status { get; }
+    public PairInfo Status { get; }
 
     /// <summary>The pair identity.</summary>
-    public string PairId => Status.PairId;
+    public string PairId => Status.Definition.Id;
 
     /// <summary>The pair name.</summary>
-    public string Name => Status.Name;
+    public string Name => Status.Definition.Name;
 
     /// <summary>The state word.</summary>
-    public string StateText => Status.State switch
-    {
-        SyncState.Working => DesktopText.Get("Working"),
-        SyncState.Watching => DesktopText.Get("Watching"),
-        SyncState.Paused => DesktopText.Get("PausedState"),
-        SyncState.Off => DesktopText.Get("Off"),
-        SyncState.NeedsAttention => DesktopText.Get("NeedsAttention"),
-        _ => string.Empty,
-    };
+    public string StateText => DesktopText.Get(HasNotices?"NeedsAttention":!IsOn?"Off":Status.Phase=="Idle"?"Watching":Status.Running?"Working":"Unavailable");
 
     /// <summary>The last Repair line, or the honest not-yet answer.</summary>
-    public string LastRepairLine => Status.LastRepairFinished is {} finished
+    public string LastRepairLine => Status.LastSuccessfulFullEnd is {} finished
         ? DesktopText.Format("LastRepairFinishedFormat", Massdex.SyncShark.Desktop.ViewModels.Runs.RunRowViewModel.LocalTime(finished))
-        : DesktopText.Get("NoRepairYet");
+        : DesktopText.Get("Unavailable");
 
     /// <summary>The open-notice count.</summary>
-    public int OpenNoticeCount => Status.OpenNoticeCount;
+    public long? OpenNoticeCount => Status.Notices;
 
     /// <summary>Whether this pair has open notices.</summary>
     public bool HasNotices => OpenNoticeCount > 0;
 
     /// <summary>The open-notice count in words.</summary>
-    public string NoticeText => OpenNoticeCount == 0
+    public string NoticeText => OpenNoticeCount is not {} count ? DesktopText.Get("Unavailable") : count == 0
         ? DesktopText.Get("NoOpenNotices")
-        : DesktopText.Format("OpenNoticesFormat", OpenNoticeCount);
+        : DesktopText.Format("OpenNoticesFormat", count);
 
     /// <summary>The changes waiting in Dropbox terms.</summary>
-    public string WaitingText
-    {
-        get
-        {
-            if (!Status.ChangesWaitingToThisPc.HasValue || !Status.ChangesWaitingToDropbox.HasValue) return string.Empty;
-            var parts = new List<string>();
-            if (Status.ChangesWaitingToThisPc > 0)
-            {
-                parts.Add(DesktopText.Format("WaitingToPcFormat", Status.ChangesWaitingToThisPc));
-            }
-
-            if (Status.ChangesWaitingToDropbox > 0)
-            {
-                parts.Add(DesktopText.Format("WaitingToDropboxFormat", Status.ChangesWaitingToDropbox));
-            }
-
-            return parts.Count == 0 ? DesktopText.Get("NoChangesWaiting") : string.Join(", ", parts);
-        }
-    }
+    public string WaitingText => DesktopText.Get("Unavailable");
 
     /// <summary>The menu row label: name, state and waiting counts.</summary>
     public string MenuLabel => StateText.Length == 0 ? Name : Name + " - " + StateText + " (" + WaitingText + ")";
     /// <summary>Whether the pair is on.</summary>
-    public bool IsOn => Status.IsOn;
+    public bool IsOn => Status.Definition.Enabled;
 }

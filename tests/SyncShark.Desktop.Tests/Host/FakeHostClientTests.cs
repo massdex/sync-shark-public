@@ -14,11 +14,11 @@ public sealed class FakeHostClientTests
 
         var status = await TestHost.ReadStatusAsync(host);
 
-        Assert.Equal(HostReachability.Ok, status.Reachability);
+        Assert.Equal("ok", status.Reply.Status);
         Assert.Equal(4, status.Pairs.Count);
         var nested = TestHost.Pair(status, TestHost.ArchivePairId);
-        Assert.Contains("Design assets", nested.LocalRoot, StringComparison.Ordinal);
-        Assert.Contains("Design assets", nested.Name, StringComparison.Ordinal);
+        Assert.Contains("Design assets", nested.Definition.LocalRoot, StringComparison.Ordinal);
+        Assert.Contains("Design assets", nested.Definition.Name, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -29,7 +29,7 @@ public sealed class FakeHostClientTests
 
         var status = await TestHost.ReadStatusAsync(host);
 
-        Assert.Equal(HostReachability.NotRunning, status.Reachability);
+        Assert.Equal("notRunning", status.Reply.Status);
         Assert.Empty(status.Pairs);
     }
 
@@ -43,7 +43,7 @@ public sealed class FakeHostClientTests
         var status = await TestHost.ReadStatusAsync(host);
 
         Assert.Equal(HostStartStatus.Ready, started.Status);
-        Assert.Equal(HostReachability.Ok, status.Reachability);
+        Assert.Equal("ok", status.Reply.Status);
         Assert.Equal(4, status.Pairs.Count);
     }
 
@@ -65,13 +65,10 @@ public sealed class FakeHostClientTests
     public async Task Run_lines_are_unavailable_when_the_host_no_longer_keeps_them()
     {
         var host = TestHost.CreateHost();
-        var runs = await host.GetRecentRunsAsync(TestHost.TeamPairId, CancellationToken.None);
-        var repair = runs.Runs.Single(run => run.RunId == "run-team-repair");
+        var lines = await host.GetRunLinesAsync("run-team-repair", RunLineDetail.Simple, CancellationToken.None);
 
-        var lines = await host.GetRunLinesAsync(repair.RunId, RunLineDetail.Simple, CancellationToken.None);
-
-        Assert.Equal(RunLinesStatus.Unavailable, lines.Status);
-        Assert.Empty(lines.Lines);
+        Assert.Equal("missing", lines.Status);
+        Assert.Null(lines.Value);
     }
 
     [Fact]
@@ -84,9 +81,9 @@ public sealed class FakeHostClientTests
         var detailed = await host.GetRunLinesAsync("run-design-autosync", RunLineDetail.Detailed,
             CancellationToken.None);
 
-        Assert.Equal(RunLinesStatus.Available, simple.Status);
-        Assert.DoesNotContain(simple.Lines, line => line.IsPerFile);
-        Assert.Contains(detailed.Lines, line => line.IsPerFile);
+        Assert.Equal("ok", simple.Status);
+        Assert.Equal("ok", detailed.Status);
+        Assert.Contains(Assert.IsType<LinePage>(detailed.Value).Items, line=>line.Event.Kind==global::SyncShark.Cli.Shared.RunEventKind.Effect);
     }
 
     [Fact]
@@ -95,7 +92,7 @@ public sealed class FakeHostClientTests
         var host = TestHost.CreateHost();
         host.RemoveRun("run-design-autosync");
         var lines = await host.GetRunLinesAsync("run-design-autosync", RunLineDetail.Simple, CancellationToken.None);
-        Assert.Equal(RunLinesStatus.Unavailable, lines.Status);
+        Assert.Equal("missing", lines.Status);
 
     }
 

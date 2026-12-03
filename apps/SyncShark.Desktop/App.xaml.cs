@@ -54,13 +54,12 @@ public partial class App : Application
             a.Equals("--scenario", StringComparison.OrdinalIgnoreCase)))
         {
             var fixture = new FakeHostClient(FakeHostScenarios.FromCommandLine(e.Args), simulateLive: true);
-            _shell = new ShellViewModel(fixture, dispatcher, dialogs, new WpfExternalActions(), fixture.Commands, _themeService);
+            _shell = new ShellViewModel(fixture, dispatcher, dialogs, new WpfExternalActions(), fixture, _themeService, fixture:true);
         }
         else
         {
-            var path = e.Args is ["--cli-path", var injected] ? Path.GetFullPath(injected) : CliTransport.InstalledPath;
-            var live = new LiveHost(new CliTransport(path, DesktopText.Get("CliNotInstalled")));
-            _shell = new LiveWorkspace(live, dialogs, dispatcher, _themeService);
+            var live = new LiveHost();
+            _shell = new ShellViewModel(live, dispatcher, dialogs, new WpfExternalActions(), live, _themeService);
         }
         _mainWindow = new MainWindow { DataContext = _shell };
         _shell.ShowWindowRequested += ShowMainWindow;

@@ -43,19 +43,19 @@ internal static class LiveOutputChecks
             // The loop ending after the records bounds this check even if the completion marker is missed.
             using (var loopEnd = new CancellationTokenSource())
             using (var capture = new StringWriter()) {
-                var code = await new LiveOutput().WaitAsync(log, () => {
+                var code = await new LiveOutput().FollowAsync(log, () => {
                     log.Line(Stage("start", LogLine.InProgressOutcome));
                     log.Line(LogLine.Of(nameof(RunEventKind.Failed), nameof(TextKey.StageLocalWalk), "", "", nameof(Outcome.Transient)));
                     log.Line(Stage("wrong-range", LogLine.EndedOutcome, "child"));
                     log.Line(good); log.Line(good);
                     loopEnd.Cancel();
-                }, false, capture, settings, loopEnd.Token, default);
-                Check.Require(code == 0 && capture.ToString().Split("local=1; remote=1").Length == 2,
+                }, false, e => capture.WriteLineAsync(e.ToString()), settings, loopEnd.Token, default);
+                Check.Require(code == RunEvent.Parse(good) && !capture.ToString().Contains("local=1; remote=1"),
                     "only the first matching full repair end may release the waiter");
             }
             foreach (bool show in new[] { false, true }) {
                 using var writer = new SlowOutput();
-                var waiting = new LiveOutput().WaitAsync(log, () => log.Line(Stage("pending")), show, writer,
+                var waiting = new LiveOutput().FollowAsync(log, () => log.Line(Stage("pending")), show, item => writer.WriteLineAsync((item is {} e ? LogText.Format(e) : "").AsMemory()),
                     settings, default, default);
                 if (await Task.WhenAny(writer.Entered.Task, waiting) == waiting)
                     throw new InvalidDataException($"live output ended before its first stage: {await waiting}");
@@ -63,18 +63,18 @@ internal static class LiveOutputChecks
                 log.Line(good); log.Line(Stage("after-terminal"));
                 Check.Require(!waiting.IsCompleted, "slow reader did not pace command output");
                 writer.Continue.SetResult();
-                Check.Require(await waiting == 0, "completed repair failed");
+                Check.Require(await waiting == RunEvent.Parse(good), "completed repair failed");
                 var text = writer.ToString();
-                Check.Require(text.Contains("pending") && text.Contains("visible-file") == show && text.Split("local=1; remote=1").Length == 2 && !text.Contains("after-terminal"), "wrong live prefix or duplicated completion");
+                Check.Require(text.Contains("pending") && text.Contains("visible-file") == show && !text.Contains("local=1; remote=1") && !text.Contains("after-terminal"), "wrong live prefix or duplicated completion");
             }
             foreach (bool canWrite in new[] { false, true }) {
                 using var broken = new RunLog(new BrokenFiles((_, _) => canWrite ? new StringWriter() : new BrokenWriter()), "unused", settings.LogBufferCharacters);
                 using var writer = new StringWriter();
-                var waiting = new LiveOutput().WaitAsync(broken, () => { }, false, writer, settings, default, default);
+                var waiting = new LiveOutput().FollowAsync(broken, () => { }, false, e => writer.WriteLineAsync(e.ToString()), settings, default, default);
                 broken.Line(good); broken.Line(Stage("range", path: "child")); broken.Line(Stage("range", LogLine.EndedOutcome, "child"));
                 Check.Require(!waiting.IsCompleted, "previous or range repair released the waiter");
                 broken.Line(Stage("started")); broken.Line(Stage("local=1; remote=0", LogLine.EndedOutcome));
-                Check.Require(await waiting == 1 && writer.ToString().Contains("local=1; remote=0"), "log failure hid partial repair completion");
+                Check.Require(await waiting == RunEvent.Parse(Stage("local=1; remote=0", LogLine.EndedOutcome)), "log failure hid partial repair completion");
             }
             var path = Path.Combine(folder.FullName, "resume.log");
             var opens = 0;
@@ -92,10 +92,10 @@ internal static class LiveOutputChecks
                 offsets.SequenceEqual(new[] { start, start, new FileInfo(path).Length }),
                 "recovery must publish only flushed bytes and leave a torn event unreadable");
             using var loop = new CancellationTokenSource();
-            var stopped = new LiveOutput().WaitAsync(log, loop.Cancel, false, TextWriter.Null, settings, loop.Token, default);
-            Check.Require(await stopped == 1, "loop termination did not end the repair wait");
+            var stopped = new LiveOutput().FollowAsync(log, loop.Cancel, false, _ => Task.CompletedTask, settings, loop.Token, default);
+            Check.Require(await stopped == null, "loop termination did not end the repair wait");
             using var client = new CancellationTokenSource();
-            var departed = new LiveOutput().WaitAsync(log, client.Cancel, false, TextWriter.Null, settings, default, client.Token);
+            var departed = new LiveOutput().FollowAsync(log, client.Cancel, false, _ => Task.CompletedTask, settings, default, client.Token);
             try { await departed; throw new InvalidDataException("departed client remained attached"); }
             catch (OperationCanceledException) when (client.IsCancellationRequested) { }
         } finally { folder.Delete(true); }

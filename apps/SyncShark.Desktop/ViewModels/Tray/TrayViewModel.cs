@@ -32,8 +32,9 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
 
     /// <summary>Creates the tray view model with the callbacks its menu uses.</summary>
     public TrayViewModel(IHostClient? host, IUiDispatcher dispatcher, IStructuredHost? released,
-        Action openMain, Action openRuns, Action<string> openPair, Action quit, Func<bool>? resolveDraft = null)
+        Action openMain, Action openRuns, Action<string> openPair, Action quit, Func<Task<bool>>? resolveDraft = null, bool fixture = false)
     {
+        HasFixtureData=fixture;
         _host = host;
         activityReads = new(dispatcher);
         _dispatcher = dispatcher;
@@ -41,19 +42,19 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         Pairs = [];
         NeedsAttention = [];
         PauseResumeCommand = Command(PauseResume, () => CanAct);
-        SyncAllCommand = Command(() => { if (resolveDraft?.Invoke() != false) LastOutcome = SyncAllCoordinator.RepairEnabledPairs(_released!); }, () => CanAct && Pairs.Any(pair => pair.IsOn));
+        SyncAllCommand = Command(async () => { if (resolveDraft==null || await resolveDraft()) LastOutcome = await SyncAllCoordinator.RepairEnabledPairs(_released!); }, () => CanAct && Pairs.Any(pair => pair.IsOn));
         OpenSyncSharkCommand = Command(openMain);
         OpenRunsCommand = Command(openRuns);
-        QuitCommand = Command(quit);
+        QuitCommand = Command(async () => { if(resolveDraft==null || await resolveDraft()) quit(); });
         OpenPairCommand = Command<TrayPairItem>(pair => openPair(pair.PairId));
-        SyncNowPair = Command<TrayPairItem>(pair => { if (resolveDraft?.Invoke() != false) RecordOutcome(HostOutcomeText.Display(_released!.ForPair("repair", pair.PairId))); }, () => CanAct);
+        SyncNowPair = Bind(async value => { if (value is TrayPairItem pair && (resolveDraft==null || await resolveDraft())) RecordOutcome(await SyncAllCoordinator.Repair(_released!,pair.PairId,pair.Name,text=>LastOutcome=text)); }, value => value is TrayPairItem && CanAct);
         foreach (var changing in new[] { SyncNowPair, PauseResumeCommand, SyncAllCommand })
             changing.CanExecuteChanged += (_, _) => UpdateCanAct();
         if (host != null) host.LiveLinesReceived += OnLiveLinesReceived;
     }
 
     /// <summary>Whether this status projects richer offline fixture observations.</summary>
-    public bool HasFixtureData => Pairs.Any(pair => pair.Status.ChangesWaitingToThisPc.HasValue);
+    public bool HasFixtureData { get; }
 
     /// <summary>The pairs as the host last reported them.</summary>
     public ObservableCollection<TrayPairItem> Pairs { get; }
@@ -160,7 +161,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>The flyout's header status sentence.</summary>
-    public string StatusDescription => rawStatus ?? DesktopText.Get(State switch
+    public string StatusDescription => DesktopText.Get(State switch
     {
         TrayState.NeedsAttention => "AttentionHint", TrayState.Paused => "PausedHint", TrayState.Off => "OffHint",
         TrayState.Working => "WorkingHint", TrayState.Starting => "StartingHint", TrayState.Watching => "WatchingHint", _ => "UnavailableHint"
@@ -207,13 +208,13 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>Applies one status read; the effective host usability gates every mutation.</summary>
-    public void ApplyStatus(HostStatusResult status, bool starting, bool hostUsable)
+    public void ApplyStatus(StatusRead status, bool starting, bool hostUsable)
     {
         _hostUsable = hostUsable;
         IsStarting = starting;
-        SelectActivityRun(hostUsable ? status.CurrentRunId : null);
+        SelectActivityRun(hostUsable && status.Pairs.Select(p=>p.RunningFull).FirstOrDefault(s=>s!=null) is {} span ? LiveHost.SpanKey(span) : null);
         Pairs.Clear();
-        if (status.Reachability == HostReachability.Ok)
+        if (status.Reply.IsOk())
         {
             foreach (var pair in status.Pairs)
             {
@@ -227,11 +228,11 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
             NeedsAttention.Add(pair);
         }
 
-        GlobalPaused = status.GlobalPaused;
+        GlobalPaused = status.Host?.Paused==true;
         var state = TrayStateMapper.Map(status, starting);
         ApplyState(state);
         IsWorking = state == TrayState.Working;
-        CurrentPair = Pairs.FirstOrDefault(pair => pair.Status.State == SyncState.Working)
+        CurrentPair = Pairs.FirstOrDefault(pair => pair.Status.Running && pair.Status.Phase is not (null or "Idle"))
             ?? Pairs.FirstOrDefault(pair => pair.HasNotices)
             ?? Pairs.FirstOrDefault();
         OnPropertyChanged(nameof(GlobalPaused));
@@ -252,9 +253,9 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         if (_host != null) _host.LiveLinesReceived -= OnLiveLinesReceived;
     }
 
-    private void PauseResume()
+    private async Task PauseResume()
     {
-        var reply = _released!.Execute(GlobalPaused ? "resume" : "pause");
+        var reply = await _released!.Call("pair.setPaused",new SetPaused(!GlobalPaused));
         RecordOutcome(HostOutcomeText.Display(reply));
     }
 
@@ -271,6 +272,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     {
         if (run == activityRun) return;
         var generation = activityReads.Advance();
+        if (_host is LiveHost previous) previous.Follow(previous.Activity,null);
         activityRun = run;
         pendingActivity = null;
         ActivityLines.Clear();
@@ -280,7 +282,10 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         _ = activityReads.ReadRunAsync(_host, generation, run, RunLineDetail.Detailed, pending,
             (answer, rows) => {
                 pendingActivity = null;
-                if (answer.Status != RunLinesStatus.Available) ErrorMessage = answer.RefusalText ?? DesktopText.Get("LastRepairUnavailable");
+                if (!answer.IsOk()) ErrorMessage = answer.Reason ?? DesktopText.Get("LastRepairUnavailable");
+                if (_host is LiveHost live && HostOutcomeText.Data<LinePage>(answer) is {} page) {
+                    live.Activity.Select(run,page.Position,page.Items.Count); live.Follow(live.Activity,e=>{ if(e==null) ErrorMessage=DesktopText.Get("LastRepairUnavailable"); else OnLiveLinesReceived(this,e); });
+                }
                 AppendLines(run, rows);
             }, error => { pendingActivity = null; ErrorMessage = error.Message; });
     }
@@ -292,16 +297,6 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
             line.InsertInto(ActivityLines, row => row.Key.CompareTo(line.Sequence),
                 () => new(line.Sequence, DesktopText.Format("TrayActivityRunFormat", run, line.Text)));
         }
-    }
-
-    private string? rawStatus;
-    internal void ApplyRaw(string text)
-    {
-        rawStatus = text;
-        StateText = DesktopText.Get("CliUnchecked");
-        Tooltip = StateText;
-        LastOutcome = text;
-        OnPropertyChanged(nameof(StatusDescription));
     }
 
     private void RecordOutcome(string? message)

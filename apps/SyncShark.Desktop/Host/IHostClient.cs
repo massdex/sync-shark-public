@@ -12,13 +12,13 @@ public interface IHostClient
     event EventHandler<LiveLinesEventArgs>? LiveLinesReceived;
 
     /// <summary>M1: the host and every pair, and a change signal through <see cref="HostChanged"/>.</summary>
-    Task<HostStatusResult> GetStatusAsync(CancellationToken cancellationToken);
+    Task<StatusRead> GetStatusAsync(CancellationToken cancellationToken);
 
     /// <summary>M7: a pair's recent runs.</summary>
-    Task<RecentRunsResult> GetRecentRunsAsync(string pairId, CancellationToken cancellationToken);
+    Task<ApiResult> GetRecentRunsAsync(string pairId, CancellationToken cancellationToken);
 
-    /// <summary>All retained lines in the selected detail, or the host’s read failure.</summary>
-    Task<RunLinesResult> GetRunLinesAsync(string runId, RunLineDetail detail,
+    /// <summary>All retained lines in the selected detail, or the host's read failure.</summary>
+    Task<ApiResult> GetRunLinesAsync(string runId, RunLineDetail detail,
         CancellationToken cancellationToken);
 
     /// <summary>

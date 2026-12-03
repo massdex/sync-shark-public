@@ -17,6 +17,7 @@ public static class RecycleRefusal
     {
         if (row?.Local is not { IsFolder: false, Size: >= 0 } || pair.LastError != null || version == null ||
             row.LastError != nameof(TextKey.RecycleUnavailable) + "\t" + version) return null;
+        if (new PathScope(pair,new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType).Excludes(row.Path,row.Path,false)) return null;
         var separator = version.IndexOf('.');
         if (separator < 0) return null;
         var content = version[(separator + 1)..];
@@ -26,9 +27,7 @@ public static class RecycleRefusal
     /// <summary>Checks the current refusal, then verifies and removes the PC file through the same held handle.</summary>
     public static async Task Delete(PairDef pair, ItemRow row, string version, IContentHash hash, Func<Action<PairDef, ItemRow>, Task> confirm, CancellationToken ct)
     {
-        string? Content(PairDef p, ItemRow item) => new PathScope(p, new DriveInfo(Path.GetPathRoot(p.LocalRoot)!).DriveType)
-            .Excludes(item.Path, item.Path, false) ? null : BoundHash(p, item, version);
-        if (Content(pair, row) is not {} content)
+        if (BoundHash(pair,row,version) is not {} content)
             throw new InvalidDataException(Text.Get(TextKey.NoticeDeleteRefused, (TextArg.Path, row.Path)));
         using var target = new LocalWrites.Target(pair, row.Path);
         using var file = NativeWrites.Open(target.Full, LocalNative.ReadData | LocalNative.DeleteAccess, FileShare.Read);
@@ -39,7 +38,7 @@ public static class RecycleRefusal
             throw new InvalidDataException(Text.Get(TextKey.FailChanged, (TextArg.Path, row.Path)));
         await confirm((current, item) => {
             ct.ThrowIfCancellationRequested();
-            if (Content(current, item) != content || LocalNative.Facts(file) != item.Local)
+            if (BoundHash(current,item,version) != content || LocalNative.Facts(file) != item.Local)
                 throw new InvalidDataException(Text.Get(TextKey.NoticeDeleteRefused, (TextArg.Path, row.Path)));
             NativeWrites.Discard(file, ignoreReadOnly: true);
             source.Dispose(); // Complete delete-on-close before waking the loop.

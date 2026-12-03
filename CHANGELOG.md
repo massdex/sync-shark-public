@@ -15,7 +15,7 @@ actually landed.
 ### Added
 
 - Windows setup includes Desktop and its runtime. The Start menu opens Desktop, and setup adds the CLI to the user PATH for new terminals.
-- Desktop runs installed CLI commands and shows their raw replies without inferring write targets from text. Live commands can be cancelled without replay; permanent PC-file deletions require explicit confirmation.
+- Desktop and the CLI now use the same versioned host API. The host no longer accepts command-line arguments over the pipe. Live commands can be cancelled without replay; permanent PC-file deletions require explicit confirmation.
 
 - Offline Desktop workspace for pairs, notices and run history.
 

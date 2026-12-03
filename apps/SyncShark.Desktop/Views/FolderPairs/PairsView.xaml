@@ -85,18 +85,18 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="28" Height="52"><ContentControl Width="24" Height="20" ContentTemplate="{StaticResource FolderIconTemplate}"/><TextBlock FontSize="9" LineHeight="12" LineStackingStrategy="BlockLineHeight" TextAlignment="Center" Width="28" Foreground="{DynamicResource MutedInkBrush}" Text="{text:Text Key=DirectionMark}"/><ContentControl Width="24" Height="20" ContentTemplate="{StaticResource DropboxIconTemplate}"/></StackPanel>
                 <StackPanel Grid.Column="1" Margin="8,0">
-                  <TextBlock Style="{StaticResource SectionTitle}" Text="{Binding Name}"/>
+                  <TextBlock Style="{StaticResource SectionTitle}" Text="{Binding Definition.Name}"/>
                   <StackPanel Orientation="Horizontal">
                     <TextBlock Style="{StaticResource Caption}" Text="{text:Text Key=AccountLabel}"/>
-                    <TextBlock Margin="4,0" Style="{StaticResource Caption}" Text="{Binding Account}"/>
+                    <TextBlock Margin="4,0" Style="{StaticResource Caption}" Text="{Binding Definition.ConnectionId}"/>
                   </StackPanel>
                   <StackPanel Orientation="Horizontal" Margin="0,5">
                     <g:CommandGlyph IconName="computer" Width="14" Height="14"/>
-                    <TextBlock Margin="6,0" Text="{Binding Local}"/>
+                    <TextBlock Margin="6,0" Text="{Binding Definition.LocalRoot}"/>
                   </StackPanel>
                   <StackPanel Orientation="Horizontal">
                     <ContentControl Width="18" Height="16" ContentTemplate="{StaticResource DropboxIconTemplate}"/>
-                    <TextBlock Margin="6,0" Text="{Binding Remote}"/>
+                    <TextBlock Margin="6,0" Text="{Binding Definition.RemoteRoot}"/>
                   </StackPanel>
                 </StackPanel>
                 <Border Grid.Column="2" VerticalAlignment="Center" BorderBrush="{DynamicResource FinishedBrush}" BorderThickness="1" CornerRadius="8" Padding="8,5">
@@ -105,13 +105,13 @@
                       <Style TargetType="TextBlock">
                         <Setter Property="Text" Value="{text:Text Key=ReadyLabel}"/>
                         <Style.Triggers>
-                          <DataTrigger Binding="{Binding Enabled}" Value="False">
+                          <DataTrigger Binding="{Binding Definition.Enabled}" Value="False">
                             <Setter Property="Text" Value="{text:Text Key=NotRunningLabel}"/>
                           </DataTrigger>
-                          <DataTrigger Binding="{Binding Paused}" Value="True">
+                          <DataTrigger Binding="{Binding DataContext.Tray.GlobalPaused, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
                             <Setter Property="Text" Value="{text:Text Key=Paused}"/>
                           </DataTrigger>
-                          <DataTrigger Binding="{Binding Problem,Converter={StaticResource StringNotEmptyToVisibility}}" Value="Visible">
+                          <DataTrigger Binding="{Binding Definition.LastError,Converter={StaticResource StringNotEmptyToVisibility}}" Value="Visible">
                             <Setter Property="Text" Value="{text:Text Key=NeedsAttentionTab}"/>
                           </DataTrigger>
                         </Style.Triggers>
@@ -120,7 +120,7 @@
                   </TextBlock>
                 </Border>
                 <StackPanel Grid.Column="3" VerticalAlignment="Center">
-                  <CheckBox Style="{StaticResource PairToggle}" Content="{text:Text Key=LiveSetting}" AutomationProperties.Name="{text:Text Key=LiveSetting}" IsChecked="{Binding Enabled,Mode=OneWay}" Click="SetLive" VerticalAlignment="Center" Margin="10,0"/>
+                  <CheckBox Style="{StaticResource PairToggle}" Content="{text:Text Key=LiveSetting}" AutomationProperties.Name="{text:Text Key=LiveSetting}" IsChecked="{Binding Definition.Enabled,Mode=OneWay}" Click="SetLive" VerticalAlignment="Center" Margin="10,0"/>
                 </StackPanel>
                 <StackPanel Grid.Column="4" VerticalAlignment="Center">
                   <Button Style="{StaticResource GhostButton}" Padding="6,0" MinWidth="28" AutomationProperties.Name="{text:Text Key=PairMenu}" Click="OpenActions">
@@ -195,7 +195,7 @@
                             <ColumnDefinition/>
                           </Grid.ColumnDefinitions>
                           <TextBlock Style="{StaticResource Caption}" Text="{text:Text Key=Pair}"/>
-                          <TextBlock Grid.Column="1" TextWrapping="Wrap" Text="{Binding Selected.Name}"/>
+                          <TextBlock Grid.Column="1" TextWrapping="Wrap" Text="{Binding Selected.Definition.Name}"/>
                         </Grid>
                         <Grid Margin="0,4">
                           <Grid.ColumnDefinitions>
@@ -203,7 +203,7 @@
                             <ColumnDefinition/>
                           </Grid.ColumnDefinitions>
                           <TextBlock Style="{StaticResource Caption}" Text="{text:Text Key=FirstSyncLabel}"/>
-                          <TextBlock Grid.Column="1" TextWrapping="Wrap" Text="{Binding Selected.FirstSync}"/>
+                          <TextBlock Grid.Column="1" TextWrapping="Wrap" Text="{Binding Selected.Definition.FirstSyncPolicy}"/>
                         </Grid>
                         <Grid Margin="0,4">
                           <Grid.ColumnDefinitions>
@@ -211,7 +211,7 @@
                             <ColumnDefinition/>
                           </Grid.ColumnDefinitions>
                           <TextBlock Style="{StaticResource Caption}" Text="{text:Text Key=NeedsAttentionTab}"/>
-                          <TextBlock Grid.Column="1" TextWrapping="Wrap" Text="{Binding Selected.Problem}"/>
+                          <TextBlock Grid.Column="1" TextWrapping="Wrap" Text="{Binding Selected.Definition.LastError}"/>
                         </Grid>
                       </StackPanel>
                     </TabItem>

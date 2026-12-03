@@ -8,7 +8,7 @@ public static class HostClientChecks
 {
     public static async Task Run()
     {
-        var result = await new HostClient().SendAsync(["status"], TextWriter.Null, TextWriter.Null, default);
+        var result = await new HostClient().SendAsync(cli::SyncShark.Cli.Shared.CliSyntax.Parse(["status"])!, TextWriter.Null, TextWriter.Null, default);
         Check.Require(result.ExitCode is null && !result.ReceivedExit, "An absent host did not return definite pre-send absence");
 
         // A long-lived host must not keep the caller's pipe open after the CLI exits.

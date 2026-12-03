@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.IO.Pipes;
@@ -6,7 +5,7 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Security.AccessControl;
 using SyncShark.Cli.Shared;
-using System.Text;
+using SyncShark.Cli.Shared.Api;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 
@@ -72,8 +71,8 @@ public sealed class HostServer : IDisposable
             return false;
         }
     }
-    /// <summary>Serve one authenticated command per connection; the dispatcher owns command semantics.</summary>
-    internal async Task ServeAsync(Func<string[], TextWriter, TextWriter, CancellationToken, Task<int>> execute, Func<CancellationToken,Task> shutdown, CancellationToken ct)
+    /// <summary>Serve authenticated calls on each connection; the dispatcher owns command semantics.</summary>
+    internal async Task ServeAsync(HostApi api, Func<CancellationToken,Task> shutdown, CancellationToken ct)
     {
         if (waiting == null) throw new InvalidOperationException(nameof(ClaimAsync));
         var active = new List<Task>(); using var intake = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -97,77 +96,35 @@ public sealed class HostServer : IDisposable
             using (pipe) try {
                 using var peer = PeerIdentity.AuthenticatedPeer(pipe);
                 if (peer is null) return;
-                await DispatchAsync(pipe, execute, intake.Token);
+                await DispatchAsync(pipe, api, intake.Token);
             } catch (Exception e) when (e is JsonException or InvalidDataException or IOException || e is OperationCanceledException && intake.IsCancellationRequested) { /* End this connection without replay. */ }
             catch (Exception e) when (e is not OutOfMemoryException) {
                 Console.Error.WriteLine(RunLog.FailureTag(e));
             }
         }
     }
-    /// <summary>Read one command from an authenticated stream and send its output and terminal status.</summary>
-    internal static async Task DispatchAsync(Stream pipe, Func<string[],TextWriter,TextWriter,CancellationToken,Task<int>> execute, CancellationToken ct)
-    {
-        var request = await PipeFrame.ReadAsync(pipe, ct);
-        if (request[0] != PipeFrame.Arguments) return;
-        var args = JsonSerializer.Deserialize<string[]>(request.AsSpan(1));
-        if (args == null || args.Any(a => a == null)) return;
-        await PipeFrame.WriteAsync(pipe, new byte[] {PipeFrame.Accepted}, ct);
-        using var command = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        using var gate = new SemaphoreSlim(1);
-        using var output = new Writer(pipe, PipeFrame.Output, gate, command);
-        using var error = new Writer(pipe, PipeFrame.Error, gate, command);
-        var disconnected = WatchDisconnectAsync();
-        try {
-            int code;
-            try { code = await execute(args, output, error, command.Token); }
-            catch (OperationCanceledException) when (command.IsCancellationRequested) { return; }
-            catch (Exception failure) when (failure is not OutOfMemoryException) {
-                await error.WriteLineAsync(RunLog.FailureTag(failure));
-                code = CliSyntax.TransientExitCode;
-            }
-            var exit = new byte[1 + sizeof(int)]; exit[0] = PipeFrame.Exit;
-            BinaryPrimitives.WriteInt32LittleEndian(exit.AsSpan(1), code);
-            // A successful stop cancels server intake before sending its own final reply.
-            var stopping = ct.IsCancellationRequested && code == CliSyntax.SuccessExitCode && CliSyntax.Parse(args)?.CommandKey == CommandKeys.HostStop;
-            await PipeFrame.WriteAsync(pipe, exit, stopping ? CancellationToken.None : command.Token);
-        } finally { await command.CancelAsync(); await disconnected; }
-
-        async Task WatchDisconnectAsync() {
-            // After Accepted there are no more client frames. EOF or extra bytes end this command.
-            try { await pipe.ReadAsync(new byte[1], command.Token); }
-            catch (OperationCanceledException) when (command.IsCancellationRequested) { return; }
-            catch (IOException) { }
-            await command.CancelAsync();
+    internal static async Task DispatchAsync(Stream pipe, HostApi api, CancellationToken ct) {
+        while (true) {
+            var request = await PipeFrame.ReadAsync(pipe,ct);
+            if (request[0] != PipeFrame.Call) return;
+            using var commandStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var watcher = WatchEarlyInput(pipe,commandStop);
+            ApiResult result;
+            try { result = await api.Call(request,commandStop.Token, evt => PipeFrame.WriteAsync(pipe,ApiWire.Frame(PipeFrame.Output,evt),commandStop.Token)); }
+            finally { await commandStop.CancelAsync(); await watcher; }
+            if (await watcher) return;
+            var reply = ApiWire.Frame(PipeFrame.Result,result);
+            if (reply.Length - 1 > PipeFrame.MaximumPayload) reply = ApiWire.Frame(PipeFrame.Result,new ApiResult(ApiResult.Unrepresentable));
+            await PipeFrame.WriteAsync(pipe,reply,ct.IsCancellationRequested && result.IsOk() ? CancellationToken.None : ct);
+            if (ct.IsCancellationRequested) return;
         }
+    }
+    private static async Task<bool> WatchEarlyInput(Stream pipe,CancellationTokenSource stop) {
+        try { await pipe.ReadAsync(new byte[1],stop.Token); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return false; }
+        catch (IOException) { }
+        await stop.CancelAsync(); return true;
     }
     public void Dispose() { waiting?.Dispose(); waiting = null; }
-    private sealed class Writer(Stream pipe, byte kind, SemaphoreSlim gate, CancellationTokenSource command) : TextWriter
-    {
-        public override Encoding Encoding => Encoding.UTF8;
-        // UTF-8 needs at most 3 bytes per UTF-16 code unit (RFC 3629).
-        private const int Utf8BytesPerUtf16Unit = 3;
-        public override void Write(char value) => Write(value.ToString());
-        public override void Write(string? value) => WriteAsync(value).GetAwaiter().GetResult();
-        public override Task WriteLineAsync(string? value) => WriteAsync(value + NewLine);
-        public override Task WriteLineAsync(ReadOnlyMemory<char> value, CancellationToken cancellationToken = default) {
-            cancellationToken.ThrowIfCancellationRequested();
-            return WriteLineAsync(value.ToString());
-        }
-        public override async Task WriteAsync(string? value) {
-            if (string.IsNullOrEmpty(value)) return;
-            var ct = command.Token;
-            await gate.WaitAsync(ct);
-            try {
-                int offset = 0;
-                while (offset < value.Length) {
-                    int chars = Math.Min(value.Length - offset, PipeFrame.MaximumPayload / Utf8BytesPerUtf16Unit);
-                    if (offset + chars < value.Length && char.IsHighSurrogate(value[offset + chars - 1])) chars--;
-                    var message = new byte[1 + Encoding.GetByteCount(value.AsSpan(offset,chars))]; message[0] = kind;
-                    Encoding.GetBytes(value.AsSpan(offset,chars), message.AsSpan(1));
-                    await PipeFrame.WriteAsync(pipe, message, ct); offset += chars;
-                }
-            } catch (IOException) { await command.CancelAsync(); throw; }
-            finally { gate.Release(); }
-        }
-    }
+
 }

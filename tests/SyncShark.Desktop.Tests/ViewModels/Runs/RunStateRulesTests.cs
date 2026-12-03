@@ -10,7 +10,7 @@ public sealed class RunStateRulesTests
     public void A_terminal_observation_cannot_be_replaced_by_an_older_running_one()
     {
         var started = new DateTimeOffset(2026, 11, 27, 12, 0, 0, TimeSpan.Zero);
-        var terminal = new RunSummary("run", "pair", RunKind.RepairRequested, started,
+        var terminal = new RunRowViewModel("run", RunKind.Repair,
             started.AddMinutes(1), RunOutcome.Completed);
         var running = terminal with { EndedAt = null, Outcome = RunOutcome.Running };
 

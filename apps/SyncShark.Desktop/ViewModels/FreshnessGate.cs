@@ -24,10 +24,11 @@ public sealed class FreshnessGate
 
     /// <summary>Read a marked snapshot and publish its accepted rows before any pending live rows.</summary>
     internal Task<bool> ReadRunAsync(IHostClient host, long generation, string run,
-        RunLineDetail detail, List<RunLine> pending, Action<RunLinesResult, IEnumerable<RunLine>> publish, Action<Exception> failed) =>
+        RunLineDetail detail, List<RunLine> pending, Action<ApiResult, IEnumerable<RunLine>> publish, Action<Exception> failed) =>
         ApplyAsync(generation, ct => host.GetRunLinesAsync(run, detail, ct), answer => {
             if (answer is null) { failed(new InvalidOperationException(Massdex.SyncShark.Desktop.Text.DesktopText.Get("RunDetailsUnavailable"))); return; }
-            publish(answer, answer.Lines.Concat(pending));
+            var snapshot=HostOutcomeText.Data<LinePage>(answer)?.Items.Select((row,index)=>new RunLine(index+1,string.Join(" ",new[]{row.Event.What,row.Event.Path,row.Event.Detail,row.Event.Outcome}.Where(v=>v.Length!=0)),row.Event.Kind==global::SyncShark.Cli.Shared.RunEventKind.Effect))??[];
+            publish(answer, snapshot.Concat(pending));
             pending.Clear();
         }, cancellationToken: default, onError: failed);
 

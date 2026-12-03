@@ -1,3 +1,4 @@
+using Massdex.SyncShark.Desktop.ViewModels.Runs;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Host.Fake;
@@ -8,6 +9,8 @@ namespace Massdex.SyncShark.Desktop.Tests.TestSupport;
 /// <summary>Shared neutral sample identities and reads for the tests.</summary>
 public static class TestHost
 {
+    internal static PairInfo Pair(string id,string name,string local,string remote,string account) => new(new(id,name,true,local,remote,"dropbox",account,new([],[]),default,false,null,null),true,null,0,null);
+    internal static (ItemInfo,bool) Notice(string text,string? path,string? version,bool hidden=false) => (new(path,Text:text,Version:version,Actions:hidden?["restore"]:version==null?["retry","ignore"]:["retry","ignore","deleteRefusedVersion"]),hidden);
     /// <summary>The sample pair with stored and automatic exclusions.</summary>
     public const string DesignPairId = "pair-design";
 
@@ -30,23 +33,27 @@ public static class TestHost
     }
 
     /// <summary>The effective usability of one status read.</summary>
-    public static bool Usable(HostStatusResult status)
+    public static bool Usable(StatusRead status)
     {
         return HostConnectionStateMapper.IsUsable(HostConnectionStateMapper.Map(status));
     }
 
-    internal static async Task<RunSummary> DesignAutoSyncSummaryAsync(IHostClient host) =>
-        (await host.GetRecentRunsAsync(DesignPairId, CancellationToken.None)).Runs.Single(run => run.RunId == "run-design-autosync");
+    internal static async Task<RunRowViewModel> DesignAutoSyncSummaryAsync(IHostClient host) =>
+        RunRowViewModel.Recent(Assert.IsType<Page<RunInfo>>((await host.GetRecentRunsAsync(DesignPairId,CancellationToken.None)).Value).Items,null).Single();
 
     /// <summary>Reads the status once.</summary>
-    public static async Task<HostStatusResult> ReadStatusAsync(IHostClient host)
+    public static async Task<StatusRead> ReadStatusAsync(IHostClient host)
     {
         return await host.GetStatusAsync(CancellationToken.None);
     }
 
     /// <summary>Finds one pair in a status read.</summary>
-    public static PairStatus Pair(HostStatusResult status, string pairId)
+    public static PairInfo Pair(StatusRead status, string pairId)
     {
-        return status.Pairs.Single(pair => pair.PairId == pairId);
+        return status.Pairs.Single(pair => pair.Definition.Id == pairId);
+    }
+    internal static ApiResult Lines(IEnumerable<RunLine> rows) {
+        var items=rows.Select(line=>new LogLineInfo(DateTimeOffset.UnixEpoch,new(line.IsPerFile?global::SyncShark.Cli.Shared.RunEventKind.Effect:global::SyncShark.Cli.Shared.RunEventKind.Stage,line.Text,"","",""))).ToArray();
+        return new("ok",new LinePage(items,items.Length,null));
     }
 }
