@@ -59,7 +59,7 @@ internal static class ActorChecks
         Check.Require(File.ReadAllBytes(target.Full).SequenceEqual(winner) && new RecycleBinReader().RecoveredVersions(dir.FullName).Contains(VersionLedger.Id(original)),"Long-path replacement did not preserve original bytes in the shell Recycle Bin");
         Console.WriteLine($"Packaged long-path replacement: {target.Full.Length} characters; replacement and recycled bytes verified");
     }
-    private static async Task DownloadRaces(PairDef pair, Provider reader, Actor actor, Db db)
+    private static async Task DownloadRaces(PairDef pair, Provider reader, Actor actor, Db db, TimeProvider clock)
     {
         byte[] bytes = [1, 2, 3], old = [4], arrival = [5];
         using var hash = reader.NewHash(); hash.Append(bytes);
@@ -108,7 +108,7 @@ internal static class ActorChecks
         reader.Paused = () => { if (++attempts == 2) throw new System.ComponentModel.Win32Exception(112); };
         try { await actor.RunAsync(steps,true,default); throw new InvalidDataException("Disk full did not stop the batch"); }
         catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 112) { }
-        var due = (await db.Observed.TakeDueAsync(pair.Id,0,int.MaxValue,default)).Rows;
+        var due = (await db.Observed.TakeDueAsync(pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),int.MaxValue,default)).Rows;
         Check.Require(attempts == 2 && Row(names[0]).Base?.RemoteRev == source.Rev &&
             steps.Skip(1).All(s=>due.Contains(s.Row) && db.Pairs.VisibleNotice(pair.Id,s.Row.Path)==null),
             "Disk full must record only completed downloads, without notices or delayed retries");
@@ -218,7 +218,7 @@ internal static class ActorChecks
                 catch(ItemFailedException e) when(e.Cause==TextKey.DownloadIncomplete) { }
                 Check.Require((await File.ReadAllBytesAsync(path)).SequenceEqual(bytes) && !Directory.EnumerateFiles(dir.FullName).Any(p=>StageNames.IsStage(Path.GetFileName(p))),"A rejected download lost its target or stage");
             }
-            await DownloadRaces(pair,writer,actor,db);
+            await DownloadRaces(pair,writer,actor,db,clock);
             await VerifiedRanges();
             await OnlineOnly(db);
             using var folder=new LocalWrites.Target(pair,"folder");

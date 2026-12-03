@@ -100,7 +100,7 @@ internal static class PairLoopChecks
         var root = Directory.CreateDirectory(pc.At("pair")).FullName;
         var cloud = new FakeDropbox(clock); var pair = await RepairChecks.Bound(root,cloud);
         var remote = cloud.User.Create(pair.RemoteRoot+"/item",[1,2]);
-        await using var db = await Db.OpenAsync(pc.At("fixture.db"),default);
+        await using var db = await Db.OpenAsync(pc.At("fixture.db"),default,clock);
         await db.Pairs.AddAsync(pair,default);
         var log = new RepairChecks.Log(); await using var volume = new VolumeFeed(root,db.Observed,log);
         await db.Observed.ApplyLocalAsync(pair.Id,[],volume.Head(),default);
