@@ -1,0 +1,41 @@
+<Application x:Class="Massdex.SyncShark.Desktop.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:HomeVm="clr-namespace:Massdex.SyncShark.Desktop.ViewModels.Home"
+             xmlns:HomeView="clr-namespace:Massdex.SyncShark.Desktop.Views.Home"
+             xmlns:SettingsVm="clr-namespace:Massdex.SyncShark.Desktop.ViewModels.Settings"
+             xmlns:SettingsView="clr-namespace:Massdex.SyncShark.Desktop.Views.Settings"
+             xmlns:ConnectionsVm="clr-namespace:Massdex.SyncShark.Desktop.ViewModels.Connections"
+             xmlns:ConnectionsView="clr-namespace:Massdex.SyncShark.Desktop.Views.Connections"
+             xmlns:NoticesVm="clr-namespace:Massdex.SyncShark.Desktop.ViewModels.Notices"
+             xmlns:NoticesView="clr-namespace:Massdex.SyncShark.Desktop.Views.Notices"
+             xmlns:conv="clr-namespace:Massdex.SyncShark.Desktop.Presentation.Converters"
+             xmlns:fpvm="clr-namespace:Massdex.SyncShark.Desktop.ViewModels.FolderPairs"
+             xmlns:runvm="clr-namespace:Massdex.SyncShark.Desktop.ViewModels.Runs"
+             xmlns:fpviews="clr-namespace:Massdex.SyncShark.Desktop.Views.FolderPairs"
+             xmlns:runviews="clr-namespace:Massdex.SyncShark.Desktop.Views.Runs">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="Themes/LightTheme.xaml" />
+        <ResourceDictionary Source="Themes/Workspace.xaml" />
+      </ResourceDictionary.MergedDictionaries>
+
+      <DataTemplate DataType="{x:Type HomeVm:HomeViewModel}"><HomeView:HomeView /></DataTemplate>
+      <DataTemplate DataType="{x:Type SettingsVm:SettingsViewModel}"><SettingsView:SettingsView /></DataTemplate>
+      <DataTemplate DataType="{x:Type ConnectionsVm:ConnectionsViewModel}"><ConnectionsView:ConnectionsView /></DataTemplate>
+      <DataTemplate DataType="{x:Type NoticesVm:NoticesViewModel}"><NoticesView:NoticesView /></DataTemplate>
+      <conv:InverseBooleanToVisibilityConverter x:Key="InverseBoolToVisibility" />
+      <conv:StringNotEmptyToVisibilityConverter x:Key="StringNotEmptyToVisibility" />
+      <conv:ResourceKeyToBrushConverter x:Key="ResourceKeyToBrush" />
+
+      <DataTemplate DataType="{x:Type fpvm:PairsViewModel}"><fpviews:PairsView /></DataTemplate>
+      <DataTemplate DataType="{x:Type runvm:RunsViewModel}">
+        <runviews:RunsView />
+      </DataTemplate>
+      <DataTemplate DataType="{x:Type runvm:RunDetailViewModel}">
+        <runviews:RunDetailView />
+      </DataTemplate>
+    </ResourceDictionary>
+  </Application.Resources>
+</Application>
