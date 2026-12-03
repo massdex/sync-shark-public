@@ -23,6 +23,7 @@ internal static class CheckRegistry
         new(nameof(LocalFeed.ForeignPlaceholderChecks), LocalFeed.ForeignPlaceholderChecks.Run),
         new(nameof(LocalFeed.PathScopeChecks), LocalFeed.PathScopeChecks.Run),
         new(nameof(Dropbox.DropboxApiChecks), Dropbox.DropboxApiChecks.Run),
+        new(nameof(Dropbox.StalledCommitCheck), Dropbox.StalledCommitCheck.Run),
         new(nameof(Dropbox.DropboxErrorsChecks), Dropbox.DropboxErrorsChecks.Run),
         new(nameof(Dropbox.DropboxProtocolChecks), Dropbox.DropboxProtocolChecks.Run),
         new(nameof(Dropbox.RateLimitChecks), Dropbox.RateLimitChecks.Run),

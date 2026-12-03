@@ -75,7 +75,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                 using var hash=reader.NewHash(); var digest=await LocalWrites.Digest(source,hash,null,ct);
                 ready.Add(new(s.Row,digest,history));
             }
-            catch(Exception e) when(!ct.IsCancellationRequested) { errors.Add(side==Side.Remote && e is HttpRequestException or TimeoutException ? Status(s,RecordKind.Waiting) : Error(s,e,side)); }
+            catch(Exception e) when(!ct.IsCancellationRequested) { errors.Add(side==Side.Remote && e is HttpRequestException ? Status(s,RecordKind.Waiting) : Error(s,e,side)); }
         }
         await Record(errors,ct); return ready;
     }
