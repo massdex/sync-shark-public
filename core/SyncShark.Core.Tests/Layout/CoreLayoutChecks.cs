@@ -167,9 +167,9 @@ internal static class CoreLayoutChecks
     };
     private static bool IsCloudImport(IMethodSymbol method, DllImportData data) =>
         string.Equals(Path.GetFileNameWithoutExtension(data.ModuleName), "cldapi", StringComparison.OrdinalIgnoreCase) || Entry(method, data).StartsWith("Cf", StringComparison.Ordinal);
-    private static bool CloudAccess(string module, string name) => (name == "Binding" ? "Binding" : CloudEntry(name)) switch
+    private static bool CloudAccess(string module, string name) => (name == "SetNotInSync" ? "Act" : name == "Binding" ? "Binding" : CloudEntry(name)) switch
     {
-        "Binding" => module is "Act" or "Loop" or "Repair" or "LocalFeed" or "Host",
+        "Binding" => module is "Loop" or "Repair" or "LocalFeed" or "Host",
         "Info" => module is "LocalFeed" or "Act", "Host" => module == "Host", "Act" => module == "Act",
         _ => (module is "Act" or "LocalFeed") && (name is "TryParseIdentity" or "FormatIdentity")
     };

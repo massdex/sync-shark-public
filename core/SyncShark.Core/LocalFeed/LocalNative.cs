@@ -29,7 +29,6 @@ internal static class LocalNative
     internal static string FinalPath(SafeFileHandle handle) => IdentityPaths.FinalPath(handle);
     internal static string Domain(DirectoryIdentity id)=>id.VolumeSerialNumber.ToString(CultureInfo.InvariantCulture);
     internal static IOException Native(int code)=>new(new Win32Exception(code).Message,unchecked((int)(HResultFromWin32Base|(uint)code)));
-    internal static bool SingleName(SafeFileHandle handle) => DriveIdentity.Basic(handle).NumberOfLinks == 1;
     internal static HeldInfo Info(SafeFileHandle handle)
     {
         if(!GetFileInformationByHandle(handle,out var i)) throw Native(Marshal.GetLastWin32Error());
@@ -41,7 +40,7 @@ internal static class LocalNative
             if(!LocalErrors.FileIdInfoUnsupported(error)) throw Native(error);
         }
         return new(identity,(FileAttributes)i.Attributes,
-            checked((long)(((ulong)i.SizeHigh<<32)|i.SizeLow)),DateTimeOffset.FromFileTime(((long)i.WriteHigh<<32)|i.WriteLow).ToUniversalTime());
+            checked((long)(((ulong)i.SizeHigh<<32)|i.SizeLow)),DateTimeOffset.FromFileTime(((long)i.WriteHigh<<32)|i.WriteLow).ToUniversalTime(),i.Links);
     }
     // The metadata handle selected the object, not just a reusable pathname. Reclassify on the data handle
     // before reading even one byte. A receipt takes its metadata and digest under this one writer-denying open.

@@ -26,7 +26,8 @@ internal static class ForeignPlaceholderChecks
         {
             file.SetAccessControl(denied);
             await repair();
-            Check.Require(row()==before && row().LastError==null && File.ReadAllBytes(path).SequenceEqual(bytes) && !LocalStat.Read(path)!.Cloud.HasFlag(FileAttributes.ReparsePoint),
+            using var h=LocalNative.Open(path,LocalNative.ReadAttributes,FileShare.ReadWrite); CloudFiles.CfGetPlaceholderInfo(h,out var synced);
+            Check.Require(row()==before && row().LastError==null && File.ReadAllBytes(path).SequenceEqual(bytes) && !synced,
                 "A denied Explorer mark changed settled facts, file contents or item status");
         }
         finally { restore.SetAccessControl(original); }
@@ -42,7 +43,11 @@ internal static class ForeignPlaceholderChecks
         var remote=account.User.Create(pair.RemoteRoot+"/"+matched,body);
         File.WriteAllBytes(Full(matched),[3,2,1]); File.SetLastWriteTimeUtc(Full(matched),DateTimeOffset.FromUnixTimeSeconds(remote.Modified).UtcDateTime);
         await List(); await actor.RunAsync([new(Op.Record,Row(matched))],true,default,true);
-        Check.Require(!LocalStat.Read(Full(matched))!.Cloud.HasFlag(FileAttributes.ReparsePoint),"Initial metadata agreement must not tick a missing base");
+        using(var h=LocalNative.Open(Full(matched),LocalNative.MarkAccess,FileShare.Read))
+        {
+            Check.Require(CloudFiles.CfGetPlaceholderInfo(h,out var synced).Version?.Rev==remote.Rev && synced,"First metadata agreement did not mark the file");
+            CloudFiles.SetNotInSync(h);
+        }
         await DeniedBadge(Full(matched),async ()=>
         {
             await List(); var work=await db.Observed.TakeDueAsync(pair.Id,long.MaxValue,int.MaxValue,default);
@@ -130,6 +135,8 @@ internal static class ForeignPlaceholderChecks
                     await db.Observed.ApplyRemoteAsync(pair.Id, [new(name, remote)], null, default);
                     await actor.RunAsync([new(Op.Download, Row(name))], true, default, true);
                     Check.Require(Row(name).Base?.RemoteRev == remote.Rev && Row(name).LastError == null && File.ReadAllBytes(path).SequenceEqual(bytes), name + ": remote edit not downloaded");
+                    using var installed=LocalNative.Open(path,LocalNative.ReadAttributes,FileShare.ReadWrite);
+                    Check.Require(CloudFiles.CfGetPlaceholderInfo(installed,out var synced).Version?.Rev==remote.Rev && synced,"Verified download did not mark the installed revision");
                 }
                 Check.Require(Volatile.Read(ref fetches) == 0, "Foreign content was recalled");
             }

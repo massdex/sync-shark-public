@@ -265,8 +265,8 @@ public static partial class CloudFiles
         var blob = FormatIdentity(version);
         Check(UpdateIdentity(handle, 0, blob, blob.Length, 0, 0, UpdateMarkInSync, 0, 0));
     }
-    internal static void CfSetInSyncState(SafeFileHandle handle) => Check(SetNotInSync(handle, 0, 0, 0));
-    [DllImport(CldApi, EntryPoint = nameof(CfSetInSyncState), ExactSpelling = true)] private static extern int SetNotInSync(SafeFileHandle h, int state, int flags, nint usn);
+    internal static void SetNotInSync(SafeFileHandle handle) => Check(CfSetInSyncState(handle, 0, 0, 0));
+    [DllImport(CldApi, ExactSpelling = true)] private static extern int CfSetInSyncState(SafeFileHandle h, int state, int flags, nint usn);
     [DllImport(CldApi, EntryPoint = nameof(CfUpdatePlaceholder), ExactSpelling = true)] private static extern int UpdateIdentity(SafeFileHandle h, nint meta, byte[] blob, int length, nint ranges, int count, int flags, nint usn, nint overlapped);
     /// <summary>Sets the requested pin intent on the held item and its descendants.</summary>
     public static void CfSetPinState(SafeFileHandle handle, bool pinned)

@@ -15,16 +15,15 @@ public sealed partial class Actor
         try
         {
             using var t=new LocalWrites.Target(pair,path);
-            if(CloudFiles.Binding(pair.LocalRoot,pair.Id)!=true) return local;
-            using var read=LocalWrites.Hold(t.Full,LocalNative.ReadAttributes,local);
-            var info=LocalNative.Info(read); var attrs=info.Attributes;
-            if(info.Folder || !LocalNative.SingleName(read) || LocalNative.Classify(read,ref attrs,info.Size,out _)!=null || attrs!=info.Attributes) return local;
+            using var read=LocalNative.Open(t.Full,LocalNative.ReadAttributes,FileShare.Read);
+            var info=LocalNative.Info(read);
+            if(info.Links!=1 || LocalNative.IsLink(info.Attributes)!=LocalNative.IsLink(local.Cloud)) return local;
             bool synced=false;
-            var previous=LocalNative.IsLink(attrs) ? CloudFiles.CfGetPlaceholderInfo(read,out synced).Version : null;
+            var previous=LocalNative.IsLink(info.Attributes) ? CloudFiles.CfGetPlaceholderInfo(read,out synced).Version : null;
             if(clear!=null ? !synced || previous is not {} old || old.Hash!=clear.RemoteHash || old.Size!=clear.RemoteSize :
                 LocalWrites.Pointer(local) || synced && previous==Version(remote,path)) return local;
             using var h=LocalWrites.Hold(t.Full,LocalNative.MarkAccess,local);
-            if(clear!=null) CloudFiles.CfSetInSyncState(h);
+            if(clear!=null) CloudFiles.SetNotInSync(h);
             else if(previous==null) CloudFiles.CfConvertToPlaceholder(h,Version(remote,path),dehydrate:false);
             else CloudFiles.CfUpdatePlaceholder(h,Version(remote,path));
             return LocalNative.Facts(h);
@@ -34,18 +33,16 @@ public sealed partial class Actor
     private Recorded Settle(Step s,string path)
     {
         var r=s.Row;
-        if(r.Tries!=0 || r.Base is not {IsFolder:false} b || r.Local is not {IsFolder:false,Size:>=0} l || LocalWrites.Pointer(l) ||
-            r.Remote is not {IsFolder:false,Rev:not null,Hash:not null} remote || l.FileId!=b.LocalFileId || l.Size!=b.LocalSize || l.MtimeTicks!=b.LocalMtimeTicks ||
-            remote.Id!=b.RemoteId || remote.Size!=b.RemoteSize || remote.Rev!=b.RemoteRev || remote.Hash!=b.RemoteHash) return Done(s,r.Local,r.Remote);
+        if(r.Local is not {IsFolder:false,Size:>=0} l || LocalWrites.Pointer(l) || r.Remote is not {IsFolder:false,Rev:not null,Hash:not null} remote) return Done(s,r.Local,r.Remote);
         return Done(s,Badge(path,l,remote),remote);
     }
-    private async Task ApplyLocal(Step s,bool caught,bool owned,List<Recorded> results,CancellationToken ct)
+    private async Task ApplyLocal(Step s,bool caught,bool ownedRoot,List<Recorded> results,CancellationToken ct)
     {
         var r=s.Row;
-        if(owned && r.Base is {IsFolder:false} b && r.Local is {IsFolder:false} l && l.FileId==b.LocalFileId && LocalNative.IsLink(l.Cloud) &&
+        if(ownedRoot && r.Base is {IsFolder:false} b && r.Local is {IsFolder:false} l && l.FileId==b.LocalFileId && LocalNative.IsLink(l.Cloud) &&
             (s.Op==Op.DeleteLocal || s.Op is Op.Download or Op.PlaceOnline && r.Remote?.Hash!=b.RemoteHash)) Badge(On(r,Side.Local),l,null,b);
         if(s.Op==Op.Download && LocalWrites.Pointer(s.Row.Local)) await Keep(s,ct);
-        else results.Add(await One(s,caught,ct,ownedRoot:owned));
+        else results.Add(await One(s,caught,ct,ownedRoot:ownedRoot));
     }
     /// <summary>Restore missing managed names from the last completed local observation before Repair.</summary>
     public async Task RestoreAsync(CancellationToken ct)
