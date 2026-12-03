@@ -1,0 +1,82 @@
+using System.Text.Json;
+using SyncShark.Core.Store;
+using SyncShark.Core.Tests.Dropbox;
+using SyncShark.Core.Tests.Harness;
+using SyncShark.Dropbox;
+
+namespace SyncShark.Core.Tests.Host;
+
+internal static class CommandsChecks
+{
+    public static async Task Run()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start(); await f.Call(0, "pause");
+        var pair = await f.Add("A"); var id = pair.Id; var db = f.Host.Store!;
+        await f.Call(2, "unknown"); await f.Call(0, "pairs", "exclude", "--pair", id, "--side", "dropbox", "--rel", "kept");
+        Check.Require((await f.Call(0, "pairs", "exclusions", "--pair", id)).Contains("kept"), "Exclusion missing");
+        Check.Require((await f.Call(2, "make", "online-only", "--pair", id, "--rel", "KEPT")).TrimEnd() == Text.Get(TextKey.OnlineOnlyPathExcluded, (TextArg.Path, "KEPT")) &&
+            (await f.Call(2, "keep", "on", "this", "pc", "--pair", id, "--rel", "kept/child")).TrimEnd() == Text.Get(TextKey.OnlineOnlyPathExcluded, (TextArg.Path, "kept/child")), "Excluded paths must refuse both pin commands");
+        await f.Call(0, "pairs", "include", "--pair", id, "--side", "dropbox", "--rel", "KEPT");
+        Check.Require((await f.Call(0, "pairs", "exclusions", "--pair", id)).Length == 0, "Include did not remove the matching rule");
+        await f.Call(0, "ignores", "set", "--pair", id, "--rules", "FileExtension:TMP");
+        Check.Require((await f.Call(0, "ignores", "list", "--pair", id)).Contains(".tmp"), "Normalized ignore missing");
+        await f.Call(0, "pairs", "new-files", "--pair", id, "--choice", "online-only");
+        Check.Require((await db.Pairs.ListAsync(default)).Single().Rules.NewFilesOnlineOnly &&
+            (await f.Call(0, "ignores", "list", "--pair", id)).Contains(".tmp"), "New-files lost the choice or replaced other rules");
+        await f.Call(2, "pairs", "new-files", "--pair", id, "--choice", "cancel");
+        await f.Call(0, "pairs", "new-files", "--pair", id, "--choice", "download");
+        Check.Require(!(await db.Pairs.ListAsync(default)).Single().Rules.NewFilesOnlineOnly, "Download did not clear online-only arrivals");
+        await f.Call(2, "ignores", "set", "--pair", id, "--rules", "bad");
+        await f.Call(0, "ignores", "set", "--pair", id, "--rules", "none");
+        var facts = new LocalFacts(false, 1, 1, 1);
+        await db.Observed.ApplyLocalAsync(id, [new("blocked", facts)], null, default);
+        var row = (await db.Observed.TakeDueAsync(id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default)).Rows.Single();
+        await db.Base.RecordAsync(id, [new(row, RecordKind.Failed, facts, null, null, nameof(TextKey.FailLocalInUse) + "\tEditor", long.MaxValue)], default);
+        var notice = await f.Call(0, "notices", "--pair", id);
+        Check.Require(notice.Contains("blocked") && notice.Contains("Editor"), "Notice omitted its path or holder");
+        await f.Call(0, "ignore", "--pair", id, "--rel", "blocked");
+        Check.Require(!(await f.Call(0, "notices", "--pair", id)).Contains("blocked"), "Ignore did not hide notice");
+        await db.Pairs.SetPairErrorAsync(id, nameof(TextKey.FailRootChanged), default);
+        await f.Call(0, "retry", "--pair", id, "--rel", "blocked");
+        Check.Require((await db.Observed.TakeDueAsync(id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default)).Rows.Single().Key == row.Key && (await db.Pairs.ListAsync(default)).Single().LastError == nameof(TextKey.FailRootChanged), "Retry did not make row due, or admitted a root");
+        await f.Call(2, "retry", "--pair", id, "--rel", "absent");
+        await f.Call(2, "ignore", "--pair", id, "--rel", "absent");
+        await db.Pairs.FinishFirstSyncAsync(id, default);
+        await f.Call(2, "pairs", "root", "--pair", id, "--choice", "now");
+        await f.Call(2, "pairs", "remove", "--pair", id, "--choice", "first-sync");
+        await f.Call(0, "pairs", "root", "--pair", id, "--choice", "keep");
+        var kept = (await db.Pairs.ListAsync(default)).Single(); Check.Require(kept.FirstSyncDone && kept.Roots == pair.Roots && kept.LastError == null, "Keep changed baseline or retained pair error");
+        await f.Call(0, "pairs", "root", "--pair", id, "--choice", "first-sync");
+        Check.Require(!(await db.Pairs.ListAsync(default)).Single().FirstSyncDone, "First-sync did not reset the pair");
+        await Accounts();
+    }
+
+    internal static async Task Accounts()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var vault = new CredentialStoreChecks.Vault(); var credentials = vault.Store(); var browser = new LoopbackBrowser();
+        const string account = "fixture-account";
+        var id = Connections.CreateConnectionId(account); var other = Connections.CreateConnectionId("other-account");
+        bool grant = false;
+        using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((request, _) => {
+            if (request.RequestUri == Routes.Endpoint("oauth2/token"))
+                return DropboxProviderChecks.Json(JsonSerializer.Serialize(new {access_token = "fixture-access", refresh_token = "fixture-refresh",
+                    scope = string.Join(' ', grant ? SignIn.RequiredScopes : SignIn.RequiredScopes.Skip(1)), account_id = account}));
+            Check.Require(request.RequestUri == Routes.Endpoint(DropboxProtocol.GetCurrentAccount), "Unexpected account route");
+            return DropboxProviderChecks.Json(JsonSerializer.Serialize(new {account_id = account, root_info = new {root_namespace_id = "root", home_namespace_id = "home"}}));
+        }));
+        var root = f.Folder.FullName;
+        f.Commands = new SyncShark.Host.Commands(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), credentials, browser.Open);
+        var connections = f.Commands.Connections; connections.Save(root, [other]); credentials.Save(other, "other-fixture");
+        await f.Call(2, "accounts", "connect"); await browser.Receipt!;
+        Check.Require(credentials.ReadOwn(id) == null && connections.Read(root).SequenceEqual([other]), "Rejected grant published membership or credentials");
+        grant = true;
+        Check.Require((await f.Call(0, "accounts", "connect")).Trim() == id, "Connect did not return just its verified connection id"); await browser.Receipt!;
+        Check.Require(credentials.ReadOwn(id) != null && connections.Read(root).Contains(id) && f.Commands.Verified[id] == (account, "root", "home"), "Verified account was not bound");
+        vault.Put(CredentialStore.RegisteredTarget, "legacy-fixture");
+        await f.Call(0, "accounts", "disconnect", "--account", id);
+        Check.Require(connections.Read(root).SequenceEqual([other]) && !f.Commands.Verified.ContainsKey(id) && credentials.ReadOwn(id) == null &&
+            credentials.ReadLegacy() == null && credentials.ReadOwn(other) != null, "Disconnect failed to isolate membership, identity or credentials");
+        Check.Require(!File.Exists(f.PathToStore), "Account commands created a pair database");
+    }
+}
