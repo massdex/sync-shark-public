@@ -67,11 +67,6 @@ internal sealed class ProviderActivityStream : Stream
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer,
         CancellationToken cancellationToken = default)
     {
-        CheckAvailable(cancellationToken);
-        if (buffer.IsEmpty)
-        {
-            return await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-        }
         PendingOperation operation = BeginOperation(true, cancellationToken);
         try
         {
@@ -290,7 +285,7 @@ internal sealed class ProviderActivityStream : Stream
                 return;
             }
         }
-        throw new TimeoutException();
+        throw new IOException(null, new TimeoutException());
     }
 
     private void FailOperation(PendingOperation operation, CancellationToken caller)
@@ -305,7 +300,7 @@ internal sealed class ProviderActivityStream : Stream
                 return;
             }
         }
-        throw new TimeoutException();
+        throw new IOException(null, new TimeoutException());
     }
 
     private void RetireOperation(PendingOperation operation)

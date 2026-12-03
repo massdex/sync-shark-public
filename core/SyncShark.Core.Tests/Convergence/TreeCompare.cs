@@ -17,7 +17,12 @@ public sealed class TreeCompare
                     var attr=File.GetAttributes(file.FullName);
                     var access=PcUser.IsLink(file.FullName, attr) ? EntryAccess.ReparseLink : LocalFacts.IsOnlineOnlyAttributes(attr) ? EntryAccess.Placeholder : EntryAccess.Normal;
                     if(dir && access==EntryAccess.Normal) children=((DirectoryInfo)file).GetFileSystemInfos();
-                    entry=new(name,dir ? null : access==EntryAccess.Normal ? File.ReadAllBytes(file.FullName) : [],Access:access);
+                    byte[]? bytes=dir ? null : [];
+                    if(!dir && access==EntryAccess.Normal) {
+                        using var input=File.Open(file.FullName,FileMode.Open,FileAccess.Read,FileShare.ReadWrite | FileShare.Delete);
+                        using var buffer=new MemoryStream(); input.CopyTo(buffer); bytes=buffer.ToArray();
+                    }
+                    entry=new(name,bytes,Access:access);
                 } catch(IOException ex) when(inFlight && ex is FileNotFoundException or DirectoryNotFoundException) {
                     continue;
                 } catch(Exception ex) when(ex is UnauthorizedAccessException || ex is IOException && (ex.HResult & ushort.MaxValue) is 32 or 33) {
