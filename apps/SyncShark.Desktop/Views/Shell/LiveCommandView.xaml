@@ -1,0 +1,24 @@
+<UserControl x:Class="Massdex.SyncShark.Desktop.Views.Shell.LiveCommandView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:text="clr-namespace:Massdex.SyncShark.Desktop.Text">
+  <DockPanel Margin="24">
+    <StackPanel DockPanel.Dock="Top">
+      <TextBlock Style="{StaticResource SectionTitle}" Text="{Binding Title}" />
+      <TextBlock Margin="0,8" TextWrapping="Wrap" Text="{text:Text Key=RawCliGuide}" />
+      <ComboBox IsEnabled="{Binding CanSelect}" ItemsSource="{Binding Commands}" SelectedItem="{Binding Selected}" DisplayMemberPath="Spelling" />
+      <ItemsControl IsEnabled="{Binding CanSelect}" ItemsSource="{Binding Fields}">
+        <ItemsControl.ItemTemplate><DataTemplate>
+          <DockPanel Margin="0,3">
+            <TextBlock Width="110" Text="{Binding Flag}" />
+            <CheckBox IsChecked="{Binding Included}" Visibility="{Binding Switch,Converter={StaticResource BooleanToVisibilityConverter}}" />
+            <TextBox Text="{Binding Value,UpdateSourceTrigger=PropertyChanged}" Visibility="{Binding Switch,Converter={StaticResource InverseBoolToVisibility}}" />
+          </DockPanel>
+        </DataTemplate></ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <StackPanel Orientation="Horizontal">
+      <Button HorizontalAlignment="Left" Margin="0,8" Content="{text:Text Key=RunCliCommand}" Command="{Binding Run}" />
+      <Button Margin="8,8" Content="{text:Text Key=Cancel}" Command="{Binding Cancel}" />
+      </StackPanel>
+      <TextBlock Text="{Binding ErrorMessage}" Style="{StaticResource ErrorText}" />
+    </StackPanel>
+    <TextBox Text="{Binding Output,Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" />
+  </DockPanel>
+</UserControl>
