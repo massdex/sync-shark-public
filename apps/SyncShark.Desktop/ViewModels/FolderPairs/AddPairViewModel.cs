@@ -1,0 +1,189 @@
+using System.Collections.ObjectModel;
+using Massdex.SyncShark.Desktop.Host;
+using Massdex.SyncShark.Desktop.Host.Contracts;
+using Massdex.SyncShark.Desktop.Presentation;
+using Massdex.SyncShark.Desktop.Services;
+using Massdex.SyncShark.Desktop.Text;
+
+namespace Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
+
+/// <summary>Add pair: the fields, the connected-account choice and the host's outcomes (design section 4).</summary>
+public sealed class AddPairViewModel : ViewModelBase
+{
+    private readonly IStructuredHost released;
+    private readonly Connections.ConnectionsViewModel connections;
+    private readonly IDialogService _dialogs;
+    private string _nameText = string.Empty;
+    private string _localRoot = string.Empty;
+    private string _dropboxPath = string.Empty;
+    private string? _selectedAccount;
+    private FirstSyncOption _selectedFirstSync;
+    private string? _refusalMessage;
+    private bool _hasAccounts;
+    private string? _accountsError;
+    private bool _created;
+    private string? _createdPairId;
+
+    /// <summary>Creates the dialog's view model.</summary>
+    public AddPairViewModel(IStructuredHost host, IDialogService dialogs, Connections.ConnectionsViewModel? accounts = null)
+    {
+        released = host; connections = accounts ?? new(host);
+        _dialogs = dialogs;
+        Accounts = [];
+        FirstSyncOptions =
+        [
+            new FirstSyncOption(FirstSyncRule.NewestWins, DesktopText.Get("FirstSyncNewest")),
+            new FirstSyncOption(FirstSyncRule.ThisPcWins, DesktopText.Get("FirstSyncThisPc")),
+            new FirstSyncOption(FirstSyncRule.DropboxWins, DesktopText.Get("FirstSyncDropbox")),
+        ];
+        _selectedFirstSync = FirstSyncOptions[0];
+        ConnectAccount = Command(() => { var reply = connections.ConnectAccount(); RefusalMessage = HostOutcomeText.Display(reply); if (reply.Succeeded) { Load(); SelectedAccount = reply.Stdout; } });
+        BrowseLocalCommand = Command(BrowseLocal);
+        CreateCommand = Command(Create);
+    }
+
+    /// <summary>Raised when the dialog should close.</summary>
+    public event Action? CloseRequested;
+
+    /// <summary>The pair name.</summary>
+    public string NameText
+    {
+        get => _nameText;
+        set => SetProperty(ref _nameText, value);
+    }
+
+    /// <summary>The local folder chosen with the Windows picker.</summary>
+    public string LocalRoot
+    {
+        get => _localRoot;
+        set => SetProperty(ref _localRoot, value);
+    }
+
+    /// <summary>The Dropbox folder typed as a path starting with /.</summary>
+    public string DropboxPath
+    {
+        get => _dropboxPath;
+        set => SetProperty(ref _dropboxPath, value);
+    }
+
+    /// <summary>The connected accounts the host reported.</summary>
+    public ObservableCollection<string> Accounts { get; }
+
+    /// <summary>The chosen account.</summary>
+    public string? SelectedAccount
+    {
+        get => _selectedAccount;
+        set => SetProperty(ref _selectedAccount, value);
+    }
+
+    /// <summary>The three first-sync choices.</summary>
+    public ObservableCollection<FirstSyncOption> FirstSyncOptions { get; }
+
+    /// <summary>The chosen first-sync rule; Newest wins by default.</summary>
+    public FirstSyncOption SelectedFirstSync
+    {
+        get => _selectedFirstSync;
+        set => SetProperty(ref _selectedFirstSync, value);
+    }
+
+    /// <summary>Whether the host has at least one connected account.</summary>
+    public bool HasAccounts
+    {
+        get => _hasAccounts;
+        private set => SetProperty(ref _hasAccounts, value);
+    }
+
+    /// <summary>Why the account list could not be read, or null.</summary>
+    public string? AccountsError
+    {
+        get => _accountsError;
+        private set
+        {
+            if (SetProperty(ref _accountsError, value))
+            {
+                OnPropertyChanged(nameof(HasAccountsError));
+            }
+        }
+    }
+
+    /// <summary>Whether the account list failed.</summary>
+    public bool HasAccountsError => !string.IsNullOrEmpty(_accountsError);
+
+    /// <summary>The host's refusal or another sentence shown in the dialog.</summary>
+    public string? RefusalMessage
+    {
+        get => _refusalMessage;
+        private set
+        {
+            if (SetProperty(ref _refusalMessage, value))
+            {
+                OnPropertyChanged(nameof(HasRefusal));
+            }
+        }
+    }
+
+    /// <summary>Whether a refusal sentence is shown.</summary>
+    public bool HasRefusal => !string.IsNullOrEmpty(_refusalMessage);
+
+    /// <summary>Whether the host created the pair.</summary>
+    public bool Created
+    {
+        get => _created;
+        private set => SetProperty(ref _created, value);
+    }
+
+    /// <summary>The new pair's identity, or null when it was not created.</summary>
+    public string? CreatedPairId
+    {
+        get => _createdPairId;
+        private set => SetProperty(ref _createdPairId, value);
+    }
+
+    /// <summary>Opens the Windows folder picker for the local folder.</summary>
+    public AsyncRelayCommand ConnectAccount { get; }
+
+    /// <summary>Opens the PC folder picker for the new pair's local root.</summary>
+    public AsyncRelayCommand BrowseLocalCommand { get; }
+
+    /// <summary>Sends one create-pair request (never resent).</summary>
+    public AsyncRelayCommand CreateCommand { get; }
+
+    /// <summary>Whether the dialog may close now; a create in flight keeps it open.</summary>
+    public bool TryClose()
+    {
+        return !CreateCommand.IsExecuting;
+    }
+
+    /// <summary>Reads the connected accounts.</summary>
+    public void Load()
+    {
+        var listed = released.Execute("pairs list");
+        if (!listed.Succeeded) { AccountsError = HostOutcomeText.Display(listed); return; }
+        Accounts.Clear();
+        foreach (var id in connections.Ids) Accounts.Add(id);
+        HasAccounts = Accounts.Count != 0;
+        SelectedAccount = Accounts.FirstOrDefault();
+    }
+
+    private void BrowseLocal()
+    {
+        var folder = _dialogs.PickFolder(LocalRoot);
+        if (!string.IsNullOrEmpty(folder))
+        {
+            LocalRoot = folder;
+        }
+    }
+
+    private void Create()
+    {
+        ClearError();
+        RefusalMessage = null;
+        if (string.IsNullOrWhiteSpace(NameText) || !Path.IsPathFullyQualified(LocalRoot) || !Directory.Exists(LocalRoot) || !DropboxPath.StartsWith('/') || SelectedAccount == null) { RefusalMessage = DesktopText.Get("InvalidPairFields"); return; }
+        var policy = ReleasedPair.Policy(SelectedFirstSync.Rule);
+        var message = string.Join(Environment.NewLine, NameText, LocalRoot, DropboxPath, SelectedAccount, policy);
+        if (!_dialogs.Confirm(new(DesktopText.Get("AddPair"),message,DesktopText.Get("CreatePair"),DesktopText.Get("Cancel"),false))) return;
+        var reply = released.Execute("pairs add", ("--name",NameText),("--local",LocalRoot),("--path",DropboxPath),("--account",SelectedAccount),("--first-sync",policy));
+        RefusalMessage = HostOutcomeText.Display(reply);
+        if (reply.Succeeded) { Created = true; CreatedPairId = reply.CreatedPairId; CloseRequested?.Invoke(); }
+    }
+}
