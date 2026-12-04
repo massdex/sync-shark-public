@@ -1,0 +1,325 @@
+using SyncShark.Core.LocalFeed;
+using SyncShark.Core.Loop;
+using SyncShark.Core.Tests.Fakes;
+using SyncShark.Core.Tests.LocalFeed;
+using SyncShark.Host;
+
+namespace SyncShark.Core.Tests.Host;
+
+internal static class HostChecks
+{
+    // The command must have completed when it renders its own full terminal record. Cancelling at
+    // the next quiet heartbeat catches an unrecognized producer start without leaving CI waiting forever.
+    private sealed class Output(CancellationTokenSource client) : StringWriter
+    {
+        public override Task WriteLineAsync(ReadOnlyMemory<char> value, CancellationToken ct = default)
+        {
+            if (value.Span.SequenceEqual(Text.Get(TextKey.StatusStillWorking, (TextArg.Name, Text.Get(TextKey.StageRepair)))) && ToString().Contains("local=1; remote=1"))
+                client.Cancel();
+            return base.WriteLineAsync(value, ct);
+        }
+    }
+    public static async Task Run()
+    {
+        await Rename();
+        if (PlaceholdersChecks.RegistrationAvailable(Path.GetTempPath(), nameof(HostChecks))) {
+            await DisabledRegistration();
+            await RemovalAndList();
+            await Topology();
+            await KeepDuringTurn();
+        }
+        await PauseScope();
+        Probe? probe = null;
+        await using var f = new HostContractChecks.Fixture(cloud => probe = new Probe(cloud)); await f.Start();
+        var a = await f.Add("A"); var b = await f.Add("B"); await f.Call(0,"pause","--pair",b.Id);
+        await f.Call(2,"repair","--pair",b.Id);
+        Check.Require(f.Providers == 1, "Pairs on one account constructed separate providers");
+        var logs = Path.Combine(f.Folder.FullName, ResourceNames.LogsFolder);
+        string[] Runs(string id) => Directory.GetFiles(logs, id + ResourceNames.LogNameSeparator + ResourceNames.LogPattern);
+        var runA = Runs(a.Id).Single(); await f.Call(0,"resume","--pair",b.Id);
+        await f.Call(0,"pairs","disable","--pair",b.Id); await f.Call(0,"pairs","enable","--pair",b.Id);
+        Check.Require(Runs(a.Id).SequenceEqual([runA]) && Runs(b.Id).Length == 3, "Pair enable restarted an unrelated loop");
+        await Idle(a.Id); await Idle(b.Id);
+        var api = new HostApi(f.Host,f.Commands); var args = new[] {"repair", "--pair", a.Id};
+        // Hold the range root read. A full request arriving here cannot finish on the range end.
+        async Task Range(string rel, bool ignored)
+        {
+            var db = f.Host.Store!;
+            await using (var session = await db.Observed.OpenRepairAsync(a.Id, false, PathNames.Key(rel), default)) {
+                await session.AddUnreadAsync(rel, false, false, default); await session.MergeAsync(true, false, default);
+            }
+            if (ignored) await f.Call(0, "ignore", "--pair", a.Id, "--rel", rel);
+            var hold = probe!.Hold(nameof(IRemoteReader.ReadOneAsync));
+            await f.Call(0, "retry", "--pair", a.Id, "--rel", rel);
+            var path = await hold.Entered.Task;
+            try { Check.Require(PathNames.Same(path, PathNames.RootedDropboxPath(a.RemoteRoot, rel)), "Retry requested a different range"); }
+            finally { if (ignored) hold.Release.TrySetResult(); }
+            if (ignored) { await Idle(a.Id); return; }
+            using var client = new CancellationTokenSource(); using var output = new Output(client);
+            var waiting = FixtureCommand.Run(args, api, output, TextWriter.Null, client.Token);
+            var full = probe.Hold(nameof(IRemoteReader.ListAsync)); hold.Release.TrySetResult();
+            var next = await Task.WhenAny(full.Entered.Task, waiting);
+            try { Check.Require(next == full.Entered.Task && !waiting.IsCompleted, "Range completion released a full Repair waiter"); }
+            finally { full.Release.TrySetResult(); }
+            Check.Require(await waiting == 0 && output.ToString().Contains("local=1; remote=1"), "Full InProgress/Ended pair did not complete the command");
+            await Idle(a.Id);
+        }
+        // Seed only the store: neither filesystem nor remote feed can wake this idle pair.
+        var store = f.Host.Store!.Observed;
+        const string quiet = "quiet-read-row";
+        await store.ApplyLocalAsync(a.Id, [new(quiet, new LocalFacts(false, 1, 1, 1))], null, default);
+
+        var due = probe!.Hold(nameof(IRemoteReader.ReadOneAsync));
+        await f.Call(0,"retry","--pair",a.Id,"--rel",quiet);
+        try { Check.Require(PathNames.Same(await due.Entered.Task, PathNames.RootedDropboxPath(a.RemoteRoot, quiet)), "Quiet read row waited for a feed event or requested the wrong range"); }
+        finally { due.Release.TrySetResult(); }
+        await Idle(a.Id);
+        await Range("unread", false); await Range("ignored", true);
+        var depart = probe!.Hold(nameof(IRemoteReader.ListAsync)); using (var client = new CancellationTokenSource()) {
+            var waiting = FixtureCommand.Run(args, api, TextWriter.Null, TextWriter.Null, client.Token); await depart.Entered.Task;
+            client.Cancel(); try { await waiting; throw new InvalidDataException("Client departure retained the waiter"); }
+            catch (OperationCanceledException) when (client.IsCancellationRequested) { }
+            Check.Require(f.Host.Progress(a.Id)?.Phase == PairPhase.Repairing, "Client departure stopped the pair"); depart.Release.TrySetResult();
+        }
+        await Idle(a.Id);
+        await f.Call(0, "pairs", "exclude", "--pair", a.Id, "--side", "local", "--rel", "Later");
+        await f.Call(0, "pairs", "include", "--pair", a.Id, "--side", "local", "--rel", "Later");
+        await Idle(a.Id);
+        var interrupt = probe.Hold(nameof(IRemoteReader.ListAsync));
+        var paused = f.Call(1,args); await interrupt.Entered.Task; await f.Call(0,"pause","--pair",a.Id); await paused;
+        var beforeResume = probe.Lists; await f.Call(0,"resume","--pair",a.Id); await Idle(a.Id);
+        Check.Require(probe.Lists == beforeResume, "Resume unexpectedly listed the pair");
+        f.Cloud.Faults.Add(new(nameof(f.Cloud.ListAsync),0,1,FaultKind.ListingFailed));
+        var partial = await f.Call(1,args); Check.Require(partial.Contains("remote=0"), "A failed side returned before its terminal summary");
+        async Task Idle(string id) { while (f.Host.Progress(id)?.Phase != PairPhase.Idle) await Task.Yield(); }
+    }
+    private static async Task PauseScope()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var a = await f.Add("A"); var b = await f.Add("B");
+        await f.Call(0, "pause", "--pair", b.Id); await f.Call(0, "pause");
+        try { await f.Host.Pause(null, false, new CancellationToken(canceled: true)); throw new InvalidDataException("Cancelled list succeeded"); }
+        catch (OperationCanceledException) { }
+        void CheckPaused() => Check.Require(f.Host.Progress(a.Id) != null && f.Host.Progress(b.Id) == null, "Only the individually paused pair should stay paused");
+        Check.Require((await f.Host.List(default)).All(p => p.Rules.Paused), "Cancelled resume cleared saved pauses");
+        await f.Call(0, "resume", "--pair", a.Id); CheckPaused();
+        var path = Path.Combine(b.LocalRoot, "body");
+        CloudFiles.Register(b);
+        var oldIcon = Path.Combine(f.Folder.FullName, "active", "Sync Shark.exe") + ",0";
+        using (var key = OpenRegistration(b, writable: true)) key.SetValue("IconResource", oldIcon);
+        CheckLabel(b, oldIcon);
+        var rev = f.Cloud.User.Create("/B/body", [1]);
+        CloudFiles.CfCreatePlaceholders(b.LocalRoot, "body", (rev.Rev!, rev.Hash!, rev.Size), DateTimeOffset.UtcNow);
+        f.Cloud.User.Edit("/B/body", [2]);
+        await f.Restart(); CheckPaused();
+        CheckLabel(b, Environment.ProcessPath + ",0");
+        Check.Require(LocalFacts.IsOnlineOnlyAttributes(LocalStat.Read(path)!.Cloud) && File.ReadAllBytes(path).SequenceEqual(new byte[]{1}) &&
+            f.Host.Progress(b.Id) == null, "Paused open after restart must fetch the recorded revision without starting sync");
+        await f.Call(0, "resume"); await f.Restart();
+        Check.Require(f.Host.Progress(a.Id) != null && f.Host.Progress(b.Id) != null, "Both pairs should run after Resume all and restart");
+        var first = (await f.Host.List(default))[0];
+        using var fault = f.Host.CurrentLog(first.Id)!.Watch((_,_) => throw new IOException("Fixture log fault"), out _);
+        await f.Host.Rules(first, first.Rules, "", default);
+        while (f.Host.Progress(first.Id) != null) await Task.Yield();
+        await f.Call(1, "pause");
+        Check.Require((await f.Host.List(default)).All(p => p.Rules.Paused) && f.Host.Progress(first.Id == a.Id ? b.Id : a.Id) == null, "Faulted first pair prevented a complete drain or retry");
+        await f.Call(0, "resume");
+        Check.Require(f.Host.Progress(a.Id) != null && f.Host.Progress(b.Id) != null, "Resume all did not recover both paused pairs");
+    }
+    private static Microsoft.Win32.RegistryKey OpenRegistration(PairDef pair, bool writable = false) =>
+        Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager\" + CloudFiles.ShellId(pair.Id), writable)
+        ?? throw new InvalidDataException("Fixture registration missing");
+    private static void CheckLabel(PairDef pair, string? icon = null) {
+        using var key = OpenRegistration(pair);
+        Check.Require(Equals(key.GetValue("DisplayNameResource"), pair.Name), "Registered pair label was not refreshed");
+        if (icon != null) Check.Require(Equals(key.GetValue("IconResource"), icon), "Registered executable icon path did not match");
+    }
+    private static async Task Rename()
+    {
+        Probe? probe = null;
+        await using var f = new HostContractChecks.Fixture(cloud => probe = new Probe(cloud)); await f.Start();
+        var pair = await f.Add("Original"); await Idle(f,pair);
+        var listings = probe!.Lists; var progress = f.Host.Progress(pair.Id);
+        var registered = PlaceholdersChecks.RegistrationAvailable(pair.LocalRoot,nameof(Rename));
+        if (registered) CheckLabel(pair);
+        await f.Call(2,"pairs","rename","--pair",pair.Id,"--name","  ");
+        Check.Require(f.Host.Store!.Pairs.Find(pair.Id)!.Name == pair.Name,"Blank rename changed the name");
+        await f.Call(0,"pairs","rename","--pair",pair.Id,"--name","New name");
+        var saved = f.Host.Store.Pairs.Find(pair.Id)!;
+        Check.Require(saved.Name == "New name" && saved.FirstSyncDone && saved.Roots == pair.Roots,"Rename replaced or reset the pair");
+        if (registered) CheckLabel(saved);
+        Check.Require(f.Host.Progress(pair.Id) == progress && probe.Lists == listings,"Rename restarted the pair or ran Repair");
+    }
+    private static async Task DisabledRegistration()
+    {
+        await using var f = new HostContractChecks.Fixture();
+        var pair = LocalWalkChecks.Pair(f.Folder.CreateSubdirectory("disabled").FullName) with { Id = ResourceNames.NewId(), Enabled = false };
+        await using (var store = await SyncShark.Core.Store.Db.OpenAsync(f.PathToStore,default)) await store.Pairs.AddAsync(pair,default);
+        CloudFiles.Register(pair with { Name = "Old label" });
+        await f.Start(); CheckLabel(pair);
+        Check.Require(f.Host.Progress(pair.Id) == null, "Refreshing the shell started a disabled pair");
+    }
+    private static async Task RemovalAndList()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var pair = await f.AddPaused("A"); var host = f.Host;
+        var missing = await f.AddPaused("Missing");
+        CloudFiles.Register(pair with { Name = "Old label" });
+        try {
+            await f.Call(0, "pairs", "explorer-icon", "--pair", pair.Id, "--choice", "dropbox");
+            CheckLabel(pair);
+            Directory.Delete(missing.LocalRoot);
+            try {
+                var output = await f.Call(0,"online-only","list");
+                Check.Require(output.StartsWith(pair.Name + "  ", StringComparison.Ordinal), "Unavailable pair hid the registered pair");
+                await host.Remove(missing.Id, null, default);
+                Check.Require((await host.List(default)).Single().Id == pair.Id, "Unavailable pair was not removed");
+            } finally { Directory.CreateDirectory(missing.LocalRoot); }
+            var folder = Directory.CreateDirectory(Path.Combine(pair.LocalRoot, "excluded"));
+            f.Cloud.User.CreateFolder("/A/excluded");
+            void Pointer(string name, byte[] body) {
+                var r = f.Cloud.User.Create("/A/excluded/" + name, body);
+                CloudFiles.CfCreatePlaceholders(folder.FullName, name, (r.Rev!, r.Hash!, r.Size), DateTimeOffset.UtcNow);
+            }
+            Pointer("file", [1, 2]); Pointer("empty", []);
+            var path = Path.Combine(folder.FullName, "file");
+            await host.Store!.Observed.ApplyLocalAsync(pair.Id, [new("excluded/file", LocalStat.Read(path))], null, default);
+            await host.Rules(pair, pair.Rules with { Exclusions = [new(Side.Local, "excluded")] }, "", default);
+            pair = (await host.List(default)).Single();
+            var listing = await f.Call(0,"online-only","list","--pair",pair.Id);
+            var lines = listing.Split(Environment.NewLine);
+            Check.Require(lines.Where(l => l.Length != 0).Skip(1).Single() == "excluded/file  " + Text.Get(TextKey.OnlineOnlyPointer) + "  " + Text.Get(TextKey.OnlineOnlyExcluded), "List must show only the stored candidate");
+            Check.Require(lines[0].Contains(Text.Get(TextKey.OnlineOnlyPaused)) && LocalFacts.IsOnlineOnlyAttributes(LocalStat.Read(path)!.Cloud), "List recalled data or omitted pause state");
+            Check.Require((await host.Remove(pair.Id, null, default)).Effect == "needsChoice", "Remove did not present the choices");
+            await host.Remove(pair.Id, "cancel", default);
+            Check.Require(SyncRoot.Binding(pair) == true && (await host.List(default)).Count == 1, "Cancel changed the pair");
+            var blocked = Path.Combine(pair.LocalRoot, "blocked"); File.WriteAllText(blocked, "fixture");
+            var acl = TestDoubles.AclFixture.Deny(blocked, TestDoubles.AclFixture.MetadataAccess);
+            try {
+                try { await host.Remove(pair.Id, "download", default); throw new InvalidOperationException("Incomplete walk removed pair"); }
+                catch (InvalidDataException e) { Check.Require(e.Message.Contains("blocked") && SyncRoot.Binding(pair) == true && (await host.List(default)).Count == 1, "Failure lost registration, rows or failing path"); }
+            } finally { TestDoubles.AclFixture.Restore(blocked, acl); }
+            Check.Require(File.ReadAllBytes(path).SequenceEqual(new byte[] {1, 2}), "Paused open returned wrong bytes");
+            listing = await f.Call(0,"online-only","list","--pair",pair.Id);
+            Check.Require(!listing.Split(Environment.NewLine).Single(l => l.StartsWith("excluded/file  ")).Contains(Text.Get(TextKey.OnlineOnlyPointer)), "Paused open still shown cold");
+            await host.Remove(pair.Id, "download", default);
+            Check.Require(SyncRoot.Binding(pair) == null && File.ReadAllBytes(path).SequenceEqual(new byte[] {1, 2}) && File.Exists(Path.Combine(folder.FullName, "empty")), "Download lost an excluded or empty file");
+            pair = await f.AddPaused("B"); CloudFiles.Register(pair);
+            var cold = f.Cloud.User.Create("/B/cold", [3]);
+            CloudFiles.CfCreatePlaceholders(pair.LocalRoot, "cold", (cold.Rev!,cold.Hash!,cold.Size), DateTimeOffset.UtcNow);
+            f.Cloud.Faults.Add(new(nameof(IRemoteReader.DownloadAsync), 0, 1, FaultKind.AccessDenied));
+            await host.Remove(pair.Id, "now", default);
+            Check.Require(f.Cloud.Faults.PendingCount == 1 && SyncRoot.Binding(pair) == null && !File.Exists(Path.Combine(pair.LocalRoot, "cold")) &&
+                (await f.Cloud.ReadOneAsync("/B/cold", default)).Facts == cold && (await host.List(default)).Count == 0, "Now downloaded or changed remote data");
+        } finally { await CleanRoots(f); }
+    }
+
+    private static async Task CleanRoots(HostContractChecks.Fixture f)
+    {
+        var pairs = await f.Host.List(default); await f.Host.StopAsync(default);
+        foreach (var p in pairs)
+            if (PathNames.RelativeUnderLocalRoot(SyncRoot.Physical(f.Folder.FullName), SyncRoot.Physical(p.LocalRoot)) != null && SyncRoot.Binding(p) == true)
+                CloudFiles.Unregister(p.Id);
+    }
+
+    private static async Task Idle(HostContractChecks.Fixture f, PairDef p)
+    { while (f.Host.Progress(p.Id)?.Phase != PairPhase.Idle) await Task.Yield(); }
+
+    private static async Task Topology()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start(); var host = f.Host;
+        var group = f.Folder.CreateSubdirectory("group");
+        async Task<PairDef> Add(string name, string path) {
+            f.Cloud.User.CreateFolder("/" + name);
+            var p = new PairDef(ResourceNames.NewId(), name, true, path, "/" + name, f.Cloud.Provider, "account", new([], []), FirstRunPolicy.LocalWins, false, null, null);
+            await host.Add(p, default); return (await host.List(default)).Single(x => x.Id == p.Id);
+        }
+        try {
+            var a = await Add("first", group.CreateSubdirectory("a").FullName);
+            var b = await Add("second", group.CreateSubdirectory("b").FullName);
+            await Task.WhenAll(Idle(f,a), Idle(f,b));
+            using (var pc = new Convergence.PcUser()) {
+                Directory.CreateDirectory(pc.At("real/child")); pc.Junction("", "alias", "real");
+                var paths = SyncRoot.Paths([a with { LocalRoot = pc.At("real") }, b with { LocalRoot = Path.Combine(pc.Root, "alias", "child"), Enabled = false }]);
+                Check.Require(!SyncRoot.Eligible(a.Id, paths) && !SyncRoot.Eligible(b.Id, paths),
+                    "Physical alias or disabled member escaped overlap detection");
+            }
+            var held = Path.Combine(b.LocalRoot, "held"); File.WriteAllText(held, "fixture");
+            var acl = TestDoubles.AclFixture.Deny(held, TestDoubles.AclFixture.MetadataAccess);
+            try {
+                try { await Add("overlap", group.FullName); throw new InvalidOperationException("Enclosing add committed after incomplete walk"); }
+                catch (InvalidDataException e) { Check.Require(e.Message.Contains("held") && SyncRoot.Binding(a) == true && SyncRoot.Binding(b) == true &&
+                    host.Progress(a.Id) != null && host.Progress(b.Id) != null && (await host.List(default)).Count == 2, "Failed demotion changed config or did not relaunch both members"); }
+            } finally { TestDoubles.AclFixture.Restore(held, acl); }
+            var parent = await Add("outer", group.FullName);
+            Check.Require(SyncRoot.Binding(a) == null && SyncRoot.Binding(b) == null, "Overlapping members remained registered");
+            await host.Remove(parent.Id, "now", default); await Task.WhenAll(Idle(f,a), Idle(f,b));
+            Check.Require(SyncRoot.Binding(a) == true && SyncRoot.Binding(b) == true, "Idle survivors were not promoted");
+            await f.Call(0, "pause", "--pair", a.Id);
+            var r = f.Cloud.User.Create("/first/reset", [4]); var file = Path.Combine(a.LocalRoot, "reset");
+            CloudFiles.CfCreatePlaceholders(a.LocalRoot, "reset", (r.Rev!, r.Hash!, r.Size), DateTimeOffset.UtcNow);
+            await host.Root(a, false, await host.ReadRoots(a,default), default);
+            Check.Require(SyncRoot.Binding(a) == null && File.ReadAllBytes(file).SequenceEqual(new byte[]{4}) && !(await host.List(default)).Single(p => p.Id == a.Id).FirstSyncDone, "First-sync reset discarded a pointer before materializing it");
+            await f.Call(0, "resume", "--pair", a.Id); await Idle(f,a);
+            Check.Require(SyncRoot.Binding(a) == true, "Reset did not bind again");
+        } finally { await CleanRoots(f); }
+    }
+
+    private static async Task KeepDuringTurn()
+    {
+        Probe? probe = null;
+        await using var f = new HostContractChecks.Fixture(cloud => probe = new Probe(cloud));
+        await f.Start(); var pair = await f.AddPaused("keep");
+        try {
+            byte[] bytes = [1, 3, 5]; var rev = f.Cloud.User.Create("/keep/body", bytes);
+            await f.Host.Rules(pair, pair.Rules with { NewFilesOnlineOnly = true }, "", default);
+            await f.Call(0, "resume"); await Idle(f,pair); await f.Call(0, "pause", "--pair", pair.Id);
+            string path = Path.Combine(pair.LocalRoot, "body");
+            Check.Require(LocalFacts.IsOnlineOnlyAttributes(LocalStat.Read(path)!.Cloud), "Fixture did not place the initial pointer");
+            // Crash after unregister and before row deletion: restart with the old rows and no root.
+            await f.Host.DetachAccount([pair], pair.ConnectionId); CloudFiles.Unregister(pair.Id);
+            Check.Require(!File.Exists(path), "Fixture did not lose the unopened name");
+            await f.Call(0, "resume", "--pair", pair.Id); await Idle(f,pair);
+            Check.Require(SyncRoot.Binding(pair) == true && LocalFacts.IsOnlineOnlyAttributes(LocalStat.Read(path)!.Cloud) &&
+                (await f.Cloud.ReadOneAsync("/keep/body", default)).Facts == rev, "Unbound pair did not restore the pointer on restart");
+            var stale = pair with { Name = "Old label" };
+            CloudFiles.Register(stale); CheckLabel(stale);
+            await f.Call(0, "resume", "--pair", pair.Id); CheckLabel(stale);
+            var listings = probe!.Lists;
+            await f.Call(0, "pairs", "explorer-icon", "--pair", pair.Id, "--choice", "dropbox");
+            CheckLabel(pair);
+            Check.Require(SyncRoot.Binding(pair) == true && LocalFacts.IsOnlineOnlyAttributes(LocalStat.Read(path)!.Cloud), "Icon save disturbed a connected cold file");
+            var fetch = probe.Hold(nameof(IRemoteReader.DownloadAsync));
+            f.Host.Pin(pair, "body", true);
+            try { Check.Require(await fetch.Entered.Task == "/keep/body" && f.Host.Progress(pair.Id)?.Phase == PairPhase.Acting, "Keep did not dispatch fetch during its turn"); }
+            finally { fetch.Release.TrySetResult(); }
+            await Idle(f,pair); Check.Require(!LocalFacts.IsOnlineOnlyAttributes(LocalStat.Read(path)!.Cloud) && File.ReadAllBytes(path).SequenceEqual(bytes), "Keep did not finish with its callback's bytes");
+            Check.Require(probe.Lists == listings, "Changing the Explorer icon started a Repair");
+        } finally { await CleanRoots(f); }
+    }
+
+    private sealed class Probe(FakeDropbox cloud) : IRemoteReader
+    {
+        internal sealed record Barrier(TaskCompletionSource<string> Entered, TaskCompletionSource Release);
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Barrier> held = new();
+        internal Barrier Hold(string call) => held[call] = new(new(TaskCreationOptions.RunContinuationsAsynchronously), new(TaskCreationOptions.RunContinuationsAsynchronously));
+        private async Task Pass(string call, string path, CancellationToken ct)
+        {
+            if (held.TryRemove(call, out var barrier)) { barrier.Entered.SetResult(path); await barrier.Release.Task.WaitAsync(ct); }
+        }
+        internal int Lists;
+        public string Provider => cloud.Provider;
+        public (TimeSpan Offset, TimeSpan Uncertainty)? Clock => cloud.Clock;
+        public Task<(string FolderId, string NamespaceId)> RootIdAsync(string path, CancellationToken ct) => cloud.RootIdAsync(path, ct);
+        public async Task<RemoteSeen> ReadOneAsync(string path, CancellationToken ct) { await Pass(nameof(ReadOneAsync),path,ct); return await cloud.ReadOneAsync(path,ct); }
+        public async IAsyncEnumerable<RemotePage> ListAsync(string path, bool deleted, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) {
+            Interlocked.Increment(ref Lists); await Pass(nameof(ListAsync),path,ct); await foreach (var page in cloud.ListAsync(path,deleted,ct)) yield return page;
+        }
+        public Task<RemotePage> ContinueAsync(string cursor,CancellationToken ct) => cloud.ContinueAsync(cursor,ct);
+        public Task<bool> WaitForChangeAsync(string cursor,CancellationToken ct) => cloud.WaitForChangeAsync(cursor,ct);
+        public Task<DeletionRecord?> LastDeletionAsync(string path,CancellationToken ct) => cloud.LastDeletionAsync(path,ct);
+        public async Task<Stream> DownloadAsync(string path,string rev,CancellationToken ct) { await Pass(nameof(DownloadAsync),path,ct); return await cloud.DownloadAsync(path,rev,ct); }
+        public IContentHash NewHash() => cloud.NewHash();
+    }
+}
