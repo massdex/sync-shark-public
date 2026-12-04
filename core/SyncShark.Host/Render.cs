@@ -1,0 +1,33 @@
+using SyncShark.Cli.Shared;
+using SyncShark.Core.LocalFeed;
+using SyncShark.Core.Store;
+
+namespace SyncShark.Host;
+
+public sealed class Render
+{
+    internal static (string Path, TextKey State, bool Stale)? Residency(PairDef pair,ItemRow row) {
+        var path = PathNames.NormalizeRelative(PathNames.Folder(row.Path) + (row.LocalName ?? PathNames.Name(row.Path)));
+        LocalFacts? current; bool stale;
+        try { current = LocalStat.Read(Path.Combine(pair.LocalRoot,path)); stale = current?.Size < 0; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { current = row.Local; stale = true; }
+        return current == null || (stale ? row.Local : current) is not {} facts ? null : (path,State(facts),stale);
+    }
+    private static TextKey State(LocalFacts facts)
+    {
+        bool kept = facts.Cloud.HasFlag(LocalFacts.Pinned), pushed = facts.Cloud.HasFlag(LocalFacts.Unpinned);
+        if (facts.IsFolder) return pushed ? TextKey.OnlineOnlyPushedFolder : kept ? TextKey.OnlineOnlyKeptFolder : TextKey.OnlineOnlyResident;
+        if (LocalFacts.IsOnlineOnlyAttributes(facts.Cloud)) return kept ? TextKey.OnlineOnlyKeepPending : TextKey.OnlineOnlyPointer;
+        return pushed ? TextKey.OnlineOnlyFreePending : TextKey.OnlineOnlyResident;
+    }
+
+    internal static string Reason(Notice notice,PairDef pair) {
+        var path = notice.Path ?? pair.Name;
+        var known = Enum.TryParse<TextKey>(notice.Error, out var key) && key.ToString() == notice.Error && Enum.IsDefined(key);
+        var reason = known ? Text.Get(key, (TextArg.Path, path), (TextArg.Account, pair.ConnectionId),
+            (TextArg.Message, notice.Argument ?? "")) : notice.Error;
+        if (known && key == TextKey.FailLocalInUse && !string.IsNullOrWhiteSpace(notice.Argument))
+            reason = Text.Get(TextKey.FileHolderKnown, (TextArg.Message, reason), (TextArg.Holder, notice.Argument!));
+        return reason;
+    }
+}
