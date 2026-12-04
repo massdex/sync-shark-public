@@ -116,15 +116,6 @@ public static partial class CloudFiles
     /// <summary>Unregisters this pair's per-user shell identity after materialization and disconnect.</summary>
     public static void Unregister(string pairId) => ShellRegistration(pairId, null);
 
-    // net8.0-windows has no WinRT projection. Use the SDK interfaces without a second runtime or a shell process.
-    private const string ManagerClass = "Windows.Storage.Provider.StorageProviderSyncRootManager", InfoClass = "Windows.Storage.Provider.StorageProviderSyncRootInfo",
-        BufferClass = "Windows.Security.Cryptography.CryptographicBuffer";
-    private static readonly Guid ManagerIid = new("3e99fbbf-8fe3-4b40-abc7-f6fc3d74c98e"), InfoIid = new("7c1305c4-99f9-41ac-8904-ab055d654926"),
-        BufferIid = new("320b7e22-3cb0-4cdf-8663-1d28910065eb"), ShellItemIid = new("43826d1e-e718-42ee-bc55-a1e261c37bfe"),
-        StorageItemHandler = new("404e2109-77d2-4699-a5a0-4fdf10db9837"), FolderIid = new("72d1cb78-b3ef-4f75-a80b-6fd9dae2944b");
-    // windows.storage.provider.h: IStorageProviderSyncRootManagerStatics and IStorageProviderSyncRootInfo.
-    private const int RegisterSlot = 6, UnregisterSlot = 7, PutId = 7, PutContext = 9, PutPath = 11, PutDisplay = 13, PutIcon = 15,
-        PutHydration = 17, PutModifier = 19, PutPopulation = 21, PutInSync = 23, PutVersion = 29, PutPinning = 33;
     private sealed class Ref(nint ptr, bool text = false) : IDisposable
     {
         internal nint Ptr => ptr;
@@ -285,6 +276,18 @@ public static partial class CloudFiles
         Check(hr);
     }
 
+    [DllImport(CldApi, EntryPoint = nameof(CfGetPlaceholderInfo), ExactSpelling = true)] private static extern int GetPlaceholderInfo(SafeFileHandle h, int kind, [Out] byte[] data, int length, out int used);
+    [DllImport(CldApi, EntryPoint = "CfGetSyncRootInfoByPath", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int GetRootInfo(string path, int kind, [Out] byte[] data, int length, out int used);
+    [DllImport(CldApi, EntryPoint = nameof(CfConnectSyncRoot), CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int Connect(string root, [In] Registration[] table, nint context, int flags, out long key);
+    [DllImport(CldApi, EntryPoint = nameof(CfDisconnectSyncRoot), ExactSpelling = true)] private static extern int Disconnect(long key);
+    [DllImport(CldApi, EntryPoint = nameof(CfReportProviderProgress), ExactSpelling = true)] private static extern int ReportProgress(long connection, long transfer, long total, long completed);
+    [DllImport(CldApi, EntryPoint = nameof(CfExecute), ExactSpelling = true)] private static extern int Execute(in Operation op, in TransferData data);
+    [DllImport(CldApi, EntryPoint = nameof(CfCreatePlaceholders), CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int Create(string parent, ref Entry entry, int count, int flags, out int done);
+    [DllImport(CldApi, EntryPoint = nameof(CfConvertToPlaceholder), ExactSpelling = true)] private static extern int ConvertFile(SafeFileHandle h, byte[] blob, int length, int flags, nint usn, nint overlapped);
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)] private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, out BasicInfo basic, uint length);
+    [DllImport(CldApi, EntryPoint = nameof(CfUpdatePlaceholder), ExactSpelling = true)] private static extern int UpdateFile(SafeFileHandle h, in Metadata meta, byte[] blob, int length, nint ranges, int count, int flags, nint usn, nint overlapped);
+    [DllImport(CldApi, EntryPoint = nameof(CfSetPinState), ExactSpelling = true)] private static extern int SetPin(SafeFileHandle h, int pin, int flags, nint overlapped);
+    [DllImport(CldApi, EntryPoint = nameof(CfHydratePlaceholder), ExactSpelling = true)] private static extern int Hydrate(SafeFileHandle h, long offset, long length, int flags, nint overlapped);
     private const string WinRt = "combase.dll";
     [DllImport(WinRt)] private static extern int RoInitialize(int apartment);
     [DllImport(WinRt)] private static extern void RoUninitialize();
