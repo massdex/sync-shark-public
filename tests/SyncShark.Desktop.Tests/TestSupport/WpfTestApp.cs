@@ -3,16 +3,11 @@ using System.Windows.Threading;
 namespace Massdex.SyncShark.Desktop.Tests.TestSupport;
 
 /// <summary>Runs real compiled WPF resources on their owning STA without starting a production host or tray.</summary>
-internal static class WpfTestApp
+public sealed class WpfTestApp : IDisposable
 {
-    private static readonly Lazy<App> Instance = new(Start);
-    internal static void Run(Action<App> test)
-    {
-        var app = Instance.Value;
-        app.Dispatcher.Invoke(() => test(app));
-    }
+    private readonly App application;
 
-    private static App Start()
+    public WpfTestApp()
     {
         var ready = new TaskCompletionSource<App>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -32,12 +27,21 @@ internal static class WpfTestApp
                 Assert.True(Assert.Single(posted).Abort());
                 app.InitializeComponent();
                 ready.SetResult(app);
-                Dispatcher.Run();
+                app.Run();
             }
             catch (Exception error) { ready.TrySetException(error); }
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        return ready.Task.GetAwaiter().GetResult();
+        application = ready.Task.GetAwaiter().GetResult();
+    }
+
+    internal void Run(Action<App> test) => application.Dispatcher.Invoke(() => test(application));
+
+    public void Dispose()
+    {
+        var dispatcher = application.Dispatcher;
+        dispatcher.Invoke(() => application.Shutdown());
+        dispatcher.Thread.Join();
     }
 }

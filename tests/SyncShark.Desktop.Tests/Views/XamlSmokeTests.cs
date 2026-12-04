@@ -22,12 +22,13 @@ using Massdex.SyncShark.Desktop.Views.Tray;
 namespace Massdex.SyncShark.Desktop.Tests.Views;
 
 /// <summary>Every window and view loads its real XAML and resources, and a real binding reaches a button.</summary>
-public sealed class XamlSmokeTests
+[Collection(nameof(WpfCollection))]
+public sealed class XamlSmokeTests(WpfTestApp wpf)
 {
     [Fact]
     public void Workspace_windows_and_bound_pair_and_run_views_load_with_application_resources()
     {
-        WpfTestApp.Run(application =>
+        wpf.Run(application =>
         {
             var host = TestHost.CreateHost();
             var shell = new ShellViewModel(host, new SynchronousDispatcher(),
@@ -86,7 +87,7 @@ public sealed class XamlSmokeTests
     }
 
     [Fact]
-    public void Cancelling_a_dirty_selection_keeps_the_real_pair_list_search_and_navigation_in_sync() => WpfTestApp.Run(app =>
+    public void Cancelling_a_dirty_selection_keeps_the_real_pair_list_search_and_navigation_in_sync() => wpf.Run(app =>
     {
         var host = new FakeHostClient(); var dialogs = new RecordingDialogService();
         using var shell = new ShellViewModel(host, new SynchronousDispatcher(), dialogs, new RecordingExternalActions(), host.Commands);
@@ -114,7 +115,7 @@ public sealed class XamlSmokeTests
     });
 
     [Fact]
-    public void Minimum_width_keeps_the_activity_selector_and_repair_action_readable() => WpfTestApp.Run(app =>
+    public void Minimum_width_keeps_the_activity_selector_and_repair_action_readable() => wpf.Run(app =>
     {
         var host = new FakeHostClient();
         using var shell = new ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);

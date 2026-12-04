@@ -1,11 +1,12 @@
-using System.Threading;
+using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using System.Windows;
 using Drawing = System.Drawing;
 
 namespace Massdex.SyncShark.Desktop.Tests.Services;
 
 /// <summary>R13: flyout placement uses the target monitor's own DPI and reports the native move result.</summary>
-public sealed class TrayPlacementTests
+[Collection(nameof(WpfCollection))]
+public sealed class TrayPlacementTests(WpfTestApp wpf)
 {
     [Fact]
     public void A_hundred_percent_monitor_uses_its_physical_work_area()
@@ -32,11 +33,8 @@ public sealed class TrayPlacementTests
     [Fact]
     public void A_refused_native_move_is_not_reported_as_placed()
     {
-        var result = RunOnSta(() => Massdex.SyncShark.Desktop.Services.TrayPlacement.Place(
-            new Window { Width = 408, Height = 520 }, (_, _, _) => false));
-
-        Assert.False(result.Result);
-        Assert.Null(result.Failure);
+        WithWindow(window => Assert.False(Massdex.SyncShark.Desktop.Services.TrayPlacement.Place(
+            window, (_, _, _) => false)));
     }
 
     [Fact]
@@ -45,40 +43,25 @@ public sealed class TrayPlacementTests
         IntPtr? handle = null;
         int? x = null;
         int? y = null;
-        var result = RunOnSta(() => Massdex.SyncShark.Desktop.Services.TrayPlacement.Place(
-            new Window { Width = 408, Height = 520 }, (windowHandle, left, top) =>
+        WithWindow(window => Assert.True(Massdex.SyncShark.Desktop.Services.TrayPlacement.Place(
+            window, (windowHandle, left, top) =>
             {
                 handle = windowHandle;
                 x = left;
                 y = top;
                 return true;
-            }));
+            })));
 
-        Assert.True(result.Result);
         Assert.NotNull(handle);
         Assert.True(handle != IntPtr.Zero);
         Assert.NotNull(x);
         Assert.NotNull(y);
     }
 
-    private static (bool Result, Exception? Failure) RunOnSta(Func<bool> action)
+    private void WithWindow(Action<Window> test) => wpf.Run(_ =>
     {
-        var result = false;
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                result = action();
-            }
-            catch (Exception exception)
-            {
-                failure = exception;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-        return (result, failure);
-    }
+        var window = new Window { Width = 408, Height = 520 };
+        try { test(window); }
+        finally { window.Close(); }
+    });
 }

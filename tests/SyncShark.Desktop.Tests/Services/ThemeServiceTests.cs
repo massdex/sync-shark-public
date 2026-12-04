@@ -1,9 +1,11 @@
+using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.Services;
 namespace Massdex.SyncShark.Desktop.Tests.Services;
-public sealed class ThemeServiceTests
+[Collection(nameof(WpfCollection))]
+public sealed class ThemeServiceTests(WpfTestApp wpf)
 {
     [Fact]
-    public void Restart_loads_the_saved_theme_and_high_contrast_overrides_it() => TestSupport.WpfTestApp.Run(app =>
+    public void Restart_loads_the_saved_theme_and_high_contrast_overrides_it() => wpf.Run(app =>
     {
         var directory = System.IO.Directory.CreateTempSubdirectory();
         var original = app.Resources.MergedDictionaries[0];
@@ -17,7 +19,7 @@ public sealed class ThemeServiceTests
     });
 
     [Fact]
-    public void Icon_style_updates_activity_marks_and_survives_restart_independently_of_theme() => TestSupport.WpfTestApp.Run(app =>
+    public void Icon_style_updates_activity_marks_and_survives_restart_independently_of_theme() => wpf.Run(app =>
     {
         var directory = System.IO.Directory.CreateTempSubdirectory();
         var key = nameof(StatusIconStyle); var original = app.Resources[key];

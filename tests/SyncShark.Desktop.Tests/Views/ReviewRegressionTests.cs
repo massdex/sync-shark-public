@@ -12,12 +12,13 @@ using Massdex.SyncShark.Desktop.Views.Home;
 
 namespace Massdex.SyncShark.Desktop.Tests.Views;
 
-public sealed class ReviewRegressionTests
+[Collection(nameof(WpfCollection))]
+public sealed class ReviewRegressionTests(WpfTestApp wpf)
 {
     private static ReleasedCommandHost Host() => new(new[] { TestHost.Pair("sample", "Documents", @"C:\sample", "/Documents", "account") });
 
     [Fact]
-    public void Pairs_shows_refusals_in_the_page() => WpfTestApp.Run(app =>
+    public void Pairs_shows_refusals_in_the_page() => wpf.Run(app =>
     {
         var host = Host();
         var vm = new PairsViewModel(host, new RecordingDialogService(), new RecordingExternalActions(), new Massdex.SyncShark.Desktop.ViewModels.Connections.ConnectionsViewModel(host, new RecordingExternalActions()));
@@ -33,7 +34,7 @@ public sealed class ReviewRegressionTests
     });
 
     [Fact]
-    public void Home_shows_each_sync_all_result() => WpfTestApp.Run(app =>
+    public void Home_shows_each_sync_all_result() => wpf.Run(app =>
     {
         var vm = new HomeViewModel(Host(), _ => {}, _ => {}, _ => {});
         WithView(new HomeView { DataContext = vm }, view =>
@@ -44,7 +45,7 @@ public sealed class ReviewRegressionTests
     });
 
     [Fact]
-    public void Open_and_copy_target_the_same_escaped_folder_link() => WpfTestApp.Run(app =>
+    public void Open_and_copy_target_the_same_escaped_folder_link() => wpf.Run(app =>
     {
         var host = Host(); var external = new RecordingExternalActions();
         var editor = new PairsViewModel(host, new RecordingDialogService(), external, new(host, external));
@@ -56,7 +57,7 @@ public sealed class ReviewRegressionTests
     });
 
     [Fact]
-    public void Startup_refusal_keeps_the_actual_Activity_retry_enabled_and_mutations_disabled() => WpfTestApp.Run(app =>
+    public void Startup_refusal_keeps_the_actual_Activity_retry_enabled_and_mutations_disabled() => wpf.Run(app =>
     {
         var host = new FakeHostClient(FakeHostScenario.StartupRefused);
         using var shell = new Massdex.SyncShark.Desktop.ViewModels.ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
@@ -105,7 +106,7 @@ public sealed class ReviewRegressionTests
     }
 
     [Fact]
-    public void State_brushes_resolve_in_each_theme() => WpfTestApp.Run(app =>
+    public void State_brushes_resolve_in_each_theme() => wpf.Run(app =>
     {
         string[] expected = ["RunningBrush", "AttentionBrush", "PausedBrush", "MutedInkBrush", "FinishedBrush"];
         var keys = Enum.GetValues<RunOutcome>().Select(Massdex.SyncShark.Desktop.ViewModels.Runs.RunRowViewModel.RunOutcomeBrushKey)
