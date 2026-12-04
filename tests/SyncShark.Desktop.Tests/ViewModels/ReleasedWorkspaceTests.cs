@@ -1,0 +1,158 @@
+using Massdex.SyncShark.Desktop.Host.Contracts;
+using Massdex.SyncShark.Desktop.Host.Fake;
+using Massdex.SyncShark.Desktop.Tests.TestSupport;
+using Massdex.SyncShark.Desktop.ViewModels.Connections;
+using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
+using Massdex.SyncShark.Desktop.ViewModels.Notices;
+using Massdex.SyncShark.Desktop.ViewModels.SyncAll;
+
+namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
+
+public class ReleasedWorkspaceTests
+{
+    private readonly PairInfo pair = TestHost.Pair("p", "Documents", @"C:\sample", "/sample", "account");
+    private readonly RecordingDialogService dialogs = new();
+    private PairsViewModel Editor(ReleasedCommandHost host) => new(host, dialogs, new RecordingExternalActions(), new ConnectionsViewModel(host));
+
+    [Fact]
+    public void Pair_heading_and_status_follow_the_actual_target()
+    {
+        var host = new ReleasedCommandHost(new[] { pair with { Phase = "Idle" } });
+        var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host, _ => {}, _ => {}, _ => {});
+        Assert.Equal("Ready", home.PairState);
+        home.Pause.Execute(null);
+        Assert.Equal("Not running", home.PairState);
+        home.Resume.Execute(null);
+        Assert.Equal("Ready", home.PairState);
+        host.Items(pair.Definition.Id).Add(TestHost.Notice("A notice", "file.txt", null));
+        home.Refresh();
+        Assert.Equal("Needs Attention", home.PairState);
+        var editor = Editor(host);
+        Assert.Equal("Edit Documents", editor.EditorTitle);
+        editor.Selected = null;
+        Assert.Null(editor.Selected);
+    }
+
+    [Fact]
+    public async Task Dirty_cancel_discard_and_save_have_distinct_effects()
+    {
+        var host = new ReleasedCommandHost(new[] {pair}); var vm = Editor(host); vm.DropboxIcon = true;
+        var sends = host.Sends; Assert.False(await vm.ResolveDraft()); Assert.Equal(sends,host.Sends);
+        dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Discard; Assert.True(await vm.ResolveDraft()); Assert.False(vm.DropboxIcon); Assert.Equal(sends,host.Sends);
+        vm.DropboxIcon = true; vm.Draft = "FileExtension:*.TMP"; dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Save; Assert.True(await vm.ResolveDraft()); Assert.True(host.Pairs.Single().Definition.Rules.DropboxIcon); Assert.Equal("FileExtension:.tmp",vm.Draft); Assert.Equal(".tmp",Assert.Single(host.Pairs.Single().Definition.Rules.Ignores).Value);
+    }
+
+    [Fact]
+    public async Task Home_refresh_counts_visible_notices_and_notifies_without_changing_selection()
+    {
+        var host = new ReleasedCommandHost(new[] { pair });
+        host.Items(pair.Definition.Id).Add(TestHost.Notice("visible", "a", null)); host.Items(pair.Definition.Id).Add(TestHost.Notice("hidden", "b", null, true));
+        var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host, _ => {}, _ => {}, _ => {});
+        Assert.Equal(1, home.NoticeCount);
+        var changes = new List<string?>(); home.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+        await host.Call("item.setIgnored",new SetIgnored(pair.Definition.Id,"a",true)); home.Refresh();
+        Assert.Equal(0, home.NoticeCount); Assert.Contains(nameof(home.NoticeCount),changes); Assert.Contains(nameof(home.LastFinish),changes);
+    }
+
+    [Fact]
+    public void Tray_quit_respects_dirty_editor_cancellation()
+    {
+        using var shell = new Massdex.SyncShark.Desktop.ViewModels.ShellViewModel(TestHost.CreateHost(), new SynchronousDispatcher(), dialogs, new RecordingExternalActions(), new ReleasedCommandHost(new[] {pair}));
+        var quits = 0; shell.QuitRequested += () => quits++; shell.PairsPage!.Draft = "FileName:pending";
+        shell.Tray.QuitCommand.Execute(null); Assert.Equal(0,quits); Assert.Equal("FileName:pending",shell.PairsPage.Draft);
+        dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Discard; shell.Tray.QuitCommand.Execute(null); Assert.Equal(1,quits);
+    }
+
+    [Fact]
+    public void Cancelling_notice_side_picker_sends_no_command()
+    {
+        var host = new ReleasedCommandHost(new[] {pair}); host.Items(pair.Definition.Id).Add(TestHost.Notice("visible","doc/a",null));
+        var vm = new NoticesViewModel(host,dialogs) {Row=host.Items(pair.Definition.Id)[0].Item}; var before=host.Sends; vm.Exclude.Execute(null);
+        Assert.Equal((pair.Definition.Id,"doc/a"),Assert.Single(dialogs.SidePrompts)); Assert.Equal(before,host.Sends); Assert.Empty(host.Pairs.Single().Definition.Rules.Exclusions);
+    }
+
+    [Theory]
+    [InlineData("dropbox")]
+    [InlineData("local")]
+    public async Task Notice_and_editor_share_exclusions_without_touching_other_rules(string side)
+    {
+        var host = new ReleasedCommandHost(new[] { pair }); host.Items(pair.Definition.Id).Add(TestHost.Notice("unchanged notice", "doc/a", null)); await host.Call("pair.setExclusion",new SetExclusion(pair.Definition.Id,"local","keep",true)); var editor = Editor(host);
+        var notices = new NoticesViewModel(host, dialogs) { Row = host.Items(pair.Definition.Id)[0].Item };
+        dialogs.ExclusionSideAnswer = side; notices.Exclude.Execute(null); Assert.Equal((pair.Definition.Id,"doc/a"), Assert.Single(dialogs.SidePrompts)); Assert.Contains(host.Pairs.Single().Definition.Rules.Exclusions,e=>e.Path=="doc/a" && e.Side.ToString()==(side=="local"?"Local":"Remote")); editor.Refresh(); Assert.Contains(editor.ExcludedPaths, path => path.Contains("doc/a"));
+        editor.Side = side; editor.PathText = "doc/a"; editor.Include.Execute(null); Assert.Equal("keep",Assert.Single(host.Pairs.Single().Definition.Rules.Exclusions).Path);
+        Assert.Single(host.Items(pair.Definition.Id));
+    }
+    [Fact]
+    public void Pathless_or_hidden_rows_cannot_delete_and_cancel_sends_nothing()
+    {
+        var host = new ReleasedCommandHost(new[] { pair }); var notices = new NoticesViewModel(host, dialogs);
+        host.Items(pair.Definition.Id).Add(TestHost.Notice("pair problem",null,null)); notices.Row = host.Items(pair.Definition.Id)[0].Item; Assert.False(notices.Retry.CanExecute(null));
+        host.Items(pair.Definition.Id).Add(TestHost.Notice("versioned","file","opaque")); notices.Row = host.Items(pair.Definition.Id)[1].Item; dialogs.ConfirmResult = false;
+        var before = host.Sends; notices.Delete.Execute(null); Assert.Equal(before,host.Sends); Assert.Equal(2,host.Items(pair.Definition.Id).Count);
+        notices.Ignore.Execute(null); notices.Ignored = true; notices.Row = Assert.Single(notices.Rows); Assert.False(notices.Delete.CanExecute(null));
+        notices.Restore.Execute(null); notices.Ignored=false; Assert.Equal(2,notices.Rows.Count());
+    }
+    [Fact]
+    public void Lost_delete_is_sent_once_and_not_replayed_on_refresh()
+    {
+        var host = new ReleasedCommandHost(new[] {pair}); host.Items(pair.Definition.Id).Add(TestHost.Notice("refusal","file","v1")); var n = new NoticesViewModel(host,dialogs) { Row=host.Items(pair.Definition.Id)[0].Item };
+        host.LoseNextReply=true; var before=host.Sends; n.Delete.Execute(null); Assert.Equal(before+1,host.Sends); Assert.Empty(host.Items(pair.Definition.Id)); Assert.NotEmpty(n.Output);
+    }
+    [Fact]
+    public void Search_does_not_change_config_and_remove_cancel_does_not_dispatch()
+    {
+        var host = new ReleasedCommandHost(new[] {pair}); var vm = Editor(host); vm.Search = "missing"; Assert.Empty(vm.Pairs); vm.Clear.Execute(null); Assert.Single(vm.Pairs);
+        dialogs.ConfirmResult=false; var before=host.Sends; vm.Remove.Execute(null); vm.ResetRoots.Execute(null); Assert.Equal(before,host.Sends); Assert.Single(host.Pairs); Assert.Contains(pair.Definition.LocalRoot,dialogs.Confirmations.Last().Message);
+        dialogs.ConfirmResult=true; vm.Remove.Execute(null); Assert.Empty(host.Pairs);
+    }
+    [Fact]
+    public void Connect_returns_an_ID_for_Add_but_never_creates_a_pair()
+    {
+        var host = new ReleasedCommandHost(Array.Empty<PairInfo>()); var connections = new ConnectionsViewModel(host); connections.Connect.Execute(null);
+        var id = Assert.Single(connections.Ids); Assert.Empty(host.Pairs);
+        var vm = new AddPairViewModel(host, dialogs, connections); vm.Load(); Assert.Equal(id,vm.SelectedAccount);
+        vm.NameText="Sample"; vm.LocalRoot=AppContext.BaseDirectory; vm.DropboxPath="/sample"; dialogs.ConfirmResult=false;
+        var before=host.Sends; vm.CreateCommand.Execute(null); Assert.Equal(before,host.Sends);
+        dialogs.ConfirmResult=true; vm.CreateCommand.Execute(null); Assert.True(vm.Created); Assert.Equal(vm.CreatedPairId,Assert.Single(host.Pairs).Definition.Id);
+    }
+    [Fact]
+    public async Task A_dirty_editor_keeps_its_target_and_guards_both_tray_repairs()
+    {
+        var host = TestHost.CreateHost();
+        using var shell = new Massdex.SyncShark.Desktop.ViewModels.ShellViewModel(host, new SynchronousDispatcher(), dialogs, new RecordingExternalActions(), host.Commands);
+        await shell.LoadAsync();
+        var editor = shell.PairsPage;
+        var a = editor.Selected!;
+        var b = shell.Tray.Pairs.First(row => row.PairId != a.Definition.Id && row.IsOn);
+        editor.Draft = "FileName:pending.txt";
+        var sends = host.Commands.Sends;
+        editor.Selected = host.Commands.Pairs.Single(row => row.Definition.Id == b.PairId);
+        editor.Search = b.Name;
+        shell.Tray.SyncNowPair.Execute(b); shell.Tray.SyncAllCommand.Execute(null);
+        Assert.Equal(sends, host.Commands.Sends); Assert.Equal(a.Definition.Id,editor.Selected?.Definition.Id); Assert.Empty(editor.Search);
+        Assert.Equal("FileName:pending.txt", editor.Draft);
+        dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Save;
+        shell.Tray.SyncNowPair.Execute(b); Assert.Equal("pending.txt",Assert.Single(host.Commands.Pairs.Single(p=>p.Definition.Id==a.Definition.Id).Definition.Rules.Ignores).Value); Assert.NotNull(shell.Tray.LastOutcome);
+        editor.Draft = "FileName:discard.txt"; dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Discard;
+        shell.Tray.SyncAllCommand.Execute(null); Assert.Equal("pending.txt",Assert.Single(host.Commands.Pairs.Single(p=>p.Definition.Id==a.Definition.Id).Definition.Rules.Ignores).Value);
+    }
+
+    [Fact]
+    public void Add_retains_its_exact_connection_across_cancel_and_disconnect()
+    {
+        var host = new ReleasedCommandHost(new[] {pair}); var owner = new ConnectionsViewModel(host);
+        var add = new AddPairViewModel(host, dialogs, owner); add.Load(); add.ConnectAccount.Execute(null);
+        var id = add.SelectedAccount!; Assert.NotEqual(pair.Definition.ConnectionId, id); Assert.Single(host.Pairs);
+        var reopened = new AddPairViewModel(host, dialogs, owner); reopened.Load(); Assert.Contains(id, reopened.Accounts);
+        owner.Selected = id; owner.Disconnect.Execute(null); Assert.Contains(id, owner.Output); Assert.Null(owner.Selected);
+        reopened.Load(); Assert.DoesNotContain(id, reopened.Accounts); Assert.Contains(pair.Definition.ConnectionId, reopened.Accounts);
+    }
+
+    [Fact]
+    public async Task Repair_traversal_continues_after_refusal_and_skips_disabled_pair()
+    {
+        var second = TestHost.Pair("p2","Two","C:/sample2","/two","account"); var off = TestHost.Pair("p3","Three","C:/sample3","/three","account");
+        var host = new ReleasedCommandHost(new[]{pair,second,off}); await host.Call("pair.setPaused",new SetPaused(true,pair.Definition.Id)); await host.Call("pair.update",new PairUpdate(off.Definition.Id,false));
+        var before=host.Sends; var result=await SyncAllCoordinator.RepairEnabledPairs(host); Assert.Equal(before+2,host.Sends); Assert.Contains(pair.Definition.Name,result); Assert.Contains(second.Definition.Name,result); Assert.DoesNotContain(off.Definition.Name,result);
+    }
+}
