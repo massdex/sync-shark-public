@@ -1,0 +1,1213 @@
+# Changelog
+
+All notable changes to Sync Shark, one section per released version.
+
+Entries are ordered by the date of the tagged commit, newest first, and each
+section groups its changes as Added, Changed, Fixed, Removed and Internal. A
+version marked "No source commit is recorded" was published from a build stamp
+that has no matching commit in this repository, so there is nothing to describe.
+Version numbers do not always descend: a few versions were tagged after later
+numbers had already shipped, and their position here follows when their code
+actually landed.
+
+## [Unreleased]
+
+### Added
+
+- Windows setup includes Desktop and its runtime. The Start menu opens Desktop, and setup adds the CLI to the user PATH for new terminals.
+- Desktop and the CLI now use the same versioned host API. The host no longer accepts command-line arguments over the pipe. Live commands can be cancelled without replay; permanent PC-file deletions require explicit confirmation.
+
+- Offline Desktop workspace for pairs, notices and run history.
+
+### Changed
+
+- Upgrades close Desktop and the host, replace the program in the same app folder, and migrate existing startup entries. A successful retry restarts a host stopped by the failed upgrade.
+
+### Fixed
+
+- Activity shows each run log page as it arrives, keeps earlier pages if a later read fails, and shows start times for AutoSync and Repair.
+- Repair pauses and retries when its inventory staging runs out of disk space. The CLI shows an incomplete Repair as interrupted.
+- Hosts started by Desktop inherit the same proxy settings as terminal launches. Starting the host no longer keeps the installer or terminal working folder in use.
+- Ignore rules now match canonically equivalent Unicode names, and a malformed leaf name cannot bypass an ignored parent folder.
+- Replacing a local folder with a file no longer leaves stale entries for its former children.
+- Repair now recovers local changes when the journal reader cannot replay a known interval. A failed wait for new changes still retries without starting Repair.
+- Desktop checks host status after explicit Start, preserves pair drafts across tray actions, remembers connected account IDs, and shows current-run activity separately from command results. Open on Dropbox opens the copied folder link in the default browser.
+- Activity, Home and the tray identify fixture-only history.
+- Check again stays available when startup is refused.
+- Tray Pause/Resume reads back the fixture state before offering the next action.
+- At narrow window widths, the Activity header keeps the pair selector usable.
+- Commands contain failures; run details read retained history from the beginning and merge late rows without duplicates. A failed read keeps observed rows visible. Retry restores the selected history. Tray activity inserts new rows without replacing existing ones.
+
+### Removed
+
+- Removed the tray account selector.
+- Removed the unused Folder Pairs screen and typed Repair tracking from the offline Desktop workspace.
+
+## 0.4.29
+
+- The sync root folder is marked in sync after a full agreeing Repair even while other items are still waiting, so the folders directly under it show the in-sync tick on a busy account.
+
+## 0.4.28
+
+- After a full Repair finds both sides in agreement, the sync root folder is marked in sync, so folders directly under it can show the in-sync tick. The Repair log count is now named dirtied.
+- Desktop: add common ignore rules from presets; choose whether new Dropbox files download or stay online-only; keep a chosen file or folder on the PC or make it online-only; open Dropbox account management from Connections; show status icons as colour, symbols or both.
+
+## 0.4.27
+
+- Sync Shark now installs into one fixed program folder that each upgrade replaces in place; the first upgrade moves existing installs and startup entries. A failed upgrade's retry restarts the host.
+- A malformed file name can no longer bypass an ignored parent folder.
+
+## 0.4.26
+
+- Desktop Rename updates the pair name straight away (it used to keep showing the old name).
+- Pause all and Resume all save every pair in one step before stopping or starting; a failed save changes nothing.
+- Desktop keeps connected accounts no pair uses yet, names the first-sync rule in confirmations, shows Sync Now as counts, and says when no pairs are turned on.
+
+## 0.4.25
+
+- Running out of disk space while opening an online-only file or moving one to the Recycle Bin now pauses the pair once instead of failing that file.
+- Clearer notices: a wrong file version from Dropbox and a file still being written while it uploads now say what happened.
+
+## 0.4.24
+
+- Running out of disk space while keeping files on this device now pauses the pair once and resumes when space returns, instead of reporting an error for every file.
+
+## 0.4.23
+
+- Excel and other programs: a save that keeps the file size now uploads while the file stays open.
+
+## 0.4.22
+
+- Explorer now shows the in-sync tick for resident folders that agree on both sides. Repair updates folders synced by earlier versions.
+
+## 0.4.21
+
+- Upload the saved contents of a file that is still open when Windows can verify a consistent read. If a write interrupts the read, retry without publishing it.
+- Show the AutoSync start time in Activity using the timestamp already recorded by the host.
+
+## 0.4.20
+
+- Rename a pair from its Desktop editor or with `pairs rename --pair <id> --name <name>`. The Explorer label changes without starting a sync.
+- Pause one or all pairs across restarts. Resume all also resumes individually paused pairs.
+- Run independent local work concurrently, report Explorer hydration progress, and avoid rescanning waiting items before their retry is due.
+- Preserve excluded contents during folder deletion and retry disk-full operations without losing completed work.
+- Read past torn log writes without combining separate Repairs in history.
+
+## 0.4.18
+
+- Show the Explorer in-sync tick after verified transfers and when existing resident files first agree. A badge failure no longer blocks syncing.
+
+## 0.4.17
+
+- Desktop and the CLI share the typed host API for pair management, activity and run history.
+
+## 0.4.16
+
+- Retry stalled HTTP reads on reused connections rather than letting a transfer hang.
+
+## 0.4.15
+
+- Keep pending folder moves with their children when selecting the next batch of changes.
+
+## 0.4.14
+
+- Pause only the affected pair when its disk fills and retry automatically when space returns.
+
+## 0.4.13
+
+- Restart the host after an upgrade if it was running, and remove obsolete installed versions.
+
+## 0.4.12
+
+- Sync fully resident files managed by another cloud provider without recalling its online-only files.
+
+## 0.4.11
+
+- Wait for a moved folder’s destination to be observed before propagating child deletions.
+
+## 0.4.10
+
+- Keep or free local space for synced files and folders using Windows online-only placeholders.
+
+## 0.4.9
+
+- Delete an empty folder after its excluded children are gone.
+
+## 0.4.8
+
+- A folder can be renamed or removed while a file inside it downloads. A stale download does not restore the old folder or write into a replacement.
+
+## 0.4.7
+
+- Pair renames and moves across sync turns. A clean folder moves or is removed as a single operation.
+- Refresh Dropbox observations after folder moves, wait for journal progress after replacements, and clear stale descendants when a file replaces a folder.
+
+## [0.4.6] - Unreleased
+
+### Fixed
+- Long Windows paths use the Recycle Bin during replacement or deletion. Confirmed permanent deletion also works for read-only files.
+- Dropbox export-only items (`is_downloadable=false`) are not downloaded or retried and do not raise notices. Repair refreshes older unreadable entries.
+- Notice commands accept root-level Dropbox names such as `a:b`.
+
+## [0.4.5] - Unreleased
+
+### Added
+- Use `retry` to retry an item, `ignore` to hide its notice, and `notices ignored` or `notices restore` to list or restore hidden notices. Hiding a notice does not stop sync or retries; excluding its path does, until you include it again.
+- A file that Windows refuses to recycle stays on the PC unless the user explicitly deletes that same version from the notice.
+
+### Fixed
+- Confirming permanent deletion no longer holds up other commands or sync writes while reading the file.
+- Item commands accept a single leading separator, doubled interior separators and trailing separators, for example `Docs\` or `/Docs/`; absolute paths are refused. Missing `--rel` names the command that needs it.
+- When Windows refuses to recycle a file, the notice explains why and the file is kept.
+- After a host restart, status recovers the last successful Repair time from the pair's retained logs.
+
+### Internal
+- The journal move-before-walk check reports a timeout instead of waiting indefinitely.
+- Processing a deleted file or folder no longer scans unrelated items in the pair while other sync writes wait.
+- If a folder moves between listing and opening it, sync rechecks the old name instead of reporting that it cannot be read.
+
+## [0.4.4] - Unreleased
+
+### Removed
+
+- Removed the previous engine and its one-time database importer. The host now opens the current store directly.
+
+### Fixed
+
+- Idle sync no longer wakes itself by repeatedly opening and closing the store during file-ID lookups.
+- Moving a folder again while sync starts reading it no longer leaves a false “unreadable” notice at the old name.
+
+## [0.4.3] - Unreleased
+
+### Fixed
+
+- A download replacing a PC file no longer treats the replacement as a user deletion on Dropbox. A pair with a queued Repair no longer reports idle.
+- The engine default ignores (Office lock files `~$`, `.~` temporary files, desktop.ini, thumbs.db and Dropbox markers) now apply beside each pair’s own rules; they were listed but never applied.
+
+- Folder deletions now propagate even when the folder name looks like an ignored file or contains previously synced lock files. A completed Repair clears failures for now-ignored files.
+- Dropbox read retries now appear in the affected pair’s run log and live Repair output.
+- Repair and the change feed retry failed Dropbox reads on the same cursor and log the reason. A reset restarts the listing; a lost account or pair root stops the pair with a notice.
+- The Dropbox listing asks for full 2,000-entry pages again, so a full listing takes far fewer round trips.
+- Picking the next batch of changes no longer sorts every waiting item; existing stores get the new index once at start.
+- A missing folder ends only its own listing; Repair stops the pair with a notice when the folder at the Dropbox root is not the saved one.
+
+## [0.4.2] - Unreleased
+
+### Fixed
+- Setup no longer fails with "Cannot find an overload for ExtractToDirectory" when it is started from PowerShell 7: it starts Windows PowerShell without the inherited module path.
+
+## [0.4.1] - Unreleased
+
+### Internal
+- The core libraries declare the win-x64 runtime, so the locked release publish of the host and CLI restores. 0.4.0 was tagged but never built or released.
+
+## [0.4.0] - Unreleased
+
+### Changed
+- The rebuilt sync core separates first sync, Repair and ongoing change processing. It imports existing version 18 pair settings by opening the old store read-only into a separate database.
+
+### Internal
+- Hosted integration runs the new core checks in strict mode alongside the existing checks. A check reported as not implemented fails the new suite.
+
+## [0.3.104] - 2026-11-26
+
+### Fixed
+- Stopping the host no longer grows memory without bound while the backlog drains: a cancelled or failed page reports its own error to each waiting caller instead of passing one shared error down the whole queue.
+- A renamed file that is already at its saved names now settles on replay instead of being treated as Repair debt again.
+
+### Internal
+- Added checks for draining a deep backlog on stop, on a fault and with overlapping faults, and extended the names-hidden rename replay check through Repair.
+
+## [0.3.103] - 2026-11-26
+
+### Changed
+- A full Repair now finishes one side at a time, and the first Repair counts as done only when both sides match.
+- A declined row that sits behind held work now gets its end-of-Repair turn, and it adopts only a notice that lies wholly within its own row and has not moved.
+- The run log writes one Wait record per uncertain journal record instead of repeating it.
+
+### Fixed
+- With a names-hidden journal, renaming an unbound file is now treated as a change rather than Repair debt, so an atomic save no longer asks for Repair.
+- A journal item that has disappeared now settles instead of owing Repair.
+
+### Internal
+- The put-back check now counts the Retry's own page finish as a same-file self-run, and the first-upload moved-source check was removed.
+
+## [0.3.102] - 2026-11-26
+
+### Added
+- `repair` now shows readable live output: the current stage and file, a progress line that stays quiet until it changes, a finished line, and an optional per-file view with `--show-files`.
+- `repair` also has a readable logs view, coloured in a console and plain when output is redirected or `NO_COLOR` is set.
+
+### Changed
+- Narrower owed work no longer supersedes a full Repair, and the full-only debt is read in a single store read.
+- Repair no longer waits for AutoSync's startup result before running.
+- Repair waits out Dropbox's 429 wait time before resending, and a thrown error's text now fills the message's placeholders.
+- Stopping the host no longer waits on a stalled output reader.
+
+### Fixed
+- An unbound two-sided folder is now recorded even when a descendant has committed, and an unreadable PC folder keeps its skip notice through retries.
+
+### Internal
+- The ManualRetry lookup check ignores the page's own same-file reports.
+
+## [0.3.101] - 2026-11-26
+
+### Added
+- Repair writes stage started and ended lines to its log, so progress is visible.
+
+### Fixed
+- Scan scratch data is released when a scan is cleared or cancelled, and a leftover scan image is removed on the next open, so it no longer holds disk space.
+- An ignore rule with a malformed path no longer throws; it matches nothing.
+
+## [0.3.100] - 2026-11-26
+
+### Fixed
+- A local path that cannot be normalised now fails only that item with an invalid-name error instead of aborting a full Repair.
+- A full disk at scan ingest now reports the known disk-full failure instead of an unexpected error.
+- An unexpected per-row fault now fails only its own item.
+
+### Internal
+- Failure tags now include path-free throwing frames, naming the type and method up to the first non-system frame.
+
+## [0.3.99] - 2026-11-26
+
+### Changed
+- Only a full Repair's own boundary read retries a temporary Dropbox refusal; other calls stay single-attempt.
+
+### Fixed
+- A full Repair now waits out Dropbox's temporary busy reply (429) on its cursor read instead of failing as refused.
+- Failure lines now name the provider route, status and tag, without a path.
+
+## [0.3.98] - 2026-11-26
+
+### Fixed
+- An AutoSync failure no longer cancels a running full Repair, so a full Repair can now finish; a root that is definitely lost or changed still stops it.
+- A Repair that fails explicitly now logs a path-free type and cause, while a full disk keeps its actionable message.
+
+## [0.3.97] - 2026-11-26
+
+### Added
+- Dropbox deletions are now recorded in the deleted-name history that is saved with the sync cursor.
+
+### Changed
+- A Dropbox folder whose name differs only by letter case is now treated as the same place, not a second folder.
+- An unreadable folder is skipped during Repair, with one notice that closes when the folder lists again.
+- A listing page retries only a Dropbox transport fault.
+- Repair admission is bounded to one storage page at a time.
+- Online-only files are left alone on both sides and are never downloaded.
+- Run logs are pruned.
+
+### Fixed
+- A refused Dropbox route and its reason are now logged on failed lines, with typed error facts.
+- A first folder binding no longer marks its subtree stale.
+
+### Internal
+- Reverted three interim behaviours added in 0.3.96: the top-folder recheck after listing, the prerequisite-retry notice and the journal fault fallback.
+
+## [0.3.96] - 2026-11-25
+
+### Added
+- A single background host now owns synchronization; the desktop app and `syncshark.exe`, the command-line client, attach to it, and read-only commands do not start it.
+- A signed per-user installer that installs side by side, does not force-kill the previous version, and does not reconfigure pairs or migrate data.
+
+### Changed
+- Sync data is stored under one fixed per-user location.
+- The engine was rebuilt around the host and client, replacing the previous engine, desktop app and old tests.
+
+### Fixed
+- A Dropbox move whose result could not be confirmed now says its outcome is unknown rather than claiming Dropbox refused it.
+
+### Compatibility
+- Rolling back from 0.3.90 always requires restoring the pre-0.3.90 store backup. Older builds cannot read the new persisted unknown-move failure cause; settling notices first is not a rollback procedure.
+
+### Internal
+- Removed the retired engine, desktop app and old tests.
+
+## [0.3.95] - 2026-11-18
+
+### Fixed
+- L99-b: resuming a paused host now retries a parked same-reason refusal (a resume is treated as a user operation), so a selection parked by a repeated refusal gets a fresh attempt instead of staying skipped.
+
+## [0.3.94] - 2026-11-17
+
+### Fixed
+- L99-a: an atomic replace over a synced file whose vacate race is lost is now refused as a changed baseline, not a rename clash.
+- L99-b: a replace that was replaced again before it synced now settles; an in-use wait recorded at another path ends when a fresh read there finds another file or none; and a repeated same-reason refusal of the same selection raises one notice and parks the selection instead of retrying silently.
+- L89: pending path-only work now follows its folder when the folder is renamed.
+- Dropbox echo recognition stays on through a Local-side or Configuration-only Repair debt.
+- Adding a Keep exclusion no longer forces a whole-pair Repair (the whole-pair Repair is kept when a notice sits under the new exclusion).
+- Folder moves are batched, and a member refused with too_many_files is resent alone.
+- A 429 on upload-session start or append is now a no-effect wait, so it no longer raises a Failure notice.
+- A cancelled batched Dropbox move now keeps its unknown-move record before the cancellation is honoured.
+
+### Changed
+- Corrected the Dropbox write-throttle documentation.
+
+## [0.3.89] - 2026-11-14
+
+### Changed
+- A restored folder's original identity decides its removal, and duplicate-folder repair removes the
+  duplicate folders (B-212).
+- Shared mounts are protected from removal (B-212).
+- The store upgrades its schema once (14 to 15) on first start (B-212).
+- Dropbox reads at most one provider read in flight per path, and a new file's create skips the target
+  freshness read, letting the create-only commit decide occupancy (B-244).
+- A temporary wait ends at its own due time, and one-at-a-time lane mode returns to parallel lanes once a
+  serial pass retires work (B-240).
+
+### Fixed
+- A failed Dropbox by-id read becomes the item's failure (B-212).
+- Repair continuations run beside the lanes (B-212).
+
+### Internal
+- The fresh-change latency requirement is recorded as a correctness requirement.
+
+## [0.3.88] - 2026-11-13
+
+### Fixed
+- B-205: a file released by another app after an in-use wait now uploads on the wait's own change, instead of staying refused behind a newer wait.
+- B-206: when a file that was waiting as in-use is removed or replaced, its stale in-use wait and notice are now cleared.
+
+## [0.3.87] - 2026-11-13
+
+### Fixed
+- B-204: a store integrity (FK) failure while completing one item's selection is now contained to that item — it is recorded as one notice and retried normally, and no longer stops the whole sync pass.
+
+## [0.3.86] - 2026-11-12
+
+### Fixed
+- The end-of-pass completion keeps work rows that a live item episode or an issue member still owns, so the host no longer stops on a FOREIGN KEY error at the end of a pass (B-203).
+
+## [0.3.85] - 2026-11-12
+
+### Fixed
+- A file that vanishes before it is read retires its in-use wait instead of holding the file indefinitely (B-195b).
+
+### Internal
+- Superseded the same day by 0.3.86: the host stopped on a FOREIGN KEY error at the end of a pass (B-203).
+
+## [0.3.84] - 2026-11-12
+
+### Changed
+- A held Local file that a later row supersedes is refused before its Dropbox read, so superseded churn no longer costs a provider call (B-179c).
+- In-use and source-less member reads skip only an item whose file id is unknown, instead of refusing the whole read (B-198).
+
+### Internal
+- The member-cost probe prints in-use and source-less read costs for each member shape.
+
+## [0.3.83] - 2026-11-11
+
+### Fixed
+- A file replaced while it was open in another program now syncs once released, and its waiting notice closes (B-195, C38).
+
+### Known
+- A case-only rename while held, and a file deleted while held, are still pending (next release).
+
+## [0.3.82] - 2026-11-11
+
+### Changed
+- A row that a later row supersedes retires without a provider call, and an absent file's identity is read once.
+- The store upgrades its schema once (13 to 14) to keep rename continuation evidence.
+
+### Fixed
+- A file replaced while it is in use is handled as a delete plus a new file instead of staying stuck.
+- A folder under a Dropbox root of "/" no longer refuses every child of its batch.
+- A replace blocked by a held file is refused before the file is downloaded.
+- A stuck pending replace note settles, or raises a visible recovery notice.
+- A full Repair retires replaced episodes, and a pending note keeps its recovery notice.
+- The Engine host transport survives a client that leaves before its reply.
+
+### Internal
+- Repair-held test fixtures now use saved parents, designed notices and retained obligations.
+
+## [0.3.81] - 2026-11-08
+
+### Changed
+- Closing an issue now finds it by its canonical path through an index, and the issue store upgrades its schema once.
+- Rename handling refreshes its evidence before any provider effect and counts those reads in the live read budget.
+- Setup commands share one registry identity and are routed by the version-order owner.
+
+### Fixed
+- A folder whose spelling was never recorded now settles correctly.
+- Work held back after a silent source recovery is woken again.
+- The Engine host drains safely after a listener or connection failure.
+- A local excluded file with no binding no longer triggers remote reads for its notice.
+
+### Internal
+- Timer, fake Dropbox and test fixtures were made deterministic; the structural review verdicts for the combined lanes are recorded.
+
+## [0.3.80] - 2026-11-08
+
+### Changed
+- The command line can run while the Engine host and automatic sync are running.
+- Legacy operations are cut off behind one gate, so the Engine is the only sync path.
+- A changed file during a Repair is retried before it is reported as a failure, and a folder whose anchor is reacquired finishes its unfinished children.
+
+### Fixed
+- A live admission that keeps going stale no longer retries in a tight loop.
+- Stale children of a folder replaced by a file no longer loop on a local read failure or keep re-reading Dropbox metadata until the next Repair.
+- A deleted folder tree no longer causes a hot refusal loop while it settles.
+- A local folder delete no longer spins on a pair root that Dropbox still holds leftovers for.
+
+### Internal
+- User interface message text has one strings owner, and tunable values moved to the settings file.
+- The engineering-spec structural checks were tightened.
+
+## [0.3.79] - 2026-11-07
+
+### Added
+- A no-elevation, per-user setup installs Sync Shark beside the existing version and switches the active launcher; a running host keeps its version until the next start.
+
+### Changed
+- Startup is faster.
+- Automatic sync keeps working while a Repair is owed.
+- The first Repair after an upgrade restores deleted-file history faster.
+- A notice choice applies to the replacement subject, and a stale error maps to the correct result.
+- Sync no longer re-reads a file that Sync Shark itself just downloaded.
+
+### Fixed
+- A failed provider probe connection no longer stops the host or automatic sync.
+
+### Internal
+- The engineering-spec ratchet and its structural checks were tightened; setup and syncer debt was reduced.
+- Test paths no longer touch real locations.
+- Release builds no longer depend on a PowerShell 7 module path when signing.
+
+## [0.3.78] - 2026-11-07
+
+Hotfix: 0.3.77 plus one fix only.
+
+### Fixed
+- Repair can finish after safely refusing an item whose ancestor changed; ordinary automatic sync retains and processes the unfinished work instead of triggering another full Repair.
+
+## [0.3.77] - 2026-11-07
+
+### Added
+- Automatic sync catches up once when it starts, so a change made while Sync Shark was not running is not missed.
+- An ignored notice can be shown again and restored; the issue and conflict lists accept `--ignored`, and the help and capability list describe it.
+- Deleted-file history is kept in compact form, and a pair whose saved history belongs to an older version acquires it on its next run.
+
+### Changed
+- The first start upgrades the store and runs a full Repair on each pair before automatic sync resumes.
+- A Repair during a Dropbox outage waits and retries the same request quietly instead of raising a notice, and recovers on its own when the network returns.
+- Rename progress names the current group before the rename is applied.
+- Pair import keeps the pair's identity and source state.
+- A notice keeps its identity across a dialog refresh and is checked again before an action is applied.
+
+### Fixed
+- A file or folder seen to change after a run has planned its effect is validated again before that effect, so a late edit is not overwritten or removed.
+- A handled unreadable-child refusal no longer mistakes its own held dependent root for later ancestor evidence.
+- A bounded batch no longer completes a folder before the children it still owes.
+- Corrupt saved deletion history is reacquired within the current Repair instead of stalling Retry, and owed history work survives a Repair that exits early.
+- A file that matches a name on the other side but belongs to another item is no longer paired with the wrong file.
+- Waiting Dropbox entries are ordered, and tombstones stream without a second retained copy of their names.
+- The engine host shuts down cleanly while status requests are unread, and a status subscription that fails completes instead of staying attached.
+- Startup accepts a nine-step install journal and rejects a complete journal that has no application registration.
+- A Pause during acquisition is recorded as a pause, and Resume continues at the next checkpoint.
+- A transient failure to replace a local file is retried instead of failing the item.
+- Unnamed working status text and the stale-state retry wording are corrected.
+
+### Internal
+- Fixture and ownership corrections across the scan, batch, history and startup checks; the live test root moved to an isolated testing folder; cost-check standards and the current-product documentation updated; internal labels removed, and an unreachable rejection fallback deleted.
+
+## [0.3.76] - 2026-11-05
+
+### Added
+- Command line commands print readable output by default instead of raw structure.
+- A read-only view of the log, with no effect on a running sync.
+
+### Changed
+- Scans admit work in bounded batches and apply back-pressure instead of piling up (#80).
+- Automatic sync re-checks a folder delete that the provider still reports as running (#79).
+- The command line reads through the running engine host (#92).
+- The history of deleted files is searched within bounds, and attention lists page through their items.
+
+### Fixed
+- A file that cannot be read now raises a notice instead of failing silently (#95).
+- Deleting a folder always completes its descendants first.
+- Release review corrections across the engine and the command line.
+
+## [0.3.75] - 2026-11-04
+
+### Changed
+- Reading large listings is faster and cheaper.
+- Repair reports its startup and listing-drain phases, so a long first stage is explained.
+- Startup diagnostics are recorded.
+
+### Fixed
+- A file deleted on one side stays deleted after the pair is handed over or the folder is included again.
+- A file known only from saved state fails and retries through the same path as any other file.
+- Case-only renames are adopted together instead of one at a time.
+- Restored entries keep their place in the deletion history.
+
+## [0.3.74] - 2026-11-04
+
+### Added
+- A full repair command group on the command line: repair, issue list, resolve and pair import, each with help, a capability row and the documented confirmation.
+- Resolving every open issue at once, choosing an outcome for the first sync, and an explicit decision when a synced drive changes.
+- One plain cause sentence on each notice, so an item states what went wrong.
+- Pair import now brings the pair's baseline with it.
+- Default ignored files for common Windows clutter such as desktop.ini, and no limit on how many ignore rules a pair may have.
+
+### Changed
+- The first run compares files that differ only in time, not only in size.
+- Repair logging names the specific cause of each step and records stage progress.
+- Settings are saved atomically and validated before they are written.
+- Fewer locks and freshness checks are needed per item.
+- Dropbox busy replies are retried instead of failing.
+- A recreated drive journal no longer forces a reset.
+- Automatic sync requeues a page that is still making progress instead of waiting for it to stall.
+
+### Fixed
+- A logging retention overflow no longer fails a Repair that has already finished.
+- Rename bindings and child history survive a parent folder being moved.
+- Case-only differences adopt the spelling already saved instead of creating a duplicate.
+- Exclusions and unsafe removals are applied consistently.
+- Settled folder members, saved-only rows and reused issue lists are no longer processed again.
+- A name clash inside a subtree holds that subtree instead of the whole pair.
+- Dropbox reply parsing, unreadable local folders, pair setup paths, cross-kind clashes and folder-deletion plans are corrected.
+- The database reader waits for a lock instead of failing.
+- Pair import keeps its identity, first-run history deletes behave, and the keep-both edge cases are fixed.
+- Automatic sync notices a drive change and reacts to it.
+
+### Removed
+- The setting for a custom staging-file suffix.
+- Keep-both cleanup on the reverse leg for excluded files.
+
+### Internal
+- Engine layers rebuilt, one-owner refactors, storage work, test infrastructure and coverage, logging and diagnostics, documentation, comment and privacy cleanup, a signed Debug build, dead-code removal and checkpoint commits.
+
+## [0.3.73]
+No source commit is recorded for this version.
+
+## [0.3.72] - 2026-10-26
+
+### Added
+- A background tray client attached to the automatic sync host, showing status with Sync now, Pause and Resume.
+- A needs-attention indicator, live per-pair progress and a `runs list` command.
+- A durable supervisor log for automatic sync, and recording of failed or uncertain effects.
+- Safe completion of a conflict choice, with any retained reconciliation blocker stated.
+
+### Changed
+- One owner now handles automatic sync's logon startup.
+- Run summaries separate changed paths, reconciliation traces come from the shared message catalogue, and diagnostics are sanitized.
+- Reconciliation of missed changes runs in bounded batches.
+
+### Fixed
+- A folder that differs only in letter case no longer stalls.
+- A stale cached listing, an unlistable refresh parent and an empty first status cache are handled.
+- A failed automatic run keeps its summary, and a status deadline no longer drops it.
+- Stopping one pair no longer cancels unrelated listeners.
+- The supervisor relaunches after any exit that was not a deliberate stop.
+- Automatic sync stays quiet inside a Repair scope, and legacy gap work is retired only once proven complete.
+- Deferred folders are retried, invalid change notifications are ignored, and conflict and case-only moves are classified correctly.
+- Keep-version settlement completes without a frozen baseline.
+
+### Removed
+- The legacy GUI startup registration and startup mutex, synchronous startup observation, and the old synthetic promotion path.
+
+### Internal
+- Additional checks, a UI fixture and quick lane in continuous integration, one-owner refactors, and documentation updates.
+
+## [0.3.71] - 2026-10-26
+
+### Changed
+- Throttling now frees slots when a provider cooldown ends, recovers its window additively and bounds how long it waits on a rate limit.
+- Retry outcomes settle through the notice path instead of leaving work pending.
+
+### Fixed
+- Deletion stays safe after throttling, and planning traces record the decision that was taken.
+
+## [0.3.70] - 2026-10-25
+
+### Changed
+- File-identity probes use the object index, so a large store answers them without a scan.
+
+## [0.3.69] - 2026-10-25
+
+### Changed
+- Links and left-alone placeholder files never enter planning, so permanent holds no longer accumulate.
+- Ignored paths are dropped from the settlement lane.
+- Content-proof failures carry their stage and native error, and each file gets its own failure notice with Retry and Ignore.
+- Urgent content proofs are prioritized while bulk and pair pauses still apply.
+
+### Fixed
+- Tied case-only renames are held for a decision instead of one spelling being chosen.
+- Ignored content in a reviewed folder removal is proven over the right scope.
+- Automatic sync logs are bounded and rotated.
+
+## [0.3.68] - 2026-10-25
+
+### Changed
+- Planner-owned settlement intake is bounded by a durable cursor, so eligible rows past the per-run cap are reached on the next run instead of after a whole lap.
+- Ignored paths stay out of the settle lane.
+- Urgent content proofs are prioritized and inventory joins are scoped.
+
+### Fixed
+- A planning queue that is still shrinking re-runs immediately, while a page of held rows no longer loops.
+- Settlement protection uses its restore snapshot, and compact baseline paths resolve as the baseline reader does.
+
+## [0.3.67] - 2026-10-24
+
+### Changed
+- Paused deletes and moves are not settled, and display summaries are kept out of root holds.
+
+## [0.3.66] - 2026-10-24
+
+### Changed
+- Journal replay reads in pages, and the debt for cached identities is retired.
+
+### Fixed
+- Journal and restore fixtures match the current contracts.
+
+## [0.3.65] - 2026-10-24
+
+### Changed
+- Provider cooldowns and throttling were reworked, and stale NTFS identities are rediscovered.
+- Protection snapshots are retained and scan retention is reduced.
+
+## [0.3.64] - 2026-10-24
+
+### Added
+- Standalone content indexing with `index run` and `index status`.
+- Per-item results on the first sync, Stop syncing as a choice of its own, and restore again from a notice or the command line.
+- Automatic sync wakes on resume and on network return, and pairs can sync concurrently.
+- Index and verification counts in reports, and protection against overwriting a local file with older content.
+
+### Changed
+- One retry policy for the whole product (ten seconds with exponential backoff, capped at five minutes).
+- Ignore is no longer a form of exclusion.
+- Diagnosis states one cause per problem, and notice history is kept and bounded.
+- Deletion needs proof before it is applied, and a cloud-only file needs a verified hash before it is used.
+- Files edited on both sides are kept with labelled copies.
+- Case-only renames propagate, and the command line waits for its result.
+- The v2 engine is the default, and large libraries stay responsive through indexed, paged reads.
+- Damaged state stops writes, folder restores persist, and watched folders fall back to polling.
+- CSV export is bounded.
+
+### Fixed
+- A prepared delete can no longer vanish, an interrupted case rename is recovered, and content-check debt is not lost.
+- Deferred evidence is kept, refusal notices close, and the quarantine decision no longer races.
+- Notice lookup no longer misses or duplicates, and a cancelled link copy does not leave a receipt.
+- Progress is counted for gaps, the root re-list debt is handled, and Ignore no longer closes an actionable notice.
+- Read-only control folders, truncated arguments, incomplete preview notices and sampled counts are corrected.
+- Folder dispatch is revalidated, removal proof is reviewed, preserved-absent replacement is handled, and conflict-copy successors no longer loop.
+- Restarting while stopping is safe, and a counted account halt behaves.
+
+### Removed
+- The global run gate and the GUI outer gate, foreground hashing and a separate scanner hash engine.
+- Per-feature fixed retry timers, duplicate notice wording, and implicit path exclusion from Ignore.
+
+### Internal
+- Test fixtures, six continuous-integration shards and twenty-nine suites, dependency and layout checks, a spec-debt ratchet, refactors, schema migrations, documentation and neutral placeholders.
+
+## [0.3.63]
+No source commit is recorded for this version.
+
+## [0.3.48] - 2026-10-22
+
+This release records a long stretch of work (935 commits) that was published
+under one version.
+
+### Added
+- A reviewed first sync: keep both, replace one file, or replace a whole folder, per item.
+- Restore from Recovery, antivirus quarantine holds and deletion-history holds.
+- Actionable notices with paging, and plan-only preview and export.
+- Pause controls, and a background sync host.
+- A change journal that grows on its own, run logs with live progress, low-disk handling and date repair.
+- Automatic syncing after a run: folder watchers, debounce, retries, holds, wake on resume and tray status.
+- First-sync exclusions for rebuildable folders such as JavaScript dependencies, Python caches and virtual environments, .NET build output and generated script bundles.
+- Per-folder first-sync choices on the command line, pending-decision commands, and pair-creation exclusions.
+- A full rescan, recovery-copy reports, open-conflict reports, pair retirement and a Dropbox command group.
+- A notice when a delete stays stuck for six hours, and Cloud Files / online-only file handling.
+- Recovery location and retention settings, and a move of the data location.
+- Conflict handling where the newest file wins, older copies are archived, and a tie opens for a decision.
+- Deletion-aware first sync, refusal of overlapping pairs, and retry of a failed pair creation.
+- A default set of ignored files such as desktop.ini.
+
+### Changed
+- A reviewed first sync becomes the baseline.
+- Fewer provider requests: batches of up to 1,000 for deletes and downloads, 250 per commit for transfers by default.
+- Throttle counts state the real number, downloads keep their original time, and forbidden Dropbox names are mapped.
+- Notices use plain causes, recovery skips identical copies, and conflicts create no automatic copies.
+- Excluded work is visible, retries are narrower, paused really means paused, and run outcomes are truthful.
+- One-way state database upgrade with a backup note.
+- Scanning and first sync are faster; progress is ordered and bounded; resource use adapts to the machine.
+- Safer defaults protect product folders, and more settings are exposed.
+
+### Fixed
+- A low-space notice is not raised twice, and a pause during a delete is honoured.
+- A partial scan no longer deletes, and an edit during a journal gap is picked up.
+- Large folder creation, malformed batched probes, free-space refusal, account verification and upload-session starts are corrected.
+- Batched deletes are root-verified, interrupted conflict copies are cleaned up, and restore holds only the retry budget it needs.
+- Quota holds, provider-refused names, export format, progress counts, stale classification and selected repairs are corrected.
+- A spool handle leak is fixed and a locked store no longer blocks work.
+- Dropbox operations report their real result instead of hanging, and account and root checks are bounded.
+- Deletes and moves are interruption-safe, an unknown delete outcome is never replayed, and apply cannot delete a row it has not seen.
+- AutoSync resumes after a failure, notices close only when the problem is gone, and the tray tells the truth.
+- Case handling, sign-in and connection messages, malformed cloud metadata and the installer are all corrected.
+
+### Removed
+- The read-only "next run" plan preview, the separate recovery-location file, post-run conflict sweeps and the old first-sync deletion-review plumbing.
+
+### Internal
+- Rebuilt engine composition, continuous integration and regression checks, schema migration consolidation, one-owner refactors, a Files On-Demand foundation that is present but not wired, benchmarks and documentation.
+
+## [0.3.62] - 2026-10-08
+
+### Fixed
+- A publication recovered in one build is recognised correctly by another.
+
+## [0.3.61] - 2026-10-08
+
+### Added
+- Explicit release predecessor checks, a resource contract gate for the published executable, and a test-only cloned-state adapter.
+- Recovery of a publication and of the application after a failed release.
+
+### Changed
+- Updater and release recovery paths were completed, and first-sync preparation and monitors were extended.
+- Several performance improvements.
+
+### Fixed
+- User-interface corrections across the shell.
+
+## [0.3.60]
+No source commit is recorded for this version.
+
+## [0.3.59]
+No source commit is recorded for this version.
+
+## [0.3.58]
+No source commit is recorded for this version.
+
+## [0.3.57]
+No source commit is recorded for this version.
+
+## [0.3.56]
+No source commit is recorded for this version.
+
+## [0.3.55]
+No source commit is recorded for this version.
+
+## [0.3.54]
+No source commit is recorded for this version.
+
+## [0.3.53]
+No source commit is recorded for this version.
+
+## [0.3.52]
+No source commit is recorded for this version.
+
+## [0.3.51]
+No source commit is recorded for this version.
+
+## [0.3.50]
+No source commit is recorded for this version.
+
+## [0.3.49]
+No source commit is recorded for this version.
+
+## [0.3.47] - 2026-09-25
+
+### Fixed
+- A failure to reach an account is retained instead of being dropped.
+- One shared volume-identity resolver is used for every local path.
+- Home's last-success state is scoped to the right pair.
+- The sign-in return step is acknowledged.
+
+## [0.3.46] - 2026-09-25
+
+### Added
+- First-sync failures are classified and reported in the window and on the command line.
+
+## [0.3.45] - 2026-09-24
+
+### Added
+- A sharing summary per account, with classified reasons when Google refuses to share.
+
+## [0.3.44] - 2026-09-23
+
+### Added
+- Provider marks in the account menu and a working Browse glyph.
+- An Endpoints column in Activity.
+
+### Changed
+- The installed process identity is shared, and legacy pairs are bound to the current namespace.
+
+### Fixed
+- Release packaging and rollback binding for this version.
+
+## [0.3.43] - 2026-09-22
+
+### Fixed
+- Changing the account in the header no longer navigates away and re-opens retained run details.
+
+## [0.3.42] - 2026-09-22
+
+### Fixed
+- Installed Activity, Recovery and Storage presentation.
+
+## [0.3.41] - 2026-09-22
+
+### Changed
+- Planner endpoint history is retained for later decisions.
+
+## [0.3.40] - 2026-09-22
+
+### Fixed
+- Coordinated transfer summaries are accurate.
+- Files with equal content but a different revision are reconciled.
+
+## [0.3.39] - 2026-09-22
+
+### Added
+- Provider-neutral folder pairs, Google Drive sharing, full command-line parity and a more compact window.
+
+## [0.3.38] - 2026-09-18
+
+### Fixed
+- Activity identifies the provider correctly, and the first sync reads back live results.
+
+## [0.3.37] - 2026-09-18
+
+### Added
+- A provider-aware interface and Google approval, preparing this release.
+
+## [0.3.36] - 2026-09-18
+
+### Added
+- Google Drive account routing and guarded sync, with full command-line support.
+- An isolated Google Drive provider with protected sign-in seams.
+- A sharing feed with revoke, plus a local Create Folder action available from the pair editor and the command line.
+- Runs, Recovery, Storage and Folder Pairs share one compact row, filter and details pattern.
+- A shared interface foundation: one page header, quiet search field, Simple/Detailed switch and details host.
+- Pause scopes with fixed options (5 minutes to indefinitely) and an explicit pause and resume.
+- Typed full-path entry in the folder picker, and bounded deep-tree browsing.
+- Provider marks and exact-account labels on Connections, and settings split into App Info and Diagnostics.
+
+### Fixed
+- A saved recovery copy's Version column now displays.
+- Activity layout and ordering, and typed-path draft generation.
+- File Requests no longer offer link-only actions, and request rows show the application image.
+- The sign-in return page states that the result is still pending instead of claiming success.
+
+## [0.3.35] - 2026-09-17
+
+### Added
+- A full command-line control surface and Discovery diagnostics.
+
+## [0.3.34] - 2026-09-16
+
+### Fixed
+- Explorer package changes are bound correctly and Discovery consumers are proven.
+
+## [0.3.33] - 2026-09-16
+
+### Fixed
+- A Discovery deadline recovers instead of leaving the scan stuck.
+
+## [0.3.32] - 2026-09-16
+
+### Changed
+- Long discovery scans report progress, and bootstrap icon access is repaired.
+
+## [0.3.31] - 2026-09-16
+
+### Changed
+- A versioned runtime is protected, and publisher roles are bound.
+
+## [0.3.30] - 2026-09-16
+
+### Fixed
+- The Explorer packaged runtime and startup dispatch.
+
+## [0.3.29] - 2026-09-16
+
+### Changed
+- Whole-volume topology is bounded separately, and admitted Discovery roots are compacted.
+
+## [0.3.28] - 2026-09-15
+
+### Changed
+- Discovery failures are diagnosed without changing scanner limits.
+
+### Fixed
+- Native package identities in release test inputs.
+
+## [0.3.27] - 2026-09-15
+
+### Changed
+- Discovery retention is bounded to the selected trees.
+
+### Fixed
+- Elevation resource access.
+
+## [0.3.26] - 2026-09-15
+
+### Fixed
+- Discovery task ownership and native elevation icon resources.
+
+## [0.3.25] - 2026-09-15
+
+### Added
+- Bounded read-only Discovery verification inside the installed application.
+
+## [0.3.24] - 2026-09-15
+
+### Fixed
+- The Task Scheduler account identity, and setup errors are now bounded and shown.
+
+## [0.3.23] - 2026-09-15
+
+### Changed
+- Labelled interface summaries and corrected projected preview counts.
+- The signed release archive includes the rollback contract.
+
+## [0.3.22] - 2026-09-15
+
+### Fixed
+- Native interface regressions, and an open pair draft survives navigation.
+
+## [0.3.21] - 2026-09-15
+
+### Fixed
+- Discovery linked identity and the brand elevation executable.
+
+## [0.3.20] - 2026-09-15
+
+### Changed
+- Installed path handling and non-mutating maintenance admission.
+- A more compact workspace, richer tray metadata and a themed folder picker.
+
+### Fixed
+- The Explorer lifecycle command is exported for installed release scripts.
+- Packaged Explorer binding and embedded setup recovery.
+- Discovery setup is hardened.
+
+## [0.3.19] - 2026-09-15
+
+### Added
+- Multi-account storage, sharing and Windows integration.
+
+### Changed
+- The exact installed version is kept for signed update compatibility.
+- Windows x64 release restore is bound without changing dependency versions.
+- Isolated transaction snapshots stay separate from live mutable state.
+
+### Fixed
+- Interface filter retention and attention consistency.
+- The tray tooltip is split across two lines.
+- Partial Explorer registration cleanup is corrected.
+- Known Release dependency copies are cleaned only inside the owner output boundary.
+
+## [0.3.18] - 2026-09-14
+
+### Changed
+- A checkpoint of the combined client features and interface polish.
+
+## [0.3.17] - 2026-09-13
+
+### Fixed
+- Home navigation layout, and overflow command icons are finished.
+- One active sidebar selection is kept across utility and primary pages.
+
+## [0.3.16] - 2026-09-13
+
+### Fixed
+- Installed Recovery navigation.
+
+### Added
+- Live inventory progress is shown.
+
+## [0.3.15] - 2026-09-13
+
+### Added
+- One unified workspace with detailed activity and responsive folder browsing.
+
+### Fixed
+- Monitor warnings are attributed to the pair that produced them.
+
+## [0.3.14] - 2026-09-13
+
+### Fixed
+- Retained activity is clearer, and background status is bound to the correct pair.
+
+## [0.3.13] - 2026-09-13
+
+### Changed
+- Home, Activity and the tray were rebuilt with responsive status projections.
+- Guided sync workflows and live activity proofs were completed.
+
+### Fixed
+- Live activity item types come from the authoritative source.
+- Manual sync drafts are guarded and the release identity is bound.
+- Unsaved draft admission paths are exercised.
+
+## [0.3.12] - 2026-09-12
+
+### Added
+- A complete guided sync client iteration, with a Recovery chooser and constrained Recovery folder browsing.
+
+### Fixed
+- Dropbox containment lifecycle gaps.
+- Containment consumer admission gaps.
+- Predecessor identity gaps.
+
+## [0.3.11] - 2026-09-11
+
+### Changed
+- Dropbox product artifacts are contained.
+
+### Fixed
+- A verified Dropbox binding stays connected during startup.
+
+## [0.3.10] - 2026-09-11
+
+### Added
+- Hardened RFC 3161 timestamp admission, bound to the time it was issued.
+- Retained manifests for every adverse state, including rejected rollbacks.
+- A transaction receipt bound to the package commit.
+- Bounded rollback state transitions, and refusal of unsafe rollback state before any change.
+
+### Fixed
+- Dropbox connection startup status.
+- Crash recovery and parser acceptance gaps.
+- Release recovery and provenance proof.
+- Interface recovery paths and release verification.
+- Folder-pair interface acceptance and editor interactions.
+
+## [0.3.9] - 2026-09-10
+
+### Fixed
+- Pair editor architecture repairs.
+
+### Internal
+- Build identity aligned for this version.
+
+## [0.3.8] - 2026-09-10
+
+### Fixed
+- The pair editor layout, and the status pill is restored.
+
+## [0.3.7] - 2026-09-10
+
+### Fixed
+- Saved pair folder-tree bindings.
+
+## [0.3.6] - 2026-09-10
+
+### Changed
+- The pair editor is redesigned around full folder trees.
+
+## [0.3.5] - 2026-09-09
+
+### Fixed
+- Healthy roots render without their subfolders.
+- Repaired pair health clears immediately.
+
+## [0.3.4] - 2026-09-09
+
+### Fixed
+- Degraded pair health and hierarchy rendering.
+
+## [0.3.3] - 2026-09-09
+
+### Fixed
+- Integrated pair editing, and native Dropbox roots.
+
+## [0.3.2] - 2026-09-09
+
+### Changed
+- Folder pair management is complete, including the pair draft workflow.
+
+## [0.3.1] - 2026-09-09
+
+### Changed
+- The folder pairs workflow is redesigned.
+
+## [0.3.0] - 2026-09-08
+
+### Added
+- A complete Dropbox sync client.
+- Cloud Files availability is separated from version identity.
+- Recovery resume for Dropbox metadata, and recovery-copy resume.
+
+### Fixed
+- Nested folder identity verification.
+- Nested local replacement path recovery.
+- Dropbox nested folder acknowledgements and recursive root echoes.
+- Directory subtree move coordination and object-scoped planning authority.
+- Cross-pair observation ordering and crash lease probes.
+- Reproducible external release builds.
+
+### Changed
+- Interactive Dropbox folder browsing is bounded.
+- Availability adoption is interruption-safe.
+
+## [0.2.4] - 2026-09-04
+
+### Fixed
+- The result of an archived deletion is retained.
+
+## [0.2.3] - 2026-09-04
+
+### Fixed
+- Revision churn after a Dropbox rename.
+
+## [0.2.2] - 2026-09-04
+
+### Fixed
+- Downloads are requested at the exact revision.
+
+## [0.2.1] - 2026-09-04
+
+### Added
+- Pair configuration is authoritative in the local database, with commands routed through the runtime host.
+- Root identity is bound to the retained volume and to the Dropbox account namespace.
+- Preserve-both conflict resolution, and predecessor copies retained before a replacement or a propagated delete.
+
+### Changed
+- Local roots keep their authority across a path rename.
+- Cross-pair moves are ordered by their verified destination.
+- Durable monitor health and recovery are surfaced in the interface.
+
+### Fixed
+- The Dropbox folder-create metadata shape.
+- Interrupted effects are recovered before startup planning.
+- Overlapping physical roots are rejected.
+- Move correlation is limited to the current authority.
+
+## [0.2.0] - 2026-09-02
+
+### Added
+- The SQLite authority foundation, with one-way state upgrades.
+- A recovery-owned true-sync substrate that survives a crash.
+- Verified bidirectional replacements, and crash-recoverable protected file writes.
+- Automated, recovery-safe sync operations as a baseline.
+
+### Fixed
+- Transfer ownership during cleanup.
+- Sync artifacts are recovered before the entry ceiling.
+- Bidirectional recovery boundaries.
+- Pair-bound recovery and interface state.
+
+### Changed
+- Sync is gated to create-new transfers.
+
+## [0.1.1] - 2026-09-01
+
+### Added
+- The Sync Shark user-interface foundation.
+
+### Fixed
+- Themed table selection.
+- Acceptance findings from this version.
+
+## [0.1.0] - 2026-09-01
+
+### Added
+- A provider-free reconciliation core.
+- A bounded execution engine.
+- Protected Dropbox provider integration, and an identity-bound create-only upload pilot.
+- An additive Full Dropbox manual pilot.
+- Pair-bound sync safety, and reserved, recoverable pilot and recovery state.
