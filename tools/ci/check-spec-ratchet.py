@@ -239,6 +239,7 @@ PROTOCOL_FACTS = {
 # Carried declarations retain the same value and source; only the exact approved file path changes.
 CORE_FACT_PATHS = {
     ENGINE + 'Dropbox/Connections.cs': 'core/SyncShark.Dropbox/Connections.cs',
+    ENGINE + 'Dropbox/ConnectionListFormat.cs': 'core/SyncShark.Dropbox/ConnectionListFormat.cs',
     ENGINE + 'Dropbox/CredentialStore.cs': 'core/SyncShark.Dropbox/CredentialStore.cs',
     ENGINE + 'Dropbox/DropboxApi.cs': 'core/SyncShark.Dropbox/DropboxApi.cs',
     ENGINE + 'Dropbox/DropboxHttp.cs': 'core/SyncShark.Dropbox/DropboxHttp.cs',
@@ -262,7 +263,6 @@ PROTOCOL_FACTS.update({(CORE_FACT_PATHS[path], member): fact for (path, member),
 PROTOCOL_FACTS.update({
     ('core/SyncShark.Core/LocalFeed/LocalWalk.cs', 'LocalWalk.EaSizeOffset'): PROTOCOL_FACTS[ENGINE + 'Local/DirectoryListing.cs', 'DirectoryListing.EaSizeOffset'],
     ('core/SyncShark.Core/LocalFeed/LocalWalk.cs', 'LocalWalk.MaxNameCharacters'): PROTOCOL_FACTS[ENGINE + 'Local/DirectoryListing.cs', 'DirectoryListing.MaxNameCharacters'],
-    ('core/SyncShark.Dropbox/Connections.cs', 'Connections.ConnectionListFormat.MaximumAppendRecords'): PROTOCOL_FACTS[ENGINE + 'Dropbox/ConnectionListFormat.cs', 'ConnectionListFormat.MaximumAppendRecords'],
     ('core/SyncShark.Dropbox/DropboxHttp.cs', 'DropboxHttp.LongpollMaxSeconds'): ('30', 'Dropbox files/list_folder/longpoll: default request timeout is 30 seconds'),
     ('core/SyncShark.Dropbox/DropboxHttp.cs', 'DropboxHttp.LongpollClientAllowanceSeconds'): PROTOCOL_FACTS[ENGINE + 'Dropbox/DropboxApi.cs', 'DropboxApi.LongpollClientAllowanceSeconds'],
     ('core/SyncShark.Dropbox/DropboxProtocol.cs', 'DropboxProtocol.ListPageMaximum'): ('2000', 'Dropbox files/list_folder: maximum limit per request is 2000 entries'),
