@@ -73,7 +73,7 @@ internal static class CommandsChecks
         }));
         var root = f.Folder.FullName;
         f.Commands = new SyncShark.Host.Commands(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), credentials, browser.Open);
-        var connections = f.Commands.Connections; connections.Save(root, [other]); credentials.Save(other, "other-fixture");
+        var connections = f.Commands.Connections; connections.SetConnected(root, ref root, other, true); credentials.Save(other, "other-fixture");
         await f.Call(2, "accounts", "connect"); await browser.Receipt!;
         Check.Require(credentials.ReadOwn(id) == null && connections.Read(root).SequenceEqual([other]), "Rejected grant published membership or credentials");
         grant = true;

@@ -41,7 +41,7 @@ public sealed class Commands
     internal Task<(string AccountId,string RootNamespaceId,string HomeNamespaceId)> VerifyAccount(string id,CancellationToken ct,bool observing=false) =>
         SignIn.VerifyAccountAsync(Api.SendAsync,Credentials,id,ct,observing,name => {
             try { Connections.RememberName(ProductRoot,id,name); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { /* A label is not required to sync. */ }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { new Host.DiagnosticLog().Line(RunLog.FailureTag(e)); }
         });
 
     private readonly SemaphoreSlim nameReads = new(1);
@@ -56,7 +56,7 @@ public sealed class Commands
                 await Task.WhenAll(missing.Select(async id => {
                     try {
                         await VerifyAccount(id,ct);
-                    } catch (Exception e) when (e is not OutOfMemoryException && !ct.IsCancellationRequested) { /* Keep the id; retry on the next account read. */ }
+                    } catch (Exception e) when (e is not OutOfMemoryException && !ct.IsCancellationRequested) { new Host.DiagnosticLog().Line(RunLog.FailureTag(e)); }
                 }));
                 accounts = Connections.ReadAccounts(ProductRoot);
             }

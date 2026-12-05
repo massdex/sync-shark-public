@@ -31,11 +31,11 @@ internal static class ConnectionsChecks
             Check.Require(list.Read(root).SequenceEqual(new[] { two }), "disconnect changed another membership");
             list.RememberName(root,one,"Removed account");
             list.RememberName(root,two,"Pair A account");
-            list.Save(root,[two]);
+            list.SetConnected(root, ref readRoot, two, true);
             Check.Require(new Connections().ReadAccounts(root).Single().Value == "Pair A account", "Label update revived a disconnected account or was not saved");
             var good = File.ReadAllBytes(path);
-            try { list.Save(root, new[] { "invalid" }); throw new Exception("accepted invalid connection"); } catch (InvalidDataException) { }
-            Check.Require(File.ReadAllBytes(path).SequenceEqual(good), "refused save changed existing list");
+            try { list.SetConnected(root, ref readRoot, "invalid", true); throw new Exception("accepted invalid connection"); } catch (InvalidDataException) { }
+            Check.Require(File.ReadAllBytes(path).SequenceEqual(good), "refused connection changed existing list");
         }
         finally { Directory.Delete(root, true); }
         return Task.CompletedTask;

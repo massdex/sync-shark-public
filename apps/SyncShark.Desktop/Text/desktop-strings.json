@@ -154,7 +154,7 @@
   "ThemeChoice": "Theme",
   "RepairNow": "Sync Now",
   "RepairAll": "Sync All",
-  "ConnectionIds": "Accounts",
+  "Accounts": "Accounts",
   "ConnectAction": "Connect",
   "DisconnectAction": "Disconnect",
   "IgnoredRows": "Show ignored notices",

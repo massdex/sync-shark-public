@@ -6,7 +6,7 @@
     </Grid.RowDefinitions>
     <DockPanel Margin="0,0,0,12">
       <Button DockPanel.Dock="Right" Margin="10,0,0,0" Content="{text:Text Key=ConnectAction}" Command="{Binding Connect}"/>
-      <ComboBox DockPanel.Dock="Right" MaxWidth="240" MinWidth="120" Width="180" ItemsSource="{Binding Options}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding Selected}" AutomationProperties.Name="{text:Text Key=ConnectionIds}"/>
+      <ComboBox DockPanel.Dock="Right" MaxWidth="240" MinWidth="120" Width="180" ItemsSource="{Binding Options}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding Selected}" AutomationProperties.Name="{text:Text Key=Accounts}"/>
       <TextBlock Style="{StaticResource PageTitle}" VerticalAlignment="Center" Text="{text:Text Key=ConnectionsPage}"/>
     </DockPanel>
     <Border Grid.Row="1" Style="{StaticResource Card}" Padding="20">
@@ -14,7 +14,7 @@
         <DockPanel MinHeight="52">
           <Button DockPanel.Dock="Right" VerticalAlignment="Center" Content="{text:Text Key=DisconnectAction}" Command="{Binding Disconnect}"/>
           <Button DockPanel.Dock="Right" VerticalAlignment="Center" Content="{text:Text Key=ManageDropbox}" Command="{Binding Manage}"/>
-          <TextBlock VerticalAlignment="Center" Style="{StaticResource SectionTitle}" Text="{text:Text Key=ConnectionIds}"/>
+          <TextBlock VerticalAlignment="Center" Style="{StaticResource SectionTitle}" Text="{text:Text Key=Accounts}"/>
         </DockPanel>
         <Border Style="{StaticResource DividerLine}"/>
         <ItemsControl ItemsSource="{Binding Options}"><ItemsControl.ItemTemplate><DataTemplate><Border Padding="0,12" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1"><TextBlock Text="{Binding Value}" TextWrapping="Wrap"/></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>

@@ -65,19 +65,6 @@ public sealed class Connections
         }
     }
 
-    /// <summary>Replaces the product's list atomically with its one canonical array line.</summary>
-    public void Save(string productRoot, IReadOnlyList<string> connections)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(productRoot, nameof(productRoot));
-        ArgumentNullException.ThrowIfNull(connections, nameof(connections));
-        var ids = connections.Distinct(StringComparer.Ordinal).ToArray();
-        foreach (var id in ids) _ = CredentialStore.AccountTarget(id);
-        lock (membership) {
-            var saved = Resolve(productRoot);
-            Publish(FilePath(productRoot), ids.ToDictionary(id=>id,id=>saved.GetValueOrDefault(id)));
-        }
-    }
-
     private static string FilePath(string productRoot)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(productRoot, nameof(productRoot));

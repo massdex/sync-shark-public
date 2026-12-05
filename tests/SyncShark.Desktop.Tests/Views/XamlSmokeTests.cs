@@ -103,6 +103,29 @@ public sealed class XamlSmokeTests(WpfTestApp wpf)
     });
 
     [Fact]
+    public void Home_selector_keeps_the_non_first_pair_when_status_replaces_it() => wpf.Run(_ =>
+    {
+        var host = TestHost.CreateHost();
+        using var shell = new ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
+        shell.LoadAsync().GetAwaiter().GetResult();
+        var main = new MainWindow { DataContext = shell, ShowActivated = false, ShowInTaskbar = false };
+        try {
+            main.Show(); main.UpdateLayout();
+            var selector = Assert.Single(FindVisualChildren<ComboBox>(main), box => box.SelectedValuePath == "Key");
+            selector.SelectedIndex = 1;
+            var choice = Assert.IsType<KeyValuePair<PairInfo,string>>(selector.SelectedItem);
+            const string renamed = "Renamed pair";
+            // The command replaces the pair record and signals a real shell status refresh.
+            host.Commands.Call("pair.update", new PairUpdate(choice.Key.Definition.Id, Name: renamed)).GetAwaiter().GetResult();
+            main.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var selected = Assert.IsType<PairInfo>(selector.SelectedValue);
+            Assert.Equal(choice.Key.Definition.Id, selected.Definition.Id);
+            Assert.Equal(renamed, selected.Definition.Name);
+            Assert.Contains(FindVisualChildren<TextBlock>(selector), text => text.Text == choice.Value.Replace(choice.Key.Definition.Name, renamed));
+        } finally { main.Hide(); main.DataContext = null; main.Close(); }
+    });
+
+    [Fact]
     public void Home_and_pair_cards_render_selected_pair_facts_without_global_pause() => wpf.Run(_ =>
     {
         var p = TestHost.Pair("a","A",@"C:\A","/A","account");
