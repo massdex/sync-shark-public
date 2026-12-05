@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Store;
 using SyncShark.Core.Tests.Dropbox;
 using SyncShark.Core.Tests.Harness;
@@ -81,11 +82,11 @@ internal static class CommandsChecks
         Check.Require(credentials.ReadOwn(id) != null && connections.Read(root).Contains(id) && f.Commands.Verified[id] == (account, "root", "home"), "Verified account was not bound");
         Check.Require(new Connections().ReadAccounts(root)[id] == "Pair A account", "Connect discarded the verified display name");
         int before = accountReads;
-        var mismatch = await f.Commands.Accounts(default);
-        Check.Require(mismatch.AccountNames![id] == "Pair A account" && !mismatch.AccountNames.ContainsKey(other) && ((string[])mismatch.Value!).Contains(other), "Failed identity lookup lost the id or borrowed a label");
+        var mismatch = (AccountInfo[])(await f.Commands.Accounts(default)).Value!;
+        Check.Require(mismatch.Contains(new(id,"Pair A account")) && mismatch.Contains(new(other,null)), "Failed identity lookup lost the id or borrowed a label");
         returnedAccount = "other-account";
-        var filled = await f.Commands.Accounts(default);
-        Check.Require(filled.AccountNames![other] == "Pair B account" && new Connections().ReadAccounts(root)[other] == "Pair B account", "Legacy connection was not filled durably on retry");
+        var filled = (AccountInfo[])(await f.Commands.Accounts(default)).Value!;
+        Check.Require(filled.Contains(new(other,"Pair B account")) && new Connections().ReadAccounts(root)[other] == "Pair B account", "Legacy connection was not filled durably on retry");
         await f.Commands.Accounts(default);
         Check.Require(accountReads == before + 2,"A saved label was requested again");
         returnedAccount = account;

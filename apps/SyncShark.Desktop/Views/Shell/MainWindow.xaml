@@ -64,7 +64,7 @@
         <Border Grid.Row="0" Background="{DynamicResource PausedBrush}" Padding="18,10" Visibility="{Binding HasBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
           <TextBlock Text="{Binding BannerText}" Foreground="#1E1919" TextWrapping="Wrap" FontWeight="SemiBold"/>
         </Border>
-        <ContentControl Grid.Row="1" Content="{Binding CurrentViewModel}">
+        <ContentControl Grid.Row="1" Content="{Binding CurrentViewModel}" IsVisibleChanged="WorkspaceAvailable" IsEnabledChanged="WorkspaceAvailable">
           <ContentControl.Style>
             <Style TargetType="ContentControl">
               <Setter Property="IsEnabled" Value="{Binding IsInteractionEnabled}"/>

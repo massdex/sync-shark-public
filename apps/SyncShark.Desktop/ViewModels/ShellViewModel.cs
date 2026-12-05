@@ -276,9 +276,8 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
                 _refreshPending = false;
                 generation = _statusFreshness.Advance();
                 var status = await _host.GetStatusAsync(CancellationToken.None);
-                var wasUsable = _hostUsable;
                 _statusFreshness.Apply(generation, status, s=>ApplyStatus(s,refreshHistory));
-                if (_hostUsable && (!wasUsable || refreshHistory)) _ = Accounts.LoadAccounts();
+                if (_hostUsable && refreshHistory) _ = Accounts.LoadAccounts();
                 refreshHistory=false;
             }
             while (_refreshPending);

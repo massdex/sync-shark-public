@@ -6,7 +6,7 @@ namespace Massdex.SyncShark.Desktop.Host.Fake;
 public sealed class ReleasedCommandHost : IStructuredHost
 {
     private readonly Dictionary<string, PairInfo> pairs;
-    private readonly HashSet<string> accounts;
+    private readonly Dictionary<string,AccountInfo> accounts;
     private readonly FakeHostState state;
     /// <summary>Signals that a released command changed state displayed by the workspace.</summary>
     public event Action? Changed;
@@ -38,7 +38,7 @@ public sealed class ReleasedCommandHost : IStructuredHost
         foreach(var p in state.Pairs) {
             var exclusions=p.StoredExclusions.Where(x=>x.Kind==ExclusionKind.Keep).Select(e=>{var local=e.Side==ExclusionSide.ThisPc;var root=(local?p.LocalRoot:p.DropboxRoot).TrimEnd('/','\\');return new global::SyncShark.Core.Contracts.Exclusion(local?global::SyncShark.Core.Contracts.Side.Local:global::SyncShark.Core.Contracts.Side.Remote,e.Path[(root.Length+1)..].Replace('\\','/'));}).ToArray();
             var def=new PairDef(p.PairId,p.Name,p.IsOn,p.LocalRoot,p.DropboxRoot,"dropbox",p.AccountId,new(exclusions,p.IgnoreRules),(global::SyncShark.Core.Contracts.FirstRunPolicy)(int)p.FirstSyncRule,false,null,p.Notices.FirstOrDefault()?.Reason);
-            host.Put(new(def,p.IsOn,null,0,p.LastRepairFinished,HistoryReadable:true,ProblemText:def.LastError)); var notices=host.Items(p.PairId);
+            host.Put(new(def,p.IsOn,null,0,p.LastRepairFinished,HistoryReadable:true,ProblemText:def.LastError),p.AccountName); var notices=host.Items(p.PairId);
             notices.AddRange(p.Notices.Select(n=>(new ItemInfo(n.Path,Text:n.Reason+Environment.NewLine+n.Fix,Actions:["retry","ignore"]),false)));
             if(p.Notices.Count!=0) {var path=FakeStrings.Get("SampleRefusalPath");notices.Add((new(path,Text:FakeStrings.Get("RecycleUnavailable").Replace("{Path}",path),Actions:["retry","ignore","deleteRefusedVersion"],Version:Guid.NewGuid().ToString("N")),false));}
         }
@@ -46,7 +46,7 @@ public sealed class ReleasedCommandHost : IStructuredHost
     }
     public ReleasedCommandHost(IEnumerable<PairInfo> seed):this(seed,new FakeHostState()) {}
     private ReleasedCommandHost(IEnumerable<PairInfo> seed,FakeHostState state) { this.state=state; pairs=new(); accounts=new(); foreach(var p in seed) Put(p); }
-    private void Put(PairInfo p) {pairs[p.Definition.Id]=p; accounts.Add(p.Definition.ConnectionId);items.TryAdd(p.Definition.Id,[]);}
+    private void Put(PairInfo p,string? displayName=null) {pairs[p.Definition.Id]=p; accounts.TryAdd(p.Definition.ConnectionId,new(p.Definition.ConnectionId,displayName));items.TryAdd(p.Definition.Id,[]);}
     public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default, Action<string>? progress=null) {
         ct.ThrowIfCancellationRequested(); if(!Present) return Task.FromResult(new ApiResult(ApiResult.NotRunning)); Sends++;
         if(StartupRefusal is {} reason || state.Reachability!=HostReachability.Ok) return Task.FromResult(new ApiResult(ApiResult.Unavailable,Reason:StartupRefusal??FakeHostText.HostDidNotAnswer));
@@ -64,9 +64,9 @@ public sealed class ReleasedCommandHost : IStructuredHost
                 Put(entry with { Definition=definition, Running=definition.Enabled && !s.Paused });
             } break;
         case AccountId a: accounts.Remove(a.Id); return new(ApiResult.Ok,a);
-        case Empty when method=="account.list": return new(ApiResult.Ok,accounts.ToArray(),AccountNames:state.Pairs.Where(p=>accounts.Contains(p.AccountId)).DistinctBy(p=>p.AccountId).ToDictionary(p=>p.AccountId,p=>p.AccountName));
-        case Empty when method=="account.connect": var id=Guid.NewGuid().ToString("N"); accounts.Add(id); return new(ApiResult.Ok,new AccountId(id));
-        case AddPair a: if(!accounts.Contains(a.Account)) return new(ApiResult.Refused,Reason:FakeHostText.AccountNotConnected); var def=new PairDef(Guid.NewGuid().ToString("N"),a.Name,true,a.Local,a.Remote,"dropbox",a.Account,new([],[]),a.FirstSync switch {"pc"=>global::SyncShark.Core.Contracts.FirstRunPolicy.LocalWins,"dropbox"=>global::SyncShark.Core.Contracts.FirstRunPolicy.DropboxWins,_=>global::SyncShark.Core.Contracts.FirstRunPolicy.NewestWins},false,null,null); Put(new(def,true,null,0,null));return new(ApiResult.Ok,def);
+        case Empty when method=="account.list": return new(ApiResult.Ok,accounts.Values.ToArray());
+        case Empty when method=="account.connect": var id=Guid.NewGuid().ToString("N"); accounts.Add(id,new(id)); return new(ApiResult.Ok,new AccountId(id));
+        case AddPair a: if(!accounts.ContainsKey(a.Account)) return new(ApiResult.Refused,Reason:FakeHostText.AccountNotConnected); var def=new PairDef(Guid.NewGuid().ToString("N"),a.Name,true,a.Local,a.Remote,"dropbox",a.Account,new([],[]),a.FirstSync switch {"pc"=>global::SyncShark.Core.Contracts.FirstRunPolicy.LocalWins,"dropbox"=>global::SyncShark.Core.Contracts.FirstRunPolicy.DropboxWins,_=>global::SyncShark.Core.Contracts.FirstRunPolicy.NewestWins},false,null,null); Put(new(def,true,null,0,null));return new(ApiResult.Ok,def);
         case RemovePair r: pairs.Remove(r.Id); items.Remove(r.Id); break;
         case AcceptRoots r: _=pairs[r.Id]; break;
         case PairUpdate { Name: {} name } when string.IsNullOrWhiteSpace(name): return new(ApiResult.Invalid);

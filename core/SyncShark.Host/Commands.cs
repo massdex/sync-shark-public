@@ -60,7 +60,7 @@ public sealed class Commands
                 }));
                 accounts = Connections.ReadAccounts(ProductRoot);
             }
-            return new(ApiResult.Ok,accounts.Keys.ToArray(),AccountNames:accounts.Where(a=>a.Value != null).ToDictionary(a=>a.Key,a=>a.Value!));
+            return new(ApiResult.Ok,accounts.Select(a=>new AccountInfo(a.Key,a.Value)).ToArray());
         } finally { nameReads.Release(); }
     }
 

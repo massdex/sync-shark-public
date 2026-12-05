@@ -4,7 +4,12 @@
       <DockPanel Margin="0,4,0,22">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
           <g:CommandGlyph IconName="person" Width="18" Height="18"/>
-          <ComboBox Style="{StaticResource QuietComboBox}" Margin="6,0" AutomationProperties.Name="{text:Text Key=SelectedPairLabel}" Width="160" ItemsSource="{Binding DataContext.Accounts.PairChoices,RelativeSource={RelativeSource AncestorType=Window}}" SelectedValue="{Binding Selected}" SelectedValuePath="Key" DisplayMemberPath="Value" ToolTip="{Binding SelectedItem.Value,RelativeSource={RelativeSource Self}}"/>
+          <ComboBox Style="{StaticResource QuietComboBox}" Margin="6,0" AutomationProperties.Name="{text:Text Key=SelectedPairLabel}" Width="160" ItemsSource="{Binding Pairs}" SelectedItem="{Binding Selected}">
+            <ComboBox.ToolTip><MultiBinding Converter="{StaticResource AccountLabel}"><Binding Path="Selected.Definition.ConnectionId"/><Binding Path="DataContext.Accounts.Names" RelativeSource="{RelativeSource AncestorType=Window}"/><Binding Path="Selected.Definition.Name"/></MultiBinding></ComboBox.ToolTip>
+            <ComboBox.ItemTemplate><DataTemplate><TextBlock>
+              <TextBlock.Text><MultiBinding Converter="{StaticResource AccountLabel}"><Binding Path="Definition.ConnectionId"/><Binding Path="DataContext.Accounts.Names" RelativeSource="{RelativeSource AncestorType=Window}"/><Binding Path="Definition.Name"/></MultiBinding></TextBlock.Text>
+            </TextBlock></DataTemplate></ComboBox.ItemTemplate>
+          </ComboBox>
         </StackPanel>
         <TextBlock Text="{text:Text Key=HomePage}" Style="{StaticResource PageTitle}" VerticalAlignment="Center"/>
       </DockPanel>

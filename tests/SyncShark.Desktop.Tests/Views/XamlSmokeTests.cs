@@ -1,3 +1,4 @@
+using Massdex.SyncShark.Desktop.Text;
 using System.Collections.Generic;
 using System.Threading;
 using System.Windows;
@@ -95,8 +96,9 @@ public sealed class XamlSmokeTests(WpfTestApp wpf)
         var main=new MainWindow { DataContext=shell, ShowActivated=false, ShowInTaskbar=false };
         try {
             main.Show(); main.UpdateLayout();
-            var selector=Assert.Single(FindVisualChildren<ComboBox>(main), box=>box.SelectedValuePath=="Key");
-            Assert.Contains(selector.Items.Cast<KeyValuePair<PairInfo,string>>(),o=>o.Key.Definition.Id==TestHost.DesignPairId && o.Value.Contains("Work account"));
+            var selector=Assert.Single(FindVisualChildren<ComboBox>(main));
+            Assert.Equal(TestHost.DesignPairId,Assert.IsType<PairInfo>(selector.SelectedItem).Definition.Id);
+            Assert.Contains(FindVisualChildren<TextBlock>(selector),text=>text.Text.Contains("Work account"));
             shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel==shell.PairsPage); main.UpdateLayout();
             Assert.Contains(FindVisualChildren<TextBlock>(main),line=>line.DataContext is PairInfo && line.Text=="Work account");
         } finally { main.Hide(); main.DataContext=null; main.Close(); }
@@ -111,17 +113,18 @@ public sealed class XamlSmokeTests(WpfTestApp wpf)
         var main = new MainWindow { DataContext = shell, ShowActivated = false, ShowInTaskbar = false };
         try {
             main.Show(); main.UpdateLayout();
-            var selector = Assert.Single(FindVisualChildren<ComboBox>(main), box => box.SelectedValuePath == "Key");
+            var selector = Assert.Single(FindVisualChildren<ComboBox>(main));
             selector.SelectedIndex = 1;
-            var choice = Assert.IsType<KeyValuePair<PairInfo,string>>(selector.SelectedItem);
+            var choice = Assert.IsType<PairInfo>(selector.SelectedItem);
+            Assert.Equal(choice,Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel>(shell.CurrentViewModel).Selected);
             const string renamed = "Renamed pair";
             // The command replaces the pair record and signals a real shell status refresh.
-            host.Commands.Call("pair.update", new PairUpdate(choice.Key.Definition.Id, Name: renamed)).GetAwaiter().GetResult();
+            host.Commands.Call("pair.update", new PairUpdate(choice.Definition.Id, Name: renamed)).GetAwaiter().GetResult();
             main.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            var selected = Assert.IsType<PairInfo>(selector.SelectedValue);
-            Assert.Equal(choice.Key.Definition.Id, selected.Definition.Id);
+            var selected = Assert.IsType<PairInfo>(selector.SelectedItem);
+            Assert.Equal(choice.Definition.Id, selected.Definition.Id);
             Assert.Equal(renamed, selected.Definition.Name);
-            Assert.Contains(FindVisualChildren<TextBlock>(selector), text => text.Text == choice.Value.Replace(choice.Key.Definition.Name, renamed));
+            Assert.Contains(FindVisualChildren<TextBlock>(selector), text => text.Text == DesktopText.Format("PairAccountFormat",renamed,"Work account"));
         } finally { main.Hide(); main.DataContext = null; main.Close(); }
     });
 

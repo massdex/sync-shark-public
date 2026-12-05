@@ -47,7 +47,14 @@ public sealed class HomeViewModel : ViewModelBase
     /// <summary>Opens the selected pair's notices.</summary>
     public AsyncRelayCommand NoticesPage { get; }
     /// <summary>Refreshes the page's displayed values after a command or selection change.</summary>
-    public void Refresh() { selected=Pairs.FirstOrDefault(p=>p.Definition.Id==selected?.Definition.Id)??Pairs.FirstOrDefault(); OnPropertyChanged(nameof(Selected));  OnPropertyChanged(nameof(Pairs)); NotifySelectedFacts(); }
+    public void Refresh() {
+        var pairs = Pairs;
+        var next = pairs.FirstOrDefault(p=>p.Definition.Id==selected?.Definition.Id) ?? pairs.FirstOrDefault();
+        OnPropertyChanged(nameof(Pairs));
+        selected = next;
+        OnPropertyChanged(nameof(Selected));
+        NotifySelectedFacts();
+    }
     private void NotifySelectedFacts() { OnPropertyChanged(nameof(NoticeCount)); OnPropertyChanged(nameof(LastFinish)); OnPropertyChanged(nameof(PairState)); }
     private async Task PausePair(bool paused) { if (Selected is {} p) { Output = HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.setPaused",new SetPaused(paused,p.Definition.Id))); Refresh(); } }
 

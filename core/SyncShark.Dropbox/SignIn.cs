@@ -1,9 +1,7 @@
 using System.Diagnostics;
-using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 
 namespace SyncShark.Dropbox;
 
@@ -23,7 +21,6 @@ public sealed class SignIn
 
     // Fixed registered redirect, including port: 0.3.95 DropboxProvider.RegisteredRedirectUri (08a9d06b2).
     private const string RegisteredCallback = "http://127.0.0.1:47821/oauth/dropbox/callback/";
-    private const string BearerScheme = "Bearer";
     private const string OAuthScope = "offline";
 
     /// <summary>Every coordinator uses the same registered loopback callback.</summary>
@@ -79,7 +76,7 @@ public sealed class SignIn
             if (string.IsNullOrWhiteSpace(token.RefreshToken))
                 throw new InvalidDataException(Text.Get(TextKey.RootDropboxIdentityInvalid));
             if (!GrantAccepted(token.Scopes)) throw new InvalidDataException(Text.Get(TextKey.SignInReturnRetry));
-            var account = await AccountAsync(api.SendAsync, token.AccessToken, attempt);
+            var account = await DropboxAccount.ReadAsync(api.SendAsync, token.AccessToken, attempt);
             if (token.AccountId is not null && !string.Equals(token.AccountId, account.AccountId, StringComparison.Ordinal))
                 throw new InvalidDataException(Text.Get(TextKey.RootDropboxIdentityInvalid));
             var connectionId = Connections.CreateConnectionId(account.AccountId);
@@ -188,7 +185,7 @@ public sealed class SignIn
             ["client_id"] = ClientId,
             ["scope"] = string.Join(' ', RequiredScopes)
         }, connectionId, ct);
-        var account = await AccountAsync(send, token.AccessToken, ct);
+        var account = await DropboxAccount.ReadAsync(send, token.AccessToken, ct);
         // The predecessor rejected a token response naming a different account before trusting the account read.
         if (token.AccountId is not null && !string.Equals(token.AccountId, account.AccountId, StringComparison.Ordinal))
             throw new InvalidDataException(Text.Get(TextKey.RootDropboxIdentityInvalid));
@@ -243,29 +240,6 @@ public sealed class SignIn
         }
         if (observed is { } entry) credentials.RemoveObserved(target, entry);
         };
-    }
-
-    /// <summary>Reads the opened account's identity; incomplete identity information refuses.</summary>
-    internal static async Task<(string AccountId, string RootNamespaceId, string HomeNamespaceId,string? DisplayName)> AccountAsync(
-        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
-        string accessToken, CancellationToken ct)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Post, Routes.Endpoint(DropboxProtocol.GetCurrentAccount))
-        {
-            Content = new StringContent("null", Encoding.UTF8, "application/json")
-        };
-        try { request.Headers.Authorization = new AuthenticationHeaderValue(BearerScheme, accessToken); }
-        catch (FormatException) { throw new InvalidDataException(Text.Get(TextKey.RootDropboxIdentityInvalid)); }
-        using var response = await send(request, ct);
-        if (!response.IsSuccessStatusCode) throw new HttpRequestException(Text.Get(TextKey.SignInReturnRetry), null, response.StatusCode);
-        using var document = await SignInTokens.ReadJsonAsync(response, ct);
-        var root = document.RootElement;
-        if (!root.TryGetProperty("root_info", out var rootInfo) || rootInfo.ValueKind != JsonValueKind.Object)
-            throw new InvalidDataException(Text.Get(TextKey.RootDropboxIdentityInvalid));
-        return (SignInTokens.RequiredString(root, "account_id"), SignInTokens.RequiredString(rootInfo, "root_namespace_id"),
-            SignInTokens.RequiredString(rootInfo, "home_namespace_id"),
-            root.TryGetProperty("name",out var name) && name.ValueKind == JsonValueKind.Object && name.TryGetProperty("display_name",out var display) &&
-            display.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(display.GetString()) ? display.GetString() : null);
     }
 
     /// <summary>Opens the retained connection or reports that it needs sign-in, without changing credential custody.</summary>
