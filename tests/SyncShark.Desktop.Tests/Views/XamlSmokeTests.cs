@@ -87,6 +87,22 @@ public sealed class XamlSmokeTests(WpfTestApp wpf)
     }
 
     [Fact]
+    public void Home_selector_and_folder_cards_show_the_account_label() => wpf.Run(_ =>
+    {
+        var host=TestHost.CreateHost();
+        using var shell=new ShellViewModel(host,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
+        shell.LoadAsync().GetAwaiter().GetResult();
+        var main=new MainWindow { DataContext=shell, ShowActivated=false, ShowInTaskbar=false };
+        try {
+            main.Show(); main.UpdateLayout();
+            var selector=Assert.Single(FindVisualChildren<ComboBox>(main), box=>box.SelectedValuePath=="Key");
+            Assert.Contains(selector.Items.Cast<KeyValuePair<PairInfo,string>>(),o=>o.Key.Definition.Id==TestHost.DesignPairId && o.Value.Contains("Work account"));
+            shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel==shell.PairsPage); main.UpdateLayout();
+            Assert.Contains(FindVisualChildren<TextBlock>(main),line=>line.DataContext is PairInfo && line.Text=="Work account");
+        } finally { main.Hide(); main.DataContext=null; main.Close(); }
+    });
+
+    [Fact]
     public void Home_and_pair_cards_render_selected_pair_facts_without_global_pause() => wpf.Run(_ =>
     {
         var p = TestHost.Pair("a","A",@"C:\A","/A","account");

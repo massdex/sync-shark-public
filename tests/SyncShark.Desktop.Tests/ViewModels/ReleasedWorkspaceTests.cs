@@ -210,6 +210,7 @@ public class ReleasedWorkspaceTests
     {
         var host = new ReleasedCommandHost(Array.Empty<PairInfo>()); var connections = new ConnectionsViewModel(host, new RecordingExternalActions()); connections.Connect.Execute(null);
         var id = Assert.Single(connections.Ids); Assert.Empty(host.Pairs);
+        Assert.Equal(id,Assert.Single(connections.Options).Value);
         var vm = new AddPairViewModel(host, dialogs); await vm.Load(); Assert.Equal(id,vm.SelectedAccount);
         vm.NameText="Sample"; vm.LocalRoot=AppContext.BaseDirectory; vm.DropboxPath="/sample"; dialogs.ConfirmResult=false;
         var before=host.Sends; vm.CreateCommand.Execute(null); Assert.Equal(before,host.Sends);

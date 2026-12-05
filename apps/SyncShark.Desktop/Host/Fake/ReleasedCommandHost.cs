@@ -64,7 +64,7 @@ public sealed class ReleasedCommandHost : IStructuredHost
                 Put(entry with { Definition=definition, Running=definition.Enabled && !s.Paused });
             } break;
         case AccountId a: accounts.Remove(a.Id); return new(ApiResult.Ok,a);
-        case Empty when method=="account.list": return new(ApiResult.Ok,accounts.ToArray());
+        case Empty when method=="account.list": return new(ApiResult.Ok,accounts.ToArray(),AccountNames:state.Pairs.Where(p=>accounts.Contains(p.AccountId)).DistinctBy(p=>p.AccountId).ToDictionary(p=>p.AccountId,p=>p.AccountName));
         case Empty when method=="account.connect": var id=Guid.NewGuid().ToString("N"); accounts.Add(id); return new(ApiResult.Ok,new AccountId(id));
         case AddPair a: if(!accounts.Contains(a.Account)) return new(ApiResult.Refused,Reason:FakeHostText.AccountNotConnected); var def=new PairDef(Guid.NewGuid().ToString("N"),a.Name,true,a.Local,a.Remote,"dropbox",a.Account,new([],[]),a.FirstSync switch {"pc"=>global::SyncShark.Core.Contracts.FirstRunPolicy.LocalWins,"dropbox"=>global::SyncShark.Core.Contracts.FirstRunPolicy.DropboxWins,_=>global::SyncShark.Core.Contracts.FirstRunPolicy.NewestWins},false,null,null); Put(new(def,true,null,0,null));return new(ApiResult.Ok,def);
         case RemovePair r: pairs.Remove(r.Id); items.Remove(r.Id); break;

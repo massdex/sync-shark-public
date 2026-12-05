@@ -25,6 +25,7 @@ actually landed.
 
 ### Fixed
 
+- Desktop shows verified Dropbox account names in account and pair selectors; accounts without a name still use their connection ID.
 - Desktop shows per-pair pause and problem details, follows AutoSync activity, keeps the last Repair visible when idle, and lists all retained run logs.
 
 - Activity shows each run log page as it arrives, keeps earlier pages if a later read fails, and shows start times for AutoSync and Repair.

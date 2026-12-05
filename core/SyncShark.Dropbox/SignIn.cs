@@ -51,14 +51,14 @@ public sealed class SignIn
     public Task<(string ConnectionId, string AccountId, string RootNamespaceId, string HomeNamespaceId)>
         ConnectAccountAsync(DropboxApi api, CancellationToken ct, Action<Uri> openBrowser)
     {
-        return PrepareAccountAsync(api,ct,openBrowser,(id, account, root, home, refresh, _) => {
+        return PrepareAccountAsync(api,ct,openBrowser,(id, account, root, home, _, refresh, _) => {
             credentials.Save(id, refresh); return Task.FromResult((id,account,root,home));
         });
     }
 
     /// <summary>Verify a single browser grant, then admit it in the caller's mutation boundary.</summary>
     public Task<T> PrepareAccountAsync<T>(DropboxApi api, CancellationToken ct, Action<Uri>? openBrowser,
-        Func<string,string,string,string,string,CancellationToken,Task<T>> admit)
+        Func<string,string,string,string,string?,string,CancellationToken,Task<T>> admit)
     {
         ArgumentNullException.ThrowIfNull(api, nameof(api));
         openBrowser ??= StartBrowser;
@@ -83,7 +83,7 @@ public sealed class SignIn
             if (token.AccountId is not null && !string.Equals(token.AccountId, account.AccountId, StringComparison.Ordinal))
                 throw new InvalidDataException(Text.Get(TextKey.RootDropboxIdentityInvalid));
             var connectionId = Connections.CreateConnectionId(account.AccountId);
-            return await admit(connectionId,account.AccountId,account.RootNamespaceId,account.HomeNamespaceId,token.RefreshToken,attempt);
+            return await admit(connectionId,account.AccountId,account.RootNamespaceId,account.HomeNamespaceId,account.DisplayName,token.RefreshToken,attempt);
         });
     }
 
@@ -158,9 +158,10 @@ public sealed class SignIn
     /// does not derive the requested connection id is refused. A missing credential reports the reconnect action.</summary>
     public static async Task<(string AccountId, string RootNamespaceId, string HomeNamespaceId)> VerifyAccountAsync(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
-        CredentialStore credentials, string connectionId, CancellationToken ct, bool observing = false)
+        CredentialStore credentials, string connectionId, CancellationToken ct, bool observing = false, Action<string>? rememberName = null)
     {
         var account = await OpenRetainedAsync(send, credentials, connectionId, ct, observing);
+        if (account.DisplayName is {} name) rememberName?.Invoke(name);
         return (account.AccountId, account.RootNamespaceId, account.HomeNamespaceId);
     }
 
@@ -174,7 +175,7 @@ public sealed class SignIn
     }
 
     internal static async Task<(string AccountId, string RootNamespaceId, string HomeNamespaceId,
-            string AccessToken, DateTime ExpiresUtc)> OpenVerifiedAsync(
+            string AccessToken, DateTime ExpiresUtc,string? DisplayName)> OpenVerifiedAsync(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
         string connectionId, string refreshToken, CancellationToken ct)
     {
@@ -191,7 +192,7 @@ public sealed class SignIn
         // The predecessor rejected a token response naming a different account before trusting the account read.
         if (token.AccountId is not null && !string.Equals(token.AccountId, account.AccountId, StringComparison.Ordinal))
             throw new InvalidDataException(Text.Get(TextKey.RootDropboxIdentityInvalid));
-        return (account.AccountId, account.RootNamespaceId, account.HomeNamespaceId, token.AccessToken, token.ExpiresUtc);
+        return (account.AccountId, account.RootNamespaceId, account.HomeNamespaceId, token.AccessToken, token.ExpiresUtc, account.DisplayName);
     }
 
     /// <summary>Disconnect: removes the connection's own credential, and the fixed legacy credential only once it is
@@ -245,7 +246,7 @@ public sealed class SignIn
     }
 
     /// <summary>Reads the opened account's identity; incomplete identity information refuses.</summary>
-    internal static async Task<(string AccountId, string RootNamespaceId, string HomeNamespaceId)> AccountAsync(
+    internal static async Task<(string AccountId, string RootNamespaceId, string HomeNamespaceId,string? DisplayName)> AccountAsync(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
         string accessToken, CancellationToken ct)
     {
@@ -262,12 +263,14 @@ public sealed class SignIn
         if (!root.TryGetProperty("root_info", out var rootInfo) || rootInfo.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException(Text.Get(TextKey.RootDropboxIdentityInvalid));
         return (SignInTokens.RequiredString(root, "account_id"), SignInTokens.RequiredString(rootInfo, "root_namespace_id"),
-            SignInTokens.RequiredString(rootInfo, "home_namespace_id"));
+            SignInTokens.RequiredString(rootInfo, "home_namespace_id"),
+            root.TryGetProperty("name",out var name) && name.ValueKind == JsonValueKind.Object && name.TryGetProperty("display_name",out var display) &&
+            display.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(display.GetString()) ? display.GetString() : null);
     }
 
     /// <summary>Opens the retained connection or reports that it needs sign-in, without changing credential custody.</summary>
     internal static async Task<(string AccountId, string RootNamespaceId, string HomeNamespaceId,
-            string AccessToken, DateTime ExpiresUtc)> OpenRetainedAsync(
+            string AccessToken, DateTime ExpiresUtc,string? DisplayName)> OpenRetainedAsync(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
         CredentialStore credentials, string connectionId, CancellationToken ct, bool observing = false)
     {

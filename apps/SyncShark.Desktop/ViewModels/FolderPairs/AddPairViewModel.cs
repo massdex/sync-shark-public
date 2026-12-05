@@ -62,6 +62,8 @@ public sealed class AddPairViewModel : ViewModelBase
 
     /// <summary>The connected accounts the host reported.</summary>
     public ObservableCollection<string> Accounts { get; }
+    /// <summary>Account labels for the selector; selection remains the connection ID.</summary>
+    public IEnumerable<KeyValuePair<string,string>> AccountOptions => connections.Options;
 
     /// <summary>The chosen account.</summary>
     public string? SelectedAccount
@@ -154,6 +156,7 @@ public sealed class AddPairViewModel : ViewModelBase
         Accounts.Clear(); AccountsError=released.UnavailableReason; if(AccountsError!=null) { HasAccounts=false; SelectedAccount=null; return; }
         await connections.LoadAccounts();
         foreach (var id in connections.Ids) Accounts.Add(id);
+        OnPropertyChanged(nameof(AccountOptions));
         HasAccounts = Accounts.Count != 0;
         SelectedAccount = Accounts.FirstOrDefault();
     }
@@ -173,7 +176,7 @@ public sealed class AddPairViewModel : ViewModelBase
         RefusalMessage = null;
         if (string.IsNullOrWhiteSpace(NameText) || !Path.IsPathFullyQualified(LocalRoot) || !Directory.Exists(LocalRoot) || !DropboxPath.StartsWith('/') || SelectedAccount == null) { RefusalMessage = DesktopText.Get("InvalidPairFields"); return; }
         var policy = SelectedFirstSync.Rule switch {FirstSyncRule.ThisPcWins=>"pc",FirstSyncRule.DropboxWins=>"dropbox",_=>"newest"};
-        var message = string.Join(Environment.NewLine, NameText, LocalRoot, DropboxPath, SelectedAccount, SelectedFirstSync.Text);
+        var message = string.Join(Environment.NewLine, NameText, LocalRoot, DropboxPath, DesktopText.AccountLabel(connections.Names,SelectedAccount), SelectedFirstSync.Text);
         if (!_dialogs.Confirm(new(DesktopText.Get("AddPair"),message,DesktopText.Get("CreatePair"),DesktopText.Get("Cancel"),false))) return;
         var request=new AddPair(NameText,LocalRoot,DropboxPath,SelectedAccount,policy);
         var reply = await released.Call("pair.add",request);

@@ -62,13 +62,14 @@ internal static class CommandsChecks
         var vault = new CredentialStoreChecks.Vault(); var credentials = vault.Store(); var browser = new LoopbackBrowser();
         const string account = "fixture-account";
         var id = Connections.CreateConnectionId(account); var other = Connections.CreateConnectionId("other-account");
-        bool grant = false;
+        bool grant = false; int accountReads = 0; var returnedAccount = account;
         using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((request, _) => {
             if (request.RequestUri == Routes.Endpoint("oauth2/token"))
                 return DropboxProviderChecks.Json(JsonSerializer.Serialize(new {access_token = "fixture-access", refresh_token = "fixture-refresh",
-                    scope = string.Join(' ', grant ? SignIn.RequiredScopes : SignIn.RequiredScopes.Skip(1)), account_id = account}));
+                    scope = string.Join(' ', grant ? SignIn.RequiredScopes : SignIn.RequiredScopes.Skip(1)), account_id = returnedAccount}));
             Check.Require(request.RequestUri == Routes.Endpoint(DropboxProtocol.GetCurrentAccount), "Unexpected account route");
-            return DropboxProviderChecks.Json(JsonSerializer.Serialize(new {account_id = account, root_info = new {root_namespace_id = "root", home_namespace_id = "home"}}));
+            accountReads++;
+            return DropboxProviderChecks.Json(JsonSerializer.Serialize(new {account_id = returnedAccount, name = new { display_name = returnedAccount == account ? "Pair A account" : "Pair B account" }, root_info = new {root_namespace_id = "root", home_namespace_id = "home"}}));
         }));
         var root = f.Folder.FullName;
         f.Commands = new SyncShark.Host.Commands(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), credentials, browser.Open);
@@ -78,6 +79,16 @@ internal static class CommandsChecks
         grant = true;
         Check.Require((await f.Call(0, "accounts", "connect")).Trim() == id, "Connect did not return just its verified connection id"); await browser.Receipt!;
         Check.Require(credentials.ReadOwn(id) != null && connections.Read(root).Contains(id) && f.Commands.Verified[id] == (account, "root", "home"), "Verified account was not bound");
+        Check.Require(new Connections().ReadAccounts(root)[id] == "Pair A account", "Connect discarded the verified display name");
+        int before = accountReads;
+        var mismatch = await f.Commands.Accounts(default);
+        Check.Require(mismatch.AccountNames![id] == "Pair A account" && !mismatch.AccountNames.ContainsKey(other) && ((string[])mismatch.Value!).Contains(other), "Failed identity lookup lost the id or borrowed a label");
+        returnedAccount = "other-account";
+        var filled = await f.Commands.Accounts(default);
+        Check.Require(filled.AccountNames![other] == "Pair B account" && new Connections().ReadAccounts(root)[other] == "Pair B account", "Legacy connection was not filled durably on retry");
+        await f.Commands.Accounts(default);
+        Check.Require(accountReads == before + 2,"A saved label was requested again");
+        returnedAccount = account;
         vault.Put(CredentialStore.RegisteredTarget, "legacy-fixture");
         await f.Call(0, "accounts", "disconnect", "--account", id);
         Check.Require(connections.Read(root).SequenceEqual([other]) && !f.Commands.Verified.ContainsKey(id) && credentials.ReadOwn(id) == null &&

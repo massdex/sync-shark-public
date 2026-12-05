@@ -38,7 +38,7 @@
         <TextBox Text="{Binding DropboxPath, UpdateSourceTrigger=PropertyChanged}" />
 
         <TextBlock Text="{text:Text Key=Account}" Style="{StaticResource SubTitle}" Margin="0,8,0,0" />
-        <ComboBox ItemsSource="{Binding Accounts}" SelectedItem="{Binding SelectedAccount}"
+        <ComboBox ItemsSource="{Binding AccountOptions}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding SelectedAccount}"
                   Visibility="{Binding HasAccounts, Converter={StaticResource BooleanToVisibilityConverter}}" />
         <Button Content="{text:Text Key=ConnectAction}" Command="{Binding ConnectAccount}" />
         <TextBlock Text="{Binding AccountsError}" Style="{StaticResource ErrorText}"

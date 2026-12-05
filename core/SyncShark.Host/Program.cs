@@ -50,7 +50,7 @@ public static class Program
             throw new DropboxCredentialUnavailableException(connectionId);
         // The host's synchronous provider factory runs once per connection, not once per pair or request.
         var identity = commands.Verified.TryGetValue(connectionId, out var known) ? known :
-            SignIn.VerifyAccountAsync(commands.Api.SendAsync, commands.Credentials, connectionId, ct, observing: true).GetAwaiter().GetResult();
+            commands.VerifyAccount(connectionId, ct, observing: true).GetAwaiter().GetResult();
         var token = SignIn.AccessTokenSource(commands.Api.SendAsync, commands.Credentials, connectionId,
             identity.AccountId, identity.RootNamespaceId, identity.HomeNamespaceId);
         return commands.Api.CreateAccountScope(new Host.DiagnosticLog(), token, identity.RootNamespaceId);

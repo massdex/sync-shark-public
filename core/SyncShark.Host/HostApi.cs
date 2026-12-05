@@ -25,7 +25,7 @@ internal sealed partial class HostApi
         Bind<SetIgnored>("ItemSetIgnored", (p,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Store!.Pairs.IgnoreAsync(p.Pair,PathNames.NormalizeCommandPath(p.Path),ct,p.Ignored) ? ApiResult.Ok : ApiResult.Absent); },ct));
         Bind<Pin>("ItemPin", (p,ct) => Mutate(async () => { host.Pin(await Pair(p.Pair,ct),PathNames.NormalizeCommandPath(p.Path),p.Pinned); return new(ApiResult.Ok); },ct));
         Bind<DeleteRefusedVersion>("ItemDeleteRefusedVersion", Delete);
-        Bind<Empty>("AccountList",(_,_) => Task.FromResult(new ApiResult(ApiResult.Ok,commands.Connections.Read(commands.ProductRoot))));
+        Bind<Empty>("AccountList",(_,ct) => commands.Accounts(ct));
         Bind<Empty>("AccountConnect",(_,ct) => commands.Connect(host,ct));
         Bind<AccountId>("AccountDisconnect",async (p,ct) => await commands.Disconnect(host,p.Id,ct) is {} reason ? new(ApiResult.Partial,p,reason) : new(ApiResult.Ok,p));
         Bind<RemovePair>("PairRemove",(p,ct) => Mutate(async () => { await Pair(p.Id,ct); var result = await host.Remove(p.Id,p.Choice,ct); return new(result.Choices == null ? ApiResult.Ok : ApiResult.Choice,result); },ct));

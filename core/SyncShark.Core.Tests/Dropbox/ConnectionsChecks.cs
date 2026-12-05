@@ -29,6 +29,10 @@ internal static class ConnectionsChecks
             Check.Require(list.Read(root).SequenceEqual(new[] { one, two }.Order(StringComparer.Ordinal)), "canonical membership must precede old slot");
             list.SetConnected(root, ref readRoot, one, false);
             Check.Require(list.Read(root).SequenceEqual(new[] { two }), "disconnect changed another membership");
+            list.RememberName(root,one,"Removed account");
+            list.RememberName(root,two,"Pair A account");
+            list.Save(root,[two]);
+            Check.Require(new Connections().ReadAccounts(root).Single().Value == "Pair A account", "Label update revived a disconnected account or was not saved");
             var good = File.ReadAllBytes(path);
             try { list.Save(root, new[] { "invalid" }); throw new Exception("accepted invalid connection"); } catch (InvalidDataException) { }
             Check.Require(File.ReadAllBytes(path).SequenceEqual(good), "refused save changed existing list");

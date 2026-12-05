@@ -5,8 +5,8 @@ using System.Text.Json;
 namespace SyncShark.Dropbox;
 
 /// <summary>The Dropbox connection list at <c>&lt;ProductRoot&gt;/state/dropbox-connection.jsonl</c>, as in 0.3.95.
-/// It holds only connection ids; the account's saved root identity lives with each pair, so no credential reference
-/// is stored or returned here. One canonical representation covers the whole list: one JSON array line of ids,
+/// It holds connection ids and optional display names; the account's saved root identity lives with each pair, so no credential reference
+/// is stored or returned here. One canonical representation covers the whole list: one JSON array line of ids or named connections,
 /// including <c>[]</c> for the empty list; a zero-byte, blank-line or append-record JSONL is a 0.3.95 legacy log.
 /// The legacy value is decoded by the framework into the ported 0.3.95 record shapes (slots first, otherwise the
 /// append log) and only its winner is projected to ids.</summary>
@@ -35,16 +35,32 @@ public sealed class Connections
     /// <summary>The product's present connection ids: the canonical array line when present, otherwise the 0.3.95
     /// authoritative value of this root (slots first, then the typed append log). A missing list is empty; a malformed
     /// one refuses.</summary>
-    public IReadOnlyList<string> Read(string productRoot) { lock (membership) return Resolve(productRoot); }
+    public IReadOnlyList<string> Read(string productRoot) => ReadAccounts(productRoot).Keys.ToArray();
+
+    /// <summary>Reads the connected IDs and their saved Dropbox display names, if known.</summary>
+    public IReadOnlyDictionary<string,string?> ReadAccounts(string productRoot) { lock (membership) return Resolve(productRoot); }
+
+    /// <summary>Fill a missing label without restoring a connection removed during the account lookup.</summary>
+    public void RememberName(string root,string id,string name) {
+        if (string.IsNullOrWhiteSpace(name)) return;
+        lock (membership) {
+            var accounts = Resolve(root);
+            if (!accounts.TryGetValue(id,out var saved) || saved != null) return;
+            accounts[id]=name;
+            Publish(FilePath(root),accounts);
+        }
+    }
 
     /// <summary>Publish one membership change from the current authority; only a successful save switches reads to the fixed root.</summary>
-    public void SetConnected(string productRoot, ref string readRoot, string connectionId, bool connected)
+    public void SetConnected(string productRoot, ref string readRoot, string connectionId, bool connected,string? displayName = null)
     {
         _ = CredentialStore.AccountTarget(connectionId);
         lock (membership)
         {
-            var ids = Read(readRoot);
-            Save(productRoot, (connected ? ids.Append(connectionId) : ids.Where(id => id != connectionId)).ToArray());
+            var accounts = Resolve(readRoot);
+            if (connected) accounts[connectionId] = string.IsNullOrWhiteSpace(displayName) ? accounts.GetValueOrDefault(connectionId) : displayName;
+            else accounts.Remove(connectionId);
+            Publish(FilePath(productRoot),accounts);
             Volatile.Write(ref readRoot, productRoot);
         }
     }
@@ -54,10 +70,12 @@ public sealed class Connections
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(productRoot, nameof(productRoot));
         ArgumentNullException.ThrowIfNull(connections, nameof(connections));
-        var ids = connections.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var ids = connections.Distinct(StringComparer.Ordinal).ToArray();
         foreach (var id in ids) _ = CredentialStore.AccountTarget(id);
-        lock (membership)
-            Publish(FilePath(productRoot), ids);
+        lock (membership) {
+            var saved = Resolve(productRoot);
+            Publish(FilePath(productRoot), ids.ToDictionary(id=>id,id=>saved.GetValueOrDefault(id)));
+        }
     }
 
     private static string FilePath(string productRoot)
@@ -70,7 +88,7 @@ public sealed class Connections
         // A fresh stage id (the established 32-hex id form) keeps an abandoned same-second stage from blocking a retry.
         target + "." + ResourceNames.NewId() + ".new";
 
-    private static void Publish(string target, IReadOnlyList<string> ids)
+    private static void Publish(string target, IReadOnlyDictionary<string,string?> accounts)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         var stage = StagePath(target);
@@ -79,7 +97,8 @@ public sealed class Connections
         {
             using (output)
             {
-                JsonSerializer.Serialize(output, ids);
+                JsonSerializer.Serialize(output, accounts.OrderBy(a=>a.Key,StringComparer.Ordinal)
+                    .Select(a=>a.Value == null ? (object)a.Key : new {id=a.Key,displayName=a.Value}));
                 output.WriteByte((byte)'\n');
                 output.Flush(true);
             }
@@ -88,18 +107,17 @@ public sealed class Connections
         catch { TryDelete(stage); throw; }
     }
 
-    private static IReadOnlyList<string> Resolve(string productRoot)
+    private static Dictionary<string,string?> Resolve(string productRoot)
     {
         byte[]? bytes;
         try { bytes = File.ReadAllBytes(FilePath(productRoot)); }
         catch (FileNotFoundException) { bytes = null; }
         catch (DirectoryNotFoundException) { bytes = null; }
         if (bytes != null && ConnectionListFormat.ListForm(bytes) == ConnectionListFormat.ListShape.Canonical)
-            return ConnectionListFormat.CanonicalIds(bytes);
-        if (SlotsExist(productRoot)) return SlotSet(productRoot);
-        if (bytes == null) return Array.Empty<string>();
-        if (bytes.Length > LegacyMaximumBytes) throw ConnectionListFormat.InvalidList();
-        return ConnectionListFormat.AppendSet(bytes);
+            return ConnectionListFormat.CanonicalAccounts(bytes);
+        var ids = SlotsExist(productRoot) ? SlotSet(productRoot) : bytes == null ? [] :
+            bytes.Length > LegacyMaximumBytes ? throw ConnectionListFormat.InvalidList() : ConnectionListFormat.AppendSet(bytes);
+        return ids.ToDictionary(id=>id,_=>(string?)null,StringComparer.Ordinal);
     }
 
     private static bool SlotsExist(string productRoot)
@@ -254,11 +272,11 @@ public sealed class Connections
             return ListShape.Append;
         }
 
-        /// <summary>Our canonical list: exactly one JSON array line of string ids; a partial tail or any other value refuses.</summary>
-        internal static IReadOnlyList<string> CanonicalIds(byte[] bytes)
+        /// <summary>Our canonical list: exactly one JSON array line of ids or named connections; a partial tail or any other value refuses.</summary>
+        internal static Dictionary<string,string?> CanonicalAccounts(byte[] bytes)
         {
             if (bytes.Length > 0 && bytes[^1] != (byte)'\n') throw InvalidList();
-            var ids = new List<string>();
+            var accounts = new SortedDictionary<string,string?>(StringComparer.Ordinal);
             var arrays = 0;
             foreach (var line in TerminatedLines(bytes))
             {
@@ -273,13 +291,16 @@ public sealed class Connections
                     if (document.RootElement.ValueKind != JsonValueKind.Array) throw InvalidList();
                     foreach (var item in document.RootElement.EnumerateArray())
                     {
-                        if (item.ValueKind != JsonValueKind.String) throw InvalidList();
-                        ids.Add(ValidatedConnectionId(item.GetString()!));
+                        if (item.ValueKind == JsonValueKind.String) accounts.TryAdd(ValidatedConnectionId(item.GetString()!),null);
+                        else if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id",out var id) && id.ValueKind == JsonValueKind.String &&
+                            item.TryGetProperty("displayName",out var name) && name.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(name.GetString()))
+                            accounts[ValidatedConnectionId(id.GetString()!)]=name.GetString();
+                        else throw InvalidList();
                     }
                 }
             }
             if (arrays != 1) throw InvalidList();
-            return SortedDistinct(ids);
+            return new(accounts,StringComparer.Ordinal);
         }
 
         /// <summary>The 0.3.95 append log: only a wholly empty record is skipped; the framework decodes each record into the

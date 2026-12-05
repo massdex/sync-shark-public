@@ -18,6 +18,7 @@ public sealed class AddPairViewModelTests
 
         Assert.True(viewModel.HasAccounts);
         Assert.Equal(2, viewModel.Accounts.Count);
+        Assert.Contains(viewModel.AccountOptions, o => o.Key == TestHost.WorkAccountId && o.Value == "Work account");
         Assert.NotNull(viewModel.SelectedAccount);
         Assert.Equal(FirstSyncRule.NewestWins, viewModel.SelectedFirstSync.Rule);
     }

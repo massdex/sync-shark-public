@@ -26,17 +26,43 @@ public sealed class Commands
         signIn = new SignIn(credentials);
     }
 
-    internal Task<ApiResult> Connect(Host host,CancellationToken ct) => signIn.PrepareAccountAsync(Api,ct,openBrowser,async (id,account,ns,home,refresh,token) => {
+    internal Task<ApiResult> Connect(Host host,CancellationToken ct) => signIn.PrepareAccountAsync(Api,ct,openBrowser,async (id,account,ns,home,name,refresh,token) => {
         await host.Gate.WaitAsync(token);
         try {
             if (host.StartupState != HostInfo.Ready) throw new InvalidOperationException(host.StartupState);
             var root = ProductRoot; Credentials.Save(id,refresh);
             var accountId = new AccountId(id);
-            try { Connections.SetConnected(ProductRoot,ref root,id,true); }
+            try { Connections.SetConnected(ProductRoot,ref root,id,true,name); }
             catch (Exception e) when (e is not OutOfMemoryException) { return new ApiResult(ApiResult.Partial,accountId,RunLog.FailureTag(e)); }
             Verified[id] = (account,ns,home); host.Changed(); return new(ApiResult.Ok,accountId);
         } finally { host.Gate.Release(); }
     });
+
+    internal Task<(string AccountId,string RootNamespaceId,string HomeNamespaceId)> VerifyAccount(string id,CancellationToken ct,bool observing=false) =>
+        SignIn.VerifyAccountAsync(Api.SendAsync,Credentials,id,ct,observing,name => {
+            try { Connections.RememberName(ProductRoot,id,name); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { /* A label is not required to sync. */ }
+        });
+
+    private readonly SemaphoreSlim nameReads = new(1);
+
+    // Account reads never hold the engine's mutation gate while contacting Dropbox.
+    internal async Task<ApiResult> Accounts(CancellationToken ct) {
+        await nameReads.WaitAsync(ct);
+        try {
+            var accounts = Connections.ReadAccounts(ProductRoot);
+            var missing = accounts.Where(a=>a.Value == null).Select(a=>a.Key).ToArray();
+            if (missing.Length != 0) {
+                await Task.WhenAll(missing.Select(async id => {
+                    try {
+                        await VerifyAccount(id,ct);
+                    } catch (Exception e) when (e is not OutOfMemoryException && !ct.IsCancellationRequested) { /* Keep the id; retry on the next account read. */ }
+                }));
+                accounts = Connections.ReadAccounts(ProductRoot);
+            }
+            return new(ApiResult.Ok,accounts.Keys.ToArray(),AccountNames:accounts.Where(a=>a.Value != null).ToDictionary(a=>a.Key,a=>a.Value!));
+        } finally { nameReads.Release(); }
+    }
 
     internal async Task<string?> Disconnect(Host host,string id,CancellationToken ct) {
         _ = CredentialStore.AccountTarget(id);

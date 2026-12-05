@@ -25,6 +25,9 @@ public static class DesktopText
         return string.Format(CultureInfo.CurrentCulture, Get(key), arguments);
     }
 
+    /// <summary>Shows the provider's display name when known, otherwise its stable connection ID.</summary>
+    internal static string AccountLabel(IReadOnlyDictionary<string,string>? names,string id) => names?.GetValueOrDefault(id) ?? id;
+
     private static IReadOnlyDictionary<string, string> Load()
     {
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(ResourceName)

@@ -48,7 +48,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         var runsItem = new NavigationItem(DesktopText.Get("ActivityTab"), "activity", Runs);
         released.Changed += OnReleasedChanged;
         var notices = new Notices.NoticesViewModel(released, dialogs);
-        var connections = new Connections.ConnectionsViewModel(released, external);
+        var connections = Accounts = new Connections.ConnectionsViewModel(released, external);
         var pairs = new PairsViewModel(released, dialogs, external, connections);
         PairsPage = pairs;
         Tray = new TrayViewModel(host, dispatcher, released, OpenMainWindow, OpenRuns, OpenPairFromTray,
@@ -110,6 +110,8 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
     public PairsViewModel PairsPage { get; }
     /// <summary>Opens the workspace page for connection IDs.</summary>
     public AsyncRelayCommand? ConnectionsPage { get; }
+    /// <summary>The account directory shared by the workspace selectors.</summary>
+    public Connections.ConnectionsViewModel Accounts { get; }
 
     /// <summary>The sidebar entries.</summary>
     public ObservableCollection<NavigationItem> Navigation { get; }
@@ -274,7 +276,9 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
                 _refreshPending = false;
                 generation = _statusFreshness.Advance();
                 var status = await _host.GetStatusAsync(CancellationToken.None);
+                var wasUsable = _hostUsable;
                 _statusFreshness.Apply(generation, status, s=>ApplyStatus(s,refreshHistory));
+                if (_hostUsable && (!wasUsable || refreshHistory)) _ = Accounts.LoadAccounts();
                 refreshHistory=false;
             }
             while (_refreshPending);
@@ -328,7 +332,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         PairsPage.Refresh();
         if(CurrentViewModel is Home.HomeViewModel home) home.Refresh();
         if(CurrentViewModel is Notices.NoticesViewModel notices) notices.Refresh();
-        if(CurrentViewModel is Connections.ConnectionsViewModel accounts) accounts.Refresh();
+        Accounts.Refresh();
         var connection = HostConnectionStateMapper.Map(status);
         var hostUsable = HostConnectionStateMapper.IsUsable(connection);
         SetHostUsable(hostUsable);

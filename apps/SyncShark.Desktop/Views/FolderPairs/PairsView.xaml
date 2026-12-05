@@ -88,7 +88,9 @@
                   <TextBlock Style="{StaticResource SectionTitle}" Text="{Binding Definition.Name}"/>
                   <StackPanel Orientation="Horizontal">
                     <TextBlock Style="{StaticResource Caption}" Text="{text:Text Key=AccountLabel}"/>
-                    <TextBlock Margin="4,0" Style="{StaticResource Caption}" Text="{Binding Definition.ConnectionId}"/>
+                    <TextBlock Margin="4,0" Style="{StaticResource Caption}"><TextBlock.Text>
+                      <MultiBinding Converter="{StaticResource AccountLabel}"><Binding Path="Definition.ConnectionId"/><Binding Path="DataContext.Accounts.Names" RelativeSource="{RelativeSource AncestorType=Window}"/></MultiBinding>
+                    </TextBlock.Text></TextBlock>
                   </StackPanel>
                   <StackPanel Orientation="Horizontal" Margin="0,5">
                     <g:CommandGlyph IconName="computer" Width="14" Height="14"/>
