@@ -1,0 +1,40 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text" xmlns:p="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:s="clr-namespace:Massdex.SyncShark.Desktop.Services">
+  <Style x:Key="DetailedActivityOnly" TargetType="FrameworkElement">
+    <Setter Property="Tag" Value="{DynamicResource ActivityPresentation}"/>
+    <Setter Property="Visibility" Value="Collapsed"/>
+    <Style.Triggers><DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="Detailed"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+  </Style>
+  <DataTemplate x:Key="ActivityRow">
+    <Border BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1"><Grid x:Name="Row" Margin="8,6,4,6" Tag="{DynamicResource ActivityDensity}" AutomationProperties.Name="{Binding Title}">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0"><Grid Width="28" Height="28"><p:CommandGlyph Width="28" Height="28" IconName="{Binding IconName, TargetNullValue=info, FallbackValue=info}" FileName="{Binding FileName}"/><Border x:Name="Badge" Visibility="Collapsed" Background="{DynamicResource AttentionBrush}" CornerRadius="6" HorizontalAlignment="Right" VerticalAlignment="Bottom"><p:CommandGlyph Width="12" Height="12" IconName="attention" Foreground="{DynamicResource Surface}"/></Border></Grid><p:CommandGlyph x:Name="Second" IconName="{Binding SecondIconName, TargetNullValue=info, FallbackValue=info}"/></StackPanel>
+      <StackPanel Grid.Column="1" VerticalAlignment="Center">
+        <TextBlock x:Name="PathTitle" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"><Hyperlink Foreground="{DynamicResource Ink}" TextDecorations="{x:Null}" Command="{Binding OpenPathCommand}"><Run Text="{Binding Title, Mode=OneWay}"/></Hyperlink></TextBlock>
+        <TextBlock x:Name="PlainTitle" Visibility="Collapsed" Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/>
+        <StackPanel><TextBlock Margin="0,3,0,0" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis"/><TextBlock Margin="0,3,0,0" FontSize="11"><Hyperlink Foreground="{DynamicResource FocusBrush}" TextDecorations="{x:Null}" Command="{Binding OpenPairCommand}" ToolTip="{Binding PairName}"><Run Text="{Binding PairName, Mode=OneWay}"/></Hyperlink></TextBlock></StackPanel>
+        <TextBlock Style="{StaticResource DetailedActivityOnly}" Text="{Binding DetailText}" TextWrapping="Wrap"/>
+      </StackPanel>
+      <TextBlock Grid.Column="2" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" Text="{Binding TimeText}" ToolTip="{Binding TimeText}" VerticalAlignment="Center" Margin="4,0"/>
+      <p:CommandGlyph x:Name="Completed" Grid.Column="3" IconName="check" Visibility="Collapsed" Width="16" Height="16" Margin="8,0" Foreground="{DynamicResource FinishedBrush}"/>
+      <p:CommandGlyph x:Name="Disclosure" Grid.Column="3" Visibility="Collapsed" IconName="right" Width="14" Height="14" Foreground="{DynamicResource MutedInkBrush}"/>
+      <Button x:Name="Primary" Grid.Column="4" Style="{DynamicResource GhostButton}" Command="{Binding PrimaryCommand}" Content="{Binding PrimaryLabel}" ToolTip="{Binding PrimaryLabel}" AutomationProperties.Name="{Binding PrimaryLabel}"/>
+      <p:OverflowMenuButton x:Name="More" Grid.Column="5" Style="{DynamicResource GhostButton}" ToolTip="{t:Text Key=MoreActions}" AutomationProperties.Name="{t:Text Key=MoreActions}">
+        <p:CommandGlyph IconName="more"/>
+        <p:OverflowMenuButton.ContextMenu><ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+          <MenuItem Header="{t:Text Key=OpenCurrentPair}" Command="{Binding OpenPairCommand}"/>
+        </ContextMenu></p:OverflowMenuButton.ContextMenu>
+      </p:OverflowMenuButton>
+    </Grid></Border>
+    <DataTemplate.Triggers>
+      <Trigger SourceName="Row" Property="Tag" Value="{x:Static s:ActivityDensity.Compact}"><Setter TargetName="Row" Property="Margin" Value="4,1"/></Trigger>
+      <DataTrigger Binding="{Binding IconName}" Value="attention"><Setter TargetName="Disclosure" Property="Visibility" Value="Visible"/></DataTrigger>
+      <DataTrigger Binding="{Binding IsFileNotice,FallbackValue=False}" Value="True"><Setter TargetName="Badge" Property="Visibility" Value="Visible"/></DataTrigger>
+      <DataTrigger Binding="{Binding IsCompletedEffect, FallbackValue=False}" Value="True"><Setter TargetName="Completed" Property="Visibility" Value="Visible"/></DataTrigger>
+      <DataTrigger Binding="{Binding OpenPathCommand, FallbackValue={x:Null}}" Value="{x:Null}"><Setter TargetName="PathTitle" Property="Visibility" Value="Collapsed"/><Setter TargetName="PlainTitle" Property="Visibility" Value="Visible"/></DataTrigger>
+      <DataTrigger Binding="{Binding SecondIconName, FallbackValue={x:Null}}" Value="{x:Null}"><Setter TargetName="Second" Property="Visibility" Value="Collapsed"/></DataTrigger>
+      <DataTrigger Binding="{Binding PrimaryCommand, FallbackValue={x:Null}}" Value="{x:Null}"><Setter TargetName="Primary" Property="Visibility" Value="Collapsed"/></DataTrigger>
+      <DataTrigger Binding="{Binding OpenPairCommand, FallbackValue={x:Null}}" Value="{x:Null}"><Setter TargetName="More" Property="Visibility" Value="Collapsed"/></DataTrigger>
+    </DataTemplate.Triggers>
+  </DataTemplate>
+  <DataTemplate x:Key="ActivityColumnHeadings"><DockPanel Style="{StaticResource DetailedActivityOnly}"><TextBlock DockPanel.Dock="Right" Text="{t:Text Key=ActivityTime}"/><TextBlock Text="{t:Text Key=ActivityItem}"/></DockPanel></DataTemplate>
+</ResourceDictionary>
