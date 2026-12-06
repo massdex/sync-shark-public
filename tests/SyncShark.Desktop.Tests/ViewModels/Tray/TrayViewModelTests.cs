@@ -1,0 +1,231 @@
+using Massdex.SyncShark.Desktop.Host.Contracts;
+using Massdex.SyncShark.Desktop.Host.Fake;
+using Massdex.SyncShark.Desktop.Services;
+using Massdex.SyncShark.Desktop.Text;
+using Massdex.SyncShark.Desktop.Tests.TestSupport;
+using Massdex.SyncShark.Desktop.ViewModels;
+using Massdex.SyncShark.Desktop.ViewModels.Tray;
+
+namespace Massdex.SyncShark.Desktop.Tests.ViewModels.Tray;
+
+/// <summary>The tray view model: one state, pair rows, outcomes, live activity and reachability.</summary>
+public sealed class TrayViewModelTests
+{
+    [Fact]
+    public async Task Status_builds_the_pair_rows_and_the_needs_attention_list()
+    {
+        var (_, viewModel) = await CreateAsync();
+
+        Assert.Equal(4, viewModel.Pairs.Count);
+        Assert.Single(viewModel.NeedsAttention);
+        Assert.Equal(TestHost.TeamPairId, viewModel.NeedsAttention[0].PairId);
+        Assert.Equal(TrayState.NeedsAttention, viewModel.State);
+        Assert.Equal("Sync Shark - Needs attention", viewModel.Tooltip);
+        Assert.True(viewModel.CanAct);
+        Assert.Equal(TestHost.TeamPairId, viewModel.CurrentPair!.PairId);
+    }
+
+    [Fact]
+    public async Task Bell_hides_only_for_known_zero_and_returns_to_activity()
+    {
+        var (host,tray) = await CreateAsync();
+        var status = await TestHost.ReadStatusAsync(host);
+        Assert.True(tray.NoticeCount > 0);
+        tray.ToggleNotices.Execute(null); Assert.True(tray.ShowingNotices);
+        tray.ToggleNotices.Execute(null); Assert.False(tray.ShowingNotices);
+        status.Pairs = status.Pairs.Select(p => p with { Notices = null }).ToArray();
+        tray.ApplyStatus(status,false,true); Assert.Null(tray.NoticeCount); Assert.True(tray.BellVisible);
+        tray.ToggleNotices.Execute(null);
+        status.Pairs = status.Pairs.Select(p => p with { Notices = 0 }).ToArray();
+        tray.ApplyStatus(status,false,true); Assert.False(tray.BellVisible); Assert.False(tray.ShowingNotices);
+    }
+
+    [Fact]
+    public async Task Retained_rows_use_the_event_day_and_filter_by_path()
+    {
+        var host = TestHost.CreateHost();
+        var proxy = new TestHostProxy(host) { ReadPageHook = (_,_) => Task.FromResult(new ApiResult(ApiResult.Ok,
+            new LinePage([new(DateTimeOffset.Now,new(global::SyncShark.Cli.Shared.RunEventKind.Effect,"copy","sample.txt","","ok"))],1,null))) };
+        using var tray = new TrayViewModel(proxy,new SynchronousDispatcher(),host.Commands,()=>{},()=>{},_=>{},()=>{});
+        tray.ApplyStatus(await TestHost.ReadStatusAsync(host),false,true);
+        tray.SetFeedOpen(true);
+        Assert.NotEmpty(tray.Activity.Cast<object>());
+        Assert.Equal(DateTime.Today,Assert.IsAssignableFrom<System.Windows.Data.CollectionViewGroup>(Assert.Single(tray.Activity.Groups!)).Name);
+        tray.Search = "missing.txt"; Assert.Empty(tray.Activity.Cast<object>());
+        tray.Search = "sample.txt"; Assert.NotEmpty(tray.Activity.Cast<object>());
+    }
+
+    [Fact]
+    public async Task Each_pair_carries_its_last_repair_line_or_the_unavailable_answer()
+    {
+        var (_, viewModel) = await CreateAsync();
+
+        var design = viewModel.Pairs.Single(pair => pair.PairId == TestHost.DesignPairId);
+        var team = viewModel.Pairs.Single(pair => pair.PairId == TestHost.TeamPairId);
+        Assert.Contains("Last Repair finished", design.LastRepairLine);
+        Assert.Contains("Last Repair finished", team.LastRepairLine);
+        Assert.Equal(DesktopText.Get("NoRepairYet"),new TrayPairItem(team.Status with {LastSuccessfulFullEnd=null, HistoryReadable=true}).LastRepairLine);
+        Assert.Equal(DesktopText.Get("Unavailable"), new TrayPairItem(team.Status with { Notices = null }).NoticeText);
+    }
+
+    [Fact]
+    public async Task Pause_everything_records_the_outcome_in_the_menu_line()
+    {
+        var (host, viewModel) = await CreateAsync();
+
+        viewModel.PauseResumeCommand.Execute(null);
+
+        viewModel.ApplyStatus(await TestHost.ReadStatusAsync(host), false, true);
+        Assert.True(viewModel.GlobalPaused);
+        Assert.Equal(DesktopText.Get("TrayResumeAll"), viewModel.PauseResumeText);
+        viewModel.PauseResumeCommand.Execute(null);
+        viewModel.ApplyStatus(await TestHost.ReadStatusAsync(host), false, true);
+        Assert.False(viewModel.GlobalPaused);
+    }
+
+    [Fact]
+    public async Task Sync_now_for_one_pair_records_its_outcome()
+    {
+        var (_, viewModel) = await CreateAsync();
+        var design = viewModel.Pairs.Single(pair => pair.PairId == TestHost.DesignPairId);
+
+        viewModel.Show="AllActivity"; viewModel.Period="ThirtyDays"; viewModel.SetFeedOpen(true);
+        var recent = viewModel.Activity.Cast<object>().ToArray();
+        viewModel.SyncNowPair.Execute(design);
+
+        Assert.Contains("Repair completed", viewModel.LastOutcome!);
+        Assert.NotEmpty(recent); Assert.Equal(recent,viewModel.Activity.Cast<object>().ToArray());
+    }
+
+    [Fact]
+    public async Task Sync_all_records_each_pairs_outcome()
+    {
+        var (_, viewModel) = await CreateAsync();
+
+        viewModel.SyncAllCommand.Execute(null);
+
+        Assert.Contains("Repair completed", viewModel.LastOutcome!);
+        Assert.Contains("Team documents", viewModel.LastOutcome!);
+    }
+
+    [Fact]
+    public async Task A_mark_from_a_retained_noncurrent_run_does_not_enter_tray_activity()
+    {
+        var (host, viewModel) = await CreateAsync();
+
+        viewModel.Show="AllActivity"; viewModel.Period="ThirtyDays"; viewModel.SetFeedOpen(true);
+        var recent = viewModel.Activity.Cast<object>().ToArray();
+        host.EmitLiveLine("run-design-autosync", "Working");
+
+        Assert.NotEmpty(recent); Assert.Equal(recent,viewModel.Activity.Cast<object>().ToArray());
+    }
+
+    [Fact]
+    public async Task An_unreachable_host_is_red_and_disables_the_actions()
+    {
+        var (host, viewModel) = await CreateAsync();
+        host.SetReachability(HostReachability.NotRunning);
+
+        var statusForApply = await TestHost.ReadStatusAsync(host);
+        viewModel.ApplyStatus(statusForApply, false, TestHost.Usable(statusForApply));
+
+        Assert.Equal(TrayState.Unreachable, viewModel.State);
+        Assert.False(viewModel.CanAct);
+        Assert.False(string.IsNullOrEmpty(viewModel.DisabledReason));
+        Assert.Empty(viewModel.Pairs);
+        Assert.Empty(viewModel.NeedsAttention);
+    }
+
+    [Fact]
+    public async Task Tray_without_a_command_port_cannot_offer_changes()
+    {
+        var host = TestHost.CreateHost();
+        using var tray = new TrayViewModel(null, new SynchronousDispatcher(), null, () => {}, () => {}, _ => {}, () => {});
+        tray.ApplyStatus(await TestHost.ReadStatusAsync(host), false, true);
+        Assert.False(tray.CanAct);
+    }
+
+    [Theory]
+    [InlineData(ApiResult.Missing, ApiResult.Missing)]
+    [InlineData(ApiResult.Unreadable, ApiResult.Unreadable)]
+    public async Task Activity_reports_log_loss_only_for_missing(string statusCode,string expected)
+    {
+        var host=TestHost.CreateHost();
+        var proxy=new TestHostProxy(host) { ReadPageHook=(_,_)=>Task.FromResult(new ApiResult(statusCode)) };
+        using var tray=new TrayViewModel(proxy,new SynchronousDispatcher(),host.Commands,()=>{},()=>{},_=>{},()=>{});
+        var status=await TestHost.ReadStatusAsync(host);
+        status.Pairs=[status.Pairs.First() with {CurrentLog="log",RunningFull=null}];
+        tray.ApplyStatus(status,false,true);
+        tray.SetFeedOpen(true); Assert.Equal(expected,tray.FeedError);
+    }
+
+    [Fact]
+    public async Task Status_never_searches_run_history_to_infer_a_last_repair()
+    {
+        var host = TestHost.CreateHost(); var proxy = new TestHostProxy(host);
+        var tray = new TrayViewModel(proxy, new SynchronousDispatcher(), ReleasedCommandHost.Sample(), () => {}, () => {}, _ => {}, () => {});
+        var status = await TestHost.ReadStatusAsync(host);
+        tray.ApplyStatus(status, false, true);
+        tray.ApplyStatus(status, false, true);
+        Assert.Equal(0, proxy.RecentRunsCalls);
+    }
+
+    [Fact]
+    public async Task Live_fixture_switches_runs_then_displays_the_finished_repair_from_history()
+    {
+        var steps = System.Threading.Channels.Channel.CreateUnbounded<TaskCompletionSource>();
+        Task Delay() { var step = new TaskCompletionSource(); steps.Writer.TryWrite(step); return step.Task; }
+        var host = new FakeHostClient(FakeHostScenario.LiveAutoSyncAndRepair, simulateLive: true, liveDelay: Delay);
+        using var shell = new ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
+        await shell.LoadAsync();
+        shell.Tray.Show="AllActivity"; shell.Tray.SetFeedOpen(true);
+        TrayViewModel.HistoryRow[] Rows(string log) => shell.Tray.Activity.Cast<TrayViewModel.HistoryRow>().Where(r=>r.Line.Log==log).ToArray();
+        Assert.Single(Rows("run-design-live-autosync")); Assert.Single(Rows("run-design-live-repair"));
+        (await steps.Reader.ReadAsync()).SetResult();
+        var next=await steps.Reader.ReadAsync(); Assert.Equal(2,Rows("run-design-live-autosync").Length); next.SetResult();
+        var last=await steps.Reader.ReadAsync(); Assert.Contains(Rows("run-design-live-autosync"),r=>r.Line.IsPerFile);
+        var finished=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.HostChanged+=(_,_)=>{if(Rows("run-design-live-repair").Any(r=>r.Line.Event.Outcome==global::SyncShark.Core.Contracts.LogLine.EndedOutcome)) finished.TrySetResult();};
+        last.SetResult(); await finished.Task.WaitAsync(TimeSpan.FromSeconds(10)); Assert.Equal(2,Rows("run-design-live-repair").Length);
+    }
+
+    [Fact]
+    public async Task A_start_in_progress_is_the_black_starting_state()
+    {
+        var (_, viewModel) = await CreateAsync();
+
+        viewModel.SetStarting();
+
+        Assert.Equal(TrayState.Starting, viewModel.State);
+        Assert.Contains("Starting", viewModel.Tooltip, StringComparison.Ordinal);
+        Assert.False(viewModel.CanAct);
+    }
+
+    [Fact]
+    public async Task The_pair_link_and_quit_commands_invoke_their_callbacks()
+    {
+        var host = TestHost.CreateHost();
+        string? openedPair = null;
+        var quit = false;
+        var viewModel = new TrayViewModel(host, new SynchronousDispatcher(), host.Commands,
+            () => { }, () => { }, pairId => openedPair = pairId, () => quit = true);
+        var statusForApply = await TestHost.ReadStatusAsync(host);
+        viewModel.ApplyStatus(statusForApply, false, TestHost.Usable(statusForApply));
+
+        viewModel.OpenPairCommand.Execute(viewModel.Pairs[0]);
+        viewModel.QuitCommand.Execute(null);
+
+        Assert.Equal(viewModel.Pairs[0].PairId, openedPair);
+        Assert.True(quit);
+    }
+
+    private static async Task<(FakeHostClient Host, TrayViewModel ViewModel)> CreateAsync()
+    {
+        var host = TestHost.CreateHost();
+        var viewModel = new TrayViewModel(host, new SynchronousDispatcher(), host.Commands,
+            () => { }, () => { }, _ => { }, () => { });
+        var statusForApply = await TestHost.ReadStatusAsync(host);
+        viewModel.ApplyStatus(statusForApply, false, TestHost.Usable(statusForApply));
+        return (host, viewModel);
+    }
+}
