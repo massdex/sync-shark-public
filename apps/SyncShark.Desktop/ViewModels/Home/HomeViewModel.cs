@@ -1,0 +1,141 @@
+using Massdex.SyncShark.Desktop.Services;
+using Massdex.SyncShark.Desktop.ViewModels.Notices;
+using SyncShark.Cli.Shared;
+using Op = SyncShark.Core.Contracts.Op;
+using Massdex.SyncShark.Desktop.ViewModels.SyncAll;
+using Massdex.SyncShark.Desktop.Host;
+using Massdex.SyncShark.Desktop.Host.Contracts;
+using Massdex.SyncShark.Desktop.Presentation;
+using Massdex.SyncShark.Desktop.Text;
+
+namespace Massdex.SyncShark.Desktop.ViewModels.Home;
+
+/// <summary>Presents the selected pair's status and links Home actions to their target pages.</summary>
+public sealed class HomeViewModel : ViewModelBase
+{
+    private readonly IStructuredHost host;
+    private readonly Action<string?> openPair;
+    private readonly Action<string?,string,string,string?>? openActivity;
+    private readonly FreshnessGate history = new(new WpfUiDispatcher());
+    private readonly IHostClient? reader;
+    private StatusRead status = (new(ApiResult.Unavailable), null, []);
+    private bool starting;
+    private int previewCapacity;
+    public int PreviewCapacity { get => previewCapacity; set { if(SetProperty(ref previewCapacity,value)) Reload(); } }
+    private string period="Today", show="FileChanges", progress=string.Empty;
+    private readonly long[] totals = new long[4];
+    public NoticesViewModel Notices { get; }
+    public string Period { get => period; set { if (SetProperty(ref period,value)) Reload(); } }
+    public string Show { get => show; set { if (SetProperty(ref show,value)) Reload(); } }
+    public string Progress { get => progress; private set => SetProperty(ref progress,value); }
+    public IReadOnlyList<long> Counts => totals;
+    public IReadOnlyList<object> Recent { get; private set; } = [];
+    public AsyncRelayCommand OpenCount { get; }
+    public AsyncRelayCommand TogglePause { get; }
+    public string PauseLabel => DesktopText.Format(Selected?.Definition.Rules.Paused == true ? "HomeResumePair" : "HomePausePair",Selected?.Definition.Name);
+    private PairInfo? selected;
+    private string output = string.Empty;
+    /// <summary>Binds Home actions and navigation to the supplied host and page callbacks.</summary>
+    public HomeViewModel(IStructuredHost host, Action<string?> openPairs, Action<string?> openRuns, Action<string?> openNotices, Action<string?,string,string,string?>? openActivity=null, NoticesViewModel? notices=null, IHostClient? reader=null)
+    {
+        this.host = host; this.reader=reader ?? host as IHostClient; openPair=openPairs; this.openActivity=openActivity;
+        Notices=notices ?? new NoticesViewModel(host,new WpfDialogService());
+        OpenCount=Command<string>(kind=>openActivity?.Invoke(Selected?.Definition.Id,"FileChanges",Period,kind),()=>openActivity!=null);
+        TogglePause=Bind(duration=>PausePair(Selected?.Definition.Rules.Paused != true, duration), _=>Selected!=null);
+         selected = host.Pairs.FirstOrDefault();
+        SyncAll = Command(async () => Output = await SyncAllCoordinator.RepairEnabledPairs(host));
+        Sync = Command(async () => { if(Selected is {} p) Output=await SyncAllCoordinator.Repair(host,p.Definition.Id,p.Definition.Name); }); Pause = Command(()=>PausePair(true)); Resume=Command(()=>PausePair(false));
+        RunsPage = Command(() => { if (this.openActivity != null) this.openActivity(Selected?.Definition.Id,Show,Period,null); else openRuns(Selected?.Definition.Id); }); NoticesPage = Command(() => openNotices(Selected?.Definition.Id));
+    }
+    /// <summary>The configured pairs available for display or command targeting.</summary>
+    public IReadOnlyCollection<PairInfo> Pairs => host.Pairs;
+    /// <summary>The currently selected target for the page's commands.</summary>
+    public PairInfo? Selected { get => selected; set { var prior=selected?.Definition.Id; if(SetProperty(ref selected,value)) { NotifySelectedFacts(); if(prior!=value?.Definition.Id) Reload(); } } }
+    /// <summary>The number of non-ignored notices for the selected pair.</summary>
+    public long? NoticeCount => TrayStateMapper.NoticeCount(Selected is {} p ? [p] : []);
+    /// <summary>Reports the selected pair's known configuration and notice state, not an inferred transfer outcome.</summary>
+    public string PairState => TrayStateMapper.StateText(State);
+    public TrayState State => TrayStateMapper.Map(status,starting,Selected is {} p ? [p] : []);
+    public void ApplyStatus(StatusRead value,bool isStarting) { status=value; starting=isStarting; Refresh(); }
+    public string LastRepair => Selected?.LastEndedFull is {EndTime: {} at} span ? DesktopText.Format("HomeLastFullRepair",Selected.Definition.Name,at.ToLocalTime().ToString("g"),DesktopText.Get(span.Successful switch {true=>"RunOutcomeCompleted",false=>"RunOutcomeFailed",_=>"NotAvailableYet"})) : DesktopText.Get(Selected?.HistoryReadable==true?"NoRepairYet":"NotAvailableYet");
+    /// <summary>The selected pair's reported last Repair time, or the no-repair label.</summary>
+    public string LastFinish => Selected?.LastSuccessfulFullEnd?.ToLocalTime().ToString("g") ?? DesktopText.Get(Selected?.HistoryReadable == true ? "NeverRepair" : "NotAvailableYet");
+    /// <summary>The returned command text displayed on this page.</summary>
+    public string Output { get => output; private set => SetProperty(ref output, value); }
+    /// <summary>Requests a terminal Repair for the selected pair.</summary>
+    public AsyncRelayCommand Sync { get; }
+    public AsyncRelayCommand SyncAll { get; }
+    /// <summary>Requests a pause for the selected pair.</summary>
+    public AsyncRelayCommand Pause { get; }
+    /// <summary>Requests resumption for the selected pair.</summary>
+    public AsyncRelayCommand Resume { get; }
+    /// <summary>Opens the Runs page for the selected pair.</summary>
+    public AsyncRelayCommand RunsPage { get; }
+    /// <summary>Opens the selected pair's notices.</summary>
+    public AsyncRelayCommand NoticesPage { get; }
+    /// <summary>Refreshes the page's displayed values after a command or selection change.</summary>
+    public void Refresh() {
+        var pairs = Pairs;
+        var next = pairs.FirstOrDefault(p=>p.Definition.Id==selected?.Definition.Id) ?? pairs.FirstOrDefault();
+        bool changed = selected?.Definition.Id != next?.Definition.Id;
+        OnPropertyChanged(nameof(Pairs));
+        selected = next;
+        OnPropertyChanged(nameof(Selected));
+        NotifySelectedFacts(); if (changed) Reload();
+    }
+    private void NotifySelectedFacts() { OnPropertyChanged(nameof(NoticeCount)); OnPropertyChanged(nameof(LastFinish)); OnPropertyChanged(nameof(PairState)); OnPropertyChanged(nameof(State)); OnPropertyChanged(nameof(LastRepair)); OnPropertyChanged(nameof(PauseLabel)); TogglePause.RaiseCanExecuteChanged(); }
+    internal static DateTimeOffset? ResumeAt(object? duration) => duration switch {
+        "HalfHour" => DateTimeOffset.Now.AddMinutes(30), "Tomorrow" => new DateTimeOffset(DateTime.Today.AddDays(1)), _ => null };
+    private async Task PausePair(bool paused, object? duration=null) { if (Selected is {} p) { Output = HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.setPaused",new SetPaused(paused,p.Definition.Id,paused ? ResumeAt(duration) : null))); Refresh(); } }
+
+
+    internal static int Category(RunEvent item) => item.Kind != RunEventKind.Effect ? -1 : item.What switch {
+        nameof(Op.Upload)=>0, nameof(Op.Download)=>1, nameof(Op.DeleteLocal) or nameof(Op.DeleteRemote)=>2,
+        nameof(Op.MoveRemote) or nameof(Op.MoveLocal) or nameof(Op.RenameCaseRemote) or nameof(Op.RenameCaseLocal)=>3, _=>-1 };
+
+    internal void Reload()
+    {
+        ClearError();
+        var generation=history.Advance();
+        if (Notices.Pair == Selected) Notices.Refresh(); else Notices.Pair=Selected;
+        Array.Clear(totals); Recent=[]; OnPropertyChanged(nameof(Counts)); OnPropertyChanged(nameof(Recent));
+        Progress=DesktopText.Get("HomeCounting");
+        if (reader != null && Selected is {} pair) _=ReadHistory(reader,pair,generation);
+        else Progress=string.Empty;
+    }
+
+    private async Task ReadHistory(IHostClient source,PairInfo pair,long generation)
+    {
+        var rows=new PriorityQueue<object,DateTimeOffset>(); var counts=new long[4]; bool partial=false;
+        var since=DateTime.Today.AddDays(Period switch { "SevenDays"=>-6,"ThirtyDays"=>-29,_=>0 });
+        var pairLink=Command(()=>openPair(pair.Definition.Id));
+        try {
+            string? after=null;
+            do {
+                var reply=await source.ListLogsAsync(new(pair.Definition.Id,after),CancellationToken.None);
+                if (!history.IsCurrent(generation)) return;
+                if (!reply.IsOk() || HostOutcomeText.Data<Page<RunInfo>>(reply) is not {} logs) {partial=true; break;}
+                foreach(var log in logs.Items) {
+                    await history.ReadHistoryAsync(source,generation,new(pair.Definition.Id,log.Log), (result,page)=> {
+                        partial |= !result.IsOk();
+                        foreach(var line in page) {
+                            if(line.At is not {} at || at.LocalDateTime < since) continue;
+                            var item=line.Event; int kind=Category(item); if(kind>=0) counts[kind]++;
+                            if(Show=="FileChanges" && !line.IsPerFile || Show=="SyncLog" && line.IsPerFile) continue;
+                            if (PreviewCapacity==0 || rows.Count==PreviewCapacity && rows.TryPeek(out _,out var oldest) && at<=oldest) continue;
+                            if(rows.Count==PreviewCapacity) rows.Dequeue();
+                            rows.Enqueue(new { FileName=line.IsPerFile?Path.GetFileName(item.Path):null, Title=line.IsPerFile?Path.GetFileName(item.Path):item.What,
+                                IsEffect=line.IsPerFile, IconName=line.IsPerFile?"file":"activity", Subtitle=DesktopText.ActionText(line.Event),DetailText=item.Detail,
+                                PairName=pair.Definition.Name,OpenPairCommand=pairLink,TimeText=at.LocalDateTime.ToShortTimeString() },at);
+                        }
+                    });
+                    if(!history.IsCurrent(generation)) return;
+                }
+                after=logs.Next;
+            } while(after!=null);
+        } catch(Exception ex) { if(!history.IsCurrent(generation)) return; partial=true; ErrorMessage=ex.Message; }
+        if(!history.IsCurrent(generation)) return;
+        counts.CopyTo(totals,0); Recent=rows.UnorderedItems.OrderByDescending(r=>r.Priority).Select(r=>r.Element).ToList();
+        OnPropertyChanged(nameof(Counts)); OnPropertyChanged(nameof(Recent)); Progress=partial?DesktopText.Get("HomePartial"):string.Empty;
+    }
+}
