@@ -1,0 +1,125 @@
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:text="clr-namespace:Massdex.SyncShark.Desktop.Text" xmlns:local="clr-namespace:Massdex.SyncShark.Desktop.Views.FolderPairs" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" x:Class="Massdex.SyncShark.Desktop.Views.FolderPairs.PairsView">
+  <UserControl.Resources>
+    <ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="FolderTree.xaml"/></ResourceDictionary.MergedDictionaries>
+    <local:PairHeaderConverter x:Key="PairHeader"/>
+    <DataTemplate x:Key="InlineCreation"><local:AddPairForm/></DataTemplate>
+    </ResourceDictionary>
+  </UserControl.Resources>
+  <Grid Margin="20">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition/>
+    </Grid.RowDefinitions>
+    <DockPanel Margin="0,0,0,14">
+      <Button Style="{StaticResource {x:Type Button}}" AutomationProperties.Name="{text:Text Key=SyncAllNow}" Command="{Binding SyncAll}" DockPanel.Dock="Right" Margin="8,0">
+        <StackPanel Orientation="Horizontal">
+          <g:CommandGlyph IconName="sync" Width="16" Height="16"/>
+          <TextBlock VerticalAlignment="Center" Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Control}}" Margin="8,0,0,0" Text="{text:Text Key=SyncAllNow}"/>
+        </StackPanel>
+      </Button>
+      <Button Style="{StaticResource PrimaryButton}" AutomationProperties.Name="{text:Text Key=AddPair}" Command="{Binding Add}" DockPanel.Dock="Right">
+        <StackPanel Orientation="Horizontal">
+          <g:CommandGlyph IconName="add" Width="16" Height="16"/>
+          <TextBlock VerticalAlignment="Center" Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Control}}" Margin="8,0,0,0" Text="{text:Text Key=AddPair}"/>
+        </StackPanel>
+      </Button>
+      <Grid DockPanel.Dock="Right" Width="220">
+        <TextBox x:Name="SearchBox" Margin="0" Padding="31,7,9,7" AutomationProperties.Name="{text:Text Key=PairSearch}" Text="{Binding Search,UpdateSourceTrigger=PropertyChanged}"/>
+        <g:CommandGlyph IconName="search" IsHitTestVisible="False" HorizontalAlignment="Left" Margin="10,0,0,0" Width="16" Height="16"/>
+        <TextBlock IsHitTestVisible="False" VerticalAlignment="Center" Margin="31,0,8,0" Text="{text:Text Key=PairSearch}">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+              <Setter Property="Visibility" Value="Collapsed"/>
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding Text,ElementName=SearchBox}" Value="">
+                  <Setter Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
+        <Button HorizontalAlignment="Right" Padding="4,0" Content="{text:Text Key=CaptionClose}" ToolTip="{text:Text Key=ClearSearch}" Style="{StaticResource GhostButton}" Command="{Binding Clear}" Visibility="{Binding Search,Converter={StaticResource StringNotEmptyToVisibility}}"/>
+      </Grid>
+      <TextBlock VerticalAlignment="Center" Style="{StaticResource PageTitle}" Text="{text:Text Key=NavFolderPairs}"/>
+    </DockPanel>
+    <StackPanel Grid.Row="1">
+    <TextBlock Text="{Binding ErrorMessage}" Style="{StaticResource ErrorText}" Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+    <TextBlock Margin="0,0,0,12" x:Name="CommandFeedback" Style="{StaticResource ActionText}" Text="{Binding Output}"
+                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                   Visibility="{Binding Output, Converter={StaticResource StringNotEmptyToVisibility}}"/>
+    <ContentControl Content="{Binding Creation}" ContentTemplate="{StaticResource InlineCreation}"><ContentControl.Style><Style TargetType="ContentControl"><Style.Triggers><DataTrigger Binding="{Binding Creation}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></ContentControl.Style></ContentControl>
+    </StackPanel>
+    <ListBox Grid.Row="2" Background="Transparent" Foreground="{DynamicResource Ink}" BorderThickness="0" ItemsSource="{Binding Pairs}" SelectedItem="{Binding Selected}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+      <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Padding" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListBox.ItemContainerStyle>
+      <ListBox.ItemTemplate>
+        <DataTemplate>
+          <Border BorderThickness="3,0,0,0" BorderBrush="{DynamicResource RunningBrush}" Background="{DynamicResource RaisedSurface}" Padding="12,10" Margin="0,0,0,4">
+            <StackPanel>
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" AutomationProperties.Name="{text:Text Key=PairMenu}" Click="OpenActions" ContextMenuOpening="OpenActions"><g:CommandGlyph IconName="more"/>
+                  <Button.ContextMenu><ContextMenu Style="{StaticResource WorkspaceMenu}">
+                    <MenuItem Header="{text:Text Key=Rename}" Click="StartRename"/>
+                    <MenuItem Header="{text:Text Key=ThisPc}"><MenuItem Header="{text:Text Key=OpenLocalFolder}" Command="{Binding OpenLocal}"/><MenuItem Header="{text:Text Key=CopyLocalPath}" Command="{Binding CopyLocal}"/></MenuItem>
+                    <MenuItem Header="{text:Text Key=Dropbox}"><MenuItem Header="{text:Text Key=OpenRemoteFolder}" Command="{Binding OpenRemote}"/><MenuItem Header="{text:Text Key=CopyRemoteLink}" Command="{Binding CopyRemote}"/></MenuItem>
+                    <MenuItem Header="{text:Text Key=RepairNow}" Command="{Binding Sync}"/>
+                    <MenuItem Header="{text:Text Key=PauseSync}" Visibility="{Binding CanPause,Converter={StaticResource BooleanToVisibilityConverter}}"><MenuItem Header="{text:Text Key=PairPauseHalfHour}" Command="{Binding Pause}" Tag="halfHour"/><MenuItem Header="{text:Text Key=PairPauseTomorrow}" Command="{Binding Pause}" Tag="tomorrow"/><MenuItem Header="{text:Text Key=PairPauseIndefinitely}" Tag="indefinite" Command="{Binding Pause}"/></MenuItem>
+                    <MenuItem Header="{text:Text Key=ResumeSync}" Command="{Binding Resume}" Visibility="{Binding Selected.Definition.Rules.Paused,Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                    <MenuItem Header="{text:Text Key=ConfirmKeepRoots}" Command="{Binding KeepRoots}"/><MenuItem Header="{text:Text Key=ConfirmResetRoots}" Command="{Binding ResetRoots}"/>
+                    <MenuItem Header="{text:Text Key=DuplicatePairFields}" Tag="duplicate" Command="{Binding Add}" /><MenuItem Header="{text:Text Key=RemoveConfig}" Command="{Binding Remove}"/>
+                  </ContextMenu></Button.ContextMenu></Button>
+                <CheckBox DockPanel.Dock="Right" Style="{StaticResource PairToggle}" Content="{text:Text Key=LiveSetting}" IsChecked="{Binding Definition.Enabled,Mode=OneWay}" Click="SetLive"/>
+                <Button HorizontalContentAlignment="Stretch" Style="{StaticResource GhostButton}" Click="ToggleHeader" AutomationProperties.Name="{Binding Definition.Name}"><ContentControl IsHitTestVisible="False" Focusable="False" ContentTemplate="{StaticResource ActivityRow}" Content="{Binding Converter={StaticResource PairHeader}}"/></Button>
+              </DockPanel>
+              <Border Margin="0,10,0,0" Padding="18" CornerRadius="9" Background="{DynamicResource Surface}" DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ListBox}}" Visibility="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem},Converter={StaticResource BooleanToVisibilityConverter}}">
+                <StackPanel>
+                  <Grid Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="1.4*"/></Grid.ColumnDefinitions><StackPanel Margin="0,0,24,12">
+                      <TextBlock FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" Text="{Binding EditorTitle}"/>
+                      <TextBox Text="{Binding NameDraft,UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{text:Text Key=Rename}" Visibility="{Binding Renaming,Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                    </StackPanel><WrapPanel Grid.Column="1" HorizontalAlignment="Right">
+                      <Button Style="{StaticResource PrimaryButton}" AutomationProperties.Name="{text:Text Key=SaveRules}" Command="{Binding Save}">
+                        <StackPanel Orientation="Horizontal">
+                          <g:CommandGlyph IconName="save" Width="16" Height="16"/>
+                          <TextBlock VerticalAlignment="Center" Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Control}}" Margin="8,0,0,0" Text="{text:Text Key=SaveRules}"/>
+                        </StackPanel>
+                      </Button>
+                      <Button Style="{StaticResource DangerButton}" AutomationProperties.Name="{text:Text Key=DiscardRules}" Command="{Binding Discard}" Margin="8,0">
+                        <StackPanel Orientation="Horizontal">
+                          <g:CommandGlyph IconName="delete" Width="16" Height="16"/>
+                          <TextBlock VerticalAlignment="Center" Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Control}}" Margin="8,0,0,0" Text="{text:Text Key=DiscardRules}"/>
+                        </StackPanel>
+                      </Button>
+                      <Button Content="{text:Text Key=PairUndo}" Command="{Binding Discard}"/>
+                    </WrapPanel></Grid>
+                  <TabControl ItemContainerStyle="{StaticResource WorkspaceTab}" Background="Transparent" BorderThickness="0">
+                    <TabItem Header="{text:Text Key=FolderTab}"><StackPanel><UniformGrid Columns="2"><DockPanel Margin="4"><DockPanel DockPanel.Dock="Top"><Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Click="PopOut" Tag="{Binding LocalTree}" ToolTip="{text:Text Key=PairPopOut}" AutomationProperties.Name="{text:Text Key=PairPopOut}"><g:CommandGlyph IconName="open"/></Button><TextBlock Text="{text:Text Key=PairThisComputer}"/></DockPanel><ContentControl Content="{Binding LocalTree}" ContentTemplate="{StaticResource PairFolderTree}"/></DockPanel><DockPanel Margin="4"><DockPanel DockPanel.Dock="Top"><Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Click="PopOut" Tag="{Binding RemoteTree}" ToolTip="{text:Text Key=PairPopOut}" AutomationProperties.Name="{text:Text Key=PairPopOut}"><g:CommandGlyph IconName="open"/></Button><TextBlock Text="{text:Text Key=Dropbox}"/></DockPanel><ContentControl Content="{Binding RemoteTree}" ContentTemplate="{StaticResource PairFolderTree}"/></DockPanel></UniformGrid><TextBlock Text="{text:Text Key=FirstSyncLabel}"/><TextBlock Text="{Binding FirstSyncText}"/></StackPanel></TabItem>
+                    <TabItem Header="{text:Text Key=Exclusions}"><StackPanel><ItemsControl ItemsSource="{Binding ExcludedPaths}"/>                        <TextBlock Text="{text:Text Key=RulesLabel}"/>
+                        <Menu HorizontalAlignment="Left"><MenuItem Header="{text:Text Key=CommonRules}">
+                          <MenuItem Header="{text:Text Key=TempRules}" Command="{Binding AddPreset}" CommandParameter="FileExtension:.tmp;FileExtension:.temp"/>
+                          <MenuItem Header="{text:Text Key=WindowsRules}" Command="{Binding AddPreset}" CommandParameter="FileName:Thumbs.db;FileName:desktop.ini"/>
+                          <MenuItem Header="{text:Text Key=NodeRules}" Command="{Binding AddPreset}" CommandParameter="FolderName:node_modules"/>
+                        </MenuItem></Menu>
+                        <TextBox AcceptsReturn="True" MinHeight="60" Text="{Binding Draft,UpdateSourceTrigger=PropertyChanged}"/>
+</StackPanel></TabItem>
+                    <TabItem Header="{text:Text Key=PairStorage}"><StackPanel>                        <CheckBox Content="{text:Text Key=NewFilesOnlineOnly}" IsEnabled="{Binding CanChooseStorage}" IsChecked="{Binding NewFilesOnlineOnly}"/>
+                        <TextBlock Text="{text:Text Key=ExplorerIcon}"/>
+                        <ComboBox IsEnabled="{Binding CanChooseIcon}" ItemsSource="{Binding ExplorerIcons}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding DropboxIcon}" AutomationProperties.Name="{text:Text Key=ExplorerIcon}"/>
+                        <TextBlock Text="{text:Text Key=RelativePath}"/>
+                        <TextBox Text="{Binding PathText,UpdateSourceTrigger=PropertyChanged}"/>
+                        <WrapPanel>
+                          <Button Content="{text:Text Key=ChooseFile}" Command="{Binding PickFile}"/>
+                          <Button Content="{text:Text Key=ChooseFolderTitle}" Command="{Binding PickFolder}"/>
+                          <Button Content="{text:Text Key=KeepOnPc}" Command="{Binding KeepOnPc}"/>
+                          <Button Content="{text:Text Key=FreeSpace}" Command="{Binding FreeSpace}"/>
+                        </WrapPanel>
+</StackPanel></TabItem>
+                  </TabControl>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </Border>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+  </Grid>
+</UserControl>
