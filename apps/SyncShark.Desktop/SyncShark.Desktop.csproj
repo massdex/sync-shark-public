@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <RootNamespace>Massdex.SyncShark.Desktop</RootNamespace>
+    <AssemblyName>Sync Shark Desktop</AssemblyName>
+    <ApplicationIcon>Assets\SyncShark.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <IncludePackageReferencesDuringMarkupCompilation>false</IncludePackageReferencesDuringMarkupCompilation>
+    <!-- A redirected build must not reopen WPF's relative #line XAML paths or write a PDB into
+         the source tree. The normal in-tree build keeps its debug information. -->
+    <DebugType Condition="'$(ArtifactsPath)' != ''">none</DebugType>
+    <DebugSymbols Condition="'$(ArtifactsPath)' != ''">false</DebugSymbols>
+    <XamlDebuggingInformation Condition="'$(ArtifactsPath)' != ''">false</XamlDebuggingInformation>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>SyncShark.Desktop.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../core/SyncShark.Core/SyncShark.Core.csproj" />
+    <Compile Include="../../core/SyncShark.Cli/Shared/Api/*.cs;../../core/SyncShark.Cli/Shared/PipeFrame.cs;../../core/SyncShark.Cli/Shared/PipeName.cs;../../core/SyncShark.Cli/Shared/RunEvent*.cs;../../core/SyncShark.Cli/Shared/PeerIdentity.cs;../../core/SyncShark.Cli/Shared/InstallerNames.Images.cs" LinkBase="Shared" />
+    <EmbeddedResource Include="../../tools/SyncShark.SignerIdentity.json" LogicalName="SyncShark.SignerIdentity.json" />
+    <Resource Include="Assets\SyncShark.ico" />
+    <Resource Include="Assets\SyncShark-64.png" />
+    <EmbeddedResource Include="Text\desktop-strings.json" />
+    <EmbeddedResource Include="Host\Fake\fake-strings.json" />
+  </ItemGroup>
+</Project>
