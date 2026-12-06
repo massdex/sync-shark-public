@@ -1,0 +1,26 @@
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:text="clr-namespace:Massdex.SyncShark.Desktop.Text" x:Class="Massdex.SyncShark.Desktop.Views.Notices.NoticesView">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="20">
+      <DockPanel Margin="0,0,0,12"><ContentControl DockPanel.Dock="Right" VerticalAlignment="Center" Content="{Binding DataContext,RelativeSource={RelativeSource AncestorType=Window}}" ContentTemplate="{StaticResource AccountScopePicker}"/><TextBlock Style="{StaticResource PageTitle}" Text="{text:Text Key=NoticesPage}"/></DockPanel>
+      <StackPanel>
+        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource NoticeFilter}"/>
+        <TextBlock Style="{StaticResource Caption}" Margin="0,8" Text="{Binding ItemCountLabel}"/>
+        <ListBox HorizontalContentAlignment="Stretch" ItemsSource="{Binding ActivityRows}" ItemTemplate="{StaticResource ActivityRow}" SelectedValuePath="Target.Item" SelectedValue="{Binding Row}"/>
+          <WrapPanel>
+            <WrapPanel.Resources>
+              <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                <Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+              </Style>
+            </WrapPanel.Resources>
+            <Button Margin="0,4,8,4" Content="{text:Text Key=NoticeRetry}" Command="{Binding Retry}"/>
+            <Button Margin="0,4,8,4" Content="{text:Text Key=NoticeIgnore}" Command="{Binding Ignore}"/>
+            <Button Margin="0,4,8,4" Content="{text:Text Key=NoticeUnhide}" Command="{Binding Restore}"/>
+            <Button Margin="0,4,8,4" Content="{text:Text Key=NoticeExclude}" Command="{Binding Exclude}"/>
+            <Button Margin="0,4,8,4" Content="{text:Text Key=NoticeDelete}" Command="{Binding Delete}"/>
+          </WrapPanel>
+          <TextBlock Text="{Binding ReadError}" TextWrapping="Wrap"/><TextBlock Style="{StaticResource ErrorText}" Text="{Binding ErrorMessage}" Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+          <TextBlock TextWrapping="Wrap" Text="{Binding Output}" AutomationProperties.LiveSetting="Polite"/>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
