@@ -56,7 +56,7 @@ public sealed class SingleInstance : IDisposable
                     accept(payload == "null" ? null : ExplorerRequest.Deserialize(payload));
                     await PipeFrame.WriteAsync(server,new byte[]{PipeFrame.Result,(byte)'1'},timeout.Token).ConfigureAwait(false);
                     // Disconnect discards unread pipe data. Let the sender close after it reads the acknowledgment.
-                    await server.ReadAsync(new byte[1],timeout.Token).ConfigureAwait(false);
+                    await server.ReadAtLeastAsync(new byte[1],1,throwOnEndOfStream:false,timeout.Token).ConfigureAwait(false);
                 } catch (Exception e) when (e is IOException or InvalidDataException or OperationCanceledException or System.Text.Json.JsonException or ArgumentException) {
                     // Disconnect without acknowledging a malformed or interrupted request.
                 } finally { if (server.IsConnected) server.Disconnect(); }

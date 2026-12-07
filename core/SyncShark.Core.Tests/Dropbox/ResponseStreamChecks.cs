@@ -34,7 +34,7 @@ public static class ResponseStreamChecks
         {
             try
             {
-                await body.ReadAsync(new byte[4]);
+                await body.ReadAtLeastAsync(new byte[4],1,throwOnEndOfStream:false);
                 throw new InvalidDataException("source failure swallowed");
             }
             catch (IOException)
