@@ -1,0 +1,22 @@
+<UserControl x:Class="Massdex.SyncShark.Desktop.Views.Shared.PageHeader" x:Name="Root" Loaded="Attach"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text">
+ <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <TextBlock Style="{StaticResource PageTitle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Title,ElementName=Root}"/>
+  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+   <ContentPresenter Content="{Binding Actions,ElementName=Root}"/>
+   <StackPanel Orientation="Horizontal" Visibility="{Binding SearchLabel,ElementName=Root,Converter={StaticResource StringNotEmptyToVisibility}}">
+    <ToggleButton x:Name="SearchToggle" Style="{StaticResource RowIconButton}" ToolTip="{Binding SearchLabel,ElementName=Root}" Checked="OpenSearch" Unchecked="CloseSearch"><g:CommandGlyph IconName="search"/></ToggleButton>
+    <TextBox x:Name="SearchField" Width="100" BorderThickness="0" Background="Transparent" VerticalAlignment="Center" Padding="2" AutomationProperties.Name="{Binding SearchLabel,ElementName=Root}" PreviewKeyDown="SearchKey" Visibility="{Binding IsChecked,ElementName=SearchToggle,Converter={StaticResource BooleanToVisibilityConverter}}" Text="{Binding Search,UpdateSourceTrigger=PropertyChanged}"/>
+   </StackPanel>
+   <Grid><Grid.Style><Style TargetType="Grid"><Style.Triggers><DataTrigger Binding="{Binding FilterTemplate,ElementName=Root}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Grid.Style>
+    <Button x:Name="Funnel" Click="OpenFilters" Style="{StaticResource RowIconButton}" ToolTip="{t:Text Key=ActivityFilters}"><g:CommandGlyph IconName="filter"/></Button>
+    <Ellipse Width="6" Height="6" Margin="0,3,3,0" HorizontalAlignment="Right" VerticalAlignment="Top" IsHitTestVisible="False" Fill="{DynamicResource FocusBrush}" Visibility="{Binding FilterActive,ElementName=Root,Converter={StaticResource BooleanToVisibilityConverter}}"/>
+    <Popup x:Name="FilterPopup" PlacementTarget="{Binding ElementName=Funnel}" Placement="Bottom" StaysOpen="False"><Border Background="{DynamicResource RaisedSurface}" BorderBrush="{DynamicResource Divider}" BorderThickness="1" Padding="10"><ContentPresenter Content="{Binding DataContext,ElementName=Root}" ContentTemplate="{Binding FilterTemplate,ElementName=Root}"/></Border></Popup>
+   </Grid>
+   <ToggleButton x:Name="Density" Style="{StaticResource RowIconButton}" ToolTip="{t:Text Key=DetailedRows}" Visibility="{Binding ShowDensity,ElementName=Root,Converter={StaticResource BooleanToVisibilityConverter}}" IsChecked="{Binding DetailedActivity,Mode=TwoWay}"><g:CommandGlyph IconName="detailRows"/></ToggleButton>
+   <g:OverflowMenuButton x:Name="Status" Style="{StaticResource RowIconButton}" ToolTip="{Binding StatusText,ElementName=Root}" Tag="{Binding RetryCommand,ElementName=Root}" Visibility="{Binding StatusText,ElementName=Root,Converter={StaticResource StringNotEmptyToVisibility}}"><g:CommandGlyph IconName="info"/><g:OverflowMenuButton.ContextMenu><ContextMenu DataContext="{Binding PlacementTarget,RelativeSource={RelativeSource Self}}"><MenuItem IsEnabled="False" Header="{Binding ToolTip}"/><MenuItem Header="{t:Text Key=Retry}" Command="{Binding Tag}"><MenuItem.Style><Style TargetType="MenuItem"><Style.Triggers><DataTrigger Binding="{Binding Tag}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></MenuItem.Style><MenuItem.Icon><g:CommandGlyph IconName="sync"/></MenuItem.Icon></MenuItem></ContextMenu></g:OverflowMenuButton.ContextMenu></g:OverflowMenuButton>
+   <Border Width="1" Height="18" Background="{DynamicResource Divider}" Margin="4,0"/>
+   <ComboBox x:Name="Account" Style="{StaticResource IconPicker}" Tag="person" ToolTip="{t:Text Key=Account}" AutomationProperties.Name="{t:Text Key=Account}" IsEnabled="{Binding IsInteractionEnabled}" ItemsSource="{Binding AccountOptions}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding SelectedAccountId}"/>
+  </StackPanel>
+ </Grid>
+</UserControl>
