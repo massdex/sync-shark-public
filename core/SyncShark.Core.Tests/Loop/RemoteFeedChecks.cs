@@ -1,0 +1,47 @@
+using SyncShark.Core.Store;
+using SyncShark.Core.Tests.Fakes;
+
+namespace SyncShark.Core.Tests.Loop;
+
+internal static class RemoteFeedChecks
+{
+    public static async Task Run()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var account = new FakeDropbox(TimeProvider.System);
+            var pair = await RepairChecks.Bound(dir.FullName, account);
+            await using var db = await Db.OpenAsync(Path.Combine(dir.FullName, "fixture.db"), default);
+            await db.Pairs.AddAsync(pair, default);
+            var scope = new PathScope(pair, DriveType.Fixed); var feed = new RemoteFeed.RemoteFeed(pair, () => scope, account, db.Observed);
+            const string folder = ".~archive", file = "~$draft";
+            var folderFacts = account.User.CreateFolder("/Parent/" + folder);
+            var fileFacts = account.User.Create("/Parent/" + file, [1]);
+            await db.Observed.ApplyRemoteAsync(pair.Id, [new(folder, folderFacts), new(file, fileFacts)], null, default);
+            var local = new LocalFacts(true, 1, 0, 0);
+            await db.Observed.ApplyLocalAsync(pair.Id, [new(folder, local)], null, default);
+            var tracked = (await db.Observed.TakeDueAsync(pair.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default)).Rows.Single();
+            await db.Base.RecordAsync(pair.Id, [new(tracked, RecordKind.Synced, local, folderFacts, null, null, 0)], default);
+            var cursor = account.Snapshot(pair.RemoteRoot).Cursor;
+            account.User.Delete("/Parent/" + folder); account.User.Delete("/Parent/" + file);
+            account.User.CreateFolder("/Parent/first"); account.User.CreateFolder("/Parent/second");
+            using var stop = new CancellationTokenSource();
+            var slot=PairActivitySlot.Current.Value=new(); bool sawScan=false;
+            var run = feed.RunAsync(cursor, () => { lock(slot) sawScan|=slot.RemoteReadToken!=0; }, stop.Token);
+            try
+            {
+                while (!feed.CaughtUp) { if (run.IsCompleted) await run; await Task.Yield(); }
+                using var wait=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                while(true) { lock(slot) if(slot.RemoteReadToken==0) break; wait.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
+                lock(slot) Check.Require(sawScan,"The drain had no active scan");
+                Check.Require(await db.Observed.RemoteCursorAsync(pair.Id, default) == account.Snapshot(pair.RemoteRoot).Cursor, "Terminal page cursor missing");
+                var due = await db.Observed.TakeDueAsync(pair.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default);
+                Check.Require(due.Rows.Any(r => r.Path == folder && r.Local == local && r.Remote == null && r.Base?.IsFolder == true) && due.Rows.All(r => r.Path != file), "A kind-less tombstone must clear a tracked folder, not schedule an ignored file");
+                Check.Require(due.Rows.Where(r => r.Path != folder).Select(r => r.Path).Order().SequenceEqual(new[]{"first", "second"}), "Paged feed lost a relative path");
+            }
+            finally { stop.Cancel(); try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) {} }
+        }
+        finally { dir.Delete(true); }
+    }
+}
