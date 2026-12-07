@@ -41,11 +41,15 @@ $thumb=@($publisher.thumbprints)
 $subject=$publisher.subject
 $spki=@($publisher.spki)
 $encoding=[Text.UTF8Encoding]::new($false)
+Assert-SyncSharkOrdinaryTree $publish -AllowMissing:($Step -eq 'Desktop')
+if ($Step -eq 'Desktop') {
+    & (Join-Path $PSScriptRoot 'Publish-SyncSharkDesktop.ps1') -Repository $repo -BuildRoot $build -OutputDirectory $publish -SourceCommit $SourceCommit -Version $version
+    exit
+}
 # Read the frozen build's product layout once, including the paths supplied by the house builder.
-Assert-SyncSharkOrdinaryTree $publish
-$cli = Join-Path $publish 'syncshark.dll'
+$names = Get-SyncSharkInstallerNames $build
+$cli = Join-Path $publish $names.CliExecutable
 if ([Diagnostics.FileVersionInfo]::GetVersionInfo($cli).ProductVersion -cne $expectedVersion) { throw 'Published CLI revision mismatch.' }
-$names = Get-SyncSharkInstallerNames $publish
 $installedFiles = @($names.InstalledFiles)
 $signable = @($names.HostExecutable,$names.CliExecutable,$names.DesktopExecutable)
 $runtimeFiles = @($installedFiles | Where-Object { !$_.StartsWith('tools/',[StringComparison]::Ordinal) })
@@ -85,10 +89,6 @@ function Get-ReleasePredecessor {
 
 $explorerDll = Join-Path $build 'desktop-build/native/SyncShark.Explorer.dll'
 $msix = Join-Path $publish 'SyncShark.msix'
-if ($Step -eq 'Desktop') {
-    & (Join-Path $PSScriptRoot 'Publish-SyncSharkDesktop.ps1') -Repository $repo -BuildRoot $build -OutputDirectory $publish -SourceCommit $SourceCommit -Version $version
-    exit
-}
 if ($Step -in 'ExplorerPackage','Stage','VerifyOnly') {
     Assert-SyncSharkSignatureObservation (Get-SyncSharkSignatureObservation $explorerDll) $thumb $subject $subject $spki
     Add-Type -Path (Join-Path $repo 'ExplorerMenu/SyncShark.IdentityPackage.cs')
@@ -174,7 +174,7 @@ $stageOutput = Join-Path $release 'house-stage'
 $payloadRoot = Join-Path $stageOutput 'app'
 $payloadManifest = Join-Path $release 'package/payload-manifest.json'
 if ($Step -eq 'Setup') {
-    & (Join-Path $PSScriptRoot 'Build-SyncSharkSetup.ps1') -PublishedApp $package -OutputDirectory $stageOutput -StageOnly
+    & (Join-Path $PSScriptRoot 'Build-SyncSharkSetup.ps1') -PublishedApp $package -BuildRoot $build -OutputDirectory $stageOutput -StageOnly
     Assert-SyncSharkOrdinaryTree $payloadRoot
     $rows = @(Get-SyncSharkTreeManifest $payloadRoot)
     if (Compare-Object $installedFiles @($rows.path) -CaseSensitive) { throw 'Staged house payload differs from InstallerNames.InstalledFiles.' }
@@ -183,7 +183,7 @@ if ($Step -eq 'Setup') {
     }
     if ([IO.File]::Exists($payloadManifest)) { throw 'Refusing to replace a staged payload manifest.' }
     [IO.File]::WriteAllText($payloadManifest,([ordered]@{version=$version;source_commit=$SourceCommit;members=$rows}|ConvertTo-Json -Depth 6),$encoding)
-    & (Join-Path $PSScriptRoot 'Build-SyncSharkSetup.ps1') -PublishedApp $package -OutputDirectory $deploy
+    & (Join-Path $PSScriptRoot 'Build-SyncSharkSetup.ps1') -PublishedApp $package -BuildRoot $build -OutputDirectory $deploy
     exit
 }
 $package = $payloadRoot
@@ -259,7 +259,7 @@ foreach ($member in $signable) {
 }
 if ((Get-SyncSharkSha256 $setup) -cne $contract.setupSha256) { throw 'Setup differs from the signed installer contract.' }
 if ($Step -eq 'VerifyOnly') {
-    [ordered]@{step=$Step;source_commit=$SourceCommit;installer=$scriptPath;manifest_sha256=$manifestHash}|ConvertTo-Json
+    [ordered]@{step=$Step;source_commit=$SourceCommit;installer=$scriptPath;setup_bytes=(Get-Item -LiteralPath $setup).Length;manifest_sha256=$manifestHash}|ConvertTo-Json
     return
 }
 $archive=Join-Path $release ('SyncShark-v'+$version+'-win-x64.zip')

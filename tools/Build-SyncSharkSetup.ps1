@@ -3,6 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$PublishedApp,
+    [Parameter(Mandatory)][string]$BuildRoot,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$StageOnly
 )
@@ -10,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $repository = Split-Path $PSScriptRoot
 $PublishedApp = [IO.Path]::GetFullPath($PublishedApp).TrimEnd('\','/')
 Import-Module (Join-Path $PSScriptRoot 'SyncShark.Release.psm1')
-$names = Get-SyncSharkInstallerNames $PublishedApp
+$names = Get-SyncSharkInstallerNames $BuildRoot
 $files = [string[]]$names.InstalledFiles
 $uninstallPath = @($files | Where-Object { $_.EndsWith('.ps1',[StringComparison]::Ordinal) })
 $registration = @($files | Where-Object { $_.EndsWith('.psm1',[StringComparison]::Ordinal) })

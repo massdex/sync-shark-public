@@ -156,12 +156,17 @@ function Read-SyncSharkJournal([string]$Path, [string]$Operation, [string]$Versi
     $journal
 }
 
-# Resolve names and their Core dependency from this exact publish, even if the caller loaded another build.
-function Get-SyncSharkInstallerNames([string]$Directory) {
+# Resolve names from this build in isolation, even if the caller loaded another build.
+function Get-SyncSharkInstallerNames([string]$BuildRoot) {
+    # Read the managed build output; the shipped CLI no longer has loose assemblies.
+    $bin = Join-Path $BuildRoot 'desktop-build/bin'
+    Assert-SyncSharkOrdinaryTree $bin
+    $cli = @(Get-ChildItem -LiteralPath $bin -Filter 'syncshark.dll' -Recurse -File)
+    if ($cli.Count -ne 1) { throw 'Expected one built CLI assembly for the installer layout.' }
     $context = [Runtime.Loader.AssemblyLoadContext]::new($null,$true)
     try {
-        [void]$context.LoadFromAssemblyPath((Join-Path $Directory 'SyncShark.Core.dll'))
-        $assembly = $context.LoadFromAssemblyPath((Join-Path $Directory 'syncshark.dll'))
+        [void]$context.LoadFromAssemblyPath((Join-Path $cli[0].DirectoryName 'SyncShark.Core.dll'))
+        $assembly = $context.LoadFromAssemblyPath($cli[0].FullName)
         $type = $assembly.GetType('SyncShark.Cli.Shared.InstallerNames',$true)
         [pscustomobject]@{ InstalledFiles=[string[]]$type::InstalledFiles;
             DesktopExecutable=$type::DesktopExecutable; HostExecutable=$type::HostExecutable;

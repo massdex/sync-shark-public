@@ -23,7 +23,7 @@ actually landed.
 
 ### Changed
 
-- Sync Shark now targets .NET 10. The Windows x64 host and CLI require the .NET 10 runtime; Desktop still bundles its runtime.
+- Sync Shark now targets .NET 10. The Windows x64 host, CLI and Desktop each bundle their runtime; no separate runtime installation is required.
 
 - Activity rows show the recorded action and its destination without repeating the containing folder or exposing the path in a tooltip.
 

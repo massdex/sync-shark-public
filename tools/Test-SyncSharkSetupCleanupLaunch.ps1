@@ -84,23 +84,13 @@ if ($OwnershipCheck) {
         $repository = if ($env:GITHUB_WORKSPACE) { $env:GITHUB_WORKSPACE } else { Split-Path $PSScriptRoot }
         $revision = (& git -C $repository rev-parse HEAD).Trim(); if ($LASTEXITCODE) { throw 'Cannot bind fixture publish to source.' }
         $publish = Join-Path $case 'published'
-        foreach ($project in 'SyncShark.Host','SyncShark.Cli') {
-            $projectPath = Join-Path $repository "core/$project/$project.csproj"
-            # Restore the per-project locked targets before selecting the executable RID for publish.
-            & dotnet restore $projectPath --locked-mode "-p:SyncSharkBuildRoot=$case/build"
-            if ($LASTEXITCODE) { throw "Fixture restore failed: $project" }
-            & dotnet publish $projectPath --no-restore -c Release -r win-x64 --self-contained false "-p:SyncSharkBuildRoot=$case/build" "-p:SyncSharkSourceRevision=$revision" -o $publish
-            if ($LASTEXITCODE) { throw "Fixture publish failed: $project" }
-        }
-        $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $publish 'syncshark.dll')).ProductVersion.Split('+')[0]
-        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Publish-SyncSharkDesktop.ps1') -Repository $repository -BuildRoot $case -OutputDirectory $publish -SourceCommit $revision -Version $version
-        if ($LASTEXITCODE) { throw 'Fixture Desktop publish failed.' }
-        & (Join-Path $repository 'ExplorerMenu/Test-SyncSharkIdentityPackage.ps1') -BuildRoot $case -Output (Join-Path $publish 'SyncShark.msix') -Version $version
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Publish-SyncSharkDesktop.ps1') -Repository $repository -BuildRoot $case -OutputDirectory $publish -SourceCommit $revision
+        if ($LASTEXITCODE) { throw 'Fixture publish failed.' }
         $names = & pwsh -NoProfile -NonInteractive -Command {
-            param($module, $directory)
+            param($module, $directory, $build)
             $ErrorActionPreference = 'Stop'
             Import-Module $module
-            $layout = Get-SyncSharkInstallerNames $directory
+            $layout = Get-SyncSharkInstallerNames $build
             $contract = [pscustomobject]@{ hostExecutable=$layout.HostExecutable; cliExecutable=$layout.CliExecutable; signedMembers=[pscustomobject]@{} }
             $members = foreach ($name in $layout.HostExecutable,$layout.CliExecutable,$layout.DesktopExecutable) {
                 $hash = Get-SyncSharkSha256 (Join-Path $directory $name)
@@ -123,23 +113,28 @@ if ($OwnershipCheck) {
             try { Assert-SyncSharkExactPackage $directory $manifest (Get-SyncSharkSha256 $manifest) '' $legacy; throw 'Unpinned Desktop was admitted.' }
             catch { if ($_.Exception.Message -cne 'Every packaged executable requires its exact signed pin.') { throw } }
             $layout | ConvertTo-Json -Compress
-        } -Args (Join-Path $PSScriptRoot 'SyncShark.Release.psm1'), $publish
+        } -Args (Join-Path $PSScriptRoot 'SyncShark.Release.psm1'), $publish, $case
         if ($LASTEXITCODE) { throw 'Cannot read published installer names.' }
         $names = $names | ConvertFrom-Json
-        # Single-file publish embeds this SDK-generated runtime configuration instead of shipping it beside the exe.
-        $configName = [IO.Path]::ChangeExtension($names.DesktopExecutable,'runtimeconfig.json')
-        $configs = @(Get-ChildItem -LiteralPath (Join-Path $case 'desktop-build/bin') -Filter $configName -File -Recurse)
-        if ($configs.Count -ne 1) { throw 'Expected one Desktop runtime configuration for bundling.' }
-        $options = (Get-Content -LiteralPath $configs[0].FullName -Raw | ConvertFrom-Json).runtimeOptions
-        if ($options.framework -or $options.frameworks -or 'Microsoft.WindowsDesktop.App' -notin $options.includedFrameworks.name) { throw 'Desktop must bundle the Windows Desktop Runtime without shared framework dependencies.' }
-        $hostDll = [IO.Path]::ChangeExtension($names.HostExecutable,'dll')
+        $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $publish $names.CliExecutable)).ProductVersion.Split('+')[0]
+        & (Join-Path $repository 'ExplorerMenu/Test-SyncSharkIdentityPackage.ps1') -BuildRoot $case -Output (Join-Path $publish 'SyncShark.msix') -Version $version
+        # Check the SDK runtime configurations embedded by single-file publish for each entry point.
+        foreach ($exe in $names.HostExecutable,$names.CliExecutable,$names.DesktopExecutable) {
+            $configName = [IO.Path]::ChangeExtension($exe,'runtimeconfig.json')
+            $configs = @(Get-ChildItem -LiteralPath (Join-Path $case 'desktop-build/bin') -Filter $configName -File -Recurse)
+            if ($configs.Count -ne 1) { throw "Expected one runtime configuration for $exe." }
+            $options = (Get-Content -LiteralPath $configs[0].FullName -Raw | ConvertFrom-Json).runtimeOptions
+            $framework = if ($exe -ceq $names.DesktopExecutable) { 'Microsoft.WindowsDesktop.App' } else { 'Microsoft.NETCore.App' }
+            if ($options.framework -or $options.frameworks -or $framework -notin $options.includedFrameworks.name) { throw "$exe must bundle $framework without shared framework dependencies." }
+        }
         $runtime = @($names.InstalledFiles | Where-Object { !$_.StartsWith('tools/',[StringComparison]::Ordinal) })
         $published = @(Get-ChildItem -LiteralPath $publish -Recurse -File -Force | Where-Object Extension -ine '.pdb' | ForEach-Object { $_.FullName.Substring($publish.Length + 1).Replace('\','/') })
         if (Compare-Object $runtime $published -CaseSensitive) { throw 'Fixture publish differs from InstallerNames.InstalledFiles.' }
         [IO.File]::WriteAllText((Join-Path $publish 'unrelated.txt'),'must not ship')
-        $built = Join-Path $case 'built'; & pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'Build-SyncSharkSetup.ps1') -PublishedApp $publish -OutputDirectory $built
+        $built = Join-Path $case 'built'; & pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'Build-SyncSharkSetup.ps1') -PublishedApp $publish -BuildRoot $case -OutputDirectory $built
         if ($LASTEXITCODE) { throw 'House builder failed.' }
         $artifacts = @(Get-ChildItem -LiteralPath $built -Filter '*.exe' -File); if ($artifacts.Count -ne 1) { throw 'Expected one setup.' }
+        Write-Host "Packaged installer size: $($artifacts[0].Length) bytes (unsigned CI fixture)."
         & (Join-Path $PSScriptRoot 'Test-SyncSharkSetupCleanupLaunch.ps1') -Setup $artifacts[0].FullName
         $shell = Start-Process $artifacts[0].FullName -ArgumentList '--fixture-invalid-argument' -PassThru -Wait -RedirectStandardError (Join-Path $case 'shell.stderr')
         try {
@@ -172,12 +167,12 @@ if ($OwnershipCheck) {
                 if (-not $children[0].HasExited -or $children[1].HasExited) { throw 'Expected only the installed Desktop to have exited before removal.' }
             }
         } finally { foreach ($child in $children) { if (-not $child.HasExited) { $child.Kill(); $child.WaitForExit() }; $child.Dispose() } }
-        foreach ($changedName in $names.CliExecutable,([IO.Path]::ChangeExtension($names.CliExecutable,'dll')),$hostDll) {
+        foreach ($changedName in $names.CliExecutable,$names.HostExecutable,$names.DesktopExecutable) {
             $changedRoot=Join-Path $case ('changed-' + $changedName); Invoke-SetupInstall $zipPath $changedRoot
             . (Join-Path $changedRoot 'app/tools/SyncShark.Uninstall.ps1')
             $cli=Join-Path $changedRoot ('app/' + $names.CliExecutable); $apphostHash=(Get-FileHash -LiteralPath $cli).Hash
             [IO.File]::AppendAllText((Join-Path (Join-Path $changedRoot 'app') $changedName),'changed')
-            if ($changedName -cne $names.CliExecutable -and (Get-FileHash -LiteralPath $cli).Hash -cne $apphostHash) { throw 'Managed-member fixture changed its launcher.' }
+            if ($changedName -cne $names.CliExecutable -and (Get-FileHash -LiteralPath $cli).Hash -cne $apphostHash) { throw 'Changing a different executable modified the CLI.' }
             $stopCalls=[Collections.Generic.List[string]]::new(); $failure=$null
             try { Remove-SyncSharkPackage $changedRoot { throw 'Unexpected unregister.' } { param($path) $stopCalls.Add($path) } } catch { $failure=$_.Exception.Message }
             if ($stopCalls.Count -or $failure -notlike "Installed member changed; nothing was removed: *\$changedName") { $issues += "Stop must reject changed $changedName before calling the CLI." }
@@ -187,7 +182,7 @@ if ($OwnershipCheck) {
         $pinnedRoot=Join-Path $case 'pinned-runtime'; Invoke-SetupInstall $zipPath $pinnedRoot
         $zip=[IO.Compression.ZipFile]::OpenRead($zipPath)
         try { $runtimeNames=@($zip.Entries | Where-Object { $_.Name -and $_.FullName -ceq $_.Name } | ForEach-Object Name) } finally { $zip.Dispose() }
-        if ($runtimeNames -cnotcontains $names.CliExecutable -or $runtimeNames -cnotcontains $hostDll) { throw 'Incomplete runtime fixture.' }
+        if ($runtimeNames -cnotcontains $names.CliExecutable -or $runtimeNames -cnotcontains $names.HostExecutable) { throw 'Incomplete runtime fixture.' }
         $pinned=[Collections.Generic.List[string]]::new()
         & (Join-Path $PSScriptRoot 'Test-SyncSharkUninstall.ps1') -Root $pinnedRoot -Archive $zipPath -Stop {
             param($verifiedCli)
@@ -211,7 +206,7 @@ if ($OwnershipCheck) {
         # Windows may deny a file disposition after it has opened and hashed successfully.
         $retryRoot=Join-Path $case 'retry-removal'; Invoke-SetupInstall $zipPath $retryRoot
         $retryEntry=Join-Path $retryRoot 'app/tools/SyncShark.Uninstall.ps1'
-        $readonly=Join-Path $retryRoot ('app/' + $hostDll); $previous=[IO.File]::GetAttributes($readonly)
+        $readonly=Join-Path $retryRoot ('app/' + $names.CliExecutable); $previous=[IO.File]::GetAttributes($readonly)
         [IO.File]::SetAttributes($readonly,($previous -bor [IO.FileAttributes]::ReadOnly))
         . $retryEntry
         $calls=[Collections.Generic.List[string]]::new(); $stops=[Collections.Generic.List[string]]::new(); $cause=$null
@@ -227,17 +222,17 @@ if ($OwnershipCheck) {
         & (Join-Path $PSScriptRoot 'Test-SyncSharkUninstall.ps1') -Root $retryRoot -Archive $zipPath -Stop $stopProbe
         if ($stops.Count -ne 1) { throw 'Partial runtime retry attempted stop again.' }
         Write-Host 'PASS read-only disposition refused after partial removal; retry skipped stop and unregistered exactly once.'
-        # A removal that leaves one runtime DLL must fail the independent archive oracle.
+        # A removal that leaves one runtime executable must fail the independent archive oracle.
         $mutatedRoot=Join-Path $case 'incomplete-removal'; Invoke-SetupInstall $zipPath $mutatedRoot
         $entry=Join-Path $mutatedRoot 'app/tools/SyncShark.Uninstall.ps1'; $original=[IO.File]::ReadAllText($entry)
         $needle='foreach ($file in $files) { $file.Delete() }'
-        $mutation=$original.Replace($needle,('foreach ($file in $files) { if ([IO.Path]::GetFileName($file.Path) -cne "' + $hostDll + '") { $file.Delete() } }'))
+        $mutation=$original.Replace($needle,('foreach ($file in $files) { if ([IO.Path]::GetFileName($file.Path) -cne "' + $names.CliExecutable + '") { $file.Delete() } }'))
         if ($mutation -ceq $original) { throw 'Partial-removal fixture did not bind.' }
         [IO.File]::WriteAllText($entry,$mutation,[Text.UTF8Encoding]::new($false))
         try { & (Join-Path $PSScriptRoot 'Test-SyncSharkUninstall.ps1') -Root $mutatedRoot -Archive $zipPath; throw 'Partial removal passed.' }
-        catch { if ($_.Exception.Message -notlike "Runtime member remains: *\$hostDll") { throw } }
+        catch { if ($_.Exception.Message -notlike "Runtime member remains: *\$($names.CliExecutable)") { throw } }
         if (-not [IO.File]::Exists($entry)) { throw 'Finalization lost its retry entry.' }
-        Write-Host 'PASS finalization refused a retained runtime DLL before unregistering.'
+        Write-Host 'PASS finalization refused a retained runtime executable before unregistering.'
         # Independently exercise the archive-wide oracle with a leaked support file after the finalization boundary.
         $leakRoot=Join-Path $case 'incomplete-support-removal'; Invoke-SetupInstall $zipPath $leakRoot
         $entry=Join-Path $leakRoot 'app/tools/SyncShark.Uninstall.ps1'; $original=[IO.File]::ReadAllText($entry)

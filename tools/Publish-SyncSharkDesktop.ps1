@@ -2,16 +2,18 @@
 #Requires -Version 7.6
 param([Parameter(Mandatory)][string]$Repository, [Parameter(Mandatory)][string]$BuildRoot,
       [Parameter(Mandatory)][string]$OutputDirectory, [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$SourceCommit,
-      [Parameter(Mandatory)][string]$Version)
+      [string]$Version)
 $ErrorActionPreference = 'Stop'
-$project = Join-Path $Repository 'apps/SyncShark.Desktop/SyncShark.Desktop.csproj'
-# Keep the SDK-patch-specific ILLink analyzer out of this untrimmed, locked packaging restore.
-& dotnet publish $project -c Release "-p:SyncSharkZigPath=$env:ZIG_EXE" "-p:SyncSharkExplorerBinary=$([IO.Path]::GetFullPath((Join-Path $BuildRoot 'desktop-build/native/SyncShark.Explorer.dll')))" -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableSingleFileAnalyzer=false -p:IncludeNativeLibrariesForSelfExtract=true -p:RestoreLockedMode=true "-p:Version=$Version" "-p:SyncSharkSourceRevision=$SourceCommit" --artifacts-path (Join-Path $BuildRoot 'desktop-build') -o $OutputDirectory | Out-Host
-if ($LASTEXITCODE) { throw "Desktop publish failed: $LASTEXITCODE" }
+$versionProperty = @(if ($Version) { "-p:Version=$Version" })
+# Host, CLI and Desktop use the same single-file packaging and locked restore.
+foreach ($project in 'core/SyncShark.Host/SyncShark.Host.csproj','core/SyncShark.Cli/SyncShark.Cli.csproj','apps/SyncShark.Desktop/SyncShark.Desktop.csproj') {
+    & dotnet publish (Join-Path $Repository $project) -c Release "-p:SyncSharkZigPath=$env:ZIG_EXE" "-p:SyncSharkExplorerBinary=$([IO.Path]::GetFullPath((Join-Path $BuildRoot 'desktop-build/native/SyncShark.Explorer.dll')))" -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableSingleFileAnalyzer=false -p:IncludeNativeLibrariesForSelfExtract=true -p:RestoreLockedMode=true @versionProperty "-p:SyncSharkSourceRevision=$SourceCommit" --artifacts-path (Join-Path $BuildRoot 'desktop-build') -o $OutputDirectory | Out-Host
+    if ($LASTEXITCODE) { throw "Publish failed for ${project}: $LASTEXITCODE" }
+}
 
 # The protected package activates the same external Desktop that setup and Start use.
 Import-Module (Join-Path $PSScriptRoot 'SyncShark.Release.psm1') -Force
-$names = Get-SyncSharkInstallerNames $OutputDirectory
+$names = Get-SyncSharkInstallerNames $BuildRoot
 $native = Join-Path $BuildRoot 'desktop-build/native'
 Add-Type -Path (Join-Path $Repository 'ExplorerMenu/SyncShark.IdentityPackage.cs')
 $text = Get-Content -Raw -LiteralPath (Join-Path $Repository 'apps/SyncShark.Desktop/Text/desktop-strings.json') | ConvertFrom-Json
