@@ -17,9 +17,16 @@ internal static class KeepDiskFullCheck
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), default); await db.Pairs.AddAsync(pair, default);
         var log = new RepairChecks.Log(); await using var volume = new VolumeFeed(root, db.Observed, log);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var ct = stop.Token;
-        int pauses = 0; PairLoop loop = null!;
+        int pauses = 0; PairPhase? previous = null; var phaseGate = new object(); PairLoop loop = null!;
         loop = new(pair, db, volume, () => (cloud, cloud), SettingsParser.Load(), log, TimeProvider.System,
-            () => (true, true), (_, _) => Task.CompletedTask, () => { if (loop.Status.Phase == PairPhase.DiskFull) Interlocked.Increment(ref pauses); });
+            () => (true, true), (_, _) => Task.CompletedTask, () => {
+                lock (phaseGate)
+                {
+                    var phase = loop.Status.Phase;
+                    if (phase == PairPhase.DiskFull && previous != phase) Interlocked.Increment(ref pauses);
+                    previous = phase;
+                }
+            });
         CloudFiles.Register(pair);
         try
         {
