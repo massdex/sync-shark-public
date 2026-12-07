@@ -1,0 +1,18 @@
+<UserControl x:Class="Massdex.SyncShark.Desktop.Views.Runs.RunsView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:h="clr-namespace:Massdex.SyncShark.Desktop.Views.Shared" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text" Loaded="ConnectShell" PreviewKeyDown="FocusDetails">
+  <UserControl.Resources>
+    <CollectionViewSource x:Key="Days" Source="{Binding Runs}"><CollectionViewSource.GroupDescriptions><PropertyGroupDescription PropertyName="Day"/></CollectionViewSource.GroupDescriptions></CollectionViewSource>
+  </UserControl.Resources>
+  <DockPanel Margin="20">
+    <StackPanel DockPanel.Dock="Top">
+      <h:PageHeader Title="{t:Text Key=ActivityTab}" SearchLabel="{t:Text Key=ActivitySearch}" FilterTemplate="{StaticResource HistoryFilter}" FilterActive="{Binding FilterActive}" ShowDensity="True" StatusText="{Binding HeaderStatus}"><h:PageHeader.Style><Style TargetType="h:PageHeader"><Setter Property="RetryCommand" Value="{Binding Retry}"/><Style.Triggers><DataTrigger Binding="{Binding Unavailable}" Value="True"><Setter Property="RetryCommand" Value="{Binding DataContext.CheckAgainCommand,RelativeSource={RelativeSource AncestorType=Window}}"/></DataTrigger></Style.Triggers></Style></h:PageHeader.Style><h:PageHeader.Actions><StackPanel Orientation="Horizontal"><Button Style="{StaticResource RowIconButton}" ToolTip="{t:Text Key=RunKindRepair}" Command="{Binding SyncNowCommand}" ><g:CommandGlyph IconName="sync"/></Button></StackPanel></h:PageHeader.Actions></h:PageHeader>
+      <TextBlock Visibility="{Binding ActionMessage,Converter={StaticResource StringNotEmptyToVisibility}}" Text="{Binding ActionMessage}"/>
+    </StackPanel>
+    <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <DockPanel><ContentControl DockPanel.Dock="Top" Content="{Binding}" ContentTemplate="{StaticResource ActivityColumnHeadings}"/>
+        <TextBlock DockPanel.Dock="Top" AutomationProperties.LiveSetting="Polite" Visibility="{Binding EmptyHint,Converter={StaticResource StringNotEmptyToVisibility}}" Text="{Binding EmptyHint}"/>
+        <ListBox x:Name="HistoryList" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemsSource="{Binding Source={StaticResource Days}}" SelectedItem="{Binding Detail}" ItemTemplate="{StaticResource ActivityRow}" HorizontalContentAlignment="Stretch" IsSynchronizedWithCurrentItem="False"><ListBox.GroupStyle><StaticResource ResourceKey="ActivityDayGroup"/></ListBox.GroupStyle></ListBox>
+      </DockPanel>
+      <ContentControl x:Name="Panel" Focusable="True" Grid.Column="1" Content="{Binding Detail}" ContentTemplate="{StaticResource DetailPanel}" MaxWidth="280"><ContentControl.Style><Style TargetType="ContentControl"><Style.Triggers><DataTrigger Binding="{Binding Detail}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></ContentControl.Style></ContentControl>
+    </Grid>
+  </DockPanel>
+</UserControl>

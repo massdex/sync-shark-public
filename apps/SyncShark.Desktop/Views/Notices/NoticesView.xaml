@@ -1,0 +1,13 @@
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:h="clr-namespace:Massdex.SyncShark.Desktop.Views.Shared" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:text="clr-namespace:Massdex.SyncShark.Desktop.Text" x:Class="Massdex.SyncShark.Desktop.Views.Notices.NoticesView">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="20">
+      <h:PageHeader Title="{text:Text Key=NoticesPage}" Margin="0,0,0,12" SearchLabel="{text:Text Key=NoticeSearch}" FilterTemplate="{StaticResource NoticeFilter}" FilterActive="{Binding FilterActive}" StatusText="{Binding HeaderStatus}" RetryCommand="{Binding RefreshRead}"/>
+      <StackPanel>
+
+        <ListBox ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" ItemsSource="{Binding ActivityRows}" ItemTemplate="{StaticResource ActivityRow}" SelectedValuePath="Target.Item" SelectedValue="{Binding Row}"/>
+          <TextBlock Style="{StaticResource ErrorText}" Text="{Binding ErrorMessage}" Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+          <TextBlock TextWrapping="Wrap" Text="{Binding Output}" AutomationProperties.LiveSetting="Polite"/>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
