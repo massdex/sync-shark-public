@@ -1,0 +1,125 @@
+using SyncShark.Core.Store;
+
+namespace SyncShark.Core.Act;
+
+public sealed partial class Actor
+{
+    private static int Phase(Op op) => op switch {
+        Op.CreateLocalFolder or Op.CreateRemoteFolder=>1,Op.Upload=>2,_ when op.IsMove()=>3,
+        Op.DeleteLocal or Op.DeleteRemote=>4,Op.Download or Op.Release or Op.PlaceOnline=>5,_=>0 };
+
+    private static ILookup<Op?,Step> Partition(IReadOnlyList<Step> steps, HashSet<Step> owned)
+    {
+        var endpoints=new HashSet<string>(); var dependent=new HashSet<string>();
+        foreach(var s in steps.Where(s=>Phase(s.Op)!=0))
+        {
+            endpoints.Add(s.Row.Key);
+            if(s.Target!=null) endpoints.Add(s.Other?.Key ?? PathNames.Key(s.Target));
+        }
+        foreach(var key in endpoints) foreach(var ancestor in PathNames.Ancestors(key))
+            if(endpoints.Contains(ancestor)) { dependent.Add(key); dependent.Add(ancestor); }
+        return steps.Where(s=>!owned.Contains(s)).ToLookup(s=>Phase(s.Op)==5 && !dependent.Contains(s.Row.Key) ? (Op?)s.Op : null);
+    }
+
+    // One action batch holds execution results until store recording; order and cancellation apply to the same steps.
+    public async Task<bool> RunAsync(IReadOnlyList<Step> steps,bool feedsCaughtUp,CancellationToken ct,bool ownedRoot=false)
+    {
+        // Rows under a folder delete belong to it (plan rule 12): FolderDelete removes them whole or walks them itself.
+        var owners=steps.Where(s=>s.Op==Op.DeleteRemote && s.Row.Remote?.IsFolder==true || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true).Select(s=>(s.Op,s.Row.Key)).ToHashSet();
+        var owned=steps.Where(s=>PathNames.Ancestors(s.Row.Key).Any(a=>owners.Contains((s.Op,a)))).ToHashSet();
+        var parts=Partition(steps,owned);
+        Exception? full=null;
+        Func<Exception,bool> diskFull=e=>
+        {
+            if(!InsufficientSpaceException.IsDiskFull(e)) return false;
+            Interlocked.CompareExchange(ref full,e,null); return true;
+        };
+        Func<bool> spaceExhausted=()=>Volatile.Read(ref full)!=null;
+        try { return (await Task.WhenAll(parts.Select(RunPart))).Any(held=>held); }
+        finally { if(full!=null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(full); }
+
+        async Task<bool> RunPart(IGrouping<Op?,Step> part)
+        {
+            await Task.Yield();
+            bool beside=part.Key.HasValue, held=false;
+            var failed=beside ? null : new HashSet<(Side,string)>(); var ensured=beside ? null : new HashSet<string>();
+            var groups=part.GroupBy(s=>(phase:Phase(s.Op),depth:Phase(s.Op) switch {1=>s.Row.Path.Count(c=>c=='/'),4=>-s.Row.Path.Count(c=>c=='/'),_=>0},s.Op));
+            try
+            {
+                foreach(var group in groups.OrderBy(g=>g.Key.phase).ThenBy(g=>g.Key.depth))
+                {
+                    var outcome=await RunGroup(group,failed,ensured,feedsCaughtUp,ownedRoot,spaceExhausted,diskFull,ct);
+                    held |= outcome.held;
+                    if(outcome.stopped) return held;
+                }
+                if(failed!=null) await Record(owned.Where(s=>PathNames.Ancestors(s.Row.Key).Any(a=>failed.Contains((Destination(s.Op),a)))).Select(s=>Status(s,RecordKind.Waiting)).ToList(),ct);
+                return held;
+            }
+            catch(Exception e) when(diskFull(e)) {throw;}
+        }
+    }
+
+    private async Task<(bool held,bool stopped)> RunGroup(IGrouping<(int phase,int depth,Op Op),Step> group,
+        HashSet<(Side,string)>? failed,HashSet<string>? ensured,bool feedsCaughtUp,bool ownedRoot,
+        Func<bool> spaceExhausted,Func<Exception,bool> diskFull,CancellationToken ct)
+    {
+        bool held=false, stopped=false; var op=group.Key.Op; var side=Destination(op); var results=new List<Recorded>(); var remote=new List<Step>();
+        var placements=failed==null && op==Op.Download ? new List<Task<Recorded?>>() : null;
+        try
+        {
+            foreach(var s in group)
+            {
+                if(failed==null && spaceExhausted()) break;
+                ct.ThrowIfCancellationRequested(); var path=s.Target ?? s.Row.Path; var folder=s.Row.Local?.IsFolder ?? s.Row.Remote?.IsFolder ?? false;
+                try
+                {
+                    if(!feedsCaughtUp && (s.Op==Op.DeleteRemote || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true || s.Op is Op.MoveRemote or Op.MoveLocal && s.Row.Base?.IsFolder==true || s.Op==Op.Download && s.Row.Local?.IsFolder==true)) { held=true; continue; }
+                    if((failed!=null && PathNames.Ancestors(path).Any(a=>failed.Contains((side,PathNames.Key(a))))) || scope().Excludes(s.Row.Path,s.Row.Path,folder) || scope().Excludes(path,path,folder)) results.Add(Status(s,RecordKind.Waiting));
+                    else if(side==Side.Remote && !(s.Op==Op.DeleteRemote && s.Row.Remote?.IsFolder==true)) remote.Add(s);
+                    else if(await ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull) is {} effect)
+                    {
+                        if(placements!=null) placements.Add(Finish(s,effect,side,diskFull,ct)); else results.Add(await effect);
+                    }
+                }
+                catch(Exception e) when(diskFull(e)) {stopped=true; break;}
+                catch(Exception e) when(!ct.IsCancellationRequested) {results.Add(Error(s,e,side));}
+            }
+        }
+        finally { if(placements!=null) results.AddRange((await Task.WhenAll(placements)).OfType<Recorded>()); }
+        if(!stopped) {
+            if(op is Op.CreateRemoteFolder or Op.Upload) await EnsureParents(remote,results,failed!,ensured!,ct);
+            await RemoteBatch(remote,results,ct,ownedRoot);
+        }
+        foreach(var x in results)
+        {
+            if(op==Op.CreateRemoteFolder && x.Kind==RecordKind.Synced) ensured!.Add(x.Read.Key);
+            if(x.Kind is not (RecordKind.Synced or RecordKind.Unbase)) failed?.Add((side,x.Read.Key));
+            else if(group.Key.phase!=0 && x.Note!=nameof(TextKey.InfoFolderKept)) log.Line(EffectLine(op,side,x));
+        }
+        await RecordGroup(results,ownedRoot,ct);
+        return (held,stopped);
+    }
+
+    internal static string EffectLine(Op op,Side side,Recorded record)
+    {
+        // A deletion has no resulting file; its size belongs to the removed side before the effect.
+        long? size = side == Side.Local
+            ? (op == Op.DeleteLocal ? record.Read.Local : record.Local) is {IsFolder:false} local ? local.Size : null
+            : (op == Op.DeleteRemote ? record.Read.Remote : record.Remote) is {IsFolder:false} remote ? remote.Size : null;
+        return LogLine.Effect(op.ToString(),record.NewPath ?? record.Read.Path,record.NewPath == null ? record.Note ?? "" : On(record.Read,side),side.ToString(),size);
+    }
+
+    private async Task<Recorded?> Finish(Step s,Task<Recorded> placement,Side side,Func<Exception,bool> diskFull,CancellationToken ct)
+    {
+        try {return await placement;}
+        catch(Exception e) when(diskFull(e)) {return null;}
+        catch(Exception e) when(!ct.IsCancellationRequested) {return Error(s,e,side);}
+    }
+    private Task RecordGroup(List<Recorded> results,bool ownedRoot,CancellationToken ct)
+    {
+        if(ownedRoot) for(int i=0;i<results.Count;i++)
+            if(results[i] is {Kind:RecordKind.Synced,Local:{IsFolder:false,Size:>=0} local} record &&
+                local.Cloud.HasFlag(LocalWrites.Pointer(local)?LocalFacts.Pinned:LocalFacts.Unpinned)) results[i]=record with {Again=true};
+        return Record(results,ct);
+    }
+}
