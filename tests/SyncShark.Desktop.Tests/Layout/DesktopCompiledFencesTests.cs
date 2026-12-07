@@ -1,0 +1,579 @@
+using System.IO;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Massdex.SyncShark.Desktop.Host.Contracts;
+using Massdex.SyncShark.Desktop.Text;
+using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
+
+namespace Massdex.SyncShark.Desktop.Tests.Layout;
+
+/// <summary>
+/// R16 in-scope compiled checks: every user sentence in the Desktop assembly is owned by the text
+/// module, and the designated module dependency direction is respected.
+/// </summary>
+public sealed class DesktopCompiledFencesTests
+{
+    private static readonly HashSet<string> NonUiLiterals = new(StringComparer.Ordinal)
+    {
+        "ExplorerOutsidePair", "ExplorerInvalid", "ExplorerRetention", "Retention", ".", ExplorerHandlers.Argument, "?preview=", "null", "SyncSharkDesktop." /* per-user pipe name prefix */,
+        // OS executable/argument syntax, settings filename, and released CLI option values are not UI wording.
+        global::Massdex.SyncShark.Desktop.Services.WpfExternalActions.TrayArgument, "0.#",
+        "CreateRemoteFolder", "CreateLocalFolder", "EffectCreateRemoteFolder", "EffectCreateLocalFolder", "NoticeRefreshFailed", "NoticeUnreadable",
+        "missing", "unreadable", "notReady", "refused", "starting", ":0", "Idle", "Acting", "ok", "unsupported", "invalid", "failed", "notRunning", "unavailable", "notTrusted", "stale", "absent", "partial", "ready", "remote", "retry", "ignore", "restore", "deleteRefusedVersion", "1", " ", "pairs", "cancel", "download", "now", "online-only",
+        global::SyncShark.Cli.Shared.InstallerNames.HostExecutable, global::SyncShark.Core.Contracts.ResourceNames.HostReadyArgument,
+        // Protocol values, binding tags, glyph keys, and OS command syntax; not labels.
+        ApiResult.Malformed, global::SyncShark.Core.Contracts.LogLine.InProgressOutcome, global::SyncShark.Core.Contracts.LogLine.EndedOutcome,
+        nameof(global::SyncShark.Core.Contracts.TextKey.StageRepair), "DiskFull", "PairFolderTree", "RoomyActivityRowHeight", "delete", "copy", "edit", "external", "compactRows", "detailRows", "DropboxIconTemplate", "duplicate", "HalfHour", "Tomorrow",
+        "computer", "file", "SevenDays", "ThirtyDays", global::SyncShark.Core.Contracts.LogLine.Requested, "FileChanges", "Runs", "AllActivity", "G", " \u2013 ", " \u2014 ", "activity-presentation.txt",
+        global::SyncShark.Cli.Shared.InstallerNames.DesktopExecutable, global::SyncShark.Cli.Shared.InstallerNames.HostAssembly, " " + Massdex.SyncShark.Desktop.Services.WpfExternalActions.TrayArgument,
+        "dirtied=", // Repair log field and WPF component URI, not UI wording.
+        "explorer.exe", "\"", "theme.txt", "status-icons.txt", "activity-density.txt", ".new", "{Run}", "{Finished}", "{Count}", "{Value}", "none", "*.", "-", ":", "O", "choice", "..", "g", "local", "dropbox", "pc", "keep", "first-sync", "newest",
+        "{Pair}", "{Name}", "{LocalRoot}", "{DropboxRoot}", "{Account}", "{FirstRun}", "{Side}", "{Path}",
+        "ddd d MMM yyyy HH:mm",
+        "Sync Shark Desktop activation",
+        "The Desktop strings resource is missing.",
+        "SyncSharkDesktop",
+        "AppsUseLightTheme",
+        "info",
+        "unknown",
+        "sync",
+        "folder",
+        "history",
+        "activity",
+        "document",
+        "add",
+        "play",
+        "pause",
+        "Dark",
+        "Light",
+        "HighContrast",
+        "RunningBrush",
+        "PausedBrush",
+        "AttentionBrush",
+        "MutedInkBrush",
+        "DangerIconButton", "close", "minimize", "maximize",
+        "_CreateDelegate",
+        "Massdex.SyncShark.Desktop.Text.desktop-strings.json",
+        ".SingleInstance",
+        ".Activate",
+        "Theme.xaml",
+        "pair-design",
+        "run-design-live-autosync",
+        "run-design-live-repair",
+        "--scenario=",
+        "--scenario",
+        "pair-",
+        "ex-",
+        "run-sync-now-",
+        "fake-host",
+        "SingleInstance",
+        " (",
+        " )",
+        ")",
+        " { ",
+        " }",
+        ": ",
+        " - ",
+        ".",
+        "N",
+        ",",
+        "Activate",
+        "application",
+    };
+
+    private static readonly HashSet<string> ResourceKeys = LoadResourceKeys();
+
+    private static readonly HashSet<string> InternalNames = LoadInternalNames();
+
+    private static readonly Dictionary<short, OpCode> OpCodeMap = typeof(OpCodes)
+        .GetFields(BindingFlags.Public | BindingFlags.Static)
+        .Select(field => (OpCode)field.GetValue(null)!)
+        .ToDictionary(opCode => opCode.Value);
+
+    [Fact]
+    public void No_user_sentence_is_hardcoded_outside_the_text_module()
+    {
+        var literals = StringLiterals(typeof(DesktopText).Assembly).ToArray();
+        var offenders = literals
+            .Where(item => IsUserVisible(item.Value))
+            .Select(item => item.Owner + ": " + item.Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.True(offenders.Length == 0, string.Join(Environment.NewLine, offenders));
+
+        var app = SourceTextFenceTests.DesktopSource();
+        var used = literals.Where(item => !item.Owner.Contains(".Host.Fake.", StringComparison.Ordinal))
+            .Select(item => item.Value).ToHashSet(StringComparer.Ordinal);
+        foreach (var file in Directory.EnumerateFiles(app, "*.xaml", SearchOption.AllDirectories))
+            foreach (Match key in Regex.Matches(File.ReadAllText(file), @"\{\w+:Text\s+Key=(\w+)\}")) used.Add(key.Groups[1].Value);
+        var generator = File.ReadAllText(Path.Combine(app, "..", "..", "ExplorerMenu", "Generate-ExplorerMenu.ps1"));
+        foreach (Match key in Regex.Matches(generator, @"\$text\.(\w+)")) used.Add(key.Groups[1].Value);
+        // ActionText prefixes operation names; the settings and ignore-rule views look up enum names directly.
+        used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.Op>().Select(op => "Effect" + op));
+        used.UnionWith(Enum.GetNames<global::Massdex.SyncShark.Desktop.Services.StatusIconStyle>());
+        used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.IgnoreRule.KindName>());
+        using var catalog = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(app, "Text", "desktop-strings.json")));
+        Assert.Empty(catalog.RootElement.EnumerateObject().Select(key => key.Name).Except(used));
+    }
+
+    [Fact]
+    public void The_string_classifier_rejects_new_wording_and_non_ui_text()
+    {
+        Assert.True(IsUserVisible("A newly invented user sentence."));
+        Assert.True(IsUserVisible("Retry!"));
+        Assert.True(IsUserVisible("Bogus!"));
+        Assert.True(IsUserVisible("Retry / try again."));
+        Assert.True(IsUserVisible("?"));
+        Assert.False(IsUserVisible("ddd d MMM yyyy HH:mm"));
+        Assert.False(IsUserVisible("Sync Shark Desktop activation"));
+        Assert.False(IsUserVisible("M 0 0 L 10 10"));
+    }
+
+    [Fact]
+    public void The_compiled_dependency_direction_is_respected()
+    {
+        var assembly = typeof(PairsViewModel).Assembly;
+        var violations = new List<string>();
+        foreach (var type in assembly.GetTypes())
+        {
+            var source = NamespaceOf(type);
+            foreach (var target in Dependencies(type).Select(NamespaceOf).Distinct(StringComparer.Ordinal))
+            {
+                if (!IsAllowedDependency(source, target))
+                {
+                    violations.Add(source + " -> " + target + " (" + type.FullName + ")");
+                }
+            }
+        }
+
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+    }
+
+    [Fact]
+    public void The_dependency_rule_has_passing_and_failing_fixtures()
+    {
+        Assert.True(IsAllowedDependency("Massdex.SyncShark.Desktop.ViewModels",
+            "Massdex.SyncShark.Desktop.Host"));
+        Assert.False(IsAllowedDependency("Massdex.SyncShark.Desktop.Text",
+            "Massdex.SyncShark.Desktop.ViewModels"));
+        Assert.False(IsAllowedDependency("Massdex.SyncShark.Desktop.ViewModels",
+            "Massdex.SyncShark.Desktop.Views"));
+        Assert.False(IsAllowedDependency("Massdex.SyncShark.Desktop.Services",
+            "Massdex.SyncShark.Desktop.Host.Fake"));
+    }
+
+    [Fact]
+    public void A_method_body_only_operation_reference_is_seen()
+    {
+        Assert.Contains(typeof(BodyTarget), Dependencies(typeof(BodyCaller)));
+    }
+
+    private static class BodyTarget
+    {
+        internal static void Touch()
+        {
+        }
+    }
+
+    private static class BodyCaller
+    {
+        internal static void Call()
+        {
+            BodyTarget.Touch();
+        }
+    }
+
+    private static bool IsUserVisible(string value)
+    {
+        if (value.Length == 0)
+        {
+            return false;
+        }
+
+        if (IsNonUiPath(value) || value.Contains(" = ") ||
+            value.StartsWith(", ", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (NonUiLiterals.Contains(value) || ResourceKeys.Contains(value) || InternalNames.Contains(value))
+        {
+            return false;
+        }
+
+        if (value.Contains(' '))
+        {
+            return !Regex.IsMatch(value, @"^[MmLlHhVvCcSsQqTtAaZz0-9 .,+\-]+$");
+        }
+
+        return true;
+    }
+
+    private static bool IsNonUiPath(string value)
+    {
+        return value.StartsWith("/", StringComparison.Ordinal) ||
+               value.StartsWith("\\", StringComparison.Ordinal) ||
+               value.StartsWith("Themes/", StringComparison.Ordinal) ||
+               value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+               value.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+               value.StartsWith("pack:", StringComparison.OrdinalIgnoreCase) ||
+               value.Contains(";component", StringComparison.Ordinal) ||
+               value.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
+               value.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase) ||
+               value.Contains('\\');
+    }
+
+    private static HashSet<string> LoadResourceKeys()
+    {
+        var assembly = typeof(DesktopText).Assembly;
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var name in new[] { "Massdex.SyncShark.Desktop.Text.desktop-strings.json", "Massdex.SyncShark.Desktop.Host.Fake.fake-strings.json" })
+        {
+            using var stream = assembly.GetManifestResourceStream(name) ?? throw new InvalidOperationException(name);
+            using var document = JsonDocument.Parse(stream);
+            keys.UnionWith(document.RootElement.EnumerateObject().Select(p => p.Name));
+        }
+        using var catalog=global::SyncShark.Core.Contracts.CliCatalogResource.Load(typeof(global::SyncShark.Core.Contracts.PairDef).Assembly,"SyncShark.EngineCli.json");
+        keys.UnionWith(catalog.RootElement.GetProperty("operations").EnumerateArray().Select(row=>row.GetProperty("method").GetString()!));
+        return keys;
+    }
+
+    private static HashSet<string> LoadInternalNames()
+    {
+        var names = new HashSet<string>(Enum.GetNames<global::SyncShark.Core.Contracts.Op>(),StringComparer.Ordinal);
+        foreach (var type in typeof(DesktopText).Assembly.GetTypes())
+        {
+            names.Add(type.Name);
+            if (type.FullName is not null)
+            {
+                names.Add(type.FullName);
+            }
+
+            foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.NonPublic |
+                                                        BindingFlags.Instance | BindingFlags.Static |
+                                                        BindingFlags.DeclaredOnly))
+            {
+                names.Add(property.Name);
+            }
+
+            foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic |
+                                                 BindingFlags.Instance | BindingFlags.Static |
+                                                 BindingFlags.DeclaredOnly))
+            {
+                names.Add(field.Name);
+            }
+        }
+
+        return names;
+    }
+
+    private static bool IsAllowedDependency(string source, string target)
+    {
+        if (!target.StartsWith("Massdex.SyncShark.Desktop", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (source == target || target.StartsWith(source + ".", StringComparison.Ordinal) ||
+            source.StartsWith(target + ".", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (source.StartsWith("Massdex.SyncShark.Desktop.Text", StringComparison.Ordinal))
+        {
+            return target.StartsWith("Massdex.SyncShark.Desktop.Text", StringComparison.Ordinal);
+        }
+
+        if (source.StartsWith("Massdex.SyncShark.Desktop.Host", StringComparison.Ordinal))
+        {
+            return !target.StartsWith("Massdex.SyncShark.Desktop.ViewModels", StringComparison.Ordinal) &&
+                   !target.StartsWith("Massdex.SyncShark.Desktop.Views", StringComparison.Ordinal) &&
+                   !target.StartsWith("Massdex.SyncShark.Desktop.Services", StringComparison.Ordinal) &&
+                   !target.StartsWith("Massdex.SyncShark.Desktop.Presentation", StringComparison.Ordinal) &&
+                   !target.StartsWith("Massdex.SyncShark.Desktop.Text", StringComparison.Ordinal);
+        }
+
+        if (source.StartsWith("Massdex.SyncShark.Desktop.Services", StringComparison.Ordinal))
+        {
+            return !target.StartsWith("Massdex.SyncShark.Desktop.Host.Fake", StringComparison.Ordinal);
+        }
+
+        if (source.StartsWith("Massdex.SyncShark.Desktop.ViewModels", StringComparison.Ordinal))
+        {
+            return !target.StartsWith("Massdex.SyncShark.Desktop.Views", StringComparison.Ordinal) &&
+                   !target.StartsWith("Massdex.SyncShark.Desktop.Host.Fake", StringComparison.Ordinal);
+        }
+
+        if (source.StartsWith("Massdex.SyncShark.Desktop.Presentation", StringComparison.Ordinal))
+        {
+            return !target.StartsWith("Massdex.SyncShark.Desktop.ViewModels", StringComparison.Ordinal) &&
+                   !target.StartsWith("Massdex.SyncShark.Desktop.Views", StringComparison.Ordinal);
+        }
+
+        return true;
+    }
+
+    private static string NamespaceOf(Type type)
+    {
+        return type.Namespace ?? string.Empty;
+    }
+
+    private static IEnumerable<Type> Dependencies(Type type)
+    {
+        var seen = new HashSet<Type>();
+        void Add(Type? candidate)
+        {
+            if (candidate is null || !seen.Add(candidate))
+            {
+                return;
+            }
+
+            if (candidate.IsArray)
+            {
+                Add(candidate.GetElementType());
+                return;
+            }
+
+            if (candidate.IsGenericType)
+            {
+                foreach (var argument in candidate.GetGenericArguments())
+                {
+                    Add(argument);
+                }
+            }
+
+            if (candidate.IsByRef || candidate.IsPointer)
+            {
+                Add(candidate.GetElementType());
+            }
+        }
+
+        Add(type.BaseType);
+        foreach (var contract in type.GetInterfaces())
+        {
+            Add(contract);
+        }
+
+        foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic |
+                                             BindingFlags.Instance | BindingFlags.Static |
+                                             BindingFlags.DeclaredOnly))
+        {
+            Add(field.FieldType);
+        }
+
+        foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.NonPublic |
+                                                    BindingFlags.Instance | BindingFlags.Static |
+                                                    BindingFlags.DeclaredOnly))
+        {
+            Add(property.PropertyType);
+        }
+
+        foreach (var member in Methods(type))
+        {
+            if (member is MethodInfo method) Add(method.ReturnType);
+            foreach (var parameter in member.GetParameters()) Add(parameter.ParameterType);
+            foreach (var dependency in MethodBodyDependencies(member)) Add(dependency);
+        }
+
+        return seen;
+    }
+
+    private static IEnumerable<Type> MethodBodyDependencies(MethodBase method)
+    {
+        foreach (var (opCode, il, operandStart) in Instructions(method))
+        {
+            if ((opCode.OperandType is OperandType.InlineMethod or OperandType.InlineField or
+                 OperandType.InlineType or OperandType.InlineTok) &&
+                operandStart + 4 <= il.Length)
+            {
+                var token = BitConverter.ToInt32(il, operandStart);
+                object? resolved = null;
+                try
+                {
+                    resolved = opCode.OperandType == OperandType.InlineType
+                        ? method.Module.ResolveType(token, method.DeclaringType?.GetGenericArguments(),
+                            method.IsGenericMethod ? method.GetGenericArguments() : null)
+                        : method.Module.ResolveMember(token, method.DeclaringType?.GetGenericArguments(),
+                            method.IsGenericMethod ? method.GetGenericArguments() : null);
+                }
+                catch (ArgumentException)
+                {
+                    // A malformed token is not an operation reference.
+                }
+
+                if (resolved is Type resolvedType)
+                {
+                    yield return resolvedType;
+                }
+                else if (resolved is MemberInfo member && member.DeclaringType is { } declaring)
+                {
+                    yield return declaring;
+                }
+            }
+
+        }
+    }
+
+    private static IEnumerable<(OpCode Code, byte[] Il, int Operand)> Instructions(MethodBase method)
+    {
+        MethodBody? body;
+        try
+        {
+            body = method.GetMethodBody();
+        }
+        catch (InvalidOperationException)
+        {
+            yield break;
+        }
+
+        var il = body?.GetILAsByteArray();
+        if (il is null)
+        {
+            yield break;
+        }
+
+        var index = 0;
+        while (index >= 0 && index < il.Length)
+        {
+            short code;
+            if (il[index] == 0xFE)
+            {
+                if (index + 1 >= il.Length)
+                {
+                    yield break;
+                }
+
+                code = (short)(0xFE00 | il[index + 1]);
+                index += 2;
+            }
+            else
+            {
+                code = il[index];
+                index++;
+            }
+
+            if (!OpCodeMap.TryGetValue(code, out var opCode))
+            {
+                yield break;
+            }
+
+            var operandStart = index;
+            yield return (opCode, il, operandStart);
+            var step = OperandSize(opCode, il, operandStart);
+            if (step < 0 || step > il.Length - index)
+            {
+                yield break;
+            }
+
+            index += step;
+        }
+    }
+
+    private static IEnumerable<(string Owner, string Value)> StringLiterals(Assembly assembly)
+    {
+        foreach (var type in assembly.GetTypes())
+        {
+            if (type.Namespace is "SyncShark.Cli.Shared" or "SyncShark.Cli.Shared.Api") continue; // Linked protocol code is not Desktop UI text.
+            if (type.FullName is "Massdex.SyncShark.Desktop.Host.Fake.FakeHostSamples" or
+                "Massdex.SyncShark.Desktop.Host.Fake.FakeHostText")
+            {
+                continue;
+            }
+
+            foreach (var method in Methods(type))
+            {
+                if (type == typeof(ExplorerHandlers) && method.Name == ".cctor") continue; // Generated from the UI command catalog.
+                if (method.Name is "PrintMembers" or "InitializeComponent" ||
+                    (type == typeof(Massdex.SyncShark.Desktop.Presentation.CommandGlyph) && method.Name == "GeometryFor"))
+                {
+                    continue;
+                }
+
+                foreach (var value in MethodLiterals(method))
+                {
+                    yield return (type.FullName + "." + method.Name, value);
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<MethodBase> Methods(Type type)
+    {
+        foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic |
+                                               BindingFlags.Instance | BindingFlags.Static |
+                                               BindingFlags.DeclaredOnly))
+        {
+            yield return method;
+        }
+
+        foreach (var constructor in type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic |
+                                                         BindingFlags.Instance | BindingFlags.Static |
+                                                         BindingFlags.DeclaredOnly))
+        {
+            yield return constructor;
+        }
+    }
+
+    private static IEnumerable<string> MethodLiterals(MethodBase method)
+    {
+        foreach (var (opCode, il, operandStart) in Instructions(method))
+        {
+            if (opCode.Value == OpCodes.Ldstr.Value && operandStart + 4 <= il.Length)
+            {
+                var token = BitConverter.ToInt32(il, operandStart);
+                string? value = null;
+                try
+                {
+                    value = method.Module.ResolveString(token);
+                }
+                catch (ArgumentException)
+                {
+                    // A malformed or non-string token is not a literal.
+                }
+
+                if (value is not null)
+                {
+                    yield return value;
+                }
+            }
+
+        }
+    }
+
+    private static int OperandSize(OpCode opCode, byte[] il, int operandStart)
+    {
+        return opCode.OperandType switch
+        {
+            OperandType.InlineNone => 0,
+            OperandType.ShortInlineI or OperandType.ShortInlineVar => 1,
+            OperandType.InlineVar => 2,
+            OperandType.InlineI or OperandType.InlineBrTarget or OperandType.InlineField or
+                OperandType.InlineMethod or OperandType.InlineType or OperandType.InlineTok or
+                OperandType.InlineString or OperandType.InlineSig or OperandType.ShortInlineR => 4,
+            OperandType.InlineI8 or OperandType.InlineR => 8,
+            OperandType.InlineSwitch => SwitchSize(il, operandStart),
+            _ => 0,
+        };
+    }
+
+    private static int SwitchSize(byte[] il, int operandStart)
+    {
+        if (operandStart + 4 > il.Length)
+        {
+            return 4;
+        }
+
+        var count = BitConverter.ToInt32(il, operandStart);
+        var remaining = il.Length - operandStart - 4;
+        if (count < 0 || count > remaining / 4)
+        {
+            return 4;
+        }
+
+        return 4 + (4 * count);
+    }
+}
