@@ -1,0 +1,45 @@
+using System.Net.Http.Headers;
+using System.Text.Json;
+
+namespace SyncShark.Dropbox;
+
+/// <summary>Reads the identity and optional display name supplied by Dropbox.</summary>
+internal static class DropboxAccount
+{
+    /// <summary>Reads the opened account's identity; incomplete identity information refuses.</summary>
+    internal static async Task<(string AccountId, string RootNamespaceId, string HomeNamespaceId,string? DisplayName,string? AccountType)> ReadAsync(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
+        string accessToken, CancellationToken ct)
+    {
+        using var document = await RequestAsync(send, accessToken, ct);
+        var root = document.RootElement;
+        if (!root.TryGetProperty("root_info", out var rootInfo) || rootInfo.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException(Text.Get(TextKey.RootDropboxIdentityInvalid));
+        return (SignInTokens.RequiredString(root, "account_id"), SignInTokens.RequiredString(rootInfo, "root_namespace_id"),
+            SignInTokens.RequiredString(rootInfo, "home_namespace_id"),
+            root.TryGetProperty("name",out var name) && name.ValueKind == JsonValueKind.Object && name.TryGetProperty("display_name",out var display) &&
+            display.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(display.GetString()) ? display.GetString() : null,
+            root.TryGetProperty("account_type", out var type) && type.ValueKind == JsonValueKind.Object &&
+            type.TryGetProperty(DropboxProtocol.Tag, out var tag) ? DropboxProtocol.StringValue(tag) : null);
+    }
+
+    internal static (ulong? Used, ulong? Total) Space(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) return default;
+        return (Bytes(root, "used"), root.TryGetProperty("allocation", out var allocation) ? Bytes(allocation, "allocated") : null);
+    }
+
+    private static ulong? Bytes(JsonElement parent, string key) => parent.ValueKind == JsonValueKind.Object &&
+        parent.TryGetProperty(key, out var number) && number.ValueKind == JsonValueKind.Number && number.TryGetUInt64(out var bytes) ? bytes : null;
+
+    private static async Task<JsonDocument> RequestAsync(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
+        string accessToken, CancellationToken ct)
+    {
+        using var request = DropboxHttp.Request(DropboxProtocol.GetCurrentAccount, "null", null);
+        try { request.Headers.Authorization = new AuthenticationHeaderValue(DropboxProtocol.BearerScheme, accessToken); }
+        catch (FormatException) { throw new InvalidDataException(Text.Get(TextKey.RootDropboxIdentityInvalid)); }
+        using var response = await send(request, ct);
+        if (!response.IsSuccessStatusCode) throw new HttpRequestException(Text.Get(TextKey.SignInReturnRetry), null, response.StatusCode);
+        return await SignInTokens.ReadJsonAsync(response, ct);
+    }
+}
