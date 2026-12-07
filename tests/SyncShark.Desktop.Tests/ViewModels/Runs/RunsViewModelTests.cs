@@ -1,0 +1,186 @@
+using Massdex.SyncShark.Desktop.Tests.TestSupport;
+using Massdex.SyncShark.Desktop.Text;
+using Massdex.SyncShark.Desktop.ViewModels.Runs;
+using SyncShark.Cli.Shared;
+
+namespace Massdex.SyncShark.Desktop.Tests.ViewModels.Runs;
+
+public sealed class RunsViewModelTests
+{
+    [Fact]
+    public void Home_category_alone_activates_the_indicator_and_clearing_it_notifies()
+    {
+        var host=TestHost.CreateHost();
+        using var vm=new RunsViewModel(host,new SynchronousDispatcher(),host);
+        var changes=new List<bool>();
+        vm.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(vm.FilterActive)) changes.Add(vm.FilterActive);};
+        vm.SetHomeFilters(vm.Show,vm.Period,"Move");
+        vm.SetHomeFilters(vm.Show,vm.Period,null);
+        Assert.Equal(new[]{true,false},changes);
+    }
+
+    [Theory]
+    [InlineData("MoveRemote", "old folder", "new folder", "Renamed on Dropbox (from PC)")]
+    [InlineData("RenameCaseLocal", "Folder/file", "folder/FILE", "Renamed on PC (from Dropbox)")]
+    [InlineData("MoveLocal", "a/file", "other/nested/new", "Moved on PC (from Dropbox)")]
+    [InlineData("MoveRemote", "a/file", "file", "Moved on Dropbox (from PC)")]
+    [InlineData("RenameCaseRemote", "", "legacy", "Renamed on Dropbox (from PC)")]
+    [InlineData("Upload", "", "new", "Uploaded to Dropbox")]
+    public async Task Destination_search_shows_recorded_action(string op,string oldPath,string path,string action)
+    {
+        var host=TestHost.CreateHost(); var entry=new LogLineInfo(DateTimeOffset.Now,new(RunEventKind.Effect,op,path,oldPath,op.EndsWith("Local")?"Local":"Remote"));
+        var proxy=new TestHostProxy(host){ReadPageHook=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([entry],1,null)))};
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){Search=path};
+        await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
+        Assert.NotEmpty(vm.Runs); Assert.All(vm.Runs,row=>{
+            Assert.Equal(action,DesktopText.ActionText(row.Line.Event)); Assert.StartsWith(action,row.Subtitle);
+            if(oldPath.Length!=0) Assert.Contains(row.DetailFields,f=>f.Label=="Previous path" && f.Value==oldPath);
+        });
+    }
+
+    [Theory]
+    [InlineData("ReconcilePin", false)]
+    [InlineData("MarkAgreedRoot", false)]
+    [InlineData("Fetch", true)]
+    public void File_changes_omits_only_metadata_failures(string operation, bool fileChange)
+    {
+        var projection = new ActivityHistory(new("pair", "Pair A", false), true);
+        var line = new global::Massdex.SyncShark.Desktop.Host.Contracts.RunLine(1,"pair","log",null,new(RunEventKind.Effect,operation,"a","","Failed"));
+        Assert.Equal(fileChange, projection.Project(line, "FileChanges", _ => {}) != null);
+        Assert.NotNull(projection.Project(line, "AllActivity", _ => {}));
+    }
+
+    [Theory]
+    [InlineData("Upload", 0L, "0 B")]
+    [InlineData("Download", 1200L, "1.2 KB")]
+    [InlineData("MoveLocal", null, null)]
+    [InlineData("DeleteRemote", 1000L, "1 KB")]
+    [InlineData("CreateRemoteFolder", 0L, null)]
+    public void Size_uses_only_recorded_file_bytes(string what, long? bytes, string? expected)
+    {
+        var row = new RunLineRowViewModel(new(1,"pair","log",null,new RunEvent(RunEventKind.Effect,what,"a","","Remote") {Size=bytes}), new("pair","Pair A",false));
+        Assert.Equal(expected, row.SizeText);
+        Assert.Equal(expected, row.DetailFields.SingleOrDefault(f => f.Label == "Size")?.Value);
+    }
+
+    [Fact]
+    public async Task Publishes_matches_before_the_last_page_returns()
+    {
+        var host=TestHost.CreateHost(); var release=new TaskCompletionSource<ApiResult>();
+        var line=new LogLineInfo(DateTimeOffset.Now,new(RunEventKind.Effect,"Upload","sample","","ok"));
+        var proxy=new TestHostProxy(host){ReadPageHook=(q,_)=>q.After==0 ? Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(Enumerable.Repeat(line,2000).ToArray(),2000,2000))) : release.Task};
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host);
+        var load=vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
+        try { Assert.False(load.IsCompleted); Assert.NotEmpty(vm.Runs); Assert.Equal(DesktopText.Get("ActivityReading"),vm.RunsEmptyState); }
+        finally { release.SetResult(new(ApiResult.Ok,new LinePage([],2000,null))); await load; }
+        Assert.Null(vm.RunsEmptyState);
+    }
+
+    [Fact]
+    public async Task Current_log_append_after_the_snapshot_updates_Activity_without_another_history_read()
+    {
+        var host=TestHost.CreateHost(); var status=await TestHost.ReadStatusAsync(host);
+        var pair=TestHost.Pair(status,TestHost.DesignPairId);
+        var log=(await TestHost.DesignAutoSyncSummaryAsync(host)).RunId;
+        var proxy=new TestHostProxy(host);
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host);
+        await vm.ApplyPairsAsync([pair with {CurrentLog=log}],true);
+        var reads=proxy.HistoryReads;
+        Assert.False(vm.Snapshot);Assert.Null(vm.RunsEmptyState);
+        var line=host.EmitLiveLine(log,"append",isPerFile:true);
+        Assert.Contains(vm.Runs,r=>r.Line==line);Assert.Equal(reads,proxy.HistoryReads);
+        await vm.ApplyPairsAsync([pair with {CurrentLog=null}],true);
+        Assert.True(vm.Snapshot);
+        var stale=host.EmitLiveLine(log,"stale",isPerFile:true);
+        Assert.DoesNotContain(vm.Runs,r=>r.Line==stale);
+    }
+
+    [Theory]
+    [InlineData(RunHistory.AutoSync)]
+    [InlineData(RunHistory.Repair)]
+    public async Task End_inside_period_supplies_start_and_scopes_events_across_midnight(string kind)
+    {
+        var host=TestHost.CreateHost();DateTimeOffset midnight=DateTime.Today;
+        var run=new RunHistory(kind,global::SyncShark.Core.Contracts.LogLine.Requested,midnight.AddMinutes(-2),RunHistory.Running);
+        LogLineInfo Effect(DateTimeOffset time,string path)=>new(time,new(RunEventKind.Effect,"Upload",path,"","Remote"));
+        LogLineInfo[] lines=[Effect(run.Start.AddTicks(-1),"before"),new(run.Start,RunEvent.Parse(run.Line())),Effect(midnight.AddMinutes(-1),"inside"),
+            new(midnight,RunEvent.Parse((run with {Outcome=RunHistory.Completed,Uploads=1}).Line())),Effect(midnight.AddTicks(1),"after")];
+        var proxy=new TestHostProxy(host){ReadPageHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(lines.Where(l=>!(l.At<q.Since || l.At>=q.Until)).ToArray(),5,null,run.Start)))};
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){Show="Runs"};
+        await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
+        Assert.True(vm.HasOlder);var row=vm.Runs.First();Assert.Equal(run.Start,row.Run!.Start);
+        Assert.Equal(new[]{"Pair","ActivityKind","RunTrigger","RunStarted","RunEnded","ActivityOutcome","RunTotals"}.Select(DesktopText.Get),row.DetailFields.Select(f=>f.Label));
+        Assert.Equal(DesktopText.Get(kind==RunHistory.AutoSync?"RunKindAutoSync":"RunKindRepair"),row.Title);
+        Assert.Contains(DesktopText.Get("RunOutcomeCompleted"),row.Subtitle);
+        Assert.Contains("Uploads: 1",row.Subtitle);await row.ShowEvents!.ExecuteAsync();
+        Assert.Equal("inside",Assert.Single(vm.Runs).Title);Assert.Equal(row.Line.Log,vm.Runs[0].Line.Log);Assert.Equal(row.Line.Pair,vm.Runs[0].Line.Pair);
+    }
+
+    [Theory]
+    [InlineData("Today",1)]
+    [InlineData("SevenDays",7)]
+    [InlineData("ThirtyDays",30)]
+    public async Task Home_counts_the_whole_period_even_with_no_preview_rows(string period,int days)
+    {
+        var host=TestHost.CreateHost();var since=DateTime.Today.AddDays(1-days).ToUniversalTime();
+        var until=DateTime.Today.AddDays(1).ToUniversalTime();var seen=new List<RunLines>();
+        var proxy=new TestHostProxy(host){ReadPageHook=(q,_)=>{
+            seen.Add(q);var row=new LogLineInfo(since,new(RunEventKind.Effect,"Upload","sample","","ok"));
+            return Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(Enumerable.Repeat(row,101).ToArray(),101,null)));
+        }};
+        var home=new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host,_=>{},_=>{},_=>{},reader:proxy);
+        var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        home.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(home.Progress) && home.Progress==string.Empty)done.TrySetResult();};
+        if(period==home.Period)home.Reload();else home.Period=period;
+        await done.Task;Assert.NotEmpty(seen);Assert.All(seen,q=>{Assert.Equal(since,q.Since);Assert.Equal(until,q.Until);});
+        Assert.Equal(string.Empty,home.Progress);Assert.Empty(home.Recent);Assert.Equal(101L*seen.Count,home.Counts[0]);
+    }
+
+    [Fact]
+    public async Task Older_requests_the_previous_recorded_day_with_the_search_still_applied()
+    {
+        var host=TestHost.CreateHost();DateTimeOffset old=DateTime.Today.AddDays(-5);
+        var proxy=new TestHostProxy(host){ReadPageHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,q.Since>old
+            ? new LinePage([],1,null,old) : new LinePage([new(old,new(RunEventKind.Effect,"Upload","needle","","ok")),new(old,new(RunEventKind.Effect,"Upload","other","","ok"))],2,null)))};
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){Search="needle"};
+        await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
+        Assert.True(vm.HasOlder);Assert.Empty(vm.Runs);await vm.Older.ExecuteAsync();
+        Assert.NotEmpty(vm.Runs);Assert.All(vm.Runs,row=>Assert.Equal("needle",row.Title));
+    }
+
+    [Theory]
+    [InlineData(ApiResult.Ok,"ActivityNoMatch")]
+    [InlineData(ApiResult.Unreadable,"ActivityUnreadable")]
+    public async Task Empty_and_unreadable_are_distinct(string status,string key)
+    {
+        var host=TestHost.CreateHost();var proxy=new TestHostProxy(host){ReadPageHook=(_,_)=>Task.FromResult(new ApiResult(status,new LinePage([],0,null)))};
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host);
+        await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
+        Assert.Equal(DesktopText.Get(key),vm.RunsEmptyState);
+    }
+
+    [Fact]
+    public async Task Failed_effect_keeps_recorded_fields_and_search_reads_the_second_page()
+    {
+        var host=TestHost.CreateHost();var at=DateTimeOffset.Now;
+        var proxy=new TestHostProxy(host){ReadPageHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,q.After==0?new LinePage([],17,17):new LinePage([new(at,new(RunEventKind.Effect,"Upload","sample.txt","denied","Failed"))],40,null)))};
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){Search="denied"};
+        await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
+        Assert.NotEmpty(vm.Runs);Assert.All(vm.Runs,row=>{Assert.Equal("sample.txt",row.Title);Assert.Equal("Could not upload file to Dropbox",row.Subtitle);Assert.Equal(at.LocalDateTime.ToString("G"),row.ExactTime);Assert.Equal("denied",row.DetailText);Assert.False(row.IsCompletedEffect);Assert.Equal(at,row.Line.At);Assert.Contains(row.DetailFields,f=>f.Label==DesktopText.Get("ActivitySequence") && f.Value==row.Line.Sequence.ToString());Assert.Equal(TestHost.DesignPairId,row.Line.Pair);});
+    }
+    [Theory]
+    [InlineData(false,RunHistory.Unexpected)]
+    [InlineData(true,RunHistory.Running)]
+    public void Unpaired_start_uses_log_liveness_and_end_replaces_only_its_kind(bool current,string outcome)
+    {
+        var at=DateTimeOffset.Now;var projection=new ActivityHistory(new("p","Pair A",false),current);
+        var run=new RunHistory(RunHistory.AutoSync,global::SyncShark.Core.Contracts.LogLine.Automatic,at,RunHistory.Running);
+        var rows=new List<RunLineRowViewModel>();
+        void Add(RunHistory boundary){var row=projection.Project(new(rows.Count,"p","log",at,RunEvent.Parse(boundary.Line())),"Runs",r=>rows.Remove(r));rows.Add(row!);}
+        Add(run);Add(run with {Kind=RunHistory.Repair});Assert.All(rows,r=>{ Assert.Equal(outcome,r.Run!.Outcome); Assert.Contains(DesktopText.Get(current?"RunOutcomeRunning":"RunUnexpected"),r.Subtitle); });
+        Add(run with {Kind=RunHistory.Repair,Outcome=RunHistory.Completed});Assert.Equal(2,rows.Count);Assert.Equal(RunHistory.Completed,rows[1].Run!.Outcome);
+        Assert.Equal(current,run.InWindow(at,at.AddDays(1),at.AddDays(2),current));
+        Assert.True((run with {Outcome=RunHistory.Completed}).InWindow(at.AddDays(2),at.AddDays(1),at.AddDays(2),false));
+        Assert.Null(projection.Project(new(1,"stage"),"AllActivity",_=>{}));
+    }
+}

@@ -1,0 +1,71 @@
+using System.IO;
+using Massdex.SyncShark.Desktop.Host.Fake;
+using Massdex.SyncShark.Desktop.Services;
+using Massdex.SyncShark.Desktop.Tests.TestSupport;
+using Massdex.SyncShark.Desktop.ViewModels;
+using Massdex.SyncShark.Desktop.ViewModels.Runs;
+using SyncShark.Cli.Shared;
+
+namespace Massdex.SyncShark.Desktop.Tests;
+
+public sealed class ExplorerMenuTests
+{
+    [Fact]
+    public async Task Both_commands_use_current_deepest_pair_and_keep_the_first_tie()
+    {
+        var temp=Directory.CreateTempSubdirectory();
+        try {
+            var inner=temp.CreateSubdirectory("inner"); var folder=inner.CreateSubdirectory("sub");
+            var file=Path.Combine(folder.FullName,"A #&%.txt"); File.WriteAllText(file,"");
+            var host=TestHost.CreateHost();var status=await TestHost.ReadStatusAsync(host);
+            PairInfo[] pairs=[TestHost.Pair("outer","Outer",temp.FullName,"/","a"),TestHost.Pair("first","First",inner.FullName,"/Nested Root","a"),TestHost.Pair("second","Second",inner.FullName,"/Wrong","a")];
+            var proxy=new TestHostProxy(host){StatusHook=_=>Task.FromResult<StatusRead>((status.Reply,status.Host,pairs))};
+            var external=new RecordingExternalActions();using var shell=new ShellViewModel(proxy,new SynchronousDispatcher(),new RecordingDialogService(),external,new ReleasedCommandHost(pairs));
+            async Task Click(string id,string path,bool forwarded=false) {
+                var request=ExplorerRequest.Parse([ExplorerHandlers.Argument,id,path])!;
+                await ExplorerMenu.Dispatch(forwarded?ExplorerRequest.Deserialize(request.Serialize()):request,shell);
+            }
+            foreach(var warm in new[]{false,true}) {
+                var page=shell.CurrentViewModel;
+                await Click("web",temp.FullName,warm);Assert.Equal(DropboxFolderLink.Home,external.OpenedDropboxFolders.Last());
+                await Click("web",folder.FullName,warm);Assert.EndsWith("/Nested%20Root/sub",external.OpenedDropboxFolders.Last());
+                await Click("web",file,warm);Assert.EndsWith("/Nested%20Root/sub?preview=A%20%23%26%25.txt",external.OpenedDropboxFolders.Last());Assert.Same(page,shell.CurrentViewModel);
+                await Click("open",inner.FullName,warm);Assert.Same(shell.PairsPage,shell.CurrentViewModel);Assert.Equal("first",shell.PairsPage.Selected?.Definition.Id);
+                await Click("open",file,warm);Assert.Same(shell.Runs,shell.CurrentViewModel);Assert.Equal("first",shell.Runs.SelectedPair?.PairId);
+            }
+            await Assert.ThrowsAsync<InvalidDataException>(()=>Click("open",temp.Parent!.FullName));
+            await Assert.ThrowsAsync<InvalidDataException>(()=>Click("bogus",file));
+            proxy.StatusHook=_=>Task.FromResult<StatusRead>((new(ApiResult.Unavailable),null,[]));
+            var count=external.OpenedDropboxFolders.Count;await Assert.ThrowsAsync<InvalidOperationException>(()=>Click("web",file));Assert.True(shell.ShowConnectionPanel);Assert.Equal(count,external.OpenedDropboxFolders.Count);
+        } finally { temp.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(false,3,30)]
+    [InlineData(true,40,45)]
+    public async Task History_uses_retention_and_destination_not_detail(bool folder,int age,int retention)
+    {
+        var host=TestHost.CreateHost();var date=DateTimeOffset.Now.AddDays(-age);
+        LogLineInfo Move(string path,string from)=>new(date,new(RunEventKind.Effect,"Move",path,from,"ok"));
+        var older=new LogLineInfo(date.AddDays(-retention),new(RunEventKind.Effect,"Move","dir/file","","ok"));
+        var lines=new[]{older,Move("dir/file","other/file"),Move("dir2/file","dir/file"),Move("other/file","dir/file")};
+        var proxy=new TestHostProxy(host){ReadPageHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,q.After==0?new LinePage([],1,1):new LinePage(lines,lines.Length+1,null)))};
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){RetentionDays=retention};
+        await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,true,TestHost.DesignPairId,(folder?"dir":"dir/file",folder));
+        Assert.NotEmpty(vm.Runs);Assert.All(vm.Runs,r=>Assert.Equal("dir/file",r.Line.Event.Path));
+        Assert.True(vm.Older.CanExecute(null));await vm.Older.ExecuteAsync();Assert.Contains(vm.Runs,r=>r.Line.At==older.At);
+        vm.Search="";await vm.Retry.ExecuteAsync();Assert.Contains(vm.Runs,r=>r.Line.Event.Path=="other/file");
+    }
+
+    [Fact]
+    public async Task Warm_launches_accept_distinct_paths_and_plain_raise()
+    {
+        var names=InstanceName.ForUser(Guid.NewGuid().ToString("N"));var accepted=new System.Collections.Concurrent.ConcurrentQueue<ExplorerRequest?>();
+        using var owner=new SingleInstance(null,accepted.Enqueue,names);Assert.True(owner.IsFirstInstance);
+        foreach(var request in new ExplorerRequest?[]{new("open",@"C:\Pair\A"),new("web",@"C:\Pair\B"),null}) {
+            using var client=new SingleInstance(request,_=>throw new InvalidOperationException(),names);Assert.False(client.IsFirstInstance);
+            await client.Forward(request);
+        }
+        Assert.Equal(new string?[]{@"C:\Pair\A",@"C:\Pair\B",null},accepted.Select(x=>x?.Path));
+    }
+}
