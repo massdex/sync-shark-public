@@ -1,0 +1,56 @@
+<UserControl x:Class="Massdex.SyncShark.Desktop.Views.FolderPairs.AddPairForm" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:text="clr-namespace:Massdex.SyncShark.Desktop.Text">
+<Border Style="{StaticResource Card}" Margin="0">
+    <Grid Margin="20">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+
+      <StackPanel Grid.Row="0" Margin="0,0,0,14">
+        <TextBlock Text="{text:Text Key=AddPairTitle}" FontSize="20" FontWeight="SemiBold" />
+        <TextBlock Text="{text:Text Key=AddPairIntro}" Style="{StaticResource Caption}"
+                   Margin="0,2,0,0" />
+      </StackPanel>
+
+      <StackPanel Grid.Row="1">
+        <TextBlock Text="{text:Text Key=Name}" Style="{StaticResource SubTitle}" />
+        <TextBox Text="{Binding NameText, UpdateSourceTrigger=PropertyChanged}" />
+
+        <TextBlock Text="{text:Text Key=FolderOnPc}" Style="{StaticResource SubTitle}" Margin="0,8,0,0" />
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <TextBox Grid.Column="0" Text="{Binding LocalRoot, UpdateSourceTrigger=PropertyChanged}" />
+          <Button Grid.Column="1" Content="{text:Text Key=Browse}" Margin="8,3,0,3" Command="{Binding BrowseLocalCommand}" />
+        </Grid>
+
+        <TextBlock Text="{text:Text Key=DropboxFolder}" Style="{StaticResource SubTitle}" Margin="0,8,0,0" />
+        <TextBox Text="{Binding DropboxPath, UpdateSourceTrigger=PropertyChanged}" />
+
+        <TextBlock Text="{text:Text Key=Account}" Style="{StaticResource SubTitle}" Margin="0,8,0,0" />
+        <ComboBox ItemsSource="{Binding AccountOptions}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding SelectedAccount}"
+                  Visibility="{Binding HasAccounts, Converter={StaticResource BooleanToVisibilityConverter}}" />
+        <Button Content="{text:Text Key=ConnectAction}" Command="{Binding ConnectAccount}" />
+        <TextBlock Text="{Binding AccountsError}" Style="{StaticResource ErrorText}"
+                   Visibility="{Binding HasAccountsError, Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+        <TextBlock Text="{text:Text Key=FirstSync}" Style="{StaticResource SubTitle}" Margin="0,8,0,0" />
+        <ComboBox ItemsSource="{Binding FirstSyncOptions}" DisplayMemberPath="Text"
+                  SelectedItem="{Binding SelectedFirstSync}" />
+
+        <TextBlock Text="{Binding ErrorMessage}" Style="{StaticResource ErrorText}" Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+        <TextBlock Text="{Binding RefusalMessage}" Style="{StaticResource ErrorText}" Margin="0,8,0,0"
+                   Visibility="{Binding HasRefusal, Converter={StaticResource BooleanToVisibilityConverter}}" />
+      </StackPanel>
+
+      <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+        <Button Content="{text:Text Key=Cancel}" Command="{Binding CancelCommand}" Margin="0,0,8,0" />
+        <Button Content="{text:Text Key=CreatePair}" Style="{StaticResource PrimaryButton}" IsDefault="True"
+                Command="{Binding CreateCommand}" />
+      </StackPanel>
+    </Grid>
+  </Border>
+</UserControl>
