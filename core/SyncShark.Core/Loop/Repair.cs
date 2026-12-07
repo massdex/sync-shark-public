@@ -1,0 +1,140 @@
+using static System.Globalization.CultureInfo;
+using System.Diagnostics;
+using SyncShark.Core.LocalFeed;
+using SyncShark.Core.Store;
+
+namespace SyncShark.Core.Loop;
+
+public sealed class Repair
+{
+    private Repair() { }
+    private readonly Stopwatch walk = new(), list = new();
+    private long localRows, remoteRows;
+    private JournalPosition start = new(0, 0);
+    private string cursor = "";
+
+    // Both enumerations must finish in this repair session before either completeness flag can authorize marking missing rows.
+    public static async Task<RepairResult> RunAsync(PairDef pair, PathScope scope, VolumeFeed volume, IObservedStore store,
+        IRemoteReader reader, bool firstSync, string? rangeKey, ILog log, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null, bool requested = false)
+    {
+        var scan = new Repair();
+        var range = rangeKey ?? "";
+        int marked = 0;
+        bool local = false, remote = false;
+        var merge = new Stopwatch();
+        log.Line(LogLine.Of("Stage", nameof(TextKey.StageRepair), range, requested ? LogLine.Requested : LogLine.Automatic, LogLine.InProgressOutcome));
+        try
+        {
+            await using var session = await store.OpenRepairAsync(pair.Id, firstSync, rangeKey, ct);
+            using var scans = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            ct = scans.Token;
+            var localScan = Task.Run(() => scan.Walk(pair, scope, volume, rangeKey, session, scans, owned, reconcile), ct);
+            var remoteScan = scan.List(pair, scope, reader, range, firstSync, session, scans, log);
+            await Task.WhenAll(localScan, remoteScan);
+            local = await localScan;
+            remote = await remoteScan;
+            if (owned && local) local = CloudFiles.Binding(pair.LocalRoot, pair.Id) == true;
+            var slot=PairActivitySlot.Current.Value; if(slot!=null) lock(slot) slot.Phase=new(PairActivityKind.Compare);
+            merge.Start(); marked = await session.MergeAsync(local, remote, ct); merge.Stop();
+            return new(local, remote, marked, scan.start, scan.cursor);
+        }
+        catch { local = remote = false; throw; }
+        finally
+        {
+            log.Line(LogLine.Of("Stage", nameof(TextKey.StageRepair), range, Text.Get(TextKey.RepairStageDetail,
+                (TextArg.Count, marked.ToString(InvariantCulture)),
+                (TextArg.Local, (local ? 1 : 0).ToString(InvariantCulture)),
+                (TextArg.Dropbox, (remote ? 1 : 0).ToString(InvariantCulture)),
+                (TextArg.Started, scan.walk.ElapsedMilliseconds.ToString(InvariantCulture)),
+                (TextArg.SourceCount, scan.localRows.ToString(InvariantCulture)),
+                (TextArg.Finished, scan.list.ElapsedMilliseconds.ToString(InvariantCulture)),
+                (TextArg.Total, scan.remoteRows.ToString(InvariantCulture)),
+                (TextArg.Elapsed, merge.ElapsedMilliseconds.ToString(InvariantCulture))), LogLine.EndedOutcome));
+        }
+    }
+
+    private async Task<bool> Walk(PairDef pair, PathScope scope, VolumeFeed volume, string? rangeKey, IRepairSession session,
+        CancellationTokenSource scans, bool owned, Action<string,long,bool>? reconcile)
+    {
+        var ct = scans.Token; var slot=PairActivitySlot.Current.Value; if(slot!=null) lock(slot) slot.LocalReadToken++;
+        walk.Start();
+        try
+        {
+            start = volume.Head();
+            if (rangeKey is {Length: > 0})
+            {
+                var root = LocalWalk.ReadRangeRoot(pair.LocalRoot, pair.Roots!, rangeKey, owned, scope, reconcile);
+                if (root?.Facts != null) { await session.AddLocalAsync([root], ct); localRows++; }
+                if (root?.Facts is not {IsFolder:true, Size:>=0}) return true;
+            }
+            await foreach (var batch in LocalWalk.WalkAsync(pair.LocalRoot, pair.Roots!, scope, rangeKey, ct, nominate:owned, reconcile:reconcile))
+            {
+                await session.AddLocalAsync(batch.Seen, ct);
+                foreach (var (key, folder) in batch.Unread) await session.AddUnreadAsync(key, folder, ct);
+                localRows += batch.Seen.Count + batch.Unread.Count;
+            }
+            return true;
+        }
+        catch (InsufficientSpaceException) { scans.Cancel(); throw; }
+        catch (Exception e) when (!ct.IsCancellationRequested && e is not NotImplementedException)
+        { return false; }
+        finally { walk.Stop(); if(slot!=null) lock(slot) slot.LocalReadToken--; }
+    }
+
+    // Stage each page before accepting its cursor; an incomplete listing must not mark missing remote rows.
+    private async Task<bool> List(PairDef pair, PathScope scope, IRemoteReader reader, string range, bool firstSync,
+        IRepairSession session, CancellationTokenSource scans, ILog log)
+    {
+        var ct = scans.Token; var slot=PairActivitySlot.Current.Value; if(slot!=null) lock(slot) slot.RemoteReadToken++;
+        list.Start();
+        try
+        {
+            var (rootId, rootNs) = await reader.RootIdAsync(pair.RemoteRoot, ct);
+            if (pair.Roots is {} saved && (saved.RemoteRootId != rootId || saved.RemoteNamespaceId != rootNs))
+                throw new RemoteReadStoppedException(TextKey.FailRootChanged, Text.Get(TextKey.FailRootChanged));
+            var path = PathNames.RootedDropboxPath(pair.RemoteRoot, range);
+            if (range.Length != 0)
+            {
+                var root = await reader.ReadOneAsync(path, ct);
+                remoteRows += await Stage([root], pair, scope, session, firstSync, ct);
+                if (root.Facts is not {IsFolder:true, Size:>=0}) return true;
+            }
+            bool terminal = false;
+            var stamp = Stopwatch.GetTimestamp();
+            await foreach (var page in reader.ListAsync(path, firstSync, ct))
+            {
+                remoteRows += await Stage(page.Entries, pair, scope, session, firstSync, ct);
+                log.Line(LogLine.Of("Stage", nameof(TextKey.StageDropboxPages), range, Text.Get(TextKey.DropboxPageStageDetail,
+                    (TextArg.Elapsed, Stopwatch.GetElapsedTime(stamp).TotalMilliseconds.ToString("F0", InvariantCulture)),
+                    (TextArg.Count, page.Entries.Count.ToString(InvariantCulture))), LogLine.EndedOutcome));
+                terminal = !page.HasMore;
+                if (terminal) cursor = page.Cursor;
+                stamp = Stopwatch.GetTimestamp();
+            }
+            return terminal;
+        }
+        catch (InsufficientSpaceException) { scans.Cancel(); throw; }
+        catch (Exception e) when (!ct.IsCancellationRequested && e is not NotImplementedException)
+        {
+            log.Line(LogLine.Of("Failed", nameof(TextKey.ReadDropboxFailed), range, string.Concat(e.GetType().Name, ": ", e.Message), ""));
+            if (e is RemoteReadStoppedException) throw;
+            return false;
+        }
+        finally { list.Stop(); if(slot!=null) lock(slot) slot.RemoteReadToken--; }
+    }
+
+    private static async Task<int> Stage(IReadOnlyList<RemoteSeen> entries, PairDef pair, PathScope scope,
+        IRepairSession session, bool firstSync, CancellationToken ct)
+    {
+        var rows = new List<RemoteSeen>(entries.Count);
+        foreach (var entry in entries)
+        {
+            if (PathNames.RelativeUnderDropboxRoot(PathNames.TrimDropboxRoot(pair.RemoteRoot), entry.Path) is not {} rel ||
+                StageNames.IsStage(PathNames.Name(rel)) || scope.Excludes(null, rel, entry.Facts?.IsFolder)) continue;
+            rows.Add(entry with {Path = PathNames.NormalizeInventoryPath(rel)});
+        }
+        await session.AddRemoteAsync(rows, ct);
+        if (firstSync) await session.AddDeletedNamesAsync(rows.Where(e => e.Facts == null).Select(e => PathNames.Key(e.Path)).ToArray(), ct);
+        return rows.Count;
+    }
+}
