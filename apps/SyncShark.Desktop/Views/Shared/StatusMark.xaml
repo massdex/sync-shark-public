@@ -1,0 +1,18 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:core="clr-namespace:SyncShark.Core.Contracts;assembly=SyncShark.Core" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:s="clr-namespace:Massdex.SyncShark.Desktop.Services">
+  <DataTemplate x:Key="StatusMark"><Viewbox><Canvas Width="100" Height="100" Tag="{DynamicResource StatusIconStyle}" x:Name="Mark">
+    <Path x:Name="Fin" Fill="{DynamicResource FinishedBrush}" Data="{Binding Source={x:Static core:BrandMark.FinPath},Mode=OneTime}"/>
+    <Path Fill="{DynamicResource DropboxCloud}" Data="M13 85C39 73 63 76 88 85C62 83 42 91 13 91Z"/>
+    <Border x:Name="Corner" Canvas.Left="62" Canvas.Top="62" Width="36" Height="36" CornerRadius="18" Background="{DynamicResource Surface}"><g:CommandGlyph x:Name="Symbol" Width="28" Height="28" IconName="check" Foreground="{DynamicResource Ink}"/></Border>
+  </Canvas></Viewbox><DataTemplate.Triggers>
+    <DataTrigger Binding="{Binding}" Value="{x:Static s:TrayState.Working}"><Setter TargetName="Fin" Property="Fill" Value="{DynamicResource RunningBrush}"/><Setter TargetName="Symbol" Property="IconName" Value="sync"/></DataTrigger>
+    <DataTrigger Binding="{Binding}" Value="{x:Static s:TrayState.Starting}"><Setter TargetName="Fin" Property="Fill" Value="{DynamicResource RunningBrush}"/><Setter TargetName="Symbol" Property="IconName" Value="sync"/></DataTrigger>
+    <DataTrigger Binding="{Binding}" Value="{x:Static s:TrayState.Paused}"><Setter TargetName="Fin" Property="Fill" Value="{DynamicResource PausedBrush}"/><Setter TargetName="Symbol" Property="IconName" Value="pause"/></DataTrigger>
+    <DataTrigger Binding="{Binding}" Value="{x:Static s:TrayState.Waiting}"><Setter TargetName="Fin" Property="Fill" Value="{DynamicResource PausedBrush}"/><Setter TargetName="Symbol" Property="IconName" Value="pause"/></DataTrigger>
+    <DataTrigger Binding="{Binding}" Value="{x:Static s:TrayState.NeedsAttention}"><Setter TargetName="Fin" Property="Fill" Value="{DynamicResource AttentionBrush}"/><Setter TargetName="Symbol" Property="IconName" Value="attention"/></DataTrigger>
+    <DataTrigger Binding="{Binding}" Value="{x:Static s:TrayState.Refused}"><Setter TargetName="Fin" Property="Fill" Value="{DynamicResource AttentionBrush}"/><Setter TargetName="Symbol" Property="IconName" Value="attention"/></DataTrigger>
+    <DataTrigger Binding="{Binding}" Value="{x:Static s:TrayState.Unreachable}"><Setter TargetName="Fin" Property="Fill" Value="{DynamicResource AttentionBrush}"/><Setter TargetName="Symbol" Property="IconName" Value="attention"/></DataTrigger>
+    <DataTrigger Binding="{Binding}" Value="{x:Static s:TrayState.Off}"><Setter TargetName="Fin" Property="Fill" Value="{DynamicResource MutedInkBrush}"/><Setter TargetName="Symbol" Property="IconName" Value="info"/></DataTrigger>
+    <Trigger SourceName="Mark" Property="Tag" Value="{x:Static s:StatusIconStyle.Symbol}"><Setter TargetName="Fin" Property="Fill" Value="{DynamicResource FocusBrush}"/></Trigger>
+    <Trigger SourceName="Mark" Property="Tag" Value="{x:Static s:StatusIconStyle.Colour}"><Setter TargetName="Corner" Property="Visibility" Value="Collapsed"/></Trigger>
+  </DataTemplate.Triggers></DataTemplate>
+</ResourceDictionary>
