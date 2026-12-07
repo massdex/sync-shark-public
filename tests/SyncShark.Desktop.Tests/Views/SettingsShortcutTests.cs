@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Windows;
 using Massdex.SyncShark.Desktop.Services;
+using ThemeMode = Massdex.SyncShark.Desktop.Services.ThemeMode;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels;
 using Massdex.SyncShark.Desktop.ViewModels.Settings;

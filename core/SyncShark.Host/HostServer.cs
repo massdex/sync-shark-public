@@ -121,7 +121,7 @@ public sealed class HostServer : IDisposable
         }
     }
     private static async Task<bool> WatchEarlyInput(Stream pipe,CancellationTokenSource stop) {
-        try { await pipe.ReadAsync(new byte[1],stop.Token); }
+        try { await pipe.ReadAtLeastAsync(new byte[1],1,throwOnEndOfStream:false,stop.Token); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return false; }
         catch (IOException) { }
         await stop.CancelAsync(); return true;
