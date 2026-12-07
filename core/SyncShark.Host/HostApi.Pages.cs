@@ -1,0 +1,73 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Core.Act;
+
+namespace SyncShark.Host;
+
+internal sealed partial class HostApi
+{
+    private static async Task<ApiResult> Page<T>(IAsyncEnumerable<(string Key,T Row)> source,CancellationToken ct) {
+        var items = new List<T>(); var bytes = ApiWire.Frame(PipeFrame.Result,new ApiResult(ApiResult.Ok,new Page<T>([],null))).Length - sizeof(byte);
+        string? last = null;
+        await foreach (var (key,row) in source.WithCancellation(ct)) {
+            int size = JsonSerializer.SerializeToUtf8Bytes(row,ApiWire.Json).Length + (items.Any() ? ",".Length : string.Empty.Length);
+            if (bytes+size+JsonSerializer.SerializeToUtf8Bytes(key).Length-"null".Length > PipeFrame.MaximumPayload)
+                return last == null ? new(ApiResult.Unrepresentable) : new(ApiResult.Ok,new Page<T>(items,last));
+            items.Add(row); bytes += size; last = key;
+        }
+        return new(ApiResult.Ok,new Page<T>(items,null));
+    }
+    private async Task<PairInfo> Info(PairDef pair,bool definitionOnly,CancellationToken ct) {
+        var phase = host.Progress(pair.Id)?.Phase.ToString();
+        if (definitionOnly) return new(pair,phase != null,phase,null,null);
+        long notices = 0;
+        await foreach (var _ in host.Store!.Pairs.NoticesAsync(pair.Id,ct)) notices++;
+        var history = await host.History(pair.Id,ct);
+        var log = host.CurrentLog(pair.Id);
+        return new(pair,phase != null,phase,notices,history.Success,log?.Snapshot.Full,history.Latest,history.Complete,
+            pair.LastError is {} error ? Render.Reason(pair,error) : null,log?.Id);
+    }
+    private async IAsyncEnumerable<(string,PairInfo)> Pairs(PageFrom input,[EnumeratorCancellation] CancellationToken ct) {
+        if (host.Store is not {} store) yield break;
+        await foreach (var pair in store.Pairs.After(input.After ?? "",ct)) yield return (pair.Id,await Info(pair,input.DefinitionOnly,ct));
+    }
+    private async Task<ApiResult> ListItems(ItemList input,CancellationToken ct) {
+        var pair = await Pair(input.Pair,ct);
+        if (input.View == ItemList.OnlineOnly && !Host.BoundIfAvailable(pair)) return new(ApiResult.NotBound);
+        return await Page(Items(pair,input,ct),ct);
+    }
+    private async IAsyncEnumerable<(string,ItemInfo)> Items(PairDef pair,ItemList input,[EnumeratorCancellation] CancellationToken ct) {
+        var store = host.Store!;
+        if (input.View == ItemList.FolderKept) {
+            var path = PathNames.NormalizeCommandPath(input.Path ?? throw new ArgumentException(nameof(input.Path)));
+            var root = PathNames.Key(path);
+            if (new PathScope(pair,new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType).CoversKey(Side.Local,root)) throw new KeyNotFoundException();
+            if (store.Pairs.Find(pair.Id,root)?.LastError?.Split('\t')[0] != nameof(TextKey.InfoFolderKept)) throw new KeyNotFoundException();
+            if (input.After == null || input.After.StartsWith("0:",StringComparison.Ordinal))
+                await foreach (var row in store.Observed.SubtreeAsync(pair.Id,root,ct,input.After?["0:".Length..] ?? root))
+                    if (row.Local != null || row.Remote != null) yield return ("0:"+row.Key,new(row.Path));
+            var rules = pair.Rules.Exclusions;
+            var start = input.After?.StartsWith("1:",StringComparison.Ordinal) == true ? int.Parse(input.After.AsSpan("1:".Length),System.Globalization.CultureInfo.InvariantCulture) : 0;
+            if (start < 0) throw new ArgumentOutOfRangeException(nameof(input.After));
+            for (int i = start; i < rules.Count; i++) {
+                var e = rules[i];
+                if (PathNames.IsSelfOrUnderKey(PathNames.Key(e.Path),root)) yield return (FormattableString.Invariant($"1:{i+1}"),new(e.Path,Side:e.Side.ToString()));
+            }
+            yield break;
+        }
+        if (input.Path != null) throw new ArgumentException(nameof(input.Path));
+        if (input.View == ItemList.OnlineOnly) {
+            await foreach (var row in store.Observed.OnlineOnlyListAsync(pair.Id,ct,input.After ?? "")) if (Render.Residency(pair,row) is {} state)
+                yield return (row.Key,new(state.Path,Residency:state.State.ToString(),LastObserved:state.Stale));
+            yield break;
+        }
+        var hidden = input.View switch { ItemList.Notices => false, ItemList.Ignored => true, _ => throw new ArgumentException(nameof(input.View)) };
+        await foreach (var n in store.Pairs.NoticesAsync(pair.Id,ct,hidden,input.After)) {
+            var version = !hidden && RecycleRefusal.BoundHash(pair,n.Item,n.Argument) != null ? n.Argument : null;
+            yield return (n.Path == null ? "" : PathNames.Key(n.Path),new(n.Path,n.Error,Render.Reason(n,pair),n.Tries,n.NextTryMs,
+                n.Path == null ? [] : hidden ? ["restore"] : version == null ? ["retry","ignore"] : ["retry","ignore","deleteRefusedVersion"],version));
+        }
+    }
+}
