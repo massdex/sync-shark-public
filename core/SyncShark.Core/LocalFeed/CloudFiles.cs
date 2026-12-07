@@ -139,7 +139,7 @@ public static partial class CloudFiles
             if (pair is null) { manager.String(UnregisterSlot, id); return; }
             using var name = HString(InfoClass);
             Check(RoActivateInstance(name.Ptr, out var obj)); using var instance = new Ref(obj);
-            var iid = InfoIid; Check(Marshal.QueryInterface(obj, ref iid, out var ptr)); using var info = new Ref(ptr);
+            var iid = InfoIid; Check(Marshal.QueryInterface(obj, in iid, out var ptr)); using var info = new Ref(ptr);
             Check(SHCreateItemFromParsingName(pair.LocalRoot, 0, ShellItemIid, out var item)); using var shell = new Ref(item);
             const int BindToHandler = 3, CreateFromByteArray = 9; // IShellItem; ICryptographicBufferStatics
             Check(shell.Slot<BindStorage>(BindToHandler)(item, 0, StorageItemHandler, FolderIid, out var folder)); using var path = new Ref(folder);
