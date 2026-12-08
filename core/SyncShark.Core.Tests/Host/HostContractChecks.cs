@@ -94,8 +94,10 @@ internal static class HostContractChecks
         Check.Require((await f.Call(2, "pairs", "account", "--pair", done.Id, "--account", "other", "--path", "/Nowhere")).Contains(Text.Get(TextKey.PairAccountLocked, (TextArg.Pair, done.Id))),
             "A locked pair's move did work before it was refused");
         // An unpaused pair whose account was disconnected has no loop; moving it to a connected account starts one.
-        var running = await f.Add("Running"); f.Cloud.User.CreateFolder("/Moved");
-        await f.Host.DetachAccount(await f.Host.List(default), "account"); Check.Require(f.Host.Progress(running.Id) == null, "A disconnected account's pair kept its loop");
+        // It is unpaused only after the disconnect, so no run completes (and locks) its first sync before the move.
+        var running = await f.AddPaused("Running"); f.Cloud.User.CreateFolder("/Moved");
+        await f.Host.DetachAccount(await f.Host.List(default), "account"); await f.Host.Store.Pairs.SetPausedAsync([running.Id], false, default);
+        Check.Require(f.Host.Progress(running.Id) == null && !f.Host.Store.Pairs.Find(running.Id)!.Rules.FirstSynced, "A disconnected account's pair kept its loop or completed its first sync");
         await f.Call(0, "pairs", "account", "--pair", running.Id, "--account", "other", "--path", "/Moved");
         Check.Require(f.Host.Progress(running.Id) != null, "A moved unpaused pair was left with no loop");
     }
@@ -183,5 +185,6 @@ internal static class HostContractChecks
         var status = await refused.Call(0, "status");
         Check.Require(status.Contains(Text.Get(TextKey.UnsupportedStoreVersion, (TextArg.Value, "99"))) && await refused.Call(1, "pairs", "list") == status, "Failed store open must serve only the refusal");
         await refused.Call(0, "host", "stop"); Check.Require(refused.Stopping, "Failed store open must allow stop");
+        await HostContractChecks.AccountChange(); await HostContractChecks.PcFolderWithoutPair(); await HostContractChecks.AddKeepsIgnores();
     }
 }

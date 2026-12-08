@@ -83,9 +83,6 @@ internal static class CheckRegistry
         new(nameof(Host.AccountFactsChecks), Host.AccountFactsChecks.Run),
         new(nameof(Host.IgnoreRuleDeltaChecks), Host.IgnoreRuleDeltaChecks.Run),
         new(nameof(Host.HostContractChecks), Host.HostContractChecks.Run),
-        new(nameof(Host.HostContractChecks.AccountChange), Host.HostContractChecks.AccountChange),
-        new(nameof(Host.HostContractChecks.PcFolderWithoutPair), Host.HostContractChecks.PcFolderWithoutPair),
-        new(nameof(Host.HostContractChecks.AddKeepsIgnores), Host.HostContractChecks.AddKeepsIgnores),
         new(nameof(Host.ActivityStatusChecks), Host.ActivityStatusChecks.Run),
         new(nameof(Host.PairActivityContractChecks), Host.PairActivityContractChecks.Run)
     ];
