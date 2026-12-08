@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows.Data;
-using Massdex.SyncShark.Desktop.ViewModels.Notices;
 using Massdex.SyncShark.Desktop.ViewModels.Runs;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Host.Contracts;
@@ -38,7 +37,6 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     {
         HasFixtureData=fixture;
         feedReads = new(dispatcher);
-        NoticeActions = released == null ? null : new NoticesViewModel(released, new WpfDialogService());
         openPairById = openPair;
         ToggleNotices = Command(() => { ShowingNotices = !ShowingNotices; RefreshFeed(); });
         Choices = new(() => { OnPropertyChanged(nameof(FilterActive)); ApplyFilter(); });
@@ -49,19 +47,18 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         Activity.GroupDescriptions.Add(new PropertyGroupDescription(nameof(RunLineRowViewModel.Day)));
         Activity.SortDescriptions.Add(new SortDescription(nameof(RunLineRowViewModel.At), ListSortDirection.Descending));
 
-        CurrentNotices = CollectionViewSource.GetDefaultView(notices);
-        CurrentNotices.Filter = value => value is NoticeRow row && Matches(row.Target.PairId,row.PairName,row.Target.Item.Path,row.Target.Item.Text);
         _host = host;
         _dispatcher = dispatcher;
         _released = released;
         Pairs = [];
         NeedsAttention = [];
+        CurrentNotices = new ListCollectionView(Pairs);
+        CurrentNotices.Filter = value => value is TrayPairItem pair && pair.OpenNoticeCount != 0 && Matches(pair.PairId,pair.Name);
         PauseResumeCommand = Bind(PauseResume, _ => CanAct);
         SyncAllCommand = Command(async () => { if (resolveDraft==null || await resolveDraft()) LastOutcome = await SyncAllCoordinator.RepairEnabledPairs(_released!); }, () => CanAct);
         OpenSyncSharkCommand = Command(openMain);
         OpenRunsCommand = Command(openRuns);
         QuitCommand = Command(async () => { if(resolveDraft==null || await resolveDraft()) quit(); });
-        OpenPairCommand = Command<TrayPairItem>(pair => openPair(pair.PairId));
         SyncNowPair = Bind(async value => { if (value is TrayPairItem pair && (resolveDraft==null || await resolveDraft())) RecordOutcome(await SyncAllCoordinator.Repair(_released!,pair.PairId,pair.Name)); }, value => value is TrayPairItem && CanAct);
         foreach (var changing in new[] { SyncNowPair, PauseResumeCommand, SyncAllCommand })
             changing.CanExecuteChanged += (_, _) => UpdateCanAct();
@@ -71,7 +68,6 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     private readonly Action<string> openPairById;
     private readonly FreshnessGate feedReads;
     private readonly ObservableCollection<RunLineRowViewModel> history = [];
-    private readonly ObservableCollection<NoticeRow> notices = [];
     private bool reading;
     public bool Reading { get => reading; private set => SetProperty(ref reading,value); }
     private bool feedOpen, showingNotices;
@@ -80,7 +76,6 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     private string? feedError;
     public ICollectionView Activity { get; }
     public ICollectionView CurrentNotices { get; }
-    public NoticesViewModel? NoticeActions { get; }
     public AsyncRelayCommand ToggleNotices { get; }
     public AsyncRelayCommand ClearFilters { get; }
     public AsyncRelayCommand RetryFeed { get; }
@@ -98,7 +93,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     public IReadOnlyList<PairOption> PairOptions { get; private set; } = [];
     private bool InPeriod(RunLine line) => line.At?.LocalDateTime.Date >= PeriodStart;
     private DateTime PeriodStart => DateTime.Today.AddDays(1 - ActivityFilter.Days(Period));
-    private void ApplyFilter() { if (feedOpen && !ShowingNotices) RefreshFeed(); else CurrentNotices.Refresh(); }
+    private void ApplyFilter() { CurrentNotices.Refresh(); if (feedOpen && !ShowingNotices) RefreshFeed(); }
     private bool Matches(string id,params string?[] words) => (string.IsNullOrEmpty(SelectedPair?.PairId) || SelectedPair.PairId == id) &&
         (Search.Length == 0 || words.Any(w => w?.Contains(Search,StringComparison.OrdinalIgnoreCase) == true));
 
@@ -111,35 +106,28 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     {
         var generation = feedReads.Advance();
         if (_host is LiveHost live) live.Follow(live.Activity,null);
-        appendLine=null;history.Clear(); notices.Clear(); FeedError = null;
+        appendLine=null;history.Clear(); FeedError = null;
         Reading=false;
         if (!feedOpen || IsUpdating) return;
-        if (!_hostUsable || (ShowingNotices ? _released == null : _host == null)) FeedError = DesktopText.Get("Unavailable");
-        else { Reading=true; _ = ReadFeed(generation); }
+        if (!_hostUsable || !ShowingNotices && _host == null) FeedError = DesktopText.Get("Unavailable");
+        else if (!ShowingNotices) { Reading=true; _ = ReadFeed(generation); }
     }
 
     private async Task ReadFeed(long generation)
     {
         try
         {
-            foreach (var pair in Pairs.Where(p => ShowingNotices || string.IsNullOrEmpty(SelectedPair?.PairId) || SelectedPair.PairId == p.PairId).ToArray())
+            foreach (var pair in Pairs.Where(p => string.IsNullOrEmpty(SelectedPair?.PairId) || SelectedPair.PairId == p.PairId).ToArray())
             {
                 var openPair = Command(() => openPairById(pair.PairId));
                 string? after = null;
                 do
                 {
                     if (!feedReads.IsCurrent(generation)) return;
-                    var reply = ShowingNotices && _released != null
-                        ? await _released.Call("item.list",new ItemList(pair.PairId,ItemList.Notices,after))
-                        : await _host!.ListLogsAsync(new(pair.PairId,after),CancellationToken.None);
+                    var reply = await _host!.ListLogsAsync(new(pair.PairId,after),CancellationToken.None);
                     if (!feedReads.IsCurrent(generation)) return;
                     if (!reply.IsOk()) { FeedError = reply.Reason ?? reply.Status; break; }
-                    if (ShowingNotices && HostOutcomeText.Data<Page<ItemInfo>>(reply) is {} items)
-                    {
-                        foreach (var item in items.Items) notices.Add(new(new(pair.PairId,pair.Name,item,false),openPair,NoticeActions));
-                        after = items.Next;
-                    }
-                    else if (!ShowingNotices && HostOutcomeText.Data<Page<RunInfo>>(reply) is {} logs)
+                    if (HostOutcomeText.Data<Page<RunInfo>>(reply) is {} logs)
                     {
                         foreach (var log in logs.Items)
                         {
@@ -317,8 +305,8 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     /// <summary>Quits the Desktop; the host keeps syncing.</summary>
     public AsyncRelayCommand QuitCommand { get; }
 
-    /// <summary>Opens one pair's panel.</summary>
-    public AsyncRelayCommand OpenPairCommand { get; }
+    /// <summary>Opens the Desktop Notices page for one pair; the flyout hides when a confirmation opens, so it cannot host that page.</summary>
+    public AsyncRelayCommand? PairNoticesPage { get; internal set; }
 
     /// <summary>Shows the black starting state while the Desktop waits for the host's ready signal.</summary>
     public void SetStarting()

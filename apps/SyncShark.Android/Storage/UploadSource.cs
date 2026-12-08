@@ -9,6 +9,9 @@ namespace SyncShark.Android.Storage;
 /// <summary>Checks the open file and its directory entry before and after the shared upload reader consumes it.</summary>
 internal static class UploadSource
 {
+    // This path names the open description even after another app replaces its directory entry.
+    internal static string DescriptorPath(FileStream file) => $"/proc/self/fd/{file.SafeFileHandle.DangerousGetHandle()}";
+
     internal static LocalReadStream Open(string full, LocalFacts? expected, Action checkPath)
     {
         if (expected is not { IsFolder: false, Size: >= 0 }) throw new ChangedUnderneathException(full);
@@ -16,8 +19,7 @@ internal static class UploadSource
         var file = File.OpenRead(full);
         try
         {
-            // /proc/self/fd stats the open description, even after another app replaces its name.
-            var descriptor = $"/proc/self/fd/{file.SafeFileHandle.DangerousGetHandle()}";
+            var descriptor = DescriptorPath(file);
             var before = Stamp(descriptor);
             void Verify()
             {

@@ -83,6 +83,7 @@ public sealed class AddPairViewModelTests
         pair=pair with {Rules=pair.Rules with {Exclusions=[new("Parent")]}};
         var host=new SelectionHost(pair,"ok","ok"); var external=new RecordingExternalActions();
         var vm=new PairsViewModel(host,new RecordingDialogService {ConfirmResult=confirm},external,new(host,external));
+        await vm.SetIncluded(pair,"local","Parent/A",true);
         await vm.SetIncluded(pair,"remote","Parent/A",true);
         Assert.Empty(host.Reads); Assert.Empty(host.Batches); await vm.Save.ExecuteAsync();
         Assert.True(host.Batches[0].Preview); Assert.Equal(confirm?2:1,host.Batches.Count);
@@ -172,6 +173,19 @@ public sealed class AddPairViewModelTests
         browser.Search="";Assert.Same(root,browser.Roots.Single());Assert.True(root.Expanded);
     }
 
+    [Fact]
+    public async Task Shared_editor_browses_the_selected_account_without_an_existing_pair() {
+        var host=new ReleasedCommandHost([]); var external=new RecordingExternalActions(); var dialogs=new RecordingDialogService();
+        var page=new PairsViewModel(host,dialogs,external,new(host,external)); await page.Add.ExecuteAsync();
+        var add=Assert.IsType<AddPairViewModel>(page.Creation); Assert.False(add.HasAccounts); Assert.Null(page.Browser());
+        await add.ConnectAccount.ExecuteAsync(); Assert.True(add.HasAccounts); Assert.Same(add.Choices,page.EditorChoices);
+        using var browser=page.Browser()!; Assert.Equal(add.SelectedAccount,browser.AccountId); Assert.Equal("/",browser.Location);
+        var root=Assert.Single(browser.Roots); await root.Load.ExecuteAsync(); Assert.False(root.HasError);
+        page.ChooseRemote(browser,root); Assert.Equal("/",add.DropboxPath);
+        var folder=root.Folders.First()!; page.ChooseRemote(browser,folder); Assert.Equal("/"+folder.Name,add.DropboxPath);
+        await add.ConnectAccount.ExecuteAsync(); Assert.Empty(add.DropboxPath); page.ChooseRemote(browser,folder); Assert.Empty(add.DropboxPath);
+        Assert.Empty(host.Pairs);
+    }
     private sealed class SelectionHost(global::SyncShark.Core.Contracts.PairDef pair,string local,string remote) : Massdex.SyncShark.Desktop.Host.IStructuredHost
     {
         public ApiResult? SaveReply { get; init; }

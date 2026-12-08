@@ -18,16 +18,6 @@ public partial class PairsView : UserControl
     private async void StartRename(object sender,RoutedEventArgs e) {
         if(DataContext is PairsViewModel page && sender is MenuItem {CommandParameter:PairInfo pair} && await page.SelectAsync(pair)) page.Renaming=true;
     }
-    private void ScrollPairList(object sender,System.Windows.Input.MouseWheelEventArgs e) {
-        // Start the bubbling event above both inline TreeViews; let the list apply system wheel settings.
-        e.Handled=true;
-        ((UIElement)sender).RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(e.MouseDevice,e.Timestamp,e.Delta) { RoutedEvent=MouseWheelEvent });
-    }
-    private void BrowseDropbox(object sender,RoutedEventArgs e) {
-        if(sender is Button {DataContext:PairsViewModel page} && page.Selected is {} pair && page.Browser() is {} browser) {
-            using(browser) { var window=new DropboxFolderBrowserWindow(browser) {Owner=Window.GetWindow(this)}; if(window.ShowDialog()==true && page.Selected?.Definition.Id==pair.Definition.Id && window.Selected is {} node) page.ShowRemoteFolder(node); }
-        }
-    }
     private async void SetLive(object sender, RoutedEventArgs e) {
         if(DataContext is PairsViewModel vm && sender is CheckBox {DataContext:PairInfo pair} box) {
             await vm.Live.ExecuteAsync(pair);

@@ -28,6 +28,7 @@ public sealed class FolderChangeRow : ObservableObject
         Explanation=DesktopText.Get(info.Outcome switch { FolderStateOutcome.None=>"FolderNoChange", FolderStateOutcome.StopSync=>"FolderKeepBoth", FolderStateOutcome.RemovePc=>"FolderRecyclePc", FolderStateOutcome.RemoveDropbox=>"FolderRemoveDropbox", FolderStateOutcome.CopyToPc=>"FolderCopyDropbox", FolderStateOutcome.CopyToDropbox=>"FolderCopyPc", FolderStateOutcome.SyncAgain=>"FolderRejoin", _=>throw new InvalidDataException(HostOutcomeText.Display(new(ApiResult.Malformed))) });
         var counts=info.Files is >=0 && info.Bytes is >=0 ? DesktopText.Format("FolderCounts",info.Files,DesktopText.FormatSize((ulong)info.Bytes.Value)) : null;
         Counts=counts==null || info.Counts==FolderStateOutcome.NotKnown ? DesktopText.Get("FolderUnknown") : info.Counts==FolderStateOutcome.LastKnown ? DesktopText.Format("FolderLastKnown",counts) : counts;
+        if(info.Outcome is FolderStateOutcome.RemoveDropbox or FolderStateOutcome.RemovePc && counts!=null && info.Counts!=FolderStateOutcome.NotKnown) Counts=DesktopText.Format("FolderRemovalCounts",Counts);
         Nested=string.Join(Environment.NewLine,info.Replaced.Select(p=>DesktopText.Format("FolderReplaced",p)));
         OnPropertyChanged(nameof(CurrentText)); OnPropertyChanged(nameof(Outcomes)); OnPropertyChanged(nameof(ShowChoices)); OnPropertyChanged(nameof(Explanation)); OnPropertyChanged(nameof(Counts)); OnPropertyChanged(nameof(Nested));
     }

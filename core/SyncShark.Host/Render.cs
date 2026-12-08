@@ -35,6 +35,8 @@ public sealed class Render
             (TextArg.Message, argument ?? "")) : error;
         if (known && key == TextKey.FailLocalInUse && !string.IsNullOrWhiteSpace(argument))
             reason = Text.Get(TextKey.FileHolderKnown, (TextArg.Message, reason), (TextArg.Holder, argument!));
+        if (known && key == TextKey.FailNameForbidden && !string.IsNullOrWhiteSpace(argument))
+            reason = Text.Get(TextKey.FailNameForbiddenRenamed, (TextArg.Path, argument!));
         return reason;
     }
 }

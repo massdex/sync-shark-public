@@ -546,8 +546,15 @@
 <Style x:Key="RetentionPeriod" TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}"><Setter Property="Visibility" Value="Collapsed"/>
               <Style.Triggers><DataTrigger Binding="{Binding Period}" Value="Retention"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
             </Style>
+    <Style x:Key="FormChoice" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+      <Setter Property="HorizontalAlignment" Value="Left"/><Setter Property="MinWidth" Value="168"/>
+      <Setter Property="MinHeight" Value="28"/><Setter Property="Padding" Value="8,3"/><Setter Property="Margin" Value="0,4,0,8"/>
+    </Style>
+    <Style x:Key="PairAccountChoice" TargetType="ComboBox" BasedOn="{StaticResource FormChoice}"><Setter Property="SelectedValue" Value="{Binding Selected.Definition.ConnectionId,Mode=OneWay}"/><Setter Property="IsEnabled" Value="False"/>
+                          <Style.Triggers><DataTrigger Binding="{Binding Creating}" Value="True"><Setter Property="IsEnabled" Value="True"/><Setter Property="SelectedValue" Value="{Binding Creation.SelectedAccount,Mode=TwoWay}"/></DataTrigger></Style.Triggers>
+                        </Style>
     <DataTemplate x:Key="FirstSyncChoices" xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text">
-      <StackPanel><TextBlock Text="{t:Text Key=FirstDiffers}"/><ComboBox AutomationProperties.Name="{t:Text Key=FirstDiffers}" ItemsSource="{Binding DiffersOptions}" DisplayMemberPath="Text" SelectedItem="{Binding Differs}"/>
-        <TextBlock Text="{t:Text Key=FirstOneSide}"/><ComboBox AutomationProperties.Name="{t:Text Key=FirstOneSide}" ItemsSource="{Binding OneSideOptions}" DisplayMemberPath="Text" SelectedItem="{Binding OneSide}"><ComboBox.ItemContainerStyle><Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}"><Setter Property="IsEnabled" Value="{Binding Enabled}"/></Style></ComboBox.ItemContainerStyle></ComboBox><TextBlock Text="{Binding OneSideEffect}" TextWrapping="Wrap" Style="{StaticResource Caption}"/></StackPanel>
+      <StackPanel><TextBlock TextWrapping="Wrap" Text="{t:Text Key=FirstDiffers}"/><ComboBox Style="{StaticResource FormChoice}" AutomationProperties.Name="{t:Text Key=FirstDiffers}" ItemsSource="{Binding DiffersOptions}" DisplayMemberPath="Text" SelectedItem="{Binding Differs}"/>
+        <TextBlock TextWrapping="Wrap" Text="{t:Text Key=FirstOneSide}"/><ComboBox Style="{StaticResource FormChoice}" AutomationProperties.Name="{t:Text Key=FirstOneSide}" ItemsSource="{Binding OneSideOptions}" DisplayMemberPath="Text" SelectedItem="{Binding OneSide}"><ComboBox.ItemContainerStyle><Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}"><Setter Property="IsEnabled" Value="{Binding Enabled}"/></Style></ComboBox.ItemContainerStyle></ComboBox><TextBlock Text="{Binding OneSideEffect}" TextWrapping="Wrap" Style="{StaticResource Caption}"/></StackPanel>
     </DataTemplate>
 </ResourceDictionary>

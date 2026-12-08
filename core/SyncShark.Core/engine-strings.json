@@ -230,6 +230,7 @@
   "StagePairAdded": "Pair added",
   "StageRepair": "Repair",
   "FailNameForbidden": "Windows cannot use this name. Rename it in Dropbox to sync it.",
+  "FailNameForbiddenRenamed": "Renamed in Dropbox to {Path}, a name Windows cannot use. The PC copy keeps its old name until the name is fixed in Dropbox.",
   "InfoAppearedOnPc": "{Path} is on this PC while the folder is set to Only in Dropbox. Sync Shark is not syncing it.",
   "InfoAppearedInDropbox": "{Path} is in Dropbox while the folder is set to Only on this PC. Sync Shark is not syncing it.",
   "FailRemovalLeftItems": "Some items in {Path} were new or changed, so Sync Shark left them in place.",

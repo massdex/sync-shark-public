@@ -13,12 +13,13 @@ public sealed class Db : IAsyncDisposable
     public IPairStore Pairs { get; }
 
     private readonly TimeProvider clock;
+    private readonly ILocalFiles? localFiles;
 
     internal long NowMs => clock.GetUtcNow().ToUnixTimeMilliseconds();
 
-    private Db(string path, TimeProvider clock)
+    private Db(string path, TimeProvider clock, ILocalFiles? localFiles)
     {
-        this.clock = clock;
+        (this.clock, this.localFiles) = (clock, localFiles);
         connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = path,
@@ -31,11 +32,15 @@ public sealed class Db : IAsyncDisposable
     }
 
     internal StoreConnection Connect() => new(connectionString);
+    // Only the Windows host opens its existing store before it has built its local files, so that store keeps the Windows rule.
+    internal string LocalPath(string path) => localFiles?.LocalPath(path) ?? PathNames.NormalizeRelative(path);
     public static Task<Db> OpenAsync(string filePath, CancellationToken ct) => OpenAsync(filePath, ct, TimeProvider.System);
-    internal static Task<Db> OpenAsync(string filePath, CancellationToken ct, TimeProvider clock)
+    /// <summary>Opens the store that records local names by the rules of <paramref name="localFiles"/>, the device's files.</summary>
+    public static Task<Db> OpenAsync(string filePath, ILocalFiles localFiles, CancellationToken ct) => OpenAsync(filePath, ct, TimeProvider.System, localFiles);
+    internal static Task<Db> OpenAsync(string filePath, CancellationToken ct, TimeProvider clock, ILocalFiles? localFiles = null)
     {
         ct.ThrowIfCancellationRequested();
-        var db = new Db(filePath, clock);
+        var db = new Db(filePath, clock, localFiles);
         using var c = db.Connect();
         var version = (long)c.Scalar(SqlKey.Version)!;
         if (version == 0)
@@ -68,6 +73,7 @@ public sealed class Db : IAsyncDisposable
         else if (version != 3)
             throw new InvalidDataException(Text.Get(TextKey.UnsupportedStoreVersion, (TextArg.Value, version.ToString())));
         c.Exec(SqlKey.OnlineOnlyIndex);
+        c.Exec(SqlKey.NoticeReasonIndex);
         return Task.FromResult(db);
     }
 

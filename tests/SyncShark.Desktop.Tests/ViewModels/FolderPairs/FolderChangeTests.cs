@@ -9,6 +9,49 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs;
 
 public sealed class FolderChangeTests
 {
+    public static IEnumerable<object[]> ReachableTicks() {
+        foreach(var start in new[]{Synced,Both,Pc,Dropbox}) foreach(var pc in new[]{false,true}) foreach(var db in new[]{false,true}) {
+            var target=pc ? db ? Synced : Dropbox : db ? Pc : Both;
+            if(!(start==Pc && target==Dropbox || start==Dropbox && target==Pc)) yield return [start.Value,pc,db,target.Value];
+        }
+    }
+    [Theory, MemberData(nameof(ReachableTicks))]
+    public async Task Save_preselects_the_outcome_of_both_final_ticks(string start,bool pc,bool db,string expected) {
+        var pair=TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a"); var host=new ReleasedCommandHost([pair]);
+        if(start!=Synced.Value) await host.Call("pair.setExclusion",new SetExclusion("p",[new("Photos",start)]));
+        var external=new RecordingExternalActions(); FolderChangeRow? row=null;
+        var dialogs=new RecordingDialogService {EditFolders=form=>{ row=Assert.Single(form.Rows); return false; }};
+        var vm=new PairsViewModel(host,dialogs,external,new(host,external)); await vm.LoadExclusions();
+        if(vm.Tick(pair.Definition,"Photos","local")!=pc) await vm.SetIncluded(pair.Definition,"local","Photos",pc);
+        if(vm.Tick(pair.Definition,"Photos","remote")!=db) await vm.SetIncluded(pair.Definition,"remote","Photos",db);
+        await vm.Save.ExecuteAsync(); Assert.Equal(pc,vm.Tick(pair.Definition,"Photos","local")); Assert.Equal(db,vm.Tick(pair.Definition,"Photos","remote"));
+        if(start==expected) { Assert.Null(row); return; }
+        Assert.NotNull(row); Assert.Equal(expected,row.Outcome.Value); Assert.Equal(start==Both.Value && expected==Synced.Value,row.ShowChoices);
+        if(expected==Synced.Value && start!=Both.Value) Assert.Equal(start==Pc.Value?"Copy from this PC to Dropbox.":"Copy from Dropbox to this PC.",row.Explanation);
+        if(expected==Dropbox.Value) Assert.Contains("Recycle Bin",row.Explanation);
+        if(start==Both.Value && expected==Pc.Value) {
+            Assert.Contains("Remove from Dropbox",row.Explanation); row.Outcome=Synced; Assert.True(row.ShowChoices);
+            Assert.Equal(FirstSyncRule.NewestWins,row.Choices.Differs.Rule); Assert.Equal(FolderStateChange.Respect,row.Choices.OneSide.Value);
+            row.Outcome=Pc; Assert.False(row.ShowChoices); Assert.Contains("Remove from Dropbox",row.Explanation);
+        }
+        Assert.Equal(start==Synced.Value?0:1,host.Pairs.Single().Definition.Rules.Exclusions.Count);
+    }
+    [Theory]
+    [InlineData(FolderStateChange.NotSynced,true,false,true,FolderStateChange.PcOnly)]
+    [InlineData(FolderStateChange.PcOnly,false,false,false,FolderStateChange.NotSynced)]
+    public async Task Child_changes_only_the_selected_tick_of_its_inherited_state(string start,bool tick,bool pc,bool dropbox,string expected) {
+        const string child="Parent/Child", sibling="Parent/Sibling";
+        var pair=TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a"); var host=new ReleasedCommandHost([pair]);
+        await host.Call("pair.setExclusion",new SetExclusion("p",[new("Parent",start)]));
+        var external=new RecordingExternalActions(); FolderChangeRow? row=null;
+        var dialogs=new RecordingDialogService {EditFolders=form=>{row=Assert.Single(form.Rows); return false;}};
+        var vm=new PairsViewModel(host,dialogs,external,new(host,external)); await vm.LoadExclusions();
+        await vm.SetIncluded(pair.Definition,"remote",child,tick);
+        Assert.Equal(pc,vm.Tick(pair.Definition,child,"local")); Assert.Equal(dropbox,vm.Tick(pair.Definition,child,"remote"));
+        Assert.False(vm.Tick(pair.Definition,sibling,"local")); Assert.Equal(start==Pc.Value,vm.Tick(pair.Definition,sibling,"remote"));
+        await vm.Save.ExecuteAsync(); Assert.NotNull(row); Assert.Equal(child,row.Path); Assert.Equal(start,row.Current.Value); Assert.Equal(expected,row.Outcome.Value);
+        Assert.Equal("Parent",Assert.Single(host.Pairs.Single().Definition.Rules.Exclusions).Path);
+    }
     [Fact]
     public async Task Lost_preview_reply_after_an_outcome_change_leaves_rules_unchanged() {
         var pair=TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a");
@@ -49,6 +92,12 @@ public sealed class FolderChangeTests
         choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstSyncRule.NewestWins); Assert.Equal(FolderStateChange.Respect,choices.OneSide.Value);
         row.Outcome=Dropbox; row.ApplyPreview(new("Photos","synced","synced",false,"dropbox",FolderStateOutcome.RemovePc,2,1000,FolderStateOutcome.Current,["synced","pc","dropbox","both"],["Photos/Child"]));
         Assert.False(row.ShowChoices); Assert.Contains("Recycle Bin",row.Explanation); Assert.DoesNotContain("Last known",row.Counts); Assert.Contains("Photos/Child",row.Nested);
+    }
+    [Theory, InlineData(FolderStateChange.PcOnly,FolderStateOutcome.RemoveDropbox), InlineData(FolderStateChange.DropboxOnly,FolderStateOutcome.RemovePc)]
+    public void Known_counts_label_files_to_remove_in_either_direction(string state,string outcome) {
+        var row=new FolderChangeRow("Photos",Both,State(state));
+        row.ApplyPreview(new("Photos",Both.Value,Both.Value,false,state,outcome,2,1000,FolderStateOutcome.LastKnown,[state],[]));
+        Assert.StartsWith("Last known: 2 files",row.Counts); Assert.EndsWith(" to remove.",row.Counts);
     }
     [Fact]
     public async Task One_sided_rejoin_has_no_chooser_and_only_both_copies_show_the_icon() {
@@ -92,7 +141,7 @@ public sealed class FolderChangeTests
     [Theory, InlineData(true), InlineData(false)]
     public async Task Special_notice_actions_target_the_exact_folder(bool sync) {
         var pair=TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a");var host=new ReleasedCommandHost([pair]);
-        await host.Call("pair.setExclusion",new SetExclusion("p",[new("Photos","pc")])); var notice=new ItemInfo("Photos",Code:nameof(global::SyncShark.Core.Contracts.TextKey.InfoAppearedInDropbox),Actions:["retry","ignore"]);host.Items("p").Add((notice,false));
+        await host.Call("pair.setExclusion",new SetExclusion("p",[new("Photos","pc")])); var notice=new ItemInfo("Photos",Code:nameof(global::SyncShark.Core.Contracts.TextKey.InfoAppearedInDropbox),Actions:["syncAgain","keepNotSynced"]);host.Items("p").Add((notice,false));
         var dialogs=new RecordingDialogService{EditFolders=form=>{var row=Assert.Single(form.Rows);Assert.Equal(Both,row.Current);Assert.Equal(sync,row.ShowChoices);return true;}};
         var vm=new NoticesViewModel(host,dialogs){Row=notice}; Assert.True(vm.SyncAgain.CanExecute(null)); Assert.True(vm.KeepNotSynced.CanExecute(null)); Assert.False(vm.Exclude.CanExecute(null));
         await (sync?vm.SyncAgain:vm.KeepNotSynced).ExecuteAsync(); var rules=host.Pairs.Single().Definition.Rules.Exclusions;

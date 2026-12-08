@@ -1,3 +1,4 @@
+using Massdex.SyncShark.Desktop.ViewModels.Tray;
 using System.Windows;
 using System.Windows.Controls;
 using Massdex.SyncShark.Desktop.Host.Fake;
@@ -43,7 +44,7 @@ public sealed partial class XamlSmokeTests
     });
 
     [Theory, InlineData("Light"), InlineData("Dark")]
-    public void Tray_virtualises_and_scrolls_both_lists_and_update_uses_house_progress(string theme) => wpf.Run(app => {
+    public void Tray_virtualises_activity_summarises_notices_and_uses_house_progress(string theme) => wpf.Run(app => {
         var dictionaries=app.Resources.MergedDictionaries; var prior=dictionaries[0];
         dictionaries[0]=new ResourceDictionary {Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
         var host=TestHost.CreateHost(); var reader=new TestHostProxy(host);
@@ -70,7 +71,11 @@ public sealed partial class XamlSmokeTests
             for(int i=0;i<200;i++)rows.Add(new(new(i,option.PairId,"run",at.AddSeconds(-i),new(global::SyncShark.Cli.Shared.RunEventKind.Effect,"Upload",$"File {i}.txt","","Remote")),option));
             CheckScroll();
             for(int i=0;i<200;i++) released.Items(pair.Definition.Id).Add(TestHost.Notice("Unable to sync file",$"Reports/File {i}.txt",null));
-            shell.Tray.ToggleNotices.Execute(null); CheckScroll();
+            var sends = released.Sends;
+            shell.Tray.ToggleNotices.Execute(null); tray.UpdateLayout();
+            var summary = Assert.Single(FindVisualChildren<ListBox>(tray),list=>list.IsVisible);
+            Assert.Equal(pair.Definition.Id,Assert.IsType<TrayPairItem>(Assert.Single(summary.Items.Cast<object>())).PairId);
+            Assert.Equal(sends,released.Sends);
             Capture((FrameworkElement)tray.Content,$"Notices-{theme}");
             void CheckScroll() {
                 tray.UpdateLayout();

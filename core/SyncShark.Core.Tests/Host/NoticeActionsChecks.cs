@@ -20,9 +20,11 @@ internal static class NoticeActionsChecks
         await f.Call(2, "pairs", "exclude", "--pair", id, "--rel", @"C:\Docs");
         await f.Call(2, "pairs", "exclude", "--pair", id, "--rel", @"\\server\share\Docs");
         await f.Call(0, "notices", "exclude", "--pair", id, "--rel", "/" + leaf + @"\");
-        Check.Require((await f.Call(0, "notices", "--pair", id)).Contains(leaf), "A rule root keeps its own notice");
+        Check.Require(!(await f.Call(0, "notices", "--pair", id)).Contains(leaf), "Exclude kept the rule root's old notice");
         await f.Call(0, "pairs", "include", "--pair", id, "--rel", "/" + leaf + @"\");
-        Check.Require((await f.Call(0, "notices", "--pair", id)).Contains(leaf), "Including the provider name did not keep its notice");
+        await db.Pairs.MarkScannedAsync(id, db.Pairs.Find(id)!.Rules.FirstSyncs.Single(r => r.Path == leaf), default);
+        // The next decision writes the notice again.
+        Check.Require((await db.Observed.TakeDueAsync(id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default)).Rows.Any(r => r.Path == leaf), "Including the provider name did not make it due again");
         await f.Call(0, "notices", "exclude", "--pair", id, "--rel", leaf);
     }
 
@@ -63,13 +65,13 @@ internal static class NoticeActionsChecks
         await Act(0, "restore");
         Check.Require((await f.Call(0, "notices", "--pair", id)).Contains("notices exclude"), "Restore did not show the notice");
         await Act(0, "exclude");
-        // the notice filter keeps notices on a rule's own root row; the row is never eligible.
-        Check.Require(!await Due() && (await f.Call(0, "notices", "--pair", id)).Contains(leaf), "Excluded root lost its notice or stayed eligible");
+        // Exclude clears the rule root's old notice; the row is never eligible.
+        Check.Require(!await Due() && !(await f.Call(0, "notices", "--pair", id)).Contains(leaf), "Excluded root kept its old notice or stayed eligible");
         await f.Call(0, "pairs", "include", "--pair", id, "--rel", leaf);
         // The folder's own first sync holds the row until that range has been scanned, then the row is due again.
         Check.Require(!await Due(), "A row ran before its range was scanned");
         await db.Pairs.MarkScannedAsync(id, db.Pairs.Find(id)!.Rules.FirstSyncs.Single(r => r.Path == leaf), default);
-        Check.Require(await Due() && (await f.Call(0, "notices", "--pair", id)).Contains(leaf), "Include did not restore eligibility and notice");
+        Check.Require(await Due(), "Include did not restore eligibility");
         await Fail(item, nameof(TextKey.RecycleUnavailable));
         var legacy = await f.Call(0, "notices", "--pair", id);
         Check.Require(legacy.Contains("Retry the item") && !legacy.Contains("notices delete"), "Unbound refusal offered permanent deletion");

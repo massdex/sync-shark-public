@@ -55,8 +55,8 @@ public sealed partial class PairsViewModel : ViewModelBase
             var dialog = new AddPairViewModel(host, dialogs, Accounts);
             await dialog.Load();
             if (source is PairDef template) {
-                dialog.NameText = template.Name; dialog.LocalRoot = template.LocalRoot; dialog.DropboxPath = template.RemoteRoot;
-                dialog.SelectedAccount = dialog.Accounts.Contains(template.ConnectionId) ? template.ConnectionId : null;
+                dialog.NameText = template.Name; dialog.LocalRoot = template.LocalRoot;
+                dialog.SelectedAccount = dialog.Accounts.Contains(template.ConnectionId) ? template.ConnectionId : null; dialog.DropboxPath = template.RemoteRoot;
             }
             if (!await SelectAsync(null)) return;
             Creation = dialog;
@@ -102,11 +102,8 @@ public sealed partial class PairsViewModel : ViewModelBase
         get => search;
         set => _ = Filter(value);
     }
-    private AddPairViewModel? creation;
-    public AddPairViewModel? Creation { get => creation; private set => SetProperty(ref creation, value); }
     public bool Renaming { get => renaming; set => SetProperty(ref renaming, value); }
     private bool renaming;
-    internal DropboxFolderBrowser? Browser()=>Selected is {} p?new(this,host,p.Definition):null;
     public FolderNode[] LocalTree { get; private set; } = [];
     public FolderNode[] RemoteTree { get; private set; } = [];
     private void LoadTrees(PairInfo? pair) {
@@ -127,7 +124,7 @@ public sealed partial class PairsViewModel : ViewModelBase
         ClearFolderDraft(); pendingName=null; RuleInput=""; PathText="";
         selected=next==null ? null : host.Pairs.FirstOrDefault(p=>p.Definition.Id==next.Definition.Id);
         if (SelectedRow is {} row && selected is {} latest && SamePair(row.Facts,latest)) selected=row.Facts;
-        LoadDraft(selected); LoadTrees(selected); Renaming=false;
+        LoadDraft(selected); LoadTrees(selected); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); Renaming=false;
         if(selected!=null&&!selected.Definition.Name.Contains(Search,StringComparison.CurrentCultureIgnoreCase)) Search="";
         else Refresh();
         NotifySelection();
@@ -142,7 +139,7 @@ public sealed partial class PairsViewModel : ViewModelBase
     /// <summary>Opens a configured pair by host identity, including one outside the current filter.</summary>
     public void SelectPair(string? id) => Selected = host.Pairs.FirstOrDefault(pair => pair.Definition.Id == id);
     /// <summary>The name of the open editor, formatted as a heading.</summary>
-    public string EditorTitle => DesktopText.Format("EditPairFormat", Selected?.Definition.Name);
+    public string EditorTitle => Creating ? DesktopText.Get("AddPairTitle") : DesktopText.Format("EditPairFormat", Selected?.Definition.Name);
     public sealed record RuleRow(string Title,string Subtitle,AsyncRelayCommand PrimaryCommand,bool Folder=false) {
         public string PrimaryLabel => DesktopText.Get(Folder?"SyncAgain":"Remove");
         public string PrimaryIcon => Folder?"sync":"delete";
@@ -154,7 +151,7 @@ public sealed partial class PairsViewModel : ViewModelBase
     /// <summary>Editable ignore rules that have not necessarily been saved.</summary>
     public string Draft { get => draft; set { if(SetProperty(ref draft,value)) OnPropertyChanged(nameof(IgnoreRows)); } }
     /// <summary>The proposed display name; editing it does not change the pair until Rename.</summary>
-    public string NameDraft { get => pendingName ?? Selected?.Definition.Name ?? ""; set => SetProperty(ref pendingName,value); }
+    public string NameDraft { get => Creation?.NameText ?? pendingName ?? Selected?.Definition.Name ?? ""; set { if(Creation is {} add) add.NameText=value; else SetProperty(ref pendingName,value); } }
     /// <summary>Updates the selected pair’s name independently of the ignore rules draft.</summary>
     public AsyncRelayCommand Rename {get;}
     public Settings.ExplorerIconPreference ExplorerIcon { get; }
@@ -253,8 +250,9 @@ public sealed partial class PairsViewModel : ViewModelBase
     private void LoadDraft(PairInfo? target) => Draft=baseline=target==null?"":string.Join(';',target.Definition.Rules.Ignores.Select(IgnoreRule.Format));
     private bool Confirm(PairInfo p,string label,SyncChoices? choices=null)=>dialogs.Confirm(new(DesktopText.Get(label),string.Join(Environment.NewLine,DesktopText.Get(label),p.Definition.Id,p.Definition.Name,p.Definition.LocalRoot,p.Definition.RemoteRoot),DesktopText.Get("ConfirmChange"),DesktopText.Get("Cancel"),true,Choices:choices));
     private async Task Roots(PairInfo? target,string choice,string label) {
-        var choices=choice=="first-sync" ? new SyncChoices() : null;
-        if(target is not {} p || !Confirm(p,label,choices)) return;
+        if(target is not {} p) return;
+        var choices=choice!="first-sync" ? null : p.Definition.Id==Selected?.Definition.Id ? restartChoices : new SyncChoices();
+        if(!Confirm(p,label,choices)) return;
         var reply=choices==null ? await host.Call("pair.acceptRoots",new AcceptRoots(p.Definition.Id,choice)) : await host.Call("pair.acceptRoots",new AcceptRoots(p.Definition.Id,choice,choices.DiffersValue,choices.OneSide.Value));
         Output=HostOutcomeText.ForPair(p.Definition.Name,reply);
     }

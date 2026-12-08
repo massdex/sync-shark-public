@@ -18,6 +18,9 @@ BASELINE = 'tools/ci/spec-baseline.jsonl'
 MANIFEST = 'tools/ci/spec-baseline-files.jsonl'
 POLICY = ('tools/ci/spec-verdicts.json', 'tools/ci/structure-debt.md')
 OPTIONAL_POLICY = ('docs/OWNERSHIP.md', 'tools/Test-PreReview.ps1')
+SOURCE_ROOTS = ('core', 'apps/SyncShark.Android')
+# 'src' is the pre-core layout, kept for older releases and the ratchet's own fixtures.
+ACCEPTED_ROOTS = ('src', *SOURCE_ROOTS)
 ENFORCEMENT = ('tools/ci/check-spec-ratchet.py', 'tools/ci/spec_file_identity.py',
                'tools/ci/spec_cslex.py', 'tools/ci/spec_reviews.py',
                'tools/ci/test-spec-ratchet.py', '.github/workflows/sync-shark-ci.yml')
@@ -40,7 +43,7 @@ def snapshot(root, tag, commit, target):
     if resolved != commit:
         raise ValueError('live tag does not match the owner-pinned commit')
     optional = git(root, 'ls-tree', '-r', '--name-only', commit, '--', *OPTIONAL_POLICY, 'tests/SyncShark.Engine.Tests/Layout').splitlines()
-    roots = git(root, 'ls-tree', '--name-only', commit, '--', 'src', 'core').splitlines()
+    roots = git(root, 'ls-tree', '--name-only', commit, '--', *ACCEPTED_ROOTS).splitlines()
     archive = target.parent / 'release.tar'
     with archive.open('wb') as stream:
         result = subprocess.run(['git', '-C', str(root), 'archive', commit,
@@ -89,9 +92,9 @@ def policy_findings(root, trusted):
     return failures
 
 
-def baseline_findings(root, trusted, connection, ratchet, source_root):
+def baseline_findings(root, trusted, connection, ratchet, source_roots):
     renames = ratchet.identity.match_paths(root, trusted / MANIFEST, connection,
-                                          ratchet.lex, ratchet.type_declarations, ratchet.safe_key, source_root)
+                                          ratchet.lex, ratchet.type_declarations, ratchet.safe_key, source_roots)
     connection.execute('CREATE TABLE allowances (identity TEXT PRIMARY KEY, value INTEGER)')
     # Baseline slices stay per entity, not totals: an unrelated removal cannot buy a raise.
     def key(row):
@@ -109,10 +112,10 @@ def baseline_findings(root, trusted, connection, ratchet, source_root):
     return failures
 
 
-def findings(root, ratchet, connection, tree, source_root='src'):
+def findings(root, ratchet, connection, tree, source_roots=('src',)):
     """Stream content-bound sites owned by enclosing type, never member spelling or line."""
     receipts, sinks, readers = ratchet.reviewed_findings(root), ratchet.sql_sinks(root), ratchet.const_readers(root)
-    for path in ratchet.identity.source_files(root, source_root):
+    for path in ratchet.identity.source_files(root, source_roots):
         relative = path.relative_to(root).as_posix()
         source = path.read_text(encoding='utf-8-sig')
         spans = []
@@ -141,12 +144,12 @@ def findings(root, ratchet, connection, tree, source_root='src'):
             yield category, ratchet.safe_key(owner), digest, ratchet.safe_key(relative)
 
 
-def compare_findings(root, trusted, connection, ratchet, source_root='src'):
+def compare_findings(root, trusted, connection, ratchet, source_roots=('src',)):
     connection.execute('CREATE TABLE sites (category TEXT, owner TEXT, hash TEXT, path TEXT, delta INTEGER)')
     connection.execute('CREATE INDEX site_identity ON sites(category, owner, hash)')
     for tree, label, delta in ((trusted, 'release', -1), (root, 'candidate', 1)):
         connection.executemany('INSERT INTO sites VALUES (?, ?, ?, ?, ?)',
-                               ((*row, delta) for row in findings(tree, ratchet, connection, label, source_root)))
+                               ((*row, delta) for row in findings(tree, ratchet, connection, label, source_roots)))
     literal_sites.finish(connection)
     failures = 0
     for category, owner, digest, path, count in connection.execute(
@@ -157,14 +160,14 @@ def compare_findings(root, trusted, connection, ratchet, source_root='src'):
     return failures
 
 
-def measured_baseline(trusted, path, ratchet, permissions=None, source_root='src'):
+def measured_baseline(trusted, path, ratchet, permissions=None, source_roots=('src',)):
     """Measure the shipped tree without changing its committed baseline or ceilings."""
     with closing(sqlite3.connect(str(path.parent / 'measured.sqlite'))) as connection:
         connection.execute('CREATE TABLE rows (key TEXT PRIMARY KEY, value INTEGER, old INTEGER)')
         for key, value in ratchet.baseline_rows(trusted / BASELINE):
             connection.execute('INSERT INTO rows VALUES (?, ?, ?)', (json.dumps(key), value, value))
         connection.execute('UPDATE rows SET value=0')
-        for key, value in ratchet.scan(trusted, permissions=permissions, source_root=source_root):
+        for key, value in ratchet.scan(trusted, permissions=permissions, source_roots=source_roots):
             connection.execute('INSERT INTO rows VALUES (?, ?, 0) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
                                (json.dumps(key), value))
         for key, value, old in connection.execute('SELECT key, value, old FROM rows ORDER BY key'):
@@ -182,29 +185,30 @@ def measured_baseline(trusted, path, ratchet, permissions=None, source_root='src
             for key, value in connection.execute('SELECT key, value FROM rows WHERE value>0 ORDER BY ' + order):
                 ratchet.write_row(stream, (tuple(json.loads(key)), value))
     ratchet.identity.write_manifest(trusted, ratchet.identity_manifest(path),
-                                   ratchet.lex, ratchet.type_declarations, ratchet.safe_key, source_root)
+                                   ratchet.lex, ratchet.type_declarations, ratchet.safe_key, source_roots)
 
 
-def check(root, tag, commit, ratchet, artifact=None, source_root='src'):
+def check(root, tag, commit, ratchet, artifact=None, source_roots=('src',)):
     if artifact is None:
         raise ValueError("literal artifact: missing artifact")
     with tempfile.TemporaryDirectory(prefix='spec-trusted-') as directory:
         home = Path(directory)
         trusted = home / 'release'
         snapshot(root, tag, commit, trusted)
-        if not (root / source_root).is_dir():
-            raise ValueError('candidate source directory missing: ' + source_root)
+        for name in source_roots:
+            if not (root / name).is_dir():
+                raise ValueError('candidate source directory missing: ' + name)
         failures = policy_findings(root, trusted)
         with closing(sqlite3.connect(str(home / 'findings.sqlite'))) as connection:
             literal_sites.load(connection, artifact)
             if (root / BASELINE).is_file():
-                failures += baseline_findings(root, trusted, connection, ratchet, source_root)
-            failures += compare_findings(root, trusted, connection, ratchet, source_root)
+                failures += baseline_findings(root, trusted, connection, ratchet, source_roots)
+            failures += compare_findings(root, trusted, connection, ratchet, source_roots)
             measured = home / 'measured.jsonl'
             measured_baseline(trusted, measured, ratchet,
-                              lambda path: literal_sites.permitted(connection, 'release', path), source_root)
+                              lambda path: literal_sites.permitted(connection, 'release', path), source_roots)
             comparison_failed = ratchet.compare(root, measured,
-                                                lambda path: literal_sites.permitted(connection, 'candidate', path), source_root)
+                                                lambda path: literal_sites.permitted(connection, 'candidate', path), source_roots)
         failed = bool(failures or comparison_failed)
         print('FAIL' if failed else 'PASS', 'trusted findings=' + str(failures),
               'comparison=' + ('FAIL' if comparison_failed else 'PASS'))

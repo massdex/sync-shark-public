@@ -21,13 +21,12 @@ public sealed class PrivateBin(string dataRoot, int retentionDays)
         await custody.WaitAsync(ct);
         try
         {
-            if (expected.Size < 0 || files.Read(pair, path) != expected) throw new ChangedUnderneathException(path);
             var entry = Path.Combine(root, ResourceNames.NewId());
             Directory.CreateDirectory(entry);
             var copy = Path.Combine(entry, PathNames.Name(path));
             // Shared storage and NoBackupFilesDir can be different mounts. Finish the entire copy
             // before removing even one source child. Never use a recursive delete on the shared tree.
-            var originals = new Dictionary<string, (LocalFacts Facts, long ModifiedNs, long Changed, long ChangedNs)>();
+            var originals = new List<(string Relative, LocalFacts Facts, long ModifiedNs, long Changed, long ChangedNs)>();
             try { await CopyAsync(files, pair, path, expected, copy, originals, ct); }
             catch { Directory.Delete(entry, recursive: true); throw; }
             RemoveCopied(files, pair, originals, ct);
@@ -39,13 +38,13 @@ public sealed class PrivateBin(string dataRoot, int retentionDays)
     }
 
     private static async Task CopyAsync(LocalWrites files, PairDef pair, string path, LocalFacts facts, string copy,
-        Dictionary<string, (LocalFacts Facts, long ModifiedNs, long Changed, long ChangedNs)> originals, CancellationToken ct)
+        List<(string Relative, LocalFacts Facts, long ModifiedNs, long Changed, long ChangedNs)> originals, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var full = Path.Combine(pair.LocalRoot, path);
-        if (files.Read(pair, path) != facts || facts.Size < 0) throw new ChangedUnderneathException(path);
+        files.Check(pair, path, facts);
         var stamp = UploadSource.Stamp(full);
-        originals.Add(path, (facts, stamp.ModifiedNs, stamp.Changed, stamp.ChangedNs));
+        originals.Add((path, facts, stamp.ModifiedNs, stamp.Changed, stamp.ChangedNs));
         if (facts.IsFolder)
         {
             Directory.CreateDirectory(copy);
@@ -68,14 +67,15 @@ public sealed class PrivateBin(string dataRoot, int retentionDays)
     }
 
     private static void RemoveCopied(LocalWrites files, PairDef pair,
-        Dictionary<string, (LocalFacts Facts, long ModifiedNs, long Changed, long ChangedNs)> originals, CancellationToken ct)
+        List<(string Relative, LocalFacts Facts, long ModifiedNs, long Changed, long ChangedNs)> originals, CancellationToken ct)
     {
         // Insertion order is parent first. A folder is only ever removed with rmdir (must be empty).
-        foreach (var (relative, saved) in originals.Reverse())
+        for (int i = originals.Count - 1; i >= 0; i--)
         {
             ct.ThrowIfCancellationRequested();
-            var full = Path.Combine(pair.LocalRoot, relative);
-            if (files.Read(pair, relative) != saved.Facts) throw new ChangedUnderneathException(relative);
+            var saved = originals[i];
+            string relative = saved.Relative, full = Path.Combine(pair.LocalRoot, relative);
+            files.Check(pair, relative, saved.Facts);
             if (saved.Facts.IsFolder) { Directory.Delete(full, recursive: false); continue; }
             var stamp = UploadSource.Stamp(full);
             if ((stamp.ModifiedNs, stamp.Changed, stamp.ChangedNs) != (saved.ModifiedNs, saved.Changed, saved.ChangedNs))
@@ -99,13 +99,12 @@ public sealed class PrivateBin(string dataRoot, int retentionDays)
         await custody.WaitAsync(ct);
         try
         {
-            long size = 0;
-            if (Directory.Exists(root)) foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            if (!Directory.Exists(root)) return 0;
+            return Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Sum(file =>
             {
                 ct.ThrowIfCancellationRequested();
-                size = checked(size + new FileInfo(file).Length);
-            }
-            return size;
+                return new FileInfo(file).Length;
+            });
         }
         finally { custody.Release(); }
     }

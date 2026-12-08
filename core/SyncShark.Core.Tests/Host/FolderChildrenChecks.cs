@@ -36,6 +36,10 @@ internal static class FolderChildrenChecks
             var file = side == OptionKeys.LocalValue ? "LocalFile" : "RemoteFile";
             Check.Require(result.IsOk() && ((IEnumerable<FolderChild>)result.Value!).ToHashSet().SetEquals([new(file, false), new("Nested", true)]), "Expected only direct children across all pages");
         }
+        // A typed in-process caller without progress gets the whole paged listing, as a pipe client does.
+        var typed = await api.Call("folder.children", new FolderChildren(pair.Id, SetExclusion.Remote, "Parent", true));
+        Check.Require(typed.IsOk() && typed.Value is FolderChild[] rows && rows.ToHashSet().SetEquals([new("RemoteFile", false), new("Nested", true)]),
+            "A typed paged listing without progress lost its pages");
         folder.CreateSubdirectory("LocalOnly");
         f.Cloud.User.CreateFolder("/Pair A/Parent/RemoteOnly");
         foreach (var (side, name) in new[] { (OptionKeys.LocalValue,"RemoteOnly"), (SetExclusion.Remote,"LocalOnly") }) {
@@ -56,6 +60,8 @@ internal static class FolderChildrenChecks
         try {
             var wire=await ApiExchange.Send(client,"folder.children",new { pair=pair.Id,side=SetExclusion.Remote,path="Large" },hello.Instance,default);
             Check.Require(wire.Status==ApiResult.Unrepresentable,"Legacy clients must not receive a partial success");
+            var typedLarge=await api.Call("folder.children",new FolderChildren(pair.Id,SetExclusion.Remote,"Large"));
+            Check.Require(typedLarge.Status==wire.Status,"A typed in-process call and the pipe gave different outcomes for an oversized listing");
             var paged=await ApiExchange.Send(client,"folder.children",new FolderChildren(pair.Id,SetExclusion.Remote,"Large",true),hello.Instance,default);
             Check.Require(paged.IsOk() && paged.Value is FolderChild[] all && all.Length==names.Count && names.SetEquals(all.Select(row=>row.Name)),"Paged listing lost or repeated children");
             f.Cloud.Faults.Add(new(nameof(IRemoteReader.ChildrenAsync),names.Count-1,1,FaultKind.ListingFailed));

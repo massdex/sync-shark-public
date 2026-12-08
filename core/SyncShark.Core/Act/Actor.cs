@@ -23,7 +23,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
     private Recorded Status(Step s, RecordKind kind, string? note = null, TimeSpan? wait = null)
     {
         var next = kind switch {
-            RecordKind.Failed when note == nameof(TextKey.FailNameForbidden) || LocalFacts.IsSkipped(note) => long.MaxValue,
+            RecordKind.Failed when note?.Split('\t', 2)[0] == nameof(TextKey.FailNameForbidden) || LocalFacts.IsSkipped(note) => long.MaxValue,
             RecordKind.Waiting or RecordKind.Failed or RecordKind.Refused => (clock.GetUtcNow() + (wait ?? settings.Backoff.RetryDelay(kind == RecordKind.Waiting ? 1 : s.Row.Tries + 1))).ToUnixTimeMilliseconds(),
             _ => 0 };
         return new(s.Row,kind,s.Row.Local,s.Row.Remote,null,note,next);
@@ -38,6 +38,9 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         IOException io when LocalErrors.Missing(io.HResult) || (io.HResult & ushort.MaxValue) is 80 or LocalErrors.ErrorAlreadyExists => Status(s,RecordKind.Refused),
         ItemFailedException { Cause: TextKey.RecycleUnavailable, RefusedHash: {} hash } when s.Row.Local is { IsFolder: false, Size: >= 0 } =>
             Status(s, RecordKind.Failed, RecycleRefusal.Note(pair, s.Row, hash)),
+        // A move refused at its destination names that path, as a move note names its other path.
+        ItemFailedException { Cause: TextKey.FailNameForbidden } named when PathNames.Key(named.Path) != s.Row.Key =>
+            Status(s, RecordKind.Failed, $"{nameof(TextKey.FailNameForbidden)}\t{named.Path}"),
         ItemFailedException item => Status(s,RecordKind.Failed,item.Cause.ToString()),
         _ => Status(s,RecordKind.Failed,LocalErrors.Cause(e,side==Side.Local?TextKey.FailLocalUnreadable:TextKey.FailRemoteUnreadable).ToString()) };
 

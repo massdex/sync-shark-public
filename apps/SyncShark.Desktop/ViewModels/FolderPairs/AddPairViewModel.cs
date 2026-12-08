@@ -53,7 +53,7 @@ public sealed class AddPairViewModel : ViewModelBase
         set => SetProperty(ref _localRoot, value);
     }
 
-    /// <summary>The Dropbox folder typed as a path starting with /.</summary>
+    /// <summary>The selected folder in the chosen Dropbox account.</summary>
     public string DropboxPath
     {
         get => _dropboxPath;
@@ -69,7 +69,7 @@ public sealed class AddPairViewModel : ViewModelBase
     public string? SelectedAccount
     {
         get => _selectedAccount;
-        set => SetProperty(ref _selectedAccount, value);
+        set { if(SetProperty(ref _selectedAccount,value)) DropboxPath=string.Empty; }
     }
 
     /// <summary>Whether the host has at least one connected account.</summary>

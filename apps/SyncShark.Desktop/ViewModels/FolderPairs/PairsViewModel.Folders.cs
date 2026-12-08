@@ -49,7 +49,8 @@ public sealed partial class PairsViewModel
         }
         return Synced;
     }
-    internal bool? Tick(PairDef pair,string path,string side) {
+    private static bool SideTick(Option state,Option side)=>state!=Both && state!=side;
+    internal bool? Tick(PairDef pair,string path,string side,bool observedBoth=false) {
         if(pair.Id!=Selected?.Definition.Id || LoadingExclusions) return null;
         var key=PathNames.Key(path); var descendants=below.GetValueOrDefault(path);
         foreach(var (child,target) in folderDraft) if(path.Length==0 || PathNames.IsUnderKey(PathNames.Key(child),key)) {
@@ -58,32 +59,37 @@ public sealed partial class PairsViewModel
         }
         foreach(var parent in PathNames.Ancestors(path).Prepend(path)) {
             if(folderDraft.TryGetValue(parent,out var target)) {
-                if(target!=Synced) return target!=Both && target!=(side=="local"?Pc:Dropbox);
+                if(target!=Synced) return SideTick(target,side=="local"?Pc:Dropbox);
                 return descendants>0 ? null : true;
             }
-            if(stored.ContainsKey(parent)) return folderDraft.Keys.Any(p=>PathNames.IsUnderKey(PathNames.Key(p),key)) ? null : false;
+            if(stored.TryGetValue(parent,out var saved)) return folderDraft.Keys.Any(p=>PathNames.IsUnderKey(PathNames.Key(p),key)) ? null :
+                !observedBoth && SideTick(saved,side=="local"?Pc:Dropbox);
         }
         return descendants>0 ? null : true;
     }
-    internal async Task SetIncluded(PairDef pair,string side,string path,bool included) {
+    internal async Task SetIncluded(PairDef pair,string side,string path,bool included,bool observedBoth=false) {
         try {
             path=PathNames.NormalizeCommandPath(path); await LoadExclusions(); if(Selected?.Definition.Id!=pair.Id) return;
             var kept=side=="local"?Pc:Dropbox; var other=kept==Pc?Dropbox:Pc;
             var from=folderDraft.GetValueOrDefault(path);
-            if(included && from==null && BeforeDraft(path)==Synced) {
+            var prior=from ?? (observedBoth ? Both : BeforeDraft(path));
+            if(included && from==null && prior==Synced) {
                 var key=PathNames.Key(path);
                 foreach(var child in stored.Keys.Concat(folderDraft.Keys).Distinct(PathNames.Comparer).Where(p=>PathNames.IsUnderKey(PathNames.Key(p),key)).ToArray()) Stage(pair,child,Synced);
-            } else Stage(pair,path,included ? from==Both && CurrentState(path)==Synced ? other : Synced : from==other ? Both : kept);
+            } else {
+                bool otherTick=SideTick(prior,other);
+                Stage(pair,path,included ? otherTick ? Synced : other : otherTick ? kept : Both,observedBoth);
+            }
             NotifyTicks();
         } catch(Exception e) when(e is ArgumentException or InvalidDataException) { Output=HostOutcomeText.ForPair(pair.Name,e.Message); }
     }
-    private void Stage(PairDef pair,string path,Option state) {
+    private void Stage(PairDef pair,string path,Option state,bool observedBoth=false) {
         if(pair.Id!=Selected?.Definition.Id || path.Length==0) return;
         if(state==Pc || state==Dropbox) {
             var key=PathNames.Key(path);
             foreach(var child in folderDraft.Keys.Where(p=>PathNames.IsUnderKey(PathNames.Key(p),key)).ToArray()) folderDraft.Remove(child);
         }
-        if(BeforeDraft(path)==state) folderDraft.Remove(path); else folderDraft[path]=state;
+        if((observedBoth ? Both : BeforeDraft(path))==state) folderDraft.Remove(path); else folderDraft[path]=state;
     }
     private void NotifyTicks() { foreach(var root in LocalTree.Concat(RemoteTree)) root.NotifyState(); }
     private void ClearFolderDraft() { folderDraft.Clear(); NotifyTicks(); }

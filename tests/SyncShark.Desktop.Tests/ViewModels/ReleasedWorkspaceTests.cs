@@ -227,14 +227,14 @@ public class ReleasedWorkspaceTests
     }
 
     [Fact]
-    public void Successful_notice_read_clears_only_the_read_error()
+    public async Task Successful_notice_read_clears_only_the_read_error()
     {
         var host=new ReleasedCommandHost([pair]); host.Items(pair.Definition.Id).Add(TestHost.Notice("notice","file",null));
         var vm=new NoticesViewModel(host,dialogs){Row=host.Items(pair.Definition.Id)[0].Item};
         vm.Ignore.Execute(null); var action=vm.Output; Assert.NotEmpty(action);
-        vm.Ignored=true; Assert.Single(vm.Rows);
-        host.Present=false; vm.Refresh(); Assert.Equal("Could not refresh notices: Sync Shark isn't running. Try again.",vm.ReadError); Assert.Single(vm.Rows);
-        host.Present=true; vm.RefreshRead.Execute(null); Assert.Single(vm.Rows); Assert.Null(vm.ReadError); Assert.Equal(action,vm.Output);
+        vm.Ignored=true; await vm.Load; Assert.Single(vm.Rows);
+        host.Present=false; vm.Refresh(); await vm.Load; Assert.Equal("Could not refresh notices: Sync Shark isn't running. Try again.",vm.ReadError); Assert.Single(vm.Rows);
+        host.Present=true; vm.RefreshRead.Execute(null); await vm.Load; Assert.Single(vm.Rows); Assert.Null(vm.ReadError); Assert.Equal(action,vm.Output);
     }
 
     [Fact]
@@ -243,18 +243,20 @@ public class ReleasedWorkspaceTests
         var host = new ReleasedCommandHost([pair]); host.Items(pair.Definition.Id).Add(TestHost.Notice("unchanged notice", "doc/a", null)); await host.Call("pair.setExclusion",new SetExclusion(pair.Definition.Id,[new("keep",FolderStateChange.NotSynced)])); var editor = Editor(host);
         var notices = new NoticesViewModel(host, dialogs) { Row = host.Items(pair.Definition.Id)[0].Item };
         await notices.Exclude.ExecuteAsync(); Assert.Contains(host.Pairs.Single().Definition.Rules.Exclusions,e=>e.Path=="doc/a"); editor.Refresh(); await editor.LoadExclusions(); Assert.Contains(editor.ExcludedPaths,row=>row.Title=="doc/a");
-        await editor.SetIncluded(pair.Definition,"local","doc/a",true); Assert.Equal(2,host.Pairs.Single().Definition.Rules.Exclusions.Count);
+        await editor.SetIncluded(pair.Definition,"local","doc/a",true); await editor.SetIncluded(pair.Definition,"remote","doc/a",true); Assert.Equal(2,host.Pairs.Single().Definition.Rules.Exclusions.Count);
         await editor.Save.ExecuteAsync(); Assert.Equal("keep",Assert.Single(host.Pairs.Single().Definition.Rules.Exclusions).Path); Assert.Single(host.Items(pair.Definition.Id));
     }
     [Fact]
-    public void Pathless_or_hidden_rows_cannot_delete_and_cancel_sends_nothing()
+    public async Task Pathless_or_hidden_rows_cannot_delete_and_cancel_sends_nothing()
     {
         var host = new ReleasedCommandHost(new[] { pair }); var notices = new NoticesViewModel(host, dialogs);
         host.Items(pair.Definition.Id).Add(TestHost.Notice("pair problem",null,null)); notices.Row = host.Items(pair.Definition.Id)[0].Item; Assert.False(notices.Retry.CanExecute(null));
         host.Items(pair.Definition.Id).Add(TestHost.Notice("versioned","file","opaque")); notices.Row = host.Items(pair.Definition.Id)[1].Item; dialogs.ConfirmResult = false;
         var before = host.Sends; notices.Delete.Execute(null); Assert.Equal(before,host.Sends); Assert.Equal(2,host.Items(pair.Definition.Id).Count);
-        notices.Ignore.Execute(null); notices.Ignored = true; notices.Row = Assert.Single(notices.Rows); Assert.False(notices.Delete.CanExecute(null));
-        notices.Restore.Execute(null); notices.Ignored=false; Assert.Equal(2,notices.Rows.Count());
+        notices.Ignore.Execute(null); notices.Ignored = true; await notices.Load;
+        notices.ToggleGroup.Execute(Assert.IsType<NoticeGroup>(Assert.Single(notices.ActivityRows))); await notices.Load;
+        notices.Row = Assert.IsType<NoticeRow>(notices.ActivityRows[1]).Target.Item; Assert.False(notices.Delete.CanExecute(null));
+        notices.Restore.Execute(null); notices.Ignored=false; await notices.Load; Assert.Equal(2,notices.Rows.Count());
     }
     [Fact]
     public void Lost_delete_is_sent_once_and_not_replayed_on_refresh()
@@ -279,6 +281,7 @@ public class ReleasedWorkspaceTests
     {
         var host = new ReleasedCommandHost(new[] {pair}); var vm = Editor(host); vm.Search = "missing"; Assert.Empty(vm.Pairs); vm.ClearFilters.Execute(null); Assert.Single(vm.Pairs);
         dialogs.ConfirmResult=false; var before=host.Sends; vm.Remove.Execute(null); vm.ResetRoots.Execute(null); Assert.Equal(before,host.Sends); Assert.Single(host.Pairs); Assert.Contains(pair.Definition.LocalRoot,dialogs.Confirmations.Last().Message); Assert.Equal("Newest wins",dialogs.Confirmations.Last().Choices!.Differs.Text); Assert.Equal(FolderStateChange.Respect,dialogs.Confirmations.Last().Choices!.OneSide.Value);
+        vm.EditorChoices.Differs=vm.EditorChoices.DiffersOptions.Last(); vm.ResetRoots.Execute(null); Assert.Same(vm.EditorChoices,dialogs.Confirmations.Last().Choices);
         dialogs.ConfirmResult=true; vm.Remove.Execute(null); Assert.Empty(host.Pairs);
     }
     [Fact]

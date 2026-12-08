@@ -23,7 +23,7 @@
           <TextBlock TextWrapping="Wrap" Text="{Binding Card.Bytes}" Visibility="{Binding Card.Bytes,Converter={StaticResource StringNotEmptyToVisibility},FallbackValue=Collapsed}"/>
           <ProgressBar Focusable="False" x:Name="TransferProgress" Height="6" Value="{Binding Card.Percent,Mode=OneWay}" AutomationProperties.Name="{Binding Card.ProgressName}" Visibility="{Binding Card.Bytes,Converter={StaticResource StringNotEmptyToVisibility},FallbackValue=Collapsed}"/>
         <TextBlock Visibility="{Binding Selected.ProblemText,Converter={StaticResource StringNotEmptyToVisibility}}" Text="{Binding Selected.ProblemText}" TextWrapping="Wrap"/>
-          <Button Style="{StaticResource LinkButton}" Padding="0" Visibility="{Binding NoticeCountText,Converter={StaticResource StringNotEmptyToVisibility}}" HorizontalAlignment="Left" Command="{Binding NoticesPage}" ToolTip="{Binding NoticeCountText}" Content="{Binding NoticeCountText}"/>
+          <Button Style="{StaticResource LinkButton}" Padding="0" Visibility="{Binding NoticeCountText,Converter={StaticResource StringNotEmptyToVisibility}}" HorizontalAlignment="Left" Command="{Binding NoticesPage}" ToolTip="{text:Text Key=ViewAllNotices}" Content="{Binding NoticeCountText}"/>
         </StackPanel></DockPanel></DockPanel>
         <TextBlock Visibility="{Binding Output,Converter={StaticResource StringNotEmptyToVisibility}}" x:Name="CommandFeedback" Text="{Binding Output}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
         <TextBlock Visibility="{Binding HasError,Converter={StaticResource BooleanToVisibilityConverter}}" Text="{Binding ErrorMessage}" Style="{StaticResource ErrorText}"/>
@@ -45,9 +45,7 @@
         </StackPanel></Border>
         <Border Margin="0,8,0,0" Style="{StaticResource Card}"><StackPanel>
           <DockPanel><Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" ToolTip="{text:Text Key=ViewAllNotices}" Command="{Binding NoticesPage}"><g:CommandGlyph IconName="external"/></Button><TextBlock Style="{StaticResource SectionTitle}" Text="{text:Text Key=NoticesPage}"/></DockPanel>
-          <StackPanel DataContext="{Binding Notices}"><ListBox AutomationProperties.HelpText="{text:Text Key=EmptyNotices}" Tag="{Binding Reading}" Style="{StaticResource ActivityRows}" ItemsSource="{Binding ActivityRows}" SelectedValuePath="Target.Item" SelectedValue="{Binding Row}" ItemTemplate="{StaticResource ActivityRow}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
-          <TextBlock Text="{Binding Output}" TextWrapping="Wrap"/><StackPanel><StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers><DataTrigger Binding="{Binding ReadError}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></StackPanel.Style><TextBlock Text="{Binding ReadError}" TextWrapping="Wrap"/><Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=Retry}" HorizontalAlignment="Left" Command="{Binding RefreshRead}"><g:CommandGlyph IconName="sync"/></Button></StackPanel><TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap"/></StackPanel>
-
+          <TextBlock Text="{Binding Selected.Notices,StringFormat={text:Text Key=OpenNoticesFormat},TargetNullValue={text:Text Key=NotAvailableYet}}"/>
         </StackPanel></Border></StackPanel>
       </Grid>
     </Grid>

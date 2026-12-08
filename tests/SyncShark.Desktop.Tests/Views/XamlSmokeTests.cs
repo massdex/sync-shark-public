@@ -42,10 +42,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel==shell.Runs);
             var runs = new RunsView { DataContext = shell.Runs };
             var detail = Assert.IsType<ContentControl>(runs.FindName("Panel"));
-            var add = new AddPairForm
-            {
-                DataContext = new AddPairViewModel(ReleasedCommandHost.Sample(), new RecordingDialogService()),
-            };
+            var add = new PairEditor {DataContext=shell.PairsPage};
             var status = TestHost.ReadStatusAsync(host).GetAwaiter().GetResult();
             var confirm = new ConfirmWindow(new ConfirmRequest("Title", "Message", "Confirm", "Cancel",
                 true));
@@ -86,7 +83,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
 
             Layout(folderPairs);
             var openCard=Assert.Single(FindVisualChildren<ListBoxItem>(folderPairs),item=>item.IsSelected);
-            Assert.DoesNotContain(FindVisualChildren<TextBlock>(openCard),text=>text.Text==DesktopText.Get("FirstSync") && text.Visibility==Visibility.Visible && text.ActualWidth>0);
+            Assert.Contains(FindVisualChildren<TextBlock>(openCard),text=>text.Text==DesktopText.Get("FirstSync") && text.Visibility==Visibility.Visible && text.ActualWidth>0);
             var actions=FindVisualChildren<Button>(folderPairs).First(button=>button.ContextMenu?.Style==folderPairs.FindResource("WorkspaceMenu") && button.DataContext is PairInfo);
             Assert.Contains(actions.ContextMenu.Items.OfType<Separator>(),_=>true);
             Assert.All(actions.ContextMenu.Items.OfType<MenuItem>(),item=>Assert.IsType<Massdex.SyncShark.Desktop.Presentation.CommandGlyph>(item.Icon));
@@ -638,7 +635,8 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             tray.Show(); Surface(tray,"Tray");
             OpenMenu(TrayController.BuildMenu(shell.Tray), main,"Tray-right-click");
             dialog.Show(); Surface(dialog,"Confirm");
-            var form = new AddPairForm { DataContext = new AddPairViewModel(host.Commands,new RecordingDialogService()) };
+            shell.PairsPage.Add.ExecuteAsync().GetAwaiter().GetResult();
+            var form = new PairEditor { DataContext = shell.PairsPage };
             var window = new Window { Content=form, ShowActivated=false,ShowInTaskbar=false }; try { window.Show(); Surface(window,"AddPair"); } finally { window.Close(); }
             Assert.Empty(findings);
         } finally { dialog.Close(); tray.Close(); main.Hide(); main.DataContext=null; main.Close(); dictionaries[0]=prior; }

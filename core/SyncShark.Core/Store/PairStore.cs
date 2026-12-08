@@ -119,17 +119,21 @@ internal sealed class PairStore(Db db) : IPairStore
             c.Exec(SqlKey.ClearNames, ("p", p), ("k", key));
     }
 
-    public async IAsyncEnumerable<Notice> NoticesAsync(string? pairId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool ignored = false, string? after = null)
+    public async IAsyncEnumerable<Notice> NoticesAsync(string? pairId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool ignored = false, string? after = null, string? reason = null, string? search = null)
     {
         using var c = db.Connect();
         var pairs = pairId == null ? c.Rows(SqlKey.ListPairs, Pair) : c.Rows(SqlKey.OnePair, Pair, ("p", pairId));
+        var find = search == null ? null : PathNames.Key(search);
         foreach (var pair in pairs)
         {
-            var scope = new PathScope(pair, new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType);
+            var scope = Scope(pair);
             // Derived, not stored: a one-side folder whose emptied side holds something, merged in key order for paging.
-            var derived = new Queue<Notice>(ignored ? [] : Appeared(c, pair).Where(n => after == null || string.CompareOrdinal(PathNames.Key(n.Path!), after) > 0)
+            var derived = new Queue<Notice>(ignored ? [] : Appeared(c, pair).Where(n => (after == null || string.CompareOrdinal(PathNames.Key(n.Path!), after) > 0)
+                && (reason == null || n.Error == reason) && (find == null || PathNames.Key(n.Path!).Contains(find, StringComparison.Ordinal)))
                 .OrderBy(n => PathNames.Key(n.Path!), StringComparer.Ordinal));
-            await foreach (var notice in db.Stream(ignored ? SqlKey.IgnoredNotices : SqlKey.Notices, ReadNotice, [("p", pair.Id),("after",after)], ct))
+            var stored = reason == null ? db.Stream(ignored ? SqlKey.IgnoredNotices : SqlKey.Notices, ReadNotice, [("p", pair.Id),("after",after)], ct)
+                : db.Stream(SqlKey.NoticeReasonPage, ReadNotice, [("p", pair.Id), ("ignored", ignored), ("reason", reason), ("after", after), ("search", find)], ct);
+            await foreach (var notice in stored)
             {
                 if (notice.Path != null && scope.HidesKey(Side.Local, PathNames.Key(notice.Path))) continue;
                 while (notice.Path != null && derived.TryPeek(out var next) && string.CompareOrdinal(PathNames.Key(next.Path!), PathNames.Key(notice.Path)) <= 0) yield return derived.Dequeue();
@@ -139,6 +143,19 @@ internal sealed class PairStore(Db db) : IPairStore
             while (derived.TryDequeue(out var rest)) yield return rest;
         }
     }
+    /// <summary>Notices per reason from the reason index, hiding the same rows the listing hides; derived reasons count their rows.</summary>
+    public async Task<IReadOnlyDictionary<string, long>> NoticeCountsAsync(string pairId, bool ignored, CancellationToken ct)
+    {
+        using var c = db.Connect();
+        var pair = c.Rows(SqlKey.OnePair, Pair, ("p", pairId)).Single();
+        var scope = Scope(pair);
+        var counts = new Dictionary<string, long>(StringComparer.Ordinal);
+        await foreach (var (reason, key) in db.Stream(SqlKey.NoticeCounts, r => (r.GetString(0), r.GetString(1)), [("p", pairId), ("ignored", ignored)], ct))
+            if (!scope.HidesKey(Side.Local, key)) counts[reason] = counts.GetValueOrDefault(reason) + 1;
+        if (!ignored) foreach (var n in Appeared(c, pair)) counts[n.Error] = counts.GetValueOrDefault(n.Error) + 1;
+        return counts;
+    }
+    private static PathScope Scope(PairDef pair) => new(pair, new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType);
     private static IEnumerable<Notice> Appeared(StoreConnection c, PairDef pair)
     {
         foreach (var rule in pair.Rules.Exclusions)
@@ -150,9 +167,9 @@ internal sealed class PairStore(Db db) : IPairStore
         var parts = r.GetString(2).Split('\t', 2);
         return new Notice(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), parts[0], parts.ElementAtOrDefault(1), r.GetInt32(3), r.GetInt64(4));
     }
-    public Task<(bool Found, bool Unread)> RetryAsync(string pairId, string path, CancellationToken ct) => db.Write(c =>
+    public Task<(bool Found, bool Unread)> RetryAsync(string pairId, string path, CancellationToken ct, string? notice = null) => db.Write(c =>
     {
-        var v = c.Scalar(SqlKey.Retry, ("p", pairId), ("k", PathNames.Key(path)));
+        var v = c.Scalar(SqlKey.Retry, ("p", pairId), ("k", PathNames.Key(path)), ("notice", notice), ("wasIgnored", false));
         return (v != null, v is 1L);
     }, ct);
     private static ItemRow? VisibleNotice(StoreConnection c, string pairId, string path) =>
@@ -175,6 +192,8 @@ internal sealed class PairStore(Db db) : IPairStore
         var pair = c.Rows(SqlKey.OnePair, Pair, ("p", pairId)).Single();
         var (rules, effects, result) = plan(pair, key => c.Find(pairId, key));
         c.Exec(SqlKey.SetRules, ("p", pairId), ("v", JsonSerializer.Serialize(rules, Json)));
+        // A rule's own root is never decided again, so a note left on it by the old state would never clear.
+        foreach (var e in rules.Exclusions.Except(pair.Rules.Exclusions)) c.Exec(SqlKey.ClearNotice, ("p", pairId), ("k", PathNames.Key(e.Path)));
         foreach (var effect in effects)
         {
             if (effect.Clear != BaseClear.None) BaseStore.ClearBase(c, pairId, effect.Key, effect.Clear == BaseClear.All);
@@ -198,5 +217,5 @@ internal sealed class PairStore(Db db) : IPairStore
         BaseStore.ClearBase(c, pairId, key, true);
         return notice == null ? 0 : c.Exec(SqlKey.SetNotice, ("p", pairId), ("k", key), ("note", notice));
     }, ct);
-    public Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true) => db.Write(c => c.Exec(SqlKey.Ignore, ("p", pairId), ("k", PathNames.Key(path)), ("hidden", hidden)) > 0, ct);
+    public Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true, string? notice = null) => db.Write(c => c.Exec(SqlKey.Ignore, ("p", pairId), ("k", PathNames.Key(path)), ("hidden", hidden), ("notice", notice), ("wasIgnored", !hidden)) > 0, ct);
 }

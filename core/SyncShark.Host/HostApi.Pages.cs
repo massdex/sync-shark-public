@@ -3,6 +3,7 @@ using System.Text.Json;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Act;
+using SyncShark.Core.Store;
 
 namespace SyncShark.Host;
 
@@ -46,6 +47,8 @@ public sealed partial class HostApi
     }
     private async IAsyncEnumerable<(string,ItemInfo)> Items(PairDef pair,ItemList input,[EnumeratorCancellation] CancellationToken ct) {
         var store = host.Store!;
+        if (input.GroupBy == null ? input.Group != null || input.Search != null : input.GroupBy != ItemList.ByReason || input.View is not (ItemList.Notices or ItemList.Ignored))
+            throw new ArgumentException(nameof(input.GroupBy));
         if (input.View == ItemList.FolderKept) {
             var path = PathNames.NormalizeCommandPath(input.Path ?? throw new ArgumentException(nameof(input.Path)));
             var root = PathNames.Key(path);
@@ -69,11 +72,25 @@ public sealed partial class HostApi
                 yield return (row.Key,new(state.Path,Residency:state.State.ToString(),LastObserved:state.Stale));
             yield break;
         }
+        await foreach (var notice in Notices(pair,input,ct)) yield return notice;
+    }
+    /// <summary>One view's notices: the pair notice and one row per reason when grouped, otherwise the asked group's or the view's rows.</summary>
+    private async IAsyncEnumerable<(string,ItemInfo)> Notices(PairDef pair,ItemList input,[EnumeratorCancellation] CancellationToken ct) {
+        var store = host.Store!;
         var hidden = input.View switch { ItemList.Notices => false, ItemList.Ignored => true, _ => throw new ArgumentException(nameof(input.View)) };
-        await foreach (var n in store.Pairs.NoticesAsync(pair.Id,ct,hidden,input.After)) {
+        ItemInfo Row(Notice n) {
             var version = !hidden && RecycleRefusal.BoundHash(pair,n.Item,n.Argument) != null ? n.Argument : null;
-            yield return (n.Path == null ? "" : PathNames.Key(n.Path),new(n.Path,n.Error,Render.Reason(n,pair),n.Tries,n.NextTryMs,
-                n.Path == null ? [] : hidden ? ["restore"] : version == null ? ["retry","ignore"] : ["retry","ignore","deleteRefusedVersion"],version));
+            return new(n.Path,n.Error,Render.Reason(n,pair),n.Tries,n.NextTryMs,n.Path == null ? [] : NoticeActions.For(n.Error,hidden,version),version);
         }
+        if (input.GroupBy != null && input.Group == null) {
+            // The pair notice as today's row, then one row per reason; the page key is the reason.
+            if (!hidden && input.After == null && pair.LastError?.Split('\t',2) is [var error, ..] parts) yield return ("",Row(new(pair.Id,null,error,parts.ElementAtOrDefault(1),0,0)));
+            foreach (var (reason,count) in (await store.Pairs.NoticeCountsAsync(pair.Id,hidden,ct)).OrderBy(x => x.Key,StringComparer.Ordinal))
+                if (input.After == null || string.CompareOrdinal(reason,input.After) > 0)
+                    yield return (reason,new(null,reason,Render.Reason(pair,reason),Actions:NoticeActions.For(reason,hidden,null),Count:count));
+            yield break;
+        }
+        await foreach (var n in store.Pairs.NoticesAsync(pair.Id,ct,hidden,input.After,input.Group,input.Search))
+            yield return (n.Path == null ? "" : PathNames.Key(n.Path),Row(n));
     }
 }

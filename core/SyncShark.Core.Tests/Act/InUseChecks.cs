@@ -23,8 +23,45 @@ internal static class InUseChecks
             using (var available=new LocalWrites().Source(pair,"file",expected)) Check.Require(available.Length==expected!.Size,"Source did not recover after release");
             await OpenFileUpload(pair,path);
             await SameSizeOpenSave(pair,path);
+            await ChangedAtEnd(pair);
         }
         finally {dir.Delete(true);}
+    }
+
+    // A device whose end check reports the change itself, rather than as a failed read.
+    private sealed class ReportsChange(ILocalFiles files, string changed) : ILocalFiles
+    {
+        public void CheckName(string path) => files.CheckName(path);
+        public string LocalPath(string path) => files.LocalPath(path);
+        public LocalFacts? Read(PairDef pair, string path) => files.Read(pair, path);
+        public bool HasEntries(PairDef pair, string path, LocalFacts? unchanged = null) => files.HasEntries(pair, path, unchanged);
+        public LocalReadStream Source(PairDef pair, string path, LocalFacts? expected) =>
+            new(files.Source(pair, path, expected), path == changed ? () => throw new ChangedUnderneathException(path) : null);
+        public LocalFacts Folder(PairDef pair, string path, LocalFacts? expected) => files.Folder(pair, path, expected);
+        public LocalFacts Move(PairDef pair, string from, string to, LocalFacts? expected, bool caseOnly) => files.Move(pair, from, to, expected, caseOnly);
+        public Task Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null) => files.Recycle(pair, path, expected, ct, newHash);
+        public Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body, IContentHash hash, Func<Task<bool>> canRemoveFolder, CancellationToken ct, Func<IContentHash>? newHash = null) =>
+            files.Place(pair, path, source, expected, body, hash, canRemoveFolder, ct, newHash);
+        public (long Volume, string FileId) RootIdentity(string path) => files.RootIdentity(path);
+        public Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => files.TrimBinAsync(pairRoots, clock, ct);
+        public Task RecycleStagesAsync(PairDef pair, CancellationToken ct) => files.RecycleStagesAsync(pair, ct);
+    }
+
+    private static async Task ChangedAtEnd(PairDef pair)
+    {
+        var clock = new TestDoubles.FakeTimeProvider();
+        await using var db = await Db.OpenAsync(Path.Combine(pair.LocalRoot,"changed-at-end.db"),default,clock);
+        await db.Pairs.AddAsync(pair,default);
+        var remote = new FakeDropbox(clock);
+        bool relist = false;
+        var actor = new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,new ReportsChange(new LocalWrites(),"edited"),remote,remote,SettingsParser.Load(),new Loop.RepairChecks.Log(_=>{}),clock,()=>relist=true);
+        using var read = db.Connect();
+        ItemRow Row(string name) => read.Find(pair.Id,PathNames.Key(name))!;
+        foreach (var name in new[]{"kept","edited"}) File.WriteAllText(Path.Combine(pair.LocalRoot,name),name);
+        await db.Observed.ApplyLocalAsync(pair.Id,[new("kept",LocalStat.Read(Path.Combine(pair.LocalRoot,"kept"))),new("edited",LocalStat.Read(Path.Combine(pair.LocalRoot,"edited")))],null,default);
+        await actor.RunAsync([new(Op.Upload,Row("kept")),new(Op.Upload,Row("edited"))],true,default);
+        Check.Require(Row("kept").Base != null && Row("edited") is { Base: null, Tries: 1 } && !relist && remote.History.Count == 1,
+            "A source changed at its end was not refused alone, or requested a relist");
     }
 
     private static async Task SameSizeOpenSave(PairDef pair, string path)

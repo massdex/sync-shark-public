@@ -21,7 +21,7 @@ public sealed partial class ReviewRegressionTests
         {
             Assert.Equal(a, vm.Selected);
             var list = ((Grid)view.Content).Children.OfType<ListBox>().Single();
-            list.ScrollIntoView(b); list.UpdateLayout();
+            list.ScrollIntoView(vm.Pairs.Single(row=>row.Facts==b)); list.UpdateLayout();
             var button = Buttons(view).Single(x => Equals(x.DataContext, b) && x.ContextMenu != null);
             // WPF constructs the mouse-originated ContextMenuOpening event internally.
             var opening = (ContextMenuEventArgs)Activator.CreateInstance(typeof(ContextMenuEventArgs),

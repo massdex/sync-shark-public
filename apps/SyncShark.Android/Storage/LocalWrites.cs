@@ -18,6 +18,8 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
 {
     public PrivateBin Bin { get; } = new(FolderAccess.DataRoot(context), settings.RecycleBinTrimDays);
 
+    string ILocalFiles.LocalPath(string path) => PathNames.NormalizeInventoryPath(path);
+
     public void CheckName(string path)
     {
         if (path.Contains('\0') || path.Split('/').Any(p => p is "" or "." or ".."))
@@ -45,7 +47,7 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
         return LocalInventory.Read(pair, path);
     }
 
-    private void Check(PairDef pair, string path, LocalFacts? expected)
+    internal void Check(PairDef pair, string path, LocalFacts? expected)
     {
         if (expected?.Size < 0 || Read(pair, path) != expected) throw new ChangedUnderneathException(path);
     }
@@ -91,6 +93,20 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
         // Both paths are absolute: Linux ignores both directory descriptors.
         if (renameat2(-1, from, -1, to, NoReplace) == 0) return;
         int errno = Marshal.GetLastPInvokeError();
+        if (errno == OsConstants.Einval)
+        {
+            try
+            {
+                using var occupied = Os.Lstat(to);
+                throw new ChangedUnderneathException(to);
+            }
+            catch (ErrnoException e) when (e.Errno == OsConstants.Enoent)
+            {
+                // product-v4-0076: on mounts rejecting no-replace, a save after lstat can be overwritten.
+                if (renameat2(-1, from, -1, to, 0) == 0) return;
+                errno = Marshal.GetLastPInvokeError();
+            }
+        }
         var error = new Win32Exception(errno);
         if (errno == OsConstants.Eexist || errno == OsConstants.Enotempty || errno == OsConstants.Enoent)
             throw new ChangedUnderneathException(to, error);
@@ -132,7 +148,7 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
         try
         {
             using var output = new FileStream(stage, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
-            var descriptor = $"/proc/self/fd/{output.SafeFileHandle.DangerousGetHandle()}";
+            var descriptor = UploadSource.DescriptorPath(output);
             var installed = false;
             try
             {
@@ -142,8 +158,8 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
                 using var current = Os.Lstat(parent)!;
                 if (initial.StDev != current.StDev || initial.StIno != current.StIno) throw new ChangedUnderneathException(path);
                 if (expected?.IsFolder == true && !await canRemoveFolder()) throw new ItemFailedException(path, TextKey.FailKindDiffers, null);
-                if (expected is { IsFolder: false }) await Recycle(pair, path, expected, ct, newHash);
                 ct.ThrowIfCancellationRequested();
+                if (expected is { IsFolder: false }) await Recycle(pair, path, expected, ct, newHash);
                 Check(pair, path, null);
                 using var finalParent = Os.Lstat(parent)!;
                 if (initial.StDev != finalParent.StDev || initial.StIno != finalParent.StIno ||
