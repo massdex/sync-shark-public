@@ -90,6 +90,14 @@ public class ReleasedWorkspaceTests
         dialogs.FolderToPick = System.IO.Path.Combine(pair.Definition.LocalRoot,"other");
         await vm.BrowseLocal.ExecuteAsync();
         Assert.Equal("other",Assert.Single(vm.LocalTree).RelativePath);
+        dialogs.FolderToPick = System.IO.Path.Combine(pair.Definition.LocalRoot,"..reports");
+        await vm.BrowseLocal.ExecuteAsync();
+        Assert.Equal("..reports",Assert.Single(vm.LocalTree).RelativePath); Assert.False(vm.HasError);
+        dialogs.FolderToPick = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(pair.Definition.LocalRoot)!,"sibling");
+        await vm.BrowseLocal.ExecuteAsync();
+        Assert.Equal("..reports",Assert.Single(vm.LocalTree).RelativePath); Assert.True(vm.HasError);
+        dialogs.FolderToPick = System.IO.Path.Combine(pair.Definition.LocalRoot,"other");
+        await vm.BrowseLocal.ExecuteAsync(); Assert.False(vm.HasError);
         vm.ShowRemoteFolder(new(vm,pair.Definition,"dropbox","remote","remote",true));
         Assert.Equal("remote",Assert.Single(vm.RemoteTree).RelativePath); Assert.Equal("folder",vm.PathText);
         dialogs.FileToPick = @"C:\outside.txt"; await vm.PickFile.ExecuteAsync(); await vm.FreeSpace.ExecuteAsync();

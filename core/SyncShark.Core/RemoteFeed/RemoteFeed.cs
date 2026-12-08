@@ -25,9 +25,7 @@ public sealed class RemoteFeed(PairDef pair, Func<PathScope> scope, IRemoteReade
                     var rows = page.Entries.Select(e => (Entry:e, Path:PathNames.RelativeUnderDropboxRoot(root, e.Path)))
                         .Where(x => x.Path != null && !StageNames.IsStage(PathNames.Name(x.Path)) && !rules.Excludes(null,x.Path,x.Entry.Facts?.IsFolder))
                         .Select(x => x.Entry with { Path = PathNames.NormalizeInventoryPath(x.Path!) }).ToArray();
-                    // One item per page, held while the page is saved: Home samples it, no per-entry work.
-                    using (rows.Length == 0 || slot == null ? default : slot.At(PairActivityKind.CheckRemote, rows[^1].Path))
-                        await store.ApplyRemoteAsync(pair.Id, rows, page.Cursor, ct);
+                    await store.ApplyRemoteAsync(pair.Id, rows, page.Cursor, ct);
                     cursor = page.Cursor;
                     caughtUp = !page.HasMore;
                     if (rows.Length != 0 || caughtUp) changed();

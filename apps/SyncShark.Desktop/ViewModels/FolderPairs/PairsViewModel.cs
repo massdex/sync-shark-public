@@ -264,7 +264,7 @@ public sealed class PairsViewModel : ViewModelBase
         if (Selected is not {} p || pick(p.Definition.LocalRoot) is not {} path || Selected?.Definition.Id!=p.Definition.Id) return;
         if (!browse) PathText = "";
         var relative=Path.GetRelativePath(p.Definition.LocalRoot,path);
-        if (relative.StartsWith("..",StringComparison.Ordinal) || Path.IsPathRooted(relative)) throw new InvalidOperationException(DesktopText.Get("ExplorerOutsidePair"));
+        if (relative==".." || relative.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal) || Path.IsPathRooted(relative)) throw new InvalidOperationException(DesktopText.Get("ExplorerOutsidePair"));
         relative=relative=="." ? "" : PathNames.NormalizeCommandPath(relative);
         if (browse) {
             LocalTree=[new(this,p.Definition,"local",relative,path,true)]; OnPropertyChanged(nameof(LocalTree));
