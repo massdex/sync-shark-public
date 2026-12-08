@@ -14,6 +14,7 @@ actually landed.
 
 ### Added
 
+- The native Android app project builds an APK from the shared .NET libraries in a dedicated CI job.
 - .NET 10 clients can reference the shared sync contracts, Dropbox provider and client API without the Windows host.
 - .NET 10 clients can supply the local files the shared engine changes: reviewed reads with an end check, conditional effects, the bin, download stages and the disk-full outcome. Windows keeps its existing implementation.
 - .NET 10 apps can run the shared host and call its API in their own process, with their own local files and change observer. Where no change journal exists, each pair start walks the local folder and continues the saved Dropbox cursor without a full listing, and the stage sweep is left to the platform's local files.
