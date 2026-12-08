@@ -109,7 +109,7 @@ public sealed partial class PairsViewModel : ViewModelBase
     private void RenameRow(PairRow? row) {
         if (renaming != null) renaming.IsRenaming = false;
         renaming = row; if (row != null) { pendingName = null; row.IsRenaming = true; }
-        OnPropertyChanged(nameof(Renaming)); OnPropertyChanged(nameof(NameDraft));
+        OnPropertyChanged(nameof(Renaming)); OnPropertyChanged(nameof(NameDraft)); EditsChanged();
     }
     public FolderNode[] LocalTree { get; private set; } = [];
     public FolderNode[] RemoteTree { get; private set; } = [];

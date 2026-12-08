@@ -74,6 +74,10 @@ public sealed class PairsViewModelTests
         page.Account = "second"; Assert.Equal("account", page.Account); Assert.False(page.Tick(pair.Definition,"Docs","local")); // the folder edit is kept
         await page.Discard.ExecuteAsync(); Assert.True(page.AccountEditable); Assert.True(page.EditsAllowed);
         page.Account = "second"; Assert.False(page.EditsAllowed); Assert.True(page.AccountEditable);
+        await page.Discard.ExecuteAsync(); await page.BeginRename.ExecuteAsync(page.Selected); page.NameDraft = "Typed name"; Assert.False(page.AccountEditable);
+        var raised = new List<string?>(); page.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        await page.CancelRename.ExecuteAsync(); // Escape
+        Assert.Contains(nameof(page.AccountEditable), raised); Assert.Contains(nameof(page.AccountTip), raised); Assert.True(page.AccountEditable);
     }
 
     [Fact]

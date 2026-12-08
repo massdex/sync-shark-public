@@ -78,6 +78,12 @@ internal static class HostContractChecks
         var moved = f.Host.Store!.Pairs.Find(pending.Id)!;
         Check.Require(moved is { ConnectionId: "other", RemoteRoot: "/Elsewhere" } && moved.Rules.FirstSyncs.Single() is { Path: "", Differs: FirstRunPolicy.DropboxWins, Scanned: false },
             "Account change before the first sync did not move the pair to the chosen folder or did not start afresh with the given choices");
+        // Repeating the move once it completed (e.g. retrying an unconfirmed result) is no move: no root read, no Start over, the cursor stays.
+        await f.Host.Store.Pairs.SetRulesAsync(pending.Id, moved.Rules with { FirstSyncs = [], FirstSynced = true }, default);
+        await f.Host.Store.Observed.ApplyRemoteAsync(pending.Id, [], "cursor", default); f.Cloud.User.Delete("/Elsewhere");
+        await f.Call(0, "pairs", "account", "--pair", pending.Id, "--account", "other", "--path", "/elsewhere");
+        Check.Require(f.Host.Store.Pairs.Find(pending.Id)!.Rules.FirstSyncs.Count == 0 && await f.Host.Store.Observed.RemoteCursorAsync(pending.Id, default) == "cursor",
+            "Repeating a completed move started the pair over");
         var done = await f.AddPaused("Done");
         await f.Host.Store.Pairs.SetRulesAsync(done.Id, done.Rules with { FirstSyncs = [], FirstSynced = true }, default);
         await f.Call(0, "pairs", "root", "--pair", done.Id, "--choice", "first-sync");

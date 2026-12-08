@@ -105,8 +105,10 @@ public sealed class Commands
     internal static async Task<PairDef> AcceptRoots(Host host,string id,FirstSyncRange? first,CancellationToken ct,(string Account,string Remote)? endpoint = null) {
         PairDef Current() => host.Store?.Pairs.Find(id) ?? throw new InvalidDataException(Text.Get(TextKey.PairUnknown,(TextArg.Pair,id)));
         var original = Current(); var target = endpoint is var (account,remote) ? original with { ConnectionId = account, RemoteRoot = DropboxRoot(remote) } : original;
-        // A locked pair's move is refused before anything is read, drained, downloaded or unregistered.
-        if ((target.ConnectionId != original.ConnectionId || target.RemoteRoot != original.RemoteRoot) && original.Rules.FirstSynced) throw new InvalidDataException(Text.Get(TextKey.PairAccountLocked,(TextArg.Pair,id)));
+        // The pair's own account and Dropbox folder is no move: nothing is done. A locked pair's move is refused before anything is read,
+        // drained, downloaded or unregistered. Start over is asked for without an endpoint.
+        if (endpoint != null && target.ConnectionId == original.ConnectionId && PathNames.Comparer.Equals(target.RemoteRoot, original.RemoteRoot)) return original;
+        if (endpoint != null && original.Rules.FirstSynced) throw new InvalidDataException(Text.Get(TextKey.PairAccountLocked,(TextArg.Pair,id)));
         var reader = host.RootReader(target);
         var ids = await Host.ReadRootsAsync(host.LocalFiles,target.LocalRoot,target.RemoteRoot,reader,ct);
         await host.Gate.WaitAsync(ct);
