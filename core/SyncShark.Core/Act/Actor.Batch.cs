@@ -1,4 +1,3 @@
-using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Store;
 
 namespace SyncShark.Core.Act;
@@ -72,6 +71,8 @@ public sealed partial class Actor
         {
             foreach(var s in group)
             {
+                // Keep holds its file while it transfers, so the downloads already started finish first and a full disk they find stops it.
+                if(placements is {Count:>0} && LocalFacts.IsPointer(s.Row.Local)) await Task.WhenAll(placements);
                 if(failed==null && spaceExhausted.IsCancellationRequested) break;
                 ct.ThrowIfCancellationRequested(); var path=s.Target ?? s.Row.Path; var folder=s.Row.Local?.IsFolder ?? s.Row.Remote?.IsFolder ?? false;
                 Recorded? completed=null;
@@ -102,8 +103,14 @@ public sealed partial class Actor
             if(slot.Phase is {Kind:PairActivityKind.Apply} plan) slot.Phase=plan with {ProcessedChanges=plan.ProcessedChanges+results.Count};
         return (held,stopped);
 
-        bool InFolder(string path) => PathNames.Parent(path) is var parent && (parent.Length==0 || folders.Contains(parent) ||
-            LocalStat.Read(Path.Combine(pair.LocalRoot,parent)) is {IsFolder:true} && folders.Add(parent));
+        // An unconfirmed folder (absent, or an ancestor missing) takes the one-at-a-time path, which creates it or reports why not.
+        bool InFolder(string path)
+        {
+            var parent=PathNames.Parent(path);
+            if(parent.Length==0 || folders.Contains(parent)) return true;
+            try { return files.Read(pair,parent) is {IsFolder:true} && folders.Add(parent); }
+            catch(Exception) when(!ct.IsCancellationRequested) { return false; }
+        }
     }
 
     private static void MarkDependencies(List<Recorded> results,Op op,Side side,HashSet<string> ensured,HashSet<(Side,string)> failed)

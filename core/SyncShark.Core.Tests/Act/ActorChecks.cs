@@ -505,6 +505,19 @@ internal static partial class ActorChecks
                     await Observe(leaf,next); await Run(Op.PlaceOnline,leaf);
                     Check.Require(Info(leaf) is {Disk:0,Version.Rev:"next"},"Remote edit did not refresh pointer");
                     // A failed incoming Keep leaves the old revision named; success changes bytes, Record and identity together.
+                    // A changed-revision Keep after a started download waits for it; the full disk that download finds stops the Keep before it starts.
+                    const string started="started", kept0="keep-after-full"; await Observe(kept0,next); await Run(Op.PlaceOnline,kept0); await Observe(kept0,first);
+                    await Observe(started,first with {Id=started}); var entered=Signal(); var fill=Signal(); bool keepStarted=false;
+                    provider.Admit=async (path,_)=>{
+                        if(path=="/"+started) { entered.TrySetResult(); await fill.Task; throw new System.ComponentModel.Win32Exception(112); }
+                        keepStarted=true;
+                    };
+                    var queued=actor.RunAsync([new(Op.Download,Row(started)),new(Op.Download,Row(kept0))],true,default,true);
+                    try { await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)); } finally { fill.TrySetResult(); }
+                    try { await queued; throw new InvalidDataException("Disk full did not stop the batch"); }
+                    catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==112) { }
+                    finally { provider.Admit=null; }
+                    Check.Require(!keepStarted && Info(kept0).Version?.Rev=="next" && Row(kept0).Base?.RemoteRev=="next" && Row(started).Base==null,"Keep started beside or after a full-disk download");
                     actor.Pin(leaf,true); await Observe(leaf,first); provider.DownloadBytes=[0]; await Run(Op.Download,leaf);
                     Check.Require(!Ticked(leaf) && Info(leaf).Version?.Rev=="next" && Row(leaf).Base?.RemoteRev=="next","Corrupt Keep advanced the pointer");
                     provider.DownloadBytes=null; await Run(Op.Download,leaf);

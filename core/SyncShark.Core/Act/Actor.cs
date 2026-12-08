@@ -191,13 +191,13 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         var reading=Show(new(PairActivityKind.Download,Side.Remote,Side.Local,On(r,Side.Remote),path,FileSize:remote.Size));
         Stream body;
         // A full disk stops only the open: the link ends before the body is read, so a started write finishes under ct.
-        var opening=CancellationTokenSource.CreateLinkedTokenSource(ct,spaceExhausted);
-        try {body=await reader.DownloadAsync(Remote(On(r,Side.Remote)),remote.Rev,opening.Token);}
+        var opening=spaceExhausted.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(ct,spaceExhausted) : null;
+        try {body=await reader.DownloadAsync(Remote(On(r,Side.Remote)),remote.Rev,opening?.Token ?? ct);}
         catch(OperationCanceledException) when(spaceExhausted.IsCancellationRequested && !ct.IsCancellationRequested) {reading?.Dispose(); return null;}
         catch(FileNotFoundException) {reading?.Dispose(); return Task.FromResult(Status(s,RecordKind.Refused));}
         catch(HttpRequestException) {reading?.Dispose(); return Task.FromResult(Status(s,RecordKind.Waiting));}
         catch { reading?.Dispose(); throw; }
-        finally { opening.Dispose(); }
+        finally { opening?.Dispose(); }
         if(spaceExhausted.IsCancellationRequested) { reading?.Dispose(); await body.DisposeAsync(); return null; }
         return Place();
         async Task<Recorded> Place()
