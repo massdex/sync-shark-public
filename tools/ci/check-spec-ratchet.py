@@ -852,7 +852,7 @@ def compare_rows(current, old, connection, verdicts=None, register_failures=0):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source-root', nargs='+', choices=trust.SOURCE_ROOTS, default=['src'])
+    parser.add_argument('--source-root', nargs='+', choices=trust.ACCEPTED_ROOTS, default=trust.SOURCE_ROOTS)
     parser.add_argument('--root', type=Path, default=HERE.parents[1])
     parser.add_argument('--literal-sites', type=Path, default=os.environ.get('RATCHET_LITERAL_SITES'))
     parser.add_argument('--live-tag', default=os.environ.get('RATCHET_LIVE_TAG'))

@@ -18,7 +18,9 @@ BASELINE = 'tools/ci/spec-baseline.jsonl'
 MANIFEST = 'tools/ci/spec-baseline-files.jsonl'
 POLICY = ('tools/ci/spec-verdicts.json', 'tools/ci/structure-debt.md')
 OPTIONAL_POLICY = ('docs/OWNERSHIP.md', 'tools/Test-PreReview.ps1')
-SOURCE_ROOTS = ('src', 'core', 'apps/SyncShark.Android')
+SOURCE_ROOTS = ('core', 'apps/SyncShark.Android')
+# 'src' is the pre-core layout, kept for older releases and the ratchet's own fixtures.
+ACCEPTED_ROOTS = ('src', *SOURCE_ROOTS)
 ENFORCEMENT = ('tools/ci/check-spec-ratchet.py', 'tools/ci/spec_file_identity.py',
                'tools/ci/spec_cslex.py', 'tools/ci/spec_reviews.py',
                'tools/ci/test-spec-ratchet.py', '.github/workflows/sync-shark-ci.yml')
@@ -41,7 +43,7 @@ def snapshot(root, tag, commit, target):
     if resolved != commit:
         raise ValueError('live tag does not match the owner-pinned commit')
     optional = git(root, 'ls-tree', '-r', '--name-only', commit, '--', *OPTIONAL_POLICY, 'tests/SyncShark.Engine.Tests/Layout').splitlines()
-    roots = git(root, 'ls-tree', '--name-only', commit, '--', *SOURCE_ROOTS).splitlines()
+    roots = git(root, 'ls-tree', '--name-only', commit, '--', *ACCEPTED_ROOTS).splitlines()
     archive = target.parent / 'release.tar'
     with archive.open('wb') as stream:
         result = subprocess.run(['git', '-C', str(root), 'archive', commit,

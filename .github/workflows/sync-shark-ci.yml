@@ -89,7 +89,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -I -c "import os, runpy; from pathlib import Path; runpy.run_path('tools/ci/spec_trust.py')['snapshot'](Path.cwd(), os.environ['RATCHET_LIVE_TAG'], os.environ['RATCHET_LIVE_COMMIT'], Path(os.environ['RUNNER_TEMP']) / 'literal-release')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & dotnet core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.dll --literal-sites $env:GITHUB_WORKSPACE (Join-Path $env:RUNNER_TEMP 'literal-release') "$env:RUNNER_TEMP/literal-sites.jsonl" core apps/SyncShark.Android
+          $roots = @(python -I -c "import runpy; print(*runpy.run_path('tools/ci/spec_trust.py')['SOURCE_ROOTS'])") -split ' '
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & dotnet core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.dll --literal-sites $env:GITHUB_WORKSPACE (Join-Path $env:RUNNER_TEMP 'literal-release') "$env:RUNNER_TEMP/literal-sites.jsonl" @roots
           exit $LASTEXITCODE
       - name: Retain literal-site evidence
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
@@ -112,7 +114,7 @@ jobs:
           RATCHET_LIVE_TAG: ${{ vars.RATCHET_LIVE_TAG }}
           RATCHET_LIVE_COMMIT: ${{ vars.RATCHET_LIVE_COMMIT }}
         run: |
-          python -I tools/ci/check-spec-ratchet.py --source-root core apps/SyncShark.Android --literal-sites "$env:RUNNER_TEMP/literal-sites.jsonl"
+          python -I tools/ci/check-spec-ratchet.py --literal-sites "$env:RUNNER_TEMP/literal-sites.jsonl"
           exit $LASTEXITCODE
       - name: Require the release comparison for the core build
         if: ${{ always() && steps.build_projects.outcome == 'success' && steps.ratchet.outcome != 'success' }}

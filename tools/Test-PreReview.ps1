@@ -356,7 +356,7 @@ function Get-RatchetReport {
     if (-not (Test-Path -LiteralPath $script -PathType Leaf)) {
         return [pscustomobject]@{ Present = $false; Text = ''; ExitCode = $null; TimedOut = $false; Rows = @(); Totals = @(); Register = @(); Summary = '' }
     }
-    $run = Invoke-Native -FileName 'python' -Arguments ('-I "' + $script + '" --source-root core apps/SyncShark.Android') -WorkingDirectory $Root -TimeoutSeconds $TimeoutSeconds
+    $run = Invoke-Native -FileName 'python' -Arguments ('-I "' + $script + '"') -WorkingDirectory $Root -TimeoutSeconds $TimeoutSeconds
     $parsed = Convert-RatchetOutput -Text $run.Output -TouchedPaths $TouchedPaths
     $summary = ($run.Output -split "`n" | Where-Object { $_ -match '^(PASS|FAIL) regressions=' } | Select-Object -Last 1)
     [pscustomobject]@{
