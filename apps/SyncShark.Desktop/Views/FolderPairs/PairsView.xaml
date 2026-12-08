@@ -44,7 +44,7 @@
                   <ContentControl x:Name="Header" Focusable="False" ContentTemplate="{StaticResource ActivityRow}">
                     <ContentControl.Content><MultiBinding Converter="{StaticResource PairHeader}"><Binding/><Binding Path="DataContext.Accounts.Names" RelativeSource="{RelativeSource AncestorType=ListBox}"/><Binding Path="DataContext.BeginRename" RelativeSource="{RelativeSource AncestorType=ListBox}"/></MultiBinding></ContentControl.Content>
                   </ContentControl>
-                  <TextBox x:Name="NameBox" Visibility="Collapsed" VerticalAlignment="Center" IsEnabled="{Binding DataContext.Editable,RelativeSource={RelativeSource AncestorType=ListBox}}" AutomationProperties.Name="{text:Text Key=Name}" Text="{Binding DataContext.NameDraft,RelativeSource={RelativeSource AncestorType=ListBox},UpdateSourceTrigger=PropertyChanged}" KeyDown="NameKey" LostKeyboardFocus="NameDone" IsVisibleChanged="NameShown"/>
+                  <TextBox x:Name="NameBox" Visibility="Collapsed" VerticalAlignment="Center" IsEnabled="{Binding DataContext.EditsAllowed,RelativeSource={RelativeSource AncestorType=ListBox}}" AutomationProperties.Name="{text:Text Key=Name}" Text="{Binding DataContext.NameDraft,RelativeSource={RelativeSource AncestorType=ListBox},UpdateSourceTrigger=PropertyChanged}" KeyDown="NameKey" LostKeyboardFocus="NameDone" IsVisibleChanged="NameShown"/>
                 </Grid>
               </DockPanel>
               <local:PairEditor Margin="0,10,0,0" DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ListBox}}" Visibility="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem},Converter={StaticResource BooleanToVisibilityConverter}}"/>

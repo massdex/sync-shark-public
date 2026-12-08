@@ -256,6 +256,7 @@
   "Dropbox": "Dropbox",
   "SyncNow": "Sync Now",
   "PairAccountLocked": "The account is locked once the pair has completed its first sync.",
+  "SaveOrDiscardFirst": "Save or discard your other changes first.",
   "Account": "Account",
   "FolderSynced": "Synced",
   "FolderPcOnly": "Only on this PC",

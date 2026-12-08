@@ -32,7 +32,7 @@ actually landed.
 ### Changed
 
 - A pair has one switch that stops it: Pause. The pair card's switch pauses and resumes the pair like Home, the tray and the pair menu, and shows a tooltip instead of a "Live Sync" label. A pair that was switched off becomes paused; `pairs enable` and `pairs disable` are replaced by `pause` and `resume --pair`.
-- A saved pair can move to a folder in another account until it has ever completed its first sync (Desktop account picker, then the Dropbox folder and Save; `pairs account --path`). The move starts the pair afresh with the shown first-sync choices and keeps no record of the old folder; Start over does not unlock the account.
+- A saved pair can move to a folder in another account until it has ever completed its first sync (Desktop account picker, then the Dropbox folder and Save; `pairs account --path`). The move starts the pair afresh with the shown first-sync choices and keeps no record of the old folder; Start over does not unlock the account. A Save is either the move or other edits: the account picker waits while other changes are unsaved, and other edits wait while a move is staged; choosing the same account and folder again is no move.
 - The pair editor shows the account as the compact account picker beside the Dropbox folder, and the first-sync choices as rows in the pair's Settings tab.
 
 - Dropbox sign-in can use platform-provided protected storage and authorization, including token exchange. Windows still uses Credential Manager and the registered loopback return.

@@ -117,14 +117,14 @@ internal static class ExclusionStoreChecks
     {
         await using var db = await Db.OpenAsync(path, default);
         FirstSyncRange whole = new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes, Scanned: true), nested = new("A", FirstRunPolicy.LocalWins, OneSidePolicy.RespectDeletes, Scanned: true);
-        var pair = new PairDef("e", "Pair A", root, "/Old", "dropbox", "account", new([new("X")], [], FirstSyncs: [whole, nested], Removals: [new("X", Side.Local, "5")]), new(1, "1", "old", "ns"), null);
+        IgnoreRule kept = new(IgnoreRule.KindName.FileName, "local.txt");
+        var pair = new PairDef("e", "Pair A", root, "/Old", "dropbox", "account", new([new("X")], [kept], FirstSyncs: [whole, nested], Removals: [new("X", Side.Local, "5")]), new(1, "1", "old", "ns"), null);
         await db.Pairs.AddAsync(pair, default);
         await db.Pairs.BeginFirstSyncAsync("e", PathNames.Key("a"), default);
         await using (var session = await db.Observed.OpenRepairAsync("e", true, PathNames.Key("a"), default)) { await session.AddDeletedNamesAsync([PathNames.Key("a/gone")], default); await session.MergeAsync(true, true, default); }
         await Synced(db, "e", "A", true); await db.Observed.ApplyRemoteAsync("e", [], "cursor", default);
         RootIds ids = new(2, "2", "new", "ns2"); FirstSyncRange fresh = new("", FirstRunPolicy.DropboxWins, OneSidePolicy.KeepEverything);
-        IgnoreRule kept = new(IgnoreRule.KindName.FileName, "local.txt");
-        await db.Pairs.AcceptRootsAsync(pair with { ConnectionId = "other", RemoteRoot = "/New", Rules = pair.Rules with { Ignores = [kept] } }, ids, fresh, default);
+        await db.Pairs.AcceptRootsAsync(pair with { ConnectionId = "other", RemoteRoot = "/New" }, ids, fresh, default);
         var moved = db.Pairs.Find("e")!;
         Check.Require(moved is { ConnectionId: "other", RemoteRoot: "/New", Name: "Pair A", LastError: null } && moved.Roots == ids && moved.Rules.FirstSyncs.SequenceEqual([fresh])
             && moved.Rules.Removals.Count == 0 && moved.Rules.Exclusions.Single().Path == "X" && moved.Rules.Ignores.SequenceEqual([kept]), "The moved pair must keep its own rules and start only the chosen first sync");

@@ -49,19 +49,31 @@ public sealed class PairsViewModelTests
         Assert.Equal(other, page.Account); Assert.True(await page.ResolveDraft());
     }
 
-    [Theory, InlineData(true), InlineData(false)]
-    public async Task A_move_carries_the_ignore_rules_of_the_same_Save_and_an_invalid_rule_blocks_it(bool valid)
+    [Fact]
+    public async Task Returning_to_the_saved_account_and_folder_is_no_move_and_a_later_edit_saves_as_an_edit()
     {
-        var host = ReleasedCommandHost.Sample(); var page = Page(host,new RecordingDialogService());
-        var pending = host.Pairs.First().Definition; page.SelectPair(pending.Id);
-        page.Account = page.Accounts.Ids.First(id => id != pending.ConnectionId);
-        using (var browser = page.Browser()!) { var root = browser.Roots.Single(); await root.Load.ExecuteAsync(); page.ChooseRemote(browser, root.Folders.First()!); }
-        page.Draft = "FileName:local.txt"; page.RuleInput = valid ? "FolderName:cache" : "NoSuchKind"; var sends = host.Sends;
-        await page.Save.ExecuteAsync();
-        var stored = host.Pairs.Single(p => p.Definition.Id == pending.Id).Definition;
-        if (!valid) { Assert.Equal(sends, host.Sends); Assert.Equal(pending.ConnectionId, stored.ConnectionId); return; }
-        Assert.Equal(sends + 1, host.Sends); // the rules travel with the move, not as updates after its first run starts
-        Assert.Equal(["FileName:local.txt","FolderName:cache"], stored.Rules.Ignores.Select(IgnoreRule.Format).Order()); Assert.True(await page.ResolveDraft());
+        var docs = "/" + FakeStrings.Get("SampleDocumentsFolder");
+        var host = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Folder",docs,"account"), TestHost.Pair("o","Other",@"C:\Other","/other","second")]);
+        var dialogs = new RecordingDialogService(); var page = Page(host,dialogs); page.SelectPair("p");
+        page.Account = "second"; Assert.False(page.EditsAllowed);
+        page.Account = "account";
+        using (var browser = page.Browser()!) { var root = browser.Roots.Single(); await root.Load.ExecuteAsync(); page.ChooseRemote(browser, root.Folders.Single(f => "/" + f!.RelativePath == docs)!); }
+        Assert.True(page.EditsAllowed); Assert.True(await page.ResolveDraft()); // nothing is staged
+        page.Draft = "FileName:local.txt"; await page.Save.ExecuteAsync();
+        Assert.Empty(dialogs.Confirmations); // an ordinary save: no move was confirmed or sent
+        Assert.Equal(["FileName:local.txt"], host.Pairs.Single(p => p.Definition.Id == "p").Definition.Rules.Ignores.Select(IgnoreRule.Format));
+    }
+
+    [Fact]
+    public async Task Other_unsaved_edits_hold_the_account_and_a_staged_move_holds_other_edits()
+    {
+        var pair = TestHost.Pair("p","Pair A",@"C:\Folder","/Folder","account");
+        var host = new ReleasedCommandHost([pair, TestHost.Pair("o","Other",@"C:\Other","/other","second")]); var page = Page(host,new RecordingDialogService()); page.SelectPair("p");
+        await page.SetIncluded(pair.Definition,"local","Docs",false);
+        Assert.False(page.AccountEditable); Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get("SaveOrDiscardFirst"), page.AccountTip);
+        page.Account = "second"; Assert.Equal("account", page.Account); Assert.False(page.Tick(pair.Definition,"Docs","local")); // the folder edit is kept
+        await page.Discard.ExecuteAsync(); Assert.True(page.AccountEditable); Assert.True(page.EditsAllowed);
+        page.Account = "second"; Assert.False(page.EditsAllowed); Assert.True(page.AccountEditable);
     }
 
     [Fact]

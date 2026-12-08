@@ -85,7 +85,7 @@ public sealed partial class PairsViewModel : ViewModelBase
             ClearError();
         });
         AddRule = Command(()=>{ var rules=IgnoreRule.Normalize(IgnoreRule.ParseForEdit(Draft).Concat(IgnoreRule.Parse(RuleInput)).ToArray()); Draft=string.Join(';',rules.Select(IgnoreRule.Format)); RuleInput=""; ClearError(); });
-        Save=Command(()=>SaveOnce()); Discard=Command(()=>{ if(saving!=null) return; if(Selected is {} p && Unsaved(p.Definition)) { Open(null); return; } ClearFolderDraft(); Draft=baseline; RuleInput=""; pendingName=null; RenameRow(null); OnPropertyChanged(nameof(NameDraft)); if(moving!=null) { moving=null; LoadTrees(selected); OnPropertyChanged(nameof(Account)); } });
+        Save=Command(()=>SaveOnce()); Discard=Command(()=>{ if(saving!=null) return; if(Selected is {} p && Unsaved(p.Definition)) { Open(null); return; } ClearFolderDraft(); Draft=baseline; RuleInput=""; pendingName=null; RenameRow(null); OnPropertyChanged(nameof(NameDraft)); if(moving!=null) { moving=null; LoadTrees(selected); OnPropertyChanged(nameof(Account)); OnPropertyChanged(nameof(EditsAllowed)); } });
         TogglePause=Bind(async target=>{ if((target as PairInfo??Selected) is {} p && await SelectAsync(p)) await PausePair(p,!p.Definition.Rules.Paused); },_=>true);
         Sync=Bind(async target=>{ if((target as PairInfo??Selected) is {} p && await ResolveDraft()) Output=await SyncAllCoordinator.Repair(host,p.Definition.Id,p.Definition.Name); },_=>true);
         Pause=Bind(value=>value is ValueTuple<PairInfo,string?> item ? PausePair(item.Item1,true,item.Item2) : PausePair(Selected,true),_=>true);
@@ -116,9 +116,8 @@ public sealed partial class PairsViewModel : ViewModelBase
     private void LoadTrees(PairInfo? pair) {
         // A pair the host has not created yet lists its chosen PC folder by path and its Dropbox folder through the account, as does a pair moving to another account.
         var d = pair?.Definition; var known = d is {} saved && !Unsaved(saved) ? saved : null;
-        // A moving pair's folder edits are not kept, so its PC tree lists without ticks.
-        var listed = moving == null ? known : null; var remote = moving ?? d;
-        LocalTree = d is not {LocalRoot.Length: >0} ? [] : [new(this, listed, "local", "", d.LocalRoot, true, root: listed == null ? d.LocalRoot : null)];
+        var remote = moving ?? d; var listed = moving == null ? known : null;
+        LocalTree = d is not {LocalRoot.Length: >0} ? [] : [new(this, known, "local", "", d.LocalRoot, true, root: known == null ? d.LocalRoot : null)];
         RemoteTree = remote is not {RemoteRoot.Length: >0} ? [] : [new(this, listed, SetExclusion.Remote, listed == null ? remote.RemoteRoot.Trim('/') : "", remote.RemoteRoot, true, account: remote.ConnectionId)];
         OnPropertyChanged(nameof(LocalTree)); OnPropertyChanged(nameof(RemoteTree));
     }
@@ -157,13 +156,13 @@ public sealed partial class PairsViewModel : ViewModelBase
         public string PrimaryIcon => Folder?"sync":"delete";
     }
     public IEnumerable<RuleRow> IgnoreRows => IgnoreRule.ParseForEdit(Draft).Select(rule=>new RuleRow(rule.Value,DesktopText.Get(rule.Kind.ToString()),Command(()=>Draft=string.Join(';',IgnoreRule.ParseForEdit(Draft).Where(r=>r!=rule).Select(IgnoreRule.Format)))));
-    public string RuleInput {get=>ruleInput;set=>SetProperty(ref ruleInput,value);}
+    public string RuleInput {get=>ruleInput;set{ if(SetProperty(ref ruleInput,value)) EditsChanged(); }}
     private string ruleInput="";
     public AsyncRelayCommand AddRule {get;}
     /// <summary>Editable ignore rules that have not necessarily been saved.</summary>
-    public string Draft { get => draft; set { if(SetProperty(ref draft,value)) OnPropertyChanged(nameof(IgnoreRows)); } }
+    public string Draft { get => draft; set { if(SetProperty(ref draft,value)) { OnPropertyChanged(nameof(IgnoreRows)); EditsChanged(); } } }
     /// <summary>The proposed display name; editing it does not change the pair until Rename.</summary>
-    public string NameDraft { get => pendingName ?? (renaming?.Facts ?? Selected)?.Definition.Name ?? ""; set => SetProperty(ref pendingName,value); }
+    public string NameDraft { get => pendingName ?? (renaming?.Facts ?? Selected)?.Definition.Name ?? ""; set { if(SetProperty(ref pendingName,value)) EditsChanged(); } }
     /// <summary>Updates the selected pair’s name independently of the ignore rules draft.</summary>
     public AsyncRelayCommand Rename {get;}
     /// <summary>Opens the given pair and turns its header name into a text box.</summary>
@@ -231,26 +230,29 @@ public sealed partial class PairsViewModel : ViewModelBase
     {
         if (saving != null) return false; // a save in flight (a create is never resent) keeps the editor open
         // An unsaved pair is itself a pending edit.
-        if (Selected?.Definition is not {Id.Length: 0} && moving==null && folderDraft.Count==0 && string.IsNullOrWhiteSpace(RuleInput) && Draft == baseline && (pendingName == null || pendingName == Selected?.Definition.Name)) return true;
+        if (Selected?.Definition is not {Id.Length: 0} && moving==null && !Edited) return true;
         var answer = dialogs.ResolveDraft();
         if (answer == DraftChoice.Save) return await SaveOnce();
         if (answer == DraftChoice.Cancel) return false;
         Discard.Execute(null); return true;
     }
+    // Unsaved edits other than an account move: folders, ignore rules, the typed rule and the name.
+    private bool Edited => folderDraft.Count!=0 || !string.IsNullOrWhiteSpace(RuleInput) || Draft != baseline || pendingName != null && pendingName != Selected?.Definition.Name;
+    private void EditsChanged() { OnPropertyChanged(nameof(AccountEditable)); OnPropertyChanged(nameof(AccountTip)); }
     // Every Save entry point shares the one save in flight until the host answers.
     private Task<bool>? saving;
     /// <summary>False while a save is in flight: the editor's inputs are read-only, so no edit made meanwhile is lost.</summary>
     public bool Editable => saving == null;
     private Task<bool> SaveOnce() {
         if (saving != null) return saving;
-        var run = Saving(); if (!run.IsCompleted) { saving = run; OnPropertyChanged(nameof(Editable)); } // a save that finished at once has nothing left to share
+        var run = Saving(); if (!run.IsCompleted) { saving = run; OnPropertyChanged(nameof(Editable)); OnPropertyChanged(nameof(EditsAllowed)); } // a save that finished at once has nothing left to share
         return run;
     }
-    private async Task<bool> Saving() { try { return await SaveDraft(); } finally { saving = null; OnPropertyChanged(nameof(Editable)); } }
+    private async Task<bool> Saving() { try { return await SaveDraft(); } finally { saving = null; OnPropertyChanged(nameof(Editable)); OnPropertyChanged(nameof(EditsAllowed)); } }
     private async Task<bool> SaveDraft() {
         if(Selected is not {} p) return false;
         if (Unsaved(p.Definition)) { if (!await Create(p)) return false; p=Selected!; }
-        else if (moving!=null) { if (!await Move(p)) return false; p=Selected!; }
+        else if (moving!=null) return await Move(p); // a move holds no other edits
         if (!await SaveFolders(p)) return false;
         if (pendingName != null && pendingName != p.Definition.Name) { await Rename.ExecuteAsync(); if (pendingName != null || Selected?.Definition.Id != p.Definition.Id) return false; }
         if(!string.IsNullOrWhiteSpace(RuleInput)) { await AddRule.ExecuteAsync(); if(RuleInput.Length!=0) return false; }
@@ -338,7 +340,7 @@ public sealed partial class PairsViewModel : ViewModelBase
         while(Pairs.Count>visible.Length) Pairs.RemoveAt(Pairs.Count-1);
         if (changed) NotifySelection();
     }
-    private void NotifySelection() { ExplorerIcon.Select(selected); _=LoadExclusions(); OnPropertyChanged(nameof(SelectedRow)); OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(CanPause)); OnPropertyChanged(nameof(NewFilesOnlineOnly)); OnPropertyChanged(nameof(NameDraft)); OnPropertyChanged(nameof(ExcludedPaths)); OnPropertyChanged(nameof(Account)); OnPropertyChanged(nameof(AccountEditable)); OnPropertyChanged(nameof(AccountTip)); OnPropertyChanged(nameof(AccountOptions)); }
+    private void NotifySelection() { ExplorerIcon.Select(selected); _=LoadExclusions(); OnPropertyChanged(nameof(SelectedRow)); OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(CanPause)); OnPropertyChanged(nameof(NewFilesOnlineOnly)); OnPropertyChanged(nameof(NameDraft)); OnPropertyChanged(nameof(ExcludedPaths)); OnPropertyChanged(nameof(Account)); OnPropertyChanged(nameof(AccountEditable)); OnPropertyChanged(nameof(AccountTip)); OnPropertyChanged(nameof(AccountOptions)); OnPropertyChanged(nameof(EditsAllowed)); }
     private static bool SamePair(PairInfo a,PairInfo b) {
         if (a == b) return true;
         var x=a.Definition.Rules; var y=b.Definition.Rules;

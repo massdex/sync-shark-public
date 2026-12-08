@@ -18,27 +18,28 @@ public sealed partial class PairsViewModel
     private PairDef? Editing => moving ?? Selected?.Definition;
     // The Dropbox folder is chosen through the account, not listed through a saved pair.
     private bool Choosing(PairDef pair) => Unsaved(pair) || moving!=null;
-    /// <summary>The account can change until the pair has ever completed its first sync.</summary>
-    public bool AccountEditable => Selected is {} p && (Unsaved(p.Definition) || !p.Definition.Rules.FirstSynced);
+    /// <summary>The account can change until the pair has ever completed its first sync, and not while a saved pair has other unsaved edits.</summary>
+    public bool AccountEditable => Selected is {} p && (Unsaved(p.Definition) || !p.Definition.Rules.FirstSynced && !Edited);
+    /// <summary>False while an account and Dropbox folder change is staged: one Save is either that move or other edits.</summary>
+    public bool EditsAllowed => Editable && moving==null;
     /// <summary>Connected accounts to choose from, plus the open pair's own account so it stays displayed.</summary>
     public IEnumerable<KeyValuePair<string,string>> AccountOptions => Accounts.Options.Where(o => Accounts.Names.ContainsKey(o.Key) || o.Key == Selected?.Definition.ConnectionId);
     /// <summary>The account picker's tooltip: what it is, or why it is locked.</summary>
-    public string AccountTip => DesktopText.Get(AccountEditable ? "Account" : "PairAccountLocked");
+    public string AccountTip => DesktopText.Get(AccountEditable ? "Account" : Selected?.Definition.Rules.FirstSynced==true ? "PairAccountLocked" : "SaveOrDiscardFirst");
     /// <summary>The open pair's account. Choosing another clears the Dropbox folder, to be chosen again in that account; Save applies both.</summary>
     public string? Account { get => Editing?.ConnectionId; set {
         if(!AccountEditable || Editing is not {} d || value==null || value==d.ConnectionId) return;
         Define(d with {ConnectionId=value,RemoteRoot=""});
     } }
-    // Moves a saved pair to the account and Dropbox folder chosen in the editor; its first sync starts afresh with the shown choices
-    // and with the ignore rules of this Save, so its first run already honours them.
+    // Moves a saved pair to the account and Dropbox folder chosen in the editor; its first sync starts afresh with the shown choices.
     private async Task<bool> Move(PairInfo p) {
         var d=moving!; var choices=restartChoices;
         if(d.RemoteRoot.Length==0) { Output=DesktopText.Format("PairFolderMissing",DesktopText.Get("Dropbox")); return false; }
-        if(StagedIgnores() is not {} rules || !Confirm(p with {Definition=d},"ConfirmResetRoots",choices)) return false;
-        var reply=await host.Call("pair.acceptRoots",new AcceptRoots(d.Id,"first-sync",choices.DiffersValue,choices.OneSide.Value,d.ConnectionId,d.RemoteRoot,rules));
+        if(!Confirm(p with {Definition=d},"ConfirmResetRoots",choices)) return false;
+        var reply=await host.Call("pair.acceptRoots",new AcceptRoots(d.Id,"first-sync",choices.DiffersValue,choices.OneSide.Value,d.ConnectionId,d.RemoteRoot));
         Output=HostOutcomeText.ForPair(d.Name,reply);
         if(!reply.IsOk() || HostOutcomeText.Data<PairDef>(reply) is not {} moved || Selected?.Definition.Id!=d.Id) return false;
-        moving=null; selected=p with {Definition=moved}; RuleInput=""; LoadDraft(selected); LoadTrees(selected); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); NotifySelection(); return true;
+        moving=null; selected=p with {Definition=moved}; LoadDraft(selected); LoadTrees(selected); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); NotifySelection(); return true;
     }
     // The ignore rules a Save stores: the list plus the typed rule; null, with the reason shown, when one does not parse.
     private IgnoreRule[]? StagedIgnores() {
@@ -54,10 +55,11 @@ public sealed partial class PairsViewModel
     }
     private void Define(PairDef pair) {
         var before=Editing!;
-        // A saved pair's folder edits belong to its current folders; moving it starts it afresh, so they are dropped.
-        if(!Unsaved(pair)) { moving=pair; ClearFolderDraft(); } else { selected=selected! with {Definition=pair}; if(SelectedRow is {} row) row.Facts=selected; }
+        // A saved pair back at its own account and Dropbox folder is not moving.
+        if(!Unsaved(pair)) moving=pair.ConnectionId==selected!.Definition.ConnectionId && pair.RemoteRoot==selected.Definition.RemoteRoot ? null : pair;
+        else { selected=selected! with {Definition=pair}; if(SelectedRow is {} row) row.Facts=selected; }
         if(before.LocalRoot!=pair.LocalRoot || before.RemoteRoot!=pair.RemoteRoot || before.ConnectionId!=pair.ConnectionId) LoadTrees(selected);
-        OnPropertyChanged(nameof(Account)); OnPropertyChanged(nameof(AccountOptions));
+        OnPropertyChanged(nameof(Account)); OnPropertyChanged(nameof(AccountOptions)); OnPropertyChanged(nameof(EditsAllowed));
     }
     private async Task<bool> Create(PairInfo pair) {
         var d=pair.Definition; var name=NameDraft; var choices=restartChoices;
