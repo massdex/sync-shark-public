@@ -29,7 +29,7 @@ public sealed class FilesReadTests
         internal static JsonElement Frame(params FolderChild[] items)=>JsonSerializer.SerializeToElement(items,ApiWire.Json);
     }
     [Fact] public async Task Thumbnail_continuation_requests_only_undelivered_paths_and_keeps_order(){
-        var source=new Source();var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{});
+        var source=new Source();var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
         vm.Scope("account");string[] paths=["Parent/A.png","Parent/B.jpg","Parent/C.gif"];var requests=new List<string[]>();
         source.ThumbnailPage=(p,_)=>{requests.Add(p.Paths);return Task.FromResult<Page<Thumbnail>>(requests.Count switch {
             1=>new([new(paths[0],"AQ=="),new(paths[1],null)],"2"),2=>new([new(paths[2],"Aw==")],null),_=>throw new InvalidOperationException()});};
@@ -38,7 +38,7 @@ public sealed class FilesReadTests
         Assert.Equal(new Thumbnail[]{new(paths[0],"AQ=="),new(paths[1],null),new(paths[2],"Aw==")},output);
     }
     [Fact] public async Task Hiding_resumes_the_cursor_and_a_late_folder_frame_cannot_replace_search_results(){
-        var source=new Source();var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{});
+        var source=new Source();var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
         vm.Scope("account");vm.SetVisible(true);Assert.Equal("Added",Assert.Single(vm.Rows).Name);var open=source.Reads.Last();Assert.Equal("two",Assert.IsType<FolderChanges>(open.Input).Cursor);
         vm.SetVisible(false);Assert.True(open.Token.IsCancellationRequested);vm.SetVisible(true);Assert.Equal("two",Assert.IsType<FolderChanges>(source.Reads.Last().Input).Cursor);
         Assert.Single(source.Reads,r=>r.Input is FolderChildren);vm.Search="needle";Assert.DoesNotContain(source.Reads,r=>r.Input is ItemSearch);

@@ -87,6 +87,11 @@ public class ReleasedWorkspaceTests
         dialogs.FolderToPick = System.IO.Path.Combine(pair.Definition.LocalRoot,"folder");
         await vm.PickFolder.ExecuteAsync(); await vm.FreeSpace.ExecuteAsync();
         Assert.Equal(new Pin(pair.Definition.Id,"folder",false), host.LastPin);
+        dialogs.FolderToPick = System.IO.Path.Combine(pair.Definition.LocalRoot,"other");
+        await vm.BrowseLocal.ExecuteAsync();
+        Assert.Equal("other",Assert.Single(vm.LocalTree).RelativePath);
+        vm.ShowRemoteFolder(new(vm,pair.Definition,"dropbox","remote","remote",true));
+        Assert.Equal("remote",Assert.Single(vm.RemoteTree).RelativePath); Assert.Equal("folder",vm.PathText);
         dialogs.FileToPick = @"C:\outside.txt"; await vm.PickFile.ExecuteAsync(); await vm.FreeSpace.ExecuteAsync();
         Assert.True(vm.HasError); Assert.Equal(2,host.Sends);
     }
@@ -163,10 +168,10 @@ public class ReleasedWorkspaceTests
     public async Task Dirty_cancel_discard_and_save_have_distinct_effects()
     {
         var host = new ReleasedCommandHost(new[] {pair}); var vm = Editor(host);
-        vm.DropboxIcon = true;
+        vm.ExplorerIcon.Value = true;
         Assert.True(host.Pairs.Single().Definition.Rules.DropboxIcon);
-        Assert.True(vm.DropboxIcon); Assert.True(await vm.ResolveDraft());
-        vm.Draft = "FileExtension:*.TMP"; vm.DropboxIcon = false;
+        Assert.True(vm.ExplorerIcon.Value); Assert.True(await vm.ResolveDraft());
+        vm.Draft = "FileExtension:*.TMP"; vm.ExplorerIcon.Value = false;
         Assert.False(host.Pairs.Single().Definition.Rules.DropboxIcon); Assert.Empty(host.Pairs.Single().Definition.Rules.Ignores);
         var sends = host.Sends; Assert.False(await vm.ResolveDraft()); Assert.Equal(sends,host.Sends);
         dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Discard; Assert.True(await vm.ResolveDraft()); Assert.Empty(vm.Draft); Assert.Equal(sends,host.Sends);

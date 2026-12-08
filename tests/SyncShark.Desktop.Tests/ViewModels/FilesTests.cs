@@ -28,7 +28,7 @@ public sealed class FilesTests(Xunit.Abstractions.ITestOutputHelper output)
     }
     [Fact] public async Task Back_from_search_preserves_sort_but_clear_resets_both(){
         var source=new FilesReadTests.Source();var actions=new RecordingExternalActions();
-        var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{});
+        var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
         vm.Visit(new("account","Parent/Child"));Assert.Equal(new[]{"account","Parent","Child"},vm.Crumbs.Select(c=>c.Title));
         vm.SortKey=nameof(FilesRow.Size);vm.Descending=true;vm.Search="sample";await vm.SubmitSearch.ExecuteAsync();
         await vm.Back.ExecuteAsync();Assert.False(vm.Searching);Assert.True(vm.FilterActive);Assert.True(vm.Descending);
@@ -38,7 +38,7 @@ public sealed class FilesTests(Xunit.Abstractions.ITestOutputHelper output)
     }
     [Fact] public async Task Picker_change_resets_history_and_search_and_online_escapes_each_part(){
         var host=TestHost.CreateHost().Commands;var actions=new RecordingExternalActions();var accounts=new ConnectionsViewModel(host,actions);await accounts.LoadAccounts();
-        var vm=new FilesViewModel(host,accounts,actions,()=>{});vm.SetVisible(true);vm.Open(vm.Rows.First());var root=vm.Current;Assert.False(vm.All);vm.Visit(root with{Path="Parent"});
+        var vm=new FilesViewModel(host,accounts,actions,()=>{},()=>{});vm.SetVisible(true);vm.Open(vm.Rows.First());var root=vm.Current;Assert.False(vm.All);vm.Visit(root with{Path="Parent"});
         vm.Search="Child";await vm.SubmitSearch.ExecuteAsync();Assert.True(vm.Searching);await vm.Back.ExecuteAsync();Assert.False(vm.Searching);Assert.Equal("Parent",vm.Current.Path);
         await vm.Back.ExecuteAsync();Assert.Equal(root,vm.Current);vm.Open(new(new("A #.txt",false),"Parent Folder"));Assert.EndsWith("/Parent%20Folder?preview=A%20%23.txt",actions.OpenedDropboxFolders.Single());
         vm.Scope(root.Account);Assert.False(vm.Forward.CanExecute(null));Assert.False(vm.Back.CanExecute(null));vm.SetVisible(false);

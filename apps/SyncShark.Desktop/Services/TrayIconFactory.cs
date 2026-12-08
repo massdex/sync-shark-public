@@ -32,7 +32,6 @@ public sealed class TrayIconFactory : IDisposable
     {
         var mark = new System.Windows.Controls.ContentPresenter { Content = state,
             ContentTemplate = (DataTemplate)Application.Current.FindResource("StatusMark") };
-        if (state == TrayState.Working) mark.Resources["PausedBrush"] = StatusColour.TrayWorking;
         var frames = IconSizes.Select(size => {
             var bounds = new System.Windows.Size(size, size);
             mark.Measure(bounds); mark.Arrange(new Rect(bounds)); mark.UpdateLayout();

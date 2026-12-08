@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+using Massdex.SyncShark.Desktop.Services;
 using PathNames = SyncShark.Core.Contracts.PathNames;
 using Massdex.SyncShark.Desktop.Presentation;
 
@@ -10,14 +10,11 @@ public sealed class FolderNode : ViewModelBase
     private readonly PairsViewModel page;
     private readonly PairDef pair;
     private readonly string side, path;
-    [DllImport("shlwapi.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
-    private static extern int StrCmpLogicalW(string left,string right);
-    internal static readonly IComparer<string> ExplorerOrder=Comparer<string>.Create(StrCmpLogicalW);
     private bool expanded;
     public FolderNode(PairsViewModel page,PairDef pair,string side,string path,string name,bool folder) {
         this.page=page;this.pair=pair;this.side=side;this.path=path;Name=name; IsFile=!folder;
         Nodes=folder ? [null] : []; // WPF shows an expander before the first listing.
-        Load=Command(async ()=>{ ClearError(); var rows=await page.Children(pair,side,path); Nodes=rows.OrderByDescending(row=>row.IsFolder).ThenBy(row=>row.Name,ExplorerOrder).Select(row=>new FolderNode(page,pair,side,PathNames.Child(path,row.Name),row.Name,row.IsFolder)).ToArray(); OnPropertyChanged(nameof(Nodes)); OnPropertyChanged(nameof(Folders)); });
+        Load=Command(async ()=>{ ClearError(); var rows=await page.Children(pair,side,path); Nodes=rows.OrderByDescending(row=>row.IsFolder).ThenBy(row=>row.Name,ExplorerOrder.Names).Select(row=>new FolderNode(page,pair,side,PathNames.Child(path,row.Name),row.Name,row.IsFolder)).ToArray(); OnPropertyChanged(nameof(Nodes)); OnPropertyChanged(nameof(Folders)); });
         Load.CanExecuteChanged+=(_,_)=>OnPropertyChanged(nameof(Loading));
         Toggle=Command(async ()=>{ await page.SetIncluded(pair,side,path,Included!=true); NotifyState(); },()=>path.Length!=0);
         Keep=Command(()=>page.PinPath(pair,path,true)); Free=Command(()=>page.PinPath(pair,path,false));

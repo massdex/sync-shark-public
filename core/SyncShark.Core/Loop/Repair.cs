@@ -24,7 +24,7 @@ public sealed class Repair
         var merge = new Stopwatch();
         log.Line(LogLine.Of("Stage", nameof(TextKey.StageRepair), range, requested ? LogLine.Requested : LogLine.Automatic, LogLine.InProgressOutcome));
         var slot=PairActivitySlot.Current.Value;
-        if(slot!=null) lock(slot) { slot.RepairFolder=range.Length==0?pair.LocalRoot:range; slot.LocalItems=0; }
+        if(slot!=null) lock(slot) { slot.RepairFolder=range.Length==0?pair.LocalRoot:range; slot.RepairItems=0; }
         try
         {
             await using var session = await store.OpenRepairAsync(pair.Id, firstSync, rangeKey, ct);
@@ -71,7 +71,7 @@ public sealed class Repair
             if (rangeKey is {Length: > 0})
             {
                 var root = LocalWalk.ReadRangeRoot(pair.LocalRoot, pair.Roots!, rangeKey, owned, scope, reconcile);
-                if (root?.Facts != null) { await session.AddLocalAsync([root], ct); localRows++; if(slot!=null) lock(slot) slot.LocalItems=localRows; }
+                if (root?.Facts != null) { await session.AddLocalAsync([root], ct); localRows++; if(slot!=null) lock(slot) slot.RepairItems=localRows; }
                 if (root?.Facts is not {IsFolder:true, Size:>=0}) return true;
             }
             await foreach (var batch in LocalWalk.WalkAsync(pair.LocalRoot, pair.Roots!, scope, rangeKey, ct, nominate:owned, reconcile:reconcile))
@@ -79,7 +79,7 @@ public sealed class Repair
                 await session.AddLocalAsync(batch.Seen, ct);
                 foreach (var (key, folder) in batch.Unread) await session.AddUnreadAsync(key, folder, ct);
                 localRows += batch.Seen.Count + batch.Unread.Count;
-                if(slot!=null) lock(slot) slot.LocalItems=localRows;
+                if(slot!=null) lock(slot) slot.RepairItems=localRows;
             }
             return true;
         }
@@ -144,6 +144,7 @@ public sealed class Repair
         var rows = new List<RemoteSeen>(entries.Count);
         foreach (var entry in entries)
         {
+            using var reading=PairActivitySlot.Current.Value?.At(PairActivityKind.CheckRemote,entry.Path);
             if (PathNames.RelativeUnderDropboxRoot(PathNames.TrimDropboxRoot(pair.RemoteRoot), entry.Path) is not {} rel ||
                 StageNames.IsStage(PathNames.Name(rel)) || scope.Excludes(null, rel, entry.Facts?.IsFolder)) continue;
             rows.Add(entry with {Path = PathNames.NormalizeInventoryPath(rel)});

@@ -97,6 +97,7 @@ internal static partial class ActorChecks
             var activity=PairActivitySlot.Current.Value=new(); bool observedDownload=false,paused=false;
             reader.Paused = () => {
                 paused = true; lock(activity) observedDownload=activity.Operation is {Kind:PairActivityKind.Download,ReadSide:Side.Remote,WriteSide:Side.Local,BytesTotal:null} op && op.ReadPath==path && op.WritePath==path;
+                Check.Require(activity.Operation?.FileSize==source.Size,"Download metadata size was not available while the body was paused");
                 switch (action) {
                     case "rename": Directory.Move(parent,moved); break;
                     case "recycle": Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(parent, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin); break;

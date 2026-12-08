@@ -35,7 +35,7 @@ public sealed partial class ReviewRegressionTests
         var source=new FilesReadTests.Source {Children=[new("Picture.jpg",false)]};
         var requests=new List<CancellationToken>();
         source.ThumbnailPage=(_,ct)=>{requests.Add(ct);return new TaskCompletionSource<Page<Thumbnail>>().Task.WaitAsync(ct);};
-        var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{});
+        var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
         vm.Scope("account");var view=new FilesView{DataContext=vm};WithView(view,_=>{
             void Drain()=>view.Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
             Drain();Assert.Empty(requests);
@@ -48,7 +48,7 @@ public sealed partial class ReviewRegressionTests
 
     [Fact] public void Row_actions_use_the_workspace_menu_and_label_the_online_icon()=>wpf.Run(_=>{
         var source=new FilesReadTests.Source {Children=[new("Note.txt",false)]};var actions=new RecordingExternalActions();
-        var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{});
+        var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
         vm.Scope("account");vm.SetVisible(true);var view=new FilesView{DataContext=vm};WithView(view,_=>{
             var more=Assert.Single(Buttons(view).OfType<Presentation.OverflowMenuButton>());
             typeof(Presentation.OverflowMenuButton).GetMethod("OnClick",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(more,null);
@@ -60,7 +60,7 @@ public sealed partial class ReviewRegressionTests
 
     [Fact] public void Live_delta_keeps_scroll_offset_and_selection_and_grid_keys_extend_the_click_anchor()=>wpf.Run(_=>{
         var source=new FilesReadTests.Source {Children=Enumerable.Range(0,200).Select(i=>new FolderChild(i.ToString("D3"),false)).ToArray()};
-        var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{});
+        var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
         vm.Scope("account");vm.SetVisible(true);var view=new FilesView{DataContext=vm};WithView(view,_=>{
             var list=(FilesList)view.FindName("List");var first=(ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(0);
             var viewer=((VirtualizingStackPanel)System.Windows.Media.VisualTreeHelper.GetParent(first)).ScrollOwner;

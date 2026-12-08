@@ -77,7 +77,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
                 var next=start with {NextUsn=page.ConsumedNextUsn};
                 foreach(var m in valid.Where(m=>m.Cursor.NextUsn<next.NextUsn))
                 {
-                    var slot=m.Activity; if(slot!=null) lock(slot) { slot.LocalItems=page.Records.Count; slot.LocalReadToken++; }
+                    var slot=m.Activity; if(slot!=null) lock(slot) { slot.JournalItems=page.Records.Count; slot.LocalReadToken++; }
                     try { await Apply(m,page.Records,next,interrupt.Token); }
                     catch (InsufficientSpaceException) { m.DiskFull=true; throw; }
                     finally { if(slot!=null) lock(slot) slot.LocalReadToken--; }
@@ -99,11 +99,13 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
     // A journal page must be applied to attached pairs before its cursor advances.
     private async Task Apply(Member m,IReadOnlyList<UsnRecord> records,JournalPosition next,CancellationToken ct)
     {
+        PairActivitySlot.Current.Value=m.Activity; // The volume pump serves more than one pair.
         var pair=m.Pair; var scope=m.Scope(); var expected=LocalWalk.Expected(pair.Roots!);
         var names=await PlaceRecords(m,records,expected,scope,ct);
         List<LocalSeen> seen=[], folders=[];
         foreach(var (path,entry) in names)
         {
+            using var reading=m.Activity?.At(PairActivityKind.ReadLocal,path);
             ct.ThrowIfCancellationRequested(); LocalFacts? facts;
             try {
                 facts=LocalStat.Read(Path.Combine(pair.LocalRoot,path));

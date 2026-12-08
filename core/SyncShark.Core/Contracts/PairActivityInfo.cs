@@ -16,4 +16,5 @@ public sealed record PairActivityInfo(
     int? ProcessedChanges = null,
     int? DropboxPage = null,
     string? RepairFolder = null,
-    string? WaitReason = null);
+    string? WaitReason = null,
+    long? FileSize = null);

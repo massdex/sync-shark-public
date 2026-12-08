@@ -21,15 +21,22 @@ public sealed class PairsViewModel : ViewModelBase
     private string search = "", draft = "", baseline = "", output = "";
     private string? pendingName;
     private PairInfo? selected;
-    private readonly AsyncRelayCommand chooseIcon, chooseStorage;
+    private readonly AsyncRelayCommand chooseStorage;
 
     /// <summary>Connects the pair list and inline editor to host commands, dialogs, and location actions.</summary>
     public PairsViewModel(IStructuredHost host, IDialogService dialogs, IExternalActions external, Connections.ConnectionsViewModel accounts)
     {
         this.host = host; this.dialogs = dialogs; Accounts = accounts;
-        chooseIcon = PairChoice((id, choice) => new PairUpdate(id, DropboxIcon: choice), nameof(DropboxIcon));
-        chooseStorage = PairChoice((id, choice) => new PairUpdate(id, NewFilesOnlineOnly: choice), nameof(NewFilesOnlineOnly));
-        chooseIcon.CanExecuteChanged += (_, _) => OnPropertyChanged(nameof(CanChooseIcon));
+        ExplorerIcon = new(host);
+        chooseStorage = Bind(async value => {
+            if (Selected is not {} p || value is not bool choice) return;
+            try {
+                var result = await host.Call("pair.update",new PairUpdate(p.Definition.Id, NewFilesOnlineOnly: choice));
+                Output = HostOutcomeText.ForPair(p.Definition.Name,result);
+                if (Selected is {} current && current.Definition.Id == p.Definition.Id && HostOutcomeText.Data<PairDef>(result) is {} saved && result.IsOk())
+                    selected = current with { Definition = saved };
+            } finally { OnPropertyChanged(nameof(NewFilesOnlineOnly)); }
+        }, value => Selected != null && value is bool);
         chooseStorage.CanExecuteChanged += (_, _) => OnPropertyChanged(nameof(CanChooseStorage));
         Rename = Command(async () => {
             if (Selected is not {} p) return;
@@ -68,6 +75,7 @@ public sealed class PairsViewModel : ViewModelBase
             if(result.IsOk() && Selected?.Definition.Id==p.Definition.Id) await SelectAsync(null);
             if(result.IsOk()) Refresh(false); Output=HostOutcomeText.ForPair(p.Definition.Name,result); } }, _=>true);
         PickFile = Command(() => PickItem(dialogs.PickFile));
+        BrowseLocal = Command(() => PickItem(dialogs.PickFolder, browse:true));
         PickFolder = Command(() => PickItem(dialogs.PickFolder));
         KeepOnPc = Command(() => PinItem(true),HasItem); FreeSpace = Command(() => PinItem(false),HasItem);
         KeepRoots = Bind(target=>Roots(target as PairInfo??Selected,"keep","ConfirmKeepRoots"),_=>true); ResetRoots=Bind(target=>Roots(target as PairInfo??Selected,"first-sync","ConfirmResetRoots"),_=>true);
@@ -95,16 +103,6 @@ public sealed class PairsViewModel : ViewModelBase
         get => search;
         set => _ = Filter(value);
     }
-    private AsyncRelayCommand PairChoice(Func<string, bool, PairUpdate> update, string property)
-        => Bind(async value => {
-            if (Selected is not {} p || value is not bool choice) return;
-            try {
-                var result = await host.Call("pair.update",update(p.Definition.Id, choice));
-                Output = HostOutcomeText.ForPair(p.Definition.Name,result);
-                if (Selected is {} current && current.Definition.Id == p.Definition.Id && HostOutcomeText.Data<PairDef>(result) is {} saved && result.IsOk())
-                    selected = current with { Definition = saved };
-            } finally { OnPropertyChanged(property); }
-        }, value => Selected != null && value is bool);
     private AddPairViewModel? creation;
     public AddPairViewModel? Creation { get => creation; private set => SetProperty(ref creation, value); }
     public bool Renaming { get => renaming; set => SetProperty(ref renaming, value); }
@@ -164,14 +162,7 @@ public sealed class PairsViewModel : ViewModelBase
     public string NameDraft { get => pendingName ?? Selected?.Definition.Name ?? ""; set => SetProperty(ref pendingName,value); }
     /// <summary>Updates the selected pair’s name independently of the ignore rules draft.</summary>
     public AsyncRelayCommand Rename {get;}
-    /// <summary>Available Explorer icons for the selected pair.</summary>
-    public IReadOnlyDictionary<bool,string> ExplorerIcons { get; } = new Dictionary<bool,string> { [false] = DesktopText.Get("AppName"), [true] = DesktopText.Get("Dropbox") };
-    /// <summary>Whether another icon selection can be saved.</summary>
-    public IReadOnlyCollection<PairInfo> IconPairs=>host.Pairs;
-    public string? IconPairId {get=>Selected?.Definition.Id;set {if(value!=null)SelectPair(value);}}
-    public bool CanChooseIcon => Selected!=null && !chooseIcon.IsExecuting;
-    /// <summary>Changes Explorer presentation immediately, independently of the ignore editor.</summary>
-    public bool DropboxIcon { get => Selected?.Definition.Rules.DropboxIcon == true; set { if (value != DropboxIcon) chooseIcon.Execute(value); } }
+    public Settings.ExplorerIconPreference ExplorerIcon { get; }
     /// <summary>Whether the current pair's storage choice is ready to change.</summary>
     public bool CanChooseStorage => !chooseStorage.IsExecuting;
     /// <summary>Applies only to new Dropbox files, not existing local copies.</summary>
@@ -184,6 +175,8 @@ public sealed class PairsViewModel : ViewModelBase
     public AsyncRelayCommand PickFile { get; }
     /// <summary>Selects a folder within this pair.</summary>
     public AsyncRelayCommand PickFolder { get; }
+    public AsyncRelayCommand BrowseLocal { get; }
+    internal void ShowRemoteFolder(FolderNode node) { RemoteTree=[node]; OnPropertyChanged(nameof(RemoteTree)); }
     /// <summary>Requests local availability of the chosen path.</summary>
     public AsyncRelayCommand KeepOnPc { get; }
     /// <summary>Requests online-only availability of the chosen path.</summary>
@@ -267,11 +260,14 @@ public sealed class PairsViewModel : ViewModelBase
     public string? FirstSyncText => Selected is {} pair ? FirstSyncOption.For(pair.Definition).Text : null;
 
     private async Task Roots(PairInfo? target,string choice,string label) { if(target is {} p && Confirm(p,label,choice=="first-sync" ? FirstSyncOption.For(p.Definition).Text : null)) Output=HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.acceptRoots",new AcceptRoots(p.Definition.Id,choice))); }
-    private void PickItem(Func<string?,string?> pick) {
+    private void PickItem(Func<string?,string?> pick, bool browse=false) {
         if (Selected is not {} p || pick(p.Definition.LocalRoot) is not {} path || Selected?.Definition.Id!=p.Definition.Id) return;
-        PathText = "";
+        if (!browse) PathText = "";
         var relative=Path.GetRelativePath(p.Definition.LocalRoot,path);
-        if(relative!=".") PathText=PathNames.NormalizeCommandPath(relative);
+        relative=relative=="." ? "" : PathNames.NormalizeCommandPath(relative);
+        if (browse) {
+            LocalTree=[new(this,p.Definition,"local",relative,path,true)]; OnPropertyChanged(nameof(LocalTree));
+        } else PathText=relative;
         ClearError();
     }
     private async Task PinItem(bool pinned) {
@@ -325,7 +321,9 @@ public sealed class PairsViewModel : ViewModelBase
     }
     /// <summary>Refreshes the page's displayed values after a command or selection change.</summary>
     public void Refresh(bool keepSelection = true) {
-        var rows = host.Pairs.ToList();
+        var pairs = host.Pairs;
+        ExplorerIcon.Refresh(pairs);
+        var rows = pairs.ToList();
         var next = rows.Find(p => p.Definition.Id == selected?.Definition.Id);
         if (keepSelection && next == null && selected != null) rows.Add(next = selected);
 
@@ -347,10 +345,9 @@ public sealed class PairsViewModel : ViewModelBase
             }
         }
         while(Pairs.Count>visible.Length) Pairs.RemoveAt(Pairs.Count-1);
-        OnPropertyChanged(nameof(IconPairs));
         if (changed) NotifySelection();
     }
-    private void NotifySelection() { OnPropertyChanged(nameof(IconPairId)); OnPropertyChanged(nameof(CanChooseIcon)); OnPropertyChanged(nameof(SelectedRow)); OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(CanPause)); OnPropertyChanged(nameof(FirstSyncText)); OnPropertyChanged(nameof(DropboxIcon)); OnPropertyChanged(nameof(NewFilesOnlineOnly)); OnPropertyChanged(nameof(EditorTitle)); OnPropertyChanged(nameof(NameDraft)); OnPropertyChanged(nameof(ExcludedPaths)); }
+    private void NotifySelection() { OnPropertyChanged(nameof(SelectedRow)); OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(CanPause)); OnPropertyChanged(nameof(FirstSyncText)); OnPropertyChanged(nameof(NewFilesOnlineOnly)); OnPropertyChanged(nameof(EditorTitle)); OnPropertyChanged(nameof(NameDraft)); OnPropertyChanged(nameof(ExcludedPaths)); }
     private static bool SamePair(PairInfo a,PairInfo b) {
         if (a == b) return true;
         var x=a.Definition.Rules; var y=b.Definition.Rules;

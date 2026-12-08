@@ -20,14 +20,14 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
         var resources=app.Resources.MergedDictionaries; var previous=resources[0];
         resources[0]=new ResourceDictionary {Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
         try {
-            Render("pc",new(K.ReadLocal,ItemCount:48),"Checking PC changes: 48 items");
-            Render("dropbox",new(K.CheckRemote,DropboxPage:3),"Checking Dropbox changes: page 3");
-            Render("compare",new(K.Compare,ItemCount:18),"Comparing 18 items");
+            Render("pc",new(K.ReadLocal,ReadPath:"Notes/Budget.txt",ItemCount:48),"Checking PC changes: 48 items","Item: Notes/Budget.txt");
+            Render("dropbox",new(K.CheckRemote,ReadPath:"Reports/April.pdf",DropboxPage:3),"Checking Dropbox changes: page 3","Item: Reports/April.pdf");
+            Render("compare",new(K.Compare,ReadPath:"Images/Cover.png",ItemCount:18),"Comparing 18 items","Item: Images/Cover.png");
             Render("plan",new(K.Apply,PlannedChanges:12,ProcessedChanges:0),"Applying 12 changes","0 of 12 processed");
             Render("apply",new(K.Upload,Side.Local,Side.Remote,"Notes/Plan.txt","Notes/Plan.txt",8,3,512,1024,PlannedChanges:12,ProcessedChanges:2),"Applying 12 changes","Uploading Plan.txt","Notes/Plan.txt","3 of 8","2 of 12 processed","512");
-            Render("save",new(K.Record,ItemCount:7),"Saving 7 results");
-            Render("wait",new(K.WaitForDropbox,RetryAtUtc:DateTimeOffset.UtcNow.AddMinutes(1)),"Waiting: Dropbox rate limit","Retry in");
-            Render("repair",new(K.ReadBoth,ItemCount:64,DropboxPage:4,RepairFolder:"Documents"),"Repairing Documents","64 items","page 4");
+            Render("save",new(K.Record,WritePath:"Notes/Plan.txt",ItemCount:7),"Saving 7 results","Item: Notes/Plan.txt");
+            Render("wait",new(K.WaitForDropbox,ReadPath:"Contracts/Offer.pdf",RetryAtUtc:DateTimeOffset.UtcNow.AddMinutes(1)),"Waiting: Dropbox rate limit","Retry in","Contracts/Offer.pdf");
+            Render("repair",new(K.ReadBoth,ReadPath:"Documents/Archive",ItemCount:64,DropboxPage:4,RepairFolder:"Documents"),"Repairing Documents","64 items","page 4","Item: Documents/Archive");
         } finally { resources[0]=previous; }
 
         void Render(string step,PairActivityInfo activity,params string[] details) {

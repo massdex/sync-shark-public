@@ -19,8 +19,8 @@ internal static class RateLimitChecks
         var observed=PairActivitySlot.Current.Value=new();
         await api.CallJsonAsync(DropboxProtocol.GetMetadata,"{}",default); Check.Require(observed.Wait==null,"Read inherited a write-only floor");
         using(var stop=new CancellationTokenSource()) {
-            var pending=api.WriteAsync(DropboxProtocol.CreateFolderBatch,"{}",null,stop.Token);
-            Check.Require(observed.Wait is {Kind:PairActivityKind.WaitForDropbox,RetryAtUtc:not null},"Actual limited wait was not reported");
+            var pending=new DropboxProvider(api,new Dispatcher(api)).CreateFoldersAsync(["/Pair/Waiting"],stop.Token);
+            Check.Require(observed.Wait is {Kind:PairActivityKind.WaitForDropbox,RetryAtUtc:not null,ReadPath:"/Pair/Waiting"},"Actual limited wait was not reported");
             stop.Cancel(); try { await pending; } catch(OperationCanceledException) { }
             Check.Require(observed.Wait==null,"Cancelled limiter wait persisted");
         }

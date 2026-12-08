@@ -5,7 +5,6 @@
     <Path Fill="{DynamicResource DropboxCloud}" Data="M13 85C39 73 63 76 88 85C62 83 42 91 13 91Z"/>
     <Border x:Name="Corner" Canvas.Left="62" Canvas.Top="62" Width="36" Height="36" CornerRadius="18" Background="{DynamicResource Surface}"><g:CommandGlyph x:Name="Symbol" Width="28" Height="28" IconName="{Binding Converter={StaticResource StatusColour}}" Foreground="{DynamicResource Ink}"/></Border>
   </Canvas></Viewbox><DataTemplate.Triggers>
-    <DataTrigger Binding="{Binding}" Value="{x:Static s:TrayState.Working}"><Setter TargetName="Fin" Property="Fill" Value="{DynamicResource PausedBrush}"/></DataTrigger>
     <Trigger SourceName="Mark" Property="Tag" Value="{x:Static s:StatusIconStyle.Symbol}"><Setter TargetName="Fin" Property="Fill" Value="{DynamicResource Ink}"/></Trigger>
     <Trigger SourceName="Mark" Property="Tag" Value="{x:Static s:StatusIconStyle.Colour}"><Setter TargetName="Corner" Property="Visibility" Value="Collapsed"/></Trigger>
   </DataTemplate.Triggers></DataTemplate>

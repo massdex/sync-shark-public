@@ -56,7 +56,7 @@ Import-Module $modulePath -Force
 $pauseLine = 'Pauses are not preserved across a deploy; re-pause pairs after.'
 $liveLabel = 'operational health only; full DB integrity unverified'
 $runKeyPath = 'Software\Microsoft\Windows\CurrentVersion\Run'
-$runNames = @('Sync Shark AutoSync', 'Sync Shark')
+$runNames = @('Sync Shark AutoSync', 'Sync Shark', 'Sync Shark Desktop')
 $legacyBinaries = @('SyncShark.exe', 'SyncShark.dll', 'SyncShark.Core.dll', 'SyncShark.Engine.dll', 'SyncSharkDiscovery.exe', 'SyncShark.Explorer.dll')
 $launcherSpecs = @(
     @{ name = 'cli-common.ps1'; pattern = '(?m)^(\s*\$Exe\s*=\s*'')([^'']*)('')' },

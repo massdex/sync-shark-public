@@ -11,6 +11,9 @@ namespace SyncShark.Cli;
 /// <summary>Sends one command to the authenticated host. Never replays a request.</summary>
 public sealed class HostClient
 {
+    private readonly string name;
+    public HostClient() : this(PipeName.Name) { }
+    internal HostClient(string name) => this.name=name;
     /// <summary>Launch the sibling host only after definite absence and wait for its private readiness response.</summary>
     public static Task<int> StartAsync(CancellationToken ct) =>
         StartAsync(Path.Combine(AppContext.BaseDirectory, InstallerNames.HostExecutable), InstallerNames.HostReadyArgument, ct);
@@ -95,7 +98,6 @@ public sealed class HostClient
     /// <summary>Null exit means definite pre-send absence; ReceivedExit distinguishes a command failure from a broken exchange.</summary>
     public async Task<(int? ExitCode, bool ReceivedExit)> SendAsync(CliInvocation invocation, TextWriter output, TextWriter error, CancellationToken ct)
     {
-        var name = PipeName.Name;
         using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         try { await pipe.ConnectAsync(SettingsParser.Load().HostPipeConnectTimeoutMilliseconds, ct); }
         catch (TimeoutException) {

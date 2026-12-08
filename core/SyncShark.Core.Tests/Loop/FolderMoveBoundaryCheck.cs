@@ -21,7 +21,7 @@ internal static class FolderMoveBoundaryCheck
         {
             if (Full && method!.Name == nameof(Store.ApplyLocalAsync) && args![1] is IReadOnlyList<LocalSeen> seen && seen.Any(r => r.Path == "next"))
                 return Task.FromException(new InsufficientSpaceException(new IOException()));
-            var applied = method!.Invoke(Store, args);
+            var applied = method!.Invoke(Store, BindingFlags.DoNotWrapExceptions, null, args, null);
             if (method.Name == nameof(Store.ApplyLocalAsync) && args![1] is IReadOnlyList<LocalSeen> rows &&
                 rows.Any(r => r.Path == "old" && r.Facts == null)) return Pause((Task)applied!, (CancellationToken)args[3]!);
             return applied;

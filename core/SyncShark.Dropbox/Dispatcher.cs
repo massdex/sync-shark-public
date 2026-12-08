@@ -8,20 +8,20 @@ public sealed class Dispatcher(DropboxApi scope)
 {
     private static readonly string CaseSuffix = SettingsParser.Load().CaseRenameSuffix;
     internal Task<IReadOnlyList<WriteResult>> Folders(IReadOnlyList<string> paths, CancellationToken ct) =>
-        Groups(paths, CreateFolder, CreateFolderBatch, CreateFolderBatchCheck, p => new { path = p, autorename = false },
+        Groups(paths, CreateFolder, CreateFolderBatch, CreateFolderBatchCheck, p => p, p => new { path = p, autorename = false },
             group => new { paths = group, autorename = false }, (p, m) => DropboxEntries.Written(m, p, TagFolder), ct);
 
     internal Task<IReadOnlyList<WriteResult>> Deletes(IReadOnlyList<DeleteItem> items, CancellationToken ct)
     {
         static object Arg(DeleteItem item) => item.ParentRev is null ? new { path = item.RemotePath } : new { path = item.RemotePath, parent_rev = item.ParentRev };
-        return Groups(items, Delete, DeleteBatch, DeleteBatchCheck, Arg, group => new { entries = group.Select(Arg) },
+        return Groups(items, Delete, DeleteBatch, DeleteBatchCheck, item=>item.RemotePath, Arg, group => new { entries = group.Select(Arg) },
             (item, m) => PathNames.Same(DropboxEntries.Required(m, PathDisplay), item.RemotePath) ? new(Outcome.Done, null, null, null) : DropboxErrors.Unknown, ct);
     }
 
     internal async Task<IReadOnlyList<WriteResult>> Moves(IReadOnlyList<MoveItem> items, CancellationToken ct)
     {
         static object Arg(MoveItem item) => new { from_path = item.FromPath, to_path = item.ToPath };
-        Task<IReadOnlyList<WriteResult>> Submit(IReadOnlyList<MoveItem> group) => Groups(group, Move, MoveBatch, MoveBatchCheck, Arg,
+        Task<IReadOnlyList<WriteResult>> Submit(IReadOnlyList<MoveItem> group) => Groups(group, Move, MoveBatch, MoveBatchCheck, item=>item.FromPath, Arg,
             rows => new { entries = rows.Select(Arg), autorename = false }, (item, m) => DropboxEntries.Written(m, item.ToPath), ct);
         var first = items.ToArray();
         for (int i = 0; i < first.Length; i++) if (PathNames.CaseOnly(first[i].FromPath, first[i].ToPath))
@@ -37,7 +37,7 @@ public sealed class Dispatcher(DropboxApi scope)
     }
 
     private async Task<IReadOnlyList<WriteResult>> Groups<T>(IReadOnlyList<T> items, string single, string batch, string check,
-        Func<T, object> one, Func<T[], object> many, Func<T, JsonElement, WriteResult> success, CancellationToken ct)
+        Func<T,string> path, Func<T, object> one, Func<T[], object> many, Func<T, JsonElement, WriteResult> success, CancellationToken ct)
     {
         var all = new List<WriteResult>(items.Count);
         foreach (var chunk in items.Chunk(Routes.MaxEntries(batch))) await Submit(chunk);
@@ -47,7 +47,7 @@ public sealed class Dispatcher(DropboxApi scope)
         {
             bool solo = rows.Length == 1;
             var result = await scope.CommitAsync(async token => {
-                var (body, failure) = await scope.WriteAsync(solo ? single : batch, JsonSerializer.Serialize(solo ? one(rows[0]) : many(rows)), null, token);
+                var (body, failure) = await scope.WriteAsync(solo ? single : batch, JsonSerializer.Serialize(solo ? one(rows[0]) : many(rows)), null, token,itemPath:solo?path(rows[0]):null);
                 if (failure != null) return (Rows: (IReadOnlyList<WriteResult>?)null, Failure: failure);
                 try {
                     if (solo) return (Rows: (IReadOnlyList<WriteResult>)[success(rows[0], body.GetProperty(Metadata))], Failure: (WriteResult?)null);

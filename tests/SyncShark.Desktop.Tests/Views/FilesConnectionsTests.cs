@@ -13,16 +13,16 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 public sealed partial class ReviewRegressionTests
 {
     [Fact] public void File_headers_and_filter_share_order_and_cloud_returns_to_accounts() => wpf.Run(_ => {
-        var source = new FilesReadTests.Source { Accounts=[new("account","Account A",0,100,Provider:"dropbox")], Children = [new("A.txt",false,12,2),new("B.txt",false,2,1)] };
+        var source = new FilesReadTests.Source { Accounts=[new("account","Account A",0,100,Provider:"dropbox")], Children = [new("File 2.txt",false,12,2),new("File 10.txt",false,2,1)] };
         var actions = new RecordingExternalActions(); var accounts = new ConnectionsViewModel(source,actions);
         accounts.LoadAccounts().GetAwaiter().GetResult();
-        var vm = new FilesViewModel(source,accounts,actions,()=>{}); vm.Scope("account"); vm.SetVisible(true);
+        FilesViewModel vm = null!; vm = new(source,accounts,actions,()=>{},()=>vm.Scope("")); vm.Scope("account"); vm.SetVisible(true);
         try { WithView(new FilesView {DataContext=vm}, view => {
             Button Header(string key) => Buttons(view).Single(b=>b.IsVisible && Equals(b.CommandParameter,key));
             void Click(Button b) => b.Command.Execute(b.CommandParameter);
-            Assert.Equal("Name ↑",Header("Name").Content); Click(Header("Size"));
-            Assert.Equal("B.txt",vm.Rows[0].Name); Assert.Equal("Size ↑",Header("Size").Content);
-            Click(Header("Size")); Assert.Equal("A.txt",vm.Rows[0].Name); Assert.Equal("Size ↓",Header("Size").Content);
+            Assert.Equal("File 2.txt",vm.Rows[0].Name); Assert.Equal("Name ↑",Header("Name").Content); Click(Header("Size"));
+            Assert.Equal("File 10.txt",vm.Rows[0].Name); Assert.Equal("Size ↑",Header("Size").Content);
+            Click(Header("Size")); Assert.Equal("File 2.txt",vm.Rows[0].Name); Assert.Equal("Size ↓",Header("Size").Content);
             vm.SortKey="Modified"; Assert.Equal("Modified ↓",Header("Modified").Content); Assert.Equal("Size",Header("Size").Content);
             Click(Buttons(view).Single(b=>b.Content is CommandGlyph { IconName:"cloud" }));
             Assert.True(vm.All); Assert.DoesNotContain(Buttons(view),b=>b.IsVisible && b.Command==vm.SortColumn);

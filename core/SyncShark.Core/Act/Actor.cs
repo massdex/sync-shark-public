@@ -43,7 +43,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
     {
         if(batch.Count==0) return;
         var start=Stopwatch.GetTimestamp();
-        using (Show(new(PairActivityKind.Record,ItemCount:batch.Count))) await store.RecordAsync(pair.Id,batch,ct);
+        await store.RecordAsync(pair.Id,batch,ct);
         foreach (var record in batch)
             if (record.Kind == RecordKind.Failed) log.Line(LogLine.Of(nameof(RecordKind.Failed), nameof(Record), record.Read.Path, record.Note ?? "", nameof(RecordKind.Failed)));
         // The move reply names the folder, not the revisions or missing names beneath it.
@@ -153,7 +153,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         var r=s.Row; var l=r.Local; var remote=r.Remote; var path=On(r,Side.Local);
         LocalWrites.CheckName(path);
         if(remote is not {IsFolder:false,Rev:not null,Hash:not null,Size:>=0}) return Task.FromResult(Status(s,RecordKind.Failed,nameof(TextKey.FailRemoteUnreadable)));
-        var reading=Show(new(PairActivityKind.Download,Side.Remote,Side.Local,On(r,Side.Remote),path,BytesTotal:remote.Size));
+        var reading=Show(new(PairActivityKind.Download,Side.Remote,Side.Local,On(r,Side.Remote),path,FileSize:remote.Size));
         Stream body;
         try {body=await reader.DownloadAsync(Remote(On(r,Side.Remote)),remote.Rev,ct);}
         catch(FileNotFoundException) {reading?.Dispose(); return Task.FromResult(Status(s,RecordKind.Refused));}

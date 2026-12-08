@@ -26,6 +26,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
     private const string Skipped = nameof(TextKey.FailSkipped), LocalUnread = nameof(TextKey.FailLocalUnreadable), RemoteUnread = nameof(TextKey.FailRemoteUnreadable);
     private int Apply(StoreConnection c, string p, PathScope scope, string path, LocalFacts? l, RemoteFacts? r, Side side, bool stage, bool needsMark = false)
     {
+        using var reading=PairActivitySlot.Current.Value?.At(side==Side.Local?PairActivityKind.ReadLocal:PairActivityKind.CheckRemote,path);
         if (path.Length == 0)
             return l != null || r != null || stage ? 0 : MarkAbsent(c, p, path, side);
         var local = side == Side.Local;

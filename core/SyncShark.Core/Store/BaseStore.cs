@@ -9,9 +9,12 @@ internal sealed class BaseStore(Db db) : IBaseStore
         db.Stream(SqlKey.RestoreRows, StoreConnection.Row, [("p", pairId), ("fileMask", StoreConnection.OnlineFileMask)], ct);
     public Task RecordAsync(string pairId, IReadOnlyList<Recorded> results, CancellationToken ct) => db.Write(c =>
     {
+        var slot=PairActivitySlot.Current.Value;
+        using var saving=slot?.Enter(new(PairActivityKind.Record,ItemCount:results.Count,WritePath:results.Count==1?results[0].Read.Path:null));
         foreach (var result in results)
         {
             ct.ThrowIfCancellationRequested();
+            using var item=slot?.At(PairActivityKind.Record,result.Read.Path);
             Record(c, pairId, result, ct);
         }
 

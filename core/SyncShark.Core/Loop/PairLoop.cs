@@ -13,9 +13,6 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
 {
     private volatile PairActivitySlot activity = new() { Phase = new(PairActivityKind.Starting) };
     public PairActivityInfo? Activity => PairActivitySnapshot.Read(activity);
-    private void SetPhase(PairActivityKind kind, int? count=null, DateTimeOffset? due=null, Side? read=null, string? reason=null) {
-        var slot=activity; lock(slot) slot.Phase=new(kind,read,ItemCount:count,RetryAtUtc:due,WaitReason:reason);
-    }
     private readonly Channel<bool> wake = Channel.CreateBounded<bool>(1);
     private PairDef current = pair;
     private volatile PathScope scope = new(pair, new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType);
@@ -81,7 +78,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
             ct.ThrowIfCancellationRequested();
             using var session = CancellationTokenSource.CreateLinkedTokenSource(ct);
             PairActivitySlot.Current.Value = activity = new(statusChanged) { Phase = new(PairActivityKind.Starting) };
-            Task? feed = null; string? failureReason=null;
+            Task? feed = null; Exception? failure=null;
             try
             {
                 if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Observing };
@@ -98,7 +95,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
                 if (range != null)
                 {
                     var result = await RequestedRepair(range,request?.Requested == true,reader,owned,ct);
-                    SetPhase(PairActivityKind.Starting); if (range.Length == 0) (pc, cloud) = (result.LocalStart, result.RemoteStart);
+                    activity.SetPhase(PairActivityKind.Starting); if (range.Length == 0) (pc, cloud) = (result.LocalStart, result.RemoteStart);
                 }
                 journalDiskFull = await volume.AttachAsync(current, () => scope, pc!, Signal, () => { RequestRepair(requested:false); session.Cancel(); }, ct, owned: owned, reconcile: owned ? ReconcilePin : null);
                 var remote = new RemoteFeed.RemoteFeed(current, () => scope, reader, db.Observed);
@@ -118,22 +115,22 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
                 if (full || status.Phase != PairPhase.DiskFull) Published = status with { Phase = full ? PairPhase.DiskFull : PairPhase.Observing };
                 if (!full && e is (ListingCursorResetException or FileNotFoundException)) RequestRepair(requested:false); // A vanished listing path is settled by a full Repair, which checks the root first.
                 log.Line(LogLine.Of("Wait", nameof(PairLoop), current.LocalRoot, e.Message, nameof(Outcome.Transient)));
-                failures++; failureReason=e.Message;
+                failures++; failure=e;
             }
             finally
             {
                 journalDiskFull = null; volume.Detach(current.Id); session.Cancel();
                 if (feed != null) try { await feed; } catch (Exception) when (session.IsCancellationRequested) { }
             }
-            if (failures != 0) await RetrySession(failures,failureReason,ct);
+            if (failures != 0) await RetrySession(failures,failure,ct);
         }
     }
     private async Task RefuseRoot(CancellationToken ct) {
         await db.Pairs.SetPairErrorAsync(current.Id, nameof(TextKey.OnlineOnlyForeignRoot), ct);
         log.Line(LogLine.Of("Failed", nameof(PairLoop), current.LocalRoot, Text.Get(TextKey.OnlineOnlyForeignRoot, (TextArg.Path, current.LocalRoot)), nameof(Outcome.Permanent)));
     }
-    private Task RetrySession(int failures,string? reason,CancellationToken ct) {
-        var delay=settings.Backoff.RetryDelay(failures); SetPhase(PairActivityKind.WaitForRetry,due:clock.GetUtcNow()+delay,reason:reason);
+    private Task RetrySession(int failures,Exception? failure,CancellationToken ct) {
+        var delay=settings.Backoff.RetryDelay(failures); activity.SetPhase(PairActivityKind.WaitForRetry,due:clock.GetUtcNow()+delay,reason:failure?.Message,path:failure switch {ItemFailedException e=>e.Path,FileNotFoundException e=>e.FileName,_=>null});
         return settings.Backoff.WaitAsync(delay,clock,ct);
     }
     private void ReconcilePin(string path,long id,bool excluded) => Actor.ReconcilePin(current,path,id,excluded,log);
@@ -165,7 +162,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
             // Never decide from a tombstone page while its continuation is still being observed.
             if (!remote.CaughtUp || journalDiskFull?.Invoke() == true)
             {
-                SetPhase(PairActivityKind.WaitForObservations,read:Side.Remote);
+                activity.SetPhase(PairActivityKind.WaitForObservations,read:Side.Remote);
                 using var wait = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
                 await Task.WhenAny(feed, wake.Reader.WaitToReadAsync(wait.Token).AsTask());
                 wait.Cancel(); wake.Reader.TryRead(out _); continue;
@@ -180,7 +177,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
                 if (status.Phase != PairPhase.DiskFull) Published = acting;
                 var (refreshHead, held) = await Turn(ActorFor((reader, writer), session.Cancel), batch, reader, remote, caught, owned, now, sessionToken);
                 Published = acting;
-                if (held) { SetPhase(PairActivityKind.WaitForObservations,read:caught?Side.Remote:Side.Local); using var wait = CancellationTokenSource.CreateLinkedTokenSource(sessionToken); await Task.WhenAny(volume.ReachedAsync(current.Id, head), feed, wake.Reader.WaitToReadAsync(wait.Token).AsTask()); wait.Cancel(); wake.Reader.TryRead(out _); } // Wait for the feed to arrive, not for a timer.
+                if (held) { activity.SetPhase(PairActivityKind.WaitForObservations,read:caught?Side.Remote:Side.Local); using var wait = CancellationTokenSource.CreateLinkedTokenSource(sessionToken); await Task.WhenAny(volume.ReachedAsync(current.Id, head), feed, wake.Reader.WaitToReadAsync(wait.Token).AsTask()); wait.Cancel(); wake.Reader.TryRead(out _); } // Wait for the feed to arrive, not for a timer.
                 if (refreshHead) head = volume.Head(); // A replacement or moved subtree can look absent until its journal page completes.
                 continue;
             }
@@ -194,7 +191,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
             await db.Pairs.FinishFirstSyncAsync(current.Id, ct); current = current with { FirstSyncDone = true };
         }
         var retry = due is long msDue && msDue != long.MaxValue ? DateTimeOffset.FromUnixTimeMilliseconds(msDue) : (DateTimeOffset?)null;
-        SetPhase(retry != null ? PairActivityKind.WaitForRetry : PairActivityKind.Idle,due:retry);
+        activity.SetPhase(retry != null ? PairActivityKind.WaitForRetry : PairActivityKind.Idle,due:retry);
         onIdle(); Published = status with { Phase = PairPhase.Idle, Dirty = 0 };
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
         var signal = wake.Reader.WaitToReadAsync(idle.Token).AsTask();
@@ -223,6 +220,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
             var ordered = group.OrderBy(m => m.To.Key, StringComparer.Ordinal).ToArray();
             foreach (var m in ordered)
             {
+                using var planning=PairActivitySlot.Current.Value?.At(PairActivityKind.Compare,m.From.Path);
                 if (!rows.ContainsKey(m.To.Key) || Outside(m.From) || Unread(m.From) || Unread(m.To)) continue;
                 var (move, note) = Decider.ForMove(m.From, m.To, m.MovedOn, twice);
                 // Dropbox and Windows move a folder with its current contents, so one folder move is mirrored only while the other side's subtree is unchanged.
@@ -265,7 +263,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
     }
     private async Task<(bool,bool)> Turn(Actor actor, DueBatch batch, IRemoteReader reader, RemoteFeed.RemoteFeed remote, bool caught, bool owned, DateTimeOffset now, CancellationToken ct)
     {
-        SetPhase(PairActivityKind.Compare,batch.Rows.Count);
+        activity.SetPhase(PairActivityKind.Compare,batch.Rows.Count);
         var rows = batch.Rows.ToDictionary(r => r.Key); var notes = new Dictionary<string,string>();
         var steps = new List<Step>();
         await PlanMoves(actor, batch.Scope, batch.Moves, rows, steps, notes, ct);
@@ -273,6 +271,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
         int ancestorReads = 0; string? recheck = null;
         foreach (var r in rows.Values)
         {
+            using var planning=activity.At(PairActivityKind.Compare,r.Path);
             if (r.Remote?.Size == RemoteFacts.NonDownloadable) { steps.Add(new(Op.ExportOnly, r)); continue; }
             if (Unread(r)) { PlanUnread(r, steps, ref recheck); continue; }
             var deleted = !current.FirstSyncDone && r.Base == null && r.Local != null && r.Remote == null && await db.Observed.IsDeletedNameAsync(current.Id, r.Key, ct);
@@ -287,7 +286,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
         {
             steps.RemoveAll(s => s.Op is Op.NeedHash or Op.NeedDeletion);
             var ready = await actor.PrepareAsync(needs, ct);
-            foreach (var p in ready) steps.Add(Decider.For(inputs[p.Row.Key] with {LocalHash = p.LocalHash, Deletion = p.Deletion}));
+            foreach (var p in ready) { using var planning=activity.At(PairActivityKind.Compare,p.Row.Path); steps.Add(Decider.For(inputs[p.Row.Key] with {LocalHash = p.LocalHash, Deletion = p.Deletion})); }
         }
         for (int i = 0; i < steps.Count; i++)
             if (steps[i].Note == null && notes.TryGetValue(steps[i].Row.Key, out var note)) steps[i] = steps[i] with {Note = note};

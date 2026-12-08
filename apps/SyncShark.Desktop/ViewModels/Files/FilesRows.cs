@@ -1,3 +1,4 @@
+using Massdex.SyncShark.Desktop.Services;
 namespace Massdex.SyncShark.Desktop.ViewModels.Files;
 
 /// <summary>One sorted folder; list pages merge linearly and deltas locate the old row by path.</summary>
@@ -16,7 +17,7 @@ internal sealed class FilesRows
             if(x.HasValue!=y.HasValue) return x.HasValue?-1:1;
             int value=Nullable.Compare(x,y); if(value!=0) return Descending?-value:value;
         }
-        int name=StringComparer.CurrentCultureIgnoreCase.Compare(a.Name,b.Name);
+        int name=ExplorerOrder.Names.Compare(a.Name,b.Name);
         if(name==0) name=StringComparer.Ordinal.Compare(a.Account??a.Path,b.Account??b.Path);
         return Descending?-name:name;
     }

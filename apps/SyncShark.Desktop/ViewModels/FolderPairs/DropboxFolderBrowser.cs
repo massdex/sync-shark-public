@@ -1,3 +1,4 @@
+using Massdex.SyncShark.Desktop.Services;
 using System.Text.Json;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Presentation;
@@ -34,7 +35,7 @@ internal sealed class DropboxFolderBrowser(PairsViewModel page,IStructuredHost h
                 return Task.CompletedTask;
             },request.Token);
             if(request.IsCancellationRequested)return;
-            matches=rows.OrderBy(n=>n.Name,FolderNode.ExplorerOrder).ThenBy(n=>n.RelativePath,FolderNode.ExplorerOrder).ToArray();
+            matches=rows.OrderBy(n=>n.Name,ExplorerOrder.Names).ThenBy(n=>n.RelativePath,ExplorerOrder.Names).ToArray();
             if(!result.IsOk())ErrorMessage=HostOutcomeText.Display(result);
         }catch(OperationCanceledException) when(request.IsCancellationRequested){}catch(Exception ex) when(ex is not OutOfMemoryException){if(!request.IsCancellationRequested)ErrorMessage=ex.Message;}
         finally{if(searching==request){searching=null;Changed();}}

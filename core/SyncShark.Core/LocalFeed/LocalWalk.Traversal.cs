@@ -37,6 +37,7 @@ public static partial class LocalWalk
         Stack<(string Path, SafeFileHandle Handle, IEnumerator<DirectoryEntryInfo> Rows)> frames,List<LocalSeen> seen,List<(string,bool)> unread)
     {
         var row = frame.Rows.Current; var child = PathNames.Child(frame.Path,row.Name);
+        using var reading=PairActivitySlot.Current.Value?.At(PairActivityKind.ReadLocal,child);
         var folder = row.Attributes.HasFlag(FileAttributes.Directory);
         if (LeftOut(scope,child,row.Attributes,row.FileId,reconcile)) return;
         if (KnownSpecial(row))

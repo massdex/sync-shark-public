@@ -32,7 +32,7 @@ public sealed class UploadContent
                 {
                     using var body = new Body(item.Content, item.Source.Size, true, hash, activity, 0, true);
                     results[i] = await api.CommitAsync(async token => {
-                        var (reply, failure) = await api.WriteAsync(Upload, JsonSerializer.Serialize(commit), body, token);
+                        var (reply, failure) = await api.WriteAsync(Upload, JsonSerializer.Serialize(commit), body, token,itemPath:item.RemoteRelativePath ?? item.RemotePath);
                         return body.Failure ?? failure ?? Verified(item, reply, hash.Finish());
                     }, ct);
                     return null;
@@ -43,7 +43,7 @@ public sealed class UploadContent
                     bool close = offset + length == item.Source.Size;
                     object arg = session == null ? new { close } : new { cursor = new { session_id = session, offset }, close };
                     using var body = new Body(item.Content, length, close, hash, activity, offset, false);
-                    var (reply, failure) = await api.WriteAsync(session == null ? UploadSessionStart : UploadSessionAppend, JsonSerializer.Serialize(arg), body, ct);
+                    var (reply, failure) = await api.WriteAsync(session == null ? UploadSessionStart : UploadSessionAppend, JsonSerializer.Serialize(arg), body, ct,itemPath:item.RemoteRelativePath ?? item.RemotePath);
                     if ((body.Failure ?? failure) is {} error) { results[i] = error.Outcome == Outcome.Lost ? error with { Outcome = Outcome.Transient } : error; return null; }
                     if (session == null && (session = StringValue(DropboxErrors.Field(reply, SessionId))) is null or "")
                     { results[i] = DropboxErrors.Failure(Outcome.Transient, TextKey.DropboxRefused); return null; }
@@ -65,7 +65,7 @@ public sealed class UploadContent
             var args = pending.Select(p => new { cursor = p.Second!.Cursor, commit = p.Second.Commit }).ToArray();
             using var empty = solo ? new ByteArrayContent([]) : null;
             var (body, failure) = await api.WriteAsync(solo ? UploadSessionFinish : UploadSessionFinishBatch,
-                solo ? JsonSerializer.Serialize(args[0]) : JsonSerializer.Serialize(new { entries = args }), empty, token);
+                solo ? JsonSerializer.Serialize(args[0]) : JsonSerializer.Serialize(new { entries = args }), empty, token,itemPath:solo?items[pending[0].First].RemotePath:null);
             if (failure != null) return Enumerable.Repeat(failure, pending.Length).ToArray();
             WriteResult Result(int j, JsonElement m) => Verified(items[pending[j].First], m, pending[j].Second!.Digest);
             return solo ? [Result(0, body)] : DropboxReplyShapes.Batch(UploadSessionFinishBatch, body, pending.Length, Result).ToArray();

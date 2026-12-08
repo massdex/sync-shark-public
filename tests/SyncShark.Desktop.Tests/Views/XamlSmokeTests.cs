@@ -628,7 +628,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             }
             var source=new global::Massdex.SyncShark.Desktop.Tests.ViewModels.FilesReadTests.Source {Children=[new("Note.txt",false),new("Reports",true)]};
             var actions=new RecordingExternalActions();
-            var fileModel=new global::Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel(source,new global::Massdex.SyncShark.Desktop.ViewModels.Connections.ConnectionsViewModel(source,actions),actions,()=>{});
+            var fileModel=new global::Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel(source,new global::Massdex.SyncShark.Desktop.ViewModels.Connections.ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
             fileModel.Scope("account");fileModel.Visit(new("account","Parent/Child/Deep"));fileModel.SetVisible(true);
             var filesView=new global::Massdex.SyncShark.Desktop.Views.Files.FilesView {DataContext=fileModel};
             var filesWindow=new Window {Content=filesView,Width=900,Height=600,ShowActivated=false,ShowInTaskbar=false};

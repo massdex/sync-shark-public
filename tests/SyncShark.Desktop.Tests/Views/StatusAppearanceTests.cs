@@ -34,8 +34,7 @@ public sealed partial class ReviewRegressionTests
             foreach(var mode in new[]{StatusIconStyle.Colour,StatusIconStyle.Symbol,StatusIconStyle.Combined}) {
                 app.Resources[key]=mode; view.UpdateLayout();
                 var expected=mode==StatusIconStyle.Symbol ? ((SolidColorBrush)view.FindResource("Ink")).Color.ToString() : colour;
-                if (state == TrayState.Working && mode != StatusIconStyle.Symbol) Assert.Same(view.FindResource("PausedBrush"),fin.Fill);
-                else Assert.Equal(expected,fin.Fill.ToString());
+                Assert.Equal(expected,fin.Fill.ToString());
                 var corner=(Border)mark.ContentTemplate.FindName("Corner",mark);
                 Assert.Equal(mode!=StatusIconStyle.Colour,corner.IsVisible);
                 using var factory=new TrayIconFactory(); using var bitmap=factory.Get(state).ToBitmap();

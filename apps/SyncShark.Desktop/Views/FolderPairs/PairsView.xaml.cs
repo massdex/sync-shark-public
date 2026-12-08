@@ -25,7 +25,7 @@ public partial class PairsView : UserControl
     }
     private void BrowseDropbox(object sender,RoutedEventArgs e) {
         if(sender is Button {DataContext:PairsViewModel page} && page.Selected is {} pair && page.Browser() is {} browser) {
-            using(browser) { var window=new DropboxFolderBrowserWindow(browser) {Owner=Window.GetWindow(this)}; if(window.ShowDialog()==true && page.Selected?.Definition.Id==pair.Definition.Id && window.Selected is {} node) page.PathText=node.RelativePath; }
+            using(browser) { var window=new DropboxFolderBrowserWindow(browser) {Owner=Window.GetWindow(this)}; if(window.ShowDialog()==true && page.Selected?.Definition.Id==pair.Definition.Id && window.Selected is {} node) page.ShowRemoteFolder(node); }
         }
     }
     private async void SetLive(object sender, RoutedEventArgs e) {

@@ -7,11 +7,16 @@ internal static class PairActivityContractChecks
 {
     internal static Task Run()
     {
+        Paths_are_sampled_without_signals(1); Paths_are_sampled_without_signals(1000);
         Remaining_operation_is_visible_without_another_progress_event();
         Wait_and_idle_scans_wake_status_without_per_file_events();
-        var slot=new PairActivitySlot {LocalReadToken=1,LocalItems=45,RemoteReadToken=1,ListingOrdinal=3,RepairFolder="Documents"};
+        var slot=new PairActivitySlot {LocalReadToken=1,JournalItems=7,RepairItems=45,RemoteReadToken=1,ListingOrdinal=3,RepairFolder="Documents"};
         Check.Require(global::SyncShark.Core.Loop.PairActivitySnapshot.Read(slot) is {Kind:PairActivityKind.ReadBoth,ItemCount:45,DropboxPage:3,RepairFolder:"Documents"},"Concurrent repair lost scan progress");
-        slot.Phase=new(PairActivityKind.Apply,PlannedChanges:12,ProcessedChanges:2); slot.RepairFolder=null;
+        slot.JournalItems=8;
+        Check.Require(global::SyncShark.Core.Loop.PairActivitySnapshot.Read(slot)?.ItemCount==45,"A journal page replaced the repair walk total");
+        slot.RepairFolder=null;
+        Check.Require(global::SyncShark.Core.Loop.PairActivitySnapshot.Read(slot)?.ItemCount==8,"Journal progress did not return after Repair");
+        slot.Phase=new(PairActivityKind.Apply,PlannedChanges:12,ProcessedChanges:2);
         using(slot.Enter(new(PairActivityKind.Upload,ReadPath:"Item",ItemIndex:3,ItemCount:8,BytesTotal:20))) {
             Check.Require(global::SyncShark.Core.Loop.PairActivitySnapshot.Read(slot) is {PlannedChanges:12,ProcessedChanges:2,ItemIndex:3,ItemCount:8,ReadPath:"Item",BytesTotal:20},"One transfer must retain its own batch ordinal and the overall plan");
         }
@@ -41,6 +46,31 @@ internal static class PairActivityContractChecks
             named.RemotePath == upload.RemotePath && ReferenceEquals(named.Content, upload.Content),
             "Relative display paths must not replace the upload destination or stream");
         return Task.CompletedTask;
+    }
+
+    private static void Paths_are_sampled_without_signals(int count) {
+        int changes=0; var slot=new PairActivitySlot(()=>changes++) { LocalReadToken=1, RemoteReadToken=1 };
+        for(int i=0;i<count;i++) {
+            using var pc=slot.At(PairActivityKind.ReadLocal,"Folder/A");
+            using(var cloud=slot.At(PairActivityKind.CheckRemote,"/Pair/B")) {
+                pc.Dispose();
+                Check.Require(global::SyncShark.Core.Loop.PairActivitySnapshot.Read(slot)?.ReadPath=="/Pair/B","Another reader cleared the current item");
+            }
+            Check.Require(global::SyncShark.Core.Loop.PairActivitySnapshot.Read(slot)?.ReadPath==null,"A finished reader left a stale file");
+        }
+        slot.Phase=new(PairActivityKind.Compare,ItemCount:count); var initial=changes;
+        for(int i=0;i<count;i++) {
+            using var plan=slot.At(PairActivityKind.Compare,"Folder/C"); using var scan=slot.At(PairActivityKind.ReadLocal,"Folder/D");
+            Check.Require(global::SyncShark.Core.Loop.PairActivitySnapshot.Read(slot)?.ReadPath=="Folder/C","A background scan replaced the planned item");
+        }
+        slot.Phase=new(PairActivityKind.Apply,PlannedChanges:count);
+        for(int i=0;i<count;i++) {
+            using(var save=slot.Enter(new(PairActivityKind.Record,ItemCount:count))) using(var row=slot.At(PairActivityKind.Record,"Folder/E"))
+                Check.Require(global::SyncShark.Core.Loop.PairActivitySnapshot.Read(slot)?.WritePath=="Folder/E","Wrong item during saving");
+            using var upload=slot.Enter(new(PairActivityKind.Upload)); upload.Update(i,false);
+        }
+        Check.Require(initial==1 && changes==initial,"Item changes raised a status signal");
+        Console.WriteLine($"scopes={count} additional_status_signals={changes-initial}");
     }
 
     private static void Remaining_operation_is_visible_without_another_progress_event()

@@ -25,7 +25,7 @@ public sealed class RunLineRowViewModel(RunLine line, PairOption pair, RunHistor
         (line.IsPerFile || line.Event.Kind == RunEventKind.Failed) && line.Event.Path.Length != 0 ? Path.GetFileName(line.Event.Path) :
         line.Event.Kind switch { RunEventKind.Wait => DesktopText.Get("ActivityWaitTitle"), RunEventKind.Failed => DesktopText.Get("ActivityFailureTitle"), _ => line.Event.What };
     public string? SizeText => !Folder && line.Event.Size is long bytes && bytes >= 0 ? DesktopText.FormatSize((ulong)bytes) : null;
-    public string Subtitle => run == null ? DesktopText.ActionText(line.Event) : OutcomeText + " — " + Counts;
+    public string Subtitle => run == null ? DesktopText.ActionText(line.Event) : OutcomeText + ": " + Counts;
     private string TriggerText => DesktopText.Get(run!.Trigger == LogLine.Requested ? "RunRequested" : "RunAutomatic");
     private string OutcomeText => DesktopText.Get(run!.Outcome switch {
         RunHistory.Completed=>"RunOutcomeCompleted",RunHistory.Running=>"RunOutcomeRunning",RunHistory.Failure=>"RunOutcomeFailed",

@@ -39,7 +39,6 @@ public sealed record HomeActivityCard(string Headline, TrayState Mark,string? Re
             K.Compare=>DesktopText.Get("HomeCompare"),
             K.Apply when a.PlannedChanges!=null=>DesktopText.Format("HomeApplyCount",a.PlannedChanges),
             K.Record when a.ItemCount!=null=>DesktopText.Format("HomeRecordCount",a.ItemCount),
-            K.Apply=>DesktopText.Get("HomeApply"),
             K.Record=>named?DesktopText.Format("HomeRecordFile",name):DesktopText.Get("HomeRecord"),
             K.WaitForObservations=>DesktopText.Get(a.ReadSide==Side.Remote?"HomeWaitForRemote":"HomeWaitForObservations"),
             K.WaitForDropbox=>DesktopText.Get("HomeWaitForDropbox"),
@@ -51,7 +50,11 @@ public sealed record HomeActivityCard(string Headline, TrayState Mark,string? Re
         if(a.Kind==K.ReadBoth && a.ItemCount!=null && a.DropboxPage>0) read=DesktopText.Format("HomeDetailPair",DesktopText.Format("HomeLocalCount",a.ItemCount),DesktopText.Format("HomeRemotePage",a.DropboxPage));
         if(a.RepairFolder!=null) { var folder=DesktopText.Format("HomeRepairFolder",a.RepairFolder); read=read==null?folder:DesktopText.Format("HomeDetailPair",folder,read); }
         if(a.PlannedChanges!=null && a.Kind is not (K.Record or K.Apply)) { note=title; title=DesktopText.Format("HomeApplyCount",a.PlannedChanges); }
-        if(a.Kind==K.Download && a.BytesTotal is >=0) note=DesktopText.Format("HomeDetailPair",note,DesktopText.Format("HomeFileSize",DesktopText.FormatSize((ulong)a.BytesTotal)));
+        if(a.Kind==K.Download && a.FileSize is >=0) note=DesktopText.Format("HomeDetailPair",note,DesktopText.Format("HomeFileSize",DesktopText.FormatSize((ulong)a.FileSize)));
+        if(path is {Length:>0} && (scan || wait || a.Kind is K.Compare or K.Record)) {
+            var item=DesktopText.Format("HomeCurrentItem",path);
+            note=wait && note!=null?DesktopText.Format("HomeDetailPair",item,note):item;
+        }
         var batch= a.ItemIndex is >0 && a.ItemIndex<=a.ItemCount?DesktopText.Format("HomeBatch",a.ItemIndex,a.ItemCount):null;
         if(a.ProcessedChanges!=null && a.PlannedChanges!=null) {
             var progress=DesktopText.Format("HomePlanProgress",a.ProcessedChanges,a.PlannedChanges);

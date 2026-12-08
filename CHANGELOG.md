@@ -23,6 +23,10 @@ actually landed.
 
 ### Changed
 
+- Files sorts by Name, Modified or Size from the headers. The cloud button returns to All accounts, where provider and space are shown. Add account opens the provider list.
+- Home shows the current sync or Repair step, including available counts, paths and retry reasons.
+- Pairs lists folders before files in Explorer order, shows loading feedback and opens separate PC and Dropbox folder browsers. Storage actions apply to the chosen item.
+- Settings lets you choose an Explorer icon per pair and shows errors beside the setting that failed. Desktop and the host have separate Windows startup entries.
 - Double-click the tray icon to open Desktop. The flyout now scrolls below its header, and the tooltip shows Home's activity wording. Desktop and the tray show an indeterminate loading bar during setup.
 
 - Sync Shark now targets .NET 10. The Windows x64 host, CLI and Desktop each bundle their runtime; no separate runtime installation is required.

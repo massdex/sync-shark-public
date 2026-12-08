@@ -10,7 +10,7 @@ public sealed class DropboxListing
     internal static async IAsyncEnumerable<RemotePage> List(DropboxApi api, string path, bool includeDeleted, [EnumeratorCancellation] CancellationToken ct, bool recursive = true,bool retryFeed=true)
     {
         string root = PathNames.TrimDropboxRoot(path);
-        var page = await api.CallJsonAsync(ListFolder, JsonSerializer.Serialize(new { path = root, recursive, include_deleted = includeDeleted, limit = ListPageMaximum }), body => Page(body, root), ct,retryFeed);
+        var page = await api.CallJsonAsync(ListFolder, JsonSerializer.Serialize(new { path = root, recursive, include_deleted = includeDeleted, limit = ListPageMaximum }), body => Page(body, root), ct,retryFeed,path);
         while (true)
         {
             yield return page;
@@ -19,7 +19,7 @@ public sealed class DropboxListing
         }
     }
     internal static Task<RemotePage> Continue(DropboxApi api, string cursor, CancellationToken ct, string root = "",bool retryFeed=true) =>
-        api.CallJsonAsync(ListFolderContinue, JsonSerializer.Serialize(new { cursor }), body => Page(body, root), ct,retryFeed);
+        api.CallJsonAsync(ListFolderContinue, JsonSerializer.Serialize(new { cursor }), body => Page(body, root), ct,retryFeed,root.Length==0?null:root);
     private static RemotePage Page(JsonElement reply, string root)
     {
         var entries = reply.GetProperty(Entries).EnumerateArray().Select(v => DropboxEntries.Parse(v)).ToArray();

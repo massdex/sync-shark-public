@@ -24,7 +24,7 @@ public sealed partial class DropboxProvider(DropboxApi scope, Dispatcher dispatc
     {
         try
         {
-            var metadata = await scope.CallJsonAsync(GetMetadata, JsonSerializer.Serialize(new { path = remotePath, include_deleted = true }), ct);
+            var metadata = await scope.CallJsonAsync(GetMetadata, JsonSerializer.Serialize(new { path = remotePath, include_deleted = true }), ct,remotePath);
             var seen = DropboxEntries.Parse(metadata);
             return PathNames.Same(seen.Path, remotePath) ? seen : throw new InvalidDataException();
         }

@@ -9,7 +9,7 @@ public sealed class DeletedHistory
     internal static async Task<DeletionRecord?> Read(DropboxApi api, string path, CancellationToken ct)
     {
         JsonElement reply;
-        try { reply = await api.CallJsonAsync(ListRevisions, JsonSerializer.Serialize(new { path, mode = DropboxProtocol.Path, limit = DeletionHistoryHeadLimit }), ct); }
+        try { reply = await api.CallJsonAsync(ListRevisions, JsonSerializer.Serialize(new { path, mode = DropboxProtocol.Path, limit = DeletionHistoryHeadLimit }), ct,path); }
         catch (FileNotFoundException) { return null; }
         var revisions = reply.GetProperty(Entries);
         if (revisions.GetArrayLength() == 0) return null;

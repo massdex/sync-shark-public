@@ -60,22 +60,22 @@ public sealed class RateLimit
         if (write && namespaces.TryGetValue(ns, out var floor)) wait = TimeSpan.FromTicks(Math.Max(wait.Ticks, floor.Left(clock).Ticks));
         return wait > TimeSpan.Zero ? wait : TimeSpan.Zero;
     }
-    internal async Task WaitAsync(string ns, bool write, CancellationToken ct)
+    internal async Task WaitAsync(string ns, bool write, CancellationToken ct,string? itemPath=null)
     {
         while (Remaining(ns, write) is var wait && wait > TimeSpan.Zero)
-            await Wait(wait,PairActivityKind.WaitForDropbox,ct).ConfigureAwait(false);
+            await Wait(wait,PairActivityKind.WaitForDropbox,ct,itemPath).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
     }
-    internal Task WaitForRetryAsync(int failures, TimeSpan? wait, CancellationToken ct,bool limited=false) =>
-        Wait(wait ?? backoff.RetryDelay(failures),limited?PairActivityKind.WaitForDropbox:PairActivityKind.WaitForRetry,ct);
-    private async Task Wait(TimeSpan duration,PairActivityKind kind,CancellationToken ct) {
+    internal Task WaitForRetryAsync(int failures, TimeSpan? wait, CancellationToken ct,bool limited=false,string? itemPath=null) =>
+        Wait(wait ?? backoff.RetryDelay(failures),limited?PairActivityKind.WaitForDropbox:PairActivityKind.WaitForRetry,ct,itemPath);
+    private async Task Wait(TimeSpan duration,PairActivityKind kind,CancellationToken ct,string? itemPath) {
         var slot=PairActivitySlot.Current.Value; PairActivityInfo? fact=null;
         if(slot==null || duration<=TimeSpan.Zero) { await backoff.WaitAsync(duration,clock,ct).ConfigureAwait(false); return; }
         bool limited=kind==PairActivityKind.WaitForDropbox;
         lock(slot) {
             if(limited) slot.WaitToken++;
             if(slot.Wait==null || limited && (slot.Wait.Kind!=kind || slot.Wait.RetryAtUtc==null)) {
-                var now=clock.GetUtcNow(); slot.Wait=fact=new(kind,RetryAtUtc:DateTimeOffset.MaxValue-now>=duration?now+duration:null);
+                var now=clock.GetUtcNow(); slot.Wait=fact=new(kind,ReadPath:itemPath,RetryAtUtc:DateTimeOffset.MaxValue-now>=duration?now+duration:null);
             }
         }
         try { await backoff.WaitAsync(duration,clock,ct).ConfigureAwait(false); }

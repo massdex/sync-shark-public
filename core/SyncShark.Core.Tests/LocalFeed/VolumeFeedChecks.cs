@@ -45,7 +45,7 @@ internal static partial class VolumeFeedChecks
             foreach(var id in new[]{"one","two"})
             {
                 var activity=PairActivitySlot.Current.Value=new();
-                var member=pair with {Id=id}; await feed.AttachAsync(member,()=>new(member,DriveType.Fixed),cursor,()=>{ lock(activity) observed[id]=activity.LocalReadToken>0 && activity.LocalItems>0; },()=>throw new InvalidDataException("Unexpected repair"),default);
+                var member=pair with {Id=id}; await feed.AttachAsync(member,()=>new(member,DriveType.Fixed),cursor,()=>{ lock(activity) observed[id]=activity.LocalReadToken>0 && activity.JournalItems>0; },()=>throw new InvalidDataException("Unexpected repair"),default);
             }
             File.AppendAllText(path," changed");
             var folder=dir.CreateSubdirectory("staging"); File.WriteAllText(Path.Combine(folder.FullName,"child"),"child");

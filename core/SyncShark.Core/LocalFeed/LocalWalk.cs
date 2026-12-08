@@ -43,6 +43,7 @@ public static partial class LocalWalk
 
     internal static LocalSeen? ReadRangeRoot(string root, RootIds expected, string range,bool nominate,PathScope scope,Action<string,long,bool>? reconcile)
     {
+        using var reading=PairActivitySlot.Current.Value?.At(PairActivityKind.ReadLocal,range);
         var names = PathNames.NormalizeRelative(range).Split('/');
         var dir = DriveIdentity.Open(root, list: true, expectedRoot: Expected(expected));
         try
@@ -93,7 +94,7 @@ public static partial class LocalWalk
             while (frames.TryPeek(out var frame))
             {
                 ct.ThrowIfCancellationRequested();
-                if (!Advance(frame.Rows, out var failure))
+                if (!Advance(frame.Rows, frame.Path.Length==0?pcRoot:frame.Path, out var failure))
                 {
                     frames.Pop().Rows.Dispose();
                     if (frame.Handle != root) held.Pop().Dispose();
@@ -155,8 +156,9 @@ public static partial class LocalWalk
     }
     [DllImport(NativeLibrary)] private static extern int NtOpenFile(out SafeFileHandle file, uint access, ref ObjectAttributes attributes, out IoStatusBlock io, FileShare share, uint options);
 
-    private static bool Advance(IEnumerator<DirectoryEntryInfo> children, out Exception? failure)
+    private static bool Advance(IEnumerator<DirectoryEntryInfo> children,string folder, out Exception? failure)
     {
+        using var reading=PairActivitySlot.Current.Value?.At(PairActivityKind.ReadLocal,folder);
         failure = null;
         try { return children.MoveNext(); }
         catch (Exception e) when (LocalErrors.IsFileFailure(e)) { failure = e; return false; }

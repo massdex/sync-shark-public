@@ -87,10 +87,10 @@ internal static class CommandsChecks
         Check.Require(new Connections().ReadAccounts(root)[id] == "Pair A account", "Connect discarded the verified display name");
         int before = accountReads;
         var mismatch = (AccountInfo[])(await f.Commands.Accounts(default)).Value!;
-        Check.Require(mismatch.Contains(new(id,"Pair A account")) && mismatch.Contains(new(other,null)), "Failed identity lookup lost the id or borrowed a label");
+        Check.Require(mismatch.Contains(new(id,"Pair A account",Provider: DropboxProtocol.ProviderId)) && mismatch.Contains(new(other,null,Provider: DropboxProtocol.ProviderId)), "Failed identity lookup lost the id or borrowed a label");
         returnedAccount = "other-account";
         var filled = (AccountInfo[])(await f.Commands.Accounts(default)).Value!;
-        Check.Require(filled.Contains(new(other,"Pair B account")) && new Connections().ReadAccounts(root)[other] == "Pair B account", "Legacy connection was not filled durably on retry");
+        Check.Require(filled.Contains(new(other,"Pair B account",Provider: DropboxProtocol.ProviderId)) && new Connections().ReadAccounts(root)[other] == "Pair B account", "Legacy connection was not filled durably on retry");
         await f.Commands.Accounts(default);
         Check.Require(accountReads == before + 6 && quotaReads == 3,
             "Each list must read both identities and quota only for the matching credential");

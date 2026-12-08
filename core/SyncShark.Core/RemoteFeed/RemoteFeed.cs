@@ -23,7 +23,8 @@ public sealed class RemoteFeed(PairDef pair, Func<PathScope> scope, IRemoteReade
                         throw new RemoteReadStoppedException(TextKey.FailRootChanged, Text.Get(TextKey.FailRootChanged));
                     var rules = scope();
                     var rows = page.Entries.Select(e => (Entry:e, Path:PathNames.RelativeUnderDropboxRoot(root, e.Path)))
-                        .Where(x => x.Path != null && !StageNames.IsStage(PathNames.Name(x.Path)) && !rules.Excludes(null, x.Path, x.Entry.Facts?.IsFolder))
+                        .Where(x => { using var entry=slot?.At(PairActivityKind.CheckRemote,x.Entry.Path);
+                            return x.Path != null && !StageNames.IsStage(PathNames.Name(x.Path)) && !rules.Excludes(null,x.Path,x.Entry.Facts?.IsFolder); })
                         .Select(x => x.Entry with { Path = PathNames.NormalizeInventoryPath(x.Path!) }).ToArray();
                     await store.ApplyRemoteAsync(pair.Id, rows, page.Cursor, ct);
                     cursor = page.Cursor;

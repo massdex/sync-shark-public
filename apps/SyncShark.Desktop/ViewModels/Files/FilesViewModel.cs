@@ -16,10 +16,10 @@ public sealed partial class FilesViewModel : ViewModelBase
     private readonly FilesRows rows=new();
     private readonly IStructuredHost host; private readonly ConnectionsViewModel accounts; private readonly IExternalActions external;
     private string scope="",search="",query=""; private bool grid;
-    public FilesViewModel(IStructuredHost host,ConnectionsViewModel accounts,IExternalActions external,Action connections,Action? clearAccountScope=null) {
+    public FilesViewModel(IStructuredHost host,ConnectionsViewModel accounts,IExternalActions external,Action connections,Action clearAccountScope) {
         this.host=host; this.accounts=accounts; this.external=external;
         Connect=Command(connections); Back=Command(()=>Step(-1),()=>position>0 || query.Length>0); Forward=Command(()=>Step(1),()=>position+1<history.Count);
-        Go=Command<Location>(location=>{if(location.Account.Length==0 && scope.Length!=0){if(clearAccountScope!=null)clearAccountScope();else Scope("");}else if(location!=Current || Searching)Visit(location);});
+        Go=Command<Location>(location=>{if(location.Account.Length==0 && scope.Length!=0)clearAccountScope();else if(location!=Current || Searching)Visit(location);});
         SortColumn=Command<string>(key=>SetOrder(key,key==SortKey && !Descending)); ClearFilters=Command(()=>{ SetOrder(nameof(FilesRow.Name),false); Search=""; }); SubmitSearch=Command(Find);
         Retry=Command(async ()=>{if(All)await accounts.LoadAccounts();else Reload();}); ToggleView=Command(()=>{Grid=!Grid;}); OpenOnline=Command(()=>Online(Selected.Single()),()=>Selected.Count==1 && Current.Account.Length>0);
     }

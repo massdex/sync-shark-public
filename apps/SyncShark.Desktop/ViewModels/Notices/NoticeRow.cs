@@ -10,7 +10,7 @@ public sealed record NoticeRow(NoticeTarget Target,AsyncRelayCommand? OpenPairCo
     public string PairName => Target.PairName;
     public string Title => FileName is { Length: > 0 } name ? name : DesktopText.Get("Notices");
     public string? Subtitle => string.IsNullOrEmpty(Target.Item.Path) || Target.Item.Path == FileName ? Target.Item.Text :
-        string.IsNullOrEmpty(Target.Item.Text) ? Target.Item.Path : Target.Item.Text + " — " + Target.Item.Path;
+        string.IsNullOrEmpty(Target.Item.Text) ? Target.Item.Path : Target.Item.Text + ": " + Target.Item.Path;
     public string? FileName => Path.GetFileName(Target.Item.Path);
     public string IconName => "attention";
     internal Func<string, AsyncRelayCommand>? CopyPath { get; init; }
