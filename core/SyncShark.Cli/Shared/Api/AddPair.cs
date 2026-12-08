@@ -1,0 +1,4 @@
+namespace SyncShark.Cli.Shared.Api;
+
+/// <summary>Wire input for pair.add; FirstSync (who wins) and OneSide choose this pair's first sync only (app default when omitted).</summary>
+public sealed record AddPair([property: System.Text.Json.Serialization.JsonRequired] string Name, [property: System.Text.Json.Serialization.JsonRequired] string Local, [property: System.Text.Json.Serialization.JsonRequired] string Remote, [property: System.Text.Json.Serialization.JsonRequired] string Account, string? FirstSync = null, string? OneSide = null);
