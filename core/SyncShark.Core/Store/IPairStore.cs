@@ -1,0 +1,30 @@
+using SyncShark.Core.Contracts;
+
+namespace SyncShark.Core.Store;
+
+public interface IPairStore
+{
+    Task<IReadOnlyList<PairDef>> ListAsync(CancellationToken ct);
+    PairDef? Find(string id);
+    ItemRow? Find(string pairId,string key);
+    IAsyncEnumerable<PairDef> After(string after,CancellationToken ct);
+    Task AddAsync(PairDef pair, CancellationToken ct);
+    Task RemoveAsync(string pairId, CancellationToken ct);
+    Task SetRulesAsync(string pairId, PairRules rules, CancellationToken ct);
+    Task SetNameAsync(string pairId, string name, CancellationToken ct);
+    Task SetDropboxIconAsync(string pairId, bool dropbox, CancellationToken ct);
+    Task SetPausedAsync(IEnumerable<string> pairIds, bool paused, CancellationToken ct, DateTimeOffset? resumeAt = null);
+    Task AcceptRootsAsync(PairDef target, RootIds roots, FirstSyncRange? first, CancellationToken ct);
+    Task SetPairErrorAsync(string pairId, string? error, CancellationToken ct);
+    Task BeginFirstSyncAsync(string pairId, string rangeKey, CancellationToken ct);
+    Task<bool> SettleAsync(string pairId, FirstSyncRange range, CancellationToken ct);
+    Task MarkScannedAsync(string pairId, FirstSyncRange range, CancellationToken ct);
+    Task<T> SaveRulesAsync<T>(string pairId, Func<PairDef, Func<string, ItemRow?>, (PairRules Rules, IReadOnlyList<RangeEffect> Effects, T Result)> plan, CancellationToken ct);
+    (long Files, long Bytes) Counts(string pairId, string key, Side side);
+    Task FinishRemovalAsync(string pairId, PendingRemoval removal, string? notice, CancellationToken ct);
+    IAsyncEnumerable<Notice> NoticesAsync(string? pairId, CancellationToken ct, bool ignored = false, string? after = null);
+    Task<(bool Found, bool Unread)> RetryAsync(string pairId, string path, CancellationToken ct);
+    ItemRow? VisibleNotice(string pairId, string path);
+    Task<bool> WithVisibleNoticeAsync(string pairId, string path, Action<PairDef, ItemRow> action, CancellationToken ct);
+    Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true);
+}
