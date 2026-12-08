@@ -1,3 +1,4 @@
+using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Store;
 
 namespace SyncShark.Core.Act;
@@ -28,13 +29,15 @@ public sealed partial class Actor
         var owners=steps.Where(s=>s.Op==Op.DeleteRemote && s.Row.Remote?.IsFolder==true || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true).Select(s=>(s.Op,s.Row.Key)).ToHashSet();
         var owned=steps.Where(s=>PathNames.Ancestors(s.Row.Key).Any(a=>owners.Contains((s.Op,a)))).ToHashSet();
         var parts=Partition(steps,owned);
-        Exception? full=null;
+        Exception? full=null; using var stop=new CancellationTokenSource();
+        // The first full disk cancels downloads still waiting to open; callbacks run off the throwing thread.
         Func<Exception,bool> diskFull=e=>
         {
             if(!InsufficientSpaceException.IsDiskFull(e)) return false;
-            Interlocked.CompareExchange(ref full,e,null); return true;
+            if(Interlocked.CompareExchange(ref full,e,null)==null) _=stop.CancelAsync();
+            return true;
         };
-        Func<bool> spaceExhausted=()=>Volatile.Read(ref full)!=null;
+        var spaceExhausted=stop.Token;
         try { return (await Task.WhenAll(parts.Select(RunPart))).Any(held=>held); }
         finally { if(full!=null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(full); }
 
@@ -61,15 +64,15 @@ public sealed partial class Actor
 
     private async Task<(bool held,bool stopped)> RunGroup(IGrouping<(int phase,int depth,Op Op),Step> group,
         HashSet<(Side,string)>? failed,HashSet<string>? ensured,bool feedsCaughtUp,bool ownedRoot,
-        Func<bool> spaceExhausted,Func<Exception,bool> diskFull,CancellationToken ct)
+        CancellationToken spaceExhausted,Func<Exception,bool> diskFull,CancellationToken ct)
     {
         bool held=false, stopped=false; var op=group.Key.Op; var side=Destination(op); var results=new List<Recorded>(); var remote=new List<Step>();
-        var placements=failed==null && op==Op.Download ? new List<Task<Recorded?>>() : null;
+        var placements=failed==null && op==Op.Download ? new List<Task<Recorded?>>() : null; var folders=new HashSet<string>();
         try
         {
             foreach(var s in group)
             {
-                if(failed==null && spaceExhausted()) break;
+                if(failed==null && spaceExhausted.IsCancellationRequested) break;
                 ct.ThrowIfCancellationRequested(); var path=s.Target ?? s.Row.Path; var folder=s.Row.Local?.IsFolder ?? s.Row.Remote?.IsFolder ?? false;
                 Recorded? completed=null;
                 try
@@ -77,9 +80,11 @@ public sealed partial class Actor
                     if(!feedsCaughtUp && (s.Op==Op.DeleteRemote || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true || s.Op is Op.MoveRemote or Op.MoveLocal && s.Row.Base?.IsFolder==true || s.Op==Op.Download && s.Row.Local?.IsFolder==true)) { held=true; continue; }
                     if((failed!=null && PathNames.Ancestors(path).Any(a=>failed.Contains((side,PathNames.Key(a))))) || scope().Excludes(s.Row.Path,s.Row.Path,folder) || scope().Excludes(path,path,folder)) results.Add(Status(s,RecordKind.Waiting));
                     else if(side==Side.Remote && !(s.Op==Op.DeleteRemote && s.Row.Remote?.IsFolder==true)) remote.Add(s);
-                    // Independent downloads open concurrently; the transfer limiter in the Dropbox module bounds how many are in flight.
-                    else if(placements!=null) placements.Add(Finish(s,ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,spaceExhausted),side,diskFull,ct));
-                    else if(await ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,spaceExhausted) is {} effect) completed=await effect;
+                    // An ordinary download into an existing folder opens concurrently; the Dropbox transfer limiter bounds how many are in flight.
+                    // Keep holds local files while it waits, and a download into a missing folder creates it, so those run one at a time.
+                    else if(placements!=null && !LocalFacts.IsPointer(s.Row.Local) && InFolder(On(s.Row,Side.Local)))
+                        placements.Add(Finish(s,ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,spaceExhausted),side,diskFull,ct));
+                    else if(await ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,placements!=null ? spaceExhausted : default) is {} effect) completed=await effect;
                 }
                 catch(Exception e) when(diskFull(e)) {stopped=true; break;}
                 catch(Exception e) when(!ct.IsCancellationRequested) {results.Add(Error(s,e,side));}
@@ -96,6 +101,9 @@ public sealed partial class Actor
         if(PairActivitySlot.Current.Value is {} slot) lock(slot)
             if(slot.Phase is {Kind:PairActivityKind.Apply} plan) slot.Phase=plan with {ProcessedChanges=plan.ProcessedChanges+results.Count};
         return (held,stopped);
+
+        bool InFolder(string path) => PathNames.Parent(path) is var parent && (parent.Length==0 || folders.Contains(parent) ||
+            LocalStat.Read(Path.Combine(pair.LocalRoot,parent)) is {IsFolder:true} && folders.Add(parent));
     }
 
     private static void MarkDependencies(List<Recorded> results,Op op,Side side,HashSet<string> ensured,HashSet<(Side,string)> failed)

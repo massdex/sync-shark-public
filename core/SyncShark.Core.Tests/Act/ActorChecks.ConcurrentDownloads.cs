@@ -28,6 +28,13 @@ internal static partial class ActorChecks
             finally { reply.TrySetResult(); await run; }
             Check.Require(provider.Downloads==paths.Length && paths.All(p=>db.Pairs.Find(pair.Id,PathNames.Key(p))!.Base!=null && File.ReadAllBytes(Path.Combine(pair.LocalRoot,p)).SequenceEqual(bytes)),
                 "Expected one open per independent download and every download installed");
+            // Two files whose folder is missing and not in the batch: the second opens only after the first created the folder.
+            string[] siblings=["missing/one","missing/two"]; var seenBefore=new List<bool>();
+            await db.Observed.ApplyRemoteAsync(pair.Id,siblings.Select(p=>new RemoteSeen(p,version with {Id=p})).ToArray(),null,default);
+            provider.Open=async (_,_)=>{ lock(seenBefore) seenBefore.Add(siblings.Any(p=>File.Exists(Path.Combine(pair.LocalRoot,p)))); await Task.Yield(); return new MemoryStream(bytes); };
+            await actor.RunAsync(siblings.Select(p=>new Step(Op.Download,db.Pairs.Find(pair.Id,PathNames.Key(p))!)).ToArray(),true,watch);
+            Check.Require(seenBefore.SequenceEqual([false,true]) && siblings.All(p=>db.Pairs.Find(pair.Id,PathNames.Key(p))!.Base!=null && File.ReadAllBytes(Path.Combine(pair.LocalRoot,p)).SequenceEqual(bytes)),
+                "Siblings raced to create their missing folder or one was not installed");
         }
         finally {root.Delete(true);}
     }

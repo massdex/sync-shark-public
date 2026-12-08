@@ -21,6 +21,8 @@ internal static partial class ActorChecks
         internal byte[]? DownloadBytes;
         internal Action? Paused;
         internal Func<string,string,Task<Stream>>? Open;
+        // Stands in for the transfer limiter's wait, which ends early when the open is cancelled.
+        internal Func<string,CancellationToken,Task>? Admit;
         internal Func<DeleteItem,Task<WriteResult>>? Delete;
         internal Func<UploadItem,Task<WriteResult>>? Upload;
         internal Func<Task>? BeforeFresh;
@@ -29,12 +31,13 @@ internal static partial class ActorChecks
         internal Dictionary<string,byte[]> History = new();
         string IRemoteReader.Provider => "fixture";
         public (TimeSpan Offset, TimeSpan Uncertainty)? Clock => null;
-        public Task<Stream> DownloadAsync(string path,string rev,CancellationToken ct)
+        public async Task<Stream> DownloadAsync(string path,string rev,CancellationToken ct)
         {
+            if(Admit!=null) await Admit(path,ct);
             Downloads++; ct.ThrowIfCancellationRequested();
-            if(Open!=null) return Open(path,rev);
+            if(Open!=null) return await Open(path,rev);
             var bytes=DownloadBytes ?? (History.TryGetValue(rev,out var saved)?saved:throw new FileNotFoundException(rev));
-            return Task.FromResult<Stream>(Paused is {} paused ? new Fakes.GatedBody(bytes,paused) : new MemoryStream(bytes));
+            return Paused is {} paused ? new Fakes.GatedBody(bytes,paused) : new MemoryStream(bytes);
         }
         public Task<(string FolderId,string NamespaceId)> RootIdAsync(string path,CancellationToken ct)=>throw new InvalidOperationException();
         public async Task<RemoteSeen> ReadOneAsync(string path,CancellationToken ct) { if(BeforeFresh!=null) await BeforeFresh(); return new(path,Fresh); }
@@ -140,10 +143,11 @@ internal static partial class ActorChecks
             if(path=="/A") return new HeldBody(bytes,a,release.Task);
             if(path=="/B") return new HeldBody(bytes,b,release.Task);
             if(path=="/F/full") { await Task.WhenAll(a.Task,b.Task).WaitAsync(watch); Check.Require(File.ReadAllBytes(Full("F/good")).SequenceEqual(bytes),"Ordered good bytes missing"); return new Fakes.GatedBody(bytes,()=>throw new System.ComponentModel.Win32Exception(112)); }
-            // C opens only after the disk is full: an opened download that has not started writing must stop and stay due.
-            if(path=="/C") { await release.Task.WaitAsync(watch); tried=true; }
+            if(path=="/C") tried=true;
             return new MemoryStream(bytes);
         };
+        // C waits for a transfer slot until the disk is full; the full disk must end that wait without opening C.
+        reader.Admit=(path,ct)=>path=="/C" ? release.Task.WaitAsync(ct) : Task.CompletedTask;
         var run=actor.RunAsync(steps.Select(s=>s with {Row=Row(s.Row.Path)}).ToArray(),true,watch);
         try { await Until(()=>Row("F/good").Base?.RemoteRev==source.Rev,watch); }
         finally { release.TrySetResult(); }
@@ -151,10 +155,10 @@ internal static partial class ActorChecks
         catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==112) { }
         var due=(await db.Observed.TakeDueAsync(pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),int.MaxValue,default)).Rows;
         var recovered=new RecycleBinReader().RecoveredVersions(pair.LocalRoot).ToHashSet();
-        Check.Require(tried && displaced.Values.All(original=>recovered.Contains(VersionLedger.Id(original))) && displaced.Keys.All(n=>Row(n).Base?.RemoteRev==source.Rev && File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) &&
+        Check.Require(!tried && displaced.Values.All(original=>recovered.Contains(VersionLedger.Id(original))) && displaced.Keys.All(n=>Row(n).Base?.RemoteRev==source.Rev && File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) &&
             new[]{"F/full","C"}.All(n=>due.Contains(Row(n)) && !File.Exists(Full(n))) && names.All(n=>db.Pairs.VisibleNotice(pair.Id,n)==null) &&
             !Directory.EnumerateFiles(pair.LocalRoot).Any(p=>StageNames.IsStage(Path.GetFileName(p))),"Disk full lost admitted work, advanced an unstarted row or leaked a stage");
-        reader.Open=null; await actor.RunAsync([new(Op.Download,Row("F/full")),new(Op.Download,Row("C"))],true,watch);
+        reader.Open=null; reader.Admit=null; await actor.RunAsync([new(Op.Download,Row("F/full")),new(Op.Download,Row("C"))],true,watch);
         Check.Require(names.All(n=>Row(n).Base?.RemoteRev==source.Rev && File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) && File.ReadAllBytes(Full("original-folder-blocker")).SequenceEqual(old),"Space-return retry did not converge");
         // A path-segment sibling can install while an upload holds the pass, but neither move endpoint's child can.
         const string folderName="saved", child="saved/child", from="from", to="to";
