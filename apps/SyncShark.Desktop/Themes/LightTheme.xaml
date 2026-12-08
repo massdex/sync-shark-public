@@ -1,0 +1,29 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:Massdex.SyncShark.Desktop.Presentation">
+    <!-- Current Dropbox brand tokens. Semantic theme brushes are replaced before the first window is shown. -->
+    <SolidColorBrush x:Key="OnAccent" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="OnWarning" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="DropboxBrandBlue" Color="#FF0061FF" />
+    <SolidColorBrush x:Key="DropboxCloud" Color="#B4C8E1" />
+    <SolidColorBrush x:Key="DropboxGraphite" Color="#1E1919" />
+    <SolidColorBrush x:Key="DropboxCoconut" Color="#F7F5F2" />
+    <SolidColorBrush x:Key="SelectedInk" Color="#1E1919" />
+    <SolidColorBrush x:Key="Canvas" Color="#F7F5F2" />
+    <SolidColorBrush x:Key="Surface" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="RaisedSurface" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Ink" Color="#1E1919" />
+    <SolidColorBrush x:Key="Border" Color="#D3CEC9" />
+    <SolidColorBrush x:Key="Divider" Color="#EBE9E6" />
+    <SolidColorBrush x:Key="ControlSurface" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="HoverSurface" Color="#EBE9E6" />
+    <SolidColorBrush x:Key="SelectedSurface" Color="#B4C8E1" />
+    <SolidColorBrush x:Key="DisabledSurface" Color="#D3CEC9" />
+    <SolidColorBrush x:Key="ScrollThumb" Color="#817A74" />
+    <SolidColorBrush x:Key="FocusBrush" Color="#0061FE" />
+    <SolidColorBrush x:Key="RunningBrush" Color="#0061FE" />
+    <SolidColorBrush x:Key="AttentionBrush" Color="#9B0032" />
+    <SolidColorBrush x:Key="PausedBrush" Color="#9B6400" />
+    <SolidColorBrush x:Key="MutedInkBrush" Color="#5B5650" />
+    <SolidColorBrush x:Key="FinishedBrush" Color="#0F503C" />
+</ResourceDictionary>

@@ -1,0 +1,93 @@
+using SyncShark.Core.Contracts;
+
+namespace SyncShark.Core.Store;
+
+public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMatch> Moves, PairDef Pair, PathScope Scope)
+{
+    // observedRanges: pending ranges whose Repair completed this session; rows owned by any other pending range are held. Null holds nothing.
+    internal static (DueBatch Batch, long? NextDueMs) Read(Db db, string pairId, long nowMs, int limit, CancellationToken ct, IReadOnlySet<string>? observedRanges = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var c = db.Connect();
+        using var tx = c.Connection.BeginTransaction(deferred: true);
+        c.Transaction = tx;
+        var pair = c.Rows(SqlKey.OnePair, PairStore.Pair, ("p", pairId)).Single();
+        var scope = ObservedStore.Scope(c, pair);
+        ObservedStore.Hold(c, scope, observedRanges);
+        SetMoveReadiness(c, pair.Id, nowMs, ct);
+        var (selected, candidates) = ReadCandidates(c, pair, nowMs, limit);
+        var moves = Match(c, pair.Id, candidates, nowMs, ct);
+        foreach (var m in moves) selected.TryAdd(m.To.Key, m.To);
+        return (new(selected.Values.ToArray(), moves, pair, scope), selected.Count == 0
+            ? c.Scalar(SqlKey.NextDue, ("p", pairId), ("after", nowMs)) as long? : null);
+    }
+
+    // A failed move records its deadline on the source only. Keep that source as the idle
+    // wake-up, but don't let its arrival or either subtree consume a due slot before then.
+    internal static void SetMoveReadiness(StoreConnection c, string pairId, long nowMs, CancellationToken ct)
+    {
+        var waiting = c.Rows(SqlKey.WaitingMoveFolders, StoreConnection.Row, ("p", pairId), ("now", nowMs));
+        var roots = new HashSet<string>();
+        var arrivals = new HashSet<string>();
+        foreach (var m in Match(c, pairId, waiting, long.MaxValue, ct))
+        {
+            if (m.MovedOn == Side.Local ? m.To.Local?.IsFolder != true || m.To.Remote != null
+                                        : m.To.Remote?.IsFolder != true || m.To.Local != null) continue;
+            roots.Add(m.From.Key);
+            roots.Add(m.To.Key);
+            arrivals.Add(m.To.Key);
+        }
+        bool Ready(string key) => roots.Count == 0 || !arrivals.Contains(key) && !PathNames.Ancestors(key).Any(roots.Contains);
+        c.Connection.CreateFunction<string, bool>("move_ready", Ready, isDeterministic: true);
+    }
+
+    private static List<MoveMatch> Match(StoreConnection c, string pairId, List<ItemRow> candidates, long nowMs, CancellationToken ct)
+    {
+        var arrivals = new Dictionary<string, ItemRow>();
+        void FindArrival(SqlKey query, object id)
+        {
+            var found = c.Rows(query, StoreConnection.Row, ("p", pairId), ("id", id), ("now", nowMs));
+            if (found.Count == 1) arrivals.TryAdd(found[0].Key, found[0]);
+        }
+        foreach (var row in candidates)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (row.Base is not { } saved) arrivals.TryAdd(row.Key, row);
+            else
+            {
+                if (row.Local == null && saved.LocalFileId is long id && id != 0) FindArrival(SqlKey.DueLocalArrival, id);
+                if (row.Remote == null && saved.RemoteId is { Length: > 0 } remoteId) FindArrival(SqlKey.DueRemoteArrival, remoteId);
+            }
+        }
+
+        var moves = new List<MoveMatch>();
+        foreach (var arrival in arrivals.Values)
+        {
+            ct.ThrowIfCancellationRequested();
+            void Add(Side side, object id)
+            {
+                var sources = c.Rows(side == Side.Local ? SqlKey.MoveLocal : SqlKey.MoveRemote, StoreConnection.Row, ("p", pairId), ("id", id));
+                if (sources.Count != 1) return;
+                moves.Add(new(sources[0], arrival, side));
+            }
+            if (arrival.Local is { FileId: not 0 } l) Add(Side.Local, l.FileId);
+            if (arrival.Remote is { Id.Length: > 0 } r) Add(Side.Remote, r.Id);
+        }
+
+        return moves;
+    }
+
+    private static (Dictionary<string, ItemRow> Selected, List<ItemRow> Candidates) ReadCandidates(StoreConnection c, PairDef pair, long nowMs, int limit)
+    {
+        var rows = c.Rows(SqlKey.Due, StoreConnection.Row, ("p", pair.Id), ("now", nowMs), ("limit", limit));
+        var selected = rows.ToDictionary(row => row.Key);
+        // Match the seed paths and their enclosing folders in the same snapshot. PlanMoves lets
+        // an outer folder move carry its subtree, regardless of which endpoint became due first.
+        var ancestors = rows.SelectMany(r => PathNames.Ancestors(r.Key)).Distinct().Where(k => !selected.ContainsKey(k)).ToArray();
+        var candidates = new List<ItemRow>(rows);
+        if (ancestors.Length != 0)
+            candidates.AddRange(c.Rows(SqlKey.DueMoveFolders, StoreConnection.Row, ("p", pair.Id), ("now", nowMs),
+                ("ancestors", System.Text.Json.JsonSerializer.Serialize(ancestors))));
+        return (selected, candidates);
+    }
+}
