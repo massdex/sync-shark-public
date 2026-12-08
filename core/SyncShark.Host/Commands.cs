@@ -38,7 +38,8 @@ public sealed class Commands
             throw new DropboxCredentialUnavailableException(connectionId);
         // The host's synchronous provider factory runs once per connection, not once per pair or request.
         var identity = Verified.TryGetValue(connectionId, out var known) ? known :
-            VerifyAccount(connectionId, ct, observing: true).GetAwaiter().GetResult();
+            // Off the caller's context: an app's UI thread blocked here could never run the verification's continuations.
+            Task.Run(() => VerifyAccount(connectionId, ct, observing: true), ct).GetAwaiter().GetResult();
         var token = SignIn.AccessTokenSource(Api.SendAsync, Credentials, connectionId,
             identity.AccountId, identity.RootNamespaceId, identity.HomeNamespaceId);
         var scope = Api.CreateAccountScope(new Host.DiagnosticLog(), token, identity.RootNamespaceId);

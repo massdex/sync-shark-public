@@ -1,3 +1,4 @@
+using System.Text.Json;
 using SyncShark.Core.Tests.Dropbox;
 using SyncShark.Core.Tests.TestDoubles;
 using SyncShark.Dropbox;
@@ -35,6 +36,45 @@ internal static class PortableCompositionChecks
                 "The shared factory did not give one Dropbox provider per connection");
             host.Attach(null, null, Path.Combine(temp.FullName, "store.db"), Path.Combine(temp.FullName, "logs"), () => { });
             await host.StopAsync(default);
+        }
+        finally { temp.Delete(true); }
+        await RetainedAccountOnUiThread();
+    }
+
+    // A UI thread blocked in the call never runs what is posted to it.
+    private sealed class BlockedOwnerContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) { }
+    }
+
+    // After a restart the account is retained but not yet verified; an app may ask for its provider from a UI thread.
+    private static async Task RetainedAccountOnUiThread()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            var credentials = new CredentialStoreChecks.Vault().Store();
+            using var http = new HttpClient(new DropboxProviderChecks.ReplyWire(async (request, _) => {
+                await Task.Yield();
+                if (request.RequestUri == Routes.Endpoint("oauth2/token"))
+                    return await DropboxProviderChecks.Json(JsonSerializer.Serialize(new { access_token = "fixture-access", refresh_token = "fixture-refresh",
+                        scope = string.Join(' ', SignIn.RequiredScopes), account_id = "fixture-account" }));
+                return await DropboxProviderChecks.Json(JsonSerializer.Serialize(new { account_id = "fixture-account", name = new { display_name = "Pair A account" },
+                    root_info = new { root_namespace_id = "root", home_namespace_id = "home" } }));
+            }));
+            var root = temp.FullName;
+            var commands = new Commands(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), credentials, new NoSignIn());
+            var id = Connections.CreateConnectionId("fixture-account");
+            commands.Connections.SetConnected(root, ref root, id, true); credentials.Save(id, "fixture-refresh");
+            var built = new TaskCompletionSource<IRemoteReader>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var ui = new Thread(() => {
+                SynchronizationContext.SetSynchronizationContext(new BlockedOwnerContext());
+                try { built.SetResult(commands.ProviderFor(id, default).Reader); } catch (Exception e) { built.SetException(e); }
+            }) { IsBackground = true };
+            ui.Start();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try { Check.Require(await built.Task.WaitAsync(deadline.Token) is DropboxProvider, "A retained account did not get a Dropbox provider"); }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested) { throw new InvalidOperationException("Verifying a retained account deadlocked on the caller's context"); }
         }
         finally { temp.Delete(true); }
     }

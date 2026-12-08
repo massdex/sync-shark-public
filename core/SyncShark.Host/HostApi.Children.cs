@@ -20,7 +20,10 @@ public sealed partial class HostApi
     {
         var path = p.Path.Length == 0 ? "" : PathNames.NormalizeCommandPath(p.Path);
         var local = p.Side == OptionKeys.LocalValue;
-        if (local ? path.Length != 0 && !host.AcceptsLocalName(path) : p.Side != SetExclusion.Remote) return new(ApiResult.Invalid);
+        // The device's rule reads the local path as given: the command rewrite could name a different folder.
+        var named = local && path.Length != 0 ? host.LocalName(p.Path) : path;
+        if (named == null || !local && p.Side != SetExclusion.Remote) return new(ApiResult.Invalid);
+        path = named;
         var pageBuffer = new FolderChildPage(p.Paged, sendPage);
         var rules = pair.Rules.Exclusions.Select(e => PathNames.Key(e.Path)).ToHashSet(PathNames.Comparer);
         bool listing = false;

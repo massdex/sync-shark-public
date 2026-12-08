@@ -184,11 +184,11 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
 #endif
     }
     internal ILocalFiles LocalFiles => local;
-    // A local name this device stores exactly as given, by its own name rule.
-    internal bool AcceptsLocalName(string path)
+    // The device's stored form of a local path, or null when its name rule refuses it.
+    internal string? LocalName(string path)
     {
-        try { return local.LocalPath(path) == path; }
-        catch (ArgumentException) { return false; }
+        try { return local.LocalPath(path); }
+        catch (ArgumentException) { return null; }
     }
     internal IRemoteReader RootReader(PairDef pair) => Provider(pair.ConnectionId).Reader;
     internal bool StillBound(PairDef pair,IRemoteReader reader) { lock(accounts) return accounts.TryGetValue(pair.ConnectionId,out var p) && ReferenceEquals(reader,p.Reader); }

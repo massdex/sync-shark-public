@@ -1,19 +1,22 @@
+using SyncShark.Core.Act;
+
 namespace SyncShark.Core.Tests.TestDoubles;
 
-/// <summary>Local files of a device whose names follow only the shared safe-path rule; nothing else is reachable.</summary>
-internal sealed class PortableNames : ILocalFiles
+/// <summary>This machine's local files under the shared safe-path name rule, the rule of a device that is not Windows.</summary>
+internal sealed class PortableNames(ILocalFiles files) : ILocalFiles
 {
+    public PortableNames() : this(new LocalWrites()) { }
     public string LocalPath(string path) => PathNames.NormalizeInventoryPath(path);
-    public void CheckName(string path) => throw new NotSupportedException();
-    public LocalFacts? Read(PairDef pair, string path) => throw new NotSupportedException();
-    public bool HasEntries(PairDef pair, string path, LocalFacts? unchanged = null) => throw new NotSupportedException();
-    public LocalReadStream Source(PairDef pair, string path, LocalFacts? expected) => throw new NotSupportedException();
-    public LocalFacts Folder(PairDef pair, string path, LocalFacts? expected) => throw new NotSupportedException();
-    public LocalFacts Move(PairDef pair, string from, string to, LocalFacts? expected, bool caseOnly) => throw new NotSupportedException();
-    public Task Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null) => throw new NotSupportedException();
+    public void CheckName(string path) => files.CheckName(path);
+    public LocalFacts? Read(PairDef pair, string path) => files.Read(pair, path);
+    public bool HasEntries(PairDef pair, string path, LocalFacts? unchanged = null) => files.HasEntries(pair, path, unchanged);
+    public LocalReadStream Source(PairDef pair, string path, LocalFacts? expected) => files.Source(pair, path, expected);
+    public LocalFacts Folder(PairDef pair, string path, LocalFacts? expected) => files.Folder(pair, path, expected);
+    public LocalFacts Move(PairDef pair, string from, string to, LocalFacts? expected, bool caseOnly) => files.Move(pair, from, to, expected, caseOnly);
+    public Task Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null) => files.Recycle(pair, path, expected, ct, newHash);
     public Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body, IContentHash hash,
-        Func<Task<bool>> canRemoveFolder, CancellationToken ct, Func<IContentHash>? newHash = null) => throw new NotSupportedException();
-    public (long Volume, string FileId) RootIdentity(string path) => throw new NotSupportedException();
-    public Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => throw new NotSupportedException();
-    public Task RecycleStagesAsync(PairDef pair, CancellationToken ct) => throw new NotSupportedException();
+        Func<Task<bool>> canRemoveFolder, CancellationToken ct, Func<IContentHash>? newHash = null) => files.Place(pair, path, source, expected, body, hash, canRemoveFolder, ct, newHash);
+    public (long Volume, string FileId) RootIdentity(string path) => files.RootIdentity(path);
+    public Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => files.TrimBinAsync(pairRoots, clock, ct);
+    public Task RecycleStagesAsync(PairDef pair, CancellationToken ct) => files.RecycleStagesAsync(pair, ct);
 }

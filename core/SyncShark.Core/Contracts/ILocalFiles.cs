@@ -9,7 +9,9 @@ public interface ILocalFiles
     void CheckName(string path);
 
     /// <summary>The stored form of a relative path this device reports, by this device's name rules; throws <see cref="ArgumentException"/>
-    /// for a name they refuse. Every rule still refuses what <see cref="PathNames.NormalizeInventoryPath"/> refuses.</summary>
+    /// for a name they refuse. Every rule refuses empty names, "." and "..", and control characters; Windows keeps
+    /// <see cref="PathNames.NormalizeRelative"/>, which reads a backslash as a separator, and other devices refuse it with
+    /// <see cref="PathNames.NormalizeInventoryPath"/>.</summary>
     string LocalPath(string path);
 
     /// <summary>The current facts of the item, or null when it is absent.</summary>
