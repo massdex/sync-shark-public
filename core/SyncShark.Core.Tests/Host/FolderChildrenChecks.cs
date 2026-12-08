@@ -60,6 +60,8 @@ internal static class FolderChildrenChecks
         try {
             var wire=await ApiExchange.Send(client,"folder.children",new { pair=pair.Id,side=SetExclusion.Remote,path="Large" },hello.Instance,default);
             Check.Require(wire.Status==ApiResult.Unrepresentable,"Legacy clients must not receive a partial success");
+            var typedLarge=await api.Call("folder.children",new FolderChildren(pair.Id,SetExclusion.Remote,"Large"));
+            Check.Require(typedLarge.Status==wire.Status,"A typed in-process call and the pipe gave different outcomes for an oversized listing");
             var paged=await ApiExchange.Send(client,"folder.children",new FolderChildren(pair.Id,SetExclusion.Remote,"Large",true),hello.Instance,default);
             Check.Require(paged.IsOk() && paged.Value is FolderChild[] all && all.Length==names.Count && names.SetEquals(all.Select(row=>row.Name)),"Paged listing lost or repeated children");
             f.Cloud.Faults.Add(new(nameof(IRemoteReader.ChildrenAsync),names.Count-1,1,FaultKind.ListingFailed));

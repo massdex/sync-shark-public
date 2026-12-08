@@ -120,7 +120,7 @@ public sealed partial class HostApi
             : pages != null ? output => { whole &= pages.Add(JsonSerializer.SerializeToUtf8Bytes(output,ApiWire.Json)); return Task.CompletedTask; } : null;
         // Host work, such as building an account's provider, may block; an app's UI thread gets the task back at once. A cancelled call never dispatches.
         var result = await Task.Run(() => Call(frame,ct,outputs),ct).ConfigureAwait(false);
-        var reply = JsonSerializer.Deserialize<ApiResult>(ApiWire.Frame(PipeFrame.Result,result).AsSpan(1),ApiExchange.Reply)!;
+        var reply = JsonSerializer.Deserialize<ApiResult>(ApiWire.ResultFrame(result).AsSpan(1),ApiExchange.Reply)!;
         return pages == null ? reply : whole && pages.Join(reply) is {} joined ? joined : new(ApiResult.Unknown);
     }
     /// <summary>Answers one call frame; progress receives each output before the result.</summary>
