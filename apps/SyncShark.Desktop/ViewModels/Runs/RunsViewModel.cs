@@ -91,7 +91,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     private void StopHistory(){gate.Advance();pending?.Cancel();pending=null;Follow(false);appendHandler=null;NotifyFollowing();}
     public string? ActionMessage {get;private set;}
     public string? RunsEmptyState {get;private set;}
-    public string PeriodText => marker!=null ? marker.PairName+" — "+marker.Line.Log : (periodEnd??DateTime.Today.AddDays(1)).AddDays(-Days).ToShortDateString()+" – "+(periodEnd??DateTime.Today.AddDays(1)).AddDays(-1).ToShortDateString();
+    public string PeriodText => marker!=null ? marker.PairName+": "+marker.Line.Log : (periodEnd??DateTime.Today.AddDays(1)).AddDays(-Days).ToShortDateString()+" – "+(periodEnd??DateTime.Today.AddDays(1)).AddDays(-1).ToShortDateString();
     public IReadOnlyList<PairOption> PairOptions {get;private set;}=[];
     public IReadOnlyList<RunLineRowViewModel> Runs {get;private set;}=[];
     public PairOption? SelectedPair {get=>selectedPair;set{if(SetProperty(ref selectedPair,value)){pathScope=null;marker=null;Changed();SyncNowCommand.RaiseCanExecuteChanged();}}}

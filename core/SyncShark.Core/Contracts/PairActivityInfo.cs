@@ -13,7 +13,7 @@ public sealed record PairActivityInfo(
     long? BytesTotal = null,
     DateTimeOffset? RetryAtUtc = null,
     long? PlannedChanges = null,
-    int? ProcessedChanges = null,
+    long? ProcessedChanges = null,
     int? DropboxPage = null,
     string? RepairFolder = null,
     string? WaitReason = null,
