@@ -39,10 +39,7 @@ public static partial class LocalWalk
         using var reading=PairActivitySlot.Current.Value?.At(PairActivityKind.ReadLocal,child);
         var folder = row.Attributes.HasFlag(FileAttributes.Directory);
         if (LeftOut(scope,child,row.Attributes,row.FileId,reconcile)) return;
-        if (KnownSpecial(row))
-        {
-            if (scope != null) seen.Add(new(child,LocalFacts.Unread(folder,Placeholders.Skip(row.Attributes,row.ReparseTag))));
-        }
+        if (KnownSpecial(row)) seen.Add(new(child,LocalFacts.Unread(folder,Placeholders.Skip(row.Attributes,row.ReparseTag)))); // Never followed.
         else try
         {
             var handle = OpenListed(frame.Handle,row.Name,row.FileId,child,out var basic,out var skip,out var blocks,out var needsMark,folder,nominate);

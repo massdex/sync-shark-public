@@ -41,10 +41,11 @@ internal static class LocalWalkChecks
             var excluded = new PathScope(pair with { Rules = new([new("excluded")],[]) },DriveType.Fixed);
             await foreach (var batch in LocalWalk.WalkAsync(root.FullName,pair.Roots!,excluded,null,default))
                 Check.Require(batch.Seen.All(s=>s.Path=="excluded") && batch.Unread.Count==0,"Scoped observation entered an exclusion beyond its root row");
-            List<string> seen=[], blocked=[];
+            List<LocalSeen> seen=[]; List<string> blocked=[];
             await foreach (var batch in LocalWalk.WalkAsync(root.FullName,pair.Roots!,default))
-            { seen.AddRange(batch.Seen.Select(row=>row.Path)); blocked.AddRange(batch.Blocking.Select(row=>row.Key)); }
-            Check.Require(seen.SequenceEqual(["excluded"]) && blocked.SequenceEqual(["excluded/denied"]),
+            { seen.AddRange(batch.Seen); blocked.AddRange(batch.Blocking.Select(row=>row.Key)); }
+            // The junction is reported as an item that is never read through (unknown size), the same as scoped observation reports it.
+            Check.Require(seen.Select(row=>row.Path).SequenceEqual(["excluded","excluded/junction"]) && seen[1].Facts is { Size: -1 } && blocked.SequenceEqual(["excluded/denied"]),
                 "Physical walk must report the unread name, never cross or block on a junction");
         }
         finally { TestDoubles.AclFixture.Restore(leaf,acl); }

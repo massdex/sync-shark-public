@@ -76,11 +76,12 @@ public sealed partial class PairLoop
             settled |= await db.Pairs.SettleAsync(current.Id, range, ct);
         return settled;
     }
-    // The next confirmed removal: one step only for a removal this session's Save wrote and a fresh caught-up check passed.
+    // The next confirmed removal: one step only for a removal this session's Save wrote and a fresh caught-up check passed. The proof covers
+    // only the removal that runs straight after it: once any removal has run, later ones go item by item, each bound to its recorded version.
     private async Task<bool> RunRemoval(Actor actor, CancellationToken ct)
     {
         if (current.Rules.Removals is not [var removal, ..]) return false;
-        bool oneStep; lock (proven) oneStep = proven.Remove(removal) && !interrupted.Contains(removal);
+        bool oneStep; lock (proven) { oneStep = proven.Contains(removal) && !interrupted.Contains(removal); proven.Clear(); }
         var left = await actor.RemoveAsync(removal, oneStep, () => db.Pairs.Find(current.Id)?.Rules.Removals.Contains(removal) == true, ct);
         if (left != null) await db.Pairs.FinishRemovalAsync(current.Id, removal, left == 0 ? null : nameof(TextKey.FailRemovalLeftItems), ct);
         interrupted.Remove(removal);

@@ -86,8 +86,6 @@ public sealed partial class Actor
         await foreach(var batch in walk)
         {
             if(batch.Item2.Count!=0) throw new ChangedUnderneathException(batch.Item2[0].Key);
-            // An item whose metadata cannot be read is never taken as resident.
-            if(batch.Item1.FirstOrDefault(n=>n.Facts?.Size<0) is {} unread) throw new InvalidDataException(Text.Get(TextKey.ReadLocalFailed,(TextArg.Path,unread.Path),(TextArg.Message,"")));
             foreach(var name in batch.Item1.Where(n=>LocalWrites.Pointer(n.Facts)))
             {
                 ct.ThrowIfCancellationRequested();
@@ -104,11 +102,13 @@ public sealed partial class Actor
         }
     }
 
-    // A file root is checked on its own; a folder is walked physically below it.
+    // A file root is checked on its own; a folder is walked physically below it. Kept on the PC needs every item readable: an item whose
+    // metadata cannot be read, or that Sync Shark never reads through (a link), is never taken as resident.
     private IAsyncEnumerable<(IReadOnlyList<LocalSeen>,IReadOnlyList<(string Key,bool IsFolder)>)> Under(string under,RootIds roots,CancellationToken ct) =>
         LocalStat.Read(Path.Combine(pair.LocalRoot,under)) is {IsFolder:false} file
-            ? file.Size<0 ? throw new InvalidDataException(Text.Get(TextKey.ReadLocalFailed,(TextArg.Path,under),(TextArg.Message,""))) : new[]{((IReadOnlyList<LocalSeen>)[new(under,file)],(IReadOnlyList<(string,bool)>)[])}.ToAsyncEnumerable()
-            : LocalWalk.WalkAsync(pair.LocalRoot,roots,null,PathNames.Key(under),ct).Select(b=>(b.Seen,b.Unread));
+            ? file.Size<0 ? throw Unread(under) : new[]{((IReadOnlyList<LocalSeen>)[new(under,file)],(IReadOnlyList<(string,bool)>)[])}.ToAsyncEnumerable()
+            : LocalWalk.WalkAsync(pair.LocalRoot,roots,null,PathNames.Key(under),ct).Select(b=>b.Seen.FirstOrDefault(n=>n.Facts?.Size<0) is {} unread ? throw Unread(unread.Path) : (b.Seen,b.Unread));
+    private static InvalidDataException Unread(string path) => new(Text.Get(TextKey.ReadLocalFailed,(TextArg.Path,path),(TextArg.Message,"")));
     // A callback never looks up a row. No consumer sees the stage until its complete body is verified.
     private async Task WithBody(string path,FileVersion version,Func<FileStream,Task> consume,CancellationToken ct,Action<long,long>? progress=null)
     {
