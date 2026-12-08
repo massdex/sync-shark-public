@@ -81,9 +81,8 @@ public sealed partial class Actor
     public async Task MaterializeAsync(CancellationToken ct, string? under = null)
     {
         var roots=pair.Roots ?? throw new ItemFailedException(pair.LocalRoot,TextKey.FailRootUnbound,null);
-        // Under a folder, walk it without folder rules: a Not synced folder still holds the placeholders it had.
-        var walk=under==null ? LocalWalk.WalkAsync(pair.LocalRoot,roots,ct)
-            : LocalWalk.WalkAsync(pair.LocalRoot,roots,new PathScope(pair with {Rules=pair.Rules with {Exclusions=[]}},new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType),PathNames.Key(under),ct).Select(b=>(b.Seen,b.Unread));
+        // Under a folder, the same physical walk without any rules or name ignores: every file kept on the PC must hold its bytes.
+        var walk=under==null ? LocalWalk.WalkAsync(pair.LocalRoot,roots,ct) : Under(under,roots,ct);
         await foreach(var batch in walk)
         {
             if(batch.Item2.Count!=0) throw new ChangedUnderneathException(batch.Item2[0].Key);
@@ -102,6 +101,11 @@ public sealed partial class Actor
         }
     }
 
+    // A file root is checked on its own; a folder is walked physically below it.
+    private IAsyncEnumerable<(IReadOnlyList<LocalSeen>,IReadOnlyList<(string Key,bool IsFolder)>)> Under(string under,RootIds roots,CancellationToken ct) =>
+        LocalStat.Read(Path.Combine(pair.LocalRoot,under)) is {IsFolder:false} file
+            ? new[]{((IReadOnlyList<LocalSeen>)[new(under,file)],(IReadOnlyList<(string,bool)>)[])}.ToAsyncEnumerable()
+            : LocalWalk.WalkAsync(pair.LocalRoot,roots,null,PathNames.Key(under),ct).Select(b=>(b.Seen,b.Unread));
     // A callback never looks up a row. No consumer sees the stage until its complete body is verified.
     private async Task WithBody(string path,FileVersion version,Func<FileStream,Task> consume,CancellationToken ct,Action<long,long>? progress=null)
     {

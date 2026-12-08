@@ -23,6 +23,8 @@ internal static class ExclusionLoopChecks
         await TreeConflictsKeepIgnoredContent();
         await ChildOfPcOnlyFolderAndBrokenSyncMark();
         await OneShotDropboxReadsFailAtOnce();
+        await RemovalWithoutCurrentProofGoesItemByItem();
+        await ReplacedActionDuringScanScansAgain();
     }
 
     private static async Task Until(Func<Task<bool>> done, string what)
@@ -159,21 +161,25 @@ internal static class ExclusionLoopChecks
         Check.Require(await InDropbox(f, "/Rename/Docs/a.txt") && !await InDropbox(f, "/Rename/Docs2"), "A rename of a Not synced folder changed Dropbox");
     }
 
-    // A file-against-folder conflict never removes the losing folder whole while it holds an ignored item, in either direction.
+    // A file-against-folder conflict empties the losing folder item by item and removes it only when it is then empty: an ignored item stays,
+    // with the folder and the conflict notice. The same holds for a folder the losing side recorded before.
     private static async Task TreeConflictsKeepIgnoredContent()
     {
         await using var f = new HostContractChecks.Fixture();
         await f.Start();
-        var (pair, pc) = await Synced(f, "Tree", "Z/a.txt", "Y/a.txt");
+        var (pair, pc) = await Synced(f, "Tree", "Z/a.txt", "Y/a.txt", "Z/R/k.txt");
+        f.Cloud.User.Create("/Tree/Z/R/~$y", Bytes);
         await Save(f, pair.Id, "Z", FolderStateChange.NotSynced); await Save(f, pair.Id, "Y", FolderStateChange.NotSynced);
         File.WriteAllBytes(Path.Combine(pc, "Z/T"), Bytes);
         f.Cloud.User.CreateFolder("/Tree/Z/T"); f.Cloud.User.Create("/Tree/Z/T/n.txt", Bytes); f.Cloud.User.Create("/Tree/Z/T/~$x", Bytes);
+        Directory.Delete(Path.Combine(pc, "Z/R"), true); File.WriteAllBytes(Path.Combine(pc, "Z/R"), Bytes);
         Directory.CreateDirectory(Path.Combine(pc, "Y/U")); File.WriteAllBytes(Path.Combine(pc, "Y/U/n.txt"), Bytes); File.WriteAllBytes(Path.Combine(pc, "Y/U/~$x"), Bytes);
         f.Cloud.User.Create("/Tree/Y/U", Bytes);
         await f.Host.SaveFolders(Pair(f, pair.Id), [new("Z", FolderStateChange.Synced, "pc", FolderStateChange.Keep), new("Y", FolderStateChange.Synced, "dropbox", FolderStateChange.Keep)], false, default);
-        await Until(() => Row(f, pair.Id, "Z/T")?.LastError != null && Row(f, pair.Id, "Y/U")?.LastError != null, "both conflicts are held with their notice");
-        Check.Require(await InDropbox(f, "/Tree/Z/T/~$x") && await InDropbox(f, "/Tree/Z/T/n.txt"), "A winning PC file removed a Dropbox folder holding an ignored item");
-        Check.Require(File.Exists(Path.Combine(pc, "Y/U/~$x")) && File.Exists(Path.Combine(pc, "Y/U/n.txt")), "A winning Dropbox file removed a PC folder holding an ignored item");
+        await Until(async () => Row(f, pair.Id, "Z/T")?.LastError != null && Row(f, pair.Id, "Z/R")?.LastError != null && Row(f, pair.Id, "Y/U")?.LastError != null &&
+            !await InDropbox(f, "/Tree/Z/T/n.txt") && !await InDropbox(f, "/Tree/Z/R/k.txt") && !File.Exists(Path.Combine(pc, "Y/U/n.txt")), "conflict folders emptied item by item and held");
+        Check.Require(await InDropbox(f, "/Tree/Z/T/~$x") && await InDropbox(f, "/Tree/Z/R/~$y"), "A winning PC file removed an ignored item in a Dropbox folder");
+        Check.Require(File.Exists(Path.Combine(pc, "Y/U/~$x")), "A winning Dropbox file removed an ignored item in a PC folder");
     }
 
     // Ticking a child of an Only on this PC folder works although Dropbox has no such folder; the folder shows the broken-sync mark once
@@ -211,5 +217,64 @@ internal static class ExclusionLoopChecks
         calls = 0;
         try { await foreach (var _ in provider.ChildrenAsync("/Folder", default, retry: false)) { } failed = false; } catch (Exception e) when (e is not InvalidDataException) { failed = true; }
         Check.Require(failed && calls == 1, $"A one-shot folder listing retried: {calls} calls");
+    }
+
+    // A removal confirmed while the folder was Not synced has no current proof of its versions: it goes item by item, so a file changed while
+    // hidden stays with the notice instead of going whole.
+    private static async Task RemovalWithoutCurrentProofGoesItemByItem()
+    {
+        await using var f = new HostContractChecks.Fixture();
+        await f.Start();
+        var (pair, pc) = await Synced(f, "Proof", "V/same.txt", "V/edited.txt");
+        await Save(f, pair.Id, "V", FolderStateChange.NotSynced);
+        File.WriteAllBytes(Path.Combine(pc, "V/edited.txt"), [9, 9, 9, 9]);
+        await Save(f, pair.Id, "V", FolderStateChange.DropboxOnly);
+        await Until(() => Pair(f, pair.Id).Rules.Removals.Count == 0, "the removal pass ends");
+        Check.Require(File.Exists(Path.Combine(pc, "V/edited.txt")) && !File.Exists(Path.Combine(pc, "V/same.txt")) && Row(f, pair.Id, "V")?.LastError == nameof(TextKey.FailRemovalLeftItems),
+            "A removal without current proof took a file changed while hidden");
+    }
+
+    // A Save that replaces a range while its scan is running makes that scan not count: the replacement scans again.
+    private static async Task ReplacedActionDuringScanScansAgain()
+    {
+        GatedReader? gated = null;
+        await using var f = new HostContractChecks.Fixture(cloud => gated ??= new GatedReader(cloud));
+        await f.Start();
+        var (pair, pc) = await Synced(f, "Again", "C/a.txt");
+        await Save(f, pair.Id, "C", FolderStateChange.DropboxOnly);
+        await Until(() => Pair(f, pair.Id).Rules.Removals.Count == 0 && Idle(f, pair.Id), "removal from the PC");
+        gated!.Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Save(f, pair.Id, "C", FolderStateChange.Synced);
+        await Until(() => gated.Waiting, "the copy scan is running");
+        await Save(f, pair.Id, "C", FolderStateChange.DropboxOnly);
+        await Save(f, pair.Id, "C", FolderStateChange.Synced);
+        var before = gated.Lists;
+        gated.Gate.SetResult();
+        await Until(() => Pair(f, pair.Id).Rules.FirstSyncs.Count == 0 && File.Exists(Path.Combine(pc, "C/a.txt")), "the replacement settles");
+        Check.Require(gated.Lists > before, "A scan that overlapped the replacing Save marked the replacement scanned");
+    }
+
+    // Holds folder listings at a gate so a scan can be caught while it runs.
+    private sealed class GatedReader(FakeDropbox account) : IRemoteReader
+    {
+        public TaskCompletionSource? Gate;
+        public volatile bool Waiting;
+        public int Lists;
+        public string Provider => account.Provider;
+        public (TimeSpan Offset, TimeSpan Uncertainty)? Clock => account.Clock;
+        public Task<(string FolderId, string NamespaceId)> RootIdAsync(string root, CancellationToken ct) => account.RootIdAsync(root, ct);
+        public Task<RemoteSeen> ReadOneAsync(string path, CancellationToken ct) => account.ReadOneAsync(path, ct);
+        public async IAsyncEnumerable<RemotePage> ListAsync(string path, bool deleted, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            Interlocked.Increment(ref Lists);
+            if (Gate is { } gate) { Waiting = true; await gate.Task.WaitAsync(ct); Waiting = false; }
+            await foreach (var page in account.ListAsync(path, deleted, ct)) yield return page;
+        }
+        public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct, bool retry = true) => account.ChildrenAsync(path, ct, retry);
+        public Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true) => account.ContinueAsync(cursor, ct, retry);
+        public Task<bool> WaitForChangeAsync(string cursor, CancellationToken ct) => account.WaitForChangeAsync(cursor, ct);
+        public Task<DeletionRecord?> LastDeletionAsync(string path, CancellationToken ct) => account.LastDeletionAsync(path, ct);
+        public Task<Stream> DownloadAsync(string path, string rev, CancellationToken ct) => account.DownloadAsync(path, rev, ct);
+        public IContentHash NewHash() => account.NewHash();
     }
 }

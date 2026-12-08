@@ -10,12 +10,11 @@ public static partial class LocalWalk
         var dir = root; var path = string.Empty;
         if (!string.IsNullOrEmpty(underKey))
         {
-            ArgumentNullException.ThrowIfNull(scope);
             foreach (var part in PathNames.NormalizeRelative(underKey).Split('/'))
             {
                 var row = Named(dir,part) ?? throw new ChangedUnderneathException(underKey);
                 path = PathNames.Child(path, row.Name);
-                if (scope.Hides(path, null, true)) return null;
+                if (scope?.Hides(path, null, true) == true) return null;
                 dir = OpenListed(dir,row.Name,row.FileId,path,out _,out var skip,out _,out _); held.Push(dir);
                 if (skip is not null) throw new ChangedUnderneathException(path);
             }

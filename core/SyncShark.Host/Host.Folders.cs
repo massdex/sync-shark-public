@@ -20,7 +20,8 @@ public sealed partial class Host
         foreach (var row in rows) {
             var key = PathNames.Key(row.Path);
             if (preview || row.Target == null && !row.Synced) continue;
-            if (row.Target == Kept.Both && !stored.Covers(key) && loop != null && await loop.CaughtUpAsync(row.Path, ct)) caught.Add(key);
+            // Proof taken before the Save hides the folder: keeps clean records at Not synced, allows a one-step removal from Synced.
+            if (row.Target != null && !stored.Covers(key) && loop != null && await loop.CaughtUpAsync(row.Path, ct)) caught.Add(key);
             if (row.Synced && !pair.Rules.Exclusions.Any(e => PathNames.Key(e.Path) == key))
                 foreach (var folder in PathNames.Ancestors(row.Path).Where(a => stored.Covers(PathNames.Key(a)))) children[folder] = await Children(pair, folder, ct);
             // Kept on the PC must hold the bytes: online-only files are downloaded first; on failure nothing changes.
@@ -36,7 +37,7 @@ public sealed partial class Host
             var (next, effects, outcomes) = new FolderStatePlan(def, find, now).Apply(rows, facts);
             return (next, effects, (next, outcomes));
         }, ct);
-        loop?.RulesSaved(rules);
+        loop?.RulesSaved(rules, rules.Removals.Where(r => caught.Contains(PathNames.Key(r.Path))));
         return new(result, rules);
     }
     // Counts come from Sync Shark's records: the side a removal empties, the side a copy reads, otherwise the PC side.

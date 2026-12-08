@@ -106,7 +106,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, VolumeFeed volume, Fun
     // One session's start: binding, cursors and the requested or required Repair. Null when the root is refused.
     private async Task<(IRemoteReader Reader, IRemoteWriter Writer, bool Owned, JournalPosition? Pc, string? Cloud)?> OpenSessionAsync(CancellationToken ct)
     {
-        rangeRetry.Clear(); interrupted.Clear();
+        rangeRetry.Clear(); interrupted.Clear(); lock (proven) proven.Clear();
         if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Observing };
         current = db.Pairs.Find(current.Id) ?? current;
         interrupted.UnionWith(current.Rules.Removals);

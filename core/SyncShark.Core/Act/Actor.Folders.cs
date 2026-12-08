@@ -17,10 +17,6 @@ public sealed partial class Actor
     {
         var rules=scope();
         if(!caught || !MayDelete(root,side)) return false;
-        // A dispatch removal of a folder with no record takes only an empty folder: excluded, ignored and unread content stays.
-        if(root.Base==null && !KindChange(root) && !(side==Side.Local && await observed.IsDeletedNameAsync(pair.Id,root.Key,ct)) && !await Empty(root,side,ct)) return false;
-        // A losing folder of a file-against-folder conflict with no record goes whole only when it holds nothing that is ignored or excluded.
-        if(root.Base==null && KindChange(root) && await HoldsUnsynced(root.Path,side,ct)) return false;
         if(rules.HasRuleAtOrUnder(side,root.Key))
         {
             if(side==Side.Remote)
@@ -38,33 +34,6 @@ public sealed partial class Actor
             }
         }
         return await Unchanged(root,side,ct,removed);
-    }
-    // True when the folder holds an ignored or excluded item at any depth, or cannot be read completely (unknown is never clear).
-    private async Task<bool> HoldsUnsynced(string path,Side side,CancellationToken ct)
-    {
-        var rules=scope();
-        try
-        {
-            if(side==Side.Local)
-            {
-                using var target=new LocalWrites.Target(pair,path);
-                var options=new EnumerationOptions{RecurseSubdirectories=true,AttributesToSkip=0,IgnoreInaccessible=false};
-                return new DirectoryInfo(target.Full).EnumerateFileSystemInfos("*",options).Any(e=>
-                    rules.Excludes(path+"/"+Path.GetRelativePath(target.Full,e.FullName).Replace(Path.DirectorySeparatorChar,'/'),null,e is DirectoryInfo));
-            }
-            await foreach(var page in reader.ChildrenAsync(Remote(path),ct,retry:false))
-            {
-                foreach(var entry in page.Entries)
-                {
-                    var child=PathNames.Child(path,PathNames.Name(entry.Path));
-                    if(entry.Facts==null) continue;
-                    if(rules.Excludes(null,child,entry.Facts.IsFolder) || entry.Facts.IsFolder && await HoldsUnsynced(child,side,ct)) return true;
-                }
-                if(!page.HasMore) return false;
-            }
-            return true;
-        }
-        catch(Exception e) when(!ct.IsCancellationRequested && e is IOException or UnauthorizedAccessException or HttpRequestException) { return true; }
     }
     // A complete look: a full directory read, or every page of a Dropbox listing. An unread or partly listed folder is never empty.
     private async Task<bool> Empty(ItemRow root,Side side,CancellationToken ct)
@@ -131,23 +100,29 @@ public sealed partial class Actor
         return Deleted(s,Side.Remote);
     }
     // One action batch holds execution results until store recording; order and cancellation apply to the same steps.
-    private async Task<Recorded> FolderDelete(Step s,Side side,bool caught,CancellationToken ct,Func<Exception,bool> diskFull)
+    // In a pending first sync a folder goes item by item and only when a complete look then finds it empty, so excluded, ignored and unread
+    // content stays; a losing conflict folder's own items are its children. The whole-pair deleted-name folder is the one whole-folder case.
+    private async Task<Recorded> FolderDelete(Step s,Side side,bool caught,CancellationToken ct,Func<Exception,bool> diskFull,bool loser=false)
     {
         var r=s.Row;
-        if(await Whole(s,side,caught,ct) is {} done) return done;
-        if(!caught && (r.Base==null || KindChange(r))) return Status(s,RecordKind.Waiting);
-        if(r.Base==null) return scope().Range(r.Key) is {OneSide:OneSidePolicy.MatchExactly} ? Status(s,RecordKind.Failed,nameof(TextKey.InfoFolderKept)) : Status(s,RecordKind.Unbase,nameof(TextKey.InfoFolderKept));
+        var perItem=scope().Range(r.Key) is {} range && !(range.Path.Length==0 && side==Side.Local && r.Base==null && await observed.IsDeletedNameAsync(pair.Id,r.Key,ct));
+        loser|=perItem && KindChange(r);
+        if(!perItem && await Whole(s,side,caught,ct) is {} done) return done;
+        if(!caught && (r.Base==null || KindChange(r) || perItem)) return Status(s,RecordKind.Waiting);
+        if(r.Base==null && !perItem) return Status(s,RecordKind.Unbase,nameof(TextKey.InfoFolderKept));
         var children=new List<Step>();
         await foreach(var child in observed.SubtreeAsync(pair.Id,r.Key,ct))
         {
-            if(PathNames.Parent(child.Key)!=r.Key || !Eligible(child,side) || scope().Excludes(child.Path,child.Path,child.Base!.IsFolder)) continue;
+            var mine=Eligible(child,side) || loser && child.Base==null && (side==Side.Local ? child.Local!=null && child.Remote==null : child.Remote!=null && child.Local==null);
+            if(PathNames.Parent(child.Key)!=r.Key || !mine || scope().Excludes(child.Path,child.Path,(side==Side.Local?child.Local?.IsFolder:child.Remote?.IsFolder)??false)) continue;
             children.Add(new(s.Op,child));
         }
+        bool Folder(Step c) => (side==Side.Local?c.Row.Local?.IsFolder:c.Row.Remote?.IsFolder)==true;
         var batch=new List<Recorded>();
-        if(side==Side.Remote) await RemoteBatch(children.Where(c=>!c.Row.Base!.IsFolder).ToList(),batch,ct);
-        foreach(var child in children.Where(c=>side==Side.Local || c.Row.Base!.IsFolder))
+        if(side==Side.Remote) await RemoteBatch(children.Where(c=>!Folder(c)).ToList(),batch,ct,admitted:true);
+        foreach(var child in children.Where(c=>side==Side.Local || Folder(c)))
         {
-            try {batch.Add(await One(child,caught,ct,diskFull,childOfRemoval:true));}
+            try {batch.Add(await One(child,caught,ct,diskFull,childOfRemoval:true,loser:loser));}
             catch(Exception e) when(diskFull(e))
             {
                 try { await Record(batch,ct); }
@@ -159,8 +134,18 @@ public sealed partial class Actor
         await Record(batch,ct);
         if(batch.Any(x=>x.Kind==RecordKind.Failed && x.Note==nameof(TextKey.RecycleFailed))) return Status(s,RecordKind.Failed,nameof(TextKey.RecycleFailed));
         if(batch.Any(x=>x.Kind is RecordKind.Refused or RecordKind.Lost or RecordKind.Waiting or RecordKind.Failed)) return Status(s,RecordKind.Waiting);
+        if(perItem) return await EmptiedFolder(s,side,ct);
         if(batch.Count!=0 && await Whole(s,side,caught,ct) is {} after) return after;
         if(!caught && await SafeFolder(r,side,true,ct)) return Status(s,RecordKind.Waiting);
         return Status(s,RecordKind.Unbase,nameof(TextKey.InfoFolderKept));
+    }
+    // The folder's own effect after its items: only when a complete look finds it empty; otherwise it is held with its notice.
+    private async Task<Recorded> EmptiedFolder(Step s,Side side,CancellationToken ct)
+    {
+        var r=s.Row;
+        if(!await Empty(r,side,ct)) return Status(s,RecordKind.Failed,KindChange(r) ? nameof(TextKey.FailKindDiffers) : nameof(TextKey.InfoFolderKept));
+        if(side==Side.Remote) return await DeleteRemoteFolder(s,ct) ?? Status(s,RecordKind.Waiting);
+        using(PairActivitySlot.Show(new(PairActivityKind.Delete,WriteSide:side,WritePath:On(r,side)))) using(var t=new LocalWrites.Target(pair,On(r,side))) await LocalWrites.Recycle(t,r.Local!,ct);
+        return Deleted(s,side);
     }
 }

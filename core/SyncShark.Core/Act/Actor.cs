@@ -121,7 +121,8 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         {OneSide:OneSidePolicy.RespectDeletes} => side==Side.Local && row.Local!=null && row.Remote==null,
         {OneSide:OneSidePolicy.MatchExactly} => side==Side.Local ? row.Local!=null && row.Remote==null : row.Remote!=null && row.Local==null,
         _ => false };
-    private async Task<Recorded> One(Step s,bool caught,CancellationToken ct,Func<Exception,bool> diskFull,bool childOfRemoval=false,bool ownedRoot=false)
+    // childOfRemoval: a child its folder's removal already admitted (recorded and unchanged, or owned by a losing conflict folder).
+    private async Task<Recorded> One(Step s,bool caught,CancellationToken ct,Func<Exception,bool> diskFull,bool childOfRemoval=false,bool ownedRoot=false,bool loser=false)
     {
         var r=s.Row; var l=r.Local; var remote=r.Remote; var path=On(r,Side.Local);
         switch(s.Op)
@@ -131,14 +132,14 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
             case Op.Fail: return Status(s,RecordKind.Failed,s.Note);
             case Op.DeleteRemote: case Op.DeleteLocal:
                 var side=Destination(s.Op);
-                if((side==Side.Local && l==null) || !MayDelete(r,side)) return Status(s,RecordKind.Refused);
+                if((side==Side.Local && l==null) || !(childOfRemoval || MayDelete(r,side))) return Status(s,RecordKind.Refused);
                 // A staged parent download owns its descendants even when the child is due in a different batch.
                 if(!childOfRemoval && side==Side.Local && remote==null) foreach(var ancestor in PathNames.Ancestors(r.Key))
                 {
                     await using var rows=observed.SubtreeAsync(pair.Id,ancestor,ct).GetAsyncEnumerator(ct);
                     if(await rows.MoveNextAsync() && rows.Current.Key==ancestor && rows.Current.Local?.IsFolder==true && rows.Current.Remote?.IsFolder==false) return Status(s,RecordKind.Waiting);
                 }
-                if((side==Side.Local?l?.IsFolder:remote?.IsFolder)==true) return await FolderDelete(s,side,caught,ct,diskFull);
+                if((side==Side.Local?l?.IsFolder:remote?.IsFolder)==true) return await FolderDelete(s,side,caught,ct,diskFull,loser);
                 using(Show(new(PairActivityKind.Delete,WriteSide:side,WritePath:path))) using(var t=new LocalWrites.Target(pair,path)) await LocalWrites.Recycle(t,l!,ct,reader.NewHash);
                 return Deleted(s,side);
             case Op.CreateLocalFolder:
@@ -177,7 +178,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         }
     }
     // One action batch holds execution results until store recording; order and cancellation apply to the same steps.
-    private async Task RemoteBatch(List<Step> steps,List<Recorded> results,CancellationToken ct,bool ownedRoot=false)
+    private async Task RemoteBatch(List<Step> steps,List<Recorded> results,CancellationToken ct,bool ownedRoot=false,bool admitted=false)
     {
         if(steps.Count==0) return;
         var op=steps[0].Op; var sent=new List<Step>(); var uploads=new List<UploadItem>(); var paths=new List<string>(); var moves=new List<MoveItem>(); var deletes=new List<DeleteItem>();
@@ -196,7 +197,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                             var source=On(r,Side.Local); using(Show(new(PairActivityKind.ReadFile,Side.Local,ReadPath:source)))
                                 uploads.Add(new(LocalWrites.Source(pair,source,r.Local),path,r.Remote?.Rev,r.Local!,source,destination)); break;
                         case Op.DeleteRemote:
-                            if(!MayDelete(r,Side.Remote) || r.Remote is not {IsFolder:false,Rev:not null}) {results.Add(Status(s,RecordKind.Refused)); continue;}
+                            if(!(admitted || MayDelete(r,Side.Remote)) || r.Remote is not {IsFolder:false,Rev:not null}) {results.Add(Status(s,RecordKind.Refused)); continue;}
                             deletes.Add(new(path,r.Remote.Rev)); break;
                         case Op.CreateRemoteFolder: paths.Add(path); break;
                         case Op.MoveRemote: case Op.RenameCaseRemote:

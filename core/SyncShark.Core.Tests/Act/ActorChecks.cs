@@ -462,6 +462,12 @@ internal static partial class ActorChecks
                     await Observe(inside,next); await Run(Op.PlaceOnline,inside); await Observe(outside,next); await Run(Op.PlaceOnline,outside);
                     await actor.MaterializeAsync(default,"scoped");
                     Check.Require(!LocalWrites.Pointer(LocalStat.Read(Full(inside))) && LocalWrites.Pointer(LocalStat.Read(Full(outside))),"Materialize under a folder must hydrate only that folder");
+                    // Name-ignored files under the folder and a file at the rule path are made resident too: nothing kept on the PC may stay a pointer.
+                    const string ignored="scoped/~$ignored", fileRoot="file-root";
+                    CloudFiles.CfCreatePlaceholders(Full("scoped"),"~$ignored",(next.Rev!,next.Hash!,next.Size),DateTimeOffset.FromUnixTimeSeconds(next.Modified));
+                    await Observe(fileRoot,next); await Run(Op.PlaceOnline,fileRoot);
+                    await actor.MaterializeAsync(default,"scoped"); await actor.MaterializeAsync(default,fileRoot);
+                    Check.Require(!LocalWrites.Pointer(LocalStat.Read(Full(ignored))) && !LocalWrites.Pointer(LocalStat.Read(Full(fileRoot))),"An ignored placeholder or a file root stayed online-only");
 
                     const string leaf="local"; File.WriteAllBytes(Full(leaf),original); actor.Pin(leaf,false);
                     await Observe(leaf,first); await Run(Op.Record,leaf);

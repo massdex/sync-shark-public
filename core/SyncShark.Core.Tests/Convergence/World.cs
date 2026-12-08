@@ -413,8 +413,13 @@ public sealed class World(WorldKind kind, int seed)
                 var bits = File.GetAttributes(full);
                 bool cold = action.Operation is StimulusKind.FreeSpace or StimulusKind.RegistrationLoss;
                 using var handle = LocalNative.Open(full, LocalNative.ReadAttributes, FileShare.ReadWrite | FileShare.Delete);
-                Check.Require(File.Exists(full) && LocalFacts.IsOnlineOnlyAttributes(bits) == cold && (!cold || CloudFiles.CfGetPlaceholderInfo(handle).Version != null),
-                    $"{action.Operation}: wrong residency at {path}");
+                if (!(File.Exists(full) && LocalFacts.IsOnlineOnlyAttributes(bits) == cold && (!cold || CloudFiles.CfGetPlaceholderInfo(handle).Version != null)))
+                {
+                    // Residency trace: what Windows reports for the file, what the store recorded, and where the loop is.
+                    var info = CloudFiles.CfGetPlaceholderInfo(handle); var row = db.Pairs.Find(s.Pair, PathNames.Key(action.Path));
+                    throw new InvalidDataException($"{action.Operation}: wrong residency at {path}; attributes=0x{(int)bits:X8} placeholder={info.Version?.Rev ?? "none"} resident={info.Item2} " +
+                        $"row local={row?.Local} base={row?.Base?.RemoteRev} error={row?.LastError} tries={row?.Tries} phase={pairs[s.Pair].Loop.Status.Phase}");
+                }
             }
         }
 

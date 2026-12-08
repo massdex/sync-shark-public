@@ -8,7 +8,7 @@ namespace SyncShark.Core.Tests.Store;
 internal static class RangeCostChecks
 {
     private const int Folder = 200;
-    private static readonly SqlKey[] Statements = [SqlKey.MarkDue, SqlKey.ClearBase, SqlKey.RangeDirty, SqlKey.FolderCounts, SqlKey.RemovalTargets, SqlKey.Subtree];
+    private static readonly SqlKey[] Statements = [SqlKey.MarkDue, SqlKey.ClearBase, SqlKey.RangeDirty, SqlKey.FolderCounts, SqlKey.RemovalTargets, SqlKey.Subtree, SqlKey.ClearNames];
 
     public static async Task Run()
     {
@@ -37,15 +37,18 @@ internal static class RangeCostChecks
             using var c = db.Connect();
             using (var cmd = c.Connection.CreateCommand())
             {
-                // 'WORK 000001' and 'WORK-…' sort between 'WORK' and 'WORK/…'; 'ZZZ' is a failing row late in key order.
+                // 'WORK 000001' rows sort between 'WORK' and 'WORK/…' and are dirty with staged deleted names; 'ZZZ' is a failing row late in key order.
                 cmd.CommandText = """
                     WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < $size)
-                    INSERT INTO item(pair_id,key,path,local_exists,local_size,remote_exists,remote_size,base_exists,dirty) SELECT 'p','WORK '||printf('%06d',i),'Work '||i,1,10,1,10,1,0 FROM n;
+                    INSERT INTO item(pair_id,key,path,local_exists,local_size,remote_exists,remote_size,base_exists,dirty,next_try) SELECT 'p','WORK '||printf('%06d',i),'Work '||i,1,10,1,10,1,1,9223372036854775807 FROM n;
+                    CREATE TABLE first_sync_deleted(pair_id TEXT NOT NULL,key TEXT NOT NULL,PRIMARY KEY(pair_id,key)) WITHOUT ROWID;
+                    INSERT INTO first_sync_deleted SELECT 'p',key FROM item WHERE key LIKE 'WORK %';
                     WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < $folder)
                     INSERT INTO item(pair_id,key,path,local_exists,local_size,remote_exists,remote_size,base_exists,dirty,next_try) SELECT 'p','WORK/'||i,'Work/'||i,1,10,1,10,1,i%2,9223372036854775807 FROM n;
                     INSERT INTO item(pair_id,key,path,local_exists,local_size,remote_exists,remote_size,base_exists,dirty,last_error,next_try) VALUES('p','WORK','Work',1,0,1,0,1,0,NULL,0),('p','ZZZ','zzz',1,10,0,0,0,1,'FailLocalInUse',9223372036854775807);
                     CREATE TABLE unrelated(k TEXT);
                     CREATE TRIGGER outside AFTER UPDATE ON item WHEN old.key LIKE 'WORK %' BEGIN INSERT INTO unrelated VALUES(old.key); END;
+                    CREATE TRIGGER names AFTER DELETE ON first_sync_deleted WHEN old.key LIKE 'WORK %' BEGIN INSERT INTO unrelated VALUES(old.key); END;
                     """;
                 cmd.Parameters.AddWithValue("$size", population); cmd.Parameters.AddWithValue("$folder", Folder); cmd.ExecuteNonQuery();
             }

@@ -10,9 +10,16 @@ public sealed partial class PairLoop
     // Failed range Repairs waiting for their retry, and removals found at session start (finished item by item).
     private readonly Dictionary<FirstSyncRange, (int Failures, DateTimeOffset Due)> rangeRetry = [];
     private readonly HashSet<PendingRemoval> interrupted = [];
-    /// <summary>A Save stored new folder states: observe with them at once; range Repairs and removals run as the loop's next work.</summary>
-    public void RulesSaved(PairRules rules)
+    // Removals whose Save proved, before hiding the folder, that every observation was caught up; only these may go in one step.
+    private readonly HashSet<PendingRemoval> proven = [];
+    // Counts Saves: a range scan that overlapped a Save may have read the replaced action's inventory, so it does not mark the range scanned.
+    private int saves;
+    /// <summary>A Save stored new folder states: observe with them at once; range Repairs and removals run as the loop's next work.
+    /// provenRemovals are the removals the Save proved caught up before it hid their folders.</summary>
+    public void RulesSaved(PairRules rules, IEnumerable<PendingRemoval>? provenRemovals = null)
     {
+        Interlocked.Increment(ref saves);
+        lock (proven) proven.UnionWith(provenRemovals ?? []);
         scope = new(current with { Rules = rules }, new DriveInfo(Path.GetPathRoot(current.LocalRoot)!).DriveType);
         Signal();
     }
@@ -49,7 +56,8 @@ public sealed partial class PairLoop
             if (range.Scanned) continue;
             if (rangeRetry.TryGetValue(range, out var wait) && wait.Due > now) { next = Math.Min(next ?? long.MaxValue, wait.Due.ToUnixTimeMilliseconds()); continue; }
             ran = true;
-            try { await RangeRepair(key, range, reader, owned, false, ct); await db.Pairs.MarkScannedAsync(current.Id, range, ct); rangeRetry.Remove(range); }
+            var before = Volatile.Read(ref saves);
+            try { await RangeRepair(key, range, reader, owned, false, ct); if (before == Volatile.Read(ref saves)) await db.Pairs.MarkScannedAsync(current.Id, range, ct); rangeRetry.Remove(range); }
             catch (Exception e) when (!ct.IsCancellationRequested && e is not (RemoteReadStoppedException or InsufficientSpaceException))
             {
                 var failures = wait.Failures + 1;
@@ -71,7 +79,7 @@ public sealed partial class PairLoop
     private async Task<bool> RunRemoval(Actor actor, CancellationToken ct)
     {
         if (current.Rules.Removals is not [var removal, ..]) return false;
-        var oneStep = !interrupted.Contains(removal) && await CaughtUpAsync(removal.Path, ct);
+        bool oneStep; lock (proven) oneStep = proven.Remove(removal) && !interrupted.Contains(removal);
         var left = await actor.RemoveAsync(removal, oneStep, () => db.Pairs.Find(current.Id)?.Rules.Removals.Contains(removal) == true, ct);
         if (left != null) await db.Pairs.FinishRemovalAsync(current.Id, removal, left == 0 ? null : nameof(TextKey.FailRemovalLeftItems), ct);
         interrupted.Remove(removal);

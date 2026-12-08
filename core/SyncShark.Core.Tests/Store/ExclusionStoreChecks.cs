@@ -129,5 +129,19 @@ internal static class ExclusionStoreChecks
         Check.Require(await Moves() == 1, "The move fixture does not match a move outside ranges");
         Check.Require(await Moves(new FirstSyncRange("In", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything, Scanned: true)) == 0, "A move landed inside a pending range");
         Check.Require(await Moves(new FirstSyncRange("Out", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything, Scanned: true)) == 0, "A move left a pending range");
+        // A move that was in flight when a Save froze its destination records nothing there.
+        await db.Pairs.SetRulesAsync("f", new([], []), default);
+        var move = (await db.Observed.TakeDueAsync("f", long.MaxValue, 100, default)).Moves.Single(m => m.From.Key == PathNames.Key("Out/m.txt"));
+        await db.Pairs.SetRulesAsync("f", new([new("In", Kept.Both)], []), default);
+        await db.Base.RecordAsync("f", [new(move.From, RecordKind.Synced, move.To.Local, move.From.Remote, "In/m.txt", null, 0, move.To)], default);
+        Check.Require(db.Pairs.Find("f", PathNames.Key("In/m.txt"))!.Base == null && db.Pairs.Find("f", PathNames.Key("Out/m.txt"))!.Base != null, "An in-flight move recorded into a frozen folder");
+        // A scan staged before a Save merges nothing below the newly hidden folder.
+        await using (var scan = await db.Observed.OpenRepairAsync("f", false, null, default))
+        {
+            await scan.AddLocalAsync([new("Q", Folder with { FileId = 31 }), new("Q/late.txt", File with { FileId = 32 })], default);
+            await db.Pairs.SetRulesAsync("f", new([new("In", Kept.Both), new("Q", Kept.Both)], []), default);
+            await scan.MergeAsync(true, false, default);
+        }
+        Check.Require(db.Pairs.Find("f", PathNames.Key("Q")) != null && db.Pairs.Find("f", PathNames.Key("Q/late.txt")) == null, "A scan staged before the Save merged a row below the hidden folder");
     }
 }

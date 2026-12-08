@@ -9,13 +9,15 @@ internal sealed class BaseStore(Db db) : IBaseStore
         db.Stream(SqlKey.RestoreRows, StoreConnection.Row, [("p", pairId), ("fileMask", StoreConnection.OnlineFileMask)], ct);
     public Task RecordAsync(string pairId, IReadOnlyList<Recorded> results, CancellationToken ct) => db.Write(c =>
     {
-        ObservedStore.Scope(c, pairId); // Rows under a rule stay as they were at the Save: an effect that finishes afterwards records nothing there.
+        // Rows under a rule stay as they were at the Save: an effect that finishes afterwards, a move included, records nothing there.
+        var scope = ObservedStore.Scope(c, pairId);
         var slot=PairActivitySlot.Current.Value;
         using var saving=slot?.Enter(new(PairActivityKind.Record,ItemCount:results.Count,WritePath:results.Count==1?results[0].Read.Path:null));
         foreach (var result in results)
         {
             ct.ThrowIfCancellationRequested();
             using var item=slot?.At(PairActivityKind.Record,result.Read.Path);
+            if (result.Other is { } to && (scope.HidesKey(Side.Remote, to.Key) || scope.HidesKey(Side.Remote, result.Read.Key))) continue;
             Record(c, pairId, result, ct);
         }
 
