@@ -12,6 +12,6 @@
     <ProjectReference Include="../SyncShark.Host/SyncShark.Host.csproj" />
     <ProjectReference Include="../SyncShark.Cli/SyncShark.Cli.csproj" Aliases="cli" />
     <Using Include="SyncShark.Core.Contracts" />
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.11.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
   </ItemGroup>
 </Project>

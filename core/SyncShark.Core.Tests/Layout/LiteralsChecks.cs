@@ -184,7 +184,7 @@ public static class LiteralsChecks
     // The SDK's implicit usings for the product projects (ImplicitUsings=enable).
     private static readonly SyntaxTree ImplicitUsings = CSharpSyntaxTree.ParseText("global using System; global using System.IO; " +
         "global using System.Collections.Generic; global using System.Linq; global using System.Net.Http; " +
-        "global using System.Threading; global using System.Threading.Tasks; global using SyncShark.Core.Contracts;", new CSharpParseOptions(LanguageVersion.CSharp12));
+        "global using System.Threading; global using System.Threading.Tasks; global using SyncShark.Core.Contracts;", new CSharpParseOptions(LanguageVersion.CSharp14));
 
     internal static void WriteLiteralSites(string candidate, string release, string output)
     {
@@ -224,7 +224,7 @@ public static class LiteralsChecks
     // The lexical inventory includes inactive branches, but not directive lines.
     internal static SyntaxTree SiteTree(string source)
     {
-        var options = new CSharpParseOptions(LanguageVersion.CSharp12);
+        var options = new CSharpParseOptions(LanguageVersion.CSharp14);
         var tree = CSharpSyntaxTree.ParseText(source, options);
         if (!tree.GetRoot().ContainsDirectives) return tree;
         var parsed = source.ToCharArray();
