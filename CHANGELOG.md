@@ -33,6 +33,8 @@ actually landed.
 
 - Notices are grouped by reason. The host counts each reason and the Desktop shows one group and one page of it at a time; "Next page" shows the following page, and Search filters the open group by path. A group's Retry, Ignore and Unhide act on the ticked rows of the shown page, otherwise on the whole group, one row at a time, and show how many are done. Each reason offers only the actions that can help it: Retry is no longer offered where the notice waits for the item to change.
 - A notice action from the Desktop applies only while the row still has the notice it was listed with, so a row that changed meanwhile is left alone.
+- A group shows only the actions its reason offers. Ticks stay only on rows of the shown page, a whole-group action releases the shown page while it works, a newer search cancels the read it replaces, and a successful page read clears an earlier read failure. New request fields are left out when unset, so an older host still accepts the requests.
+- The tray's notice row for a pair opens the Notices page for that pair, grouped by reason, instead of the pair's settings.
 - Dropbox sign-in can use platform-provided protected storage and authorization, including token exchange. Windows still uses Credential Manager and the registered loopback return.
 - Exclusion rules no longer have a side. Each folder has one state, so the same folder can no longer be stored twice. Existing rules become Not synced when the store is upgraded, and their saved sync records are cleared so that nothing stale can delete a file.
 - The CLI uses `pairs exclude --keep both|pc|dropbox` and `pairs include --differs ... --one-side ...` instead of `--side`. `pairs add` and `pairs root` take `--one-side`.

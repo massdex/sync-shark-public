@@ -51,6 +51,24 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
     }
 
     [Fact]
+    public async Task Notice_groups_show_only_the_actions_the_host_offers()
+    {
+        var host = Host();
+        host.Items("sample").Add((new("a", "FailLocalInUse", "In use.", Actions: ["retry", "ignore"]), false));
+        host.Items("sample").Add((new("n", "FailNameForbidden", "Name.", Actions: ["ignore"]), false));
+        var vm = new Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel(host, new RecordingDialogService());
+        vm.Refresh(); await vm.Load;
+        wpf.Run(_ => WithView(new Massdex.SyncShark.Desktop.Views.Notices.NoticesView { DataContext = vm }, view =>
+        {
+            object[] Offering(System.Windows.Input.ICommand command) => [.. Buttons(view).Where(b => b.IsVisible && b.Command == command).Select(b => b.CommandParameter)];
+            var inUse = vm.ActivityRows.OfType<Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeGroup>().Single(g => g.Target.Item.Code == "FailLocalInUse");
+            Assert.Equal([inUse], Offering(vm.Retry));
+            Assert.Equal(2, Offering(vm.Ignore).Length);
+            Assert.Empty(Offering(vm.Restore));
+        }));
+    }
+
+    [Fact]
     public void Pairs_shows_refusals_in_the_page() => wpf.Run(app =>
     {
         var host = Host();

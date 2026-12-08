@@ -72,6 +72,11 @@ public sealed partial class HostApi
                 yield return (row.Key,new(state.Path,Residency:state.State.ToString(),LastObserved:state.Stale));
             yield break;
         }
+        await foreach (var notice in Notices(pair,input,ct)) yield return notice;
+    }
+    /// <summary>One view's notices: the pair notice and one row per reason when grouped, otherwise the asked group's or the view's rows.</summary>
+    private async IAsyncEnumerable<(string,ItemInfo)> Notices(PairDef pair,ItemList input,[EnumeratorCancellation] CancellationToken ct) {
+        var store = host.Store!;
         var hidden = input.View switch { ItemList.Notices => false, ItemList.Ignored => true, _ => throw new ArgumentException(nameof(input.View)) };
         ItemInfo Row(Notice n) {
             var version = !hidden && RecycleRefusal.BoundHash(pair,n.Item,n.Argument) != null ? n.Argument : null;

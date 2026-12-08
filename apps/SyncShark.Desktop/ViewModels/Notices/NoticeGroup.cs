@@ -33,11 +33,11 @@ public sealed class NoticeGroup(NoticeTarget target, NoticesViewModel actions) :
         OnPropertyChanged(nameof(RetryLabel)); OnPropertyChanged(nameof(IgnoreLabel)); OnPropertyChanged(nameof(RestoreLabel));
     }
 
-    /// <summary>Replaces the shown page; ticks belong to that page, so they go unless the same page is shown again.</summary>
+    /// <summary>Replaces the shown page; ticks belong to its rows, so only kept ticks on rows of the new page remain.</summary>
     internal void Show(IEnumerable<NoticeRow> members, string? next, IEnumerable<string>? keep = null)
     {
         Members = [.. members]; Next = next;
-        ticked.Clear(); foreach (var path in keep ?? []) ticked.Add(path);
+        ticked.Clear(); ticked.UnionWith(Members.Select(m => m.Target.Item.Path).OfType<string>().Intersect(keep ?? []));
         foreach (var name in new[] { nameof(Members), nameof(Next), nameof(Expanded), nameof(RetryLabel), nameof(IgnoreLabel), nameof(RestoreLabel) }) OnPropertyChanged(name);
     }
     internal IEnumerable<string> TickedPaths => ticked;

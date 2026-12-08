@@ -39,6 +39,10 @@ internal static class NoticeGroupChecks
         Check.Require(Paths(await List(new { pair = a.Id, view = "notices", groupBy = "reason", group = nameof(TextKey.FailLocalInUse), after = PathNames.Key("a/1") })) is ["a/2", "b/3"], "A group page did not start after its key");
         Check.Require(Paths(await List(new { pair = a.Id, view = "notices", groupBy = "reason", group = nameof(TextKey.FailLocalInUse), search = "b" })) is ["b/3"], "Search did not filter the group by path");
         Check.Require(Paths(await List(new { pair = a.Id, view = "notices" })) is ["a/1", "a/2", "b/3", "n"], "The flat listing changed");
+        // Unset optional fields are left out of the frame: an older host rejects unknown fields, and flat rows stay as they were.
+        foreach (var unset in new object[] { new ItemList(a.Id, ItemList.Notices), new ItemPath(a.Id, "a/1"), new SetIgnored(a.Id, "a/1", true), new ItemInfo("a/1") })
+            Check.Require(JsonSerializer.SerializeToElement(unset, ApiWire.Json).EnumerateObject().All(p => p.Name is not ("groupBy" or "group" or "search" or "notice" or "count")),
+                "An unset optional field was sent: " + JsonSerializer.Serialize(unset, ApiWire.Json));
         foreach (var bad in new object[] { new { pair = a.Id, view = "notices", groupBy = "folder" }, new { pair = a.Id, view = "notices", group = "x" },
             new { pair = a.Id, view = "notices", search = "x" }, new { pair = a.Id, view = "folderKept", path = "x", groupBy = "reason" } })
             Check.Require((await Call("item.list", bad)).Status == ApiResult.Invalid, "An unknown or partial grouping was accepted");

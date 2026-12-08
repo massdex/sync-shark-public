@@ -5,7 +5,9 @@ namespace SyncShark.Host;
 /// <summary>The one place that says which actions each notice reason offers, in display order.</summary>
 internal static class NoticeActions
 {
-    internal const string Retry = "retry", Ignore = "ignore", Restore = "restore", DeleteRefusedVersion = "deleteRefusedVersion";
+    internal const string Retry = "retry", Ignore = "ignore", Restore = "restore";
+    // The action is the wire name of the command that performs it, so it is derived from that command's input record.
+    internal static readonly string DeleteRefusedVersion = System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(nameof(SyncShark.Cli.Shared.Api.DeleteRefusedVersion));
     private static readonly string[] Default = [Retry, Ignore], IgnoreOnly = [Ignore];
     // No Retry where the note waits for the item's own next observation or the decision gives the same answer on the same state;
     // derived notices store nothing, so they list nothing.

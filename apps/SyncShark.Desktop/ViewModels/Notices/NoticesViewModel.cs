@@ -21,7 +21,8 @@ public sealed class NoticesViewModel : ViewModelBase
     private bool ignored;
     private string search = string.Empty, output = string.Empty, groupBy = ItemList.ByReason;
     private string? progress;
-    private long generation, pageRead;
+    private long generation;
+    private CancellationTokenSource pageRead = new();
     private object[] roots = [];
     // The one expanded group, by key, and the After its shown page was read from.
     private (string Key,string? After)? open;
@@ -77,6 +78,8 @@ public sealed class NoticesViewModel : ViewModelBase
             var ticked = group.Ticked; var total = ticked.Length != 0 ? ticked.Length : group.Target.Item.Count ?? 0;
             IProgress<int> shown = new Progress<int>(done => { if (applyingGroup) Done = Text.DesktopText.Format("NoticeGroupProgress",done,total); });
             applyingGroup = true;
+            // A whole-group walk holds the page it reads, not the shown one; the closing refresh shows it again.
+            if (ticked.Length == 0) { group.Show([],null); ShowRows(); }
             try {
                 Output = await Task.Run(async () => {
                     int tried = 0, failures = 0; string? firstFailure = null, last = null;
@@ -166,28 +169,29 @@ public sealed class NoticesViewModel : ViewModelBase
     }
     private ItemList Query(NoticeGroup group,string? after,string? search) =>
         new(group.Target.PairId,group.Target.Hidden ? ItemList.Ignored : ItemList.Notices,after,GroupBy:GroupBy,Group:group.Key,Search:search);
-    /// <summary>Show one page of the expanded group, starting after the given key.</summary>
-    private async Task ReadPage(NoticeGroup group,string? after,bool keepTicks = false)
+    /// <summary>Show one page of the expanded group, starting after the given key; a newer read cancels this one.</summary>
+    private async Task ReadPage(NoticeGroup group,string? after,IEnumerable<string>? keep = null)
     {
-        var read = Interlocked.Increment(ref pageRead); var owner = pair; var keep = keepTicks ? group.TickedPaths.ToArray() : [];
+        if (applyingGroup) return;
+        pageRead.Cancel(); var read = pageRead = new(); var owner = pair;
         var query = Query(group,after,Search.Length == 0 ? null : Search);
         try {
-            var reply = await Task.Run(() => host.Call("item.list",query));
-            if (read != Interlocked.Read(ref pageRead) || owner == null || !IsExpanded(group)) return;
-            if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} page) { Failed(ReadFailure(reply)); return; }
+            var reply = await Task.Run(() => host.Call("item.list",query,read.Token));
+            if (read.IsCancellationRequested || owner == null || !IsExpanded(group)) return;
+            if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} page) { ShowReadError(ReadFailure(reply)); return; }
             open = (group.Key,after);
             group.Show(page.Items.Select(i => ToRow(owner,i,group.Target.Hidden,group)),page.Next,keep);
-            ShowRows();
+            ShowRows(); ShowReadError(null);
         }
-        catch (Exception) { if (read == Interlocked.Read(ref pageRead)) Failed(Text.DesktopText.Get("NoticeUnreadable")); }
+        catch (Exception) { if (!read.IsCancellationRequested) ShowReadError(Text.DesktopText.Get("NoticeUnreadable")); }
     }
     private static string ReadFailure(ApiResult reply) => reply.Reason ?? Text.DesktopText.Get(reply.Status switch {
         ApiResult.NotRunning => "ConnectionNotRunningTitle", ApiResult.NotTrusted => "ConnectionNotTrustedTitle",
         ApiResult.Unsupported => "ConnectionIncompatibleTitle", ApiResult.NotReady or ApiResult.Unavailable => "ConnectionNoAnswerTitle",
         _ => "NoticeUnreadable"
     });
-    private void Failed(string reason) {
-        ReadError=Text.DesktopText.Format("NoticeRefreshFailed",reason.TrimEnd('.'));
+    private void ShowReadError(string? reason) {
+        ReadError=reason == null ? null : Text.DesktopText.Format("NoticeRefreshFailed",reason.TrimEnd('.'));
         OnPropertyChanged(nameof(ReadError)); OnPropertyChanged(nameof(ItemCountLabel)); OnPropertyChanged(nameof(HeaderStatus));
     }
 
@@ -225,18 +229,18 @@ public sealed class NoticesViewModel : ViewModelBase
                 return (rows, error: (string?)null);
             });
             if (read != generation) return;
-            if (result.error != null) { Failed(result.error); return; }
+            if (result.error != null) { ShowReadError(result.error); return; }
             if (pair is not {} owner) return;
             var shown = Open;
             Rows = result.rows; ReadError = null;
             roots = [.. Rows.Select(i => i.Count == null ? ToRow(owner,i,hidden) : (object)new NoticeGroup(new(owner.Definition.Id,owner.Definition.Name,i,hidden),this))];
             // The expanded group stays expanded on the same page, with its ticks, while the host still lists it.
-            if (Open is {} reopened && open is {} o) { reopened.Show([],null,shown?.TickedPaths); await ReadPage(reopened,o.After,keepTicks: true); }
+            if (Open is {} reopened && open is {} o) await ReadPage(reopened,o.After,shown?.TickedPaths.ToArray());
             else open = null;
             ShowRows();
             OnPropertyChanged(nameof(ReadError)); OnPropertyChanged(nameof(Rows)); OnPropertyChanged(nameof(ItemCountLabel)); OnPropertyChanged(nameof(HeaderStatus));
         }
-        catch (Exception) { if (read == generation) Failed(Text.DesktopText.Get("NoticeUnreadable")); }
+        catch (Exception) { if (read == generation) ShowReadError(Text.DesktopText.Get("NoticeUnreadable")); }
 
         finally { if (read == generation) Reading=false; }
     }

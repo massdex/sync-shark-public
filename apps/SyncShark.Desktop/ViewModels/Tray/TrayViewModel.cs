@@ -59,7 +59,6 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         OpenSyncSharkCommand = Command(openMain);
         OpenRunsCommand = Command(openRuns);
         QuitCommand = Command(async () => { if(resolveDraft==null || await resolveDraft()) quit(); });
-        OpenPairCommand = Command<TrayPairItem>(pair => openPair(pair.PairId));
         SyncNowPair = Bind(async value => { if (value is TrayPairItem pair && (resolveDraft==null || await resolveDraft())) RecordOutcome(await SyncAllCoordinator.Repair(_released!,pair.PairId,pair.Name)); }, value => value is TrayPairItem && CanAct);
         foreach (var changing in new[] { SyncNowPair, PauseResumeCommand, SyncAllCommand })
             changing.CanExecuteChanged += (_, _) => UpdateCanAct();
@@ -306,8 +305,8 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     /// <summary>Quits the Desktop; the host keeps syncing.</summary>
     public AsyncRelayCommand QuitCommand { get; }
 
-    /// <summary>Opens one pair's panel.</summary>
-    public AsyncRelayCommand OpenPairCommand { get; }
+    /// <summary>Opens the Desktop Notices page for one pair; the flyout hides when a confirmation opens, so it cannot host that page.</summary>
+    public AsyncRelayCommand? PairNoticesPage { get; internal set; }
 
     /// <summary>Shows the black starting state while the Desktop waits for the host's ready signal.</summary>
     public void SetStarting()

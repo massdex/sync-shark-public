@@ -4,6 +4,7 @@ using Massdex.SyncShark.Desktop.Services;
 using Massdex.SyncShark.Desktop.Text;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels;
+using Massdex.SyncShark.Desktop.ViewModels.Notices;
 using Massdex.SyncShark.Desktop.ViewModels.Tray;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels.Tray;
@@ -228,21 +229,39 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
     }
 
     [Fact]
-    public async Task The_pair_link_and_quit_commands_invoke_their_callbacks()
+    public async Task The_quit_command_invokes_its_callback()
     {
         var host = TestHost.CreateHost();
-        string? openedPair = null;
         var quit = false;
         var viewModel = new TrayViewModel(host, new SynchronousDispatcher(), host.Commands,
-            () => { }, () => { }, pairId => openedPair = pairId, () => quit = true);
+            () => { }, () => { }, _ => { }, () => quit = true);
         var statusForApply = await TestHost.ReadStatusAsync(host);
         viewModel.ApplyStatus(statusForApply, false, TestHost.Usable(statusForApply));
 
-        viewModel.OpenPairCommand.Execute(viewModel.Pairs[0]);
         viewModel.QuitCommand.Execute(null);
 
-        Assert.Equal(viewModel.Pairs[0].PairId, openedPair);
         Assert.True(quit);
+    }
+
+    [Fact]
+    public async Task A_tray_notice_row_opens_the_grouped_Notices_page_for_its_pair()
+    {
+        var host = TestHost.CreateHost();
+        using var shell = new ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
+        await shell.LoadAsync();
+        var pair = shell.Tray.Pairs.Last();
+        host.Commands.Items(pair.PairId).Add((new("a/1", "FailLocalInUse", "In use.", Actions: ["retry", "ignore"]), false));
+        var shown = false; shell.ShowWindowRequested += () => shown = true;
+
+        await shell.Tray.PairNoticesPage!.ExecuteAsync(pair);
+
+        var notices = Assert.IsType<NoticesViewModel>(shell.CurrentViewModel);
+        await notices.Load;
+        Assert.True(shown);
+        Assert.Equal(pair.PairId, notices.Pair?.Definition.Id);
+        // The same grouped page as the sidebar's: group rows only, no page of rows held until a group is expanded.
+        Assert.Contains(notices.ActivityRows.OfType<NoticeGroup>(), g => g.Target.Item.Code == "FailLocalInUse");
+        Assert.DoesNotContain(notices.ActivityRows.OfType<NoticeRow>(), r => r.Group != null);
     }
 
     private static async Task<(FakeHostClient Host, TrayViewModel ViewModel)> CreateAsync()

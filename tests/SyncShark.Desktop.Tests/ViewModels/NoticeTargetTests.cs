@@ -11,16 +11,9 @@ public class NoticeTargetTests
     [Fact]
     public async Task Groups_hold_one_page_and_group_actions_page_through_the_host()
     {
-        var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);
-        foreach (var name in new[] { "a/1", "a/2", "b/3", "b/4" })
-            inner.Items("p").Add((new(name,"FailLocalInUse","In use.",Actions:["retry","ignore"]),false));
-        inner.Items("p").Add((new("n","FailNameForbidden","Name.",Actions:["ignore"]),false));
-        inner.Items("p").Add((new("d","InfoAppearedOnPc","Appeared.",Actions:[]),false));
-        var host = new PagedHost(inner);
-        var vm = new NoticesViewModel(host,new RecordingDialogService());
-        vm.Refresh(); await vm.Load;
+        var (vm,host) = await Open();
         NoticeGroup Group(string reason) => vm.ActivityRows.OfType<NoticeGroup>().Single(g => g.Target.Item.Code == reason);
-        string[] Shown() => [.. vm.ActivityRows.OfType<NoticeRow>().Select(r => r.Target.Item.Path!)];
+        string[] Shown() => Paths(vm,_ => true);
         Assert.Equal(3,vm.ActivityRows.Count); Assert.Empty(Shown());
         Assert.Equal("4 items: In use.",Group("FailLocalInUse").Title);
 
@@ -36,8 +29,12 @@ public class NoticeTargetTests
         // Retry all: one call per row of the group across both pages, sent with the group's reason, while one page is shown.
         host.Sent.Clear();
         Assert.Equal("Retry all 4",Group("FailLocalInUse").RetryLabel);
+        var held = new List<int>(); host.OnGroupRead = () => held.Add(vm.ActivityRows.OfType<NoticeRow>().Count());
         await vm.Retry.ExecuteAsync(Group("FailLocalInUse")); await vm.Load;
+        host.OnGroupRead = null;
         Assert.Equal(["a/1","a/2","b/3","b/4"],host.Sent.OfType<ItemPath>().Select(p => p.Path));
+        // The walk's two page reads and the closing refresh's read all happen with no other page shown.
+        Assert.Equal([0,0,0],held);
         Assert.All(host.Sent.OfType<ItemPath>(),p => Assert.Equal("FailLocalInUse",p.Notice));
         Assert.Equal(["a/1","a/2"],Shown());
 
@@ -58,16 +55,83 @@ public class NoticeTargetTests
         Assert.True(vm.SyncAgain.CanExecute(appeared)); Assert.True(vm.KeepNotSynced.CanExecute(appeared)); Assert.False(vm.Retry.CanExecute(appeared));
     }
 
-    // Two rows per group page, so one group spans pages; records every request.
+    [Fact]
+    public async Task Ticks_stay_only_on_rows_of_the_shown_page()
+    {
+        var (vm,host) = await Open();
+        vm.ToggleGroup.Execute(vm.ActivityRows.OfType<NoticeGroup>().First()); await vm.Load;
+        foreach (var row in vm.ActivityRows.OfType<NoticeRow>()) row.Ticked = true;
+        var a1 = host.Inner.Items("p").Single(n => n.Item.Path == "a/1");
+        host.Inner.Items("p").Remove(a1);
+        vm.Refresh(); await vm.Load;
+        Assert.Equal(["a/2","b/3"],Paths(vm,_ => true)); Assert.Equal(["a/2"],Paths(vm,r => r.Ticked));
+        // The row comes back on the same page: the user never ticked this notice, so it is not ticked.
+        host.Inner.Items("p").Insert(0,a1);
+        vm.Refresh(); await vm.Load;
+        Assert.Equal(["a/1","a/2"],Paths(vm,_ => true)); Assert.Equal(["a/2"],Paths(vm,r => r.Ticked));
+    }
+
+    [Fact]
+    public async Task A_newer_search_cancels_the_read_it_replaces()
+    {
+        var (vm,host) = await Open();
+        vm.ToggleGroup.Execute(vm.ActivityRows.OfType<NoticeGroup>().First()); await vm.Load;
+        host.Reads.Clear(); host.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.Search = "a"; var first = vm.Load;
+        vm.Search = "b"; var second = vm.Load;
+        host.Hold.SetResult(); await Task.WhenAll(first,second);
+        Assert.Equal(2,host.Reads.Count); Assert.Single(host.Reads,t => t.IsCancellationRequested);
+        Assert.Equal(["b/3","b/4"],Paths(vm,_ => true)); Assert.Null(vm.ReadError);
+    }
+
+    [Fact]
+    public async Task A_page_read_after_a_failed_one_clears_the_failure()
+    {
+        var (vm,host) = await Open();
+        var group = vm.ActivityRows.OfType<NoticeGroup>().First();
+        vm.ToggleGroup.Execute(group); await vm.Load;
+        host.Fail = true; await vm.NextPage.ExecuteAsync(group); await vm.Load;
+        Assert.NotNull(vm.ReadError); Assert.Equal(["a/1","a/2"],Paths(vm,_ => true));
+        host.Fail = false; await vm.NextPage.ExecuteAsync(group); await vm.Load;
+        Assert.Equal(["b/3","b/4"],Paths(vm,_ => true)); Assert.Null(vm.ReadError);
+    }
+
+    // Four rows of one reason (two pages), one ignore-only row and one appeared row; the summary is read.
+    private static async Task<(NoticesViewModel Vm,PagedHost Host)> Open()
+    {
+        var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);
+        foreach (var name in new[] { "a/1", "a/2", "b/3", "b/4" })
+            inner.Items("p").Add((new(name,"FailLocalInUse","In use.",Actions:["retry","ignore"]),false));
+        inner.Items("p").Add((new("n","FailNameForbidden","Name.",Actions:["ignore"]),false));
+        inner.Items("p").Add((new("d","InfoAppearedOnPc","Appeared.",Actions:[]),false));
+        var host = new PagedHost(inner);
+        var vm = new NoticesViewModel(host,new RecordingDialogService());
+        vm.Refresh(); await vm.Load;
+        return (vm,host);
+    }
+    private static string[] Paths(NoticesViewModel vm,Func<NoticeRow,bool> which) => [.. vm.ActivityRows.OfType<NoticeRow>().Where(which).Select(r => r.Target.Item.Path!)];
+
+    // Two rows per group page, so one group spans pages; records every request and can hold, fail or watch group page reads.
     private sealed class PagedHost(ReleasedCommandHost inner) : IStructuredHost
     {
+        public ReleasedCommandHost Inner => inner;
         public List<object> Sent { get; } = [];
+        public List<CancellationToken> Reads { get; } = [];
+        public bool Fail { get; set; }
+        public TaskCompletionSource? Hold { get; set; }
+        public Action? OnGroupRead { get; set; }
         public string? UnavailableReason => inner.UnavailableReason;
         public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
         public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
         public async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default)
         {
             lock (Sent) Sent.Add(input!);
+            if (input is ItemList { Group: not null }) {
+                lock (Sent) Reads.Add(ct);
+                OnGroupRead?.Invoke();
+                if (Hold is {} hold) await hold.Task.WaitAsync(ct);
+                if (Fail) return new(ApiResult.Unavailable);
+            }
             var reply = await inner.Call(method,input,ct);
             if (input is not ItemList { Group: not null } q || reply.Value is not Page<ItemInfo> page) return reply;
             var rest = page.Items.Where(i => q.After == null || string.CompareOrdinal(i.Path,q.After) > 0).ToArray();
