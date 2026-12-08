@@ -72,12 +72,11 @@ public sealed partial class PairsViewModel
             path=PathNames.NormalizeCommandPath(path); await LoadExclusions(); if(Selected?.Definition.Id!=pair.Id) return;
             var kept=side=="local"?Pc:Dropbox; var other=kept==Pc?Dropbox:Pc;
             var from=folderDraft.GetValueOrDefault(path);
-            if(included && from==null && BeforeDraft(path)==Synced) {
+            var prior=from ?? (observedBoth ? Both : BeforeDraft(path));
+            if(included && from==null && prior==Synced) {
                 var key=PathNames.Key(path);
                 foreach(var child in stored.Keys.Concat(folderDraft.Keys).Distinct(PathNames.Comparer).Where(p=>PathNames.IsUnderKey(PathNames.Key(p),key)).ToArray()) Stage(pair,child,Synced);
             } else {
-                // A child without its own rule rejoins its excluded parent range. An explicit rule edits the two ticks.
-                var prior=from ?? (observedBoth ? Both : stored.GetValueOrDefault(path)) ?? Synced;
                 bool otherTick=SideTick(prior,other);
                 Stage(pair,path,included ? otherTick ? Synced : other : otherTick ? kept : Both,observedBoth);
             }

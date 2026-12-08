@@ -83,6 +83,7 @@ public sealed class AddPairViewModelTests
         pair=pair with {Rules=pair.Rules with {Exclusions=[new("Parent")]}};
         var host=new SelectionHost(pair,"ok","ok"); var external=new RecordingExternalActions();
         var vm=new PairsViewModel(host,new RecordingDialogService {ConfirmResult=confirm},external,new(host,external));
+        await vm.SetIncluded(pair,"local","Parent/A",true);
         await vm.SetIncluded(pair,"remote","Parent/A",true);
         Assert.Empty(host.Reads); Assert.Empty(host.Batches); await vm.Save.ExecuteAsync();
         Assert.True(host.Batches[0].Preview); Assert.Equal(confirm?2:1,host.Batches.Count);

@@ -281,7 +281,7 @@
   "RespectEffect": "For items with no sync record, apply proven deletions and copy other one-sided items across.",
   "KeepEverythingEffect": "For items with no sync record, copy one-sided items across without deleting them.",
   "MatchExactly": "Match exactly",
-  "FolderDeletedDropbox": "{0} are deleted from Dropbox and stay in its deleted files.",
+  "FolderRemovalCounts": "{0} to remove.",
   "FolderCounts": "{0:N0} files ({1})",
   "FolderLastKnown": "Last known: {0}",
   "FolderUnknown": "File count and size not known",
