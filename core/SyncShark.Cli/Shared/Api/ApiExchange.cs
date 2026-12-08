@@ -12,18 +12,16 @@ public static class ApiExchange
         PipeFrame.Validate(frame); ct.ThrowIfCancellationRequested();
         try {
             await PipeFrame.WriteAsync(pipe,frame,ct);
-            List<FolderChild>? children=null;
+            var pages=ListingPages.For(input,progress != null);
             while (true) {
                 var reply = await PipeFrame.ReadAsync(pipe,ct);
                 if (reply[0] == PipeFrame.Result && JsonSerializer.Deserialize<ApiResult>(reply.AsSpan(1),Reply) is {Status.Length: >0} result) {
-                    if(children==null) return result;
-                    if(!result.IsOk() && result.Value is not JsonElement {ValueKind: JsonValueKind.Array}) return result with {Value=children.ToArray()};
-                    if(result.Value is not JsonElement last || last.Deserialize<FolderChild[]>(Reply) is not {} tail) break;
-                    children.AddRange(tail); return result with {Value=children.ToArray()};
+                    if((pages == null ? result : pages.Join(result)) is {} joined) return joined;
+                    break;
                 }
-                if(reply[0]==PipeFrame.Output && progress == null && input is FolderChildren {Paged:true}) {
-                    if(JsonSerializer.Deserialize<FolderChild[]>(reply.AsSpan(1),Reply) is not {Length:>0} page) break;
-                    (children??=[]).AddRange(page); continue;
+                if(reply[0]==PipeFrame.Output && pages != null) {
+                    if(!pages.Add(reply.AsSpan(1))) break;
+                    continue;
                 }
                 if (reply[0] != PipeFrame.Output || progress == null) break;
                 await progress(JsonSerializer.Deserialize<JsonElement>(reply.AsSpan(1),Reply));

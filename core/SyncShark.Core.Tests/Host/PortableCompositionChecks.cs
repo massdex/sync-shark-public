@@ -109,9 +109,13 @@ internal static class PortableCompositionChecks
             commands.Connections.SetConnected(root, ref root, id, true); credentials.Save(id, "fixture-refresh");
             var host = new SyncShark.Host.Host(account => commands.ProviderFor(account, default), new PortableNames(), (_, _) => throw new NotSupportedException());
             await using var store = await Db.OpenAsync(Path.Combine(root, "store.db"), default);
-            host.Attach(store, null, Path.Combine(root, "store.db"), Path.Combine(root, "logs"), () => { });
+            bool intakeStopped = false;
+            host.Attach(store, null, Path.Combine(root, "store.db"), Path.Combine(root, "logs"), () => intakeStopped = true);
             await host.StartAsync(default);
             var api = new HostApi(host, commands);
+            try { await api.Call("host.stop", new Empty(), new CancellationToken(true)); throw new InvalidOperationException("A cancelled typed call returned a reply"); }
+            catch (OperationCanceledException) { }
+            Check.Require(!intakeStopped, "A cancelled typed call still reached the host");
             var returned = new TaskCompletionSource<Task<ApiResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
             var ui = new Thread(() => {
                 SynchronizationContext.SetSynchronizationContext(new BlockedOwnerContext());

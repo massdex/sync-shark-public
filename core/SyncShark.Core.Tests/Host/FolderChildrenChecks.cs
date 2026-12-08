@@ -36,6 +36,10 @@ internal static class FolderChildrenChecks
             var file = side == OptionKeys.LocalValue ? "LocalFile" : "RemoteFile";
             Check.Require(result.IsOk() && ((IEnumerable<FolderChild>)result.Value!).ToHashSet().SetEquals([new(file, false), new("Nested", true)]), "Expected only direct children across all pages");
         }
+        // A typed in-process caller without progress gets the whole paged listing, as a pipe client does.
+        var typed = await api.Call("folder.children", new FolderChildren(pair.Id, SetExclusion.Remote, "Parent", true));
+        Check.Require(typed.IsOk() && typed.Value is FolderChild[] rows && rows.ToHashSet().SetEquals([new("RemoteFile", false), new("Nested", true)]),
+            "A typed paged listing without progress lost its pages");
         folder.CreateSubdirectory("LocalOnly");
         f.Cloud.User.CreateFolder("/Pair A/Parent/RemoteOnly");
         foreach (var (side, name) in new[] { (OptionKeys.LocalValue,"RemoteOnly"), (SetExclusion.Remote,"LocalOnly") }) {
