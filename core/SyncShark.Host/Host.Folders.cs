@@ -1,0 +1,65 @@
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Cli.Shared;
+using SyncShark.Core.Act;
+using SyncShark.Core.Loop;
+using SyncShark.Core.Store;
+
+namespace SyncShark.Host;
+
+// Saves of folder states: I/O before the store transaction, then one transaction.
+public sealed partial class Host
+{
+    /// <summary>One Save of folder states: I/O first, then one store transaction; Preview writes nothing.</summary>
+    internal async Task<FolderStates> SaveFolders(PairDef pair, IReadOnlyList<FolderStateChange> changes, bool preview, CancellationToken ct) {
+        var rows = changes.Select(c => FolderStatePlan.Parse(c, Settings)).ToArray();
+        var loop = members.GetValueOrDefault(pair.Id)?.Loop;
+        var children = new Dictionary<string, IReadOnlyList<string>>(PathNames.Comparer);
+        var stored = pair.Rules.ExcludedPaths();
+        foreach (var row in rows) {
+            var key = PathNames.Key(row.Path);
+            if (preview || row.Target == null && !row.Synced) continue;
+            if (row.Synced && !pair.Rules.Exclusions.Any(e => PathNames.Key(e.Path) == key))
+                foreach (var folder in PathNames.Ancestors(row.Path).Where(a => stored.Covers(PathNames.Key(a)))) children[folder] = await Children(pair, folder, ct);
+            // Kept on the PC must hold the bytes: online-only files, which exist only on Windows, are downloaded first; on failure nothing changes.
+            // An item that cannot be read refuses the Save before anything is written.
+#if WINDOWS
+            if (row.Target == Kept.Local) await (loop ?? BindingFor(pair).Entry).MaterializeAsync(ct, row.Path);
+#endif
+        }
+        // One proof for the whole Save, taken after all preparation and just before it hides the folders: keeps clean records at Not synced,
+        // allows a one-step removal. No proof is carried across another await; a path it does not prove goes item by item.
+        var probed = rows.Where(row => !preview && row.Target != null && !stored.Covers(PathNames.Key(row.Path))).Select(row => row.Path).ToArray();
+        var caught = new HashSet<string>(loop == null ? [] : (await loop.CaughtUpAsync(probed, ct)).Select(PathNames.Key), PathNames.Comparer);
+        var facts = new FolderStatePlan.Facts(caught, folder => children.GetValueOrDefault(folder) ?? []);
+        var now = Settings.Clock.GetUtcNow();
+        if (preview) {
+            var (_, _, outcomes) = new FolderStatePlan(pair, key => Store!.Pairs.Find(pair.Id, key), now).Apply(rows, facts);
+            return new(outcomes.Select(o => WithCounts(pair, o)).ToArray(), pair.Rules);
+        }
+        var (rules, result) = await Store!.Pairs.SaveRulesAsync(pair.Id, (def, find) => {
+            var (next, effects, outcomes) = new FolderStatePlan(def, find, now).Apply(rows, facts);
+            return (next, effects, (next, outcomes));
+        }, ct);
+        loop?.RulesSaved(rules, rules.Removals.Where(r => caught.Contains(PathNames.Key(r.Path))));
+        return new(result, rules);
+    }
+    // Counts come from Sync Shark's records: the side a removal empties, the side a copy reads, otherwise the PC side.
+    private FolderStateOutcome WithCounts(PairDef pair, FolderStateOutcome row) {
+        if (row.Counts == FolderStateOutcome.NotKnown) return row;
+        var side = row.Outcome is FolderStateOutcome.RemoveDropbox or FolderStateOutcome.CopyToPc ? Side.Remote : Side.Local;
+        var (files, bytes) = Store!.Pairs.Counts(pair.Id, PathNames.Key(row.Path), side);
+        return row with { Files = files, Bytes = bytes };
+    }
+    private async Task<IReadOnlyList<string>> Children(PairDef pair, string folder, CancellationToken ct) {
+        var names = new HashSet<string>(PathNames.Comparer);
+        var local = Path.Combine(SyncRoot.Physical(pair.LocalRoot), folder);
+        if (Directory.Exists(local)) foreach (var child in new DirectoryInfo(local).EnumerateFileSystemInfos()) names.Add(child.Name);
+        try {
+            await foreach (var page in RootReader(pair).ChildrenAsync(PathNames.RootedDropboxPath(pair.RemoteRoot, folder), ct, retry: false)) {
+                foreach (var child in page.Entries) if (child.Facts != null) names.Add(PathNames.Name(child.Path));
+                if (!page.HasMore) break;
+            }
+        } catch (FileNotFoundException) { } // The folder is positively absent in Dropbox (for example Only on this PC): it has no children there.
+        return names.ToArray();
+    }
+}
