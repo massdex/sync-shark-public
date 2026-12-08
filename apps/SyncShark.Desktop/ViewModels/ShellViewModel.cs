@@ -71,6 +71,8 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         released.Changed += OnReleasedChanged;
         var scoped = new AccountHost(released, () => SelectedAccountId);
         var notices = noticesPage = new Notices.NoticesViewModel(scoped, dialogs, external);
+        // One read: navigating to the page refreshes it; when it is already shown, refresh it here.
+        void OpenNotices(string? id) { notices.ShowVisible(released.Pairs.FirstOrDefault(p => p.Definition.Id == id)); if (CurrentViewModel == notices) notices.Refresh(); else SelectView(notices); }
         var connections = Accounts = new Connections.ConnectionsViewModel(released, external, () => SelectedAccountId);
         filesPage=new(released,Accounts,external,()=>SelectView(connections),()=>SelectedAccountId=string.Empty);
         filesItem=new(DesktopText.Get("FilesTab"),"folder",filesPage);
@@ -87,7 +89,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         Tray = new TrayViewModel(host, dispatcher, released, OpenMainWindow, OpenRuns, OpenPairFromTray,
             () => QuitRequested?.Invoke(), PairsPage.ResolveDraft,fixture) {External=external};
         Navigation = new() { runsItem, new(DesktopText.Get("Pairs"), "folder", pairs) };
-        var home = homePage = new Home.HomeViewModel(scoped, id => { SelectView(pairs); pairs.SelectPair(id); }, id => { SelectView(Runs, id); }, id => { notices.Pair = released.Pairs.FirstOrDefault(p => p.Definition.Id == id); SelectView(notices); }, (id, show, period, kind) => { Runs.SetHomeFilters(show, period, kind); SelectView(Runs, id); }, reader: host) {External=external};
+        var home = homePage = new Home.HomeViewModel(scoped, id => { SelectView(pairs); pairs.SelectPair(id); }, id => { SelectView(Runs, id); }, OpenNotices, (id, show, period, kind) => { Runs.SetHomeFilters(show, period, kind); SelectView(Runs, id); }, reader: host) {External=external};
         Navigation.Insert(0, new(DesktopText.Get("HomePage"), NavGlyph.home.ToString(), home));
         Navigation.Add(new(DesktopText.Get("NoticesPage"), NavGlyph.attention.ToString(), notices));
         Navigation.Add(new(DesktopText.Get("ConnectionsPage"), NavGlyph.cloud.ToString(), connections));
@@ -99,6 +101,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         },item => item is NavigationItem or ValueTuple<NavigationItem,string>);
         HideWindow = Bind(async hide => { if (await PairsPage.ResolveDraft()) ((Action)hide!)(); },hide=>hide is Action);
         Tray.ConnectionsPage = Command(() => { SelectView(connections); ShowWindowRequested?.Invoke(); });
+        Tray.PairNoticesPage = Command<TrayPairItem>(pair => { OpenNotices(pair.PairId); ShowWindowRequested?.Invoke(); });
         if (themes != null)
         {
             var settings = Navigation.Single(n => n.ViewModel is Settings.SettingsViewModel).ViewModel;

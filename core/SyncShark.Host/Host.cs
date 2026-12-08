@@ -267,9 +267,9 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
         var member = Active(pair);
         return new LiveOutput().FollowAsync(member.Log,() => member.Loop.RequestRepair(),showFiles,progress,Settings,member.Log.Ended,ct);
     }
-    internal async Task<bool> Retry(string id, string rel, CancellationToken ct)
+    internal async Task<bool> Retry(string id, string rel, CancellationToken ct, string? notice = null)
     {
-        var result = await Store!.Pairs.RetryAsync(id, rel, ct);
+        var result = await Store!.Pairs.RetryAsync(id, rel, ct, notice);
         if (result.Found) members.GetValueOrDefault(id)?.Loop?.RequestRepair(PathNames.Key(rel));
         return result.Found;
     }

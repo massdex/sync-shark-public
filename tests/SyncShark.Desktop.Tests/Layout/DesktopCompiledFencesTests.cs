@@ -21,7 +21,7 @@ public sealed class DesktopCompiledFencesTests
         // OS executable/argument syntax, settings filename, and released CLI option values are not UI wording.
         global::Massdex.SyncShark.Desktop.Services.WpfExternalActions.TrayArgument, "0.#",
         "CreateRemoteFolder", "CreateLocalFolder", "EffectCreateRemoteFolder", "EffectCreateLocalFolder", "NoticeRefreshFailed", "NoticeUnreadable",
-        "missing", "unreadable", "notReady", "refused", "starting", ":0", "Idle", "Acting", "ok", "unsupported", "invalid", "failed", "notRunning", "unavailable", "notTrusted", "stale", "absent", "partial", "ready", "remote", "retry", "ignore", "restore", "deleteRefusedVersion", "1", " ", "pairs", "cancel", "download", "now", "online-only",
+        "missing", "unreadable", "notReady", "refused", "starting", ":0", "Idle", "Acting", "ok", "unsupported", "invalid", "failed", "notRunning", "unavailable", "notTrusted", "stale", "absent", "partial", "ready", "remote", "retry", "ignore", "restore", "deleteRefusedVersion", "exclude", "keepNotSynced", "keepDropboxOnly", NoticeActionResult.OnPc, NoticeActionResult.Done, ApiResult.Unrepresentable, ItemList.ByReason, "1", " ", "pairs", "cancel", "download", "now", "online-only",
         global::SyncShark.Cli.Shared.InstallerNames.HostExecutable, global::SyncShark.Core.Contracts.ResourceNames.HostReadyArgument,
         // Protocol values, binding tags, glyph keys, and OS command syntax; not labels.
         ApiResult.Malformed, global::SyncShark.Core.Contracts.LogLine.InProgressOutcome, global::SyncShark.Core.Contracts.LogLine.EndedOutcome,

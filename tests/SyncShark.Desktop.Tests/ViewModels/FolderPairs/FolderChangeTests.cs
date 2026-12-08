@@ -141,7 +141,7 @@ public sealed class FolderChangeTests
     [Theory, InlineData(true), InlineData(false)]
     public async Task Special_notice_actions_target_the_exact_folder(bool sync) {
         var pair=TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a");var host=new ReleasedCommandHost([pair]);
-        await host.Call("pair.setExclusion",new SetExclusion("p",[new("Photos","pc")])); var notice=new ItemInfo("Photos",Code:nameof(global::SyncShark.Core.Contracts.TextKey.InfoAppearedInDropbox),Actions:["retry","ignore"]);host.Items("p").Add((notice,false));
+        await host.Call("pair.setExclusion",new SetExclusion("p",[new("Photos","pc")])); var notice=new ItemInfo("Photos",Code:nameof(global::SyncShark.Core.Contracts.TextKey.InfoAppearedInDropbox),Actions:["syncAgain","keepNotSynced"]);host.Items("p").Add((notice,false));
         var dialogs=new RecordingDialogService{EditFolders=form=>{var row=Assert.Single(form.Rows);Assert.Equal(Both,row.Current);Assert.Equal(sync,row.ShowChoices);return true;}};
         var vm=new NoticesViewModel(host,dialogs){Row=notice}; Assert.True(vm.SyncAgain.CanExecute(null)); Assert.True(vm.KeepNotSynced.CanExecute(null)); Assert.False(vm.Exclude.CanExecute(null));
         await (sync?vm.SyncAgain:vm.KeepNotSynced).ExecuteAsync(); var rules=host.Pairs.Single().Definition.Rules.Exclusions;

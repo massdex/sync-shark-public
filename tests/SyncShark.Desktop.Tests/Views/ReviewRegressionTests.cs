@@ -27,12 +27,14 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
         host.Items("sample").Add((item, false));
         host.Items("sample").Add((new(null, Text: "Pair issue", NextRetryMs: long.MaxValue), false));
         vm.Refresh(); await vm.Load;
+        // The pair row, then the item's group, expanded to show the item.
+        vm.ToggleGroup.Execute(vm.ActivityRows[1]); await vm.Load;
         wpf.Run(_ => WithView(new Massdex.SyncShark.Desktop.Views.Notices.NoticesView { DataContext = vm }, view =>
         {
             var list = Assert.IsType<ListBox>(view.FindName("NoticeList"));
             var panel = Assert.IsType<ContentControl>(view.FindName("Panel"));
             Assert.False(panel.IsVisible);
-            list.SelectedIndex = 0; view.UpdateLayout();
+            list.SelectedIndex = 2; view.UpdateLayout();
             Assert.True(panel.IsVisible); Assert.Same(view.FindResource("DetailPanel"), panel.ContentTemplate);
             Assert.Same(list.SelectedItem, panel.Content);
             var fields = vm.Detail!.DetailFields.ToDictionary(f => f.Label);
@@ -42,9 +44,27 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
             Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(retry).ToLocalTime().ToString("G"), fields["Next retry"].Value);
             fields.Values.Single(f => f.Value == item.Path).Command!.Execute(null);
             Assert.Equal(item.Path, Assert.Single(external.CopiedTexts));
-            list.SelectedIndex = 1; view.UpdateLayout();
+            list.SelectedIndex = 0; view.UpdateLayout();
             Assert.Equal(new[] { "Documents", "Pair issue" }, vm.Detail!.DetailFields.Select(f => f.Value));
             list.UnselectAll(); view.UpdateLayout(); Assert.False(panel.IsVisible);
+        }));
+    }
+
+    [Fact]
+    public async Task Notice_groups_show_only_the_actions_the_host_offers()
+    {
+        var host = Host();
+        host.Items("sample").Add((new("a", "FailLocalInUse", "In use.", Actions: ["retry", "ignore"]), false));
+        host.Items("sample").Add((new("n", "FailNameForbidden", "Name.", Actions: ["ignore"]), false));
+        var vm = new Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel(host, new RecordingDialogService());
+        vm.Refresh(); await vm.Load;
+        wpf.Run(_ => WithView(new Massdex.SyncShark.Desktop.Views.Notices.NoticesView { DataContext = vm }, view =>
+        {
+            object[] Offering(System.Windows.Input.ICommand command) => [.. Buttons(view).Where(b => b.IsVisible && b.Command == command).Select(b => b.CommandParameter)];
+            var inUse = vm.ActivityRows.OfType<Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeGroup>().Single(g => g.Target.Item.Code == "FailLocalInUse");
+            Assert.Equal([inUse], Offering(vm.Retry));
+            Assert.Equal(2, Offering(vm.Ignore).Length);
+            Assert.Empty(Offering(vm.Restore));
         }));
     }
 

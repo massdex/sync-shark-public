@@ -73,6 +73,7 @@ public sealed class Db : IAsyncDisposable
         else if (version != 3)
             throw new InvalidDataException(Text.Get(TextKey.UnsupportedStoreVersion, (TextArg.Value, version.ToString())));
         c.Exec(SqlKey.OnlineOnlyIndex);
+        c.Exec(SqlKey.NoticeReasonIndex);
         return Task.FromResult(db);
     }
 

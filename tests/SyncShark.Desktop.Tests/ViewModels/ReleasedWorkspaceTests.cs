@@ -253,7 +253,9 @@ public class ReleasedWorkspaceTests
         host.Items(pair.Definition.Id).Add(TestHost.Notice("pair problem",null,null)); notices.Row = host.Items(pair.Definition.Id)[0].Item; Assert.False(notices.Retry.CanExecute(null));
         host.Items(pair.Definition.Id).Add(TestHost.Notice("versioned","file","opaque")); notices.Row = host.Items(pair.Definition.Id)[1].Item; dialogs.ConfirmResult = false;
         var before = host.Sends; notices.Delete.Execute(null); Assert.Equal(before,host.Sends); Assert.Equal(2,host.Items(pair.Definition.Id).Count);
-        notices.Ignore.Execute(null); notices.Ignored = true; await notices.Load; notices.Row = Assert.Single(notices.Rows); Assert.False(notices.Delete.CanExecute(null));
+        notices.Ignore.Execute(null); notices.Ignored = true; await notices.Load;
+        notices.ToggleGroup.Execute(Assert.IsType<NoticeGroup>(Assert.Single(notices.ActivityRows))); await notices.Load;
+        notices.Row = Assert.IsType<NoticeRow>(notices.ActivityRows[1]).Target.Item; Assert.False(notices.Delete.CanExecute(null));
         notices.Restore.Execute(null); notices.Ignored=false; await notices.Load; Assert.Equal(2,notices.Rows.Count());
     }
     [Fact]

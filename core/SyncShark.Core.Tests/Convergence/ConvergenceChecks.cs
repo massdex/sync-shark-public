@@ -48,85 +48,10 @@ internal static class ConvergenceChecks
             }
         }
         var online = Cases.Rows.Single(row => row.Random?.Family == RandomFamily.OnlineOnly);
-        foreach (var action in Generate(online, RandomFamily.OnlineOnly, seed).Steps.Cast<Stimulus>())
+        foreach (var action in CaseGenerator.Generate(online, RandomFamily.OnlineOnly, seed).Steps.Cast<Stimulus>())
             trace.Add($"{action.Side}:{action.Operation}:{action.Path}:{(action.Bytes == null ? "-" : VersionLedger.Id(action.Bytes))}");
 
         return trace;
-    }
-    internal static CaseRow Generate(CaseRow row,RandomFamily family,int seed) {
-        var random=new Random(seed);
-        int version=0;
-        byte[] Bytes()=>[..BitConverter.GetBytes(++version),..BitConverter.GetBytes(random.Next())];
-        var pair=row.Setup.Pairs[random.Next(row.Setup.Pairs.Count)].Pair;
-        var side=random.Next(2)==0 ? Side.Local : Side.Remote;
-        var other=side==Side.Local ? Side.Remote : Side.Local;
-        var file="file-"+random.Next().ToString("x");
-        var path=family==RandomFamily.OverlappingPairs && pair==row.Setup.Pairs[0].Pair ? "Child/"+file : file;
-        Stimulus Write(Side s,StimulusKind op,bool settle=true)=>new(pair,s,op,path,Bytes:Bytes(),Settle:settle);
-        // Generated rows use the same independent tree oracle as named rows, projected into each nested root.
-        ExpectedPair[] End(string itemPath, byte[]? bytes, string owner) {
-            var outer=row.Setup.Pairs[0].Pair;
-            var full=owner==outer ? itemPath : "Child/"+itemPath;
-            return row.Expected.Select(e=>{
-                List<TreeEntry> tree=e.Pair==outer ? [new("Child",null)] : [];
-                if(bytes!=null && (e.Pair==outer || full.StartsWith("Child/", StringComparison.Ordinal)))
-                    tree.Add(new(e.Pair==outer ? full : full["Child/".Length..],bytes));
-                return e with {PcTree=tree,RemoteTree=tree};
-            }).ToArray();
-        }
-        List<CaseStep> steps=[];
-        if (family == RandomFamily.OnlineOnly) {
-            var otherFile = path + "-other";
-            var first = Bytes(); var next = Bytes(); var sibling = Bytes();
-            void Local(StimulusKind op, string name, byte[]? bytes = null) =>
-                steps.Add(new Stimulus(pair, Side.Local, op, name, Bytes: bytes, Settle: true));
-            steps.Add(new Stimulus(pair, Side.Remote, StimulusKind.CreateFile, path, Bytes: first, Settle: true));
-            Local(StimulusKind.OpenFile, path, first);
-            Local(StimulusKind.Edit, path, next);
-            Local(StimulusKind.FreeSpace, path);
-            Local(StimulusKind.KeepOnPc, path);
-            steps.Add(new Stimulus(pair, Side.Remote, StimulusKind.CreateFile, otherFile, Bytes: sibling, Settle: true));
-            Local(StimulusKind.RegistrationLoss, otherFile);
-            Local(StimulusKind.OpenFile, otherFile, sibling);
-            var resetFile = side == Side.Local ? path : otherFile;
-            Local(StimulusKind.FreeSpace, resetFile);
-            Local(StimulusKind.Reset, resetFile);
-            TreeEntry[] end = [new(path, next), new(otherFile, sibling)];
-            return row with { Steps = steps, Expected = [row.Expected.Single() with { PcTree = end, RemoteTree = end }] };
-        }
-        if(family==RandomFamily.FirstSync) {
-            var inner=row.Setup.Pairs[^1];
-            var stamp=DateTimeOffset.UnixEpoch.AddDays(1);
-            var local=new TreeEntry("Child/"+file,Bytes(),stamp);
-            var remote=new TreeEntry(file,[..Bytes(),0],stamp);
-            var first=inner with { FirstSyncDone=false,RemoteTree=[..inner.RemoteTree,remote] };
-            return row with {Expected=End(file,local.Bytes,inner.Pair),Setup=new([..row.Setup.PcTree,local],row.Setup.Pairs.Select(p=>p.Pair==inner.Pair?first:p).ToArray()),Steps=[new Stimulus(inner.Pair,Side.Local,StimulusKind.Repair,"",Settle:true)]};
-        }
-        if(family==RandomFamily.Exclusions) steps.Add(new Stimulus(pair,side,StimulusKind.AddExclusion,path,Settle:true));
-        if(family==RandomFamily.FaultsAndRestarts) steps.Add(new InjectFault(pair,new(nameof(IRemoteWriter.UploadAsync),0,1,FaultKind.RateLimited)));
-        if(family==RandomFamily.FolderDeletes) {
-            steps.Add(new Stimulus(pair,side,StimulusKind.CreateFolder,path));
-            steps.Add(new Stimulus(pair,side,StimulusKind.CreateFile,path+"/item",Bytes:Bytes(),Settle:true));
-            steps.Add(new Stimulus(pair,other,StimulusKind.Delete,path,Settle:true));
-        } else {
-            steps.Add(Write(family==RandomFamily.FaultsAndRestarts ? Side.Local : side,StimulusKind.CreateFile));
-            switch(family) {
-                case RandomFamily.Conflicts:
-                    var stamp=DateTimeOffset.UnixEpoch.AddDays(1);
-                    steps.Add(Write(side,StimulusKind.Edit,false) with {Modified=stamp});
-                    steps.Add(Write(other,StimulusKind.Edit) with {Modified=stamp}); break;
-                case RandomFamily.Moves: steps.Add(new Stimulus(pair,other,StimulusKind.Move,path,path+"-moved",Settle:true)); break;
-                case RandomFamily.Exclusions: steps.Add(new Stimulus(pair,side,StimulusKind.RemoveExclusion,path,Settle:true)); break;
-                case RandomFamily.FaultsAndRestarts: steps.Add(new Restart(pair,RestartKind.Clean,Settle:true)); break;
-                case RandomFamily.Churn: steps.Add(Write(Side.Local,StimulusKind.SafeSave,false)); steps.Add(Write(Side.Local,StimulusKind.SafeSave)); break;
-                case RandomFamily.OverlappingPairs: steps.Add(Write(other,StimulusKind.Edit)); break;
-                default: throw new ArgumentOutOfRangeException(nameof(family));
-            }
-        }
-        var writes=steps.OfType<Stimulus>().Where(s=>s.Bytes!=null);
-        var winner=family==RandomFamily.Conflicts ? writes.Last(s=>s.Side==Side.Local) : writes.Last();
-        return row with {Steps=steps, Expected=End(family==RandomFamily.Moves ? path+"-moved" : path,
-            family==RandomFamily.FolderDeletes ? null : winner.Bytes,pair)};
     }
     private static CaseRow RenameWithOccupiedTarget() {
         const string a="A",old="Before",dest="After",leaf="private.txt";

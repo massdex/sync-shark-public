@@ -113,7 +113,13 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         case PairUpdate { Name: {} name } when string.IsNullOrWhiteSpace(name): return new(ApiResult.Invalid);
         case PairUpdate u: var old=pairs[u.Id]; pairs[u.Id]=old with {Running=u.Enabled is {} enabled ? enabled && !old.Definition.Rules.Paused : old.Running,Definition=old.Definition with {Name=u.Name??old.Definition.Name,Enabled=u.Enabled??old.Definition.Enabled, Rules=old.Definition.Rules with {NewFilesOnlineOnly=u.NewFilesOnlineOnly??old.Definition.Rules.NewFilesOnlineOnly,DropboxIcon=u.DropboxIcon??old.Definition.Rules.DropboxIcon,Ignores=u.Ignores==null?old.Definition.Rules.Ignores:IgnoreRule.Normalize(u.Ignores)}}}; return new(ApiResult.Ok,pairs[u.Id].Definition);
         case Pin pin when method == "item.pin": _ = pairs[pin.Pair]; LastPin = pin; break;
-        case ItemList q:return new(ApiResult.Ok,new Page<ItemInfo>(Items(q.Pair).Where(n=>n.Hidden==(q.View==ItemList.Ignored)).Select(n=>n.Item).ToArray(),null));
+        case ItemList q:
+            var listed=Items(q.Pair).Where(n=>n.Hidden==(q.View==ItemList.Ignored)).Select(n=>n.Item).ToArray();
+            static string Reason(ItemInfo i)=>i.Code??i.Text??string.Empty;
+            // Grouped like the host: the pair row, then one row per reason; a group lists its rows on one page.
+            return new(ApiResult.Ok,new Page<ItemInfo>(q.GroupBy==null ? listed : q.Group==null
+                ? [..listed.Where(i=>i.Path==null),..listed.Where(i=>i.Path!=null).GroupBy(Reason).Select(g=>new ItemInfo(null,g.Key,g.First().Text,Actions:[..g.First().Actions?.Where(a=>a!="deleteRefusedVersion")??[]],Count:g.Count()))]
+                : [..listed.Where(i=>i.Path!=null&&Reason(i)==q.Group&&(q.Search==null||i.Path.Contains(q.Search,StringComparison.OrdinalIgnoreCase)))],null));
         case DeleteRefusedVersion d: if(Items(d.Pair).RemoveAll(n=>!n.Hidden&&n.Item.Path==d.Path&&n.Item.Version==d.Version)!=1)return new(ApiResult.Stale);break;
         case SetIgnored s:var notices=Items(s.Pair);var i=notices.FindIndex(n=>n.Item.Path==s.Path&&n.Hidden!=s.Ignored);if(i<0)return new(ApiResult.Absent);notices[i]=(notices[i].Item with {Actions=s.Ignored?["restore"]:notices[i].Item.Version==null?["retry","ignore"]:["retry","ignore","deleteRefusedVersion"]},s.Ignored);break;
         case ItemPath v: if(!Items(v.Pair).Any(n=>n.Item.Path==v.Path&&!n.Hidden))return new(ApiResult.Absent);break;

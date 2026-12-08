@@ -17,6 +17,7 @@ public sealed partial class ReleasedCommandHost
             var appeared=Items(batch.Id).Any(n=>n.Item.Path==path && n.Item.Appeared());
             var displayed=appeared?NotSynced:stored; var target=change.State??displayed;
             string[] reachable=displayed switch { PcOnly=>[PcOnly,Synced,NotSynced], DropboxOnly=>[DropboxOnly,Synced,NotSynced], _=>[Synced,PcOnly,DropboxOnly,NotSynced] };
+            if(change.Notice!=null) reachable=[.. reachable.Where(state=>state!=PcOnly)]; // As the host: no notice action keeps a folder only on this PC.
             if(!reachable.Contains(target)) return new(ApiResult.Invalid);
             var nested=rules.Exclusions.Where(r=>PathNames.IsUnderKey(PathNames.Key(r.Path),key) && target is PcOnly or DropboxOnly).Select(r=>r.Path).ToArray();
             var outcome=target==stored && !appeared ? None : target switch {PcOnly=>RemoveDropbox,DropboxOnly=>RemovePc,NotSynced=>StopSync,_ when displayed==PcOnly=>CopyToDropbox,_ when displayed==DropboxOnly=>CopyToPc,_=>SyncAgain};
@@ -30,6 +31,9 @@ public sealed partial class ReleasedCommandHost
             Put(info with {Definition=info.Definition with {Rules=saved}});
             Items(batch.Id).RemoveAll(n=>n.Item.Appeared() && batch.Rows.Any(r=>r.State!=null && PathNames.Same(r.Path,n.Item.Path)));
         }
+        // A notice Save replies as the host does: Preview with its outcome rows, Confirm with a count per outcome word.
+        if(batch.Rows.Any(r=>r.Notice!=null)) return new(ApiResult.Ok,batch.Preview ? new Page<FolderStateOutcome>(previews,null)
+            : new NoticeActionResult(new Dictionary<string,long>{[NoticeActionResult.Done]=previews.Count},null));
         return new(ApiResult.Ok,new FolderStates(previews,saved));
     }
 }
