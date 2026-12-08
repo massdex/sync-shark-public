@@ -20,7 +20,10 @@ public sealed class NoticesViewModel : ViewModelBase
     private readonly Func<string, AsyncRelayCommand> copyPath;
     private (string? Id,bool Hidden) scope;
     private bool ignored;
-    private string search = string.Empty, output = string.Empty, groupBy = ItemList.ByReason;
+    private string search = string.Empty, output = string.Empty;
+    private string? groupBy;
+    // Ungrouped, the one page shown: where it starts and where the page after it starts.
+    private (string? After,string? Next) flat;
     private string? progress;
     private long generation;
     private CancellationTokenSource pageRead = new();
@@ -40,7 +43,7 @@ public sealed class NoticesViewModel : ViewModelBase
         copyPath = path => Command(() => external.CopyText(path));
         Pairs = host.Pairs;
         pair = Pairs.FirstOrDefault();
-        ClearFilters = Command(() => { ShowVisible(Pairs.FirstOrDefault()); Refresh(); });
+        ClearFilters = Command(() => { ShowVisible(Pairs.FirstOrDefault()); flat = default; Refresh(); });
         RefreshRead = Command(Refresh);
         ToggleGroup = Command<NoticeGroup>(group => {
             var opened = Open;
@@ -49,7 +52,9 @@ public sealed class NoticesViewModel : ViewModelBase
             ShowRows();
             if (open != null) Load = ReadPage(group,null);
         });
-        NextPage = Bind(parameter => Load = ReadPage((NoticeGroup)parameter!,((NoticeGroup)parameter!).Next),parameter => parameter is NoticeGroup { Next: not null } g && g.Expanded);
+        // The expanded group's next page, or with no group the ungrouped list's next page.
+        NextPage = Bind(parameter => { if (parameter is NoticeGroup g) return Load = ReadPage(g,g.Next); flat = (flat.Next,null); Refresh(); return Load; },
+            parameter => parameter is NoticeGroup g ? g.Next != null && g.Expanded : MorePages);
         // The listed reason goes with every row action, so a row whose notice changed meanwhile is left alone.
         Retry = Action(CanRetry, t => host.Call("item.retry", new ItemPath(t.PairId,t.Item.Path!,t.Item.Code)), group => group.CanRetry);
         Ignore = Action(CanIgnore, t => host.Call("item.setIgnored",new SetIgnored(t.PairId,t.Item.Path!,true,t.Item.Code)), group => group.CanIgnore);
@@ -126,7 +131,7 @@ public sealed class NoticesViewModel : ViewModelBase
             : new(owner.PairId,[],true,GroupBy,group!.Key,Part:part));
         await form.Preview();
         if (form.TooMany) { Output = Text.DesktopText.Get("NoticeSelectFewer"); return; }
-        if (form.Lines.Length == 0) { Output = form.ErrorMessage ?? string.Empty; return; }
+        if (form.Lines.Length == 0) { Output = form.ErrorMessage ?? Text.DesktopText.Get("NoticeChanged"); return; }
         if (!dialogs.ConfirmRename(form) || !form.Ready) return;
         ApiResult reply;
         try { reply = await Task.Run(() => host.Call("item.rename",form.Confirm())); }
@@ -177,10 +182,12 @@ public sealed class NoticesViewModel : ViewModelBase
     public PairInfo? Pair { get => pair; set { if (!rebinding && SetProperty(ref pair,value)) Refresh(); } }
     /// <summary>Show ignored notices instead of visible notices.</summary>
     public bool Ignored { get => ignored; set { if (SetProperty(ref ignored,value)) Refresh(); } }
-    /// <summary>Filter the expanded group's rows by path through the host; group counts are never filtered.</summary>
-    public string Search { get => search; set { if (SetProperty(ref search,value)) { OnPropertyChanged(nameof(FilterActive)); if (Open is {} group) { open = (group.Key,null); Load = ReadPage(group,null); } } } }
-    /// <summary>How the host groups notices: by reason, or by the character Windows cannot use.</summary>
-    public string GroupBy { get => groupBy; set { if (SetProperty(ref groupBy,value)) { open = null; Refresh(); } } }
+    /// <summary>Filter the shown page's rows (the host does not search an ungrouped list), or the expanded group's rows through the host, by path; group counts are never filtered.</summary>
+    public string Search { get => search; set { if (SetProperty(ref search,value)) { OnPropertyChanged(nameof(FilterActive)); if (Open is {} group) { open = (group.Key,null); Load = ReadPage(group,null); } else ShowRows(); } } }
+    /// <summary>How the host groups notices: not at all (null, the default), by reason, or by the character Windows cannot use.</summary>
+    public string? GroupBy { get => groupBy; set { if (SetProperty(ref groupBy,value)) { open = null; flat = default; Refresh(); } } }
+    /// <summary>Whether the ungrouped list has a page after the shown one.</summary>
+    public bool MorePages => GroupBy == null && flat.Next != null;
     /// <summary>The pair notice and the group rows the host returned.</summary>
     public IReadOnlyList<ItemInfo> Rows { get; private set; } = [];
     public string? ReadError { get; private set; }
@@ -236,7 +243,10 @@ public sealed class NoticesViewModel : ViewModelBase
 
     private void ShowRows()
     {
-        ActivityRows = Open is not {} opened ? roots : roots.SelectMany(row => row == opened ? opened.Members.Prepend<object>(opened) : [row]).ToArray();
+        // Ungrouped, the host does not search, so Search filters the shown page here.
+        var shown = GroupBy != null || Search.Length == 0 ? roots : [.. roots.Where(r => r is NoticeRow { Target.Item: var i } &&
+            (i.Path?.Contains(Search,StringComparison.OrdinalIgnoreCase) == true || i.Text?.Contains(Search,StringComparison.OrdinalIgnoreCase) == true))];
+        ActivityRows = Open is not {} opened ? shown : shown.SelectMany(row => row == opened ? opened.Members.Prepend<object>(opened) : [row]).ToArray();
         OnPropertyChanged(nameof(ActivityRows));
     }
     private ItemList Query(NoticeGroup group,string? after,string? search) =>
@@ -282,7 +292,7 @@ public sealed class NoticesViewModel : ViewModelBase
         } finally { rebinding=false; }
         OnPropertyChanged(nameof(FilterActive));
         var next=(pair?.Definition.Id,Ignored);
-        if(scope!=next) { scope=next; Row=null; open=null; Rows=[]; roots=[]; ReadError=null; OnPropertyChanged(nameof(ReadError)); OnPropertyChanged(nameof(Rows)); ShowRows(); }
+        if(scope!=next) { scope=next; Row=null; open=null; flat=default; Rows=[]; roots=[]; ReadError=null; OnPropertyChanged(nameof(ReadError)); OnPropertyChanged(nameof(Rows)); ShowRows(); }
         Reading = pair != null;
         if (pair != null) Load = ReadNotices(pair.Definition.Id,Ignored,read);
     }
@@ -290,27 +300,29 @@ public sealed class NoticesViewModel : ViewModelBase
     {
         try
         {
+            // Grouped, every group row is read; ungrouped, one page of notices, like an expanded group.
+            var grouping = GroupBy; var from = grouping == null ? flat.After : null;
             var result = await Task.Run(async () => {
-                var rows = new List<ItemInfo>(); string? after = null;
+                var rows = new List<ItemInfo>(); string? after = from;
                 do {
-                    if (read != Interlocked.Read(ref generation)) return (rows, error: (string?)null);
-                    var reply = await host.Call("item.list",new ItemList(id,hidden ? ItemList.Ignored : ItemList.Notices,after,GroupBy:GroupBy));
-                    if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} page) return (rows, error: ReadFailure(reply));
+                    if (read != Interlocked.Read(ref generation)) return (rows, error: (string?)null, after);
+                    var reply = await host.Call("item.list",new ItemList(id,hidden ? ItemList.Ignored : ItemList.Notices,after,GroupBy:grouping));
+                    if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} page) return (rows, error: ReadFailure(reply), after);
                     rows.AddRange(page.Items); after = page.Next;
-                } while (after != null);
-                return (rows, error: (string?)null);
+                } while (after != null && grouping != null);
+                return (rows, error: (string?)null, after);
             });
             if (read != generation) return;
             if (result.error != null) { ShowReadError(result.error); return; }
             if (pair is not {} owner) return;
             var shown = Open;
-            Rows = result.rows; ReadError = null;
+            Rows = result.rows; ReadError = null; if (grouping == null) flat.Next = result.after;
             roots = [.. Rows.Select(i => i.Count == null ? ToRow(owner,i,hidden) : (object)new NoticeGroup(new(owner.Definition.Id,owner.Definition.Name,i,hidden),this))];
             // The expanded group stays expanded on the same page, with its ticks, while the host still lists it.
             if (Open is {} reopened && open is {} o) await ReadPage(reopened,o.After,shown?.TickedPaths.ToArray());
             else open = null;
             ShowRows();
-            OnPropertyChanged(nameof(ReadError)); OnPropertyChanged(nameof(Rows)); OnPropertyChanged(nameof(ItemCountLabel)); OnPropertyChanged(nameof(HeaderStatus));
+            OnPropertyChanged(nameof(ReadError)); OnPropertyChanged(nameof(Rows)); OnPropertyChanged(nameof(ItemCountLabel)); OnPropertyChanged(nameof(HeaderStatus)); OnPropertyChanged(nameof(MorePages)); NextPage.RaiseCanExecuteChanged();
         }
         catch (Exception) { if (read == generation) ShowReadError(Text.DesktopText.Get("NoticeUnreadable")); }
 

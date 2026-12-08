@@ -112,6 +112,7 @@
   "NoticeGroupProgress": "{0:N0} of {1:N0}",
   "NoticeNextPage": "Next page",
   "NoticeGroupBy": "Group by",
+  "NoticeGroupByNone": "None",
   "NoticeGroupByReason": "Reason",
   "NoticeGroupFailed": "{0} of {1} actions failed. {2}",
   "NoticeItemCount": "{0} items",

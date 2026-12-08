@@ -7,7 +7,7 @@ using RenameOutcome = SyncShark.Core.Contracts.RenameOutcome;
 namespace Massdex.SyncShark.Desktop.ViewModels.Notices;
 
 /// <summary>The shared preview of Rename in Dropbox and Swap character: one line per target with its editable new name, the clash count, a
-/// display-only search and "Show only clashes". Every edit previews the whole set again; Confirm sends exactly the lines the last preview admitted.</summary>
+/// display-only search and "Show only clashes"; notices that cleared meanwhile are dropped. Every edit previews the whole set again; Confirm sends exactly the lines the last preview admitted.</summary>
 public sealed class RenameForm : ViewModelBase
 {
     private readonly IStructuredHost host;
@@ -62,7 +62,8 @@ public sealed class RenameForm : ViewModelBase
         if (reply.Status == ApiResult.Unrepresentable || reply.IsOk() && HostOutcomeText.Data<Page<RenameLine>>(reply) is { Next: not null }) { TooMany = true; return; }
         if (!reply.IsOk() || HostOutcomeText.Data<Page<RenameLine>>(reply) is not { } page) { ErrorMessage = HostOutcomeText.Display(reply); return; }
         var edited = Lines.Where(l => l.Edited).ToDictionary(l => l.Line.Path, l => l.NewName, PathNames.Comparer);
-        Lines = [.. page.Items.Select(line => new RenameRow(line, this, edited.ContainsKey(line.Path)))];
+        // A line with no target is a notice that has since cleared: nothing to rename or check, so it is left out.
+        Lines = [.. page.Items.Where(line => line.Target != null).Select(line => new RenameRow(line, this, edited.ContainsKey(line.Path)))];
         foreach (var name in new[] { nameof(Lines), nameof(Shown), nameof(ClashText), nameof(ConfirmText), nameof(Explanation) }) OnPropertyChanged(name);
         Ready = Lines.Any(l => l.Admitted);
     }

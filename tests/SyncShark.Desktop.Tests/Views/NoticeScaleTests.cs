@@ -20,7 +20,7 @@ public sealed class NoticeScaleTests(WpfTestApp wpf, ITestOutputHelper output)
         var vm = new NoticesViewModel(host, new RecordingDialogService());
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         vm.PropertyChanged += (_,e) => { if (e.PropertyName == nameof(vm.Reading) && !vm.Reading) done.TrySetResult(); };
-        wpf.Run(_ => { vm.Refresh(); Assert.True(vm.Reading, $"Refresh returned with {vm.ActivityRows.Count()} rows already loaded."); });
+        wpf.Run(_ => { vm.GroupBy = ItemList.ByReason; Assert.True(vm.Reading, $"Refresh returned with {vm.ActivityRows.Count()} rows already loaded."); });
         await done.Task;
         wpf.Run(_ => {
             var group = Assert.IsType<NoticeGroup>(Assert.Single(vm.ActivityRows));

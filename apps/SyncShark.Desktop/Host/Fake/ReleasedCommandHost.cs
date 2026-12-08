@@ -127,6 +127,7 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
                 : [..listed.Where(i=>i.Path!=null&&Reason(i)==q.Group&&(q.Search==null||i.Path.Contains(q.Search,StringComparison.OrdinalIgnoreCase)))],null));
         case DeleteRefusedVersion d: if(Items(d.Pair).RemoveAll(n=>!n.Hidden&&n.Item.Path==d.Path&&n.Item.Version==d.Version)!=1)return new(ApiResult.Stale);break;
         case SetIgnored s:var notices=Items(s.Pair);var i=notices.FindIndex(n=>n.Item.Path==s.Path&&n.Hidden!=s.Ignored);if(i<0)return new(ApiResult.Absent);notices[i]=(notices[i].Item with {Actions=s.Ignored?["restore"]:notices[i].Item.Version==null?["retry","ignore"]:["retry","ignore","deleteRefusedVersion"]},s.Ignored);break;
+        case HostSettings: break;
         case ItemPath v: if(!Items(v.Pair).Any(n=>n.Item.Path==v.Path&&!n.Hidden))return new(ApiResult.Absent);break;
         default: return new(ApiResult.Unsupported);
         }

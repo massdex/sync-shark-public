@@ -244,7 +244,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
     }
 
     [Fact]
-    public async Task A_tray_notice_row_opens_the_grouped_Notices_page_for_its_pair()
+    public async Task A_tray_notice_row_opens_the_Notices_page_for_its_pair()
     {
         var host = TestHost.CreateHost();
         using var shell = new ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
@@ -264,9 +264,41 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.True(shown);
         Assert.Equal(pair.PairId, notices.Pair?.Definition.Id);
         Assert.False(notices.Ignored); Assert.Equal("", notices.Search); Assert.Equal(1, reads);
-        // The same grouped page as the sidebar's: group rows only, no page of rows held until a group is expanded.
-        Assert.Contains(notices.ActivityRows.OfType<NoticeGroup>(), g => g.Target.Item.Code == "FailLocalInUse");
-        Assert.DoesNotContain(notices.ActivityRows.OfType<NoticeRow>(), r => r.Group != null);
+        // The same page as the sidebar's: one row per notice, nothing grouped.
+        Assert.Contains(notices.ActivityRows.OfType<NoticeRow>(), r => r.Target.Item.Path == "a/1");
+        Assert.Empty(notices.ActivityRows.OfType<NoticeGroup>());
+    }
+
+    [Fact]
+    public async Task Tray_notices_are_actionable_rows_read_from_each_pairs_first_page_only()
+    {
+        var host = TestHost.CreateHost();
+        var reads = new List<ItemList>();
+        var paged = new FirstPageHost(host.Commands, reads);
+        using var tray = new TrayViewModel(host, new SynchronousDispatcher(), paged, () => {}, () => {}, _ => {}, () => {});
+        tray.ApplyStatus(await TestHost.ReadStatusAsync(host), false, true);
+        var pair = tray.Pairs.Last();
+        host.Commands.Items(pair.PairId).Add((new("a/1", "FailLocalInUse", "In use.", Actions: ["retry", "ignore"]), false));
+        tray.SetFeedOpen(true); tray.ToggleNotices.Execute(null);
+        var row = Assert.Single(tray.CurrentNotices.Cast<object>().OfType<NoticeRow>(), r => r.Target.Item.Path == "a/1");
+        Assert.Same(tray.NoticeActions, row.Actions); Assert.True(row.Actions!.Retry.CanExecute(row.Target)); Assert.NotNull(row.OpenPairCommand);
+        Assert.All(reads, q => Assert.Null(q.After));
+        Assert.Equal(tray.Pairs.Count, reads.Count);
+    }
+
+    // Says every notice page has a page after it, so a reader that follows Next would read again.
+    private sealed class FirstPageHost(ReleasedCommandHost inner, List<ItemList> reads) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    {
+        public string? UnavailableReason => inner.UnavailableReason;
+        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
+        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
+        public async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
+        {
+            if (input is ItemList q) reads.Add(q);
+            var reply = await inner.Call(method, input, ct);
+            if (reply.Value is not Page<ItemInfo> page) return reply;
+            return reply with { Value = page with { Next = "more" } };
+        }
     }
 
     private static async Task<(FakeHostClient Host, TrayViewModel ViewModel)> CreateAsync()

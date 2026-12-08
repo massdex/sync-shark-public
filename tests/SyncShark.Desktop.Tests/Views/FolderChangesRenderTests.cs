@@ -28,7 +28,7 @@ public sealed class FolderChangesRenderTests(WpfTestApp wpf)
         const string reason="Windows cannot use this name. Rename it in Dropbox to sync it.";
         foreach (var path in new[] { "Photos/Spring/example?.txt", "Photos/Winter/report?.txt" })
             host.Items("p").Add((new(path, Text:reason, Actions:["retry","ignore"]),false));
-        notices.Refresh(); await notices.Load;
+        notices.GroupBy=ItemList.ByReason; await notices.Load;
         var group=notices.ActivityRows.OfType<NoticeGroup>().Single(g=>g.Target.Item.Text==reason);
         notices.ToggleGroup.Execute(group); await notices.Load;
         wpf.Run(app=>{

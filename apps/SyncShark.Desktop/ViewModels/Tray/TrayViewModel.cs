@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows.Data;
+using Massdex.SyncShark.Desktop.ViewModels.Notices;
 using Massdex.SyncShark.Desktop.ViewModels.Runs;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Host.Contracts;
@@ -37,6 +38,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     {
         HasFixtureData=fixture;
         feedReads = new(dispatcher);
+        NoticeActions = released == null ? null : new NoticesViewModel(released, new WpfDialogService());
         openPairById = openPair;
         ToggleNotices = Command(() => { ShowingNotices = !ShowingNotices; RefreshFeed(); });
         Choices = new(() => { OnPropertyChanged(nameof(FilterActive)); ApplyFilter(); });
@@ -52,8 +54,8 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         _released = released;
         Pairs = [];
         NeedsAttention = [];
-        CurrentNotices = new ListCollectionView(Pairs);
-        CurrentNotices.Filter = value => value is TrayPairItem pair && pair.OpenNoticeCount != 0 && Matches(pair.PairId,pair.Name);
+        CurrentNotices = CollectionViewSource.GetDefaultView(notices);
+        CurrentNotices.Filter = value => value is NoticeRow row && Matches(row.Target.PairId,row.PairName,row.Target.Item.Path,row.Target.Item.Text);
         PauseResumeCommand = Bind(PauseResume, _ => CanAct);
         SyncAllCommand = Command(async () => { if (resolveDraft==null || await resolveDraft()) LastOutcome = await SyncAllCoordinator.RepairSyncingPairs(_released!); }, () => CanAct);
         OpenSyncSharkCommand = Command(openMain);
@@ -68,6 +70,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     private readonly Action<string> openPairById;
     private readonly FreshnessGate feedReads;
     private readonly ObservableCollection<RunLineRowViewModel> history = [];
+    private readonly ObservableCollection<NoticeRow> notices = [];
     private bool reading;
     public bool Reading { get => reading; private set => SetProperty(ref reading,value); }
     private bool feedOpen, showingNotices;
@@ -76,6 +79,8 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     private string? feedError;
     public ICollectionView Activity { get; }
     public ICollectionView CurrentNotices { get; }
+    /// <summary>The actions of the shown notice rows, which hold each pair's first page only.</summary>
+    public NoticesViewModel? NoticeActions { get; }
     public AsyncRelayCommand ToggleNotices { get; }
     public AsyncRelayCommand ClearFilters { get; }
     public AsyncRelayCommand RetryFeed { get; }
@@ -106,11 +111,29 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     {
         var generation = feedReads.Advance();
         if (_host is LiveHost live) live.Follow(live.Activity,null);
-        appendLine=null;history.Clear(); FeedError = null;
+        appendLine=null;history.Clear(); notices.Clear(); FeedError = null;
         Reading=false;
         if (!feedOpen || IsUpdating) return;
-        if (!_hostUsable || !ShowingNotices && _host == null) FeedError = DesktopText.Get("Unavailable");
-        else if (!ShowingNotices) { Reading=true; _ = ReadFeed(generation); }
+        if (!_hostUsable || (ShowingNotices ? _released == null : _host == null)) FeedError = DesktopText.Get("Unavailable");
+        else { Reading=true; _ = ShowingNotices ? ReadNotices(generation) : ReadFeed(generation); }
+    }
+
+    // Each pair's first page of notices only; its row link opens that pair's Notices page in Desktop for the rest.
+    private async Task ReadNotices(long generation)
+    {
+        try
+        {
+            foreach (var pair in Pairs.ToArray())
+            {
+                var reply = await _released!.Call("item.list",new ItemList(pair.PairId,ItemList.Notices));
+                if (!feedReads.IsCurrent(generation)) return;
+                if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} page) { FeedError = reply.Reason ?? reply.Status; continue; }
+                var open = Command(() => PairNoticesPage?.ExecuteAsync(pair) ?? Task.CompletedTask);
+                foreach (var item in page.Items) notices.Add(new(new(pair.PairId,pair.Name,item,false),open,NoticeActions));
+            }
+        }
+        catch (Exception e) { if (feedReads.IsCurrent(generation)) FeedError = e.Message; }
+        finally { if(feedReads.IsCurrent(generation)) Reading=false; }
     }
 
     private async Task ReadFeed(long generation)

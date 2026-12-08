@@ -26,7 +26,7 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
         var item = new ItemInfo("folder/item", "unknown-code", "First line." + Environment.NewLine + "Full explanation.", 3, retry, Version: "v1");
         host.Items("sample").Add((item, false));
         host.Items("sample").Add((new(null, Text: "Pair issue", NextRetryMs: long.MaxValue), false));
-        vm.Refresh(); await vm.Load;
+        vm.GroupBy = ItemList.ByReason; await vm.Load;
         // The pair row, then the item's group, expanded to show the item.
         vm.ToggleGroup.Execute(vm.ActivityRows[1]); await vm.Load;
         wpf.Run(_ => WithView(new Massdex.SyncShark.Desktop.Views.Notices.NoticesView { DataContext = vm }, view =>
@@ -57,7 +57,7 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
         host.Items("sample").Add((new("a", "FailLocalInUse", "In use.", Actions: ["retry", "ignore"]), false));
         host.Items("sample").Add((new("n", "FailNameForbidden", "Name.", Actions: ["ignore"]), false));
         var vm = new Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel(host, new RecordingDialogService());
-        vm.Refresh(); await vm.Load;
+        vm.GroupBy = ItemList.ByReason; await vm.Load;
         wpf.Run(_ => WithView(new Massdex.SyncShark.Desktop.Views.Notices.NoticesView { DataContext = vm }, view =>
         {
             object[] Offering(System.Windows.Input.ICommand command) => [.. Buttons(view).Where(b => b.IsVisible && b.Command == command).Select(b => b.CommandParameter)];

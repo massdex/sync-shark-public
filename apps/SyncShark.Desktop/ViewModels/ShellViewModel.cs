@@ -584,7 +584,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
             Runs.SetVisible(value.ViewModel==Runs);
             CurrentViewModel = value.ViewModel;
             OnPropertyChanged(nameof(ActivityRetryVisible));
-            if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting);
+            if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting,refreshNotices:true);
             WindowShown(windowShown);
             if (CurrentViewModel is Notices.NoticesViewModel notices) notices.Refresh();
             if (CurrentViewModel == Runs) _=Runs.ApplyPairsAsync(ScopedPairs,_hostUsable && !IsStarting,pairId!=null || scope!=null || !Runs.Reading,pairId,scope,keepRows:pairId==null && scope==null);

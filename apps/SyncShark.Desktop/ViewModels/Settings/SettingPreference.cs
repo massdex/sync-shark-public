@@ -8,10 +8,13 @@ public sealed class SettingPreference<T> : ViewModelBase where T : struct
     private readonly Func<T> read;
     private readonly AsyncRelayCommand save;
 
-    internal SettingPreference(Func<T> read, Action<T> write)
+    internal SettingPreference(Func<T> read, Action<T> write) : this(read, value => { write(value); return Task.CompletedTask; }) { }
+
+    /// <summary>A save that finishes later shows the new value only once it has finished.</summary>
+    internal SettingPreference(Func<T> read, Func<T, Task> write)
     {
         this.read = read;
-        save = Command<T>(value => { write(value); ClearError(); });
+        save = Bind(async value => { await write((T)value!); ClearError(); OnPropertyChanged(nameof(Value)); }, value => value is T);
     }
 
     /// <summary>Reads back the persisted choice, including after an unsuccessful edit.</summary>

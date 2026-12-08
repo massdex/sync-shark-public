@@ -45,7 +45,8 @@
         </StackPanel></Border>
         <Border Margin="0,8,0,0" Style="{StaticResource Card}"><StackPanel>
           <DockPanel><Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" ToolTip="{text:Text Key=ViewAllNotices}" Command="{Binding NoticesPage}"><g:CommandGlyph IconName="external"/></Button><TextBlock Style="{StaticResource SectionTitle}" Text="{text:Text Key=NoticesPage}"/></DockPanel>
-          <TextBlock Text="{Binding Selected.Notices,StringFormat={text:Text Key=OpenNoticesFormat},TargetNullValue={text:Text Key=NotAvailableYet}}"/>
+          <StackPanel DataContext="{Binding Notices}"><ListBox AutomationProperties.HelpText="{text:Text Key=EmptyNotices}" Tag="{Binding Reading}" Style="{StaticResource ActivityRows}" ItemsSource="{Binding ActivityRows}" SelectedValuePath="Target.Item" SelectedValue="{Binding Row}" ItemTemplate="{StaticResource ActivityRow}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+          <TextBlock Text="{Binding Output}" TextWrapping="Wrap"/><ContentControl Content="{Binding ReadError}" Tag="{Binding RefreshRead}" Style="{StaticResource ReadFailureHost}"/><TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap"/></StackPanel>
         </StackPanel></Border></StackPanel>
       </Grid>
     </Grid>

@@ -12,8 +12,11 @@ public sealed class SettingsViewModel : ViewModelBase
 
     internal SettingsViewModel(ThemeService themes, string runKey, Host.IStructuredHost? host = null)
     {
-        // Saved here, then sent to the host, which holds it in memory; the host also receives it on each connect.
-        FixWindowsNames = new(() => themes.FixWindowsNames, value => { themes.SelectFixWindowsNames(value); _ = host?.Call("host.setSettings", new HostSettings(value)); });
+        // The host holds it in memory: saved only once the host has taken it, so Settings shows what the host does; each connect resends it.
+        FixWindowsNames = new(() => themes.FixWindowsNames, async value => {
+            if (host != null && await host.Call("host.setSettings", new HostSettings(value)) is { } reply && !reply.IsOk()) throw new InvalidOperationException(HostOutcomeText.Display(reply));
+            themes.SelectFixWindowsNames(value);
+        });
         StartWithWindows = new(() => WpfExternalActions.StartsWithWindows(runKey), value => WpfExternalActions.SetStartWithWindows(value, runKey));
         IconStyle = new(() => themes.IconStyle, themes.SelectIcons);
         Choice = new(() => themes.Preference, themes.Select);

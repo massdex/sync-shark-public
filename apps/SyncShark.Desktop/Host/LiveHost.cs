@@ -37,7 +37,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
     public event Action? Changed;
     /// <summary>The app setting the host receives on each connect.</summary>
     internal Func<bool>? FixWindowsNames { get; init; }
-    private string? settingsSent;
+    private (string Instance,bool Value)? settingsSent;
     public event EventHandler<LiveLinesEventArgs>? LiveLinesReceived { add {} remove {} }
     public void Dispose() => lifetime.Cancel();
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
@@ -130,8 +130,8 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         else reconnectAttempt = null;
         var rows=ReadPairs(info?.State==HostInfo.Ready ? await Pages<PairInfo,PageFrom>("pair.list",a=>new(a),ct) : null);
         if(info?.State!=HostInfo.Ready) StopWatch(); else RestartWatch();
-        // The host holds the app settings in memory, so each host instance receives them once.
-        if(info is {State:HostInfo.Ready} ready && FixWindowsNames is {} fix && settingsSent!=ready.Instance && (await Call("host.setSettings",new HostSettings(fix()),ct)).IsOk()) settingsSent=ready.Instance;
+        // The host holds the app settings in memory: each host instance receives the saved value until it has acknowledged that value.
+        if(info is {State:HostInfo.Ready} ready && FixWindowsNames?.Invoke() is {} fix && settingsSent!=(ready.Instance,fix) && (await Call("host.setSettings",new HostSettings(fix),ct)).IsOk()) settingsSent=(ready.Instance,fix);
         foreach(var p in rows) {
             if (p.CurrentLog is {} log) runTargets[log]=new(p.Definition.Id,log);
             foreach(var span in new[]{p.RunningFull,p.LastEndedFull}.OfType<RepairSpan>()) runTargets[SpanKey(span)]=new(p.Definition.Id,span.Log,span.Start,End:span.End);

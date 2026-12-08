@@ -9,6 +9,28 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 public class NoticeTargetTests
 {
     [Fact]
+    public async Task By_default_every_notice_is_its_own_row_with_its_actions_and_nothing_is_grouped()
+    {
+        var (vm,host) = await Open();
+        host.Sent.Clear(); vm.GroupBy = null; await vm.Load;
+        // One page is read and held, as for an expanded group, not the whole list.
+        Assert.Null(Assert.Single(host.Sent.OfType<ItemList>()).GroupBy);
+        Assert.Empty(vm.ActivityRows.OfType<NoticeGroup>());
+        Assert.Equal(["a/1","a/2"],Paths(vm,_ => true)); Assert.True(vm.MorePages);
+        var inUse = vm.ActivityRows.OfType<NoticeRow>().First().Target;
+        Assert.True(vm.Retry.CanExecute(inUse)); Assert.True(vm.Exclude.CanExecute(inUse));
+        vm.Search = "2"; Assert.Equal(["a/2"],Paths(vm,_ => true)); vm.Search = "";
+        await vm.NextPage.ExecuteAsync(null); await vm.Load;
+        Assert.Equal(["b/3","b/4"],Paths(vm,_ => true));
+        await vm.NextPage.ExecuteAsync(null); await vm.Load;
+        Assert.Equal(["n","d"],Paths(vm,_ => true)); Assert.False(vm.MorePages); Assert.False(vm.NextPage.CanExecute(null));
+        // A new page starts ungrouped on its first page.
+        var fresh = new NoticesViewModel(host,new RecordingDialogService());
+        Assert.Null(fresh.GroupBy); fresh.Refresh(); await fresh.Load;
+        Assert.Equal(["a/1","a/2"],Paths(fresh,_ => true));
+    }
+
+    [Fact]
     public async Task Groups_hold_one_page_and_group_actions_page_through_the_host()
     {
         var (vm,host) = await Open();
@@ -124,12 +146,12 @@ public class NoticeTargetTests
         inner.Items("p").Add((new("d","InfoAppearedOnPc","Appeared.",Actions:["syncAgain","keepNotSynced"]),false));
         var host = new PagedHost(inner);
         var vm = new NoticesViewModel(host,new RecordingDialogService());
-        vm.Refresh(); await vm.Load;
+        vm.GroupBy = ItemList.ByReason; await vm.Load;
         return (vm,host);
     }
     private static string[] Paths(NoticesViewModel vm,Func<NoticeRow,bool> which) => [.. vm.ActivityRows.OfType<NoticeRow>().Where(which).Select(r => r.Target.Item.Path!)];
 
-    // Two rows per group page, so one group spans pages; records every request and can hold, fail or watch group page reads.
+    // Two rows per group page and per ungrouped page, so one group or the list spans pages; records every request and can hold, fail or watch group page reads.
     private sealed class PagedHost(ReleasedCommandHost inner) : IStructuredHost
     {
         public ReleasedCommandHost Inner => inner;
@@ -151,7 +173,7 @@ public class NoticeTargetTests
                 if (Fail) return new(ApiResult.Unavailable);
             }
             var reply = await inner.Call(method,input,ct);
-            if (input is not ItemList { Group: not null } q || reply.Value is not Page<ItemInfo> page) return reply;
+            if (input is not ItemList q || q is { GroupBy: not null, Group: null } || reply.Value is not Page<ItemInfo> page) return reply;
             var rest = page.Items.Where(i => q.After == null || string.CompareOrdinal(i.Path,q.After) > 0).ToArray();
             return reply with { Value = new Page<ItemInfo>(rest.Take(2).ToArray(),rest.Length > 2 ? rest[1].Path : null) };
         }

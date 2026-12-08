@@ -92,7 +92,7 @@ public class NoticeStateActionTests
         foreach (var name in new[] { "m", "n" }) inner.Items("p").Add((new(name,"FailNameForbidden","Name.",Actions:["keepDropboxOnly","ignore"]),false));
         var host = new SavingHost(inner); var dialogs = new RecordingDialogService();
         var vm = new NoticesViewModel(host,dialogs);
-        vm.Refresh(); await vm.Load;
+        vm.GroupBy = ItemList.ByReason; await vm.Load;
         return (vm, host, dialogs);
     }
     private static NoticeGroup Group(NoticesViewModel vm,string reason) => vm.ActivityRows.OfType<NoticeGroup>().Single(g => g.Target.Item.Code == reason);

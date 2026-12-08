@@ -7,6 +7,7 @@
         <StackPanel DockPanel.Dock="Bottom">
           <TextBlock Style="{StaticResource ErrorText}" Text="{Binding ErrorMessage}" Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
           <TextBlock TextWrapping="Wrap" Text="{Binding Output}" AutomationProperties.LiveSetting="Polite"/>
+          <Button Style="{StaticResource IconButton}" HorizontalAlignment="Left" Visibility="{Binding MorePages, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{text:Text Key=NoticeNextPage}" AutomationProperties.Name="{text:Text Key=NoticeNextPage}" Command="{Binding NextPage}"><g:CommandGlyph IconName="right"/></Button>
         </StackPanel>
         <ListBox x:Name="NoticeList" Style="{StaticResource ActivityRows}" ItemsSource="{Binding ActivityRows}" SelectedItem="{Binding SelectedRow}" IsSynchronizedWithCurrentItem="False" AutomationProperties.HelpText="{text:Text Key=EmptyNotices}" Tag="{Binding Reading}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
           <ListBox.Resources>

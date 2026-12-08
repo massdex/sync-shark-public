@@ -72,6 +72,19 @@ public class NoticeRenameTests
     }
 
     [Fact]
+    public async Task A_line_whose_notice_cleared_is_dropped_and_does_not_block_editing_the_others()
+    {
+        var (_, host, _) = await Open();
+        host.Preview = input => Reply(new Page<RenameLine>([.. input.Rows.Select(r => r.Path == "b:" ? new RenameLine("b:",Names,Outcome:NoticeActionResult.Changed) : Line(r.Path,r.NewName ?? "a_",null))],null));
+        var form = new RenameForm(host,new("p",[new("a:",Names),new("b:",Names)],true));
+        await form.Preview();
+        Assert.Equal(["a:"],form.Lines.Select(l => l.Target)); Assert.True(form.Ready);
+        form.Lines[0].NewName = "a2"; await form.Previewing;
+        Assert.Null(form.ErrorMessage); Assert.True(form.Ready);
+        Assert.Equal([("a:","a2")],form.Confirm().Rows.Select(r => (r.Path,r.NewName)));
+    }
+
+    [Fact]
     public async Task Rename_and_swap_are_offered_only_from_the_host_table()
     {
         var (vm, host, _) = await Open();
@@ -88,7 +101,7 @@ public class NoticeRenameTests
         foreach (var name in new[] { "a:", "b:", "c:" }) inner.Items("p").Add((new(name,Names,"Name.",Actions:["rename","keepDropboxOnly","ignore"]),false));
         var host = new RenamingHost(inner); var dialogs = new RecordingDialogService();
         var vm = new NoticesViewModel(host,dialogs);
-        vm.Refresh(); await vm.Load;
+        vm.GroupBy = ItemList.ByReason; await vm.Load;
         return (vm, host, dialogs);
     }
     private static NoticeGroup Group(NoticesViewModel vm,string reason) => vm.ActivityRows.OfType<NoticeGroup>().Single(g => g.Target.Item.Code == reason);
