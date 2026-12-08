@@ -11,7 +11,9 @@ public sealed class LocalReadStream(Stream inner, Action? verify = null, IDispos
     {
         if (verify != null && read == 0 && requested != 0 && _inner != Stream.Null)
         {
-            verify(); // UploadContent probes EOF before sending the last buffer.
+            // UploadContent probes EOF before sending the last buffer. A transport sees the known local change as a failed read of this item only.
+            try { verify(); }
+            catch (ChangedUnderneathException changed) { Failure = changed; throw new IOException(changed.Message, changed); }
             _inner.Dispose();
             _inner = Stream.Null;
         }
@@ -41,7 +43,7 @@ public sealed class LocalReadStream(Stream inner, Action? verify = null, IDispos
         try { return Checked(_inner.Read(buffer, offset, count), count); }
         catch (Exception error) when (LocalErrors.IsFileFailure(error))
         {
-            Failure = error; throw;
+            Failure ??= error; throw;
         }
     }
 
@@ -51,7 +53,7 @@ public sealed class LocalReadStream(Stream inner, Action? verify = null, IDispos
         try { return Checked(_inner.Read(buffer), buffer.Length); }
         catch (Exception error) when (LocalErrors.IsFileFailure(error))
         {
-            Failure = error; throw;
+            Failure ??= error; throw;
         }
     }
 
@@ -64,7 +66,7 @@ public sealed class LocalReadStream(Stream inner, Action? verify = null, IDispos
         }
         catch (Exception error) when (LocalErrors.IsFileFailure(error))
         {
-            Failure = error; throw;
+            Failure ??= error; throw;
         }
     }
 

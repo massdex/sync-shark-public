@@ -44,6 +44,7 @@
   "RangeDirty": "SELECT EXISTS(SELECT 1 FROM item INDEXED BY item_due WHERE $k='' AND pair_id=$p AND dirty=1 AND range_owner(key) IS $k AND {Eligible}) OR EXISTS(SELECT 1 FROM item WHERE $k<>'' AND {Range} AND dirty=1 AND range_owner(key) IS $k AND {Eligible})",
   "FolderCounts": "SELECT count(*),coalesce(sum(CASE WHEN $side=0 THEN local_size ELSE remote_size END),0) FROM item WHERE {Range} AND key<>$k AND CASE WHEN $side=0 THEN local_exists=1 AND local_is_folder=0 AND local_size>=0 ELSE remote_exists=1 AND remote_is_folder=0 AND remote_size>=0 END",
   "SetNotice": "UPDATE item SET last_error=$note,ignored=0 WHERE {ItemKey}",
+  "ClearNotice": "UPDATE item SET last_error=NULL,ignored=0 WHERE {ItemKey}",
   "RemovalTargets": "SELECT {RowColumns} FROM item WHERE {Range} AND key<>$k AND dirty=0 AND base_exists=1 ORDER BY key DESC",
   "VisibleNoticeRow": "SELECT {RowColumns} FROM item WHERE {ItemKey} AND ignored=0 AND last_error IS NOT NULL",
   "UpgradeLocalCloud": "ALTER TABLE item ADD COLUMN local_cloud INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=2",

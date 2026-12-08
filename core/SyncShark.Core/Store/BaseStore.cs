@@ -19,7 +19,8 @@ internal sealed class BaseStore(Db db) : IBaseStore
             using var item=slot?.At(PairActivityKind.Record,result.Read.Path);
             // A move whose source or destination is at or under a rule is not recorded: what the Save froze keeps the state it had then.
             if (result.Other is { } to && (scope.CoversKey(Side.Remote, to.Key) || scope.CoversKey(Side.Remote, result.Read.Key))) continue;
-            Record(c, pairId, result, ct);
+            // A rule root is never decided, so a result there comes from an effect begun before the Save: it records its facts but no note.
+            Record(c, pairId, scope.IsRuleRoot(result.Read.Key) ? result with { Note = null } : result, ct);
             if (result is { Kind: RecordKind.Synced, Other: { } moved, Read.Base.IsFolder: true }) MoveDescendants(c, pairId, result.Read, moved, scope, ct);
         }
 

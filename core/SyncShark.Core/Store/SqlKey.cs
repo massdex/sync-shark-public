@@ -110,5 +110,6 @@ internal enum SqlKey
     RangeDirty,
     FolderCounts,
     SetNotice,
+    ClearNotice,
     RemovalTargets
 }

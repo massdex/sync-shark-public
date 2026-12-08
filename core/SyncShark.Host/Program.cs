@@ -1,6 +1,5 @@
 using SyncShark.Cli.Shared;
 using SyncShark.Core.Store;
-using SyncShark.Dropbox;
 
 namespace SyncShark.Host;
 
@@ -22,11 +21,7 @@ public static class Program
                 if (File.Exists(path)) existing = await Db.OpenAsync(path, lifetime.Token);
             } catch (Exception e) when (e is not (NotImplementedException or OperationCanceledException or OutOfMemoryException)) { refusal = e.Message; }
             var commands = new Commands();
-            var host = new Host(account => {
-                var scope = AccountScope(commands, account, lifetime.Token);
-                var provider = new DropboxProvider(scope, new Dispatcher(scope));
-                return (provider, provider);
-            });
+            var host = new Host(account => commands.ProviderFor(account, lifetime.Token));
             activeHost = host;
             host.Attach(existing, refusal, path, ResourceNames.LogDirectory(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)), lifetime.Cancel);
             var serving = server.ServeAsync(new HostApi(host,commands), host.StopAsync, lifetime.Token);
@@ -44,17 +39,5 @@ public static class Program
             Console.Error.WriteLine(RunLog.FailureTag(e));
             return CliSyntax.TransientExitCode;
         } finally { Console.CancelKeyPress -= Interrupt; }
-    }
-
-    private static DropboxApi AccountScope(Commands commands, string connectionId, CancellationToken ct)
-    {
-        if (!commands.Connections.Read(commands.ProductRoot).Contains(connectionId, StringComparer.Ordinal))
-            throw new DropboxCredentialUnavailableException(connectionId);
-        // The host's synchronous provider factory runs once per connection, not once per pair or request.
-        var identity = commands.Verified.TryGetValue(connectionId, out var known) ? known :
-            commands.VerifyAccount(connectionId, ct, observing: true).GetAwaiter().GetResult();
-        var token = SignIn.AccessTokenSource(commands.Api.SendAsync, commands.Credentials, connectionId,
-            identity.AccountId, identity.RootNamespaceId, identity.HomeNamespaceId);
-        return commands.Api.CreateAccountScope(new Host.DiagnosticLog(), token, identity.RootNamespaceId);
     }
 }

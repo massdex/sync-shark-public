@@ -39,7 +39,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         if (path.Length == 0)
             return l != null || r != null || stage ? 0 : MarkAbsent(c, p, path, side);
         var local = side == Side.Local;
-        path = local ? PathNames.NormalizeRelative(path) : PathNames.NormalizeInventoryPath(path);
+        path = local ? db.LocalPath(path) : PathNames.NormalizeInventoryPath(path);
         var leaf = PathNames.Name(path);
         if (StageNames.IsStage(leaf) || scope.Hides(local ? path : null, local ? null : path, l?.IsFolder ?? r?.IsFolder))
             return 0;

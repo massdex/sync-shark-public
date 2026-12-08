@@ -48,6 +48,7 @@ public sealed class LocalWrites : ILocalFiles
         if (!PathNames.IsWindowsTransferPath(path)) throw new ItemFailedException(path, TextKey.FailNameForbidden, null);
     }
     void ILocalFiles.CheckName(string path) => CheckName(path);
+    string ILocalFiles.LocalPath(string path) => PathNames.NormalizeRelative(path);
 
     LocalFacts? ILocalFiles.Read(PairDef pair, string path)
     {

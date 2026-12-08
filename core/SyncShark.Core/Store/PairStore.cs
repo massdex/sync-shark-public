@@ -175,6 +175,8 @@ internal sealed class PairStore(Db db) : IPairStore
         var pair = c.Rows(SqlKey.OnePair, Pair, ("p", pairId)).Single();
         var (rules, effects, result) = plan(pair, key => c.Find(pairId, key));
         c.Exec(SqlKey.SetRules, ("p", pairId), ("v", JsonSerializer.Serialize(rules, Json)));
+        // A rule's own root is never decided again, so a note left on it by the old state would never clear.
+        foreach (var e in rules.Exclusions.Except(pair.Rules.Exclusions)) c.Exec(SqlKey.ClearNotice, ("p", pairId), ("k", PathNames.Key(e.Path)));
         foreach (var effect in effects)
         {
             if (effect.Clear != BaseClear.None) BaseStore.ClearBase(c, pairId, effect.Key, effect.Clear == BaseClear.All);

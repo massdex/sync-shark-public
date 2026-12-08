@@ -57,6 +57,7 @@ actually landed.
 
 ### Fixed
 
+- Setting an item to Not synced, or keeping it on one side, clears its old failure notice, including one from a transfer that started before the change and failed after it.
 - A folder removal finished at the next start no longer counts an item it could not read, or a missing PC folder root, as already removed; the item stays and the removal reports it.
 - Sync Shark moves its own unfinished download files left by a crash to the Recycle Bin when a pair starts.
 - Text fields now use the Desktop theme for the Cut, Copy, Paste and Select all menu.
@@ -85,6 +86,7 @@ actually landed.
 ### Internal
 
 - The Android app project is part of the locked solution build, CI runs every test project in the solution, and the spec ratchet covers Android sources from zero debt. A restore that writes a lock file now fails the build.
+- The shared convergence cases (scenarios and expected end states) live in a `net10.0` test assembly that other platforms' test projects can reference. The Windows checks run the same cases unchanged.
 
 ## 0.4.55
 

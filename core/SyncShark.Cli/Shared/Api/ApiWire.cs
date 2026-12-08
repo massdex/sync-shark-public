@@ -21,4 +21,10 @@ public static class ApiWire
         return input;
     }
     internal static byte[] Frame<T>(byte kind, T value) => [kind, ..JsonSerializer.SerializeToUtf8Bytes(value, Json)];
+    /// <summary>The result frame of a call; a reply too large for one frame becomes Unrepresentable.</summary>
+    internal static byte[] ResultFrame(ApiResult result) {
+        var reply = Frame(PipeFrame.Result, result);
+        return reply.Length - 1 > PipeFrame.MaximumPayload ? Frame(PipeFrame.Result, new ApiResult(ApiResult.Unrepresentable)) : reply;
+    }
+    internal static byte[] CallFrame<T>(string method, T input, string? instance) => Frame(PipeFrame.Call, new ApiCall(Version, method, JsonSerializer.SerializeToElement(input, Json), instance));
 }

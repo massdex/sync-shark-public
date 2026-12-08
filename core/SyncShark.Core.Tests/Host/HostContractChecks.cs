@@ -22,9 +22,10 @@ internal static class HostContractChecks
         public bool Stopping { get; private set; }
         public int Providers { get; private set; }
         public string PathToStore => Path.Combine(Folder.FullName, ResourceNames.DatabaseFile);
-        public Fixture(Func<FakeDropbox, IRemoteReader>? reader = null, FakeDropbox? cloud = null) {
+        public Fixture(Func<FakeDropbox, IRemoteReader>? reader = null, FakeDropbox? cloud = null, ILocalFiles? local = null) {
             Cloud = cloud ?? new(TimeProvider.System);
-            createHost = () => new Server(_ => { Providers++; return (reader?.Invoke(Cloud) ?? Cloud, Cloud); });
+            (IRemoteReader, IRemoteWriter) Provider(string _) { Providers++; return (reader?.Invoke(Cloud) ?? Cloud, Cloud); }
+            createHost = () => local == null ? new Server(Provider) : new Server(Provider, local, (root, store) => new VolumeFeed(root, store, new Server.DiagnosticLog()));
             Host = createHost();
         }
         public async Task Restart() { await Host.StopAsync(default); Host = createHost(); await Start(); }

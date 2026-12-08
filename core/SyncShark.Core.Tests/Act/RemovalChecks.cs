@@ -34,6 +34,7 @@ internal static class RemovalChecks
     private sealed class Denied(ILocalFiles files) : ILocalFiles
     {
         public void CheckName(string path) => files.CheckName(path);
+        public string LocalPath(string path) => files.LocalPath(path);
         public LocalFacts? Read(PairDef pair, string path) => throw new UnauthorizedAccessException(path);
         public bool HasEntries(PairDef pair, string path, LocalFacts? unchanged = null) => throw new UnauthorizedAccessException(path);
         public LocalReadStream Source(PairDef pair, string path, LocalFacts? expected) => files.Source(pair, path, expected);
