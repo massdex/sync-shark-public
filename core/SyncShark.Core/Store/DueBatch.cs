@@ -22,19 +22,19 @@ public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMat
 
     // A failed move records its deadline on the source only. Keep that source as the idle
     // wake-up, but don't let its arrival or either subtree consume a due slot before then.
-    // A source waiting for observation holds only the arrival its refused name names, so any other name pairs as a move.
+    // A move refused for its new name holds only the arrival it names, so any other name pairs as a move.
     internal static void SetMoveReadiness(StoreConnection c, string pairId, long nowMs, CancellationToken ct, PathScope scope)
     {
-        var waiting = c.Rows(SqlKey.WaitingMoveFolders, r => (Row: StoreConnection.Row(r), Observed: StoreConnection.Num(r, "observed") == 1),
-            ("p", pairId), ("now", nowMs), ("never", long.MaxValue));
-        var observed = waiting.Where(w => w.Observed).Select(w => w.Row.Key).ToHashSet();
+        var waiting = c.Rows(SqlKey.WaitingMoveFolders, r => (Row: StoreConnection.Row(r), Refused: r.GetBoolean(r.GetOrdinal("refused"))),
+            ("p", pairId), ("now", nowMs), ("never", long.MaxValue), ("refused", nameof(TextKey.FailNameForbidden)));
+        var refused = waiting.Where(w => w.Refused).Select(w => w.Row.Key).ToHashSet();
         var roots = new HashSet<string>();
         var arrivals = new HashSet<string>();
         foreach (var m in Match(c, pairId, waiting.ConvertAll(w => w.Row), long.MaxValue, ct, scope))
         {
-            if (observed.Contains(m.From.Key))
+            if (refused.Contains(m.From.Key))
             {
-                if (m.From.LastError?.Split('\t', 2) is [nameof(TextKey.FailNameForbidden), var refused] && PathNames.Key(refused) == m.To.Key)
+                if (m.From.LastError?.Split('\t', 2) is [nameof(TextKey.FailNameForbidden), var named] && PathNames.Key(named) == m.To.Key)
                 {
                     roots.Add(m.To.Key);
                     arrivals.Add(m.To.Key);

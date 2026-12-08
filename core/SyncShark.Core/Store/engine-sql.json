@@ -57,7 +57,7 @@
   "ReadRow": "SELECT {RowColumns} FROM item WHERE {ItemKey}",
   "Subtree": "SELECT {RowColumns} FROM item WHERE pair_id=$p AND key=$k AND key>$after UNION ALL SELECT {RowColumns} FROM item WHERE pair_id=$p AND key >= CASE WHEN $k='' THEN '' ELSE $k||'/' END AND key < CASE WHEN $k='' THEN char(1114111) ELSE $k||'0' END AND key>$after ORDER BY key",
   "PathsById": "SELECT local_file_id,path FROM item WHERE pair_id=$p AND local_file_id IN (SELECT value FROM json_each($ids)) ORDER BY local_file_id,key",
-  "WaitingMoveFolders": "SELECT {RowColumns},next_try=$never AS observed FROM item WHERE pair_id=$p AND dirty=1 AND next_try>$now AND (base_is_folder OR next_try=$never) AND (local_exists<>remote_exists) AND {Eligible}",
+  "WaitingMoveFolders": "SELECT {RowColumns},(next_try=$never AND base_exists AND NOT remote_exists AND (last_error=$refused OR last_error LIKE $refused||char(9)||'%')) IS 1 AS refused FROM item WHERE pair_id=$p AND dirty=1 AND next_try>$now AND (base_is_folder OR refused) AND (local_exists<>remote_exists) AND {Eligible}",
   "Due": "SELECT {RowColumns} FROM item WHERE pair_id=$p AND dirty=1 AND next_try<=$now AND move_ready(key) AND NOT held(key) AND {Eligible} ORDER BY next_try,(base_exists AND NOT (local_exists AND remote_exists)),key LIMIT $limit",
   "DueMoveFolders": "SELECT {RowColumns} FROM item WHERE pair_id=$p AND key IN (SELECT value FROM json_each($ancestors)) AND dirty=1 AND next_try<=$now AND (base_is_folder OR local_is_folder OR remote_is_folder) AND {Eligible}",
   "NextDue": "SELECT min(next_try) FROM item WHERE pair_id=$p AND dirty=1 AND next_try>$after AND move_ready(key) AND NOT held(key) AND {Eligible}",

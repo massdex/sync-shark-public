@@ -8,7 +8,7 @@ using SyncShark.Core.Tests.Fakes;
 
 namespace SyncShark.Core.Tests.Loop;
 
-/// <summary>A synced item renamed in Dropbox to a name Windows cannot use stays one paired move (product-v4-0080).</summary>
+/// <summary>A synced item renamed in Dropbox to a name Windows cannot use stays one paired move.</summary>
 internal static class UnusableRenameCheck
 {
     public static async Task Run()
@@ -31,6 +31,7 @@ internal static class UnusableRenameCheck
         Directory.CreateDirectory(pc.At("pair/a")); cloud.User.CreateFolder("/Parent/a");
         if (folder) { Directory.CreateDirectory(pc.At("pair/" + old)); cloud.User.CreateFolder("/Parent/" + old); }
         File.WriteAllBytes(pc.At("pair/" + Content(old)), bytes); cloud.User.Create("/Parent/" + Content(old), bytes);
+        const string unrelated = "u:.txt"; cloud.User.Create("/Parent/" + unrelated, bytes); // A Dropbox-only name notice, never a move source.
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60)); var ct = stop.Token;
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), ct, clock); await db.Pairs.AddAsync(pair, ct);
         var effects = new ConcurrentQueue<string>(); var failures = 0;
@@ -44,6 +45,8 @@ internal static class UnusableRenameCheck
         async Task Until(Func<bool> done) {
             while (!done()) { ct.ThrowIfCancellationRequested(); if (running.IsCompleted) await running; if (pump.IsCompleted) await pump; await Task.Yield(); }
         }
+        List<string> Waiting() { using var c = db.Connect(); ObservedStore.Scope(c, pair.Id); return c.Rows(SqlKey.WaitingMoveFolders, r => (string)r["key"], ("p", pair.Id),
+            ("now", db.NowMs), ("never", long.MaxValue), ("refused", nameof(TextKey.FailNameForbidden))); }
         bool Quiet() => loop.Status.Phase == PairPhase.Idle && DueBatch.Read(db, pair.Id, db.NowMs, int.MaxValue, ct).Batch.Rows.Count == 0;
         async Task Refused(string from, string to, int expected)
         {
@@ -57,9 +60,11 @@ internal static class UnusableRenameCheck
                 Text.Get(TextKey.FailNameForbiddenRenamed, (TextArg.Path, to)), "The notice text did not name the new Dropbox name");
             Check.Require(File.ReadAllBytes(pc.At("pair/" + Content(old))).SequenceEqual(bytes), "The PC copy did not keep its old name");
             Check.Require(db.Pairs.VisibleNotice(pair.Id, to) == null, "The arrival held a notice");
+            Check.Require(db.Pairs.VisibleNotice(pair.Id, unrelated) != null && Waiting().All(k => PathNames.IsSelfOrUnderKey(k, PathNames.Key(old))),
+                "Move readiness read a notice that is not a refused move source");
         }
         try {
-            await Until(() => db.Pairs.Find(pair.Id, PathNames.Key(Content(old)))?.Base != null && Quiet());
+            await Until(() => db.Pairs.Find(pair.Id, PathNames.Key(Content(old)))?.Base != null && db.Pairs.VisibleNotice(pair.Id, unrelated) != null && Quiet());
             effects.Clear();
             await Refused(old, colon, 1);
             await Refused(colon, question, 2);
