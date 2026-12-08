@@ -6,7 +6,7 @@ internal static class LocalWalkChecks
     {
         var id=DriveIdentity.Read(root).Identity;
         var text=id.FileIdHigh is {} high ? FormattableString.Invariant($"{high}:{id.FileId}") : id.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        return new("pair","Pair",true,root,"","provider","connection",new([],[]),new(unchecked((long)id.VolumeSerialNumber),text,"",""),null);
+        return new("pair","Pair",root,"","provider","connection",new([],[]),new(unchecked((long)id.VolumeSerialNumber),text,"",""),null);
     }
     public static async Task Run()
     {

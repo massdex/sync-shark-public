@@ -102,7 +102,7 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
         WithView(new HomeView { DataContext = vm }, view =>
         {
             vm.SyncAll.Execute(null); AssertVisibleReply(view, vm.Output, "Repair completed: 2 marked for sync");
-            vm.Pause.Execute(null); vm.SyncAll.Execute(null); AssertVisibleReply(view, vm.Output, "Repair is blocked");
+            vm.Pause.Execute(null); vm.SyncAll.Execute(null); AssertVisibleReply(view, vm.Output, Massdex.SyncShark.Desktop.Text.DesktopText.Get("NoSyncingPairs"));
         });
     });
 

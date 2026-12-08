@@ -301,7 +301,7 @@ public class ReleasedWorkspaceTests
         await shell.LoadAsync();
         var editor = shell.PairsPage;
         var a = editor.Selected!;
-        var b = shell.Tray.Pairs.First(row => row.PairId != a.Definition.Id && row.IsOn);
+        var b = shell.Tray.Pairs.First(row => row.PairId != a.Definition.Id && !row.Status.Definition.Rules.Paused);
         editor.Draft = "FileName:pending.txt";
         var sends = host.Commands.Sends;
         editor.Selected = host.Commands.Pairs.Single(row => row.Definition.Id == b.PairId);
@@ -327,17 +327,18 @@ public class ReleasedWorkspaceTests
     }
 
     [Fact]
-    public async Task Sync_all_with_every_pair_off_explains_why_nothing_ran()
+    public async Task Sync_all_with_every_pair_paused_explains_why_nothing_ran()
     {
-        var host = new ReleasedCommandHost([pair with { Definition = pair.Definition with { Enabled = false } }]);
-        Assert.Equal("No pairs are turned on",await SyncAllCoordinator.RepairEnabledPairs(host)); Assert.Equal(0,host.Sends);
+        var host = new ReleasedCommandHost([pair with { Definition = pair.Definition with { Rules = pair.Definition.Rules with { Paused = true } } }]);
+        Assert.Equal("No pairs are syncing",await SyncAllCoordinator.RepairSyncingPairs(host)); Assert.Equal(0,host.Sends);
     }
 
     [Fact]
-    public async Task Repair_traversal_continues_after_refusal_and_skips_disabled_pair()
+    public async Task Repair_traversal_continues_after_refusal_and_skips_paused_pair()
     {
         var second = TestHost.Pair("p2","Two","C:/sample2","/two","account"); var off = TestHost.Pair("p3","Three","C:/sample3","/three","account");
-        var host = new ReleasedCommandHost(new[]{pair,second,off}); await host.Call("pair.setPaused",new SetPaused(true,pair.Definition.Id)); await host.Call("pair.update",new PairUpdate(off.Definition.Id,false));
-        var before=host.Sends; var result=await SyncAllCoordinator.RepairEnabledPairs(host); Assert.Equal(before+2,host.Sends); Assert.Contains(pair.Definition.Name,result); Assert.Contains(second.Definition.Name,result); Assert.DoesNotContain(off.Definition.Name,result);
+        var refusing = pair with { Definition = pair.Definition with { LastError = "Refused" } };
+        var host = new ReleasedCommandHost(new[]{refusing,second,off}); await host.Call("pair.setPaused",new SetPaused(true,off.Definition.Id));
+        var before=host.Sends; var result=await SyncAllCoordinator.RepairSyncingPairs(host); Assert.Equal(before+2,host.Sends); Assert.Contains(pair.Definition.Name,result); Assert.Contains(second.Definition.Name,result); Assert.DoesNotContain(off.Definition.Name,result);
     }
 }

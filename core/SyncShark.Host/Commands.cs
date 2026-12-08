@@ -90,23 +90,27 @@ public sealed class Commands
         if (!Directory.Exists(p.Local) || !Path.IsPathFullyQualified(p.Local)) throw new InvalidDataException(Text.Get(TextKey.LocalRootMissing,(TextArg.Path,p.Local)));
         if (!p.Remote.StartsWith('/')) throw new InvalidDataException(Text.Get(TextKey.DropboxPathInvalid,(TextArg.Path,p.Remote)));
         ArgumentException.ThrowIfNullOrWhiteSpace(p.Name);
+        if (p.Ignores?.Any(i => i == null || i.Value == null) == true) throw new ArgumentException(nameof(p.Ignores));
         var (policy,oneSide) = FolderStatePlan.Choices(p.FirstSync,p.OneSide,host.Settings);
-        var pair = new PairDef(ResourceNames.NewId(),p.Name,true,PathNames.NormalizeLocalPath(p.Local),p.Remote.Trim('/').Length == 0 ? "/" : "/"+PathNames.NormalizeRelative(p.Remote),
-            DropboxProtocol.ProviderId,p.Account,new([],[],FirstSyncs:[new("",policy,oneSide)]),null,null);
+        var pair = new PairDef(ResourceNames.NewId(),p.Name,PathNames.NormalizeLocalPath(p.Local),p.Remote.Trim('/').Length == 0 ? "/" : "/"+PathNames.NormalizeRelative(p.Remote),
+            DropboxProtocol.ProviderId,p.Account,new([],IgnoreRule.Normalize(p.Ignores ?? []),FirstSyncs:[new("",policy,oneSide)]),null,null);
         var reader = host.RootReader(pair); pair = pair with { Roots = await Host.ReadRootsAsync(host.LocalFiles,pair.LocalRoot,pair.RemoteRoot,reader,ct) };
         await host.Gate.WaitAsync(ct);
         try { if (host.StartupState != HostInfo.Ready || !host.StillBound(pair,reader)) throw new InvalidDataException(nameof(p.Account));
             await host.Add(pair,ct); host.Changed(); return host.Store!.Pairs.Find(pair.Id)!; }
         finally { host.Gate.Release(); }
     }
-    internal static async Task<PairDef> AcceptRoots(Host host,string id,FirstSyncRange? first,CancellationToken ct) {
+    /// <summary>Accepts the roots read now; with an account, moves a pair whose first sync is pending to it and starts that first sync over.</summary>
+    internal static async Task<PairDef> AcceptRoots(Host host,string id,FirstSyncRange? first,CancellationToken ct,string? account = null) {
         PairDef Current() => host.Store?.Pairs.Find(id) ?? throw new InvalidDataException(Text.Get(TextKey.PairUnknown,(TextArg.Pair,id)));
-        var original = Current(); var reader = host.RootReader(original);
-        var ids = await Host.ReadRootsAsync(host.LocalFiles,original.LocalRoot,original.RemoteRoot,reader,ct);
+        var original = Current(); var target = original with { ConnectionId = account ?? original.ConnectionId }; var reader = host.RootReader(target);
+        var ids = await Host.ReadRootsAsync(host.LocalFiles,target.LocalRoot,target.RemoteRoot,reader,ct);
         await host.Gate.WaitAsync(ct);
         try { var pair = Current();
-            if (host.StartupState != HostInfo.Ready || !host.StillBound(pair,reader) || pair.LocalRoot != original.LocalRoot || pair.RemoteRoot != original.RemoteRoot || pair.Roots != original.Roots) throw new InvalidDataException(nameof(pair.Roots));
-            await host.Root(pair,first,ids,ct); host.Changed(); return Current(); }
+            if (host.StartupState != HostInfo.Ready || !host.StillBound(target,reader) || pair.ConnectionId != original.ConnectionId || pair.LocalRoot != original.LocalRoot || pair.RemoteRoot != original.RemoteRoot || pair.Roots != original.Roots) throw new InvalidDataException(nameof(pair.Roots));
+            // Records of the old account's Dropbox are not kept: the pending first sync starts over with its own choices.
+            if (account != null) first = pair.Rules.FirstSyncs.FirstOrDefault(r => r.Path.Length == 0) is {} pending ? pending with { Scanned = false } : throw new InvalidDataException(Text.Get(TextKey.PairAccountLocked,(TextArg.Pair,id)));
+            await host.Root(pair with { ConnectionId = target.ConnectionId },first,ids,ct); host.Changed(); return Current(); }
         finally { host.Gate.Release(); }
     }
 

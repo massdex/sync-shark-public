@@ -47,7 +47,7 @@ internal static class HostContractChecks
         }
         public async Task<PairDef> AddPaused(string name) {
             var pc = Folder.CreateSubdirectory(name).FullName; Cloud.User.CreateFolder("/" + name);
-            var pair = new PairDef(ResourceNames.NewId(),name,true,pc,"/" + name,Cloud.Provider,"account",new([],[],Paused:true,FirstSyncs:[new("",FirstRunPolicy.LocalWins,OneSidePolicy.RespectDeletes,Scanned:true)]),null,null);
+            var pair = new PairDef(ResourceNames.NewId(),name,pc,"/" + name,Cloud.Provider,"account",new([],[],Paused:true,FirstSyncs:[new("",FirstRunPolicy.LocalWins,OneSidePolicy.RespectDeletes,Scanned:true)]),null,null);
             await Host.Add(pair,default); return Host.Store!.Pairs.Find(pair.Id)!;
         }
         public async Task<PairDef> Add(string name)
@@ -69,6 +69,28 @@ internal static class HostContractChecks
         }
     }
 
+    /// <summary>An account changes only while the pair's first sync is pending; the first sync then starts over.</summary>
+    public static async Task AccountChange()
+    {
+        await using var f = new Fixture(); await f.Start();
+        var pending = await f.AddPaused("Pending");
+        await f.Call(0, "pairs", "account", "--pair", pending.Id, "--account", "other");
+        var moved = f.Host.Store!.Pairs.Find(pending.Id)!;
+        Check.Require(moved.ConnectionId == "other" && moved.Rules.FirstSyncs.Single() is { Path: "", Scanned: false }, "Account change before the first sync was not saved or did not start the first sync over");
+        var done = await f.AddPaused("Done");
+        await f.Host.Store.Pairs.SetRulesAsync(done.Id, done.Rules with { FirstSyncs = [] }, default);
+        Check.Require((await f.Call(2, "pairs", "account", "--pair", done.Id, "--account", "other")).Contains(Text.Get(TextKey.PairAccountLocked, (TextArg.Pair, done.Id)))
+            && f.Host.Store.Pairs.Find(done.Id)!.ConnectionId == "account", "Account change after the first sync was not refused");
+    }
+    /// <summary>A new pair is stored with its ignore rules, so the run that starts with it already honours them.</summary>
+    public static async Task AddKeepsIgnores()
+    {
+        await using var f = new Fixture(); await f.Start();
+        var pc = f.Folder.CreateSubdirectory("Ignored").FullName; f.Cloud.User.CreateFolder("/Ignored");
+        var rule = new IgnoreRule(IgnoreRule.KindName.FileName, "local.txt");
+        var created = await f.Commands.Add(f.Host, new AddPair("Ignored", pc, "/Ignored", "account", null, null, [rule]), default);
+        Check.Require(created.Rules.Ignores.SequenceEqual([rule]), "A new pair started without its ignore rules");
+    }
     public static async Task Run()
     {
         await using (var fresh = new Fixture()) {
@@ -115,8 +137,8 @@ internal static class HostContractChecks
             Check.Require((await Call("run.list",new {pair=id},hello.Instance)).Value is Page<RunInfo> { Items.Count:1 },"Pausing lost the first run history");
             Check.Require((await Call("run.lines",new {pair=id,log=ResourceNames.NewId()},hello.Instance)).Status == "missing","Missing log was treated as readable");
             await fresh.Call(2, "repair", "--pair", "unknown"); await fresh.Call(2, "repair", "--pair", pair.Id);
-            await fresh.Call(0, "pairs", "disable", "--pair", pair.Id); await fresh.Call(0, "resume");
-            Check.Require((await fresh.Call(2, "repair", "--pair", pair.Id)).Contains(Text.Get(TextKey.PairDisabled, (TextArg.Pair, pair.Id))), "Disabled pair repair not refused");
+            await fresh.Call(0, "pause", "--pair", pair.Id);
+            Check.Require((await fresh.Call(2, "repair", "--pair", pair.Id)).Contains(Text.Get(TextKey.PairNotSyncing, (TextArg.Pair, pair.Id))), "Paused pair repair not refused");
             await fresh.Call(0, "pairs", "remove", "--pair", pair.Id, "--choice", "download");
             Check.Require(Directory.Exists(pair.LocalRoot) && (await fresh.Host.Store!.Pairs.ListAsync(default)).Count == 0, "Removal affected user files or retained the pair");
             await fresh.Call(0, "host", "stop"); Check.Require(fresh.Stopping, "Stop did not cancel intake");

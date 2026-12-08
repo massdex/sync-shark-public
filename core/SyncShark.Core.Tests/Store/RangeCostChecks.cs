@@ -33,7 +33,7 @@ internal static class RangeCostChecks
         {
             await using var db = await Db.OpenAsync(Path.Combine(temp.FullName, "cost.db"), default);
             FirstSyncRange[] ranges = [new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes, Scanned: true), new("Work", FirstRunPolicy.LocalWins, OneSidePolicy.KeepEverything, DateTimeOffset.UnixEpoch, true)];
-            await db.Pairs.AddAsync(new("p", "Pair A", true, temp.FullName, "", "dropbox", "account", new([], [], FirstSyncs: ranges), null, null), default);
+            await db.Pairs.AddAsync(new("p", "Pair A", temp.FullName, "", "dropbox", "account", new([], [], FirstSyncs: ranges), null, null), default);
             using var c = db.Connect();
             using (var cmd = c.Connection.CreateCommand())
             {

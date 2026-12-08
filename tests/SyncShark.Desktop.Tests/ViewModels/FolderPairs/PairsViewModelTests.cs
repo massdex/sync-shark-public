@@ -1,4 +1,5 @@
 using Massdex.SyncShark.Desktop.Host.Contracts;
+using IgnoreRule = SyncShark.Core.Contracts.IgnoreRule;
 using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
@@ -26,13 +27,37 @@ public sealed class PairsViewModelTests
     }
 
     [Fact]
-    public async Task Edit_and_add_differ_only_in_the_account_lock()
+    public async Task Account_changes_until_the_first_sync_completes()
     {
         var host = ReleasedCommandHost.Sample(); var page = Page(host,new RecordingDialogService());
-        page.SelectPair(host.Pairs.First().Definition.Id); Assert.False(page.AccountEditable); Assert.NotEmpty(page.LocalTree); Assert.NotEmpty(page.RemoteTree);
-        page.Account = TestHost.WorkAccountId; Assert.Equal(host.Pairs.First().Definition.ConnectionId, page.Account);
+        var pending = host.Pairs.First().Definition; Assert.False(pending.FirstSyncDone);
+        page.SelectPair(pending.Id); Assert.True(page.AccountEditable); Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get("Account"), page.AccountTip);
+        Assert.NotEmpty(page.LocalTree); Assert.NotEmpty(page.RemoteTree);
+        var other = page.Accounts.Ids.First(id => id != pending.ConnectionId); page.Account = other;
+        Assert.Equal(other, host.Pairs.First(p => p.Definition.Id == pending.Id).Definition.ConnectionId); Assert.Equal(other, page.Account);
+        var done = TestHost.Pair("done","Done",@"C:\done","/done",pending.ConnectionId); done = done with { Definition = done.Definition with { Rules = done.Definition.Rules with { FirstSyncs = [] } } };
+        var synced = new ReleasedCommandHost([done]); var locked = Page(synced,new RecordingDialogService());
+        locked.SelectPair("done"); Assert.False(locked.AccountEditable); Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get("PairAccountLocked"), locked.AccountTip);
+        locked.Account = other; Assert.Equal(pending.ConnectionId, synced.Pairs.Single().Definition.ConnectionId);
+        Assert.Equal(ApiResult.Refused, (await synced.Call("pair.update", new PairUpdate("done", Account: other))).Status);
         await page.Add.ExecuteAsync(); Assert.True(page.AccountEditable);
-        var other = page.Accounts.Ids.Last(); page.Account = other; Assert.Equal(other, page.Account); Assert.Equal(other, page.SelectedRow!.Facts.Definition.ConnectionId);
+        var last = page.Accounts.Ids.Last(); page.Account = last; Assert.Equal(last, page.SelectedRow!.Facts.Definition.ConnectionId);
+    }
+
+    [Fact]
+    public async Task Card_switch_pauses_and_resumes_through_the_shared_pause_state()
+    {
+        var host = new ReleasedCommandHost([TestHost.Pair("one","One",@"C:\one","/one","account")]); var page = Page(host,new RecordingDialogService());
+        var row = page.Pairs.Single(); var id = row.Facts.Definition.Id;
+        Assert.True(row.IsSyncing); Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get("PairSyncingTip"), row.SwitchTip);
+        await page.TogglePause.ExecuteAsync(row.Facts); page.Refresh();
+        var paused = host.Pairs.Single(p => p.Definition.Id == id);
+        Assert.True(paused.Definition.Rules.Paused); Assert.Null(paused.Definition.Rules.ResumeAt);
+        var status = new StatusRead(new("ok"), new HostInfo("sample", ApiWire.Version, [], "ready", null, 0), host.Pairs.ToArray());
+        Assert.Equal(Massdex.SyncShark.Desktop.Services.TrayState.Paused, Massdex.SyncShark.Desktop.Services.TrayStateMapper.Map(status, false, [paused]));
+        Assert.False(row.IsSyncing); Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get("PairPausedTip"), row.SwitchTip);
+        await page.TogglePause.ExecuteAsync(row.Facts); page.Refresh();
+        Assert.False(host.Pairs.Single(p => p.Definition.Id == id).Definition.Rules.Paused); Assert.True(row.IsSyncing);
     }
 
     [Fact]
@@ -52,8 +77,68 @@ public sealed class PairsViewModelTests
         await page.Save.ExecuteAsync();
         var created = Assert.Single(host.Pairs).Definition;
         Assert.Equal(("Sample", AppContext.BaseDirectory, account), (created.Name, created.LocalRoot, created.ConnectionId)); Assert.StartsWith("/", created.RemoteRoot);
-        Assert.Equal(created.Id, page.Selected!.Definition.Id); Assert.False(page.AccountEditable);
+        Assert.Equal(created.Id, page.Selected!.Definition.Id); Assert.True(page.AccountEditable); // its first sync is still pending
         Assert.Equal(created.Id, Assert.Single(page.Pairs).Facts.Definition.Id);
+    }
+
+    [Fact]
+    public async Task A_new_pair_is_created_with_its_staged_ignore_rules_and_spends_its_choices()
+    {
+        var host = new ReleasedCommandHost([]); var dialogs = new RecordingDialogService { FolderToPick = AppContext.BaseDirectory }; var page = Page(host,dialogs);
+        await page.Add.ExecuteAsync(); await page.ConnectAccount.ExecuteAsync(); await page.BrowseLocal.ExecuteAsync();
+        using (var browser = page.Browser()!) page.ChooseRemote(browser, browser.Roots.Single());
+        page.Draft = "FileName:local.txt"; page.RuleInput = "FolderName:cache"; var choices = page.EditorChoices; var sends = host.Sends;
+        await page.Save.ExecuteAsync();
+        Assert.Equal(sends + 1, host.Sends); // the rules travel with pair.add, not as later updates
+        var created = Assert.Single(host.Pairs).Definition;
+        Assert.Equal(["FileName:local.txt","FolderName:cache"], created.Rules.Ignores.Select(IgnoreRule.Format).Order());
+        Assert.Same(choices, dialogs.Confirmations.Last().Choices); Assert.NotSame(choices, page.EditorChoices);
+        Assert.Equal(page.Draft.Split(';').Order(), created.Rules.Ignores.Select(IgnoreRule.Format).Order()); Assert.Empty(page.RuleInput);
+        Assert.True(await page.ResolveDraft());
+    }
+
+    [Fact]
+    public async Task Every_Save_entry_point_shares_one_create_and_Discard_waits_for_it()
+    {
+        var host = new ReleasedCommandHost([]); var dialogs = new RecordingDialogService { FolderToPick = AppContext.BaseDirectory, DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Save }; var page = Page(host,dialogs);
+        await page.Add.ExecuteAsync(); await page.ConnectAccount.ExecuteAsync(); await page.BrowseLocal.ExecuteAsync();
+        using (var browser = page.Browser()!) page.ChooseRemote(browser, browser.Roots.Single());
+        var hold = new TaskCompletionSource(); host.HoldReplies = hold.Task;
+        var navigation = page.ResolveDraft(); var toolbar = page.Save.ExecuteAsync(); await page.Discard.ExecuteAsync();
+        Assert.False(await page.ResolveDraft()); Assert.NotNull(page.Selected);
+        hold.SetResult(); host.HoldReplies = null; Assert.True(await navigation); await toolbar;
+        Assert.Equal(page.Selected!.Definition.Id, Assert.Single(host.Pairs).Definition.Id);
+    }
+
+    [Fact]
+    public async Task Renaming_a_new_pair_keeps_its_trees_and_keeps_it_visible_under_a_filter()
+    {
+        var host = new ReleasedCommandHost([]); var page = Page(host,new RecordingDialogService { FolderToPick = AppContext.BaseDirectory });
+        await page.Add.ExecuteAsync(); await page.ConnectAccount.ExecuteAsync(); await page.BrowseLocal.ExecuteAsync();
+        var local = page.LocalTree; page.Search = page.NameDraft;
+        await page.BeginRename.ExecuteAsync(page.Selected); page.NameDraft = "Elsewhere"; await page.Rename.ExecuteAsync();
+        Assert.Same(local, page.LocalTree); Assert.Equal("Elsewhere", page.Selected!.Definition.Name);
+        page.Refresh(); Assert.Contains(page.Pairs, r => r.Facts.Definition.Id.Length == 0);
+    }
+
+    [Fact]
+    public async Task Add_picks_a_connected_account_and_offers_only_connected_ones()
+    {
+        var host = ReleasedCommandHost.Sample(); var page = Page(host,new RecordingDialogService { FolderToPick = AppContext.BaseDirectory });
+        await page.Accounts.LoadAccounts(); var gone = host.Pairs.First().Definition.ConnectionId;
+        await host.Call("account.disconnect", new AccountId(gone)); await page.Accounts.LoadAccounts();
+        await page.Add.ExecuteAsync();
+        Assert.NotEqual(gone, page.Account); Assert.Contains(page.Account!, page.Accounts.Names.Keys); Assert.DoesNotContain(page.AccountOptions, o => o.Key == gone);
+    }
+
+    [Fact]
+    public async Task An_unsaved_Dropbox_tree_lists_files_while_the_picker_lists_folders()
+    {
+        var host = ReleasedCommandHost.Sample(); var page = Page(host,new RecordingDialogService { FolderToPick = AppContext.BaseDirectory });
+        await page.Add.ExecuteAsync(); await page.BrowseLocal.ExecuteAsync();
+        using (var browser = page.Browser()!) { var root = browser.Roots.Single(); await root.Load.ExecuteAsync(); Assert.All(root.Folders, f => Assert.False(f!.IsFile)); page.ChooseRemote(browser, root.Folders.First()!); }
+        var remote = Assert.Single(page.RemoteTree); await remote.Load.ExecuteAsync();
+        Assert.Contains(remote.Nodes, n => n?.IsFile == true);
     }
 
     [Fact]
@@ -80,10 +165,12 @@ public sealed class PairsViewModelTests
     {
         var host = ReleasedCommandHost.Sample(); var page = Page(host,new RecordingDialogService());
         var target = host.Pairs.Last(); page.SelectPair(expanded ? target.Definition.Id : host.Pairs.First().Definition.Id);
-        await page.BeginRename.ExecuteAsync(target); Assert.True(page.Renaming); Assert.Equal(target.Definition.Id, page.Selected!.Definition.Id);
+        var open = page.Selected!.Definition.Id;
+        await page.BeginRename.ExecuteAsync(target); Assert.True(page.Renaming); Assert.Equal(open, page.Selected!.Definition.Id); // a collapsed card stays collapsed
+        Assert.True(page.Pairs.Single(r => r.Facts.Definition.Id == target.Definition.Id).IsRenaming); Assert.Equal(target.Definition.Name, page.NameDraft);
         page.NameDraft = "Renamed in place"; await page.Rename.ExecuteAsync();
         Assert.False(page.Renaming); Assert.Equal("Renamed in place", host.Pairs.Single(p => p.Definition.Id == target.Definition.Id).Definition.Name);
-        Assert.Equal("Renamed in place", page.SelectedRow!.Facts.Definition.Name);
+        Assert.Equal("Renamed in place", page.Pairs.Single(r => r.Facts.Definition.Id == target.Definition.Id).Facts.Definition.Name); Assert.Equal(open, page.Selected!.Definition.Id);
     }
 
     [Theory, InlineData(true), InlineData(false)]

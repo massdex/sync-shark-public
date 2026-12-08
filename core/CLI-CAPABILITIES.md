@@ -30,8 +30,7 @@
 | `logs` | `logs --pair <id> --run <id> [--show-files]` | Read run logs, optionally including individual file operations. |
 | `accounts connect` | `accounts connect` | Connect a Dropbox account through browser sign-in. |
 | `accounts disconnect` | `accounts disconnect --account <id>` | Disconnect the account and pause affected pairs without deleting files. |
-| `pairs enable` | `pairs enable --pair <id>` | Enable the pair. |
-| `pairs disable` | `pairs disable --pair <id>` | Disable the pair. |
+| `pairs account` | `pairs account --pair <id> --account <id>` | Move a pair whose first sync has not completed to another account; its first sync starts over. |
 | `pairs root` | `pairs root --pair <id> --choice keep\|first-sync [--differs newest\|pc\|dropbox] [--one-side keep\|respect\|match]` | Accept the observed roots and choose how to resume. |
 | `retry` | `retry --pair <id> --rel <path>` | Retry the path. |
 | `ignore` | `ignore --pair <id> --rel <path>` | Hide the notice for the path. |

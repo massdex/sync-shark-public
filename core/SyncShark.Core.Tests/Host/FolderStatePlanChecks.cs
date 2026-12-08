@@ -9,7 +9,7 @@ internal static class FolderStatePlanChecks
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch.AddDays(100);
     private static readonly DateTimeOffset Earlier = Now.AddDays(-1);
-    private static PairDef Pair(params Exclusion[] rules) => new("p", "Pair A", true, @"C:\Pair", "/Pair", "dropbox", "account", new(rules, []), null, null);
+    private static PairDef Pair(params Exclusion[] rules) => new("p", "Pair A", @"C:\Pair", "/Pair", "dropbox", "account", new(rules, []), null, null);
     private static ItemRow Root(string path, bool pc, bool dropbox) => new(PathNames.Key(path), path, pc ? "x" : null, dropbox ? "x" : null,
         pc ? new LocalFacts(true, 42, 0, 0) : null, dropbox ? new RemoteFacts(true, "id:dbx", null, null, 0, 0) : null, null, 0, null);
     private static (PairRules Rules, IReadOnlyList<RangeEffect> Effects, FolderStateOutcome Row) Plan(PairDef pair, ItemRow? root, string path, string? state,

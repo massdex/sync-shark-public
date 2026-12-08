@@ -30,7 +30,7 @@ public sealed partial class HomeViewModel
         var instance=status.Host?.Instance;
         if(legacy!=instance) legacy=null;
         (string Instance,string Pair,string Log)? next=shownHome && !starting && status.Reply.IsOk() && status.Host is {State:HostInfo.Ready,Version:ApiWire.Version}
-            && Selected is {Running:true,CurrentLog:{} log,Definition.Enabled:true,Definition.Rules.Paused:false,Definition.LastError:null,ProblemText:null} p
+            && Selected is {Running:true,CurrentLog:{} log,Definition.Rules.Paused:false,Definition.LastError:null,ProblemText:null} p
             && instance!=null && p.Phase!="DiskFull" ? (instance,p.Definition.Id,log) : null;
         if(next!=target) { target=next; requestedRecovery=false; session?.Cancel(); Card=null; displayedKind=null;
             if(next!=null && Selected?.Activity is {} seed) {
@@ -45,7 +45,7 @@ public sealed partial class HomeViewModel
         bool Display(PairInfo? row) {
             if(owner.IsCancellationRequested || target!=key || Selected is not {} selected) return false;
             if(row==null) { Card=null; return true; }
-            if(row.Definition.Id!=key.Pair || !row.Running || (row.CurrentLog!=key.Log && !(row.CurrentLog==null && row.Activity==null)) || !row.Definition.Enabled || row.Definition.Rules.Paused || row.Definition.LastError!=null || row.Phase=="DiskFull") {
+            if(row.Definition.Id!=key.Pair || !row.Running || (row.CurrentLog!=key.Log && !(row.CurrentLog==null && row.Activity==null)) || row.Definition.Rules.Paused || row.Definition.LastError!=null || row.Phase=="DiskFull") {
                 Card=null; stale=true; return false;
             }
             if(row.Activity==null) { legacy=key.Instance; Card=null; return false; }

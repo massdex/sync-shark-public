@@ -119,7 +119,8 @@ public sealed partial class XamlSmokeTests
             var sections=tabs.Items.Cast<TabItem>().ToArray();
             Assert.Equal(new[]{"FolderTab","PairStorage","Exclusions","SettingsPage"}.Select(DesktopText.Get),sections.Select(t=>t.Header));
             tabs.SelectedItem=sections[^1]; window.UpdateLayout();
-            var combo=Assert.Single(FindVisualChildren<ComboBox>(tabs),c=>c.IsVisible);
+            var combo=Assert.Single(FindVisualChildren<ComboBox>(tabs),c=>c.IsVisible && System.Windows.Automation.AutomationProperties.GetName(c)==DesktopText.Get("ExplorerIcon"));
+            Assert.True(combo.IsEnabled); // a saved pair's Explorer icon can be changed
             var editor=page.ExplorerIcon; bool old=editor.Value;
             Capture((FrameworkElement)window.Content,$"PairSettings-{theme}");
             host.Commands.StartupRefusal="The host is unavailable."; combo.SelectedValue=!old;

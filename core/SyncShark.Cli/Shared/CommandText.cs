@@ -7,7 +7,7 @@ public sealed class CommandText
         "cancelled" => Text.Get(TextKey.ResultPairNotRemoved,(TextArg.Pair,id),(TextArg.Reason,OptionKeys.CancelValue)),
         "removed" => Text.Get(TextKey.ResultPairRemoved,(TextArg.Pair,id)),
         "forgotten" => Text.Get(TextKey.HumanResultForgotten), _ => throw new System.Text.Json.JsonException() };
-    public static string Pair(PairDef pair) => Text.Get(pair.Enabled ? TextKey.ResultPairLine : TextKey.ResultPairLineOff,
+    public static string Pair(PairDef pair) => Text.Get(pair.Rules.Paused ? TextKey.ResultPairLinePaused : TextKey.ResultPairLine,
         (TextArg.Pair, pair.Id), (TextArg.Name, pair.Name), (TextArg.LocalRoot, pair.LocalRoot), (TextArg.DropboxRoot, pair.RemoteRoot),
         (TextArg.Account, pair.ConnectionId), (TextArg.FirstRun, string.Join(' ', pair.Rules.FirstSyncs.Where(r => r.Path.Length == 0).Select(r => r.Differs + " " + r.OneSide))));
     public static string Excluded(Exclusion rule) => Text.Get(TextKey.ResultStatusExclusion,

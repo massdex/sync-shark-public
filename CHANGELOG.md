@@ -31,6 +31,10 @@ actually landed.
 
 ### Changed
 
+- A pair has one switch that stops it: Pause. The pair card's switch pauses and resumes the pair like Home, the tray and the pair menu, and shows a tooltip instead of a "Live Sync" label. A pair that was switched off becomes paused; `pairs enable` and `pairs disable` are replaced by `pause` and `resume --pair`.
+- A saved pair can move to another account until its first sync completes (Desktop account picker, `pairs account`); its first sync then starts over.
+- The pair editor shows the account as the compact account picker beside the Dropbox folder, and the first-sync choices as rows in the pair's Settings tab.
+
 - Dropbox sign-in can use platform-provided protected storage and authorization, including token exchange. Windows still uses Credential Manager and the registered loopback return.
 - Exclusion rules no longer have a side. Each folder has one state, so the same folder can no longer be stored twice. Existing rules become Not synced when the store is upgraded, and their saved sync records are cleared so that nothing stale can delete a file.
 - The CLI uses `pairs exclude --keep both|pc|dropbox` and `pairs include --differs ... --one-side ...` instead of `--side`. `pairs add` and `pairs root` take `--one-side`.
@@ -55,6 +59,12 @@ actually landed.
 - Upgrades close Desktop and the host, replace the program in the same app folder, and migrate existing startup entries. A successful retry restarts a host stopped by the failed upgrade.
 
 ### Fixed
+
+- A new pair is created with the ignore rules entered before Save, so its first run never syncs files they exclude.
+- Saving a new pair from the toolbar and from the leave-card prompt creates it once, and Discard waits for the save.
+- A saved pair's Explorer icon setting can be changed again.
+- Before Save, a new pair's Dropbox tree lists files as well as folders, and Add picks a connected account.
+- Renaming a pair from its card header no longer opens its editor, and a new pair keeps its folder trees and stays listed while a search is active.
 
 - A folder removal finished at the next start no longer counts an item it could not read, or a missing PC folder root, as already removed; the item stays and the removal reports it.
 - Sync Shark moves its own unfinished download files left by a crash to the Recycle Bin when a pair starts.

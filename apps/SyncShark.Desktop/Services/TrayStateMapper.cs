@@ -23,8 +23,8 @@ public static class TrayStateMapper
         var pairs = scope ?? status.Pairs;
         if (pairs.Any(p => p.Notices > 0 || p.ProblemText != null || p.Definition.LastError != null))
             return TrayState.NeedsAttention;
-        if (pairs.All(p => !p.Definition.Enabled)) return TrayState.Off;
-        if (pairs.All(p => !p.Definition.Enabled || p.Definition.Rules.Paused)) return TrayState.Paused;
+        if (pairs.Count == 0) return TrayState.Off;
+        if (pairs.All(p => p.Definition.Rules.Paused)) return TrayState.Paused;
         if (pairs.Any(p => p.Running && (p.Phase == "DiskFull" || p.Activity != null && ActivityState(p.Activity.Kind) == TrayState.Waiting))) return TrayState.Waiting;
         if (pairs.Any(p => p.Running && (p.Activity is {} a ? ActivityState(a.Kind) == TrayState.Working : p.Phase is not (null or "Idle")))) return TrayState.Working;
         if (pairs.Any(p => p.Running && p.Activity?.Kind == K.Starting)) return TrayState.Starting;

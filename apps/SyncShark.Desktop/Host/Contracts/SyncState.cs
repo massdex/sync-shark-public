@@ -12,9 +12,6 @@ public enum SyncState
     /// <summary>The pair or all pairs are paused.</summary>
     Paused,
 
-    /// <summary>The pair is switched off.</summary>
-    Off,
-
     /// <summary>The host reports a notice or failure needing attention.</summary>
     NeedsAttention,
 }

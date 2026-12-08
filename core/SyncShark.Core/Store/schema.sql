@@ -7,7 +7,6 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE pair (
   id                  TEXT    PRIMARY KEY,                      -- opaque, assigned at pair add
   name                TEXT    NOT NULL,
-  enabled             INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
   local_root          TEXT    NOT NULL,                         -- absolute PC folder
   remote_root         TEXT    NOT NULL,                         -- provider path, '' = account root
   provider            TEXT    NOT NULL,                         -- 'dropbox'
@@ -93,4 +92,4 @@ CREATE VIEW notice AS
 -- and a settling range deletes the names it owns, then runs DROP TABLE first_sync_deleted
 -- when no pair has a pending first sync (rules_json $.firstSyncs).
 
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;

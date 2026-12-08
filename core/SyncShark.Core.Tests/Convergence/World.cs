@@ -557,7 +557,7 @@ public sealed class World(WorldKind kind, int seed)
             {
                 await StopPair(p.Def.Id);
                 var ids = await SyncShark.Host.Host.ReadRootsAsync(new SyncShark.Core.Act.LocalWrites(), p.Def.LocalRoot, p.Def.RemoteRoot, p.Account, ct);
-                await db.Pairs.AcceptRootsAsync(p.Def.Id, ids, x.Operation == StimulusKind.AcceptRootsKeep ? null : new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes), ct);
+                await db.Pairs.AcceptRootsAsync(p.Def.Id, p.Def.ConnectionId, ids, x.Operation == StimulusKind.AcceptRootsKeep ? null : new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes), ct);
                 RestartLoop(p, (await db.Pairs.ListAsync(ct)).Single(d => d.Id == p.Def.Id));
                 if (x.Operation == StimulusKind.AcceptRootsKeep)
                     pairs[p.Def.Id].Loop.RequestRepair();
@@ -669,7 +669,7 @@ public sealed class World(WorldKind kind, int seed)
             foreach (var (path, record) in start.Deletions)
                 account.SeedDeletion(PathNames.RootedDropboxPath(remote, path), record);
             var roots = await SyncShark.Host.Host.ReadRootsAsync(new SyncShark.Core.Act.LocalWrites(), pc.At(root), remote, account, ct);
-            var def = new PairDef(start.Pair, start.Pair, true, pc.At(root), remote, account.Provider, start.Pair, (start.Rules ?? new([], [])) is var r && start.FirstSyncDone ? r : r with { FirstSyncs = [new("", start.Policy, OneSidePolicy.RespectDeletes)] }, roots, null);
+            var def = new PairDef(start.Pair, start.Pair, pc.At(root), remote, account.Provider, start.Pair, (start.Rules ?? new([], [])) is var r && start.FirstSyncDone ? r : r with { FirstSyncs = [new("", start.Policy, OneSidePolicy.RespectDeletes)] }, roots, null);
             await db.Pairs.AddAsync(def, ct);
             if (start.BaseRows is { } rows)
                 foreach (var (path, basis) in rows)

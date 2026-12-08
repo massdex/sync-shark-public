@@ -27,6 +27,7 @@ public sealed partial class PairsViewModel : ViewModelBase
     public PairsViewModel(IStructuredHost host, IDialogService dialogs, IExternalActions external, Connections.ConnectionsViewModel accounts)
     {
         this.host = host; this.dialogs = dialogs; Accounts = accounts;
+        accounts.PropertyChanged += (_, e) => { if (e.PropertyName is nameof(accounts.Options) or nameof(accounts.Names)) OnPropertyChanged(nameof(AccountOptions)); };
         ExplorerIcon = new(host);
         chooseStorage = Bind(async value => {
             if (Selected is not {} p || value is not bool choice) return;
@@ -38,20 +39,22 @@ public sealed partial class PairsViewModel : ViewModelBase
             } finally { OnPropertyChanged(nameof(NewFilesOnlineOnly)); }
         }, value => Selected != null && value is bool);
         chooseStorage.CanExecuteChanged += (_, _) => OnPropertyChanged(nameof(CanChooseStorage));
-        BeginRename = Bind(async target => { if (target is PairInfo p && await SelectAsync(p)) Renaming = true; }, target => target is PairInfo);
-        CancelRename = Command(() => { pendingName = null; Renaming = false; OnPropertyChanged(nameof(NameDraft)); });
+        // Renaming edits the card's header only; it neither opens that card's editor nor touches another card's draft.
+        BeginRename = Bind(target => { if (target is PairInfo p && Pairs.FirstOrDefault(r => r.Facts.Definition.Id == p.Definition.Id) is {} row) RenameRow(row); return Task.CompletedTask; }, target => target is PairInfo);
+        CancelRename = Command(() => { pendingName = null; RenameRow(null); OnPropertyChanged(nameof(NameDraft)); });
         Rename = Command(async () => {
-            if (Selected is not {} p) return;
+            if ((renaming?.Facts ?? Selected) is not {} p) return;
             var name = NameDraft;
             // A new pair keeps its name until Save creates it; an empty or unchanged name reverts.
             if (Unsaved(p.Definition) && !string.IsNullOrWhiteSpace(name)) Define(p.Definition with {Name=name});
             if (Unsaved(p.Definition) || string.IsNullOrWhiteSpace(name) || name == p.Definition.Name) { await CancelRename.ExecuteAsync(); return; }
             var result = await host.Call("pair.update",new PairUpdate(p.Definition.Id,Name:name));
             Output = HostOutcomeText.ForPair(p.Definition.Name,result);
-            if (result.IsOk() && Selected is {} current && current.Definition.Id == p.Definition.Id && HostOutcomeText.Data<PairDef>(result) is {} saved) {
-                selected = current with { Definition = saved };
-                if (pendingName == name) { pendingName = null; Renaming=false; }
-                if(SelectedRow is {} row) row.Facts=selected; OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(NameDraft));
+            if (result.IsOk() && HostOutcomeText.Data<PairDef>(result) is {} saved) {
+                if (Pairs.FirstOrDefault(r => r.Facts.Definition.Id == saved.Id) is {} row) row.Facts = row.Facts with { Definition = saved };
+                if (Selected is {} current && current.Definition.Id == saved.Id) { selected = current with { Definition = saved }; OnPropertyChanged(nameof(Selected)); }
+                if (pendingName == name) { pendingName = null; RenameRow(null); }
+                OnPropertyChanged(nameof(NameDraft));
             }
         });
         Add = Bind(async source => {
@@ -82,8 +85,8 @@ public sealed partial class PairsViewModel : ViewModelBase
             ClearError();
         });
         AddRule = Command(()=>{ var rules=IgnoreRule.Normalize(IgnoreRule.ParseForEdit(Draft).Concat(IgnoreRule.Parse(RuleInput)).ToArray()); Draft=string.Join(';',rules.Select(IgnoreRule.Format)); RuleInput=""; ClearError(); });
-        Save=Command(()=>SaveDraft()); Discard=Command(()=>{ if(Selected is {} p && Unsaved(p.Definition)) { Open(null); return; } ClearFolderDraft(); Draft=baseline; RuleInput=""; pendingName=null; Renaming=false; OnPropertyChanged(nameof(NameDraft)); });
-        Live=Bind(async target=>{ if((target as PairInfo??Selected) is {} p && await SelectAsync(p)) Output=HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.update",new PairUpdate(p.Definition.Id,!p.Definition.Enabled))); },_=>true);
+        Save=Command(()=>SaveOnce()); Discard=Command(()=>{ if(saving!=null) return; if(Selected is {} p && Unsaved(p.Definition)) { Open(null); return; } ClearFolderDraft(); Draft=baseline; RuleInput=""; pendingName=null; RenameRow(null); OnPropertyChanged(nameof(NameDraft)); });
+        TogglePause=Bind(async target=>{ if((target as PairInfo??Selected) is {} p && await SelectAsync(p)) await PausePair(p,!p.Definition.Rules.Paused); },_=>true);
         Sync=Bind(async target=>{ if((target as PairInfo??Selected) is {} p && await ResolveDraft()) Output=await SyncAllCoordinator.Repair(host,p.Definition.Id,p.Definition.Name); },_=>true);
         Pause=Bind(value=>value is ValueTuple<PairInfo,string?> item ? PausePair(item.Item1,true,item.Item2) : PausePair(Selected,true),_=>true);
         Resume=Bind(value=>PausePair(value as PairInfo??Selected,false),_=>true);
@@ -91,7 +94,7 @@ public sealed partial class PairsViewModel : ViewModelBase
         CopyLocal = Command(value => { if ((value as PairInfo??Selected) is {} p) external.CopyText(p.Definition.LocalRoot); });
         OpenRemote = Command(value => { if ((value as PairInfo??Selected) is {} p) external.OpenDropboxFolder(DropboxFolderLink.Build(p.Definition.RemoteRoot)); });
         CopyRemote = Command(value => { if ((value as PairInfo??Selected) is {} p) external.CopyText(DropboxFolderLink.Build(p.Definition.RemoteRoot)); });
-        SyncAll = Command(async () => { if (await ResolveDraft()) Output = await Massdex.SyncShark.Desktop.ViewModels.SyncAll.SyncAllCoordinator.RepairEnabledPairs(host); });
+        SyncAll = Command(async () => { if (await ResolveDraft()) Output = await Massdex.SyncShark.Desktop.ViewModels.SyncAll.SyncAllCoordinator.RepairSyncingPairs(host); });
         ClearFilters = Command(() => Search = ""); Refresh(); SelectedRow = Pairs.FirstOrDefault();
     }
     /// <summary>Filters the displayed pairs by name without changing configuration.</summary>
@@ -100,8 +103,14 @@ public sealed partial class PairsViewModel : ViewModelBase
         get => search;
         set => _ = Filter(value);
     }
-    public bool Renaming { get => renaming; set => SetProperty(ref renaming, value); }
-    private bool renaming;
+    /// <summary>Whether a card's name box is open.</summary>
+    public bool Renaming => renaming != null;
+    private PairRow? renaming;
+    private void RenameRow(PairRow? row) {
+        if (renaming != null) renaming.IsRenaming = false;
+        renaming = row; if (row != null) { pendingName = null; row.IsRenaming = true; }
+        OnPropertyChanged(nameof(Renaming)); OnPropertyChanged(nameof(NameDraft));
+    }
     public FolderNode[] LocalTree { get; private set; } = [];
     public FolderNode[] RemoteTree { get; private set; } = [];
     private void LoadTrees(PairInfo? pair) {
@@ -128,7 +137,7 @@ public sealed partial class PairsViewModel : ViewModelBase
         ClearFolderDraft(); pendingName=null; RuleInput=""; PathText="";
         selected=next;
         if (SelectedRow is {} row && selected is {} latest && SamePair(row.Facts,latest)) selected=row.Facts;
-        LoadDraft(selected); LoadTrees(selected); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); Renaming=false;
+        LoadDraft(selected); LoadTrees(selected); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); RenameRow(null);
         if(selected!=null&&!selected.Definition.Name.Contains(Search,StringComparison.CurrentCultureIgnoreCase)) Search="";
         else Refresh();
         NotifySelection();
@@ -152,7 +161,7 @@ public sealed partial class PairsViewModel : ViewModelBase
     /// <summary>Editable ignore rules that have not necessarily been saved.</summary>
     public string Draft { get => draft; set { if(SetProperty(ref draft,value)) OnPropertyChanged(nameof(IgnoreRows)); } }
     /// <summary>The proposed display name; editing it does not change the pair until Rename.</summary>
-    public string NameDraft { get => pendingName ?? Selected?.Definition.Name ?? ""; set => SetProperty(ref pendingName,value); }
+    public string NameDraft { get => pendingName ?? (renaming?.Facts ?? Selected)?.Definition.Name ?? ""; set => SetProperty(ref pendingName,value); }
     /// <summary>Updates the selected pair’s name independently of the ignore rules draft.</summary>
     public AsyncRelayCommand Rename {get;}
     /// <summary>Opens the given pair and turns its header name into a text box.</summary>
@@ -197,7 +206,7 @@ public sealed partial class PairsViewModel : ViewModelBase
     /// <summary>Requests a terminal Repair for the selected pair.</summary>
     public AsyncRelayCommand Sync {get;}
     /// <summary>Changes the persistent live-sync setting for the selected pair.</summary>
-    public AsyncRelayCommand Live {get;}
+    public AsyncRelayCommand TogglePause {get;}
     /// <summary>Requests a pause for the selected pair.</summary>
     public AsyncRelayCommand Pause {get;}
     /// <summary>Requests resumption for the selected pair.</summary>
@@ -210,7 +219,7 @@ public sealed partial class PairsViewModel : ViewModelBase
     public AsyncRelayCommand OpenRemote {get;}
     /// <summary>Copies a Dropbox web link for the selected folder.</summary>
     public AsyncRelayCommand CopyRemote {get;}
-    /// <summary>Runs Repair for enabled pairs after resolving pending edits.</summary>
+    /// <summary>Runs Repair for pairs that are not paused after resolving pending edits.</summary>
     public AsyncRelayCommand SyncAll { get; }
     public bool FilterActive => Search.Length!=0;
     /// <summary>Clears the name filter without changing pair configuration.</summary>
@@ -218,14 +227,22 @@ public sealed partial class PairsViewModel : ViewModelBase
     /// <summary>Resolves pending ignore edits and reports whether the requested navigation may proceed.</summary>
     public async Task<bool> ResolveDraft()
     {
-        if (Save.IsExecuting) return false; // a save in flight (a create is never resent) keeps the editor open
+        if (saving != null) return false; // a save in flight (a create is never resent) keeps the editor open
         // An unsaved pair is itself a pending edit.
         if (Selected?.Definition is not {Id.Length: 0} && folderDraft.Count==0 && string.IsNullOrWhiteSpace(RuleInput) && Draft == baseline && (pendingName == null || pendingName == Selected?.Definition.Name)) return true;
         var answer = dialogs.ResolveDraft();
-        if (answer == DraftChoice.Save) return await SaveDraft();
+        if (answer == DraftChoice.Save) return await SaveOnce();
         if (answer == DraftChoice.Cancel) return false;
         Discard.Execute(null); return true;
     }
+    // Every Save entry point shares the one save in flight until the host answers.
+    private Task<bool>? saving;
+    private Task<bool> SaveOnce() {
+        if (saving != null) return saving;
+        var run = Saving(); if (!run.IsCompleted) saving = run; // a save that finished at once has nothing left to share
+        return run;
+    }
+    private async Task<bool> Saving() { try { return await SaveDraft(); } finally { saving = null; } }
     private async Task<bool> SaveDraft() {
         if(Selected is not {} p) return false;
         if (Unsaved(p.Definition)) { if (!await Create(p)) return false; p=Selected!; }
@@ -254,6 +271,7 @@ public sealed partial class PairsViewModel : ViewModelBase
         if(!Confirm(p,label,choices)) return;
         var reply=choices==null ? await host.Call("pair.acceptRoots",new AcceptRoots(p.Definition.Id,choice)) : await host.Call("pair.acceptRoots",new AcceptRoots(p.Definition.Id,choice,choices.DiffersValue,choices.OneSide.Value));
         Output=HostOutcomeText.ForPair(p.Definition.Name,reply);
+        if(ReferenceEquals(choices,restartChoices)) { restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); }
     }
     private void PickItem(Func<string?,string?> pick, bool browse=false) {
         if (Selected is not {} p || pick(p.Definition.LocalRoot) is not {} path || Selected?.Definition.Id!=p.Definition.Id) return;
@@ -299,7 +317,7 @@ public sealed partial class PairsViewModel : ViewModelBase
             selected=next;
             foreach(var root in LocalTree.Concat(RemoteTree)) root.NotifyState();
         }
-        var visible=rows.Where(p=>p.Definition.Name.Contains(Search,StringComparison.CurrentCultureIgnoreCase)).ToArray();
+        var visible=rows.Where(p=>p.Definition.Id==selected?.Definition.Id || p.Definition.Name.Contains(Search,StringComparison.CurrentCultureIgnoreCase)).ToArray();
         var byId=Pairs.ToDictionary(r=>r.Facts.Definition.Id);
         for(int i=0;i<visible.Length;i++) {
             var facts=visible[i];
@@ -312,7 +330,7 @@ public sealed partial class PairsViewModel : ViewModelBase
         while(Pairs.Count>visible.Length) Pairs.RemoveAt(Pairs.Count-1);
         if (changed) NotifySelection();
     }
-    private void NotifySelection() { ExplorerIcon.Select(selected); _=LoadExclusions(); OnPropertyChanged(nameof(SelectedRow)); OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(CanPause)); OnPropertyChanged(nameof(NewFilesOnlineOnly)); OnPropertyChanged(nameof(NameDraft)); OnPropertyChanged(nameof(ExcludedPaths)); OnPropertyChanged(nameof(Account)); OnPropertyChanged(nameof(AccountEditable)); }
+    private void NotifySelection() { ExplorerIcon.Select(selected); _=LoadExclusions(); OnPropertyChanged(nameof(SelectedRow)); OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(CanPause)); OnPropertyChanged(nameof(NewFilesOnlineOnly)); OnPropertyChanged(nameof(NameDraft)); OnPropertyChanged(nameof(ExcludedPaths)); OnPropertyChanged(nameof(Account)); OnPropertyChanged(nameof(AccountEditable)); OnPropertyChanged(nameof(AccountTip)); OnPropertyChanged(nameof(AccountOptions)); }
     private static bool SamePair(PairInfo a,PairInfo b) {
         if (a == b) return true;
         var x=a.Definition.Rules; var y=b.Definition.Rules;

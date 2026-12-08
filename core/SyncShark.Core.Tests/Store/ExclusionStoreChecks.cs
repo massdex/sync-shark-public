@@ -36,17 +36,18 @@ internal static class ExclusionStoreChecks
     {
         await using (var db = await Db.OpenAsync(path, default))
         {
-            await db.Pairs.AddAsync(new("old", "Pair A", true, root, "", "dropbox", "account", new([], []), null, null), default);
-            await db.Pairs.AddAsync(new("done", "Pair B", true, root, "", "dropbox", "account", new([], []), null, null), default);
+            await db.Pairs.AddAsync(new("old", "Pair A", root, "", "dropbox", "account", new([], []), null, null), default);
+            await db.Pairs.AddAsync(new("done", "Pair B", root, "", "dropbox", "account", new([], []), null, null), default);
             await Synced(db, "old", "Docs", true); await Synced(db, "old", "Docs/a.txt", false); await Synced(db, "old", "keep.txt", false);
-            Raw(db, "ALTER TABLE pair ADD COLUMN first_sync_policy TEXT NOT NULL DEFAULT 'NewestWins'; ALTER TABLE pair ADD COLUMN first_sync_done INTEGER NOT NULL DEFAULT 0 CHECK (first_sync_done IN (0, 1));" +
+            Raw(db, "ALTER TABLE pair ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)); ALTER TABLE pair ADD COLUMN first_sync_policy TEXT NOT NULL DEFAULT 'NewestWins'; ALTER TABLE pair ADD COLUMN first_sync_done INTEGER NOT NULL DEFAULT 0 CHECK (first_sync_done IN (0, 1));" +
                 "UPDATE pair SET first_sync_policy='LocalWins', first_sync_done=0, rules_json='{\"exclusions\":[{\"side\":0,\"path\":\"Docs\"},{\"side\":1,\"path\":\"docs\"},{\"side\":1,\"path\":\"Other\"}],\"ignores\":[]}' WHERE id='old';" +
-                "UPDATE pair SET first_sync_done=1 WHERE id='done'; PRAGMA user_version=2;");
+                "UPDATE pair SET first_sync_done=1, enabled=0, rules_json='{\"exclusions\":[],\"ignores\":[],\"resumeAt\":\"2030-01-01T00:00:00+00:00\"}' WHERE id='done'; PRAGMA user_version=2;");
         }
         await using (var db = await Db.OpenAsync(path, default))
         {
             using var c = db.Connect();
-            Check.Require((long)c.Scalar(SqlKey.Version)! == 3, "Upgrade did not reach version 3");
+            Check.Require((long)c.Scalar(SqlKey.Version)! == 4, "Upgrade did not reach version 4");
+            using (var cmd = c.Connection.CreateCommand()) { cmd.CommandText = "SELECT count(*) FROM pragma_table_info('pair') WHERE name='enabled'"; Check.Require((long)cmd.ExecuteScalar()! == 0, "The switched-off column was not dropped"); }
             using (var cmd = c.Connection.CreateCommand()) { cmd.CommandText = "SELECT count(*) FROM pragma_table_info('pair') WHERE name LIKE 'first_sync%'"; Check.Require((long)cmd.ExecuteScalar()! == 0, "First-sync columns were not dropped"); }
             var old = db.Pairs.Find("old")!; var done = db.Pairs.Find("done")!;
             Check.Require(old.Rules.Exclusions.Select(e => (e.Path, e.Kept)).SequenceEqual([("Docs", Kept.Both), ("Other", Kept.Both)]) && old.Rules.Exclusions.All(e => e.Since != null),
@@ -55,6 +56,7 @@ internal static class ExclusionStoreChecks
                 "A pending first sync continues as the whole-pair range with Respect deletes");
             Check.Require(db.Pairs.Find("old", PathNames.Key("docs"))!.Base == null && db.Pairs.Find("old", PathNames.Key("docs/a.txt"))!.Base == null && db.Pairs.Find("old", PathNames.Key("keep.txt"))!.Base != null,
                 "The upgrade clears baselines only under migrated exclusions");
+            Check.Require(!old.Rules.Paused && done.Rules is { Paused: true, ResumeAt: null }, "A switched-off pair must become paused with no resume time");
         }
     }
 
@@ -63,7 +65,7 @@ internal static class ExclusionStoreChecks
         var since = DateTimeOffset.UnixEpoch.AddDays(10);
         FirstSyncRange parent = new("A", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes, since), child = new("A/B", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes, since);
         await using var db = await Db.OpenAsync(path, default);
-        await db.Pairs.AddAsync(new("p", "Pair A", true, root, "", "dropbox", "account", new([new("D", Kept.Remote), new("N", Kept.Both, since)], [], FirstSyncs: [parent, child]), null, null), default);
+        await db.Pairs.AddAsync(new("p", "Pair A", root, "", "dropbox", "account", new([new("D", Kept.Remote), new("N", Kept.Both, since)], [], FirstSyncs: [parent, child]), null, null), default);
         async Task Stage(string range, params string[] names)
         {
             await db.Pairs.BeginFirstSyncAsync("p", range, default);
@@ -110,7 +112,7 @@ internal static class ExclusionStoreChecks
     private static async Task FrozenAndMoves(string path, string root)
     {
         await using var db = await Db.OpenAsync(path, default);
-        await db.Pairs.AddAsync(new("f", "Pair A", true, root, "", "dropbox", "account", new([], []), null, null), default);
+        await db.Pairs.AddAsync(new("f", "Pair A", root, "", "dropbox", "account", new([], []), null, null), default);
         await db.Observed.ApplyLocalAsync("f", [new("R", Folder), new("R/x.txt", File)], null, default);
         await db.Observed.ApplyRemoteAsync("f", [new("R", CloudFolder), new("R/x.txt", CloudFile)], null, default);
         var inFlight = db.Pairs.Find("f", PathNames.Key("R/x.txt"))!;

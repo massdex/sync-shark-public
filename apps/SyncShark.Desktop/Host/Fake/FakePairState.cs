@@ -39,7 +39,7 @@ internal sealed class FakePairState
 
     internal FirstSyncRule FirstSyncRule { get; }
 
-    internal bool IsOn { get; set; } = true;
+    internal bool Paused { get; set; }
 
     internal SyncState State { get; set; }
 

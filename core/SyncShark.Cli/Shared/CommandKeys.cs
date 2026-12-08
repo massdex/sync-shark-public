@@ -31,8 +31,7 @@ public static class CommandKeys
     public const string Logs = nameof(Logs);
     public const string AccountsConnect = nameof(AccountsConnect);
     public const string AccountsDisconnect = nameof(AccountsDisconnect);
-    public const string PairsEnable = nameof(PairsEnable);
-    public const string PairsDisable = nameof(PairsDisable);
+    public const string PairsAccount = nameof(PairsAccount);
     public const string PairsRoot = nameof(PairsRoot);
     public const string Retry = nameof(Retry);
     public const string Ignore = nameof(Ignore);

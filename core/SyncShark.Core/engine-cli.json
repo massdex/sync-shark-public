@@ -19,7 +19,7 @@
     {"key": "HostStop", "method": "host.stop", "kind": "act", "cli": ["HostStop"]},
     {"key": "PairGet", "method": "pair.get", "kind": "read", "cli": ["PairsExclusions", "IgnoresList"]},
     {"key": "PairSetPaused", "method": "pair.setPaused", "kind": "act", "cli": ["Pause", "Resume"]},
-    {"key": "PairUpdate", "method": "pair.update", "kind": "act", "cli": ["PairsEnable", "PairsDisable", "IgnoresSet", "PairsNewFiles", "PairsExplorerIcon", "PairsRename"]},
+    {"key": "PairUpdate", "method": "pair.update", "kind": "act", "cli": ["PairsAccount", "IgnoresSet", "PairsNewFiles", "PairsExplorerIcon", "PairsRename"]},
     {"key": "PairSetExclusion", "method": "pair.setExclusion", "kind": "act", "cli": ["PairsInclude", "PairsExclude"]},
     {"key": "PairAcceptRoots", "method": "pair.acceptRoots", "kind": "act", "cli": ["PairsRoot"]},
     {"key": "ItemRetry", "method": "item.retry", "kind": "act", "cli": ["Retry"]},
@@ -292,21 +292,13 @@
       ]
     },
     {
-      "command": "pairs enable",
-      "usage": "pairs enable --pair <id>",
-      "effect": "Enable the pair.",
-      "key": "PairsEnable",
+      "command": "pairs account",
+      "usage": "pairs account --pair <id> --account <id>",
+      "effect": "Move a pair whose first sync has not completed to another account; its first sync starts over.",
+      "key": "PairsAccount",
       "options": [
-        "Pair"
-      ]
-    },
-    {
-      "command": "pairs disable",
-      "usage": "pairs disable --pair <id>",
-      "effect": "Disable the pair.",
-      "key": "PairsDisable",
-      "options": [
-        "Pair"
+        "Pair",
+        "Account"
       ]
     },
     {

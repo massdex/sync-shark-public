@@ -50,7 +50,7 @@ public sealed class Db : IAsyncDisposable
             cmd.ExecuteNonQuery();
             tx.Commit();
         }
-        else if (version is 1 or 2)
+        else if (version is 1 or 2 or 3)
         {
             using var tx = c.Connection.BeginTransaction();
             c.Transaction = tx;
@@ -61,11 +61,17 @@ public sealed class Db : IAsyncDisposable
                 c.Exec(SqlKey.UpgradeLocalCloud);
                 version = 2;
             }
-            if (version == 2) StoreUpgrade.ToVersion3(c, clock.GetUtcNow());
+            if (version == 2)
+            {
+                StoreUpgrade.ToVersion3(c, clock.GetUtcNow());
+                version = 3;
+            }
+            // A pair once switched off is paused: one flag stops a pair.
+            if (version == 3) c.Exec(SqlKey.PauseDisabledPairs);
             tx.Commit();
             c.Transaction = null;
         }
-        else if (version != 3)
+        else if (version != 4)
             throw new InvalidDataException(Text.Get(TextKey.UnsupportedStoreVersion, (TextArg.Value, version.ToString())));
         c.Exec(SqlKey.OnlineOnlyIndex);
         return Task.FromResult(db);

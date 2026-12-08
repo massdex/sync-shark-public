@@ -56,7 +56,7 @@ internal static class HostChecks
     {
         await Rename();
         if (PlaceholdersChecks.RegistrationAvailable(Path.GetTempPath(), nameof(HostChecks))) {
-            await DisabledRegistration();
+            await PausedRegistration();
             await RemovalAndList();
             await Topology();
             await KeepDuringTurn();
@@ -70,8 +70,8 @@ internal static class HostChecks
         var logs = Path.Combine(f.Folder.FullName, ResourceNames.LogsFolder);
         string[] Runs(string id) => Directory.GetFiles(logs, id + ResourceNames.LogNameSeparator + ResourceNames.LogPattern);
         var runA = Runs(a.Id).Single(); await f.Call(0,"resume","--pair",b.Id);
-        await f.Call(0,"pairs","disable","--pair",b.Id); await f.Call(0,"pairs","enable","--pair",b.Id);
-        Check.Require(Runs(a.Id).SequenceEqual([runA]) && Runs(b.Id).Length == 3, "Pair enable restarted an unrelated loop");
+        await f.Call(0,"pause","--pair",b.Id); await f.Call(0,"resume","--pair",b.Id);
+        Check.Require(Runs(a.Id).SequenceEqual([runA]) && Runs(b.Id).Length == 3, "Pair resume restarted an unrelated loop");
         await Idle(a.Id); await Idle(b.Id);
         var api = new HostApi(f.Host,f.Commands); var args = new[] {"repair", "--pair", a.Id};
         // Hold the range root read. A full request arriving here cannot finish on the range end.
@@ -184,14 +184,15 @@ internal static class HostChecks
         if (registered) CheckLabel(saved);
         Check.Require(f.Host.Progress(pair.Id) == progress && probe.Lists == listings,"Rename restarted the pair or ran Repair");
     }
-    private static async Task DisabledRegistration()
+    private static async Task PausedRegistration()
     {
         await using var f = new HostContractChecks.Fixture();
-        var pair = LocalWalkChecks.Pair(f.Folder.CreateSubdirectory("disabled").FullName) with { Id = ResourceNames.NewId(), Enabled = false };
+        var plain = LocalWalkChecks.Pair(f.Folder.CreateSubdirectory("paused").FullName);
+        var pair = plain with { Id = ResourceNames.NewId(), Rules = plain.Rules with { Paused = true } };
         await using (var store = await SyncShark.Core.Store.Db.OpenAsync(f.PathToStore,default)) await store.Pairs.AddAsync(pair,default);
         CloudFiles.Register(pair with { Name = "Old label" });
         await f.Start(); CheckLabel(pair);
-        Check.Require(f.Host.Progress(pair.Id) == null, "Refreshing the shell started a disabled pair");
+        Check.Require(f.Host.Progress(pair.Id) == null, "Refreshing the shell started a paused pair");
     }
     private static async Task RemovalAndList()
     {
@@ -265,7 +266,7 @@ internal static class HostChecks
         var group = f.Folder.CreateSubdirectory("group");
         async Task<PairDef> Add(string name, string path) {
             f.Cloud.User.CreateFolder("/" + name);
-            var p = new PairDef(ResourceNames.NewId(), name, true, path, "/" + name, f.Cloud.Provider, "account", new([], [], FirstSyncs: [new("", FirstRunPolicy.LocalWins, OneSidePolicy.RespectDeletes)]), null, null);
+            var p = new PairDef(ResourceNames.NewId(), name, path, "/" + name, f.Cloud.Provider, "account", new([], [], FirstSyncs: [new("", FirstRunPolicy.LocalWins, OneSidePolicy.RespectDeletes)]), null, null);
             await host.Add(p, default); return (await host.List(default)).Single(x => x.Id == p.Id);
         }
         try {
@@ -274,9 +275,9 @@ internal static class HostChecks
             await Task.WhenAll(Idle(f,a), Idle(f,b));
             using (var pc = new Convergence.PcUser()) {
                 Directory.CreateDirectory(pc.At("real/child")); pc.Junction("", "alias", "real");
-                var paths = SyncRoot.Paths([a with { LocalRoot = pc.At("real") }, b with { LocalRoot = Path.Combine(pc.Root, "alias", "child"), Enabled = false }]);
+                var paths = SyncRoot.Paths([a with { LocalRoot = pc.At("real") }, b with { LocalRoot = Path.Combine(pc.Root, "alias", "child") }]);
                 Check.Require(!SyncRoot.Eligible(a.Id, paths) && !SyncRoot.Eligible(b.Id, paths),
-                    "Physical alias or disabled member escaped overlap detection");
+                    "Physical alias escaped overlap detection");
             }
             var held = Path.Combine(b.LocalRoot, "held"); File.WriteAllText(held, "fixture");
             var acl = TestDoubles.AclFixture.Deny(held, TestDoubles.AclFixture.MetadataAccess);

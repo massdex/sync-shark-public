@@ -22,9 +22,9 @@ public partial class PairsView : UserControl
     }
     private void NameDone(object sender,System.Windows.Input.KeyboardFocusChangedEventArgs e) { if(DataContext is PairsViewModel {Renaming:true} page) page.Rename.Execute(null); }
     private void NameShown(object sender,DependencyPropertyChangedEventArgs e) { if(e.NewValue is true && sender is TextBox box) { box.Focus(); box.SelectAll(); } }
-    private async void SetLive(object sender, RoutedEventArgs e) {
+    private async void TogglePause(object sender, RoutedEventArgs e) {
         if(DataContext is PairsViewModel vm && sender is CheckBox {DataContext:PairInfo pair} box) {
-            await vm.Live.ExecuteAsync(pair);
+            await vm.TogglePause.ExecuteAsync(pair);
             box.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateTarget();
         }
     }

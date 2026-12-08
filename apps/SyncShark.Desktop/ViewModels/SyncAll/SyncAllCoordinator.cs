@@ -17,5 +17,5 @@ public static class SyncAllCoordinator
             return HostOutcomeText.ForPair(name,text);
         } catch(Exception e) when(e is IOException or UnauthorizedAccessException or OperationCanceledException or TimeoutException) { return HostOutcomeText.ForPair(name,e.Message); }
     }
-    public static async Task<string> RepairEnabledPairs(IStructuredHost host) => string.Join(Environment.NewLine,(await Task.WhenAll(host.Pairs.Where(p=>p.Definition.Enabled).Select(p=>Repair(host,p.Definition.Id,p.Definition.Name)))).DefaultIfEmpty(DesktopText.Get("NoEnabledPairs")));
+    public static async Task<string> RepairSyncingPairs(IStructuredHost host) => string.Join(Environment.NewLine,(await Task.WhenAll(host.Pairs.Where(p=>!p.Definition.Rules.Paused).Select(p=>Repair(host,p.Definition.Id,p.Definition.Name)))).DefaultIfEmpty(DesktopText.Get("NoSyncingPairs")));
 }

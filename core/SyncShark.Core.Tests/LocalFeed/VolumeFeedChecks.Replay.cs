@@ -29,7 +29,7 @@ internal static partial class VolumeFeedChecks
             var success=status==NtfsUsnPageStatus.Complete;
             var lost=status==NtfsUsnPageStatus.HistoryLost;
             var leaf=Guid.NewGuid().ToString("N");
-            PairDef pair=new("behind","Pair",true,Environment.CurrentDirectory,"","provider","connection",new([],[]),new(1,"1","",""),null);
+            PairDef pair=new("behind","Pair",Environment.CurrentDirectory,"","provider","connection",new([],[]),new(1,"1","",""),null);
             var journal=new ReplayJournal(head,new(status,success ? head.NextUsn : start.NextUsn,null,
                 success ? [new(2,1,start.NextUsn,0x200,0,leaf)] : null));
             var store=new Recorder(); await using var feed=new VolumeFeed(pair.LocalRoot,store,store,journal);

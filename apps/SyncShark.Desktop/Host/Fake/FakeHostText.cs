@@ -13,6 +13,7 @@ internal static class FakeHostText
     internal static string LocalFolderUnavailable => FakeStrings.Get(nameof(LocalFolderUnavailable));
     internal static string DropboxPathSlash => FakeStrings.Get(nameof(DropboxPathSlash));
     internal static string AccountNotConnected => FakeStrings.Get(nameof(AccountNotConnected));
+    internal static string AccountLocked => FakeStrings.Get(nameof(AccountLocked));
     internal static string PairMissing => FakeStrings.Get(nameof(PairMissing));
     internal static string PathOutsidePair => FakeStrings.Get(nameof(PathOutsidePair));
     internal static string InvalidIgnoreRule => FakeStrings.Get(nameof(InvalidIgnoreRule));

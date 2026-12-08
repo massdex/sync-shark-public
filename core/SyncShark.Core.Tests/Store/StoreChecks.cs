@@ -14,7 +14,7 @@ internal static class StoreChecks
         {
             await using (var db = await Db.OpenAsync(path, default))
             {
-                var pair = new PairDef("pair", "Pair", true, temp.FullName, "", "dropbox", "account", new([new("excluded")], []), null, null);
+                var pair = new PairDef("pair", "Pair", temp.FullName, "", "dropbox", "account", new([new("excluded")], []), null, null);
                 await db.Pairs.AddAsync(pair, default);
                 var other = pair with { Id = "second" };
                 await db.Pairs.AddAsync(other, default);
@@ -61,7 +61,7 @@ internal static class StoreChecks
     private static async Task CloudStore(string root)
     {
         var path = Path.Combine(root, "cloud.db");
-        var pair = new PairDef("cloud", "Cloud", true, root, "", "dropbox", "account", new([], [], FirstSyncs: [new FirstSyncRange("",FirstRunPolicy.NewestWins,OneSidePolicy.RespectDeletes,Scanned:true)]), null, null);
+        var pair = new PairDef("cloud", "Cloud", root, "", "dropbox", "account", new([], [], FirstSyncs: [new FirstSyncRange("",FirstRunPolicy.NewestWins,OneSidePolicy.RespectDeletes,Scanned:true)]), null, null);
         var p = pair.Id;
         var resident = new LocalFacts(false, 11, 20, 30);
         var pointer = resident with { Cloud = FileAttributes.ReparsePoint | FileAttributes.Offline };
@@ -85,7 +85,7 @@ internal static class StoreChecks
                 Check.Require(plan.Read() && plan.GetString(3).Contains("SEARCH item USING INDEX item_online_only (pair_id=? AND key>?)", StringComparison.Ordinal) && !plan.Read(),
                     "Online-only list must seek the candidate index in key order on an upgraded store");
             cmd.Parameters.Clear();
-            cmd.CommandText = "DROP INDEX item_online_only; ALTER TABLE item DROP COLUMN local_cloud; DROP INDEX item_due; ALTER TABLE pair ADD COLUMN first_sync_policy TEXT NOT NULL DEFAULT 'NewestWins'; ALTER TABLE pair ADD COLUMN first_sync_done INTEGER NOT NULL DEFAULT 1 CHECK (first_sync_done IN (0, 1)); PRAGMA user_version=1";
+            cmd.CommandText = "DROP INDEX item_online_only; ALTER TABLE item DROP COLUMN local_cloud; DROP INDEX item_due; ALTER TABLE pair ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)); ALTER TABLE pair ADD COLUMN first_sync_policy TEXT NOT NULL DEFAULT 'NewestWins'; ALTER TABLE pair ADD COLUMN first_sync_done INTEGER NOT NULL DEFAULT 1 CHECK (first_sync_done IN (0, 1)); PRAGMA user_version=1";
             cmd.ExecuteNonQuery();
         }
         await using var db = await Db.OpenAsync(path, default);

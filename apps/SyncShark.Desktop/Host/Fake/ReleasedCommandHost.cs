@@ -19,6 +19,8 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
     }
     /// <summary>Simulates losing the next dispatched reply after the command takes effect.</summary>
     public bool LoseNextReply { get; set; }
+    /// <summary>Holds dispatched replies until this task completes, as a slow host would.</summary>
+    public Task? HoldReplies { get; set; }
     /// <summary>A startup refusal returned by the fixture instead of healthy status.</summary>
     public string? StartupRefusal
     {
@@ -49,8 +51,8 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         var host=new ReleasedCommandHost([],state);
         foreach(var p in state.Pairs) {
             var exclusions=p.StoredExclusions.Where(x=>x.Kind==ExclusionKind.Keep).Select(e=>{var local=e.Side==ExclusionSide.ThisPc;var root=(local?p.LocalRoot:p.DropboxRoot).TrimEnd('/','\\');return new global::SyncShark.Core.Contracts.Exclusion(e.Path[(root.Length+1)..].Replace('\\','/'));}).ToArray();
-            var def=new PairDef(p.PairId,p.Name,p.IsOn,p.LocalRoot,p.DropboxRoot,"dropbox",p.AccountId,new(exclusions,p.IgnoreRules,FirstSyncs:[new("",(FirstRunPolicy)(int)p.FirstSyncRule,OneSidePolicy.RespectDeletes)]),null,p.Notices.FirstOrDefault()?.Reason);
-            host.Put(new(def,p.IsOn,null,0,null,HistoryReadable:true,ProblemText:def.LastError),p.AccountName); var notices=host.Items(p.PairId);
+            var def=new PairDef(p.PairId,p.Name,p.LocalRoot,p.DropboxRoot,"dropbox",p.AccountId,new(exclusions,p.IgnoreRules,Paused:p.Paused,FirstSyncs:[new("",(FirstRunPolicy)(int)p.FirstSyncRule,OneSidePolicy.RespectDeletes)]),null,p.Notices.FirstOrDefault()?.Reason);
+            host.Put(new(def,!p.Paused,null,0,null,HistoryReadable:true,ProblemText:def.LastError),p.AccountName); var notices=host.Items(p.PairId);
             notices.AddRange(p.Notices.Select(n=>(new ItemInfo(n.Path,Text:n.Reason+Environment.NewLine+n.Fix,Actions:["retry","ignore"]),false)));
             if(p.Notices.Count!=0) {var path=FakeStrings.Get("SampleRefusalPath");notices.Add((new(path,Text:FakeStrings.Get("RecycleUnavailable").Replace("{Path}",path),Actions:["retry","ignore","deleteRefusedVersion"],Version:Guid.NewGuid().ToString("N")),false));}
         }
@@ -66,7 +68,7 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         try { reply=Apply(method,input); } catch(Exception e) when(e is InvalidDataException or ArgumentException or KeyNotFoundException) { reply=new(ApiResult.Invalid,Reason:e.Message); }
         if(LoseNextReply) { LoseNextReply=false; return Task.FromResult(new ApiResult(ApiResult.Unknown)); }
         if(reply.IsOk() && method != HostMethods.For<AccountList>() && input is not (ItemList or RepairPair or FolderChildren or ItemThumbnails or SetExclusion { Preview:true })) Changed?.Invoke();
-        return Task.FromResult(reply);
+        return HoldReplies is {} hold ? hold.ContinueWith(_=>reply,TaskScheduler.Default) : Task.FromResult(reply);
     }
     public async Task<ApiResult> RepairAsync(RepairPair pair, Action<RunLine> progress, CancellationToken ct)
     {
@@ -100,18 +102,19 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         case RepairPair r: var p=pairs[r.Id]; return !p.Running||p.Definition.LastError!=null ? new(ApiResult.Failed,Reason:p.Definition.LastError??FakeHostText.RepairBlocked):new(ApiResult.Ok,FakeHostSamples.RepairEnd);
         case SetPaused s: foreach (var entry in s.Id == null ? pairs.Values.ToArray() : new[] { pairs[s.Id] }) {
                 var definition = entry.Definition with { Rules = entry.Definition.Rules with { Paused = s.Paused } };
-                Put(entry with { Definition=definition, Running=definition.Enabled && !s.Paused });
+                Put(entry with { Definition=definition, Running=!s.Paused });
             } break;
         case AccountId a: accounts.Remove(a.Id); return new(ApiResult.Ok,a);
         case AccountList query when method==HostMethods.For<AccountList>(): return new(ApiResult.Ok,accounts.Values.Where(a => query.Id == null || a.Id == query.Id).ToArray());
         case Empty when method==HostMethods.For<AccountList>(): return new(ApiResult.Ok,accounts.Values.ToArray());
         case Empty when method=="account.connect": var id=Guid.NewGuid().ToString("N"); accounts.Add(id,new(id,Provider:global::SyncShark.Dropbox.DropboxProtocol.ProviderId)); return new(ApiResult.Ok,new AccountId(id));
         case SetExclusion b: return FolderBatch(b);
-        case AddPair a: if(!accounts.ContainsKey(a.Account)) return new(ApiResult.Refused,Reason:FakeHostText.AccountNotConnected); var def=new PairDef(Guid.NewGuid().ToString("N"),a.Name,true,a.Local,a.Remote,"dropbox",a.Account,new([],[],FirstSyncs:[new("",a.FirstSync switch {"pc"=>global::SyncShark.Core.Contracts.FirstRunPolicy.LocalWins,"dropbox"=>global::SyncShark.Core.Contracts.FirstRunPolicy.DropboxWins,_=>global::SyncShark.Core.Contracts.FirstRunPolicy.NewestWins},a.OneSide switch {FolderStateChange.Match=>OneSidePolicy.MatchExactly,FolderStateChange.Keep=>OneSidePolicy.KeepEverything,_=>OneSidePolicy.RespectDeletes})]),null,null); Put(new(def,true,null,0,null,HistoryReadable:true));return new(ApiResult.Ok,def);
+        case AddPair a: if(!accounts.ContainsKey(a.Account)) return new(ApiResult.Refused,Reason:FakeHostText.AccountNotConnected); var def=new PairDef(Guid.NewGuid().ToString("N"),a.Name,a.Local,a.Remote,"dropbox",a.Account,new([],IgnoreRule.Normalize(a.Ignores ?? []),FirstSyncs:[new("",a.FirstSync switch {"pc"=>global::SyncShark.Core.Contracts.FirstRunPolicy.LocalWins,"dropbox"=>global::SyncShark.Core.Contracts.FirstRunPolicy.DropboxWins,_=>global::SyncShark.Core.Contracts.FirstRunPolicy.NewestWins},a.OneSide switch {FolderStateChange.Match=>OneSidePolicy.MatchExactly,FolderStateChange.Keep=>OneSidePolicy.KeepEverything,_=>OneSidePolicy.RespectDeletes})]),null,null); Put(new(def,true,null,0,null,HistoryReadable:true));return new(ApiResult.Ok,def);
         case RemovePair r: pairs.Remove(r.Id); items.Remove(r.Id); break;
         case AcceptRoots r: _=pairs[r.Id]; break;
         case PairUpdate { Name: {} name } when string.IsNullOrWhiteSpace(name): return new(ApiResult.Invalid);
-        case PairUpdate u: var old=pairs[u.Id]; pairs[u.Id]=old with {Running=u.Enabled is {} enabled ? enabled && !old.Definition.Rules.Paused : old.Running,Definition=old.Definition with {Name=u.Name??old.Definition.Name,Enabled=u.Enabled??old.Definition.Enabled, Rules=old.Definition.Rules with {NewFilesOnlineOnly=u.NewFilesOnlineOnly??old.Definition.Rules.NewFilesOnlineOnly,DropboxIcon=u.DropboxIcon??old.Definition.Rules.DropboxIcon,Ignores=u.Ignores==null?old.Definition.Rules.Ignores:IgnoreRule.Normalize(u.Ignores)}}}; return new(ApiResult.Ok,pairs[u.Id].Definition);
+        case PairUpdate { Account: not null } u when pairs[u.Id].Definition.FirstSyncDone: return new(ApiResult.Refused,Reason:FakeHostText.AccountLocked);
+        case PairUpdate u: var old=pairs[u.Id]; pairs[u.Id]=old with {Definition=old.Definition with {Name=u.Name??old.Definition.Name,ConnectionId=u.Account??old.Definition.ConnectionId, Rules=old.Definition.Rules with {NewFilesOnlineOnly=u.NewFilesOnlineOnly??old.Definition.Rules.NewFilesOnlineOnly,DropboxIcon=u.DropboxIcon??old.Definition.Rules.DropboxIcon,Ignores=u.Ignores==null?old.Definition.Rules.Ignores:IgnoreRule.Normalize(u.Ignores)}}}; return new(ApiResult.Ok,pairs[u.Id].Definition);
         case Pin pin when method == "item.pin": _ = pairs[pin.Pair]; LastPin = pin; break;
         case ItemList q:return new(ApiResult.Ok,new Page<ItemInfo>(Items(q.Pair).Where(n=>n.Hidden==(q.View==ItemList.Ignored)).Select(n=>n.Item).ToArray(),null));
         case DeleteRefusedVersion d: if(Items(d.Pair).RemoveAll(n=>!n.Hidden&&n.Item.Path==d.Path&&n.Item.Version==d.Version)!=1)return new(ApiResult.Stale);break;

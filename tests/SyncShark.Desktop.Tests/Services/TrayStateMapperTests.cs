@@ -45,9 +45,9 @@ public sealed class TrayStateMapperTests
     }
 
     [Fact]
-    public void Every_pair_off_is_off()
+    public void No_pairs_is_off()
     {
-        var status = MakeStatus(HostReachability.Ok, false, false, SyncState.Off, SyncState.Off);
+        var status = MakeStatus(HostReachability.Ok, false, false);
 
         Assert.Equal(TrayState.Off, TrayStateMapper.Map(status, false));
     }
@@ -104,14 +104,14 @@ public sealed class TrayStateMapperTests
     public void Status_and_counts_use_only_the_displayed_pairs()
     {
         var status = MakeStatus(HostReachability.Ok, false, false, SyncState.NeedsAttention,
-            SyncState.Working, SyncState.Watching, SyncState.Off);
+            SyncState.Working, SyncState.Watching, SyncState.Paused);
         var waiting = status.Pairs[1] with { Phase = "DiskFull" };
         var unknown = status.Pairs[2] with { Notices = null };
         Assert.Equal(TrayState.NeedsAttention, TrayStateMapper.Map(status, false));
         Assert.Equal(TrayState.Working, TrayStateMapper.Map(status, false, [status.Pairs[1]]));
         Assert.Equal(TrayState.Waiting, TrayStateMapper.Map(status, false, [waiting]));
         Assert.Equal(TrayState.Watching, TrayStateMapper.Map(status, false, [status.Pairs[2]]));
-        Assert.Equal(TrayState.Off, TrayStateMapper.Map(status, false, [status.Pairs[3]]));
+        Assert.Equal(TrayState.Paused, TrayStateMapper.Map(status, false, [status.Pairs[3]]));
         Assert.Equal(TrayState.Unreachable, TrayStateMapper.Map(status, false, [unknown]));
         Assert.Equal(TrayState.Off, TrayStateMapper.Map(status, false, []));
         Assert.Equal(1L, TrayStateMapper.NoticeCount(status.Pairs));
@@ -123,7 +123,7 @@ public sealed class TrayStateMapperTests
     private static StatusRead MakeStatus(HostReachability reachability, bool globalPaused,
         bool startupRefused, params SyncState[] states)
     {
-        var pairs=states.Select((state,i)=>new PairInfo(new("pair-"+i,"Pair "+i,state!=SyncState.Off,"C:/Pair","/Pair","dropbox","acct",new([],[],Paused:globalPaused),null,null),state==SyncState.Working,state==SyncState.Working?"Acting":"Idle",state==SyncState.NeedsAttention?1:0,null)).ToArray();
+        var pairs=states.Select((state,i)=>new PairInfo(new("pair-"+i,"Pair "+i,"C:/Pair","/Pair","dropbox","acct",new([],[],Paused:globalPaused || state==SyncState.Paused),null,null),state==SyncState.Working,state==SyncState.Working?"Acting":"Idle",state==SyncState.NeedsAttention?1:0,null)).ToArray();
         return new(new(reachability==HostReachability.Ok?"ok":"unavailable"),new("sample",ApiWire.Version,[],startupRefused?"refused":"ready",null,0),pairs);
     }
 }

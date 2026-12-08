@@ -11,7 +11,7 @@
    </Grid>
    <ContentPresenter Content="{Binding AfterFilter,ElementName=Root}"/>
    <Border Width="1" Height="18" Background="{DynamicResource Divider}" Margin="4,0"/>
-   <ComboBox x:Name="Account" TextSearch.TextPath="Value" Style="{StaticResource IconPicker}" Tag="person" ToolTip="{t:Text Key=Account}" AutomationProperties.Name="{t:Text Key=Account}" IsEnabled="{Binding IsInteractionEnabled}" ItemsSource="{Binding AccountOptions}" SelectedValuePath="Key" SelectedValue="{Binding SelectedAccountId}"><ComboBox.ItemTemplate><DataTemplate><StackPanel Orientation="Horizontal"><g:CommandGlyph IconName="person" Margin="0,0,8,0"/><TextBlock Text="{Binding Value}"/></StackPanel></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+   <ComboBox x:Name="Account" Style="{StaticResource AccountPicker}" ToolTip="{t:Text Key=Account}" AutomationProperties.Name="{t:Text Key=Account}" IsEnabled="{Binding IsInteractionEnabled}" ItemsSource="{Binding AccountOptions}" SelectedValue="{Binding SelectedAccountId}"/>
    <ContentPresenter Content="{Binding AfterAccount,ElementName=Root}"/>
   </StackPanel></ScrollViewer>
  </Grid>

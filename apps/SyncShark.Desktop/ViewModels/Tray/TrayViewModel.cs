@@ -55,7 +55,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         CurrentNotices = new ListCollectionView(Pairs);
         CurrentNotices.Filter = value => value is TrayPairItem pair && pair.OpenNoticeCount != 0 && Matches(pair.PairId,pair.Name);
         PauseResumeCommand = Bind(PauseResume, _ => CanAct);
-        SyncAllCommand = Command(async () => { if (resolveDraft==null || await resolveDraft()) LastOutcome = await SyncAllCoordinator.RepairEnabledPairs(_released!); }, () => CanAct);
+        SyncAllCommand = Command(async () => { if (resolveDraft==null || await resolveDraft()) LastOutcome = await SyncAllCoordinator.RepairSyncingPairs(_released!); }, () => CanAct);
         OpenSyncSharkCommand = Command(openMain);
         OpenRunsCommand = Command(openRuns);
         QuitCommand = Command(async () => { if(resolveDraft==null || await resolveDraft()) quit(); });
