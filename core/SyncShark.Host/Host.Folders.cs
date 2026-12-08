@@ -37,7 +37,7 @@ public sealed partial class Host
         var now = Settings.Clock.GetUtcNow();
         if (preview) {
             var (_, _, outcomes) = new FolderStatePlan(pair, key => Store!.Pairs.Find(pair.Id, key), now).Apply(rows, facts, Admission(pair));
-            return new(notices ? outcomes : outcomes.Select(o => WithCounts(pair, o)).ToArray(), pair.Rules);
+            return new(outcomes.Select(o => WithCounts(pair, o)).ToArray(), pair.Rules);
         }
         var (rules, result) = await Store!.Pairs.SaveRulesAsync(pair.Id, (def, find) => {
             var admit = Admission(def);

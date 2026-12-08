@@ -54,14 +54,14 @@ public sealed class NoticesViewModel : ViewModelBase
         Retry = Action(CanRetry, t => host.Call("item.retry", new ItemPath(t.PairId,t.Item.Path!,t.Item.Code)), group => group.CanRetry);
         Ignore = Action(CanIgnore, t => host.Call("item.setIgnored",new SetIgnored(t.PairId,t.Item.Path!,true,t.Item.Code)), group => group.CanIgnore);
         Restore = Action(CanRestore, t => host.Call("item.setIgnored",new SetIgnored(t.PairId,t.Item.Path!,false,t.Item.Code)), group => group.CanRestore);
-        AsyncRelayCommand Folder(Func<NoticeTarget,bool> allowed,FolderChangeRow.Option from,FolderChangeRow.Option to) => Bind(async parameter=>{
-            if(Target(parameter) is not {} t || await FolderSave.Confirm(host,dialogs,t.PairId,[new(t.Item.Path!,from,to)]) is not {} reply) return;
-            Output=HostOutcomeText.ForPair(t.PairName,reply); if(reply.IsOk()) Refresh();
-        },parameter=>Target(parameter) is { Hidden:false, Item.Path:{Length:>0} } t && allowed(t));
-        SyncAgain=Folder(t=>Allows(t,"syncAgain"),FolderChangeRow.Both,FolderChangeRow.Synced);
-        KeepNotSynced=StateAction("keepNotSynced",FolderStateChange.NotSynced,"KeepNotSynced","NoticeKeepNotSyncedCount","FolderKeepBoth",
-            Action(t=>!t.Hidden && Allows(t,"keepNotSynced"),t=>host.Call("pair.setExclusion",new SetExclusion(t.PairId,[new(t.Item.Path!,FolderStateChange.NotSynced)]))));
-        Exclude=StateAction("exclude",FolderStateChange.NotSynced,"NoticeExclude","NoticeExcludeCount","FolderKeepBoth",Folder(t=>Allows(t,"exclude"),FolderChangeRow.Synced,FolderChangeRow.Both));
+        // The row's Save box with its first-sync choices; its Preview and Confirm carry the notice, so the host admits the row as it does a group.
+        AsyncRelayCommand Folder(string word,FolderChangeRow.Option from,FolderChangeRow.Option to) => Bind(async parameter=>{
+            if(Target(parameter) is not {} t || await FolderSave.Confirm(host,dialogs,t.PairId,[new(t.Item.Path!,from,to)],t.Item.Code) is not {} reply) return;
+            Output=Result(t.PairName,reply); if(reply.IsOk()) Refresh();
+        },parameter=>Target(parameter) is { Hidden:false, Item.Path:{Length:>0} } t && Allows(t,word));
+        SyncAgain=Folder("syncAgain",FolderChangeRow.Both,FolderChangeRow.Synced);
+        KeepNotSynced=StateAction("keepNotSynced",FolderStateChange.NotSynced,"KeepNotSynced","NoticeKeepNotSyncedCount","FolderKeepBoth",null);
+        Exclude=StateAction("exclude",FolderStateChange.NotSynced,"NoticeExclude","NoticeExcludeCount","FolderKeepBoth",Folder("exclude",FolderChangeRow.Synced,FolderChangeRow.Both));
         KeepDropboxOnly=StateAction("keepDropboxOnly",FolderStateChange.DropboxOnly,"NoticeKeepDropboxOnly","NoticeKeepDropboxOnlyCount","NoticeKeptDropboxOnly",null);
         Delete = Action(t => !t.Hidden && Allows(t,"deleteRefusedVersion") && !string.IsNullOrEmpty(t.Item.Version), t =>
             dialogs.Confirm(ConfirmRequest.DeletePcFile(t.PairName,t.Item.Path!))
@@ -106,6 +106,12 @@ public sealed class NoticesViewModel : ViewModelBase
         Output = HostOutcomeText.ForPair(target.PairName,reply);
     }, parameter => parameter is NoticeGroup g ? !applyingGroup && bulk?.Invoke(g) == true : Target(parameter) is {} target && !string.IsNullOrEmpty(target.Item.Path) && allowed(target));
 
+    // The text of a notice Save's Confirm reply: how many were done, or the first row not done and why.
+    private static string Result(string pairName,ApiResult reply) => reply.IsOk() && HostOutcomeText.Data<NoticeActionResult>(reply) is {} result
+        ? result.FirstNotDone is {} first ? Text.DesktopText.Format("NoticeGroupFailed",result.Counts.Sum(c => c.Value) - result.Counts.GetValueOrDefault(NoticeActionResult.Done),result.Counts.Sum(c => c.Value),FolderSave.Refusal(first))
+            : Text.DesktopText.Format("NoticeStateDone",result.Counts.GetValueOrDefault(NoticeActionResult.Done))
+        : HostOutcomeText.ForPair(pairName,reply);
+
     /// <summary>Selects one pair's visible notices with no search; the caller's one refresh reads them.</summary>
     public void ShowVisible(PairInfo? value)
     {
@@ -121,7 +127,7 @@ public sealed class NoticesViewModel : ViewModelBase
         NoticeTarget[] targets = group == null ? Target(parameter) is {} one ? [one] : [] : group.Ticked;
         if ((group?.Target ?? targets.FirstOrDefault()) is not {} owner) return;
         var notice = owner.Item.Code!; var fewer = Text.DesktopText.Get("NoticeSelectFewer");
-        string Explain(string outcome) => Text.DesktopText.Get(outcome switch { NoticeActionResult.Changed => "NoticeChanged", NoticeActionResult.OnPc => "NoticeOnPc", _ => resultKey });
+        string Explain(string outcome) => FolderSave.Refusal(outcome) ?? Text.DesktopText.Get(resultKey);
         async Task<ApiResult?> Send(SetExclusion input) { try { return await Task.Run(() => host.Call("pair.setExclusion",input)); } catch (InvalidDataException) { return null; } } // A request over the frame is refused before sending.
         var reply = await Send(targets.Length != 0 ? new(owner.PairId,[.. targets.Select(t => new FolderStateChange(t.Item.Path!,state,Notice:notice))],true)
             : new(owner.PairId,[],true,GroupBy,group!.Key,state));
@@ -133,10 +139,7 @@ public sealed class NoticesViewModel : ViewModelBase
         if (!dialogs.Confirm(new(Text.DesktopText.Get(titleKey),lines,Text.DesktopText.Format(confirmKey,admitted.Length),Text.DesktopText.Get("CancelSafe"),false))) return;
         reply = await Send(new(owner.PairId,[.. admitted.Select(o => new FolderStateChange(o.Path,state,Notice:notice,Outcome:o.Outcome))]));
         if (reply == null) { Output = fewer; return; }
-        Output = reply.IsOk() && HostOutcomeText.Data<NoticeActionResult>(reply) is {} result
-            ? result.FirstNotDone is {} first ? Text.DesktopText.Format("NoticeGroupFailed",result.Counts.Sum(c => c.Value) - result.Counts.GetValueOrDefault(NoticeActionResult.Done),result.Counts.Sum(c => c.Value),Explain(first))
-                : Text.DesktopText.Format("NoticeStateDone",result.Counts.GetValueOrDefault(NoticeActionResult.Done))
-            : HostOutcomeText.ForPair(owner.PairName,reply);
+        Output = Result(owner.PairName,reply);
         Refresh();
     }, parameter => parameter is NoticeGroup g ? !applyingGroup && Allows(g.Target,word) : row?.CanExecute(parameter) ?? Target(parameter) is { Hidden:false, Item.Path:{Length:>0} } t && Allows(t,word));
 

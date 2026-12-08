@@ -30,6 +30,9 @@ public sealed partial class ReleasedCommandHost
             Put(info with {Definition=info.Definition with {Rules=saved}});
             Items(batch.Id).RemoveAll(n=>n.Item.Appeared() && batch.Rows.Any(r=>r.State!=null && PathNames.Same(r.Path,n.Item.Path)));
         }
+        // A notice Save replies as the host does: Preview with its outcome rows, Confirm with a count per outcome word.
+        if(batch.Rows.Any(r=>r.Notice!=null)) return new(ApiResult.Ok,batch.Preview ? new Page<FolderStateOutcome>(previews,null)
+            : new NoticeActionResult(new Dictionary<string,long>{[NoticeActionResult.Done]=previews.Count},null));
         return new(ApiResult.Ok,new FolderStates(previews,saved));
     }
 }

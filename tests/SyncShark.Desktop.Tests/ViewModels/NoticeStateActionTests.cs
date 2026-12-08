@@ -65,6 +65,26 @@ public class NoticeStateActionTests
         Assert.Empty(host.Saves);
     }
 
+    [Fact]
+    public async Task Row_saves_carry_the_notice_so_a_notice_cleared_while_the_box_is_open_changes_nothing()
+    {
+        var (vm, host, dialogs) = await Open();
+        bool cleared = false, written = false;
+        host.Preview = input => Reply(new Page<FolderStateOutcome>([.. input.Rows.Select(r => new FolderStateOutcome(r.Path,"synced","synced",false,"both","stopSync",null,null,"notKnown",["synced","both","pc","dropbox"],[]))],null));
+        // The host's admission: a Confirm with the notice and its previewed outcome is refused once the notice is gone; one without them is an ordinary Save.
+        host.Confirm = input => input.Rows.All(r => r.Notice == InUse && r.Outcome == "stopSync") && cleared
+            ? Reply(new NoticeActionResult(new Dictionary<string,long> { ["changed"] = 1 },"changed")) : Done(written = true, input);
+        dialogs.EditFolders = _ => cleared = true;
+        await vm.Exclude.ExecuteAsync(new NoticeTarget("p","Pair A",new("a/1",InUse,"In use.",Actions:["retry","exclude","ignore"]),false));
+        Assert.False(written); Assert.Contains("Changed since the preview",vm.Output);
+        Assert.All(host.Saves,s => Assert.Equal(InUse,Assert.Single(s.Rows).Notice));
+
+        // Row Keep not synced is previewed first; cancelling its box sends no Confirm.
+        host.Saves.Clear(); dialogs.ConfirmResult = false;
+        await vm.KeepNotSynced.ExecuteAsync(new NoticeTarget("p","Pair A",new("d","InfoAppearedOnPc","Appeared.",Actions:["syncAgain","keepNotSynced"]),false));
+        Assert.True(Assert.Single(host.Saves).Preview);
+    }
+
     private static async Task<(NoticesViewModel, SavingHost, RecordingDialogService)> Open()
     {
         var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);
@@ -78,12 +98,14 @@ public class NoticeStateActionTests
     private static NoticeGroup Group(NoticesViewModel vm,string reason) => vm.ActivityRows.OfType<NoticeGroup>().Single(g => g.Target.Item.Code == reason);
     private static FolderStateOutcome Outcome(string path,string outcome) => new(path,"synced","synced",false,"both",outcome,null,null,"notKnown",[],[]);
     private static ApiResult Reply(object value) => new(ApiResult.Ok,value);
+    private static ApiResult Done(bool _,SetExclusion input) => Reply(new NoticeActionResult(new Dictionary<string,long> { ["done"] = input.Rows.Count },null));
 
     // Answers pair.setExclusion: the scripted preview, and a Confirm that counts every sent row done; records every Save.
     private sealed class SavingHost(ReleasedCommandHost inner) : IStructuredHost
     {
         public List<SetExclusion> Saves { get; } = [];
         public Func<SetExclusion,ApiResult> Preview { get; set; } = _ => new(ApiResult.Failed);
+        public Func<SetExclusion,ApiResult> Confirm { get; set; } = input => Done(true,input);
         public string? UnavailableReason => inner.UnavailableReason;
         public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
         public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
@@ -91,7 +113,7 @@ public class NoticeStateActionTests
         {
             if (input is not SetExclusion save) return inner.Call(method,input,ct);
             lock (Saves) Saves.Add(save);
-            return Task.FromResult(save.Preview ? Preview(save) : Reply(new NoticeActionResult(new Dictionary<string,long> { ["done"] = save.Rows.Count },null)));
+            return Task.FromResult(save.Preview ? Preview(save) : Confirm(save));
         }
     }
 }
