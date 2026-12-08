@@ -66,6 +66,9 @@ internal static class NoticeActionsChecks
         // the notice filter keeps notices on a rule's own root row; the row is never eligible.
         Check.Require(!await Due() && (await f.Call(0, "notices", "--pair", id)).Contains(leaf), "Excluded root lost its notice or stayed eligible");
         await f.Call(0, "pairs", "include", "--pair", id, "--rel", leaf);
+        // The folder's own first sync holds the row until that range has been scanned, then the row is due again.
+        Check.Require(!await Due(), "A row ran before its range was scanned");
+        await db.Pairs.MarkScannedAsync(id, db.Pairs.Find(id)!.Rules.FirstSyncs.Single(r => r.Path == leaf), default);
         Check.Require(await Due() && (await f.Call(0, "notices", "--pair", id)).Contains(leaf), "Include did not restore eligibility and notice");
         await Fail(item, nameof(TextKey.RecycleUnavailable));
         var legacy = await f.Call(0, "notices", "--pair", id);

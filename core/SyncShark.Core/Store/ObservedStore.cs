@@ -9,6 +9,8 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
     private StoreConnection? lookup;
     private bool disposed;
     private readonly string suffix = SettingsParser.Load().CaseRenameSuffix;
+    // Column positions in the rename-destination and local-cursor results.
+    private const int PathColumn = 0, NameColumn = 1, JournalColumn = 0, UsnColumn = 1;
     internal const string InUse = nameof(TextKey.FailLocalInUse), Ambiguous = nameof(TextKey.FailLocalInUseOrAccessDenied);
     internal static PathScope Scope(StoreConnection c, string p) => Scope(c, c.Rows(SqlKey.OnePair, PairStore.Pair, ("p", p)).Single());
     internal static PathScope Scope(StoreConnection c, PairDef pair)
@@ -18,13 +20,10 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         c.Connection.CreateFunction<string, bool?, bool>("ignored_path", (path, folder) => !scope.CoversKey(Side.Local, PathNames.Key(path)) && scope.Ignores(path, folder), isDeterministic: true);
         c.Connection.CreateFunction<long, string, bool, bool>("observed", (side, path, folder) => !scope.Hides(side == (int)Side.Local ? path : null, side == (int)Side.Remote ? path : null, folder), isDeterministic: true);
         c.Connection.CreateFunction<string, string?>("range_owner", key => scope.Range(key) is { } range ? PathNames.Key(range.Path) : null, isDeterministic: true);
-        Hold(c, scope, null);
+        c.Connection.CreateFunction<string, bool>("under_rule", key => scope.HidesKey(Side.Remote, key), isDeterministic: true);
+        // Rows owned by a pending range are decided only after that range's scan has completed (its record says Scanned).
+        c.Connection.CreateFunction<string, bool>("held", key => scope.Range(key) is { Scanned: false }, isDeterministic: true);
         return scope;
-    }
-    // Rows owned by a pending range whose Repair has not completed in this session are not decided yet.
-    internal static void Hold(StoreConnection c, PathScope scope, IReadOnlySet<string>? observedRanges)
-    {
-        c.Connection.CreateFunction<string, bool>("held", key => observedRanges != null && scope.Range(key) is { } range && !observedRanges.Contains(PathNames.Key(range.Path)), isDeterministic: true);
     }
 
     private static int MarkAbsent(StoreConnection c, string p, string key, Side side) => key.Length == 0
@@ -104,7 +103,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
                     continue;
                 }
                 var destinations = c.Rows(local ? SqlKey.LocalRenameDestination : SqlKey.RemoteRenameDestination,
-                    r => PathNames.Folder(r.GetString(0)) + r.GetString(1), ("p", p), ("id", id));
+                    r => PathNames.Folder(r.GetString(PathColumn)) + r.GetString(NameColumn), ("p", p), ("id", id));
                 // A rule root renamed on one side while the other side still holds the old path keeps its rule there too.
                 var copy = scope.IsRuleRoot(old.Key) && (local ? now?.Remote : (object?)now?.Local) != null;
                 if (destinations.Count == 1) PairStore.MoveExclusions(c, p, old.Path, destinations[0], copy);
@@ -192,7 +191,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
     {
         ct.ThrowIfCancellationRequested();
         using var c = db.Connect();
-        return Task.FromResult(c.Rows(SqlKey.CursorLocal, r => new JournalPosition(unchecked((ulong)r.GetInt64(0)), unchecked((ulong)r.GetInt64(1))), ("p", pairId)).SingleOrDefault());
+        return Task.FromResult(c.Rows(SqlKey.CursorLocal, r => new JournalPosition(unchecked((ulong)r.GetInt64(JournalColumn)), unchecked((ulong)r.GetInt64(UsnColumn))), ("p", pairId)).SingleOrDefault());
     }
 
     public Task<string?> RemoteCursorAsync(string pairId, CancellationToken ct)
@@ -210,8 +209,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         using var c = db.Connect();
         using var tx = c.Connection.BeginTransaction(deferred: true);
         c.Transaction = tx;
-        Scope(c, pairId);
-        DueBatch.SetMoveReadiness(c, pairId, db.NowMs, ct);
+        DueBatch.SetMoveReadiness(c, pairId, db.NowMs, ct, Scope(c, pairId));
         return Task.FromResult(c.Scalar(SqlKey.NextDue, ("p", pairId), ("after", long.MinValue)) as long? );
     }
 

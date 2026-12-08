@@ -12,7 +12,7 @@ public sealed partial class Actor
     {
         var key = PathNames.Key(removal.Path);
         await using (var rows = observed.SubtreeAsync(pair.Id, key, ct).GetAsyncEnumerator(ct))
-            if (oneStep && await rows.MoveNextAsync() && rows.Current.Key == key && await OneStep(removal, rows.Current, ct)) return 0;
+            if (oneStep && pending() && await rows.MoveNextAsync() && rows.Current.Key == key && await OneStep(removal, rows.Current, pending, ct)) return 0;
         int left = 0;
         await foreach (var row in observed.RemovalTargetsAsync(pair.Id, key, ct))
         {
@@ -27,21 +27,21 @@ public sealed partial class Actor
     private static string? Id(BaseFacts saved, Side side) => side == Side.Local ? saved.LocalFileId?.ToString(CultureInfo.InvariantCulture) : saved.RemoteId;
 
     // One Recycle Bin move or one Dropbox folder delete, only when the root is still the confirmed one and every recorded item under it is unchanged.
-    private async Task<bool> OneStep(PendingRemoval removal, ItemRow root, CancellationToken ct)
+    private async Task<bool> OneStep(PendingRemoval removal, ItemRow root, Func<bool> pending, CancellationToken ct)
     {
         var side = removal.Side;
         if (root.Base is not { IsFolder: true } || (side == Side.Local ? root.Local : (object?)root.Remote) is null) return false;
         if ((side == Side.Local ? root.Local!.FileId.ToString(CultureInfo.InvariantCulture) : root.Remote!.Id) != removal.RootId) return false;
         var removed = new List<Recorded>();
-        if (!await Unchanged(root, side, ct, removed) || side == Side.Local && removed.Any(x => LocalWrites.Pointer(x.Read.Local))) return false;
+        if (!await Unchanged(root, side, ct, removed, removal: true) || side == Side.Local && removed.Any(x => LocalWrites.Pointer(x.Read.Local))) return false;
         if (side == Side.Local)
         {
             using var t = new LocalWrites.Target(pair, removal.Path);
-            if (LocalStat.Read(t.Full) is not { IsFolder: true } now || now.FileId.ToString(CultureInfo.InvariantCulture) != removal.RootId) return false;
+            if (LocalStat.Read(t.Full) is not { IsFolder: true } now || now.FileId.ToString(CultureInfo.InvariantCulture) != removal.RootId || !pending()) return false;
             await LocalWrites.Recycle(t, now, ct);
             return true;
         }
-        if ((await reader.ReadOneAsync(Remote(removal.Path), ct)).Facts?.Id != removal.RootId) return false;
+        if ((await reader.ReadOneAsync(Remote(removal.Path), ct)).Facts?.Id != removal.RootId || !pending()) return false;
         return (await writer.DeleteAsync([new(Remote(removal.Path), null)], ct)) is [{ Outcome: Outcome.Done }];
     }
 

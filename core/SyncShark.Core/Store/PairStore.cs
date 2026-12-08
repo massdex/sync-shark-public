@@ -6,6 +6,8 @@ namespace SyncShark.Core.Store;
 
 internal sealed class PairStore(Db db) : IPairStore
 {
+    // Column positions in the folder-counts result.
+    private const int FilesColumn = 0, BytesColumn = 1;
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     internal static PairDef Pair(SqliteDataReader r) => new((string)r["id"], (string)r["name"], (long)r["enabled"] != 0, (string)r["local_root"], (string)r["remote_root"], (string)r["provider"], (string)r["connection_id"], JsonSerializer.Deserialize<PairRules>((string)r["rules_json"], Json) ?? throw new InvalidDataException(), StoreConnection.Num(r, "local_volume_serial")is long serial ? new(serial, (string)r["local_root_file_id"], (string)r["remote_root_id"], (string)r["remote_namespace_id"]) : null, StoreConnection.Str(r, "last_error"));
     internal static int Add(StoreConnection c, PairDef p) => c.Exec(SqlKey.AddPair, ("id", p.Id), ("name", p.Name), ("enabled", p.Enabled), ("local_root", p.LocalRoot), ("remote_root", p.RemoteRoot), ("provider", p.Provider), ("connection_id", p.ConnectionId), ("rules_json", JsonSerializer.Serialize(p.Rules, Json)), ("local_volume_serial", p.Roots?.VolumeSerial), ("local_root_file_id", p.Roots?.LocalRootFileId), ("remote_root_id", p.Roots?.RemoteRootId), ("remote_namespace_id", p.Roots?.RemoteNamespaceId), ("last_error", p.LastError));
@@ -184,7 +186,7 @@ internal sealed class PairStore(Db db) : IPairStore
     public (long Files, long Bytes) Counts(string pairId, string key, Side side)
     {
         using var c = db.Connect();
-        return c.Rows(SqlKey.FolderCounts, r => (r.GetInt64(0), r.IsDBNull(1) ? 0L : r.GetInt64(1)), ("p", pairId), ("k", key), ("side", (int)side)).Single();
+        return c.Rows(SqlKey.FolderCounts, r => (r.GetInt64(FilesColumn), r.GetInt64(BytesColumn)), ("p", pairId), ("k", key), ("side", (int)side)).Single();
     }
     /// <summary>Ends a removal pass: deletes its entry, clears the range's baseline and leaves the root notice when items stayed.</summary>
     public Task FinishRemovalAsync(string pairId, PendingRemoval removal, string? notice, CancellationToken ct) => db.Write(c =>

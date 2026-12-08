@@ -316,8 +316,8 @@ internal static class HostChecks
         public async IAsyncEnumerable<RemotePage> ListAsync(string path, bool deleted, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) {
             Interlocked.Increment(ref Lists); await Pass(nameof(ListAsync),path,ct); await foreach (var page in cloud.ListAsync(path,deleted,ct)) yield return page;
         }
-        public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct) => cloud.ChildrenAsync(path, ct);
-        public Task<RemotePage> ContinueAsync(string cursor,CancellationToken ct) => cloud.ContinueAsync(cursor,ct);
+        public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct, bool retry = true) => cloud.ChildrenAsync(path, ct, retry);
+        public Task<RemotePage> ContinueAsync(string cursor,CancellationToken ct,bool retry=true) => cloud.ContinueAsync(cursor,ct,retry);
         public Task<bool> WaitForChangeAsync(string cursor,CancellationToken ct) => cloud.WaitForChangeAsync(cursor,ct);
         public Task<DeletionRecord?> LastDeletionAsync(string path,CancellationToken ct) => cloud.LastDeletionAsync(path,ct);
         public async Task<Stream> DownloadAsync(string path,string rev,CancellationToken ct) { await Pass(nameof(DownloadAsync),path,ct); return await cloud.DownloadAsync(path,rev,ct); }

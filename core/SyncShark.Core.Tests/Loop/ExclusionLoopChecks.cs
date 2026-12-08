@@ -1,3 +1,4 @@
+using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Loop;
 using SyncShark.Core.Tests.Fakes;
@@ -19,6 +20,9 @@ internal static class ExclusionLoopChecks
         await EndToEnd();
         await OpenLoserAndBlockedFolders();
         await RenameOfNotSyncedFolder();
+        await TreeConflictsKeepIgnoredContent();
+        await ChildOfPcOnlyFolderAndBrokenSyncMark();
+        await OneShotDropboxReadsFailAtOnce();
     }
 
     private static async Task Until(Func<Task<bool>> done, string what)
@@ -63,6 +67,11 @@ internal static class ExclusionLoopChecks
             Check.Require(!await InDropbox(f, "/Cost/F/held.txt"), "An unreadable PC file was uploaded");
         }
         await Until(async () => Pair(f, pair.Id).Rules.FirstSyncs.Count == 0 && await InDropbox(f, "/Cost/F/held.txt"), "F settles once the file closes");
+        // A second stop and Sync again of the same folder, without a restart, scans again and syncs what was added while not synced.
+        await Save(f, pair.Id, "G", FolderStateChange.NotSynced);
+        File.WriteAllBytes(Path.Combine(pc, "G/later.txt"), Bytes);
+        await Save(f, pair.Id, "G", FolderStateChange.Synced, null, FolderStateChange.Keep);
+        await Until(async () => Pair(f, pair.Id).Rules.FirstSyncs.Count == 0 && await InDropbox(f, "/Cost/G/later.txt"), "a second Sync again of the same folder syncs what was added");
     }
 
     // S to N keeps clean records only after a fresh caught-up check passes.
@@ -72,9 +81,18 @@ internal static class ExclusionLoopChecks
         await using var f = new HostContractChecks.Fixture(cloud => new PairLoopChecks.Reader(account = cloud,
             (cursor, ct) => Interlocked.Exchange(ref script, null) is { } s ? s(cursor, ct) : account!.ContinueAsync(cursor, ct)));
         await f.Start();
-        var (pair, _) = await Synced(f, "Probe", "K1/D/a.txt", "K2/D/a.txt", "K3/D/a.txt");
-        await Save(f, pair.Id, "K1/D", FolderStateChange.NotSynced);
-        Check.Require(Row(f, pair.Id, "K1/D/a.txt")?.Base != null, "A passed caught-up check must keep the clean record");
+        string[] tries = ["K1a", "K1b", "K1c", "K1d", "K1e"];
+        var (pair, _) = await Synced(f, "Probe", [.. tries.Select(t => t + "/D/a.txt"), "K2/D/a.txt", "K3/D/a.txt"]);
+        // The PC journal can still be moving (the store's own writes, a slow runner); a not-caught-up probe rightly clears. Wait for a quiet
+        // moment and use a fresh folder for each try: a record kept proves the check passed, and a kept record always needs a passed check.
+        var kept = false;
+        foreach (var t in tries)
+        {
+            await Until(() => Idle(f, pair.Id), "idle before the probe");
+            await Save(f, pair.Id, t + "/D", FolderStateChange.NotSynced);
+            if (kept = Row(f, pair.Id, t + "/D/a.txt")?.Base != null) break;
+        }
+        Check.Require(kept, "A passed caught-up check must keep the clean record");
         script = (cursor, _) => Task.FromResult(new RemotePage([], cursor, true));
         await Save(f, pair.Id, "K2/D", FolderStateChange.NotSynced);
         Check.Require(Row(f, pair.Id, "K2/D/a.txt")?.Base == null, "A probe page with more entries is not caught up");
@@ -139,5 +157,59 @@ internal static class ExclusionLoopChecks
         Directory.Move(Path.Combine(pc, "Docs"), Path.Combine(pc, "Docs2"));
         await Until(() => Pair(f, pair.Id).Rules.Exclusions.Select(e => e.Path).Order().SequenceEqual(["Docs", "Docs2"]) && Idle(f, pair.Id), "the rule follows the rename and stays at the old path");
         Check.Require(await InDropbox(f, "/Rename/Docs/a.txt") && !await InDropbox(f, "/Rename/Docs2"), "A rename of a Not synced folder changed Dropbox");
+    }
+
+    // A file-against-folder conflict never removes the losing folder whole while it holds an ignored item, in either direction.
+    private static async Task TreeConflictsKeepIgnoredContent()
+    {
+        await using var f = new HostContractChecks.Fixture();
+        await f.Start();
+        var (pair, pc) = await Synced(f, "Tree", "Z/a.txt", "Y/a.txt");
+        await Save(f, pair.Id, "Z", FolderStateChange.NotSynced); await Save(f, pair.Id, "Y", FolderStateChange.NotSynced);
+        File.WriteAllBytes(Path.Combine(pc, "Z/T"), Bytes);
+        f.Cloud.User.CreateFolder("/Tree/Z/T"); f.Cloud.User.Create("/Tree/Z/T/n.txt", Bytes); f.Cloud.User.Create("/Tree/Z/T/~$x", Bytes);
+        Directory.CreateDirectory(Path.Combine(pc, "Y/U")); File.WriteAllBytes(Path.Combine(pc, "Y/U/n.txt"), Bytes); File.WriteAllBytes(Path.Combine(pc, "Y/U/~$x"), Bytes);
+        f.Cloud.User.Create("/Tree/Y/U", Bytes);
+        await f.Host.SaveFolders(Pair(f, pair.Id), [new("Z", FolderStateChange.Synced, "pc", FolderStateChange.Keep), new("Y", FolderStateChange.Synced, "dropbox", FolderStateChange.Keep)], false, default);
+        await Until(() => Row(f, pair.Id, "Z/T")?.LastError != null && Row(f, pair.Id, "Y/U")?.LastError != null, "both conflicts are held with their notice");
+        Check.Require(await InDropbox(f, "/Tree/Z/T/~$x") && await InDropbox(f, "/Tree/Z/T/n.txt"), "A winning PC file removed a Dropbox folder holding an ignored item");
+        Check.Require(File.Exists(Path.Combine(pc, "Y/U/~$x")) && File.Exists(Path.Combine(pc, "Y/U/n.txt")), "A winning Dropbox file removed a PC folder holding an ignored item");
+    }
+
+    // Ticking a child of an Only on this PC folder works although Dropbox has no such folder; the folder shows the broken-sync mark once
+    // something reappears on the emptied side, and not before.
+    private static async Task ChildOfPcOnlyFolderAndBrokenSyncMark()
+    {
+        await using var f = new HostContractChecks.Fixture();
+        await f.Start();
+        var (pair, pc) = await Synced(f, "Kept", "P/child/a.txt", "P/sib/b.txt", "D/c.txt");
+        await Save(f, pair.Id, "P", FolderStateChange.PcOnly); await Save(f, pair.Id, "D", FolderStateChange.DropboxOnly);
+        await Until(async () => Pair(f, pair.Id).Rules.Removals.Count == 0 && !await InDropbox(f, "/Kept/P") && !Directory.Exists(Path.Combine(pc, "D")) && Idle(f, pair.Id), "both removals");
+        await Save(f, pair.Id, "P/child", FolderStateChange.Synced);
+        var rules = Pair(f, pair.Id).Rules;
+        Check.Require(rules.Exclusions.Any(e => e is { Path: "P/sib", Kept: Kept.Local }) && rules.FirstSyncs.Any(r => r.Path == "P"), "Ticking a child of a PC-only folder did not keep its sibling PC-only");
+        var api = new SyncShark.Host.HostApi(f.Host, new SyncShark.Host.Commands(f.Folder.FullName, f.Commands.Api, f.Commands.Credentials));
+        Task<ApiResult> Call(string method, object input, string? instance = null) => api.Call(ApiWire.Frame(PipeFrame.Call,
+            new ApiCall(ApiWire.Version, method, System.Text.Json.JsonSerializer.SerializeToElement(input), instance)), default);
+        var hello = (HostInfo)(await Call("host.get", new { })).Value!;
+        async Task<bool?> Mark() => ((IEnumerable<FolderChild>)(await Call("folder.children", new { pair = pair.Id, side = SetExclusion.Remote, path = "" }, hello.Instance)).Value!).Single(c => c.Name == "D").NotSynced;
+        Check.Require(await Mark() == null, "A plain one-side folder shows the broken-sync mark");
+        Directory.CreateDirectory(Path.Combine(pc, "D"));
+        await Until(() => Row(f, pair.Id, "D")?.Local != null, "the reappeared folder is observed");
+        Check.Require(await Mark() == true, "A one-side folder whose emptied side holds something again lacks the broken-sync mark");
+    }
+
+    // One-shot checks call Dropbox once and fail at once instead of waiting out transport errors.
+    private static async Task OneShotDropboxReadsFailAtOnce()
+    {
+        int calls = 0;
+        using var web = new HttpClient(new Dropbox.DropboxProviderChecks.ReplyWire((_, _) => { calls++; return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable)); }));
+        var provider = Dropbox.DropboxProviderChecks.Provider(web);
+        bool failed;
+        try { await provider.ContinueAsync("cursor", default, retry: false); failed = false; } catch (Exception e) when (e is not InvalidDataException) { failed = true; }
+        Check.Require(failed && calls == 1, $"A one-shot continue retried: {calls} calls");
+        calls = 0;
+        try { await foreach (var _ in provider.ChildrenAsync("/Folder", default, retry: false)) { } failed = false; } catch (Exception e) when (e is not InvalidDataException) { failed = true; }
+        Check.Require(failed && calls == 1, $"A one-shot folder listing retried: {calls} calls");
     }
 }

@@ -9,6 +9,7 @@ internal sealed class BaseStore(Db db) : IBaseStore
         db.Stream(SqlKey.RestoreRows, StoreConnection.Row, [("p", pairId), ("fileMask", StoreConnection.OnlineFileMask)], ct);
     public Task RecordAsync(string pairId, IReadOnlyList<Recorded> results, CancellationToken ct) => db.Write(c =>
     {
+        ObservedStore.Scope(c, pairId); // Rows under a rule stay as they were at the Save: an effect that finishes afterwards records nothing there.
         var slot=PairActivitySlot.Current.Value;
         using var saving=slot?.Enter(new(PairActivityKind.Record,ItemCount:results.Count,WritePath:results.Count==1?results[0].Read.Path:null));
         foreach (var result in results)

@@ -7,7 +7,7 @@ using SyncShark.Core.Store;
 namespace SyncShark.Core.Loop;
 
 // One pair owns observation, wakeups and the ordered turn that records its results.
-public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemoteReader, IRemoteWriter)> provider,
+public sealed partial class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemoteReader, IRemoteWriter)> provider,
     EngineSettings settings, ILog log, TimeProvider clock, Func<(bool Eligible, bool? Binding)>? rootState = null,
     Func<bool, CancellationToken, Task>? setBound = null, Action? statusChanged = null)
 {
@@ -21,10 +21,6 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
     private sealed record PendingRepair(string Range, bool Requested);
     private PendingRepair? repair;
     private volatile Func<bool>? journalDiskFull;
-    // Pending ranges whose Repair completed (durably Scanned, or this session), failed range Repairs waiting to retry, and removals found at session start.
-    private readonly HashSet<string> observedRanges = new(PathNames.Comparer);
-    private readonly Dictionary<string, (int Failures, DateTimeOffset Due)> rangeRetry = new(PathNames.Comparer);
-    private readonly HashSet<PendingRemoval> interrupted = [];
     public PairStatus Status
     {
         get
@@ -58,26 +54,6 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
         scope = new(current with { Rules = rules }, new DriveInfo(Path.GetPathRoot(current.LocalRoot)!).DriveType);
         RequestRepair(range);
     }
-    /// <summary>A Save stored new folder states: observe with them at once; range Repairs and removals run as the loop's next work.</summary>
-    public void RulesSaved(PairRules rules)
-    {
-        scope = new(current with { Rules = rules }, new DriveInfo(Path.GetPathRoot(current.LocalRoot)!).DriveType);
-        Signal();
-    }
-    /// <summary>Fresh caught-up check: the PC journal is read to its tail and one Dropbox continue call on the saved cursor is the
-    /// last page with nothing in the range or at any ancestor of it, the pair root included. Anything else, an unavailable probe included, is false.</summary>
-    public async Task<bool> CaughtUpAsync(string path, CancellationToken ct)
-    {
-        try
-        {
-            if (!volume.CaughtUp(current.Id, volume.Head()) || await db.Observed.RemoteCursorAsync(current.Id, ct) is not { } cursor) return false;
-            var page = await provider().Item1.ContinueAsync(cursor, ct);
-            var key = PathNames.Key(path); var root = PathNames.TrimDropboxRoot(current.RemoteRoot);
-            return !page.HasMore && !page.Entries.Any(e => PathNames.RelativeUnderDropboxRoot(root, e.Path) is not { } rel || rel.Length == 0 ||
-                PathNames.IsSelfOrUnderKey(PathNames.Key(rel), key) || PathNames.IsUnderKey(key, PathNames.Key(rel)));
-        }
-        catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) { return false; }
-    }
     // Host reports a containing foreign root as ineligible. setBound(true) ensures registration and connection;
     // setBound(false) disconnects, unregisters and confirms absence. Both can run after a restart.
     private async Task<bool> StartBindingAsync(bool eligible, bool? binding, CancellationToken ct)
@@ -103,28 +79,9 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
             using var session = CancellationTokenSource.CreateLinkedTokenSource(ct);
             PairActivitySlot.Current.Value = activity = new(statusChanged) { Phase = new(PairActivityKind.Starting) };
             Task? feed = null; Exception? failure=null;
-            observedRanges.Clear(); rangeRetry.Clear(); interrupted.Clear();
             try
             {
-                if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Observing };
-                current = db.Pairs.Find(current.Id) ?? current;
-                interrupted.UnionWith(current.Rules.Removals);
-                observedRanges.UnionWith(current.Rules.FirstSyncs.Where(r => r.Scanned).Select(r => PathNames.Key(r.Path)));
-                var (eligible, binding) = rootState?.Invoke() ?? (false, (bool?)null);
-                if (eligible && binding == false) { await RefuseRoot(ct); return; }
-                bool owned = await StartBindingAsync(eligible, binding, ct);
-                var (reader, writer) = provider();
-                var pc = await db.Observed.LocalCursorAsync(current.Id, ct);
-                if (owned && pc == null) await ActorFor((reader, writer), Signal).RestoreAsync(ct);
-                var cloud = await db.Observed.RemoteCursorAsync(current.Id, ct);
-                var request = Interlocked.Exchange(ref repair, null);
-                var range = request?.Range;
-                if (pc == null || cloud == null || current.Rules.FirstSyncs.Any(r => r.Path.Length == 0 && !r.Scanned)) range = "";
-                if (range != null)
-                {
-                    var result = await RequestedRepair(range,request?.Requested == true,reader,owned,ct);
-                    activity.SetPhase(PairActivityKind.Starting); if (range.Length == 0) (pc, cloud) = (result.LocalStart, result.RemoteStart);
-                }
+                if (await OpenSessionAsync(ct) is not var (reader, writer, owned, pc, cloud)) return;
                 journalDiskFull = await volume.AttachAsync(current, () => scope, pc!, Signal, () => { RequestRepair(requested:false); session.Cancel(); }, ct, owned: owned, reconcile: owned ? ReconcilePin : null);
                 var remote = new RemoteFeed.RemoteFeed(current, () => scope, reader, db.Observed);
                 feed = remote.RunAsync(cloud!, Signal, session.Token);
@@ -137,14 +94,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
                 log.Line(LogLine.Of("Failed", nameof(PairLoop), current.RemoteRoot, e.Message, nameof(Outcome.Permanent)));
                 return;
             }
-            catch (Exception e) when (!ct.IsCancellationRequested)
-            {
-                var full = InsufficientSpaceException.IsDiskFull(e);
-                if (full || status.Phase != PairPhase.DiskFull) Published = status with { Phase = full ? PairPhase.DiskFull : PairPhase.Observing };
-                if (!full && e is (ListingCursorResetException or FileNotFoundException)) RequestRepair(requested:false); // A vanished listing path is settled by a full Repair, which checks the root first.
-                log.Line(LogLine.Of("Wait", nameof(PairLoop), current.LocalRoot, e.Message, nameof(Outcome.Transient)));
-                failures++; failure=e;
-            }
+            catch (Exception e) when (!ct.IsCancellationRequested) { SessionFailed(e); failures++; failure=e; }
             finally
             {
                 journalDiskFull = null; volume.Detach(current.Id); session.Cancel();
@@ -152,6 +102,37 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
             }
             if (failures != 0) await RetrySession(failures,failure,ct);
         }
+    }
+    // One session's start: binding, cursors and the requested or required Repair. Null when the root is refused.
+    private async Task<(IRemoteReader Reader, IRemoteWriter Writer, bool Owned, JournalPosition? Pc, string? Cloud)?> OpenSessionAsync(CancellationToken ct)
+    {
+        rangeRetry.Clear(); interrupted.Clear();
+        if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Observing };
+        current = db.Pairs.Find(current.Id) ?? current;
+        interrupted.UnionWith(current.Rules.Removals);
+        var (eligible, binding) = rootState?.Invoke() ?? (false, (bool?)null);
+        if (eligible && binding == false) { await RefuseRoot(ct); return null; }
+        bool owned = await StartBindingAsync(eligible, binding, ct);
+        var (reader, writer) = provider();
+        var pc = await db.Observed.LocalCursorAsync(current.Id, ct);
+        if (owned && pc == null) await ActorFor((reader, writer), Signal).RestoreAsync(ct);
+        var cloud = await db.Observed.RemoteCursorAsync(current.Id, ct);
+        var request = Interlocked.Exchange(ref repair, null);
+        var range = request?.Range;
+        if (pc == null || cloud == null || current.Rules.FirstSyncs.Any(r => r.Path.Length == 0 && !r.Scanned)) range = "";
+        if (range != null)
+        {
+            var result = await RequestedRepair(range,request?.Requested == true,reader,owned,ct);
+            activity.SetPhase(PairActivityKind.Starting); if (range.Length == 0) (pc, cloud) = (result.LocalStart, result.RemoteStart);
+        }
+        return (reader, writer, owned, pc, cloud);
+    }
+    private void SessionFailed(Exception e)
+    {
+        var full = InsufficientSpaceException.IsDiskFull(e);
+        if (full || status.Phase != PairPhase.DiskFull) Published = status with { Phase = full ? PairPhase.DiskFull : PairPhase.Observing };
+        if (!full && e is (ListingCursorResetException or FileNotFoundException)) RequestRepair(requested:false); // A vanished listing path is settled by a full Repair, which checks the root first.
+        log.Line(LogLine.Of("Wait", nameof(PairLoop), current.LocalRoot, e.Message, nameof(Outcome.Transient)));
     }
     private async Task RefuseRoot(CancellationToken ct) {
         await db.Pairs.SetPairErrorAsync(current.Id, nameof(TextKey.OnlineOnlyForeignRoot), ct);
@@ -163,67 +144,6 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
     }
     private void ReconcilePin(string path,long id,bool excluded) => Actor.ReconcilePin(current,path,id,excluded,log);
 
-    private async Task<RepairResult> RequestedRepair(string range,bool requested,IRemoteReader reader,bool owned,CancellationToken ct)
-    {
-        if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Repairing };
-        try
-        {
-            var whole = range.Length == 0 ? current.Rules.FirstSyncs.FirstOrDefault(r => r.Path.Length == 0) : null;
-            var result = await RangeRepair(range, whole, reader, owned, requested, ct);
-            if (whole != null) { await db.Pairs.MarkScannedAsync(current.Id, whole, ct); observedRanges.Add(""); }
-            if (owned && range.Length == 0) Actor.MarkAgreedRoot(current,log);
-            Published = status with { LastRepairEnd = range.Length == 0 ? clock.GetUtcNow() : status.LastRepairEnd, Phase = PairPhase.Observing };
-            return result;
-        }
-        catch { RequestRepair(range, requested:false); throw; }
-    }
-    // A range's first-sync Repair; only a Respect deletes range with a whole-pair scope or a Since lists and stages Dropbox deleted names.
-    private async Task<RepairResult> RangeRepair(string key, FirstSyncRange? first, IRemoteReader reader, bool owned, bool requested, CancellationToken ct)
-    {
-        var history = first is { OneSide: OneSidePolicy.RespectDeletes } && (first.Path.Length == 0 || first.Since != null);
-        if (history) await db.Pairs.BeginFirstSyncAsync(current.Id, key, ct);
-        var result = await Repair.RunAsync(current,scope,volume,db.Observed,reader,history,key.Length == 0 ? null : key,log,ct,owned,owned ? ReconcilePin : null, requested);
-        if (!result.LocalComplete || !result.RemoteComplete) throw new IOException(result.LocalComplete ? nameof(TextKey.ReadDropboxFailed) : nameof(TextKey.ReadLocalFailed));
-        return result;
-    }
-    // One Repair per pending range not yet observed this session, never through the single repair slot; a failure waits for its own retry.
-    private async Task<(bool Ran, long? NextMs)> ObserveRanges(IRemoteReader reader, bool owned, CancellationToken ct)
-    {
-        bool ran = false; long? next = null;
-        foreach (var range in current.Rules.FirstSyncs)
-        {
-            var key = PathNames.Key(range.Path); var now = clock.GetUtcNow();
-            if (observedRanges.Contains(key)) continue;
-            if (rangeRetry.TryGetValue(key, out var wait) && wait.Due > now) { next = Math.Min(next ?? long.MaxValue, wait.Due.ToUnixTimeMilliseconds()); continue; }
-            ran = true;
-            try { await RangeRepair(key, range, reader, owned, false, ct); await db.Pairs.MarkScannedAsync(current.Id, range, ct); observedRanges.Add(key); rangeRetry.Remove(key); }
-            catch (Exception e) when (!ct.IsCancellationRequested && e is not (RemoteReadStoppedException or InsufficientSpaceException))
-            {
-                var failures = wait.Failures + 1;
-                rangeRetry[key] = (failures, now + settings.Backoff.RetryDelay(failures));
-                log.Line(LogLine.Of("Wait", nameof(Repair), range.Path, e.Message, nameof(Outcome.Transient)));
-            }
-        }
-        return (ran, next);
-    }
-    // Settles each observed range with no owned dirty row and no pending range inside it.
-    private async Task<bool> SettleRanges(CancellationToken ct)
-    {
-        var settled = false;
-        foreach (var range in current.Rules.FirstSyncs.Where(r => observedRanges.Contains(PathNames.Key(r.Path))).ToArray())
-            settled |= await db.Pairs.SettleAsync(current.Id, range, ct);
-        return settled;
-    }
-    // The next confirmed removal: one step only for a removal this session's Save wrote and a fresh caught-up check passed.
-    private async Task<bool> RunRemoval(Actor actor, CancellationToken ct)
-    {
-        if (current.Rules.Removals is not [var removal, ..]) return false;
-        var oneStep = !interrupted.Contains(removal) && await CaughtUpAsync(removal.Path, ct);
-        var left = await actor.RemoveAsync(removal, oneStep, () => db.Pairs.Find(current.Id)?.Rules.Removals.Contains(removal) == true, ct);
-        if (left != null) await db.Pairs.FinishRemovalAsync(current.Id, removal, left == 0 ? null : nameof(TextKey.FailRemovalLeftItems), ct);
-        interrupted.Remove(removal);
-        return true;
-    }
     private async Task RunTurnsAsync(IRemoteReader reader, IRemoteWriter writer, RemoteFeed.RemoteFeed remote, Task feed,
         Action onIdle, CancellationTokenSource session, bool owned, CancellationToken ct)
     {
@@ -244,7 +164,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
             }
             var now = clock.GetUtcNow();
             var caught = volume.CaughtUp(current.Id, head);
-            var (batch, nextDueMs) = DueBatch.Read(db, current.Id, now.ToUnixTimeMilliseconds(), writer.UploadBatchMaximum, ct, observedRanges);
+            var (batch, nextDueMs) = DueBatch.Read(db, current.Id, now.ToUnixTimeMilliseconds(), writer.UploadBatchMaximum, ct);
             current = batch.Pair; scope = batch.Scope;
             if (await RunRemoval(ActorFor((reader, writer), session.Cancel), sessionToken)) continue;
             var (ranRanges, rangeDueMs) = await ObserveRanges(reader, owned, sessionToken);
@@ -279,8 +199,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
     private static bool Unread(ItemRow r) => r.Local?.Size == -1 || r.Remote?.Size < 0;
     private static async Task PlanMoves(Actor actor, PathScope scope, IReadOnlyList<MoveMatch> moves, Dictionary<string,ItemRow> rows, List<Step> steps, Dictionary<string,string> notes, CancellationToken ct)
     {
-        // Rows in a pending range are not move candidates at either end.
-        bool Outside(ItemRow r) => scope.Excludes(r.Path, r.Path, r.Local?.IsFolder ?? r.Remote?.IsFolder ?? false) || scope.Range(r.Key) != null;
+        bool Outside(ItemRow r) => scope.Excludes(r.Path, r.Path, r.Local?.IsFolder ?? r.Remote?.IsFolder ?? false);
         foreach (var group in moves.GroupBy(m => m.From.Key).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             bool twice = group.Select(m => m.MovedOn).Distinct().Count() > 1;
@@ -341,7 +260,7 @@ public sealed class PairLoop(PairDef pair, Db db, VolumeFeed volume, Func<(IRemo
             using var planning=activity.At(PairActivityKind.Compare,r.Path);
             if (r.Remote?.Size == RemoteFacts.NonDownloadable) { steps.Add(new(Op.ExportOnly, r)); continue; }
             var range = batch.Scope.Range(r.Key);
-            if (range != null && !observedRanges.Contains(PathNames.Key(range.Path))) continue; // A move match can bring a held row along.
+            if (range is { Scanned: false }) continue; // Held until its range is scanned.
             if (Unread(r)) { PlanUnread(r, steps, ref recheck); continue; }
             var deleted = range is { OneSide: OneSidePolicy.RespectDeletes } && (range.Path.Length == 0 || range.Since != null) &&
                 r.Base == null && r.Local != null && r.Remote == null && await db.Observed.IsDeletedNameAsync(current.Id, r.Key, ct);

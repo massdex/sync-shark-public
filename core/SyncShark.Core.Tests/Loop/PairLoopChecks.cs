@@ -19,8 +19,8 @@ internal static class PairLoopChecks
         public Task<(string FolderId,string NamespaceId)> RootIdAsync(string root, CancellationToken ct) { Calls.Count(nameof(RootIdAsync)); return account.RootIdAsync(root, ct); }
         public Task<RemoteSeen> ReadOneAsync(string path, CancellationToken ct) { Calls.Count(nameof(ReadOneAsync)); return account.ReadOneAsync(path, ct); }
         public IAsyncEnumerable<RemotePage> ListAsync(string path, bool deleted, CancellationToken ct) { Calls.Count(nameof(ListAsync)); return account.ListAsync(path, deleted, ct); }
-        public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct) { Calls.Count(nameof(ChildrenAsync)); return account.ChildrenAsync(path, ct); }
-        public Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct) { Calls.Count(nameof(ContinueAsync)); return delayedRead?.Invoke(cursor, ct) ?? account.ContinueAsync(cursor, ct); }
+        public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct, bool retry = true) { Calls.Count(nameof(ChildrenAsync)); return account.ChildrenAsync(path, ct, retry); }
+        public Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true) { Calls.Count(nameof(ContinueAsync)); if (!retry) Calls.Count("OneShotContinue"); return delayedRead?.Invoke(cursor, ct) ?? account.ContinueAsync(cursor, ct, retry); }
         public Task<bool> WaitForChangeAsync(string cursor, CancellationToken ct) => account.WaitForChangeAsync(cursor, ct);
         public Task<DeletionRecord?> LastDeletionAsync(string path, CancellationToken ct) => account.LastDeletionAsync(path, ct);
         internal Action? BeforeDownload { get; init; }
@@ -417,8 +417,7 @@ internal static class PairLoopChecks
                 Check.Require(Directory.Exists(Path.Combine(root, "changed")), "Single remote change did not converge");
                 Check.Require(reader.Calls[nameof(reader.ListAsync)] == 0 && reader.Calls[nameof(reader.ReadOneAsync)] == 0 && reader.Calls[nameof(reader.RootIdAsync)] == 0, "Incremental work required inventory or per-item metadata");
                 Check.Require(reader.Calls[nameof(reader.DownloadAsync)] == 0 && db.Pairs.VisibleNotice(pair.Id,"export") == null && await db.Observed.NextDueAsync(pair.Id,default) == null, "ExportOnly listing was downloaded, raised a notice or remained due");
-                ObservedStore.Scope(seed, pair.Id);
-                DueBatch.SetMoveReadiness(seed, pair.Id, db.NowMs, default);
+                DueBatch.SetMoveReadiness(seed, pair.Id, db.NowMs, default, ObservedStore.Scope(seed, pair.Id));
                 var trace = SqlTrace.Attach(seed.Connection);
                 try
                 {

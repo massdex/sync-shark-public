@@ -31,8 +31,8 @@ public sealed partial class DropboxProvider(DropboxApi scope, Dispatcher dispatc
         catch (FileNotFoundException) { return new(remotePath, null); }
     }
     public IAsyncEnumerable<RemotePage> ListAsync(string remotePath, bool includeDeleted, CancellationToken ct) => DropboxListing.List(scope, remotePath, includeDeleted, ct);
-    public IAsyncEnumerable<RemotePage> ChildrenAsync(string remotePath, CancellationToken ct) => DropboxListing.List(scope, remotePath, false, ct, recursive: false);
-    public Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct) => DropboxListing.Continue(scope, cursor, ct);
+    public IAsyncEnumerable<RemotePage> ChildrenAsync(string remotePath, CancellationToken ct, bool retry = true) => DropboxListing.List(scope, remotePath, false, ct, recursive: false, retryFeed: retry);
+    public Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true) => DropboxListing.Continue(scope, cursor, ct, retryFeed: retry);
     public async Task<bool> WaitForChangeAsync(string cursor, CancellationToken ct)
     {
         await nextPoll.WaitAsync(ct);

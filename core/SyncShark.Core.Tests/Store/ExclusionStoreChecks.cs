@@ -16,6 +16,7 @@ internal static class ExclusionStoreChecks
         {
             await Upgrade(Path.Combine(temp.FullName, "old.db"), temp.FullName);
             await Ranges(Path.Combine(temp.FullName, "ranges.db"), temp.FullName);
+            await FrozenAndMoves(Path.Combine(temp.FullName, "frozen.db"), temp.FullName);
         }
         finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
     }
@@ -102,5 +103,31 @@ internal static class ExclusionStoreChecks
             Check.Require(db.Pairs.Find("p")!.Rules.Exclusions.Select(e => e.Path).Order().SequenceEqual(["D", "M"]), "A move onto a recorded path keeps one record");
         }
         Check.Require(db.Pairs.Counts("p", PathNames.Key("a"), Side.Local) == (1, 3), "Save box counts come from one range aggregate of records");
+    }
+
+    // Rows under a rule keep the state they had at the Save: an effect that finishes later records nothing there.
+    // A move never lands in, or leaves, a pending range: that range decides its rows itself.
+    private static async Task FrozenAndMoves(string path, string root)
+    {
+        await using var db = await Db.OpenAsync(path, default);
+        await db.Pairs.AddAsync(new("f", "Pair A", true, root, "", "dropbox", "account", new([], []), null, null), default);
+        await db.Observed.ApplyLocalAsync("f", [new("R", Folder), new("R/x.txt", File)], null, default);
+        await db.Observed.ApplyRemoteAsync("f", [new("R", CloudFolder), new("R/x.txt", CloudFile)], null, default);
+        var inFlight = db.Pairs.Find("f", PathNames.Key("R/x.txt"))!;
+        await db.Pairs.SetRulesAsync("f", new([new("R", Kept.Local)], []), default);
+        await db.Base.RecordAsync("f", [new(inFlight, RecordKind.Synced, inFlight.Local, inFlight.Remote, null, null, 0)], default);
+        Check.Require(db.Pairs.Find("f", PathNames.Key("R/x.txt"))!.Base == null, "An effect that finished after the Save recorded a row under the rule");
+        await db.Pairs.SetRulesAsync("f", new([], []), default);
+        await db.Observed.ApplyLocalAsync("f", [new("R", null)], null, default); // Frees the file identity the move below uses.
+        await Synced(db, "f", "Out", true); await Synced(db, "f", "Out/m.txt", false);
+        await db.Observed.ApplyLocalAsync("f", [new("Out/m.txt", null), new("In", Folder with { FileId = 7 }), new("In/m.txt", File)], null, default);
+        async Task<int> Moves(params FirstSyncRange[] ranges)
+        {
+            await db.Pairs.SetRulesAsync("f", new([], [], FirstSyncs: ranges), default);
+            return (await db.Observed.TakeDueAsync("f", long.MaxValue, 100, default)).Moves.Count(m => m.From.Key == PathNames.Key("Out/m.txt"));
+        }
+        Check.Require(await Moves() == 1, "The move fixture does not match a move outside ranges");
+        Check.Require(await Moves(new FirstSyncRange("In", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything, Scanned: true)) == 0, "A move landed inside a pending range");
+        Check.Require(await Moves(new FirstSyncRange("Out", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything, Scanned: true)) == 0, "A move left a pending range");
     }
 }

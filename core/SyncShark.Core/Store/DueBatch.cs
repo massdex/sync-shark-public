@@ -4,8 +4,7 @@ namespace SyncShark.Core.Store;
 
 public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMatch> Moves, PairDef Pair, PathScope Scope)
 {
-    // observedRanges: pending ranges whose Repair completed this session; rows owned by any other pending range are held. Null holds nothing.
-    internal static (DueBatch Batch, long? NextDueMs) Read(Db db, string pairId, long nowMs, int limit, CancellationToken ct, IReadOnlySet<string>? observedRanges = null)
+    internal static (DueBatch Batch, long? NextDueMs) Read(Db db, string pairId, long nowMs, int limit, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         using var c = db.Connect();
@@ -13,10 +12,9 @@ public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMat
         c.Transaction = tx;
         var pair = c.Rows(SqlKey.OnePair, PairStore.Pair, ("p", pairId)).Single();
         var scope = ObservedStore.Scope(c, pair);
-        ObservedStore.Hold(c, scope, observedRanges);
-        SetMoveReadiness(c, pair.Id, nowMs, ct);
+        SetMoveReadiness(c, pair.Id, nowMs, ct, scope);
         var (selected, candidates) = ReadCandidates(c, pair, nowMs, limit);
-        var moves = Match(c, pair.Id, candidates, nowMs, ct);
+        var moves = Match(c, pair.Id, candidates, nowMs, ct, scope);
         foreach (var m in moves) selected.TryAdd(m.To.Key, m.To);
         return (new(selected.Values.ToArray(), moves, pair, scope), selected.Count == 0
             ? c.Scalar(SqlKey.NextDue, ("p", pairId), ("after", nowMs)) as long? : null);
@@ -24,12 +22,12 @@ public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMat
 
     // A failed move records its deadline on the source only. Keep that source as the idle
     // wake-up, but don't let its arrival or either subtree consume a due slot before then.
-    internal static void SetMoveReadiness(StoreConnection c, string pairId, long nowMs, CancellationToken ct)
+    internal static void SetMoveReadiness(StoreConnection c, string pairId, long nowMs, CancellationToken ct, PathScope scope)
     {
         var waiting = c.Rows(SqlKey.WaitingMoveFolders, StoreConnection.Row, ("p", pairId), ("now", nowMs));
         var roots = new HashSet<string>();
         var arrivals = new HashSet<string>();
-        foreach (var m in Match(c, pairId, waiting, long.MaxValue, ct))
+        foreach (var m in Match(c, pairId, waiting, long.MaxValue, ct, scope))
         {
             if (m.MovedOn == Side.Local ? m.To.Local?.IsFolder != true || m.To.Remote != null
                                         : m.To.Remote?.IsFolder != true || m.To.Local != null) continue;
@@ -41,7 +39,7 @@ public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMat
         c.Connection.CreateFunction<string, bool>("move_ready", Ready, isDeterministic: true);
     }
 
-    private static List<MoveMatch> Match(StoreConnection c, string pairId, List<ItemRow> candidates, long nowMs, CancellationToken ct)
+    private static List<MoveMatch> Match(StoreConnection c, string pairId, List<ItemRow> candidates, long nowMs, CancellationToken ct, PathScope scope)
     {
         var arrivals = new Dictionary<string, ItemRow>();
         void FindArrival(SqlKey query, object id)
@@ -67,7 +65,8 @@ public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMat
             void Add(Side side, object id)
             {
                 var sources = c.Rows(side == Side.Local ? SqlKey.MoveLocal : SqlKey.MoveRemote, StoreConnection.Row, ("p", pairId), ("id", id));
-                if (sources.Count != 1) return;
+                // Rows in a pending range are decided by that range, never moved there or from there.
+                if (sources.Count != 1 || scope.Range(sources[0].Key) != null || scope.Range(arrival.Key) != null) return;
                 moves.Add(new(sources[0], arrival, side));
             }
             if (arrival.Local is { FileId: not 0 } l) Add(Side.Local, l.FileId);

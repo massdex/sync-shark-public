@@ -47,7 +47,7 @@ internal static class HostContractChecks
         }
         public async Task<PairDef> AddPaused(string name) {
             var pc = Folder.CreateSubdirectory(name).FullName; Cloud.User.CreateFolder("/" + name);
-            var pair = new PairDef(ResourceNames.NewId(),name,true,pc,"/" + name,Cloud.Provider,"account",new([],[],Paused:true,FirstSyncs:[new("",FirstRunPolicy.LocalWins,OneSidePolicy.RespectDeletes)]),null,null);
+            var pair = new PairDef(ResourceNames.NewId(),name,true,pc,"/" + name,Cloud.Provider,"account",new([],[],Paused:true,FirstSyncs:[new("",FirstRunPolicy.LocalWins,OneSidePolicy.RespectDeletes,Scanned:true)]),null,null);
             await Host.Add(pair,default); return Host.Store!.Pairs.Find(pair.Id)!;
         }
         public async Task<PairDef> Add(string name)

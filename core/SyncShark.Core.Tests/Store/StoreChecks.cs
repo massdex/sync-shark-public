@@ -14,7 +14,7 @@ internal static class StoreChecks
         {
             await using (var db = await Db.OpenAsync(path, default))
             {
-                var pair = new PairDef("pair", "Pair", true, temp.FullName, "", "dropbox", "account", new([new("excluded")], [], FirstSyncs: [new FirstSyncRange("",FirstRunPolicy.NewestWins,OneSidePolicy.RespectDeletes)]), null, null);
+                var pair = new PairDef("pair", "Pair", true, temp.FullName, "", "dropbox", "account", new([new("excluded")], []), null, null);
                 await db.Pairs.AddAsync(pair, default);
                 var other = pair with { Id = "second" };
                 await db.Pairs.AddAsync(other, default);
@@ -61,7 +61,7 @@ internal static class StoreChecks
     private static async Task CloudStore(string root)
     {
         var path = Path.Combine(root, "cloud.db");
-        var pair = new PairDef("cloud", "Cloud", true, root, "", "dropbox", "account", new([], [], FirstSyncs: [new FirstSyncRange("",FirstRunPolicy.NewestWins,OneSidePolicy.RespectDeletes)]), null, null);
+        var pair = new PairDef("cloud", "Cloud", true, root, "", "dropbox", "account", new([], [], FirstSyncs: [new FirstSyncRange("",FirstRunPolicy.NewestWins,OneSidePolicy.RespectDeletes,Scanned:true)]), null, null);
         var p = pair.Id;
         var resident = new LocalFacts(false, 11, 20, 30);
         var pointer = resident with { Cloud = FileAttributes.ReparsePoint | FileAttributes.Offline };

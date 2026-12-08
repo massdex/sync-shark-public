@@ -234,7 +234,7 @@ public sealed class FakeDropbox(TimeProvider clock) : IRemoteReader, IRemoteWrit
         }
     }
     public IAsyncEnumerable<RemotePage> ListAsync(string remotePath, bool includeDeleted, CancellationToken ct) => Pages(remotePath, includeDeleted, true, ct);
-    public IAsyncEnumerable<RemotePage> ChildrenAsync(string remotePath, CancellationToken ct) => Pages(remotePath, false, false, ct);
+    public IAsyncEnumerable<RemotePage> ChildrenAsync(string remotePath, CancellationToken ct, bool retry = true) => Pages(remotePath, false, false, ct);
     private async IAsyncEnumerable<RemotePage> Pages(string remotePath, bool includeDeleted, bool recursive, [EnumeratorCancellation] CancellationToken ct)
     {
         string call = recursive ? nameof(ListAsync) : nameof(ChildrenAsync);
@@ -253,7 +253,7 @@ public sealed class FakeDropbox(TimeProvider clock) : IRemoteReader, IRemoteWrit
             if (!more) yield break;
         }
     }
-    public async Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct)
+    public async Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true)
     {
         await Task.Delay(ContinuationLatency, clock, ct);
         await ReadCall(nameof(ContinueAsync), ct);

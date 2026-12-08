@@ -5,11 +5,13 @@ namespace SyncShark.Core.Act;
 
 public sealed partial class Actor
 {
-    private static bool Eligible(ItemRow r,Side side)
+    // Deleting a folder mirrors a deletion: the other side is already gone. A confirmed removal takes a side whose other side still holds a copy.
+    private static bool Eligible(ItemRow r,Side side,bool removal=false) => (removal || (side==Side.Remote ? r.Local==null : r.Remote==null)) && Matches(r,side);
+    private static bool Matches(ItemRow r,Side side)
     {
         if(r.Base is not {} b || r.Local?.Size<0 || r.Remote?.Size<0) return false;
-        if(side==Side.Remote) return r.Local==null && r.Remote is {} f && f.IsFolder==b.IsFolder && (b.RemoteId==null || b.RemoteId==f.Id) && (f.IsFolder || (f.Hash!=null && f.Hash==b.RemoteHash));
-        return r.Remote==null && r.Local is {} l && l.IsFolder==b.IsFolder && b.LocalFileId==l.FileId && (l.IsFolder || (l.Size==b.LocalSize && l.MtimeTicks==b.LocalMtimeTicks));
+        if(side==Side.Remote) return r.Remote is {} f && f.IsFolder==b.IsFolder && (b.RemoteId==null || b.RemoteId==f.Id) && (f.IsFolder || (f.Hash!=null && f.Hash==b.RemoteHash));
+        return r.Local is {} l && l.IsFolder==b.IsFolder && b.LocalFileId==l.FileId && (l.IsFolder || (l.Size==b.LocalSize && l.MtimeTicks==b.LocalMtimeTicks));
     }
     private async Task<bool> SafeFolder(ItemRow root,Side side,bool caught,CancellationToken ct,List<Recorded>? removed=null)
     {
@@ -17,6 +19,8 @@ public sealed partial class Actor
         if(!caught || !MayDelete(root,side)) return false;
         // A dispatch removal of a folder with no record takes only an empty folder: excluded, ignored and unread content stays.
         if(root.Base==null && !KindChange(root) && !(side==Side.Local && await observed.IsDeletedNameAsync(pair.Id,root.Key,ct)) && !await Empty(root,side,ct)) return false;
+        // A losing folder of a file-against-folder conflict with no record goes whole only when it holds nothing that is ignored or excluded.
+        if(root.Base==null && KindChange(root) && await HoldsUnsynced(root.Path,side,ct)) return false;
         if(rules.HasRuleAtOrUnder(side,root.Key))
         {
             if(side==Side.Remote)
@@ -35,6 +39,33 @@ public sealed partial class Actor
         }
         return await Unchanged(root,side,ct,removed);
     }
+    // True when the folder holds an ignored or excluded item at any depth, or cannot be read completely (unknown is never clear).
+    private async Task<bool> HoldsUnsynced(string path,Side side,CancellationToken ct)
+    {
+        var rules=scope();
+        try
+        {
+            if(side==Side.Local)
+            {
+                using var target=new LocalWrites.Target(pair,path);
+                var options=new EnumerationOptions{RecurseSubdirectories=true,AttributesToSkip=0,IgnoreInaccessible=false};
+                return new DirectoryInfo(target.Full).EnumerateFileSystemInfos("*",options).Any(e=>
+                    rules.Excludes(path+"/"+Path.GetRelativePath(target.Full,e.FullName).Replace(Path.DirectorySeparatorChar,'/'),null,e is DirectoryInfo));
+            }
+            await foreach(var page in reader.ChildrenAsync(Remote(path),ct,retry:false))
+            {
+                foreach(var entry in page.Entries)
+                {
+                    var child=PathNames.Child(path,PathNames.Name(entry.Path));
+                    if(entry.Facts==null) continue;
+                    if(rules.Excludes(null,child,entry.Facts.IsFolder) || entry.Facts.IsFolder && await HoldsUnsynced(child,side,ct)) return true;
+                }
+                if(!page.HasMore) return false;
+            }
+            return true;
+        }
+        catch(Exception e) when(!ct.IsCancellationRequested && e is IOException or UnauthorizedAccessException or HttpRequestException) { return true; }
+    }
     // A complete look: a full directory read, or every page of a Dropbox listing. An unread or partly listed folder is never empty.
     private async Task<bool> Empty(ItemRow root,Side side,CancellationToken ct)
     {
@@ -43,7 +74,7 @@ public sealed partial class Actor
             using var target=new LocalWrites.Target(pair,On(root,side));
             return !Directory.EnumerateFileSystemEntries(target.Full).Any();
         }
-        await foreach(var page in reader.ChildrenAsync(Remote(On(root,side)),ct))
+        await foreach(var page in reader.ChildrenAsync(Remote(On(root,side)),ct,retry:false))
         {
             if(page.Entries.Count!=0) return false;
             if(!page.HasMore) return true;
@@ -56,7 +87,7 @@ public sealed partial class Actor
     {
         try { return await Unchanged(root,side,ct,arrival:to); } catch(ChangedUnderneathException) { return null; }
     }
-    private async Task<bool> Unchanged(ItemRow root,Side side,CancellationToken ct,List<Recorded>? removed=null,ItemRow? arrival=null)
+    private async Task<bool> Unchanged(ItemRow root,Side side,CancellationToken ct,List<Recorded>? removed=null,ItemRow? arrival=null,bool removal=false)
     {
         var rules=scope();
         bool rootSeen=false;
@@ -66,7 +97,7 @@ public sealed partial class Actor
             if(r.Local?.Size<0 || r.Remote?.Size<0) return false;
             if(r.Local==null && r.Remote==null && (arrival==null || r.Base==null)) continue;
             var kind = r.Local != null && r.Remote != null && r.Local.IsFolder != r.Remote.IsFolder ? null : r.Local?.IsFolder ?? r.Remote?.IsFolder;
-            if(!rules.Ignores(r.Path,kind) && !Eligible(r,side))
+            if(!rules.Ignores(r.Path,kind) && !Eligible(r,side,removal))
             {
                 if(root.Base!=null || r.Base!=null || (side==Side.Local ? r.Remote!=null : r.Local!=null)) return false;
                 if(!KindChange(root) && (side!=Side.Local || r.Local?.IsFolder!=true || !await observed.IsDeletedNameAsync(pair.Id,r.Key,ct))) return false;

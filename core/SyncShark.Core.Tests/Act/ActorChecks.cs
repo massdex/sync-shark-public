@@ -39,8 +39,8 @@ internal static partial class ActorChecks
         public Task<(string FolderId,string NamespaceId)> RootIdAsync(string path,CancellationToken ct)=>throw new InvalidOperationException();
         public async Task<RemoteSeen> ReadOneAsync(string path,CancellationToken ct) { if(BeforeFresh!=null) await BeforeFresh(); return new(path,Fresh); }
         public IAsyncEnumerable<RemotePage> ListAsync(string path,bool deleted,CancellationToken ct)=>throw new InvalidOperationException();
-        public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct) => throw new NotSupportedException();
-        public Task<RemotePage> ContinueAsync(string cursor,CancellationToken ct)=>throw new InvalidOperationException();
+        public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct, bool retry = true) => throw new NotSupportedException();
+        public Task<RemotePage> ContinueAsync(string cursor,CancellationToken ct,bool retry=true)=>throw new InvalidOperationException();
         public Task<bool> WaitForChangeAsync(string cursor,CancellationToken ct)=>throw new InvalidOperationException();
         public Task<DeletionRecord?> LastDeletionAsync(string path,CancellationToken ct)=>throw new InvalidOperationException();
         public IContentHash NewHash()=>new SyncShark.Dropbox.ContentHash();

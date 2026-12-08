@@ -22,12 +22,7 @@ internal sealed partial class HostApi
         var local = p.Side == OptionKeys.LocalValue;
         if (local ? path.Length != 0 && !PathNames.IsWindowsTransferPath(path) : p.Side != SetExclusion.Remote) return new(ApiResult.Invalid);
         var pageBuffer = new FolderChildPage(p.Paged, sendPage);
-        var notSynced = pair.Rules.Exclusions.Where(e => e.Kept == Kept.Both).Select(e => PathNames.Key(e.Path)).ToHashSet(PathNames.Comparer);
-        // Broken-sync icon: a Not synced folder whose root exists on both sides; one row read per Not synced child only.
-        FolderChild Child(string name, bool folder) {
-            var key = PathNames.Key(PathNames.Child(path, name));
-            return notSynced.Contains(key) && host.Store!.Pairs.Find(pair.Id, key) is { Local: not null, Remote: not null } ? new(name, folder, NotSynced: true) : new(name, folder);
-        }
+        var rules = pair.Rules.Exclusions.Select(e => PathNames.Key(e.Path)).ToHashSet(PathNames.Comparer);
         bool listing = false;
         try {
             if (local) {
@@ -37,7 +32,7 @@ internal sealed partial class HostApi
                 listing = true;
                 foreach (var child in new DirectoryInfo(folder).EnumerateFileSystemInfos()) {
                     ct.ThrowIfCancellationRequested();
-                    await pageBuffer.Add(Child(child.Name, child is DirectoryInfo));
+                    await pageBuffer.Add(Child(pair, rules, path, child.Name, child is DirectoryInfo));
                 }
             } else {
                 var folder = PathNames.RootedDropboxPath(pair.RemoteRoot, path);
@@ -47,7 +42,7 @@ internal sealed partial class HostApi
                     listing = false;
                     foreach (var child in page.Entries) {
                         if (!PathNames.Same(PathNames.Parent(child.Path), folder) || child.Facts == null) return new(ApiResult.Partial, pageBuffer.Rows);
-                        await pageBuffer.Add(Child(PathNames.Name(child.Path), child.Facts.IsFolder));
+                        await pageBuffer.Add(Child(pair, rules, path, PathNames.Name(child.Path), child.Facts.IsFolder));
                     }
                     await pageBuffer.Flush();
                     if (!page.HasMore) return new(ApiResult.Ok, pageBuffer.Rows);
@@ -60,5 +55,11 @@ internal sealed partial class HostApi
             return new(ApiResult.Partial, pageBuffer.Rows, RunLog.FailureTag(e));
         }
         return new(ApiResult.Ok, pageBuffer.Rows);
+    }
+    // Broken-sync icon: a rule path whose root exists on both sides, which includes a one-side folder that something reappeared in.
+    private FolderChild Child(PairDef pair, IReadOnlySet<string> rules, string path, string name, bool folder)
+    {
+        var key = PathNames.Key(PathNames.Child(path, name));
+        return rules.Contains(key) && host.Store!.Pairs.Find(pair.Id, key) is { Local: not null, Remote: not null } ? new(name, folder, NotSynced: true) : new(name, folder);
     }
 }

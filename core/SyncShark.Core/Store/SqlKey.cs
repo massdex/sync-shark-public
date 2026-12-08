@@ -34,6 +34,7 @@ internal enum SqlKey
     SaveLocal,
     SaveRemote,
     Range,
+    KeyRange,
     InUse,
     Eligible,
     ItemKey,
