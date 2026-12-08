@@ -71,9 +71,8 @@ public sealed partial class Actor
         {
             foreach(var s in group)
             {
-                // Keep holds its file while it transfers, so the downloads already started finish first and a full disk they find stops it.
-                if(placements is {Count:>0} && LocalFacts.IsPointer(s.Row.Local)) await Drain(placements);
-                // After a full disk no download or Keep starts in any part; the ordered part's other steps still run, as before.
+                if(placements is {Count:>0} && LocalFacts.IsPointer(s.Row.Local)) await Drain(placements,results);
+                // After a full disk no download or Keep starts in any part; the ordered part's other steps still run.
                 if(spaceExhausted.IsCancellationRequested && (failed==null || s.Op==Op.Download)) continue;
                 ct.ThrowIfCancellationRequested(); var path=s.Target ?? s.Row.Path; var folder=s.Row.Local?.IsFolder ?? s.Row.Remote?.IsFolder ?? false;
                 Recorded? completed=null;
@@ -82,9 +81,7 @@ public sealed partial class Actor
                     if(!feedsCaughtUp && (s.Op==Op.DeleteRemote || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true || s.Op is Op.MoveRemote or Op.MoveLocal && s.Row.Base?.IsFolder==true || s.Op==Op.Download && s.Row.Local?.IsFolder==true)) { held=true; continue; }
                     if((failed!=null && PathNames.Ancestors(path).Any(a=>failed.Contains((side,PathNames.Key(a))))) || scope().Excludes(s.Row.Path,s.Row.Path,folder) || scope().Excludes(path,path,folder)) results.Add(Status(s,RecordKind.Waiting));
                     else if(side==Side.Remote && !(s.Op==Op.DeleteRemote && s.Row.Remote?.IsFolder==true)) remote.Add(s);
-                    // An ordinary download into an existing folder opens concurrently; the Dropbox transfer limiter bounds how many are in flight.
-                    // Keep holds local files while it waits, and a download into a missing folder creates it, so those run one at a time.
-                    else if(placements!=null && !LocalFacts.IsPointer(s.Row.Local) && InFolder(On(s.Row,Side.Local)))
+                    else if(placements!=null && !LocalFacts.IsPointer(s.Row.Local) && InFolder(folders,On(s.Row,Side.Local)))
                         placements.Add(Finish(s,ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,spaceExhausted),side,diskFull,ct));
                     else if(await ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,spaceExhausted) is {} effect) completed=await effect;
                 }
@@ -93,7 +90,7 @@ public sealed partial class Actor
                 if(completed!=null) results.Add(Report(s,side,completed));
             }
         }
-        finally { if(placements!=null) await Drain(placements); }
+        finally { if(placements!=null) await Drain(placements,results); }
         if(!stopped) {
             if(op is Op.CreateRemoteFolder or Op.Upload) await EnsureParents(remote,results,failed!,ensured!,ct);
             await RemoteBatch(remote,results,ct,ownedRoot);
@@ -103,18 +100,24 @@ public sealed partial class Actor
         if(PairActivitySlot.Current.Value is {} slot) lock(slot)
             if(slot.Phase is {Kind:PairActivityKind.Apply} plan) slot.Phase=plan with {ProcessedChanges=plan.ProcessedChanges+results.Count};
         return (held,stopped);
+    }
 
-        // Joins the started downloads once: their results go to the group record and the list is emptied.
-        async Task Drain(List<Task<Recorded?>> started) { results.AddRange((await Task.WhenAll(started)).OfType<Recorded>()); started.Clear(); }
-        // An unconfirmed folder (absent, or an ancestor missing) takes the one-at-a-time path, which creates it or reports why not.
-        bool InFolder(string path)
-        {
-            var parent=PathNames.Parent(path);
-            if(parent.Length==0 || folders.Contains(parent)) return true;
-            try { return files.Read(pair,parent) is {IsFolder:true} && folders.Add(parent); }
-            catch(Exception e) when(e is ChangedUnderneathException or UnauthorizedAccessException ||
-                e is IOException && (LocalErrors.Missing(e.HResult) || (e.HResult & ushort.MaxValue)==LocalErrors.ErrorAccessDenied)) { return false; }
-        }
+    // Joins the started downloads once: their results go to the group record and the list is emptied. A Keep holds its file while it
+    // transfers, so it waits here for the downloads already started, and a full disk they find stops it.
+    private static async Task Drain(List<Task<Recorded?>> started,List<Recorded> results)
+    {
+        results.AddRange((await Task.WhenAll(started)).OfType<Recorded>()); started.Clear();
+    }
+
+    // An ordinary download into a confirmed folder opens concurrently; the Dropbox transfer limiter bounds how many are in flight.
+    // An unconfirmed folder (absent, or an ancestor missing) takes the one-at-a-time path, which creates it or reports why not.
+    private bool InFolder(HashSet<string> folders,string path)
+    {
+        var parent=PathNames.Parent(path);
+        if(parent.Length==0 || folders.Contains(parent)) return true;
+        try { return files.Read(pair,parent) is {IsFolder:true} && folders.Add(parent); }
+        catch(Exception e) when(e is ChangedUnderneathException or UnauthorizedAccessException ||
+            e is IOException && (LocalErrors.Missing(e.HResult) || (e.HResult & ushort.MaxValue)==LocalErrors.ErrorAccessDenied)) { return false; }
     }
 
     private static void MarkDependencies(List<Recorded> results,Op op,Side side,HashSet<string> ensured,HashSet<(Side,string)> failed)
