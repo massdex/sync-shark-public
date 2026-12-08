@@ -143,7 +143,7 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
     }
     internal async Task Add(PairDef pair, CancellationToken ct)
     {
-        if (Store == null) { Directory.CreateDirectory(Path.GetDirectoryName(database)!); Store = await Db.OpenAsync(database, ct); }
+        if (Store == null) { Directory.CreateDirectory(Path.GetDirectoryName(database)!); Store = await Db.OpenAsync(database, local, ct); }
         if (pair.Roots == null) pair = pair with { Roots = await ReadRoots(pair,ct) };
         await Change(await List(ct), pair, false, false, () => Store.Pairs.AddAsync(pair, ct), ct);
         ActionStage(pair.Id, TextKey.StagePairAdded);
@@ -184,6 +184,12 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
 #endif
     }
     internal ILocalFiles LocalFiles => local;
+    // The device's stored form of a local path, or null when its name rule refuses it.
+    internal string? LocalName(string path)
+    {
+        try { return local.LocalPath(path); }
+        catch (ArgumentException) { return null; }
+    }
     internal IRemoteReader RootReader(PairDef pair) => Provider(pair.ConnectionId).Reader;
     internal bool StillBound(PairDef pair,IRemoteReader reader) { lock(accounts) return accounts.TryGetValue(pair.ConnectionId,out var p) && ReferenceEquals(reader,p.Reader); }
     internal Task<RootIds> ReadRoots(PairDef pair,CancellationToken ct) => ReadRootsAsync(local,pair.LocalRoot,pair.RemoteRoot,Provider(pair.ConnectionId).Reader,ct);
@@ -262,9 +268,9 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
         var member = Active(pair);
         return new LiveOutput().FollowAsync(member.Log,() => member.Loop.RequestRepair(),showFiles,progress,Settings,member.Log.Ended,ct);
     }
-    internal async Task<bool> Retry(string id, string rel, CancellationToken ct)
+    internal async Task<bool> Retry(string id, string rel, CancellationToken ct, string? notice = null)
     {
-        var result = await Store!.Pairs.RetryAsync(id, rel, ct);
+        var result = await Store!.Pairs.RetryAsync(id, rel, ct, notice);
         if (result.Found) members.GetValueOrDefault(id)?.Loop?.RequestRepair(PathNames.Key(rel));
         return result.Found;
     }

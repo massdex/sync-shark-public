@@ -1,43 +1,49 @@
+using Massdex.SyncShark.Desktop.Presentation;
 using Massdex.SyncShark.Desktop.Text;
-using SyncShark.Core.Contracts;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Notices;
 
-/// <summary>Repeated reasons within a folder tree, labelled by the deepest folder all members share.</summary>
-public sealed class NoticeGroup
+/// <summary>One host group row (one notice reason) and, while it is expanded, the one page of its rows that the page shows.</summary>
+public sealed class NoticeGroup(NoticeTarget target, NoticesViewModel actions) : ObservableObject
 {
-    public NoticeRow[] Members { get; }
-    public string Title { get; }
-    public string Subtitle { get; }
-    public bool CanRetry { get; }
-    public bool CanIgnore { get; }
-    public NoticesViewModel Actions => Members[0].Actions!;
-    internal (string Folder, string Reason) Key { get; }
+    private readonly HashSet<string> ticked = new(StringComparer.Ordinal);
+    /// <summary>The host group row: its reason as Code, its count and its actions.</summary>
+    public NoticeTarget Target { get; } = target;
+    public NoticesViewModel Actions { get; } = actions;
+    /// <summary>The shown page of this group's rows; empty while collapsed.</summary>
+    public NoticeRow[] Members { get; private set; } = [];
+    /// <summary>Where the page after the shown one starts, or null on the last page.</summary>
+    public string? Next { get; private set; }
+    internal string Key => Target.Item.Code!;
+    public string Title => DesktopText.Format("NoticeGroupTitle", Target.Item.Count, Target.Item.Text);
+    public string Subtitle => Target.PairName;
     public bool Expanded => Actions.IsExpanded(this);
+    public bool CanRetry => NoticesViewModel.CanRetry(Target);
+    public bool CanIgnore => NoticesViewModel.CanIgnore(Target);
+    public bool CanRestore => NoticesViewModel.CanRestore(Target);
+    public bool CanExclude => NoticesViewModel.Allows(Target, "exclude");
+    public bool CanKeepDropboxOnly => NoticesViewModel.Allows(Target, "keepDropboxOnly");
+    public bool CanKeepNotSynced => NoticesViewModel.Allows(Target, "keepNotSynced");
+    public string RetryLabel => Label("NoticeRetryTicked", "NoticeRetryAll");
+    public string IgnoreLabel => Label("NoticeIgnoreTicked", "NoticeIgnoreAll");
+    public string RestoreLabel => Label("NoticeUnhideTicked", "NoticeUnhideAll");
+    internal NoticeTarget[] Ticked => [.. Members.Where(m => IsTicked(m)).Select(m => m.Target)];
 
-    private NoticeGroup(NoticeRow[] members, (string Folder,string Reason) key)
+    internal bool IsTicked(NoticeRow row) => row.Target.Item.Path is {} path && ticked.Contains(path);
+    internal void Tick(NoticeRow row, bool value)
     {
-        Members = members; Key = key;
-        Title = DesktopText.Format("NoticeGroupTitle", members.Length, key.Reason);
-        var folder = PathNames.Parent(members[0].Target.Item.Path!);
-        var prefix = PathNames.Key(folder);
-        foreach (var row in members)
-        {
-            var path = PathNames.Key(row.Target.Item.Path!);
-            while (folder.Length != 0 && !PathNames.IsUnderKey(path, prefix))
-            {
-                folder = PathNames.Parent(folder); prefix = PathNames.Key(folder);
-            }
-        }
-        Subtitle = folder.Length == 0 ? members[0].PairName : folder;
-        CanRetry = members.All(row => NoticesViewModel.CanRetry(row.Target));
-        CanIgnore = members.All(row => NoticesViewModel.CanIgnore(row.Target));
+        if (row.Target.Item.Path is not {} path || (value ? !ticked.Add(path) : !ticked.Remove(path))) return;
+        OnPropertyChanged(nameof(RetryLabel)); OnPropertyChanged(nameof(IgnoreLabel)); OnPropertyChanged(nameof(RestoreLabel));
     }
 
-    internal static object[] Build(IEnumerable<NoticeRow> rows) => rows.GroupBy(row => {
-        var item = row.Target.Item;
-        var cut = item.Path == null ? -1 : PathNames.NextSeparator(item.Path,0);
-        return (Folder: cut < 0 ? "" : PathNames.Key(item.Path![..cut]), Reason: item.Text, HasPath: !string.IsNullOrEmpty(item.Path));
-    }).SelectMany(group => group.Key.HasPath && group.Key.Reason is {Length: >0} reason && group.Count() > 1
-        ? new object[] { new NoticeGroup(group.ToArray(), (group.Key.Folder, reason)) } : group.Cast<object>()).ToArray();
+    /// <summary>Replaces the shown page; ticks belong to its rows, so only kept ticks on rows of the new page remain.</summary>
+    internal void Show(IEnumerable<NoticeRow> members, string? next, IEnumerable<string>? keep = null)
+    {
+        Members = [.. members]; Next = next;
+        ticked.Clear(); ticked.UnionWith(Members.Select(m => m.Target.Item.Path).OfType<string>().Intersect(keep ?? []));
+        foreach (var name in new[] { nameof(Members), nameof(Next), nameof(Expanded), nameof(RetryLabel), nameof(IgnoreLabel), nameof(RestoreLabel) }) OnPropertyChanged(name);
+    }
+    internal IEnumerable<string> TickedPaths => ticked;
+
+    private string Label(string someKey, string allKey) => Ticked.Length is var n and not 0 ? DesktopText.Format(someKey, n) : DesktopText.Format(allKey, Target.Item.Count);
 }

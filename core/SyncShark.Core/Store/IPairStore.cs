@@ -22,9 +22,10 @@ public interface IPairStore
     Task<T> SaveRulesAsync<T>(string pairId, Func<PairDef, Func<string, ItemRow?>, (PairRules Rules, IReadOnlyList<RangeEffect> Effects, T Result)> plan, CancellationToken ct);
     (long Files, long Bytes) Counts(string pairId, string key, Side side);
     Task FinishRemovalAsync(string pairId, PendingRemoval removal, string? notice, CancellationToken ct);
-    IAsyncEnumerable<Notice> NoticesAsync(string? pairId, CancellationToken ct, bool ignored = false, string? after = null);
-    Task<(bool Found, bool Unread)> RetryAsync(string pairId, string path, CancellationToken ct);
+    IAsyncEnumerable<Notice> NoticesAsync(string? pairId, CancellationToken ct, bool ignored = false, string? after = null, string? reason = null, string? search = null);
+    Task<IReadOnlyDictionary<string, long>> NoticeCountsAsync(string pairId, bool ignored, CancellationToken ct);
+    Task<(bool Found, bool Unread)> RetryAsync(string pairId, string path, CancellationToken ct, string? notice = null);
     ItemRow? VisibleNotice(string pairId, string path);
     Task<bool> WithVisibleNoticeAsync(string pairId, string path, Action<PairDef, ItemRow> action, CancellationToken ct);
-    Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true);
+    Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true, string? notice = null);
 }

@@ -11,7 +11,7 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 public sealed class NoticeScaleTests(WpfTestApp wpf, ITestOutputHelper output)
 {
     [Theory, InlineData(1000), InlineData(5000)]
-    public async Task Notices_load_without_blocking_and_collapse_by_reason_and_folder(int count)
+    public async Task Notices_load_without_blocking_and_collapse_by_reason(int count)
     {
         var pair = TestHost.Pair("p", "Pair A", @"C:\Pair", "/Pair", "account");
         var host = new ReleasedCommandHost([pair]);
@@ -24,10 +24,14 @@ public sealed class NoticeScaleTests(WpfTestApp wpf, ITestOutputHelper output)
         await done.Task;
         wpf.Run(_ => {
             var group = Assert.IsType<NoticeGroup>(Assert.Single(vm.ActivityRows));
-            Assert.Equal("Folder", group.Subtitle);
+            Assert.Equal("Pair A", group.Subtitle);
             Assert.Equal($"{count} items: Rename the file.", group.Title);
-            var view = new NoticesView {DataContext=vm, Width=860, Height=440};
             vm.ToggleGroup.Execute(group);
+        });
+        await vm.Load;
+        wpf.Run(_ => {
+            var group = Assert.IsType<NoticeGroup>(vm.ActivityRows[0]);
+            var view = new NoticesView {DataContext=vm, Width=860, Height=440};
             view.Measure(new(860,440)); view.Arrange(new(0,0,860,440)); view.UpdateLayout();
             var list = Assert.IsType<ListBox>(view.FindName("NoticeList"));
             Assert.Equal(count+1, list.Items.Count);

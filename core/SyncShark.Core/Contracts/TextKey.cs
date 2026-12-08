@@ -203,6 +203,7 @@ public enum TextKey
     StageRootCheck,
     StageRepair,
     FailNameForbidden,
+    FailNameForbiddenRenamed,
     RecordStageDetail,
     FirstSyncStageDetail,
     DropboxPageStageDetail,

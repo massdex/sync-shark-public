@@ -47,6 +47,14 @@ jobs:
           "ZIG_EXE=$($zig.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           & $zig.FullName version
 
+      - &setupJava
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - &installAndroidWorkload
+        name: Install the .NET Android workload
+        run: dotnet workload install android
       - name: Build the solution from their locks
         id: build_projects
         shell: pwsh
@@ -81,7 +89,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -I -c "import os, runpy; from pathlib import Path; runpy.run_path('tools/ci/spec_trust.py')['snapshot'](Path.cwd(), os.environ['RATCHET_LIVE_TAG'], os.environ['RATCHET_LIVE_COMMIT'], Path(os.environ['RUNNER_TEMP']) / 'literal-release')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & dotnet core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.dll --literal-sites (Join-Path $env:GITHUB_WORKSPACE 'core') (Join-Path $env:RUNNER_TEMP 'literal-release/core') "$env:RUNNER_TEMP/literal-sites.jsonl"
+          $roots = @(python -I -c "import runpy; print(*runpy.run_path('tools/ci/spec_trust.py')['SOURCE_ROOTS'])") -split ' '
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & dotnet core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.dll --literal-sites $env:GITHUB_WORKSPACE (Join-Path $env:RUNNER_TEMP 'literal-release') "$env:RUNNER_TEMP/literal-sites.jsonl" @roots
           exit $LASTEXITCODE
       - name: Retain literal-site evidence
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
@@ -104,7 +114,7 @@ jobs:
           RATCHET_LIVE_TAG: ${{ vars.RATCHET_LIVE_TAG }}
           RATCHET_LIVE_COMMIT: ${{ vars.RATCHET_LIVE_COMMIT }}
         run: |
-          python -I tools/ci/check-spec-ratchet.py --source-root core --literal-sites "$env:RUNNER_TEMP/literal-sites.jsonl"
+          python -I tools/ci/check-spec-ratchet.py --literal-sites "$env:RUNNER_TEMP/literal-sites.jsonl"
           exit $LASTEXITCODE
       - name: Require the release comparison for the core build
         if: ${{ always() && steps.build_projects.outcome == 'success' && steps.ratchet.outcome != 'success' }}
@@ -140,10 +150,10 @@ jobs:
           } else {
           ./tools/Test-PreReview.ps1 -Repo $env:GITHUB_WORKSPACE -Base $env:RATCHET_LIVE_COMMIT -Head $env:GITHUB_SHA -StaticFence
           }
-      - name: Run Desktop tests
+      - name: Run the solution's test projects
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
-        run: dotnet test tests/SyncShark.Desktop.Tests/SyncShark.Desktop.Tests.csproj -c Release --no-build
+        run: dotnet test SyncShark.sln -c Release --no-build
       - name: Run core checks with their own inventory
         # Twice the measured 205-second full run, rounded up. Tee streams the active case before cancellation.
         timeout-minutes: 7
@@ -232,3 +242,20 @@ jobs:
         if: matrix.fixture == 'setup-mutants'
         shell: powershell
         run: ./tools/Test-SyncSharkSetupMutants.ps1
+
+  android-apk:
+    name: Package native Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: *dotnetSdk
+      - *setupJava
+      - *installAndroidWorkload
+      - name: Publish phone APK against shared libraries
+        run: |
+          dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj -c Release -r android-arm64 -o "$RUNNER_TEMP/apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true
+          ls "$RUNNER_TEMP"/apk/*.apk

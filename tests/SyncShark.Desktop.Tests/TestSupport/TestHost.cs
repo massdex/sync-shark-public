@@ -10,7 +10,7 @@ namespace Massdex.SyncShark.Desktop.Tests.TestSupport;
 public static class TestHost
 {
     internal static PairInfo Pair(string id,string name,string local,string remote,string account) => new(new(id,name,local,remote,"dropbox",account,new([],[],FirstSyncs:[new("",default,global::SyncShark.Core.Contracts.OneSidePolicy.RespectDeletes)]),null,null),true,null,0,null);
-    internal static (ItemInfo,bool) Notice(string text,string? path,string? version,bool hidden=false) => (new(path,Text:text,Version:version,Actions:hidden?["restore"]:version==null?["retry","ignore"]:["retry","ignore","deleteRefusedVersion"]),hidden);
+    internal static (ItemInfo,bool) Notice(string text,string? path,string? version,bool hidden=false) => (new(path,Text:text,Version:version,Actions:hidden?["restore"]:version==null?["retry","exclude","ignore"]:["retry","exclude","ignore","deleteRefusedVersion"]),hidden);
     /// <summary>The sample pair with stored and automatic exclusions.</summary>
     public const string DesignPairId = "pair-design";
 

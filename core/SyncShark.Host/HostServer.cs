@@ -114,8 +114,7 @@ public sealed class HostServer : IDisposable
             try { result = await api.Call(request,commandStop.Token, page => PipeFrame.WriteAsync(pipe,ApiWire.Frame(PipeFrame.Output,page),commandStop.Token)); }
             finally { await commandStop.CancelAsync(); await watcher; }
             if (await watcher) return;
-            var reply = ApiWire.Frame(PipeFrame.Result,result);
-            if (reply.Length - 1 > PipeFrame.MaximumPayload) reply = ApiWire.Frame(PipeFrame.Result,new ApiResult(ApiResult.Unrepresentable));
+            var reply = ApiWire.ResultFrame(result);
             await PipeFrame.WriteAsync(pipe,reply,ct.IsCancellationRequested && result.IsOk() ? CancellationToken.None : ct);
             if (ct.IsCancellationRequested) return;
         }

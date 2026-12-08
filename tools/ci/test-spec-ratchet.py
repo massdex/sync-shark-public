@@ -23,8 +23,8 @@ def long_method(name='Run', extra=0):
     return '    public void ' + name + '()\n    {\n' + '        Work();\n' * (41 + extra) + '    }\n'
 
 
-def artifact_rows(tree, root):
-    for path in ratchet.identity.source_files(root):
+def artifact_rows(tree, root, source_roots=('src',)):
+    for path in ratchet.identity.source_files(root, source_roots):
         source = path.read_text(encoding='utf-8-sig')
         spans = []
         ratchet.lex.mask(source, spans)
@@ -1428,21 +1428,22 @@ class TrustedRatchetChecks(unittest.TestCase):
                                ' '.join('Console.WriteLine(' + json.dumps(s) + ');' for s in messages) +
                                ' } }\n', encoding='utf-8')
 
-    def artifact(self, tag='v1.0.0', commit=None):
+    def artifact(self, tag='v1.0.0', commit=None, source_roots=('src',)):
         with tempfile.TemporaryDirectory(prefix='literal-release-') as directory:
             release = Path(directory) / 'release'
             with contextlib.redirect_stdout(io.StringIO()):
                 ratchet.trust.snapshot(self.root, tag, commit or self.live, release)
-            return list(artifact_rows('release', release)) + list(artifact_rows('candidate', self.root))
+            return (list(artifact_rows('release', release, source_roots)) +
+                    list(artifact_rows('candidate', self.root, source_roots)))
 
-    def check(self, tag='v1.0.0', commit=None, artifact=True):
+    def check(self, tag='v1.0.0', commit=None, artifact=True, source_roots=('src',)):
         output, error = io.StringIO(), io.StringIO()
         argv = ['check-spec-ratchet.py', '--root', str(self.root), '--live-tag', tag,
-                '--live-commit', commit or self.live]
+                '--live-commit', commit or self.live, '--source-root', *source_roots]
         if artifact is not False:
             path = self.root / 'literal-sites.jsonl'
             try:
-                rows = self.artifact(tag, commit) if artifact is True else artifact
+                rows = self.artifact(tag, commit, source_roots) if artifact is True else artifact
             except ValueError:
                 rows = []  # The entry point still diagnoses unavailable release evidence.
             path.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
@@ -1451,6 +1452,22 @@ class TrustedRatchetChecks(unittest.TestCase):
             os.environ.pop('RATCHET_LITERAL_SITES', None)
             code = ratchet.main()
         return code, output.getvalue() + error.getvalue()
+
+    def test_source_root_absent_from_release_starts_at_zero_debt(self):
+        roots = ('src', 'apps/SyncShark.Android')
+        code, output = self.check(source_roots=roots)
+        self.assertEqual(2, code, output)
+        self.assertIn('candidate source directory missing: apps/SyncShark.Android', output)
+        screen = self.root / 'apps/SyncShark.Android/Screens/Main.cs'
+        screen.parent.mkdir(parents=True)
+        screen.write_text('namespace Example;\nclass Main { }\n', encoding='utf-8')
+        code, output = self.check(source_roots=roots)
+        self.assertEqual(0, code, output)
+        screen.write_text('namespace Example;\nclass Main { void Text() { Console.WriteLine("Android message."); } }\n',
+                          encoding='utf-8')
+        code, output = self.check(source_roots=roots)
+        self.assertEqual(1, code, output)
+        self.assertIn('NEW FINDING user-strings | SyncShark.Android:Example.Main |', output)
 
     def test_literal_producer_changes_require_policy_review(self):
         for name in ('LiteralsChecks.cs', 'LiteralSites.cs'):

@@ -29,6 +29,8 @@ public sealed class FolderChangesRenderTests(WpfTestApp wpf)
         foreach (var path in new[] { "Photos/Spring/example?.txt", "Photos/Winter/report?.txt" })
             host.Items("p").Add((new(path, Text:reason, Actions:["retry","ignore"]),false));
         notices.Refresh(); await notices.Load;
+        var group=notices.ActivityRows.OfType<NoticeGroup>().Single(g=>g.Target.Item.Text==reason);
+        notices.ToggleGroup.Execute(group); await notices.Load;
         wpf.Run(app=>{
             var resources=app.Resources.MergedDictionaries; var before=resources[0];
             resources[0]=new ResourceDictionary {Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
@@ -45,8 +47,7 @@ public sealed class FolderChangesRenderTests(WpfTestApp wpf)
                 Assert.DoesNotContain(Tree(editor).OfType<TextBox>(),box=>box.Text==vm.NameDraft); Assert.DoesNotContain(Tree(editor).OfType<TextBlock>(),text=>text.Visibility==Visibility.Visible && text.Text.Contains(vm.NameDraft));
                 ComboBox AccountBox()=>Tree(editor).OfType<ComboBox>().Single(box=>System.Windows.Automation.AutomationProperties.GetName(box)=="Account");
                 var view=new NoticesView {DataContext=notices}; Layout(view,860,440); Picture(view,"Notice","Photos");
-                var group=Assert.Single(notices.ActivityRows.OfType<NoticeGroup>());
-                notices.ToggleGroup.Execute(group); Layout(view,860,520); Picture(view,"GroupedNotices",group.Title);
+                Layout(view,860,520); Picture(view,"GroupedNotices",group.Title);
             } finally { resources[0]=before; }
             void Layout(FrameworkElement view,int width,int height) {
                 if(view is Control control) {control.Background=(Brush)app.FindResource("Canvas"); control.Foreground=(Brush)app.FindResource("Ink");}

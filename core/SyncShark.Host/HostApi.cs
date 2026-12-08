@@ -28,8 +28,8 @@ public sealed partial class HostApi
         Bind<PairUpdate>("PairUpdate", Update);
         Bind<SetExclusion>("PairSetExclusion", Exclude);
         Bind<AcceptRoots>("PairAcceptRoots", Roots);
-        Bind<ItemPath>("ItemRetry", (p,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Retry(p.Pair,PathNames.NormalizeCommandPath(p.Path),ct) ? ApiResult.Ok : ApiResult.Absent); },ct));
-        Bind<SetIgnored>("ItemSetIgnored", (p,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Store!.Pairs.IgnoreAsync(p.Pair,PathNames.NormalizeCommandPath(p.Path),ct,p.Ignored) ? ApiResult.Ok : ApiResult.Absent); },ct));
+        Bind<ItemPath>("ItemRetry", (p,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Retry(p.Pair,NoticePath(p.Path,p.Notice),ct,p.Notice) ? ApiResult.Ok : ApiResult.Absent); },ct));
+        Bind<SetIgnored>("ItemSetIgnored", (p,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Store!.Pairs.IgnoreAsync(p.Pair,NoticePath(p.Path,p.Notice),ct,p.Ignored,p.Notice) ? ApiResult.Ok : ApiResult.Absent); },ct));
         Bind<Pin>("ItemPin", (p,ct) => Mutate(async () => { host.Pin(await Pair(p.Pair,ct),PathNames.NormalizeCommandPath(p.Path),p.Pinned); return new(ApiResult.Ok); },ct));
         Bind<DeleteRefusedVersion>("ItemDeleteRefusedVersion", Delete);
         Bind<AccountList>("AccountList",(p,ct) => commands.Accounts(ct,p.Id));
@@ -40,6 +40,8 @@ public sealed partial class HostApi
         BindProgress<RepairPair>("PairRepair",Repair);
         if (rows.Count != 0) throw new InvalidDataException(string.Join(",",rows.Keys));
     }
+    // A notice action names its row by the stored inventory path, which a command path may refuse (a top-level drive-like name).
+    internal static string NoticePath(string path,string? notice) => notice == null ? PathNames.NormalizeCommandPath(path) : PathNames.NormalizeInventoryPath(path);
     private void BindReads() {
         BindProgress<ItemSearch>(nameof(ItemSearch), Search);
         BindProgress<FolderChanges>(nameof(FolderChanges), Changes);
@@ -88,8 +90,20 @@ public sealed partial class HostApi
         } else await host.Rules(pair,p.Ignores != null ? pair.Rules with { Ignores = IgnoreRule.Normalize(p.Ignores) } : pair.Rules with { NewFilesOnlineOnly = p.NewFilesOnlineOnly!.Value },"",ct);
         return new(ApiResult.Ok,await Pair(p.Id,ct));
     }
-    private Task<ApiResult> Exclude(SetExclusion p,CancellationToken ct) => Mutate(async () =>
-        new(ApiResult.Ok,await host.SaveFolders(await Pair(p.Id,ct),p.Rows ?? throw new ArgumentException(nameof(p.Rows)),p.Preview,ct)),ct);
+    private Task<ApiResult> Exclude(SetExclusion p,CancellationToken ct) => Mutate(async () => {
+        var pair = await Pair(p.Id,ct); var rows = p.Rows ?? throw new ArgumentException(nameof(p.Rows)); string? next = null;
+        if (p.GroupBy != null || p.Group != null) {
+            // A whole group is previewed from one page of its rows; a page with a Next means the group does not fit one step.
+            if (!p.Preview || rows.Count != 0 || p.Group == null) throw new ArgumentException(nameof(p.Group));
+            var listed = await Page(Items(pair,new(p.Id,ItemList.Notices,GroupBy:p.GroupBy,Group:p.Group),ct),ct);
+            if (listed.Value is not Page<ItemInfo> page) return listed;
+            rows = [.. page.Items.Select(i => new FolderStateChange(i.Path!,p.State,Notice:i.Code))]; next = page.Next;
+        }
+        var saved = await host.SaveFolders(pair,rows,p.Preview,ct);
+        if (p.Group == null && rows.All(r => r.Notice == null)) return new(ApiResult.Ok,saved);
+        // A notice Save replies without the rules: Preview with its outcome rows, Confirm with a count per outcome word.
+        return new(ApiResult.Ok,p.Preview ? new Page<FolderStateOutcome>(saved.Rows,next) : Host.NoticeResult(saved.Rows));
+    },ct);
     private async Task<ApiResult> Roots(AcceptRoots p,CancellationToken ct) {
         // A pair moves to another account only with its Dropbox folder there, and only by starting afresh.
         if (p.Choice is not (OptionKeys.KeepValue or OptionKeys.FirstSyncValue) || (p.Account == null) != (p.Remote == null) || p.Account != null && p.Choice != OptionKeys.FirstSyncValue) return new(ApiResult.Invalid);
@@ -113,6 +127,18 @@ public sealed partial class HostApi
         await host.Gate.WaitAsync(ct);
         try { return host.StartupState == HostInfo.Ready ? await apply() : new(ApiResult.NotReady,Reason:host.Refusal); }
         finally { host.Gate.Release(); }
+    }
+    /// <summary>Answers one typed call in process, off the caller's thread, with the reply a pipe client gets: outputs reach progress as the pipe client
+    /// sees them and, without progress, a paged listing's pages join its rows. A call cancelled before it starts throws and changes nothing.</summary>
+    public async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default,Func<JsonElement,Task>? progress = null) {
+        var frame = ApiWire.CallFrame(method,input,instance);
+        var pages = ListingPages.For(input,progress != null); var whole = true;
+        Func<object?,Task>? outputs = progress != null ? output => progress(JsonSerializer.SerializeToElement(output,ApiWire.Json))
+            : pages != null ? output => { whole &= pages.Add(JsonSerializer.SerializeToUtf8Bytes(output,ApiWire.Json)); return Task.CompletedTask; } : null;
+        // Host work, such as building an account's provider, may block; an app's UI thread gets the task back at once. A cancelled call never dispatches.
+        var result = await Task.Run(() => Call(frame,ct,outputs),ct).ConfigureAwait(false);
+        var reply = JsonSerializer.Deserialize<ApiResult>(ApiWire.ResultFrame(result).AsSpan(1),ApiExchange.Reply)!;
+        return pages == null ? reply : whole && pages.Join(reply) is {} joined ? joined : new(ApiResult.Unknown);
     }
     /// <summary>Answers one call frame; progress receives each output before the result.</summary>
     public async Task<ApiResult> Call(byte[] frame,CancellationToken ct,Func<object?,Task>? progress = null) {

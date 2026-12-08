@@ -23,6 +23,11 @@ internal enum SqlKey
     Unfinished,
     DropNames,
     HasName,
+    NoticeReason,
+    NoticeMatches,
+    NoticeReasonIndex,
+    NoticeCounts,
+    NoticeReasonPage,
     Notices,
     IgnoredNotices,
     VisibleNoticeRow,
@@ -111,5 +116,6 @@ internal enum SqlKey
     RangeDirty,
     FolderCounts,
     SetNotice,
+    ClearNotice,
     RemovalTargets
 }

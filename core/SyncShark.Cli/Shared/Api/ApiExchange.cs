@@ -8,22 +8,20 @@ public static class ApiExchange
     internal static readonly JsonSerializerOptions Reply = new(ApiWire.Json) { UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip };
 
     public static async Task<ApiResult> Send<T>(Stream pipe,string method,T input,string? instance,CancellationToken ct,Func<JsonElement,Task>? progress = null) {
-        var frame = ApiWire.Frame(PipeFrame.Call,new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input,ApiWire.Json),instance));
+        var frame = ApiWire.CallFrame(method,input,instance);
         PipeFrame.Validate(frame); ct.ThrowIfCancellationRequested();
         try {
             await PipeFrame.WriteAsync(pipe,frame,ct);
-            List<FolderChild>? children=null;
+            var pages=ListingPages.For(input,progress != null);
             while (true) {
                 var reply = await PipeFrame.ReadAsync(pipe,ct);
                 if (reply[0] == PipeFrame.Result && JsonSerializer.Deserialize<ApiResult>(reply.AsSpan(1),Reply) is {Status.Length: >0} result) {
-                    if(children==null) return result;
-                    if(!result.IsOk() && result.Value is not JsonElement {ValueKind: JsonValueKind.Array}) return result with {Value=children.ToArray()};
-                    if(result.Value is not JsonElement last || last.Deserialize<FolderChild[]>(Reply) is not {} tail) break;
-                    children.AddRange(tail); return result with {Value=children.ToArray()};
+                    if((pages == null ? result : pages.Join(result)) is {} joined) return joined;
+                    break;
                 }
-                if(reply[0]==PipeFrame.Output && progress == null && input is FolderChildren {Paged:true}) {
-                    if(JsonSerializer.Deserialize<FolderChild[]>(reply.AsSpan(1),Reply) is not {Length:>0} page) break;
-                    (children??=[]).AddRange(page); continue;
+                if(reply[0]==PipeFrame.Output && pages != null) {
+                    if(!pages.Add(reply.AsSpan(1))) break;
+                    continue;
                 }
                 if (reply[0] != PipeFrame.Output || progress == null) break;
                 await progress(JsonSerializer.Deserialize<JsonElement>(reply.AsSpan(1),Reply));

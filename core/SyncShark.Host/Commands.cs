@@ -31,6 +31,22 @@ public sealed class Commands
         signIn = new SignIn(credentials, authorizer);
     }
 
+    /// <summary>The Dropbox reader and writer for one connected account: the provider factory an attached <see cref="Host"/> takes.</summary>
+    public (IRemoteReader Reader, IRemoteWriter Writer) ProviderFor(string connectionId, CancellationToken ct)
+    {
+        if (!Connections.Read(ProductRoot).Contains(connectionId, StringComparer.Ordinal))
+            throw new DropboxCredentialUnavailableException(connectionId);
+        // The host's synchronous provider factory runs once per connection, not once per pair or request.
+        var identity = Verified.TryGetValue(connectionId, out var known) ? known :
+            // Off the caller's context: an app's UI thread blocked here could never run the verification's continuations.
+            Task.Run(() => VerifyAccount(connectionId, ct, observing: true), ct).GetAwaiter().GetResult();
+        var token = SignIn.AccessTokenSource(Api.SendAsync, Credentials, connectionId,
+            identity.AccountId, identity.RootNamespaceId, identity.HomeNamespaceId);
+        var scope = Api.CreateAccountScope(new Host.DiagnosticLog(), token, identity.RootNamespaceId);
+        var provider = new DropboxProvider(scope, new Dispatcher(scope));
+        return (provider, provider);
+    }
+
     internal Task<ApiResult> Connect(Host host,CancellationToken ct) => signIn.PrepareAccountAsync(Api,ct,async (id,account,ns,home,name,refresh,token) => {
         await host.Gate.WaitAsync(token);
         try {

@@ -29,5 +29,10 @@ internal static class UploadContentChecks
         var changed = await p.UploadAsync([Item("/C") with { Content = new MemoryStream() }],default);
         Check.Require(one is [{ Outcome: Outcome.Done }] && many is [{ Outcome: Outcome.Done },{ Outcome: Outcome.Done }] && changed is [{ Outcome: Outcome.Permanent }] &&
             routes.SequenceEqual(new[]{DropboxProtocol.Upload,DropboxProtocol.UploadSessionStart,DropboxProtocol.UploadSessionStart,DropboxProtocol.UploadSessionFinishBatch}), "upload grouping, digest, or source error");
+        // A source the device reports changed at its end fails only its own entry and keeps the local cause for the engine.
+        var edited = new LocalReadStream(new MemoryStream(bytes), () => throw new ChangedUnderneathException("B"));
+        var mixed = await p.UploadAsync([Item("/A"), Item("/B") with { Content = edited }, Item("/C")],default);
+        Check.Require(mixed is [{ Outcome: Outcome.Done },{ Outcome: Outcome.Permanent },{ Outcome: Outcome.Done }] && edited.Failure is ChangedUnderneathException,
+            "A source changed at its end failed the other entry or lost its local cause");
     }
 }

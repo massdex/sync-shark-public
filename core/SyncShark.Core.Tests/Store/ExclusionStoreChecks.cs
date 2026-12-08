@@ -18,6 +18,7 @@ internal static class ExclusionStoreChecks
             await Ranges(Path.Combine(temp.FullName, "ranges.db"), temp.FullName);
             await FrozenAndMoves(Path.Combine(temp.FullName, "frozen.db"), temp.FullName);
             await NewDropboxFolder(Path.Combine(temp.FullName, "endpoint.db"), temp.FullName);
+            await StaleRootNotice(Path.Combine(temp.FullName, "stale.db"), temp.FullName);
         }
         finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
     }
@@ -197,5 +198,30 @@ internal static class ExclusionStoreChecks
         Check.Require(db.Pairs.Find("f", PathNames.Key("B/k.txt"))?.Base != null, "The nested-rule move fixture does not move the parent's other children");
         Check.Require(db.Pairs.Find("f", PathNames.Key("B/Sub/x.txt"))?.Base == null && db.Pairs.Find("f", PathNames.Key("B/Sub"))?.Base == null,
             "A parent folder move recorded descendants into a nested frozen rule");
+    }
+
+    // A Save clears the note on a new rule's own root, and a result recorded there after the Save writes none; a removal's notice stays.
+    private static async Task StaleRootNotice(string path, string root)
+    {
+        await using var db = await Db.OpenAsync(path, default);
+        await db.Pairs.AddAsync(new("s", "Pair A", root, "", "dropbox", "account", new([], []), null, null), default);
+        await Synced(db, "s", "X.txt", false);
+        var key = PathNames.Key("X.txt");
+        await db.Base.RecordAsync("s", [new(db.Pairs.Find("s", key)!, RecordKind.Failed, null, null, null, nameof(TextKey.FailLocalInUse), long.MaxValue)], default);
+        var inFlight = db.Pairs.Find("s", key)!;
+        Check.Require(inFlight.LastError == nameof(TextKey.FailLocalInUse), "The stale-notice fixture stored no note");
+        Task Save(Func<PairRules, PairRules> change) => db.Pairs.SaveRulesAsync("s", (def, _) => (change(def.Rules), Array.Empty<RangeEffect>(), 0), default);
+        await Save(r => r with { Exclusions = [new("X.txt", Kept.Both)] });
+        var notices = new List<Notice>();
+        await foreach (var n in db.Pairs.NoticesAsync("s", default)) notices.Add(n);
+        Check.Require(db.Pairs.Find("s", key)!.LastError == null && !notices.Any(n => n.Path == "X.txt"), "A Save kept the old notice on the rule's root");
+        await db.Base.RecordAsync("s", [new(inFlight, RecordKind.Failed, null, null, null, nameof(TextKey.FailLocalInUse), long.MaxValue)], default);
+        Check.Require(db.Pairs.Find("s", key)!.LastError == null, "A failure recorded after the Save wrote a note on the rule's root");
+        await db.Base.RecordAsync("s", [new(inFlight, RecordKind.Synced, inFlight.Local, inFlight.Remote, null, nameof(TextKey.InfoNewestPcWon), 0)], default);
+        Check.Require(db.Pairs.Find("s", key)!.LastError == null, "A result recorded after the Save wrote a note on the rule's root");
+        await Save(r => r with { Removals = [new("X.txt", Side.Local, "6")] });
+        await db.Pairs.FinishRemovalAsync("s", new("X.txt", Side.Local, "6"), nameof(TextKey.FailRemovalLeftItems), default);
+        await Save(r => r);
+        Check.Require(db.Pairs.Find("s", key)!.LastError == nameof(TextKey.FailRemovalLeftItems), "A Save that kept the rule cleared the removal's notice");
     }
 }
