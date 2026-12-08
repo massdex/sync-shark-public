@@ -17,7 +17,8 @@ internal sealed class BaseStore(Db db) : IBaseStore
         {
             ct.ThrowIfCancellationRequested();
             using var item=slot?.At(PairActivityKind.Record,result.Read.Path);
-            if (result.Other is { } to && (scope.HidesKey(Side.Remote, to.Key) || scope.HidesKey(Side.Remote, result.Read.Key))) continue;
+            // A move whose source or destination is at or under a rule is not recorded: what the Save froze keeps the state it had then.
+            if (result.Other is { } to && (scope.CoversKey(Side.Remote, to.Key) || scope.CoversKey(Side.Remote, result.Read.Key))) continue;
             Record(c, pairId, result, ct);
         }
 

@@ -31,7 +31,7 @@
   "Range": "rowid IN (SELECT rowid FROM item WHERE pair_id=$p AND key=$k UNION ALL SELECT rowid FROM item WHERE pair_id=$p AND key >= CASE WHEN $k='' THEN '' ELSE $k||'/' END AND key < CASE WHEN $k='' THEN char(1114111) ELSE $k||'0' END)",
   "KeyRange": "($k='' OR key=$k OR (key >= $k||'/' AND key < $k||'0'))",
   "InUse": "(coalesce(last_error,'') IN ($use,$amb) OR substr(last_error,1,length($use)+1)=$use||char(9) OR substr(last_error,1,length($amb)+1)=$amb||char(9)) IS TRUE",
-  "Eligible": "in_scope(0,path,CASE WHEN local_exists THEN local_is_folder WHEN remote_exists THEN remote_is_folder ELSE base_is_folder END) AND NOT EXISTS(SELECT 1 FROM item u WHERE u.pair_id=item.pair_id AND (u.local_size=-1 OR u.remote_size=-1) AND item.key >= u.key||'/' AND item.key < u.key||'0')",
+  "Eligible": "in_scope(0,path,CASE WHEN local_exists THEN local_is_folder WHEN remote_exists THEN remote_is_folder ELSE base_is_folder END) AND NOT EXISTS(SELECT 1 FROM item u WHERE u.pair_id=item.pair_id AND u.key IN (SELECT value FROM json_each(key_ancestors(item.key))) AND (u.local_size=-1 OR u.remote_size=-1))",
   "ItemKey": "pair_id=$p AND key=$k",
   "TombstoneRange": "(({ItemKey}) OR (pair_id=$p AND key >= $k||'/' AND key < $k||'0'))",
   "RowColumns": "key,path,local_name,local_exists,local_is_folder,local_file_id,local_size,local_mtime,local_cloud,remote_name,remote_exists,remote_is_folder,remote_id,remote_rev,remote_hash,remote_size,remote_modified,base_exists,base_is_folder,base_local_file_id,base_local_size,base_local_mtime,base_remote_id,base_remote_rev,base_remote_hash,base_remote_size,base_remote_modified,tries,last_error",

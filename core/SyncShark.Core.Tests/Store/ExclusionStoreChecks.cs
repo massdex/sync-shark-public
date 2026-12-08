@@ -143,5 +143,19 @@ internal static class ExclusionStoreChecks
             await scan.MergeAsync(true, false, default);
         }
         Check.Require(db.Pairs.Find("f", PathNames.Key("Q")) != null && db.Pairs.Find("f", PathNames.Key("Q/late.txt")) == null, "A scan staged before the Save merged a row below the hidden folder");
+        // A folder move whose destination became a rule root records nothing: no descendant is seeded or given a baseline there.
+        await db.Pairs.SetRulesAsync("f", new([], []), default);
+        foreach (var (name, local, remote) in new[] { ("A", Folder with { FileId = 41 }, CloudFolder with { Id = "a41" }), ("A/k.txt", File with { FileId = 42 }, CloudFile with { Id = "k42" }) })
+        {
+            await db.Observed.ApplyLocalAsync("f", [new(name, local)], null, default);
+            await db.Observed.ApplyRemoteAsync("f", [new(name, remote)], null, default);
+            var row = db.Pairs.Find("f", PathNames.Key(name))!;
+            await db.Base.RecordAsync("f", [new(row, RecordKind.Synced, row.Local, row.Remote, null, null, 0)], default);
+        }
+        await db.Observed.ApplyLocalAsync("f", [new("A", null), new("B", Folder with { FileId = 41 })], null, default);
+        var folderMove = (await db.Observed.TakeDueAsync("f", long.MaxValue, 100, default)).Moves.Single(m => m.From.Key == PathNames.Key("A"));
+        await db.Pairs.SetRulesAsync("f", new([new("B", Kept.Both)], []), default);
+        await db.Base.RecordAsync("f", [new(folderMove.From, RecordKind.Synced, folderMove.To.Local, folderMove.From.Remote, "B", null, 0, folderMove.To)], default);
+        Check.Require(db.Pairs.Find("f", PathNames.Key("B/k.txt")) == null && db.Pairs.Find("f", PathNames.Key("A/k.txt"))!.Base != null, "A folder move recorded descendants into a frozen rule root");
     }
 }

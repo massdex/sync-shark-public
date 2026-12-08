@@ -20,6 +20,8 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         c.Connection.CreateFunction<string, bool?, bool>("ignored_path", (path, folder) => !scope.CoversKey(Side.Local, PathNames.Key(path)) && scope.Ignores(path, folder), isDeterministic: true);
         c.Connection.CreateFunction<long, string, bool, bool>("observed", (side, path, folder) => !scope.Hides(side == (int)Side.Local ? path : null, side == (int)Side.Remote ? path : null, folder), isDeterministic: true);
         c.Connection.CreateFunction<string, string?>("range_owner", key => scope.Range(key) is { } range ? PathNames.Key(range.Path) : null, isDeterministic: true);
+        // An item is decided only when no ancestor is unread; the ancestors are looked up by key, never by scanning unread rows.
+        c.Connection.CreateFunction<string, string>("key_ancestors", key => System.Text.Json.JsonSerializer.Serialize(PathNames.Ancestors(key)), isDeterministic: true);
         c.Connection.CreateFunction<string, bool>("under_rule", key => scope.HidesKey(Side.Remote, key), isDeterministic: true);
         // Rows owned by a pending range are decided only after that range's scan has completed (its record says Scanned).
         c.Connection.CreateFunction<string, bool>("held", key => scope.Range(key) is { Scanned: false }, isDeterministic: true);

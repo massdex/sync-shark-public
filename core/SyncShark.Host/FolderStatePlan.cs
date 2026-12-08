@@ -88,7 +88,8 @@ internal sealed class FolderStatePlan(PairDef pair, Func<string, ItemRow?> find,
         exclusions.Remove(own);
         ranges.RemoveAll(r => PathNames.Key(r.Path) == key);
         var copy = own.Kept != Kept.Both && !appeared;
-        ranges.Add(copy ? new(row.Path, own.Kept == Kept.Remote ? FirstRunPolicy.DropboxWins : FirstRunPolicy.LocalWins, OneSidePolicy.CopyOnly)
+        // A copy range carries its Save time so each confirmation is its own action; history is never read for it.
+        ranges.Add(copy ? new(row.Path, own.Kept == Kept.Remote ? FirstRunPolicy.DropboxWins : FirstRunPolicy.LocalWins, OneSidePolicy.CopyOnly, now)
             : new(row.Path, row.Differs, row.OneSide, own.Since));
         effects.Add(new(key, BaseClear.None, true));
         return copy ? own.Kept == Kept.Remote ? FolderStateOutcome.CopyToPc : FolderStateOutcome.CopyToDropbox : FolderStateOutcome.SyncAgain;
@@ -109,7 +110,7 @@ internal sealed class FolderStatePlan(PairDef pair, Func<string, ItemRow?> find,
             }
         ranges.RemoveAll(r => PathNames.IsSelfOrUnderKey(PathNames.Key(r.Path), top));
         ranges.Add(above.Kept == Kept.Both ? new(above.Path, row.Differs, row.OneSide, above.Since)
-            : new(above.Path, above.Kept == Kept.Remote ? FirstRunPolicy.DropboxWins : FirstRunPolicy.LocalWins, OneSidePolicy.CopyOnly));
+            : new(above.Path, above.Kept == Kept.Remote ? FirstRunPolicy.DropboxWins : FirstRunPolicy.LocalWins, OneSidePolicy.CopyOnly, now));
         effects.Add(new(top, BaseClear.None, true));
         return above.Kept == Kept.Both ? FolderStateOutcome.SyncAgain : above.Kept == Kept.Remote ? FolderStateOutcome.CopyToPc : FolderStateOutcome.CopyToDropbox;
     }

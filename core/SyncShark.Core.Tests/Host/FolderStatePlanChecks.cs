@@ -47,7 +47,7 @@ internal static class FolderStatePlanChecks
         // D to S and P to S copy the kept side, with no chooser.
         var onlyDropbox = Pair(new Exclusion("A", Kept.Remote));
         var copy = Plan(onlyDropbox, Root("A", false, true), "A", FolderStateChange.Synced, "pc", "match");
-        Check.Require(copy.Rules.FirstSyncs.Single() == new FirstSyncRange("A", FirstRunPolicy.DropboxWins, OneSidePolicy.CopyOnly) && copy.Row.Outcome == FolderStateOutcome.CopyToPc, "D to S copies from Dropbox, ignoring A and B");
+        Check.Require(copy.Rules.FirstSyncs.Single() == new FirstSyncRange("A", FirstRunPolicy.DropboxWins, OneSidePolicy.CopyOnly, Now) && copy.Row.Outcome == FolderStateOutcome.CopyToPc, "D to S copies from Dropbox, ignoring A and B");
         Check.Require(Plan(Pair(new Exclusion("A", Kept.Local)), Root("A", true, false), "A", FolderStateChange.Synced).Rules.FirstSyncs.Single().Differs == FirstRunPolicy.LocalWins, "P to S copies from the PC");
         Check.Require(Invalid(() => Plan(onlyDropbox, Root("A", false, true), "A", FolderStateChange.PcOnly)), "D to P is offered only from D*");
         // D*: a created folder at the rule path shows as Not synced; Keep not synced, Sync again and remove again.

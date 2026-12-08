@@ -25,6 +25,8 @@ internal static class ExclusionLoopChecks
         await OneShotDropboxReadsFailAtOnce();
         await RemovalWithoutCurrentProofGoesItemByItem();
         await ReplacedActionDuringScanScansAgain();
+        await UnreadableItemRefusesPcOnly();
+        await UnreadConflictChildStays();
     }
 
     private static async Task Until(Func<Task<bool>> done, string what)
@@ -252,6 +254,18 @@ internal static class ExclusionLoopChecks
         gated.Gate.SetResult();
         await Until(() => Pair(f, pair.Id).Rules.FirstSyncs.Count == 0 && File.Exists(Path.Combine(pc, "C/a.txt")), "the replacement settles");
         Check.Require(gated.Lists > before, "A scan that overlapped the replacing Save marked the replacement scanned");
+        // A Save of another folder while a scan runs does not cost that scan: it counts, and the folder is listed once.
+        await Save(f, pair.Id, "C", FolderStateChange.DropboxOnly);
+        await Until(() => Pair(f, pair.Id).Rules.Removals.Count == 0 && Idle(f, pair.Id), "removal from the PC again");
+        gated.Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Save(f, pair.Id, "C", FolderStateChange.Synced);
+        await Until(() => gated.Waiting, "the second copy scan is running");
+        var once = gated.Lists;
+        Directory.CreateDirectory(Path.Combine(pc, "Other"));
+        await Save(f, pair.Id, "Other", FolderStateChange.NotSynced);
+        gated.Gate.SetResult();
+        await Until(() => Pair(f, pair.Id).Rules.FirstSyncs.Count == 0 && File.Exists(Path.Combine(pc, "C/a.txt")), "the copy settles");
+        Check.Require(gated.Lists == once, $"A Save of another folder made a finished scan run again: {once} then {gated.Lists} listings");
     }
 
     // Holds folder listings at a gate so a scan can be caught while it runs.
@@ -276,5 +290,38 @@ internal static class ExclusionLoopChecks
         public Task<DeletionRecord?> LastDeletionAsync(string path, CancellationToken ct) => account.LastDeletionAsync(path, ct);
         public Task<Stream> DownloadAsync(string path, string rev, CancellationToken ct) => account.DownloadAsync(path, rev, ct);
         public IContentHash NewHash() => account.NewHash();
+    }
+
+    // An item under a folder, or the file at the rule path itself, whose metadata cannot be read stops Only on this PC before anything changes.
+    private static async Task UnreadableItemRefusesPcOnly()
+    {
+        await using var f = new HostContractChecks.Fixture();
+        await f.Start();
+        var (pair, pc) = await Synced(f, "Unread", "Root.txt", "Fold/x.txt");
+        foreach (var (rule, denied) in new[] { ("Root.txt", "Root.txt"), ("Fold", "Fold/x.txt") })
+        {
+            var rev = (await f.Cloud.ReadOneAsync("/Unread/" + denied, default)).Facts!.Rev;
+            var acl = TestDoubles.AclFixture.Deny(Path.Combine(pc, denied), TestDoubles.AclFixture.MetadataAccess);
+            bool refused;
+            try { await Save(f, pair.Id, rule, FolderStateChange.PcOnly); refused = false; }
+            catch (Exception e) when (e is not OperationCanceledException) { refused = true; } // Any failure before the transaction refuses the Save.
+            finally { TestDoubles.AclFixture.Restore(Path.Combine(pc, denied), acl); }
+            Check.Require(refused && Pair(f, pair.Id).Rules.Exclusions.Count == 0 && Pair(f, pair.Id).Rules.Removals.Count == 0 &&
+                (await f.Cloud.ReadOneAsync("/Unread/" + denied, default)).Facts?.Rev == rev, $"An unreadable item under {rule} did not stop Only on this PC");
+        }
+    }
+
+    // A winning PC file never removes an unread Dropbox item inside the losing folder: unknown is never removable.
+    private static async Task UnreadConflictChildStays()
+    {
+        await using var f = new HostContractChecks.Fixture();
+        await f.Start();
+        var (pair, pc) = await Synced(f, "Unknown", "Z/a.txt");
+        await Save(f, pair.Id, "Z", FolderStateChange.NotSynced);
+        File.WriteAllBytes(Path.Combine(pc, "Z/T"), Bytes);
+        f.Cloud.User.CreateFolder("/Unknown/Z/T"); f.Cloud.User.Create("/Unknown/Z/T/u.txt", Bytes); f.Cloud.SeedUnreadable("/Unknown/Z/T/u.txt");
+        await Save(f, pair.Id, "Z", FolderStateChange.Synced, "pc", FolderStateChange.Keep);
+        await Until(() => Row(f, pair.Id, "Z/T")?.LastError != null && Idle(f, pair.Id), "the conflict is held");
+        Check.Require(await InDropbox(f, "/Unknown/Z/T/u.txt"), "An unread Dropbox item was deleted for a winning PC file");
     }
 }

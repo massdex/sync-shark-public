@@ -20,13 +20,15 @@ public sealed partial class Host
         foreach (var row in rows) {
             var key = PathNames.Key(row.Path);
             if (preview || row.Target == null && !row.Synced) continue;
-            // Proof taken before the Save hides the folder: keeps clean records at Not synced, allows a one-step removal from Synced.
-            if (row.Target != null && !stored.Covers(key) && loop != null && await loop.CaughtUpAsync(row.Path, ct)) caught.Add(key);
             if (row.Synced && !pair.Rules.Exclusions.Any(e => PathNames.Key(e.Path) == key))
                 foreach (var folder in PathNames.Ancestors(row.Path).Where(a => stored.Covers(PathNames.Key(a)))) children[folder] = await Children(pair, folder, ct);
             // Kept on the PC must hold the bytes: online-only files are downloaded first; on failure nothing changes.
-            if (row.Target == Kept.Local && BoundIfAvailable(pair)) await BindingFor(pair).Entry.MaterializeAsync(ct, row.Path);
+            // An item that cannot be read refuses the Save before anything is written.
+            if (row.Target == Kept.Local) await (loop ?? BindingFor(pair).Entry).MaterializeAsync(ct, row.Path);
         }
+        // Proof taken after all preparation and just before the Save hides the folder: keeps clean records at Not synced, allows a one-step removal.
+        foreach (var row in rows)
+            if (!preview && row.Target != null && !stored.Covers(PathNames.Key(row.Path)) && loop != null && await loop.CaughtUpAsync(row.Path, ct)) caught.Add(PathNames.Key(row.Path));
         var facts = new FolderStatePlan.Facts(caught, folder => children.GetValueOrDefault(folder) ?? []);
         var now = Settings.Clock.GetUtcNow();
         if (preview) {

@@ -105,7 +105,7 @@ public sealed partial class Actor
     private async Task<Recorded> FolderDelete(Step s,Side side,bool caught,CancellationToken ct,Func<Exception,bool> diskFull,bool loser=false)
     {
         var r=s.Row;
-        var perItem=scope().Range(r.Key) is {} range && !(range.Path.Length==0 && side==Side.Local && r.Base==null && await observed.IsDeletedNameAsync(pair.Id,r.Key,ct));
+        var perItem=scope().Range(r.Key) is {} range && !(range is {Path.Length:0,OneSide:OneSidePolicy.RespectDeletes} && side==Side.Local && r.Base==null && r.Remote==null && await observed.IsDeletedNameAsync(pair.Id,r.Key,ct));
         loser|=perItem && KindChange(r);
         if(!perItem && await Whole(s,side,caught,ct) is {} done) return done;
         if(!caught && (r.Base==null || KindChange(r) || perItem)) return Status(s,RecordKind.Waiting);
@@ -113,7 +113,9 @@ public sealed partial class Actor
         var children=new List<Step>();
         await foreach(var child in observed.SubtreeAsync(pair.Id,r.Key,ct))
         {
-            var mine=Eligible(child,side) || loser && child.Base==null && (side==Side.Local ? child.Local!=null && child.Remote==null : child.Remote!=null && child.Local==null);
+            // Unread or export-only items are never admitted: unknown is never removable.
+            var mine=Eligible(child,side) || loser && child.Base==null && !(child.Local?.Size<0 || child.Remote?.Size<0) &&
+                (side==Side.Local ? child.Local!=null && child.Remote==null : child.Remote!=null && child.Local==null);
             if(PathNames.Parent(child.Key)!=r.Key || !mine || scope().Excludes(child.Path,child.Path,(side==Side.Local?child.Local?.IsFolder:child.Remote?.IsFolder)??false)) continue;
             children.Add(new(s.Op,child));
         }

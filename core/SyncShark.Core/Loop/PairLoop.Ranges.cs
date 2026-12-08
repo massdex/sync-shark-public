@@ -12,14 +12,12 @@ public sealed partial class PairLoop
     private readonly HashSet<PendingRemoval> interrupted = [];
     // Removals whose Save proved, before hiding the folder, that every observation was caught up; only these may go in one step.
     private readonly HashSet<PendingRemoval> proven = [];
-    // Counts Saves: a range scan that overlapped a Save may have read the replaced action's inventory, so it does not mark the range scanned.
-    private int saves;
     /// <summary>A Save stored new folder states: observe with them at once; range Repairs and removals run as the loop's next work.
     /// provenRemovals are the removals the Save proved caught up before it hid their folders.</summary>
     public void RulesSaved(PairRules rules, IEnumerable<PendingRemoval>? provenRemovals = null)
     {
-        Interlocked.Increment(ref saves);
-        lock (proven) proven.UnionWith(provenRemovals ?? []);
+        // Only the latest Save's proofs stand: a cancelled or replaced confirmation never keeps an older proof.
+        lock (proven) { proven.Clear(); proven.UnionWith(provenRemovals ?? []); }
         scope = new(current with { Rules = rules }, new DriveInfo(Path.GetPathRoot(current.LocalRoot)!).DriveType);
         Signal();
     }
@@ -56,8 +54,7 @@ public sealed partial class PairLoop
             if (range.Scanned) continue;
             if (rangeRetry.TryGetValue(range, out var wait) && wait.Due > now) { next = Math.Min(next ?? long.MaxValue, wait.Due.ToUnixTimeMilliseconds()); continue; }
             ran = true;
-            var before = Volatile.Read(ref saves);
-            try { await RangeRepair(key, range, reader, owned, false, ct); if (before == Volatile.Read(ref saves)) await db.Pairs.MarkScannedAsync(current.Id, range, ct); rangeRetry.Remove(range); }
+            try { await RangeRepair(key, range, reader, owned, false, ct); await db.Pairs.MarkScannedAsync(current.Id, range, ct); rangeRetry.Remove(range); }
             catch (Exception e) when (!ct.IsCancellationRequested && e is not (RemoteReadStoppedException or InsufficientSpaceException))
             {
                 var failures = wait.Failures + 1;
