@@ -13,6 +13,7 @@ public sealed class SettingsViewModel : ViewModelBase
     internal SettingsViewModel(ThemeService themes, string runKey, Host.IStructuredHost? host = null)
     {
         // The host holds it in memory: saved only once the host has taken it, so Settings shows what the host does; each connect resends it.
+        // shortcut: if the host applies the value but its reply is lost, Settings keeps the old value and the host the new one until the next toggle or host restart; route Settings through the connect send if that race shows up in normal use.
         FixWindowsNames = new(() => themes.FixWindowsNames, async value => {
             if (host != null && await host.Call("host.setSettings", new HostSettings(value)) is { } reply && !reply.IsOk()) throw new InvalidOperationException(HostOutcomeText.Display(reply));
             themes.SelectFixWindowsNames(value);

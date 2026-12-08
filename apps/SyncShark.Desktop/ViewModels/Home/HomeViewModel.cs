@@ -83,7 +83,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     public void Refresh(bool refreshNotices=false) {
         Pairs = host.Pairs;
         var next = Pairs.FirstOrDefault(p=>p.Definition.Id==selected?.Definition.Id) ?? Pairs.FirstOrDefault();
-        bool changed = selected?.Definition.Id != next?.Definition.Id || selected?.CurrentLog != next?.CurrentLog;
+        bool changed = selected?.Definition.Id != next?.Definition.Id || selected?.CurrentLog != next?.CurrentLog, noticesChanged = selected?.Notices != next?.Notices;
         rebinding=true;
         try {
             selected=null; OnPropertyChanged(nameof(Selected));
@@ -92,7 +92,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         } finally { rebinding=false; }
         NotifySelectedFacts();
         if (changed || shown.Day!=default && shown.Day!=DateTime.Today || Progress==DesktopText.Get("HomePartial")) Reload();
-        else if (refreshNotices) Notices.Refresh();
+        else if (refreshNotices || noticesChanged) Notices.Refresh();
     }
     private void NotifySelectedFacts() { UpdateActivity(); OnPropertyChanged(nameof(NoticeCountText)); OnPropertyChanged(nameof(PairState)); OnPropertyChanged(nameof(State)); OnPropertyChanged(nameof(LastRepair)); OnPropertyChanged(nameof(PauseLabel)); TogglePause.RaiseCanExecuteChanged(); }
     internal static DateTimeOffset? ResumeAt(object? duration) => duration switch {

@@ -278,10 +278,12 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         using var tray = new TrayViewModel(host, new SynchronousDispatcher(), paged, () => {}, () => {}, _ => {}, () => {});
         tray.ApplyStatus(await TestHost.ReadStatusAsync(host), false, true);
         var pair = tray.Pairs.Last();
-        host.Commands.Items(pair.PairId).Add((new("a/1", "FailLocalInUse", "In use.", Actions: ["retry", "ignore"]), false));
+        host.Commands.Items(pair.PairId).Add((new("a/1", "FailLocalInUse", "In use.", Actions: ["retry", "exclude", "ignore"]), false));
         tray.SetFeedOpen(true); tray.ToggleNotices.Execute(null);
         var row = Assert.Single(tray.CurrentNotices.Cast<object>().OfType<NoticeRow>(), r => r.Target.Item.Path == "a/1");
         Assert.Same(tray.NoticeActions, row.Actions); Assert.True(row.Actions!.Retry.CanExecute(row.Target)); Assert.NotNull(row.OpenPairCommand);
+        // Actions that open a preview or confirmation stay on the Notices page, where their outcome is shown.
+        Assert.True(row.Actions.Ignore.CanExecute(row.Target)); Assert.False(row.Actions.Exclude.CanExecute(row.Target));
         Assert.All(reads, q => Assert.Null(q.After));
         Assert.Equal(tray.Pairs.Count, reads.Count);
     }

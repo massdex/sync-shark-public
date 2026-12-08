@@ -129,7 +129,8 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
                 if (!feedReads.IsCurrent(generation)) return;
                 if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} page) { FeedError = reply.Reason ?? reply.Status; continue; }
                 var open = Command(() => PairNoticesPage?.ExecuteAsync(pair) ?? Task.CompletedTask);
-                foreach (var item in page.Items) notices.Add(new(new(pair.PairId,pair.Name,item,false),open,NoticeActions));
+                // The flyout hides when a dialog opens, so its rows offer only the one-click actions; the rest are on the Notices page.
+                foreach (var item in page.Items) notices.Add(new(new(pair.PairId,pair.Name,item with { Actions = [.. item.Actions?.Where(a => a is "retry" or "ignore") ?? []] },false),open,NoticeActions));
             }
         }
         catch (Exception e) { if (feedReads.IsCurrent(generation)) FeedError = e.Message; }

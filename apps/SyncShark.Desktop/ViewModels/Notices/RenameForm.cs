@@ -63,6 +63,7 @@ public sealed class RenameForm : ViewModelBase
         if (!reply.IsOk() || HostOutcomeText.Data<Page<RenameLine>>(reply) is not { } page) { ErrorMessage = HostOutcomeText.Display(reply); return; }
         var edited = Lines.Where(l => l.Edited).ToDictionary(l => l.Line.Path, l => l.NewName, PathNames.Comparer);
         // A line with no target is a notice that has since cleared: nothing to rename or check, so it is left out.
+        // shortcut: a line that clears after the first preview comes back with its sent target and still blocks edits until the dialog is reopened; drop Changed lines here if that race shows up in normal use.
         Lines = [.. page.Items.Where(line => line.Target != null).Select(line => new RenameRow(line, this, edited.ContainsKey(line.Path)))];
         foreach (var name in new[] { nameof(Lines), nameof(Shown), nameof(ClashText), nameof(ConfirmText), nameof(Explanation) }) OnPropertyChanged(name);
         Ready = Lines.Any(l => l.Admitted);

@@ -186,6 +186,15 @@ public class ReleasedWorkspaceTests
     }
 
     [Fact]
+    public async Task Home_notice_rows_are_read_again_when_the_pair_notice_count_changes()
+    {
+        var host = new ReleasedCommandHost(new[] { pair });
+        var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host, _ => {}, _ => {}, _ => {});
+        host.Items(pair.Definition.Id).Add(TestHost.Notice("visible", "a", null)); home.Refresh(); await home.Notices.Load;
+        Assert.Equal("a", Assert.IsType<NoticeRow>(Assert.Single(home.Notices.ActivityRows)).Target.Item.Path);
+    }
+
+    [Fact]
     public async Task Home_refresh_counts_visible_notices_and_notifies_without_changing_selection()
     {
         var host = new ReleasedCommandHost(new[] { pair });
