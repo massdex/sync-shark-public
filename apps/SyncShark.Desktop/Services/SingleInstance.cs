@@ -46,13 +46,15 @@ public sealed class SingleInstance : IDisposable
         try {
             while (true) {
                 await server.WaitForConnectionAsync(stop.Token).ConfigureAwait(false);
-                // Open the next instance before serving this one, so a concurrent launch never waits for this request.
-                _ = Serve(server,accept);
-                server = NewServer();
+                // Open the next instance before serving this one, and serve off this loop, so a concurrent launch never waits for this request.
+                var connected = server;
+                try { server = NewServer(); } catch { connected.Dispose(); throw; }
+                _ = Task.Run(() => Serve(connected,accept));
             }
         } catch (OperationCanceledException) { server.Dispose(); }
     }
 
+    // shortcut: open requests and the queued launches they add have no cap, because only the same user's Explorer clicks reach this pipe; add a bound if any other sender is ever admitted.
     private async Task Serve(NamedPipeServerStream server,Action<ExplorerRequest?> accept)
     {
         using (server) {

@@ -67,7 +67,7 @@ actually landed.
 - A folder removal finished at the next start no longer counts an item it could not read, or a missing PC folder root, as already removed; the item stays and the removal reports it.
 - Sync Shark moves its own unfinished download files left by a crash to the Recycle Bin when a pair starts.
 - Text fields now use the Desktop theme for the Cut, Copy, Paste and Select all menu.
-- An Explorer menu click made while Desktop is still answering an earlier one, or while the PC is busy, now reaches Desktop instead of failing with an error message.
+- An Explorer menu click made while Desktop is still answering an earlier one now reaches Desktop. Once a click has connected to Desktop it waits for the answer instead of failing with an error message on a busy PC.
 
 - The Explorer menu shows the app icon. Show history displays the selected path and filters unrelated entries before sending them to Desktop. Expanded pairs keep their place during status updates and scroll over either folder tree.
 - The tray and Home use the same live status colours and optional badges. Home keeps the active filename during overlapping transfers, and its Recent Activity filter stays beside the title.

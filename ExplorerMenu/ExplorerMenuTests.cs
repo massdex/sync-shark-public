@@ -75,11 +75,19 @@ public sealed class ExplorerMenuTests
     public async Task A_launch_is_accepted_while_another_is_still_connected()
     {
         var names=InstanceName.ForUser(Guid.NewGuid().ToString("N"));var accepted=new System.Collections.Concurrent.ConcurrentQueue<ExplorerRequest?>();
-        using var owner=new SingleInstance(null,accepted.Enqueue,names);
-        using var pending=new NamedPipeClientStream(".",names.Pipe,PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
-        await pending.ConnectAsync();
+        NamedPipeClientStream Connect(int timeout=Timeout.Infinite) { var pipe=new NamedPipeClientStream(".",names.Pipe,PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);pipe.Connect(timeout);return pipe; }
+        NamedPipeClientStream? buffered=null;Task? sent=null;bool? nextOpenWhileServing=null;
+        // The first request is already written when the owner starts listening, so its read can complete without yielding.
+        using var owner=new SingleInstance(new("open",@"C:\Pair\Start"),request=>{
+            if(request?.Path==@"C:\Pair\Start") { buffered=Connect();sent=PipeFrame.WriteAsync(buffered,(byte[])[PipeFrame.Call,..System.Text.Encoding.UTF8.GetBytes(new ExplorerRequest("open",@"C:\Pair\A").Serialize())],default); }
+            if(request?.Path==@"C:\Pair\A") { try { Connect(0).Dispose();nextOpenWhileServing=true; } catch(TimeoutException) { nextOpenWhileServing=false; } }
+            accepted.Enqueue(request);
+        },names);
+        await sent!;Assert.Equal(new byte[]{PipeFrame.Result,(byte)'1'},await PipeFrame.ReadAsync(buffered!,default));buffered!.Dispose();
+        Assert.True(nextOpenWhileServing);
+        using var pending=Connect();
         using var client=new SingleInstance(null,_=>throw new InvalidOperationException(),names);
-        await client.Forward(new("open",@"C:\Pair\A"));
-        Assert.Equal(@"C:\Pair\A",Assert.Single(accepted)?.Path);
+        await client.Forward(new("open",@"C:\Pair\B"));
+        Assert.Equal(new string?[]{@"C:\Pair\Start",@"C:\Pair\A",@"C:\Pair\B"},accepted.Select(x=>x?.Path));
     }
 }
