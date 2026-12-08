@@ -56,7 +56,7 @@ internal static class LocalNameRuleChecks
 
     private static async Task<string> Pair(Db db, string root)
     {
-        var pair = new PairDef("pair", "Pair", true, root, "", "dropbox", "account", new([], []), null, null);
+        var pair = new PairDef("pair", "Pair", root, "", "dropbox", "account", new([], []), null, null);
         await db.Pairs.AddAsync(pair, default);
         return pair.Id;
     }

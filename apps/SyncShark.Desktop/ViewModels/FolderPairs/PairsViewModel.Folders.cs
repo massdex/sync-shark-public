@@ -91,7 +91,7 @@ public sealed partial class PairsViewModel
         }
         if((observedBoth ? Both : BeforeDraft(path))==state) folderDraft.Remove(path); else folderDraft[path]=state;
     }
-    private void NotifyTicks() { foreach(var root in LocalTree.Concat(RemoteTree)) root.NotifyState(); }
+    private void NotifyTicks() { foreach(var root in LocalTree.Concat(RemoteTree)) root.NotifyState(); EditsChanged(); }
     private void ClearFolderDraft() { folderDraft.Clear(); NotifyTicks(); }
     private async Task<bool> SaveFolders(PairInfo pair) {
         if(folderDraft.Count==0) return true;

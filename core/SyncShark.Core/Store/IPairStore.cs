@@ -14,8 +14,7 @@ public interface IPairStore
     Task SetNameAsync(string pairId, string name, CancellationToken ct);
     Task SetDropboxIconAsync(string pairId, bool dropbox, CancellationToken ct);
     Task SetPausedAsync(IEnumerable<string> pairIds, bool paused, CancellationToken ct, DateTimeOffset? resumeAt = null);
-    Task SetEnabledAsync(string pairId, bool enabled, CancellationToken ct);
-    Task AcceptRootsAsync(string pairId, RootIds roots, FirstSyncRange? first, CancellationToken ct);
+    Task AcceptRootsAsync(PairDef target, RootIds roots, FirstSyncRange? first, CancellationToken ct);
     Task SetPairErrorAsync(string pairId, string? error, CancellationToken ct);
     Task BeginFirstSyncAsync(string pairId, string rangeKey, CancellationToken ct);
     Task<bool> SettleAsync(string pairId, FirstSyncRange range, CancellationToken ct);

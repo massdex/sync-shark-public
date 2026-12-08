@@ -28,13 +28,15 @@ public sealed partial class Actor
         var owners=steps.Where(s=>s.Op==Op.DeleteRemote && s.Row.Remote?.IsFolder==true || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true).Select(s=>(s.Op,s.Row.Key)).ToHashSet();
         var owned=steps.Where(s=>PathNames.Ancestors(s.Row.Key).Any(a=>owners.Contains((s.Op,a)))).ToHashSet();
         var parts=Partition(steps,owned);
-        Exception? full=null;
+        Exception? full=null; using var stop=new CancellationTokenSource();
+        // The first full disk cancels downloads still waiting to open; callbacks run off the throwing thread.
         Func<Exception,bool> diskFull=e=>
         {
             if(!InsufficientSpaceException.IsDiskFull(e)) return false;
-            Interlocked.CompareExchange(ref full,e,null); return true;
+            if(Interlocked.CompareExchange(ref full,e,null)==null) _=stop.CancelAsync();
+            return true;
         };
-        Func<bool> spaceExhausted=()=>Volatile.Read(ref full)!=null;
+        var spaceExhausted=stop.Token;
         try { return (await Task.WhenAll(parts.Select(RunPart))).Any(held=>held); }
         finally { if(full!=null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(full); }
 
@@ -61,15 +63,17 @@ public sealed partial class Actor
 
     private async Task<(bool held,bool stopped)> RunGroup(IGrouping<(int phase,int depth,Op Op),Step> group,
         HashSet<(Side,string)>? failed,HashSet<string>? ensured,bool feedsCaughtUp,bool ownedRoot,
-        Func<bool> spaceExhausted,Func<Exception,bool> diskFull,CancellationToken ct)
+        CancellationToken spaceExhausted,Func<Exception,bool> diskFull,CancellationToken ct)
     {
         bool held=false, stopped=false; var op=group.Key.Op; var side=Destination(op); var results=new List<Recorded>(); var remote=new List<Step>();
-        var placements=failed==null && op==Op.Download ? new List<Task<Recorded?>>() : null;
+        var placements=failed==null && op==Op.Download ? new List<Task<Recorded?>>() : null; var folders=new HashSet<string>();
         try
         {
             foreach(var s in group)
             {
-                if(failed==null && spaceExhausted()) break;
+                if(placements is {Count:>0} && LocalFacts.IsPointer(s.Row.Local)) await Drain(placements,results);
+                // After a full disk no download or Keep starts in any part; the ordered part's other steps still run.
+                if(spaceExhausted.IsCancellationRequested && (failed==null || s.Op==Op.Download)) continue;
                 ct.ThrowIfCancellationRequested(); var path=s.Target ?? s.Row.Path; var folder=s.Row.Local?.IsFolder ?? s.Row.Remote?.IsFolder ?? false;
                 Recorded? completed=null;
                 try
@@ -77,17 +81,16 @@ public sealed partial class Actor
                     if(!feedsCaughtUp && (s.Op==Op.DeleteRemote || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true || s.Op is Op.MoveRemote or Op.MoveLocal && s.Row.Base?.IsFolder==true || s.Op==Op.Download && s.Row.Local?.IsFolder==true)) { held=true; continue; }
                     if((failed!=null && PathNames.Ancestors(path).Any(a=>failed.Contains((side,PathNames.Key(a))))) || scope().Excludes(s.Row.Path,s.Row.Path,folder) || scope().Excludes(path,path,folder)) results.Add(Status(s,RecordKind.Waiting));
                     else if(side==Side.Remote && !(s.Op==Op.DeleteRemote && s.Row.Remote?.IsFolder==true)) remote.Add(s);
-                    else if(await ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull) is {} effect)
-                    {
-                        if(placements!=null) placements.Add(Finish(s,effect,side,diskFull,ct)); else completed=await effect;
-                    }
+                    else if(placements!=null && !LocalFacts.IsPointer(s.Row.Local) && InFolder(folders,On(s.Row,Side.Local)))
+                        placements.Add(Finish(s,ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,spaceExhausted),side,diskFull,ct));
+                    else if(await ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,spaceExhausted) is {} effect) completed=await effect;
                 }
                 catch(Exception e) when(diskFull(e)) {stopped=true; break;}
                 catch(Exception e) when(!ct.IsCancellationRequested) {results.Add(Error(s,e,side));}
                 if(completed!=null) results.Add(Report(s,side,completed));
             }
         }
-        finally { if(placements!=null) results.AddRange((await Task.WhenAll(placements)).OfType<Recorded>()); }
+        finally { if(placements!=null) await Drain(placements,results); }
         if(!stopped) {
             if(op is Op.CreateRemoteFolder or Op.Upload) await EnsureParents(remote,results,failed!,ensured!,ct);
             await RemoteBatch(remote,results,ct,ownedRoot);
@@ -97,6 +100,24 @@ public sealed partial class Actor
         if(PairActivitySlot.Current.Value is {} slot) lock(slot)
             if(slot.Phase is {Kind:PairActivityKind.Apply} plan) slot.Phase=plan with {ProcessedChanges=plan.ProcessedChanges+results.Count};
         return (held,stopped);
+    }
+
+    // Joins the started downloads once: their results go to the group record and the list is emptied. A Keep holds its file while it
+    // transfers, so it waits here for the downloads already started, and a full disk they find stops it.
+    private static async Task Drain(List<Task<Recorded?>> started,List<Recorded> results)
+    {
+        results.AddRange((await Task.WhenAll(started)).OfType<Recorded>()); started.Clear();
+    }
+
+    // An ordinary download into a confirmed folder opens concurrently; the Dropbox transfer limiter bounds how many are in flight.
+    // An unconfirmed folder (absent, or an ancestor missing) takes the one-at-a-time path, which creates it or reports why not.
+    private bool InFolder(HashSet<string> folders,string path)
+    {
+        var parent=PathNames.Parent(path);
+        if(parent.Length==0 || folders.Contains(parent)) return true;
+        try { return files.Read(pair,parent) is {IsFolder:true} && folders.Add(parent); }
+        catch(Exception e) when(e is ChangedUnderneathException or UnauthorizedAccessException ||
+            e is IOException && (LocalErrors.Missing(e.HResult) || (e.HResult & ushort.MaxValue)==LocalErrors.ErrorAccessDenied)) { return false; }
     }
 
     private static void MarkDependencies(List<Recorded> results,Op op,Side side,HashSet<string> ensured,HashSet<(Side,string)> failed)
@@ -124,10 +145,10 @@ public sealed partial class Actor
         return LogLine.Effect(op.ToString(),record.NewPath ?? record.Read.Path,record.NewPath == null ? record.Note ?? "" : On(record.Read,side),side.ToString(),size);
     }
 
-    private async Task<Recorded?> Finish(Step s,Task<Recorded> placement,Side side,Func<Exception,bool> diskFull,CancellationToken ct)
+    private async Task<Recorded?> Finish(Step s,Task<Task<Recorded>?> start,Side side,Func<Exception,bool> diskFull,CancellationToken ct)
     {
         Recorded completed;
-        try {completed=await placement;}
+        try {if(await start is not {} placement) return null; completed=await placement;}
         catch(Exception e) when(diskFull(e)) {return null;}
         catch(Exception e) when(!ct.IsCancellationRequested) {return Error(s,e,side);}
         return Report(s,side,completed);

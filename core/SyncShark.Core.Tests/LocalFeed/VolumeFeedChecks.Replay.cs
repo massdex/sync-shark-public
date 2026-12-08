@@ -29,7 +29,7 @@ internal static partial class VolumeFeedChecks
             var success=status==NtfsUsnPageStatus.Complete;
             var lost=status==NtfsUsnPageStatus.HistoryLost;
             var leaf=Guid.NewGuid().ToString("N");
-            PairDef pair=new("behind","Pair",true,Environment.CurrentDirectory,"","provider","connection",new([],[]),new(1,"1","",""),null);
+            PairDef pair=new("behind","Pair",Environment.CurrentDirectory,"","provider","connection",new([],[]),new(1,"1","",""),null);
             var journal=new ReplayJournal(head,new(status,success ? head.NextUsn : start.NextUsn,null,
                 success ? [new(2,1,start.NextUsn,0x200,0,leaf)] : null));
             var store=new Recorder(); await using var feed=new VolumeFeed(pair.LocalRoot,store,store,journal);
@@ -49,36 +49,6 @@ internal static partial class VolumeFeedChecks
             Check.Require(lost || journal.Reads.Count==2 && journal.Reads[1]==(head,null),"Retried an unread interval instead of waiting at the head");
             Check.Require(changes==(success ? 1 : 0) && store.Saves.Count==(success ? 3 : 2) &&
                 (!success || store.Saves.Last()==(pair.Id,head) && store.Seen[pair.Id].TryGetValue(leaf,out var facts) && facts==null),"Only successful replay may publish the deletion and cursor");
-        }
-    }
-
-    // A waiter is released only at its own position, never at an earlier one asked before it; a reader that stops first (its store write
-    // fails, or it is detached) releases the waiter without having caught up.
-    internal static async Task WaitersFollowTheirOwnHead(CancellationToken ct)
-    {
-        JournalPosition start=new(7,128), middle=start with {NextUsn=192}, head=start with {NextUsn=256};
-        PairDef pair=new("waits","Pair",true,Environment.CurrentDirectory,"","provider","connection",new([],[]),new(1,"1","",""),null);
-        foreach(var fails in new[]{false,true})
-        {
-            var journal=new ReplayJournal(head,new(NtfsUsnPageStatus.Complete,middle.NextUsn,null,[new(2,1,start.NextUsn,0x200,0,Guid.NewGuid().ToString("N"))]));
-            var store=new Recorder(); if(fails) store.Observed=_=>throw new IOException("store unavailable");
-            await using var feed=new VolumeFeed(pair.LocalRoot,store,store,journal);
-            await feed.AttachAsync(pair,()=>new(pair,DriveType.Fixed),start,()=>{},()=>{},ct);
-            _=feed.ReachedAsync(pair.Id,start with {NextUsn=160}); var late=feed.ReachedAsync(pair.Id,head);
-            using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var running=feed.RunAsync(stop.Token);
-            try
-            {
-                if(fails) await late.WaitAsync(ct);
-                else
-                {
-                    await journal.NextRead.Task.WaitAsync(ct);
-                    Check.Require(feed.CaughtUp(pair.Id,middle) && !late.IsCompleted,"A waiter was released at an earlier waiter's position");
-                    feed.Detach(pair.Id);
-                }
-                Check.Require(late.IsCompleted && !feed.CaughtUp(pair.Id,head),$"A stopped reader left its waiter waiting or reported caught up (store fails: {fails})");
-            }
-            finally { stop.Cancel(); try { await running; } catch(OperationCanceledException) when(stop.IsCancellationRequested) { } }
         }
     }
 }

@@ -10,7 +10,7 @@ internal static class ActivityStatusChecks
 {
     public static async Task Run() {
         using var pc=new Convergence.PcUser(); var path=pc.At("fixture.db"); var logs=pc.At("logs");
-        var pair=new PairDef(ResourceNames.NewId(),"Pair A",true,Directory.CreateDirectory(pc.At("pair")).FullName,"/Pair","fixture","account",new([],[]),null,null);
+        var pair=new PairDef(ResourceNames.NewId(),"Pair A",Directory.CreateDirectory(pc.At("pair")).FullName,"/Pair","fixture","account",new([],[]),null,null);
         var entered=new TaskCompletionSource<PairActivitySlot>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release=new ManualResetEventSlim(); using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var host=new SyncShark.Host.Host(_=>{ entered.TrySetResult(PairActivitySlot.Current.Value!); release.Wait(deadline.Token); throw new OperationCanceledException(); }) { PublishTopology = _=>{} };

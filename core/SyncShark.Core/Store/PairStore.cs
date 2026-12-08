@@ -9,8 +9,8 @@ internal sealed class PairStore(Db db) : IPairStore
     // Column positions in the folder-counts result.
     private const int FilesColumn = 0, BytesColumn = 1;
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    internal static PairDef Pair(SqliteDataReader r) => new((string)r["id"], (string)r["name"], (long)r["enabled"] != 0, (string)r["local_root"], (string)r["remote_root"], (string)r["provider"], (string)r["connection_id"], JsonSerializer.Deserialize<PairRules>((string)r["rules_json"], Json) ?? throw new InvalidDataException(), StoreConnection.Num(r, "local_volume_serial")is long serial ? new(serial, (string)r["local_root_file_id"], (string)r["remote_root_id"], (string)r["remote_namespace_id"]) : null, StoreConnection.Str(r, "last_error"));
-    internal static int Add(StoreConnection c, PairDef p) => c.Exec(SqlKey.AddPair, ("id", p.Id), ("name", p.Name), ("enabled", p.Enabled), ("local_root", p.LocalRoot), ("remote_root", p.RemoteRoot), ("provider", p.Provider), ("connection_id", p.ConnectionId), ("rules_json", JsonSerializer.Serialize(p.Rules, Json)), ("local_volume_serial", p.Roots?.VolumeSerial), ("local_root_file_id", p.Roots?.LocalRootFileId), ("remote_root_id", p.Roots?.RemoteRootId), ("remote_namespace_id", p.Roots?.RemoteNamespaceId), ("last_error", p.LastError));
+    internal static PairDef Pair(SqliteDataReader r) => new((string)r["id"], (string)r["name"], (string)r["local_root"], (string)r["remote_root"], (string)r["provider"], (string)r["connection_id"], JsonSerializer.Deserialize<PairRules>((string)r["rules_json"], Json) ?? throw new InvalidDataException(), StoreConnection.Num(r, "local_volume_serial")is long serial ? new(serial, (string)r["local_root_file_id"], (string)r["remote_root_id"], (string)r["remote_namespace_id"]) : null, StoreConnection.Str(r, "last_error"));
+    internal static int Add(StoreConnection c, PairDef p) => c.Exec(SqlKey.AddPair, ("id", p.Id), ("name", p.Name), ("local_root", p.LocalRoot), ("remote_root", p.RemoteRoot), ("provider", p.Provider), ("connection_id", p.ConnectionId), ("rules_json", JsonSerializer.Serialize(p.Rules, Json)), ("local_volume_serial", p.Roots?.VolumeSerial), ("local_root_file_id", p.Roots?.LocalRootFileId), ("remote_root_id", p.Roots?.RemoteRootId), ("remote_namespace_id", p.Roots?.RemoteNamespaceId), ("last_error", p.LastError));
     public Task<IReadOnlyList<PairDef>> ListAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -71,15 +71,23 @@ internal sealed class PairStore(Db db) : IPairStore
     private static int SetRuleFlag(StoreConnection c,string id,string property,bool value) => c.Exec(SqlKey.SetRuleFlag,
         ("p", id), ("path", "$." + Json.PropertyNamingPolicy!.ConvertName(property)), ("v", value));
     public Task SetNameAsync(string pairId, string name, CancellationToken ct) => Set(SqlKey.SetName, pairId, name, ct);
-    public Task SetEnabledAsync(string pairId, bool enabled, CancellationToken ct) => Set(SqlKey.SetEnabled, pairId, enabled, ct);
     public Task SetPairErrorAsync(string pairId, string? error, CancellationToken ct) => Set(SqlKey.SetError, pairId, error, ct);
     private Task Set(SqlKey key, string p, object? value, CancellationToken ct) => db.Write(c => c.Exec(key, ("p", p), ("v", value)), ct);
-    public Task AcceptRootsAsync(string pairId, RootIds roots, FirstSyncRange? first, CancellationToken ct) => db.Write(c =>
+    public Task AcceptRootsAsync(PairDef target, RootIds roots, FirstSyncRange? first, CancellationToken ct) => db.Write(c =>
     {
+        var pairId = target.Id; var stored = c.Rows(SqlKey.OnePair, Pair, ("p", pairId)).Single();
+        if (stored.ConnectionId != target.ConnectionId || stored.RemoteRoot != target.RemoteRoot)
+        {
+            // Another Dropbox folder starts the pair afresh, as pair add does: removing the row takes every record kept for the old folder with it.
+            if (first == null || stored.Rules.FirstSynced) throw new InvalidDataException(Text.Get(TextKey.PairAccountLocked, (TextArg.Pair, pairId)));
+            c.Exec(SqlKey.RemovePair, ("p", pairId));
+            return Add(c, stored with { ConnectionId = target.ConnectionId, RemoteRoot = target.RemoteRoot, Roots = roots, LastError = null,
+                Rules = stored.Rules with { FirstSyncs = [first], Removals = [] } });
+        }
         if (first != null)
         {
             // A new whole-pair first sync; pending folder ranges keep their own choices.
-            var rules = c.Rows(SqlKey.OnePair, Pair, ("p", pairId)).Single().Rules;
+            var rules = stored.Rules;
             ObservedStore.Scope(c, pairId);
             ClearNames(c, pairId, "");
             c.Exec(SqlKey.ResetPair, ("p", pairId));
@@ -102,7 +110,7 @@ internal sealed class PairStore(Db db) : IPairStore
         if (!rules.FirstSyncs.Any(range.SameAction) || rules.FirstSyncs.Any(r => !r.SameAction(range) && (key.Length == 0 ? r.Path.Length != 0 : PathNames.IsUnderKey(PathNames.Key(r.Path), key)))
             || (long)c.Scalar(SqlKey.RangeDirty, ("p", pairId), ("k", key))! != 0) return false;
         ClearNames(c, pairId, key);
-        c.Exec(SqlKey.SetRules, ("p", pairId), ("v", JsonSerializer.Serialize(rules with { FirstSyncs = rules.FirstSyncs.Where(r => !r.SameAction(range)).ToArray() }, Json)));
+        c.Exec(SqlKey.SetRules, ("p", pairId), ("v", JsonSerializer.Serialize(rules with { FirstSyncs = rules.FirstSyncs.Where(r => !r.SameAction(range)).ToArray(), FirstSynced = rules.FirstSynced || key.Length == 0 }, Json)));
         DropFinished(c);
         return true;
     }, ct);

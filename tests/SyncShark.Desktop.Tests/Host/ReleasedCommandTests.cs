@@ -12,8 +12,8 @@ public class ReleasedCommandTests
 
     [Fact]
     public async Task Lost_result_does_not_repeat_effect() {
-        var host=Host(); host.LoseNextReply=true; var reply=await host.Call("pair.update",new PairUpdate(pair.Definition.Id,false));
-        Assert.Equal("unknown",reply.Status); Assert.False(host.Pairs.Single().Definition.Enabled); Assert.Equal(1,host.Sends);
+        var host=Host(); host.LoseNextReply=true; var reply=await host.Call("pair.update",new PairUpdate(pair.Definition.Id,NewFilesOnlineOnly:true));
+        Assert.Equal("unknown",reply.Status); Assert.True(host.Pairs.Single().Definition.Rules.NewFilesOnlineOnly); Assert.Equal(1,host.Sends);
     }
     [Theory]
     [InlineData("../sibling")]

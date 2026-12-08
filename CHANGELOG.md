@@ -15,6 +15,9 @@ actually landed.
 ### Added
 
 - The native Android app project builds an APK from the shared .NET libraries in a dedicated CI job.
+- Android folder access: an in-app folder picker with All files access on internal shared storage, independent nested pairs, a local inventory walk and change observation that rescans after any lost notice.
+- Android sign-in: Dropbox sign-in returns to the app, and the refresh token is kept encrypted with Android Keystore in no-backup storage. A release signed with the release keystore requires the Dropbox app key.
+- Android background sync: a foreground sync service that survives swipe-away, first-run battery setup with the manual switches some phones need, and a mobile-data option that is on by default.
 - .NET 10 clients can reference the shared sync contracts, Dropbox provider and client API without the Windows host.
 - .NET 10 clients can supply the local files the shared engine changes: reviewed reads with an end check, conditional effects, the bin, download stages and the disk-full outcome. Windows keeps its existing implementation.
 - .NET 10 apps can run the shared host and call its API in their own process, with their own local files and change observer. Where no change journal exists, each pair start walks the local folder and continues the saved Dropbox cursor without a full listing, and the stage sweep is left to the platform's local files.
@@ -37,6 +40,9 @@ actually landed.
 - A group shows only the actions its reason offers. Ticks stay only on rows of the shown page, a whole-group action releases the shown page while it works, a newer search cancels the read it replaces, and a successful page read clears an earlier read failure. New request fields are left out when unset, so an older host still accepts the requests.
 - The tray's notice row for a pair opens the Notices page for that pair, grouped by reason, instead of the pair's settings.
 - A notice group can be excluded, kept in Dropbox only or kept not synced in one step: on the ticked rows, otherwise the whole group, with one preview and one confirm. Rows that changed since the preview, and items that are also on this PC for Keep in Dropbox only, are left alone and counted. A group too large for one step asks to select fewer. Which of these actions a notice offers now comes from Sync Shark itself. A single notice's Exclude, Sync again and Keep not synced are previewed and checked the same way, so a notice that cleared while its box was open changes nothing.
+- A pair has one switch that stops it: Pause. The pair card's switch pauses and resumes the pair like Home, the tray and the pair menu, and shows a tooltip instead of a "Live Sync" label. A pair that was switched off becomes paused; `pairs enable` and `pairs disable` are replaced by `pause` and `resume --pair`.
+- A saved pair can move to a folder in another account until it has ever completed its first sync (Desktop account picker, then the Dropbox folder and Save; `pairs account --path`). The move starts the pair afresh with the shown first-sync choices and keeps no record of the old folder; Start over does not unlock the account. A Save is either the move or other edits: the account picker waits while other changes are unsaved, and other edits wait while a move is staged; choosing the same account and folder again is no move.
+- The pair editor shows the account as the compact account picker beside the Dropbox folder, and the first-sync choices as rows in the pair's Settings tab.
 - Dropbox sign-in can use platform-provided protected storage and authorization, including token exchange. Windows still uses Credential Manager and the registered loopback return.
 - Exclusion rules no longer have a side. Each folder has one state, so the same folder can no longer be stored twice. Existing rules become Not synced when the store is upgraded, and their saved sync records are cleared so that nothing stale can delete a file.
 - The CLI uses `pairs exclude --keep both|pc|dropbox` and `pairs include --differs ... --one-side ...` instead of `--side`. `pairs add` and `pairs root` take `--one-side`.
@@ -64,9 +70,15 @@ actually landed.
 
 - An item renamed in Dropbox to a name Windows cannot use keeps its old name on the PC, and the notice names the new Dropbox name. The refused PC rename no longer runs again every turn. Once the name is fixed in Dropbox, the PC rename completes, for folders as well as files.
 - Setting an item to Not synced, or keeping it on one side, clears its old failure notice, including one from a transfer that started before the change and failed after it.
+- A new pair is created with the ignore rules entered before Save, so its first run never syncs files they exclude.
+- Saving a new pair from the toolbar and from the leave-card prompt creates it once, and Discard waits for the save.
+- A saved pair's Explorer icon setting can be changed again.
+- Before Save, a new pair's Dropbox tree lists files as well as folders, and Add picks a connected account.
+- Renaming a pair from its card header no longer opens its editor, and a new pair keeps its folder trees and stays listed while a search is active.
 - A folder removal finished at the next start no longer counts an item it could not read, or a missing PC folder root, as already removed; the item stays and the removal reports it.
 - Sync Shark moves its own unfinished download files left by a crash to the Recycle Bin when a pair starts.
 - Text fields now use the Desktop theme for the Cut, Copy, Paste and Select all menu.
+- An Explorer menu click made while Desktop is still answering an earlier one now reaches Desktop. Once a click has connected to Desktop it waits for the answer instead of failing with an error message on a busy PC.
 
 - The Explorer menu shows the app icon. Show history displays the selected path and filters unrelated entries before sending them to Desktop. Expanded pairs keep their place during status updates and scroll over either folder tree.
 - The tray and Home use the same live status colours and optional badges. Home keeps the active filename during overlapping transfers, and its Recent Activity filter stays beside the title.

@@ -83,7 +83,15 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
 
             Layout(folderPairs);
             var openCard=Assert.Single(FindVisualChildren<ListBoxItem>(folderPairs),item=>item.IsSelected);
-            Assert.Contains(FindVisualChildren<TextBlock>(openCard),text=>text.Text==DesktopText.Get("FirstSync") && text.Visibility==Visibility.Visible && text.ActualWidth>0);
+            var editor=Assert.Single(FindVisualChildren<Massdex.SyncShark.Desktop.Views.FolderPairs.PairEditor>(openCard));
+            var picker=(ComboBox)editor.FindName("PairAccount");
+            Assert.Same(folderPairs.FindResource("AccountPicker"),picker.Style);
+            Assert.Contains(FindVisualChildren<ComboBox>((FrameworkElement)main.Content),box=>box.Name=="Account" && ReferenceEquals(box.Style,picker.Style));
+            Assert.DoesNotContain(FindVisualChildren<TextBlock>(editor),text=>text.IsVisible && (ReferenceEquals(text.Style,folderPairs.FindResource("Caption")) || ReferenceEquals(text.Style,folderPairs.FindResource("SubTitle"))));
+            var settingRows=((Panel)editor.FindName("PairSettings")).Children.OfType<DockPanel>().ToArray();
+            Assert.All(settingRows,row=>Assert.Same(folderPairs.FindResource("SettingRow"),row.Style));
+            Assert.Contains(settingRows,row=>row.Children.OfType<ComboBox>().Any(box=>ReferenceEquals(box.Style,folderPairs.FindResource("DiffersChoice"))));
+            Assert.Contains(settingRows,row=>row.Children.OfType<ComboBox>().Any(box=>ReferenceEquals(box.Style,folderPairs.FindResource("OneSideChoice"))));
             var actions=FindVisualChildren<Button>(folderPairs).First(button=>button.ContextMenu?.Style==folderPairs.FindResource("WorkspaceMenu") && button.DataContext is PairInfo);
             Assert.Contains(actions.ContextMenu.Items.OfType<Separator>(),_=>true);
             Assert.All(actions.ContextMenu.Items.OfType<MenuItem>(),item=>Assert.IsType<Massdex.SyncShark.Desktop.Presentation.CommandGlyph>(item.Icon));
@@ -414,10 +422,10 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         scroll.ScrollToBottom(); view.UpdateLayout();
         Assert.InRange(Bottom(), 0, list.ActualHeight + 1);
         var row=vm.SelectedRow;vm.Draft="FileName:pending.txt";
-        host.Call("pair.update",new PairUpdate(pair.Definition.Id,!pair.Definition.Enabled)).GetAwaiter().GetResult();
+        host.Call("pair.setPaused",new SetPaused(!pair.Definition.Rules.Paused,pair.Definition.Id)).GetAwaiter().GetResult();
         vm.Refresh(); view.UpdateLayout();
         Assert.Same(row,list.SelectedItem);Assert.Same(card,list.ItemContainerGenerator.ContainerFromItem(row));
-        Assert.Equal(!pair.Definition.Enabled,row!.Facts.Definition.Enabled);Assert.Equal("FileName:pending.txt",vm.Draft);
+        Assert.Equal(!pair.Definition.Rules.Paused,row!.Facts.Definition.Rules.Paused);Assert.Equal("FileName:pending.txt",vm.Draft);
         Assert.True(FindVisualChildren<TabControl>(card).Single().ActualHeight > 0);
         Assert.InRange(Bottom(), 0, list.ActualHeight + 1);
     });
@@ -438,7 +446,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             ((Button)header.FindName("Funnel")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
             var search = (TextBox)header.FindName("SearchField"); var a = shell.PairsPage.Selected!; var b = host.Commands.Pairs.First(row => row.Definition.Name == "Team documents");
             shell.PairsPage.Draft = "FileName:unsaved.txt"; var before = host.Commands.Sends;
-            shell.PairsPage.Add.Execute(null); Assert.Null(shell.PairsPage.Creation);
+            shell.PairsPage.Add.Execute(null); Assert.Equal(a.Definition.Id,shell.PairsPage.Selected?.Definition.Id);
             list.SelectedItem = shell.PairsPage.Pairs.Single(r=>r.Facts.Definition.Id==b.Definition.Id); Drain(); Assert.Equal(a.Definition.Id,Assert.IsType<PairRow>(list.SelectedItem).Facts.Definition.Id); Assert.Equal(a.Definition.Id,shell.PairsPage.Selected?.Definition.Id);
             search.Text = b.Definition.Name; Drain(); Assert.Empty(search.Text); Assert.Contains(shell.PairsPage.Pairs,r=>r.Facts==a);
             rail.SelectedItem = shell.Navigation[0]; Drain(); Assert.Same(shell.PairsPage, shell.CurrentViewModel); Assert.Same(shell.SelectedNavigation, rail.SelectedItem);

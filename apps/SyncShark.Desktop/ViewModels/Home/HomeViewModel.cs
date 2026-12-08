@@ -45,7 +45,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         TogglePause=Bind(duration=>PausePair(Selected?.Definition.Rules.Paused != true, duration), _=>Selected!=null);
         Pairs = host.Pairs;
         selected = Pairs.FirstOrDefault();
-        SyncAll = Command(async () => Output = await SyncAllCoordinator.RepairEnabledPairs(host));
+        SyncAll = Command(async () => Output = await SyncAllCoordinator.RepairSyncingPairs(host));
         Sync = Command(async () => { if(Selected is {} p) Output=await SyncAllCoordinator.Repair(host,p.Definition.Id,p.Definition.Name); }); Pause = Command(()=>PausePair(true)); Resume=Command(()=>PausePair(false));
         RunsPage = Command(() => { if (this.openActivity != null) this.openActivity(Selected?.Definition.Id,Show,Period,null); else openRuns(Selected?.Definition.Id); }); NoticesPage = Command(() => openNotices(Selected?.Definition.Id));
     }

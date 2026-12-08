@@ -23,7 +23,7 @@ public sealed class TrayPairItem
     public string Name => Status.Definition.Name;
 
     /// <summary>The state word.</summary>
-    public string StateText => DesktopText.Get(HasNotices || Status.Definition.LastError != null?"NeedsAttention":Status.Definition.Rules.Paused?"PausedState":!IsOn?"Off":Status.Phase=="Idle"?"Watching":Status.Running?"Working":"Unavailable");
+    public string StateText => DesktopText.Get(HasNotices || Status.Definition.LastError != null?"NeedsAttention":Status.Definition.Rules.Paused?"PausedState":Status.Phase=="Idle"?"Watching":Status.Running?"Working":"Unavailable");
 
     /// <summary>The last Repair line, or the honest not-yet answer.</summary>
     public string LastRepairLine => Status.LastSuccessfulFullEnd is {} finished
@@ -46,6 +46,4 @@ public sealed class TrayPairItem
 
     /// <summary>The menu row label: name, state and waiting counts.</summary>
     public string MenuLabel => StateText.Length == 0 ? Name : Name + " - " + StateText + " (" + WaitingText + ")";
-    /// <summary>Whether the pair is on.</summary>
-    public bool IsOn => Status.Definition.Enabled;
 }

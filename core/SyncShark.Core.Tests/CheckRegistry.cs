@@ -52,6 +52,7 @@ internal static class CheckRegistry
         new(nameof(Act.ActorChecks.LongPathReplacement), Act.ActorChecks.LongPathReplacement),
         new(nameof(Act.ActorChecks), Act.ActorChecks.Run),
         new(nameof(Act.ActorChecks.EffectTiming), Act.ActorChecks.EffectTiming),
+        new(nameof(Act.ActorChecks.ConcurrentDownloads), Act.ActorChecks.ConcurrentDownloads),
         new(nameof(Act.RemovalChecks), Act.RemovalChecks.Run),
         new(nameof(Act.InUseChecks), Act.InUseChecks.Run),
         new(nameof(Loop.KeepDiskFullCheck), Loop.KeepDiskFullCheck.Run),

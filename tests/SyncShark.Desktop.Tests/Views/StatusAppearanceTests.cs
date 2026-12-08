@@ -48,11 +48,11 @@ public sealed partial class ReviewRegressionTests
     private static HomeViewModel StatusHome(TrayState state)
     {
         var p=TestHost.Pair("pair","Pair A",@"C:\Pair","/Pair","account");
-        p=p with { Definition=p.Definition with {Enabled=state!=TrayState.Off, Rules=p.Definition.Rules with {FirstSyncs=[],Paused=state==TrayState.Paused}},
+        p=p with { Definition=p.Definition with {Rules=p.Definition.Rules with {FirstSyncs=[],Paused=state==TrayState.Paused}},
             CurrentLog="run", Phase=state==TrayState.Working?"Acting":"Idle", Notices=state==TrayState.NeedsAttention?1:0,
             Activity=state switch { TrayState.Working=>new(PairActivityKind.Upload,Side.Local,Side.Remote,"Reports/Example.txt","Reports/Example.txt",BytesDone:32,BytesTotal:128),
                 TrayState.Waiting=>new(PairActivityKind.WaitForRetry), _=>new(PairActivityKind.Idle) } };
-        var host=new ReleasedCommandHost([p]);
+        var host=new ReleasedCommandHost(state==TrayState.Off?[]:[p]);
         if(state==TrayState.NeedsAttention) host.Items(p.Definition.Id).Add(TestHost.Notice("Example notice",null,null));
         var vm=new HomeViewModel(host,_=>{},_=>{},_=>{});
         vm.ApplyStatus(new(new(state==TrayState.Unreachable?ApiResult.Unavailable:ApiResult.Ok),new("peer",1,["pair.get"],state==TrayState.Refused?ApiResult.Refused:HostInfo.Ready,null,1),[p],state==TrayState.Updating),state==TrayState.Starting);

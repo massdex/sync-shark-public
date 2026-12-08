@@ -13,7 +13,7 @@ internal static class RepairChecks
     {
         account.User.CreateFolder("/Parent");
         var ids = await SyncShark.Host.Host.ReadRootsAsync(new SyncShark.Core.Act.LocalWrites(), root, "/Parent", account, default);
-        return new("pair", "Pair", true, root, "/Parent", account.Provider, "account", new([], []), ids, null);
+        return new("pair", "Pair", root, "/Parent", account.Provider, "account", new([], []), ids, null);
     }
 
     public static async Task Run()

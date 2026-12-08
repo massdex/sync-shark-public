@@ -61,7 +61,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
             PairsRename => new PairUpdate(Id,Name:V(OptionKeys.Name)),
             PairsExplorerIcon => new PairUpdate(Id,DropboxIcon:V(OptionKeys.Choice)==OptionKeys.DropboxValue),
             PairsNewFiles => new PairUpdate(Id,NewFilesOnlineOnly:V(OptionKeys.Choice)==OptionKeys.OnlineOnlyValue),
-            PairsEnable or PairsDisable => new PairUpdate(Id,Enabled:Key==PairsEnable),
+            PairsAccount => new AcceptRoots(Id,OptionKeys.FirstSyncValue,cmd.Value(OptionKeys.Differs),cmd.Value(OptionKeys.OneSide),V(OptionKeys.Account),V(OptionKeys.Path)),
             IgnoresSet => new PairUpdate(Id,Ignores:IgnoreRule.ParseForEdit(V(OptionKeys.Rules)).ToArray()),
             PairsExclude => new SetExclusion(Id,[new(Rel,cmd.Value(OptionKeys.Keep) ?? FolderStateChange.NotSynced)]),
             PairsInclude => new SetExclusion(Id,[new(Rel,FolderStateChange.Synced,cmd.Value(OptionKeys.Differs),cmd.Value(OptionKeys.OneSide))]),

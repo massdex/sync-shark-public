@@ -20,8 +20,7 @@ public sealed partial class PairLoop
         scope = new(current with { Rules = rules }, new DriveInfo(Path.GetPathRoot(current.LocalRoot)!).DriveType);
         Signal();
     }
-    /// <summary>One fresh caught-up check shared by every path of a Save: the PC observation has recorded the journal up to its tail as it
-    /// stood when the check began (waiting on that reader, so unrelated activity on the volume never fails it), and one Dropbox continue call
+    /// <summary>One fresh caught-up check shared by every path of a Save: the PC journal is read to its tail and one Dropbox continue call
     /// on the saved cursor is the last page. A path is caught up when that page has nothing in it or at any ancestor of it; an entry at the
     /// pair root or outside it, a page with more, or an unavailable probe proves none. Returns the caught-up paths.</summary>
     public async Task<IReadOnlyList<string>> CaughtUpAsync(IReadOnlyList<string> paths, CancellationToken ct)
@@ -29,9 +28,10 @@ public sealed partial class PairLoop
         if (paths.Count == 0) return [];
         try
         {
-            var head = volume.Head();
-            await volume.ReachedAsync(current.Id, head).WaitAsync(ct);
-            if (!volume.CaughtUp(current.Id, head) || await db.Observed.RemoteCursorAsync(current.Id, ct) is not { } cursor) return [];
+            // shortcut: the PC half needs the journal reader at the volume's tail at this instant, so on a busy volume it fails and the Save only
+            // clears the folder's clean records (compared later without baseline; no version lost); upgrade to waiting for the reader to reach
+            // this tail if that rescan cost matters.
+            if (!volume.CaughtUp(current.Id, volume.Head()) || await db.Observed.RemoteCursorAsync(current.Id, ct) is not { } cursor) return [];
             var page = await provider().Item1.ContinueAsync(cursor, ct, retry: false);
             var root = PathNames.TrimDropboxRoot(current.RemoteRoot);
             var changed = page.Entries.Select(e => PathNames.RelativeUnderDropboxRoot(root, e.Path)).ToArray();

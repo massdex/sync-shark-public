@@ -12,6 +12,10 @@ public sealed partial class HostApi
             var browser = Browser(p.Account);
             return await BrowserPages(browser.Children(BrowsePath(p.Path),p.IncludeDeleted == true,ct),sendPage,false,ct,missingIsEmpty:true);
         }
+        // A pair not created yet lists its chosen PC folder by absolute path: below its drive, as a pair with no records.
+        if (p.Pair == null && p.Side == OptionKeys.LocalValue && p.IncludeDeleted == null && Path.IsPathFullyQualified(p.Path) && Path.GetPathRoot(p.Path) is {} drive)
+            return await PairChildren(p with { Path = Path.GetRelativePath(drive, p.Path) is var rel && rel != "." ? rel : "" },
+                new PairDef("", "", drive, "", "", "", new([], []), null, null), sendPage, ct);
         if (p.Pair == null || p.Side == null || p.IncludeDeleted != null) return new(ApiResult.Invalid);
         return await PairChildren(p,await Pair(p.Pair,ct),sendPage,ct);
     }

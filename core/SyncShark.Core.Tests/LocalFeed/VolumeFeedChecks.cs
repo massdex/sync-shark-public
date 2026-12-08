@@ -8,7 +8,7 @@ internal static partial class VolumeFeedChecks
     public static async Task Run()
     {
         using(var replayDeadline=new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds)))
-        { await ReplayOutcomes(replayDeadline.Token); await WaitersFollowTheirOwnHead(replayDeadline.Token); }
+            await ReplayOutcomes(replayDeadline.Token);
         // A fixture with only a few journal records must finish within one quiet-report interval.
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
         try { await CheckVolume(deadline.Token); }

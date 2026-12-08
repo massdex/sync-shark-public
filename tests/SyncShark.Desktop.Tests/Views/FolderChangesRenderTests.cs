@@ -40,8 +40,11 @@ public sealed class FolderChangesRenderTests(WpfTestApp wpf)
                 var window=new FolderSaveWindow {DataContext=form}; var content=(FrameworkElement)window.Content; window.Content=null; content.DataContext=form;
                 Layout(content,540,560); Picture(content,"Save","Confirm folder changes");
                 form.Rows[0].Outcome=Pc; content.UpdateLayout(); Picture(content,"Save-PC-only","Remove from Dropbox"); window.Close();
-                var editor=new PairEditor {DataContext=vm}; Layout(editor,760,540); Picture(editor,"Edit-pair","First sync"); Assert.False(AccountBox().IsEnabled);
-                vm.Add.ExecuteAsync().GetAwaiter().GetResult(); editor.UpdateLayout(); Picture(editor,"Add-pair","First sync"); Assert.True(AccountBox().IsEnabled); Assert.Equal(vm.Creation!.SelectedAccount,AccountBox().SelectedValue);
+                var editor=new PairEditor {DataContext=vm}; Layout(editor,760,540); Picture(editor,"Edit-pair","Dropbox"); Assert.Equal(vm.AccountEditable,AccountBox().IsEnabled);
+                Assert.Equal(nameof(vm.Editable),System.Windows.Data.BindingOperations.GetBinding(Tree(editor).OfType<TabControl>().First(),UIElement.IsEnabledProperty)?.Path.Path); // a save in flight freezes every editor input
+                vm.Add.ExecuteAsync().GetAwaiter().GetResult(); editor.UpdateLayout(); Picture(editor,"Add-pair","Dropbox"); Assert.True(AccountBox().IsEnabled); Assert.Equal(vm.Account,AccountBox().SelectedValue);
+                Assert.Equal(4,Tree(editor).OfType<TabItem>().Count(tab=>tab.Visibility==Visibility.Visible)); Assert.Equal(2,Tree(editor).OfType<TreeView>().Count());
+                Assert.DoesNotContain(Tree(editor).OfType<TextBox>(),box=>box.Text==vm.NameDraft); Assert.DoesNotContain(Tree(editor).OfType<TextBlock>(),text=>text.Visibility==Visibility.Visible && text.Text.Contains(vm.NameDraft));
                 ComboBox AccountBox()=>Tree(editor).OfType<ComboBox>().Single(box=>System.Windows.Automation.AutomationProperties.GetName(box)=="Account");
                 var view=new NoticesView {DataContext=notices}; Layout(view,860,440); Picture(view,"Notice","Photos");
                 Layout(view,860,520); Picture(view,"GroupedNotices",group.Title);

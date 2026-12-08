@@ -21,6 +21,8 @@ internal static partial class ActorChecks
         internal byte[]? DownloadBytes;
         internal Action? Paused;
         internal Func<string,string,Task<Stream>>? Open;
+        // Stands in for the transfer limiter's wait, which ends early when the open is cancelled.
+        internal Func<string,CancellationToken,Task>? Admit;
         internal Func<DeleteItem,Task<WriteResult>>? Delete;
         internal Func<UploadItem,Task<WriteResult>>? Upload;
         internal Func<Task>? BeforeFresh;
@@ -29,12 +31,13 @@ internal static partial class ActorChecks
         internal Dictionary<string,byte[]> History = new();
         string IRemoteReader.Provider => "fixture";
         public (TimeSpan Offset, TimeSpan Uncertainty)? Clock => null;
-        public Task<Stream> DownloadAsync(string path,string rev,CancellationToken ct)
+        public async Task<Stream> DownloadAsync(string path,string rev,CancellationToken ct)
         {
+            if(Admit!=null) await Admit(path,ct);
             Downloads++; ct.ThrowIfCancellationRequested();
-            if(Open!=null) return Open(path,rev);
+            if(Open!=null) return await Open(path,rev);
             var bytes=DownloadBytes ?? (History.TryGetValue(rev,out var saved)?saved:throw new FileNotFoundException(rev));
-            return Task.FromResult<Stream>(Paused is {} paused ? new Fakes.GatedBody(bytes,paused) : new MemoryStream(bytes));
+            return Paused is {} paused ? new Fakes.GatedBody(bytes,paused) : new MemoryStream(bytes);
         }
         public Task<(string FolderId,string NamespaceId)> RootIdAsync(string path,CancellationToken ct)=>throw new InvalidOperationException();
         public async Task<RemoteSeen> ReadOneAsync(string path,CancellationToken ct) { if(BeforeFresh!=null) await BeforeFresh(); return new(path,Fresh); }
@@ -130,7 +133,7 @@ internal static partial class ActorChecks
         await db.Observed.ApplyLocalAsync(pair.Id,displaced.Keys.Select(n=>new LocalSeen(n,LocalStat.Read(Path.Combine(pair.LocalRoot,n)))).ToArray(),null,default);
         var steps=names.Select(n=>new Step(Op.Download,Row(n))).Prepend(new(Op.CreateLocalFolder,Row("F"))).ToArray();
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30)); var watch=timeout.Token;
-        var a=Signal(); var b=Signal(); var release=Signal(); bool tried=false;
+        var a=Signal(); var b=Signal(); var waiting=Signal(); var release=Signal(); bool tried=false;
         string Full(string n)=>Path.Combine(pair.LocalRoot,n);
         File.WriteAllBytes(Full("F"),old); int beforeFailure=reader.Downloads;
         await actor.RunAsync([steps[0],steps[1]],true,watch);
@@ -138,11 +141,13 @@ internal static partial class ActorChecks
         File.Move(Full("F"),Full("original-folder-blocker"));
         reader.Open=async (path,_)=>{
             if(path=="/A") return new HeldBody(bytes,a,release.Task);
-            if(path=="/B") { b.SetResult(); await release.Task.WaitAsync(watch); }
-            if(path=="/F/full") { await Task.WhenAll(a.Task,b.Task).WaitAsync(watch); Check.Require(File.ReadAllBytes(Full("F/good")).SequenceEqual(bytes),"Ordered good bytes missing"); return new Fakes.GatedBody(bytes,()=>throw new System.ComponentModel.Win32Exception(112)); }
+            if(path=="/B") return new HeldBody(bytes,b,release.Task);
+            if(path=="/F/full") { await Task.WhenAll(a.Task,b.Task,waiting.Task).WaitAsync(watch); Check.Require(File.ReadAllBytes(Full("F/good")).SequenceEqual(bytes),"Ordered good bytes missing"); return new Fakes.GatedBody(bytes,()=>throw new System.ComponentModel.Win32Exception(112)); }
             if(path=="/C") tried=true;
             return new MemoryStream(bytes);
         };
+        // C waits for a transfer slot that only the full disk ends; that must leave C unopened.
+        reader.Admit=(path,ct)=>{ if(path!="/C") return Task.CompletedTask; waiting.TrySetResult(); return Task.Delay(Timeout.Infinite,ct).WaitAsync(watch); };
         var run=actor.RunAsync(steps.Select(s=>s with {Row=Row(s.Row.Path)}).ToArray(),true,watch);
         try { await Until(()=>Row("F/good").Base?.RemoteRev==source.Rev,watch); }
         finally { release.TrySetResult(); }
@@ -153,7 +158,7 @@ internal static partial class ActorChecks
         Check.Require(!tried && displaced.Values.All(original=>recovered.Contains(VersionLedger.Id(original))) && displaced.Keys.All(n=>Row(n).Base?.RemoteRev==source.Rev && File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) &&
             new[]{"F/full","C"}.All(n=>due.Contains(Row(n)) && !File.Exists(Full(n))) && names.All(n=>db.Pairs.VisibleNotice(pair.Id,n)==null) &&
             !Directory.EnumerateFiles(pair.LocalRoot).Any(p=>StageNames.IsStage(Path.GetFileName(p))),"Disk full lost admitted work, advanced an unstarted row or leaked a stage");
-        reader.Open=null; await actor.RunAsync([new(Op.Download,Row("F/full")),new(Op.Download,Row("C"))],true,watch);
+        reader.Open=null; reader.Admit=null; await actor.RunAsync([new(Op.Download,Row("F/full")),new(Op.Download,Row("C"))],true,watch);
         Check.Require(names.All(n=>Row(n).Base?.RemoteRev==source.Rev && File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) && File.ReadAllBytes(Full("original-folder-blocker")).SequenceEqual(old),"Space-return retry did not converge");
         // A path-segment sibling can install while an upload holds the pass, but neither move endpoint's child can.
         const string folderName="saved", child="saved/child", from="from", to="to";
@@ -500,6 +505,19 @@ internal static partial class ActorChecks
                     await Observe(leaf,next); await Run(Op.PlaceOnline,leaf);
                     Check.Require(Info(leaf) is {Disk:0,Version.Rev:"next"},"Remote edit did not refresh pointer");
                     // A failed incoming Keep leaves the old revision named; success changes bytes, Record and identity together.
+                    // A changed-revision Keep after a started download waits for it; the full disk that download finds stops the Keep before it starts.
+                    const string started="started", kept0="keep-after-full"; await Observe(kept0,next); await Run(Op.PlaceOnline,kept0); await Observe(kept0,first);
+                    await Observe(started,first with {Id=started}); var entered=Signal(); var fill=Signal(); bool keepStarted=false;
+                    provider.Admit=async (path,_)=>{
+                        if(path=="/"+started) { entered.TrySetResult(); await fill.Task; throw new System.ComponentModel.Win32Exception(112); }
+                        keepStarted=true;
+                    };
+                    var queued=actor.RunAsync([new(Op.Download,Row(started)),new(Op.Download,Row(kept0))],true,default,true);
+                    try { await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)); } finally { fill.TrySetResult(); }
+                    try { await queued; throw new InvalidDataException("Disk full did not stop the batch"); }
+                    catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==112) { }
+                    finally { provider.Admit=null; }
+                    Check.Require(!keepStarted && Info(kept0).Version?.Rev=="next" && Row(kept0).Base?.RemoteRev=="next" && Row(started).Base==null,"Keep started beside or after a full-disk download");
                     actor.Pin(leaf,true); await Observe(leaf,first); provider.DownloadBytes=[0]; await Run(Op.Download,leaf);
                     Check.Require(!Ticked(leaf) && Info(leaf).Version?.Rev=="next" && Row(leaf).Base?.RemoteRev=="next","Corrupt Keep advanced the pointer");
                     provider.DownloadBytes=null; await Run(Op.Download,leaf);

@@ -64,8 +64,8 @@ internal static class FakeHostSamples
 
         var photos = new FakePairState(
             "pair-photos", "Photos", "acct-personal", "Personal account", @"C:\Sample\Photos", "/Photos",
-            FirstSyncRule.NewestWins, SyncState.Off);
-        photos.IsOn = false;
+            FirstSyncRule.NewestWins, SyncState.Paused);
+        photos.Paused = true;
         photos.StoredExclusions.Add(new("ex-photos-screens", ExclusionSide.ThisPc,
             @"C:\Sample\Photos\Screenshots", ExclusionKind.Keep));
         photos.StoredExclusions.Add(new("ex-photos-originals", ExclusionSide.Dropbox,

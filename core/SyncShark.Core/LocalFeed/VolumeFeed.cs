@@ -34,31 +34,27 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
     public JournalPosition Head() => journal.Retained(volumeRoot).Tail;
     public bool CaughtUp(string id,JournalPosition head)
     {
-        lock(pairs) return pairs.TryGetValue(id,out var m) && Passed(m.Cursor,head);
+        lock(pairs) return pairs.TryGetValue(id,out var m) && m.Cursor.JournalId==head.JournalId && m.Cursor.NextUsn>=head.NextUsn;
     }
-    // Completes when this pair's reader has passed the given journal position, or stops reading first (detached, replaced or failing);
-    // the caller reads CaughtUp to tell which. One waiter per reader, held to the furthest position asked so no caller is released early.
+    // Completes when this pair's reader has passed the given journal position.
     public Task ReachedAsync(string id,JournalPosition head)
     {
         lock(pairs)
         {
-            if(!pairs.TryGetValue(id,out var m) || Passed(m.Cursor,head)) return Task.CompletedTask;
-            m.Wait=(m.Wait is {} w && Passed(w.Head,head) ? w.Head : head, m.Wait?.Done ?? new(TaskCreationOptions.RunContinuationsAsynchronously));
+            if(!pairs.TryGetValue(id,out var m) || m.Cursor.JournalId==head.JournalId && m.Cursor.NextUsn>=head.NextUsn) return Task.CompletedTask;
+            m.Wait ??= (head,new(TaskCreationOptions.RunContinuationsAsynchronously));
             return m.Wait.Value.Done.Task;
         }
     }
-    private static bool Passed(JournalPosition cursor,JournalPosition head) => cursor.JournalId==head.JournalId && cursor.NextUsn>=head.NextUsn;
-    // Call under the pairs lock.
-    private static void Release(Member m) { if(m.Wait is {} w) { m.Wait=null; w.Done.SetResult(); } }
     // The returned reader reports the state of this attachment, not a later session for the same pair.
     public async Task<Func<bool>> AttachAsync(PairDef pair, Func<PathScope> scope, JournalPosition start, Action changed, Action repair, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null)
     {
         await store.ApplyLocalAsync(pair.Id,[],start,ct);
         var member=new Member(pair,scope,start,changed,repair,owned,reconcile);
-        lock(pairs) { if(pairs.GetValueOrDefault(pair.Id) is {} old) Release(old); pairs[pair.Id]=member; wake?.Cancel(); }
+        lock(pairs) { pairs[pair.Id]=member; wake?.Cancel(); }
         return () => member.DiskFull;
     }
-    public void Detach(string id) { lock(pairs) { if(pairs.Remove(id,out var m)) Release(m); wake?.Cancel(); } }
+    public void Detach(string id) { lock(pairs) { pairs.Remove(id); wake?.Cancel(); } }
     private void Retry(Member m) { lock(pairs) if(pairs.GetValueOrDefault(m.Pair.Id)==m) { Detach(m.Pair.Id); m.Repair(); } }
     public Task RunAsync(CancellationToken ct) { lock(pairs) return running ??= Task.Run(()=>Pump(ct)); }
     private async Task Pump(CancellationToken ct)
@@ -103,7 +99,6 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
     private async Task<int> BackOffAsync(Exception e,Member[] unread,int attempts,CancellationToken ct)
     {
         log.Line(LogLine.Of("Wait",nameof(Apply),volumeRoot,e.Message,nameof(Outcome.Transient)));
-        lock(pairs) foreach(var m in pairs.Values) Release(m); // A waiter decides from current state, not after the back-off.
         await settings.Backoff.WaitAsync(settings.Backoff.RetryDelay(attempts),settings.Clock,ct);
         foreach(var m in unread) Retry(m);
         return attempts;
@@ -156,7 +151,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         // Advance only after all chunks; cursor-only acknowledgements of unrelated activity would feed the journal.
         if(names.Count!=0) await store.ApplyLocalAsync(pair.Id,seen,next,ct);
         bool resumed;
-        lock(pairs) { resumed=m.DiskFull; m.DiskFull=false; m.Cursor=next; if(m.Wait is {} w && Passed(next,w.Head)) Release(m); }
+        lock(pairs) { resumed=m.DiskFull; m.DiskFull=false; m.Cursor=next; if(m.Wait is {} w && next.JournalId==w.Head.JournalId && next.NextUsn>=w.Head.NextUsn) { m.Wait=null; w.Done.SetResult(); } }
         if(names.Count!=0 || resumed) m.Changed();
     }
     private async Task<Dictionary<string,(bool Folder,bool Arrival)>> PlaceRecords(Member m,IReadOnlyList<UsnRecord> records,DirectoryIdentity expected,PathScope scope,CancellationToken ct)

@@ -169,7 +169,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
 #else
         Done(s,local,remote);
 #endif
-    private async Task<Task<Recorded>?> ApplyLocal(Step s,bool caught,bool ownedRoot,CancellationToken ct,Func<Exception,bool> diskFull)
+    private async Task<Task<Recorded>?> ApplyLocal(Step s,bool caught,bool ownedRoot,CancellationToken ct,Func<Exception,bool> diskFull,CancellationToken spaceExhausted)
     {
         var r=s.Row;
 #if WINDOWS
@@ -184,19 +184,24 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
             await Keep(s,ct); return null;
         }
 #endif
-        return await Download(s,caught,ct,ownedRoot,diskFull);
+        return await Download(s,caught,ct,ownedRoot,diskFull,spaceExhausted);
     }
-    private async Task<Task<Recorded>> Download(Step s,bool caught,CancellationToken ct,bool ownedRoot,Func<Exception,bool> diskFull)
+    private async Task<Task<Recorded>?> Download(Step s,bool caught,CancellationToken ct,bool ownedRoot,Func<Exception,bool> diskFull,CancellationToken spaceExhausted)
     {
         var r=s.Row; var l=r.Local; var remote=r.Remote; var path=On(r,Side.Local);
         files.CheckName(path);
         if(remote is not {IsFolder:false,Rev:not null,Hash:not null,Size:>=0}) return Task.FromResult(Status(s,RecordKind.Failed,nameof(TextKey.FailRemoteUnreadable)));
         var reading=Show(new(PairActivityKind.Download,Side.Remote,Side.Local,On(r,Side.Remote),path,FileSize:remote.Size));
         Stream body;
-        try {body=await reader.DownloadAsync(Remote(On(r,Side.Remote)),remote.Rev,ct);}
+        // A full disk stops only the open: the link ends before the body is read, so a started write finishes under ct.
+        var opening=spaceExhausted.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(ct,spaceExhausted) : null;
+        try {body=await reader.DownloadAsync(Remote(On(r,Side.Remote)),remote.Rev,opening?.Token ?? ct);}
+        catch(OperationCanceledException) when(spaceExhausted.IsCancellationRequested && !ct.IsCancellationRequested) {reading?.Dispose(); return null;}
         catch(FileNotFoundException) {reading?.Dispose(); return Task.FromResult(Status(s,RecordKind.Refused));}
         catch(HttpRequestException) {reading?.Dispose(); return Task.FromResult(Status(s,RecordKind.Waiting));}
         catch { reading?.Dispose(); throw; }
+        finally { opening?.Dispose(); }
+        if(spaceExhausted.IsCancellationRequested) { reading?.Dispose(); await body.DisposeAsync(); return null; }
         return Place();
         async Task<Recorded> Place()
         {

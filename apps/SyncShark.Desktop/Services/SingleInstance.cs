@@ -28,38 +28,46 @@ public sealed class SingleInstance : IDisposable
         }
     }
 
-    private NamedPipeServerStream NewServer() => new(pipeName,PipeDirection.InOut,1,PipeTransmissionMode.Byte,
+    private NamedPipeServerStream NewServer() => new(pipeName,PipeDirection.InOut,NamedPipeServerStream.MaxAllowedServerInstances,PipeTransmissionMode.Byte,
         PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
     internal async Task Forward(ExplorerRequest? request)
     {
         using var client = new NamedPipeClientStream(".",pipeName,PipeDirection.InOut,PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        using var timeout = new CancellationTokenSource(TimeoutMs);
-        await client.ConnectAsync(timeout.Token);
+        await client.ConnectAsync(TimeoutMs);
         byte[] message = [PipeFrame.Call,..Encoding.UTF8.GetBytes(request?.Serialize() ?? "null")];
-        await PipeFrame.WriteAsync(client,message,timeout.Token);
-        var reply = await PipeFrame.ReadAsync(client,timeout.Token);
+        await PipeFrame.WriteAsync(client,message,CancellationToken.None);
+        var reply = await PipeFrame.ReadAsync(client,CancellationToken.None);
         if (!reply.AsSpan().SequenceEqual(new byte[]{PipeFrame.Result,(byte)'1'})) throw new IOException(DesktopText.Get("InstanceUnavailable"));
     }
 
     private async Task Listen(NamedPipeServerStream server,Action<ExplorerRequest?> accept)
     {
+        try {
+            while (true) {
+                await server.WaitForConnectionAsync(stop.Token).ConfigureAwait(false);
+                // Open the next instance before serving this one, and serve off this loop, so a concurrent launch never waits for this request.
+                var connected = server;
+                try { server = NewServer(); } catch { connected.Dispose(); throw; }
+                _ = Task.Run(() => Serve(connected,accept));
+            }
+        } catch (OperationCanceledException) { server.Dispose(); }
+    }
+
+    // shortcut: open requests and the queued launches they add have no cap, because only the same user's Explorer clicks reach this pipe; add a bound if any other sender is ever admitted.
+    private async Task Serve(NamedPipeServerStream server,Action<ExplorerRequest?> accept)
+    {
         using (server) {
-            while (!stop.IsCancellationRequested) {
-                try {
-                    await server.WaitForConnectionAsync(stop.Token).ConfigureAwait(false);
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                    timeout.CancelAfter(TimeoutMs);
-                    var message = await PipeFrame.ReadAsync(server,timeout.Token).ConfigureAwait(false);
-                    if (message[0] != PipeFrame.Call) throw new InvalidDataException();
-                    var payload = Encoding.UTF8.GetString(message,1,message.Length-1);
-                    accept(payload == "null" ? null : ExplorerRequest.Deserialize(payload));
-                    await PipeFrame.WriteAsync(server,new byte[]{PipeFrame.Result,(byte)'1'},timeout.Token).ConfigureAwait(false);
-                    // Disconnect discards unread pipe data. Let the sender close after it reads the acknowledgment.
-                    await server.ReadAtLeastAsync(new byte[1],1,throwOnEndOfStream:false,timeout.Token).ConfigureAwait(false);
-                } catch (Exception e) when (e is IOException or InvalidDataException or OperationCanceledException or System.Text.Json.JsonException or ArgumentException) {
-                    // Disconnect without acknowledging a malformed or interrupted request.
-                } finally { if (server.IsConnected) server.Disconnect(); }
+            try {
+                var message = await PipeFrame.ReadAsync(server,stop.Token).ConfigureAwait(false);
+                if (message[0] != PipeFrame.Call) throw new InvalidDataException();
+                var payload = Encoding.UTF8.GetString(message,1,message.Length-1);
+                accept(payload == "null" ? null : ExplorerRequest.Deserialize(payload));
+                await PipeFrame.WriteAsync(server,new byte[]{PipeFrame.Result,(byte)'1'},stop.Token).ConfigureAwait(false);
+                // Closing discards unread pipe data. Let the sender close after it reads the acknowledgment.
+                await server.ReadAtLeastAsync(new byte[1],1,throwOnEndOfStream:false,stop.Token).ConfigureAwait(false);
+            } catch (Exception e) when (e is IOException or InvalidDataException or OperationCanceledException or System.Text.Json.JsonException or ArgumentException) {
+                // Close without acknowledging a malformed or interrupted request.
             }
         }
     }

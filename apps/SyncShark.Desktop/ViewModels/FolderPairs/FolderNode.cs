@@ -12,10 +12,11 @@ public sealed class FolderNode : ViewModelBase
     private readonly string side, path;
     private bool expanded;
     private bool observedBoth;
-    public FolderNode(PairsViewModel page,PairDef? pair,string side,string path,string name,bool folder,bool notSynced=false,string? account=null) {
+    /// <summary>Without a pair, the node lists through the account, or below the absolute PC folder root.</summary>
+    public FolderNode(PairsViewModel page,PairDef? pair,string side,string path,string name,bool folder,bool notSynced=false,string? account=null,string? root=null) {
         this.page=page;this.pair=pair;this.side=side;this.path=path;Name=name; IsFile=!folder; observedBoth=notSynced;
-        Nodes=folder ? [null] : []; // WPF shows an expander before the first listing.
-        Load=Command(async ()=>{ ClearError(); var rows=pair==null ? await page.AccountChildren(account!,path) : await page.Children(pair,side,path); var kept=Nodes.OfType<FolderNode>().DistinctBy(n=>(n.Name,n.IsFile)).ToDictionary(n=>(n.Name,n.IsFile)); Nodes=rows.OrderByDescending(row=>row.IsFolder).ThenBy(row=>row.Name,ExplorerOrder.Names).Select(row=>kept.TryGetValue((row.Name,!row.IsFolder),out var node) ? node.Observe(row.NotSynced==true) : new FolderNode(page,pair,side,PathNames.Child(path,row.Name),row.Name,row.IsFolder,row.NotSynced==true,account)).ToArray(); OnPropertyChanged(nameof(Nodes)); OnPropertyChanged(nameof(Folders)); });
+        Nodes=folder && (pair!=null || account!=null || root!=null) ? [null] : []; // WPF shows an expander before the first listing; a node nothing can list has none.
+        Load=Command(async ()=>{ ClearError(); var rows=pair!=null ? await page.Children(pair.Id,side,path) : account!=null ? await page.AccountChildren(account,path) : await page.Children(null,side,Path.Join(root,path)); var kept=Nodes.OfType<FolderNode>().DistinctBy(n=>(n.Name,n.IsFile)).ToDictionary(n=>(n.Name,n.IsFile)); Nodes=rows.OrderByDescending(row=>row.IsFolder).ThenBy(row=>row.Name,ExplorerOrder.Names).Select(row=>kept.TryGetValue((row.Name,!row.IsFolder),out var node) ? node.Observe(row.NotSynced==true) : new FolderNode(page,pair,side,PathNames.Child(path,row.Name),row.Name,row.IsFolder,row.NotSynced==true,account,root)).ToArray(); OnPropertyChanged(nameof(Nodes)); OnPropertyChanged(nameof(Folders)); });
         Load.CanExecuteChanged+=(_,_)=>OnPropertyChanged(nameof(Loading));
         Toggle=Command(async ()=>{ if(pair!=null) await page.SetIncluded(pair,side,path,Included!=true,NotSynced); NotifyState(); },()=>pair!=null && path.Length!=0);
         Keep=Command(()=>pair==null ? Task.CompletedTask : page.PinPath(pair,path,true)); Free=Command(()=>pair==null ? Task.CompletedTask : page.PinPath(pair,path,false));

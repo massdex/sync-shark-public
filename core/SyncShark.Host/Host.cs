@@ -67,7 +67,7 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
         SetTopology(pairs);
         foreach (var pair in pairs) { await Launch(pair, ct); ScheduleResume(pair); }
         started = true; Changed();
-        await local.TrimBinAsync(pairs.Where(p => p.Enabled).Select(p => p.LocalRoot), Settings.Clock, ct);
+        await local.TrimBinAsync(pairs.Select(p => p.LocalRoot), Settings.Clock, ct);
     }
     internal Action<IReadOnlyList<PairDef>> PublishTopology { private get; init; } =
 #if WINDOWS
@@ -102,8 +102,8 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
     {
         if (stopped || members.TryGetValue(pair.Id, out var previous) && !previous.Running.IsCompleted) return;
         await local.RecycleStagesAsync(pair, ct);
-        RefreshIcon(pair); // Registered pairs stay visible in Explorer even when their loop is disabled.
-        if (!pair.Enabled || pair.Rules.Paused) return;
+        RefreshIcon(pair); // Registered pairs stay visible in Explorer while paused.
+        if (pair.Rules.Paused) return;
         if (previous != null) {
             members.TryRemove(pair.Id,out _); previous.Log.Dispose(); previous.Stop.Dispose();
         }
@@ -197,7 +197,7 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
     {
         var keep = first == null;
         var updated = pair with { Roots = ids, LastError = null };
-        await Change(await List(ct), updated, false, !keep || pair.Roots != ids, () => Store!.Pairs.AcceptRootsAsync(pair.Id, ids, first, ct), ct, repair: keep);
+        await Change(await List(ct), updated, false, !keep || pair.Roots != ids, () => Store!.Pairs.AcceptRootsAsync(pair, ids, first, ct), ct, repair: keep);
     }
 
     // Drain the old sessions first; keep every registration until every required physical walk has succeeded.
@@ -231,7 +231,8 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
             }
             await commit(); committed = true; SetTopology(after);
             if (remove || reset) { if (roots.Remove(target.Id, out var root)) root.Disconnect(); }
-            if (!remove && !before.Any(p => p.Id == target.Id)) restart.Add(target.Id);
+            // An unpaused pair always has a loop: Launch skips a paused one, and a moved pair may have had none (its account was disconnected).
+            if (!remove) restart.Add(target.Id);
         } finally {
             foreach (var p in (committed ? (IEnumerable<PairDef>)after : before).Where(p => restart.Contains(p.Id)))
                 await Launch(p, CancellationToken.None, committed && repair && p.Id == target.Id);
@@ -261,8 +262,8 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
         if (Progress(id)?.LastRepairEnd is {} at && (prior.Success == null || at>prior.Success)) prior.Success = at;
         return prior;
     }
-    private Member Active(PairDef pair) => pair.Enabled && members.TryGetValue(pair.Id,out var member) && !member.Running.IsCompleted ? member :
-        throw new InvalidDataException(pair.LastError ?? Text.Get(TextKey.PairDisabled,(TextArg.Pair,pair.Id)));
+    private Member Active(PairDef pair) => members.TryGetValue(pair.Id,out var member) && !member.Running.IsCompleted ? member :
+        throw new InvalidDataException(pair.LastError ?? Text.Get(TextKey.PairNotSyncing,(TextArg.Pair,pair.Id)));
     internal Task<RunEvent?> Follow(PairDef pair,bool showFiles,Func<RunEvent?,Task> progress,CancellationToken ct) {
         var member = Active(pair);
         return new LiveOutput().FollowAsync(member.Log,() => member.Loop.RequestRepair(),showFiles,progress,Settings,member.Log.Ended,ct);

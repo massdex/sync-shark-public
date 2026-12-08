@@ -15,12 +15,16 @@ public partial class PairsView : UserControl
         if(DataContext is PairsViewModel page && sender is Button {DataContext:PairInfo row})
             await page.SelectAsync(page.Selected?.Definition.Id==row.Definition.Id ? null : row);
     }
-    private async void StartRename(object sender,RoutedEventArgs e) {
-        if(DataContext is PairsViewModel page && sender is MenuItem {CommandParameter:PairInfo pair} && await page.SelectAsync(pair)) page.Renaming=true;
+    private void NameKey(object sender,System.Windows.Input.KeyEventArgs e) {
+        if(DataContext is not PairsViewModel page) return;
+        if(e.Key==System.Windows.Input.Key.Enter) { page.Rename.Execute(null); e.Handled=true; }
+        else if(e.Key==System.Windows.Input.Key.Escape) { page.CancelRename.Execute(null); e.Handled=true; }
     }
-    private async void SetLive(object sender, RoutedEventArgs e) {
+    private void NameDone(object sender,System.Windows.Input.KeyboardFocusChangedEventArgs e) { if(DataContext is PairsViewModel {Renaming:true} page) page.Rename.Execute(null); }
+    private void NameShown(object sender,DependencyPropertyChangedEventArgs e) { if(e.NewValue is true && sender is TextBox box) { box.Focus(); box.SelectAll(); } }
+    private async void TogglePause(object sender, RoutedEventArgs e) {
         if(DataContext is PairsViewModel vm && sender is CheckBox {DataContext:PairInfo pair} box) {
-            await vm.Live.ExecuteAsync(pair);
+            await vm.TogglePause.ExecuteAsync(pair);
             box.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateTarget();
         }
     }
@@ -43,6 +47,6 @@ public partial class PairsView : UserControl
 public sealed class PairHeaderConverter : System.Windows.Data.IMultiValueConverter
 {
     public object Convert(object[] values,Type targetType,object parameter,System.Globalization.CultureInfo culture) => values[0] is PairInfo row
-        ? new { IsPairHeader=true, Title=row.Definition.Name, IconName="computer", SecondIconName="dropbox", Subtitle=row.Definition.LocalRoot+Environment.NewLine+Text.DesktopText.Format("PairAccountFormat",row.Definition.RemoteRoot,Text.DesktopText.AccountLabel(values[1] as IReadOnlyDictionary<string,string>,row.Definition.ConnectionId)) } : DependencyProperty.UnsetValue;
+        ? new { IsPairHeader=true, Title=row.Definition.Name, OpenPathCommand=values.Length>2 && values[2] is Presentation.AsyncRelayCommand rename ? new Presentation.AsyncRelayCommand(_=>rename.ExecuteAsync(row)) : null, IconName="computer", SecondIconName="dropbox", Subtitle=row.Definition.LocalRoot+Environment.NewLine+Text.DesktopText.Format("PairAccountFormat",row.Definition.RemoteRoot,Text.DesktopText.AccountLabel(values[1] as IReadOnlyDictionary<string,string>,row.Definition.ConnectionId)) } : DependencyProperty.UnsetValue;
     public object[] ConvertBack(object value,Type[] targetTypes,object parameter,System.Globalization.CultureInfo culture) => throw new NotSupportedException();
 }

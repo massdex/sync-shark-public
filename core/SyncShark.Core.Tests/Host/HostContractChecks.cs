@@ -48,7 +48,7 @@ internal static class HostContractChecks
         }
         public async Task<PairDef> AddPaused(string name) {
             var pc = Folder.CreateSubdirectory(name).FullName; Cloud.User.CreateFolder("/" + name);
-            var pair = new PairDef(ResourceNames.NewId(),name,true,pc,"/" + name,Cloud.Provider,"account",new([],[],Paused:true,FirstSyncs:[new("",FirstRunPolicy.LocalWins,OneSidePolicy.RespectDeletes,Scanned:true)]),null,null);
+            var pair = new PairDef(ResourceNames.NewId(),name,pc,"/" + name,Cloud.Provider,"account",new([],[],Paused:true,FirstSyncs:[new("",FirstRunPolicy.LocalWins,OneSidePolicy.RespectDeletes,Scanned:true)]),null,null);
             await Host.Add(pair,default); return Host.Store!.Pairs.Find(pair.Id)!;
         }
         public async Task<PairDef> Add(string name)
@@ -70,6 +70,60 @@ internal static class HostContractChecks
         }
     }
 
+    /// <summary>A pair moves to a folder in another account, with its own first-sync choices, only while it has never completed its first sync; starting over does not reopen that.</summary>
+    public static async Task AccountChange()
+    {
+        await using var f = new Fixture(); await f.Start(); f.Cloud.User.CreateFolder("/Elsewhere");
+        var pending = await f.AddPaused("Pending");
+        await f.Call(0, "pairs", "account", "--pair", pending.Id, "--account", "other", "--path", "/Elsewhere", "--differs", "dropbox");
+        var moved = f.Host.Store!.Pairs.Find(pending.Id)!;
+        Check.Require(moved is { ConnectionId: "other", RemoteRoot: "/Elsewhere" } && moved.Rules.FirstSyncs.Single() is { Path: "", Differs: FirstRunPolicy.DropboxWins, Scanned: false },
+            "Account change before the first sync did not move the pair to the chosen folder or did not start afresh with the given choices");
+        // Repeating the move once it completed (e.g. retrying an unconfirmed result) is no move: no root read, no Start over, the cursor stays.
+        await f.Host.Store.Pairs.SetRulesAsync(pending.Id, moved.Rules with { FirstSyncs = [], FirstSynced = true }, default);
+        await f.Host.Store.Observed.ApplyRemoteAsync(pending.Id, [], "cursor", default); f.Cloud.User.Delete("/Elsewhere");
+        await f.Call(0, "pairs", "account", "--pair", pending.Id, "--account", "other", "--path", "/elsewhere");
+        Check.Require(f.Host.Store.Pairs.Find(pending.Id)!.Rules.FirstSyncs.Count == 0 && await f.Host.Store.Observed.RemoteCursorAsync(pending.Id, default) == "cursor",
+            "Repeating a completed move started the pair over");
+        var done = await f.AddPaused("Done");
+        await f.Host.Store.Pairs.SetRulesAsync(done.Id, done.Rules with { FirstSyncs = [], FirstSynced = true }, default);
+        await f.Call(0, "pairs", "root", "--pair", done.Id, "--choice", "first-sync");
+        Check.Require((await f.Call(2, "pairs", "account", "--pair", done.Id, "--account", "other", "--path", "/Elsewhere")).Contains(Text.Get(TextKey.PairAccountLocked, (TextArg.Pair, done.Id)))
+            && f.Host.Store.Pairs.Find(done.Id) is { ConnectionId: "account", RemoteRoot: "/Done" }, "Account change after a completed first sync, then Start over, was not refused");
+        // The lock is checked before anything is read: a missing target folder is never looked up for a locked pair.
+        Check.Require((await f.Call(2, "pairs", "account", "--pair", done.Id, "--account", "other", "--path", "/Nowhere")).Contains(Text.Get(TextKey.PairAccountLocked, (TextArg.Pair, done.Id))),
+            "A locked pair's move did work before it was refused");
+        // An unpaused pair whose account was disconnected has no loop; moving it to a connected account starts one.
+        // It is unpaused only after the disconnect, so no run completes (and locks) its first sync before the move.
+        var running = await f.AddPaused("Running"); f.Cloud.User.CreateFolder("/Moved");
+        await f.Host.DetachAccount(await f.Host.List(default), "account"); await f.Host.Store.Pairs.SetPausedAsync([running.Id], false, default);
+        Check.Require(f.Host.Progress(running.Id) == null && !f.Host.Store.Pairs.Find(running.Id)!.Rules.FirstSynced, "A disconnected account's pair kept its loop or completed its first sync");
+        await f.Call(0, "pairs", "account", "--pair", running.Id, "--account", "other", "--path", "/Moved");
+        Check.Require(f.Host.Progress(running.Id) != null, "A moved unpaused pair was left with no loop");
+    }
+    /// <summary>A pair not created yet lists its chosen PC folder, and folders below it, by absolute path, as a saved pair's PC tree does.</summary>
+    public static async Task PcFolderWithoutPair()
+    {
+        await using var f = new Fixture(); await f.Start();
+        var chosen = f.Folder.CreateSubdirectory("Chosen"); File.WriteAllText(Path.Combine(chosen.CreateSubdirectory("Inner").FullName, "a.txt"), "a");
+        var api = new HostApi(f.Host,f.Commands);
+        var instance = ((HostInfo)(await api.Call(ApiWire.Frame(PipeFrame.Call,new ApiCall(ApiWire.Version,"host.get",JsonSerializer.SerializeToElement(new {}),null)),default)).Value!).Instance;
+        async Task<ApiResult> List(string path) => await api.Call(ApiWire.Frame(PipeFrame.Call,new ApiCall(ApiWire.Version,"folder.children",JsonSerializer.SerializeToElement(new FolderChildren(null,OptionKeys.LocalValue,path),ApiWire.Json),instance)),default);
+        var top = await List(chosen.FullName); var inner = await List(Path.Join(chosen.FullName,"Inner"));
+        static FolderChild[] Rows(ApiResult r) => r.Value is IEnumerable<FolderChild> rows ? rows.ToArray() : [];
+        Check.Require(top.Status == ApiResult.Ok && Rows(top) is [{ Name: "Inner", IsFolder: true }] && Rows(inner) is [{ Name: "a.txt", IsFolder: false }],
+            "A chosen PC folder was not listed without a pair");
+        Check.Require((await List("Chosen")).Status == ApiResult.Invalid, "A relative PC folder was listed without a pair");
+    }
+    /// <summary>A new pair is stored with its ignore rules, so the run that starts with it already honours them.</summary>
+    public static async Task AddKeepsIgnores()
+    {
+        await using var f = new Fixture(); await f.Start();
+        var pc = f.Folder.CreateSubdirectory("Ignored").FullName; f.Cloud.User.CreateFolder("/Ignored");
+        var rule = new IgnoreRule(IgnoreRule.KindName.FileName, "local.txt");
+        var created = await f.Commands.Add(f.Host, new AddPair("Ignored", pc, "/Ignored", "account", null, null, [rule]), default);
+        Check.Require(created.Rules.Ignores.SequenceEqual([rule]), "A new pair started without its ignore rules");
+    }
     public static async Task Run()
     {
         await using (var fresh = new Fixture()) {
@@ -116,8 +170,8 @@ internal static class HostContractChecks
             Check.Require((await Call("run.list",new {pair=id},hello.Instance)).Value is Page<RunInfo> { Items.Count:1 },"Pausing lost the first run history");
             Check.Require((await Call("run.lines",new {pair=id,log=ResourceNames.NewId()},hello.Instance)).Status == "missing","Missing log was treated as readable");
             await fresh.Call(2, "repair", "--pair", "unknown"); await fresh.Call(2, "repair", "--pair", pair.Id);
-            await fresh.Call(0, "pairs", "disable", "--pair", pair.Id); await fresh.Call(0, "resume");
-            Check.Require((await fresh.Call(2, "repair", "--pair", pair.Id)).Contains(Text.Get(TextKey.PairDisabled, (TextArg.Pair, pair.Id))), "Disabled pair repair not refused");
+            await fresh.Call(0, "pause", "--pair", pair.Id);
+            Check.Require((await fresh.Call(2, "repair", "--pair", pair.Id)).Contains(Text.Get(TextKey.PairNotSyncing, (TextArg.Pair, pair.Id))), "Paused pair repair not refused");
             await fresh.Call(0, "pairs", "remove", "--pair", pair.Id, "--choice", "download");
             Check.Require(Directory.Exists(pair.LocalRoot) && (await fresh.Host.Store!.Pairs.ListAsync(default)).Count == 0, "Removal affected user files or retained the pair");
             await fresh.Call(0, "host", "stop"); Check.Require(fresh.Stopping, "Stop did not cancel intake");
@@ -131,5 +185,6 @@ internal static class HostContractChecks
         var status = await refused.Call(0, "status");
         Check.Require(status.Contains(Text.Get(TextKey.UnsupportedStoreVersion, (TextArg.Value, "99"))) && await refused.Call(1, "pairs", "list") == status, "Failed store open must serve only the refusal");
         await refused.Call(0, "host", "stop"); Check.Require(refused.Stopping, "Failed store open must allow stop");
+        await HostContractChecks.AccountChange(); await HostContractChecks.PcFolderWithoutPair(); await HostContractChecks.AddKeepsIgnores();
     }
 }

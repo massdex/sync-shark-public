@@ -71,12 +71,14 @@ public sealed partial class HostApi
             if (alias.GetString() is not {} key || !commandsInCatalog.Contains(key) || !aliases.Add(key)) throw new InvalidDataException(nameof(aliases));
         return rows;
     }
-    private Task<ApiResult> Update(PairUpdate p,CancellationToken ct) => Mutate(async () => {
+    private async Task<ApiResult> Update(PairUpdate p,CancellationToken ct) {
+        if ((p.Name != null ? 1 : 0) + (p.Ignores != null ? 1 : 0) + (p.IgnoreRuleDelta != null ? 1 : 0) + (p.DropboxIcon.HasValue ? 1 : 0) + (p.NewFilesOnlineOnly.HasValue ? 1 : 0) != 1) return new(ApiResult.Invalid);
+        return await Mutate(() => Apply(p,ct),ct);
+    }
+    private async Task<ApiResult> Apply(PairUpdate p,CancellationToken ct) {
         var pair = await Pair(p.Id,ct);
-        if ((p.Name != null ? 1 : 0) + (p.Enabled.HasValue ? 1 : 0) + (p.Ignores != null ? 1 : 0) + (p.IgnoreRuleDelta != null ? 1 : 0) + (p.DropboxIcon.HasValue ? 1 : 0) + (p.NewFilesOnlineOnly.HasValue ? 1 : 0) != 1) return new(ApiResult.Invalid);
         if (p.Ignores?.Any(i => i == null || i.Value == null) == true) return new(ApiResult.Invalid);
-        if (p.Enabled is {} enabled) { await host.Store!.Pairs.SetEnabledAsync(p.Id,enabled,ct); await host.Restart(p.Id,ct); }
-        else if (p.IgnoreRuleDelta is {} delta) await host.Rules(pair,ApplyIgnoreRule(pair.Rules,delta),"",ct);
+        if (p.IgnoreRuleDelta is {} delta) await host.Rules(pair,ApplyIgnoreRule(pair.Rules,delta),"",ct);
         else if (p.Name != null || p.DropboxIcon.HasValue) {
             if (p.Name is {} name) {
                 if (string.IsNullOrWhiteSpace(name)) return new(ApiResult.Invalid);
@@ -87,7 +89,7 @@ public sealed partial class HostApi
             return new(ApiResult.Ok,saved);
         } else await host.Rules(pair,p.Ignores != null ? pair.Rules with { Ignores = IgnoreRule.Normalize(p.Ignores) } : pair.Rules with { NewFilesOnlineOnly = p.NewFilesOnlineOnly!.Value },"",ct);
         return new(ApiResult.Ok,await Pair(p.Id,ct));
-    },ct);
+    }
     private Task<ApiResult> Exclude(SetExclusion p,CancellationToken ct) => Mutate(async () => {
         var pair = await Pair(p.Id,ct); var rows = p.Rows ?? throw new ArgumentException(nameof(p.Rows)); string? next = null;
         if (p.GroupBy != null || p.Group != null) {
@@ -103,9 +105,10 @@ public sealed partial class HostApi
         return new(ApiResult.Ok,p.Preview ? new Page<FolderStateOutcome>(saved.Rows,next) : Host.NoticeResult(saved.Rows));
     },ct);
     private async Task<ApiResult> Roots(AcceptRoots p,CancellationToken ct) {
-        if (p.Choice is not (OptionKeys.KeepValue or OptionKeys.FirstSyncValue)) return new(ApiResult.Invalid);
+        // A pair moves to another account only with its Dropbox folder there, and only by starting afresh.
+        if (p.Choice is not (OptionKeys.KeepValue or OptionKeys.FirstSyncValue) || (p.Account == null) != (p.Remote == null) || p.Account != null && p.Choice != OptionKeys.FirstSyncValue) return new(ApiResult.Invalid);
         var (differs,oneSide) = FolderStatePlan.Choices(p.Differs,p.OneSide,host.Settings);
-        await Pair(p.Id,ct); return new(ApiResult.Ok,await Commands.AcceptRoots(host,p.Id,p.Choice == OptionKeys.KeepValue ? null : new FirstSyncRange("",differs,oneSide),ct));
+        await Pair(p.Id,ct); return new(ApiResult.Ok,await Commands.AcceptRoots(host,p.Id,p.Choice == OptionKeys.KeepValue ? null : new FirstSyncRange("",differs,oneSide),ct,p.Account is {} account ? (account,p.Remote!) : null));
     }
     private async Task<ApiResult> Delete(DeleteRefusedVersion p,CancellationToken ct) {
         var pair = await Pair(p.Pair,ct); var path = PathNames.NormalizeCommandPath(p.Path);

@@ -55,26 +55,36 @@ public sealed class Db : IAsyncDisposable
             cmd.ExecuteNonQuery();
             tx.Commit();
         }
-        else if (version is 1 or 2)
-        {
-            using var tx = c.Connection.BeginTransaction();
-            c.Transaction = tx;
-            version = (long)c.Scalar(SqlKey.Version)!;
-            if (version == 1)
-            {
-                if (c.Scalar(SqlKey.DueIndexSql) is null) c.Exec(SqlKey.DueIndexUpgrade);
-                c.Exec(SqlKey.UpgradeLocalCloud);
-                version = 2;
-            }
-            if (version == 2) StoreUpgrade.ToVersion3(c, clock.GetUtcNow());
-            tx.Commit();
-            c.Transaction = null;
-        }
-        else if (version != 3)
+        else if (version is 1 or 2 or 3)
+            Upgrade(c, clock);
+        else if (version != 4)
             throw new InvalidDataException(Text.Get(TextKey.UnsupportedStoreVersion, (TextArg.Value, version.ToString())));
         c.Exec(SqlKey.OnlineOnlyIndex);
         c.Exec(SqlKey.NoticeReasonIndex);
         return Task.FromResult(db);
+    }
+
+    // Brings an older store to the current version in one transaction; a store another process upgraded meanwhile is left as it is.
+    private static void Upgrade(StoreConnection c, TimeProvider clock)
+    {
+        using var tx = c.Connection.BeginTransaction();
+        c.Transaction = tx;
+        var version = (long)c.Scalar(SqlKey.Version)!;
+        if (version == 1)
+        {
+            if (c.Scalar(SqlKey.DueIndexSql) is null) c.Exec(SqlKey.DueIndexUpgrade);
+            c.Exec(SqlKey.UpgradeLocalCloud);
+            version = 2;
+        }
+        if (version == 2)
+        {
+            StoreUpgrade.ToVersion3(c, clock.GetUtcNow());
+            version = 3;
+        }
+        // A pair once switched off is paused: one flag stops a pair. A pair that has ever synced (none pending, or any item or cursor) has completed one.
+        if (version == 3) { c.Exec(SqlKey.MarkFirstSynced); c.Exec(SqlKey.PauseDisabledPairs); }
+        tx.Commit();
+        c.Transaction = null;
     }
 
     internal async Task<T> Write<T>(Func<StoreConnection, Task<T>> run, CancellationToken ct, StoreConnection? existing = null)

@@ -1,4 +1,5 @@
 using System.IO;
+using System.IO.Pipes;
 using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.Services;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
@@ -68,5 +69,25 @@ public sealed class ExplorerMenuTests
             await client.Forward(request);
         }
         Assert.Equal(new string?[]{@"C:\Pair\A",@"C:\Pair\B",null},accepted.Select(x=>x?.Path));
+    }
+
+    [Fact]
+    public async Task A_launch_is_accepted_while_another_is_still_connected()
+    {
+        var names=InstanceName.ForUser(Guid.NewGuid().ToString("N"));var accepted=new System.Collections.Concurrent.ConcurrentQueue<ExplorerRequest?>();
+        NamedPipeClientStream Connect(int timeout=Timeout.Infinite) { var pipe=new NamedPipeClientStream(".",names.Pipe,PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);pipe.Connect(timeout);return pipe; }
+        NamedPipeClientStream? buffered=null,silent=null;Task? sent=null;
+        // The first request is already written when the owner starts listening, so its read can complete without yielding.
+        using var owner=new SingleInstance(new("open",@"C:\Pair\Start"),request=>{
+            if(request?.Path==@"C:\Pair\Start") { buffered=Connect();sent=PipeFrame.WriteAsync(buffered,(byte[])[PipeFrame.Call,..System.Text.Encoding.UTF8.GetBytes(new ExplorerRequest("open",@"C:\Pair\A").Serialize())],default); }
+            // The readiness probe stays open as the silent peer, so the second launch overlaps an unfinished connection.
+            if(request?.Path==@"C:\Pair\A") silent=Connect(0);
+            accepted.Enqueue(request);
+        },names);
+        await sent!;Assert.Equal(new byte[]{PipeFrame.Result,(byte)'1'},await PipeFrame.ReadAsync(buffered!,default));buffered!.Dispose();
+        using var pending=Assert.IsType<NamedPipeClientStream>(silent);
+        using var client=new SingleInstance(null,_=>throw new InvalidOperationException(),names);
+        await client.Forward(new("open",@"C:\Pair\B"));
+        Assert.Equal(new string?[]{@"C:\Pair\Start",@"C:\Pair\A",@"C:\Pair\B"},accepted.Select(x=>x?.Path));
     }
 }

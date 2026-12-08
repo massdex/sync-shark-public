@@ -123,7 +123,7 @@ public class ReleasedWorkspaceTests
         Assert.Equal("Needs attention", home.PairState);
         home.Selected = pair with { Notices=null }; Assert.Null(home.NoticeCountText);
         var editor = Editor(host);
-        Assert.Equal("Edit Documents", editor.EditorTitle);
+        Assert.Equal("Documents", editor.NameDraft);
         await editor.SelectAsync(null);
         Assert.Null(editor.Selected);
     }
@@ -134,7 +134,7 @@ public class ReleasedWorkspaceTests
         var host = new ReleasedCommandHost([pair]); var vm = Editor(host);
         vm.Draft = "FileName:pending"; vm.NameDraft = "New name"; vm.Refresh();
         await vm.Rename.ExecuteAsync();
-        Assert.Equal("New name", host.Pairs.Single().Definition.Name); Assert.Equal("Edit New name", vm.EditorTitle);
+        Assert.Equal("New name", host.Pairs.Single().Definition.Name); Assert.Equal("New name", vm.Selected!.Definition.Name);
         Assert.Equal("FileName:pending", vm.Draft); Assert.Empty(host.Pairs.Single().Definition.Rules.Ignores);
     }
 
@@ -147,7 +147,7 @@ public class ReleasedWorkspaceTests
         vm.NameDraft = "Renamed";
         await vm.Rename.ExecuteAsync();
         Assert.Equal("Renamed", host.Pairs.Single().Definition.Name);
-        Assert.Equal("Edit Renamed", vm.EditorTitle);
+        Assert.Equal("Renamed", vm.Selected!.Definition.Name);
         Assert.Equal("Renamed", vm.Pairs.Single().Facts.Definition.Name);
         Assert.Equal("Renamed", vm.NameDraft);
     }
@@ -290,10 +290,10 @@ public class ReleasedWorkspaceTests
         var host = new ReleasedCommandHost(Array.Empty<PairInfo>()); var connections = new ConnectionsViewModel(host, new RecordingExternalActions()); connections.Connect.Execute(null);
         var id = Assert.Single(connections.Ids); Assert.Empty(host.Pairs);
         Assert.Equal(id,Assert.Single(connections.Options).Value);
-        var vm = new AddPairViewModel(host, dialogs); await vm.Load(); Assert.Equal(id,vm.SelectedAccount);
-        vm.NameText="Sample"; vm.LocalRoot=AppContext.BaseDirectory; vm.DropboxPath="/sample"; dialogs.ConfirmResult=false;
-        var before=host.Sends; vm.CreateCommand.Execute(null); Assert.Equal(before,host.Sends);
-        dialogs.ConfirmResult=true; vm.CreateCommand.Execute(null); Assert.True(vm.Created); Assert.Equal(vm.CreatedPairId,Assert.Single(host.Pairs).Definition.Id); Assert.True(Assert.Single(host.Pairs).HistoryReadable);
+        var vm = Editor(host); await vm.Add.ExecuteAsync(); Assert.Equal(id,vm.Account);
+        vm.NameDraft="Sample"; dialogs.FolderToPick=AppContext.BaseDirectory; vm.BrowseLocal.Execute(null); using(var browser=vm.Browser()!) vm.ChooseRemote(browser,browser.Roots.Single()); dialogs.ConfirmResult=false;
+        var before=host.Sends; vm.Save.Execute(null); Assert.Equal(before,host.Sends); Assert.Empty(host.Pairs);
+        dialogs.ConfirmResult=true; vm.Save.Execute(null); Assert.Equal(vm.Selected!.Definition.Id,Assert.Single(host.Pairs).Definition.Id); Assert.True(Assert.Single(host.Pairs).HistoryReadable);
     }
     [Fact]
     public async Task A_dirty_editor_keeps_its_target_and_guards_both_tray_repairs()
@@ -303,7 +303,7 @@ public class ReleasedWorkspaceTests
         await shell.LoadAsync();
         var editor = shell.PairsPage;
         var a = editor.Selected!;
-        var b = shell.Tray.Pairs.First(row => row.PairId != a.Definition.Id && row.IsOn);
+        var b = shell.Tray.Pairs.First(row => row.PairId != a.Definition.Id && !row.Status.Definition.Rules.Paused);
         editor.Draft = "FileName:pending.txt";
         var sends = host.Commands.Sends;
         editor.Selected = host.Commands.Pairs.Single(row => row.Definition.Id == b.PairId);
@@ -321,25 +321,26 @@ public class ReleasedWorkspaceTests
     public async Task Add_retains_its_exact_connection_across_cancel_and_disconnect()
     {
         var host = new ReleasedCommandHost(new[] {pair}); var owner = new ConnectionsViewModel(host, new RecordingExternalActions());
-        var add = new AddPairViewModel(host, dialogs, owner); await add.Load(); add.ConnectAccount.Execute(null);
-        var id = add.SelectedAccount!; Assert.NotEqual(pair.Definition.ConnectionId, id); Assert.Single(host.Pairs);
-        var reopened = new AddPairViewModel(host, dialogs, owner); await reopened.Load(); Assert.Contains(id, reopened.Accounts);
+        var add = new PairsViewModel(host, dialogs, new RecordingExternalActions(), owner); await add.Add.ExecuteAsync(); add.ConnectAccount.Execute(null);
+        var id = add.Account!; Assert.NotEqual(pair.Definition.ConnectionId, id); Assert.Single(host.Pairs);
+        dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Discard; await add.Add.ExecuteAsync(); Assert.Contains(id, owner.Ids);
         owner.Disconnect.Execute(id); Assert.Contains(id, owner.Output); Assert.DoesNotContain(id, owner.Ids);
-        await reopened.Load(); Assert.DoesNotContain(id, reopened.Accounts); Assert.Contains(pair.Definition.ConnectionId, reopened.Accounts);
+        await add.Add.ExecuteAsync(); Assert.DoesNotContain(id, owner.Ids); Assert.Contains(pair.Definition.ConnectionId, owner.Ids);
     }
 
     [Fact]
-    public async Task Sync_all_with_every_pair_off_explains_why_nothing_ran()
+    public async Task Sync_all_with_every_pair_paused_explains_why_nothing_ran()
     {
-        var host = new ReleasedCommandHost([pair with { Definition = pair.Definition with { Enabled = false } }]);
-        Assert.Equal("No pairs are turned on",await SyncAllCoordinator.RepairEnabledPairs(host)); Assert.Equal(0,host.Sends);
+        var host = new ReleasedCommandHost([pair with { Definition = pair.Definition with { Rules = pair.Definition.Rules with { Paused = true } } }]);
+        Assert.Equal("No pairs are syncing",await SyncAllCoordinator.RepairSyncingPairs(host)); Assert.Equal(0,host.Sends);
     }
 
     [Fact]
-    public async Task Repair_traversal_continues_after_refusal_and_skips_disabled_pair()
+    public async Task Repair_traversal_continues_after_refusal_and_skips_paused_pair()
     {
         var second = TestHost.Pair("p2","Two","C:/sample2","/two","account"); var off = TestHost.Pair("p3","Three","C:/sample3","/three","account");
-        var host = new ReleasedCommandHost(new[]{pair,second,off}); await host.Call("pair.setPaused",new SetPaused(true,pair.Definition.Id)); await host.Call("pair.update",new PairUpdate(off.Definition.Id,false));
-        var before=host.Sends; var result=await SyncAllCoordinator.RepairEnabledPairs(host); Assert.Equal(before+2,host.Sends); Assert.Contains(pair.Definition.Name,result); Assert.Contains(second.Definition.Name,result); Assert.DoesNotContain(off.Definition.Name,result);
+        var refusing = pair with { Definition = pair.Definition with { LastError = "Refused" } };
+        var host = new ReleasedCommandHost(new[]{refusing,second,off}); await host.Call("pair.setPaused",new SetPaused(true,off.Definition.Id));
+        var before=host.Sends; var result=await SyncAllCoordinator.RepairSyncingPairs(host); Assert.Equal(before+2,host.Sends); Assert.Contains(pair.Definition.Name,result); Assert.Contains(second.Definition.Name,result); Assert.DoesNotContain(off.Definition.Name,result);
     }
 }

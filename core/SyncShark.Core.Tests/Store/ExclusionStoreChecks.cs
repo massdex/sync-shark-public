@@ -17,6 +17,7 @@ internal static class ExclusionStoreChecks
             await Upgrade(Path.Combine(temp.FullName, "old.db"), temp.FullName);
             await Ranges(Path.Combine(temp.FullName, "ranges.db"), temp.FullName);
             await FrozenAndMoves(Path.Combine(temp.FullName, "frozen.db"), temp.FullName);
+            await NewDropboxFolder(Path.Combine(temp.FullName, "endpoint.db"), temp.FullName);
             await StaleRootNotice(Path.Combine(temp.FullName, "stale.db"), temp.FullName);
         }
         finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
@@ -37,17 +38,19 @@ internal static class ExclusionStoreChecks
     {
         await using (var db = await Db.OpenAsync(path, default))
         {
-            await db.Pairs.AddAsync(new("old", "Pair A", true, root, "", "dropbox", "account", new([], []), null, null), default);
-            await db.Pairs.AddAsync(new("done", "Pair B", true, root, "", "dropbox", "account", new([], []), null, null), default);
+            await db.Pairs.AddAsync(new("old", "Pair A", root, "", "dropbox", "account", new([], []), null, null), default);
+            await db.Pairs.AddAsync(new("done", "Pair B", root, "", "dropbox", "account", new([], []), null, null), default);
+            await db.Pairs.AddAsync(new("fresh", "Pair C", root, "", "dropbox", "account", new([], []), null, null), default);
             await Synced(db, "old", "Docs", true); await Synced(db, "old", "Docs/a.txt", false); await Synced(db, "old", "keep.txt", false);
-            Raw(db, "ALTER TABLE pair ADD COLUMN first_sync_policy TEXT NOT NULL DEFAULT 'NewestWins'; ALTER TABLE pair ADD COLUMN first_sync_done INTEGER NOT NULL DEFAULT 0 CHECK (first_sync_done IN (0, 1));" +
+            Raw(db, "ALTER TABLE pair ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)); ALTER TABLE pair ADD COLUMN first_sync_policy TEXT NOT NULL DEFAULT 'NewestWins'; ALTER TABLE pair ADD COLUMN first_sync_done INTEGER NOT NULL DEFAULT 0 CHECK (first_sync_done IN (0, 1));" +
                 "UPDATE pair SET first_sync_policy='LocalWins', first_sync_done=0, rules_json='{\"exclusions\":[{\"side\":0,\"path\":\"Docs\"},{\"side\":1,\"path\":\"docs\"},{\"side\":1,\"path\":\"Other\"}],\"ignores\":[]}' WHERE id='old';" +
-                "UPDATE pair SET first_sync_done=1 WHERE id='done'; PRAGMA user_version=2;");
+                "UPDATE pair SET first_sync_done=1, enabled=0, rules_json='{\"exclusions\":[],\"ignores\":[],\"resumeAt\":\"2030-01-01T00:00:00+00:00\"}' WHERE id='done'; PRAGMA user_version=2;");
         }
         await using (var db = await Db.OpenAsync(path, default))
         {
             using var c = db.Connect();
-            Check.Require((long)c.Scalar(SqlKey.Version)! == 3, "Upgrade did not reach version 3");
+            Check.Require((long)c.Scalar(SqlKey.Version)! == 4, "Upgrade did not reach version 4");
+            using (var cmd = c.Connection.CreateCommand()) { cmd.CommandText = "SELECT count(*) FROM pragma_table_info('pair') WHERE name='enabled'"; Check.Require((long)cmd.ExecuteScalar()! == 0, "The switched-off column was not dropped"); }
             using (var cmd = c.Connection.CreateCommand()) { cmd.CommandText = "SELECT count(*) FROM pragma_table_info('pair') WHERE name LIKE 'first_sync%'"; Check.Require((long)cmd.ExecuteScalar()! == 0, "First-sync columns were not dropped"); }
             var old = db.Pairs.Find("old")!; var done = db.Pairs.Find("done")!;
             Check.Require(old.Rules.Exclusions.Select(e => (e.Path, e.Kept)).SequenceEqual([("Docs", Kept.Both), ("Other", Kept.Both)]) && old.Rules.Exclusions.All(e => e.Since != null),
@@ -56,6 +59,9 @@ internal static class ExclusionStoreChecks
                 "A pending first sync continues as the whole-pair range with Respect deletes");
             Check.Require(db.Pairs.Find("old", PathNames.Key("docs"))!.Base == null && db.Pairs.Find("old", PathNames.Key("docs/a.txt"))!.Base == null && db.Pairs.Find("old", PathNames.Key("keep.txt"))!.Base != null,
                 "The upgrade clears baselines only under migrated exclusions");
+            Check.Require(!old.Rules.Paused && done.Rules is { Paused: true, ResumeAt: null }, "A switched-off pair must become paused with no resume time");
+            // "old" is pending again but has synced rows (a Start over before the upgrade); only a pair that never synced stays unlocked.
+            Check.Require(done.Rules.FirstSynced && old.Rules.FirstSynced && !db.Pairs.Find("fresh")!.Rules.FirstSynced, "Only a pair that never synced may still change account");
         }
     }
 
@@ -64,7 +70,7 @@ internal static class ExclusionStoreChecks
         var since = DateTimeOffset.UnixEpoch.AddDays(10);
         FirstSyncRange parent = new("A", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes, since), child = new("A/B", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes, since);
         await using var db = await Db.OpenAsync(path, default);
-        await db.Pairs.AddAsync(new("p", "Pair A", true, root, "", "dropbox", "account", new([new("D", Kept.Remote), new("N", Kept.Both, since)], [], FirstSyncs: [parent, child]), null, null), default);
+        await db.Pairs.AddAsync(new("p", "Pair A", root, "", "dropbox", "account", new([new("D", Kept.Remote), new("N", Kept.Both, since)], [], FirstSyncs: [parent, child]), null, null), default);
         async Task Stage(string range, params string[] names)
         {
             await db.Pairs.BeginFirstSyncAsync("p", range, default);
@@ -106,12 +112,39 @@ internal static class ExclusionStoreChecks
         Check.Require(db.Pairs.Counts("p", PathNames.Key("a"), Side.Local) == (1, 3), "Save box counts come from one range aggregate of records");
     }
 
+    // Another Dropbox folder starts the pair afresh, as pair add does: no record of the old folder survives, its own rules stay.
+    // A pair that once completed its first sync keeps its account, even after starting over.
+    private static async Task NewDropboxFolder(string path, string root)
+    {
+        await using var db = await Db.OpenAsync(path, default);
+        FirstSyncRange whole = new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes, Scanned: true), nested = new("A", FirstRunPolicy.LocalWins, OneSidePolicy.RespectDeletes, Scanned: true);
+        IgnoreRule kept = new(IgnoreRule.KindName.FileName, "local.txt");
+        var pair = new PairDef("e", "Pair A", root, "/Old", "dropbox", "account", new([new("X")], [kept], FirstSyncs: [whole, nested], Removals: [new("X", Side.Local, "5")]), new(1, "1", "old", "ns"), null);
+        await db.Pairs.AddAsync(pair, default);
+        await db.Pairs.BeginFirstSyncAsync("e", PathNames.Key("a"), default);
+        await using (var session = await db.Observed.OpenRepairAsync("e", true, PathNames.Key("a"), default)) { await session.AddDeletedNamesAsync([PathNames.Key("a/gone")], default); await session.MergeAsync(true, true, default); }
+        await Synced(db, "e", "A", true); await db.Observed.ApplyRemoteAsync("e", [], "cursor", default);
+        RootIds ids = new(2, "2", "new", "ns2"); FirstSyncRange fresh = new("", FirstRunPolicy.DropboxWins, OneSidePolicy.KeepEverything);
+        await db.Pairs.AcceptRootsAsync(pair with { ConnectionId = "other", RemoteRoot = "/New" }, ids, fresh, default);
+        var moved = db.Pairs.Find("e")!;
+        Check.Require(moved is { ConnectionId: "other", RemoteRoot: "/New", Name: "Pair A", LastError: null } && moved.Roots == ids && moved.Rules.FirstSyncs.SequenceEqual([fresh])
+            && moved.Rules.Removals.Count == 0 && moved.Rules.Exclusions.Single().Path == "X" && moved.Rules.Ignores.SequenceEqual([kept]), "The moved pair must keep its own rules and start only the chosen first sync");
+        Check.Require(db.Pairs.Find("e", PathNames.Key("a")) == null && !await db.Observed.IsDeletedNameAsync("e", PathNames.Key("a/gone"), default) && await db.Observed.RemoteCursorAsync("e", default) == null,
+            "Records of the old Dropbox folder survived the move");
+        Check.Require(await db.Pairs.SettleAsync("e", fresh, default) && db.Pairs.Find("e")!.Rules.FirstSynced, "A settled whole-pair first sync is recorded on the pair");
+        await db.Pairs.AcceptRootsAsync(db.Pairs.Find("e")!, ids, fresh, default); // Start over
+        var restarted = db.Pairs.Find("e")!;
+        Check.Require(!restarted.FirstSyncDone && restarted.Rules.FirstSynced, "Starting over undid the completed first sync");
+        try { await db.Pairs.AcceptRootsAsync(restarted with { ConnectionId = "account", RemoteRoot = "/Old" }, ids, fresh, default); throw new InvalidOperationException("A pair that completed its first sync moved to another account"); }
+        catch (InvalidDataException) { Check.Require(db.Pairs.Find("e")!.ConnectionId == "other", "A refused move changed the pair"); }
+    }
+
     // Rows under a rule keep the state they had at the Save: an effect that finishes later records nothing there.
     // A move never lands in, or leaves, a pending range: that range decides its rows itself.
     private static async Task FrozenAndMoves(string path, string root)
     {
         await using var db = await Db.OpenAsync(path, default);
-        await db.Pairs.AddAsync(new("f", "Pair A", true, root, "", "dropbox", "account", new([], []), null, null), default);
+        await db.Pairs.AddAsync(new("f", "Pair A", root, "", "dropbox", "account", new([], []), null, null), default);
         await db.Observed.ApplyLocalAsync("f", [new("R", Folder), new("R/x.txt", File)], null, default);
         await db.Observed.ApplyRemoteAsync("f", [new("R", CloudFolder), new("R/x.txt", CloudFile)], null, default);
         var inFlight = db.Pairs.Find("f", PathNames.Key("R/x.txt"))!;
@@ -171,7 +204,7 @@ internal static class ExclusionStoreChecks
     private static async Task StaleRootNotice(string path, string root)
     {
         await using var db = await Db.OpenAsync(path, default);
-        await db.Pairs.AddAsync(new("s", "Pair A", true, root, "", "dropbox", "account", new([], []), null, null), default);
+        await db.Pairs.AddAsync(new("s", "Pair A", root, "", "dropbox", "account", new([], []), null, null), default);
         await Synced(db, "s", "X.txt", false);
         var key = PathNames.Key("X.txt");
         await db.Base.RecordAsync("s", [new(db.Pairs.Find("s", key)!, RecordKind.Failed, null, null, null, nameof(TextKey.FailLocalInUse), long.MaxValue)], default);

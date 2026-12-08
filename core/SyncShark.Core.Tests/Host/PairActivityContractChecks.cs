@@ -21,7 +21,7 @@ internal static class PairActivityContractChecks
             Check.Require(global::SyncShark.Core.Loop.PairActivitySnapshot.Read(slot) is {PlannedChanges:12,ProcessedChanges:2,ItemIndex:3,ItemCount:8,ReadPath:"Item",BytesTotal:20},"One transfer must retain its own batch ordinal and the overall plan");
         }
         Check.Require(global::SyncShark.Core.Loop.PairActivitySnapshot.Read(slot)==slot.Phase,"A completed transfer must reveal the counted plan");
-        var definition = new PairDef("pair", "Example", true, @"C:\Example", "/Example", "dropbox", "account",
+        var definition = new PairDef("pair", "Example", @"C:\Example", "/Example", "dropbox", "account",
             new([], []), null, null);
         var pair = new PairInfo(definition, true, "Acting", 0, null);
         using var legacy = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(pair, ApiWire.Json));
