@@ -16,14 +16,18 @@ public sealed partial class HostApi
         return await PairChildren(p,await Pair(p.Pair,ct),sendPage,ct);
     }
 
-    private async Task<ApiResult> PairChildren(FolderChildren p,PairDef pair,Func<object?,Task> sendPage,CancellationToken ct)
+    // The device's rule reads the local path as given: the command rewrite could name a different folder. Null for a refused path or side.
+    private string? PairPath(FolderChildren p)
     {
         var path = p.Path.Length == 0 ? "" : PathNames.NormalizeCommandPath(p.Path);
         var local = p.Side == OptionKeys.LocalValue;
-        // The device's rule reads the local path as given: the command rewrite could name a different folder.
-        var named = local && path.Length != 0 ? host.LocalName(p.Path) : path;
-        if (named == null || !local && p.Side != SetExclusion.Remote) return new(ApiResult.Invalid);
-        path = named;
+        return !local && p.Side != SetExclusion.Remote ? null : local && path.Length != 0 ? host.LocalName(p.Path) : path;
+    }
+
+    private async Task<ApiResult> PairChildren(FolderChildren p,PairDef pair,Func<object?,Task> sendPage,CancellationToken ct)
+    {
+        if (PairPath(p) is not {} path) return new(ApiResult.Invalid);
+        var local = p.Side == OptionKeys.LocalValue;
         var pageBuffer = new FolderChildPage(p.Paged, sendPage);
         var rules = pair.Rules.Exclusions.Select(e => PathNames.Key(e.Path)).ToHashSet(PathNames.Comparer);
         bool listing = false;
