@@ -1,0 +1,27 @@
+using SyncShark.Android.Storage;
+
+namespace SyncShark.Android.Tests;
+
+/// <summary>Owns disposable shared and private directories and binds Android adapters to them.</summary>
+internal sealed class TestStorage(Context context, string? key = null) : IDisposable
+{
+    private readonly DirectoryInfo root = Directory.CreateDirectory(Path.Combine(context.GetExternalFilesDir(null)!.AbsolutePath, key ?? Guid.NewGuid().ToString("N")));
+    private readonly DirectoryInfo state = Directory.CreateDirectory(Path.Combine(context.NoBackupFilesDir!.AbsolutePath, key ?? Guid.NewGuid().ToString("N")));
+    internal string Root => root.FullName;
+    internal string State => state.FullName;
+    internal LocalWrites Files => new(new BinContext(context, State), SettingsParser.Load());
+    internal sealed class BinContext(Context parent, string path) : ContextWrapper(parent)
+    {
+        public override Java.IO.File NoBackupFilesDir => new(path);
+    }
+    internal PairDef Pair(string id, string path, string remote, PairRules rules, string remoteId, string ns)
+    {
+        var (volume, inode) = Files.RootIdentity(path);
+        return new(id, id, true, path, remote, "dropbox", id, rules, new(volume, inode, remoteId, ns), null);
+    }
+    public void Dispose()
+    {
+        root.Delete(true);
+        state.Delete(true);
+    }
+}
