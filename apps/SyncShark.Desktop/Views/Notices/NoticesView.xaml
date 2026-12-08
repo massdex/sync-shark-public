@@ -1,0 +1,37 @@
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:h="clr-namespace:Massdex.SyncShark.Desktop.Views.Shared" xmlns:n="clr-namespace:Massdex.SyncShark.Desktop.ViewModels.Notices" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:text="clr-namespace:Massdex.SyncShark.Desktop.Text" x:Class="Massdex.SyncShark.Desktop.Views.Notices.NoticesView">
+  <DockPanel Margin="20">
+    <h:PageHeader DockPanel.Dock="Top" Title="{text:Text Key=NoticesPage}" Margin="0,0,0,12" SearchLabel="{text:Text Key=NoticeSearch}" FilterTemplate="{StaticResource NoticeFilter}" FilterActive="{Binding FilterActive}" StatusText="{Binding HeaderStatus}"/>
+    <ContentControl DockPanel.Dock="Top" Content="{Binding ReadError}" Tag="{Binding RefreshRead}" Style="{StaticResource ReadFailureHost}"/>
+    <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Bottom">
+          <TextBlock Style="{StaticResource ErrorText}" Text="{Binding ErrorMessage}" Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+          <TextBlock TextWrapping="Wrap" Text="{Binding Output}" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+        <ListBox x:Name="NoticeList" Style="{StaticResource ActivityRows}" ItemsSource="{Binding ActivityRows}" SelectedItem="{Binding SelectedRow}" IsSynchronizedWithCurrentItem="False" AutomationProperties.HelpText="{text:Text Key=EmptyNotices}" Tag="{Binding Reading}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
+          <ListBox.Resources>
+            <DataTemplate DataType="{x:Type n:NoticeRow}"><DockPanel><CheckBox DockPanel.Dock="Left" VerticalAlignment="Center" Margin="8,0,0,0" IsChecked="{Binding Ticked}" AutomationProperties.Name="{Binding Title}" Visibility="{Binding Tickable, Converter={StaticResource BooleanToVisibilityConverter}}"/><ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ActivityRow}"/></DockPanel></DataTemplate>
+            <DataTemplate DataType="{x:Type n:NoticeGroup}">
+              <StackPanel Margin="8,6">
+                <DockPanel><ToggleButton Style="{StaticResource IconButton}" DockPanel.Dock="Left" ToolTip="{Binding Title}" IsChecked="{Binding Expanded,Mode=OneWay}" Command="{Binding Actions.ToggleGroup}" CommandParameter="{Binding}"><g:CommandGlyph><g:CommandGlyph.Style><Style TargetType="g:CommandGlyph"><Setter Property="IconName" Value="right"/><Style.Triggers><DataTrigger Binding="{Binding Expanded}" Value="True"><Setter Property="IconName" Value="down"/></DataTrigger></Style.Triggers></Style></g:CommandGlyph.Style></g:CommandGlyph></ToggleButton>
+                  <StackPanel><TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold"/><TextBlock Text="{Binding Subtitle}" TextWrapping="Wrap"/></StackPanel></DockPanel>
+                <WrapPanel>
+                  <Button Style="{StaticResource IconButton}" Visibility="{Binding CanRetry, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{Binding RetryLabel}" AutomationProperties.Name="{Binding RetryLabel}" Command="{Binding Actions.Retry}" CommandParameter="{Binding}"><g:CommandGlyph IconName="sync"/></Button>
+                  <Button Style="{StaticResource IconButton}" Visibility="{Binding CanIgnore, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{Binding IgnoreLabel}" AutomationProperties.Name="{Binding IgnoreLabel}" Command="{Binding Actions.Ignore}" CommandParameter="{Binding}"><g:CommandGlyph IconName="pause"/></Button>
+                  <Button Style="{StaticResource IconButton}" Visibility="{Binding CanRestore, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{Binding RestoreLabel}" AutomationProperties.Name="{Binding RestoreLabel}" Command="{Binding Actions.Restore}" CommandParameter="{Binding}"><g:CommandGlyph IconName="play"/></Button>
+                  <Button Style="{StaticResource IconButton}" Visibility="{Binding CanExclude, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{text:Text Key=NoticeExclude}" AutomationProperties.Name="{text:Text Key=NoticeExclude}" Command="{Binding Actions.Exclude}" CommandParameter="{Binding}"><g:CommandGlyph IconName="folder"/></Button>
+                  <Button Style="{StaticResource IconButton}" Visibility="{Binding CanKeepDropboxOnly, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{text:Text Key=NoticeKeepDropboxOnly}" AutomationProperties.Name="{text:Text Key=NoticeKeepDropboxOnly}" Command="{Binding Actions.KeepDropboxOnly}" CommandParameter="{Binding}"><g:CommandGlyph IconName="cloud"/></Button>
+                  <Button Style="{StaticResource IconButton}" Visibility="{Binding CanRename, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{text:Text Key=RenameTitle}" AutomationProperties.Name="{text:Text Key=RenameTitle}" Command="{Binding Actions.Rename}" CommandParameter="{Binding}"><g:CommandGlyph IconName="edit"/></Button>
+                  <Button Style="{StaticResource IconButton}" Visibility="{Binding CanSwap, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{text:Text Key=SwapCharacter}" AutomationProperties.Name="{text:Text Key=SwapCharacter}" Command="{Binding Actions.Swap}" CommandParameter="{Binding}"><g:CommandGlyph IconName="Paste"/></Button>
+                  <Button Style="{StaticResource IconButton}" Visibility="{Binding CanKeepNotSynced, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{text:Text Key=KeepNotSynced}" AutomationProperties.Name="{text:Text Key=KeepNotSynced}" Command="{Binding Actions.KeepNotSynced}" CommandParameter="{Binding}"><g:CommandGlyph IconName="brokenSync"/></Button>
+                  <Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=NoticeNextPage}" AutomationProperties.Name="{text:Text Key=NoticeNextPage}" Command="{Binding Actions.NextPage}" CommandParameter="{Binding}"><g:CommandGlyph IconName="right"/></Button>
+                </WrapPanel>
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.Resources>
+        </ListBox>
+      </DockPanel>
+      <ContentControl x:Name="Panel" Grid.Column="1" Style="{StaticResource DetailHost}"/>
+    </Grid>
+  </DockPanel>
+</UserControl>
