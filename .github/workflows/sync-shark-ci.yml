@@ -255,5 +255,5 @@ jobs:
       - *installAndroidWorkload
       - name: Publish phone APK against shared libraries
         run: |
-          dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj -c Release -r android-arm64 -o "$RUNNER_TEMP/apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true -p:RestoreLockedMode=true
+          dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj -c Release -r android-arm64 -o "$RUNNER_TEMP/apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true
           ls "$RUNNER_TEMP"/apk/*.apk
