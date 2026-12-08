@@ -1,0 +1,4 @@
+namespace SyncShark.Cli.Shared.Api;
+
+/// <summary>Wire input for SetIgnored; with Notice, the stored path acts only while its row still holds that reason with the opposite visibility.</summary>
+public sealed record SetIgnored([property: System.Text.Json.Serialization.JsonRequired] string Pair, [property: System.Text.Json.Serialization.JsonRequired] string Path, [property: System.Text.Json.Serialization.JsonRequired] bool Ignored, string? Notice = null);
