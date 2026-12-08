@@ -111,6 +111,13 @@ public sealed partial class HostApi
         try { return host.StartupState == HostInfo.Ready ? await apply() : new(ApiResult.NotReady,Reason:host.Refusal); }
         finally { host.Gate.Release(); }
     }
+    /// <summary>Answers one typed call in process, off the caller's thread, with the reply a pipe client gets; outputs reach progress as the pipe client sees them.</summary>
+    public async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default,Func<JsonElement,Task>? progress = null) {
+        var frame = ApiWire.CallFrame(method,input,instance);
+        // Host work, such as building an account's provider, may block; an app's UI thread gets the task back at once.
+        var result = await Task.Run(() => Call(frame,ct,progress == null ? null : output => progress(JsonSerializer.SerializeToElement(output,ApiWire.Json)))).ConfigureAwait(false);
+        return JsonSerializer.Deserialize<ApiResult>(ApiWire.Frame(PipeFrame.Result,result).AsSpan(1),ApiExchange.Reply)!;
+    }
     /// <summary>Answers one call frame; progress receives each output before the result.</summary>
     public async Task<ApiResult> Call(byte[] frame,CancellationToken ct,Func<object?,Task>? progress = null) {
         try {

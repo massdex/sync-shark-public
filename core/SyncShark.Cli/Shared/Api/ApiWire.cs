@@ -21,4 +21,5 @@ public static class ApiWire
         return input;
     }
     internal static byte[] Frame<T>(byte kind, T value) => [kind, ..JsonSerializer.SerializeToUtf8Bytes(value, Json)];
+    internal static byte[] CallFrame<T>(string method, T input, string? instance) => Frame(PipeFrame.Call, new ApiCall(Version, method, JsonSerializer.SerializeToElement(input, Json), instance));
 }

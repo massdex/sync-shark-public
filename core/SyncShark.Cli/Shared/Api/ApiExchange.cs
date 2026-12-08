@@ -8,7 +8,7 @@ public static class ApiExchange
     internal static readonly JsonSerializerOptions Reply = new(ApiWire.Json) { UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip };
 
     public static async Task<ApiResult> Send<T>(Stream pipe,string method,T input,string? instance,CancellationToken ct,Func<JsonElement,Task>? progress = null) {
-        var frame = ApiWire.Frame(PipeFrame.Call,new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input,ApiWire.Json),instance));
+        var frame = ApiWire.CallFrame(method,input,instance);
         PipeFrame.Validate(frame); ct.ThrowIfCancellationRequested();
         try {
             await PipeFrame.WriteAsync(pipe,frame,ct);
