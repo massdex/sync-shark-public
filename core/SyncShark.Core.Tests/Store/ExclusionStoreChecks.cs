@@ -39,6 +39,7 @@ internal static class ExclusionStoreChecks
         {
             await db.Pairs.AddAsync(new("old", "Pair A", root, "", "dropbox", "account", new([], []), null, null), default);
             await db.Pairs.AddAsync(new("done", "Pair B", root, "", "dropbox", "account", new([], []), null, null), default);
+            await db.Pairs.AddAsync(new("fresh", "Pair C", root, "", "dropbox", "account", new([], []), null, null), default);
             await Synced(db, "old", "Docs", true); await Synced(db, "old", "Docs/a.txt", false); await Synced(db, "old", "keep.txt", false);
             Raw(db, "ALTER TABLE pair ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)); ALTER TABLE pair ADD COLUMN first_sync_policy TEXT NOT NULL DEFAULT 'NewestWins'; ALTER TABLE pair ADD COLUMN first_sync_done INTEGER NOT NULL DEFAULT 0 CHECK (first_sync_done IN (0, 1));" +
                 "UPDATE pair SET first_sync_policy='LocalWins', first_sync_done=0, rules_json='{\"exclusions\":[{\"side\":0,\"path\":\"Docs\"},{\"side\":1,\"path\":\"docs\"},{\"side\":1,\"path\":\"Other\"}],\"ignores\":[]}' WHERE id='old';" +
@@ -58,7 +59,8 @@ internal static class ExclusionStoreChecks
             Check.Require(db.Pairs.Find("old", PathNames.Key("docs"))!.Base == null && db.Pairs.Find("old", PathNames.Key("docs/a.txt"))!.Base == null && db.Pairs.Find("old", PathNames.Key("keep.txt"))!.Base != null,
                 "The upgrade clears baselines only under migrated exclusions");
             Check.Require(!old.Rules.Paused && done.Rules is { Paused: true, ResumeAt: null }, "A switched-off pair must become paused with no resume time");
-            Check.Require(done.Rules.FirstSynced && !old.Rules.FirstSynced, "Only a pair with no whole-pair first sync pending has completed one");
+            // "old" is pending again but has synced rows (a Start over before the upgrade); only a pair that never synced stays unlocked.
+            Check.Require(done.Rules.FirstSynced && old.Rules.FirstSynced && !db.Pairs.Find("fresh")!.Rules.FirstSynced, "Only a pair that never synced may still change account");
         }
     }
 
@@ -121,10 +123,11 @@ internal static class ExclusionStoreChecks
         await using (var session = await db.Observed.OpenRepairAsync("e", true, PathNames.Key("a"), default)) { await session.AddDeletedNamesAsync([PathNames.Key("a/gone")], default); await session.MergeAsync(true, true, default); }
         await Synced(db, "e", "A", true); await db.Observed.ApplyRemoteAsync("e", [], "cursor", default);
         RootIds ids = new(2, "2", "new", "ns2"); FirstSyncRange fresh = new("", FirstRunPolicy.DropboxWins, OneSidePolicy.KeepEverything);
-        await db.Pairs.AcceptRootsAsync(pair with { ConnectionId = "other", RemoteRoot = "/New" }, ids, fresh, default);
+        IgnoreRule kept = new(IgnoreRule.KindName.FileName, "local.txt");
+        await db.Pairs.AcceptRootsAsync(pair with { ConnectionId = "other", RemoteRoot = "/New", Rules = pair.Rules with { Ignores = [kept] } }, ids, fresh, default);
         var moved = db.Pairs.Find("e")!;
         Check.Require(moved is { ConnectionId: "other", RemoteRoot: "/New", Name: "Pair A", LastError: null } && moved.Roots == ids && moved.Rules.FirstSyncs.SequenceEqual([fresh])
-            && moved.Rules.Removals.Count == 0 && moved.Rules.Exclusions.Single().Path == "X", "The moved pair must keep its own rules and start only the chosen first sync");
+            && moved.Rules.Removals.Count == 0 && moved.Rules.Exclusions.Single().Path == "X" && moved.Rules.Ignores.SequenceEqual([kept]), "The moved pair must keep its own rules and start only the chosen first sync");
         Check.Require(db.Pairs.Find("e", PathNames.Key("a")) == null && !await db.Observed.IsDeletedNameAsync("e", PathNames.Key("a/gone"), default) && await db.Observed.RemoteCursorAsync("e", default) == null,
             "Records of the old Dropbox folder survived the move");
         Check.Require(await db.Pairs.SettleAsync("e", fresh, default) && db.Pairs.Find("e")!.Rules.FirstSynced, "A settled whole-pair first sync is recorded on the pair");

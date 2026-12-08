@@ -38,7 +38,7 @@
   "ClearNames": "DELETE FROM first_sync_deleted WHERE pair_id=$p AND $k='' AND range_owner(key) IS $k; DELETE FROM first_sync_deleted WHERE pair_id=$p AND key=$k AND range_owner(key) IS $k; DELETE FROM first_sync_deleted WHERE pair_id=$p AND key >= $k||'/' AND key < $k||'0' AND $k<>'' AND range_owner(key) IS $k",
   "PairsToMigrate": "SELECT id,rules_json,first_sync_policy,first_sync_done FROM pair ORDER BY id",
   "DropFirstSyncColumns": "ALTER TABLE pair DROP COLUMN first_sync_done; ALTER TABLE pair DROP COLUMN first_sync_policy; PRAGMA user_version=3",
-  "MarkFirstSynced": "UPDATE pair SET rules_json=json_set(rules_json,'$.firstSynced',json('true')) WHERE NOT EXISTS(SELECT 1 FROM json_each(rules_json,'$.firstSyncs') WHERE json_extract(value,'$.path')='')",
+  "MarkFirstSynced": "UPDATE pair SET rules_json=json_set(rules_json,'$.firstSynced',json('true')) WHERE NOT EXISTS(SELECT 1 FROM json_each(rules_json,'$.firstSyncs') WHERE json_extract(value,'$.path')='') OR EXISTS(SELECT 1 FROM item WHERE item.pair_id=pair.id) OR EXISTS(SELECT 1 FROM cursor WHERE cursor.pair_id=pair.id)",
   "PauseDisabledPairs": "UPDATE pair SET rules_json=json_remove(json_set(rules_json,'$.paused',json('true')),'$.resumeAt') WHERE enabled=0; ALTER TABLE pair DROP COLUMN enabled; PRAGMA user_version=4",
   "ClearBase": "UPDATE item SET base_exists=0,base_is_folder=0,base_local_file_id=NULL,base_local_size=NULL,base_local_mtime=NULL,base_remote_id=NULL,base_remote_rev=NULL,base_remote_hash=NULL,base_remote_size=NULL,base_remote_modified=NULL WHERE {Range} AND base_exists=1 AND ($all OR dirty=1)",
   "MarkDue": "UPDATE item SET dirty=1,next_try=$due,tries=0 WHERE {Range}",

@@ -75,7 +75,7 @@ public sealed class Db : IAsyncDisposable
             StoreUpgrade.ToVersion3(c, clock.GetUtcNow());
             version = 3;
         }
-        // A pair once switched off is paused: one flag stops a pair. A pair with no whole-pair first sync pending has completed one.
+        // A pair once switched off is paused: one flag stops a pair. A pair that has ever synced (none pending, or any item or cursor) has completed one.
         if (version == 3) { c.Exec(SqlKey.MarkFirstSynced); c.Exec(SqlKey.PauseDisabledPairs); }
         tx.Commit();
         c.Transaction = null;

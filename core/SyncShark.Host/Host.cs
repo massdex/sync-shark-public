@@ -225,7 +225,8 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
             }
             await commit(); committed = true; SetTopology(after);
             if (remove || reset) { if (roots.Remove(target.Id, out var root)) root.Disconnect(); }
-            if (!remove && !before.Any(p => p.Id == target.Id)) restart.Add(target.Id);
+            // An unpaused pair always has a loop: Launch skips a paused one, and a moved pair may have had none (its account was disconnected).
+            if (!remove) restart.Add(target.Id);
         } finally {
             foreach (var p in (committed ? (IEnumerable<PairDef>)after : before).Where(p => restart.Contains(p.Id)))
                 await Launch(p, CancellationToken.None, committed && repair && p.Id == target.Id);

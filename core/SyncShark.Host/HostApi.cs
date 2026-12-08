@@ -92,9 +92,10 @@ public sealed partial class HostApi
         new(ApiResult.Ok,await host.SaveFolders(await Pair(p.Id,ct),p.Rows ?? throw new ArgumentException(nameof(p.Rows)),p.Preview,ct)),ct);
     private async Task<ApiResult> Roots(AcceptRoots p,CancellationToken ct) {
         // A pair moves to another account only with its Dropbox folder there, and only by starting afresh.
-        if (p.Choice is not (OptionKeys.KeepValue or OptionKeys.FirstSyncValue) || (p.Account == null) != (p.Remote == null) || p.Account != null && p.Choice != OptionKeys.FirstSyncValue) return new(ApiResult.Invalid);
+        if (p.Choice is not (OptionKeys.KeepValue or OptionKeys.FirstSyncValue) || (p.Account == null) != (p.Remote == null) || p.Account != null && p.Choice != OptionKeys.FirstSyncValue
+            || p.Ignores != null && (p.Account == null || p.Ignores.Any(i => i == null || i.Value == null))) return new(ApiResult.Invalid);
         var (differs,oneSide) = FolderStatePlan.Choices(p.Differs,p.OneSide,host.Settings);
-        await Pair(p.Id,ct); return new(ApiResult.Ok,await Commands.AcceptRoots(host,p.Id,p.Choice == OptionKeys.KeepValue ? null : new FirstSyncRange("",differs,oneSide),ct,p.Account is {} account ? (account,p.Remote!) : null));
+        await Pair(p.Id,ct); return new(ApiResult.Ok,await Commands.AcceptRoots(host,p.Id,p.Choice == OptionKeys.KeepValue ? null : new FirstSyncRange("",differs,oneSide),ct,p.Account is {} account ? (account,p.Remote!) : null,p.Ignores));
     }
     private async Task<ApiResult> Delete(DeleteRefusedVersion p,CancellationToken ct) {
         var pair = await Pair(p.Pair,ct); var path = PathNames.NormalizeCommandPath(p.Path);

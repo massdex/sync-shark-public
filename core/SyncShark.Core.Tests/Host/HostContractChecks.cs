@@ -83,6 +83,11 @@ internal static class HostContractChecks
         await f.Call(0, "pairs", "root", "--pair", done.Id, "--choice", "first-sync");
         Check.Require((await f.Call(2, "pairs", "account", "--pair", done.Id, "--account", "other", "--path", "/Elsewhere")).Contains(Text.Get(TextKey.PairAccountLocked, (TextArg.Pair, done.Id)))
             && f.Host.Store.Pairs.Find(done.Id) is { ConnectionId: "account", RemoteRoot: "/Done" }, "Account change after a completed first sync, then Start over, was not refused");
+        // An unpaused pair whose account was disconnected has no loop; moving it to a connected account starts one.
+        var running = await f.Add("Running"); f.Cloud.User.CreateFolder("/Moved");
+        await f.Host.DetachAccount(await f.Host.List(default), "account"); Check.Require(f.Host.Progress(running.Id) == null, "A disconnected account's pair kept its loop");
+        await f.Call(0, "pairs", "account", "--pair", running.Id, "--account", "other", "--path", "/Moved");
+        Check.Require(f.Host.Progress(running.Id) != null, "A moved unpaused pair was left with no loop");
     }
     /// <summary>A pair not created yet lists its chosen PC folder, and folders below it, by absolute path, as a saved pair's PC tree does.</summary>
     public static async Task PcFolderWithoutPair()

@@ -102,14 +102,14 @@ public sealed class Commands
     private static string DropboxRoot(string remote) => !remote.StartsWith('/') ? throw new InvalidDataException(Text.Get(TextKey.DropboxPathInvalid,(TextArg.Path,remote))) :
         remote.Trim('/').Length == 0 ? "/" : "/"+PathNames.NormalizeRelative(remote);
     /// <summary>Accepts the roots read now; with an account and its Dropbox folder, moves a pair whose first sync never completed there and starts it afresh.</summary>
-    internal static async Task<PairDef> AcceptRoots(Host host,string id,FirstSyncRange? first,CancellationToken ct,(string Account,string Remote)? endpoint = null) {
+    internal static async Task<PairDef> AcceptRoots(Host host,string id,FirstSyncRange? first,CancellationToken ct,(string Account,string Remote)? endpoint = null,IgnoreRule[]? ignores = null) {
         PairDef Current() => host.Store?.Pairs.Find(id) ?? throw new InvalidDataException(Text.Get(TextKey.PairUnknown,(TextArg.Pair,id)));
-        var original = Current(); var target = endpoint is var (account,remote) ? original with { ConnectionId = account, RemoteRoot = DropboxRoot(remote) } : original; var reader = host.RootReader(target);
+        var original = Current(); var target = endpoint is var (account,remote) ? original with { ConnectionId = account, RemoteRoot = DropboxRoot(remote), Rules = original.Rules with { Ignores = ignores == null ? original.Rules.Ignores : IgnoreRule.Normalize(ignores) } } : original; var reader = host.RootReader(target);
         var ids = await Host.ReadRootsAsync(host.LocalFiles,target.LocalRoot,target.RemoteRoot,reader,ct);
         await host.Gate.WaitAsync(ct);
         try { var pair = Current();
             if (host.StartupState != HostInfo.Ready || !host.StillBound(target,reader) || pair.ConnectionId != original.ConnectionId || pair.LocalRoot != original.LocalRoot || pair.RemoteRoot != original.RemoteRoot || pair.Roots != original.Roots) throw new InvalidDataException(nameof(pair.Roots));
-            await host.Root(pair with { ConnectionId = target.ConnectionId, RemoteRoot = target.RemoteRoot },first,ids,ct); host.Changed(); return Current(); }
+            await host.Root(pair with { ConnectionId = target.ConnectionId, RemoteRoot = target.RemoteRoot, Rules = pair.Rules with { Ignores = target.Rules.Ignores } },first,ids,ct); host.Changed(); return Current(); }
         finally { host.Gate.Release(); }
     }
 

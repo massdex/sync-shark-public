@@ -49,6 +49,31 @@ public sealed class PairsViewModelTests
         Assert.Equal(other, page.Account); Assert.True(await page.ResolveDraft());
     }
 
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task A_move_carries_the_ignore_rules_of_the_same_Save_and_an_invalid_rule_blocks_it(bool valid)
+    {
+        var host = ReleasedCommandHost.Sample(); var page = Page(host,new RecordingDialogService());
+        var pending = host.Pairs.First().Definition; page.SelectPair(pending.Id);
+        page.Account = page.Accounts.Ids.First(id => id != pending.ConnectionId);
+        using (var browser = page.Browser()!) { var root = browser.Roots.Single(); await root.Load.ExecuteAsync(); page.ChooseRemote(browser, root.Folders.First()!); }
+        page.Draft = "FileName:local.txt"; page.RuleInput = valid ? "FolderName:cache" : "NoSuchKind"; var sends = host.Sends;
+        await page.Save.ExecuteAsync();
+        var stored = host.Pairs.Single(p => p.Definition.Id == pending.Id).Definition;
+        if (!valid) { Assert.Equal(sends, host.Sends); Assert.Equal(pending.ConnectionId, stored.ConnectionId); return; }
+        Assert.Equal(sends + 1, host.Sends); // the rules travel with the move, not as updates after its first run starts
+        Assert.Equal(["FileName:local.txt","FolderName:cache"], stored.Rules.Ignores.Select(IgnoreRule.Format).Order()); Assert.True(await page.ResolveDraft());
+    }
+
+    [Fact]
+    public async Task The_Dropbox_tree_is_listed_again_when_the_same_pair_moves_elsewhere()
+    {
+        var host = ReleasedCommandHost.Sample(); var page = Page(host,new RecordingDialogService());
+        var pending = host.Pairs.First().Definition; page.SelectPair(pending.Id); Assert.Equal(pending.RemoteRoot, Assert.Single(page.RemoteTree).Name);
+        var other = page.Accounts.Ids.First(id => id != pending.ConnectionId);
+        await host.Call("pair.acceptRoots", new AcceptRoots(pending.Id, "first-sync", Account: other, Remote: "/Elsewhere")); page.Refresh(); // e.g. the CLI
+        Assert.Equal("/Elsewhere", Assert.Single(page.RemoteTree).Name); Assert.Equal(other, page.Account);
+    }
+
     [Fact]
     public async Task Account_locks_once_the_first_sync_has_completed_even_after_starting_over()
     {

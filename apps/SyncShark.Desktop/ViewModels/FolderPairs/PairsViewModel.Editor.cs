@@ -29,15 +29,21 @@ public sealed partial class PairsViewModel
         if(!AccountEditable || Editing is not {} d || value==null || value==d.ConnectionId) return;
         Define(d with {ConnectionId=value,RemoteRoot=""});
     } }
-    // Moves a saved pair to the account and Dropbox folder chosen in the editor; its first sync starts afresh with the shown choices.
+    // Moves a saved pair to the account and Dropbox folder chosen in the editor; its first sync starts afresh with the shown choices
+    // and with the ignore rules of this Save, so its first run already honours them.
     private async Task<bool> Move(PairInfo p) {
         var d=moving!; var choices=restartChoices;
         if(d.RemoteRoot.Length==0) { Output=DesktopText.Format("PairFolderMissing",DesktopText.Get("Dropbox")); return false; }
-        if(!Confirm(p with {Definition=d},"ConfirmResetRoots",choices)) return false;
-        var reply=await host.Call("pair.acceptRoots",new AcceptRoots(d.Id,"first-sync",choices.DiffersValue,choices.OneSide.Value,d.ConnectionId,d.RemoteRoot));
+        if(StagedIgnores() is not {} rules || !Confirm(p with {Definition=d},"ConfirmResetRoots",choices)) return false;
+        var reply=await host.Call("pair.acceptRoots",new AcceptRoots(d.Id,"first-sync",choices.DiffersValue,choices.OneSide.Value,d.ConnectionId,d.RemoteRoot,rules));
         Output=HostOutcomeText.ForPair(d.Name,reply);
-        if(!reply.IsOk() || Selected?.Definition.Id!=d.Id) return false;
-        moving=null; selected=host.Pairs.FirstOrDefault(x=>x.Definition.Id==d.Id) ?? p; LoadTrees(selected); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); NotifySelection(); return true;
+        if(!reply.IsOk() || HostOutcomeText.Data<PairDef>(reply) is not {} moved || Selected?.Definition.Id!=d.Id) return false;
+        moving=null; selected=p with {Definition=moved}; RuleInput=""; LoadDraft(selected); LoadTrees(selected); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); NotifySelection(); return true;
+    }
+    // The ignore rules a Save stores: the list plus the typed rule; null, with the reason shown, when one does not parse.
+    private IgnoreRule[]? StagedIgnores() {
+        try { return IgnoreRule.Normalize(IgnoreRule.ParseForEdit(Draft).Concat(IgnoreRule.Parse(RuleInput)).ToArray()).ToArray(); }
+        catch(InvalidDataException e) { Output=e.Message; return null; }
     }
     /// <summary>Connects an account and, while the account can change, chooses it.</summary>
     public AsyncRelayCommand ConnectAccount {get;}
@@ -48,7 +54,8 @@ public sealed partial class PairsViewModel
     }
     private void Define(PairDef pair) {
         var before=Editing!;
-        if(!Unsaved(pair)) moving=pair; else { selected=selected! with {Definition=pair}; if(SelectedRow is {} row) row.Facts=selected; }
+        // A saved pair's folder edits belong to its current folders; moving it starts it afresh, so they are dropped.
+        if(!Unsaved(pair)) { moving=pair; ClearFolderDraft(); } else { selected=selected! with {Definition=pair}; if(SelectedRow is {} row) row.Facts=selected; }
         if(before.LocalRoot!=pair.LocalRoot || before.RemoteRoot!=pair.RemoteRoot || before.ConnectionId!=pair.ConnectionId) LoadTrees(selected);
         OnPropertyChanged(nameof(Account)); OnPropertyChanged(nameof(AccountOptions));
     }
@@ -56,9 +63,7 @@ public sealed partial class PairsViewModel
         var d=pair.Definition; var name=NameDraft; var choices=restartChoices;
         if(d.LocalRoot.Length==0 || d.RemoteRoot.Length==0) { Output=DesktopText.Format("PairFolderMissing",DesktopText.Get(d.LocalRoot.Length==0 ? "PairThisComputer" : "Dropbox")); return false; }
         if(string.IsNullOrWhiteSpace(name) || !Path.IsPathFullyQualified(d.LocalRoot) || !Directory.Exists(d.LocalRoot) || !d.RemoteRoot.StartsWith('/') || d.ConnectionId.Length==0) { Output=DesktopText.Get("InvalidPairFields"); return false; }
-        IgnoreRule[] rules;
-        try { rules=IgnoreRule.Normalize(IgnoreRule.ParseForEdit(Draft).Concat(IgnoreRule.Parse(RuleInput)).ToArray()).ToArray(); }
-        catch(InvalidDataException e) { Output=e.Message; return false; }
+        if(StagedIgnores() is not {} rules) return false;
         var message=string.Join(Environment.NewLine,name,d.LocalRoot,d.RemoteRoot,DesktopText.AccountLabel(Accounts.Names,d.ConnectionId));
         if(!dialogs.Confirm(new(DesktopText.Get("AddPair"),message,DesktopText.Get("CreatePair"),DesktopText.Get("Cancel"),false,Choices:choices))) return false;
         // The staged ignore rules are part of the new pair, so its first run already honours them.

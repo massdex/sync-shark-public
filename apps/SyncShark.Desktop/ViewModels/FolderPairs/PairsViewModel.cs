@@ -116,8 +116,9 @@ public sealed partial class PairsViewModel : ViewModelBase
     private void LoadTrees(PairInfo? pair) {
         // A pair the host has not created yet lists its chosen PC folder by path and its Dropbox folder through the account, as does a pair moving to another account.
         var d = pair?.Definition; var known = d is {} saved && !Unsaved(saved) ? saved : null;
-        var remote = moving ?? d; var listed = moving == null ? known : null;
-        LocalTree = d is not {LocalRoot.Length: >0} ? [] : [new(this, known, "local", "", d.LocalRoot, true, root: known == null ? d.LocalRoot : null)];
+        // A moving pair's folder edits are not kept, so its PC tree lists without ticks.
+        var listed = moving == null ? known : null; var remote = moving ?? d;
+        LocalTree = d is not {LocalRoot.Length: >0} ? [] : [new(this, listed, "local", "", d.LocalRoot, true, root: listed == null ? d.LocalRoot : null)];
         RemoteTree = remote is not {RemoteRoot.Length: >0} ? [] : [new(this, listed, SetExclusion.Remote, listed == null ? remote.RemoteRoot.Trim('/') : "", remote.RemoteRoot, true, account: remote.ConnectionId)];
         OnPropertyChanged(nameof(LocalTree)); OnPropertyChanged(nameof(RemoteTree));
     }
@@ -319,6 +320,8 @@ public sealed partial class PairsViewModel : ViewModelBase
         if (changed) {
             if (Draft == baseline && !Save.IsExecuting) LoadDraft(next);
             if (selected?.Definition.Id != next?.Definition.Id) { pendingName=null; moving=null; RuleInput=""; PathText=""; LoadTrees(next); }
+            // The trees list one pair's folders; when its account or folders change (a move, the CLI), they are listed again.
+            else if (next is {} n && selected is {} s && (n.Definition.ConnectionId, n.Definition.LocalRoot, n.Definition.RemoteRoot) != (s.Definition.ConnectionId, s.Definition.LocalRoot, s.Definition.RemoteRoot)) LoadTrees(next);
             selected=next;
             foreach(var root in LocalTree.Concat(RemoteTree)) root.NotifyState();
         }

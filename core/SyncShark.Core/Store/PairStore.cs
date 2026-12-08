@@ -79,10 +79,11 @@ internal sealed class PairStore(Db db) : IPairStore
         if (stored.ConnectionId != target.ConnectionId || stored.RemoteRoot != target.RemoteRoot)
         {
             // Another Dropbox folder starts the pair afresh, as pair add does: removing the row takes every record kept for the old folder with it.
+            // The move's own ignore rules are in place before its first run.
             if (first == null || stored.Rules.FirstSynced) throw new InvalidDataException(Text.Get(TextKey.PairAccountLocked, (TextArg.Pair, pairId)));
             c.Exec(SqlKey.RemovePair, ("p", pairId));
             return Add(c, stored with { ConnectionId = target.ConnectionId, RemoteRoot = target.RemoteRoot, Roots = roots, LastError = null,
-                Rules = stored.Rules with { FirstSyncs = [first], Removals = [] } });
+                Rules = stored.Rules with { Ignores = target.Rules.Ignores, FirstSyncs = [first], Removals = [] } });
         }
         if (first != null)
         {
