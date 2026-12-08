@@ -107,6 +107,6 @@ public sealed partial class PairLoop
             Published = status with { LastRepairEnd = range.Length == 0 ? clock.GetUtcNow() : status.LastRepairEnd, Phase = PairPhase.Observing };
             return result;
         }
-        catch { RequestRepair(range, requested:false); throw; }
+        catch { if (listRemote || !volume.WalksEveryStart) RequestRepair(range, requested:false); throw; } // A failed walk alone is retried by the next start's walk.
     }
 }

@@ -50,7 +50,6 @@ public sealed partial class Actor
         {
             if (side == Side.Local)
             {
-                if (!Path.Exists(Path.Combine(pair.LocalRoot, row.Path))) return true; // Already gone, a parent included.
                 var now = files.Read(pair, row.Path);
                 if (now == null) return true;
                 var file = !now.IsFolder;
@@ -72,7 +71,8 @@ public sealed partial class Actor
             if (seen.Id != (row.Base?.RemoteId ?? folderId) || rootVersion != null || !await Empty(row with { Remote = seen }, side, ct)) return false;
             return (await writer.DeleteAsync([new(path, null)], ct)) is [{ Outcome: Outcome.Done }];
         }
-        catch (Exception e) when (e is DirectoryNotFoundException or FileNotFoundException) { return true; } // Already gone.
+        // Already gone, a parent included. Only the local files' own read decides absence: an item it cannot read stays.
+        catch (Exception e) when (e is DirectoryNotFoundException or FileNotFoundException || e is IOException io && LocalErrors.Missing(io.HResult)) { return true; }
         catch (Exception e) when (!ct.IsCancellationRequested && e is ChangedUnderneathException or ItemFailedException or IOException or UnauthorizedAccessException or HttpRequestException)
         {
             log.Line(LogLine.Of(nameof(RecordKind.Failed), nameof(RemoveAsync), row.Path, e.Message, nameof(Outcome.Transient)));

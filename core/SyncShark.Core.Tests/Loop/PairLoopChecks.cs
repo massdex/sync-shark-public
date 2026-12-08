@@ -358,42 +358,72 @@ internal static class PairLoopChecks
         } finally { release.TrySetResult(); first.Cancel(); await Drain(run,deadline); }
     }
 
-    // A platform without a change journal walks at every start and continues the saved Dropbox cursor without a listing.
-    private sealed class JournalFree(VolumeFeed inner) : ILocalObserver
+    // A platform without a change journal: walks every start, keeps the changes it sees from the walk's start position in memory
+    // and records them when attached. Its first walk can fail, and it sees a save made after the walk has passed its folder.
+    private sealed class JournalFree(VolumeFeed walker, IObservedStore store, Action? afterWalk = null) : ILocalObserver
     {
+        private readonly List<(ulong At, string Path, string Full)> kept = [];
+        private ulong at; internal int Walks;
         public bool WalksEveryStart => true;
-        public JournalPosition Head() => inner.Head();
-        public bool CaughtUp(string pairId, JournalPosition head) => inner.CaughtUp(pairId, head);
-        public Task ReachedAsync(string pairId, JournalPosition head) => inner.ReachedAsync(pairId, head);
-        public Task<Func<bool>> AttachAsync(PairDef pair, Func<PathScope> scope, JournalPosition start, Action changed, Action repair, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null) =>
-            inner.AttachAsync(pair, scope, start, changed, repair, ct, owned, reconcile);
-        public void Detach(string pairId) => inner.Detach(pairId);
-        public Task RunAsync(CancellationToken ct) => inner.RunAsync(ct);
-        public IAsyncEnumerable<WalkBatch> WalkAsync(PairDef pair, PathScope scope, string? rangeKey, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null) =>
-            inner.WalkAsync(pair, scope, rangeKey, ct, owned, reconcile);
-        public LocalSeen? ReadRangeRoot(PairDef pair, string rangeKey, bool owned, PathScope scope, Action<string,long,bool>? reconcile) => inner.ReadRangeRoot(pair, rangeKey, owned, scope, reconcile);
-        public ValueTask DisposeAsync() => inner.DisposeAsync();
+        public JournalPosition Head() { lock (kept) return new(0, at); }
+        internal void Saw(string path, string full) { lock (kept) kept.Add((++at, path, full)); }
+        public bool CaughtUp(string pairId, JournalPosition head) => true;
+        public Task ReachedAsync(string pairId, JournalPosition head) => Task.CompletedTask;
+        public async Task<Func<bool>> AttachAsync(PairDef pair, Func<PathScope> scope, JournalPosition start, Action changed, Action repair, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null)
+        {
+            List<LocalSeen> seen; lock (kept) seen = kept.Where(k => k.At > start.NextUsn).Select(k => new LocalSeen(k.Path, LocalStat.Read(k.Full))).ToList();
+            await store.ApplyLocalAsync(pair.Id, seen, start, ct);
+            if (seen.Count != 0) changed();
+            return () => false;
+        }
+        public void Detach(string pairId) { }
+        public Task RunAsync(CancellationToken ct) => Task.CompletedTask;
+        public async IAsyncEnumerable<WalkBatch> WalkAsync(PairDef pair, PathScope scope, string? rangeKey, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null)
+        {
+            if (Interlocked.Increment(ref Walks) == 1) throw new IOException("first walk fails");
+            await foreach (var batch in walker.WalkAsync(pair, scope, rangeKey, ct, owned, reconcile)) yield return batch;
+            afterWalk?.Invoke();
+        }
+        public LocalSeen? ReadRangeRoot(PairDef pair, string rangeKey, bool owned, PathScope scope, Action<string,long,bool>? reconcile) => walker.ReadRangeRoot(pair, rangeKey, owned, scope, reconcile);
+        public ValueTask DisposeAsync() => walker.DisposeAsync();
     }
+    // Every start walks; a failed walk is retried without listing Dropbox, and a save made after the walk passed its folder still syncs.
     private static async Task WalkEveryStart()
     {
-        using var pc = new Convergence.PcUser();
+        var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
         var root = Directory.CreateDirectory(pc.At("pair")).FullName;
-        var cloud = new FakeDropbox(TimeProvider.System); var pair = await RepairChecks.Bound(root, cloud);
+        var cloud = new FakeDropbox(clock); var pair = await RepairChecks.Bound(root, cloud);
         File.WriteAllBytes(Path.Combine(root, "local"), [1]);
         var remote = cloud.User.Create(pair.RemoteRoot + "/remote", [2]);
-        await using var db = await Db.OpenAsync(pc.At("fixture.db"), default);
+        await using var db = await Db.OpenAsync(pc.At("fixture.db"), default, clock);
         await db.Pairs.AddAsync(pair, default);
         await db.Observed.ApplyRemoteAsync(pair.Id, [new("remote", remote)], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
-        var log = new RepairChecks.Log();
-        await using var volume = new JournalFree(new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log));
+        var log = new RepairChecks.Log(); var saved = Path.Combine(root, "saved");
+        JournalFree volume = null!;
+        void Save() { if (File.Exists(saved)) return; File.WriteAllBytes(saved, [3]); volume.Saw("saved", saved); }
+        await using var observer = volume = new JournalFree(new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log), db.Observed, Save);
         var reader = new Reader(cloud);
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), () => (reader, cloud), SettingsParser.Load(), log, TimeProvider.System);
+        var loop = new PairLoop(pair, db, volume, new LocalWrites(), () => (reader, cloud), SettingsParser.Load(), log, clock);
+        bool Uploaded(string name) => cloud.Snapshot(pair.RemoteRoot).Entries.Any(e => e.Path.EndsWith("/" + name, StringComparison.Ordinal));
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var running = loop.RunAsync(stop.Token);
-        try { while (loop.Status.Phase != PairPhase.Idle || await db.Observed.NextDueAsync(pair.Id, default) != null) { if (running.IsCompleted) await running; stop.Token.ThrowIfCancellationRequested(); await Task.Yield(); } }
+        async Task Settle(int walks)
+        {
+            while (loop.Status.Phase != PairPhase.Idle || volume.Walks < walks || await db.Observed.NextDueAsync(pair.Id, default) != null)
+            {
+                if (running.IsCompleted) await running; stop.Token.ThrowIfCancellationRequested();
+                if (loop.Activity?.Kind != PairActivityKind.WaitForRetry || !clock.AdvanceToNextTimer()) await Task.Yield();
+            }
+        }
+        try
+        {
+            await Settle(2);
+            Check.Require(Uploaded("saved"), "A save made after the start walk passed its folder was missed");
+            loop.RequestRepair("local", requested: false); // The automatic recheck of one unread local item.
+            await Settle(3);
+        }
         finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
-        Check.Require(reader.Calls[nameof(reader.ListAsync)] == 0 && reader.Calls[nameof(reader.ContinueAsync)] > 0, "Start without a journal listed Dropbox instead of continuing its cursor");
-        Check.Require(cloud.Snapshot(pair.RemoteRoot).Entries.Any(e => e.Path.EndsWith("/local", StringComparison.Ordinal)) && File.ReadAllBytes(Path.Combine(root, "remote")).SequenceEqual(new byte[] { 2 }),
-            "Start without a journal did not walk and settle both sides");
+        Check.Require(reader.Calls[nameof(reader.ListAsync)] == 0 && reader.Calls[nameof(reader.ContinueAsync)] > 0, "Start without a journal listed Dropbox instead of continuing its cursor after a failed walk or a local recheck");
+        Check.Require(Uploaded("local") && File.ReadAllBytes(Path.Combine(root, "remote")).SequenceEqual(new byte[] { 2 }), "Start without a journal did not walk and settle both sides");
     }
     public static async Task Run()
     {

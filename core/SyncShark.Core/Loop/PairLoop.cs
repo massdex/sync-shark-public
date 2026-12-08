@@ -128,8 +128,8 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         if (pc == null || cloud == null || first || volume.WalksEveryStart) range = "";
         if (range != null)
         {
-            // Without a change journal every start walks; Dropbox is listed only for its missing cursor, a first sync or a request.
-            var listRemote = !volume.WalksEveryStart || cloud == null || first || request != null;
+            // Without a change journal every start walks; Dropbox is listed only for its missing cursor, a first sync, a reset or a requested Repair, never for a local recheck.
+            var listRemote = !volume.WalksEveryStart || cloud == null || first || request is { Requested: true } or { Range.Length: 0 };
             var result = await RequestedRepair(range,request?.Requested == true,reader,owned,ct,listRemote);
             activity.SetPhase(PairActivityKind.Starting);
             if (range.Length == 0) (pc, cloud) = (result.LocalStart, listRemote ? result.RemoteStart : cloud);

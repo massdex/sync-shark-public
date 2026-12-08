@@ -30,6 +30,23 @@ internal static class RemovalChecks
         public Task<IReadOnlyList<WriteResult>> MoveAsync(IReadOnlyList<MoveItem> items, CancellationToken ct) => throw new NotSupportedException();
     }
 
+    // Local files that cannot read anything: the platform could not say whether the item exists.
+    private sealed class Denied(ILocalFiles files) : ILocalFiles
+    {
+        public void CheckName(string path) => files.CheckName(path);
+        public LocalFacts? Read(PairDef pair, string path) => throw new UnauthorizedAccessException(path);
+        public bool HasEntries(PairDef pair, string path, LocalFacts? unchanged = null) => throw new UnauthorizedAccessException(path);
+        public LocalReadStream Source(PairDef pair, string path, LocalFacts? expected) => files.Source(pair, path, expected);
+        public LocalFacts Folder(PairDef pair, string path, LocalFacts? expected) => files.Folder(pair, path, expected);
+        public LocalFacts Move(PairDef pair, string from, string to, LocalFacts? expected, bool caseOnly) => files.Move(pair, from, to, expected, caseOnly);
+        public Task Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null) => files.Recycle(pair, path, expected, ct, newHash);
+        public Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body, IContentHash hash, Func<Task<bool>> canRemoveFolder, CancellationToken ct, Func<IContentHash>? newHash = null) =>
+            files.Place(pair, path, source, expected, body, hash, canRemoveFolder, ct, newHash);
+        public (long Volume, string FileId) RootIdentity(string path) => files.RootIdentity(path);
+        public Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => files.TrimBinAsync(pairRoots, clock, ct);
+        public Task RecycleStagesAsync(PairDef pair, CancellationToken ct) => files.RecycleStagesAsync(pair, ct);
+    }
+
     public static async Task Run()
     {
         var dir = Directory.CreateTempSubdirectory();
@@ -85,6 +102,20 @@ internal static class RemovalChecks
             await db.Observed.ApplyLocalAsync(pair.Id, [new("J", SyncShark.Core.LocalFeed.LocalStat.Read(Full("J")))], null, default);
             var jId = SyncShark.Core.LocalFeed.LocalStat.Read(Full("J"))!.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
             Check.Require(await actor.RemoveAsync(new("J", Side.Local, jId), true, () => true, default) == 1 && File.Exists(Full("J/new.txt")), "A reappeared folder was removed whole");
+            // An unreadable item is never counted as already removed, even where the platform's own existence probe says no.
+            Directory.CreateDirectory(Full("K")); File.WriteAllText(Full("K/a.txt"), "a");
+            foreach (var name in new[] { "K", "K/a.txt" })
+            {
+                var facts = SyncShark.Core.LocalFeed.LocalStat.Read(Full(name))!;
+                await db.Observed.ApplyLocalAsync(pair.Id, [new(name, facts)], null, default);
+                var row = db.Pairs.Find(pair.Id, PathNames.Key(name))!;
+                await db.Base.RecordAsync(pair.Id, [new(row, RecordKind.Synced, facts, new RemoteFacts(facts.IsFolder, "r-" + name, facts.IsFolder ? null : "rev", facts.IsFolder ? null : "h", facts.Size, 1), null, null, 0)], default);
+            }
+            var kId = SyncShark.Core.LocalFeed.LocalStat.Read(Full("K"))!.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Directory.Delete(Full("K"), true); // Hidden from the probe, as an inaccessible folder is on a platform without access.
+            var denied = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base, new Denied(new LocalWrites()), stub, stub, SettingsParser.Load(), new Sink(), TimeProvider.System, () => { });
+            var unread = await denied.RemoveAsync(new("K", Side.Local, kId), false, () => true, default);
+            Check.Require(unread == 2, $"An item the local files could not read was counted as removed: left {unread}");
             // Dropbox: a first page that is empty but has more entries is not empty.
             var more = new Pages(new RemotePage([], "c1", true), new RemotePage([new("/Pair/F/x", new RemoteFacts(false, "x", "r", "h", 1, 1))], "c2", false));
             var remoteActor = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base,new LocalWrites(), more, more, SettingsParser.Load(), new Sink(), TimeProvider.System, () => { });

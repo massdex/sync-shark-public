@@ -8,7 +8,9 @@ public interface ILocalObserver : IAsyncDisposable
     /// does not call for a Dropbox listing.</summary>
     bool WalksEveryStart { get; }
 
-    /// <summary>How far changes exist now; a later <see cref="CaughtUp"/> or <see cref="ReachedAsync"/> compares against it.</summary>
+    /// <summary>How far changes exist now; a later <see cref="CaughtUp"/> or <see cref="ReachedAsync"/> compares against it.
+    /// A walk takes its start here before it reads anything, so an observer without a change journal keeps every change from
+    /// this point, the walk's folders included, until <see cref="AttachAsync"/> records it.</summary>
     JournalPosition Head();
 
     /// <summary>Whether the pair's observation has recorded every change up to <paramref name="head"/>.</summary>
@@ -17,8 +19,9 @@ public interface ILocalObserver : IAsyncDisposable
     /// <summary>Completes when the pair's observation has recorded every change up to <paramref name="head"/>.</summary>
     Task ReachedAsync(string pairId, JournalPosition head);
 
-    /// <summary>Starts recording the pair's changes from <paramref name="start"/>. <paramref name="changed"/> wakes the pair;
-    /// <paramref name="repair"/> reports lost observation. The result reads whether recording stopped on a full volume.</summary>
+    /// <summary>Starts recording the pair's changes from <paramref name="start"/>, after the walk that took it has been stored, so a
+    /// change made while the walk ran is recorded over the walk's facts. <paramref name="changed"/> wakes the pair; <paramref name="repair"/>
+    /// reports lost observation, including changes after <paramref name="start"/> the observer did not keep. The result reads whether recording stopped on a full volume.</summary>
     Task<Func<bool>> AttachAsync(PairDef pair, Func<PathScope> scope, JournalPosition start, Action changed, Action repair,
         CancellationToken ct, bool owned = false, Action<string, long, bool>? reconcile = null);
 

@@ -56,6 +56,7 @@ actually landed.
 
 ### Fixed
 
+- A folder removal finished at the next start no longer counts an item it could not read, or a missing PC folder root, as already removed; the item stays and the removal reports it.
 - Sync Shark moves its own unfinished download files left by a crash to the Recycle Bin when a pair starts.
 - Text fields now use the Desktop theme for the Cut, Copy, Paste and Select all menu.
 
