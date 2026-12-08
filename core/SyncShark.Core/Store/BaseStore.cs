@@ -20,10 +20,44 @@ internal sealed class BaseStore(Db db) : IBaseStore
             // A move whose source or destination is at or under a rule is not recorded: what the Save froze keeps the state it had then.
             if (result.Other is { } to && (scope.CoversKey(Side.Remote, to.Key) || scope.CoversKey(Side.Remote, result.Read.Key))) continue;
             Record(c, pairId, result, ct);
+            if (result is { Kind: RecordKind.Synced, Other: { } moved, Read.Base.IsFolder: true }) MoveDescendants(c, pairId, result.Read, moved, scope, ct);
         }
 
         return results.Count;
     }, ct);
+    // The descendants of a moved folder follow it, except a child at or under a rule on either side (a nested rule below the moved folder
+    // included): it keeps what the Save froze.
+    private static void MoveDescendants(StoreConnection c, string p, ItemRow row, ItemRow to, PathScope scope, CancellationToken ct)
+    {
+        var localTarget = row.Remote == null;
+        var after = row.Key;
+        while (c.Rows(SqlKey.MoveDescendant, StoreConnection.Row, ("p", p), ("k", row.Key), ("after", after)).SingleOrDefault()is { } child)
+        {
+            ct.ThrowIfCancellationRequested();
+            after = child.Key;
+            var path = to.Path + child.Path[row.Path.Length..];
+            var key = PathNames.Key(path);
+            if (scope.CoversKey(Side.Remote, child.Key) || scope.CoversKey(Side.Remote, key)) continue;
+            c.Exec(SqlKey.SeedMove, ("p", p), ("k", key), ("path", path));
+            var dest = c.Find(p, key)!;
+            // Descendants have no captured snapshot: compare the source against the moved base, never a newly arrived observation.
+            var b = child.Base!;
+            var l = localTarget ? child.Local : dest.Local;
+            if (localTarget && l != null && (l.FileId != b.LocalFileId || l.IsFolder != b.IsFolder ||
+                !l.IsFolder && (l.Size != b.LocalSize || l.MtimeTicks != b.LocalMtimeTicks))) l = null;
+            var r = b.RemoteId is string rid ? new RemoteFacts(b.IsFolder, rid, b.RemoteRev, b.RemoteHash, b.RemoteSize ?? 0, b.RemoteModified ?? 0) : null;
+            var leaf = PathNames.Name(child.Path);
+            var expected = child with
+            {
+                Local = localTarget ? l : child.Local,
+                Remote = localTarget ? child.Remote : r,
+                LocalName = localTarget ? leaf : child.LocalName,
+                RemoteName = localTarget ? child.RemoteName : leaf
+            };
+            if (localTarget) Move(c, p, expected, dest with { Local = null, LocalName = null }, true, l, r, movedBase: b);
+            else Move(c, p, expected, dest, false, l, r, (dest.Remote, dest.RemoteName), b);
+        }
+    }
     // A recorded effect updates its baseline and observed sides in the same transaction.
     private static void Record(StoreConnection c, string p, Recorded a, CancellationToken ct)
     {
@@ -33,36 +67,6 @@ internal sealed class BaseStore(Db db) : IBaseStore
             var localTarget = row.Remote == null;
             PairStore.MoveExclusions(c, p, row.Path, to.Path);
             Move(c, p, row, to, localTarget, a.Local, a.Remote);
-            if (row.Base?.IsFolder == true)
-            {
-                var after = row.Key;
-                while (c.Rows(SqlKey.MoveDescendant, StoreConnection.Row, ("p", p), ("k", row.Key), ("after", after)).SingleOrDefault()is { } child)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    after = child.Key;
-                    var path = to.Path + child.Path[row.Path.Length..];
-                    var key = PathNames.Key(path);
-                    c.Exec(SqlKey.SeedMove, ("p", p), ("k", key), ("path", path));
-                    var dest = c.Find(p, key)!;
-                    // Descendants have no captured snapshot: compare the source against the moved base, never a newly arrived observation.
-                    var b = child.Base!;
-                    var l = localTarget ? child.Local : dest.Local;
-                    if (localTarget && l != null && (l.FileId != b.LocalFileId || l.IsFolder != b.IsFolder ||
-                        !l.IsFolder && (l.Size != b.LocalSize || l.MtimeTicks != b.LocalMtimeTicks))) l = null;
-                    var r = b.RemoteId is string rid ? new RemoteFacts(b.IsFolder, rid, b.RemoteRev, b.RemoteHash, b.RemoteSize ?? 0, b.RemoteModified ?? 0) : null;
-                    var leaf = PathNames.Name(child.Path);
-                    var expected = child with
-                    {
-                        Local = localTarget ? l : child.Local,
-                        Remote = localTarget ? child.Remote : r,
-                        LocalName = localTarget ? leaf : child.LocalName,
-                        RemoteName = localTarget ? child.RemoteName : leaf
-                    };
-                    if (localTarget) Move(c, p, expected, dest with { Local = null, LocalName = null }, true, l, r, movedBase: b);
-                    else Move(c, p, expected, dest, false, l, r, (dest.Remote, dest.RemoteName), b);
-                }
-            }
-
             return;
         }
 

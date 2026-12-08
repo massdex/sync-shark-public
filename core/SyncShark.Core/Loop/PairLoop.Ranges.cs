@@ -21,19 +21,23 @@ public sealed partial class PairLoop
         scope = new(current with { Rules = rules }, new DriveInfo(Path.GetPathRoot(current.LocalRoot)!).DriveType);
         Signal();
     }
-    /// <summary>Fresh caught-up check: the PC journal is read to its tail and one Dropbox continue call on the saved cursor is the
-    /// last page with nothing in the range or at any ancestor of it, the pair root included. Anything else, an unavailable probe included, is false.</summary>
-    public async Task<bool> CaughtUpAsync(string path, CancellationToken ct)
+    /// <summary>One fresh caught-up check shared by every path of a Save: the PC journal is read to its tail and one Dropbox continue call
+    /// on the saved cursor is the last page. A path is caught up when that page has nothing in it or at any ancestor of it; an entry at the
+    /// pair root or outside it, a page with more, or an unavailable probe proves none. Returns the caught-up paths.</summary>
+    public async Task<IReadOnlyList<string>> CaughtUpAsync(IReadOnlyList<string> paths, CancellationToken ct)
     {
+        if (paths.Count == 0) return [];
         try
         {
-            if (!volume.CaughtUp(current.Id, volume.Head()) || await db.Observed.RemoteCursorAsync(current.Id, ct) is not { } cursor) return false;
+            if (!volume.CaughtUp(current.Id, volume.Head()) || await db.Observed.RemoteCursorAsync(current.Id, ct) is not { } cursor) return [];
             var page = await provider().Item1.ContinueAsync(cursor, ct, retry: false);
-            var key = PathNames.Key(path); var root = PathNames.TrimDropboxRoot(current.RemoteRoot);
-            return !page.HasMore && !page.Entries.Any(e => PathNames.RelativeUnderDropboxRoot(root, e.Path) is not { } rel || rel.Length == 0 ||
-                PathNames.IsSelfOrUnderKey(PathNames.Key(rel), key) || PathNames.IsUnderKey(key, PathNames.Key(rel)));
+            var root = PathNames.TrimDropboxRoot(current.RemoteRoot);
+            var changed = page.Entries.Select(e => PathNames.RelativeUnderDropboxRoot(root, e.Path)).ToArray();
+            if (page.HasMore || changed.Any(rel => rel is not { Length: > 0 })) return [];
+            return paths.Where(path => PathNames.Key(path) is var key && !changed.Any(rel =>
+                PathNames.IsSelfOrUnderKey(PathNames.Key(rel!), key) || PathNames.IsUnderKey(key, PathNames.Key(rel!)))).ToArray();
         }
-        catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) { return false; }
+        catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) { return []; }
     }
     // A range's first-sync Repair; only a Respect deletes range with a whole-pair scope or a Since lists and stages Dropbox deleted names.
     private async Task<RepairResult> RangeRepair(string key, FirstSyncRange? first, IRemoteReader reader, bool owned, bool requested, CancellationToken ct)

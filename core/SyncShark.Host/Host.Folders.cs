@@ -14,7 +14,6 @@ public sealed partial class Host
     internal async Task<FolderStates> SaveFolders(PairDef pair, IReadOnlyList<FolderStateChange> changes, bool preview, CancellationToken ct) {
         var rows = changes.Select(c => FolderStatePlan.Parse(c, Settings)).ToArray();
         var loop = members.GetValueOrDefault(pair.Id)?.Loop;
-        var caught = new HashSet<string>(PathNames.Comparer);
         var children = new Dictionary<string, IReadOnlyList<string>>(PathNames.Comparer);
         var stored = pair.Rules.ExcludedPaths();
         foreach (var row in rows) {
@@ -26,9 +25,10 @@ public sealed partial class Host
             // An item that cannot be read refuses the Save before anything is written.
             if (row.Target == Kept.Local) await (loop ?? BindingFor(pair).Entry).MaterializeAsync(ct, row.Path);
         }
-        // Proof taken after all preparation and just before the Save hides the folder: keeps clean records at Not synced, allows a one-step removal.
-        foreach (var row in rows)
-            if (!preview && row.Target != null && !stored.Covers(PathNames.Key(row.Path)) && loop != null && await loop.CaughtUpAsync(row.Path, ct)) caught.Add(PathNames.Key(row.Path));
+        // One proof for the whole Save, taken after all preparation and just before it hides the folders: keeps clean records at Not synced,
+        // allows a one-step removal. No proof is carried across another await; a path it does not prove goes item by item.
+        var probed = rows.Where(row => !preview && row.Target != null && !stored.Covers(PathNames.Key(row.Path))).Select(row => row.Path).ToArray();
+        var caught = new HashSet<string>(loop == null ? [] : (await loop.CaughtUpAsync(probed, ct)).Select(PathNames.Key), PathNames.Comparer);
         var facts = new FolderStatePlan.Facts(caught, folder => children.GetValueOrDefault(folder) ?? []);
         var now = Settings.Clock.GetUtcNow();
         if (preview) {

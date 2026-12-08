@@ -24,6 +24,7 @@ internal static class ExclusionLoopChecks
         await ChildOfPcOnlyFolderAndBrokenSyncMark();
         await OneShotDropboxReadsFailAtOnce();
         await RemovalWithoutCurrentProofGoesItemByItem();
+        await OneProofPerSave();
         await ReplacedActionDuringScanScansAgain();
         await UnreadableItemRefusesPcOnly();
         await UnreadConflictChildStays();
@@ -222,18 +223,52 @@ internal static class ExclusionLoopChecks
     }
 
     // A removal confirmed while the folder was Not synced has no current proof of its versions: it goes item by item, so a file changed while
-    // hidden stays with the notice instead of going whole.
+    // hidden stays with the notice instead of going whole. Only a record kept at S to N is a removal target, and it is kept only when that
+    // Save's caught-up check passed; a busy PC journal can rightly fail it, so a fresh folder is used until one keeps its records.
     private static async Task RemovalWithoutCurrentProofGoesItemByItem()
     {
         await using var f = new HostContractChecks.Fixture();
         await f.Start();
-        var (pair, pc) = await Synced(f, "Proof", "V/same.txt", "V/edited.txt");
-        await Save(f, pair.Id, "V", FolderStateChange.NotSynced);
-        File.WriteAllBytes(Path.Combine(pc, "V/edited.txt"), [9, 9, 9, 9]);
-        await Save(f, pair.Id, "V", FolderStateChange.DropboxOnly);
+        string[] tries = ["V1", "V2", "V3", "V4", "V5"];
+        var (pair, pc) = await Synced(f, "Proof", [.. tries.SelectMany(t => new[] { t + "/same.txt", t + "/edited.txt" })]);
+        var v = tries[0];
+        foreach (var t in tries)
+        {
+            await Until(() => Idle(f, pair.Id), "idle before the probe");
+            await Save(f, pair.Id, v = t, FolderStateChange.NotSynced);
+            if (Row(f, pair.Id, t + "/same.txt")?.Base != null) break;
+        }
+        Check.Require(Row(f, pair.Id, v + "/same.txt")?.Base != null, "No Not synced Save kept its records: the caught-up check never passed");
+        File.WriteAllBytes(Path.Combine(pc, v, "edited.txt"), [9, 9, 9, 9]);
+        await Save(f, pair.Id, v, FolderStateChange.DropboxOnly);
         await Until(() => Pair(f, pair.Id).Rules.Removals.Count == 0, "the removal pass ends");
-        Check.Require(File.Exists(Path.Combine(pc, "V/edited.txt")) && !File.Exists(Path.Combine(pc, "V/same.txt")) && Row(f, pair.Id, "V")?.LastError == nameof(TextKey.FailRemovalLeftItems),
-            "A removal without current proof took a file changed while hidden");
+        Check.Require(File.Exists(Path.Combine(pc, v, "edited.txt")) && !File.Exists(Path.Combine(pc, v, "same.txt")) && Row(f, pair.Id, v)?.LastError == nameof(TextKey.FailRemovalLeftItems),
+            $"A removal without current proof took a file changed while hidden: edited={File.Exists(Path.Combine(pc, v, "edited.txt"))} same={File.Exists(Path.Combine(pc, v, "same.txt"))} notice={Row(f, pair.Id, v)?.LastError}");
+    }
+
+    // A two-folder Save takes one caught-up proof for both. A Dropbox edit under A, made while a later probe of the same Save waits and before
+    // the feed applies it, is never removed in one step on an earlier proof: the edited version stays and the rest of the removal finishes.
+    private static async Task OneProofPerSave()
+    {
+        GatedReader? gated = null;
+        await using var f = new HostContractChecks.Fixture(cloud => gated ??= new GatedReader(cloud));
+        await f.Start();
+        var (pair, _) = await Synced(f, "Shared", "A/known.txt", "A/same.txt", "B/b.txt");
+        await Until(() => Idle(f, pair.Id), "idle before the Save");
+        gated!.SecondProbe = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        gated.FeedHold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probes = gated.Probes;
+        RemoteFacts? edited = null;
+        var save = f.Host.SaveFolders(Pair(f, pair.Id), [new("A", FolderStateChange.PcOnly, null, null), new("B", FolderStateChange.PcOnly, null, null)], false, default);
+        await Until(() => gated.ProbeWaiting || save.IsCompleted, "the Save reaches a second probe or finishes");
+        if (gated.ProbeWaiting) { edited = f.Cloud.User.Edit("/Shared/A/known.txt", [7, 7, 7, 7]); gated.SecondProbe.SetResult(); }
+        await save;
+        await Until(() => Pair(f, pair.Id).Rules.Removals.Count == 0, "the removals finish while the feed holds the edit");
+        gated.FeedHold.SetResult();
+        Check.Require(edited == null || (await f.Cloud.ReadOneAsync("/Shared/A/known.txt", default)).Facts?.Rev == edited.Rev,
+            "A Dropbox edit made while a later probe of the same Save waited was removed on an earlier proof");
+        Check.Require(gated.Probes - probes == 1 || gated.Probes == probes && edited == null, $"One Save made {gated.Probes - probes} caught-up probes");
+        Check.Require(!await InDropbox(f, "/Shared/B") && !await InDropbox(f, "/Shared/A/same.txt"), "The authorized removal did not finish");
     }
 
     // A Save that replaces a range while its scan is running makes that scan not count: the replacement scans again.
@@ -268,12 +303,12 @@ internal static class ExclusionLoopChecks
         Check.Require(gated.Lists == once, $"A Save of another folder made a finished scan run again: {once} then {gated.Lists} listings");
     }
 
-    // Holds folder listings at a gate so a scan can be caught while it runs.
+    // Holds folder listings, a Save's second caught-up probe and the Dropbox feed at gates so each can be caught while it waits.
     private sealed class GatedReader(FakeDropbox account) : IRemoteReader
     {
-        public TaskCompletionSource? Gate;
-        public volatile bool Waiting;
-        public int Lists;
+        public TaskCompletionSource? Gate, SecondProbe, FeedHold;
+        public volatile bool Waiting, ProbeWaiting;
+        public int Lists, Probes;
         public string Provider => account.Provider;
         public (TimeSpan Offset, TimeSpan Uncertainty)? Clock => account.Clock;
         public Task<(string FolderId, string NamespaceId)> RootIdAsync(string root, CancellationToken ct) => account.RootIdAsync(root, ct);
@@ -285,19 +320,42 @@ internal static class ExclusionLoopChecks
             await foreach (var page in account.ListAsync(path, deleted, ct)) yield return page;
         }
         public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct, bool retry = true) => account.ChildrenAsync(path, ct, retry);
-        public Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true) => account.ContinueAsync(cursor, ct, retry);
-        public Task<bool> WaitForChangeAsync(string cursor, CancellationToken ct) => account.WaitForChangeAsync(cursor, ct);
+        // A one-shot continue is a Save's caught-up probe; the second one waits at its gate.
+        public async Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true)
+        {
+            if (!retry && Interlocked.Increment(ref Probes) == 2 && SecondProbe is { } gate) { ProbeWaiting = true; await gate.Task.WaitAsync(ct); }
+            return await account.ContinueAsync(cursor, ct, retry);
+        }
+        // A held feed stays caught up on what it applied and does not read the change that woke it.
+        public async Task<bool> WaitForChangeAsync(string cursor, CancellationToken ct)
+        {
+            var changed = await account.WaitForChangeAsync(cursor, ct);
+            if (FeedHold is { } hold) await hold.Task.WaitAsync(ct);
+            return changed;
+        }
         public Task<DeletionRecord?> LastDeletionAsync(string path, CancellationToken ct) => account.LastDeletionAsync(path, ct);
         public Task<Stream> DownloadAsync(string path, string rev, CancellationToken ct) => account.DownloadAsync(path, rev, ct);
         public IContentHash NewHash() => account.NewHash();
     }
 
-    // An item under a folder, or the file at the rule path itself, whose metadata cannot be read stops Only on this PC before anything changes.
+    // An item under a folder, or the file at the rule path itself, whose metadata cannot be read or reads with unknown size stops Only on this PC
+    // before anything changes.
     private static async Task UnreadableItemRefusesPcOnly()
     {
         await using var f = new HostContractChecks.Fixture();
         await f.Start();
-        var (pair, pc) = await Synced(f, "Unread", "Root.txt", "Fold/x.txt");
+        var (pair, pc) = await Synced(f, "Unread", "Root.txt", "Fold/x.txt", "Link.txt");
+        // The file at the rule path reads without error but with unknown size (-1; here a file link, which Sync Shark never reads through).
+        var linkRev = (await f.Cloud.ReadOneAsync("/Unread/Link.txt", default)).Facts!.Rev;
+        var target = Path.Combine(f.Folder.FullName, "target.txt"); File.WriteAllBytes(target, Bytes);
+        var link = Path.Combine(f.Folder.FullName, "link.txt"); File.CreateSymbolicLink(link, target);
+        File.Move(link, Path.Combine(pc, "Link.txt"), true); // One rename: the PC never shows the item as deleted.
+        Check.Require(SyncShark.Core.LocalFeed.LocalStat.Read(Path.Combine(pc, "Link.txt")) is { IsFolder: false, Size: -1 }, "The link does not read as a file of unknown size");
+        bool linkRefused;
+        try { await Save(f, pair.Id, "Link.txt", FolderStateChange.PcOnly); linkRefused = false; }
+        catch (Exception e) when (e is not OperationCanceledException) { linkRefused = true; }
+        Check.Require(linkRefused && Pair(f, pair.Id).Rules.Exclusions.Count == 0 && Pair(f, pair.Id).Rules.Removals.Count == 0 &&
+            (await f.Cloud.ReadOneAsync("/Unread/Link.txt", default)).Facts?.Rev == linkRev, "A file of unknown size at the rule path did not stop Only on this PC");
         foreach (var (rule, denied) in new[] { ("Root.txt", "Root.txt"), ("Fold", "Fold/x.txt") })
         {
             var rev = (await f.Cloud.ReadOneAsync("/Unread/" + denied, default)).Facts!.Rev;

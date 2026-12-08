@@ -145,7 +145,8 @@ internal static class ExclusionStoreChecks
         Check.Require(db.Pairs.Find("f", PathNames.Key("Q")) != null && db.Pairs.Find("f", PathNames.Key("Q/late.txt")) == null, "A scan staged before the Save merged a row below the hidden folder");
         // A folder move whose destination became a rule root records nothing: no descendant is seeded or given a baseline there.
         await db.Pairs.SetRulesAsync("f", new([], []), default);
-        foreach (var (name, local, remote) in new[] { ("A", Folder with { FileId = 41 }, CloudFolder with { Id = "a41" }), ("A/k.txt", File with { FileId = 42 }, CloudFile with { Id = "k42" }) })
+        foreach (var (name, local, remote) in new[] { ("A", Folder with { FileId = 41 }, CloudFolder with { Id = "a41" }), ("A/k.txt", File with { FileId = 42 }, CloudFile with { Id = "k42" }),
+            ("A/Sub", Folder with { FileId = 43 }, CloudFolder with { Id = "s43" }), ("A/Sub/x.txt", File with { FileId = 44 }, CloudFile with { Id = "x44" }) })
         {
             await db.Observed.ApplyLocalAsync("f", [new(name, local)], null, default);
             await db.Observed.ApplyRemoteAsync("f", [new(name, remote)], null, default);
@@ -157,5 +158,11 @@ internal static class ExclusionStoreChecks
         await db.Pairs.SetRulesAsync("f", new([new("B", Kept.Both)], []), default);
         await db.Base.RecordAsync("f", [new(folderMove.From, RecordKind.Synced, folderMove.To.Local, folderMove.From.Remote, "B", null, 0, folderMove.To)], default);
         Check.Require(db.Pairs.Find("f", PathNames.Key("B/k.txt")) == null && db.Pairs.Find("f", PathNames.Key("A/k.txt"))!.Base != null, "A folder move recorded descendants into a frozen rule root");
+        // The same move with a rule only at the nested destination B/Sub: the rest moves, the frozen descendants record nothing there.
+        await db.Pairs.SetRulesAsync("f", new([new("B/Sub", Kept.Both)], []), default);
+        await db.Base.RecordAsync("f", [new(folderMove.From, RecordKind.Synced, folderMove.To.Local, folderMove.From.Remote, "B", null, 0, folderMove.To)], default);
+        Check.Require(db.Pairs.Find("f", PathNames.Key("B/k.txt"))?.Base != null, "The nested-rule move fixture does not move the parent's other children");
+        Check.Require(db.Pairs.Find("f", PathNames.Key("B/Sub/x.txt"))?.Base == null && db.Pairs.Find("f", PathNames.Key("B/Sub"))?.Base == null,
+            "A parent folder move recorded descendants into a nested frozen rule");
     }
 }
