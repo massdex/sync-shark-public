@@ -46,9 +46,9 @@ public static class Cases
         yield return FromBase("P.DeletePc", tree, [Change(Local, Delete, Old)], gone, [Effect(Remote, DeleteRemote, Old)]);
         yield return FromBase("P.DeleteCloud", tree, [Change(Remote, Delete, Old)], gone, [Effect(Local, DeleteLocal, Old)]);
         yield return FromBase("P.RenamePc", tree, [Change(Local, Move, Old, New)], atNew, [Effect(Remote, MoveRemote, Old, New)]);
-        var renameCloud = FromBase("P.RenameCloud", tree, [Change(Remote, Move, Old, New)], atNew, [Effect(Local, MoveLocal, Old, New)]);
+        var renameCloud = FromBase("P.RenameCloud", tree, [Change(Remote, Move, Old, New)], atNew, [Effect(Local, MoveLocal, Old, New)]) with { ContinuationLatency = TimeSpan.FromMilliseconds(1) };
         yield return renameCloud;
-        yield return renameCloud with { Id = "P.RenameCloudChildrenFirst" };
+        yield return renameCloud with { Id = "P.RenameCloudChildrenFirst", ChildrenFirstTombstones = true };
         yield return FromBase("P.R2Converges", tree, [new BeforeRemoteMove(A, "old/b"), Change(Local, Move, Old, New)], atNew.Where(x => x.Path != "new/b").ToArray(), [Effect(Remote, MoveRemote, Old, New), Effect(Local, DeleteLocal, "new/b")]);
         yield return FromBase("P.DeletePcEditCloud", tree, [Put(Remote, Edit, edited), Change(Local, Delete, Old)], [Dir(Old), edited, File("keep", 9)], []);
         yield return FromBase("P.DeleteCloudEditPc", tree, [Put(Local, Edit, edited), Change(Remote, Delete, Old)], [Dir(Old), edited, File("keep", 9)], []);

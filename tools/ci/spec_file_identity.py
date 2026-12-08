@@ -38,26 +38,26 @@ def data_owner(relative):
             parts[:3] == ['core', 'SyncShark.Core', 'Store'] or parts[:2] == ['core', 'SyncShark.Import'])
 
 
-def source_files(root, source_root='src'):
-    folder_root = root / source_root
-    def walk(folder):
+def source_files(root, source_roots=('src',)):
+    def walk(folder, folder_root):
         for child in sorted(folder.iterdir(), key=lambda p: p.name + ('/' if p.is_dir() else '')):
             if child.is_symlink():
                 raise ValueError('symlink in source tree')
             if child.is_dir() and child.name not in ('bin', 'obj', '.git'):
-                if not (source_root == 'core' and folder == folder_root and child.name.endswith('.Tests')):
-                    yield from walk(child)
+                if not (folder == folder_root and folder.name == 'core' and child.name.endswith('.Tests')):
+                    yield from walk(child, folder_root)
             elif child.is_file() and child.suffix == '.cs':
                 yield child
-    if source_root == 'core' and not folder_root.exists():
-        return  # A release before the core project has no core inventory.
-    yield from walk(folder_root)
+    for folder_root in (root / name for name in source_roots):
+        # A release before a source root existed has no inventory there; the candidate check requires each root.
+        if folder_root.exists():
+            yield from walk(folder_root, folder_root)
 
 
-def write_manifest(root, path, lex, declarations, safe_key, source_root='src'):
+def write_manifest(root, path, lex, declarations, safe_key, source_roots=('src',)):
     """Fixture/one-time generation helper, deliberately not a ratchet CLI option."""
     with path.open('w', encoding='utf-8', newline='\n') as stream:
-        for file in source_files(root, source_root):
+        for file in source_files(root, source_roots):
             row = describe(file.relative_to(root).as_posix(), file.read_text(encoding='utf-8-sig'), lex, declarations)
             write_identity(stream, row, safe_key)
 
@@ -69,7 +69,7 @@ def write_identity(stream, row, safe_key):
     stream.write(json.dumps(row, ensure_ascii=True) + '\n')
 
 
-def match_paths(root, manifest, connection, lex, declarations, safe_key, source_root='src'):
+def match_paths(root, manifest, connection, lex, declarations, safe_key, source_roots=('src',)):
     for table in ('baseline_files', 'present_files'):
         connection.execute('CREATE TABLE ' + table +
                            ' (path TEXT PRIMARY KEY, types TEXT, fingerprint TEXT, features TEXT)')
@@ -79,7 +79,7 @@ def match_paths(root, manifest, connection, lex, declarations, safe_key, source_
             connection.execute('INSERT INTO baseline_files VALUES (?, ?, ?, ?)',
                                (row['path'], json.dumps(row['types']), json.dumps(row['fingerprint']),
                                 json.dumps(row['features'])))
-    for file in source_files(root, source_root):
+    for file in source_files(root, source_roots):
         row = describe(file.relative_to(root).as_posix(), file.read_text(encoding='utf-8-sig'), lex, declarations)
         connection.execute('INSERT INTO present_files VALUES (?, ?, ?, ?)',
                            (safe_key(row['path']), json.dumps([safe_key(t) for t in row['types']]),

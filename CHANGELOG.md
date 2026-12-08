@@ -85,6 +85,7 @@ actually landed.
 
 ### Internal
 
+- The Android app project is part of the locked solution build, CI runs every test project in the solution, and the spec ratchet covers Android sources from zero debt. A restore that writes a lock file now fails the build.
 - The shared convergence cases (scenarios and expected end states) live in a `net10.0` test assembly that other platforms' test projects can reference. The Windows checks run the same cases unchanged.
 
 ## 0.4.55

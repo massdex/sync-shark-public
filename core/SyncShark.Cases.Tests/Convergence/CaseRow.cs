@@ -47,5 +47,7 @@ public sealed record TrimBin(string Pair, IReadOnlyList<BinEntry> Entries, IRead
 public sealed record AddPair(string Pair, PairStart Configuration, bool Settle = false) : CaseStep(Pair, Settle);
 public sealed record RemovePair(string Pair, bool Settle = false) : CaseStep(Pair, Settle);
 public sealed record FamilyRun(RandomFamily Family, IReadOnlyList<int> Seeds);
+/// <summary>ChildrenFirstTombstones: a Dropbox folder move records its children's departures before the folder's. ContinuationLatency: Dropbox waits this long before each continue page.</summary>
 public sealed record CaseRow(string Id, WorldKind World, StartState Setup, IReadOnlyList<CaseStep> Steps,
-    IReadOnlyList<ExpectedPair> Expected, string? DroppedReason = null, bool RemovableVolumeOnly = false, FamilyRun? Random = null, int? TurnSize = null, bool CheckNotices = true);
+    IReadOnlyList<ExpectedPair> Expected, string? DroppedReason = null, bool RemovableVolumeOnly = false, FamilyRun? Random = null, int? TurnSize = null, bool CheckNotices = true,
+    bool ChildrenFirstTombstones = false, TimeSpan ContinuationLatency = default);

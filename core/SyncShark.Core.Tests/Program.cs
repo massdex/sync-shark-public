@@ -4,7 +4,7 @@ internal static class Program
 {
     public static async Task<int> Main(string[] args)
     {
-        if (args is ["--literal-sites", var root, var release, var output]) { Layout.LiteralsChecks.WriteLiteralSites(root, release, output); return 0; }
+        if (args is ["--literal-sites", var candidate, var release, var output, _, ..]) { Layout.LiteralsChecks.WriteLiteralSites(candidate, release, output, args[4..]); return 0; }
         var options = CheckArguments.Parse(args); var failed = false;
         try {
             var checks = CheckRegistry.All(options);

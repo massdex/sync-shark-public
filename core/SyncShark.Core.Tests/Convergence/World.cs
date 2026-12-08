@@ -603,8 +603,8 @@ public sealed class World(WorldKind kind, int seed)
             Directory.CreateDirectory(pc.At(root));
             var account = new FakeDropbox(clock)
             {
-                ChildrenFirstTombstones = row.Id == "P.RenameCloudChildrenFirst",
-                ContinuationLatency = row.Id is "P.RenameCloud" or "P.RenameCloudChildrenFirst" ? TimeSpan.FromMilliseconds(1) : TimeSpan.Zero,
+                ChildrenFirstTombstones = row.ChildrenFirstTombstones,
+                ContinuationLatency = row.ContinuationLatency,
                 UploadBatchMaximum = row.TurnSize ?? Routes.MaxEntries(DropboxProtocol.UploadSessionFinishBatch),
                 Clock = start.Clock
             };

@@ -188,16 +188,18 @@ public static class LiteralsChecks
         "global using System.Collections.Generic; global using System.Linq; global using System.Net.Http; " +
         "global using System.Threading; global using System.Threading.Tasks; global using SyncShark.Core.Contracts;", new CSharpParseOptions(LanguageVersion.CSharp14));
 
-    internal static void WriteLiteralSites(string candidate, string release, string output)
+    /// <summary>Writes each source root's literal sites, keyed by repository-relative path, for the candidate and release trees.</summary>
+    internal static void WriteLiteralSites(string candidate, string release, string output, IReadOnlyList<string> sourceRoots)
     {
         using var stream = new StreamWriter(output, false, new UTF8Encoding(false));
-        foreach (var (tree, root) in new[] { ("candidate", candidate), ("release", release) })
+        foreach (var (tree, repository) in new[] { ("candidate", candidate), ("release", release) })
         {
             // One compilation per tree, so a SQL destination resolves across that tree's files.
-            var files = (Directory.Exists(root) ? Files(root) : tree == "release" ? [] : throw new DirectoryNotFoundException(root)).Select(file =>
+            var files = sourceRoots.Select(name => Path.Combine(repository, name)).SelectMany(root =>
+                Directory.Exists(root) ? Files(root) : tree == "release" ? [] : throw new DirectoryNotFoundException(root)).Select(file =>
             {
                 var source = File.ReadAllText(file).Replace("\r\n", "\n").Replace('\r', '\n');
-                return (path: Path.GetRelativePath(Path.GetDirectoryName(Path.GetFullPath(root))!, file).Replace('\\', '/'), source, syntax: SiteTree(source));
+                return (path: Path.GetRelativePath(repository, file).Replace('\\', '/'), source, syntax: SiteTree(source));
             }).ToList();
             var compilation = CSharpCompilation.Create("Sites", files.Select(f => f.syntax).Append(ImplicitUsings), CoreLayoutChecks.References());
             foreach (var (path, source, syntax) in files)

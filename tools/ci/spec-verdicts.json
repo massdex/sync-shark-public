@@ -1187,6 +1187,20 @@
         "Stage(IReadOnlyList<RemoteSeen>)"
       ],
       "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Cases.Tests/Convergence/CaseGenerator.cs",
+        "long-member",
+        "SyncShark.Cases.Tests:SyncShark.Core.Tests.Convergence.CaseGenerator",
+        "static Generate(CaseRow,RandomFamily,int)"
+      ],
+      "hash": "88c5cda29fad~31919cc99f51~8ecb957c18db~3c793b64bce1~b9148ee488e9~ea9f",
+      "size": 75,
+      "members": [
+        "End(string,byte[]?,string)"
+      ],
+      "verdict": "REASON-RECORDED"
     }
   ],
   "register_reviews": []

@@ -702,10 +702,10 @@ def file_rows(path, relative, review_unit=None, permissions=None, receipts=(), r
     yield from sorted(rows.items(), key=order_key)
 
 
-def scan(root, review_unit=None, permissions=None, source_root='src'):
+def scan(root, review_unit=None, permissions=None, source_roots=('src',)):
     receipts = reviewed_findings(root)
     readers = const_readers(root)
-    for child in identity.source_files(root, source_root):
+    for child in identity.source_files(root, source_roots):
         yield from file_rows(child, child.relative_to(root).as_posix(), review_unit, permissions, receipts, readers)
 
 
@@ -773,13 +773,13 @@ def canonical_rows(rows, connection, table, renames=None):
         yield key, value, tuple(json.loads(original))
 
 
-def compare(root, baseline, permissions=None, source_root='src'):
+def compare(root, baseline, permissions=None, source_roots=('src',)):
     ledger = reviews.read_ledger(root)
     register_failures = reviews.check_register(root, ledger, lex)
     with tempfile.TemporaryDirectory(prefix='spec-ratchet-index-') as directory:
         with closing(sqlite3.connect(str(Path(directory) / 'index.sqlite'))) as connection:
             renames = identity.match_paths(root, identity_manifest(baseline), connection,
-                                           lex, type_declarations, safe_key, source_root)
+                                           lex, type_declarations, safe_key, source_roots)
             verdicts = collections.defaultdict(list)
             for row in ledger['verdicts']:
                 verdicts[canonical_key(row['key'], renames)].append(row)
@@ -787,7 +787,7 @@ def compare(root, baseline, permissions=None, source_root='src'):
             def collect(key, unit):
                 unit['identity'] = canonical_key(key, renames)
                 connection.execute('INSERT INTO review_units VALUES (?, ?)', (json.dumps(key), json.dumps(unit)))
-            current = iter(canonical_rows(scan(root, collect, permissions, source_root), connection, 'current_rows', renames))
+            current = iter(canonical_rows(scan(root, collect, permissions, source_roots), connection, 'current_rows', renames))
             old = iter(canonical_rows(baseline_rows(baseline), connection, 'old_rows'))
             return compare_rows(current, old, connection, verdicts, register_failures)
 
@@ -852,7 +852,7 @@ def compare_rows(current, old, connection, verdicts=None, register_failures=0):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source-root', choices=('src', 'core'), default='src')
+    parser.add_argument('--source-root', nargs='+', choices=trust.ACCEPTED_ROOTS, default=trust.SOURCE_ROOTS)
     parser.add_argument('--root', type=Path, default=HERE.parents[1])
     parser.add_argument('--literal-sites', type=Path, default=os.environ.get('RATCHET_LITERAL_SITES'))
     parser.add_argument('--live-tag', default=os.environ.get('RATCHET_LIVE_TAG'))
@@ -864,7 +864,7 @@ def main():
         if args.refresh_register:
             reviews.refresh_register(args.root.resolve(), args.refresh_register, lex)
             return 0
-        return trust.check(args.root.resolve(), args.live_tag, args.live_commit, types.SimpleNamespace(**globals()), args.literal_sites, args.source_root)
+        return trust.check(args.root.resolve(), args.live_tag, args.live_commit, types.SimpleNamespace(**globals()), args.literal_sites, tuple(args.source_root))
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, sqlite3.Error) as error:
         print('INCOMPLETE:', error, file=sys.stderr)
         return 2
