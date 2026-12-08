@@ -25,6 +25,8 @@ internal sealed class FolderStatePlan(PairDef pair, Func<string, ItemRow?> find,
         Kept? target = change.State switch {
             null or FolderStateChange.Synced => null, FolderStateChange.NotSynced => Kept.Both, FolderStateChange.PcOnly => Kept.Local,
             FolderStateChange.DropboxOnly => Kept.Remote, _ => throw new ArgumentException(nameof(change.State)) };
+        // No notice action keeps a folder only on this PC; refused here, before the Save's download runs ahead of the notice admission.
+        if (change.Notice != null && target == Kept.Local) throw new ArgumentException(nameof(change.State));
         var (differs, oneSide) = Choices(change.Differs, change.OneSide, settings);
         return new(path, target, synced, differs, oneSide, change.Notice, change.Outcome);
     }
@@ -63,7 +65,7 @@ internal sealed class FolderStatePlan(PairDef pair, Func<string, ItemRow?> find,
         Kept? displayed = appeared ? Kept.Both : stored;
         Kept? target = row.Synced ? null : row.Target ?? displayed;
         if (row.Notice != null && refuse?.Invoke(row, root, appeared) is {} refused)
-            return new(row.Path, Word(stored), Word(displayed), appeared, Word(target), refused, null, null, FolderStateOutcome.NotKnown, Reachable(stored, appeared), []);
+            return new(row.Path, Word(stored), Word(displayed), appeared, Word(target), refused, null, null, FolderStateOutcome.NotKnown, Reachable(stored, appeared, row.Notice != null), []);
         string outcome = FolderStateOutcome.None; var replaced = Array.Empty<string>();
         bool change = row.Target != null || row.Synced;
         // A folder inside a rule that gets its own state stores its own rule, even when it equals the inherited one.
@@ -77,13 +79,18 @@ internal sealed class FolderStatePlan(PairDef pair, Func<string, ItemRow?> find,
         }
         return new(row.Path, Word(stored), Word(displayed), appeared, Word(target), outcome, null, null,
             root == null ? FolderStateOutcome.NotKnown : stored == null ? FolderStateOutcome.Current : FolderStateOutcome.LastKnown,
-            Reachable(stored, appeared), replaced);
+            Reachable(stored, appeared, row.Notice != null), replaced);
     }
 
     // A one-side folder whose emptied side holds something again may go to either side (D* or P*); otherwise not straight across.
-    private static string[] Reachable(Kept? stored, bool appeared) => stored is null or Kept.Both || appeared
-        ? [FolderStateChange.Synced, FolderStateChange.NotSynced, FolderStateChange.PcOnly, FolderStateChange.DropboxOnly]
-        : [FolderStateChange.Synced, FolderStateChange.NotSynced, Word(stored)];
+    // A notice row offers only the notice actions' states, which never include Only on this PC.
+    private static string[] Reachable(Kept? stored, bool appeared, bool notice)
+    {
+        string[] states = stored is null or Kept.Both || appeared
+            ? [FolderStateChange.Synced, FolderStateChange.NotSynced, FolderStateChange.PcOnly, FolderStateChange.DropboxOnly]
+            : [FolderStateChange.Synced, FolderStateChange.NotSynced, Word(stored)];
+        return notice ? [.. states.Where(state => state != FolderStateChange.PcOnly)] : states;
+    }
 
     // Sync again: a one-side folder copies its kept side; a Not synced one runs a first sync with the chosen A and B.
     private string Rejoin(Row row, Exclusion own, bool appeared)

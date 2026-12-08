@@ -25,7 +25,7 @@ public sealed class FolderSave : ViewModelBase
     private SetExclusion Batch(bool preview) => new(pair,Rows.Select(r=>new FolderStateChange(r.Path,r.Outcome.Value,r.ShowChoices?r.Choices.DiffersValue:null,r.ShowChoices?r.Choices.OneSide.Value:null,
         notice,preview || notice==null ? null : previewed[r.Path])).ToArray(),preview);
     /// <summary>Why the host did not admit a notice row, or null for an outcome it plans.</summary>
-    internal static string? Refusal(string outcome) => outcome switch { NoticeActionResult.Changed => DesktopText.Get("NoticeChanged"), NoticeActionResult.OnPc => DesktopText.Get("NoticeOnPc"), _ => null };
+    internal static string? Refusal(string outcome) => outcome == NoticeActionResult.Changed ? DesktopText.Get("NoticeChanged") : outcome == NoticeActionResult.OnPc ? DesktopText.Get("NoticeOnPc") : null;
     public async Task Preview() {
         var version=++generation; Ready=false; ClearError();
         try {

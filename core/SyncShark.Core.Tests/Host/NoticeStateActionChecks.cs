@@ -64,7 +64,7 @@ internal static class NoticeStateActionChecks
         await Seed(db, c, [("x", inUse, false), ("y", inUse, false), ("z", inUse, false)]);
         async Task<ApiResult> Stale(params string[] paths) => await Save(new { id = c.Id, rows = paths.Select(p => new { path = p, state = "both", notice = inUse, outcome = FolderStateOutcome.RemovePc }) });
         var one = await Stale("x");
-        Check.Require(one.Value is NoticeActionResult { FirstNotDone: NoticeActionResult.Changed } r && r.Counts.Single().Value == 1 && db.Pairs.Find(c.Id)!.Rules.Exclusions.Count == 0,
+        Check.Require(one.Value is NoticeActionResult r && r.FirstNotDone == NoticeActionResult.Changed && r.Counts.Single().Value == 1 && db.Pairs.Find(c.Id)!.Rules.Exclusions.Count == 0,
             "A row with another planned outcome was saved");
         var three = await Stale("x", "y", "z");
         int Size(ApiResult reply) => ApiWire.Frame(PipeFrame.Result, reply).Length;
@@ -74,6 +74,12 @@ internal static class NoticeStateActionChecks
         Check.Require(tree.Value is FolderStates { Rules.Exclusions.Count: 1 }, "A tree Save without Notice did not reply its folder states with the rules");
         Check.Require((await Save(new { id = c.Id, rows = new[] { new { path = "y", state = "both", notice = inUse } } })).Status == ApiResult.Invalid,
             "A Confirm without the previewed outcome was accepted");
+
+        // Case 9: a notice row never offers or accepts Only on this PC, so a stale Confirm cannot download before its notice is checked.
+        var offered = await Preview(new { id = c.Id, rows = new[] { new { path = "z", state = "both", notice = inUse } }, preview = true });
+        Check.Require(!offered.Single().Reachable.Contains(FolderStateChange.PcOnly), "The notice row offered Only on this PC");
+        Check.Require((await Save(new { id = c.Id, rows = new[] { new { path = "z", state = "pc", notice = inUse, outcome = FolderStateOutcome.RemoveDropbox } } })).Status == ApiResult.Invalid
+            && !db.Pairs.Find(c.Id)!.Rules.Exclusions.Any(e => e.Path == "z"), "A notice Confirm of Only on this PC was accepted");
     }
 
     // Each row is observed on one side, then given its note and left waiting for observation.

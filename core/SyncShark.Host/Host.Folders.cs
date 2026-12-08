@@ -40,19 +40,20 @@ public sealed partial class Host
             return new(outcomes.Select(o => WithCounts(pair, o)).ToArray(), pair.Rules);
         }
         var (rules, result) = await Store!.Pairs.SaveRulesAsync(pair.Id, (def, find) => {
-            var admit = Admission(def);
-            if (notices) {
-                // A row whose planned outcome is no longer the previewed one is not done; the Save is planned again without it.
-                var planned = new FolderStatePlan(def, find, now).Apply(rows, facts, admit).Rows;
-                var changed = rows.Where((row, i) => planned[i].Outcome != row.Outcome).ToHashSet();
-                var admitted = admit;
-                admit = (row, item, appeared) => admitted(row, item, appeared) ?? (changed.Contains(row) ? NoticeActionResult.Changed : null);
-            }
+            var admit = notices ? Previewed(def, find, now, rows, facts) : Admission(def);
             var (next, effects, outcomes) = new FolderStatePlan(def, find, now).Apply(rows, facts, admit);
             return (next, effects, (next, outcomes));
         }, ct);
         loop?.RulesSaved(rules, rules.Removals.Where(r => caught.Contains(PathNames.Key(r.Path))));
         return new(result, rules);
+    }
+    // A notice Confirm also refuses a row whose planned outcome is no longer the previewed one; the Save is then planned without it.
+    private static Func<FolderStatePlan.Row, ItemRow?, bool, string?> Previewed(PairDef def, Func<string, ItemRow?> find, DateTimeOffset now,
+        FolderStatePlan.Row[] rows, FolderStatePlan.Facts facts) {
+        var admitted = Admission(def);
+        var planned = new FolderStatePlan(def, find, now).Apply(rows, facts, admitted).Rows;
+        var changed = rows.Where((row, i) => planned[i].Outcome != row.Outcome).ToHashSet();
+        return (row, item, appeared) => admitted(row, item, appeared) ?? (changed.Contains(row) ? NoticeActionResult.Changed : null);
     }
     // One admission rule for Preview and Confirm: the row still holds the notice it was listed with (a stored reason not hidden under a rule,
     // or a derived one the plan still reports), and Only in Dropbox writes no removal because the item has no PC side.
@@ -64,7 +65,7 @@ public sealed partial class Host
     }
     /// <summary>The Confirm reply of a notice Save: a count per outcome word and the first row not done.</summary>
     internal static NoticeActionResult NoticeResult(IReadOnlyList<FolderStateOutcome> rows) {
-        static string Word(FolderStateOutcome row) => row.Outcome is NoticeActionResult.Changed or NoticeActionResult.OnPc ? row.Outcome : NoticeActionResult.Done;
+        static string Word(FolderStateOutcome row) => row.Outcome == NoticeActionResult.Changed || row.Outcome == NoticeActionResult.OnPc ? row.Outcome : NoticeActionResult.Done;
         return new(rows.GroupBy(Word).ToDictionary(g => g.Key, g => g.LongCount()), rows.Select(Word).FirstOrDefault(word => word != NoticeActionResult.Done));
     }
     // Counts come from Sync Shark's records: the side a removal empties, the side a copy reads, otherwise the PC side.
