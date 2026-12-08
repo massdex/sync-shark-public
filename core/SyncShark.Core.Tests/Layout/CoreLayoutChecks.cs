@@ -1,0 +1,256 @@
+using System.Security.Cryptography;
+using System.Xml.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
+
+namespace SyncShark.Core.Tests.Layout;
+
+/// <summary>Checks core project references, module ownership and the frozen store schema.</summary>
+internal static class CoreLayoutChecks
+{
+    internal static CheckArguments Arguments { get; } = CheckArguments.Parse(Environment.GetCommandLineArgs()[1..]);
+
+    internal static IEnumerable<MetadataReference> References() => ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+        .Where(p => !Path.GetFileName(p).StartsWith("SyncShark", StringComparison.OrdinalIgnoreCase) && Path.GetFileName(p) != "Sync Shark.dll")
+        .Append(typeof(Microsoft.Data.Sqlite.SqliteConnection).Assembly.Location).Append(typeof(SQLitePCL.raw).Assembly.Location)
+        .Distinct(StringComparer.OrdinalIgnoreCase).Select(p => MetadataReference.CreateFromFile(p));
+
+    public static Task Run()
+    {
+        var core = Path.Combine(Arguments.Root, "core");
+        var projects = Directory.GetDirectories(core).SelectMany(dir => Directory.GetFiles(dir, "*.csproj")).ToArray();
+        var faults = new List<string>();
+        if (projects.Length == 0 || Inside(core, Path.Combine(core, "..", "outside.csproj"))) faults.Add("C1 project boundary");
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var libraries = References().ToArray();
+        foreach (var project in projects)
+        {
+            var folder = Path.GetDirectoryName(project)!;
+            var xml = XDocument.Load(project);
+            string[] Includes(string tag) => xml.Descendants(tag).Select(x => (string)x.Attribute("Include")!).ToArray();
+            var refs = Includes("ProjectReference").Select(p => Path.GetFullPath(p, folder)).ToArray();
+            foreach (var path in refs.Where(p => !Inside(core, p))) faults.Add($"C1 {project}: {path}");
+            var linked = Includes("Compile").SelectMany(pattern => LinkedSources(core, folder, pattern, faults)).ToArray();
+            if (project.EndsWith(".Tests.csproj", StringComparison.Ordinal)) continue;
+            var trees = LiteralsChecks.Files(folder).Concat(linked).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), path: f)).ToArray();
+            var imports = new[] { "System", "System.IO", "System.Collections.Generic", "System.Linq", "System.Net.Http", "System.Threading", "System.Threading.Tasks" }.Concat(Includes("Using"));
+            var usings = CSharpSyntaxTree.ParseText(string.Join("\n", imports.Select(n => $"global using {n};")));
+            var references = libraries.Concat(refs.Where(p => Inside(core, p)).Select(p => MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, AssemblyName(p) + ".dll"))));
+            var compilation = CSharpCompilation.Create(AssemblyName(project), trees.Append(usings), references,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable));
+            var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+            faults.AddRange(errors.Select(d => d.ToString()));
+            foreach (var tree in trees.Where(t => seen.Add(t.FilePath)))
+            {
+                var parts = Path.GetRelativePath(core, tree.FilePath).Replace('\\', '/').Split('/');
+                var module = parts[0] switch { "SyncShark.Core" => parts[^1] == "Repair.cs" ? "Repair" : parts[1], "SyncShark.Cli" when parts[1] == "Shared" => "Shared", _ => parts[0].Split('.')[^1] };
+                faults.AddRange(Violations(compilation.GetSemanticModel(tree), module, parts[^1]).Select(fault => $"{tree.FilePath}: {fault}"));
+            }
+            if (Path.GetFileNameWithoutExtension(project) == "SyncShark.Core") Probes(compilation, faults);
+        }
+        using var schema = typeof(Text).Assembly.GetManifestResourceStream("SyncShark.Store.schema.sql");
+        bool Matches(Stream data) => Convert.ToHexString(SHA256.HashData(data)).Equals(SchemaPin.Sha256, StringComparison.OrdinalIgnoreCase);
+        if (schema is null || !Matches(schema) || Matches(Stream.Null)) faults.Add("C7 schema changed or missing");
+        Check.Require(faults.Count == 0, string.Join(Environment.NewLine, faults));
+        return Task.CompletedTask;
+    }
+
+    private static IEnumerable<string> LinkedSources(string core, string folder, string pattern, List<string> faults)
+    {
+        const string recursive = "/**/*.cs";
+        pattern = pattern.Replace(Path.DirectorySeparatorChar, '/');
+        var glob = pattern.EndsWith(recursive, StringComparison.Ordinal);
+        var path = Path.GetFullPath(glob ? pattern[..^recursive.Length] : pattern, folder);
+        if (!Inside(core, path)) { faults.Add($"C1 linked source {pattern}"); return []; }
+        return glob ? LiteralsChecks.Files(path) : [path];
+    }
+
+    private static string AssemblyName(string project) => XDocument.Load(project).Descendants("AssemblyName").Select(x => x.Value).FirstOrDefault() ?? Path.GetFileNameWithoutExtension(project);
+    private static bool Inside(string root, string path) => !Path.IsPathRooted(Path.GetRelativePath(root, path)) && Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar)[0] != "..";
+
+    private static string Module(INamedTypeSymbol type) => type.ContainingNamespace.ToDisplayString() switch
+    {
+        "SyncShark.Core.Loop" when type.Name is "Repair" or "RepairResult" => "Repair",
+        "SyncShark.Cli.Shared" or "SyncShark.Cli.Shared.Api" => "Shared",
+        var ns when ns.StartsWith("SyncShark.", StringComparison.Ordinal) => ns.Split('.')[^1],
+        _ => ""
+    };
+
+    private static IEnumerable<string> Violations(SemanticModel model, string module, string file)
+    {
+        foreach (var node in model.SyntaxTree.GetRoot().DescendantNodes())
+        {
+            if (node is MethodDeclarationSyntax decl && model.GetDeclaredSymbol(decl) is IMethodSymbol method && method.GetDllImportData() is {} import &&
+                (module == "Contracts" || (IsCloudImport(method, import) && !(module == "LocalFeed" && file == "CloudFiles.cs" && method.ContainingType.Name == "CloudFiles" && CloudEntry(Entry(method, import)) != "")) || WriteEntry(Entry(method, import)) && (module != "Act" || file != "NativeWrites.cs"))) yield return "C3 native declaration";
+            if (node is InvocationExpressionSyntax call && model.GetOperation(call) is IInvocationOperation invoke && !SafeNative(model, invoke, file)) yield return "C3 native arguments";
+            if (node is not (SimpleNameSyntax or BaseObjectCreationExpressionSyntax)) continue;
+            var symbol = model.GetSymbolInfo(node).Symbol;
+            if (symbol is null) continue;
+            var ns = (symbol as INamespaceSymbol ?? symbol.ContainingNamespace)?.ToDisplayString() ?? "";
+            if (ns == "Massdex" || ns.StartsWith("Massdex.", StringComparison.Ordinal)) yield return "C1 old namespace";
+            if (ns == "Microsoft.Data.Sqlite" && module is not ("Store" or "Import")) yield return "C3 SQLite outside Store/Import";
+            var type = symbol as INamedTypeSymbol ?? (symbol is IMethodSymbol or IPropertySymbol or IFieldSymbol or IEventSymbol ? symbol.ContainingType : null);
+            if (type is null) continue;
+            var target = Module(type); var name = symbol.Name; var member = symbol is not INamedTypeSymbol;
+            // Inactive until the Windows SDK target supplies the WinRT symbols to this compilation.
+            if (type.Name == "StorageProviderSyncRootManager" && ns == "Windows.Storage.Provider" && member && !(module == "LocalFeed" && file == "CloudFiles.cs")) yield return "C3 sync root declaration owner";
+            if (target == "LocalFeed" && type.Name == "CloudFiles" && member && module == "LocalFeed" && file != "CloudFiles.cs" && !CloudAccess(module, name)) yield return $"C3 {module} -> CloudFiles.{name}";
+            var mayWrite = module == "Act" || module == "Dropbox" && file is "Connections.cs" or "CredentialStore.cs" || module == "Shared" && file == "LogFiles.cs" || module == "Host" && file == "ImportStep.cs";
+            if (!mayWrite && symbol is IPropertySymbol { SetMethod: not null } && type.ContainingNamespace.ToDisplayString() == "System.IO" && type.Name is "FileSystemInfo" or "FileInfo" or "DirectoryInfo" && node.Ancestors().OfType<AssignmentExpressionSyntax>().Any(assign => assign.Left == node || assign.Left is MemberAccessExpressionSyntax access && access.Name == node)) yield return $"C3 file property {name}";
+            if (symbol is IMethodSymbol m)
+            {
+                if ((type.Name is "Decider" or "Actor") && target != module && module != "Loop") yield return "C2 entry point";
+                if (type.Name == "RecycleBin" && name == "TrimAsync" && module != "Host") yield return "C2 recycle trim";
+                if (type.Name == "IRemoteWriter" && module != "Act") yield return "C3 remote write";
+                if (type.Name == "IBaseStore" && module != "Act" && !(module == "Import" && name == "ImportAsync")) yield return "C4 base write";
+                if (!mayWrite && FileWrite(model, node, m) && !(module == "Host" && file == "Host.cs" &&
+                    node.Parent?.Parent is InvocationExpressionSyntax callSite && callSite.IsEquivalentTo(SyntaxFactory.ParseExpression("Directory.CreateDirectory(Path.GetDirectoryName(database)!)")))) yield return $"C3 file write {m}";
+            }
+            if (module is "LocalFeed" or "RemoteFeed" or "Repair" && member && (target is "Decide" or "Act" || type.Name is "IBaseStore" or "IRemoteWriter" or "IPairStore" || type.Name == "IObservedStore" && !Observed(module, name))) yield return $"C5 observer -> {name}";
+            if (target == "Contracts" && type.Name == "IRemoteReader" && member && !Reader(module, name)) yield return $"C6 reader -> {name}";
+            if (target != "" && module != target && !Allowed(module, target, type.Name, name, member, file, node)) yield return $"C6 {module} -> {type.Name}.{name}";
+        }
+    }
+
+    private static bool Reader(string module, string name) => module switch
+    {
+        "Act" => name is "ReadOneAsync" or "Clock" or "DownloadAsync" or "LastDeletionAsync" or "NewHash", "Repair" => name is "ListAsync" or "ReadOneAsync" or "RootIdAsync", "Host" => name is "RootIdAsync" or "ChildrenAsync",
+        "RemoteFeed" => name is "RootIdAsync" or "ContinueAsync" or "WaitForChangeAsync", "Loop" => name is "Clock" or "RootIdAsync", _ => module is "Dropbox" or "Contracts"
+    };
+    private static bool Observed(string module, string name) => name switch
+    {
+        "ApplyRemoteAsync" => module == "RemoteFeed", "ApplyLocalAsync" => module == "LocalFeed",
+        "ForgetLocalCursorAsync" or "PinnedAncestorAsync" => module == "Loop", "OnlineOnlyListAsync" => module == "Host",
+        "OpenRepairAsync" => module == "Repair", "TakeDueAsync" => module == "Loop", _ => true
+    };
+
+    private static bool Allowed(string from, string to, string type, string name, bool member, string file, SyntaxNode? site = null)
+    {
+        if (to == "Contracts") return true;
+        if (to == "LocalFeed" && type == "ReadOplock")
+        {
+            // Act receives the native proof; only the source factory and stream may finish it.
+            if (from != "Act" || site?.FirstAncestorOrSelf<TypeDeclarationSyntax>()?.Identifier.ValueText + ".cs" != file) return false;
+            var owner = site?.FirstAncestorOrSelf<MemberDeclarationSyntax>();
+            return (file, owner) switch {
+                ("LocalReadStream.cs", FieldDeclarationSyntax or ConstructorDeclarationSyntax) => !member,
+                ("LocalReadStream.cs", MethodDeclarationSyntax m) => (m.Identifier.ValueText, name) is ("Checked", "Verify") or ("Dispose" or "DisposeAsync", "Dispose"),
+                ("LocalWrites.cs", MethodDeclarationSyntax m) when m.Identifier.ValueText == "Source" => member ? name is "Verify" or "Dispose" : site is IdentifierNameSyntax { IsVar: true },
+                _ => false };
+        }
+        if (to == "LocalFeed" && type == "CloudFiles") return (from is "Host" or "Loop" or "Repair" or "Act") && (!member || CloudAccess(from, name));
+        if (from == "Host" && file == "Render.cs" && to == "LocalFeed" && type == "LocalStat") return !member || name == "Read";
+        if (to == "Store" && type == "IObservedStore") return (from is "Act" or "Loop" or "Repair" or "LocalFeed" or "RemoteFeed") && (!member || Observed(from, name)) || from == "Host" && (!member || file is ("Render.cs" or "HostApi.Pages.cs") && name is "SubtreeAsync" or "OnlineOnlyListAsync");
+        return from switch
+        {
+            "Act" => to == "Store" && type is "IBaseStore" or "Recorded" or "RecordKind" || to == "LocalFeed" && type is "LocalStat" or "LocalWalk" or "WalkBatch" or "LocalNative" or "HeldInfo" or "LocalErrors" or "ChangedUnderneathException" || to == "LocalFeed" && (type == "DriveIdentity" && (!member || name == "ToExtendedWindowsPath") || file == "LocalWrites.cs" && (type, name) is ("DriveIdentity", "Open") or ("DirectoryIdentity", "FileId")),
+            "Repair" => to == "Store" && type == "IRepairSession" || to == "LocalFeed" && (type is "LocalWalk" or "WalkBatch" or "LocalStat" || type == "VolumeFeed" && (!member || name == "Head")),
+            "Loop" => to is "Repair" or "RemoteFeed" || to == "Decide" && type is "Decider" or "DecideInput" || to == "Act" && type == "Actor" || to == "LocalFeed" && (type == "VolumeFeed" && (!member || name is "AttachAsync" or "Detach" or "CaughtUp" or "Head" or "ReachedAsync") || type is "DriveIdentity" or "DirectoryIdentity" || type == "LocalErrors" && (!member || name == "RootReadCause")) || to == "Store" && (type is "Db" or "IPairStore" or "DueBatch" or "MoveMatch" or "DirtyKey" or "RecordKind" || type == "IBaseStore" && !member),
+            "Import" => to == "Store" && (type == "IBaseStore" && (!member || name == "ImportAsync") || type == "SqlKey" || type == "Sql" && (!member || name == "Get")),
+            "Host" => to is "Dropbox" or "Import" or "Shared" || to == "Loop" && type is "PairLoop" or "PairStatus" or "PairPhase" || to == "Act" && (type == "LocalWrites" && file == "Host.cs" && (!member || name == "DiscardStages") || type == "RecycleBin" && (!member || name == "TrimAsync") || type == "RecycleRefusal" && (!member || (file, name) is ("Commands.cs", "Delete") or ("Render.cs", "BoundHash") or ("HostApi.Pages.cs", "BoundHash"))) || to == "LocalFeed" && (type == "VolumeFeed" || type == "DriveIdentity" && (!member || name == "Read") || type == "DirectoryIdentity" && (!member || name is "FileIdHigh" or "FileId" or "VolumeSerialNumber")) || to == "Store" && (type == "Db" && (!member || name is "OpenAsync" or "DisposeAsync" or "Base" or "Pairs" or "Observed") || type is "IPairStore" or "Notice"),
+            "Cli" => to == "Shared", _ => false
+        };
+    }
+
+    private static bool FileWrite(SemanticModel model, SyntaxNode node, IMethodSymbol m)
+    {
+        if (m.ContainingNamespace.ToDisplayString() != "System.IO") return false;
+        var type = m.ContainingType.Name;
+        if (type == "StreamWriter" && m.MethodKind == MethodKind.Constructor) return m.Parameters.FirstOrDefault()?.Type.SpecialType == SpecialType.System_String;
+        if (type is "FileSystemInfo" or "DirectoryInfo" or "FileInfo" && m.Name != "Open")
+            return m.Name is "Delete" or "MoveTo" or "CopyTo" or "Replace" or "Create" or "CreateSubdirectory" or "CreateText" or "OpenWrite" or "AppendText" or "Encrypt" or "Decrypt" or "CreateAsSymbolicLink";
+        if (type is "Directory" or "File" && (m.Name.StartsWith("Set", StringComparison.Ordinal) || m.Name.StartsWith("WriteAll", StringComparison.Ordinal) || m.Name.StartsWith("Append", StringComparison.Ordinal) || m.Name is "Move" or "Delete" or "Create" or "CreateText" or "CreateDirectory" or "Copy" or "Replace" or "OpenWrite" or "CreateSymbolicLink")) return true;
+        if (!(type is "File" or "FileInfo" && m.Name is "Open" or "OpenHandle" || type == "FileStream" && m.MethodKind == MethodKind.Constructor)) return false;
+        var args = node is BaseObjectCreationExpressionSyntax ? (model.GetOperation(node) as IObjectCreationOperation)?.Arguments : (node.FirstAncestorOrSelf<InvocationExpressionSyntax>() is {} call ? (model.GetOperation(call) as IInvocationOperation)?.Arguments : null);
+        return args?.Any(a => a.Parameter?.Type.Name == "FileAccess" && a.Value.ConstantValue is { HasValue: true, Value: (int)FileAccess.Read }) != true;
+    }
+
+    private static string Entry(IMethodSymbol m, DllImportData data) => data.EntryPointName ?? m.Name;
+    // Native entry names are also the edge vocabulary; Binding is the typed root-info read.
+    private static string CloudEntry(string name) => name switch
+    {
+        "Register" or "Unregister" or "CfConnectSyncRoot" or "CfDisconnectSyncRoot" => "Host",
+        "CfCreatePlaceholders" or "CfConvertToPlaceholder" or "CfUpdatePlaceholder" or "CfSetPinState" or "CfSetInSyncState" or "CfHydratePlaceholder" or "CfExecute" or "CfReportProviderProgress" => "Act",
+        "CfGetSyncRootInfoByPath" or "Binding" => "Binding", "CfGetPlaceholderInfo" or "CfGetPlaceholderStateFromAttributeTag" or "IsInSync" => "Info", _ => ""
+    };
+    private static bool IsCloudImport(IMethodSymbol method, DllImportData data) =>
+        string.Equals(Path.GetFileNameWithoutExtension(data.ModuleName), "cldapi", StringComparison.OrdinalIgnoreCase) || Entry(method, data).StartsWith("Cf", StringComparison.Ordinal);
+    private static bool CloudAccess(string module, string name) => CloudEntry(name) switch
+    {
+        "Binding" => module is "Loop" or "Repair" or "LocalFeed" or "Host",
+        "Info" => module is "LocalFeed" or "Act", "Host" => module == "Host", "Act" => module == "Act",
+        _ => (module is "Act" or "LocalFeed") && (name is "TryParseIdentity" or "FormatIdentity")
+    };
+    private static bool WriteEntry(string name) => name is "SetFileInformationByHandle" or "NtSetInformationFile" or "CreateDirectoryW" or "MoveFileExW" or "DeleteFileW" or "RemoveDirectoryW" or "WriteFile" or "SetFileTime";
+
+    private static bool SafeNative(SemanticModel model, IInvocationOperation call, string file)
+    {
+        var m = call.TargetMethod; var data = m.GetDllImportData();
+        var name = data is null ? m.ContainingType.Name + "." + m.Name : Entry(m, data);
+        if (file == "NativeWrites.cs" && m.ContainingType.Name == "NativeWrites") return true;
+        bool At(int index, Func<uint, bool> accepts) => call.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == index) is {} arg && Leaves(arg.Value, accepts, new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default));
+        bool Leaves(IOperation value, Func<uint, bool> accepts, HashSet<ILocalSymbol> visited)
+        {
+            if (value.ConstantValue is { HasValue: true, Value: {} v }) return accepts(unchecked((uint)Convert.ToInt64(v)));
+            if (value is IConversionOperation conv) return Leaves(conv.Operand, accepts, visited);
+            if (value is IConditionalOperation cond && cond.WhenFalse is {} other) return Leaves(cond.WhenTrue, accepts, visited) && Leaves(other, accepts, visited);
+            if (value is IBinaryOperation { OperatorKind: BinaryOperatorKind.Or } op) return Leaves(op.LeftOperand, accepts, visited) && Leaves(op.RightOperand, accepts, visited);
+            if (value is IParameterReferenceOperation par) return par.Parameter.ContainingSymbol is IMethodSymbol owner && (owner.ContainingType.Name, owner.Name, par.Parameter.Ordinal) is ("JournalDevice", "TryDeviceIoControlPage", 1) or ("LocalNative", "Open", 1);
+            if (value is ILocalReferenceOperation local && visited.Add(local.Local) && local.Local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is VariableDeclaratorSyntax { Initializer.Value: {} init } && model.GetOperation(init) is {} initial)
+            {
+                var ok = Leaves(initial, accepts, visited); visited.Remove(local.Local); return ok;
+            }
+            return false;
+        }
+        bool Access(uint n) => (n & ~0x801000A1u) == 0;
+        bool Control(uint n) => n is 0x000900f4 or 0x000900bb or 0x000903ab ||
+            n == 0x00090240 && file == "ReadOplock.cs" && m.Name == "DeviceIoControlOverlapped" && m.ContainingType.ToDisplayString() == "SyncShark.Core.LocalFeed.LocalNative" &&
+            model.GetEnclosingSymbol(call.Syntax.SpanStart) is IMethodSymbol { MethodKind: MethodKind.Constructor } owner && owner.ContainingType.ToDisplayString() == "SyncShark.Core.LocalFeed.ReadOplock";
+        return name switch
+        {
+            "CreateFile" or "CreateFileW" => At(1, Access) && At(4, n => n == 3) && At(5, n => (n & 0x04000000) == 0),
+            "NtOpenFile" => At(1, Access) && At(5, n => (n & 0x1000) == 0),
+            "OpenFileById" => At(2, Access) && At(5, n => (n & 0x04000000) == 0),
+            "LocalNative.Open" => At(1, Access), "DeviceIoControl" or "JournalDevice.TryDeviceIoControlPage" => At(1, Control), _ => true
+        };
+    }
+
+    private static void Probes(CSharpCompilation compilation, List<string> faults)
+    {
+        (string Rule, string Module, string File, string Source)[] cases = [
+            ("C1", "Contracts", "Namespace.cs", "namespace Massdex.Probe { class A {} } class P { Massdex.Probe.A? field; }"),
+            ("C2", "Repair", "DecideCall.cs", "class P { void M() => SyncShark.Core.Decide.Decider.For(null!); }"),
+            ("C3", "LocalFeed", "DeleteFile.cs", "class P { void M() => System.IO.File.Delete(string.Empty); }"),
+            ("C3", "LocalFeed", "DeleteInfo.cs", "class P { void M(System.IO.FileInfo info) => info.Delete(); }"),
+            ("C3", "LocalFeed", "Attributes.cs", "class P { void M() => System.IO.File.SetAttributes(string.Empty, default); }"),
+            ("C3", "LocalFeed", "Writer.cs", "class P { object M() => new System.IO.StreamWriter(string.Empty); }"),
+            ("C3", "LocalFeed", "Handle.cs", "class P { object M() => System.IO.File.OpenHandle(string.Empty, System.IO.FileMode.Open, System.IO.FileAccess.Write); }"),
+            ("C3", "LocalFeed", "NativeOpen.cs", "class P { void M() => SyncShark.Core.LocalFeed.LocalNative.Open(string.Empty, 0x00010000, default); }"),
+            ("C3", "LocalFeed", "NativeWrite.cs", "class P { [System.Runtime.InteropServices.DllImport(\"probe\", EntryPoint=\"SetFileInformationByHandle\")] static extern void Probe(); }"),
+            ("C3", "LocalFeed", "DeviceControl.cs", "class P { void M() => SyncShark.Core.LocalFeed.JournalDevice.TryDeviceIoControlPage(null!,0x000900ef,[],[],out _,out _,default); }"),
+            ("C3 native arguments", "LocalFeed", "ReadOplock.cs", "class P { void M() => SyncShark.Core.LocalFeed.LocalNative.DeviceIoControlOverlapped(null!,0x00090240,0,0,0,0,out _,0); }"),
+            ("C6 Act -> ReadOplock..ctor", "Act", "LocalReadStream.cs", "class LocalReadStream { object Checked() => new SyncShark.Core.LocalFeed.ReadOplock(null!,null!); }"),
+            ("C6 Act -> ReadOplock.Verify", "Act", "Other.cs", "class Other { void M(SyncShark.Core.LocalFeed.ReadOplock proof) => proof.Verify(); }"),
+            ("C3", "Host", "HostPin.cs", "class P { [System.Runtime.InteropServices.DllImport(\"cldapi.dll\", EntryPoint=\"CfSetPinState\")] static extern int Pin(); }"),
+            ("C3 native declaration", "LocalFeed", "CloudFiles.cs", "class CloudFiles { [System.Runtime.InteropServices.DllImport(\"cldapi.dll\")] static extern int CfRevertPlaceholder(); }"),
+            ("C3 LocalFeed -> CloudFiles.CfSetPinState", "LocalFeed", "Placeholders.cs", "namespace SyncShark.Probe.LocalFeed { static class CloudFiles { internal static void CfSetPinState() {} } class P { void M() => CloudFiles.CfSetPinState(); } }"),
+            ("C4", "LocalFeed", "BaseWrite.cs", "class P { void M(SyncShark.Core.Store.IBaseStore db) => db.RecordAsync(string.Empty,[],default); }"),
+            ("C5", "RemoteFeed", "Due.cs", "class P { void M(SyncShark.Core.Store.IObservedStore db) => db.TakeDueAsync(string.Empty,0,1,default); }"),
+            ("C6", "Decide", "FeedType.cs", "class P { object M() => typeof(SyncShark.Core.LocalFeed.VolumeFeed); }")];
+        if (!CloudAccess("Act", "CfExecute") || CloudAccess("Host", "CfExecute") || CloudAccess("LocalFeed", "CfHydratePlaceholder") ||
+            !CloudAccess("Host", "Register") || CloudAccess("Act", "Register") || !CloudAccess("Loop", "Binding") || !CloudAccess("Repair", "Binding") ||
+            !Reader("Act", "ReadOneAsync") || Reader("Host", "ReadOneAsync") || !Reader("Host", "ChildrenAsync") || !Observed("Loop", "ForgetLocalCursorAsync") || Observed("Repair", "PinnedAncestorAsync") ||
+            !Allowed("Host", "Store", "IObservedStore", "OnlineOnlyListAsync", true, "Render.cs") || Observed("LocalFeed", "OnlineOnlyListAsync") ||
+            Allowed("Host", "LocalFeed", "LocalWalk", "WalkAsync", true, "Render.cs") || !Allowed("Host", "LocalFeed", "LocalStat", "Read", true, "Render.cs") ||
+            Allowed("Host", "LocalFeed", "LocalStat", "Write", true, "Render.cs")) faults.Add("Online-only module boundaries");
+        foreach (var (rule, module, file, code) in cases)
+        {
+            var tree = CSharpSyntaxTree.ParseText(code, path: file); var model = compilation.AddSyntaxTrees(tree).GetSemanticModel(tree);
+            if (model.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error)) faults.Add($"Invalid {rule} fixture: {code}");
+            if (!Violations(model, module, file).Any(f => f.StartsWith(rule, StringComparison.Ordinal))) faults.Add($"Undetected {rule} fixture: {code}");
+        }
+    }
+}
