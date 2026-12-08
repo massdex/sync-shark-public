@@ -183,6 +183,7 @@ internal static class ExclusionStoreChecks
         await foreach (var n in db.Pairs.NoticesAsync("s", default)) notices.Add(n);
         Check.Require(db.Pairs.Find("s", key)!.LastError == null && !notices.Any(n => n.Path == "X.txt"), "A Save kept the old notice on the rule's root");
         await db.Base.RecordAsync("s", [new(inFlight, RecordKind.Failed, null, null, null, nameof(TextKey.FailLocalInUse), long.MaxValue)], default);
+        Check.Require(db.Pairs.Find("s", key)!.LastError == null, "A failure recorded after the Save wrote a note on the rule's root");
         await db.Base.RecordAsync("s", [new(inFlight, RecordKind.Synced, inFlight.Local, inFlight.Remote, null, nameof(TextKey.InfoNewestPcWon), 0)], default);
         Check.Require(db.Pairs.Find("s", key)!.LastError == null, "A result recorded after the Save wrote a note on the rule's root");
         await Save(r => r with { Removals = [new("X.txt", Side.Local, "6")] });
