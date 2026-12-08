@@ -1,0 +1,27 @@
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:h="clr-namespace:Massdex.SyncShark.Desktop.Views.Shared" xmlns:n="clr-namespace:Massdex.SyncShark.Desktop.ViewModels.Notices" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:text="clr-namespace:Massdex.SyncShark.Desktop.Text" x:Class="Massdex.SyncShark.Desktop.Views.Notices.NoticesView">
+  <DockPanel Margin="20">
+    <h:PageHeader DockPanel.Dock="Top" Title="{text:Text Key=NoticesPage}" Margin="0,0,0,12" SearchLabel="{text:Text Key=NoticeSearch}" FilterTemplate="{StaticResource NoticeFilter}" FilterActive="{Binding FilterActive}" StatusText="{Binding HeaderStatus}"/>
+    <ContentControl DockPanel.Dock="Top" Content="{Binding ReadError}" Tag="{Binding RefreshRead}" Style="{StaticResource ReadFailureHost}"/>
+    <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Bottom">
+          <TextBlock Style="{StaticResource ErrorText}" Text="{Binding ErrorMessage}" Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+          <TextBlock TextWrapping="Wrap" Text="{Binding Output}" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+        <ListBox x:Name="NoticeList" Style="{StaticResource ActivityRows}" ItemsSource="{Binding ActivityRows}" SelectedItem="{Binding SelectedRow}" IsSynchronizedWithCurrentItem="False" AutomationProperties.HelpText="{text:Text Key=EmptyNotices}" Tag="{Binding Reading}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
+          <ListBox.Resources>
+            <DataTemplate DataType="{x:Type n:NoticeRow}"><ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ActivityRow}"/></DataTemplate>
+            <DataTemplate DataType="{x:Type n:NoticeGroup}">
+              <StackPanel Margin="8,6">
+                <DockPanel><ToggleButton Style="{StaticResource IconButton}" DockPanel.Dock="Left" ToolTip="{Binding Title}" IsChecked="{Binding Expanded,Mode=OneWay}" Command="{Binding Actions.ToggleGroup}" CommandParameter="{Binding}"><g:CommandGlyph><g:CommandGlyph.Style><Style TargetType="g:CommandGlyph"><Setter Property="IconName" Value="right"/><Style.Triggers><DataTrigger Binding="{Binding Expanded}" Value="True"><Setter Property="IconName" Value="down"/></DataTrigger></Style.Triggers></Style></g:CommandGlyph.Style></g:CommandGlyph></ToggleButton>
+                  <StackPanel><TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold"/><TextBlock Text="{Binding Subtitle}" TextWrapping="Wrap"/></StackPanel></DockPanel>
+                <WrapPanel><Button Style="{StaticResource LinkButton}" Content="{text:Text Key=NoticeRetryAll}" Command="{Binding Actions.Retry}" CommandParameter="{Binding}"/><Button Style="{StaticResource LinkButton}" Margin="8,0,0,0" Content="{text:Text Key=NoticeIgnoreAll}" Command="{Binding Actions.Ignore}" CommandParameter="{Binding}"/></WrapPanel>
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.Resources>
+        </ListBox>
+      </DockPanel>
+      <ContentControl x:Name="Panel" Grid.Column="1" Style="{StaticResource DetailHost}"/>
+    </Grid>
+  </DockPanel>
+</UserControl>
