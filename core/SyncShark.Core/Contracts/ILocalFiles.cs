@@ -1,0 +1,48 @@
+namespace SyncShark.Core.Contracts;
+
+/// <summary>The device's local files as the engine reads and changes them. Paths are relative to the pair root.
+/// Every effect holds only while the facts its decision read still hold; otherwise it throws
+/// <see cref="ChangedUnderneathException"/> and changes nothing. A full volume surfaces as <see cref="InsufficientSpaceException"/>.</summary>
+public interface ILocalFiles
+{
+    /// <summary>Refuses a name this device cannot store with <see cref="ItemFailedException"/> (FailNameForbidden).</summary>
+    void CheckName(string path);
+
+    /// <summary>The stored form of a relative path this device reports, by this device's name rules; throws <see cref="ArgumentException"/>
+    /// for a name they refuse. Every rule still refuses what <see cref="PathNames.NormalizeInventoryPath"/> refuses.</summary>
+    string LocalPath(string path);
+
+    /// <summary>The current facts of the item, or null when it is absent.</summary>
+    LocalFacts? Read(PairDef pair, string path);
+
+    /// <summary>Whether a complete read of the folder finds any entry. When <paramref name="unchanged"/> is given, the folder must still have those facts.</summary>
+    bool HasEntries(PairDef pair, string path, LocalFacts? unchanged = null);
+
+    /// <summary>Opens the file for upload or hashing while it matches <paramref name="expected"/>; the stream's end check refuses a later change.</summary>
+    LocalReadStream Source(PairDef pair, string path, LocalFacts? expected);
+
+    /// <summary>Returns the folder that matches <paramref name="expected"/>, or creates it, with its parents, when <paramref name="expected"/> is null and the name is free.</summary>
+    LocalFacts Folder(PairDef pair, string path, LocalFacts? expected);
+
+    /// <summary>Renames the item that matches <paramref name="expected"/> to a free name, or changes only its letter case.</summary>
+    LocalFacts Move(PairDef pair, string from, string to, LocalFacts? expected, bool caseOnly);
+
+    /// <summary>Moves the item that matches <paramref name="expected"/> into the bin. Throws <see cref="ItemFailedException"/> (RecycleFailed) and keeps
+    /// the item when its bytes cannot be kept there; <paramref name="newHash"/> lets a refusal name the refused content.</summary>
+    Task Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null);
+
+    /// <summary>Writes the verified body to a download stage, then installs it at the path: over the file that still matches
+    /// <paramref name="expected"/> after recycling it, over a folder only when <paramref name="canRemoveFolder"/> removed it, or into a free name.
+    /// An occupied or changed target keeps the target and discards the stage.</summary>
+    Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body,
+        IContentHash hash, Func<Task<bool>> canRemoveFolder, CancellationToken ct, Func<IContentHash>? newHash = null);
+
+    /// <summary>The local root's identity as stored in <see cref="RootIds"/>: its volume and the folder's file id.</summary>
+    (long Volume, string FileId) RootIdentity(string path);
+
+    /// <summary>Removes bin entries older than the retention for the volumes holding these pair roots.</summary>
+    Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct);
+
+    /// <summary>Recycles this pair's abandoned download stages where the platform can prove no writer holds them; otherwise leaves them.</summary>
+    Task RecycleStagesAsync(PairDef pair, CancellationToken ct);
+}
