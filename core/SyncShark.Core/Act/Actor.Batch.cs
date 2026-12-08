@@ -72,7 +72,7 @@ public sealed partial class Actor
             foreach(var s in group)
             {
                 // Keep holds its file while it transfers, so the downloads already started finish first and a full disk they find stops it.
-                if(placements is {Count:>0} && LocalFacts.IsPointer(s.Row.Local)) await Task.WhenAll(placements);
+                if(placements is {Count:>0} && LocalFacts.IsPointer(s.Row.Local)) await Drain(placements);
                 if(failed==null && spaceExhausted.IsCancellationRequested) break;
                 ct.ThrowIfCancellationRequested(); var path=s.Target ?? s.Row.Path; var folder=s.Row.Local?.IsFolder ?? s.Row.Remote?.IsFolder ?? false;
                 Recorded? completed=null;
@@ -92,7 +92,7 @@ public sealed partial class Actor
                 if(completed!=null) results.Add(Report(s,side,completed));
             }
         }
-        finally { if(placements!=null) results.AddRange((await Task.WhenAll(placements)).OfType<Recorded>()); }
+        finally { if(placements!=null) await Drain(placements); }
         if(!stopped) {
             if(op is Op.CreateRemoteFolder or Op.Upload) await EnsureParents(remote,results,failed!,ensured!,ct);
             await RemoteBatch(remote,results,ct,ownedRoot);
@@ -103,13 +103,16 @@ public sealed partial class Actor
             if(slot.Phase is {Kind:PairActivityKind.Apply} plan) slot.Phase=plan with {ProcessedChanges=plan.ProcessedChanges+results.Count};
         return (held,stopped);
 
+        // Joins the started downloads once: their results go to the group record and the list is emptied.
+        async Task Drain(List<Task<Recorded?>> started) { results.AddRange((await Task.WhenAll(started)).OfType<Recorded>()); started.Clear(); }
         // An unconfirmed folder (absent, or an ancestor missing) takes the one-at-a-time path, which creates it or reports why not.
         bool InFolder(string path)
         {
             var parent=PathNames.Parent(path);
             if(parent.Length==0 || folders.Contains(parent)) return true;
             try { return files.Read(pair,parent) is {IsFolder:true} && folders.Add(parent); }
-            catch(Exception) when(!ct.IsCancellationRequested) { return false; }
+            catch(Exception e) when(e is ChangedUnderneathException or UnauthorizedAccessException ||
+                e is IOException && (LocalErrors.Missing(e.HResult) || (e.HResult & ushort.MaxValue)==LocalErrors.ErrorAccessDenied)) { return false; }
         }
     }
 

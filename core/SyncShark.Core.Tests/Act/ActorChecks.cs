@@ -146,8 +146,9 @@ internal static partial class ActorChecks
             if(path=="/C") tried=true;
             return new MemoryStream(bytes);
         };
-        // C waits for a transfer slot until the disk is full; the full disk must end that wait without opening C.
-        reader.Admit=(path,ct)=>path=="/C" ? release.Task.WaitAsync(ct) : Task.CompletedTask;
+        // C waits for a transfer slot that only the full disk ends; that must leave C unopened.
+        bool waited=false;
+        reader.Admit=(path,ct)=>{ if(path!="/C") return Task.CompletedTask; waited=true; return Task.Delay(Timeout.Infinite,ct).WaitAsync(watch); };
         var run=actor.RunAsync(steps.Select(s=>s with {Row=Row(s.Row.Path)}).ToArray(),true,watch);
         try { await Until(()=>Row("F/good").Base?.RemoteRev==source.Rev,watch); }
         finally { release.TrySetResult(); }
@@ -155,7 +156,7 @@ internal static partial class ActorChecks
         catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==112) { }
         var due=(await db.Observed.TakeDueAsync(pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),int.MaxValue,default)).Rows;
         var recovered=new RecycleBinReader().RecoveredVersions(pair.LocalRoot).ToHashSet();
-        Check.Require(!tried && displaced.Values.All(original=>recovered.Contains(VersionLedger.Id(original))) && displaced.Keys.All(n=>Row(n).Base?.RemoteRev==source.Rev && File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) &&
+        Check.Require(waited && !tried && displaced.Values.All(original=>recovered.Contains(VersionLedger.Id(original))) && displaced.Keys.All(n=>Row(n).Base?.RemoteRev==source.Rev && File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) &&
             new[]{"F/full","C"}.All(n=>due.Contains(Row(n)) && !File.Exists(Full(n))) && names.All(n=>db.Pairs.VisibleNotice(pair.Id,n)==null) &&
             !Directory.EnumerateFiles(pair.LocalRoot).Any(p=>StageNames.IsStage(Path.GetFileName(p))),"Disk full lost admitted work, advanced an unstarted row or leaked a stage");
         reader.Open=null; reader.Admit=null; await actor.RunAsync([new(Op.Download,Row("F/full")),new(Op.Download,Row("C"))],true,watch);
