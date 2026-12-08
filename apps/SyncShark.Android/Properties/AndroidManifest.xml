@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application android:label="@string/app_name">
+    <meta-data android:name="io.massdex.syncshark.dropboxKey" android:value="db-${dropboxKey}" />
+    <activity android:name="com.dropbox.core.android.AuthActivity"
+              android:exported="true" android:launchMode="singleTask"
+              android:configChanges="orientation|keyboard">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="db-${dropboxKey}" android:host="1" android:path="/connect" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
