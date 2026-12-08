@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>30</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>io.massdex.syncshark</ApplicationId>
+    <AndroidPackageFormats>apk</AndroidPackageFormats>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../core/SyncShark.Core/SyncShark.Core.csproj" />
+    <ProjectReference Include="../../core/SyncShark.Dropbox/SyncShark.Dropbox.csproj" />
+    <ProjectReference Include="../../core/SyncShark.Host/SyncShark.Host.csproj" />
+  </ItemGroup>
+  <PropertyGroup>
+    <AndroidManifestPlaceholders>$(AndroidManifestPlaceholders);dropboxKey=$(DropboxAppKey)</AndroidManifestPlaceholders>
+  </PropertyGroup>
+  <Target Name="RequireDropboxAppKey" BeforeTargets="_GenerateJavaStubs" Condition="'$(DropboxAppKey)' == ''">
+    <Error Text="Supply DropboxAppKey for the registered Dropbox application." />
+  </Target>
+  <!-- Maven items do not resolve transitives; these are the dependencies of the two SDK POMs. -->
+  <ItemGroup>
+    <AndroidMavenLibrary Include="com.dropbox.core:dropbox-android-sdk" Version="8.0.2" Bind="true" />
+    <AndroidMavenLibrary Include="com.dropbox.core:dropbox-core-sdk" Version="8.0.2" Bind="true" />
+    <AndroidMavenLibrary Include="com.fasterxml.jackson.core:jackson-core" Version="2.15.0" Bind="false" />
+    <AndroidMavenLibrary Include="com.google.code.findbugs:jsr305" Version="3.0.2" Bind="false" />
+    <AndroidMavenLibrary Include="org.jetbrains.kotlin:kotlin-stdlib" Version="2.4.0" Bind="false" />
+    <AndroidMavenLibrary Include="org.jetbrains:annotations" Version="13.0" Bind="false" />
+  </ItemGroup>
+</Project>
