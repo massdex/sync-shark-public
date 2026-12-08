@@ -6,8 +6,8 @@ namespace SyncShark.Host;
 /// <summary>Plans one Save of folder states from the stored rules and the rule roots' rows, without I/O.</summary>
 internal sealed class FolderStatePlan(PairDef pair, Func<string, ItemRow?> find, DateTimeOffset now)
 {
-    /// <summary>One parsed Save row; Target null reports the folder without changing it.</summary>
-    internal sealed record Row(string Path, Kept? Target, bool Synced, FirstRunPolicy Differs, OneSidePolicy OneSide);
+    /// <summary>One parsed Save row; Target null reports the folder without changing it. Notice and Outcome are the notice reason it acts on and its previewed outcome.</summary>
+    internal sealed record Row(string Path, Kept? Target, bool Synced, FirstRunPolicy Differs, OneSidePolicy OneSide, string? Notice = null, string? Outcome = null);
 
     /// <summary>I/O results gathered before the store transaction: S to N paths that passed the fresh caught-up check, and the children of partial selections.</summary>
     internal sealed record Facts(IReadOnlySet<string> CaughtUp, Func<string, IReadOnlyList<string>> Children);
@@ -19,14 +19,14 @@ internal sealed class FolderStatePlan(PairDef pair, Func<string, ItemRow?> find,
 
     internal static Row Parse(FolderStateChange change, EngineSettings settings)
     {
-        var path = PathNames.NormalizeCommandPath(change.Path);
+        var path = HostApi.NoticePath(change.Path, change.Notice);
         if (path.Length == 0) throw new ArgumentException(nameof(change.Path)); // The pair root is never a state path.
         var synced = change.State == FolderStateChange.Synced;
         Kept? target = change.State switch {
             null or FolderStateChange.Synced => null, FolderStateChange.NotSynced => Kept.Both, FolderStateChange.PcOnly => Kept.Local,
             FolderStateChange.DropboxOnly => Kept.Remote, _ => throw new ArgumentException(nameof(change.State)) };
         var (differs, oneSide) = Choices(change.Differs, change.OneSide, settings);
-        return new(path, target, synced, differs, oneSide);
+        return new(path, target, synced, differs, oneSide, change.Notice, change.Outcome);
     }
 
     /// <summary>The per-action first-sync choices; app default when omitted. Newest wins has no winning side for Match exactly.</summary>
@@ -43,14 +43,16 @@ internal sealed class FolderStatePlan(PairDef pair, Func<string, ItemRow?> find,
     internal static string Word(Kept? kept) => kept switch { null => FolderStateChange.Synced, Kept.Both => FolderStateChange.NotSynced,
         Kept.Local => FolderStateChange.PcOnly, _ => FolderStateChange.DropboxOnly };
 
-    /// <summary>The rules after the Save, each range's effects and each row's outcome; Files and Bytes are filled by the caller.</summary>
-    internal (PairRules Rules, IReadOnlyList<RangeEffect> Effects, IReadOnlyList<FolderStateOutcome> Rows) Apply(IReadOnlyList<Row> rows, Facts facts)
+    /// <summary>The rules after the Save, each range's effects and each row's outcome; Files and Bytes are filled by the caller.
+    /// A row with a Notice is planned only when refuse, given its record and whether its emptied side holds something, returns no outcome word.</summary>
+    internal (PairRules Rules, IReadOnlyList<RangeEffect> Effects, IReadOnlyList<FolderStateOutcome> Rows) Apply(IReadOnlyList<Row> rows, Facts facts,
+        Func<Row, ItemRow?, bool, string?>? refuse = null)
     {
-        var outcomes = rows.Select(row => One(row, facts)).ToArray();
+        var outcomes = rows.Select(row => One(row, facts, refuse)).ToArray();
         return (pair.Rules with { Exclusions = exclusions.ToArray(), FirstSyncs = ranges.ToArray(), Removals = removals.ToArray() }, effects, outcomes);
     }
 
-    private FolderStateOutcome One(Row row, Facts facts)
+    private FolderStateOutcome One(Row row, Facts facts, Func<Row, ItemRow?, bool, string?>? refuse)
     {
         var key = PathNames.Key(row.Path);
         var own = exclusions.FirstOrDefault(e => PathNames.Key(e.Path) == key);
@@ -60,6 +62,8 @@ internal sealed class FolderStatePlan(PairDef pair, Func<string, ItemRow?> find,
         Kept? stored = above?.Kept;
         Kept? displayed = appeared ? Kept.Both : stored;
         Kept? target = row.Synced ? null : row.Target ?? displayed;
+        if (row.Notice != null && refuse?.Invoke(row, root, appeared) is {} refused)
+            return new(row.Path, Word(stored), Word(displayed), appeared, Word(target), refused, null, null, FolderStateOutcome.NotKnown, Reachable(stored, appeared), []);
         string outcome = FolderStateOutcome.None; var replaced = Array.Empty<string>();
         bool change = row.Target != null || row.Synced;
         // A folder inside a rule that gets its own state stores its own rule, even when it equals the inherited one.

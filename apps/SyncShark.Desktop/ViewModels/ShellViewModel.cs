@@ -71,7 +71,8 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         released.Changed += OnReleasedChanged;
         var scoped = new AccountHost(released, () => SelectedAccountId);
         var notices = noticesPage = new Notices.NoticesViewModel(scoped, dialogs, external);
-        void OpenNotices(string? id) { notices.Pair = released.Pairs.FirstOrDefault(p => p.Definition.Id == id); SelectView(notices); }
+        // One read: navigating to the page refreshes it; when it is already shown, refresh it here.
+        void OpenNotices(string? id) { notices.ShowVisible(released.Pairs.FirstOrDefault(p => p.Definition.Id == id)); if (CurrentViewModel == notices) notices.Refresh(); else SelectView(notices); }
         var connections = Accounts = new Connections.ConnectionsViewModel(released, external, () => SelectedAccountId);
         filesPage=new(released,Accounts,external,()=>SelectView(connections),()=>SelectedAccountId=string.Empty);
         filesItem=new(DesktopText.Get("FilesTab"),"folder",filesPage);

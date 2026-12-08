@@ -29,7 +29,7 @@ public class NoticeTargetTests
         // Retry all: one call per row of the group across both pages, sent with the group's reason, while one page is shown.
         host.Sent.Clear();
         Assert.Equal("Retry all 4",Group("FailLocalInUse").RetryLabel);
-        var held = new List<int>(); host.OnGroupRead = () => held.Add(vm.ActivityRows.OfType<NoticeRow>().Count());
+        var held = new List<int>(); host.OnGroupRead = _ => held.Add(vm.ActivityRows.OfType<NoticeRow>().Count());
         await vm.Retry.ExecuteAsync(Group("FailLocalInUse")); await vm.Load;
         host.OnGroupRead = null;
         Assert.Equal(["a/1","a/2","b/3","b/4"],host.Sent.OfType<ItemPath>().Select(p => p.Path));
@@ -72,6 +72,24 @@ public class NoticeTargetTests
     }
 
     [Fact]
+    public async Task A_group_action_on_a_collapsed_group_releases_the_open_page_and_its_pending_read()
+    {
+        var (vm,host) = await Open();
+        NoticeGroup Group(string reason) => vm.ActivityRows.OfType<NoticeGroup>().Single(g => g.Target.Item.Code == reason);
+        vm.ToggleGroup.Execute(Group("FailLocalInUse")); await vm.Load;
+        host.Reads.Clear(); host.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var next = vm.NextPage.ExecuteAsync(Group("FailLocalInUse"));
+        var held = new List<int>(); host.OnGroupRead = q => { if (q.Group == "FailNameForbidden") held.Add(vm.ActivityRows.OfType<NoticeRow>().Count()); };
+        var bulk = vm.Ignore.ExecuteAsync(Group("FailNameForbidden"));
+        host.Hold.SetResult(); await Task.WhenAll(next,bulk); await vm.Load;
+        host.OnGroupRead = null;
+        // The walk read B's page with no other page shown; A's pending Next page was cancelled, and the refresh shows A's page again.
+        Assert.Equal([0],held);
+        Assert.Contains(host.Reads,t => t.IsCancellationRequested);
+        Assert.Equal(["a/1","a/2"],Paths(vm,_ => true));
+    }
+
+    [Fact]
     public async Task A_newer_search_cancels_the_read_it_replaces()
     {
         var (vm,host) = await Open();
@@ -101,9 +119,9 @@ public class NoticeTargetTests
     {
         var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);
         foreach (var name in new[] { "a/1", "a/2", "b/3", "b/4" })
-            inner.Items("p").Add((new(name,"FailLocalInUse","In use.",Actions:["retry","ignore"]),false));
+            inner.Items("p").Add((new(name,"FailLocalInUse","In use.",Actions:["retry","exclude","ignore"]),false));
         inner.Items("p").Add((new("n","FailNameForbidden","Name.",Actions:["ignore"]),false));
-        inner.Items("p").Add((new("d","InfoAppearedOnPc","Appeared.",Actions:[]),false));
+        inner.Items("p").Add((new("d","InfoAppearedOnPc","Appeared.",Actions:["syncAgain","keepNotSynced"]),false));
         var host = new PagedHost(inner);
         var vm = new NoticesViewModel(host,new RecordingDialogService());
         vm.Refresh(); await vm.Load;
@@ -119,16 +137,16 @@ public class NoticeTargetTests
         public List<CancellationToken> Reads { get; } = [];
         public bool Fail { get; set; }
         public TaskCompletionSource? Hold { get; set; }
-        public Action? OnGroupRead { get; set; }
+        public Action<ItemList>? OnGroupRead { get; set; }
         public string? UnavailableReason => inner.UnavailableReason;
         public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
         public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
         public async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default)
         {
             lock (Sent) Sent.Add(input!);
-            if (input is ItemList { Group: not null }) {
+            if (input is ItemList { Group: not null } read) {
                 lock (Sent) Reads.Add(ct);
-                OnGroupRead?.Invoke();
+                OnGroupRead?.Invoke(read);
                 if (Hold is {} hold) await hold.Task.WaitAsync(ct);
                 if (Fail) return new(ApiResult.Unavailable);
             }

@@ -41,7 +41,7 @@ public sealed partial class HostApi
         if (rows.Count != 0) throw new InvalidDataException(string.Join(",",rows.Keys));
     }
     // A notice action names its row by the stored inventory path, which a command path may refuse (a top-level drive-like name).
-    private static string NoticePath(string path,string? notice) => notice == null ? PathNames.NormalizeCommandPath(path) : PathNames.NormalizeInventoryPath(path);
+    internal static string NoticePath(string path,string? notice) => notice == null ? PathNames.NormalizeCommandPath(path) : PathNames.NormalizeInventoryPath(path);
     private void BindReads() {
         BindProgress<ItemSearch>(nameof(ItemSearch), Search);
         BindProgress<FolderChanges>(nameof(FolderChanges), Changes);
@@ -88,8 +88,20 @@ public sealed partial class HostApi
         } else await host.Rules(pair,p.Ignores != null ? pair.Rules with { Ignores = IgnoreRule.Normalize(p.Ignores) } : pair.Rules with { NewFilesOnlineOnly = p.NewFilesOnlineOnly!.Value },"",ct);
         return new(ApiResult.Ok,await Pair(p.Id,ct));
     },ct);
-    private Task<ApiResult> Exclude(SetExclusion p,CancellationToken ct) => Mutate(async () =>
-        new(ApiResult.Ok,await host.SaveFolders(await Pair(p.Id,ct),p.Rows ?? throw new ArgumentException(nameof(p.Rows)),p.Preview,ct)),ct);
+    private Task<ApiResult> Exclude(SetExclusion p,CancellationToken ct) => Mutate(async () => {
+        var pair = await Pair(p.Id,ct); var rows = p.Rows ?? throw new ArgumentException(nameof(p.Rows)); string? next = null;
+        if (p.GroupBy != null || p.Group != null) {
+            // A whole group is previewed from one page of its rows; a page with a Next means the group does not fit one step.
+            if (!p.Preview || rows.Count != 0 || p.Group == null) throw new ArgumentException(nameof(p.Group));
+            var listed = await Page(Items(pair,new(p.Id,ItemList.Notices,GroupBy:p.GroupBy,Group:p.Group),ct),ct);
+            if (listed.Value is not Page<ItemInfo> page) return listed;
+            rows = [.. page.Items.Select(i => new FolderStateChange(i.Path!,p.State,Notice:i.Code))]; next = page.Next;
+        }
+        var saved = await host.SaveFolders(pair,rows,p.Preview,ct);
+        if (p.Group == null && rows.All(r => r.Notice == null)) return new(ApiResult.Ok,saved);
+        // A notice Save replies without the rules: Preview with its outcome rows, Confirm with a count per outcome word.
+        return new(ApiResult.Ok,p.Preview ? new Page<FolderStateOutcome>(saved.Rows,next) : Host.NoticeResult(saved.Rows));
+    },ct);
     private async Task<ApiResult> Roots(AcceptRoots p,CancellationToken ct) {
         if (p.Choice is not (OptionKeys.KeepValue or OptionKeys.FirstSyncValue)) return new(ApiResult.Invalid);
         var (differs,oneSide) = FolderStatePlan.Choices(p.Differs,p.OneSide,host.Settings);

@@ -21,6 +21,9 @@ public sealed class NoticeGroup(NoticeTarget target, NoticesViewModel actions) :
     public bool CanRetry => NoticesViewModel.CanRetry(Target);
     public bool CanIgnore => NoticesViewModel.CanIgnore(Target);
     public bool CanRestore => NoticesViewModel.CanRestore(Target);
+    public bool CanExclude => NoticesViewModel.Allows(Target, "exclude");
+    public bool CanKeepDropboxOnly => NoticesViewModel.Allows(Target, "keepDropboxOnly");
+    public bool CanKeepNotSynced => NoticesViewModel.Allows(Target, "keepNotSynced");
     public string RetryLabel => Label("NoticeRetryTicked", "NoticeRetryAll");
     public string IgnoreLabel => Label("NoticeIgnoreTicked", "NoticeIgnoreAll");
     public string RestoreLabel => Label("NoticeUnhideTicked", "NoticeUnhideAll");

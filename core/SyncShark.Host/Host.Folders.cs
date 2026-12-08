@@ -9,9 +9,12 @@ namespace SyncShark.Host;
 // Saves of folder states: I/O before the store transaction, then one transaction.
 public sealed partial class Host
 {
-    /// <summary>One Save of folder states: I/O first, then one store transaction; Preview writes nothing.</summary>
+    /// <summary>One Save of folder states: I/O first, then one store transaction; Preview writes nothing.
+    /// Rows with a Notice (all or none) are planned only while admitted, and at Confirm only with the outcome their preview showed; the others report why not.</summary>
     internal async Task<FolderStates> SaveFolders(PairDef pair, IReadOnlyList<FolderStateChange> changes, bool preview, CancellationToken ct) {
         var rows = changes.Select(c => FolderStatePlan.Parse(c, Settings)).ToArray();
+        var notices = rows.Any(row => row.Notice != null);
+        if (notices && rows.Any(row => row.Notice == null || !preview && row.Outcome == null)) throw new ArgumentException(nameof(FolderStateChange.Notice));
         var loop = members.GetValueOrDefault(pair.Id)?.Loop;
         var children = new Dictionary<string, IReadOnlyList<string>>(PathNames.Comparer);
         var stored = pair.Rules.ExcludedPaths();
@@ -33,15 +36,36 @@ public sealed partial class Host
         var facts = new FolderStatePlan.Facts(caught, folder => children.GetValueOrDefault(folder) ?? []);
         var now = Settings.Clock.GetUtcNow();
         if (preview) {
-            var (_, _, outcomes) = new FolderStatePlan(pair, key => Store!.Pairs.Find(pair.Id, key), now).Apply(rows, facts);
-            return new(outcomes.Select(o => WithCounts(pair, o)).ToArray(), pair.Rules);
+            var (_, _, outcomes) = new FolderStatePlan(pair, key => Store!.Pairs.Find(pair.Id, key), now).Apply(rows, facts, Admission(pair));
+            return new(notices ? outcomes : outcomes.Select(o => WithCounts(pair, o)).ToArray(), pair.Rules);
         }
         var (rules, result) = await Store!.Pairs.SaveRulesAsync(pair.Id, (def, find) => {
-            var (next, effects, outcomes) = new FolderStatePlan(def, find, now).Apply(rows, facts);
+            var admit = Admission(def);
+            if (notices) {
+                // A row whose planned outcome is no longer the previewed one is not done; the Save is planned again without it.
+                var planned = new FolderStatePlan(def, find, now).Apply(rows, facts, admit).Rows;
+                var changed = rows.Where((row, i) => planned[i].Outcome != row.Outcome).ToHashSet();
+                var admitted = admit;
+                admit = (row, item, appeared) => admitted(row, item, appeared) ?? (changed.Contains(row) ? NoticeActionResult.Changed : null);
+            }
+            var (next, effects, outcomes) = new FolderStatePlan(def, find, now).Apply(rows, facts, admit);
             return (next, effects, (next, outcomes));
         }, ct);
         loop?.RulesSaved(rules, rules.Removals.Where(r => caught.Contains(PathNames.Key(r.Path))));
         return new(result, rules);
+    }
+    // One admission rule for Preview and Confirm: the row still holds the notice it was listed with (a stored reason not hidden under a rule,
+    // or a derived one the plan still reports), and Only in Dropbox writes no removal because the item has no PC side.
+    private static Func<FolderStatePlan.Row, ItemRow?, bool, string?> Admission(PairDef pair) {
+        var scope = new PathScope(pair, new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType);
+        return (row, item, appeared) =>
+            !(item?.LastError?.Split('\t')[0] == row.Notice && !scope.HidesKey(Side.Local, PathNames.Key(row.Path)) || appeared && NoticeActions.Derived(row.Notice!)) ? NoticeActionResult.Changed
+            : row.Target == Kept.Remote && item?.Local != null ? NoticeActionResult.OnPc : null;
+    }
+    /// <summary>The Confirm reply of a notice Save: a count per outcome word and the first row not done.</summary>
+    internal static NoticeActionResult NoticeResult(IReadOnlyList<FolderStateOutcome> rows) {
+        static string Word(FolderStateOutcome row) => row.Outcome is NoticeActionResult.Changed or NoticeActionResult.OnPc ? row.Outcome : NoticeActionResult.Done;
+        return new(rows.GroupBy(Word).ToDictionary(g => g.Key, g => g.LongCount()), rows.Select(Word).FirstOrDefault(word => word != NoticeActionResult.Done));
     }
     // Counts come from Sync Shark's records: the side a removal empties, the side a copy reads, otherwise the PC side.
     private FolderStateOutcome WithCounts(PairDef pair, FolderStateOutcome row) {

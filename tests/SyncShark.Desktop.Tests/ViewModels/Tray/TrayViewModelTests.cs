@@ -252,6 +252,10 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         var pair = shell.Tray.Pairs.Last();
         host.Commands.Items(pair.PairId).Add((new("a/1", "FailLocalInUse", "In use.", Actions: ["retry", "ignore"]), false));
         var shown = false; shell.ShowWindowRequested += () => shown = true;
+        // The page was last left on Show ignored with a search.
+        var page = shell.Navigation.Select(n => n.ViewModel).OfType<NoticesViewModel>().Single();
+        page.Ignored = true; page.Search = "zzz"; await page.Load;
+        var reads = 0; page.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(page.Pairs)) reads++; };
 
         await shell.Tray.PairNoticesPage!.ExecuteAsync(pair);
 
@@ -259,6 +263,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         await notices.Load;
         Assert.True(shown);
         Assert.Equal(pair.PairId, notices.Pair?.Definition.Id);
+        Assert.False(notices.Ignored); Assert.Equal("", notices.Search); Assert.Equal(1, reads);
         // The same grouped page as the sidebar's: group rows only, no page of rows held until a group is expanded.
         Assert.Contains(notices.ActivityRows.OfType<NoticeGroup>(), g => g.Target.Item.Code == "FailLocalInUse");
         Assert.DoesNotContain(notices.ActivityRows.OfType<NoticeRow>(), r => r.Group != null);

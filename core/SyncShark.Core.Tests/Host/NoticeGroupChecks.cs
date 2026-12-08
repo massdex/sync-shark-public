@@ -48,9 +48,9 @@ internal static class NoticeGroupChecks
             Check.Require((await Call("item.list", bad)).Status == ApiResult.Invalid, "An unknown or partial grouping was accepted");
 
         // Case 3: actions come from the host table on rows and group rows alike.
-        Check.Require(groups[0].Actions is ["retry", "ignore"] && groups[1].Actions is ["ignore"], "Group rows did not carry their reason's actions");
+        Check.Require(groups[0].Actions is ["retry", "exclude", "ignore"] && groups[1].Actions is ["keepDropboxOnly", "ignore"], "Group rows did not carry their reason's actions");
         var rows = await List(new { pair = a.Id, view = "notices" });
-        Check.Require(rows.Single(r => r.Path == "n").Actions is ["ignore"] && rows.Single(r => r.Path == "a/1").Actions is ["retry", "ignore"], "Rows did not carry their reason's actions");
+        Check.Require(rows.Single(r => r.Path == "n").Actions is ["keepDropboxOnly", "ignore"] && rows.Single(r => r.Path == "a/1").Actions is ["retry", "exclude", "ignore"], "Rows did not carry their reason's actions");
         Check.Require((await List(new { pair = a.Id, view = "ignored" })).Single().Actions is ["restore"], "An ignored row did not offer Restore only");
 
         var b = await f.AddPaused("B");
@@ -61,12 +61,13 @@ internal static class NoticeGroupChecks
         var bGroups = await List(new { pair = b.Id, view = "notices", groupBy = "reason" });
         var bRows = await List(new { pair = b.Id, view = "notices" });
         Check.Require(bGroups.Single(g => g.Code == "SomethingNew").Actions is ["retry", "ignore"], "An unknown reason lost the default actions");
-        Check.Require(bRows.Single(r => r.Path == "r").Actions is ["retry", "ignore", "deleteRefusedVersion"] &&
-            bGroups.Single(g => g.Code == nameof(TextKey.RecycleUnavailable)).Actions is ["retry", "ignore"], "Permanently delete left its row or reached the group row");
-        Check.Require(bRows.Single(r => r.Path == "d").Actions is [] && bGroups.Single(g => g.Code == nameof(TextKey.InfoAppearedOnPc)) is { Count: 1, Actions: [] }, "A derived reason listed actions or was not counted");
+        Check.Require(bRows.Single(r => r.Path == "r").Actions is ["retry", "exclude", "ignore", "deleteRefusedVersion"] &&
+            bGroups.Single(g => g.Code == nameof(TextKey.RecycleUnavailable)).Actions is ["retry", "exclude", "ignore"], "Permanently delete left its row or reached the group row");
+        Check.Require(bRows.Single(r => r.Path == "d").Actions is ["syncAgain", "keepNotSynced"] && bGroups.Single(g => g.Code == nameof(TextKey.InfoAppearedOnPc)) is { Count: 1, Actions: ["syncAgain", "keepNotSynced"] },
+            "A derived reason did not list its Save actions or was not counted");
         await db.Pairs.SetPairErrorAsync(b.Id, nameof(TextKey.FailRootUnbound), default);
         bGroups = await List(new { pair = b.Id, view = "notices", groupBy = "reason" });
-        Check.Require(bGroups[0] is { Path: null, Count: null, Actions: [] } && bGroups.Skip(1).All(g => g.Count != null && g.Actions!.Length != 0 || g.Code == nameof(TextKey.InfoAppearedOnPc)),
+        Check.Require(bGroups[0] is { Path: null, Count: null, Actions: [] } && bGroups.Skip(1).All(g => g.Count != null && g.Actions!.Length != 0),
             "The pair row listed actions or its group rows lost theirs");
         await db.Pairs.SetPairErrorAsync(b.Id, null, default);
 

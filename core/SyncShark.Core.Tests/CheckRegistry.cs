@@ -70,6 +70,7 @@ internal static class CheckRegistry
         new(nameof(Host.CommandsChecks), Host.CommandsChecks.Run),
         new(nameof(Host.NoticeActionsChecks), Host.NoticeActionsChecks.Run),
         new(nameof(Host.NoticeGroupChecks), Host.NoticeGroupChecks.Run),
+        new(nameof(Host.NoticeStateActionChecks), Host.NoticeStateActionChecks.Run),
         new(nameof(Host.RenderChecks), Host.RenderChecks.Run),
         new(nameof(Host.StatusChecks), Host.StatusChecks.Run),
         new(nameof(Host.FolderChildrenChecks), Host.FolderChildrenChecks.Run),
