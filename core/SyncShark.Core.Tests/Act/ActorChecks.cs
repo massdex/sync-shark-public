@@ -133,7 +133,7 @@ internal static partial class ActorChecks
         await db.Observed.ApplyLocalAsync(pair.Id,displaced.Keys.Select(n=>new LocalSeen(n,LocalStat.Read(Path.Combine(pair.LocalRoot,n)))).ToArray(),null,default);
         var steps=names.Select(n=>new Step(Op.Download,Row(n))).Prepend(new(Op.CreateLocalFolder,Row("F"))).ToArray();
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30)); var watch=timeout.Token;
-        var a=Signal(); var b=Signal(); var release=Signal(); bool tried=false;
+        var a=Signal(); var b=Signal(); var waiting=Signal(); var release=Signal(); bool tried=false;
         string Full(string n)=>Path.Combine(pair.LocalRoot,n);
         File.WriteAllBytes(Full("F"),old); int beforeFailure=reader.Downloads;
         await actor.RunAsync([steps[0],steps[1]],true,watch);
@@ -142,13 +142,12 @@ internal static partial class ActorChecks
         reader.Open=async (path,_)=>{
             if(path=="/A") return new HeldBody(bytes,a,release.Task);
             if(path=="/B") return new HeldBody(bytes,b,release.Task);
-            if(path=="/F/full") { await Task.WhenAll(a.Task,b.Task).WaitAsync(watch); Check.Require(File.ReadAllBytes(Full("F/good")).SequenceEqual(bytes),"Ordered good bytes missing"); return new Fakes.GatedBody(bytes,()=>throw new System.ComponentModel.Win32Exception(112)); }
+            if(path=="/F/full") { await Task.WhenAll(a.Task,b.Task,waiting.Task).WaitAsync(watch); Check.Require(File.ReadAllBytes(Full("F/good")).SequenceEqual(bytes),"Ordered good bytes missing"); return new Fakes.GatedBody(bytes,()=>throw new System.ComponentModel.Win32Exception(112)); }
             if(path=="/C") tried=true;
             return new MemoryStream(bytes);
         };
         // C waits for a transfer slot that only the full disk ends; that must leave C unopened.
-        bool waited=false;
-        reader.Admit=(path,ct)=>{ if(path!="/C") return Task.CompletedTask; waited=true; return Task.Delay(Timeout.Infinite,ct).WaitAsync(watch); };
+        reader.Admit=(path,ct)=>{ if(path!="/C") return Task.CompletedTask; waiting.TrySetResult(); return Task.Delay(Timeout.Infinite,ct).WaitAsync(watch); };
         var run=actor.RunAsync(steps.Select(s=>s with {Row=Row(s.Row.Path)}).ToArray(),true,watch);
         try { await Until(()=>Row("F/good").Base?.RemoteRev==source.Rev,watch); }
         finally { release.TrySetResult(); }
@@ -156,7 +155,7 @@ internal static partial class ActorChecks
         catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==112) { }
         var due=(await db.Observed.TakeDueAsync(pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),int.MaxValue,default)).Rows;
         var recovered=new RecycleBinReader().RecoveredVersions(pair.LocalRoot).ToHashSet();
-        Check.Require(waited && !tried && displaced.Values.All(original=>recovered.Contains(VersionLedger.Id(original))) && displaced.Keys.All(n=>Row(n).Base?.RemoteRev==source.Rev && File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) &&
+        Check.Require(!tried && displaced.Values.All(original=>recovered.Contains(VersionLedger.Id(original))) && displaced.Keys.All(n=>Row(n).Base?.RemoteRev==source.Rev && File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) &&
             new[]{"F/full","C"}.All(n=>due.Contains(Row(n)) && !File.Exists(Full(n))) && names.All(n=>db.Pairs.VisibleNotice(pair.Id,n)==null) &&
             !Directory.EnumerateFiles(pair.LocalRoot).Any(p=>StageNames.IsStage(Path.GetFileName(p))),"Disk full lost admitted work, advanced an unstarted row or leaked a stage");
         reader.Open=null; reader.Admit=null; await actor.RunAsync([new(Op.Download,Row("F/full")),new(Op.Download,Row("C"))],true,watch);

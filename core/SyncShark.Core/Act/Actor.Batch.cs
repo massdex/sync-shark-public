@@ -73,7 +73,8 @@ public sealed partial class Actor
             {
                 // Keep holds its file while it transfers, so the downloads already started finish first and a full disk they find stops it.
                 if(placements is {Count:>0} && LocalFacts.IsPointer(s.Row.Local)) await Drain(placements);
-                if(failed==null && spaceExhausted.IsCancellationRequested) break;
+                // After a full disk no download or Keep starts in any part; the ordered part's other steps still run, as before.
+                if(spaceExhausted.IsCancellationRequested && (failed==null || s.Op==Op.Download)) continue;
                 ct.ThrowIfCancellationRequested(); var path=s.Target ?? s.Row.Path; var folder=s.Row.Local?.IsFolder ?? s.Row.Remote?.IsFolder ?? false;
                 Recorded? completed=null;
                 try
@@ -85,7 +86,7 @@ public sealed partial class Actor
                     // Keep holds local files while it waits, and a download into a missing folder creates it, so those run one at a time.
                     else if(placements!=null && !LocalFacts.IsPointer(s.Row.Local) && InFolder(On(s.Row,Side.Local)))
                         placements.Add(Finish(s,ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,spaceExhausted),side,diskFull,ct));
-                    else if(await ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,placements!=null ? spaceExhausted : default) is {} effect) completed=await effect;
+                    else if(await ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,spaceExhausted) is {} effect) completed=await effect;
                 }
                 catch(Exception e) when(diskFull(e)) {stopped=true; break;}
                 catch(Exception e) when(!ct.IsCancellationRequested) {results.Add(Error(s,e,side));}
