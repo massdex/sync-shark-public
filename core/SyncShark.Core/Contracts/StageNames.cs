@@ -1,0 +1,24 @@
+namespace SyncShark.Core.Contracts;
+
+/// <summary>Reserved download names in the pair root. Legacy names have no pair id.</summary>
+public static class StageNames
+{
+    private const string Prefix = ".syncshark-";
+    private const string Suffix = ".stage";
+
+    private static string Name(string pairId, string stageId) => $"{Prefix}{pairId}-{stageId}{Suffix}";
+    /// <summary>Returns a fresh download path under the pair root.</summary>
+    public static string For(PairDef pair) => Path.Combine(pair.LocalRoot, Name(pair.Id, ResourceNames.NewId()));
+    internal static string? Pattern(string pairId) => pairId.Length != 0 && pairId.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 ? Name(pairId, "*") : null;
+
+    /// <summary>Recognizes reserved names, or only one pair's names when checking ownership.</summary>
+    public static bool IsStage(string fileName, string? pairId = null)
+    {
+        if (!fileName.StartsWith(Prefix, StringComparison.Ordinal) || !fileName.EndsWith(Suffix, StringComparison.Ordinal)) return false;
+        var ids = fileName.AsSpan(Prefix.Length, fileName.Length - Prefix.Length - Suffix.Length);
+        var split = ids.LastIndexOf('-');
+        if (split == 0 || pairId != null && (split < 0 || !ids[..split].SequenceEqual(pairId))) return false;
+        var guid = ids[(split + 1)..];
+        return guid.Length == ResourceNames.IdLength && Guid.TryParseExact(guid, ResourceNames.IdFormat, out _);
+    }
+}
