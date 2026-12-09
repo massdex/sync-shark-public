@@ -86,17 +86,15 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
             var read=ApiExchange.Send(pipe,HostMethods.PairGet,input,instance,ct);
             if(await Task.WhenAny(read,interval)==interval && !read.IsCompleted && !ct.IsCancellationRequested) display(null);
             var result=await read; ct.ThrowIfCancellationRequested();
-            if(!result.IsOk() || !display(Value<PairInfo>(result))) return result;
+            if(!result.IsOk() || !display(ApiExchange.Required<PairInfo>(result))) return result;
             await interval;
         }
     }
     internal void RecoverActivity() => HostChanged?.Invoke(this,EventArgs.Empty);
-    internal static T Value<T>(ApiResult result) where T:class => result.IsOk() && result.Value is JsonElement json && json.Deserialize<T>(ReadJson) is {} value ? value : throw new InvalidDataException(result.ShownReason() ?? result.Status);
-    private static readonly JsonSerializerOptions ReadJson = new(ApiWire.Json) { UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip };
     private async Task<List<T>> Pages<T,U>(string method,Func<string?,U> request,CancellationToken ct)
     {
         List<T> items=[]; string? after=null;
-        do { var page=Value<Page<T>>(await Call(method,request(after),ct)); items.AddRange(page.Items); after=page.Next; } while(after!=null);
+        do { var page=ApiExchange.Required<Page<T>>(await Call(method,request(after),ct)); items.AddRange(page.Items); after=page.Next; } while(after!=null);
         return items;
     }
     public async Task<StatusRead> GetStatusAsync(CancellationToken ct)
@@ -110,7 +108,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
             return StatusRead.Installing;
         }
         var answer=await Call(HostMethods.HostGet,new Empty(),ct);
-        info=answer.IsOk() ? Value<HostInfo>(answer) : null;
+        info=answer.IsOk() ? ApiExchange.Required<HostInfo>(answer) : null;
         // A cutover can launch the replacement host after setup releases the lock.
         if (reconnectAttempt is int attempt && (answer.Status is ApiResult.NotRunning or ApiResult.Unavailable || info?.State == HostInfo.Starting))
         {
@@ -158,7 +156,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
                 var r=await Call(HostMethods.HostWatch,new Watch(generation,target?.Pair,target?.Log,published),ct);
                 if(ct.IsCancellationRequested) return;
                 if(!r.IsOk()) { if(r.Status is not (ApiResult.Unsupported or ApiResult.NotReady)) notify=RecoverActivity; return; }
-                var w=Value<Wake>(r);
+                var w=ApiExchange.Required<Wake>(r);
                 if(target!=null && w.Position!=published && w.Available) {
                     try {
                         foreach(var group in readers.GroupBy(d=>d.Position).Where(g=>g.Key!=w.Position)) {
@@ -174,7 +172,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
                             var response=await ReadLines(target with {After=group.Key,End=w.Position},ct,page=>Task.FromResult(Deliver(page)));
                             if(ct.IsCancellationRequested) return;
                             if(response.IsOk()) Deliver((LinePage)response.Value!);
-                            else { if(response.Status==ApiResult.Malformed && (response.Value is JsonElement json ? json.Deserialize<LinePage>(ReadJson) : response.Value as LinePage) is {} partial) Deliver(partial); foreach(var reader in readers) reader.Deliver?.Invoke(new(key!,[],response.ShownReason()??response.Status)); target=null; break; }
+                            else { if(response.Status==ApiResult.Malformed && ApiExchange.Optional<LinePage>(response) is {} partial) Deliver(partial); foreach(var reader in readers) reader.Deliver?.Invoke(new(key!,[],response.ShownReason()??response.Status)); target=null; break; }
                         }
                     } catch(Exception e) when(e is IOException or InvalidDataException or JsonException or TimeoutException) {
                         if(ct.IsCancellationRequested)return;
@@ -202,7 +200,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         while(true) {
             var result=await ApiExchange.Send(pipe,HostMethods.For<RunLines>(),request,instance,token);
             if(!result.IsOk()) return result;
-            var page=Value<LinePage>(result);
+            var page=ApiExchange.Required<LinePage>(result);
             if(page.Next is not {} next) return result with { Value=page };
             if(next<=request.After) return new(ApiResult.Malformed,page);
             if(!await more(page)) throw new OperationCanceledException();

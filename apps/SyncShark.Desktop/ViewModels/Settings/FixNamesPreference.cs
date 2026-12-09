@@ -12,7 +12,7 @@ public sealed class FixNamesPreference : ViewModelBase
     internal FixNamesPreference(IStructuredHost host) {
         save=Bind(async value=>{
             if(pair is not {} target || value is not string choice) return;
-            var result=await host.Call("pair.update",new PairUpdate(target.Definition.Id,FixWindowsNames:choice));
+            var result=await host.Call(HostMethods.For<PairUpdate>(),new PairUpdate(target.Definition.Id,FixWindowsNames:choice));
             if(pair?.Definition.Id!=target.Definition.Id) return;
             ErrorMessage=result.IsOk()?null:HostOutcomeText.ForPair(target.Definition.Name,result);
             if(result.IsOk() && HostOutcomeText.Data<PairDef>(result) is {} saved) pair=pair with {Definition=saved};

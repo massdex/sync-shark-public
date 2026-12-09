@@ -26,7 +26,7 @@ public sealed class FolderSave : ViewModelBase
     public async Task Preview() {
         var version=++generation; Ready=false; ClearError();
         try {
-            var reply=await host.Call("pair.setExclusion",Batch(true));
+            var reply=await host.Call(HostMethods.PairSetExclusion,Batch(true));
             if(version!=generation) return;
             if(!reply.IsOk()) { ErrorMessage=HostOutcomeText.Display(reply); return; }
             var data=HostOutcomeText.Data<FolderStates>(reply)?.Rows ?? HostOutcomeText.Data<Page<FolderStateOutcome>>(reply)?.Items;
@@ -40,7 +40,7 @@ public sealed class FolderSave : ViewModelBase
         if(!form.Ready) return new(ApiResult.Failed,Reason:form.ErrorMessage);
         if(!dialogs.ConfirmFolders(form) || !form.Ready) return null;
         var batch=form.Batch(false);
-        var reply=await host.Call("pair.setExclusion",batch);
+        var reply=await host.Call(HostMethods.PairSetExclusion,batch);
         return FolderChangeText.LocalOnlyFailure(reply,batch,HostOutcomeText.Display(reply),DesktopText.Device) is {} failure ? reply with { Reason=failure } : reply;
     }
 }

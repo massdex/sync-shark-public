@@ -73,7 +73,7 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
             name.Text = pair.Definition.Name;
             var state = PairStateMapper.Map([pair]);
             var card = PairStateMapper.ShowsActivity(pair) && pair.Activity is {} activity
-                ? HomeActivityCard.From(activity, pair, DateTimeOffset.UtcNow, ui.GetString(Resource.String.this_phone), ui.GetString(Resource.String.phone)) : null;
+                ? HomeActivityCard.From(activity, pair, DateTimeOffset.UtcNow, ui.GetString(Resource.String.this_phone), ui.GetString(Resource.String.editor_phone)) : null;
             var words = card?.Headline ?? PairStateMapper.StateText(state, pair);
             status.Text = words;
             BindMark(state);

@@ -9,10 +9,8 @@
   <string name="dropbox_missing_expiry">Dropbox did not supply an access token expiry.</string>
   <string name="credential_key_unavailable">Credential encryption key is unavailable.</string>
   <string name="activity">Activity</string>
-  <string name="activity_suffix">" — Activity"</string>
   <string name="add_pair">Add pair</string>
   <string name="allow_sync_on_mobile_data">Allow sync on mobile data</string>
-  <string name="app_private_bin">App-private bin</string>
   <string name="apply_to_draft">Apply to draft</string>
   <string name="bin_bytes">{0:N0} bytes</string>
   <string name="bin_unavailable">Bin unavailable</string>
@@ -23,9 +21,7 @@
   <string name="close">Close</string>
   <string name="connect_a_dropbox_account_in_settings_first">Connect a Dropbox account in Settings first.</string>
   <string name="connect_dropbox_account">Connect Dropbox account</string>
-  <string name="current_run_suffix">" (current)"</string>
   <string name="delete_question">Delete the refused version of {0}?</string>
-  <string name="delete_version">Delete version</string>
   <string name="disconnect">Disconnect</string>
   <string name="disconnect_account">Disconnect {0}</string>
   <string name="disconnect_question">Disconnect this Dropbox account?</string>
@@ -39,8 +35,6 @@
   <string name="folder_settings">Folder settings</string>
   <string name="folder_state">Folder state</string>
   <string name="host_unavailable">Sync host unavailable. Refresh when a permitted network is connected.</string>
-  <string name="keep_both_copies_without_syncing_them">Keep both copies without syncing them.</string>
-  <string name="keep_not_synced">Keep not synced</string>
   <string name="more">More</string>
   <string name="notice_row">{0}: {1}\n{2}</string>
   <string name="notices">Notices</string>
@@ -49,18 +43,19 @@
   <string name="refresh">Refresh</string>
   <string name="request_not_completed">Sync Shark could not confirm that the request completed.</string>
   <string name="resume">Resume</string>
-  <string name="run_line">{0:g} {1} {2} {3} {4}</string>
-  <string name="run_row">{0:g} — {1}{2}</string>
   <string name="save">Save</string>
   <string name="save_question">Save folder settings?</string>
   <string name="settings">Settings</string>
   <string name="storage_operation_failed">Storage operation failed</string>
-  <string name="sync_again">Sync again</string>
   <string name="sync_now">Sync now</string>
   <string name="unreadable_sync_response">Unreadable sync response</string>
   <string name="when_files_differ">When files differ</string>
-  <string name="notice_keep_dropbox">Keep this item only in Dropbox, not on this phone?</string>
-  <string name="notice_rename_dropbox">Rename in Dropbox</string>
-  <string name="notice_on_phone">This item also exists on this phone. No change was made.</string>
-  <string name="notice_changed">The notice changed. No change was made.</string>
+  <string name="network_heading">Network</string>
+  <string name="no_accounts">No Dropbox accounts connected.</string>
+  <string name="connected_account">{0} — Connected</string>
+  <string name="bulk_actions">Actions for the filtered set ({0})</string>
+  <string name="all_choices">All</string>
+  <string name="no_recorded_activity">No activity recorded in this period.</string>
+  <string name="run_events">Show this run’s events</string>
+  <string name="row_separator">" &#183; "</string>
 </resources>
