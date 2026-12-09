@@ -57,6 +57,13 @@ public sealed class FakeHostContractTests
     }
 
     [Fact]
+    public void The_scenario_parser_tells_an_absent_switch_from_an_unknown_name()
+    {
+        Assert.Null(FakeHostScenarios.FromCommandLine(["--tray"]));
+        Assert.Equal(FakeHostScenario.Default, FakeHostScenarios.FromCommandLine(["--scenario=Unknown"]));
+    }
+
+    [Fact]
     public async Task Each_selected_scenario_reaches_its_status()
     {
         var notRunning = TestHost.CreateHost(FakeHostScenario.HostNotRunning);

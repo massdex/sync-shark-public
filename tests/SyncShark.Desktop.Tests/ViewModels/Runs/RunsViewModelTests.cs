@@ -14,7 +14,7 @@ public sealed class RunsViewModelTests
         using var vm=new RunsViewModel(host,new SynchronousDispatcher(),host);
         var changes=new List<bool>();
         vm.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(vm.FilterActive)) changes.Add(vm.FilterActive);};
-        vm.SetHomeFilters(vm.Show,vm.Period,"Move");
+        vm.SetHomeFilters(vm.Show,vm.Period,RunHistory.Move);
         vm.SetHomeFilters(vm.Show,vm.Period,null);
         Assert.Equal(new[]{true,false},changes);
     }
@@ -135,12 +135,63 @@ public sealed class RunsViewModelTests
             seen.Add(q);var row=new LogLineInfo(since,new(RunEventKind.Effect,"Upload","sample","","ok"));
             return Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(Enumerable.Repeat(row,101).ToArray(),101,null)));
         }};
-        var home=new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host,_=>{},_=>{},_=>{},reader:proxy);
+        var home=new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{},reader:proxy);
         var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         home.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(home.Progress) && home.Progress==string.Empty)done.TrySetResult();};
         if(period==home.Period)home.Reload();else home.Period=period;
         await done.Task;Assert.NotEmpty(seen);Assert.All(seen,q=>{Assert.Equal(since,q.Since);Assert.Equal(until,q.Until);});
-        Assert.Equal(string.Empty,home.Progress);Assert.Empty(home.Recent);Assert.Equal(101L*seen.Count,home.Counts[0]);
+        Assert.Equal(string.Empty,home.Progress);Assert.Empty(home.Recent);Assert.Equal(101L*seen.Count,home.Counts[0].Count);
+    }
+
+    [Fact]
+    public async Task Home_filters_arrive_together_and_start_no_read_of_their_own()
+    {
+        var host=TestHost.CreateHost();var lists=0;
+        var proxy=new TestHostProxy(host){ListLogsHook=(q,ct)=>{lists++;return host.ListLogsAsync(q,ct);}};
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){Search="old"};
+        await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
+        var before=lists;
+        vm.SetHomeFilters("Runs","SevenDays",RunHistory.Move);
+        Assert.Equal(before,lists);Assert.False(vm.Reading);
+        Assert.Equal(("Runs","SevenDays","",RunHistory.Move),(vm.Show,vm.Period,vm.Search,vm.OperationCategory));
+    }
+
+    [Fact]
+    public async Task Home_stops_on_a_log_listing_that_does_not_advance_and_reports_partial()
+    {
+        var host=TestHost.CreateHost();var lists=0;
+        var proxy=new TestHostProxy(host){ListLogsHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>([],++lists<5 ? "same" : null)))};
+        var home=new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{},reader:proxy);
+        var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        home.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(home.Progress) && home.Progress!=DesktopText.Get("HomeCounting"))done.TrySetResult();};
+        home.Reload();await done.Task;
+        Assert.Equal(DesktopText.Get("HomePartial"),home.Progress);Assert.Equal(2,lists);
+    }
+
+    [Fact]
+    public async Task Activity_and_tray_find_the_same_rows_for_one_search()
+    {
+        var host=TestHost.CreateHost();
+        var now=DateTimeOffset.Now;var repair=new RunHistory(RunHistory.Repair,global::SyncShark.Core.Contracts.LogLine.Requested,now.AddMinutes(-1),RunHistory.Running);
+        var paused=new RunHistory(RunHistory.AutoSync,global::SyncShark.Core.Contracts.LogLine.Automatic,now.AddMinutes(-2),RunHistory.Running);
+        var proxy=new TestHostProxy(host){ReadPageHook=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,
+            new LinePage([new(repair.Start,RunEvent.Parse(repair.Line())),new(now,new(RunEventKind.Effect,"Upload","Reports/sample.txt","","Remote")),
+                new(now,RunEvent.Parse((repair with {Outcome=RunHistory.Completed,Uploads=1}).Line())),
+                new(paused.Start,RunEvent.Parse(paused.Line())),new(now,RunEvent.Parse((paused with {Outcome=RunHistory.Paused}).Line()))],5,null)))};
+        var status=await TestHost.ReadStatusAsync(host);
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){Show="AllActivity"};
+        using var tray=new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel(proxy,new SynchronousDispatcher(),host.Commands,()=>{},()=>{},_ => Task.CompletedTask,()=>{}){Show="AllActivity"};
+        await vm.ApplyPairsAsync(status.Pairs,true,requestedPair:TestHost.DesignPairId);
+        tray.ApplyStatus(status,false,true);tray.SelectedPair=tray.PairOptions.Single(p=>p.PairId==TestHost.DesignPairId);tray.SetFeedOpen(true);
+        var shown=vm.Runs.First(r=>r.Run==null).Subtitle;var run=vm.Runs.First(r=>r.Run?.Kind==RunHistory.Repair);
+        // A phrase can span the shown title and outcome of a run, as "Repair Completed" does.
+        // A run stopped by Pause shows other words, yet its recorded outcome still finds it.
+        foreach(var search in new[]{shown,nameof(RunEventKind.Effect),"Remote",run.Title+" "+run.Subtitle.Split(':')[0],RunHistory.Paused,"missing"})
+        {
+            vm.Search=search;tray.Search=search;await vm.Retry.ExecuteAsync();
+            Assert.Equal(vm.Runs.Count,tray.Activity.Cast<object>().Count());
+            Assert.Equal(search!="missing",vm.Runs.Count!=0);
+        }
     }
 
     [Fact]

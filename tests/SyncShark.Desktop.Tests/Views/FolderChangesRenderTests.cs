@@ -38,6 +38,7 @@ public sealed class FolderChangesRenderTests(WpfTestApp wpf)
                 Picture(pairs,"Exclusions","Photos");
                 var window=new FolderSaveWindow {DataContext=form}; var content=(FrameworkElement)window.Content; window.Content=null; content.DataContext=form;
                 Layout(content,540,560); Picture(content,"Save","Confirm folder changes");
+                Assert.True(form.Rows[0].ShowChoices); XamlSmokeTests.FirstSyncRendered(content,content.FindResource("StackedSettingRow")); // the Synced row offers both first-sync choices
                 form.Rows[0].Outcome=Pc; content.UpdateLayout(); Picture(content,"Save-PC-only","Remove from Dropbox"); window.Close();
                 var editor=new PairEditor {DataContext=vm}; Layout(editor,760,540); Picture(editor,"Edit-pair","Dropbox"); Assert.Equal(vm.AccountEditable,AccountBox().IsEnabled);
                 Assert.Equal(nameof(vm.Editable),System.Windows.Data.BindingOperations.GetBinding(Tree(editor).OfType<TabControl>().First(),UIElement.IsEnabledProperty)?.Path.Path); // a save in flight freezes every editor input

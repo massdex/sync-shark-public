@@ -20,7 +20,6 @@ public sealed class DesktopCompiledFencesTests
     private static readonly Dictionary<string, HashSet<string>> NonUiSites = new(StringComparer.Ordinal)
     {
         ["Massdex.SyncShark.Desktop.App"] = ["--scenario", "--scenario=", "--tray"],
-        ["Massdex.SyncShark.Desktop.ExplorerHandlers"] = ["?preview="],
         ["Massdex.SyncShark.Desktop.ExplorerRequest"] = [" { ", "--explorer"],
         ["Massdex.SyncShark.Desktop.Host.Contracts.HostStartResult"] = [" { "],
                 ["Massdex.SyncShark.Desktop.Host.Contracts.StatusRead"] = [" { ", "unavailable"],
@@ -35,7 +34,9 @@ public sealed class DesktopCompiledFencesTests
         ["Massdex.SyncShark.Desktop.Host.IStructuredHost"] = ["unsupported"],
         ["Massdex.SyncShark.Desktop.Host.LiveHost"] = ["--notify-ready", ".", "1", ":", "Sync Shark.exe", "invalid", "malformed", "missing", "notReady", "notRunning", "notTrusted", "ok", "unavailable", "unsupported"],
         ["Massdex.SyncShark.Desktop.Presentation.CommandGlyph"] = ["DropboxIconTemplate", "dropbox"],
+        ["Massdex.SyncShark.Desktop.Presentation.WorkspaceMenuItem"] = ["history", "pause"],
         ["Massdex.SyncShark.Desktop.Services.ConfirmRequest"] = [" { "],
+        ["Massdex.SyncShark.Desktop.Services.DropboxFolderLink"] = ["?preview="],
         ["Massdex.SyncShark.Desktop.Services.InstanceName"] = [".", ".Activate", ".SingleInstance", "SyncSharkDesktop", "SyncSharkDesktop.", "unknown"],
         ["Massdex.SyncShark.Desktop.Services.PreferencePaths"] = ["SyncSharkDesktop", "fix-windows-names.txt", "status-icons.txt", "theme.txt"],
         ["Massdex.SyncShark.Desktop.Services.SingleInstance"] = [".", "null"],
@@ -45,25 +46,25 @@ public sealed class DesktopCompiledFencesTests
         ["Massdex.SyncShark.Desktop.Services.WpfExternalActions"] = [" --tray", "\"", "Sync Shark Desktop.exe", "explorer.exe"],
         ["Massdex.SyncShark.Desktop.ViewModels.Connections.ConnectionsViewModel"] = [" { ", "dropbox", "ok"],
         ["Massdex.SyncShark.Desktop.ViewModels.Files.FilesRow"] = ["file", "folder", "g"],
-        ["Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel"] = [" { ", "?preview=", "absent"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel"] = [" { ", "absent"],
         ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.DropboxFolderBrowser"] = ["remote"],
         ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FirstSyncOption"] = [" { "],
         ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FolderChangeRow"] = [" { ", "both", "dropbox", "pc", "synced"],
-        ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.PairsViewModel"] = [" { ", ".", "..", "delete", "download", "first-sync", "keep", "local", "malformed", "now", "remote", "sync"],
+        ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.PairsViewModel"] = [" { ", ".", "..", "app", "delete", "download", "first-sync", "keep", "local", "malformed", "now", "off", "on", "remote", "sync"],
         ["Massdex.SyncShark.Desktop.ViewModels.FreshnessGate"] = ["malformed", "ok", "unavailable"],
-        ["Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel"] = ["FileChanges", "g", "unavailable"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel"] = ["FileChanges", "unavailable"],
         ["Massdex.SyncShark.Desktop.ViewModels.HostConnectionStateMapper"] = ["notRunning", "notTrusted", "refused", "unsupported"],
         ["Massdex.SyncShark.Desktop.ViewModels.HostOutcomeText"] = [": ", "ok", "unknown"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeActionDisplay"] = [" { ", "Paste", "brokenSync", "cloud", "delete", "edit", "folder", "pause", "play", "sync"],
         ["Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeRow"] = [" { ", ": ", "G"],
         ["Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeTarget"] = [" { "],
         ["Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel"] = ["both", "dropbox", "notReady", "notRunning", "notTrusted", "unavailable", "unsupported"],
         ["Massdex.SyncShark.Desktop.ViewModels.Runs.PairOption"] = [" { "],
         ["Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel"] = [" { ", "G", "copy"],
-        ["Massdex.SyncShark.Desktop.ViewModels.Runs.RunsViewModel"] = [" \u2013 ", ": ", "FileChanges", "Retention", "ThirtyDays", "Move"],
-        ["Massdex.SyncShark.Desktop.ViewModels.Settings.FixNamesPreference"] = ["app", "off", "on"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Runs.RunsViewModel"] = [" \u2013 ", ": ", "FileChanges", "Retention", "ThirtyDays"],
         ["Massdex.SyncShark.Desktop.ViewModels.ShellViewModel"] = ["activity", "folder", "unavailable", "unknown"],
         ["Massdex.SyncShark.Desktop.ViewModels.Tray.TrayPairItem"] = [" (", ")"],
-        ["Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel"] = ["FileChanges", "Idle", "ignore", "malformed", "pause", "play", "retry"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel"] = ["FileChanges", "Idle", "malformed", "pause", "play"],
         ["Massdex.SyncShark.Desktop.Views.Dialogs.ConfirmWindow"] = ["DangerIconButton"],
         ["Massdex.SyncShark.Desktop.Views.Files.FilesView"] = ["folder"],
         ["Massdex.SyncShark.Desktop.Views.FolderPairs.PairHeaderConverter"] = ["computer", "dropbox"],
@@ -157,9 +158,10 @@ public sealed class DesktopCompiledFencesTests
             foreach (Match key in Regex.Matches(File.ReadAllText(file), @"\{\w+:Text\s+Key=(\w+)\}")) used.Add(key.Groups[1].Value);
         var generator = File.ReadAllText(Path.Combine(app, "..", "..", "ExplorerMenu", "Generate-ExplorerMenu.ps1"));
         foreach (Match key in Regex.Matches(generator, @"\$text\.(\w+)")) used.Add(key.Groups[1].Value);
-        // Shared presentation names client wording through the typed ClientKey, which compiles to a number, so read its source.
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(app, "..", "..", "core", "SyncShark.Host", "Presentation"), "*.cs"))
-            foreach (Match key in Regex.Matches(File.ReadAllText(file), @"ClientKey\.(\w+)")) used.Add(key.Groups[1].Value);
+        // Shared presentation and the Desktop name client wording through the typed ClientKey, which compiles to a number, so read their source.
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(app, "..", "..", "core", "SyncShark.Host", "Presentation"), "*.cs")
+            .Concat(Directory.EnumerateFiles(app, "*.cs", SearchOption.AllDirectories).Where(AuthoredSource)))
+            used.UnionWith(TypedClientKeys(File.ReadAllText(file)));
         // ActionText prefixes operation names; the settings and ignore-rule views look up enum names directly.
         used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.Op>().Select(op => "Effect" + op));
         foreach (var entry in Text.DesktopTextTests.AuditedOperations)
@@ -172,6 +174,22 @@ public sealed class DesktopCompiledFencesTests
         used.UnionWith(Enum.GetNames<global::SyncShark.Host.Presentation.FileGroup>().Select(group => nameof(global::SyncShark.Host.Presentation.FileGroup) + group));
         using var catalog = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(app, "..", "..", "core", "SyncShark.Host", "Presentation", "desktop-strings.json")));
         Assert.Empty(catalog.RootElement.EnumerateObject().Select(key => key.Name).Except(used));
+    }
+
+    private static bool AuthoredSource(string file) =>
+        !file.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Any(part => part is "obj" or "bin");
+
+    // Comments and string or character literals are blanked first, so only code that names a ClientKey member counts as a use.
+    private static readonly Regex NotCode = new(@"@""(?:""""|[^""])*""|""(?:\\.|[^""\\\n])*""|'(?:\\.|[^'\\\n])+'|//[^\n]*|/\*.*?\*/", RegexOptions.Singleline);
+
+    private static IEnumerable<string> TypedClientKeys(string source) =>
+        Regex.Matches(NotCode.Replace(source, " "), @"\bClientKey\.(\w+)").Select(key => key.Groups[1].Value);
+
+    [Fact]
+    public void Only_code_counts_as_a_typed_wording_key_use()
+    {
+        const string source = "var a = ClientText.Get(ClientKey.Kept); // ClientKey.Gone\n/* ClientKey.Gone */ var b = \"ClientKey.Gone\"; var c = '\"'; var d = @\"ClientKey.Gone\";";
+        Assert.Equal(["Kept"], TypedClientKeys(source));
     }
 
     private static string[] Offenders(IEnumerable<(string Type, string Owner, string Value)> literals)

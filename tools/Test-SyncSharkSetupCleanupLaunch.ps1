@@ -175,7 +175,7 @@ if ($OwnershipCheck) {
             if ($changedName -cne $names.CliExecutable -and (Get-FileHash -LiteralPath $cli).Hash -cne $apphostHash) { throw 'Changing a different executable modified the CLI.' }
             $stopCalls=[Collections.Generic.List[string]]::new(); $failure=$null
             try { Remove-SyncSharkPackage $changedRoot { throw 'Unexpected unregister.' } { param($path) $stopCalls.Add($path) } } catch { $failure=$_.Exception.Message }
-            if ($stopCalls.Count -or $failure -notlike "Installed member changed; nothing was removed: *\$changedName") { $issues += "Stop must reject changed $changedName before calling the CLI." }
+            if ($stopCalls.Count -or $failure -notlike ([Massdex.SyncShark.SetupMessages]::Text('uninstall.changed',[object[]]@("*\$changedName")))) { $issues += "Stop must reject changed $changedName before calling the CLI." }
             else { Write-Host "PASS changed $changedName rejected before stop callback." }
         }
         # Check sharing at callback time, not just a hash before it; the probe opens without changing bytes.
@@ -230,7 +230,7 @@ if ($OwnershipCheck) {
         if ($mutation -ceq $original) { throw 'Partial-removal fixture did not bind.' }
         [IO.File]::WriteAllText($entry,$mutation,[Text.UTF8Encoding]::new($false))
         try { & (Join-Path $PSScriptRoot 'Test-SyncSharkUninstall.ps1') -Root $mutatedRoot -Archive $zipPath; throw 'Partial removal passed.' }
-        catch { if ($_.Exception.Message -notlike "Runtime member remains: *\$($names.CliExecutable)") { throw } }
+        catch { if ($_.Exception.Message -notlike ([Massdex.SyncShark.SetupMessages]::Text('uninstall.remains',[object[]]@("*\$($names.CliExecutable)")))) { throw } }
         if (-not [IO.File]::Exists($entry)) { throw 'Finalization lost its retry entry.' }
         Write-Host 'PASS finalization refused a retained runtime executable before unregistering.'
         # Independently exercise the archive-wide oracle with a leaked support file after the finalization boundary.

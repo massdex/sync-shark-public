@@ -10,6 +10,7 @@ public sealed record ConfirmRequest(
     string CancelText,
     bool IsDestructive, string? AlternateText = null, bool IsAlternateDestructive = false, ViewModels.FolderPairs.SyncChoices? Choices=null)
 {
-    internal static ConfirmRequest DeletePcFile(string pair, string path) => new(DesktopText.Get("NoticeDelete"),
-        DesktopText.Format("DeleteConfirmation", pair, path), DesktopText.Get("NoticeDelete"), DesktopText.Get("CancelSafe"), true);
+    /// <summary>Deleting a refused PC version, titled and confirmed by the action's own label.</summary>
+    internal static ConfirmRequest DeletePcFile(string label, string pair, string path) => new(label,
+        DesktopText.Format("DeleteConfirmation", pair, path), label, DesktopText.Get("CancelSafe"), true);
 }

@@ -106,7 +106,7 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
     public void Home_exposes_the_transfer_value_and_name_without_moving_focus() => wpf.Run(_=> {
         var p=TestHost.Pair("pair","Pair A",@"C:\Pair","/Pair","account") with {CurrentLog="run",Activity=new(global::SyncShark.Core.Contracts.PairActivityKind.Upload,
             global::SyncShark.Core.Contracts.Side.Local,global::SyncShark.Core.Contracts.Side.Remote,"Dir/Report.txt","Dir/Report.txt",BytesDone:1,BytesTotal:4)};
-        var vm=new HomeViewModel(new ReleasedCommandHost([p]),_=>{},_=>{},_=>{});
+        var vm=new HomeViewModel(new ReleasedCommandHost([p]),_ => Task.CompletedTask,_=>{},_=>{});
         vm.ApplyStatus(new(new(ApiResult.Ok),new("peer",1,["pair.get"],HostInfo.Ready,null,1),[p]),false); vm.ShowActivity(true);
         WithView(new HomeView {DataContext=vm}, view=> {
             Window.GetWindow(view).Width=440; view.UpdateLayout();
@@ -116,17 +116,6 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
             Assert.Equal(25,Assert.IsAssignableFrom<System.Windows.Automation.Provider.IRangeValueProvider>(peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.RangeValue)).Value);
             Assert.False(bar.Focusable); vm.ShowActivity(false);
             view.UpdateLayout(); Assert.False(bar.IsVisible);
-        });
-    });
-
-    [Fact]
-    public void Home_shows_each_sync_all_result() => wpf.Run(app =>
-    {
-        var vm = new HomeViewModel(Host(), _ => {}, _ => {}, _ => {});
-        WithView(new HomeView { DataContext = vm }, view =>
-        {
-            vm.SyncAll.Execute(null); AssertVisibleReply(view, vm.Output, "Repair completed: 2 marked for sync");
-            vm.Pause.Execute(null); vm.SyncAll.Execute(null); AssertVisibleReply(view, vm.Output, Massdex.SyncShark.Desktop.Text.DesktopText.Get("NoSyncingPairs"));
         });
     });
 
@@ -165,6 +154,23 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
             Assert.Equal(sends, host.Commands.Sends); Assert.True(statusReads > readsBefore); Assert.True(shell.HasBanner); Assert.False(shell.Tray.CanAct);
         }
         finally { window.Hide(); window.DataContext = null; window.Close(); }
+    });
+
+    [Fact]
+    public void A_Dropbox_folder_browser_node_that_fails_to_list_offers_its_inline_Retry() => wpf.Run(_ =>
+    {
+        var host = Host(); var external = new RecordingExternalActions();
+        var page = new PairsViewModel(host, new RecordingDialogService(), external, new(host, external));
+        using var browser = new DropboxFolderBrowser(page, host, null, "missing-account");
+        var window = new DropboxFolderBrowserWindow(browser) { ShowInTaskbar = false, ShowActivated = false,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = SystemParameters.VirtualScreenLeft - 1100 };
+        try
+        {
+            window.Show(); window.UpdateLayout();
+            var root = browser.Roots.Single(); Assert.True(root.HasError);
+            Assert.True(Assert.Single(Buttons(window), b => ReferenceEquals(b.Command, root.Load)).IsVisible);
+        }
+        finally { window.Close(); }
     });
 
     private static IEnumerable<Button> Buttons(DependencyObject root)

@@ -33,9 +33,9 @@ public sealed class WpfExternalActions : IExternalActions
     // The host owns the unsuffixed Run value. Only inspect or change the Desktop value.
     internal const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private static readonly string StartupName = Path.GetFileNameWithoutExtension(global::SyncShark.Cli.Shared.InstallerNames.DesktopExecutable);
-    internal const string TrayArgument = "--tray";
     private static string DesktopCommand => "\"" + Path.Combine(AppContext.BaseDirectory, global::SyncShark.Cli.Shared.InstallerNames.DesktopExecutable) + "\"";
-    private static string StartupCommand => DesktopCommand + " " + TrayArgument;
+    // The tray switch comes from the launch contract (ExplorerMenu/contract.json) that setup's registration also reads.
+    private static string StartupCommand => DesktopCommand + " " + DesktopLaunch.TrayArgument;
 
     private static bool IsDesktopStartup(object? value) => value is string command &&
         (string.Equals(command, StartupCommand, StringComparison.OrdinalIgnoreCase) ||
@@ -51,7 +51,7 @@ public sealed class WpfExternalActions : IExternalActions
     {
         using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(runKey);
         if (key.GetValue(StartupName) is { } existing && !IsDesktopStartup(existing))
-            throw new InvalidOperationException(DesktopText.Get("StartupEntryInUse"));
+            throw new InvalidOperationException(ClientText.Get(ClientKey.StartupEntryInUse));
         if (enabled) key.SetValue(StartupName, StartupCommand);
         else key.DeleteValue(StartupName, false);
     }

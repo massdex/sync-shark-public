@@ -30,7 +30,7 @@ public partial class App : Application
         try
         {
             var initial = ExplorerRequest.Parse(e.Args);
-            _singleInstance = new SingleInstance(initial,request => { if (!requests.Writer.TryWrite(request)) throw new IOException(DesktopText.Get("InstanceUnavailable")); });
+            _singleInstance = new SingleInstance(initial,request => { if (!requests.Writer.TryWrite(request)) throw new IOException(ClientText.Get(ClientKey.InstanceUnavailable)); });
             if (!_singleInstance.IsFirstInstance) { await _singleInstance.Forward(initial); Shutdown(); return; }
         }
         catch (Exception exception)
@@ -47,10 +47,9 @@ public partial class App : Application
 
         var dispatcher = new WpfUiDispatcher();
         var dialogs = new WpfDialogService();
-        if (e.Args.Any(a => a.StartsWith(FakeHostScenarios.ArgumentPrefix, StringComparison.OrdinalIgnoreCase) ||
-            a.Equals("--scenario", StringComparison.OrdinalIgnoreCase)))
+        if (FakeHostScenarios.FromCommandLine(e.Args) is {} scenario)
         {
-            var fixture = new FakeHostClient(FakeHostScenarios.FromCommandLine(e.Args), simulateLive: true);
+            var fixture = new FakeHostClient(scenario, simulateLive: true);
             _shell = new ShellViewModel(fixture, dispatcher, dialogs, new WpfExternalActions(), fixture, _themeService, fixture:true);
         }
         else
@@ -63,7 +62,7 @@ public partial class App : Application
         _shell.QuitRequested += Quit;
         MainWindow = _mainWindow;
         _trayController = new TrayController(_shell.Tray, _themeService);
-        if (!e.Args.Contains(WpfExternalActions.TrayArgument, StringComparer.OrdinalIgnoreCase)) _mainWindow.Show();
+        if (!e.Args.Contains(DesktopLaunch.TrayArgument, StringComparer.OrdinalIgnoreCase)) _mainWindow.Show();
         await _shell.LoadAsync();
         await foreach (var request in requests.Reader.ReadAllAsync())
         {

@@ -5,7 +5,7 @@ using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
 
 namespace Massdex.SyncShark.Desktop.Views.FolderPairs;
 
-/// <summary>Routes card actions through the selected pair and its draft guard.</summary>
+/// <summary>Routes card menu actions through the selected pair and its draft guard; the card switch pauses its own pair directly.</summary>
 public partial class PairsView : UserControl
 {
     /// <summary>Loads the pair list and editor.</summary>

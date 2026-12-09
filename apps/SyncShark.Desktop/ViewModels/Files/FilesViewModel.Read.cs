@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Text;
 
@@ -21,17 +20,17 @@ public sealed partial class FilesViewModel
         bool list=!resume || !complete;
         while(!ct.IsCancellationRequested) {
             if(list){complete=false; cursor=null; ClearError();Status=Searching?DesktopText.Get("FilesSearching"):DesktopText.Format("FilesReading",Label(Current)); bool first=true;
-                Task Output(JsonElement frame){if(ct.IsCancellationRequested)return Task.CompletedTask;var values=frame.Deserialize<FolderChild[]>(ApiWire.Json)??throw new InvalidDataException();
-                    if(first){rows.Clear();first=false;}rows.Merge(values.Select(v=>new FilesRow(v,Current.Path)));Publish();Status=DesktopText.Format("FilesSoFar",Rows.Count);return Task.CompletedTask;}
-                var reply=Searching?await host.StreamAsync(HostMethods.For<ItemSearch>(),new ItemSearch(Current.Account,Current.Path,query),Output,ct):await host.StreamAsync(HostMethods.For<FolderChildren>(),new FolderChildren(null,null,Current.Path,true,Current.Account),Output,ct);
+                void Output(FolderChild[] values){if(ct.IsCancellationRequested)return;
+                    if(first){rows.Clear();first=false;}rows.Merge(FolderPicker.Listable(values).Select(v=>new FilesRow(v,Current.Path)));Publish();Status=ClientText.Format(ClientKey.FilesSoFar,Rows.Count);}
+                var reply=Searching?await host.Stream(FolderPicker.Search(Current.Account,Current.Path,query),Output,ct):await host.Stream(new FolderChildren(null,null,Current.Path,true,Current.Account),Output,ct);
                 if(ct.IsCancellationRequested)return;
                 if(reply.Status==ApiResult.Absent){if(scope.Length==0 && !All)Visit(new("",""));else {Status=null;ErrorMessage=HostOutcomeText.Display(reply);await accounts.LoadAccounts();}return;}
                 if(!reply.IsOk()){Status=null;ErrorMessage=DesktopText.Format(reply.Status==ApiResult.Partial?(Searching?"FilesPartialSearch":"FilesPartial"):"FilesFailure",HostOutcomeText.Display(reply));return;}
                 if(first){rows.Clear();Publish();} Status=null;complete=true;cursor=HostOutcomeText.Data<FolderCursor>(reply)?.Cursor; list=false;
             }
             if(Searching || string.IsNullOrEmpty(cursor))return;
-            var changes=await host.StreamAsync(HostMethods.For<FolderChanges>(),new FolderChanges(Current.Account,cursor),frame=>{
-                if(!ct.IsCancellationRequested){foreach(var item in frame.Deserialize<FolderChild[]>(ApiWire.Json)!) rows.Change(new(item,Current.Path)); Publish();}return Task.CompletedTask;},ct);
+            var changes=await host.Stream(new FolderChanges(Current.Account,cursor),items=>{
+                if(!ct.IsCancellationRequested){foreach(var item in FolderPicker.Listable(items)) rows.Change(new(item,Current.Path)); Publish();}},ct);
             if(ct.IsCancellationRequested)return;
             if(changes.Status==ApiResult.Stale){list=true;continue;}
             if(!changes.IsOk()){ErrorMessage=DesktopText.Format("FilesFailure",HostOutcomeText.Display(changes));return;}

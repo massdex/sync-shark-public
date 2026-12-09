@@ -8,18 +8,22 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repository = [IO.Path]::GetFullPath($Repository)
 $evidenceDirectory = [IO.Path]::GetFullPath($EvidenceDirectory)
-if (-not (Test-Path -LiteralPath $evidenceDirectory)) { New-Item -ItemType Directory -Path $evidenceDirectory | Out-Null }
+# The evidence directory must be new: every output below is then this run's own and nothing of the caller's is overwritten.
+New-Item -ItemType Directory -Path $evidenceDirectory | Out-Null
 $builder = Join-Path $repository 'tools\New-SyncSharkSourceArchive.ps1'
 $verifier = Join-Path $repository 'tools\Test-SyncSharkSourceArchive.ps1'
 foreach ($path in @($builder, $verifier)) { if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing source-archive tool: $path" } }
 $firstDirectory = Join-Path $evidenceDirectory 'source-build-a'
 $secondDirectory = Join-Path $evidenceDirectory 'source-build-b'
-New-Item -ItemType Directory -Path $firstDirectory, $secondDirectory -Force | Out-Null
+New-Item -ItemType Directory -Path $firstDirectory, $secondDirectory | Out-Null
 $probe = Join-Path $repository 'source-archive-untracked-probe.tmp'
 $originalAutocrlf = (& git -C $repository config --local --get core.autocrlf 2>$null)
 $hadAutocrlf = $LASTEXITCODE -eq 0
+$probeStream = $null
 try {
-    [IO.File]::WriteAllText($probe, 'untracked checkout probe', [Text.UTF8Encoding]::new($false))
+    # Create-new: a file already at the probe name is the caller's. The open handle deletes exactly this file on close.
+    $probeStream = [IO.FileStream]::new($probe, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read, 4096, [IO.FileOptions]::DeleteOnClose)
+    $bytes = [Text.Encoding]::UTF8.GetBytes('untracked checkout probe'); $probeStream.Write($bytes, 0, $bytes.Length); $probeStream.Flush()
     & git -C $repository config --local core.autocrlf true
     if ($LASTEXITCODE -ne 0) { throw 'Could not set the first local line-ending test condition.' }
     $first = (& $builder -Repository $repository -Commit $Commit -OutputDirectory $firstDirectory) | ConvertFrom-Json
@@ -30,7 +34,7 @@ try {
 finally {
     if ($hadAutocrlf) { & git -C $repository config --local core.autocrlf $originalAutocrlf | Out-Null }
     else { & git -C $repository config --local --unset core.autocrlf 2>$null | Out-Null }
-    if (Test-Path -LiteralPath $probe -PathType Leaf) { Remove-Item -LiteralPath $probe -Force }
+    if ($probeStream) { $probeStream.Dispose() }
 }
 if ($first.archive_sha256 -cne $second.archive_sha256 -or $first.manifest_sha256 -cne $second.manifest_sha256) {
     throw 'Source archive output changed with checkout dirt or core.autocrlf.'

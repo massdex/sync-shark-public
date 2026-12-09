@@ -104,11 +104,10 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
         var method=ScreenHost.Method(CommandKeys.PairsExclude);
         var page=await Preview<FolderStateOutcome,SetExclusion>(method,request);
         if (!notices.overlay.IsShowing) return;
-        var admitted=NoticePreview.Admitted(page.Items);
+        var admitted=NoticePreview.Admitted(page.Items,Device);
         var message=NoticePreview.Lines(page.Items,c.Effect.Value.ToString(),Device);
         if (admitted.Length==0) { await notices.Load(result:message); return; }
-        var confirmed=NoticePreview.Confirm(id,admitted,c.State,code);
-        if(single!=null) confirmed=confirmed with { Rows=confirmed.Rows.Select(r=>r with {Differs=differs,OneSide=single}).ToArray() };
+        var confirmed=FolderChangeBatch.Batch(id,admitted.Select(o=>(o.Path,c.State,single!=null ? differs : null,single)),code,FolderChangeBatch.Outcomes(admitted));
         Confirm(T(c.Label),string.Join(Environment.NewLine,new[]{item?.Path??notices.pair.Definition.Name,message,effect}.Where(s=>s!=null)),()=>Finished(method,confirmed,false));
     }
 }

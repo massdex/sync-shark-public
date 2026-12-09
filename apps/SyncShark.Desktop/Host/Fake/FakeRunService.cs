@@ -7,8 +7,6 @@ namespace Massdex.SyncShark.Desktop.Host.Fake;
 /// <summary>Reads fixture history and publishes the current AutoSync fixture's live lines.</summary>
 internal sealed class FakeRunService
 {
-    private const int SampleLiveLineDelayMilliseconds = 400;
-
     private readonly FakeHostState _state;
     private readonly FakeHostSignals _signals;
     private readonly Func<Task> _liveDelay;
@@ -17,7 +15,8 @@ internal sealed class FakeRunService
     {
         _state = state;
         _signals = signals;
-        _liveDelay = liveDelay ?? (() => Task.Delay(SampleLiveLineDelayMilliseconds));
+        // Tests inject their pacing; otherwise each scripted line only yields, so it arrives after the caller subscribes.
+        _liveDelay = liveDelay ?? (async () => await Task.Yield());
     }
 
     internal Task<ApiResult> ListLogsAsync(RunList request, CancellationToken cancellationToken, bool autoSyncOnly = false)

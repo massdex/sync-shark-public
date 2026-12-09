@@ -1,5 +1,6 @@
 using System.Globalization;
 using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Contracts;
 
 namespace SyncShark.Host.Presentation;
@@ -11,6 +12,11 @@ public static class RunLineText
 {
     /// <summary>A time in the activity's long local form, or "unavailable".</summary>
     public static string LocalTime(DateTimeOffset? time) => time?.ToLocalTime().ToString("ddd d MMM yyyy HH:mm", CultureInfo.CurrentCulture) ?? ClientText.Get(ClientKey.Unavailable);
+
+    /// <summary>The pair's last ended full Repair, with its time and outcome, or that there is none or it cannot be read yet.</summary>
+    public static string LastRepair(PairInfo pair) => pair.LastEndedFull is {EndTime: {} at} span
+        ? ClientText.Format("HomeLastFullRepair", pair.Definition.Name, LocalTime(at), ClientText.Get(span.Successful switch { true => "RunOutcomeCompleted", false => "RunOutcomeFailed", _ => "NotAvailableYet" }))
+        : ClientText.Get(pair.HistoryReadable ? "NoRepairYet" : "NotAvailableYet");
 
     /// <summary>The changed file's name; null for a folder or a line about no one file.</summary>
     public static string? FileName(RunLine line) => line.IsPerFile && !ActivityMatch.IsFolder(line.Event) ? Path.GetFileName(line.Event.Path) : null;

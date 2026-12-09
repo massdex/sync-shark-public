@@ -1,3 +1,4 @@
+# Requires: Windows, PowerShell 5.1 or later, a published package folder and the built Core.Tests output.
 # Exercise the shipped apphost manifest and Core DLL, without entering the production Host.Main.
 param([Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$Checks, [Parameter(Mandatory)][string]$Scratch)
 $ErrorActionPreference = 'Stop'

@@ -40,7 +40,9 @@
   </ItemGroup>
   <PropertyGroup>
     <MenuDir>$(MSBuildProjectDirectory)\..\..\ExplorerMenu</MenuDir>
-    <SyncSharkExplorerBinary Condition="'$(SyncSharkExplorerBinary)' == ''">$(BaseIntermediateOutputPath)native\SyncShark.Explorer.dll</SyncSharkExplorerBinary>
+    <!-- The DLL file name is the package's CommandDll, owned by contract.json. -->
+    <ExplorerCommandDll>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MenuDir)\contract.json')), '"CommandDll"\s*:\s*"([^"]+)"').Groups[1].Value)</ExplorerCommandDll>
+    <SyncSharkExplorerBinary Condition="'$(SyncSharkExplorerBinary)' == ''">$(BaseIntermediateOutputPath)native\$(ExplorerCommandDll)</SyncSharkExplorerBinary>
   </PropertyGroup>
   <Target Name="GenerateExplorerCommands" BeforeTargets="PrepareForBuild;CoreCompile" Inputs="$(MenuDir)\contract.json;$(MSBuildProjectDirectory)\..\..\core\SyncShark.Host\Presentation\desktop-strings.json;$(MenuDir)\commands.tsv;$(MenuDir)\Generate-ExplorerMenu.ps1" Outputs="$(IntermediateOutputPath)ExplorerCommands.g.cs;$(IntermediateOutputPath)ExplorerCommands.g.h">
     <Exec Command="pwsh -NoProfile -File &quot;$(MenuDir)\Generate-ExplorerMenu.ps1&quot; -OutputDirectory &quot;$(IntermediateOutputPath).&quot;" />

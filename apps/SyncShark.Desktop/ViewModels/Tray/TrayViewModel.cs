@@ -32,7 +32,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
 
     /// <summary>Creates the tray view model with the callbacks its menu uses.</summary>
     public TrayViewModel(IHostClient? host, IUiDispatcher dispatcher, IStructuredHost? released,
-        Action openMain, Action openRuns, Action<string> openPair, Action quit, Func<Task<bool>>? resolveDraft = null, bool fixture = false)
+        Action openMain, Action openRuns, Func<string,Task> openPair, Action quit, Func<Task<bool>>? resolveDraft = null, bool fixture = false)
     {
         HasFixtureData=fixture;
         feedReads = new(dispatcher);
@@ -40,7 +40,8 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         openPairById = openPair;
         ToggleNotices = Command(() => { ShowingNotices = !ShowingNotices; RefreshFeed(); });
         Choices = new(() => { OnPropertyChanged(nameof(FilterActive)); ApplyFilter(); });
-        ClearFilters = Command(() => { Choices.Clear(); search=""; show=ActivityFilter.DefaultShow; period=ActivityFilter.DefaultPeriod; selectedPair=PairOptions.FirstOrDefault();
+        // Notices offer only the search and the pair, so clearing them leaves the hidden Activity choices as they were.
+        ClearFilters = Command(() => { if (!ShowingNotices) { Choices.Clear(); show=ActivityFilter.DefaultShow; period=ActivityFilter.DefaultPeriod; } search=""; selectedPair=PairOptions.FirstOrDefault();
             OnPropertyChanged(nameof(Search)); OnPropertyChanged(nameof(Show)); OnPropertyChanged(nameof(Period)); OnPropertyChanged(nameof(SelectedPair)); OnPropertyChanged(nameof(FilterActive)); ApplyFilter(); });
         RetryFeed = Command(RefreshFeed);
         Activity = CollectionViewSource.GetDefaultView(history);
@@ -52,9 +53,8 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         _released = released;
         Pairs = [];
         CurrentNotices = CollectionViewSource.GetDefaultView(notices);
-        CurrentNotices.Filter = value => value is NoticeRow row && Matches(row.Target.PairId,row.PairName,row.Target.Item.Path,row.Target.Item.Text);
         PauseResumeCommand = Bind(PauseResume, _ => CanAct);
-        SyncAllCommand = Command(async () => { if (resolveDraft==null || await resolveDraft()) LastOutcome = await SyncAllCoordinator.RepairSyncingPairs(_released!); }, () => CanAct);
+        SyncAllCommand = Command(async () => { if (resolveDraft==null || await resolveDraft()) LastOutcome = await SyncAllCoordinator.RepairSyncingPairs(_released!,Pairs.Select(p=>p.Status).ToArray()); }, () => CanAct);
         OpenSyncSharkCommand = Command(openMain);
         OpenRunsCommand = Command(openRuns);
         QuitCommand = Command(async () => { if(resolveDraft==null || await resolveDraft()) quit(); });
@@ -64,7 +64,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         if (host != null) host.LiveLinesReceived += OnLiveLinesReceived;
     }
 
-    private readonly Action<string> openPairById;
+    private readonly Func<string,Task> openPairById;
     private readonly FreshnessGate feedReads;
     private readonly ObservableCollection<RunLineRowViewModel> history = [];
     private readonly ObservableCollection<NoticeRow> notices = [];
@@ -83,24 +83,24 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     public AsyncRelayCommand RetryFeed { get; }
     public long? NoticeCount { get; private set; }
     public bool BellVisible => NoticeCount != 0;
-    public bool ShowingNotices { get => showingNotices; private set => SetProperty(ref showingNotices,value); }
+    public bool ShowingNotices { get => showingNotices; private set { if (SetProperty(ref showingNotices,value)) OnPropertyChanged(nameof(FilterActive)); } }
     public string? FeedError { get => feedError; private set { if (SetProperty(ref feedError,value)) OnPropertyChanged(nameof(HeaderStatus)); } }
     public string HeaderStatus => FeedError ?? StateText;
     public ActivityChoices Choices { get; }
-    public bool FilterActive => Choices.Active || Search.Length != 0 || ActivityFilter.IsActive(Show, Period, SelectedPair?.PairId);
+    /// <summary>Whether a filter the shown list applies is set: notices apply only the pair and the search.</summary>
+    public bool FilterActive => Search.Length != 0 || (ShowingNotices ? !string.IsNullOrEmpty(SelectedPair?.PairId) : Choices.Active || ActivityFilter.IsActive(Show, Period, SelectedPair?.PairId));
     public string Show { get => show; set { if (SetProperty(ref show,value)) { OnPropertyChanged(nameof(FilterActive)); if (feedOpen && !ShowingNotices) RefreshFeed(); } } }
     public string Period { get => period; set { if (SetProperty(ref period,value)) { OnPropertyChanged(nameof(FilterActive)); if (feedOpen && !ShowingNotices) RefreshFeed(); } } }
     public string Search { get => search; set { if (SetProperty(ref search,value)) { OnPropertyChanged(nameof(FilterActive)); ApplyFilter(); } } }
     public PairOption? SelectedPair { get => selectedPair; set { if (SetProperty(ref selectedPair,value)) { OnPropertyChanged(nameof(FilterActive)); ApplyFilter(); } } }
     public IReadOnlyList<PairOption> PairOptions { get; private set; } = [];
-    private bool InPeriod(RunLine line) => line.At?.LocalDateTime.Date >= PeriodStart;
-    private DateTime PeriodStart => DateTime.Today.AddDays(1 - ActivityFilter.Days(Period));
-    private void ApplyFilter() { CurrentNotices.Refresh(); if (feedOpen && !ShowingNotices) RefreshFeed(); }
-    private bool Matches(string id,params string?[] words) => (string.IsNullOrEmpty(SelectedPair?.PairId) || SelectedPair.PairId == id) &&
-        (Search.Length == 0 || words.Any(w => w?.Contains(Search,StringComparison.OrdinalIgnoreCase) == true));
+    private void ApplyFilter() { if (feedOpen) RefreshFeed(); }
+    private bool Chosen(string id) => string.IsNullOrEmpty(SelectedPair?.PairId) || SelectedPair.PairId == id;
 
     internal IExternalActions External {get;init;} = new WpfExternalActions();
+    internal TimeProvider Clock {get;init;} = TimeProvider.System;
     private Action<RunLine>? appendLine;
+    private DateTime feedDay;
 
     internal void SetFeedOpen(bool open) { feedOpen = open; RefreshFeed(); }
 
@@ -115,22 +115,26 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         else { Reading=true; _ = ShowingNotices ? ReadNotices(generation) : ReadFeed(generation); }
     }
 
-    // Each pair's first page of notices only; its row link opens that pair's Notices page in Desktop for the rest.
+    // The flyout hides when a dialog opens, so its rows offer only the one-click actions; the rest are on the Notices page.
+    private static readonly string[] OneClick = [NoticeOffer.Retry, NoticeOffer.Ignore];
+
+    // Each chosen pair's first page of notices, searched by the host as the Notices page searches; its row link opens that pair's Notices page for the rest.
     private async Task ReadNotices(long generation)
     {
         try
         {
-            foreach (var pair in Pairs.ToArray())
+            var (search,token) = (Search.Length == 0 ? null : Search,feedReads.Token);
+            foreach (var pair in Pairs.Where(p => Chosen(p.PairId)).ToArray())
             {
-                var reply = await _released!.Call(HostMethods.For<ItemList>(),new ItemList(pair.PairId,ItemList.Notices));
+                var (rows,_,error) = await NoticesViewModel.Read(_released!,new NoticeFilter().Page(pair.PairId,false,null,search),whole:false,token);
                 if (!feedReads.IsCurrent(generation)) return;
-                if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} page) { FeedError = reply.ShownReason() ?? reply.Status; continue; }
+                if (error != null) { FeedError = error; continue; }
                 var open = Command(() => PairNoticesPage?.ExecuteAsync(pair) ?? Task.CompletedTask);
-                // The flyout hides when a dialog opens, so its rows offer only the one-click actions; the rest are on the Notices page.
-                foreach (var item in page.Items) notices.Add(new(new(pair.PairId,pair.Name,item with { Actions = [.. item.Actions?.Where(a => a is "retry" or "ignore") ?? []] },false),open,NoticeActions));
+                foreach (var item in rows) notices.Add(new(new(pair.PairId,pair.Name,item with { Actions = [.. item.Actions?.Where(OneClick.Contains) ?? []] },false),open,NoticeActions));
             }
         }
-        catch (Exception e) { if (feedReads.IsCurrent(generation)) FeedError = e.Message; }
+        // A superseded read is cancelled and no longer current, so only the current read's failure is shown, in the Notices page's words.
+        catch (Exception) { if (feedReads.IsCurrent(generation)) FeedError = DesktopText.Get("NoticeUnreadable"); }
         finally { if(feedReads.IsCurrent(generation)) Reading=false; }
     }
 
@@ -138,44 +142,32 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     {
         try
         {
-            foreach (var pair in Pairs.Where(p => string.IsNullOrEmpty(SelectedPair?.PairId) || SelectedPair.PairId == p.PairId).ToArray())
+            feedDay = Clock.GetLocalNow().Date; var until = feedDay.AddDays(1); var since = until.AddDays(-ActivityFilter.Days(Period));
+            foreach (var pair in Pairs.Where(p => Chosen(p.PairId)).ToArray())
             {
-                var openPair = Command(() => openPairById(pair.PairId));
-                string? after = null;
-                do
+                var openPair = Command(() => openPairById(pair.PairId)); var option = new PairOption(pair.PairId,pair.Name,HasFixtureData);
+                var stopped = await feedReads.ReadLogsAsync(_host!,generation,pair.PairId,since,log =>
                 {
-                    if (!feedReads.IsCurrent(generation)) return;
-                    var reply = await _host!.ListLogsAsync(new(pair.PairId,after,PeriodStart.ToUniversalTime()),CancellationToken.None);
-                    if (!feedReads.IsCurrent(generation)) return;
-                    if (!reply.IsOk()) { FeedError = reply.ShownReason() ?? reply.Status; break; }
-                    if (HostOutcomeText.Data<Page<RunInfo>>(reply) is {} logs)
-                    {
-                        foreach (var log in logs.Items.Where(l => l.PreviousUtc == null)) // the newest log before the period holds nothing to show
-                        {
-                            if (!feedReads.IsCurrent(generation)) return;
-                            var projection=new ActivityHistory<RunLineRowViewModel>(log.Current,Choices.Matches); var option=new PairOption(pair.PairId,pair.Name,HasFixtureData);
-                            void Accept(RunLine line) {
-                                var row=projection.Project(line,Show,(shown,run)=>new(shown,option,run),prior=>history.Remove(prior));
-                                if(row==null || !(row.Run?.InWindow(line.At,PeriodStart,DateTime.Today.AddDays(1),row.Run.Outcome==global::SyncShark.Cli.Shared.RunHistory.Running) ?? InPeriod(line)) || !Matches(pair.PairId,pair.Name,row.Title,row.Subtitle,line.Text)) return;
-                                if(history.Count==RunsViewModel.DisplayLimit && RunLine.Order(line,history[^1].Line)>=0) return;
-                                row.OpenPairCommand=openPair;row.WithPathActions(pair.Status.Definition,External);
-                                line.InsertInto(history,other=>RunLine.Order(other.Line,line),()=>row);
-                                if(history.Count>RunsViewModel.DisplayLimit) history.RemoveAt(RunsViewModel.DisplayLimit);
-                            }
-                            if(log.Log==activityRun) appendLine=Accept;
-                            await feedReads.ReadHistoryAsync(_host!,generation,new(pair.PairId,log.Log,ShowFiles:true,Since:PeriodStart.ToUniversalTime(),RunWindow:Show!="FileChanges"),(result,lines) => {
-                                if (!result.IsOk()) FeedError = result.ShownReason() ?? result.Status;
-                                foreach (var line in lines) Accept(line);
-                                if (_host is LiveHost live && log.Log==activityRun && result.IsOk() && HostOutcomeText.Data<LinePage>(result) is {Next:null} end) {
-                                    live.Activity.Select(log.Log,end.Position,lines.LastOrDefault()?.Sequence ?? 0);
-                                    live.Follow(live.Activity,e=>OnLiveLinesReceived(live,e));
-                                }
-                            });
-                        }
-                        after = logs.Next;
+                    var projection=new ActivityHistory<RunLineRowViewModel>(log.Current,Choices.Matches);
+                    void Accept(RunLine line) {
+                        var row=projection.Project(line,Show,(shown,run)=>new(shown,option,run),prior=>history.Remove(prior));
+                        if(row==null || !ActivityFilter.InPeriod(line,row.Run,since,until) || !row.Matches(Search)) return;
+                        if(history.Count==RunsViewModel.DisplayLimit && RunLine.Order(line,history[^1].Line)>=0) return;
+                        row.OpenPairCommand=openPair;row.WithPathActions(pair.Status.Definition,External);
+                        line.InsertInto(history,other=>RunLine.Order(other.Line,line),()=>row);
+                        if(history.Count>RunsViewModel.DisplayLimit) history.RemoveAt(RunsViewModel.DisplayLimit);
                     }
-                    else { FeedError = ApiResult.Malformed; break; }
-                } while (after != null);
+                    if(log.Log==activityRun) appendLine=Accept;
+                    return feedReads.ReadHistoryAsync(_host!,generation,ActivityFilter.PeriodRead(pair.PairId,log.Log,Show,since,until),(result,lines) => {
+                        if (!result.IsOk()) FeedError = result.ShownReason() ?? result.Status;
+                        foreach (var line in lines) Accept(line);
+                    }, atEnd: _host is LiveHost live && log.Log==activityRun ? (position,ordinal) => {
+                        live.Activity.Select(log.Log,position,ordinal);
+                        live.Follow(live.Activity,e=>OnLiveLinesReceived(live,e));
+                    } : null);
+                });
+                if (!feedReads.IsCurrent(generation)) return;
+                if (stopped != null) FeedError = stopped.ShownReason() ?? stopped.Status;
             }
         }
         catch (Exception e) { if (feedReads.IsCurrent(generation)) FeedError = e.Message; }
@@ -290,8 +282,14 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     /// <summary>Pauses or resumes everything.</summary>
     public AsyncRelayCommand PauseResumeCommand { get; }
 
-    /// <summary>Sync Now for every pair that is on.</summary>
+    /// <summary>Sync Now for every pair that is on among the pairs shown.</summary>
     public AsyncRelayCommand SyncAllCommand { get; }
+
+    /// <summary>The shell's chosen account name, read when the menu opens; null for all accounts.</summary>
+    internal Func<string?> Account { get; set; } = () => null;
+
+    /// <summary>The Sync all label: it names the chosen account when the shown pairs are one account's.</summary>
+    public string SyncAllText => Account() is {} account ? DesktopText.Format("PairAccountFormat", DesktopText.Get("SyncAllNow"), account) : DesktopText.Get("SyncAllNow");
 
     /// <summary>Opens the main window.</summary>
     public AsyncRelayCommand OpenSyncSharkCommand { get; }
@@ -312,39 +310,23 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         ApplyState(TrayState.Starting);
     }
 
-    /// <summary>Applies one status read; the effective host usability gates every mutation.</summary>
-    public void ApplyStatus(StatusRead status, bool starting, bool hostUsable, string account = "")
+    /// <summary>Applies one status read and the pairs the shell's account scope shows (all pairs by default); the effective host usability gates every mutation.</summary>
+    public void ApplyStatus(StatusRead status, bool starting, bool hostUsable, IReadOnlyCollection<PairInfo>? shown = null)
     {
         bool refresh = _hostUsable != hostUsable;
         _hostUsable = hostUsable;
         IsStarting = starting;
-        var scoped = account.Length == 0 ? status.Pairs : status.Pairs.Where(p => p.Definition.ConnectionId == account).ToArray();
+        var scoped = shown ?? status.Pairs;
         var active = scoped.Where(p => p.CurrentLog != null).MaxBy(p => (p.Phase is not (null or "Idle"), p.LastEndedFull?.EndTime))?.CurrentLog
             ?? (scoped.Select(p => p.RunningFull).FirstOrDefault(s => s != null) is {} repair ? repair.Log : null);
         refresh |= activityRun != active;
         activityRun = active;
-        Pairs.Clear();
-        if (status.Reply.IsOk())
-        {
-            foreach (var pair in scoped)
-            {
-                Pairs.Add(new TrayPairItem(pair, TrayStateMapper.Map(status, starting, [pair])));
-            }
-        }
-
-        var options = Pairs.Select(p => new PairOption(p.PairId,p.Name,HasFixtureData)).Prepend(new("",DesktopText.Get("TrayAllPairs"),false)).ToArray();
-        if (!PairOptions.SequenceEqual(options))
-        {
-            var selected = SelectedPair?.PairId;
-            PairOptions = options; OnPropertyChanged(nameof(PairOptions));
-            selectedPair = options.FirstOrDefault(p => p.PairId == selected) ?? options[0];
-            OnPropertyChanged(nameof(SelectedPair)); OnPropertyChanged(nameof(FilterActive)); refresh = true;
-        }
+        refresh |= ListPairs(status, starting, scoped);
         var oldCount=NoticeCount;
         NoticeCount = hostUsable && status.Reply.IsOk() ? PairStateMapper.NoticeCount(scoped) : null;
         if (!BellVisible) ShowingNotices = false;
         OnPropertyChanged(nameof(NoticeCount)); OnPropertyChanged(nameof(BellVisible));
-        GlobalPaused = TrayStateMapper.EveryPairPaused(status);
+        GlobalPaused = PairStateMapper.AllPaused(status.Pairs);
         var state = TrayStateMapper.Map(status, starting);
         refresh |= (state == TrayState.Updating) != (State == TrayState.Updating);
         ApplyState(!hostUsable && state == TrayState.Watching ? TrayState.Unreachable : state, status.Pairs);
@@ -354,6 +336,20 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(PauseResumeGlyph));
         UpdateCanAct();
         RaiseCommandStates();
+    }
+
+    // Lists the shown pairs and keeps the pair filter's choices in step with them; true when the choices changed.
+    private bool ListPairs(StatusRead status, bool starting, IReadOnlyCollection<PairInfo> scoped)
+    {
+        Pairs.Clear();
+        if (status.Reply.IsOk()) foreach (var pair in scoped) Pairs.Add(new TrayPairItem(pair, TrayStateMapper.Map(status, starting, [pair])));
+        var options = Pairs.Select(p => new PairOption(p.PairId,p.Name,HasFixtureData)).Prepend(new("",DesktopText.Get("TrayAllPairs"),false)).ToArray();
+        if (PairOptions.SequenceEqual(options)) return false;
+        var selected = SelectedPair?.PairId;
+        PairOptions = options; OnPropertyChanged(nameof(PairOptions));
+        selectedPair = options.FirstOrDefault(p => p.PairId == selected) ?? options[0];
+        OnPropertyChanged(nameof(SelectedPair)); OnPropertyChanged(nameof(FilterActive));
+        return true;
     }
 
     /// <summary>Sync Now for one pair from its tray submenu.</summary>
@@ -369,14 +365,15 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
 
     private async Task PauseResume(object? duration)
     {
-        var reply = await _released!.Call(HostMethods.PairSetPaused,new SetPaused(!GlobalPaused, ResumeAt: GlobalPaused ? null : PauseChoice.ResumeAt(duration)));
-        RecordOutcome(HostOutcomeText.Display(reply));
+        RecordOutcome(await SyncAllCoordinator.Pause(_released!, null, !GlobalPaused, duration));
     }
 
     private void OnLiveLinesReceived(object? sender, LiveLinesEventArgs e)
     {
         _dispatcher.Invoke(() => {
             if (!feedOpen || ShowingNotices || activityRun != e.RunId) return;
+            // The read holds one day's period; a new local day reads again rather than drop that day's lines.
+            if (feedDay != Clock.GetLocalNow().Date) { RefreshFeed(); return; }
             if(e.Error!=null) { FeedError=e.Error; return; }
             foreach(var line in e.Lines) appendLine?.Invoke(line);
         });

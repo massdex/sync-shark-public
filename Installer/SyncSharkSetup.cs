@@ -7,6 +7,8 @@ using Massdex.SyncShark;
 // Embedded-resource setup shell adapted from LiminalInstaller; no UI or elevation.
 internal static class SyncSharkSetup
 {
+    // Extracts the embedded setup into a fresh temporary folder and returns the Windows PowerShell setup's exit code.
+    // The wait is synchronous: this console shell has no work of its own and no cancellation source besides process exit.
     private static int Main(string[] args)
     {
         try

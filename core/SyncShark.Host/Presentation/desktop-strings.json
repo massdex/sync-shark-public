@@ -356,7 +356,6 @@
   "RepairDirtiedCount": "Repair completed: {0} marked for sync",
   "NoSyncingPairs": "No pairs are syncing",
   "Retry": "Retry",
-  "LastRepairFinishedFormat": "Last Repair finished {0}",
   "LogScope": "Log",
   "SyncSharkTrayFormat": "Sync Shark - {0}",
   "Watching": "Watching",

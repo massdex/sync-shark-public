@@ -3,8 +3,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Massdex.SyncShark.Desktop.ViewModels;
-using Massdex.SyncShark.Desktop.ViewModels.Runs;
 
 namespace Massdex.SyncShark.Desktop.Views.Runs;
 
@@ -59,11 +57,5 @@ public partial class RunsView : UserControl
     {
         if(e.Key!=System.Windows.Input.Key.F6 || !Panel.IsVisible)return;
         e.Handled=Panel.IsKeyboardFocusWithin ? HistoryList.Focus() : Panel.Focus();
-    }
-
-    private void ConnectShell(object sender,RoutedEventArgs args)
-    {
-        if(Window.GetWindow(this)?.DataContext is not ShellViewModel shell || DataContext is not RunsViewModel history)return;
-        history.OpenPair=id=>{shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel==shell.PairsPage);shell.PairsPage.SelectPair(id);};
     }
 }

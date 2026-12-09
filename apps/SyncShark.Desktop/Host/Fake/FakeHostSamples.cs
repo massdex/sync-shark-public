@@ -96,7 +96,7 @@ internal static class FakeHostSamples
     private static FakeRunState CreateTeamAutoSync()
     {
         var run = new FakeRunState("run-team-autosync", "pair-team", RunHistory.AutoSync, LogLine.Automatic, At(27, 8, 0));
-        run.Append(new RunEvent(RunEventKind.Wait, DropboxProtocol.ListFolder, "", "Too many requests", "Transient"));
+        run.Append(new RunEvent(RunEventKind.Wait, DropboxProtocol.ListFolder, "", FakeStrings.Get("SampleRateLimited"), "Transient"));
         run.End(RunHistory.Failure, At(27, 8, 2));
         return run;
     }

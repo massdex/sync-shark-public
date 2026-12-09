@@ -5,26 +5,18 @@ $script:SetupCli = '@CLI@'
 $script:SetupLockFile = '@SETUPLOCK@'
 $script:SetupLayout = '@LAYOUT@'
 $script:SetupUninstall = '@UNINSTALL@'
+$script:SetupStatus = '@STATUS@'
+$script:SetupHostStart = '@HOSTSTART@'
+$script:SetupHostAbsent = '@HOSTABSENT@'
 if (-not ('SetupFileSystem' -as [type])) {
     Add-Type -Path @((Join-Path $PSScriptRoot 'SetupFileSystem.cs'), (Join-Path $PSScriptRoot 'SetupMessages.cs')) -ReferencedAssemblies ([System.Xml.XmlDocument].Assembly.Location)
 }
 [Massdex.SyncShark.SetupMessages]::Load((Join-Path $PSScriptRoot 'setup-strings.xml'))
 
 function Open-SetupDirectories([string]$Path, [switch]$Create) {
-    $held = [Collections.Generic.List[IDisposable]]::new()
-    $ancestors = [Collections.Generic.Stack[string]]::new()
-    for ($entry = [IO.DirectoryInfo]::new([IO.Path]::GetFullPath($Path)); $null -ne $entry; $entry = $entry.Parent) {
-        $ancestors.Push($entry.FullName)
-    }
-    try {
-        while ($ancestors.Count) {
-            $path = $ancestors.Pop()
-            if ($Create -and -not [SetupFileSystem]::Exists($path)) { [IO.Directory]::CreateDirectory($path) | Out-Null }
-            $held.Add([SetupFileSystem]::OpenDirectory($path))
-        }
-        $held.Reverse()
-        return ,$held
-    } catch { foreach ($item in $held) { $item.Dispose() }; throw }
+    $held = [SetupFileSystem]::OpenAncestry($Path, [bool]$Create)
+    $held.Reverse()
+    return ,$held
 }
 
 function Get-SetupVersion([string]$Executable) {
@@ -110,16 +102,18 @@ function Clear-SetupPreparation([string]$Root) {
     [IO.Directory]::CreateDirectory((Join-Path $Root '.staging')) | Out-Null
 }
 
-# Best effort after publication: delete only members the predecessor's built uninstaller lists whose hashes still
-# match; anything unlisted, changed or unremovable (the uninstaller included) stays in the retired folder with a warning.
-function Remove-SetupPredecessor([string]$Folder) {
+# Best effort after publication: delete only listed members whose hashes still match; anything unlisted, changed or
+# unremovable stays in the folder with a warning. The retired predecessor is listed by its built uninstaller; a
+# same-version retry's unused stage passes the inventory already checked against the signed archive as $Inventory.
+function Remove-SetupPredecessor([string]$Folder, $Inventory) {
     $held = [Collections.Generic.List[object]]::new(); $files = [Collections.Generic.List[object]]::new()
     $dirs = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
         $members = @(); $unproved = $false; $source = $null
         $record = Join-Path $Folder $script:SetupUninstall
-        if ([SetupFileSystem]::Exists($record)) {
+        if ($Inventory) { $members = @($Inventory | Where-Object { -not $_.Directory } | ForEach-Object { [pscustomobject]@{ Path = $_.Path.TrimStart(''); Hash = $_.Hash } }) }
+        elseif ([SetupFileSystem]::Exists($record)) {
             # Hold the record against writers while its bytes are read.
             $reader = [SetupFileSystem]::OpenFile($record)
             try {
@@ -136,7 +130,7 @@ function Remove-SetupPredecessor([string]$Folder) {
             }
         }
         # The uninstaller holds no hash for itself; it goes only when every member it lists was proven and removed.
-        foreach ($member in @($members) + @($(if ($members.Count) { [pscustomobject]@{ Path = $script:SetupUninstall; Hash = $null } }))) {
+        foreach ($member in @($members) + @($(if ($members.Count -and -not $Inventory) { [pscustomobject]@{ Path = $script:SetupUninstall; Hash = $null } }))) {
             $path = [IO.Path]::GetFullPath((Join-Path $Folder $member.Path))
             if (-not $path.StartsWith(($Folder + [IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)) { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.invalid',[object[]]@())) }
             # A listed file that is gone is not proven removed by setup, so the uninstaller is kept.
@@ -238,14 +232,23 @@ function Invoke-SetupInstall([string]$Archive, [string]$Root, [scriptblock]$Regi
         }
         if ($previousTarget) { Assert-SetupUpgrade $version $previousTarget }
         $restartPath = Join-Path $Root 'setup.restart'
-        if ([SetupFileSystem]::Exists($restartPath)) { $restart = [SetupFileSystem]::OpenClaim($restartPath) }
+        # Setup creates its restart intent empty and never writes it; any other file at that name is not setup's.
+        $foreignRestart = $false
+        if ([SetupFileSystem]::Exists($restartPath)) {
+            $restart = [SetupFileSystem]::OpenClaim($restartPath)
+            if (-not $restart.IsEmpty()) { $restart.Dispose(); $restart = $null; $foreignRestart = $true }
+        }
         if ($previousTarget -and $Stop) {
             $verified = Open-SetupTree $stage $expected
             try {
                 $cli = Join-Path $stage $script:SetupCli
-                & $cli status | Out-Null
-                if ($LASTEXITCODE -notin 0,3) { throw ([Massdex.SyncShark.SetupMessages]::Text('host.status',[object[]]@($LASTEXITCODE))) }
-                if ($LASTEXITCODE -eq 0 -and -not $restart) { $restart = [SetupFileSystem]::OpenClaim($restartPath) }
+                & $cli ($script:SetupStatus.Split(' ')) | Out-Null
+                if ($LASTEXITCODE -notin 0,[int]$script:SetupHostAbsent) { throw ([Massdex.SyncShark.SetupMessages]::Text('host.status',[object[]]@($LASTEXITCODE))) }
+                if ($LASTEXITCODE -eq 0 -and -not $restart) {
+                    # Without a durable intent a failed registration would leave the host stopped for good.
+                    if ($foreignRestart) { throw ([Massdex.SyncShark.SetupMessages]::Text('host.marker',[object[]]@($restartPath))) }
+                    $restart = [SetupFileSystem]::OpenClaim($restartPath)
+                }
                 $null = & $Stop $stage $obsolete
             } finally { foreach ($item in $verified) { $item.Dispose() } }
         }
@@ -260,12 +263,12 @@ function Invoke-SetupInstall([string]$Archive, [string]$Root, [scriptblock]$Regi
             $published = Open-SetupTree $destination $expected
         }
         if ($retired) { $retired.Dispose(); Remove-SetupPredecessor $retired.Path }
-        if ($stageHandle) { $stageHandle.Dispose(); [IO.Directory]::Delete($stageHandle.Path,$true) }
+        if ($stageHandle) { $unused = $stageHandle.Path; $stageHandle.Dispose(); $stageHandle = $null; Remove-SetupPredecessor $unused $expected }
         if ($Register) { & $Register $version $legacyTarget }
         if ($restart) {
-            & (Join-Path $destination $script:SetupCli) host start | Out-Null
+            & (Join-Path $destination $script:SetupCli) ($script:SetupHostStart.Split(' ')) | Out-Null
             if ($LASTEXITCODE -ne 0) { throw ([Massdex.SyncShark.SetupMessages]::Text('host.restart',[object[]]@($version,$LASTEXITCODE))) }
-            $restart.Delete()
+            if ($restart.IsEmpty()) { $restart.Delete() }
         }
         if ($legacy) {
             $legacy.Delete(); $legacyClaim.Delete()

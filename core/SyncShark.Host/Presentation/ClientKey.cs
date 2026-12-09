@@ -62,7 +62,7 @@ public enum ClientKey
     FolderReplaced, Exclusions, Add, Remove, FileExtension, FileName,
     FolderName, FileNamePrefix, Notices, NoOpenNotices, NoRepairYet, ResultUnknown,
     SyncSharkNotRunning, SyncSharkNotTrusted, SyncSharkRefusedChange, SyncSharkDidNotComplete, HostStartInProgress, RepairDirtiedCount,
-    NoSyncingPairs, Retry, LastRepairFinishedFormat, LogScope, SyncSharkTrayFormat, Watching,
+    NoSyncingPairs, Retry, LogScope, SyncSharkTrayFormat, Watching,
     Working, NeedsAttention, PausedState, Off, Starting, NotAvailableYet,
     Unavailable, StartupRefused, OpenSyncShark, Quit, ActivityTab, OpenNoticesFormat,
     Name, CreatePair, NewPair, SavePairFirst, PairFolderMissing, Cancel,

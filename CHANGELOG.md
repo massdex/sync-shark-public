@@ -70,6 +70,12 @@ actually landed.
 
 ### Fixed
 
+- Renaming another pair from its card no longer drops a name typed for the open pair; Save still renames the open pair.
+- A reset to a fresh first sync that the host does not accept keeps the first-sync choices made in the pair editor, as a move to another account already did.
+- A failed change to a pair's "new Dropbox files online only" choice is shown under that choice, as for the pair's other settings. The pair's Settings tab uses the same rows as the app Settings page.
+- Desktop: Home, the tray and the pair card offer the same pause durations from one list and send a pause the same way; the pair card switch pauses its own pair without asking about unsaved edits on another pair.
+- Desktop: Sync all now in the tray repairs only the pairs the chosen account shows, like the Folder Pairs page; opening a pair from Home, Activity or the tray uses one route: it asks about unsaved edits once, opens Explorer's Show history straight on the requested file (no full Activity read first), and shows a failed Save instead of silently not opening; the tray's Sync all label follows a renamed account.
+- Desktop: the tray names the last full Repair as Home does, including a failed one (it said "No Repair yet"), and words a disk-full pair as Home does.
 - A rename back to the name the PC copy still has (after a Dropbox rename to a name Windows cannot use) is no longer reported as a clash while that PC copy is the one last synced with the Dropbox item; a replaced PC file or a name taken in Dropbox still clashes.
 - The rename and swap preview of 1,317 names took about 45 seconds because each lookup opened its own database connection; it now uses one connection and takes about half a second.
 - Refusals the host replies carry a display-safe text key beside the diagnostic reason, so an app no longer shows framework text such as a resource key. Adding a pair with an empty name is refused with "Give the pair a name.", and an unexpected failure with a plain sentence.
@@ -124,6 +130,7 @@ actually landed.
 
 ### Internal
 
+- The spec ratchet also covers the Installer and Explorer menu sources, starting from the debt measured in the pinned release; the Explorer menu tests now live in the Desktop test project. The ratchet reports edits to the current literal producer, and structure-debt sections may name a file under any measured source root; the public snapshot keeps each section's heading and receipt through the same parser. CI again runs the lane-selection and mandatory-outcome fixtures, and pre-review reads the public verdict ledger. The personal-data check also reads every indexed file name, documentation included, with the export's matcher, and now needs PowerShell 7.
 - The spec ratchet covers the Desktop app's sources, starting from the debt measured in the pinned release. CI fails when the solution test run executes no Desktop tests. The Desktop text fence allows each non-UI word only in the type that uses it, and Desktop may depend on Core only through its contracts. Several Desktop tests now assert the reads and rows they claim to check.
 - The Android app project is part of the locked solution build, CI runs every test project in the solution, and the spec ratchet covers Android sources from zero debt. A restore that writes a lock file now fails the build.
 - The shared convergence cases (scenarios and expected end states) live in a `net10.0` test assembly that other platforms' test projects can reference. The Windows checks run the same cases unchanged.

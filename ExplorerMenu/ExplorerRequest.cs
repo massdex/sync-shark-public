@@ -16,7 +16,7 @@ internal sealed record ExplorerRequest(string Operation, string Path)
     internal static ExplorerRequest Validate(ExplorerRequest request)
     {
         if (string.IsNullOrEmpty(request.Operation) || !ExplorerHandlers.Commands.ContainsKey(request.Operation) ||
-            string.IsNullOrWhiteSpace(request.Path) || request.Path.Length > 32700 ||
+            string.IsNullOrWhiteSpace(request.Path) ||
             request.Path.IndexOfAny(['\0', '"', '\r', '\n']) >= 0 ||
             !System.IO.Path.IsPathFullyQualified(request.Path) || request.Path.StartsWith("\\\\", StringComparison.Ordinal) ||
             request.Path.Length < 3 || request.Path[1] != ':' || request.Path[2] != '\\' ||

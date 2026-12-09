@@ -57,8 +57,9 @@ public sealed class SharedNoticeTests
         FolderStateOutcome[] items = [Row("a", FolderStateOutcome.None), Row("b", NoticeActionResult.OnPc), Row("c", NoticeActionResult.Changed)];
         Assert.Equal(string.Join(Environment.NewLine, "1 items: Kept in Dropbox only, not copied to this phone", "1 items: This item is also on this phone. Change it in the Dropbox tree.",
             "1 items: Changed since the preview. Nothing was done."), NoticePreview.Lines(items, "NoticeKeptDropboxOnly", "phone"));
-        var confirm = NoticePreview.Confirm("p", NoticePreview.Admitted(items), FolderStateChange.DropboxOnly, "r");
-        Assert.Equal(("a", "r", FolderStateOutcome.None), (Assert.Single(confirm.Rows).Path, confirm.Rows[0].Notice, confirm.Rows[0].Outcome));
+        var admitted = NoticePreview.Admitted(items, "phone");
+        var confirm = FolderChangeBatch.Batch("p", admitted.Select(o => (o.Path, FolderStateChange.DropboxOnly, (string?)null, (string?)null)), "r", FolderChangeBatch.Outcomes(admitted));
+        Assert.Equal(("a", "r", FolderStateOutcome.None, false), (Assert.Single(confirm.Rows).Path, confirm.Rows[0].Notice, confirm.Rows[0].Outcome, confirm.Preview));
         var failed = new NoticeActionResult(new Dictionary<string, long> { [NoticeActionResult.Done] = 1, [NoticeActionResult.OnPc] = 1 }, NoticeActionResult.OnPc);
         Assert.Equal("1 of 2 actions failed. This item is also on this phone. Change it in the Dropbox tree.", NoticePreview.Result(failed, rename: false, "phone"));
         Assert.True(NoticePreview.TooLarge(new ApiResult(ApiResult.Ok), new Page<RenameLine>([], "next")));

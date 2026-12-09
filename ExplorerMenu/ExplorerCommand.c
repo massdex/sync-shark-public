@@ -20,7 +20,7 @@
 
 /* Registered product COM class. This DLL never opens a provider, database, credential,
    or recursively enumerates a directory. The signed application revalidates every action. */
-static const GUID command_class = {0xb2251d9a,0x7803,0x4f1f,{0x8f,0xe8,0xcb,0xda,0x28,0x4b,0xd5,0xe9}};
+static const GUID command_class = EXPLORER_CLASS;
 static HINSTANCE module;
 static LONG live_objects, server_locks;
 typedef struct Command { IExplorerCommand iface; LONG references; unsigned index; } Command;
@@ -37,7 +37,7 @@ static HRESULT copy_text(const WCHAR *text, LPWSTR *output) {
 }
 static BOOL ordinary_path(const WCHAR *path) {
     size_t length = wcslen(path);
-    if (length < 3 || length > 32700 || !((path[0] >= L'A' && path[0] <= L'Z') ||
+    if (length < 3 || !((path[0] >= L'A' && path[0] <= L'Z') ||
         (path[0] >= L'a' && path[0] <= L'z')) || path[1] != L':' || path[2] != L'\\') return FALSE;
     for (size_t i = 2; i < length; ++i)
         if (path[i] < 32 || path[i] == L'"' || path[i] == L':' || path[i] == L'/') return FALSE;
@@ -57,11 +57,11 @@ static HRESULT selected_path(IShellItemArray *items, LPWSTR *path) {
 }
 static BOOL registered_path(const WCHAR *path) {
     DWORD bytes = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER,EXPLORER_KEY,L"LocalRoots",RRF_RT_REG_MULTI_SZ,NULL,NULL,&bytes) || !bytes) return FALSE;
+    if (RegGetValueW(HKEY_CURRENT_USER,EXPLORER_KEY,EXPLORER_ROOTS,RRF_RT_REG_MULTI_SZ,NULL,NULL,&bytes) || !bytes) return FALSE;
     WCHAR *roots = HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,(size_t)bytes + 2*sizeof(WCHAR));
     if (!roots) return FALSE;
     BOOL matches = FALSE;
-    if (!RegGetValueW(HKEY_CURRENT_USER,EXPLORER_KEY,L"LocalRoots",RRF_RT_REG_MULTI_SZ,NULL,roots,&bytes)) {
+    if (!RegGetValueW(HKEY_CURRENT_USER,EXPLORER_KEY,EXPLORER_ROOTS,RRF_RT_REG_MULTI_SZ,NULL,roots,&bytes)) {
         size_t selected = wcslen(path);
         for (WCHAR *root = roots; *root; root += wcslen(root)+1) {
             size_t n = wcslen(root);
@@ -121,11 +121,11 @@ static HRESULT STDMETHODCALLTYPE command_invoke(IExplorerCommand *self, IShellIt
     size_t argumentLength = wcslen(arguments);
     for (size_t i = 0; i < trailing; ++i) arguments[argumentLength++] = L'\\';
     arguments[argumentLength++] = L'"'; arguments[argumentLength] = 0;
-    WCHAR app[PACKAGE_FAMILY_NAME_MAX_LENGTH + ARRAYSIZE(L"!SyncShark")];
+    WCHAR app[PACKAGE_FAMILY_NAME_MAX_LENGTH + ARRAYSIZE(EXPLORER_APP)];
     UINT32 capacity = PACKAGE_FAMILY_NAME_MAX_LENGTH + 1;
     hr = HRESULT_FROM_WIN32(GetCurrentPackageFamilyName(&capacity,app));
     if (SUCCEEDED(hr)) {
-        wcscat(app,L"!SyncShark");
+        wcscat(app,EXPLORER_APP);
         IApplicationActivationManager *manager = NULL;
         hr = CoCreateInstance(&CLSID_ApplicationActivationManager,NULL,CLSCTX_LOCAL_SERVER,&IID_IApplicationActivationManager,(void**)&manager);
         if (SUCCEEDED(hr)) {

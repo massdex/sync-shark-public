@@ -12,8 +12,7 @@ internal static partial class ExplorerHandlers
     private static Task OpenOnline(ShellViewModel shell, PairDef pair, string relative, bool folder)
     {
         var remote = PathNames.RootedDropboxPath(pair.RemoteRoot, relative);
-        var url = folder ? DropboxFolderLink.Build(remote) : DropboxFolderLink.Build(PathNames.Parent(remote)) +
-            "?preview=" + Uri.EscapeDataString(Path.GetFileName(remote));
+        var url = folder ? DropboxFolderLink.Build(remote) : DropboxFolderLink.File(PathNames.Parent(remote), Path.GetFileName(remote));
         shell.Runs.External.OpenDropboxFolder(url);
         return Task.CompletedTask;
     }

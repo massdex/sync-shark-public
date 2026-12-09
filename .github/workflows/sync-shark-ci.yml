@@ -62,7 +62,7 @@ jobs:
       - name: Check Explorer COM selection and commands offline
         shell: pwsh
         run: |
-          $dll = @(Get-ChildItem apps/SyncShark.Desktop/obj -Filter SyncShark.Explorer.dll -Recurse -File)
+          $dll = @(Get-ChildItem apps/SyncShark.Desktop/obj -Filter (Get-Content -Raw ExplorerMenu/contract.json | ConvertFrom-Json).CommandDll -Recurse -File)
           if ($dll.Count -ne 1) { throw 'Expected one built Explorer DLL.' }
           $fixture = Join-Path $env:RUNNER_TEMP 'ExplorerCommandChecks.exe'
           $header = @(Get-ChildItem apps/SyncShark.Desktop/obj -Filter ExplorerCommands.g.h -Recurse -File)[0]
@@ -221,6 +221,12 @@ jobs:
         if: matrix.fixture == 'pre-review'
         shell: pwsh
         run: ./tools/Test-PreReview.ps1 -SelfTest
+      - name: Hosted lane and mandatory-outcome fixtures
+        if: matrix.fixture == 'pre-review'
+        shell: pwsh
+        run: |
+          ./tools/ci/check-lane-selection.ps1
+          ./tools/ci/Test-MandatoryChecks.ps1
       - name: Registration fixture
         if: matrix.fixture == 'registration'
         shell: pwsh

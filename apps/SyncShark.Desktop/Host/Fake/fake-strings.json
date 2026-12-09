@@ -15,5 +15,7 @@
   "SampleBothChanged": "Both copies changed.",
   "SampleReviewVersions": "Review the two versions.",
   "SampleFolderChanged": "A folder changed on this PC and in Dropbox. Repair is blocked until you choose a side.",
-  "SampleNoticesFix": "Run: syncshark notices --pair pair-team"
+  "SampleNoticesFix": "Run: syncshark notices --pair pair-team",
+  "SampleRateLimited": "Too many requests",
+  "ScenarioSwitch": "--scenario"
 }

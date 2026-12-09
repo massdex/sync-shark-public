@@ -58,7 +58,7 @@ public sealed class HomeCardsTests
 
     [Fact]
     public void Each_state_maps_to_its_shared_tone() {
-        Assert.Equal([StatusTone.Good,StatusTone.Working,StatusTone.Waiting,StatusTone.Attention,StatusTone.Attention,StatusTone.Neutral,StatusTone.Neutral,StatusTone.Neutral],
+        Assert.Equal([StatusTone.Good,StatusTone.Working,StatusTone.Waiting,StatusTone.Attention,StatusTone.Attention,StatusTone.Attention,StatusTone.Neutral,StatusTone.Neutral],
             new[] {TrayState.Watching,TrayState.Working,TrayState.Waiting,TrayState.NeedsAttention,TrayState.Refused,TrayState.Unreachable,TrayState.Paused,TrayState.Off}.Select(PairStateMapper.Tone));
     }
 
@@ -69,7 +69,7 @@ public sealed class HomeCardsTests
         var host=new ReleasedCommandHost([a,b]); var closing=new TaskCompletionSource<ApiResult>();
         Func<PairInfo?,bool>? apply=null; CancellationToken token=default; int starts=0;
         var second=new TaskCompletionSource();
-        var home=new HomeViewModel(host,_=>{},_=>{},_=>{}) {SampleActivity=(_,_,display,ct)=>{
+        var home=new HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{}) {SampleActivity=(_,_,display,ct)=>{
             apply=display; token=ct; if(++starts==1) return closing.Task;
             Assert.False(display(b)); second.SetResult(); return Task.FromResult(new ApiResult(ApiResult.Ok)); }};
         home.ApplyStatus(new(new(ApiResult.Ok),new("peer",1,["pair.get"],HostInfo.Ready,null,1),[a,b]),false);
@@ -87,7 +87,7 @@ public sealed class HomeCardsTests
         var p=TestSupport.TestHost.Pair("pair","Pair A",@"C:\Pair","/Pair","account") with {CurrentLog="log"};
         StatusRead unchanged=new(new(ApiResult.Ok),new("peer",ApiWire.Version,["pair.get"],HostInfo.Ready,null,1),[p]);
         var host=new ReleasedCommandHost([p]); var attempts=0; var hold=new TaskCompletionSource<ApiResult>();
-        var home=new HomeViewModel(host,_=>{},_=>{},_=>{}) { SampleActivity=(_,_,show,_)=>{
+        var home=new HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{}) { SampleActivity=(_,_,show,_)=>{
             if(++attempts==1) return Task.FromResult(new ApiResult(ApiResult.Unavailable));
             Assert.True(show(p with {Activity=new(PairActivityKind.ReadFile,Side.Local,ReadPath:"Changed.txt")})); return hold.Task;
         }};
@@ -106,15 +106,15 @@ public sealed class HomeCardsTests
         var item=new LogLineInfo(DateTimeOffset.Now,new(RunEventKind.Effect,"Upload","sample","","ok"));
         var reader=new TestSupport.TestHostProxy(host){ReadPageHook=(target,_)=>target.After==0
             ? Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(Enumerable.Repeat(item,2000).ToArray(),2000,2000))) : release.Task};
-        var home=new HomeViewModel(host,_=>{},_=>{},_=>{},reader:reader){PreviewCapacity=1};
+        var home=new HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{},reader:reader){PreviewCapacity=1};
         home.PropertyChanged += (_,e) => { if(e.PropertyName == nameof(home.Pairs)) home.Selected=null; };
         home.Refresh();
         var finished=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         home.PropertyChanged += (_,e) => { if(e.PropertyName == nameof(home.Progress) && home.Progress.Length == 0) finished.TrySetResult(); };
-        try { Assert.NotNull(home.Selected); Assert.Equal(2000,home.Counts[0]); Assert.Single(home.Recent); Assert.NotEmpty(home.Progress);
+        try { Assert.NotNull(home.Selected); Assert.Equal(2000,home.Counts[0].Count); Assert.Single(home.Recent); Assert.NotEmpty(home.Progress);
             release.SetResult(new(ApiResult.Ok,new LinePage([],2000,null)));
             await finished.Task;
-            Assert.Empty(home.Progress); Assert.True(home.Counts[0]>=2000);
+            Assert.Empty(home.Progress); Assert.True(home.Counts[0].Count>=2000);
         } finally { home.StopHistory(); }
     }
 

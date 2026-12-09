@@ -59,13 +59,13 @@ public sealed class NoticesViewModel : ViewModelBase
             Output=Result(t.PairName,reply,rename:false); if(reply.IsOk()) Refresh();
         },parameter=>RowAllows(parameter,word));
         SyncAgain=Folder(NoticeOffer.SyncAgain,FolderChangeRow.Both,FolderChangeRow.Synced);
-        KeepNotSynced=StateAction(NoticeOffer.KeepNotSynced,FolderStateChange.NotSynced,"KeepNotSynced","NoticeKeepNotSyncedCount","FolderKeepBoth",null);
-        Exclude=StateAction(NoticeOffer.Exclude,FolderStateChange.NotSynced,"NoticeExclude","NoticeExcludeCount","FolderKeepBoth",Folder(NoticeOffer.Exclude,FolderChangeRow.Synced,FolderChangeRow.Both));
-        KeepDropboxOnly=StateAction(NoticeOffer.KeepDropboxOnly,FolderStateChange.DropboxOnly,"NoticeKeepDropboxOnly","NoticeKeepDropboxOnlyCount","NoticeKeptDropboxOnly",null);
+        KeepNotSynced=StateAction(NoticeOffer.KeepNotSynced,FolderStateChange.NotSynced,NoticeActionDisplay.KeepNotSynced,ClientKey.NoticeKeepNotSyncedCount,ClientKey.FolderKeepBoth,null);
+        Exclude=StateAction(NoticeOffer.Exclude,FolderStateChange.NotSynced,NoticeActionDisplay.Exclude,ClientKey.NoticeExcludeCount,ClientKey.FolderKeepBoth,Folder(NoticeOffer.Exclude,FolderChangeRow.Synced,FolderChangeRow.Both));
+        KeepDropboxOnly=StateAction(NoticeOffer.KeepDropboxOnly,FolderStateChange.DropboxOnly,NoticeActionDisplay.KeepDropboxOnly,ClientKey.NoticeKeepDropboxOnlyCount,ClientKey.NoticeKeptDropboxOnly,null);
         Rename = RenameAction(NoticeOffer.Rename,swap:false);
         Swap = RenameAction(NoticeOffer.Swap,swap:true);
         Delete = Action(NoticeOffer.DeleteRefusedVersion, t =>
-            dialogs.Confirm(ConfirmRequest.DeletePcFile(t.PairName,t.Item.Path!))
+            dialogs.Confirm(ConfirmRequest.DeletePcFile(NoticeActionDisplay.Delete.Label,t.PairName,t.Item.Path!))
                 ? host.Call(HostMethods.ItemDeleteRefusedVersion,new DeleteRefusedVersion(t.PairId,t.Item.Path!,t.Item.Version!)) : null, set:false);
     }
 
@@ -87,7 +87,7 @@ public sealed class NoticesViewModel : ViewModelBase
             if (pair is not {} owner) return;
             var hidden = Ignored; var scope = chosen.Filter.Scope; var total = NoticeOffer.Count(scope);
             var walks = scope.Select(summary => chosen.Filter.SetPage(owner.Definition.Id,hidden,summary,HostSearch)).ToArray();
-            IProgress<int> shown = new Progress<int>(done => { if (applying) Done = Text.DesktopText.Format("NoticeGroupProgress",done,total); });
+            IProgress<int> shown = new Progress<int>(done => { if (applying) Done = ClientText.Format(ClientKey.NoticeGroupProgress,done,total); });
             applying = true; RaiseActions();
             try {
                 Output = await Task.Run(async () => {
@@ -95,13 +95,13 @@ public sealed class NoticesViewModel : ViewModelBase
                     void Count(string text,bool ok) { tried++; last = text; if (!ok) { failures++; firstFailure ??= text; } shown.Report(tried); }
                     foreach (var walk in walks)
                         for (var query = walk; ; ) {
-                            var reply = await host.Call(HostMethods.For<ItemList>(),query);
-                            if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} read) { Count(HostOutcomeText.ForPair(owner.Definition.Name,ReadFailure(reply)),false); break; }
-                            foreach (var item in read.Items) { var result = await send(SetTarget(owner,item,hidden))!; Count(HostOutcomeText.ForPair(owner.Definition.Name,result),result.IsOk()); }
-                            if (read.Next == null) break;
-                            query = query with { After = read.Next };
+                            var (rows,next,error) = await Read(host,query,whole:false);
+                            if (error != null) { Count(HostOutcomeText.ForPair(owner.Definition.Name,error),false); break; }
+                            foreach (var item in rows) { var result = await send(SetTarget(owner,item,hidden))!; Count(HostOutcomeText.ForPair(owner.Definition.Name,result),result.IsOk()); }
+                            if (next == null) break;
+                            query = query with { After = next };
                         }
-                    return failures == 0 ? last ?? string.Empty : Text.DesktopText.Format("NoticeGroupFailed",failures,tried,firstFailure);
+                    return failures == 0 ? last ?? string.Empty : ClientText.Format(ClientKey.NoticeGroupFailed,failures,tried,firstFailure);
                 });
             } finally { applying = false; Done = null; Refresh(); }
             return;
@@ -133,7 +133,7 @@ public sealed class NoticesViewModel : ViewModelBase
         if (!form.Ready) return;
         ApiResult reply;
         try { reply = await Task.Run(() => host.Call(HostMethods.For<ItemRename>(),form.Confirm())); }
-        catch (InvalidDataException) { Output = Text.DesktopText.Get("NoticeSelectFewer"); return; }
+        catch (InvalidDataException) { Output = ClientText.Get(ClientKey.NoticeSelectFewer); return; }
         Output = Result(owner.PairName,reply,rename:true);
         Refresh();
     }, parameter => parameter is NoticeChoices ? OneGroupAllows(word) : RowAllows(parameter,word));
@@ -146,22 +146,22 @@ public sealed class NoticesViewModel : ViewModelBase
     }
 
     // A Save on notices: the filtered set, or one row without its own command; one Preview, then one Confirm of the previewed rows.
-    private AsyncRelayCommand StateAction(string word, string state, string titleKey, string confirmKey, string resultKey, AsyncRelayCommand? row) => Bind(async parameter =>
+    private AsyncRelayCommand StateAction(string word, string state, NoticeActionDisplay shown, ClientKey confirmKey, ClientKey resultKey, AsyncRelayCommand? row) => Bind(async parameter =>
     {
         if (parameter is not NoticeChoices && row != null) { await row.ExecuteAsync(parameter); return; }
         var (set,found) = Targets(parameter);
         if (found is not {} owner) return;
-        var notice = set != null ? Choices.Filter.Notice(set) : owner.Item.Code!; var fewer = Text.DesktopText.Get("NoticeSelectFewer");
+        var notice = set != null ? Choices.Filter.Notice(set) : owner.Item.Code!; var fewer = ClientText.Get(ClientKey.NoticeSelectFewer);
         async Task<ApiResult?> Send(SetExclusion input) { try { return await Task.Run(() => host.Call(HostMethods.PairSetExclusion,input)); } catch (InvalidDataException) { return null; } } // A request over the frame is refused before sending.
         var reply = await Send(set == null ? new(owner.PairId,[new FolderStateChange(owner.Item.Path!,state,Notice:notice)],true)
             : Choices.Filter.SetPreview(owner.PairId,set,state,HostSearch));
         if (reply == null || NoticePreview.TooLarge(reply,reply.IsOk() ? HostOutcomeText.Data<Page<FolderStateOutcome>>(reply) : null)) { Output = fewer; return; }
         if (!reply.IsOk() || HostOutcomeText.Data<Page<FolderStateOutcome>>(reply) is not {} preview) { Output = HostOutcomeText.ForPair(owner.PairName,reply); return; }
-        var lines = NoticePreview.Lines(preview.Items,resultKey,Text.DesktopText.Device);
-        var admitted = NoticePreview.Admitted(preview.Items);
+        var lines = NoticePreview.Lines(preview.Items,resultKey.ToString(),Text.DesktopText.Device);
+        var admitted = NoticePreview.Admitted(preview.Items,Text.DesktopText.Device);
         if (admitted.Length == 0) { Output = lines; return; }
-        if (!dialogs.Confirm(new(Text.DesktopText.Get(titleKey),lines,Text.DesktopText.Format(confirmKey,admitted.Length),Text.DesktopText.Get("CancelSafe"),false))) return;
-        reply = await Send(NoticePreview.Confirm(owner.PairId,admitted,state,notice));
+        if (!dialogs.Confirm(new(shown.Label,lines,ClientText.Format(confirmKey,admitted.Length),ClientText.Get(ClientKey.CancelSafe),false))) return;
+        reply = await Send(FolderChangeBatch.Batch(owner.PairId,admitted.Select(o => (o.Path,state,(string?)null,(string?)null)),notice,FolderChangeBatch.Outcomes(admitted)));
         if (reply == null) { Output = fewer; return; }
         Output = Result(owner.PairName,reply,rename:false);
         Refresh();
@@ -188,7 +188,7 @@ public sealed class NoticesViewModel : ViewModelBase
     public string HeaderStatus => ReadError ?? progress ?? ItemCountLabel;
     private string? Done { set { progress = value; OnPropertyChanged(nameof(HeaderStatus)); } }
     private long SetCount => NoticeOffer.Count(Choices.Filter.Scope);
-    public string ItemCountLabel => ReadError != null && roots.Length == 0 ? string.Empty : Text.DesktopText.Format("NoticeItemCount",SetCount);
+    public string ItemCountLabel => ReadError != null && roots.Length == 0 ? string.Empty : ClientText.Format(ClientKey.NoticeItemCount,SetCount);
     public string RetryLabel => Text.DesktopText.Format(NoticeRetryAll,SetCount);
     public string IgnoreLabel => Text.DesktopText.Format(NoticeIgnoreAll,SetCount);
     public string RestoreLabel => Text.DesktopText.Format(NoticeUnhideAll,SetCount);
@@ -231,13 +231,13 @@ public sealed class NoticesViewModel : ViewModelBase
     public AsyncRelayCommand Delete { get; }
 
     private void ShowRows() { ActivityRows = roots; OnPropertyChanged(nameof(ActivityRows)); }
-    private static string ReadFailure(ApiResult reply) => reply.ShownReason() ?? Text.DesktopText.Get(reply.Status switch {
-        ApiResult.NotRunning => "ConnectionNotRunningTitle", ApiResult.NotTrusted => "ConnectionNotTrustedTitle",
-        ApiResult.Unsupported => "ConnectionIncompatibleTitle", ApiResult.NotReady or ApiResult.Unavailable => "ConnectionNoAnswerTitle",
-        _ => "NoticeUnreadable"
+    internal static string ReadFailure(ApiResult reply) => reply.ShownReason() ?? ClientText.Get(reply.Status switch {
+        ApiResult.NotRunning => ClientKey.ConnectionNotRunningTitle, ApiResult.NotTrusted => ClientKey.ConnectionNotTrustedTitle,
+        ApiResult.Unsupported => ClientKey.ConnectionIncompatibleTitle, ApiResult.NotReady or ApiResult.Unavailable => ClientKey.ConnectionNoAnswerTitle,
+        _ => ClientKey.NoticeUnreadable
     });
     private void ShowReadError(string? reason) {
-        ReadError=reason == null ? null : Text.DesktopText.Format("NoticeRefreshFailed",reason.TrimEnd('.'));
+        ReadError=reason == null ? null : ClientText.Format(ClientKey.NoticeRefreshFailed,reason.TrimEnd('.'));
         OnPropertyChanged(nameof(ReadError)); OnPropertyChanged(nameof(ItemCountLabel)); OnPropertyChanged(nameof(HeaderStatus));
     }
 
@@ -261,6 +261,19 @@ public sealed class NoticesViewModel : ViewModelBase
         Reading = pair != null;
         if (pair != null) Load = ReadNotices(pair.Definition.Id,Ignored,read,reads.Token);
     }
+    /// <summary>One notices query's first page as decoded, or with <paramref name="whole"/> every page gathered; a failed read says why.</summary>
+    internal static async Task<(IReadOnlyList<ItemInfo> Rows,string? Next,string? Error)> Read(IStructuredHost host,ItemList query,bool whole,CancellationToken ct = default)
+    {
+        List<ItemInfo>? gathered = null;
+        for (;;) {
+            var reply = await host.Call(HostMethods.For<ItemList>(),query,ct);
+            if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} listed) return ([],null,ReadFailure(reply));
+            if (!whole || listed.Next == null && gathered == null) return (listed.Items,listed.Next,null);
+            (gathered ??= []).AddRange(listed.Items);
+            if (listed.Next == null) return (gathered,null,null);
+            query = query with { After = listed.Next };
+        }
+    }
     // The reason summary (counts and actions per reason), the chosen names reason's character summary, then the one page; all match Search.
     private async Task ReadNotices(string id,bool hidden,long read,CancellationToken ct)
     {
@@ -269,32 +282,22 @@ public sealed class NoticesViewModel : ViewModelBase
             var search = HostSearch;
             var (summary, characters, shown) = (NoticeFilter.Summary(id,hidden,search), Choices.Filter.ReadsCharacters ? NoticeFilter.CharacterSummary(id,hidden,search) : null, Choices.Filter.Page(id,hidden,page.After,search));
             var result = await Task.Run(async () => {
-                async Task<(ItemInfo[] Rows,string? Next,string? Error)> List(ItemList query,bool whole) {
-                    var rows = new List<ItemInfo>();
-                    for (;;) {
-                        var reply = await host.Call(HostMethods.For<ItemList>(),query,ct);
-                        if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} listed) return ([],null,ReadFailure(reply));
-                        rows.AddRange(listed.Items);
-                        if (!whole || listed.Next == null) return ([.. rows],listed.Next,null);
-                        query = query with { After = listed.Next };
-                    }
-                }
-                var none = (Rows: Array.Empty<ItemInfo>(), Next: (string?)null, Error: (string?)null);
-                var reasons = await List(summary,true);
-                var parts = reasons.Error == null && characters != null ? await List(characters,true) : none;
-                var rows = reasons.Error == null && parts.Error == null ? await List(shown,false) : none;
+                var none = (Rows: (IReadOnlyList<ItemInfo>)[], Next: (string?)null, Error: (string?)null);
+                var reasons = await Read(host,summary,true,ct);
+                var parts = reasons.Error == null && characters != null ? await Read(host,characters,true,ct) : none;
+                var rows = reasons.Error == null && parts.Error == null ? await Read(host,shown,false,ct) : none;
                 return (reasons, parts, rows, error: reasons.Error ?? parts.Error ?? rows.Error);
             },ct);
             if (read != generation) return;
             if (result.error != null) { ShowReadError(result.error); return; }
             if (pair is not {} owner) return;
-            Choices.Show(result.reasons.Rows, NoticeFilter.WindowsParts(result.parts.Rows));
+            Choices.Show([.. result.reasons.Rows], NoticeFilter.WindowsParts(result.parts.Rows));
             roots = [.. result.rows.Rows.Select(i => ToRow(owner,i,hidden))];
             page.Next = result.rows.Next; ReadError = null;
             ShowRows(); RaiseActions(); NextPage.RaiseCanExecuteChanged();
             foreach (var name in new[] { nameof(ReadError), nameof(Rows), nameof(ItemCountLabel), nameof(HeaderStatus), nameof(MorePages), nameof(FilterActive), nameof(RetryLabel), nameof(IgnoreLabel), nameof(RestoreLabel) }) OnPropertyChanged(name);
         }
-        catch (Exception) { if (read == generation && !ct.IsCancellationRequested) ShowReadError(Text.DesktopText.Get("NoticeUnreadable")); }
+        catch (Exception) { if (read == generation && !ct.IsCancellationRequested) ShowReadError(ClientText.Get(ClientKey.NoticeUnreadable)); }
         finally { if (read == generation) Reading=false; }
     }
 }

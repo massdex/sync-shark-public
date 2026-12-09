@@ -56,8 +56,8 @@ public sealed class SettingsStartupTests(WpfTestApp wpf)
             window.Show(); window.UpdateLayout();
             var toggle = view.StartupToggle;
             var click = (IToggleProvider)new CheckBoxAutomationPeer(toggle).GetPattern(PatternInterface.Toggle)!;
-            var row = Assert.IsType<DockPanel>(toggle.Parent);
-            var error = view.StartupError;
+            var row = Assert.IsType<Massdex.SyncShark.Desktop.Presentation.SettingRow>(toggle.Parent);
+            var error = (TextBlock)row.Template.FindName("ErrorText", row);
             Assert.True(row.IsAncestorOf(error));
             Assert.False(toggle.IsChecked);
             click.Toggle();

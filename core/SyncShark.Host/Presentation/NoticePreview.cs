@@ -3,8 +3,8 @@ using SyncShark.Cli.Shared.Api;
 namespace SyncShark.Host.Presentation;
 
 /// <summary>
-/// A notice Save's checked preview and its outcome: one line per effect with its count, the rows the host admitted, the Confirm of exactly
-/// those rows, and the words of the confirmed result. <c>device</c> is the client's word for its own side.
+/// A notice Save's checked preview and its outcome: one line per effect with its count, the rows the host admitted, and the words of the
+/// confirmed result; <see cref="FolderChangeBatch"/> builds the Confirm of the admitted rows. <c>device</c> is the client's word for its own side.
 /// </summary>
 public static class NoticePreview
 {
@@ -20,13 +20,9 @@ public static class NoticePreview
     public static string Lines(IEnumerable<FolderStateOutcome> items, string resultKey, string device) =>
         string.Join(Environment.NewLine, items.GroupBy(o => FolderChangeText.Refusal(o.Outcome, device) ?? ClientText.Format(resultKey, device)).Select(g => ClientText.Format(NoticePreviewLine, g.Count(), g.Key)));
 
-    /// <summary>The previewed rows the host admits: not changed meanwhile and not on this device.</summary>
-    public static FolderStateOutcome[] Admitted(IEnumerable<FolderStateOutcome> items) =>
-        [.. items.Where(o => o.Outcome != NoticeActionResult.Changed && o.Outcome != NoticeActionResult.OnPc)];
-
-    /// <summary>The Confirm of exactly the admitted rows, each with its previewed outcome and the notice reason.</summary>
-    public static SetExclusion Confirm(string pair, IEnumerable<FolderStateOutcome> admitted, string state, string notice) =>
-        new(pair, [.. admitted.Select(o => new FolderStateChange(o.Path, state, Notice: notice, Outcome: o.Outcome))]);
+    /// <summary>The previewed rows the host admits: those with no refusal.</summary>
+    public static FolderStateOutcome[] Admitted(IEnumerable<FolderStateOutcome> items, string device) =>
+        [.. items.Where(o => FolderChangeText.Refusal(o.Outcome, device) == null)];
 
     /// <summary>How many were done, or the first row not done and why.</summary>
     public static string Result(NoticeActionResult result, bool rename, string device)

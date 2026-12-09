@@ -31,7 +31,7 @@ public sealed class WpfDialogService : IDialogService
     /// <inheritdoc />
     public string? PickFile(string? initialPath)
     {
-        var dialog = new OpenFileDialog { InitialDirectory = initialPath, Title = DesktopText.Get("ChooseFile") };
+        var dialog = new OpenFileDialog { InitialDirectory = initialPath, Title = ClientText.Get(ClientKey.ChooseFile) };
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
@@ -40,7 +40,7 @@ public sealed class WpfDialogService : IDialogService
     {
         var dialog = new OpenFolderDialog
         {
-            Title = DesktopText.Get("ChooseFolderTitle"),
+            Title = ClientText.Get(ClientKey.ChooseFolderTitle),
             Multiselect = false,
         };
         if (!string.IsNullOrEmpty(initialPath) && Directory.Exists(initialPath))

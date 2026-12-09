@@ -28,7 +28,7 @@ public sealed class FakeHostClient : IHostClient, IStructuredHost
     /// <summary>Creates the fake with the neutral sample data and one offline acceptance scenario.</summary>
     /// <param name="scenario">The offline acceptance case the running Desktop should show.</param>
     /// <param name="simulateLive">
-    /// When true, Sync Now runs emit a few live lines on a sample clock; false keeps every call deterministic
+    /// When true, Sync Now runs emit a few live lines in their scripted order; false keeps every call deterministic
     /// for tests.
     /// </param>
     public FakeHostClient(FakeHostScenario scenario = FakeHostScenario.Default, bool simulateLive = false,

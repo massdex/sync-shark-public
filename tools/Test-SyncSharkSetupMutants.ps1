@@ -18,7 +18,7 @@ $mutants = @(
     @('rename-parent-sharing', 'SetupFileSystem.cs', 'uint share = isDirectory && !junction ? 3U : 1U;', 'uint share = 1U;', 'Held-parent cross-directory rename failed with 0x80070020.'),
     @('post-rename-conversion', 'SetupFileSystem.cs', '            Verify();', '', 'Post-rename conversion was not refused.'),
     @('held-directory-conversion', 'SetupFileSystem.cs', 'public void Verify() { Information(); }', 'public void Verify() { }', 'Held empty directory conversion was not refused.'),
-    @('no-follow', 'SetupFileSystem.cs', '((result.Attributes & 0x400) != 0) != junction ||', '', 'Payload inventory followed a junction.'),
+    @('no-follow', 'SetupFileSystem.cs', '((result.Attributes & ReparsePointAttribute) != 0) != junction ||', '', 'Payload inventory followed a junction.'),
     @('hardlink', 'SetupFileSystem.cs', '(!isDirectory && result.Links != 1) ||', '', 'A hardlinked setup claim was accepted.'),
     @('exclusive-claim', 'SetupFileSystem.cs', 'claim ? 0U : share', 'claim ? 7U : share', 'Concurrent setup claim was accepted.')
 )

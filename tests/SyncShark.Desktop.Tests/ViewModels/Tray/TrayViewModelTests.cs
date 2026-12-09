@@ -1,3 +1,4 @@
+using System.Windows.Controls;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.Services;
@@ -20,7 +21,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         var status = await TestHost.ReadStatusAsync(host);
         var pair = TestHost.Pair("id", "Pair A", @"C:\Pair", "/Pair", "account") with {
             Activity = new(global::SyncShark.Core.Contracts.PairActivityKind.Upload, ReadPath: "Reports/Example.txt") };
-        tray.ApplyStatus(status with {Pairs = [pair]}, false, true, "other");
+        tray.ApplyStatus(status with {Pairs = [pair]}, false, true, []);
         Assert.Equal("Sync Shark - Uploading Example.txt", tray.Tooltip);
         tray.ApplyStatus(status with {Pairs = [pair with {Activity=null, Phase="Acting"}]}, false, true);
         Assert.Equal(DesktopText.Format("SyncSharkTrayFormat",DesktopText.Get("HomeLiveUnavailable")),tray.Tooltip);
@@ -69,7 +70,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         var host = TestHost.CreateHost();
         var proxy = new TestHostProxy(host) { ReadPageHook = (_,_) => Task.FromResult(new ApiResult(ApiResult.Ok,
             new LinePage([new(DateTimeOffset.Now,new(global::SyncShark.Cli.Shared.RunEventKind.Effect,"copy","sample.txt","","ok"))],1,null))) };
-        using var tray = new TrayViewModel(proxy,new SynchronousDispatcher(),host.Commands,()=>{},()=>{},_=>{},()=>{});
+        using var tray = new TrayViewModel(proxy,new SynchronousDispatcher(),host.Commands,()=>{},()=>{},_ => Task.CompletedTask,()=>{});
         tray.ApplyStatus(await TestHost.ReadStatusAsync(host),false,true);
         tray.SetFeedOpen(true);
         Assert.NotEmpty(tray.Activity.Cast<object>());
@@ -84,17 +85,52 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
     }
 
     [Fact]
-    public async Task Each_pair_carries_its_last_repair_line_or_the_unavailable_answer()
+    public async Task Each_pair_row_tells_the_same_story_as_Home()
     {
-        var (_, viewModel) = await CreateAsync();
+        var (host, viewModel) = await CreateAsync();
+        var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host.Commands, _ => Task.CompletedTask, _ => {}, _ => {});
 
-        var design = viewModel.Pairs.Single(pair => pair.PairId == TestHost.DesignPairId);
         var team = viewModel.Pairs.Single(pair => pair.PairId == TestHost.TeamPairId);
-        Assert.Contains("Last Repair finished", design.LastRepairLine);
-        Assert.Equal(DesktopText.Get("NoRepairYet"), team.LastRepairLine);
-        Assert.Equal(DesktopText.Get("NoRepairYet"),new TrayPairItem(design.Status with {LastSuccessfulFullEnd=null, HistoryReadable=true}, TrayState.Watching).LastRepairLine);
+        Assert.Null(team.Status.LastSuccessfulFullEnd);
+        home.Selected = team.Status;
+        Assert.Equal(home.LastRepair, team.LastRepairLine);
+        Assert.Contains(DesktopText.Get("RunOutcomeFailed"), team.LastRepairLine);
+        Assert.Equal(DesktopText.Get("NoRepairYet"),new TrayPairItem(team.Status with {LastEndedFull=null, HistoryReadable=true}, TrayState.Watching).LastRepairLine);
         Assert.Equal(DesktopText.Get("Unavailable"), new TrayPairItem(team.Status with { Notices = null }, TrayState.Watching).NoticeText);
+        var full = team.Status with { Running = true, Phase = "DiskFull" };
+        Assert.Equal(PairStateMapper.StateText(TrayState.NeedsAttention, full), new TrayPairItem(full, TrayState.NeedsAttention).StateText);
+        Assert.Equal(DesktopText.Get("WaitingForDiskSpace"), new TrayPairItem(full, TrayState.NeedsAttention).StateText);
     }
+
+    [Fact]
+    public void Right_click_sync_all_names_the_chosen_account_and_repairs_only_its_pairs() => wpf.Run(_ =>
+    {
+        var host = TestHost.CreateHost();
+        host.Commands.Call("pair.setPaused", new SetPaused(false)).GetAwaiter().GetResult(); // every pair on, in both accounts
+        var renaming = new RenamingHost(host.Commands);
+        using var shell = new ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), renaming);
+        shell.LoadAsync().GetAwaiter().GetResult();
+        var on = host.Commands.Pairs.Count(p => !p.Definition.Rules.Paused);
+        var work = host.Commands.Pairs.Count(p => p.Definition.ConnectionId == TestHost.WorkAccountId);
+        Assert.True(work < on);
+        MenuItem SyncAll() => TrayController.BuildMenu(shell.Tray).Items.OfType<MenuItem>().Single(item => item.Command == shell.Tray.SyncAllCommand);
+
+        shell.SelectedAccountId = TestHost.WorkAccountId;
+        Assert.Equal(DesktopText.Format("PairAccountFormat", DesktopText.Get("SyncAllNow"), AccountName.Label(shell.Accounts.Names, TestHost.WorkAccountId)), SyncAll().Header);
+        var sends = host.Commands.Sends;
+        shell.Tray.SyncAllCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+        Assert.Equal(sends + work, host.Commands.Sends);
+        // A refreshed account name reaches the next menu with no pair or scope change.
+        renaming.Name = "Renamed work";
+        shell.Accounts.RefreshAccount.ExecuteAsync(TestHost.WorkAccountId).GetAwaiter().GetResult();
+        Assert.Equal(DesktopText.Format("PairAccountFormat", DesktopText.Get("SyncAllNow"), "Renamed work"), SyncAll().Header);
+
+        shell.SelectedAccountId = string.Empty;
+        Assert.Equal(DesktopText.Get("SyncAllNow"), SyncAll().Header);
+        sends = host.Commands.Sends;
+        shell.Tray.SyncAllCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+        Assert.Equal(sends + on, host.Commands.Sends);
+    });
 
     [Fact]
     public async Task Pause_everything_records_the_outcome_in_the_menu_line()
@@ -167,7 +203,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
     public async Task Tray_without_a_command_port_cannot_offer_changes()
     {
         var host = TestHost.CreateHost();
-        using var tray = new TrayViewModel(null, new SynchronousDispatcher(), null, () => {}, () => {}, _ => {}, () => {});
+        using var tray = new TrayViewModel(null, new SynchronousDispatcher(), null, () => {}, () => {}, _ => Task.CompletedTask, () => {});
         tray.ApplyStatus(await TestHost.ReadStatusAsync(host), false, true);
         Assert.False(tray.CanAct);
     }
@@ -179,7 +215,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
     {
         var host=TestHost.CreateHost();
         var proxy=new TestHostProxy(host) { ReadPageHook=(_,_)=>Task.FromResult(new ApiResult(statusCode)) };
-        using var tray=new TrayViewModel(proxy,new SynchronousDispatcher(),host.Commands,()=>{},()=>{},_=>{},()=>{});
+        using var tray=new TrayViewModel(proxy,new SynchronousDispatcher(),host.Commands,()=>{},()=>{},_ => Task.CompletedTask,()=>{});
         var status=await TestHost.ReadStatusAsync(host);
         status = status with { Pairs = [status.Pairs.First() with {CurrentLog="log",RunningFull=null}] };
         tray.ApplyStatus(status,false,true);
@@ -190,7 +226,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
     public async Task Status_never_searches_run_history_to_infer_a_last_repair()
     {
         var host = TestHost.CreateHost(); var proxy = new TestHostProxy(host);
-        var tray = new TrayViewModel(proxy, new SynchronousDispatcher(), ReleasedCommandHost.Sample(), () => {}, () => {}, _ => {}, () => {});
+        var tray = new TrayViewModel(proxy, new SynchronousDispatcher(), ReleasedCommandHost.Sample(), () => {}, () => {}, _ => Task.CompletedTask, () => {});
         var status = await TestHost.ReadStatusAsync(host);
         tray.ApplyStatus(status, false, true);
         tray.ApplyStatus(status, false, true);
@@ -242,7 +278,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         var host = TestHost.CreateHost();
         var quit = false;
         var viewModel = new TrayViewModel(host, new SynchronousDispatcher(), host.Commands,
-            () => { }, () => { }, _ => { }, () => quit = true);
+            () => { }, () => { }, _ => Task.CompletedTask, () => quit = true);
         var statusForApply = await TestHost.ReadStatusAsync(host);
         viewModel.ApplyStatus(statusForApply, false, TestHost.Usable(statusForApply));
 
@@ -283,7 +319,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         var host = TestHost.CreateHost();
         var reads = new List<ItemList>();
         var paged = new FirstPageHost(host.Commands, reads);
-        using var tray = new TrayViewModel(host, new SynchronousDispatcher(), paged, () => {}, () => {}, _ => {}, () => {});
+        using var tray = new TrayViewModel(host, new SynchronousDispatcher(), paged, () => {}, () => {}, _ => Task.CompletedTask, () => {});
         tray.ApplyStatus(await TestHost.ReadStatusAsync(host), false, true);
         var pair = tray.Pairs.Last();
         host.Commands.Items(pair.PairId).Add((new("a/1", "FailLocalInUse", "In use.", Actions: ["retry", "exclude", "ignore"]), false));
@@ -296,8 +332,106 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.Equal(tray.Pairs.Count, reads.Count);
     }
 
-    // Says every notice page has a page after it, so a reader that follows Next would read again.
-    private sealed class FirstPageHost(ReleasedCommandHost inner, List<ItemList> reads) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    [Fact]
+    public async Task Tray_notices_search_and_pair_go_to_the_host_like_the_Notices_page()
+    {
+        var host = TestHost.CreateHost();
+        var reads = new List<ItemList>();
+        var paged = new FirstPageHost(host.Commands, reads, size: 1);
+        using var tray = new TrayViewModel(host, new SynchronousDispatcher(), paged, () => {}, () => {}, _ => Task.CompletedTask, () => {});
+        tray.ApplyStatus(await TestHost.ReadStatusAsync(host), false, true);
+        var pair = tray.Pairs.Last();
+        host.Commands.Items(pair.PairId).Add((new("a/1", "FailLocalInUse", "In use.", Actions: ["retry"]), false));
+        host.Commands.Items(pair.PairId).Add((new("deep/2", "FailLocalInUse", "In use.", Actions: ["retry"]), false));
+        tray.SetFeedOpen(true); tray.ToggleNotices.Execute(null);
+        // A period is not a notices filter, so it neither marks the filter nor narrows the notices.
+        tray.Period = "ThirtyDays"; Assert.False(tray.FilterActive);
+        reads.Clear(); tray.SelectedPair = tray.PairOptions.Single(o => o.PairId == pair.PairId);
+        Assert.True(tray.FilterActive); Assert.Equal(pair.PairId, Assert.Single(reads).Pair);
+        // The notice is past the pair's first page, so only the host's search finds it.
+        tray.Search = "deep";
+        Assert.Equal("deep", reads[^1].Search);
+        Assert.Equal("deep/2", Assert.Single(tray.CurrentNotices.Cast<NoticeRow>()).Target.Item.Path);
+    }
+
+    [Fact]
+    public async Task A_changed_tray_notice_search_cancels_the_read_it_replaces()
+    {
+        var (host, held, tray, pair) = await HeldTrayAsync();
+        tray.ToggleNotices.Execute(null);
+        tray.Search = "deep";
+        Assert.True(held.Reads[0].IsCancellationRequested); Assert.False(held.Reads[^1].IsCancellationRequested);
+        Assert.Equal("deep/2", Assert.Single(tray.CurrentNotices.Cast<NoticeRow>()).Target.Item.Path); Assert.Null(tray.FeedError);
+    }
+
+    [Fact]
+    public async Task Clearing_the_tray_notice_filter_keeps_the_hidden_Activity_choices()
+    {
+        var (_, _, tray, _) = await HeldTrayAsync();
+        tray.Period = "ThirtyDays"; tray.Show = "Runs";
+        tray.ToggleNotices.Execute(null); tray.Search = "deep";
+        tray.ClearFilters.Execute(null);
+        Assert.Equal(("", "", "ThirtyDays", "Runs"), (tray.Search, tray.SelectedPair?.PairId, tray.Period, tray.Show));
+        tray.ToggleNotices.Execute(null); Assert.True(tray.FilterActive);
+    }
+
+    [Fact]
+    public async Task A_tray_notice_read_that_throws_shows_the_Notices_page_words()
+    {
+        var (_, held, tray, _) = await HeldTrayAsync();
+        held.Throws = true;
+        tray.ToggleNotices.Execute(null);
+        Assert.Equal(DesktopText.Get("NoticeUnreadable"), tray.FeedError);
+    }
+
+    // One pair chosen with two notices, the feed open on Activity; the first notices read is held until cancelled.
+    private static async Task<(FakeHostClient, HeldHost, TrayViewModel, TrayPairItem)> HeldTrayAsync()
+    {
+        var host = TestHost.CreateHost();
+        var held = new HeldHost(host.Commands);
+        var tray = new TrayViewModel(host, new SynchronousDispatcher(), held, () => {}, () => {}, _ => Task.CompletedTask, () => {});
+        tray.ApplyStatus(await TestHost.ReadStatusAsync(host), false, true);
+        var pair = tray.Pairs.Last();
+        host.Commands.Items(pair.PairId).Add((new("a/1", "FailLocalInUse", "In use.", Actions: ["retry"]), false));
+        host.Commands.Items(pair.PairId).Add((new("deep/2", "FailLocalInUse", "In use.", Actions: ["retry"]), false));
+        tray.SelectedPair = tray.PairOptions.Single(o => o.PairId == pair.PairId);
+        tray.SetFeedOpen(true);
+        return (host, held, tray, pair);
+    }
+
+    private sealed class HeldHost(ReleasedCommandHost inner) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    {
+        public List<CancellationToken> Reads { get; } = [];
+        public bool Throws { get; set; }
+        public string? UnavailableReason => inner.UnavailableReason;
+        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
+        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
+        public async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
+        {
+            if (input is ItemList) {
+                if (Throws) throw new System.IO.InvalidDataException("internal parser detail");
+                Reads.Add(ct);
+                if (Reads.Count == 1) await Task.Delay(Timeout.Infinite, ct);
+            }
+            return await inner.Call(method, input, ct);
+        }
+    }
+
+    private sealed class RenamingHost(ReleasedCommandHost inner) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    {
+        public string? Name { get; set; }
+        public string? UnavailableReason => inner.UnavailableReason;
+        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
+        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
+        public async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
+        {
+            var reply = await inner.Call(method, input, ct);
+            return Name != null && reply.Value is AccountInfo[] accounts ? reply with { Value = accounts.Select(a => a.Id == TestHost.WorkAccountId ? a with { DisplayName = Name } : a).ToArray() } : reply;
+        }
+    }
+
+    // Says every notice page has a page after it, so a reader that follows Next would read again; a size keeps only that many rows.
+    private sealed class FirstPageHost(ReleasedCommandHost inner, List<ItemList> reads, int size = int.MaxValue) : Massdex.SyncShark.Desktop.Host.IStructuredHost
     {
         public string? UnavailableReason => inner.UnavailableReason;
         public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
@@ -307,15 +441,50 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
             if (input is ItemList q) reads.Add(q);
             var reply = await inner.Call(method, input, ct);
             if (reply.Value is not Page<ItemInfo> page) return reply;
-            return reply with { Value = page with { Next = "more" } };
+            return reply with { Value = page with { Items = [.. page.Items.Take(size)], Next = "more" } };
         }
+    }
+
+    [Fact]
+    public async Task A_tray_left_open_past_midnight_shows_the_new_days_live_changes()
+    {
+        var host = TestHost.CreateHost(); var log = await TestHost.DesignAutoSyncLogAsync(host);
+        var day = host.EmitLiveLine(log, "first", true).At!.Value.LocalDateTime.Date;
+        var clock = new StepClock(new DateTimeOffset(day.AddMinutes(-1)));
+        using var tray = new TrayViewModel(host, new SynchronousDispatcher(), host.Commands, () => {}, () => {}, _ => Task.CompletedTask, () => {}) { Clock = clock };
+        var status = await TestHost.ReadStatusAsync(host);
+        tray.ApplyStatus(status with { Pairs = [TestHost.Pair(status, TestHost.DesignPairId) with { CurrentLog = log }] }, false, true);
+        tray.SetFeedOpen(true);
+        clock.Now = new DateTimeOffset(day.AddMinutes(1));
+        var late = host.EmitLiveLine(log, "late", true);
+        Assert.Contains(tray.Activity.Cast<Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel>(), row => row.Line.Event.What == "late" && row.Line.At == late.At);
+    }
+
+    [Fact]
+    public async Task A_replaced_tray_read_lists_no_further_pairs()
+    {
+        var host = TestHost.CreateHost(); var delayed = new TaskCompletionSource<ApiResult>(); var listed = new List<string>();
+        var proxy = new TestHostProxy(host) { ListLogsHook = (q, _) => { listed.Add(q.Pair); return listed.Count == 1 ? delayed.Task : Task.FromResult(new ApiResult(ApiResult.Ok, new Page<RunInfo>([], null))); } };
+        using var tray = new TrayViewModel(proxy, new SynchronousDispatcher(), host.Commands, () => {}, () => {}, _ => Task.CompletedTask, () => {});
+        var status = await TestHost.ReadStatusAsync(host);
+        tray.ApplyStatus(status, false, true); tray.SetFeedOpen(true);
+        tray.Search = "replaced";
+        var current = listed.Count;
+        delayed.SetResult(new ApiResult(ApiResult.Ok, new Page<RunInfo>([], null)));
+        Assert.Equal(tray.Pairs.Count + 1, current); Assert.Equal(current, listed.Count);
+    }
+
+    private sealed class StepClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now.ToUniversalTime();
     }
 
     private static async Task<(FakeHostClient Host, TrayViewModel ViewModel)> CreateAsync()
     {
         var host = TestHost.CreateHost();
         var viewModel = new TrayViewModel(host, new SynchronousDispatcher(), host.Commands,
-            () => { }, () => { }, _ => { }, () => { });
+            () => { }, () => { }, _ => Task.CompletedTask, () => { });
         var statusForApply = await TestHost.ReadStatusAsync(host);
         viewModel.ApplyStatus(statusForApply, false, TestHost.Usable(statusForApply));
         return (host, viewModel);

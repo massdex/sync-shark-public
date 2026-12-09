@@ -53,7 +53,7 @@ if ([Diagnostics.FileVersionInfo]::GetVersionInfo($cli).ProductVersion -cne $exp
 $installedFiles = @($names.InstalledFiles)
 $signable = @($names.HostExecutable,$names.CliExecutable,$names.DesktopExecutable)
 $runtimeFiles = @($installedFiles | Where-Object { !$_.StartsWith('tools/',[StringComparison]::Ordinal) })
-$setupName = "SyncShark-Setup-v$version.exe"
+$setupName = Get-SyncSharkSetupName $version
 $setup = Join-Path $deploy $setupName
 function Get-ReleasePredecessor {
     $preparedPredecessor=$null
@@ -87,18 +87,19 @@ function Get-ReleasePredecessor {
     return [pscustomobject]@{Root=$previous;Contract=$preparedPredecessor}
 }
 
-$explorerDll = Join-Path $build 'desktop-build/native/SyncShark.Explorer.dll'
+$explorerDll = Get-SyncSharkExplorerDll $repo $build
 $msix = Join-Path $publish 'SyncShark.msix'
 if ($Step -in 'ExplorerPackage','Stage','VerifyOnly') {
     Assert-SyncSharkSignatureObservation (Get-SyncSharkSignatureObservation $explorerDll) $thumb $subject $subject $spki
     Add-Type -Path (Join-Path $repo 'ExplorerMenu/SyncShark.IdentityPackage.cs')
+    . (Join-Path $repo 'ExplorerMenu/Invoke-SyncSharkIdentityPackage.ps1')
     $appName = (Get-Content -Raw -LiteralPath (Join-Path $repo 'core/SyncShark.Host/Presentation/desktop-strings.json') | ConvertFrom-Json).AppName
-    [xml]$expectedManifest = [SyncSharkIdentityPackage]::Manifest("$version.0",$packageRole.subject,$appName)
-    if ($expectedManifest.Package.Identity.Publisher -cne $packageRole.subject) { throw 'Package signer does not match the MSIX identity; signing is blocked.' }
     if ($Step -eq 'ExplorerPackage') {
-        [SyncSharkIdentityPackage]::Create($msix,(Join-Path $repo 'apps/SyncShark.Desktop/Assets/SyncShark-64.png'),$explorerDll,"$version.0",$build,$packageRole.subject,$appName)
+        Invoke-SyncSharkIdentityPackage { [SyncSharkIdentityPackage]::Create($msix,(Join-Path $repo 'apps/SyncShark.Desktop/Assets/SyncShark-64.png'),$explorerDll,"$version.0",$build,$packageRole.subject,$appName,(Join-Path $repo 'ExplorerMenu/contract.json')) }
         exit
     }
+    [xml]$expectedManifest = Invoke-SyncSharkIdentityPackage { [SyncSharkIdentityPackage]::Manifest("$version.0",$packageRole.subject,$appName,(Join-Path $repo 'ExplorerMenu/contract.json')) }
+    if ($expectedManifest.Package.Identity.Publisher -cne $packageRole.subject) { throw 'Package signer does not match the MSIX identity; signing is blocked.' }
     Assert-SyncSharkSignatureObservation (Get-SyncSharkSignatureObservation $msix) $packageRole.thumbprints $packageRole.subject $packageRole.subject $packageRole.spki
     $archive = [IO.Compression.ZipFile]::OpenRead($msix)
     try {

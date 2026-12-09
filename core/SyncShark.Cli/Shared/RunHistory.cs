@@ -8,15 +8,17 @@ public sealed record RunHistory(string Kind, string Trigger, DateTimeOffset Star
 {
     public const string AutoSync = "AutoSync", Repair = "Repair", Running = "Running", Completed = "Completed", Failure = "Failed",
         Paused = "Paused", ServiceStopped = "ServiceStopped", Quit = "Quit", Unexpected = "Unexpected";
+    /// <summary>The completed-effect categories <see cref="Category"/> returns, numbered from 0, each one run total.</summary>
+    public const int Upload = 0, Download = 1, Deletion = 2, Move = 3;
     public string Line() => LogLine.Of(nameof(RunEventKind.Stage), nameof(RunHistory), "", JsonSerializer.Serialize(this), Outcome == Running ? LogLine.InProgressOutcome : LogLine.EndedOutcome);
     public static RunHistory? Read(RunEvent item) => item.Kind == RunEventKind.Stage && item.What == nameof(RunHistory)
         ? JsonSerializer.Deserialize<RunHistory>(item.Detail) ?? throw new FormatException(nameof(RunHistory)) : null;
     public bool InWindow(DateTimeOffset? at, DateTimeOffset? since, DateTimeOffset? until, bool stillOpen) => !(Start >= until) && (stillOpen || !(at < since));
     public RunHistory Count(RunEvent item) => item.Kind == RunEventKind.Failed || item.Kind == RunEventKind.Effect && item.Outcome == Failure
         ? this with { Failed = Failed + 1 } : Category(item) switch {
-            0 => this with { Uploads = Uploads + 1 }, 1 => this with { Downloads = Downloads + 1 },
-            2 => this with { Deletions = Deletions + 1 }, 3 => this with { Moves = Moves + 1 }, _ => this };
+            Upload => this with { Uploads = Uploads + 1 }, Download => this with { Downloads = Downloads + 1 },
+            Deletion => this with { Deletions = Deletions + 1 }, Move => this with { Moves = Moves + 1 }, _ => this };
     public static int Category(RunEvent item) => item.Kind != RunEventKind.Effect || item.Outcome == Failure ? -1 : item.What switch {
-        nameof(Op.Upload)=>0, nameof(Op.Download)=>1, nameof(Op.DeleteLocal) or nameof(Op.DeleteRemote)=>2,
-        _ when MoveOperation.IsMove(item.What)=>3, _=>-1 };
+        nameof(Op.Upload)=>Upload, nameof(Op.Download)=>Download, nameof(Op.DeleteLocal) or nameof(Op.DeleteRemote)=>Deletion,
+        _ when MoveOperation.IsMove(item.What)=>Move, _=>-1 };
 }

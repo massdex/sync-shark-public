@@ -31,6 +31,10 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
 
     private readonly EngineSettings settings = SettingsParser.Load();
     private int timeout => settings.HostPipeConnectTimeoutMilliseconds;
+    // Polls PairGet for Home's live activity card. The one-second interval has two jobs and no existing host signal
+    // replaces it: while a slow response is pending it clears the stale card, and after each read it paces the next poll
+    // (without it the loop would re-request as fast as the host replies). No measured basis for one second is recorded.
+    private static readonly TimeSpan RefreshCadence = TimeSpan.FromTicks(TimeSpan.TicksPerSecond);
     public IReadOnlyCollection<PairInfo> Pairs { get; private set; } = [];
     public string? UnavailableReason => info?.State==HostInfo.Ready?null:info?.Reason??ApiResult.Unavailable;
     public event EventHandler? HostChanged;
@@ -82,7 +86,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         var input=new PairId(pair,DefinitionOnly:true);
         while(true) {
             ct.ThrowIfCancellationRequested();
-            var interval=Task.Delay(TimeSpan.FromSeconds(1),clock,ct);
+            var interval=Task.Delay(RefreshCadence,clock,ct);
             var read=ApiExchange.Send(pipe,HostMethods.PairGet,input,instance,ct);
             if(await Task.WhenAny(read,interval)==interval && !read.IsCompleted && !ct.IsCancellationRequested) display(null);
             var result=await read; ct.ThrowIfCancellationRequested();
