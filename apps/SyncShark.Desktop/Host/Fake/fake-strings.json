@@ -1,0 +1,19 @@
+{
+  "SampleDocumentsFolder": "Documents", "SamplePhotosFolder": "Photos", "SampleNotesFile": "Notes.txt", "SampleImageFile": "Sample.jpg", "SampleLiveUpload": "Note.txt",
+  "CompatibilityMismatch": "The host and this Desktop version do not match.",
+  "StartupRefused": "The host refused startup: the state file is damaged.",
+  "HostDidNotAnswer": "Sync Shark did not answer.",
+  "NotTrusted": "This Sync Shark copy can't be verified.",
+  "HostCannotServe": "This Sync Shark host cannot serve this Desktop.",
+  "AccountNotConnected": "That account is not connected.",
+  "AccountLocked": "The pair has completed its first sync, so its account cannot change.",
+  "PairMissing": "The pair is no longer there.",
+  "RepairBlocked": "Repair is blocked until the open notice is answered.",
+  "NoRun": "The fake host has no run {0}.",
+  "RecycleUnavailable": "Kept {Path}: the Recycle Bin is not available for it.",
+  "SampleRefusalPath": "drafts/kept.txt",
+  "SampleBothChanged": "Both copies changed.",
+  "SampleReviewVersions": "Review the two versions.",
+  "SampleFolderChanged": "A folder changed on this PC and in Dropbox. Repair is blocked until you choose a side.",
+  "SampleNoticesFix": "Run: syncshark notices --pair pair-team"
+}
