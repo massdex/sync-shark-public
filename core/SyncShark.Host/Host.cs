@@ -6,7 +6,6 @@ using SyncShark.Core.LocalFeed;
 #endif
 using SyncShark.Core.Loop;
 using SyncShark.Core.Store;
-
 namespace SyncShark.Host;
 
 /// <summary>Owns the store, shared providers and feeds, and the cancellable membership of each pair. The platform supplies its
@@ -50,11 +49,9 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
     public async Task AttachAsync(string dataFolder, Action stopIntake, CancellationToken ct)
     {
         var path = ResourceNames.DatabasePath(dataFolder);
-        Db? existing = null;
-        string? refusal = null;
-        try {
-            if (File.Exists(path)) existing = await Db.OpenAsync(path, local, ct);
-        } catch (Exception e) when (e is not (NotImplementedException or OperationCanceledException or OutOfMemoryException)) { refusal = e.Message; }
+        (Db? existing, string? refusal) = (null, null);
+        try { if (File.Exists(path)) existing = await Db.OpenAsync(path, local, ct); }
+        catch (Exception e) when (e is not (NotImplementedException or OperationCanceledException or OutOfMemoryException)) { refusal = e.Message; }
         Attach(existing, refusal, path, ResourceNames.LogDirectory(dataFolder), stopIntake);
     }
 
