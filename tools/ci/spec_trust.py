@@ -18,7 +18,7 @@ BASELINE = 'tools/ci/spec-baseline.jsonl'
 MANIFEST = 'tools/ci/spec-baseline-files.jsonl'
 POLICY = ('tools/ci/spec-verdicts.json', 'tools/ci/structure-debt.md')
 OPTIONAL_POLICY = ('docs/OWNERSHIP.md', 'tools/Test-PreReview.ps1')
-SOURCE_ROOTS = ('core', 'apps/SyncShark.Android')  # shortcut: Desktop joins when RATCHET_LIVE_TAG moves to a release that contains it; until then the pinned v0.3.88 tree makes every Desktop site look new
+SOURCE_ROOTS = ('core', 'apps/SyncShark.Android', 'apps/SyncShark.Desktop')
 # 'src' is the pre-core layout, kept for older releases and the ratchet's own fixtures.
 ACCEPTED_ROOTS = ('src', *SOURCE_ROOTS)
 ENFORCEMENT = ('tools/ci/check-spec-ratchet.py', 'tools/ci/spec_file_identity.py',
