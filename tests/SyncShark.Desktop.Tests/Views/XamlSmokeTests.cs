@@ -1,0 +1,796 @@
+using Massdex.SyncShark.Desktop.Text;
+using System.Collections.Generic;
+using System.Threading;
+using System.Windows;
+using Massdex.SyncShark.Desktop.Views.Shared;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Media;
+using Massdex.SyncShark.Desktop.Host;
+using Massdex.SyncShark.Desktop.Host.Contracts;
+using Massdex.SyncShark.Desktop.Host.Fake;
+using Massdex.SyncShark.Desktop.Services;
+using Massdex.SyncShark.Desktop.Tests.TestSupport;
+using Massdex.SyncShark.Desktop.ViewModels;
+using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
+using Massdex.SyncShark.Desktop.ViewModels.Runs;
+using Massdex.SyncShark.Desktop.Views.Dialogs;
+using Massdex.SyncShark.Desktop.Views.FolderPairs;
+using Massdex.SyncShark.Desktop.Views.Runs;
+using Massdex.SyncShark.Desktop.Views.Shell;
+using Massdex.SyncShark.Desktop.Views.Tray;
+
+namespace Massdex.SyncShark.Desktop.Tests.Views;
+
+/// <summary>Every window and view loads its real XAML and resources, and a real binding reaches a button.</summary>
+[Collection(nameof(WpfCollection))]
+public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.ITestOutputHelper output)
+{
+    [Fact]
+    public void Workspace_windows_and_bound_pair_and_run_views_load_with_application_resources()
+    {
+        wpf.Run(application =>
+        {
+            var host = TestHost.CreateHost();
+            var shell = new ShellViewModel(host, new SynchronousDispatcher(),
+                new RecordingDialogService(), new RecordingExternalActions(), ReleasedCommandHost.Sample());
+            shell.LoadAsync().GetAwaiter().GetResult();
+
+            var main = new MainWindow { DataContext = shell };
+            var folderPairs = new PairsView { DataContext = shell.PairsPage };
+            shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel==shell.Runs);
+            var runs = new RunsView { DataContext = shell.Runs };
+            var detail = Assert.IsType<ContentControl>(runs.FindName("Panel"));
+            var add = new PairEditor {DataContext=shell.PairsPage};
+            var status = TestHost.ReadStatusAsync(host).GetAwaiter().GetResult();
+            var confirm = new ConfirmWindow(new ConfirmRequest("Title", "Message", "Confirm", "Cancel",
+                true));
+            Layout((FrameworkElement)confirm.Content);
+            Assert.IsType<Massdex.SyncShark.Desktop.Presentation.CommandGlyph>(confirm.ConfirmButton.Content);
+            Assert.Equal("Confirm", System.Windows.Automation.AutomationProperties.GetName(confirm.ConfirmButton));
+            Assert.Equal("Cancel", confirm.CancelButton.ToolTip);
+            Assert.True(confirm.CancelButton.IsDefault && confirm.CancelButton.IsCancel);
+            Assert.Same(confirm.CancelButton.Style, confirm.ConfirmButton.Style.BasedOn);
+            Assert.Same(confirm.FindResource("AttentionBrush"), confirm.ConfirmButton.Foreground);
+            Assert.Same(confirm.ConfirmButton.Foreground, FindVisualChildren<System.Windows.Shapes.Path>(confirm.ConfirmButton).Single().Stroke);
+            var discard = new ConfirmWindow(new ConfirmRequest("Title", "Message", "Save", "Cancel", false, "Discard", IsAlternateDestructive: true));
+            Assert.Same(confirm.ConfirmButton.Style, discard.AlternateButton.Style);
+            Assert.Same(confirm.CancelButton.Style, discard.ConfirmButton.Style);
+            var tray = new TrayFlyoutWindow { DataContext = shell.Tray };
+
+            Assert.Equal(414, tray.Width);
+            Assert.Equal(620, tray.Height);
+            var rail = Assert.IsType<ColumnDefinition>(main.FindName("Sidebar"));
+            var toggle = Assert.IsType<Button>(main.FindName("RailToggle"));
+            Layout((FrameworkElement)main.Content);
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(58, rail.Width.Value);
+            Layout((FrameworkElement)main.Content);
+            var nav=(ListBox)main.FindName("Rail");
+            Assert.Equal(shell.Navigation.Count, nav.Items.Count);
+            foreach(var entry in nav.Items) {
+                var item=Assert.IsType<ListBoxItem>(nav.ItemContainerGenerator.ContainerFromItem(entry));
+                var icon=Assert.Single(FindVisualChildren<Massdex.SyncShark.Desktop.Presentation.CommandGlyph>(item));
+                Assert.Equal(Visibility.Collapsed, Assert.Single(FindVisualChildren<TextBlock>(item)).Visibility);
+                Assert.Equal(0,item.Padding.Left); Assert.Equal(new Thickness(0),icon.Margin);
+                var left=icon.TranslatePoint(new Point(),item).X;
+                Assert.True(left>=0 && left+icon.ActualWidth<=item.ActualWidth);
+                Assert.InRange(Math.Abs(2*left+icon.ActualWidth-item.ActualWidth),0,2);
+            }
+            Layout((FrameworkElement)main.Content);
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(196, rail.Width.Value);
+
+            Layout(folderPairs);
+            var openCard=Assert.Single(FindVisualChildren<ListBoxItem>(folderPairs),item=>item.IsSelected);
+            var editor=Assert.Single(FindVisualChildren<Massdex.SyncShark.Desktop.Views.FolderPairs.PairEditor>(openCard));
+            var picker=(ComboBox)editor.FindName("PairAccount");
+            Assert.Same(folderPairs.FindResource("AccountPicker"),picker.Style);
+            Assert.Contains(FindVisualChildren<ComboBox>((FrameworkElement)main.Content),box=>box.Name=="Account" && ReferenceEquals(box.Style,picker.Style));
+            Assert.DoesNotContain(FindVisualChildren<TextBlock>(editor),text=>text.IsVisible && (ReferenceEquals(text.Style,folderPairs.FindResource("Caption")) || ReferenceEquals(text.Style,folderPairs.FindResource("SubTitle"))));
+            var settingRows=((Panel)editor.FindName("PairSettings")).Children.OfType<DockPanel>().ToArray();
+            Assert.All(settingRows,row=>Assert.Same(folderPairs.FindResource("SettingRow"),row.Style));
+            Assert.Contains(settingRows,row=>row.Children.OfType<ComboBox>().Any(box=>ReferenceEquals(box.Style,folderPairs.FindResource("DiffersChoice"))));
+            Assert.Contains(settingRows,row=>row.Children.OfType<ComboBox>().Any(box=>ReferenceEquals(box.Style,folderPairs.FindResource("OneSideChoice"))));
+            var actions=FindVisualChildren<Button>(folderPairs).First(button=>button.ContextMenu?.Style==folderPairs.FindResource("WorkspaceMenu") && button.DataContext is PairInfo);
+            Assert.Contains(actions.ContextMenu.Items.OfType<Separator>(),_=>true);
+            Assert.NotEmpty(actions.ContextMenu.Items.OfType<MenuItem>());
+            Assert.All(actions.ContextMenu.Items.OfType<MenuItem>(),item=>Assert.IsType<Massdex.SyncShark.Desktop.Presentation.CommandGlyph>(item.Icon));
+            Assert.Contains(FindVisualChildren<Button>(folderPairs),
+                button => ReferenceEquals(button.Command, shell.PairsPage.Add));
+            Assert.Contains(FindVisualChildren<Button>(folderPairs),
+                button => ReferenceEquals(button.Command, shell.PairsPage.SyncAll));
+
+            AssertDetailPanel(runs, shell.Runs, detail);
+            var placementFlyout = new TrayFlyoutWindow { DataContext = shell.Tray };
+            placementFlyout.ShowNearCursor(_ => false);
+            Assert.False(placementFlyout.IsVisible);
+            placementFlyout.ShowNearCursor(_ => true);
+            Assert.True(placementFlyout.IsVisible);
+            placementFlyout.Close();
+            Layout(runs);
+            var runsWindow = new Window { Content = runs, ShowActivated = false, ShowInTaskbar = false }; runsWindow.Show(); runsWindow.UpdateLayout();
+            var selector = OpenPairFilter(runs);
+            selector.SelectedItem = shell.Runs.PairOptions.Single(p => p.PairId == TestHost.ArchivePairId);
+            shell.Runs.SyncNowCommand.Execute(null);
+            Assert.Equal(shell.Runs.SelectedPair!.Name+": "+"Repair completed: 2 marked for sync", shell.Runs.ActionMessage);
+            Assert.Same(shell.Runs.SelectedPair, selector.SelectedItem); runsWindow.Close();
+
+            GC.KeepAlive(new object[]
+            {
+                main, folderPairs, runs, detail, add, confirm, tray,
+            });
+        });
+    }
+
+    [Fact]
+    public void Home_selector_and_folder_cards_show_the_account_label() => wpf.Run(_ =>
+    {
+        var host=TestHost.CreateHost();
+        using var shell=new ShellViewModel(host,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
+        shell.LoadAsync().GetAwaiter().GetResult();
+        var main=new MainWindow { DataContext=shell, ShowActivated=false, ShowInTaskbar=false };
+        try {
+            main.Show(); main.UpdateLayout();
+            var accounts = Assert.Single(FindVisualChildren<ComboBox>(main), box => box.DataContext == shell && box.SelectedValuePath == "Key");
+            Assert.Equal("Value", TextSearch.GetTextPath(accounts));
+            Assert.Equal(string.Empty, accounts.SelectedValue);
+            Assert.Contains(shell.AccountOptions, option => option.Key == TestHost.WorkAccountId && option.Value == "Work account");
+            var selector=Assert.Single(FindVisualChildren<ComboBox>(main), box => box.DataContext == shell.CurrentViewModel && box.SelectedItem is PairInfo);
+            var pair = Assert.IsType<PairInfo>(selector.SelectedItem).Definition;
+            Assert.Equal(TestHost.DesignPairId,pair.Id);
+            Assert.Contains("Work account", selector.ToolTip?.ToString());
+            shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel==shell.PairsPage); main.UpdateLayout();
+            Assert.Contains(FindVisualChildren<TextBlock>(main),line=>line.Text==$"{pair.LocalRoot}{Environment.NewLine}Work account: {pair.RemoteRoot}");
+        } finally { main.Hide(); main.DataContext=null; main.Close(); }
+    });
+
+    [Fact]
+    public async Task Activity_keeps_a_slow_paged_read_through_status_and_navigation()
+    {
+        var host=TestHost.CreateHost(); var reader=new TestHostProxy(host);
+        var pages=Enumerable.Range(0,8).Select(_=>new TaskCompletionSource<ApiResult>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+        var requested=pages.Select(_=>new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+        var finished=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? firstLog=null; int starts=0; var homePair=host.Commands.Pairs.First().Definition.Id;
+        // Home reads its first pair with the same period read; page slowly only a log Activity alone reads.
+        reader.ReadPageHook=(q,ct)=>{
+            if(q.Pair==homePair || q.Log!=(firstLog??=q.Log)) return Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([],0,null)));
+            if(q.After==0) starts++;
+            requested[q.After].TrySetResult(); return pages[q.After].Task.WaitAsync(ct);
+        };
+        ShellViewModel shell=null!; MainWindow window=null!; NavigationItem activity=null!;
+        try {
+            wpf.Run(_=>{
+                shell=new(reader,new WpfUiDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
+                shell.LoadAsync().GetAwaiter().GetResult();
+                window=new MainWindow { DataContext=shell, ShowActivated=false, ShowInTaskbar=false }; window.Show();
+                shell.Runs.PropertyChanged+=(_,e)=>{ if(e.PropertyName==nameof(shell.Runs.RunsEmptyState) && shell.Runs.RunsEmptyState==null && shell.Runs.Runs.Count==pages.Length) finished.TrySetResult(); };
+                activity=shell.Navigation.Single(n=>n.ViewModel==shell.Runs); shell.SelectedNavigation=activity;
+            });
+            for(int i=0;i<pages.Length;i++) {
+                await requested[i].Task;
+                wpf.Run(_=>{
+                    shell.RefreshAsync().GetAwaiter().GetResult();
+                    if(i==1) {
+                        shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel);
+                        shell.SelectedNavigation=activity;
+                    }
+                    window.UpdateLayout(); var list=FindVisualChildren<ListBox>(window).Single(b=>b.Name=="HistoryList");
+                    Assert.Equal(i,list.Items.Count); Assert.Equal(1,starts);
+                    if(i==0) Assert.True(Assert.Single(FindVisualChildren<ProgressBar>(list)).IsIndeterminate);
+                    Assert.Equal(DesktopText.Get("ActivityReading"),shell.Runs.RunsEmptyState);
+                });
+                var row=new LogLineInfo(DateTimeOffset.Now,new(global::SyncShark.Cli.Shared.RunEventKind.Effect,"Upload",$"entry-{i}","","Remote"));
+                pages[i].SetResult(new(ApiResult.Ok,new LinePage([row],i+1,i+1==pages.Length?null:i+1)));
+            }
+            await finished.Task;
+            wpf.Run(_=>{
+                Assert.Null(shell.Runs.RunsEmptyState);
+                var nextPass=new TaskCompletionSource<ApiResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                reader.ReadPageHook=(_,ct)=>nextPass.Task.WaitAsync(ct);
+                shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel);
+                shell.SelectedNavigation=activity; window.UpdateLayout();
+                Assert.Equal(pages.Length,FindVisualChildren<ListBox>(window).Single(b=>b.Name=="HistoryList").Items.Count);
+            });
+        } finally { wpf.Run(_=>{shell?.Dispose(); if(window!=null){window.Hide();window.DataContext=null;window.Close();}}); }
+    }
+
+    [Fact]
+    public void An_empty_list_displays_loading_then_its_placeholder_then_real_rows() => wpf.Run(app =>
+    {
+        var list=new ListBox {Style=(Style)app.FindResource("ListRows"),Tag=true};
+        var window=new Window {Content=list,ShowInTaskbar=false,ShowActivated=false};
+        try { window.Show(); System.Windows.Automation.AutomationProperties.SetHelpText(list,"No folder pairs to show."); window.UpdateLayout();
+        Assert.True(Assert.Single(FindVisualChildren<ProgressBar>(list)).IsIndeterminate);
+        Assert.NotNull(Assert.Single(FindVisualChildren<Image>(list)).Source);
+        list.Tag=false; Layout(list); Assert.Empty(FindVisualChildren<ProgressBar>(list));
+        Assert.Contains(FindVisualChildren<TextBlock>(list),b=>b.Text=="No folder pairs to show.");
+        list.Items.Add("Pair A"); window.UpdateLayout(); Assert.NotNull(list.ItemContainerGenerator.ContainerFromIndex(0));
+        } finally { window.Close(); }
+    });
+
+    [Fact]
+    public void Status_mark_honours_colour_symbols_and_combined() => wpf.Run(app =>
+    {
+        var key=nameof(StatusIconStyle); var prior=app.Resources[key];
+        var window=new Window {ShowInTaskbar=false,ShowActivated=false};
+        try {
+            var mark=new ContentPresenter {Content=TrayState.Paused,ContentTemplate=(DataTemplate)app.FindResource("StatusMark")};
+            window.Content=mark; window.Show();
+            foreach(var mode in Enum.GetValues<StatusIconStyle>()) {
+                app.Resources[key]=mode; window.Dispatcher.Invoke(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle); window.UpdateLayout();
+                var fin=FindVisualChildren<System.Windows.Shapes.Path>(mark).Single(p=>p.Name=="Fin");
+                Assert.Same(mode==StatusIconStyle.Symbol ? mark.FindResource("Ink") : StatusColour.For(TrayState.Paused).Colour,fin.Fill);
+                var corner=FindVisualChildren<Border>(mark).Single(b=>b.Name=="Corner");
+                Assert.Equal(mode==StatusIconStyle.Colour ? Visibility.Collapsed : Visibility.Visible,corner.Visibility);
+            }
+        } finally { window.Close(); if(prior==null) app.Resources.Remove(key); else app.Resources[key]=prior; }
+    });
+
+    [Fact]
+    public void Activity_explains_an_empty_search_in_the_list_area() => wpf.Run(_ =>
+    {
+        var host=TestHost.CreateHost();
+        using var vm=new RunsViewModel(host,new SynchronousDispatcher(),host) { Search="nonmatching search term" };
+        vm.ApplyPairsAsync(host.Pairs,true,requestedPair:TestHost.DesignPairId).GetAwaiter().GetResult();
+        var view=new RunsView { DataContext=vm };
+        Layout(view);
+        var list=(ListBox)view.FindName("HistoryList");
+        Assert.Empty(list.Items);
+        var message=Assert.Single(FindVisualChildren<TextBlock>((FrameworkElement)list.Parent),t=>t.Text==DesktopText.Get("ActivityNoMatch"));
+        Assert.Equal(Visibility.Visible,message.Visibility);
+        Assert.True(message.ActualHeight>0);
+    });
+
+    [Fact]
+    public void Completing_counts_does_not_resize_the_home_card() => wpf.Run(_ =>
+    {
+        var host=TestHost.CreateHost();
+        var vm=new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host.Commands,_=>{},_=>{},_=>{});
+        var view=new Massdex.SyncShark.Desktop.Views.Home.HomeView { DataContext=vm };
+        Layout(view);
+        var card=Assert.IsType<StackPanel>(FindVisualChildren<ItemsControl>(view).Single(c=>c.ItemsSource==vm.Counts).Parent);
+        var label=FindVisualChildren<TextBlock>(card).Single(t=>BindingOperations.GetBinding(t,TextBlock.TextProperty)?.Path.Path==nameof(vm.Progress));
+        label.SetCurrentValue(TextBlock.TextProperty,"counting…"); label.SetCurrentValue(UIElement.VisibilityProperty,Visibility.Visible); Layout(view);
+        var counting=card.DesiredSize.Height;
+        label.SetCurrentValue(UIElement.VisibilityProperty,Visibility.Collapsed); Layout(view);
+        Assert.Equal(counting,card.DesiredSize.Height);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Closed_pair_picker_renders_selected_pair_name(bool notices) => wpf.Run(_ =>
+    {
+        var host=TestHost.CreateHost();
+        using var shell=new ShellViewModel(host,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
+        shell.LoadAsync().GetAwaiter().GetResult();
+        var main=new MainWindow { DataContext=shell, ShowActivated=false, ShowInTaskbar=false };
+        try {
+            main.Show(); main.UpdateLayout();
+            if (notices) shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel);
+            main.UpdateLayout();
+            var picker=notices ? OpenPairFilter(main) : FindVisualChildren<ComboBox>(main).Single(box=>box.SelectedItem is PairInfo);
+            picker.SelectedIndex=1;
+            var pair=(PairInfo)picker.SelectedItem;
+            host.Commands.Call("pair.update",new PairUpdate(pair.Definition.Id,Name:"Updated pair")).GetAwaiter().GetResult();
+            main.Dispatcher.Invoke(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            main.UpdateLayout();
+            if (!notices) {
+                Assert.Contains("Updated pair", picker.ToolTip.ToString());
+                picker.IsDropDownOpen = true; main.UpdateLayout();
+                var item = (ComboBoxItem)picker.ItemContainerGenerator.ContainerFromItem(picker.SelectedItem);
+                Assert.Contains(FindVisualChildren<TextBlock>(item), text => text.Text == "Updated pair");
+                return;
+            }
+            var presenter=(ContentPresenter)picker.Template.FindName("SelectedContent",picker);
+            var label=Assert.Single(FindVisualChildren<TextBlock>(presenter));
+            Assert.Equal("Updated pair",label.Text); Assert.True(label.IsVisible && label.ActualWidth>0);
+        } finally { main.Hide(); main.DataContext=null; main.Close(); }
+    });
+
+    [Fact]
+    public void Home_selector_keeps_the_non_first_pair_when_status_replaces_it() => wpf.Run(_ =>
+    {
+        var host = TestHost.CreateHost();
+        using var shell = new ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
+        shell.LoadAsync().GetAwaiter().GetResult();
+        var main = new MainWindow { DataContext = shell, ShowActivated = false, ShowInTaskbar = false };
+        try {
+            main.Show(); main.UpdateLayout();
+            var selector = Assert.Single(FindVisualChildren<ComboBox>(main), box => box.DataContext == shell.CurrentViewModel && box.SelectedItem is PairInfo);
+            selector.SelectedIndex = 1;
+            var choice = Assert.IsType<PairInfo>(selector.SelectedItem);
+            Assert.Equal(choice,Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel>(shell.CurrentViewModel).Selected);
+            const string renamed = "Renamed pair";
+            // The command replaces the pair record and signals a real shell status refresh.
+            host.Commands.Call("pair.update", new PairUpdate(choice.Definition.Id, Name: renamed)).GetAwaiter().GetResult();
+            main.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var selected = Assert.IsType<PairInfo>(selector.SelectedItem);
+            Assert.Equal(choice.Definition.Id, selected.Definition.Id);
+            Assert.Equal(renamed, selected.Definition.Name);
+            Assert.Equal(DesktopText.Format("PairAccountFormat",renamed,"Work account"), selector.ToolTip);
+        } finally { main.Hide(); main.DataContext = null; main.Close(); }
+    });
+
+    [Fact]
+    public void Home_and_pair_cards_render_selected_pair_facts_without_global_pause() => wpf.Run(_ =>
+    {
+        var p = TestHost.Pair("a","A",@"C:\A","/A","account");
+        var paused = p with {Definition=p.Definition with {Rules=p.Definition.Rules with {Paused=true}}};
+        var problem = TestHost.Pair("b","B",@"C:\B","/B","account");
+        problem = problem with {Definition=problem.Definition with {LastError="StoredKey"},ProblemText="Readable problem"};
+        var host = new ReleasedCommandHost([paused,problem]);
+        var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host,_=>{},_=>{},_=>{});
+        home.ApplyStatus(TestHost.ReadStatusAsync(TestHost.CreateHost()).GetAwaiter().GetResult(), false);
+        var view = new Massdex.SyncShark.Desktop.Views.Home.HomeView {DataContext=home}; Layout(view);
+        Assert.Contains(FindVisualChildren<Massdex.SyncShark.Desktop.Presentation.CommandGlyph>(view), g=>g.IconName=="pause" && g.Name=="Symbol");
+        home.Selected=problem; Layout(view);
+        Assert.Contains(FindVisualChildren<TextBlock>(view), b=>b.Text==problem.ProblemText);
+        var external = new RecordingExternalActions();
+        var pairs = new PairsView {DataContext=new PairsViewModel(host,new RecordingDialogService(),external,new(host,external))}; Layout(pairs);
+        Assert.Contains(FindVisualChildren<TextBlock>(pairs), b=>b.Text==paused.Definition.Name);
+        Assert.Contains(FindVisualChildren<TextBlock>(pairs), b=>b.Text==$"{p.Definition.LocalRoot}{Environment.NewLine}account: {p.Definition.RemoteRoot}");
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Live_activity_reuses_viewport_containers_and_keeps_the_selected_row_in_view(bool startsNewDay) => wpf.Run(_ =>
+    {
+        var host = TestHost.CreateHost();
+        var pair = TestHost.Pair(TestHost.ReadStatusAsync(host).GetAwaiter().GetResult(), TestHost.DesignPairId);
+        var log = TestHost.DesignAutoSyncLogAsync(host).GetAwaiter().GetResult();
+        var today = DateTime.Today;
+        var seedDay = startsNewDay ? today.AddDays(-1) : today;
+        var seeds = Enumerable.Range(0, RunsViewModel.DisplayLimit)
+            .Select(i => new RunLine(i, $"seed-{i}", true) with { At = seedDay.AddTicks(i) });
+        var reader = new TestHostProxy(host) { ReadPageHook = (q, _) => Task.FromResult(TestHost.Lines(q.Log == log ? seeds : [])) };
+        using var vm = new RunsViewModel(reader, new SynchronousDispatcher(), host) { Period = "SevenDays" };
+        vm.ApplyPairsAsync([pair with { CurrentLog = log }], true).GetAwaiter().GetResult();
+        var view = new RunsView { DataContext = vm };
+        var window = new Window { Content = view, Width = 900, Height = 360, ShowActivated = false, ShowInTaskbar = false };
+        try {
+            void Settle() { window.UpdateLayout(); window.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle); }
+            window.Show(); Settle();
+            var list = (ListBox)view.FindName("HistoryList");
+            Assert.Equal(RunsViewModel.DisplayLimit, list.Items.Count);
+            Assert.Equal(seedDay, Assert.IsAssignableFrom<CollectionViewGroup>(Assert.Single(list.Items.Groups!)).Name);
+            var selected = vm.Runs[vm.Runs.Count / 2];
+            list.SelectedItem = selected; list.ScrollIntoView(selected); Settle();
+            var first = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(selected)!;
+            var rowHeight = first.ActualHeight;
+            var anchor = first.TranslatePoint(new Point(), list).Y;
+            var seen = FindVisualChildren<ListBoxItem>(list).ToHashSet();
+            // WPF caches a page on either side of the viewport, including partially visible rows.
+            var page = (int)Math.Ceiling(list.ActualHeight / rowHeight) + 1;
+            var initial = seen.Count;
+            Assert.InRange(initial, 1, 3 * page);
+            var afterFirst = initial;
+            for (int i = 0; i < 3; i++) {
+                var line = host.EmitLiveLine(log, $"live-{i}", true); Settle();
+                Assert.Contains(vm.Runs, r => r.Line == line);
+                Assert.Equal(startsNewDay ? new[] { today, seedDay } : [seedDay], list.Items.Groups!.Cast<CollectionViewGroup>().Select(g => (DateTime)g.Name));
+                Assert.Same(selected, list.SelectedItem); Assert.Same(selected, vm.Detail);
+                var current = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromItem(selected));
+                Assert.InRange(Math.Abs(current.TranslatePoint(new Point(), list).Y - anchor), 0, 1);
+                var realized = FindVisualChildren<ListBoxItem>(list).ToArray();
+                Assert.InRange(realized.Length, 1, 3 * page);
+                seen.UnionWith(realized);
+                if (i == 0) afterFirst = seen.Count;
+            }
+            output.WriteLine($"{list.Items.Count} rows; {initial} initial, {seen.Count} distinct containers; {page} per viewport");
+            if (startsNewDay) Assert.Equal(afterFirst, seen.Count); // Only the new group can remount the viewport.
+            else Assert.InRange(seen.Count, 1, 3 * page);
+        } finally { window.Close(); }
+    });
+
+    [Fact]
+    public void Activity_row_shows_only_leaf_action_and_recorded_size_without_a_path_tooltip() => wpf.Run(app =>
+    {
+        const string path = "Projects/A long intermediate directory/Another intermediate directory/Reports/example.txt";
+        var row = new RunLineRowViewModel(new(1,"pair","log",null,new global::SyncShark.Cli.Shared.RunEvent(global::SyncShark.Cli.Shared.RunEventKind.Effect,"Upload",path,"","Remote") {Size=0}), new("pair","Pair A",false));
+        var view = new ContentControl { Content = row, ContentTemplate = (DataTemplate)app.FindResource("ActivityRow"), HorizontalContentAlignment=HorizontalAlignment.Stretch };
+        Layout(view);
+        view.Width=400; Layout(view);
+        Assert.Equal("Uploaded to Dropbox",FindVisualChildren<TextBlock>(view).Single(t=>t.Name=="ActionSubtitle").Text);
+        Assert.Equal("example.txt",row.Title);
+        Assert.DoesNotContain(FindVisualChildren<FrameworkElement>(view), e=>e.ToolTip is string tip && tip.Contains("Projects"));
+        Assert.DoesNotContain(FindVisualChildren<TextBlock>(view), e=>e.Text.Contains("Projects"));
+        Assert.Equal("0 B",FindVisualChildren<TextBlock>(view).Single(t=>t.Name=="Size").Text);
+    });
+
+    [Fact]
+    public void A_single_expanded_pair_scrolls_to_its_bottom_and_stays_open_on_refresh() => wpf.Run(app =>
+    {
+        var pair = TestHost.Pair("a", "Pair A", @"C:\A", "/A", "account");
+        var host = new ReleasedCommandHost([pair]);
+        var external = new RecordingExternalActions();
+        var vm = new PairsViewModel(host, new RecordingDialogService(), external, new(host, external));
+        var view = new PairsView { DataContext = vm, Height = 220 };
+        Layout(view);
+        var list = FindVisualChildren<ListBox>(view).First();
+        var scroll = FindVisualChildren<ScrollViewer>(list).First();
+        var card = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromItem(vm.SelectedRow));
+        double Bottom() => card.TranslatePoint(new Point(0, card.ActualHeight), list).Y;
+        Assert.True(Bottom() > list.ActualHeight);
+        var trees=FindVisualChildren<TreeView>(card).ToArray();Assert.Equal(2,trees.Length);
+        foreach(var tree in trees) {
+            scroll.ScrollToTop();view.UpdateLayout();
+            tree.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice,Environment.TickCount,-120){RoutedEvent=UIElement.PreviewMouseWheelEvent});
+            view.UpdateLayout();Assert.True(scroll.VerticalOffset>0);
+        }
+        scroll.ScrollToBottom(); view.UpdateLayout();
+        Assert.InRange(Bottom(), 0, list.ActualHeight + 1);
+        var row=vm.SelectedRow;vm.Draft="FileName:pending.txt";
+        host.Call("pair.setPaused",new SetPaused(!pair.Definition.Rules.Paused,pair.Definition.Id)).GetAwaiter().GetResult();
+        vm.Refresh(); view.UpdateLayout();
+        Assert.Same(row,list.SelectedItem);Assert.Same(card,list.ItemContainerGenerator.ContainerFromItem(row));
+        Assert.Equal(!pair.Definition.Rules.Paused,row!.Facts.Definition.Rules.Paused);Assert.Equal("FileName:pending.txt",vm.Draft);
+        Assert.True(FindVisualChildren<TabControl>(card).Single().ActualHeight > 0);
+        Assert.InRange(Bottom(), 0, list.ActualHeight + 1);
+    });
+
+    [Fact]
+    public void Cancelling_a_dirty_selection_keeps_the_real_pair_list_search_and_navigation_in_sync() => wpf.Run(app =>
+    {
+        var host = new FakeHostClient(); var dialogs = new RecordingDialogService();
+        using var shell = new ShellViewModel(host, new SynchronousDispatcher(), dialogs, new RecordingExternalActions(), host.Commands);
+        shell.LoadAsync().GetAwaiter().GetResult();
+        var main = new MainWindow { DataContext = shell, ShowInTaskbar = false, ShowActivated = false };
+        try
+        {
+            main.Show(); shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.PairsPage); main.UpdateLayout();
+            var view = FindVisualChildren<PairsView>(main).Single();
+            var list = FindVisualChildren<ListBox>(view).First(); var rail = FindVisualChildren<ListBox>(main).First();
+            var header = FindVisualChildren<PageHeader>(view).Single();
+            ((Button)header.FindName("Funnel")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Drain();
+            var search = (TextBox)header.FindName("SearchField"); var a = shell.PairsPage.Selected!; var b = host.Commands.Pairs.First(row => row.Definition.Name == "Team documents");
+            shell.PairsPage.Draft = "FileName:unsaved.txt"; var before = host.Commands.Sends;
+            shell.PairsPage.Add.Execute(null); Assert.Equal(a.Definition.Id,shell.PairsPage.Selected?.Definition.Id);
+            list.SelectedItem = shell.PairsPage.Pairs.Single(r=>r.Facts.Definition.Id==b.Definition.Id); Drain(); Assert.Equal(a.Definition.Id,Assert.IsType<PairRow>(list.SelectedItem).Facts.Definition.Id); Assert.Equal(a.Definition.Id,shell.PairsPage.Selected?.Definition.Id);
+            search.Text = b.Definition.Name; Drain(); Assert.Empty(search.Text); Assert.Contains(shell.PairsPage.Pairs,r=>r.Facts==a);
+            rail.SelectedItem = shell.Navigation[0]; Drain(); Assert.Same(shell.PairsPage, shell.CurrentViewModel); Assert.Same(shell.SelectedNavigation, rail.SelectedItem);
+            main.Close(); Assert.True(main.IsVisible); Assert.Equal("FileName:unsaved.txt", shell.PairsPage.Draft); Assert.Equal(before, host.Commands.Sends);
+            dialogs.DraftAnswer = DraftChoice.Discard; list.SelectedItem = shell.PairsPage.Pairs.Single(r=>r.Facts.Definition.Id==b.Definition.Id); Drain(); Assert.Equal(b.Definition.Id,shell.PairsPage.Selected?.Definition.Id);
+            shell.PairsPage.Draft = "FileName:saved.txt"; shell.PairsPage.Save.Execute(null); Drain();
+            list.SelectedItem = shell.PairsPage.Pairs.Single(r=>r.Facts.Definition.Id==a.Definition.Id); Drain(); Assert.Equal(a.Definition.Id, shell.PairsPage.Selected?.Definition.Id);
+            shell.PairsPage.Selected = b; Drain(); Assert.Equal(b.Definition.Id,Assert.IsType<PairRow>(list.SelectedItem).Facts.Definition.Id); Assert.Equal("FileName:saved.txt", shell.PairsPage.Draft);
+        }
+        finally { main.Hide(); main.DataContext = null; main.Close(); }
+        void Drain() => main.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    });
+
+    [Fact]
+    public void Minimum_width_keeps_the_activity_selector_and_repair_action_readable() => wpf.Run(app =>
+    {
+        var host = new FakeHostClient();
+        using var shell = new ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
+        shell.LoadAsync().GetAwaiter().GetResult();
+        var main = new MainWindow {DataContext = shell, ShowInTaskbar = false, ShowActivated = false};
+        try
+        {
+            main.Width = main.MinWidth; main.Show(); shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.Runs); main.UpdateLayout();
+            var page = FindVisualChildren<RunsView>(main).Single();
+            var selector = OpenPairFilter(page);
+            var repair = FindVisualChildren<Button>(page).Single(b => b.Command == shell.Runs.SyncNowCommand);
+            Assert.True(selector.IsTabStop && repair.IsTabStop && repair.ActualWidth > 0);
+            Assert.True(selector.IsVisible);
+            Assert.True(repair.TranslatePoint(new Point(repair.ActualWidth, 0), page).X <= page.ActualWidth);
+            selector.SelectedItem = shell.Runs.PairOptions.Single(item => item.PairId == TestHost.TeamPairId);
+            repair.Command.Execute(null); var team=host.Commands.Pairs.Single(row=>row.Definition.Id==TestHost.TeamPairId).Definition; Assert.Equal(team.Name+": "+team.LastError,shell.Runs.ActionMessage);
+            main.UpdateLayout();
+            var label = FindVisualChildren<TextBlock>(selector).First(t => t.Text == shell.Runs.SelectedPair!.Name);
+            var presenter = (ContentPresenter)selector.Template.FindName("SelectedContent", selector);
+            var slot = System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(presenter);
+            var fullText = new TextBlock { Text = label.Text, FontFamily = label.FontFamily, FontSize = label.FontSize, FontWeight = label.FontWeight };
+            fullText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Assert.True(fullText.DesiredSize.Width <= slot.Width - presenter.Margin.Left - presenter.Margin.Right);
+            main.Width = 900; main.UpdateLayout(); Assert.InRange(selector.ActualWidth, fullText.DesiredSize.Width, selector.MaxWidth);
+        }
+        finally { main.Hide(); main.DataContext = null; main.Close(); }
+    });
+
+    [Fact]
+    public void Every_page_ends_in_the_same_account_picker_and_activity_time_has_an_exact_tooltip() => wpf.Run(app =>
+    {
+        var host = TestHost.CreateHost();
+        var dir = System.IO.Directory.CreateTempSubdirectory();
+        using var theme = new ThemeService(app, System.IO.Path.Combine(dir.FullName, "theme.txt"));
+        using var shell = new ShellViewModel(host,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands,theme);
+        shell.LoadAsync().GetAwaiter().GetResult();
+        var main = new MainWindow { DataContext = shell, ShowActivated = false, ShowInTaskbar = false };
+        var tray = new TrayFlyoutWindow { DataContext = shell.Tray };
+        try {
+            main.Show();
+            foreach (var page in shell.Navigation) {
+                shell.SelectedNavigation = page; main.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle); main.UpdateLayout(); var header = CheckHeader(main);
+                if (page.ViewModel == shell.Accounts) {
+                    var picker = (ComboBox)header.FindName("Account");
+                    picker.SetCurrentValue(ComboBox.SelectedValueProperty,TestHost.WorkAccountId); main.UpdateLayout();
+                    Assert.Equal(TestHost.WorkAccountId,shell.SelectedAccountId);
+                    var buttons = FindVisualChildren<Button>(main).Where(b => b.Command == shell.Accounts.RefreshAccount);
+                    Assert.Equal(TestHost.WorkAccountId, Assert.Single(buttons).CommandParameter);
+                    picker.SetCurrentValue(ComboBox.SelectedValueProperty,string.Empty); main.UpdateLayout();
+                    Assert.Equal(shell.Accounts.Rows.Select(r => r.Id), buttons.Select(b => b.CommandParameter));
+                }
+                if (page.ViewModel != shell.Runs) continue;
+                var list = FindVisualChildren<ListBox>(main).Single(b => b.Name == "HistoryList");
+                var row = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromIndex(0));
+                var time = FindVisualChildren<TextBlock>(row).Single(b => b.Name == "Time");
+                var activity = Assert.IsType<RunLineRowViewModel>(row.Content);
+                var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(row);
+                Assert.Equal($"{activity.Title} {activity.Subtitle}",peer.GetName());
+                Assert.Equal(activity.TimeText,time.Text); Assert.NotNull(activity.At);
+                Assert.Equal(activity.At.Value.LocalDateTime.ToString("G"),time.ToolTip); Assert.True(time.IsVisible);
+            }
+            Layout((FrameworkElement)tray.Content); var trayHeader=CheckHeader((FrameworkElement)tray.Content);
+            Assert.IsType<System.Windows.Controls.Image>(trayHeader.Icon); Assert.Equal(shell.Tray.HeaderStatus,trayHeader.StatusText); Assert.NotNull(trayHeader.SearchLabel);
+            Assert.Same(trayHeader.FindResource("ActivityFilter"),trayHeader.FilterTemplate);
+            var title = (TextBlock)trayHeader.FindName("Heading");
+            var brand = FindVisualChildren<TextBlock>(main).Single(b => b.Style == main.FindResource("BrandTitle"));
+            Assert.Equal(brand.FontSize,title.FontSize); Assert.Equal(brand.FontWeight,title.FontWeight);
+            Assert.Equal(TextWrapping.NoWrap,title.TextWrapping);
+            var fin = Assert.IsType<System.Windows.Controls.Image>(trayHeader.Icon);
+            Assert.Same(FindVisualChildren<System.Windows.Controls.Image>(main).Single(i => i.Style == main.FindResource("BrandFin")).Style,fin.Style);
+            Assert.True(((TextBlock)trayHeader.FindName("Heading")).DesiredSize.Width <= trayHeader.ActualWidth);
+            shell.Runs.Search="sample"; shell.Runs.Period="ThirtyDays"; shell.Runs.ClearFilters.Execute(null);
+            Assert.Empty(shell.Runs.Search); Assert.False(shell.Runs.FilterActive);
+            var notices=shell.Navigation.Select(n=>n.ViewModel).OfType<Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel>().Single();
+            notices.Search="sample"; notices.Ignored=true; notices.ClearFilters.Execute(null); Assert.Empty(notices.Search); Assert.False(notices.FilterActive);
+            shell.Tray.Search="sample"; shell.Tray.Show="Runs"; shell.Tray.Period="ThirtyDays"; shell.Tray.SelectedPair=shell.Tray.PairOptions.Last();
+            shell.Tray.ClearFilters.Execute(null); Assert.Empty(shell.Tray.Search); Assert.False(shell.Tray.FilterActive);
+        } finally {
+            main.Hide(); main.DataContext = null; main.Close(); tray.Close();
+            dir.Delete(true);
+        }
+        static PageHeader CheckHeader(DependencyObject page) {
+            var header = Assert.Single(FindVisualChildren<PageHeader>(page));
+            Assert.Equal(header.StatusText, ((TextBlock)header.FindName("Heading")).ToolTip);
+            var account = (ComboBox)header.FindName("Account");
+            var last = header.AfterAccount ?? account;
+            if (header.AfterAccount != null) {
+                Assert.Equal(DesktopText.Get("AppSubtitle"), header.Subtitle);
+                var funnel = (Button)header.FindName("Funnel");
+                Assert.True(funnel.TranslatePoint(new Point(funnel.ActualWidth,0),header).X <= header.AfterFilter!.TranslatePoint(new Point(),header).X);
+                Assert.True(account.TranslatePoint(new Point(account.ActualWidth,0),header).X <= last.TranslatePoint(new Point(),header).X);
+            }
+            Assert.InRange(Math.Abs(header.ActualWidth - last.TranslatePoint(new Point(last.RenderSize.Width + ((FrameworkElement)last).Margin.Right, 0), header).X), 0, 1);
+            Assert.Equal(32, FindVisualChildren<ToggleButton>(account).Single().ActualWidth);
+            return header;
+        }
+    });
+
+    [Fact]
+    public void Detached_menu_and_generated_stock_entry_report_default_templates() => wpf.Run(_ =>
+    {
+        var menu = new ContextMenu(); menu.Items.Add("Example"); menu.IsOpen=true;
+        try { menu.UpdateLayout(); Assert.Equal(BaseValueSource.DefaultStyle,TemplateSource(menu));
+            var entry=Assert.IsType<MenuItem>(menu.ItemContainerGenerator.ContainerFromIndex(0)); Assert.Equal(BaseValueSource.DefaultStyle,TemplateSource(entry));
+        } finally {menu.IsOpen=false;}
+    });
+
+    [Fact]
+    public void Disabled_menu_entries_dim_and_allow_their_reason_tooltip() => wpf.Run(_ =>
+    {
+        var item = Presentation.WorkspaceMenuItem.Entry("Repair", "sync");
+        item.ToolTip = "Host unavailable";
+        Layout(item);
+        Assert.Equal(1d, item.Opacity);
+        item.IsEnabled = false;
+        Assert.Equal(0.5, item.Opacity);
+        Assert.True(ToolTipService.GetShowOnDisabled(item));
+    });
+
+    [Fact]
+    public void Menu_headers_render_underscores_literally() => wpf.Run(_ =>
+    {
+        var item = Presentation.WorkspaceMenuItem.Entry("Client_Files", "folder");
+        Layout(item);
+        Assert.Contains(FindVisualChildren<TextBlock>(item), label => label.Text == "Client_Files");
+    });
+
+    [Fact]
+    public void Render_check_shell_routes_to_the_Settings_view() => wpf.Run(app =>
+    {
+        var host = TestHost.CreateHost();
+        using var themes = RenderThemes(app);
+        using var shell = RenderShell(host, themes);
+        shell.SelectedNavigation = Assert.Single(shell.Navigation, n => n.ViewModel is global::Massdex.SyncShark.Desktop.ViewModels.Settings.SettingsViewModel);
+        var main = new MainWindow { DataContext = shell, ShowActivated = false, ShowInTaskbar = false };
+        try { main.Show(); main.UpdateLayout(); Assert.Single(FindVisualChildren<global::Massdex.SyncShark.Desktop.Views.Settings.SettingsView>(main)); }
+        finally { main.DataContext = null; main.Close(); }
+    });
+
+    private static ThemeService RenderThemes(App app) => new(app, System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString(), "theme.txt"));
+
+    private static ShellViewModel RenderShell(FakeHostClient host, ThemeService themes) =>
+        new(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands, themes);
+
+    private static BaseValueSource TemplateSource(Control control) => DependencyPropertyHelper.GetValueSource(control, Control.TemplateProperty).BaseValueSource;
+
+    [Theory, InlineData("Light"), InlineData("Dark")]
+    public void Workspace_surfaces_and_detached_popups_have_house_templates(string theme) => wpf.Run(app =>
+    {
+        var dictionaries = app.Resources.MergedDictionaries; var prior = dictionaries[0];
+        dictionaries[0] = new ResourceDictionary { Source = new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
+        var host = TestHost.CreateHost();
+        using var themes = RenderThemes(app);
+        using var shell = RenderShell(host, themes);
+        var main = new MainWindow { DataContext = shell, ShowActivated = false, ShowInTaskbar = false };
+        var tray = new TrayFlyoutWindow { DataContext = shell.Tray, ShowActivated = false, ShowInTaskbar = false };
+        var dialog = new ConfirmWindow(new ConfirmRequest("Title","Message","OK","Cancel",false)) { ShowActivated=false,ShowInTaskbar=false };
+        var findings = new HashSet<string>();
+        try {
+            shell.LoadAsync().GetAwaiter().GetResult(); main.Show();
+            Assert.Contains(shell.Navigation, n => n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel);
+            foreach (var item in shell.Navigation) {
+                shell.SelectedNavigation = item; var name = item.ViewModel.GetType().Name; Surface(main,name);
+                if (item.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel files) { files.ToggleView.Execute(null); Surface(main,name+"-grid"); }
+                foreach (var tabs in FindVisualChildren<TabControl>(main).Where(c=>c.IsVisible).ToArray()) {
+                    for (int i=0;i<tabs.Items.Count;i++) { tabs.SelectedIndex=i; Surface(main,name+"-tab"+i); }
+                }
+            }
+            var source=new global::Massdex.SyncShark.Desktop.Tests.ViewModels.FilesReadTests.Source {Children=[new("Note.txt",false),new("Reports",true)]};
+            var actions=new RecordingExternalActions();
+            var fileModel=new global::Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel(source,new global::Massdex.SyncShark.Desktop.ViewModels.Connections.ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
+            fileModel.Scope("account");fileModel.Visit(new("account","Parent/Child/Deep"));fileModel.SetVisible(true);
+            var filesView=new global::Massdex.SyncShark.Desktop.Views.Files.FilesView {DataContext=fileModel};
+            var filesWindow=new Window {Content=filesView,Width=900,Height=600,ShowActivated=false,ShowInTaskbar=false};
+            try {filesWindow.Show(); filesWindow.UpdateLayout(); var path=(ItemsControl)filesView.FindName("Breadcrumb");path.Width=1; filesWindow.UpdateLayout();
+                var list=(ListBox)filesView.FindName("List");Assert.NotNull(list.ItemContainerGenerator.ContainerFromIndex(0));list.SelectedIndex=0;Surface(filesWindow,"Files-list-overflow");
+                fileModel.ToggleView.Execute(null);filesWindow.UpdateLayout();Assert.NotNull(((ListBox)filesView.FindName("Bands")).ItemContainerGenerator.ContainerFromIndex(0));Surface(filesWindow,"Files-grid-overflow");
+            } finally {fileModel.SetVisible(false); filesWindow.Close();}
+            tray.Show(); Surface(tray,"Tray");
+            OpenMenu(TrayController.BuildMenu(shell.Tray), main,"Tray-right-click");
+            dialog.Show(); Surface(dialog,"Confirm");
+            shell.PairsPage.Add.ExecuteAsync().GetAwaiter().GetResult();
+            var form = new PairEditor { DataContext = shell.PairsPage };
+            var window = new Window { Content=form, ShowActivated=false,ShowInTaskbar=false }; try { window.Show(); Surface(window,"AddPair"); } finally { window.Close(); }
+            Assert.Empty(findings);
+        } finally { dialog.Close(); tray.Close(); main.Hide(); main.DataContext=null; main.Close(); dictionaries[0]=prior; }
+
+        void Inspect(FrameworkElement root, string name) {
+            root.UpdateLayout();
+            var checkedControls = FindVisualChildren<Control>(root).Prepend(root as Control).OfType<Control>().Where(c => global::Massdex.SyncShark.Desktop.Tests.Layout.SourceTextFenceTests.HouseKind(c.GetType())).ToArray();
+            if (checkedControls.Length == 0) findings.Add($"{name} / {theme}: no house control was checked");
+            foreach(var c in checkedControls) {
+                var source = TemplateSource(c);
+                if (source == BaseValueSource.DefaultStyle) findings.Add($"{name} / {theme}: {c.GetType().Name} {c.Name} {source}");
+                if (c is MenuItem m && (m is not Massdex.SyncShark.Desktop.Presentation.WorkspaceMenuItem || m.Icon is not Massdex.SyncShark.Desktop.Presentation.CommandGlyph || string.IsNullOrWhiteSpace(m.Header?.ToString()))) findings.Add($"{name} / {theme}: missing house menu item, icon or label");
+            }
+        }
+        void Surface(Window window,string name) {
+            window.Dispatcher.Invoke(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle); window.UpdateLayout(); Inspect((FrameworkElement)window.Content,name);
+            InspectChoices(window,name);
+            foreach(var header in FindVisualChildren<PageHeader>(window).Where(h=>h.IsVisible)) {
+                if (header.FindName("Funnel") is not Button {IsVisible:true} opener) continue;
+                opener.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var popup=(Popup)header.FindName("FilterPopup"); try { Assert.True(popup.IsOpen); var child=(FrameworkElement)popup.Child; Inspect(child,name+"-filter"); InspectChoices(child,name+"-filter"); } finally { popup.IsOpen=false; }
+            }
+        }
+        void InspectChoices(FrameworkElement root,string name) {
+            var anchorTip = FindVisualChildren<FrameworkElement>(root).FirstOrDefault(e=>e.IsVisible && e.ToolTip!=null);
+            if (anchorTip!=null) {
+                var tip=anchorTip.ToolTip as ToolTip ?? new ToolTip {Content=anchorTip.ToolTip}; tip.PlacementTarget=anchorTip; tip.IsOpen=true;
+                try { Inspect(tip,name+"-tooltip"); } finally { tip.IsOpen=false; }
+            }
+            foreach(var box in FindVisualChildren<ComboBox>(root).Where(b=>b.IsVisible && b.IsEnabled).ToArray()) {
+                box.IsDropDownOpen=true; try { if(box.Template.FindName("PART_Popup",box) is Popup {Child:FrameworkElement child}) Inspect(child,name+"-picker"); } finally {box.IsDropDownOpen=false;}
+            }
+            foreach(var anchor in FindVisualChildren<FrameworkElement>(root).Where(c=>c.IsVisible && c.ContextMenu!=null).ToArray()) OpenMenu(anchor.ContextMenu,anchor,name+"-menu");
+        }
+        void OpenMenu(ContextMenu menu,FrameworkElement anchor,string name) {
+            menu.PlacementTarget=anchor; menu.IsOpen=true;
+            try { Inspect(menu,name); Submenus(menu.Items,name); } finally { menu.IsOpen=false; }
+        }
+        void Submenus(ItemCollection items,string name) {
+            foreach (var item in items.OfType<MenuItem>().Where(m=>m.HasItems && m.IsVisible)) {
+                item.IsSubmenuOpen=true;
+                try { if(item.Template.FindName("PART_Popup",item) is Popup {Child:FrameworkElement child}) { Inspect(child,name+"-submenu"); Submenus(item.Items,name+"-submenu"); } } finally {item.IsSubmenuOpen=false;}
+            }
+        }
+    });
+
+    [Fact]
+    public void Show_and_period_pickers_own_their_items_and_write_back_on_every_page() => wpf.Run(_ =>
+    {
+        var host = TestHost.CreateHost();
+        var status = TestHost.ReadStatusAsync(host).GetAwaiter().GetResult();
+        var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host,_=>{},_=>{},_=>{});
+        home.ApplyStatus(status,false);
+        using var runs = new RunsViewModel(host,new SynchronousDispatcher(),host) { RetentionDays = 14 };
+        runs.ApplyPairsAsync(status.Pairs,true,scope:("docs",true)).GetAwaiter().GetResult();
+        using var trayModel = new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel(host,new SynchronousDispatcher(),host.Commands,()=>{},()=>{},_=>{},()=>{});
+        trayModel.ApplyStatus(status,false,true);
+        var homeView = new Massdex.SyncShark.Desktop.Views.Home.HomeView { DataContext = home };
+        var runsView = new RunsView { DataContext = runs };
+        var homeWindow = new Window { Content = homeView, Width = 1200, Height = 800, ShowActivated = false, ShowInTaskbar = false };
+        var runsWindow = new Window { Content = runsView, Width = 1200, Height = 800, ShowActivated = false, ShowInTaskbar = false };
+        var tray = new TrayFlyoutWindow { DataContext = trayModel, ShowActivated = false };
+        try {
+            homeWindow.Show(); runsWindow.Show(); tray.Show();
+            ComboBox[] Pickers(FrameworkElement root) => [.. new[] { "ActivityShow", "ActivityPeriod" }.Select(key => FindVisualChildren<ComboBox>(root).Single(box => System.Windows.Automation.AutomationProperties.GetName(box) == DesktopText.Get(key)))];
+            var runsHeader = FindVisualChildren<PageHeader>(runsView).Single();
+            OpenPairFilter(runsView); OpenPairFilter((FrameworkElement)tray.Content);
+            var pages = new (ComboBox[] Boxes, Func<string> Show, Func<string> Period, bool Retention)[] {
+                (Pickers(homeView), () => home.Show, () => home.Period, false),
+                (Pickers(((Popup)runsHeader.FindName("FilterPopup")).Child as FrameworkElement ?? runsView), () => runs.Show, () => runs.Period, true),
+                (Pickers((FrameworkElement)((Popup)FindVisualChildren<PageHeader>((FrameworkElement)tray.Content).Single().FindName("FilterPopup")).Child), () => trayModel.Show, () => trayModel.Period, false),
+            };
+            var items = new List<ComboBoxItem>();
+            foreach (var page in pages) {
+                foreach (var box in page.Boxes) {
+                    box.IsDropDownOpen = true; box.UpdateLayout(); box.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    foreach (var item in box.Items.Cast<ComboBoxItem>()) {
+                        items.Add(item);
+                        bool retention = Equals(item.Tag, global::SyncShark.Host.Presentation.ActivityFilter.Retention);
+                        Assert.Equal(!retention || page.Retention, item.Visibility == Visibility.Visible);
+                        if (item.Visibility == Visibility.Visible) Assert.False(string.IsNullOrWhiteSpace(item.Content as string));
+                        if (retention && page.Retention) Assert.Equal(runs.RetentionText, item.Content);
+                    }
+                    box.IsDropDownOpen = false;
+                }
+                if (page.Retention) Assert.Equal(global::SyncShark.Host.Presentation.ActivityFilter.Retention, page.Period());
+                page.Boxes[0].SelectedItem = page.Boxes[0].Items.Cast<ComboBoxItem>().Single(i => Equals(i.Tag, global::SyncShark.Host.Presentation.ActivityFilter.Runs));
+                page.Boxes[1].SelectedItem = page.Boxes[1].Items.Cast<ComboBoxItem>().Single(i => Equals(i.Tag, global::SyncShark.Host.Presentation.ActivityFilter.SevenDays));
+                Assert.Equal(global::SyncShark.Host.Presentation.ActivityFilter.Runs, page.Show()); Assert.Equal(global::SyncShark.Host.Presentation.ActivityFilter.SevenDays, page.Period());
+            }
+            Assert.Equal(items.Count, items.Distinct().Count());
+        } finally {
+            homeWindow.Close(); runsWindow.Close(); tray.Close();
+        }
+    });
+
+    private static ComboBox OpenPairFilter(FrameworkElement page)
+    {
+        var header = FindVisualChildren<PageHeader>(page).Single();
+        var height = header.ActualHeight;
+        ((Button)header.FindName("Funnel")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var popup = (Popup)header.FindName("FilterPopup");
+        header.Dispatcher.Invoke(() => {},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        ((FrameworkElement)popup.Child).UpdateLayout(); page.UpdateLayout();
+        Assert.True(popup.IsOpen); Assert.Equal(height,header.ActualHeight);
+        var clear = FindVisualChildren<Button>(popup.Child).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == DesktopText.Get("ClearFilters"));
+        Assert.Same(header.FindResource("LinkButton"), clear.Style);
+        Assert.Equal("close", Assert.Single(FindVisualChildren<Massdex.SyncShark.Desktop.Presentation.CommandGlyph>(clear)).IconName);
+        return FindVisualChildren<ComboBox>(popup.Child).Single(box => box.Name is "Pair" or "NoticePair");
+    }
+
+    private static void Layout(FrameworkElement element)
+    {
+        element.ApplyTemplate();
+        element.Measure(new Size(1200, 800));
+        element.Arrange(new Rect(0, 0, 1200, 800));
+        element.UpdateLayout();
+    }
+
+    private static void AssertDetailPanel(RunsView view, RunsViewModel model, ContentControl panel)
+    {
+        var row = new RunLineRowViewModel(new RunLine(1,"file changed",false), new PairOption("pair","Pair A",false));
+        model.Detail = row;
+        Layout(view);
+        Assert.Same(row, panel.Content);
+        Assert.Same(view.FindResource("DetailPanel"), panel.ContentTemplate);
+        Assert.Contains(FindVisualChildren<TextBlock>(panel), text => text.Text == row.PairName);
+    }
+
+    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, index);
+            if (child is T match)
+            {
+                yield return match;
+            }
+
+            foreach (var descendant in FindVisualChildren<T>(child))
+            {
+                yield return descendant;
+            }
+        }
+    }
+}
