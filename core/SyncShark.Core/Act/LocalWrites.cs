@@ -208,8 +208,8 @@ public sealed class LocalWrites : ILocalFiles
             var after = new List<HeldInfo>();
             using var target = new Target(pair, path, ancestry: after);
             if (!before.Select(i => i.Identity).SequenceEqual(after.Select(i => i.Identity)) || spelling != LocalNative.FinalPath(target.Parent)) throw new ChangedUnderneathException(path);
-            if (expected is { IsFolder: false }) Check(target.Full, expected);
-            if (expected != null && !await replacing()) throw new ItemFailedException(target.Full, TextKey.FailKindDiffers, null);
+            if (expected is { IsFolder: false }) { Check(target.Full, expected); await replacing(); }
+            else if (expected != null && !await replacing()) throw new ItemFailedException(target.Full, TextKey.FailKindDiffers, null);
             ct.ThrowIfCancellationRequested();
             if (expected is { IsFolder:false }) await Recycle(target, expected, ct, newHash); else Check(target.Full, null);
             NativeWrites.Rename(handle, target.Parent, Path.GetFileName(target.Full));

@@ -35,7 +35,7 @@ public interface ILocalFiles
 
     /// <summary>Writes the verified body to a download stage, then installs it at the path: over the file that still matches
     /// <paramref name="expected"/> after recycling it, over a folder only when <paramref name="replacing"/> removed it, or into a free name.
-    /// <paramref name="replacing"/> runs once the body is staged and the existing target is checked, just before it is removed; false keeps it.
+    /// <paramref name="replacing"/> runs once the body is staged and the existing target is checked, just before it is removed; for a folder, false keeps it.
     /// An occupied or changed target keeps the target and discards the stage.</summary>
     Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body,
         IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null);

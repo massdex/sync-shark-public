@@ -57,8 +57,9 @@ public sealed partial class ReviewRegressionTests
         vm.Scope("account");var view=new FilesView{DataContext=vm};WithView(view,_=>{
             vm.SetVisible(true);view.Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
             static IEnumerable<Image> Images(DependencyObject root){for(var i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);i++){var child=System.Windows.Media.VisualTreeHelper.GetChild(root,i);if(child is Image image)yield return image;foreach(var nested in Images(child))yield return nested;}}
-            var shown=Images(view).Where(i=>i.DataContext is FilesRow).ToDictionary(i=>((FilesRow)i.DataContext).Name,i=>i.Source);
-            Assert.Null(shown["Bad.jpg"]);Assert.NotNull(shown["Good.jpg"]);
+            // Decoded thumbnails are BitmapImages; a row's shell file icon is a separate image, so it is not counted.
+            var shown=Images(view).Where(i=>i.DataContext is FilesRow && i.Source is System.Windows.Media.Imaging.BitmapImage).Select(i=>((FilesRow)i.DataContext).Name).ToArray();
+            Assert.Equal(["Good.jpg"],shown.Distinct());
         });vm.SetVisible(false);
     });
 

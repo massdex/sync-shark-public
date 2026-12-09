@@ -157,7 +157,8 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
                 Check(pair, path, expected);
                 using var current = Os.Lstat(parent)!;
                 if (initial.StDev != current.StDev || initial.StIno != current.StIno) throw new ChangedUnderneathException(path);
-                if (expected != null && !await replacing()) throw new ItemFailedException(path, TextKey.FailKindDiffers, null);
+                if (expected is { IsFolder: false }) await replacing();
+                else if (expected != null && !await replacing()) throw new ItemFailedException(path, TextKey.FailKindDiffers, null);
                 ct.ThrowIfCancellationRequested();
                 if (expected is { IsFolder: false }) await Recycle(pair, path, expected, ct, newHash);
                 Check(pair, path, null);
