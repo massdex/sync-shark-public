@@ -238,5 +238,5 @@
   "FailBothCopiesKept": "{Path} is different on the two sides, so Sync Shark kept both copies. Remove one copy, then try again.",
   "MatchNeedsWinner": "Match exactly needs a side that wins. Choose This PC wins or Dropbox wins, or another choice for items on only one side.",
   "PairNameRequired": "Give the pair a name.",
-  "RequestFailed": "Sync Shark could not do that. Try again; if it keeps failing, the log has the details."
+  "RequestFailed": "Sync Shark could not do that. Check whether it took effect before trying again."
 }
