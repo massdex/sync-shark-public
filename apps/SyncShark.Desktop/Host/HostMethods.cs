@@ -7,6 +7,14 @@ internal static class HostMethods
 {
     private static readonly Dictionary<string,string> Catalog=Load();
     internal static string For<T>() => Catalog[typeof(T).Name];
+    // Operations whose request type is not their catalog key are named by the key itself.
+    internal static string HostGet {get;}=Catalog[nameof(HostGet)];
+    internal static string HostWatch {get;}=Catalog[nameof(HostWatch)];
+    internal static string HostSetSettings {get;}=Catalog[nameof(HostSetSettings)];
+    internal static string PairGet {get;}=Catalog[nameof(PairGet)];
+    internal static string PairList {get;}=Catalog[nameof(PairList)];
+    internal static string AccountConnect {get;}=Catalog[nameof(AccountConnect)];
+    internal static string ItemPin {get;}=Catalog[nameof(ItemPin)];
     internal static IReadOnlyList<string> Required {get;}=[For<FolderChildren>(),For<ItemSearch>(),For<ItemThumbnails>(),For<FolderChanges>(),For<AccountList>()];
     private static Dictionary<string,string> Load() {
         using var doc=CliCatalogResource.Load(typeof(ResourceNames).Assembly,ResourceNames.Cli);

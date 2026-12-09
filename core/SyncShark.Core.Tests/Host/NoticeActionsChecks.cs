@@ -10,7 +10,7 @@ internal static class NoticeActionsChecks
     {
         var id = pair.Id;
         await db.Observed.ApplyRemoteAsync(id, [new(leaf, new(false, "remote", "r1", "hash", 1, 1))], null, default);
-        var row = (await db.Observed.TakeDueAsync(id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default)).Rows.Single();
+        var row = DueBatch.Read(db, id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default).Batch.Rows.Single();
         await db.Base.RecordAsync(id, [new(row, RecordKind.Failed, null, row.Remote, null, nameof(TextKey.FailNameForbidden), long.MaxValue)], default);
         await f.Call(0, "ignore", "--pair", id, "--rel", leaf);
         Check.Require((await f.Call(0, "notices", "ignored", "--pair", id)).Contains(leaf), "Forbidden provider name could not be ignored");
@@ -24,7 +24,7 @@ internal static class NoticeActionsChecks
         await f.Call(0, "pairs", "include", "--pair", id, "--rel", "/" + leaf + @"\");
         await db.Pairs.MarkScannedAsync(id, db.Pairs.Find(id)!.Rules.FirstSyncs.Single(r => r.Path == leaf), default);
         // The next decision writes the notice again.
-        Check.Require((await db.Observed.TakeDueAsync(id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default)).Rows.Any(r => r.Path == leaf), "Including the provider name did not make it due again");
+        Check.Require(DueBatch.Read(db, id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default).Batch.Rows.Any(r => r.Path == leaf), "Including the provider name did not make it due again");
         await f.Call(0, "notices", "exclude", "--pair", id, "--rel", leaf);
     }
 
@@ -56,22 +56,22 @@ internal static class NoticeActionsChecks
             [new(row, RecordKind.Failed, row.Local, row.Remote, null, cause, deadline ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())], default);
         Task<string> Act(int expected, string verb, params string[] options) =>
             f.Call(expected, ["notices", verb, "--pair", id, "--rel", leaf, .. options]);
-        async Task<bool> Due() => (await db.Observed.TakeDueAsync(id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default)).Rows.Any(r => r.Path == leaf);
+        bool Due() => DueBatch.Read(db, id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default).Batch.Rows.Any(r => r.Path == leaf);
         var item = await Observe(); await Fail(item, nameof(TextKey.FailLocalInUse));
         await Act(2, "delete", "--version", "unbound");
         await f.Call(0, "ignore", "--pair", id, "--rel", "/" + leaf.Replace("/", "//") + @"\");
-        Check.Require((await f.Call(0, "notices", "--pair", id)).Length == 0 && await Due() &&
+        Check.Require((await f.Call(0, "notices", "--pair", id)).Length == 0 && Due() &&
             (await f.Call(0, "notices", "ignored", "--pair", id)).Contains("notices restore"), "Hide stopped retry or lost the restorable notice");
         await Act(0, "restore");
         Check.Require((await f.Call(0, "notices", "--pair", id)).Contains("notices exclude"), "Restore did not show the notice");
         await Act(0, "exclude");
         // Exclude clears the rule root's old notice; the row is never eligible.
-        Check.Require(!await Due() && !(await f.Call(0, "notices", "--pair", id)).Contains(leaf), "Excluded root kept its old notice or stayed eligible");
+        Check.Require(!Due() && !(await f.Call(0, "notices", "--pair", id)).Contains(leaf), "Excluded root kept its old notice or stayed eligible");
         await f.Call(0, "pairs", "include", "--pair", id, "--rel", leaf);
         // The folder's own first sync holds the row until that range has been scanned, then the row is due again.
-        Check.Require(!await Due(), "A row ran before its range was scanned");
+        Check.Require(!Due(), "A row ran before its range was scanned");
         await db.Pairs.MarkScannedAsync(id, db.Pairs.Find(id)!.Rules.FirstSyncs.Single(r => r.Path == leaf), default);
-        Check.Require(await Due(), "Include did not restore eligibility");
+        Check.Require(Due(), "Include did not restore eligibility");
         await Fail(item, nameof(TextKey.RecycleUnavailable));
         var legacy = await f.Call(0, "notices", "--pair", id);
         Check.Require(legacy.Contains("Retry the item") && !legacy.Contains("notices delete"), "Unbound refusal offered permanent deletion");
@@ -81,7 +81,7 @@ internal static class NoticeActionsChecks
         Check.Require(!(await f.Call(0, "notices", "--pair", id)).Contains("notices delete"), "Metadata-only confirmation must require Retry");
         await Act(2, "delete", "--version", oldToken);
         await f.Call(0, "retry", "--pair", id, "--rel", leaf);
-        Check.Require((await db.Observed.TakeDueAsync(id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default)).Rows.Single().Path == leaf, "Retry did not make the legacy refusal due");
+        Check.Require(DueBatch.Read(db, id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default).Batch.Rows.Single().Path == leaf, "Retry did not make the legacy refusal due");
         async Task<string> Refusal(ItemRow row)
         {
             using var hash = new SyncShark.Dropbox.ContentHash();
@@ -125,7 +125,7 @@ internal static class NoticeActionsChecks
         await f.Call(0, "resume"); await f.Call(0, "repair", "--pair", id);
         while (f.Host.Progress(id)?.Phase != SyncShark.Core.Loop.PairPhase.Idle) await Task.Yield();
         var remaining = await f.Call(0, "notices", "--pair", id);
-        Check.Require(remaining.Length == 0 && !await Due(), "Normal loop did not settle the deleted file: " + remaining);
+        Check.Require(remaining.Length == 0 && !Due(), "Normal loop did not settle the deleted file: " + remaining);
         await f.Call(0, "pause");
         if (!longPath) foreach (var name in new[] { "CON", "a:b" }) await ForbiddenName(f, pair, db, name);
     }

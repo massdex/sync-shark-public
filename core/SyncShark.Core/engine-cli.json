@@ -25,7 +25,9 @@
     {"key": "ItemRetry", "method": "item.retry", "kind": "act", "cli": ["Retry"]},
     {"key": "ItemSetIgnored", "method": "item.setIgnored", "kind": "act", "cli": ["Ignore", "RestoreNotice"]},
     {"key": "ItemPin", "method": "item.pin", "kind": "act", "cli": ["MakeOnlineOnly", "KeepOnThisPc"]},
-    {"key": "ItemDeleteRefusedVersion", "method": "item.deleteRefusedVersion", "kind": "act", "cli": ["DeleteNotice"]}
+    {"key": "ItemDeleteRefusedVersion", "method": "item.deleteRefusedVersion", "kind": "act", "cli": ["DeleteNotice"]},
+    {"key": "ItemRename", "method": "item.rename", "kind": "act", "cli": []},
+    {"key": "HostSetSettings", "method": "host.setSettings", "kind": "act", "cli": []}
   ],
   "commands": [
     {

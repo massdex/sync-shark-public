@@ -151,6 +151,13 @@ function Invoke-SyncSharkAppRegistration {
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Massdex.SyncShark'
     $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Massdex\Sync Shark.lnk'
     $owner = 'Massdex.SyncShark:' + $root
+    # Desktop's Start with Windows value; only its exact own command is removed with the install.
+    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $startupName = [IO.Path]::GetFileNameWithoutExtension($DesktopExecutable)
+    # The Run key and its values are optional; read errors on a present key stay loud.
+    $runValues = if (Test-Path -LiteralPath $runKey) { Get-ItemProperty -LiteralPath $runKey }
+    $startup = if ($runValues) { $runValues.PSObject.Properties[$startupName] }
+    $ownStartup = $startup -and $startup.Value -in @(('"' + $executable + '"'),('"' + $executable + '" --tray'))
     $values = @{ DisplayName='Sync Shark'; DisplayVersion=$Version; Publisher='Massdex';
         InstallLocation=$runtime; UninstallString=$uninstall; SyncSharkOwner=$owner }
     $existing = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
@@ -209,8 +216,9 @@ function Invoke-SyncSharkAppRegistration {
             Update-SyncSharkUserPath $runtime $Operation
             if ($null -ne $link) { Remove-Item -LiteralPath $shortcut }
             if ($keyExists) { Remove-Item -LiteralPath $key }
+            if ($ownStartup) { Remove-ItemProperty -LiteralPath $runKey -Name $startupName }
         } elseif ($Operation -eq 'VerifyAbsent') {
-            if ($null -ne $link -or $keyExists) { throw 'Application registration remains.' }
+            if ($null -ne $link -or $keyExists -or $ownStartup) { throw 'Application registration remains.' }
         } else {
             if ($null -eq $link -or $null -eq $existing) { throw 'Application registration is missing.' }
             if ($link.TargetPath -ine $executable -or $link.Arguments -cne '') { throw 'Start menu must launch the Desktop app.' }

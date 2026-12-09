@@ -15,8 +15,8 @@ internal sealed class PortableNames(ILocalFiles files) : ILocalFiles
     public LocalFacts Move(PairDef pair, string from, string to, LocalFacts? expected, bool caseOnly) => files.Move(pair, from, to, expected, caseOnly);
     public Task Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null) => files.Recycle(pair, path, expected, ct, newHash);
     public Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body, IContentHash hash,
-        Func<Task<bool>> canRemoveFolder, CancellationToken ct, Func<IContentHash>? newHash = null) => files.Place(pair, path, source, expected, body, hash, canRemoveFolder, ct, newHash);
+        Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null) => files.Place(pair, path, source, expected, body, hash, replacing, ct, newHash);
     public (long Volume, string FileId) RootIdentity(string path) => files.RootIdentity(path);
     public Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => files.TrimBinAsync(pairRoots, clock, ct);
-    public Task RecycleStagesAsync(PairDef pair, CancellationToken ct) => files.RecycleStagesAsync(pair, ct);
+    public bool MayMoveStage(PairDef pair, string path) => files.MayMoveStage(pair, path);
 }

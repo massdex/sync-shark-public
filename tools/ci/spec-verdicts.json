@@ -1201,6 +1201,38 @@
         "End(string,byte[]?,string)"
       ],
       "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/Notices.cs",
+        "user-strings",
+        "Notices",
+        "Appeared(LinearLayout,PairInfo,ItemInfo)"
+      ],
+      "hash": "8805e09c738b~e7a8b4d9d03f~d255ad8e2bb5~e837d78bb800~c13dbdbb24f3~f1e4",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "a90e95337f2e~af4a196d90e4~d50d9b938514~ec3833a94b53~60ab2e3d14b1~e042",
+      "reason": "Engine API method from engine-cli.json (pair.setExclusion); this call dispatches the protocol name, not user text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/Notices.cs",
+        "user-strings",
+        "Notices",
+        "ConfirmDelete(LinearLayout,PairInfo,ItemInfo)"
+      ],
+      "hash": "948e4ae3a8a6~dd29095c4fbc~8974bb4c70fe~4dd623d5111a~6dac9fded165~0505",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "620c29837bed~e40016419c23~cdbbe8ad14ba~d99f956a842a~c6e7f7b82e17~8693",
+      "reason": "Engine API method from engine-cli.json (item.deleteRefusedVersion); this call dispatches the protocol name, not user text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
     }
   ],
   "register_reviews": []

@@ -1,3 +1,4 @@
+using FirstRunPolicy = SyncShark.Core.Contracts.FirstRunPolicy;
 using SyncShark.Cli.Shared;
 using Op = SyncShark.Core.Contracts.Op;
 using Side = SyncShark.Core.Contracts.Side;
@@ -23,14 +24,14 @@ internal static class FakeHostSamples
 
         var design = new FakePairState(
             "pair-design", "Design assets", "acct-work", "Work account", @"C:\Sample\Studio\Design assets",
-            "/Design assets", FirstSyncRule.NewestWins, SyncState.Watching);
+            "/Design assets", FirstRunPolicy.NewestWins, SyncState.Watching);
         design.StoredExclusions.Add(new("ex-design-scratch", ExclusionSide.ThisPc,
             @"C:\Sample\Studio\Design assets\Scratch", ExclusionKind.Keep));
         design.StoredExclusions.Add(new("ex-design-refs", ExclusionSide.Dropbox,
             "/Design assets/References", ExclusionKind.Keep));
         design.IgnoreRules.Add(new(IgnoreRuleKind.FileExtension, ".tmp"));
         design.IgnoreRules.Add(new(IgnoreRuleKind.FolderName, "node_modules"));
-        design.Notices.Add(new PairNotice("Design brief.pdf", "Both copies changed.", "Review the two versions."));
+        design.Notices.Add(new PairNotice("Design brief.pdf", FakeStrings.Get("SampleBothChanged"), FakeStrings.Get("SampleReviewVersions")));
         AddRun(design, runs, CreateDesignAutoSync());
         AddRun(design, runs, CreateDesignRepair());
         pairs.Add(design);
@@ -38,14 +39,14 @@ internal static class FakeHostSamples
         var archive = new FakePairState(
             "pair-archive", "Design assets / Archive", "acct-work", "Work account",
             @"C:\Sample\Studio\Design assets\Archive", "/Design assets/Archive",
-            FirstSyncRule.NewestWins, SyncState.Watching);
+            FirstRunPolicy.NewestWins, SyncState.Watching);
         archive.IgnoreRules.Add(new(IgnoreRuleKind.FileName, "Thumbs.db"));
         AddRun(archive, runs, CreateArchiveAutoSync());
         pairs.Add(archive);
 
         var team = new FakePairState(
             "pair-team", "Team documents", "acct-work", "Work account", @"C:\Sample\Team documents",
-            "/Team documents", FirstSyncRule.NewestWins, SyncState.NeedsAttention);
+            "/Team documents", FirstRunPolicy.NewestWins, SyncState.NeedsAttention);
         team.StoredExclusions.Add(new("ex-team-old", ExclusionSide.ThisPc,
             @"C:\Sample\Team documents\Old drafts", ExclusionKind.Removing));
         team.StoredExclusions.Add(new("ex-team-shared", ExclusionSide.Dropbox,
@@ -53,18 +54,17 @@ internal static class FakeHostSamples
         team.IgnoreRules.Add(new(IgnoreRuleKind.FileNamePrefix, "~$"));
         team.Notices.Add(new PairNotice(
             "Team documents / notes",
-            "A folder changed on this PC and in Dropbox. Repair is blocked until you choose a side.",
-            "Run: syncshark notices --pair pair-team"));
+            FakeStrings.Get("SampleFolderChanged"), FakeStrings.Get("SampleNoticesFix")));
         team.Notices.Add(new PairNotice(
             "Team documents / plan.txt",
-            "Both copies changed.", "Run: syncshark notices --pair pair-team"));
+            FakeStrings.Get("SampleBothChanged"), FakeStrings.Get("SampleNoticesFix")));
         AddRun(team, runs, CreateTeamAutoSync());
         AddRun(team, runs, CreateTeamRepair());
         pairs.Add(team);
 
         var photos = new FakePairState(
             "pair-photos", "Photos", "acct-personal", "Personal account", @"C:\Sample\Photos", "/Photos",
-            FirstSyncRule.NewestWins, SyncState.Paused);
+            FirstRunPolicy.NewestWins, SyncState.Paused);
         photos.Paused = true;
         photos.StoredExclusions.Add(new("ex-photos-screens", ExclusionSide.ThisPc,
             @"C:\Sample\Photos\Screenshots", ExclusionKind.Keep));
@@ -111,7 +111,7 @@ internal static class FakeHostSamples
     private static FakeRunState CreateTeamAutoSync()
     {
         var run = new FakeRunState("run-team-autosync", "pair-team", RunKind.AutoSync, At(27, 8, 0));
-        run.Append(new RunEvent(RunEventKind.Wait, "files/list_folder", "", "Too many requests", "Transient"));
+        run.Append(new RunEvent(RunEventKind.Wait, global::SyncShark.Dropbox.DropboxProtocol.ListFolder, "", "Too many requests", "Transient"));
         run.End(RunOutcome.Failed, At(27, 8, 2));
         return run;
     }

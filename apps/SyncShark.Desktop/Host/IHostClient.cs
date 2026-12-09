@@ -24,13 +24,6 @@ public interface IHostClient
     /// <summary>Stream intermediate retained pages on one connection and return the terminal result.</summary>
     Task<ApiResult> ReadLines(RunLines target, CancellationToken ct, Func<LinePage,Task<bool>> more) => Task.FromResult(new ApiResult(ApiResult.Unsupported));
 
-    /// <summary>Resolve an older display key to its actual pair and log when known.</summary>
-    RunLines? HistoryTarget(string runId) => null;
-
-    /// <summary>Publish each intermediate page, stopping if it is stale; return the final page or read failure.</summary>
-    Task<ApiResult> GetRunLinesAsync(string runId, RunLineDetail detail,
-        CancellationToken cancellationToken, Func<LinePage,Task<bool>> more);
-
     /// <summary>
     /// M11: start an absent host and learn ready, ready-but-refused, failed or uncertain. An
     /// uncertain result means the request may have started the host but no answer arrived; it is

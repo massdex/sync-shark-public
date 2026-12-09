@@ -68,6 +68,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             Assert.Equal(58, rail.Width.Value);
             Layout((FrameworkElement)main.Content);
             var nav=(ListBox)main.FindName("Rail");
+            Assert.Equal(shell.Navigation.Count, nav.Items.Count);
             foreach(var entry in nav.Items) {
                 var item=Assert.IsType<ListBoxItem>(nav.ItemContainerGenerator.ContainerFromItem(entry));
                 var icon=Assert.Single(FindVisualChildren<Massdex.SyncShark.Desktop.Presentation.CommandGlyph>(item));
@@ -94,6 +95,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             Assert.Contains(settingRows,row=>row.Children.OfType<ComboBox>().Any(box=>ReferenceEquals(box.Style,folderPairs.FindResource("OneSideChoice"))));
             var actions=FindVisualChildren<Button>(folderPairs).First(button=>button.ContextMenu?.Style==folderPairs.FindResource("WorkspaceMenu") && button.DataContext is PairInfo);
             Assert.Contains(actions.ContextMenu.Items.OfType<Separator>(),_=>true);
+            Assert.NotEmpty(actions.ContextMenu.Items.OfType<MenuItem>());
             Assert.All(actions.ContextMenu.Items.OfType<MenuItem>(),item=>Assert.IsType<Massdex.SyncShark.Desktop.Presentation.CommandGlyph>(item.Icon));
             Assert.Contains(FindVisualChildren<Button>(folderPairs),
                 button => ReferenceEquals(button.Command, shell.PairsPage.Add));
@@ -339,7 +341,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
     {
         var host = TestHost.CreateHost();
         var pair = TestHost.Pair(TestHost.ReadStatusAsync(host).GetAwaiter().GetResult(), TestHost.DesignPairId);
-        var log = TestHost.DesignAutoSyncSummaryAsync(host).GetAwaiter().GetResult().RunId;
+        var log = TestHost.DesignAutoSyncLogAsync(host).GetAwaiter().GetResult();
         var today = DateTime.Today;
         var seedDay = startsNewDay ? today.AddDays(-1) : today;
         var seeds = Enumerable.Range(0, RunsViewModel.DisplayLimit)
@@ -651,7 +653,9 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
 
         void Inspect(FrameworkElement root, string name) {
             root.UpdateLayout();
-            foreach(var c in FindVisualChildren<Control>(root).Prepend(root as Control).OfType<Control>().Where(c => global::Massdex.SyncShark.Desktop.Tests.Layout.SourceTextFenceTests.HouseKind(c.GetType()))) {
+            var checkedControls = FindVisualChildren<Control>(root).Prepend(root as Control).OfType<Control>().Where(c => global::Massdex.SyncShark.Desktop.Tests.Layout.SourceTextFenceTests.HouseKind(c.GetType())).ToArray();
+            if (checkedControls.Length == 0) findings.Add($"{name} / {theme}: no house control was checked");
+            foreach(var c in checkedControls) {
                 var source = TemplateSource(c);
                 if (source == BaseValueSource.DefaultStyle) findings.Add($"{name} / {theme}: {c.GetType().Name} {c.Name} {source}");
                 if (c is MenuItem m && (m is not Massdex.SyncShark.Desktop.Presentation.WorkspaceMenuItem || m.Icon is not Massdex.SyncShark.Desktop.Presentation.CommandGlyph || string.IsNullOrWhiteSpace(m.Header?.ToString()))) findings.Add($"{name} / {theme}: missing house menu item, icon or label");

@@ -49,12 +49,7 @@ public sealed class TestHostProxy : IHostClient
         }
     }
     public Task<ApiResult> ListLogsAsync(RunList request,CancellationToken ct) => Inner.ListLogsAsync(request,ct);
-    public RunLines? HistoryTarget(string runId) => Inner.HistoryTarget(runId);
 
-    public Func<Func<LinePage,Task<bool>>,Task<ApiResult>>? PagesHook { get; set; }
-
-    /// <summary>Optional run-lines hook for the complete selected detail.</summary>
-    public Func<string, RunLineDetail, CancellationToken, Task<ApiResult>>? LinesHook { get; set; }
 
 
 
@@ -97,16 +92,6 @@ public sealed class TestHostProxy : IHostClient
             : Inner.GetRecentRunsAsync(pairId, cancellationToken);
     }
 
-
-    /// <inheritdoc />
-    public Task<ApiResult> GetRunLinesAsync(string runId, RunLineDetail detail,
-        CancellationToken cancellationToken, Func<LinePage,Task<bool>> more)
-    {
-        if (PagesHook != null) return PagesHook(more);
-        return LinesHook is not null
-            ? LinesHook(runId, detail, cancellationToken)
-            : Inner.GetRunLinesAsync(runId, detail, cancellationToken, more);
-    }
 
 
     /// <inheritdoc />

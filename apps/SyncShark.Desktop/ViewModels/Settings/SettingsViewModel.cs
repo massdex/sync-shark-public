@@ -8,10 +8,16 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Settings;
 public sealed class SettingsViewModel : ViewModelBase
 {
     /// <summary>Connect the preference editors to their saved values.</summary>
-    public SettingsViewModel(ThemeService themes) : this(themes, WpfExternalActions.RunKey) { }
+    public SettingsViewModel(ThemeService themes, Func<Task<StatusRead>>? readStatus = null) : this(themes, WpfExternalActions.RunKey, readStatus) { }
 
-    internal SettingsViewModel(ThemeService themes, string runKey)
+    internal SettingsViewModel(ThemeService themes, string runKey, Func<Task<StatusRead>>? readStatus = null)
     {
+        // The saved value is the one truth; the status read is its one sender to the host, which it resends until each host instance takes it.
+        // A refusal stays on the row: the value is saved but the host is not using it yet.
+        FixWindowsNames = new(() => themes.FixWindowsNames, async value => {
+            themes.SelectFixWindowsNames(value);
+            if (readStatus != null && (await readStatus()).SettingsRefused is {} refused) throw new InvalidOperationException(HostOutcomeText.Display(refused));
+        });
         StartWithWindows = new(() => WpfExternalActions.StartsWithWindows(runKey), value => WpfExternalActions.SetStartWithWindows(value, runKey));
         IconStyle = new(() => themes.IconStyle, themes.SelectIcons);
         Choice = new(() => themes.Preference, themes.Select);
@@ -29,6 +35,8 @@ public sealed class SettingsViewModel : ViewModelBase
     public SettingPreference<bool> StartWithWindows { get; }
     /// <summary>The saved style of activity marks.</summary>
     public SettingPreference<StatusIconStyle> IconStyle { get; }
+    /// <summary>Rename names Windows cannot use in Dropbox automatically, for pairs set to As in Settings.</summary>
+    public SettingPreference<bool> FixWindowsNames { get; }
     /// <summary>The saved theme choice edited by the Settings page.</summary>
     public SettingPreference<ThemeMode> Choice { get; }
 }

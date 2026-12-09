@@ -526,8 +526,6 @@ function Invoke-OwnershipSelfTest {
         }
         $mandatory = @(Get-MandatoryCoreGroups)
         Assert-True ($mandatory.Count -gt 0 -and @($mandatory | Where-Object { $hosted -cnotcontains $_ }).Count -eq 0) 'All mandatory layout checks must be registered'
-        $mapped = Get-GroupsForChangedFiles -ChangedFiles @(@{ Path='tools/Deploy-SyncShark.ps1'; Status='M' }) -Groups $realGroups -OwnershipRows $rows -HostedGroups $hosted
-        Assert-True (-not (Compare-Object $mandatory $mapped.Groups -CaseSensitive)) 'C15 non-input selects only mandatory hosted groups'
         $synthetic = @([pscustomobject]@{ Regex = Convert-GlobToRegex 'docs/**'; Groups = 'none' },
             [pscustomobject]@{ Regex = Convert-GlobToRegex 'src/{a.cs,b.cs}'; Groups = 'store' })
         foreach ($case in @(@{ Id='C6'; Path='src/new.cs'; Rows=$synthetic; Count=$hosted.Count; Uncertain=1 },

@@ -34,10 +34,11 @@ public interface ILocalFiles
     Task Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null);
 
     /// <summary>Writes the verified body to a download stage, then installs it at the path: over the file that still matches
-    /// <paramref name="expected"/> after recycling it, over a folder only when <paramref name="canRemoveFolder"/> removed it, or into a free name.
+    /// <paramref name="expected"/> after recycling it, over a folder only when <paramref name="replacing"/> removed it, or into a free name.
+    /// <paramref name="replacing"/> runs once the body is staged and the existing target is checked, just before it is removed; for a folder, false keeps it.
     /// An occupied or changed target keeps the target and discards the stage.</summary>
     Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body,
-        IContentHash hash, Func<Task<bool>> canRemoveFolder, CancellationToken ct, Func<IContentHash>? newHash = null);
+        IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null);
 
     /// <summary>The local root's identity as stored in <see cref="RootIds"/>: its volume and the folder's file id.</summary>
     (long Volume, string FileId) RootIdentity(string path);
@@ -45,6 +46,7 @@ public interface ILocalFiles
     /// <summary>Removes bin entries older than the retention for the volumes holding these pair roots.</summary>
     Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct);
 
-    /// <summary>Recycles this pair's abandoned download stages where the platform can prove no writer holds them; otherwise leaves them.</summary>
-    Task RecycleStagesAsync(PairDef pair, CancellationToken ct);
+    /// <summary>Whether this pair's download stage may be moved to the bin now because no writer can still be using it.
+    /// The default answers no and leaves every stage in place.</summary>
+    bool MayMoveStage(PairDef pair, string path) => false;
 }

@@ -3,6 +3,7 @@ using System.Text.Json;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Act;
+using SyncShark.Core.Decide;
 using SyncShark.Core.Store;
 
 namespace SyncShark.Host;
@@ -47,8 +48,9 @@ public sealed partial class HostApi
     }
     private async IAsyncEnumerable<(string,ItemInfo)> Items(PairDef pair,ItemList input,[EnumeratorCancellation] CancellationToken ct) {
         var store = host.Store!;
-        if (input.GroupBy == null ? input.Group != null || input.Search != null : input.GroupBy != ItemList.ByReason || input.View is not (ItemList.Notices or ItemList.Ignored))
+        if (input.GroupBy == null ? input.Group != null : input.GroupBy is not (ItemList.ByReason or ItemList.ByCharacter) || input.View is not (ItemList.Notices or ItemList.Ignored))
             throw new ArgumentException(nameof(input.GroupBy));
+        if (input.Search != null && input.View is not (ItemList.Notices or ItemList.Ignored)) throw new ArgumentException(nameof(input.Search));
         if (input.View == ItemList.FolderKept) {
             var path = PathNames.NormalizeCommandPath(input.Path ?? throw new ArgumentException(nameof(input.Path)));
             var root = PathNames.Key(path);
@@ -74,23 +76,34 @@ public sealed partial class HostApi
         }
         await foreach (var notice in Notices(pair,input,ct)) yield return notice;
     }
-    /// <summary>One view's notices: the pair notice and one row per reason when grouped, otherwise the asked group's or the view's rows.</summary>
+    /// <summary>One view's notices matching Search: one row per group when grouped, otherwise the asked group's or the view's rows (the pair
+    /// notice first, as a row without a path). By Character, the names reason is one group per refused part of its target's name, keyed by
+    /// the part; a name with several parts is in each of their groups once.</summary>
     private async IAsyncEnumerable<(string,ItemInfo)> Notices(PairDef pair,ItemList input,[EnumeratorCancellation] CancellationToken ct) {
         var store = host.Store!;
+        const string names = nameof(TextKey.FailNameForbidden);
         var hidden = input.View switch { ItemList.Notices => false, ItemList.Ignored => true, _ => throw new ArgumentException(nameof(input.View)) };
+        var byPart = input.GroupBy == ItemList.ByCharacter;
+        static IReadOnlySet<string> Parts(Notice n) => RenameChecks.RefusedPath(n.Error,n.Argument,n.Path!) is {} refused && PathNames.WindowsTarget(refused) is var (target,_)
+            ? PathNames.WindowsParts(PathNames.Name(target)) : new HashSet<string>();
         ItemInfo Row(Notice n) {
             var version = !hidden && RecycleRefusal.BoundHash(pair,n.Item,n.Argument) != null ? n.Argument : null;
             return new(n.Path,n.Error,Render.Reason(n,pair),n.Tries,n.NextTryMs,n.Path == null ? [] : NoticeActions.For(n.Error,hidden,version),version);
         }
         if (input.GroupBy != null && input.Group == null) {
-            // The pair notice as today's row, then one row per reason; the page key is the reason.
-            if (!hidden && input.After == null && pair.LastError?.Split('\t',2) is [var error, ..] parts) yield return ("",Row(new(pair.Id,null,error,parts.ElementAtOrDefault(1),0,0)));
-            foreach (var (reason,count) in (await store.Pairs.NoticeCountsAsync(pair.Id,hidden,ct)).OrderBy(x => x.Key,StringComparer.Ordinal))
-                if (input.After == null || string.CompareOrdinal(reason,input.After) > 0)
-                    yield return (reason,new(null,reason,Render.Reason(pair,reason),Actions:NoticeActions.For(reason,hidden,null),Count:count));
+            // One row per group; the page key is the reason, or the part By Character.
+            var counts = new Dictionary<string,long>(await store.Pairs.NoticeCountsAsync(pair.Id,hidden,ct,input.Search),StringComparer.Ordinal); var refused = new HashSet<string>(StringComparer.Ordinal);
+            if (byPart && counts.Remove(names))
+                await foreach (var n in store.Pairs.NoticesAsync(pair.Id,ct,hidden,reason:names,search:input.Search))
+                    foreach (var part in Parts(n)) { refused.Add(part); counts[part] = counts.GetValueOrDefault(part) + 1; }
+            foreach (var (key,count) in counts.OrderBy(x => x.Key,StringComparer.Ordinal))
+                if (input.After == null || string.CompareOrdinal(key,input.After) > 0)
+                    yield return (key,new(null,key,Render.Reason(pair,refused.Contains(key) ? names : key),Actions:NoticeActions.For(refused.Contains(key) ? names : key,hidden,null),Count:count));
             yield break;
         }
-        await foreach (var n in store.Pairs.NoticesAsync(pair.Id,ct,hidden,input.After,input.Group,input.Search))
-            yield return (n.Path == null ? "" : PathNames.Key(n.Path),Row(n));
+        // A part's rows are the names reason's rows that refuse that part, read in key order until a page fills.
+        var ofPart = byPart && input.Group is {} group && PathNames.IsWindowsPart(group) ? group : null;
+        await foreach (var n in store.Pairs.NoticesAsync(pair.Id,ct,hidden,input.After,ofPart == null ? input.Group : names,input.Search))
+            if (ofPart == null || Parts(n).Contains(ofPart)) yield return (n.Path == null ? "" : PathNames.Key(n.Path),Row(n));
     }
 }

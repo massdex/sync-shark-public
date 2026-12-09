@@ -71,8 +71,9 @@
       "syncshark.cases.tests": {
         "type": "Project",
         "dependencies": {
-          "SyncShark.Core": "[0.4.55, )",
-          "SyncShark.Dropbox": "[0.4.55, )"
+          "SyncShark.Core": "[0.4.57, )",
+          "SyncShark.Core.Host": "[0.4.57, )",
+          "SyncShark.Dropbox": "[0.4.57, )"
         }
       },
       "syncshark.core": {
@@ -85,20 +86,20 @@
       "SyncShark.Core.Cli": {
         "type": "Project",
         "dependencies": {
-          "SyncShark.Core": "[0.4.50, )"
+          "SyncShark.Core": "[0.4.57, )"
         }
       },
       "SyncShark.Core.Host": {
         "type": "Project",
         "dependencies": {
-          "SyncShark.Core": "[0.4.50, )",
-          "SyncShark.Dropbox": "[0.4.50, )"
+          "SyncShark.Core": "[0.4.57, )",
+          "SyncShark.Dropbox": "[0.4.57, )"
         }
       },
       "syncshark.dropbox": {
         "type": "Project",
         "dependencies": {
-          "SyncShark.Core": "[0.4.50, )"
+          "SyncShark.Core": "[0.4.57, )"
         }
       }
     }

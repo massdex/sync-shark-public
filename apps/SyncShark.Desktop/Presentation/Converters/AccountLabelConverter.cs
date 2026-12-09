@@ -10,7 +10,7 @@ public sealed class AccountLabelConverter : IMultiValueConverter
     /// <inheritdoc />
     public object Convert(object[] values,Type targetType,object parameter,CultureInfo culture) {
         if (values[0] is not string id) return string.Empty;
-        var label = DesktopText.AccountLabel(values[1] as IReadOnlyDictionary<string,string>,id);
+        var label = AccountName.Label(values[1] as IReadOnlyDictionary<string,string>,id);
         return values.Length > 2 && values[2] is string pair ? DesktopText.Format("PairAccountFormat",pair,label) : label;
     }
     /// <inheritdoc />

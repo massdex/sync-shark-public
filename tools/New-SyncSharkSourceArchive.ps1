@@ -20,6 +20,7 @@ $commitTime = [DateTimeOffset]::FromUnixTimeSeconds($commitSeconds)
 if (-not (Test-Path -LiteralPath $outputDirectory)) { New-Item -ItemType Directory -Path $outputDirectory | Out-Null }
 $archive = Join-Path $outputDirectory "sync-shark-source-$Commit.tar"
 $manifest = Join-Path $outputDirectory "sync-shark-source-$Commit.members.json"
+if ((Test-Path -LiteralPath $archive) -or (Test-Path -LiteralPath $manifest)) { throw 'Source archive already exists; verify it rather than overwriting.' }
 
 function Write-GitBlob($Writer, $Member, $Entry) {
     $start = [Diagnostics.ProcessStartInfo]::new('git')
@@ -48,7 +49,7 @@ foreach ($line in & git -C $repository ls-tree -rl --full-tree $Commit) {
 }
 if ($LASTEXITCODE -ne 0) { throw 'Git tree enumeration failed.' }
 
-$stream = [IO.File]::Create($archive)
+$stream = [IO.File]::Open($archive, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 $writer = [System.Formats.Tar.TarWriter]::new($stream, [System.Formats.Tar.TarEntryFormat]::Pax, $false)
 try {
     foreach ($directory in @($directories | Sort-Object)) {

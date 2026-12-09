@@ -33,6 +33,7 @@ public sealed class ActivityChoicesTests
     private static void AssertOperation(RunEvent entry,string expected)
     {
         var choices = new ActivityChoices(()=>{});
+        Assert.Single(choices.Operations, choice => choice.Label == expected);
         foreach(var choice in choices.Operations) {
             choice.Selected = true;
             Assert.Equal(choice.Label == expected,choices.Matches(entry));
@@ -48,6 +49,8 @@ public sealed class ActivityChoicesTests
     {
         var choices = new ActivityChoices(()=>{});
         var item = new RunEvent(RunEventKind.Effect,"DeleteLocal",name,"","Local");
+        Assert.Single(choices.FileTypes, choice => choice.Label == expected);
+        Assert.Single(choices.FileTypes, choice => choice.Label == "Folders");
         foreach(var choice in choices.FileTypes) {
             choice.Selected=true; Assert.Equal(choice.Label==expected,choices.Matches(item));
             Assert.Equal(choice.Label=="Folders",choices.Matches(item with {What="CreateRemoteFolder"}));

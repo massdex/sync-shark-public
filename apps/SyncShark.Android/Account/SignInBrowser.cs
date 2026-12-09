@@ -2,7 +2,6 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using Android.App;
 using Android.Content;
 using SyncShark.Dropbox;
 using Grant = (string AccessToken, string? RefreshToken, System.DateTime ExpiresUtc, string? AccountId, System.Collections.Generic.IReadOnlyList<string> Scopes);
@@ -10,7 +9,7 @@ using Grant = (string AccessToken, string? RefreshToken, System.DateTime Expires
 namespace SyncShark.Android.Account;
 
 /// <summary>Connects one shared sign-in attempt to its private Android return activity.</summary>
-public sealed class SignInBrowser(Activity activity) : SignIn.IAuthorizer
+public sealed class SignInBrowser(Context context) : SignIn.IAuthorizer
 {
     internal const string AttemptExtra = "attempt";
     private static readonly object Gate = new();
@@ -26,9 +25,10 @@ public sealed class SignInBrowser(Activity activity) : SignIn.IAuthorizer
         lock (Gate) { pending = completion; attempt = id; }
         try
         {
-            using var intent = new Intent(activity, typeof(SignInReturn));
+            using var intent = new Intent(context, typeof(SignInReturn));
             intent.PutExtra(AttemptExtra, id);
-            activity.StartActivity(intent);
+            intent.AddFlags(ActivityFlags.NewTask);
+            context.StartActivity(intent);
             return await completion.Task.WaitAsync(ct).ConfigureAwait(false);
         }
         finally { lock (Gate) { pending = null; attempt = null; } }

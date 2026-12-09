@@ -27,16 +27,25 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
     }
 
     [Fact]
-    public async Task Status_builds_the_pair_rows_and_the_needs_attention_list()
+    public async Task A_pair_waiting_for_Dropbox_is_shown_waiting_not_working()
+    {
+        var (host, tray) = await CreateAsync();
+        var status = await TestHost.ReadStatusAsync(host);
+        var pair = TestHost.Pair("id", "Pair A", @"C:\Pair", "/Pair", "account") with { Running = true, Phase = "Acting",
+            Activity = new(global::SyncShark.Core.Contracts.PairActivityKind.WaitForDropbox) };
+        tray.ApplyStatus(status with {Pairs = [pair]}, false, true);
+        Assert.Equal(DesktopText.Get("ActivityWaitTitle"), Assert.Single(tray.Pairs).StateText);
+    }
+
+    [Fact]
+    public async Task Status_builds_the_pair_rows_and_the_state()
     {
         var (_, viewModel) = await CreateAsync();
 
         Assert.Equal(4, viewModel.Pairs.Count);
-        Assert.Equal(new[] { TestHost.DesignPairId, TestHost.TeamPairId }, viewModel.NeedsAttention.Select(pair => pair.PairId));
         Assert.Equal(TrayState.NeedsAttention, viewModel.State);
         Assert.Equal("Sync Shark - Needs attention", viewModel.Tooltip);
         Assert.True(viewModel.CanAct);
-        Assert.Equal(TestHost.DesignPairId, viewModel.CurrentPair!.PairId);
     }
 
     [Fact]
@@ -83,8 +92,8 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         var team = viewModel.Pairs.Single(pair => pair.PairId == TestHost.TeamPairId);
         Assert.Contains("Last Repair finished", design.LastRepairLine);
         Assert.Equal(DesktopText.Get("NoRepairYet"), team.LastRepairLine);
-        Assert.Equal(DesktopText.Get("NoRepairYet"),new TrayPairItem(design.Status with {LastSuccessfulFullEnd=null, HistoryReadable=true}).LastRepairLine);
-        Assert.Equal(DesktopText.Get("Unavailable"), new TrayPairItem(team.Status with { Notices = null }).NoticeText);
+        Assert.Equal(DesktopText.Get("NoRepairYet"),new TrayPairItem(design.Status with {LastSuccessfulFullEnd=null, HistoryReadable=true}, TrayState.Watching).LastRepairLine);
+        Assert.Equal(DesktopText.Get("Unavailable"), new TrayPairItem(team.Status with { Notices = null }, TrayState.Watching).NoticeText);
     }
 
     [Fact]
@@ -152,7 +161,6 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.False(viewModel.CanAct);
         Assert.False(string.IsNullOrEmpty(viewModel.DisabledReason));
         Assert.Empty(viewModel.Pairs);
-        Assert.Empty(viewModel.NeedsAttention);
     }
 
     [Fact]
@@ -244,7 +252,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
     }
 
     [Fact]
-    public async Task A_tray_notice_row_opens_the_grouped_Notices_page_for_its_pair()
+    public async Task A_tray_notice_row_opens_the_Notices_page_for_its_pair()
     {
         var host = TestHost.CreateHost();
         using var shell = new ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
@@ -264,9 +272,43 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.True(shown);
         Assert.Equal(pair.PairId, notices.Pair?.Definition.Id);
         Assert.False(notices.Ignored); Assert.Equal("", notices.Search); Assert.Equal(1, reads);
-        // The same grouped page as the sidebar's: group rows only, no page of rows held until a group is expanded.
-        Assert.Contains(notices.ActivityRows.OfType<NoticeGroup>(), g => g.Target.Item.Code == "FailLocalInUse");
-        Assert.DoesNotContain(notices.ActivityRows.OfType<NoticeRow>(), r => r.Group != null);
+        // The same page as the sidebar's: one row per notice, nothing chosen in the filter.
+        Assert.Contains(notices.ActivityRows, r => r.Target.Item.Path == "a/1");
+        Assert.DoesNotContain(notices.Choices.Reasons, c => c.Selected);
+    }
+
+    [Fact]
+    public async Task Tray_notices_are_actionable_rows_read_from_each_pairs_first_page_only()
+    {
+        var host = TestHost.CreateHost();
+        var reads = new List<ItemList>();
+        var paged = new FirstPageHost(host.Commands, reads);
+        using var tray = new TrayViewModel(host, new SynchronousDispatcher(), paged, () => {}, () => {}, _ => {}, () => {});
+        tray.ApplyStatus(await TestHost.ReadStatusAsync(host), false, true);
+        var pair = tray.Pairs.Last();
+        host.Commands.Items(pair.PairId).Add((new("a/1", "FailLocalInUse", "In use.", Actions: ["retry", "exclude", "ignore"]), false));
+        tray.SetFeedOpen(true); tray.ToggleNotices.Execute(null);
+        var row = Assert.Single(tray.CurrentNotices.Cast<object>().OfType<NoticeRow>(), r => r.Target.Item.Path == "a/1");
+        Assert.Same(tray.NoticeActions, row.Actions); Assert.True(row.Actions!.Retry.CanExecute(row.Target)); Assert.NotNull(row.OpenPairCommand);
+        // Actions that open a preview or confirmation stay on the Notices page, where their outcome is shown.
+        Assert.True(row.Actions.Ignore.CanExecute(row.Target)); Assert.False(row.Actions.Exclude.CanExecute(row.Target));
+        Assert.All(reads, q => Assert.Null(q.After));
+        Assert.Equal(tray.Pairs.Count, reads.Count);
+    }
+
+    // Says every notice page has a page after it, so a reader that follows Next would read again.
+    private sealed class FirstPageHost(ReleasedCommandHost inner, List<ItemList> reads) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    {
+        public string? UnavailableReason => inner.UnavailableReason;
+        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
+        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
+        public async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
+        {
+            if (input is ItemList q) reads.Add(q);
+            var reply = await inner.Call(method, input, ct);
+            if (reply.Value is not Page<ItemInfo> page) return reply;
+            return reply with { Value = page with { Next = "more" } };
+        }
     }
 
     private static async Task<(FakeHostClient Host, TrayViewModel ViewModel)> CreateAsync()

@@ -153,7 +153,7 @@ internal static partial class ActorChecks
         finally { release.TrySetResult(); }
         try { await run; throw new InvalidDataException("Disk full did not stop the batch"); }
         catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==112) { }
-        var due=(await db.Observed.TakeDueAsync(pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),int.MaxValue,default)).Rows;
+        var due=DueBatch.Read(db, pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),int.MaxValue,default).Batch.Rows;
         var recovered=new RecycleBinReader().RecoveredVersions(pair.LocalRoot).ToHashSet();
         Check.Require(!tried && displaced.Values.All(original=>recovered.Contains(VersionLedger.Id(original))) && displaced.Keys.All(n=>Row(n).Base?.RemoteRev==source.Rev && File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) &&
             new[]{"F/full","C"}.All(n=>due.Contains(Row(n)) && !File.Exists(Full(n))) && names.All(n=>db.Pairs.VisibleNotice(pair.Id,n)==null) &&
@@ -231,7 +231,7 @@ internal static partial class ActorChecks
             var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,new LocalWrites(),writer,writer,settings,new Sink(),clock,()=>relist=true);
             var current=new RemoteFacts(false,"id","current","hash",1,1);
             await db.Observed.ApplyRemoteAsync(pair.Id,[new("CON",current)],null,default);
-            var forbidden=(await db.Observed.TakeDueAsync(pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),1,default)).Rows.Single();
+            var forbidden=DueBatch.Read(db, pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),1,default).Batch.Rows.Single();
             await actor.RunAsync([new(Op.Download,forbidden)],true,default);
             var notices=new List<Notice>();
             await foreach(var notice in db.Pairs.NoticesAsync(pair.Id,default)) notices.Add(notice);
@@ -247,11 +247,11 @@ internal static partial class ActorChecks
             var due=(clock.GetUtcNow()+settings.Backoff.RetryDelay(row.Tries+1)).ToUnixTimeMilliseconds();
             Check.Require(await db.Observed.NextDueAsync(pair.Id,default)==due,"Refused did not schedule the existing backoff");
             writer.DeleteOutcome=Outcome.Lost;
-            var retry=(await db.Observed.TakeDueAsync(pair.Id,due,1,default)).Rows.Single();
+            var retry=DueBatch.Read(db, pair.Id,due,1,default).Batch.Rows.Single();
             await actor.RunAsync([new(Op.DeleteRemote,retry with {Base=row.Base})],true,default);
             Check.Require(relist && await db.Observed.NextDueAsync(pair.Id,default) == clock.GetUtcNow().ToUnixTimeMilliseconds(),"Lost reply did not restart observation");
             await actor.RunAsync([new(Op.MoveRemote,row,"next",Other:noBase with {Key="next",Path="next"})],true,default);
-            Check.Require((await db.Observed.TakeDueAsync(pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),1,default)).Rows.Single().Key==row.Key,"An oversized move must leave the source due for replanning");
+            Check.Require(DueBatch.Read(db, pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),1,default).Batch.Rows.Single().Key==row.Key,"An oversized move must leave the source due for replanning");
             var path=Path.Combine(dir.FullName,"leaf"); var bytes=RandomNumberGenerator.GetBytes(32); await File.WriteAllBytesAsync(path,bytes);
             var full = unchecked((int)0x80070070); var handleFull = unchecked((int)0x80070027);
             int other = new UnauthorizedAccessException().HResult;
@@ -476,7 +476,7 @@ internal static partial class ActorChecks
 
                     const string leaf="local"; File.WriteAllBytes(Full(leaf),original); actor.Pin(leaf,false);
                     await Observe(leaf,first); await Run(Op.Record,leaf);
-                    Check.Require((await db.Observed.TakeDueAsync(pair.Id,long.MaxValue,100,default)).Rows.Any(r=>r.Key==PathNames.Key(leaf)),"Pushed resident record lost its pending Release");
+                    Check.Require(DueBatch.Read(db, pair.Id,long.MaxValue,100,default).Batch.Rows.Any(r=>r.Key==PathNames.Key(leaf)),"Pushed resident record lost its pending Release");
                     // T7: each refusal preserves exactly the local version, not merely the name or the dirty flag.
                     provider.Fresh=first with {Rev="replacement-revision"}; await Run(Op.Release,leaf);
                     Check.Require(File.ReadAllBytes(Full(leaf)).SequenceEqual(original) && !LocalFacts.IsPointer(LocalStat.Read(Full(leaf))),"Fresh revision mismatch released the file");

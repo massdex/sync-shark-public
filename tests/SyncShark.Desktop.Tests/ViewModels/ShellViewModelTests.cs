@@ -20,7 +20,6 @@ public sealed class ShellViewModelTests
         public async Task<StatusRead> GetStatusAsync(CancellationToken ct) { var status=await host.GetStatusAsync(ct); return status with {Pairs=status.Pairs.Select(p=>p with {Phase=Calls.ToString()}).ToArray()}; }
         public Task<ApiResult> ListLogsAsync(RunList page,CancellationToken ct) { Calls++; return host.ListLogsAsync(page,ct); }
         public Task<ApiResult> GetRecentRunsAsync(string id,CancellationToken ct) => throw new NotSupportedException();
-        public Task<ApiResult> GetRunLinesAsync(string id,RunLineDetail detail,CancellationToken ct,Func<LinePage,Task<bool>> more) => host.GetRunLinesAsync(id,detail,ct,more);
         public Task<HostStartResult> StartHostAsync(CancellationToken ct) => host.StartHostAsync(ct);
     }
 

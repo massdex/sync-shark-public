@@ -155,14 +155,9 @@ public sealed class FakeHostClient : IHostClient, IStructuredHost
     }
 
     public Task<ApiResult> ListLogsAsync(RunList request, CancellationToken ct) => _runs.ListLogsAsync(request, ct);
+    /// <summary>The fixture log a run ID names, for reading it through ReadLines.</summary>
     public RunLines? HistoryTarget(string runId) => _runs.HistoryTarget(runId);
     public Task<ApiResult> ReadLines(RunLines target,CancellationToken ct,Func<LinePage,Task<bool>> more) => _runs.ReadPageAsync(target,ct);
-    public Task<ApiResult> RepairAsync(RepairPair pair, Action<RunLine> progress, CancellationToken ct) => Commands.RepairAsync(pair, progress, ct);
-
-    /// <inheritdoc />
-    /// <summary>Reads the full retained fixture log in the selected detail.</summary>
-    public Task<ApiResult> GetRunLinesAsync(string runId, RunLineDetail detail, CancellationToken cancellationToken, Func<LinePage,Task<bool>>? more=null) =>
-        _runs.ReadPageAsync(HistoryTarget(runId), cancellationToken);
 
     /// <inheritdoc />
     /// <summary>Simulates an explicit host start and reports its actual outcome.</summary>

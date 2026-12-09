@@ -154,8 +154,6 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         carry?.Invoke();
         return cursor == null ? 0 : c.Exec(SqlKey.SaveRemote, ("p", pairId), ("v", cursor));
     }, ct);
-    public Task<DueBatch> TakeDueAsync(string pairId, long nowMs, int limit, CancellationToken ct) =>
-        Task.FromResult(DueBatch.Read(db, pairId, nowMs, limit, ct).Batch);
 
     public async IAsyncEnumerable<DirtyKey> DirtyKeysAsync(string pairId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {

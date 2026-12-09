@@ -78,7 +78,7 @@ public sealed class TrayStateMapperTests
         var status = MakeStatus(HostReachability.NotRunning, false, false);
 
         Assert.Equal(TrayState.Starting, TrayStateMapper.Map(status, true));
-        Assert.Equal("Starting", TrayStateMapper.StateText(TrayState.Starting));
+        Assert.Equal("Starting", PairStateMapper.StateText(TrayState.Starting));
     }
 
     [Fact]
@@ -92,12 +92,12 @@ public sealed class TrayStateMapperTests
     [Fact]
     public void The_state_words_match_the_design()
     {
-        Assert.Equal("Working", TrayStateMapper.StateText(TrayState.Working));
-        Assert.Equal("Needs attention", TrayStateMapper.StateText(TrayState.NeedsAttention));
-        Assert.Equal("Paused", TrayStateMapper.StateText(TrayState.Paused));
-        Assert.Equal("Off", TrayStateMapper.StateText(TrayState.Off));
-        Assert.Equal("Watching", TrayStateMapper.StateText(TrayState.Watching));
-        Assert.Equal("Unavailable", TrayStateMapper.StateText(TrayState.Unreachable));
+        Assert.Equal("Working", PairStateMapper.StateText(TrayState.Working));
+        Assert.Equal("Needs attention", PairStateMapper.StateText(TrayState.NeedsAttention));
+        Assert.Equal("Paused", PairStateMapper.StateText(TrayState.Paused));
+        Assert.Equal("Off", PairStateMapper.StateText(TrayState.Off));
+        Assert.Equal("Watching", PairStateMapper.StateText(TrayState.Watching));
+        Assert.Equal("Unavailable", PairStateMapper.StateText(TrayState.Unreachable));
     }
 
     [Fact]
@@ -105,19 +105,22 @@ public sealed class TrayStateMapperTests
     {
         var status = MakeStatus(HostReachability.Ok, false, false, SyncState.NeedsAttention,
             SyncState.Working, SyncState.Watching, SyncState.Paused);
-        var waiting = status.Pairs[1] with { Phase = "DiskFull" };
+        var diskFull = status.Pairs[1] with { Phase = "DiskFull" };
         var unknown = status.Pairs[2] with { Notices = null };
         Assert.Equal(TrayState.NeedsAttention, TrayStateMapper.Map(status, false));
         Assert.Equal(TrayState.Working, TrayStateMapper.Map(status, false, [status.Pairs[1]]));
-        Assert.Equal(TrayState.Waiting, TrayStateMapper.Map(status, false, [waiting]));
+        Assert.Equal(TrayState.NeedsAttention, TrayStateMapper.Map(status, false, [diskFull]));
         Assert.Equal(TrayState.Watching, TrayStateMapper.Map(status, false, [status.Pairs[2]]));
         Assert.Equal(TrayState.Paused, TrayStateMapper.Map(status, false, [status.Pairs[3]]));
         Assert.Equal(TrayState.Unreachable, TrayStateMapper.Map(status, false, [unknown]));
         Assert.Equal(TrayState.Off, TrayStateMapper.Map(status, false, []));
-        Assert.Equal(1L, TrayStateMapper.NoticeCount(status.Pairs));
-        Assert.Equal(0L, TrayStateMapper.NoticeCount([waiting]));
-        Assert.Null(TrayStateMapper.NoticeCount([waiting, unknown]));
-        Assert.Null(TrayStateMapper.NoticeCount([]));
+        Assert.Equal(1L, PairStateMapper.NoticeCount(status.Pairs));
+        Assert.Equal(0L, PairStateMapper.NoticeCount([diskFull]));
+        Assert.Null(PairStateMapper.NoticeCount([diskFull, unknown]));
+        Assert.Null(PairStateMapper.NoticeCount([]));
+        Assert.Equal("Waiting for disk space", PairStateMapper.StateText(TrayState.NeedsAttention, diskFull));
+        Assert.Equal("Needs attention", PairStateMapper.StateText(TrayState.NeedsAttention, status.Pairs[0]));
+        Assert.Equal("Working", PairStateMapper.StateText(TrayState.Working, diskFull));
     }
 
     private static StatusRead MakeStatus(HostReachability reachability, bool globalPaused,

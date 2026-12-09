@@ -31,6 +31,8 @@ public sealed record Stimulus(string Pair, Side Side, StimulusKind Operation, st
 public sealed record CreateJunction(string Pair, string Path, string Target, bool Settle = false) : CaseStep(Pair, Settle);
 public sealed record InjectFault(string Pair, Fakes.Fault Fault, bool Settle = false, Stimulus? OnFire = null) : CaseStep(Pair, Settle);
 public sealed record DuringDownload(Stimulus Edit) : CaseStep(Edit.Pair, false);
+/// <summary>The process dies in the next download just after it recycled the PC file at Path and before it installed the new version; the next Restart kills it there.</summary>
+public sealed record KillAfterRecycle(string Pair, string Path) : CaseStep(Pair, false);
 public sealed record BeforeRemoteMove(string Pair, string Child) : CaseStep(Pair, false);
 public sealed record Restart(string Pair, RestartKind Kind, Fakes.Fault? AtMember = null, bool Settle = false) : CaseStep(Pair, Settle);
 

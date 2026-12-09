@@ -3,10 +3,15 @@ using System.Security.AccessControl;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using SyncShark.Core.Tests.TestDoubles;
+using SyncShark.Core.Act;
+using SyncShark.Core.Store;
+using SyncShark.Core.Loop;
+using SyncShark.Core.Tests.LocalFeed;
 
 namespace SyncShark.Core.Tests.Convergence;
 
-public sealed class PcUser : IDisposable
+/// <summary>The Windows device fixture: NTFS user changes, snapshots, the shell bin, LocalWrites and the USN journal feed.</summary>
+public sealed class PcUser : IDeviceFixture
 {
     private readonly TimeProvider clock;
     public PcUser() : this(new FakeTimeProvider()) { }
@@ -15,7 +20,7 @@ public sealed class PcUser : IDisposable
     public string Root { get; } = InvocationRoot.CreateSubdirectory(Path.GetRandomFileName()).FullName;
     private readonly Dictionary<string, FileStream> holds = new(PathNames.Comparer);
     private readonly Dictionary<string, (FileStream File, FileSecurity Original)> denied = new(PathNames.Comparer);
-    internal string At(string relative) {
+    public string At(string relative) {
         var path = Root;
         foreach (var segment in PathNames.NormalizeRelative(relative).Split('/')) {
             if ((File.Exists(path) || Directory.Exists(path)) && IsLink(path, File.GetAttributes(path))) throw new IOException(path);
@@ -23,16 +28,77 @@ public sealed class PcUser : IDisposable
         }
         return path;
     }
+    internal static IEnumerable<TreeEntry> Local(string root,bool inFlight=false) {
+        return Directory.Exists(root) ? Read(new DirectoryInfo(root).EnumerateFileSystemInfos()) : [];
+        IEnumerable<TreeEntry> Read(IEnumerable<FileSystemInfo> entries) {
+            foreach(var file in entries) {
+                if(inFlight && StageNames.IsStage(file.Name)) continue;
+                var name=Path.GetRelativePath(root,file.FullName).Replace(Path.DirectorySeparatorChar,'/');
+                var dir=file is DirectoryInfo;
+                TreeEntry entry;
+                FileSystemInfo[]? children=null;
+                try {
+                    var attr=File.GetAttributes(file.FullName);
+                    var access=PcUser.IsLink(file.FullName, attr) ? EntryAccess.ReparseLink : LocalFacts.IsOnlineOnlyAttributes(attr) ? EntryAccess.Placeholder : EntryAccess.Normal;
+                    if(dir && access==EntryAccess.Normal) children=((DirectoryInfo)file).GetFileSystemInfos();
+                    byte[]? bytes=dir ? null : [];
+                    if(!dir && access==EntryAccess.Normal) {
+                        using var input=File.Open(file.FullName,FileMode.Open,FileAccess.Read,FileShare.ReadWrite | FileShare.Delete);
+                        using var buffer=new MemoryStream(); input.CopyTo(buffer); bytes=buffer.ToArray();
+                    }
+                    entry=new(name,bytes,Access:access);
+                } catch(IOException ex) when(inFlight && ex is FileNotFoundException or DirectoryNotFoundException) {
+                    continue;
+                } catch(Exception ex) when(ex is UnauthorizedAccessException || ex is IOException && (ex.HResult & ushort.MaxValue) is 32 or 33) {
+                    entry=new(name,dir ? null : [],Access:EntryAccess.Unreadable);
+                }
+                yield return entry;
+                if(children!=null) foreach(var child in Read(children)) yield return child;
+            }
+        }
+    }
+    public ILocalFiles Files => new LocalWrites();
+    public ILocalObserver Observe(IObservedStore observed, ILog log) => new VolumeFeed(Path.GetPathRoot(Root)!, observed, log);
+    public long FileId(string path) => LocalStat.Read(path)!.FileId;
+    public IEnumerable<string> RecoveredVersions() => new RecycleBinReader().RecoveredVersions(Root);
+    public Task Trim(TrimBin step, CancellationToken ct) => RecycleBinReader.CheckTrim(this, clock, step, ct);
+    IEnumerable<TreeEntry> IDeviceFixture.Local(string root, bool inFlight) => Local(root, inFlight);
+    public void Pin(PairLoop loop, string path, bool pinned) => loop.Pin(path, pinned);
+    public async Task Reset(PairDef pair, Fakes.FakeDropbox account, string database, CancellationToken ct) {
+        // Exercise Host's first-sync command, not the store-only root fixture below.
+        var host = new SyncShark.Host.Host(_ => (account, account));
+        host.Attach(await Db.OpenAsync(database, ct, clock), null, database, Root, () => { });
+        try {
+            await host.Pause(null, true, ct);
+            await host.Root(pair, new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes), await host.ReadRoots(pair,ct), ct);
+        } finally { await host.StopAsync(CancellationToken.None); }
+    }
+    public bool CanRun(CaseRow row) {
+        if (row.RemovableVolumeOnly && new DriveInfo(Path.GetPathRoot(Root)!).DriveType != DriveType.Removable)
+        {
+            Console.WriteLine($"SKIPPED {row.Id}: requires removable storage");
+            return false;
+        }
+
+        return row.Random?.Family != RandomFamily.OnlineOnly || PlaceholdersChecks.RegistrationAvailable(Root, row.Id);
+    }
+    public string? Residency(string path, bool cold) {
+        var bits = File.GetAttributes(path);
+        using var handle = LocalNative.Open(path, LocalNative.ReadAttributes, FileShare.ReadWrite | FileShare.Delete);
+        if (File.Exists(path) && LocalFacts.IsOnlineOnlyAttributes(bits) == cold && (!cold || CloudFiles.CfGetPlaceholderInfo(handle).Version != null)) return null;
+        var info = CloudFiles.CfGetPlaceholderInfo(handle);
+        return $"attributes=0x{(int)bits:X8} placeholder={info.Version?.Rev ?? "none"} resident={info.Item2} ";
+    }
     internal static bool IsLink(string path, FileAttributes attr) =>
         attr.HasFlag(FileAttributes.ReparsePoint) && LocalStat.Read(path) is not { Size: >= 0 };
-    internal void Seed(string root, TreeEntry e) {
+    public void Seed(string root, TreeEntry e) {
         var op = e.Access switch { EntryAccess.ReparseLink => StimulusKind.CreateReparseLink, EntryAccess.Placeholder => StimulusKind.CreatePlaceholder,
             _ => e.Bytes is null ? StimulusKind.CreateFolder : StimulusKind.CreateFile };
         Apply(root,new("",Side.Local,op,e.Path,e.LinkTarget,e.Bytes,e.Modified));
         var p = At(PathNames.Child(root,e.Path));
         if(e.Access == EntryAccess.Unreadable) Deny(p,AclFixture.MetadataAccess);
     }
-    internal void Apply(string root, Stimulus s) {
+    public void Apply(string root, Stimulus s) {
         string Resolve(string value) => At(PathNames.Child(root,PathNames.NormalizeRelative(value)));
         var p = Resolve(s.Path); var target = s.Target is null ? null : Resolve(s.Target);
         bool folder = Directory.Exists(p);
@@ -72,7 +138,7 @@ public sealed class PcUser : IDisposable
             else File.SetLastWriteTimeUtc(p, modified);
         }
     }
-    internal void Junction(string root,string path,string target) {
+    public void Junction(string root,string path,string target) {
         var link=At(PathNames.Child(root,PathNames.NormalizeRelative(path)));
         var to=At(PathNames.Child(root,PathNames.NormalizeRelative(target)));
         // The command is constant. Validated filename arguments never become command text.
@@ -86,13 +152,15 @@ public sealed class PcUser : IDisposable
         cmd.WaitForExit();
         Check.Require(cmd.ExitCode==0 && File.GetAttributes(link).HasFlag(FileAttributes.ReparsePoint),"NTFS junction creation failed");
     }
-    internal void Block(string p,Fakes.Fault fault) {
+    public void Block(string p,Fakes.Fault fault) {
         if(fault.Kind==Fakes.FaultKind.FileInUse) holds.Add(p,new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.None));
         else { // DELETE or FILE_READ_DATA for the named operation.
             var mask=fault.Call=="Recycle" ? 0x00010000u : 0x00000001u;
             Deny(p,mask);
         }
     }
+    /// <summary>Refuses new names in the folder (FILE_ADD_FILE) until Unblock.</summary>
+    public void DenyAddFile(string folder) => Deny(folder,0x00000002u);
     private void Deny(string path,uint mask) {
         var handle=LocalNative.Open(path,(uint)(FileSystemRights.ReadPermissions|FileSystemRights.ChangePermissions),FileShare.ReadWrite|FileShare.Delete);
         var file=new FileStream(handle,FileAccess.Read);
@@ -102,7 +170,7 @@ public sealed class PcUser : IDisposable
             denied.Add(path,(file,original));
         } catch { file.Dispose(); throw; }
     }
-    internal void Unblock(string p) {
+    public void Unblock(string p) {
         if(holds.Remove(p,out var f)) f.Dispose();
         else if(denied.Remove(p,out var acl)) { using(acl.File) acl.File.SetAccessControl(acl.Original); }
     }

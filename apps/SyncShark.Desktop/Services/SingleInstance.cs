@@ -34,10 +34,15 @@ public sealed class SingleInstance : IDisposable
     internal async Task Forward(ExplorerRequest? request)
     {
         using var client = new NamedPipeClientStream(".",pipeName,PipeDirection.InOut,PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        await client.ConnectAsync(TimeoutMs);
-        byte[] message = [PipeFrame.Call,..Encoding.UTF8.GetBytes(request?.Serialize() ?? "null")];
-        await PipeFrame.WriteAsync(client,message,CancellationToken.None);
-        var reply = await PipeFrame.ReadAsync(client,CancellationToken.None);
+        // One attempt from connect to acknowledgement: a first instance that accepts but never answers cannot hold this launch open. Never resent.
+        using var attempt = new CancellationTokenSource(TimeoutMs);
+        byte[] reply;
+        try {
+            await client.ConnectAsync(attempt.Token);
+            byte[] message = [PipeFrame.Call,..Encoding.UTF8.GetBytes(request?.Serialize() ?? "null")];
+            await PipeFrame.WriteAsync(client,message,attempt.Token);
+            reply = await PipeFrame.ReadAsync(client,attempt.Token);
+        } catch (OperationCanceledException) { reply = []; } // No acknowledgement: the same refusal as a wrong reply.
         if (!reply.AsSpan().SequenceEqual(new byte[]{PipeFrame.Result,(byte)'1'})) throw new IOException(DesktopText.Get("InstanceUnavailable"));
     }
 

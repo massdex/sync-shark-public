@@ -14,7 +14,9 @@ public sealed partial class HostApi
         ? Task.FromResult(new ApiResult(ApiResult.Invalid)) : BrowserPages(Browser(p.Account).Search(BrowsePath(p.Path),p.Query.Trim(),ct),send,true,ct);
     private async Task<ApiResult> Changes(FolderChanges p,Func<object?,Task> send,CancellationToken ct) {
         if(string.IsNullOrWhiteSpace(p.Cursor)) return new(ApiResult.Invalid);
-        var browser=Browser(p.Account); var (changed,backoff)=await browser.Poll(p.Cursor,ct);
+        var browser=Browser(p.Account); bool changed; TimeSpan? backoff;
+        try { (changed,backoff)=await browser.Poll(p.Cursor,ct); }
+        catch(ListingCursorResetException) { return new(ApiResult.Stale); } // Dropbox reset the cursor: only a fresh listing can continue
         return changed ? await BrowserPages(browser.Changes(p.Cursor,ct),send,false,ct,backoff:backoff) : new(ApiResult.Ok,new FolderCursor(p.Cursor,backoff?.TotalSeconds));
     }
     private static async Task<ApiResult> BrowserPages(IAsyncEnumerable<RemotePage> pages,Func<object?,Task> send,bool search,CancellationToken ct,bool missingIsEmpty=false,TimeSpan? backoff=null) {
@@ -30,7 +32,8 @@ public sealed partial class HostApi
             }
             return new(ApiResult.Ok,new FolderCursor(search?null:cursor,backoff?.TotalSeconds));
         } catch(FileNotFoundException) when(missingIsEmpty && !buffer.Emitted) { return new(ApiResult.Ok,new FolderCursor(null)); }
-        catch(Exception e) when(e is not (OperationCanceledException or OutOfMemoryException)) { return new(buffer.Emitted?ApiResult.Partial:ApiResult.Failed,Reason:RunLog.FailureTag(e)); }
+        catch(ListingCursorResetException) { return new(ApiResult.Stale); } // Dropbox reset the cursor mid-read: only a fresh listing can continue
+        catch(Exception e) when(e is not (OperationCanceledException or OutOfMemoryException)) { return new(buffer.Emitted?ApiResult.Partial:ApiResult.Failed,Reason:RunLog.FailureTag(e),Refusal:TextKey.RequestFailed); }
     }
     private async Task<ApiResult> Thumbnails(ItemThumbnails p,CancellationToken ct) {
         if((p.Paths.Length==0 || p.Paths.Length>FileThumbnail.BatchMaximum) || p.Size is not (FileThumbnail.List or FileThumbnail.Grid or FileThumbnail.Detail) || p.Paths.Any(string.IsNullOrWhiteSpace)) return new(ApiResult.Invalid);

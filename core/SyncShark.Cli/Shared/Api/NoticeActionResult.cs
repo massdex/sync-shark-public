@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SyncShark.Core.Contracts;
 
 namespace SyncShark.Cli.Shared.Api;
 
@@ -8,4 +9,14 @@ public sealed record NoticeActionResult(IReadOnlyDictionary<string, long> Counts
     // Each outcome word is its member name in the wire's camel case, so the word and its name cannot drift apart.
     /// <summary>Done; the row changed since the preview; the item is also on this PC.</summary>
     public static readonly string Done = JsonNamingPolicy.CamelCase.ConvertName(nameof(Done)), Changed = JsonNamingPolicy.CamelCase.ConvertName(nameof(Changed)), OnPc = JsonNamingPolicy.CamelCase.ConvertName(nameof(OnPc));
+
+    /// <summary>The outcome word of a rename, the same rule as the words above; Done and Changed are those words.</summary>
+    public static string Word(RenameOutcome outcome) => JsonNamingPolicy.CamelCase.ConvertName(outcome.ToString());
+
+    /// <summary>One count per outcome word and the first word that is not done.</summary>
+    public static NoticeActionResult Of(IEnumerable<string> words)
+    {
+        var all = words.ToArray();
+        return new(all.GroupBy(w => w).ToDictionary(g => g.Key, g => g.LongCount()), all.FirstOrDefault(w => w != Done));
+    }
 }

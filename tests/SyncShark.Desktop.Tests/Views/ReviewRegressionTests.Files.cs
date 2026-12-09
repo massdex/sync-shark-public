@@ -46,6 +46,23 @@ public sealed partial class ReviewRegressionTests
         });
     });
 
+    [Fact] public void A_thumbnail_that_cannot_be_decoded_leaves_the_others_matched_by_path()=>wpf.Run(_=>{
+        var encoder=new System.Windows.Media.Imaging.JpegBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(1,1,96,96,System.Windows.Media.PixelFormats.Gray8,null,new byte[]{0},1)));
+        using var jpeg=new System.IO.MemoryStream();encoder.Save(jpeg);var good=Convert.ToBase64String(jpeg.ToArray());
+        var source=new FilesReadTests.Source {Children=[new("Bad.jpg",false),new("Good.jpg",false)]};
+        // The reply lists the paths in reverse, so a position-matched decode would put each image on the other row.
+        source.ThumbnailPage=(p,_)=>Task.FromResult(new Page<Thumbnail>(Enumerable.Reverse(p.Paths).Select(path=>new Thumbnail(path,path.EndsWith("Good.jpg",StringComparison.Ordinal)?good:"AQ==")).ToArray(),null));
+        var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
+        vm.Scope("account");var view=new FilesView{DataContext=vm};WithView(view,_=>{
+            vm.SetVisible(true);view.Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
+            static IEnumerable<Image> Images(DependencyObject root){for(var i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);i++){var child=System.Windows.Media.VisualTreeHelper.GetChild(root,i);if(child is Image image)yield return image;foreach(var nested in Images(child))yield return nested;}}
+            // Decoded thumbnails are BitmapImages; a row's shell file icon is a separate image, so it is not counted.
+            var shown=Images(view).Where(i=>i.DataContext is FilesRow && i.Source is System.Windows.Media.Imaging.BitmapImage).Select(i=>((FilesRow)i.DataContext).Name).ToArray();
+            Assert.Equal(["Good.jpg"],shown.Distinct());
+        });vm.SetVisible(false);
+    });
+
     [Fact] public void Row_actions_use_the_workspace_menu_and_label_the_online_icon()=>wpf.Run(_=>{
         var source=new FilesReadTests.Source {Children=[new("Note.txt",false)]};var actions=new RecordingExternalActions();
         var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
@@ -70,6 +87,8 @@ public sealed partial class ReviewRegressionTests
             vm.ToggleView.Execute(null);view.UpdateLayout();view.TileSelect(vm.Rows[2],ModifierKeys.None);view.TileSelect(vm.Rows[5],ModifierKeys.Shift);
             Assert.Equal(vm.Rows.Skip(2).Take(4),vm.Selected);Assert.True(view.SelectByKey(vm.Rows[5],Key.Left,ModifierKeys.Shift));Assert.Equal(vm.Rows.Skip(2).Take(3),vm.Selected);
             Assert.True(view.SelectByKey(vm.Rows[3],Key.Space,ModifierKeys.Control));Assert.Equal(new[]{vm.Rows[2],vm.Rows[4]},vm.Selected);
+            vm.Descending=true;view.UpdateLayout();int at=vm.Rows.Select(r=>r.Name).ToList().IndexOf("003");view.TileSelect(vm.Rows[at-2],ModifierKeys.Shift);
+            Assert.Equal(vm.Rows.Skip(at-2).Take(3),vm.Selected); // the anchor follows its row through the re-sort
             vm.Scope("");vm.Visit(new("account","Parent/Child/Deep"));var crumbs=(ItemsControl)view.FindName("Breadcrumb");crumbs.Width=1;view.UpdateLayout();
             Assert.Contains(Buttons(crumbs),button=>button.CommandParameter is FilesViewModel.Location("account",""));
             var overflow=Assert.Single(Buttons(crumbs),button=>button.ContextMenu!=null);

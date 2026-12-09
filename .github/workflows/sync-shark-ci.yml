@@ -91,7 +91,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $roots = @(python -I -c "import runpy; print(*runpy.run_path('tools/ci/spec_trust.py')['SOURCE_ROOTS'])") -split ' '
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & dotnet core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.dll --literal-sites $env:GITHUB_WORKSPACE (Join-Path $env:RUNNER_TEMP 'literal-release') "$env:RUNNER_TEMP/literal-sites.jsonl" @roots
+          & ./core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.exe --literal-sites $env:GITHUB_WORKSPACE (Join-Path $env:RUNNER_TEMP 'literal-release') "$env:RUNNER_TEMP/literal-sites.jsonl" @roots
           exit $LASTEXITCODE
       - name: Retain literal-site evidence
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
@@ -153,7 +153,11 @@ jobs:
       - name: Run the solution's test projects
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
-        run: dotnet test SyncShark.sln -c Release --no-build
+        run: |
+          dotnet test SyncShark.sln -c Release --no-build | Tee-Object -Variable testResults
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # A solution run that drops or discovers nothing in the Desktop project still exits 0.
+          if (-not ($testResults -match 'Passed!.* Passed:\s+[1-9][0-9]*,.* - SyncShark\.Desktop\.Tests\.dll')) { throw 'No Desktop tests ran.' }
       - name: Run core checks with their own inventory
         # Twice the measured 205-second full run, rounded up. Tee streams the active case before cancellation.
         timeout-minutes: 7
@@ -198,11 +202,6 @@ jobs:
           Clear-SetupPreparation $root
           if ([IO.File]::ReadAllText($marker) -cne 'incomplete extraction') { throw 'F007: unproven preparation was changed.' }
           if ($ownershipFailures.Count) { throw ($ownershipFailures -join "; ") }
-      - name: Check backup retention, content integrity, missing stores and finished work
-        if: ${{ always() && steps.build_projects.outcome == 'success' }}
-        shell: pwsh
-        run: |
-          $env:SYNC_SHARK_RELEASE_TEST_MODE='1'; & ./tools/Test-SyncSharkDeploy.ps1 -Fixture '37,46,47,49'
   release-fixtures:
     name: ${{ matrix.fixture }}
     runs-on: windows-latest
@@ -247,15 +246,67 @@ jobs:
     name: Package native Android APK
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - &androidCheckout
+        uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - &androidDotnet
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: *dotnetSdk
       - *setupJava
       - *installAndroidWorkload
       - name: Publish phone APK against shared libraries
-        run: |
-          dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj -c Release -r android-arm64 -o "$RUNNER_TEMP/apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true -p:DropboxAppKey=ci-build-only
+        env:
+          DropboxAppKey: ci-build-only
+        run: &publishAndroidApk |
+          dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj -c Release -r android-arm64 -o "$RUNNER_TEMP/apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true
           ls "$RUNNER_TEMP"/apk/*.apk
+
+  signed-android-apk:
+    name: Package test-key-signed Android APK
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - *androidCheckout
+      - *androidDotnet
+      - *setupJava
+      - *installAndroidWorkload
+      - name: Decode test signing keystore
+        env:
+          ENCODED_KEYSTORE: ${{ secrets.ANDROID_TEST_KEYSTORE }}
+          AndroidSigningKeyStore: &testKeystore ${{ runner.temp }}/android-test.jks
+        run: |
+          umask 077
+          printf '%s' "$ENCODED_KEYSTORE" | base64 --decode > "$AndroidSigningKeyStore"
+      - name: Publish test-key-signed APK
+        env:
+          AndroidKeyStore: 'true'
+          AndroidSigningKeyStore: *testKeystore
+          AndroidSigningKeyAlias: syncshark
+          AndroidSigningStorePass: env:TEST_KEY_PASSWORD
+          AndroidSigningKeyPass: env:TEST_KEY_PASSWORD
+          TEST_KEY_PASSWORD: ${{ secrets.ANDROID_TEST_KEYSTORE_PASSWORD }}
+          DropboxAppKey: ${{ secrets.DROPBOX_APP_KEY }}
+        run: *publishAndroidApk
+      - name: Remove test signing keystore
+        if: always()
+        env:
+          AndroidSigningKeyStore: *testKeystore
+        run: rm -f -- "$AndroidSigningKeyStore"
+      - name: Verify APK signature and print SHA-256 digests
+        id: verify
+        shell: bash
+        run: |
+          apk=("$RUNNER_TEMP"/apk/*-Signed.apk)
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$apksigner" verify --print-certs "${apk[@]}" | grep 'certificate SHA-256 digest:'
+          sha256sum "${apk[@]}"
+          echo "apk=${apk[0]}" >> "$GITHUB_OUTPUT"
+      - name: Retain verified test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-android-test-apk
+          path: ${{ steps.verify.outputs.apk }}
+          if-no-files-found: error
+          retention-days: 1

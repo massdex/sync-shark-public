@@ -1,3 +1,4 @@
+using FirstRunPolicy = SyncShark.Core.Contracts.FirstRunPolicy;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 
 namespace Massdex.SyncShark.Desktop.Host.Fake;
@@ -12,7 +13,7 @@ internal sealed class FakePairState
         string accountName,
         string localRoot,
         string dropboxRoot,
-        FirstSyncRule firstSyncRule,
+        FirstRunPolicy firstRunPolicy,
         SyncState state)
     {
         PairId = pairId;
@@ -21,7 +22,7 @@ internal sealed class FakePairState
         AccountName = accountName;
         LocalRoot = localRoot;
         DropboxRoot = dropboxRoot;
-        FirstSyncRule = firstSyncRule;
+        FirstRunPolicy = firstRunPolicy;
         State = state;
     }
 
@@ -37,7 +38,7 @@ internal sealed class FakePairState
 
     internal string DropboxRoot { get; }
 
-    internal FirstSyncRule FirstSyncRule { get; }
+    internal FirstRunPolicy FirstRunPolicy { get; }
 
     internal bool Paused { get; set; }
 

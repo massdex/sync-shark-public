@@ -13,7 +13,7 @@ public sealed class FolderSave : ViewModelBase
     private readonly IStructuredHost host;
     private readonly string pair;
     private readonly string? notice;
-    private Dictionary<string,string> previewed=new(PathNames.Comparer);
+    private IReadOnlyDictionary<string,string> previewed=new Dictionary<string,string>(PathNames.Comparer);
     private int generation;
     private bool ready;
     public FolderChangeRow[] Rows { get; }
@@ -22,10 +22,9 @@ public sealed class FolderSave : ViewModelBase
         this.host=host; this.pair=pair; Rows=rows; this.notice=notice;
         foreach(var row in rows) { row.PropertyChanged+=(_,e)=>{ if(e.PropertyName==nameof(row.Outcome)) _=Preview(); }; row.Choices.PropertyChanged+=(_,e)=>{ if(e.PropertyName is nameof(SyncChoices.Differs) or nameof(SyncChoices.OneSide)) _=Preview(); }; }
     }
-    private SetExclusion Batch(bool preview) => new(pair,Rows.Select(r=>new FolderStateChange(r.Path,r.Outcome.Value,r.ShowChoices?r.Choices.DiffersValue:null,r.ShowChoices?r.Choices.OneSide.Value:null,
-        notice,preview || notice==null ? null : previewed[r.Path])).ToArray(),preview);
+    private SetExclusion Batch(bool preview) => FolderChangeBatch.Batch(pair,Rows.Select(r=>(r.Path,r.Outcome.Value,r.ShowChoices?r.Choices.DiffersValue:null,r.ShowChoices?r.Choices.OneSide.Value:null)),notice,preview ? null : previewed);
     /// <summary>Why the host did not admit a notice row, or null for an outcome it plans.</summary>
-    internal static string? Refusal(string outcome) => outcome == NoticeActionResult.Changed ? DesktopText.Get("NoticeChanged") : outcome == NoticeActionResult.OnPc ? DesktopText.Get("NoticeOnPc") : null;
+    internal static string? Refusal(string outcome) => FolderChangeText.Refusal(outcome,DesktopText.Device);
     public async Task Preview() {
         var version=++generation; Ready=false; ClearError();
         try {
@@ -33,14 +32,8 @@ public sealed class FolderSave : ViewModelBase
             if(version!=generation) return;
             if(!reply.IsOk()) { ErrorMessage=HostOutcomeText.Display(reply); return; }
             var data=HostOutcomeText.Data<FolderStates>(reply)?.Rows ?? HostOutcomeText.Data<Page<FolderStateOutcome>>(reply)?.Items;
-            if(data==null || data.Count!=Rows.Length) throw new InvalidDataException(HostOutcomeText.Display(new(ApiResult.Malformed)));
-            var byPath=data.ToDictionary(r=>r.Path,PathNames.Comparer);
-            foreach(var row in Rows) {
-                if(!byPath.TryGetValue(row.Path,out var info)) throw new InvalidDataException(HostOutcomeText.Display(new(ApiResult.Malformed)));
-                if(Refusal(info.Outcome) is {} refused) throw new InvalidDataException(refused);
-                row.ApplyPreview(info);
-            }
-            previewed=data.ToDictionary(r=>r.Path,r=>r.Outcome,PathNames.Comparer);
+            foreach(var (row,info) in Rows.Zip(FolderChangeBatch.Match(data,Rows.Select(r=>r.Path).ToArray(),DesktopText.Device))) row.ApplyPreview(info);
+            previewed=FolderChangeBatch.Outcomes(data!);
             if(version==generation) Ready=true;
         } catch(Exception e) when(e is not OutOfMemoryException) { if(version==generation) ErrorMessage=e.Message; }
     }
@@ -50,7 +43,6 @@ public sealed class FolderSave : ViewModelBase
         if(!dialogs.ConfirmFolders(form) || !form.Ready) return null;
         var batch=form.Batch(false);
         var reply=await host.Call("pair.setExclusion",batch);
-        return reply.Status is ApiResult.Refused or ApiResult.Failed && batch.Rows.Any(row=>row.State==FolderStateChange.PcOnly)
-            ? reply with { Reason=DesktopText.Format("PcOnlySaveFailed",HostOutcomeText.Display(reply)) } : reply;
+        return FolderChangeText.LocalOnlyFailure(reply,batch,HostOutcomeText.Display(reply),DesktopText.Device) is {} failure ? reply with { Reason=failure } : reply;
     }
 }

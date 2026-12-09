@@ -114,23 +114,19 @@ public sealed class FakeHostClientTests
     {
         var host = TestHost.CreateHost();
         host.MarkRunLinesUnavailable("run-team-repair");
-        var lines = await host.GetRunLinesAsync("run-team-repair", RunLineDetail.Simple, CancellationToken.None);
+        var lines = await host.ReadLines(host.HistoryTarget("run-team-repair")!, CancellationToken.None, _ => Task.FromResult(true));
 
         Assert.Equal("missing", lines.Status);
         Assert.Null(lines.Value);
     }
 
     [Fact]
-    public async Task Simple_lines_leave_out_per_file_effects_and_detailed_lines_keep_them()
+    public async Task Lines_keep_per_file_effects()
     {
         var host = TestHost.CreateHost();
 
-        var simple = await host.GetRunLinesAsync("run-design-autosync", RunLineDetail.Simple,
-            CancellationToken.None);
-        var detailed = await host.GetRunLinesAsync("run-design-autosync", RunLineDetail.Detailed,
-            CancellationToken.None);
+        var detailed = await host.ReadLines(host.HistoryTarget("run-design-autosync")!, CancellationToken.None, _ => Task.FromResult(true));
 
-        Assert.Equal("ok", simple.Status);
         Assert.Equal("ok", detailed.Status);
         Assert.Contains(Assert.IsType<LinePage>(detailed.Value).Items, line=>line.Event.Kind==global::SyncShark.Cli.Shared.RunEventKind.Effect);
     }
@@ -139,8 +135,9 @@ public sealed class FakeHostClientTests
     public async Task A_forgotten_run_is_not_found_by_identity()
     {
         var host = TestHost.CreateHost();
+        var target = host.HistoryTarget("run-design-autosync")!;
         host.RemoveRun("run-design-autosync");
-        var lines = await host.GetRunLinesAsync("run-design-autosync", RunLineDetail.Simple, CancellationToken.None);
+        var lines = await host.ReadLines(target, CancellationToken.None, _ => Task.FromResult(true));
         Assert.Equal("missing", lines.Status);
 
     }

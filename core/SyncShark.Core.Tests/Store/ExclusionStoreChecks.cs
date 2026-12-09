@@ -158,14 +158,14 @@ internal static class ExclusionStoreChecks
         async Task<int> Moves(params FirstSyncRange[] ranges)
         {
             await db.Pairs.SetRulesAsync("f", new([], [], FirstSyncs: ranges), default);
-            return (await db.Observed.TakeDueAsync("f", long.MaxValue, 100, default)).Moves.Count(m => m.From.Key == PathNames.Key("Out/m.txt"));
+            return DueBatch.Read(db, "f", long.MaxValue, 100, default).Batch.Moves.Count(m => m.From.Key == PathNames.Key("Out/m.txt"));
         }
         Check.Require(await Moves() == 1, "The move fixture does not match a move outside ranges");
         Check.Require(await Moves(new FirstSyncRange("In", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything, Scanned: true)) == 0, "A move landed inside a pending range");
         Check.Require(await Moves(new FirstSyncRange("Out", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything, Scanned: true)) == 0, "A move left a pending range");
         // A move that was in flight when a Save froze its destination records nothing there.
         await db.Pairs.SetRulesAsync("f", new([], []), default);
-        var move = (await db.Observed.TakeDueAsync("f", long.MaxValue, 100, default)).Moves.Single(m => m.From.Key == PathNames.Key("Out/m.txt"));
+        var move = DueBatch.Read(db, "f", long.MaxValue, 100, default).Batch.Moves.Single(m => m.From.Key == PathNames.Key("Out/m.txt"));
         await db.Pairs.SetRulesAsync("f", new([new("In", Kept.Both)], []), default);
         await db.Base.RecordAsync("f", [new(move.From, RecordKind.Synced, move.To.Local, move.From.Remote, "In/m.txt", null, 0, move.To)], default);
         Check.Require(db.Pairs.Find("f", PathNames.Key("In/m.txt"))!.Base == null && db.Pairs.Find("f", PathNames.Key("Out/m.txt"))!.Base != null, "An in-flight move recorded into a frozen folder");
@@ -188,7 +188,7 @@ internal static class ExclusionStoreChecks
             await db.Base.RecordAsync("f", [new(row, RecordKind.Synced, row.Local, row.Remote, null, null, 0)], default);
         }
         await db.Observed.ApplyLocalAsync("f", [new("A", null), new("B", Folder with { FileId = 41 })], null, default);
-        var folderMove = (await db.Observed.TakeDueAsync("f", long.MaxValue, 100, default)).Moves.Single(m => m.From.Key == PathNames.Key("A"));
+        var folderMove = DueBatch.Read(db, "f", long.MaxValue, 100, default).Batch.Moves.Single(m => m.From.Key == PathNames.Key("A"));
         await db.Pairs.SetRulesAsync("f", new([new("B", Kept.Both)], []), default);
         await db.Base.RecordAsync("f", [new(folderMove.From, RecordKind.Synced, folderMove.To.Local, folderMove.From.Remote, "B", null, 0, folderMove.To)], default);
         Check.Require(db.Pairs.Find("f", PathNames.Key("B/k.txt")) == null && db.Pairs.Find("f", PathNames.Key("A/k.txt"))!.Base != null, "A folder move recorded descendants into a frozen rule root");

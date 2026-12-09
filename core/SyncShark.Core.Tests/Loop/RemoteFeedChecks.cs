@@ -21,7 +21,7 @@ internal static class RemoteFeedChecks
             await db.Observed.ApplyRemoteAsync(pair.Id, [new(folder, folderFacts), new(file, fileFacts)], null, default);
             var local = new LocalFacts(true, 1, 0, 0);
             await db.Observed.ApplyLocalAsync(pair.Id, [new(folder, local)], null, default);
-            var tracked = (await db.Observed.TakeDueAsync(pair.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default)).Rows.Single();
+            var tracked = DueBatch.Read(db, pair.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Rows.Single();
             await db.Base.RecordAsync(pair.Id, [new(tracked, RecordKind.Synced, local, folderFacts, null, null, 0)], default);
             var cursor = account.Snapshot(pair.RemoteRoot).Cursor;
             account.User.Delete("/Parent/" + folder); account.User.Delete("/Parent/" + file);
@@ -36,7 +36,7 @@ internal static class RemoteFeedChecks
                 while(true) { lock(slot) if(slot.RemoteReadToken==0) break; wait.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
                 lock(slot) Check.Require(sawScan,"The drain had no active scan");
                 Check.Require(await db.Observed.RemoteCursorAsync(pair.Id, default) == account.Snapshot(pair.RemoteRoot).Cursor, "Terminal page cursor missing");
-                var due = await db.Observed.TakeDueAsync(pair.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default);
+                var due = DueBatch.Read(db, pair.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch;
                 Check.Require(due.Rows.Any(r => r.Path == folder && r.Local == local && r.Remote == null && r.Base?.IsFolder == true) && due.Rows.All(r => r.Path != file), "A kind-less tombstone must clear a tracked folder, not schedule an ignored file");
                 Check.Require(due.Rows.Where(r => r.Path != folder).Select(r => r.Path).Order().SequenceEqual(new[]{"first", "second"}), "Paged feed lost a relative path");
             }

@@ -22,8 +22,11 @@ public sealed partial class Actor
     }
 
     // One action batch holds execution results until store recording; order and cancellation apply to the same steps.
-    public async Task<bool> RunAsync(IReadOnlyList<Step> steps,bool feedsCaughtUp,CancellationToken ct,bool ownedRoot=false)
+    /// <summary>Runs one action batch; true when a step was held for the feeds. named receives each row this batch recorded a names notice on,
+    /// with that note.</summary>
+    public async Task<bool> RunAsync(IReadOnlyList<Step> steps,bool feedsCaughtUp,CancellationToken ct,bool ownedRoot=false,System.Collections.Concurrent.ConcurrentQueue<ItemRow>? named=null)
     {
+        this.named=named;
         // Rows under a folder delete belong to it (plan rule 12): FolderDelete removes them whole or walks them itself.
         var owners=steps.Where(s=>s.Op==Op.DeleteRemote && s.Row.Remote?.IsFolder==true || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true).Select(s=>(s.Op,s.Row.Key)).ToHashSet();
         var owned=steps.Where(s=>PathNames.Ancestors(s.Row.Key).Any(a=>owners.Contains((s.Op,a)))).ToHashSet();
@@ -57,6 +60,7 @@ public sealed partial class Actor
                 if(failed!=null) await Record(owned.Where(s=>PathNames.Ancestors(s.Row.Key).Any(a=>failed.Contains((Destination(s.Op),a)))).Select(s=>Status(s,RecordKind.Waiting)).ToList(),ct);
                 return held;
             }
+            // Rethrows unchanged; the filter records the first full disk so the other parts stop.
             catch(Exception e) when(diskFull(e)) {throw;}
         }
     }
@@ -74,12 +78,12 @@ public sealed partial class Actor
                 if(placements is {Count:>0} && LocalFacts.IsPointer(s.Row.Local)) await Drain(placements,results);
                 // After a full disk no download or Keep starts in any part; the ordered part's other steps still run.
                 if(spaceExhausted.IsCancellationRequested && (failed==null || s.Op==Op.Download)) continue;
-                ct.ThrowIfCancellationRequested(); var path=s.Target ?? s.Row.Path; var folder=s.Row.Local?.IsFolder ?? s.Row.Remote?.IsFolder ?? false;
+                ct.ThrowIfCancellationRequested(); var path=s.Target ?? s.Row.Path;
                 Recorded? completed=null;
                 try
                 {
                     if(!feedsCaughtUp && (s.Op==Op.DeleteRemote || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true || s.Op is Op.MoveRemote or Op.MoveLocal && s.Row.Base?.IsFolder==true || s.Op==Op.Download && s.Row.Local?.IsFolder==true)) { held=true; continue; }
-                    if((failed!=null && PathNames.Ancestors(path).Any(a=>failed.Contains((side,PathNames.Key(a))))) || scope().Excludes(s.Row.Path,s.Row.Path,folder) || scope().Excludes(path,path,folder)) results.Add(Status(s,RecordKind.Waiting));
+                    if((failed!=null && PathNames.Ancestors(path).Any(a=>failed.Contains((side,PathNames.Key(a))))) || Excluded(s)) results.Add(Status(s,RecordKind.Waiting));
                     else if(side==Side.Remote && !(s.Op==Op.DeleteRemote && s.Row.Remote?.IsFolder==true)) remote.Add(s);
                     else if(placements!=null && !LocalFacts.IsPointer(s.Row.Local) && InFolder(folders,On(s.Row,Side.Local)))
                         placements.Add(Finish(s,ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,spaceExhausted),side,diskFull,ct));
@@ -101,6 +105,27 @@ public sealed partial class Actor
             if(slot.Phase is {Kind:PairActivityKind.Apply} plan) slot.Phase=plan with {ProcessedChanges=plan.ProcessedChanges+results.Count};
         return (held,stopped);
     }
+
+    // The effect gate: a step whose source or destination is at or under a rule or an ignore pattern is not run.
+    private bool Excluded(Step s)
+    {
+        var path=s.Target ?? s.Row.Path; var folder=s.Row.Local?.IsFolder ?? s.Row.Remote?.IsFolder ?? false;
+        return scope().Excludes(s.Row.Path,s.Row.Path,folder) || scope().Excludes(path,path,folder);
+    }
+
+    /// <summary>Renames each target in Dropbox (<see cref="Op.RenameRemote"/> steps) through the effect gate and the move route, and returns
+    /// each step's outcome. A done rename records only that its row waits for observation; any other outcome records nothing.</summary>
+    public async Task<IReadOnlyList<RenameOutcome>> RenameAsync(IReadOnlyList<Step> steps,CancellationToken ct)
+    {
+        var send=steps.Where(s=>!Excluded(s)).ToList(); var received=new Dictionary<Step,WriteResult?>(); var results=new List<Recorded>();
+        await RemoteBatch(send,results,ct,received:received);
+        await Record(results,ct);
+        return [.. steps.Select(s=>received.TryGetValue(s,out var reply) ? Reply(reply) : RenameOutcome.Changed)];
+    }
+    private static RenameOutcome Reply(WriteResult? reply) => reply switch {
+        {Outcome:Outcome.Done}=>RenameOutcome.Done, {Outcome:Outcome.Changed}=>RenameOutcome.Changed, {Outcome:Outcome.Transient}=>RenameOutcome.Busy,
+        {Outcome:Outcome.Permanent,Error:"too_many_files" or nameof(TextKey.FailDropboxTooManyFiles)}=>RenameOutcome.TooMany, {Outcome:Outcome.Permanent}=>RenameOutcome.Refused,
+        _=>RenameOutcome.Unconfirmed };
 
     // Joins the started downloads once: their results go to the group record and the list is emptied. A Keep holds its file while it
     // transfers, so it waits here for the downloads already started, and a full disk they find stops it.

@@ -240,4 +240,7 @@ public enum TextKey
     InfoAppearedInDropbox,
     FailRemovalLeftItems,
     FailBothCopiesKept,
+    MatchNeedsWinner,
+    PairNameRequired,
+    RequestFailed,
 }

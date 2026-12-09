@@ -16,8 +16,12 @@ public interface ILocalObserver : IAsyncDisposable
     /// <summary>Whether the pair's observation has recorded every change up to <paramref name="head"/>.</summary>
     bool CaughtUp(string pairId, JournalPosition head);
 
-    /// <summary>Completes when the pair's observation has recorded every change up to <paramref name="head"/>.</summary>
+    /// <summary>Completes when the pair's observation has recorded every change up to <paramref name="head"/>, or when its observation
+    /// fails or stops first; <see cref="CaughtUp"/> tells which.</summary>
     Task ReachedAsync(string pairId, JournalPosition head);
+
+    /// <summary>True while observation is failing (waiting to retry) or has stopped, so a wait would not end on progress.</summary>
+    bool Stalled => false;
 
     /// <summary>Starts recording the pair's changes from <paramref name="start"/>, after the walk that took it has been stored, so a
     /// change made while the walk ran is recorded over the walk's facts. A journal-free pair is attached again after each range walk

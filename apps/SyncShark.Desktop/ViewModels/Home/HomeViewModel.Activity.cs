@@ -34,7 +34,7 @@ public sealed partial class HomeViewModel
             && instance!=null && p.Phase!="DiskFull" ? (instance,p.Definition.Id,log) : null;
         if(next!=target) { target=next; requestedRecovery=false; session?.Cancel(); Card=null; displayedKind=null;
             if(next!=null && Selected?.Activity is {} seed) {
-                Card=HomeActivityCard.From(seed,Selected,DateTimeOffset.UtcNow); displayedKind=seed.Kind;
+                Card=HomeActivityCard.From(seed,Selected,DateTimeOffset.UtcNow,DesktopText.Get("ThisPc")); displayedKind=seed.Kind;
             } }
         Announce(next==null?null:displayedKind);
         if(next==null || legacy==instance || session!=null || SampleActivity==null) return;
@@ -49,7 +49,7 @@ public sealed partial class HomeViewModel
                 Card=null; stale=true; return false;
             }
             if(row.Activity==null) { legacy=key.Instance; Card=null; return false; }
-            requestedRecovery=false; Card=HomeActivityCard.From(row.Activity,selected with {Definition=row.Definition},DateTimeOffset.UtcNow); displayedKind=row.Activity.Kind; Announce(displayedKind); return true;
+            requestedRecovery=false; Card=HomeActivityCard.From(row.Activity,selected with {Definition=row.Definition},DateTimeOffset.UtcNow,DesktopText.Get("ThisPc")); displayedKind=row.Activity.Kind; Announce(displayedKind); return true;
         }
         try { var result=await SampleActivity!(key.Instance,key.Pair,Display,owner.Token); failed=!result.IsOk(); }
         catch(Exception e) when(e is OperationCanceledException or IOException or TimeoutException or InvalidDataException or System.Text.Json.JsonException) { failed=true; }

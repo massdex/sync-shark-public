@@ -9,16 +9,14 @@ public sealed class StatusColour : IValueConverter
 {
     private static readonly SolidColorBrush Working = new(Color.FromRgb(232, 188, 116));
 
-    internal static (SolidColorBrush Colour, string Badge) For(TrayState state) => state switch
+    internal static (SolidColorBrush Colour, string Badge) For(TrayState state) => (state switch
     {
-        TrayState.Watching => (Brushes.SeaGreen, "check"),
-        TrayState.Working => (Working, "sync"),
-        TrayState.Waiting => (Brushes.OrangeRed, "history"),
-        TrayState.NeedsAttention or TrayState.Refused or TrayState.Unreachable => (Brushes.Firebrick, "attention"),
-        TrayState.Paused => (Brushes.Gray, "pause"),
-        TrayState.Starting or TrayState.Updating => (Brushes.Gray, "sync"),
-        _ => (Brushes.Gray, "info"),
-    };
+        TrayState.Watching => Brushes.SeaGreen,
+        TrayState.Working => Working,
+        TrayState.Waiting => Brushes.OrangeRed,
+        TrayState.NeedsAttention or TrayState.Refused or TrayState.Unreachable => Brushes.Firebrick,
+        _ => Brushes.Gray,
+    }, PairStateMapper.Glyph(state));
 
     /// <inheritdoc/>
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)

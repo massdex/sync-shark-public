@@ -87,9 +87,9 @@ internal static class RangeDispatchChecks
     private static void CheckOutsideRange()
     {
         Expect(In(Row(PcFile with { Size = 9 }, CloudFile with { Hash = "e" }, Saved), null), Op.Upload, "outside a range a one-side edit wins as before");
-        bool rejected;
-        try { global::SyncShark.Host.FolderStatePlan.Choices("newest", "match", SettingsParser.Load()); rejected = false; } catch (ArgumentException) { rejected = true; }
-        Check.Require(rejected, "Newest wins with Match exactly must be rejected");
+        string? reason = null;
+        try { global::SyncShark.Host.FolderStatePlan.Choices("newest", "match", SettingsParser.Load()); } catch (ArgumentException e) { reason = e.Message; }
+        Check.Require(reason == Text.Get(TextKey.MatchNeedsWinner), "Newest wins with Match exactly must be rejected with its readable reason");
         Check.Require(global::SyncShark.Host.FolderStatePlan.Choices(null, null, SettingsParser.Load()) == (FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes), "app default is Newest wins with Respect deletes");
     }
 }

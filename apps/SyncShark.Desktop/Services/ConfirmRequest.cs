@@ -13,12 +13,3 @@ public sealed record ConfirmRequest(
     internal static ConfirmRequest DeletePcFile(string pair, string path) => new(DesktopText.Get("NoticeDelete"),
         DesktopText.Format("DeleteConfirmation", pair, path), DesktopText.Get("NoticeDelete"), DesktopText.Get("CancelSafe"), true);
 }
-
-/// <summary>How to handle an unsaved rules draft before leaving its editor.</summary>
-public enum DraftChoice {
-    /// <summary>Apply the pending rule edits before continuing.</summary>
-    Save,
-    /// <summary>Leave the stored rules unchanged and abandon the draft.</summary>
-    Discard,
-    /// <summary>Stay in the editor with its draft intact.</summary>
-    Cancel }

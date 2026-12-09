@@ -1,14 +1,12 @@
+using FirstRunPolicy = SyncShark.Core.Contracts.FirstRunPolicy;
 using Massdex.SyncShark.Desktop.Text;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
 
 /// <summary>One first-sync choice and the words the dialog shows for it.</summary>
-public sealed record FirstSyncOption(FirstSyncRule Rule, string Text)
+public sealed record FirstSyncOption(FirstRunPolicy Rule, string Text)
 {
 
-    internal static readonly FirstSyncOption[] Choices = [
-        new(FirstSyncRule.NewestWins, DesktopText.Get("FirstSyncNewest")),
-        new(FirstSyncRule.ThisPcWins, DesktopText.Get("FirstSyncThisPc")),
-        new(FirstSyncRule.DropboxWins, DesktopText.Get("FirstSyncDropbox"))];
+    internal static readonly FirstSyncOption[] Choices = FirstSyncChoice.Differs.Select(rule => new FirstSyncOption(rule, FirstSyncChoice.DiffersText(rule, DesktopText.Device))).ToArray();
 }

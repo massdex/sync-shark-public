@@ -11,7 +11,6 @@ public interface IObservedStore
     Task ApplyLocalAsync(string pairId, IReadOnlyList<LocalSeen> seen, JournalPosition? cursor, CancellationToken ct);
     Task ApplyRemoteAsync(string pairId, IReadOnlyList<RemoteSeen> seen, string? cursor, CancellationToken ct);
     Task<IRepairSession> OpenRepairAsync(string pairId, bool firstSync, string? rangeKey, CancellationToken ct);
-    Task<DueBatch> TakeDueAsync(string pairId, long nowMs, int limit, CancellationToken ct);
     IAsyncEnumerable<DirtyKey> DirtyKeysAsync(string pairId, CancellationToken ct);
     Task<ILookup<long,string>> PathsByLocalIdAsync(string pairId, long[] fileIds, CancellationToken ct);
     Task<JournalPosition?> LocalCursorAsync(string pairId, CancellationToken ct);

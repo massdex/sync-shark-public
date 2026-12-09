@@ -1,5 +1,4 @@
 using SyncShark.Cli.Shared;
-using SyncShark.Core.Store;
 
 namespace SyncShark.Host;
 
@@ -14,20 +13,14 @@ public static class Program
         Console.CancelKeyPress += Interrupt;
         try {
             if (!await server.ClaimAsync(lifetime.Token)) { HostServer.Ready(args); return CliSyntax.SuccessExitCode; }
-            string path = ResourceNames.DatabasePath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
-            Db? existing = null;
-            string? refusal = null;
-            try {
-                if (File.Exists(path)) existing = await Db.OpenAsync(path, lifetime.Token);
-            } catch (Exception e) when (e is not (NotImplementedException or OperationCanceledException or OutOfMemoryException)) { refusal = e.Message; }
             var commands = new Commands();
             var host = new Host(account => commands.ProviderFor(account, lifetime.Token));
             activeHost = host;
-            host.Attach(existing, refusal, path, ResourceNames.LogDirectory(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)), lifetime.Cancel);
+            await host.AttachAsync(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), lifetime.Cancel, lifetime.Token);
             var serving = server.ServeAsync(new HostApi(host,commands), host.StopAsync, lifetime.Token);
             try {
                 HostServer.Ready(args);
-                if (refusal != null) { await serving; return CliSyntax.TransientExitCode; }
+                if (host.Refusal != null) { await serving; return CliSyntax.TransientExitCode; }
                 var starting = host.StartAsync(lifetime.Token);
                 if (await Task.WhenAny(starting, serving) == serving) await lifetime.CancelAsync();
                 await starting;

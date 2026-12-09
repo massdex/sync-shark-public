@@ -1,4 +1,3 @@
-using Massdex.SyncShark.Desktop.ViewModels.Tray;
 using System.Windows;
 using System.Windows.Controls;
 using Massdex.SyncShark.Desktop.Host.Fake;
@@ -44,7 +43,7 @@ public sealed partial class XamlSmokeTests
     });
 
     [Theory, InlineData("Light"), InlineData("Dark")]
-    public void Tray_virtualises_activity_summarises_notices_and_uses_house_progress(string theme) => wpf.Run(app => {
+    public void Tray_virtualises_and_scrolls_both_lists_and_update_uses_house_progress(string theme) => wpf.Run(app => {
         var dictionaries=app.Resources.MergedDictionaries; var prior=dictionaries[0];
         dictionaries[0]=new ResourceDictionary {Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
         var host=TestHost.CreateHost(); var reader=new TestHostProxy(host);
@@ -71,11 +70,7 @@ public sealed partial class XamlSmokeTests
             for(int i=0;i<200;i++)rows.Add(new(new(i,option.PairId,"run",at.AddSeconds(-i),new(global::SyncShark.Cli.Shared.RunEventKind.Effect,"Upload",$"File {i}.txt","","Remote")),option));
             CheckScroll();
             for(int i=0;i<200;i++) released.Items(pair.Definition.Id).Add(TestHost.Notice("Unable to sync file",$"Reports/File {i}.txt",null));
-            var sends = released.Sends;
-            shell.Tray.ToggleNotices.Execute(null); tray.UpdateLayout();
-            var summary = Assert.Single(FindVisualChildren<ListBox>(tray),list=>list.IsVisible);
-            Assert.Equal(pair.Definition.Id,Assert.IsType<TrayPairItem>(Assert.Single(summary.Items.Cast<object>())).PairId);
-            Assert.Equal(sends,released.Sends);
+            shell.Tray.ToggleNotices.Execute(null); CheckScroll();
             Capture((FrameworkElement)tray.Content,$"Notices-{theme}");
             void CheckScroll() {
                 tray.UpdateLayout();
@@ -94,8 +89,8 @@ public sealed partial class XamlSmokeTests
             reader.StatusHook=_=>Task.FromResult(StatusRead.Installing); shell.RefreshAsync().GetAwaiter().GetResult();
             main.UpdateLayout(); tray.UpdateLayout();
             foreach(var window in new Window[]{main,tray}) {
-                var bar=Assert.Single(FindVisualChildren<ProgressBar>(window),b=>b.IsVisible && b.IsIndeterminate);
-                Assert.Equal(DesktopText.Get("UpdateInProgress"),System.Windows.Automation.AutomationProperties.GetName(bar));
+                // One update bar, the house one; Home's notice list may still show its own loading bar while its first read is pending.
+                Assert.Single(FindVisualChildren<ProgressBar>(window),b=>b.IsVisible && b.IsIndeterminate && System.Windows.Automation.AutomationProperties.GetName(b)==DesktopText.Get("UpdateInProgress"));
             }
             void Wheel(UIElement element) { element.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice,Environment.TickCount,-120){RoutedEvent=UIElement.MouseWheelEvent});tray.UpdateLayout(); }
         } finally {tray.Close();main.Hide();main.DataContext=null;main.Close();dictionaries[0]=prior;}

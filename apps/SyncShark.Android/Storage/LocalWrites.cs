@@ -140,7 +140,7 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
         Bin.KeepAsync(this, pair, path, expected, ct);
 
     public async Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body,
-        IContentHash hash, Func<Task<bool>> canRemoveFolder, CancellationToken ct, Func<IContentHash>? newHash = null)
+        IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null)
     {
         string target = Target(pair, path, parents: true), stage = StageNames.For(pair);
         var parent = Path.GetDirectoryName(target)!;
@@ -157,7 +157,8 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
                 Check(pair, path, expected);
                 using var current = Os.Lstat(parent)!;
                 if (initial.StDev != current.StDev || initial.StIno != current.StIno) throw new ChangedUnderneathException(path);
-                if (expected?.IsFolder == true && !await canRemoveFolder()) throw new ItemFailedException(path, TextKey.FailKindDiffers, null);
+                if (expected is { IsFolder: false }) await replacing();
+                else if (expected != null && !await replacing()) throw new ItemFailedException(path, TextKey.FailKindDiffers, null);
                 ct.ThrowIfCancellationRequested();
                 if (expected is { IsFolder: false }) await Recycle(pair, path, expected, ct, newHash);
                 Check(pair, path, null);
@@ -180,6 +181,6 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
 
     public (long Volume, string FileId) RootIdentity(string path) => LocalInventory.RootIdentity(path);
     public Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => Bin.TrimAsync(clock, ct);
-    // Android shared storage offers no exclusive-writer proof for somebody else's open stage.
-    public Task RecycleStagesAsync(PairDef pair, CancellationToken ct) => Task.CompletedTask;
+    // The host has drained this pair's transfers; Android cannot check other apps' open handles.
+    bool ILocalFiles.MayMoveStage(PairDef pair, string path) => true;
 }

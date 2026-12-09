@@ -76,6 +76,7 @@ internal static class CoreLayoutChecks
     {
         "SyncShark.Core.Loop" when type.Name is "Repair" or "RepairResult" => "Repair",
         "SyncShark.Cli.Shared" or "SyncShark.Cli.Shared.Api" => "Shared",
+        "SyncShark.Host.Presentation" => "Host",
         var ns when ns.StartsWith("SyncShark.", StringComparison.Ordinal) => ns.Split('.')[^1],
         _ => ""
     };
@@ -125,7 +126,7 @@ internal static class CoreLayoutChecks
     {
         "ApplyRemoteAsync" => module == "RemoteFeed", "ApplyLocalAsync" => module == "LocalFeed",
         "ForgetLocalCursorAsync" or "PinnedAncestorAsync" => module == "Loop", "OnlineOnlyListAsync" => module == "Host",
-        "OpenRepairAsync" => module == "Repair", "TakeDueAsync" => module == "Loop", _ => true
+        "OpenRepairAsync" => module == "Repair", _ => true
     };
 
     private static bool Allowed(string from, string to, string type, string name, bool member, string file, SyntaxNode? site = null)
@@ -147,9 +148,9 @@ internal static class CoreLayoutChecks
         {
             "Act" => to == "Store" && type is "IBaseStore" or "Recorded" or "RecordKind" || to == "LocalFeed" && type is "LocalStat" or "LocalWalk" or "WalkBatch" or "LocalNative" or "HeldInfo" || to == "LocalFeed" && (type == "DriveIdentity" && (!member || name == "ToExtendedWindowsPath") || file == "LocalWrites.cs" && (type, name) is ("DriveIdentity", "Open" or "Read") or ("DirectoryIdentity", "FileId" or "FileIdHigh" or "VolumeSerialNumber")),
             "Repair" => to == "Store" && type == "IRepairSession",
-            "Loop" => to is "Repair" or "RemoteFeed" || to == "Decide" && type is "Decider" or "DecideInput" || to == "Act" && type == "Actor" || to == "Store" && (type is "Db" or "IPairStore" or "DueBatch" or "MoveMatch" or "DirtyKey" or "RecordKind" || type == "IBaseStore" && !member),
+            "Loop" => to is "Repair" or "RemoteFeed" || to == "Decide" && type is "Decider" or "DecideInput" or "RenameChecks" || to == "Act" && type == "Actor" || to == "Store" && (type is "Db" or "IPairStore" or "DueBatch" or "MoveMatch" or "DirtyKey" or "RecordKind" || type == "IBaseStore" && !member),
             "Import" => to == "Store" && (type == "IBaseStore" && (!member || name == "ImportAsync") || type == "SqlKey" || type == "Sql" && (!member || name == "Get")),
-            "Host" => to is "Dropbox" or "Import" or "Shared" || to == "Loop" && type is "PairLoop" or "PairStatus" or "PairPhase" || to == "Act" && (type == "LocalWrites" && file == "Host.cs" && (!member || name == ".ctor") || type == "RecycleRefusal" && (!member || (file, name) is ("Commands.cs", "Delete") or ("Render.cs", "BoundHash") or ("HostApi.Pages.cs", "BoundHash"))) || to == "LocalFeed" && type == "VolumeFeed" || to == "Store" && (type == "Db" && (!member || name is "OpenAsync" or "DisposeAsync" or "Base" or "Pairs" or "Observed") || type is "IPairStore" or "Notice"),
+            "Host" => to is "Dropbox" or "Import" or "Shared" || to == "Decide" && type == "RenameChecks" || to == "Loop" && type is "PairLoop" or "PairStatus" or "PairPhase" || to == "Act" && (type == "LocalWrites" && file == "Host.cs" && (!member || name == ".ctor") || type == "RecycleRefusal" && (!member || (file, name) is ("Commands.cs", "Delete") or ("Render.cs", "BoundHash") or ("HostApi.Pages.cs", "BoundHash")) || type == "StageSweep" && file == "Host.cs" && (!member || name == "RecycleAsync")) || to == "LocalFeed" && type == "VolumeFeed" || to == "Store" && (type == "Db" && (!member || name is "OpenAsync" or "DisposeAsync" or "Base" or "Pairs" or "Observed") || type is "IPairStore" or "Notice"),
             "Cli" => to == "Shared", _ => false
         };
     }
@@ -237,7 +238,7 @@ internal static class CoreLayoutChecks
             ("C3 native declaration", "LocalFeed", "CloudFiles.cs", "class CloudFiles { [System.Runtime.InteropServices.DllImport(\"cldapi.dll\")] static extern int CfRevertPlaceholder(); }"),
             ("C3 LocalFeed -> CloudFiles.CfSetPinState", "LocalFeed", "Placeholders.cs", "namespace SyncShark.Probe.LocalFeed { static class CloudFiles { internal static void CfSetPinState() {} } class P { void M() => CloudFiles.CfSetPinState(); } }"),
             ("C4", "LocalFeed", "BaseWrite.cs", "class P { void M(SyncShark.Core.Store.IBaseStore db) => db.RecordAsync(string.Empty,[],default); }"),
-            ("C5", "RemoteFeed", "Due.cs", "class P { void M(SyncShark.Core.Store.IObservedStore db) => db.TakeDueAsync(string.Empty,0,1,default); }"),
+            ("C5", "RemoteFeed", "Due.cs", "class P { void M(SyncShark.Core.Store.IObservedStore db) => db.ForgetLocalCursorAsync(string.Empty,default); }"),
             ("C6", "Decide", "FeedType.cs", "class P { object M() => typeof(SyncShark.Core.LocalFeed.VolumeFeed); }")];
         if (!CloudAccess("Act", "CfExecute") || CloudAccess("Host", "CfExecute") || CloudAccess("LocalFeed", "CfHydratePlaceholder") ||
             !CloudAccess("Host", "Register") || CloudAccess("Act", "Register") || !CloudAccess("Loop", "Binding") || !CloudAccess("Repair", "Binding") ||

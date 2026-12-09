@@ -1,4 +1,5 @@
 using Massdex.SyncShark.Desktop.Services;
+using Massdex.SyncShark.Desktop.ViewModels.Notices;
 using SyncShark.Cli.Shared;
 using Op = SyncShark.Core.Contracts.Op;
 using Massdex.SyncShark.Desktop.ViewModels.SyncAll;
@@ -25,6 +26,8 @@ public sealed partial class HomeViewModel : ViewModelBase
     public int PreviewCapacity { get => previewCapacity; set { if(SetProperty(ref previewCapacity,value)) Reload(); } }
     private string period=Runs.ActivityFilter.DefaultPeriod, show=Runs.ActivityFilter.DefaultShow, progress=string.Empty;
     private readonly long[] totals = new long[4];
+    /// <summary>The selected pair's first page of notices, each row with its own actions; the Notices page holds the rest.</summary>
+    public NoticesViewModel Notices { get; }
     public string Period { get => period; set { if (SetProperty(ref period,value)) Reload(); } }
     public string Show { get => show; set { if (SetProperty(ref show,value)) Reload(); } }
     public bool Reading => Progress==DesktopText.Get("HomeCounting");
@@ -41,6 +44,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     public HomeViewModel(IStructuredHost host, Action<string?> openPairs, Action<string?> openRuns, Action<string?> openNotices, Action<string?,string,string,string?>? openActivity=null, IHostClient? reader=null)
     {
         this.host = host; this.reader=reader ?? host as IHostClient; if(this.reader is LiveHost live) SampleActivity=live.Sample; openPair=openPairs; this.openActivity=openActivity;
+        Notices=new NoticesViewModel(host,new WpfDialogService());
         OpenCount=Command<string>(kind=>openActivity?.Invoke(Selected?.Definition.Id,"FileChanges",Period,kind),()=>openActivity!=null);
         TogglePause=Bind(duration=>PausePair(Selected?.Definition.Rules.Paused != true, duration), _=>Selected!=null);
         Pairs = host.Pairs;
@@ -57,10 +61,10 @@ public sealed partial class HomeViewModel : ViewModelBase
     public string? NoticeCountText => Selected?.Notices switch {
         1 => DesktopText.Get("OneOpenNotice"), > 1 and var count => DesktopText.Format("OpenNoticeCount",count), _ => null };
     /// <summary>Reports the selected pair's known configuration and notice state, not an inferred transfer outcome.</summary>
-    public string PairState => Card?.Headline ?? (State == TrayState.Waiting && Selected?.Phase == "DiskFull" ? DesktopText.Get("WaitingForDiskSpace") : TrayStateMapper.StateText(State));
+    public string PairState => Card?.Headline ?? PairStateMapper.StateText(State, Selected);
     public TrayState State => Card?.Mark ?? Coarse;
     private TrayState Coarse => TrayStateMapper.Map(status,starting,Selected is {} p ? [p] : []);
-    public void ApplyStatus(StatusRead value,bool isStarting) { status=value; starting=isStarting; Refresh(); }
+    public void ApplyStatus(StatusRead value,bool isStarting,bool refreshNotices=false) { status=value; starting=isStarting; Refresh(refreshNotices); }
     public string LastRepair => Selected?.LastEndedFull is {EndTime: {} at} span ? DesktopText.Format("HomeLastFullRepair",Selected.Definition.Name,at.ToLocalTime().ToString("g"),DesktopText.Get(span.Successful switch {true=>"RunOutcomeCompleted",false=>"RunOutcomeFailed",_=>"NotAvailableYet"})) : DesktopText.Get(Selected?.HistoryReadable==true?"NoRepairYet":"NotAvailableYet");
     /// <summary>The returned command text displayed on this page.</summary>
     public string Output { get => output; private set => SetProperty(ref output, value); }
@@ -76,10 +80,10 @@ public sealed partial class HomeViewModel : ViewModelBase
     /// <summary>Opens the selected pair's notices.</summary>
     public AsyncRelayCommand NoticesPage { get; }
     /// <summary>Refreshes the page's displayed values after a command or selection change.</summary>
-    public void Refresh() {
+    public void Refresh(bool refreshNotices=false) {
         Pairs = host.Pairs;
         var next = Pairs.FirstOrDefault(p=>p.Definition.Id==selected?.Definition.Id) ?? Pairs.FirstOrDefault();
-        bool changed = selected?.Definition.Id != next?.Definition.Id || selected?.CurrentLog != next?.CurrentLog;
+        bool changed = selected?.Definition.Id != next?.Definition.Id || selected?.CurrentLog != next?.CurrentLog, noticesChanged = selected?.Notices != next?.Notices;
         rebinding=true;
         try {
             selected=null; OnPropertyChanged(nameof(Selected));
@@ -88,11 +92,10 @@ public sealed partial class HomeViewModel : ViewModelBase
         } finally { rebinding=false; }
         NotifySelectedFacts();
         if (changed || shown.Day!=default && shown.Day!=DateTime.Today || Progress==DesktopText.Get("HomePartial")) Reload();
+        else if (refreshNotices || noticesChanged) Notices.Refresh();
     }
     private void NotifySelectedFacts() { UpdateActivity(); OnPropertyChanged(nameof(NoticeCountText)); OnPropertyChanged(nameof(PairState)); OnPropertyChanged(nameof(State)); OnPropertyChanged(nameof(LastRepair)); OnPropertyChanged(nameof(PauseLabel)); TogglePause.RaiseCanExecuteChanged(); }
-    internal static DateTimeOffset? ResumeAt(object? duration) => duration switch {
-        "HalfHour" => DateTimeOffset.Now.AddMinutes(30), "Tomorrow" => new DateTimeOffset(DateTime.Today.AddDays(1)), _ => null };
-    private async Task PausePair(bool paused, object? duration=null) { if (Selected is {} p) { Output = HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.setPaused",new SetPaused(paused,p.Definition.Id,paused ? ResumeAt(duration) : null))); Refresh(); } }
+    private async Task PausePair(bool paused, object? duration=null) { if (Selected is {} p) { Output = HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.setPaused",new SetPaused(paused,p.Definition.Id,paused ? PauseChoice.ResumeAt(duration) : null))); Refresh(); } }
 
 
 
@@ -102,6 +105,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     {
         ClearError();
         StopHistory(); var generation=history.Generation;
+        if (Notices.Pair == Selected) Notices.Refresh(); else Notices.Pair=Selected;
         var scope=(Selected?.Definition.Id,Show,Period,PreviewCapacity,DateTime.Today);
         if(shown!=scope) { shown=scope; Array.Clear(totals); Recent=[]; OnPropertyChanged(nameof(Counts)); OnPropertyChanged(nameof(Recent)); }
         Progress=DesktopText.Get("HomeCounting");
@@ -111,7 +115,7 @@ public sealed partial class HomeViewModel : ViewModelBase
 
     private async Task ReadHistory(IHostClient source,PairInfo pair,long generation)
     {
-        var rows=new SortedSet<Runs.RunLineRowViewModel>(Comparer<Runs.RunLineRowViewModel>.Create((a,b)=>Runs.RunsViewModel.Order(a.Line,b.Line))); var counts=new long[4]; bool partial=false;
+        var rows=new SortedSet<Runs.RunLineRowViewModel>(Comparer<Runs.RunLineRowViewModel>.Create((a,b)=>Runs.RunsViewModel.Order(a.Line,b.Line))); var counts=new long[totals.Length]; bool partial=false;
         var until=DateTime.Today.AddDays(1);
         var since=until.AddDays(-Runs.ActivityFilter.Days(Period));
         var pairLink=Command(()=>openPair(pair.Definition.Id));
@@ -125,8 +129,8 @@ public sealed partial class HomeViewModel : ViewModelBase
                 row.OpenPairCommand=pairLink;rows.Add(row.WithPathActions(pair.Definition,External));
                 if(rows.Count>PreviewCapacity) rows.Remove(rows.Max!);
             }
-            counts.CopyTo(totals,0); Recent=rows.ToArray();
-            OnPropertyChanged(nameof(Counts)); OnPropertyChanged(nameof(Recent));
+            counts.CopyTo(totals,0); OnPropertyChanged(nameof(Counts));
+            if(!rows.SequenceEqual(Recent)) { Recent=rows.ToArray(); OnPropertyChanged(nameof(Recent)); } // A new list rebuilds every row: publish only a changed set.
         }
         try {
             string? after=null;

@@ -1,3 +1,4 @@
+using FirstRunPolicy = SyncShark.Core.Contracts.FirstRunPolicy;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
@@ -31,7 +32,7 @@ public sealed class FolderChangeTests
         if(expected==Dropbox.Value) Assert.Contains("Recycle Bin",row.Explanation);
         if(start==Both.Value && expected==Pc.Value) {
             Assert.Contains("Remove from Dropbox",row.Explanation); row.Outcome=Synced; Assert.True(row.ShowChoices);
-            Assert.Equal(FirstSyncRule.NewestWins,row.Choices.Differs.Rule); Assert.Equal(FolderStateChange.Respect,row.Choices.OneSide.Value);
+            Assert.Equal(FirstRunPolicy.NewestWins,row.Choices.Differs.Rule); Assert.Equal(FolderStateChange.Respect,row.Choices.OneSide.Value);
             row.Outcome=Pc; Assert.False(row.ShowChoices); Assert.Contains("Remove from Dropbox",row.Explanation);
         }
         Assert.Equal(start==Synced.Value?0:1,host.Pairs.Single().Definition.Rules.Exclusions.Count);
@@ -82,14 +83,17 @@ public sealed class FolderChangeTests
         await vm.LoadExclusions(); Assert.Equal(Dropbox.Text,Assert.Single(vm.ExcludedPaths).Subtitle);
     }
     [Fact]
-    public void Rejoin_labels_counts_and_disables_match_without_a_winner() {
+    public void Rejoin_labels_counts_and_leaves_the_choice_pair_to_the_engine() {
         var row=new FolderChangeRow("Photos",Both,Synced);
         row.ApplyPreview(new("Photos","both","both",false,"synced",FolderStateOutcome.SyncAgain,12,1000,FolderStateOutcome.LastKnown,["synced","pc","dropbox","both"],[]));
         Assert.Contains("Last known",row.Counts); Assert.Contains("12 files",row.Counts); Assert.True(row.ShowChoices);
         var choices=row.Choices; Assert.Equal(FolderStateChange.Respect,choices.OneSide.Value);
-        var match=choices.OneSideOptions.Single(o=>o.Value==FolderStateChange.Match); Assert.False(match.Enabled); choices.OneSide=match; Assert.Equal(FolderStateChange.Respect,choices.OneSide.Value);
-        choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstSyncRule.DropboxWins); match=choices.OneSideOptions.Single(o=>o.Value==FolderStateChange.Match); Assert.True(match.Enabled); choices.OneSide=match; Assert.Equal(match,choices.OneSide);
-        choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstSyncRule.NewestWins); Assert.Equal(FolderStateChange.Respect,choices.OneSide.Value);
+        // The engine refuses Newest wins with Match exactly; its reason replaces the effect while the choice is made, and the choice stays.
+        choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.DropboxWins);
+        var match=choices.OneSideOptions.Single(o=>o.Value==FolderStateChange.Match); choices.OneSide=match; Assert.Equal("For items with no sync record, move PC-only items to the Recycle Bin and copy Dropbox-only items to this PC.",choices.OneSideEffect);
+        choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.NewestWins); Assert.Equal(match,choices.OneSide);
+        Assert.Equal(global::SyncShark.Core.Contracts.Text.Get(global::SyncShark.Core.Contracts.TextKey.MatchNeedsWinner),choices.OneSideEffect);
+        choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.LocalWins); Assert.Equal("For items with no sync record, delete Dropbox-only items from Dropbox and copy PC-only items to Dropbox.",choices.OneSideEffect);
         row.Outcome=Dropbox; row.ApplyPreview(new("Photos","synced","synced",false,"dropbox",FolderStateOutcome.RemovePc,2,1000,FolderStateOutcome.Current,["synced","pc","dropbox","both"],["Photos/Child"]));
         Assert.False(row.ShowChoices); Assert.Contains("Recycle Bin",row.Explanation); Assert.DoesNotContain("Last known",row.Counts); Assert.Contains("Photos/Child",row.Nested);
     }

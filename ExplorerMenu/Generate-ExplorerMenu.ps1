@@ -1,7 +1,7 @@
 param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $contract = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'contract.json') | ConvertFrom-Json
-$text = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../apps/SyncShark.Desktop/Text/desktop-strings.json') | ConvertFrom-Json
+$text = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../core/SyncShark.Host/Presentation/desktop-strings.json') | ConvertFrom-Json
 # JSON string quoting also escapes quotes and backslashes in C and C# string literals.
 $key = ConvertTo-Json $contract.ProjectionKey -Compress
 $argument = ConvertTo-Json $contract.Argument -Compress

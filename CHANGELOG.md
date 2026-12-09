@@ -35,11 +35,12 @@ actually landed.
 
 ### Changed
 
-- Notices are grouped by reason. The host counts each reason and the Desktop shows one group and one page of it at a time; "Next page" shows the following page, and Search filters the open group by path. A group's Retry, Ignore and Unhide act on the ticked rows of the shown page, otherwise on the whole group, one row at a time, and show how many are done. Each reason offers only the actions that can help it: Retry is no longer offered where the notice waits for the item to change.
+- Notices are one flat list, one row per notice. The filter box is laid out like the Activity one: Pair and Show (current or ignored notices) at the top, then one click option per reason with a short label and its count, and, for invalid names with more than one character, one per character. Actions on the whole filtered set sit in the title row: with no filter only those every shown notice offers, and a chosen reason or character adds its own. Swap character with no character chosen replaces every character Windows cannot use with the one chosen. The rename and swap box is small and opens at once; its preview fills it. Search narrows the whole filtered set by path: the list, the counts, the actions on the set and their previews. A name with several characters Windows cannot use is counted under each of them.
+- The host counts each reason and the Desktop shows one page of notices at a time; "Next page" shows the following page. Retry, Ignore and Unhide on the filtered set act on all of it, one row at a time, and show how many are done. Each reason offers only the actions that can help it: Retry is no longer offered where the notice waits for the item to change.
 - A notice action from the Desktop applies only while the row still has the notice it was listed with, so a row that changed meanwhile is left alone.
-- A group shows only the actions its reason offers. Ticks stay only on rows of the shown page, a whole-group action releases the shown page while it works, a newer search cancels the read it replaces, and a successful page read clears an earlier read failure. New request fields are left out when unset, so an older host still accepts the requests.
-- The tray's notice row for a pair opens the Notices page for that pair, grouped by reason, instead of the pair's settings.
-- A notice group can be excluded, kept in Dropbox only or kept not synced in one step: on the ticked rows, otherwise the whole group, with one preview and one confirm. Rows that changed since the preview, and items that are also on this PC for Keep in Dropbox only, are left alone and counted. A group too large for one step asks to select fewer. Which of these actions a notice offers now comes from Sync Shark itself. A single notice's Exclude, Sync again and Keep not synced are previewed and checked the same way, so a notice that cleared while its box was open changes nothing.
+- An action on the filtered set releases the shown page while it works, a newer search cancels the read it replaces, and a successful page read clears an earlier read failure. New request fields are left out when unset, so an older host still accepts the requests.
+- The tray's notice row for a pair opens the Notices page for that pair instead of the pair's settings.
+- The notices of one reason can be excluded, kept in Dropbox only or kept not synced in one step, with one preview and one confirm. Rows that changed since the preview, and items that are also on this PC for Keep in Dropbox only, are left alone and counted. A set too large for one step asks to select fewer. Which of these actions a notice offers now comes from Sync Shark itself. A single notice's Exclude, Sync again and Keep not synced are previewed and checked the same way, so a notice that cleared while its box was open changes nothing.
 - A pair has one switch that stops it: Pause. The pair card's switch pauses and resumes the pair like Home, the tray and the pair menu, and shows a tooltip instead of a "Live Sync" label. A pair that was switched off becomes paused; `pairs enable` and `pairs disable` are replaced by `pause` and `resume --pair`.
 - A saved pair can move to a folder in another account until it has ever completed its first sync (Desktop account picker, then the Dropbox folder and Save; `pairs account --path`). The move starts the pair afresh with the shown first-sync choices and keeps no record of the old folder; Start over does not unlock the account. A Save is either the move or other edits: the account picker waits while other changes are unsaved, and other edits wait while a move is staged; choosing the same account and folder again is no move.
 - The pair editor shows the account as the compact account picker beside the Dropbox folder, and the first-sync choices as rows in the pair's Settings tab.
@@ -68,6 +69,24 @@ actually landed.
 
 ### Fixed
 
+- A rename back to the name the PC copy still has (after a Dropbox rename to a name Windows cannot use) is no longer reported as a clash while that PC copy is the one last synced with the Dropbox item; a replaced PC file or a name taken in Dropbox still clashes.
+- The rename and swap preview of 1,317 names took about 45 seconds because each lookup opened its own database connection; it now uses one connection and takes about half a second.
+- Refusals the host replies carry a display-safe text key beside the diagnostic reason, so an app no longer shows framework text such as a resource key. Adding a pair with an empty name is refused with "Give the pair a name.", and an unexpected failure with a plain sentence.
+- Android pages fit below the system bars. Add pair explains missing fields before confirmation, and failed requests no longer show technical error keys.
+
+- Desktop no longer stops responding on Home with many open notices: the Home notices card shows only the rows that fit and scrolls, and Recent activity is no longer rebuilt for log lines that change none of its rows.
+- Switching account in the header asks about unsaved pair edits first, and Cancel keeps the current account.
+- Changing the filter while a Retry, Ignore or Restore of the filtered set runs no longer stops it part-way.
+- Home and the Activity filter count only completed uploads, downloads, deletions and moves; failed ones stay on Notices.
+- Tray pair rows use the same state as the tray icon and Home, so a pair waiting for Dropbox shows Sync waiting instead of Working.
+- A full disk shows as needs attention, with its disk-space wording, instead of as a Dropbox slowdown.
+- An incompatible service with no reason still explains the version mismatch.
+- The Files page keeps its rows and shows the error when watching a folder fails, and lists the folder again when Dropbox resets the folder cursor, whether on the wait for changes or while reading them.
+- The automatic Dropbox rename setting is saved first and sent to the service by one sender, so Settings and the service no longer disagree. If the service refuses it, the setting row shows why.
+- Shift-click in the Files grid extends from the clicked file after sorting or refresh, not from a stale position.
+- A second launch no longer waits forever on a first Sync Shark window that stopped answering.
+- Adding a pair, or connecting an account while adding one, shows why the account list could not be read, instead of offering fewer accounts with no reason.
+- Saving a folder as Not synced on a busy PC keeps its clean records: the caught-up check waits for the PC reader to pass the journal end as it stood when the check began, instead of needing the reader at the moving end.
 - An item renamed in Dropbox to a name Windows cannot use keeps its old name on the PC, and the notice names the new Dropbox name. The refused PC rename no longer runs again every turn. Once the name is fixed in Dropbox, the PC rename completes, for folders as well as files.
 - Setting an item to Not synced, or keeping it on one side, clears its old failure notice, including one from a transfer that started before the change and failed after it.
 - A new pair is created with the ignore rules entered before Save, so its first run never syncs files they exclude.
@@ -98,13 +117,72 @@ actually landed.
 
 ### Removed
 
+- Removed Group by and the group rows on the Notices page; their counts are in the filter box.
 - Removed the tray account selector.
 - Removed the unused Folder Pairs screen and typed Repair tracking from the offline Desktop workspace.
 
 ### Internal
 
+- The spec ratchet covers the Desktop app's sources, starting from the debt measured in the pinned release. CI fails when the solution test run executes no Desktop tests. The Desktop text fence allows each non-UI word only in the type that uses it, and Desktop may depend on Core only through its contracts. Several Desktop tests now assert the reads and rows they claim to check.
 - The Android app project is part of the locked solution build, CI runs every test project in the solution, and the spec ratchet covers Android sources from zero debt. A restore that writes a lock file now fails the build.
 - The shared convergence cases (scenarios and expected end states) live in a `net10.0` test assembly that other platforms' test projects can reference. The Windows checks run the same cases unchanged.
+- Home status presentation (pair status classification, state words, glyph keys, the Home activity card, pause choices and the wording table) moved unchanged from Desktop into the `net10.0` client API under `SyncShark.Host.Presentation`, so Android can render it instead of copying it. Desktop links the same files. The activity card takes the client's word for its local side, and a pair waiting for disk space gets its wording from the same place as the other state words.
+- The pair editor's draft rules (new-pair defaults, account and Dropbox-folder moves, required fields, staged folder outcomes, Save order and ignore-rule changes), the folder-change preview check and wording, the first-sync choices and the Dropbox folder picker's scope, result order and account names moved unchanged from Desktop into `SyncShark.Host.Presentation`, so Android can use them instead of copying them. Each client passes its own words for its side and its bin; Desktop's text is unchanged.
+- The convergence driver, the fake Dropbox and the fake clock moved into that shared test assembly. A platform runs the cases by supplying a small device fixture (its local files, change observer, user changes, snapshots and bin); rows that need Windows are tagged so other platforms skip them by name. The Windows checks run through the same driver unchanged.
+
+## 0.4.61
+
+### Changed
+- Notices is one flat list with no grouping. The filter box matches Activity: reasons with short labels and counts, and a list of the invalid characters when there is more than one. Bulk actions sit in the title row and follow the filter; Search narrows them too. Rename and Swap open in a small box at once, and Swap on mixed characters uses one replacement for all.
+
+### Fixed
+- Renaming back to the name the PC copy still has is no longer reported as a clash with itself, and the rename preview of over a thousand names takes about half a second instead of about 45.
+- Apps show a readable reason when the host refuses a request, never raw framework text; an empty pair name says so.
+- A device with no room to keep a leftover download stage leaves it in place instead of failing to start.
+
+### Internal
+- Windows and Android run one shared convergence test driver.
+
+## 0.4.60
+### Fixed
+- Choosing Newest wins with Match exactly shows the reason straight away while the first-sync choices are made, instead of a wrong description of what will happen.
+
+### Internal
+- The engine owns the download-stage sweep (the device only answers whether a stage may be moved), the appeared-copy check and the shared database open, so other platforms reuse them. The quality check now compares against 0.4.59 and covers the Desktop again.
+
+## 0.4.59
+### Fixed
+- Saving a folder as Not synced keeps its clean records on a busy PC: the check waits only for the change journal position at the moment of Save, and gives up at once if the journal cannot be read.
+- If Sync Shark stops at the wrong moment while Sync again replaces a PC file with Dropbox's version, the next start downloads Dropbox's copy again instead of deleting it from Dropbox.
+- Stop always wins over a scan failure the session would have retried.
+- Desktop: switching account asks about unsaved pair edits; whole-group notice actions finish even if grouping changes; failed transfers no longer count as completed changes; the Files page refreshes after any Dropbox reset; shift-click selection works after sorting; a second launch no longer waits forever; a full disk shows as needs attention; a thumbnail that cannot be decoded no longer blanks its batch.
+- Setup removes only the old program files it can prove it installed and keeps anything else; cleanup problems never stop the new version starting; uninstall removes Sync Shark's own startup entry.
+
+### Removed
+- The unused Simple/Detailed activity setting and other dead Desktop code.
+
+### Internal
+- Desktop clean-up (shared names from the engine, fewer duplicates, smaller classes), missing tests, Desktop tests open no windows on screen, and a JSON exporter of the shared test cases and engine vectors.
+
+## 0.4.58
+
+### Fixed
+- Desktop no longer stops responding on Home with many open notices: the Home notices card shows only the rows that fit and scrolls, and Recent activity is no longer rebuilt for log lines that change none of its rows.
+
+## 0.4.57
+
+- Notices show one row per notice by default; grouping (by reason or by character) is chosen in the Notices filter. The tray and Home show real notices again, with Retry and Ignore in the tray and every action on the Notices page. The list loads a page at a time.
+- Names Windows cannot use: Rename and Swap character (default `_`) with a preview first, clash handling, and Group by Character.
+- Optional automatic fixing of such names, set in Settings and overridable per pair (As in Settings / On / Off).
+
+## 0.4.56
+
+- Downloads into folders that already exist run several at a time instead of one at a time, so large sets of changes arrive much sooner. A full disk stops new downloads; Keep stays one at a time.
+- Add pair and Edit pair are one editor: Add opens a new pair card, the name is edited in the card header, and first-sync choices are in the pair's Settings tab. Each pair has one Pause/Resume switch.
+- Moving a pair to another account or Dropbox folder is refused once its first sync has completed, does nothing when the destination is unchanged, and starts the pair afresh otherwise.
+- Notices page through large groups, and Exclude, Keep in Dropbox only, Sync again and Keep not synced work per notice and per group with a preview first.
+- A Dropbox rename to a name Windows cannot use stays a paired rename with a notice on the new name.
+- A second Explorer menu click while Desktop is busy is no longer lost.
 
 ## 0.4.55
 

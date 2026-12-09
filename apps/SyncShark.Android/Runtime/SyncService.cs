@@ -21,17 +21,20 @@ public sealed class SyncService : Service
     private static SyncService hosting;
     private static Runner runner;
     private static bool reconciling;
-    private static CancellationTokenSource starting;
+    private static CancellationTokenSource lifetime;
 
     /// <summary>Set by the application before Android starts a service, including after process recreation.</summary>
     public static Func<Action, CancellationToken, Task<(Runner Host, HostApi Api)>> CreateHost { private get; set; }
-    /// <summary>The current host's in-process endpoint; absent while stopped or starting.</summary>
-    public static HostApi Api { get; private set; }
+    // The same endpoint is awaited before Android delivers OnCreate and while the runner starts.
+    private static TaskCompletionSource<HostApi> endpoint = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>Completes with the running endpoint, or null once the service is stopped by policy.</summary>
+    public static Task<HostApi> Api => endpoint.Task;
 
     /// <summary>Start from the visible activity, not a receiver triggered by boot or connectivity.</summary>
     public static void Open(Context context)
     {
-        var intent = new Intent(context, typeof(SyncService));
+        if (current == null && Api.IsCompleted) endpoint = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var intent = new Intent(context, typeof(SyncService));
         context.StartForegroundService(intent);
     }
 
@@ -65,35 +68,46 @@ public sealed class SyncService : Service
     private static async void Reconcile()
     {
         if (reconciling) {
-            if (starting != null && (current != hosting || !NetworkPolicy.CanSync(hosting))) starting.Cancel();
+            if (lifetime != null && (current != hosting || !NetworkPolicy.CanSync(hosting))) lifetime.Cancel();
             return;
         }
         reconciling = true;
         try {
             while (true) {
                 var desired = current != null && NetworkPolicy.CanSync(current) ? current : null;
-                if (hosting == desired && (runner == null || Api != null)) return;
-                if (runner != null) {
-                    Api = null;
-                    await Task.Run(() => runner.StopAsync(CancellationToken.None));
-                    runner = null;
-                    hosting = null;
-                    continue;
+                if (hosting == desired) {
+                    if (desired == null) endpoint.TrySetResult(null);
+                    return;
                 }
-                hosting = desired;
-                using var startup = new CancellationTokenSource();
-                starting = startup;
-                try {
-                    var session = await Task.Run(() => CreateHost(desired.StopSelf, startup.Token));
-                    runner = session.Host;
-                    startup.Token.ThrowIfCancellationRequested();
-                    await Task.Run(() => runner.StartAsync(startup.Token));
-                    startup.Token.ThrowIfCancellationRequested();
-                    Api = session.Api;
-                } catch (System.OperationCanceledException) when (startup.IsCancellationRequested) {
-                    if (runner == null) hosting = null;
-                } finally { starting = null; }
+                if (Api.IsCompleted) endpoint = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (hosting != null) await StopHost();
+                else await StartHost(desired);
             }
         } finally { reconciling = false; }
+    }
+
+    private static async Task StartHost(SyncService service)
+    {
+        hosting = service;
+        lifetime = new CancellationTokenSource();
+        var token = lifetime.Token;
+        try {
+            var session = await Task.Run(() => CreateHost(service.StopSelf, token));
+            runner = session.Host;
+            token.ThrowIfCancellationRequested();
+            await Task.Run(() => runner.StartAsync(token));
+            token.ThrowIfCancellationRequested();
+            endpoint.SetResult(session.Api);
+        } catch (System.OperationCanceledException) when (token.IsCancellationRequested) { await StopHost(); }
+    }
+
+    private static async Task StopHost()
+    {
+        lifetime.Cancel();
+        if (runner != null) await Task.Run(() => runner.StopAsync(CancellationToken.None));
+        lifetime.Dispose();
+        lifetime = null;
+        runner = null;
+        hosting = null;
     }
 }

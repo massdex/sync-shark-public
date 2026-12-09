@@ -30,6 +30,19 @@ internal static class LocalNameRuleChecks
                 await Local(windows, p, "a\\b");
                 Check.Require(windows.Pairs.Find(p, PathNames.Key("a/b"))?.Path == "a/b", "The Windows rule no longer joins a backslash path");
             }
+            // A host that reopens its existing store at startup records names by its own device's rules.
+            var data = Path.Combine(temp.FullName, "data");
+            Directory.CreateDirectory(Path.GetDirectoryName(ResourceNames.DatabasePath(data))!);
+            string reopened;
+            await using (var created = await Db.OpenAsync(ResourceNames.DatabasePath(data), new PortableNames(), default)) reopened = await Pair(created, temp.FullName);
+            var host = new global::SyncShark.Host.Host(_ => throw new NotSupportedException(), new PortableNames(), (_, _) => throw new NotSupportedException());
+            await host.AttachAsync(data, () => { }, default);
+            Check.Require(host.Refusal == null && host.Store != null, "The host did not reopen its existing store");
+            await using (var store = host.Store!)
+            {
+                await Local(store, reopened, "CON.txt");
+                Check.Require(store.Pairs.Find(reopened, PathNames.Key("CON.txt"))?.Path == "CON.txt", "A reopened store lost the device's rule for CON.txt");
+            }
         }
         finally { temp.Delete(true); }
         await Picker(new PortableNames(), invalid: true);

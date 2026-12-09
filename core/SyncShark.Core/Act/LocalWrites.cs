@@ -6,30 +6,11 @@ namespace SyncShark.Core.Act;
 /// <summary>The Windows local files: held parent handles, the Windows Recycle Bin and exclusive download stages.</summary>
 public sealed class LocalWrites : ILocalFiles
 {
-    /// <summary>Recycles this pair's abandoned stages without disturbing a live writer.</summary>
-    public async Task RecycleStagesAsync(PairDef pair, CancellationToken ct)
+    /// <summary>Whether no other handle holds the stage: an exclusive open with delete access succeeds.</summary>
+    bool ILocalFiles.MayMoveStage(PairDef pair, string path)
     {
-        if (pair.Roots == null || StageNames.Pattern(pair.Id) is not {} pattern) return;
-        try
-        {
-            using var root = DriveIdentity.Open(pair.LocalRoot, expectedRoot: LocalWalk.Expected(pair.Roots));
-            foreach (var path in Directory.EnumerateFiles(pair.LocalRoot, pattern, SearchOption.TopDirectoryOnly))
-            {
-                if (!StageNames.IsStage(Path.GetFileName(path), pair.Id)) continue;
-                try
-                {
-                    ct.ThrowIfCancellationRequested();
-                    LocalFacts expected;
-                    using (var stage = NativeWrites.Open(path, LocalNative.ReadAttributes | LocalNative.DeleteAccess, FileShare.None))
-                        expected = LocalNative.Facts(stage);
-                    if (expected.IsFolder || expected.Size < 0 || LocalFacts.IsPointer(expected)) continue;
-                    // The shell needs to reopen the path. RecycleAsync rechecks the facts from the exclusive handle.
-                    await RecycleBin.RecycleAsync(path, expected, ct);
-                }
-                catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException or ItemFailedException or System.Runtime.InteropServices.COMException) { } // Busy, replaced or not recyclable: leave it in place.
-            }
-        }
-        catch (Exception e) when (e is ChangedUnderneathException || LocalErrors.IsFileFailure(e)) { } // Missing or inaccessible root.
+        try { using var stage = NativeWrites.Open(Path.Combine(pair.LocalRoot, path), LocalNative.ReadAttributes | LocalNative.DeleteAccess, FileShare.None); return true; }
+        catch (Exception e) when (LocalErrors.IsFileFailure(e)) { return false; } // Busy or gone: leave it in place.
     }
 
     /// <summary>The volume serial number and the folder's file id, with its high part when the volume uses 128-bit ids.</summary>
@@ -187,7 +168,7 @@ public sealed class LocalWrites : ILocalFiles
 
     /// <summary>Stages exclusively beside the pair root, then renames the stage over the checked target under its held parents.</summary>
     public async Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body,
-        IContentHash hash, Func<Task<bool>> canRemoveFolder, CancellationToken ct, Func<IContentHash>? newHash = null)
+        IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null)
     {
         var before = new List<HeldInfo>();
         string spelling;
@@ -208,7 +189,8 @@ public sealed class LocalWrites : ILocalFiles
             var after = new List<HeldInfo>();
             using var target = new Target(pair, path, ancestry: after);
             if (!before.Select(i => i.Identity).SequenceEqual(after.Select(i => i.Identity)) || spelling != LocalNative.FinalPath(target.Parent)) throw new ChangedUnderneathException(path);
-            if (expected?.IsFolder == true && !await canRemoveFolder()) throw new ItemFailedException(target.Full, TextKey.FailKindDiffers, null);
+            if (expected is { IsFolder: false }) { Check(target.Full, expected); await replacing(); }
+            else if (expected != null && !await replacing()) throw new ItemFailedException(target.Full, TextKey.FailKindDiffers, null);
             ct.ThrowIfCancellationRequested();
             if (expected is { IsFolder:false }) await Recycle(target, expected, ct, newHash); else Check(target.Full, null);
             NativeWrites.Rename(handle, target.Parent, Path.GetFileName(target.Full));

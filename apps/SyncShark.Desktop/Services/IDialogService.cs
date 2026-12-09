@@ -8,6 +8,8 @@ public interface IDialogService
     /// <summary>Shows a confirmation whose safe default is the cancel button.</summary>
     bool Confirm(ConfirmRequest request);
     bool ConfirmFolders(FolderSave form);
+    /// <summary>Shows the shared rename preview; true confirms the lines it admits.</summary>
+    bool ConfirmRename(Massdex.SyncShark.Desktop.ViewModels.Notices.RenameForm form);
 
     /// <summary>Asks whether to save the current draft, discard it, or cancel leaving the editor.</summary>
     DraftChoice ResolveDraft();

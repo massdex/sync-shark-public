@@ -57,16 +57,13 @@ public sealed class ConnectionsViewModel : ViewModelBase
         if (reply.IsOk()) {
             var rows = HostOutcomeText.Data<AccountInfo[]>(reply) ?? [];
             facts = (id == null ? rows : facts.Values.Where(a => a.Id != id).Concat(rows.Where(a => a.Id == id))).ToDictionary(a => a.Id);
-            Names = facts.Values.ToDictionary(a => a.Id, ReadableName);
+            Names = facts.Values.ToDictionary(a => a.Id, AccountName.Readable);
             OnPropertyChanged(nameof(Names));
         }
         else Output = ReadFailure = HostOutcomeText.Display(reply);
         OnPropertyChanged(nameof(ReadFailure));
         Refresh();
     }
-
-    internal static string ReadableName(AccountInfo account) =>
-        string.IsNullOrWhiteSpace(account.DisplayName) || System.Net.Mail.MailAddress.TryCreate(account.DisplayName, out _) ? account.Id : account.DisplayName;
 
     internal void Refresh()
     {
@@ -88,7 +85,7 @@ public sealed class ConnectionsViewModel : ViewModelBase
     /// <summary>Display facts for one stable connection; an absent account has no confirmed status.</summary>
     public sealed record AccountRow(string Id, AccountInfo? Facts, int PairCount)
     {
-        public string Title => Facts == null ? Id : ReadableName(Facts);
+        public string Title => Facts == null ? Id : AccountName.Readable(Facts);
         public string Provider => Facts?.Provider switch { global::SyncShark.Dropbox.DropboxProtocol.ProviderId => DesktopText.Get("Dropbox"), {} other => other, null => DesktopText.Get("Unavailable") };
         public string Icon => Facts?.Provider == global::SyncShark.Dropbox.DropboxProtocol.ProviderId ? global::SyncShark.Dropbox.DropboxProtocol.ProviderId : "cloud";
         public string Space => FormatSpace("FilesSpaceFormat");
@@ -97,13 +94,13 @@ public sealed class ConnectionsViewModel : ViewModelBase
         private string FormatSpace(string format) => Facts?.UsedBytes == null && Facts?.TotalBytes == null ? DesktopText.Get("Unavailable") : DesktopText.Format(format, Bytes(Facts?.UsedBytes), Bytes(Facts?.TotalBytes));
         public string Plan => Facts?.AccountType ?? DesktopText.Get("Unavailable");
         public string Pairs => DesktopText.Format("AccountPairsFormat", PairCount);
-        private static string Bytes(ulong? value) => value is {} bytes ? DesktopText.FormatSize(bytes) : DesktopText.Get("Unavailable");
+        private static string Bytes(ulong? value) => value is {} bytes ? ClientText.FormatSize(bytes) : DesktopText.Get("Unavailable");
     }
 
     /// <summary>Labels for connected accounts, keyed by stable connection ID.</summary>
     public IReadOnlyDictionary<string,string> Names { get; private set; } = new Dictionary<string,string>();
     /// <summary>Account selectors show labels but pass IDs to commands.</summary>
-    public IEnumerable<KeyValuePair<string,string>> Options => Ids.Select(id=>new KeyValuePair<string,string>(id,Text.DesktopText.AccountLabel(Names,id)));
+    public IEnumerable<KeyValuePair<string,string>> Options => Ids.Select(id=>new KeyValuePair<string,string>(id,AccountName.Label(Names,id)));
     /// <summary>Cards in the global scope; commands receive the displayed card's ID.</summary>
     public IEnumerable<AccountRow> VisibleRows => accountScope() is { Length: > 0 } id ? Rows.Where(row => row.Id == id) : Rows;
     internal void ScopeChanged() => OnPropertyChanged(nameof(VisibleRows));

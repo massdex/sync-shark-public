@@ -11,7 +11,8 @@ public static class Cases
 
     private static IEnumerable<CaseRow> Families()
     {
-        var id = Guid.NewGuid().ToString("N"); // Shell registration IDs are per user, not per fixture directory.
+        // Fixed id: the exporter must produce identical JSON on every run (a per-user shell registration id is not per fixture).
+        const string id = "0123456789abcdef0123456789abcdef";
         yield return new("OnlineOnly", WorldKind.Single, Start([], [], rules: new([], [], NewFilesOnlineOnly: true), pair: id), [],
             [new(id, EndState.Converged, [], [], [], [], [])],
             Random: new(RandomFamily.OnlineOnly, []));

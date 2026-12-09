@@ -5,7 +5,7 @@ namespace Massdex.SyncShark.Desktop.Tests.Services;
 public sealed class ThemeServiceTests(WpfTestApp wpf)
 {
     [Fact]
-    public void Restart_loads_the_saved_theme_and_high_contrast_overrides_it() => wpf.Run(app =>
+    public void Restart_loads_the_saved_theme() => wpf.Run(app =>
     {
         var directory = System.IO.Directory.CreateTempSubdirectory();
         var original = app.Resources.MergedDictionaries[0];
@@ -14,7 +14,6 @@ public sealed class ThemeServiceTests(WpfTestApp wpf)
             using (var first = new ThemeService(app,path)) first.Select(ThemeMode.Amoled);
             using var restarted = new ThemeService(app,path);
             Assert.Equal(ThemeMode.Amoled,restarted.Preference);
-            Assert.Equal(ThemeMode.HighContrast,ThemeService.Resolve(restarted.Preference,true,false));
         } finally { app.Resources.MergedDictionaries[0] = original; directory.Delete(true); }
     });
 

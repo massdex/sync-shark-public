@@ -1,10 +1,11 @@
 using Massdex.SyncShark.Desktop.Services;
+using PathNames = SyncShark.Core.Contracts.PathNames;
 namespace Massdex.SyncShark.Desktop.ViewModels.Files;
 
 /// <summary>One sorted folder; list pages merge linearly and deltas locate the old row by path.</summary>
 internal sealed class FilesRows
 {
-    private readonly Dictionary<string,FilesRow> byPath=new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string,FilesRow> byPath=new(PathNames.Comparer);
     internal List<FilesRow> Items {get;private set;}=[];
     internal string Sort {get;private set;}=nameof(FilesRow.Name);
     internal bool Descending {get;private set;}

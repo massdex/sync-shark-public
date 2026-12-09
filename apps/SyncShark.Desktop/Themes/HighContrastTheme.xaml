@@ -5,8 +5,6 @@
     <SolidColorBrush x:Key="OnWarning" Color="{x:Static SystemColors.WindowColor}" />
     <SolidColorBrush x:Key="DropboxBrandBlue" Color="#FF0061FF" />
     <SolidColorBrush x:Key="DropboxCloud" Color="{x:Static SystemColors.HighlightColor}" />
-    <SolidColorBrush x:Key="DropboxGraphite" Color="#1E1919" />
-    <SolidColorBrush x:Key="DropboxCoconut" Color="#F7F5F2" />
     <SolidColorBrush x:Key="SelectedInk" Color="{x:Static SystemColors.HighlightTextColor}" />
     <SolidColorBrush x:Key="Canvas" Color="{x:Static SystemColors.WindowColor}" />
     <SolidColorBrush x:Key="Surface" Color="{x:Static SystemColors.WindowColor}" />

@@ -10,10 +10,7 @@ public static class SyncAllCoordinator
         try {
             var reply = await host.Call("pair.repair",new RepairPair(id));
             var text = HostOutcomeText.Display(reply);
-            if (reply.IsOk() && HostOutcomeText.Data<RunEvent?>(reply) is {} end) {
-                var dirtied = end.Detail.Split(';',StringSplitOptions.TrimEntries).FirstOrDefault(field=>field.StartsWith("dirtied=",StringComparison.Ordinal));
-                if (dirtied != null && int.TryParse(dirtied.AsSpan("dirtied=".Length),out var count)) text = DesktopText.Format("RepairMarkedCount",count);
-            }
+            if (reply.IsOk() && HostOutcomeText.Data<RunEvent?>(reply)?.RepairDirtied() is {} count) text = DesktopText.Format("RepairDirtiedCount",count);
             return HostOutcomeText.ForPair(name,text);
         } catch(Exception e) when(e is IOException or UnauthorizedAccessException or OperationCanceledException or TimeoutException) { return HostOutcomeText.ForPair(name,e.Message); }
     }

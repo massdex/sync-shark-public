@@ -33,9 +33,8 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
     {
         public string? UnavailableReason => source.UnavailableReason;
         public event Action? Changed { add => source.Changed += value; remove => source.Changed -= value; }
-        public IReadOnlyCollection<PairInfo> Pairs => account() is { Length: > 0 } id ? source.Pairs.Where(p => p.Definition.ConnectionId == id).ToArray() : source.Pairs;
+        public IReadOnlyCollection<PairInfo> Pairs => InAccount(source.Pairs, account());
         public Task<ApiResult> StreamAsync<T>(string method,T input,Func<System.Text.Json.JsonElement,Task> output,CancellationToken ct) => source.StreamAsync(method,input,output,ct);
-        public Task<ApiResult> RepairAsync(RepairPair pair, Action<RunLine> progress, CancellationToken ct) => source.RepairAsync(pair,progress,ct);
         public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) => source.Call(method,input,ct);
     }
     private readonly IHostClient _host;
@@ -55,7 +54,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
     private bool _refreshPending;
     private bool _disposed;
     private bool _hostUsable;
-    private IReadOnlyList<PairInfo> statusPairs = [];
+    private IReadOnlyList<PairInfo> StatusPairs => _hostUsable ? lastStatus.Pairs : [];
     private HostStartResult? _pendingStartResult;
     private readonly FreshnessGate _statusFreshness;
 
@@ -93,7 +92,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         Navigation.Insert(0, new(DesktopText.Get("HomePage"), NavGlyph.home.ToString(), home));
         Navigation.Add(new(DesktopText.Get("NoticesPage"), NavGlyph.attention.ToString(), notices));
         Navigation.Add(new(DesktopText.Get("ConnectionsPage"), NavGlyph.cloud.ToString(), connections));
-        if (themes != null) Navigation.Add(new(DesktopText.Get("SettingsPage"), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes)));
+        if (themes != null) Navigation.Add(new(DesktopText.Get("SettingsPage"), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes, async () => { await RefreshAsync(); return lastStatus; })));
         _selectedNavigation = Navigation[0]; _currentViewModel = home; home.Refresh();
         navigate = Bind(async item => {
             var (value,pairId)=item is ValueTuple<NavigationItem,string> request ? request : ((NavigationItem)item!,null);
@@ -140,23 +139,28 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
     public string SelectedAccountId
     {
         get => selectedAccountId;
-        set
-        {
-            if (value == null || !SetProperty(ref selectedAccountId, value)) return;
-            Accounts.ScopeChanged();
-            filesPage.Scope(value);
-            Tray.ApplyStatus(lastStatus with { Pairs = statusPairs }, IsStarting, _hostUsable, SelectedAccountId);
-            if (CurrentViewModel == homePage) homePage.Refresh();
-            if (CurrentViewModel == noticesPage) noticesPage.Refresh();
-            PairsPage.Refresh(false);
-            Runs.OperationCategory = null;
-            if (CurrentViewModel == Runs) _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true);
-        }
+        set { if (value != null && value != selectedAccountId) _ = ChangeAccount(value); }
+    }
+    // An account switch is a navigation: the editor's draft is resolved first, and Cancel keeps the old scope.
+    private async Task ChangeAccount(string value)
+    {
+        if (!await PairsPage.ResolveDraft()) { OnPropertyChanged(nameof(SelectedAccountId)); return; }
+        if (!SetProperty(ref selectedAccountId, value, nameof(SelectedAccountId))) return;
+        Accounts.ScopeChanged();
+        filesPage.Scope(value);
+        Tray.ApplyStatus(lastStatus with { Pairs = StatusPairs }, IsStarting, _hostUsable, SelectedAccountId);
+        if (CurrentViewModel == homePage) homePage.Refresh();
+        if (CurrentViewModel == noticesPage) noticesPage.Refresh();
+        PairsPage.Refresh(false);
+        Runs.OperationCategory = null;
+        if (CurrentViewModel == Runs) _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true);
     }
     /// <summary>Connected accounts keyed by ID, independent of the pair or account selected for an action.</summary>
     public IEnumerable<KeyValuePair<string,string>> AccountOptions => Accounts.Names.Prepend(new(string.Empty, DesktopText.Get("AllAccounts")));
-    private IReadOnlyCollection<PairInfo> ScopedPairs => SelectedAccountId.Length == 0 ? statusPairs :
-        statusPairs.Where(p => p.Definition.ConnectionId == SelectedAccountId).ToArray();
+    private IReadOnlyCollection<PairInfo> ScopedPairs => InAccount(StatusPairs, SelectedAccountId);
+    // The empty account ID is every account's scope.
+    private static IReadOnlyCollection<PairInfo> InAccount(IReadOnlyCollection<PairInfo> pairs, string account) =>
+        account.Length == 0 ? pairs : pairs.Where(p => p.Definition.ConnectionId == account).ToArray();
     /// <summary>Resolve edits before hiding the window.</summary>
     public AsyncRelayCommand HideWindow { get; }
 
@@ -339,7 +343,6 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         _pendingStartResult = null;
         BannerText = null;
         StatusRead unavailable=new(new(ApiResult.Unknown),null,[]);
-        statusPairs = [];
         lastStatus = unavailable;
         if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting);
         Tray.ApplyStatus(unavailable, false, false);
@@ -381,7 +384,6 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         StatusRead consumerStatus = !hostUsable
             ? status with { Pairs = [] }
             : status;
-        statusPairs = consumerStatus.Pairs;
         lastStatus = status;
         bool filesAvailable=hostUsable && status.Host is {} hostInfo && HostMethods.Required.All(hostInfo.Methods.Contains);
         if(filesAvailable && !Navigation.Contains(filesItem))Navigation.Insert(Navigation.IndexOf(Navigation.Single(n=>n.ViewModel==PairsPage))+1,filesItem);
@@ -404,7 +406,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         {
             ShowConnectionPanel = true;
             ConnectionTitle = DesktopText.Get("ConnectionIncompatibleTitle");
-            ConnectionDetail = (status.Host?.Reason??status.Reply.Reason);
+            ConnectionDetail = (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText");
             ShowStartButton = false;
             ShowCheckAgainButton = false;
             BannerText = null;
@@ -431,17 +433,12 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
                 HostConnectionState.NotRunning => DesktopText.Get("ConnectionNotRunningTitle"),
                 HostConnectionState.NoAnswer => DesktopText.Get("ConnectionNoAnswerTitle"),
                 HostConnectionState.NotTrusted => DesktopText.Get("ConnectionNotTrustedTitle"),
-                HostConnectionState.Incompatible =>
-                    (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText"),
                 _ => DesktopText.Get("ConnectionNoAnswerTitle"),
             };
             ConnectionDetail = connection switch
             {
                 HostConnectionState.NotRunning => DesktopText.Get("ConnectionNotRunningDetail"),
                 HostConnectionState.NoAnswer => status.Host?.State == HostInfo.Starting ? DesktopText.Get("StartingHint") : DesktopText.Get("ConnectionNoAnswerDetail"),
-                HostConnectionState.NotTrusted => null,
-                HostConnectionState.Incompatible =>
-                    (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText"),
                 _ => null,
             };
             BannerText = null;
@@ -481,7 +478,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         {
             result = await _host.StartHostAsync(CancellationToken.None);
             _pendingStartResult = result;
-            HandleStartResult(result);
+            if (result.Status == HostStartStatus.ReadyButRefused) BannerText = result.Message; else ApplyStartResult(result);
         }
         finally
         {
@@ -491,30 +488,6 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         await RefreshAsync();
         _pendingStartResult = null;
         return result;
-    }
-
-    private void HandleStartResult(HostStartResult result)
-    {
-        switch (result.Status)
-        {
-            case HostStartStatus.Ready:
-                break;
-            case HostStartStatus.ReadyButRefused:
-                BannerText = result.Message;
-                break;
-            case HostStartStatus.Uncertain:
-                ApplyStartResult(result);
-                break;
-            case HostStartStatus.Failed:
-                ApplyStartResult(result);
-                break;
-            case HostStartStatus.NotTrusted:
-                ApplyStartResult(result);
-                break;
-            case HostStartStatus.Incompatible:
-                ApplyStartResult(result);
-                break;
-        }
     }
 
     private void ApplyStartResult(HostStartResult result)
@@ -584,7 +557,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
             Runs.SetVisible(value.ViewModel==Runs);
             CurrentViewModel = value.ViewModel;
             OnPropertyChanged(nameof(ActivityRetryVisible));
-            if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting);
+            if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting,refreshNotices:true);
             WindowShown(windowShown);
             if (CurrentViewModel is Notices.NoticesViewModel notices) notices.Refresh();
             if (CurrentViewModel == Runs) _=Runs.ApplyPairsAsync(ScopedPairs,_hostUsable && !IsStarting,pairId!=null || scope!=null || !Runs.Reading,pairId,scope,keepRows:pairId==null && scope==null);

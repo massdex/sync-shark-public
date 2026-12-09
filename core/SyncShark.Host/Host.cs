@@ -1,12 +1,11 @@
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Cli.Shared;
-#if WINDOWS
 using SyncShark.Core.Act;
+#if WINDOWS
 using SyncShark.Core.LocalFeed;
 #endif
 using SyncShark.Core.Loop;
 using SyncShark.Core.Store;
-
 namespace SyncShark.Host;
 
 /// <summary>Owns the store, shared providers and feeds, and the cancellable membership of each pair. The platform supplies its
@@ -45,6 +44,16 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
 
     public void Attach(Db? store, string? refusal, string databasePath, string logDirectory, Action stopIntake)
         => (Store, Refusal, database, logs, StopIntake) = (store, refusal, databasePath, logDirectory, stopIntake);
+
+    /// <summary>Opens the existing database in the app data folder, or records why it cannot be opened, then attaches it with that folder's logs.</summary>
+    public async Task AttachAsync(string dataFolder, Action stopIntake, CancellationToken ct)
+    {
+        var path = ResourceNames.DatabasePath(dataFolder);
+        (Db? existing, string? refusal) = (null, null);
+        try { if (File.Exists(path)) existing = await Db.OpenAsync(path, local, ct); }
+        catch (Exception e) when (e is not (NotImplementedException or OperationCanceledException or OutOfMemoryException)) { refusal = e.Message; }
+        Attach(existing, refusal, path, ResourceNames.LogDirectory(dataFolder), stopIntake);
+    }
 
     internal Task<IReadOnlyList<PairDef>> List(CancellationToken ct) => Store?.Pairs.ListAsync(ct) ?? Task.FromResult<IReadOnlyList<PairDef>>([]);
     internal (IRemoteReader Reader, IRemoteWriter Writer) Provider(string account)
@@ -91,7 +100,7 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
         }
         if (!roots.TryGetValue(pair.Id, out var binding)) roots.Add(pair.Id, binding = new(pair, new DiagnosticLog()));
         return binding.Entry = new PairLoop(pair, Store!, feed, local, () => Provider(pair.ConnectionId), Settings, log, Settings.Clock,
-            () => binding.State(SyncRoot.Eligible(pair.Id, SyncRoot.Paths(topology))), binding.SetBound,() => Changed());
+            () => binding.State(SyncRoot.Eligible(pair.Id, SyncRoot.Paths(topology))), binding.SetBound,() => Changed(), () => FixWindowsNames);
     }
     private SyncRoot BindingFor(PairDef pair)
     {
@@ -101,7 +110,7 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
     private async Task Launch(PairDef pair, CancellationToken ct, bool repair = false, bool requested = false)
     {
         if (stopped || members.TryGetValue(pair.Id, out var previous) && !previous.Running.IsCompleted) return;
-        await local.RecycleStagesAsync(pair, ct);
+        await StageSweep.RecycleAsync(local, pair, ct);
         RefreshIcon(pair); // Registered pairs stay visible in Explorer while paused.
         if (pair.Rules.Paused) return;
         if (previous != null) {
@@ -164,7 +173,7 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
         var pair = before.Single(p => p.Id == id);
         if (choice == null && BoundIfAvailable(pair)) return new(SyncShark.Cli.Shared.Api.Removal.NeedsChoice,[OptionKeys.DownloadValue,OptionKeys.NowValue,OptionKeys.CancelValue]);
         await Change(before, pair, true, true, () => Store!.Pairs.RemoveAsync(id, ct), ct, now: choice == OptionKeys.NowValue, requireChoice: choice == null);
-        await local.RecycleStagesAsync(pair, CancellationToken.None);
+        await StageSweep.RecycleAsync(local, pair, CancellationToken.None);
         CancelResume(id);
         lastRepairs.TryRemove(id, out _);
         return new(choice is null ? "removed" : "forgotten");

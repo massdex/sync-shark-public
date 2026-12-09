@@ -27,7 +27,10 @@ internal static class StoreChecks
                     Check.Require((await db.Pairs.ListAsync(default)).All(p => !p.Rules.Paused),"Pause all left a partial update");
                     cmd.CommandText = "DROP TRIGGER reject_pause"; cmd.ExecuteNonQuery();
                 }
-                await db.Pairs.SetPausedAsync([pair.Id,other.Id],true,default); await db.Pairs.SetPausedAsync([pair.Id,other.Id],false,default);
+                await db.Pairs.SetPausedAsync([pair.Id,other.Id],true,default);
+                Check.Require((await db.Pairs.ListAsync(default)).All(p => p.Rules.Paused),"Pause all missed a pair");
+                await db.Pairs.SetPausedAsync([pair.Id,other.Id],false,default);
+                Check.Require((await db.Pairs.ListAsync(default)).All(p => !p.Rules.Paused),"Resume all missed a pair");
                 await db.Pairs.RemoveAsync(other.Id,default);
                 await RetryAmongFresh(db, pair);
                 await Observations(db, pair);
@@ -101,7 +104,7 @@ internal static class StoreChecks
         Check.Require(current.Local == pointer && await o.NextDueAsync(p, default) <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), "Stale receipt overwrote a cloud-only change");
         var pushed = resident with { Cloud = LocalFacts.Unpinned };
         await db.Base.RecordAsync(p, [new(current, RecordKind.Synced, pushed, remote, null, null, 0, Again: true)], default);
-        Check.Require((await o.TakeDueAsync(p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default)).Rows.Single().Local == pushed, "Representation work did not stay due");
+        Check.Require(DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default).Batch.Rows.Single().Local == pushed, "Representation work did not stay due");
         await using (var repair = await o.OpenRepairAsync(p, false, current.Key, default))
         {
             await repair.AddLocalAsync([new("file", pointer)], default);
@@ -185,7 +188,7 @@ internal static class StoreChecks
         foreach (var name in new[] { "a", "b", "c" })
         {
             await Local(db, id, name, file);
-            var batch = await db.Observed.TakeDueAsync(id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default);
+            var batch = DueBatch.Read(db, id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default).Batch;
             Check.Require(batch.Rows.Single().Key == retry.Key, "Fresh work overtook the overdue retry");
         }
         await db.Pairs.RemoveAsync(id, default);
@@ -203,7 +206,7 @@ internal static class StoreChecks
         await Local(db, p, "file", l);
         Check.Require(await o.NextDueAsync(p, default) == null && await o.LocalCursorAsync(p, default) == pos, "An identical fact dirtied a synced row or lost its cursor");
         await Local(db, p, "File", l);
-        Check.Require((await o.TakeDueAsync(p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default)).Rows.Single().LocalName == "File", "Case-only observation lost");
+        Check.Require(DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default).Batch.Rows.Single().LocalName == "File", "Case-only observation lost");
         var stage = Path.GetFileName(StageNames.For(pair));
         await Local(db, p, stage, l);
         await Local(db, p, "excluded/child", l);
@@ -289,20 +292,20 @@ internal static class StoreChecks
         }
         await Record(old, RecordKind.Failed, nameof(TextKey.FailLocalInUse), long.MaxValue);
         await Local(db, p, "old", newer);
-        Check.Require((await o.TakeDueAsync(p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default)).Rows.Any(x => x.Key == old.Key), "Close did not wake an in-use row");
+        Check.Require(DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Rows.Any(x => x.Key == old.Key), "Close did not wake an in-use row");
         var failure = nameof(TextKey.FailLocalUnreadable);
         await Record(old, RecordKind.Failed, failure, 200);
         var notice = await NoticeFor(db, p, old.Path);
         Check.Require(notice?.Error == failure && notice.NextTryMs == 200, "Permanent failure lost its notice or retry deadline");
         await Record(old, RecordKind.Waiting, null, 300);
         Check.Require(await NoticeFor(db, p, old.Path) == null, "Transient retry retained a failure notice");
-        Check.Require(!(await o.TakeDueAsync(p, 299, int.MaxValue, default)).Rows.Any(x => x.Key == old.Key), "Transient retried before its due time");
+        Check.Require(!DueBatch.Read(db, p, 299, int.MaxValue, default).Batch.Rows.Any(x => x.Key == old.Key), "Transient retried before its due time");
         await Local(db, p, "old", null);
         await Local(db, p, "new", l);
         await Local(db, p, "alias", l);
-        Check.Require(!(await o.TakeDueAsync(p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default)).Moves.Any(x => x.From.Key == old.Key), "Ambiguous file identity matched a move");
+        Check.Require(!DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Moves.Any(x => x.From.Key == old.Key), "Ambiguous file identity matched a move");
         await Local(db, p, "alias", null);
-        var move = (await o.TakeDueAsync(p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default)).Moves.Single(x => x.From.Key == old.Key);
+        var move = DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Moves.Single(x => x.From.Key == old.Key);
         await Local(db, p, "new", newer);
         await b.RecordAsync(p, [new(move.From, RecordKind.Synced, l, r, "new", null, 0, move.To)], default);
         var dest = await Row(db, p, "new");
@@ -322,19 +325,19 @@ internal static class StoreChecks
         var tie = nameof(TextKey.InfoTiePcWon);
         await Remote(db, p, path, output);
         await db.Base.RecordAsync(p, [new(read, RecordKind.Synced, local, output, null, tie, 0)], default);
-        async Task<bool> Due() => (await db.Observed.TakeDueAsync(p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default)).Rows.Any(x => x.Key == read.Key);
-        Check.Require(!await Due() && (await NoticeFor(db, p, path))?.Error == tie, "Early winning revision queued another turn or lost the tie notice");
+        bool Due() => DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Rows.Any(x => x.Key == read.Key);
+        Check.Require(!Due() && (await NoticeFor(db, p, path))?.Error == tie, "Early winning revision queued another turn or lost the tie notice");
         read = (await Row(db, p, path))!;
         var edit = output with { Rev = "later" };
         await Remote(db, p, path, edit);
         await db.Base.RecordAsync(p, [new(read, RecordKind.Synced, local, output, null, tie, 0)], default);
-        Check.Require(await Due() && (await Row(db, p, path))?.Remote == edit, "A later revision was settled as an echo");
+        Check.Require(Due() && (await Row(db, p, path))?.Remote == edit, "A later revision was settled as an echo");
         read = (await Row(db, p, path))!;
         var changed = local with { FileId = local.FileId + 1 };
         await Local(db, p, path, changed);
         await db.Base.RecordAsync(p, [new(read, RecordKind.Synced, local, null, null, null, 0)], default);
         var after = await Row(db, p, path);
-        Check.Require(await Due() && after?.Local == changed && after.Remote == null, "A concurrent PC observation hid the completed remote delete");
+        Check.Require(Due() && after?.Local == changed && after.Remote == null, "A concurrent PC observation hid the completed remote delete");
     }
 
     private static async Task<Notice?> NoticeFor(Db db, string p, string path)
@@ -370,8 +373,8 @@ internal static class StoreChecks
         await Local(db, p, "B/private", new(false, 82, 1, 1));
         var child = (await Row(db, p, "B/private"))!;
         // A moved rule's root row is observed on both sides but never decided.
-        Check.Require(child.Local != null && !(await db.Observed.TakeDueAsync(p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default)).Rows.Any(r => r.Key == child.Key), "Moved exclusion must keep its root row out of decisions");
-        var selected = await db.Observed.TakeDueAsync(p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default);
+        Check.Require(child.Local != null && !DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Rows.Any(r => r.Key == child.Key), "Moved exclusion must keep its root row out of decisions");
+        var selected = DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch;
         var match = selected.Moves.Single(m => m.From.Key == source.Key);
         Check.Require(!selected.Scope.HasRuleAtOrUnder(Side.Local, source.Key) && selected.Scope.Excludes("B/private", null, false), "Selected rename used its departed folder rules");
         await db.Pairs.SetRulesAsync(p, rules, default); // Independent coverage of the recorded write.
@@ -385,7 +388,7 @@ internal static class StoreChecks
         await Verify("C");
         await Remote(db, p, "alias-folder", remote);
         var from = PathNames.Key("B");
-        Check.Require(!(await db.Observed.TakeDueAsync(p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default)).Moves.Any(m => m.From.Key == from), "Ambiguous Dropbox move matched");
+        Check.Require(!DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Moves.Any(m => m.From.Key == from), "Ambiguous Dropbox move matched");
     }
 
     private static async Task FolderReplacement(Db db, string p)

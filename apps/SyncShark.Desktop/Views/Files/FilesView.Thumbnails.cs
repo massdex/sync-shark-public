@@ -19,7 +19,11 @@ public partial class FilesView
     private async Task LoadImages(){if(loading!=null || attached?.Visible!=true || !IsLoaded || Model.All)return;using var stop=new CancellationTokenSource();loading=stop;
         try {var size=FileThumbnail.ForView(Model.Grid);var pending=realized.Where(i=>i.IsVisible && i.DataContext is FilesRow r && !r.Item.IsFolder && FileThumbnail.CanRead(r.Name) && (!requested.TryGetValue(i,out var old)||old!=(r,size))).Select(i=>(Image:i,Row:(FilesRow)i.DataContext)).ToArray();
             foreach(var batch in pending.Chunk(FileThumbnail.BatchMaximum)){var current=batch.Where(x=>realized.Contains(x.Image)&&x.Image.DataContext==x.Row).ToArray();if(current.Length==0)continue;foreach(var x in current)requested[x.Image]=(x.Row,size);
-                var values=await Model.Thumbnails(current.Select(x=>x.Row.Path).ToArray(),size,stop.Token);stop.Token.ThrowIfCancellationRequested();foreach(var (entry,image) in current.Zip(values)){if(entry.Image.DataContext!=entry.Row || image.Jpeg==null || !realized.Contains(entry.Image))continue;
-                    using var bytes=new MemoryStream(Convert.FromBase64String(image.Jpeg));var bitmap=new BitmapImage();bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.StreamSource=bytes;bitmap.EndInit();bitmap.Freeze();entry.Image.Source=bitmap;}}
+                var values=await Model.Thumbnails(current.Select(x=>x.Row.Path).ToArray(),size,stop.Token);stop.Token.ThrowIfCancellationRequested();
+                // Each image is matched by the path the host echoes, and one that cannot be decoded keeps its type glyph without stopping the rest.
+                var jpegs=new Dictionary<string,string>(StringComparer.Ordinal);foreach(var value in values)if(value.Jpeg!=null)jpegs[value.Path]=value.Jpeg;
+                foreach(var entry in current){if(entry.Image.DataContext!=entry.Row || !realized.Contains(entry.Image) || !jpegs.TryGetValue(entry.Row.Path,out var jpeg))continue;
+                    try{using var bytes=new MemoryStream(Convert.FromBase64String(jpeg));var bitmap=new BitmapImage();bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.StreamSource=bytes;bitmap.EndInit();bitmap.Freeze();entry.Image.Source=bitmap;}
+                    catch(Exception ex) when(ex is FormatException or NotSupportedException){}}}
         }catch(Exception ex) when(ex is IOException or OperationCanceledException or FormatException or NotSupportedException){}finally{loading=null; if(attached!=null && realized.Any(i=>i.IsVisible && i.DataContext is FilesRow r && !r.Item.IsFolder && FileThumbnail.CanRead(r.Name) && !requested.ContainsKey(i)))QueueImages();}}
 }

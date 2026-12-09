@@ -11,3 +11,4 @@ global using PairDef = SyncShark.Core.Contracts.PairDef;
 global using IgnoreRule = SyncShark.Core.Contracts.IgnoreRule;
 global using IgnoreRuleKind = SyncShark.Core.Contracts.IgnoreRule.KindName;
 global using StatusRead = Massdex.SyncShark.Desktop.Host.Contracts.StatusRead;
+global using SyncShark.Host.Presentation;

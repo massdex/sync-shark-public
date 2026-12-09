@@ -139,7 +139,7 @@ internal sealed class PairStore(Db db) : IPairStore
             var derived = new Queue<Notice>(ignored ? [] : Appeared(c, pair).Where(n => (after == null || string.CompareOrdinal(PathNames.Key(n.Path!), after) > 0)
                 && (reason == null || n.Error == reason) && (find == null || PathNames.Key(n.Path!).Contains(find, StringComparison.Ordinal)))
                 .OrderBy(n => PathNames.Key(n.Path!), StringComparer.Ordinal));
-            var stored = reason == null ? db.Stream(ignored ? SqlKey.IgnoredNotices : SqlKey.Notices, ReadNotice, [("p", pair.Id),("after",after)], ct)
+            var stored = reason == null ? db.Stream(ignored ? SqlKey.IgnoredNotices : SqlKey.Notices, ReadNotice, [("p", pair.Id),("after",after),("search",find)], ct)
                 : db.Stream(SqlKey.NoticeReasonPage, ReadNotice, [("p", pair.Id), ("ignored", ignored), ("reason", reason), ("after", after), ("search", find)], ct);
             await foreach (var notice in stored)
             {
@@ -151,16 +151,18 @@ internal sealed class PairStore(Db db) : IPairStore
             while (derived.TryDequeue(out var rest)) yield return rest;
         }
     }
-    /// <summary>Notices per reason from the reason index, hiding the same rows the listing hides; derived reasons count their rows.</summary>
-    public async Task<IReadOnlyDictionary<string, long>> NoticeCountsAsync(string pairId, bool ignored, CancellationToken ct)
+    /// <summary>Notices per reason from the reason index, hiding the same rows the listing hides and matching search as the listing does;
+    /// derived reasons count their rows.</summary>
+    public async Task<IReadOnlyDictionary<string, long>> NoticeCountsAsync(string pairId, bool ignored, CancellationToken ct, string? search = null)
     {
+        var find = search == null ? null : PathNames.Key(search);
         using var c = db.Connect();
         var pair = c.Rows(SqlKey.OnePair, Pair, ("p", pairId)).Single();
         var scope = Scope(pair);
         var counts = new Dictionary<string, long>(StringComparer.Ordinal);
-        await foreach (var (reason, key) in db.Stream(SqlKey.NoticeCounts, r => (r.GetString(0), r.GetString(1)), [("p", pairId), ("ignored", ignored)], ct))
+        await foreach (var (reason, key) in db.Stream(SqlKey.NoticeCounts, r => (r.GetString(0), r.GetString(1)), [("p", pairId), ("ignored", ignored), ("search", find)], ct))
             if (!scope.HidesKey(Side.Local, key)) counts[reason] = counts.GetValueOrDefault(reason) + 1;
-        if (!ignored) foreach (var n in Appeared(c, pair)) counts[n.Error] = counts.GetValueOrDefault(n.Error) + 1;
+        if (!ignored) foreach (var n in Appeared(c, pair).Where(n => find == null || PathNames.Key(n.Path!).Contains(find, StringComparison.Ordinal))) counts[n.Error] = counts.GetValueOrDefault(n.Error) + 1;
         return counts;
     }
     private static PathScope Scope(PairDef pair) => new(pair, new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType);
@@ -186,6 +188,12 @@ internal sealed class PairStore(Db db) : IPairStore
     {
         using var c = db.Connect();
         return VisibleNotice(c, pairId, path);
+    }
+    // One open per read, not per lookup: opening a connection costs more than a keyed row read, and a rename set looks up several rows per line.
+    public T Lookup<T>(string pairId, Func<Func<string, ItemRow?>, Func<string, ItemRow?>, T> read)
+    {
+        using var c = db.Connect();
+        return read(key => c.Find(pairId, key), path => VisibleNotice(c, pairId, path));
     }
     // Read the current rules and observation in the same transaction as the held-handle effect.
     public Task<bool> WithVisibleNoticeAsync(string pairId, string path, Action<PairDef, ItemRow> action, CancellationToken ct) => db.Write(c =>
@@ -225,5 +233,7 @@ internal sealed class PairStore(Db db) : IPairStore
         BaseStore.ClearBase(c, pairId, key, true);
         return notice == null ? 0 : c.Exec(SqlKey.SetNotice, ("p", pairId), ("k", key), ("note", notice));
     }, ct);
+    /// <summary>Makes every visible names notice of the pair due, so its next decision records it again for the automatic rename.</summary>
+    public Task NameNoticesDueAsync(string pairId, CancellationToken ct) => db.Write(c => c.Exec(SqlKey.NameNoticesDue, ("p", pairId), ("reason", nameof(TextKey.FailNameForbidden))), ct);
     public Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true, string? notice = null) => db.Write(c => c.Exec(SqlKey.Ignore, ("p", pairId), ("k", PathNames.Key(path)), ("hidden", hidden), ("notice", notice), ("wasIgnored", !hidden)) > 0, ct);
 }

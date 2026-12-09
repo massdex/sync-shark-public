@@ -113,7 +113,7 @@ public class ReleasedWorkspaceTests
         Assert.Equal("Watching", home.PairState);
         home.Pause.Execute(null);
         Assert.Equal("Paused", home.PairState);
-        var paused = new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayPairItem(home.Selected!);
+        var paused = new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayPairItem(home.Selected!, home.State);
         Assert.Equal("Paused", paused.StateText);
         Assert.Equal("Not available yet", paused.WaitingText);
         home.Resume.Execute(null);
@@ -186,6 +186,15 @@ public class ReleasedWorkspaceTests
     }
 
     [Fact]
+    public async Task Home_notice_rows_are_read_again_when_the_pair_notice_count_changes()
+    {
+        var host = new ReleasedCommandHost(new[] { pair });
+        var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host, _ => {}, _ => {}, _ => {});
+        host.Items(pair.Definition.Id).Add(TestHost.Notice("visible", "a", null)); home.Refresh(); await home.Notices.Load;
+        Assert.Equal("a", Assert.IsType<NoticeRow>(Assert.Single(home.Notices.ActivityRows)).Target.Item.Path);
+    }
+
+    [Fact]
     public async Task Home_refresh_counts_visible_notices_and_notifies_without_changing_selection()
     {
         var host = new ReleasedCommandHost(new[] { pair });
@@ -254,8 +263,7 @@ public class ReleasedWorkspaceTests
         host.Items(pair.Definition.Id).Add(TestHost.Notice("versioned","file","opaque")); notices.Row = host.Items(pair.Definition.Id)[1].Item; dialogs.ConfirmResult = false;
         var before = host.Sends; notices.Delete.Execute(null); Assert.Equal(before,host.Sends); Assert.Equal(2,host.Items(pair.Definition.Id).Count);
         notices.Ignore.Execute(null); notices.Ignored = true; await notices.Load;
-        notices.ToggleGroup.Execute(Assert.IsType<NoticeGroup>(Assert.Single(notices.ActivityRows))); await notices.Load;
-        notices.Row = Assert.IsType<NoticeRow>(notices.ActivityRows[1]).Target.Item; Assert.False(notices.Delete.CanExecute(null));
+        notices.Row = Assert.IsType<NoticeRow>(Assert.Single(notices.ActivityRows)).Target.Item; Assert.False(notices.Delete.CanExecute(null));
         notices.Restore.Execute(null); notices.Ignored=false; await notices.Load; Assert.Equal(2,notices.Rows.Count());
     }
     [Fact]

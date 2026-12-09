@@ -15,7 +15,7 @@ public partial class App : Application
     private ThemeService? _themeService;
     private TrayController? _trayController;
     private ShellViewModel? _shell;
-    // Bounded by its only writer: SingleInstance serves one pipe client at a time and acknowledges after enqueueing.
+    // SingleInstance serves launches concurrently and acknowledges each after enqueueing; its open-request shortcut states why this is unbounded.
     private readonly System.Threading.Channels.Channel<ExplorerRequest?> requests = System.Threading.Channels.Channel.CreateUnbounded<ExplorerRequest?>();
     private MainWindow? _mainWindow;
     private bool _isQuitting;
@@ -55,7 +55,7 @@ public partial class App : Application
         }
         else
         {
-            var live = new LiveHost();
+            var live = new LiveHost { FixWindowsNames = () => _themeService.FixWindowsNames };
             _shell = new ShellViewModel(live, dispatcher, dialogs, new WpfExternalActions(), live, _themeService);
         }
         _mainWindow = new MainWindow { DataContext = _shell };

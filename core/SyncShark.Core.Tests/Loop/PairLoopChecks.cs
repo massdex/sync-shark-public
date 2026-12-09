@@ -51,9 +51,9 @@ internal static class PairLoopChecks
         await db.Observed.ApplyRemoteAsync(pair.Id, [new("item", remote)], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
         var reader = new Reader(cloud);
         var actor = new SyncShark.Core.Act.Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,new LocalWrites(),reader,cloud,SettingsParser.Load(),log,TimeProvider.System,()=>throw new InvalidOperationException());
-        var before=(await db.Observed.TakeDueAsync(pair.Id,long.MaxValue,1,default)).Rows.Single();
+        var before=DueBatch.Read(db, pair.Id,long.MaxValue,1,default).Batch.Rows.Single();
         await actor.RunAsync([new(Op.Download,before)],true,default);
-        var gap=(await db.Observed.TakeDueAsync(pair.Id,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),1,default)).Rows.Single();
+        var gap=DueBatch.Read(db, pair.Id,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),1,default).Batch.Rows.Single();
         Check.Require(gap.Local==null && gap.Base!=null && gap.Remote==remote,"Missing intermediate absence");
         var decision=SyncShark.Core.Decide.Decider.For(new(gap,null,DateTimeOffset.UtcNow,null,false,null,reader.Clock,SettingsParser.Load().CaseRenameSuffix));
         Check.Require(decision.Op==Op.DeleteRemote && await actor.RunAsync([decision],false,default) && await db.Observed.NextDueAsync(pair.Id,default) <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() && cloud.Snapshot(pair.RemoteRoot).Entries.Single().Facts==remote,"A held delete changed the revision or scheduled a retry");
@@ -360,7 +360,7 @@ internal static class PairLoopChecks
 
     // A platform without a change journal: walks every start, keeps the changes it sees from the walk's start position in memory
     // and records them when attached; changes seen after that wait until the next attachment (a backlog). Its first walk fails.
-    private sealed class JournalFree(VolumeFeed walker, IObservedStore store, Action<string?> afterWalk) : ILocalObserver
+    internal sealed class JournalFree(VolumeFeed walker, IObservedStore store, Action<string?> afterWalk, Action? beforeFault = null) : ILocalObserver
     {
         private readonly List<(ulong At, string Path, string Full)> kept = [];
         private ulong at; internal int Walks;
@@ -381,7 +381,7 @@ internal static class PairLoopChecks
         public Task RunAsync(CancellationToken ct) => Task.CompletedTask;
         public async IAsyncEnumerable<WalkBatch> WalkAsync(PairDef pair, PathScope scope, string? rangeKey, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null)
         {
-            if (Interlocked.Increment(ref Walks) == 1) throw new IOException("first walk fails");
+            if (Interlocked.Increment(ref Walks) == 1) { beforeFault?.Invoke(); throw new IOException("first walk fails"); }
             await foreach (var batch in walker.WalkAsync(pair, scope, rangeKey, ct, owned, reconcile)) yield return batch;
             afterWalk(rangeKey);
         }

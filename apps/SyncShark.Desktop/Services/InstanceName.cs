@@ -5,7 +5,8 @@ namespace Massdex.SyncShark.Desktop.Services;
 /// <summary>Builds the mutex and pipe names for one user, not merely one terminal session (R13).</summary>
 public static class InstanceName
 {
-    private const string Product = "SyncSharkDesktop";
+    /// <summary>The Desktop product name in per-user names and its local app-data folder.</summary>
+    internal const string Product = "SyncSharkDesktop";
 
     /// <summary>The global mutex and pipe names for the current Windows user.</summary>
     public static (string Mutex, string Pipe) ForCurrentUser()

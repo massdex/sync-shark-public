@@ -1,3 +1,4 @@
+using FirstRunPolicy = SyncShark.Core.Contracts.FirstRunPolicy;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
@@ -18,7 +19,7 @@ public sealed class DuplicatePairDraftTests
         var draft = pairs.Selected!.Definition; Assert.Empty(draft.Id);
         Assert.Equal(source.Definition.Name, pairs.NameDraft); Assert.Equal(source.Definition.LocalRoot, draft.LocalRoot);
         Assert.Equal(source.Definition.RemoteRoot, draft.RemoteRoot); Assert.Equal(source.Definition.ConnectionId, pairs.Account);
-        Assert.Equal(FirstSyncRule.NewestWins, pairs.EditorChoices.Differs.Rule); Assert.Equal(FolderStateChange.Respect,pairs.EditorChoices.OneSide.Value);
+        Assert.Equal(FirstRunPolicy.NewestWins, pairs.EditorChoices.Differs.Rule); Assert.Equal(FolderStateChange.Respect,pairs.EditorChoices.OneSide.Value);
         Assert.Equal(source.Definition, Assert.Single(host.Pairs).Definition);
     }
 

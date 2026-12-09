@@ -22,7 +22,7 @@ public sealed class Repair
     {
         var scan = new Repair();
         var range = rangeKey ?? "";
-        int marked = 0;
+        int dirtied = 0;
         bool local = false, remote = false;
         var merge = new Stopwatch();
         log.Line(LogLine.Of("Stage", nameof(TextKey.StageRepair), range, requested ? LogLine.Requested : LogLine.Automatic, LogLine.InProgressOutcome));
@@ -42,20 +42,20 @@ public sealed class Repair
             if (owned && local) local = CloudFiles.Binding(pair.LocalRoot, pair.Id) == true;
 #endif
             if(slot!=null) lock(slot) slot.Phase=new(PairActivityKind.Compare,ItemCount:scan.localRows+scan.remoteRows);
-            merge.Start(); marked = await session.MergeAsync(local, remote, ct); merge.Stop();
-            return new(local, remote, marked, scan.start, scan.cursor);
+            merge.Start(); dirtied = await session.MergeAsync(local, remote, ct); merge.Stop();
+            return new(local, remote, dirtied, scan.start, scan.cursor);
         }
         catch { local = remote = false; throw; }
         finally
         {
             if(slot!=null) lock(slot) slot.RepairFolder=null;
-            scan.LogEnd(log,range,marked,local,remote,merge);
+            scan.LogEnd(log,range,dirtied,local,remote,merge);
         }
     }
 
-    private void LogEnd(ILog log,string range,int marked,bool local,bool remote,Stopwatch merge) {
+    private void LogEnd(ILog log,string range,int dirtied,bool local,bool remote,Stopwatch merge) {
         log.Line(LogLine.Of("Stage", nameof(TextKey.StageRepair), range, Text.Get(TextKey.RepairStageDetail,
-                (TextArg.Count, marked.ToString(InvariantCulture)),
+                (TextArg.Count, dirtied.ToString(InvariantCulture)),
                 (TextArg.Local, (local ? 1 : 0).ToString(InvariantCulture)),
                 (TextArg.Dropbox, (remote ? 1 : 0).ToString(InvariantCulture)),
                 (TextArg.Started, walk.ElapsedMilliseconds.ToString(InvariantCulture)),

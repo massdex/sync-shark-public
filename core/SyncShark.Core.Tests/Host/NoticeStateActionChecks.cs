@@ -87,7 +87,7 @@ internal static class NoticeStateActionChecks
     {
         await db.Observed.ApplyRemoteAsync(pair.Id, [.. rows.Where(r => !r.Local).Select(r => new RemoteSeen(r.Path, new(false, "id:" + r.Path, "rev", "hash", 1, 1)))], null, default);
         await db.Observed.ApplyLocalAsync(pair.Id, [.. rows.Where(r => r.Local).Select((r, i) => new LocalSeen(r.Path, new(false, i + 1, 1, 1)))], null, default);
-        var due = (await db.Observed.TakeDueAsync(pair.Id, long.MaxValue - 1, 100, default)).Rows.Where(row => rows.Any(r => r.Path == row.Path));
+        var due = DueBatch.Read(db, pair.Id, long.MaxValue - 1, 100, default).Batch.Rows.Where(row => rows.Any(r => r.Path == row.Path));
         await db.Base.RecordAsync(pair.Id, [.. due.Select(row => new Recorded(row, RecordKind.Failed, row.Local, row.Remote, null, rows.Single(r => r.Path == row.Path).Note, long.MaxValue))], default);
     }
 }

@@ -15,6 +15,7 @@ public sealed class WpfDialogService : IDialogService
     /// <summary>Shows a confirmation with Cancel as the safe default.</summary>
     public bool? Choose(ConfirmRequest request) => ConfirmWindow.Ask(request);
     public bool ConfirmFolders(FolderSave form) => new FolderSaveWindow { Owner=Application.Current?.MainWindow, DataContext=form }.ShowDialog()==true;
+    public bool ConfirmRename(Massdex.SyncShark.Desktop.ViewModels.Notices.RenameForm form) => new Views.Notices.RenameWindow { Owner=Application.Current?.MainWindow, DataContext=form }.ShowDialog()==true;
     public bool Confirm(ConfirmRequest request) => Choose(request) == true;
 
     /// <summary>Asks whether to save the current draft, discard it, or cancel leaving the editor.</summary>

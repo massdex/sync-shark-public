@@ -5,6 +5,11 @@ if (-not $Root) { $Root = Join-Path ([IO.Path]::GetTempPath()) ('setup-mutants-'
 $mutants = @(
     @('downgrade', 'setup.ps1', 'Assert-SetupUpgrade $version $previousTarget', '$null = $version', 'Direct downgrade was accepted.'),
     @('payload-proof', 'setup.ps1', 'if ($item.Identity -cne $entry.Identity -or (-not $entry.Directory -and $item.Hash() -cne $entry.Hash)) {', 'if ($false) {', 'Changed payload was admitted for publication.'),
+    @('owned-members', 'setup.ps1', 'Remove-SetupPredecessor $retired.Path }', '[IO.Directory]::Delete($retired.Path,$true) }', 'Upgrade lost a file setup never installed.'),
+    @('uninstaller-unproved', 'setup.ps1', 'if ($source -and -not $unproved -and', 'if ($source -and', 'Upgrade deleted the uninstaller of an unproved predecessor.'),
+    @('missing-member', 'setup.ps1', '{ $unproved = $true; continue }', '{ continue }', 'Upgrade deleted the uninstaller despite a missing listed file.'),
+    @('best-effort-cleanup', 'setup.ps1', '    } catch { Write-Warning $_.Exception.Message }', '    } catch { throw }', 'Cleanup failure stopped registration or restart.'),
+    @('changed-member', 'setup.ps1', 'if ($file.Hash() -ceq $member.Hash) {', 'if ($true) {', 'Upgrade deleted a changed predecessor member.'),
     @('publication-proof', 'setup.ps1', '$published = Open-SetupTree $destination $expected', '$published = $null', 'Changed payload was published.'),
     @('invoker', 'setup.manifest', 'asInvoker', 'requireAdministrator', 'Setup elevation contract changed.'),
     @('process-policy', 'SyncSharkSetup.cs', '-ExecutionPolicy Bypass', '-ExecutionPolicy RemoteSigned', 'Setup lost process-scoped policy.'),

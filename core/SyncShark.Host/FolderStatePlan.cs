@@ -31,14 +31,14 @@ internal sealed class FolderStatePlan(PairDef pair, Func<string, ItemRow?> find,
         return new(path, target, synced, differs, oneSide, change.Notice, change.Outcome);
     }
 
-    /// <summary>The per-action first-sync choices; app default when omitted. Newest wins has no winning side for Match exactly.</summary>
+    /// <summary>The per-action first-sync choices; app default when omitted; a pair FirstSyncRange.Refusal names is refused.</summary>
     internal static (FirstRunPolicy, OneSidePolicy) Choices(string? differs, string? oneSide, EngineSettings settings)
     {
         var a = differs switch { null => settings.DefaultFirstRunPolicy, OptionKeys.NewestValue => FirstRunPolicy.NewestWins,
             OptionKeys.PcValue => FirstRunPolicy.LocalWins, OptionKeys.DropboxValue => FirstRunPolicy.DropboxWins, _ => throw new ArgumentException(nameof(differs)) };
         var b = oneSide switch { null => settings.DefaultOneSidePolicy, FolderStateChange.Keep => OneSidePolicy.KeepEverything,
             FolderStateChange.Respect => OneSidePolicy.RespectDeletes, FolderStateChange.Match => OneSidePolicy.MatchExactly, _ => throw new ArgumentException(nameof(oneSide)) };
-        if (a == FirstRunPolicy.NewestWins && b == OneSidePolicy.MatchExactly) throw new ArgumentException(nameof(oneSide));
+        if (FirstSyncRange.Refusal(a, b) is {} refused) throw new ArgumentException(refused);
         return (a, b);
     }
 

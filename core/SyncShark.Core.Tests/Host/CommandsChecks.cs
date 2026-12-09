@@ -36,7 +36,7 @@ internal static class CommandsChecks
         await f.Call(0, "ignores", "set", "--pair", id, "--rules", "none");
         var facts = new LocalFacts(false, 1, 1, 1);
         await db.Observed.ApplyLocalAsync(id, [new("blocked", facts)], null, default);
-        var row = (await db.Observed.TakeDueAsync(id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default)).Rows.Single();
+        var row = DueBatch.Read(db, id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default).Batch.Rows.Single();
         await db.Base.RecordAsync(id, [new(row, RecordKind.Failed, facts, null, null, nameof(TextKey.FailLocalInUse) + "\tEditor", long.MaxValue)], default);
         var notice = await f.Call(0, "notices", "--pair", id);
         Check.Require(notice.Contains("blocked") && notice.Contains("Editor"), "Notice omitted its path or holder");
@@ -44,7 +44,7 @@ internal static class CommandsChecks
         Check.Require(!(await f.Call(0, "notices", "--pair", id)).Contains("blocked"), "Ignore did not hide notice");
         await db.Pairs.SetPairErrorAsync(id, nameof(TextKey.FailRootChanged), default);
         await f.Call(0, "retry", "--pair", id, "--rel", "blocked");
-        Check.Require((await db.Observed.TakeDueAsync(id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default)).Rows.Single().Key == row.Key && (await db.Pairs.ListAsync(default)).Single().LastError == nameof(TextKey.FailRootChanged), "Retry did not make row due, or admitted a root");
+        Check.Require(DueBatch.Read(db, id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default).Batch.Rows.Single().Key == row.Key && (await db.Pairs.ListAsync(default)).Single().LastError == nameof(TextKey.FailRootChanged), "Retry did not make row due, or admitted a root");
         await f.Call(2, "retry", "--pair", id, "--rel", "absent");
         await f.Call(2, "ignore", "--pair", id, "--rel", "absent");
         await db.Pairs.SetRulesAsync(id, db.Pairs.Find(id)!.Rules with { FirstSyncs = [] }, default); // The failed row would keep the first sync pending.

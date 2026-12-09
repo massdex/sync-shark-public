@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows.Data;
+using Massdex.SyncShark.Desktop.ViewModels.Notices;
 using Massdex.SyncShark.Desktop.ViewModels.Runs;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Host.Contracts;
@@ -26,9 +27,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     private string? _lastOutcome;
     private bool _isStarting;
     private bool _canAct;
-    private bool _isWorking;
     private bool _hostUsable;
-    private TrayPairItem? _currentPair;
     private string? activityRun;
 
     /// <summary>Creates the tray view model with the callbacks its menu uses.</summary>
@@ -37,6 +36,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     {
         HasFixtureData=fixture;
         feedReads = new(dispatcher);
+        NoticeActions = released == null ? null : new NoticesViewModel(released, new WpfDialogService());
         openPairById = openPair;
         ToggleNotices = Command(() => { ShowingNotices = !ShowingNotices; RefreshFeed(); });
         Choices = new(() => { OnPropertyChanged(nameof(FilterActive)); ApplyFilter(); });
@@ -51,9 +51,8 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         _dispatcher = dispatcher;
         _released = released;
         Pairs = [];
-        NeedsAttention = [];
-        CurrentNotices = new ListCollectionView(Pairs);
-        CurrentNotices.Filter = value => value is TrayPairItem pair && pair.OpenNoticeCount != 0 && Matches(pair.PairId,pair.Name);
+        CurrentNotices = CollectionViewSource.GetDefaultView(notices);
+        CurrentNotices.Filter = value => value is NoticeRow row && Matches(row.Target.PairId,row.PairName,row.Target.Item.Path,row.Target.Item.Text);
         PauseResumeCommand = Bind(PauseResume, _ => CanAct);
         SyncAllCommand = Command(async () => { if (resolveDraft==null || await resolveDraft()) LastOutcome = await SyncAllCoordinator.RepairSyncingPairs(_released!); }, () => CanAct);
         OpenSyncSharkCommand = Command(openMain);
@@ -68,6 +67,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     private readonly Action<string> openPairById;
     private readonly FreshnessGate feedReads;
     private readonly ObservableCollection<RunLineRowViewModel> history = [];
+    private readonly ObservableCollection<NoticeRow> notices = [];
     private bool reading;
     public bool Reading { get => reading; private set => SetProperty(ref reading,value); }
     private bool feedOpen, showingNotices;
@@ -76,6 +76,8 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     private string? feedError;
     public ICollectionView Activity { get; }
     public ICollectionView CurrentNotices { get; }
+    /// <summary>The actions of the shown notice rows, which hold each pair's first page only.</summary>
+    public NoticesViewModel? NoticeActions { get; }
     public AsyncRelayCommand ToggleNotices { get; }
     public AsyncRelayCommand ClearFilters { get; }
     public AsyncRelayCommand RetryFeed { get; }
@@ -106,11 +108,30 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     {
         var generation = feedReads.Advance();
         if (_host is LiveHost live) live.Follow(live.Activity,null);
-        appendLine=null;history.Clear(); FeedError = null;
+        appendLine=null;history.Clear(); notices.Clear(); FeedError = null;
         Reading=false;
         if (!feedOpen || IsUpdating) return;
-        if (!_hostUsable || !ShowingNotices && _host == null) FeedError = DesktopText.Get("Unavailable");
-        else if (!ShowingNotices) { Reading=true; _ = ReadFeed(generation); }
+        if (!_hostUsable || (ShowingNotices ? _released == null : _host == null)) FeedError = DesktopText.Get("Unavailable");
+        else { Reading=true; _ = ShowingNotices ? ReadNotices(generation) : ReadFeed(generation); }
+    }
+
+    // Each pair's first page of notices only; its row link opens that pair's Notices page in Desktop for the rest.
+    private async Task ReadNotices(long generation)
+    {
+        try
+        {
+            foreach (var pair in Pairs.ToArray())
+            {
+                var reply = await _released!.Call(HostMethods.For<ItemList>(),new ItemList(pair.PairId,ItemList.Notices));
+                if (!feedReads.IsCurrent(generation)) return;
+                if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} page) { FeedError = reply.ShownReason() ?? reply.Status; continue; }
+                var open = Command(() => PairNoticesPage?.ExecuteAsync(pair) ?? Task.CompletedTask);
+                // The flyout hides when a dialog opens, so its rows offer only the one-click actions; the rest are on the Notices page.
+                foreach (var item in page.Items) notices.Add(new(new(pair.PairId,pair.Name,item with { Actions = [.. item.Actions?.Where(a => a is "retry" or "ignore") ?? []] },false),open,NoticeActions));
+            }
+        }
+        catch (Exception e) { if (feedReads.IsCurrent(generation)) FeedError = e.Message; }
+        finally { if(feedReads.IsCurrent(generation)) Reading=false; }
     }
 
     private async Task ReadFeed(long generation)
@@ -124,12 +145,12 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
                 do
                 {
                     if (!feedReads.IsCurrent(generation)) return;
-                    var reply = await _host!.ListLogsAsync(new(pair.PairId,after),CancellationToken.None);
+                    var reply = await _host!.ListLogsAsync(new(pair.PairId,after,PeriodStart.ToUniversalTime()),CancellationToken.None);
                     if (!feedReads.IsCurrent(generation)) return;
-                    if (!reply.IsOk()) { FeedError = reply.Reason ?? reply.Status; break; }
+                    if (!reply.IsOk()) { FeedError = reply.ShownReason() ?? reply.Status; break; }
                     if (HostOutcomeText.Data<Page<RunInfo>>(reply) is {} logs)
                     {
-                        foreach (var log in logs.Items)
+                        foreach (var log in logs.Items.Where(l => l.PreviousUtc == null)) // the newest log before the period holds nothing to show
                         {
                             if (!feedReads.IsCurrent(generation)) return;
                             var projection=new ActivityHistory(new(pair.PairId,pair.Name,HasFixtureData),log.Current,Choices);
@@ -142,8 +163,8 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
                                 if(history.Count>RunsViewModel.DisplayLimit) history.RemoveAt(RunsViewModel.DisplayLimit);
                             }
                             if(log.Log==activityRun) appendLine=Accept;
-                            await feedReads.ReadHistoryAsync(_host!,generation,new(pair.PairId,log.Log,ShowFiles:true),(result,lines) => {
-                                if (!result.IsOk()) FeedError = result.Reason ?? result.Status;
+                            await feedReads.ReadHistoryAsync(_host!,generation,new(pair.PairId,log.Log,ShowFiles:true,Since:PeriodStart.ToUniversalTime(),RunWindow:Show!="FileChanges"),(result,lines) => {
+                                if (!result.IsOk()) FeedError = result.ShownReason() ?? result.Status;
                                 foreach (var line in lines) Accept(line);
                                 if (_host is LiveHost live && log.Log==activityRun && result.IsOk() && HostOutcomeText.Data<LinePage>(result) is {Next:null} end) {
                                     live.Activity.Select(log.Log,end.Position,lines.LastOrDefault()?.Sequence ?? 0);
@@ -166,9 +187,6 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
 
     /// <summary>The pairs as the host last reported them.</summary>
     public ObservableCollection<TrayPairItem> Pairs { get; }
-
-    /// <summary>The pairs with open notices, for the Needs Attention tab.</summary>
-    public ObservableCollection<TrayPairItem> NeedsAttention { get; }
 
     /// <summary>The one tray state.</summary>
     public TrayState State
@@ -254,27 +272,6 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     /// <summary>Why the changing actions are disabled, or null when they are enabled.</summary>
     public string? DisabledReason => CanAct ? null : DesktopText.Get("DisabledReason");
 
-    /// <summary>Whether work is running now, for the flyout's indeterminate bar.</summary>
-    public bool IsWorking
-    {
-        get => _isWorking;
-        private set => SetProperty(ref _isWorking, value);
-    }
-
-    /// <summary>The pair the flyout links to.</summary>
-    public TrayPairItem? CurrentPair
-    {
-        get => _currentPair;
-        private set => SetProperty(ref _currentPair,value);
-    }
-
-    /// <summary>The flyout's header status sentence.</summary>
-    public string StatusDescription => DesktopText.Get(State switch
-    {
-        TrayState.Updating => "UpdateInProgress", TrayState.NeedsAttention => "AttentionHint", TrayState.Paused => "PausedHint", TrayState.Off => "OffHint",
-        TrayState.Working => "WorkingHint", TrayState.Starting => "StartingHint", TrayState.Watching => "WatchingHint", _ => "UnavailableHint"
-    });
-
     /// <summary>Opens the Connections workspace when it is available.</summary>
     public AsyncRelayCommand? ConnectionsPage { get; internal set; }
     /// <summary>Opens the Settings workspace when it is available.</summary>
@@ -331,14 +328,8 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         {
             foreach (var pair in scoped)
             {
-                Pairs.Add(new TrayPairItem(pair));
+                Pairs.Add(new TrayPairItem(pair, TrayStateMapper.Map(status, starting, [pair])));
             }
-        }
-
-        NeedsAttention.Clear();
-        foreach (var pair in Pairs.Where(pair => pair.HasNotices))
-        {
-            NeedsAttention.Add(pair);
         }
 
         var options = Pairs.Select(p => new PairOption(p.PairId,p.Name,HasFixtureData)).Prepend(new("",DesktopText.Get("TrayAllPairs"),false)).ToArray();
@@ -350,7 +341,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(SelectedPair)); OnPropertyChanged(nameof(FilterActive)); refresh = true;
         }
         var oldCount=NoticeCount;
-        NoticeCount = hostUsable && status.Reply.IsOk() ? TrayStateMapper.NoticeCount(scoped) : null;
+        NoticeCount = hostUsable && status.Reply.IsOk() ? PairStateMapper.NoticeCount(scoped) : null;
         if (!BellVisible) ShowingNotices = false;
         OnPropertyChanged(nameof(NoticeCount)); OnPropertyChanged(nameof(BellVisible));
         GlobalPaused = TrayStateMapper.EveryPairPaused(status);
@@ -358,14 +349,9 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         refresh |= (state == TrayState.Updating) != (State == TrayState.Updating);
         ApplyState(!hostUsable && state == TrayState.Watching ? TrayState.Unreachable : state, status.Pairs);
         if (feedOpen && (refresh || oldCount != NoticeCount && (ShowingNotices || !BellVisible))) RefreshFeed();
-        IsWorking = state == TrayState.Working;
-        CurrentPair = Pairs.FirstOrDefault(pair => pair.Status.Running && pair.Status.Phase is not (null or "Idle"))
-            ?? Pairs.FirstOrDefault(pair => pair.HasNotices)
-            ?? Pairs.FirstOrDefault();
         OnPropertyChanged(nameof(GlobalPaused));
         OnPropertyChanged(nameof(PauseResumeText));
         OnPropertyChanged(nameof(PauseResumeGlyph));
-        OnPropertyChanged(nameof(HasFixtureData));
         UpdateCanAct();
         RaiseCommandStates();
     }
@@ -383,7 +369,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
 
     private async Task PauseResume(object? duration)
     {
-        var reply = await _released!.Call("pair.setPaused",new SetPaused(!GlobalPaused, ResumeAt: GlobalPaused ? null : Home.HomeViewModel.ResumeAt(duration)));
+        var reply = await _released!.Call("pair.setPaused",new SetPaused(!GlobalPaused, ResumeAt: GlobalPaused ? null : PauseChoice.ResumeAt(duration)));
         RecordOutcome(HostOutcomeText.Display(reply));
     }
 
@@ -405,17 +391,16 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     private void ApplyState(TrayState state, IReadOnlyList<PairInfo>? pairs = null)
     {
         State = state;
-        var text = TrayStateMapper.StateText(state);
+        var text = PairStateMapper.StateText(state);
         StateText = text;
         Tooltip = DesktopText.Format("SyncSharkTrayFormat", TooltipText(state, text, pairs));
-        OnPropertyChanged(nameof(StatusDescription));
     }
 
     private static string TooltipText(TrayState state, string fallback, IReadOnlyList<PairInfo>? pairs)
     {
         if (state is not (TrayState.Working or TrayState.Waiting)) return fallback;
-        var pair = pairs?.FirstOrDefault(p => p.Running && p.Activity is {} a && TrayStateMapper.ActivityState(a.Kind) == state);
-        return pair?.Activity is {} activity ? Home.HomeActivityCard.From(activity, pair, DateTimeOffset.Now).Headline
+        var pair = pairs?.FirstOrDefault(p => p.Running && p.Activity is {} a && PairStateMapper.ActivityState(a.Kind) == state);
+        return pair?.Activity is {} activity ? HomeActivityCard.From(activity, pair, DateTimeOffset.Now, DesktopText.Get("ThisPc")).Headline
             : state == TrayState.Working ? DesktopText.Get("HomeLiveUnavailable") : fallback;
     }
 

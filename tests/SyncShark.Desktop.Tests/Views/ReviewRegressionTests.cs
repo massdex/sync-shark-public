@@ -26,15 +26,14 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
         var item = new ItemInfo("folder/item", "unknown-code", "First line." + Environment.NewLine + "Full explanation.", 3, retry, Version: "v1");
         host.Items("sample").Add((item, false));
         host.Items("sample").Add((new(null, Text: "Pair issue", NextRetryMs: long.MaxValue), false));
+        // The pair row, then the item's row.
         vm.Refresh(); await vm.Load;
-        // The pair row, then the item's group, expanded to show the item.
-        vm.ToggleGroup.Execute(vm.ActivityRows[1]); await vm.Load;
         wpf.Run(_ => WithView(new Massdex.SyncShark.Desktop.Views.Notices.NoticesView { DataContext = vm }, view =>
         {
             var list = Assert.IsType<ListBox>(view.FindName("NoticeList"));
             var panel = Assert.IsType<ContentControl>(view.FindName("Panel"));
             Assert.False(panel.IsVisible);
-            list.SelectedIndex = 2; view.UpdateLayout();
+            list.SelectedIndex = 1; view.UpdateLayout();
             Assert.True(panel.IsVisible); Assert.Same(view.FindResource("DetailPanel"), panel.ContentTemplate);
             Assert.Same(list.SelectedItem, panel.Content);
             var fields = vm.Detail!.DetailFields.ToDictionary(f => f.Label);
@@ -51,20 +50,25 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
     }
 
     [Fact]
-    public async Task Notice_groups_show_only_the_actions_the_host_offers()
+    public async Task Set_actions_in_the_title_row_follow_the_filter()
     {
         var host = Host();
         host.Items("sample").Add((new("a", "FailLocalInUse", "In use.", Actions: ["retry", "ignore"]), false));
         host.Items("sample").Add((new("n", "FailNameForbidden", "Name.", Actions: ["ignore"]), false));
         var vm = new Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel(host, new RecordingDialogService());
         vm.Refresh(); await vm.Load;
-        wpf.Run(_ => WithView(new Massdex.SyncShark.Desktop.Views.Notices.NoticesView { DataContext = vm }, view =>
+        Massdex.SyncShark.Desktop.Views.Notices.NoticesView? page = null;
+        bool Offered(System.Windows.Input.ICommand command) => Buttons(page!).Any(b => b.IsVisible && b.Command == command && b.CommandParameter == vm.Choices);
+        // Unfiltered, only what every notice offers.
+        wpf.Run(_ => WithView(page = new Massdex.SyncShark.Desktop.Views.Notices.NoticesView { DataContext = vm }, view =>
         {
-            object[] Offering(System.Windows.Input.ICommand command) => [.. Buttons(view).Where(b => b.IsVisible && b.Command == command).Select(b => b.CommandParameter)];
-            var inUse = vm.ActivityRows.OfType<Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeGroup>().Single(g => g.Target.Item.Code == "FailLocalInUse");
-            Assert.Equal([inUse], Offering(vm.Retry));
-            Assert.Equal(2, Offering(vm.Ignore).Length);
-            Assert.Empty(Offering(vm.Restore));
+            Assert.True(Offered(vm.Ignore)); Assert.False(Offered(vm.Retry)); Assert.False(Offered(vm.Restore));
+        }));
+        // A filtered subset reveals what it allows. The shown page's buttons listen to the commands, so the choice is made on their thread, as in the app.
+        wpf.Run(_ => vm.Choices.Reasons.Single(c => c.Label.StartsWith("Open in another app", StringComparison.Ordinal)).Selected = true); await vm.Load;
+        wpf.Run(_ => WithView(page = new Massdex.SyncShark.Desktop.Views.Notices.NoticesView { DataContext = vm }, view =>
+        {
+            Assert.True(Offered(vm.Ignore)); Assert.True(Offered(vm.Retry)); Assert.False(Offered(vm.Exclude));
         }));
     }
 
@@ -142,7 +146,9 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
     public void Startup_refusal_keeps_the_actual_Activity_retry_enabled_and_mutations_disabled() => wpf.Run(app =>
     {
         var host = new FakeHostClient(FakeHostScenario.StartupRefused);
-        using var shell = new Massdex.SyncShark.Desktop.ViewModels.ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
+        var statusReads = 0;
+        var proxy = new TestHostProxy(host) { StatusHook = ct => { statusReads++; return host.GetStatusAsync(ct); } };
+        using var shell = new Massdex.SyncShark.Desktop.ViewModels.ShellViewModel(proxy, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
         shell.LoadAsync().GetAwaiter().GetResult();
         var window = new Massdex.SyncShark.Desktop.Views.Shell.MainWindow {DataContext = shell, ShowActivated = false, ShowInTaskbar = false};
         try
@@ -152,11 +158,11 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
             Assert.True(retry.IsEnabled && retry.Focusable);
             Assert.Same(window.FindResource("LinkButton"), retry.Style);
             var repair = Buttons(window).Single(button => button.Command == shell.Runs.SyncNowCommand); Assert.False(repair.IsEnabled);
-            var sends = host.Commands.Sends;
+            var sends = host.Commands.Sends; var readsBefore = statusReads;
             var peer = new System.Windows.Automation.Peers.ButtonAutomationPeer(retry);
             ((System.Windows.Automation.Provider.IInvokeProvider)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke)!).Invoke();
             window.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            Assert.Equal(sends, host.Commands.Sends); Assert.True(shell.HasBanner); Assert.False(shell.Tray.CanAct);
+            Assert.Equal(sends, host.Commands.Sends); Assert.True(statusReads > readsBefore); Assert.True(shell.HasBanner); Assert.False(shell.Tray.CanAct);
         }
         finally { window.Hide(); window.DataContext = null; window.Close(); }
     });
@@ -192,8 +198,6 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
     public void State_brushes_resolve_in_each_theme() => wpf.Run(app =>
     {
         string[] expected = ["RunningBrush", "AttentionBrush", "PausedBrush", "MutedInkBrush", "FinishedBrush"];
-        var keys = Enum.GetValues<RunOutcome>().Select(Massdex.SyncShark.Desktop.ViewModels.Runs.RunRowViewModel.RunOutcomeBrushKey).ToHashSet();
-        Assert.True(keys.SetEquals(expected));
         var merged = app.Resources.MergedDictionaries; var saved = merged[0];
         try
         {

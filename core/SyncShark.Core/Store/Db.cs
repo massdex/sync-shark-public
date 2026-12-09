@@ -32,7 +32,7 @@ public sealed class Db : IAsyncDisposable
     }
 
     internal StoreConnection Connect() => new(connectionString);
-    // Only the Windows host opens its existing store before it has built its local files, so that store keeps the Windows rule.
+    // A store opened without the device's local files (checks and tools only) keeps the Windows rule.
     internal string LocalPath(string path) => localFiles?.LocalPath(path) ?? PathNames.NormalizeRelative(path);
     public static Task<Db> OpenAsync(string filePath, CancellationToken ct) => OpenAsync(filePath, ct, TimeProvider.System);
     /// <summary>Opens the store that records local names by the rules of <paramref name="localFiles"/>, the device's files.</summary>

@@ -195,12 +195,6 @@
       </Setter>
     </Style>
 
-    <Style x:Key="ThemeChoice" TargetType="RadioButton">
-      <Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="Background" Value="{DynamicResource ControlSurface}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Border}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="Padding" Value="14,9" /><Setter Property="Margin" Value="0,0,8,0" /><Setter Property="Cursor" Value="Hand" />
-      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton"><Border x:Name="ChoiceChrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}"><ContentPresenter /></Border><ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="ChoiceChrome" Property="Background" Value="{DynamicResource SelectedSurface}" /><Setter Property="Foreground" Value="{DynamicResource SelectedInk}" /><Setter TargetName="ChoiceChrome" Property="BorderBrush" Value="{DynamicResource FocusBrush}" /></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ChoiceChrome" Property="BorderBrush" Value="{DynamicResource FocusBrush}" /></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ChoiceChrome" Property="BorderThickness" Value="2" /></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
-    </Style>
-
     <Style TargetType="TabControl"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabControl"><DockPanel><TabPanel DockPanel.Dock="Top" IsItemsHost="True"/><ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" Margin="{TemplateBinding Padding}"/></DockPanel></ControlTemplate></Setter.Value></Setter><Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="Background" Value="{DynamicResource Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Border}" /></Style>
     <Style TargetType="TabItem">
       <Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="Background" Value="{DynamicResource ControlSurface}" /><Setter Property="BorderBrush" Value="{DynamicResource Border}" /><Setter Property="Padding" Value="12,7" />
@@ -250,6 +244,8 @@
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
+  <!-- A Notices title-row action on the filtered set; one the host does not offer on every filtered notice is not shown. -->
+  <Style x:Key="NoticeSetAction" TargetType="Button" BasedOn="{StaticResource IconButton}"><Setter Property="CommandParameter" Value="{Binding Choices}"/><Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style>
   <Style x:Key="AvailableNoticeAction" TargetType="local:WorkspaceMenuItem" BasedOn="{StaticResource {x:Type local:WorkspaceMenuItem}}"><Style.Triggers>
     <Trigger Property="Command" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
     <Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
@@ -555,8 +551,7 @@
       <Setter Property="MinHeight" Value="28"/><Setter Property="Padding" Value="8,3"/><Setter Property="Margin" Value="0,4,0,8"/>
     </Style>
     <Style x:Key="DiffersChoice" TargetType="ComboBox" BasedOn="{StaticResource FormChoice}"><Setter Property="ItemsSource" Value="{Binding DiffersOptions}"/><Setter Property="DisplayMemberPath" Value="Text"/><Setter Property="SelectedItem" Value="{Binding Differs}"/></Style>
-    <Style x:Key="OneSideChoice" TargetType="ComboBox" BasedOn="{StaticResource FormChoice}"><Setter Property="ItemsSource" Value="{Binding OneSideOptions}"/><Setter Property="DisplayMemberPath" Value="Text"/><Setter Property="SelectedItem" Value="{Binding OneSide}"/>
-      <Setter Property="ItemContainerStyle"><Setter.Value><Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}"><Setter Property="IsEnabled" Value="{Binding Enabled}"/></Style></Setter.Value></Setter></Style>
+    <Style x:Key="OneSideChoice" TargetType="ComboBox" BasedOn="{StaticResource FormChoice}"><Setter Property="ItemsSource" Value="{Binding OneSideOptions}"/><Setter Property="DisplayMemberPath" Value="Text"/><Setter Property="SelectedItem" Value="{Binding OneSide}"/></Style>
     <DataTemplate x:Key="FirstSyncChoices" xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text">
       <StackPanel><TextBlock TextWrapping="Wrap" Text="{t:Text Key=FirstDiffers}"/><ComboBox Style="{StaticResource DiffersChoice}" AutomationProperties.Name="{t:Text Key=FirstDiffers}"/>
         <TextBlock TextWrapping="Wrap" Text="{t:Text Key=FirstOneSide}"/><ComboBox Style="{StaticResource OneSideChoice}" AutomationProperties.Name="{t:Text Key=FirstOneSide}"/><TextBlock Text="{Binding OneSideEffect}" TextWrapping="Wrap" Style="{StaticResource Caption}"/></StackPanel>

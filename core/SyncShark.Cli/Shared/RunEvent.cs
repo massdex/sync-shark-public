@@ -22,6 +22,12 @@ public readonly record struct RunEvent(RunEventKind Kind, string What, string Pa
         }
     }
 
+    /// <summary>The count of items a Repair stage marked for comparison, or null when this line reports none. A method, so it stays out of the JSON wire shape.</summary>
+    internal int? RepairDirtied() => RepairStage && Detail.Split("; ", StringSplitOptions.None).FirstOrDefault(fact => fact.StartsWith(DirtiedFact, StringComparison.Ordinal)) is { } fact
+        && int.TryParse(fact.AsSpan(DirtiedFact.Length), out var count) ? count : null;
+
+    private const string DirtiedFact = "dirtied=";
+
     internal static bool TryParseStored(string? line, out DateTimeOffset at, out RunEvent item)
     {
         at = default; item = default;

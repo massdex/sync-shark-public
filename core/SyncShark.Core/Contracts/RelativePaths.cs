@@ -37,8 +37,7 @@ internal static class RelativePaths
             }
             else
             {
-                if (part.SequenceEqual(".") || part.SequenceEqual("..") ||
-                    part.IndexOfAny(InvalidFileNameChars) >= 0 || IsUnsupportedWindowsSegment(part))
+                if (part.SequenceEqual(".") || part.SequenceEqual("..") || RefusedPart(part) != null)
                     return false;
                 if (i != span.Length && span[i] == '\\') changed = true;
             }
@@ -47,18 +46,29 @@ internal static class RelativePaths
         return true;
     }
 
-    private static bool IsUnsupportedWindowsSegment(ReadOnlySpan<char> value)
+    // The parts of a segment Windows refuses that are not a character.
+    internal const string EndsWithDot = "endsWithDot", EndsWithSpace = "endsWithSpace", ReservedName = "reservedName";
+
+    internal static bool IsRefusedCharacter(char value) => Array.IndexOf(InvalidFileNameChars, value) >= 0;
+
+    /// <summary>The first part of a segment Windows refuses, left to right: a reserved stem, a refused character, a final dot or space; null when usable.</summary>
+    internal static string? RefusedPart(ReadOnlySpan<char> segment)
     {
-        if (value.EndsWith(" ") || value.EndsWith(".")) return true;
-        var dot = value.IndexOf('.');
-        var stem = dot < 0 ? value : value[..dot];
-        return stem.Equals("CON", StringComparison.OrdinalIgnoreCase) ||
-               stem.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
-               stem.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||
-               stem.Equals("NUL", StringComparison.OrdinalIgnoreCase) ||
-               stem.Length == "COM1".Length &&
-               (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
-                stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&
-               stem[^1] is >= '1' and <= '9' or '¹' or '²' or '³';
+        if (IsReservedStem(Stem(segment))) return ReservedName;
+        var refused = segment.IndexOfAny(InvalidFileNameChars);
+        if (refused >= 0) return segment[refused].ToString();
+        return segment.EndsWith(".") ? EndsWithDot : segment.EndsWith(" ") ? EndsWithSpace : null;
     }
+
+    internal static ReadOnlySpan<char> Stem(ReadOnlySpan<char> segment) => segment.IndexOf('.') is var dot and >= 0 ? segment[..dot] : segment;
+
+    internal static bool IsReservedStem(ReadOnlySpan<char> stem) =>
+        stem.Equals("CON", StringComparison.OrdinalIgnoreCase) ||
+        stem.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
+        stem.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||
+        stem.Equals("NUL", StringComparison.OrdinalIgnoreCase) ||
+        stem.Length == "COM1".Length &&
+        (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
+         stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&
+        stem[^1] is >= '1' and <= '9' or '¹' or '²' or '³';
 }

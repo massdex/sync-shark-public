@@ -20,3 +20,4 @@ packages/
 __pycache__/
 *.pyc
 .plans/
+core/SyncShark.Cases.Tests/export/

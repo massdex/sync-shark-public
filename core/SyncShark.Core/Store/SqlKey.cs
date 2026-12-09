@@ -113,6 +113,7 @@ internal enum SqlKey
     PauseDisabledPairs,
     ClearBase,
     MarkDue,
+    NameNoticesDue,
     RangeDirty,
     FolderCounts,
     SetNotice,

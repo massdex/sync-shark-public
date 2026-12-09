@@ -30,7 +30,7 @@ public sealed class SourceTextFenceTests
     public void Xaml_attributes_do_not_hardcode_product_words()
     {
         var app = DesktopSource();
-        using var catalog = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(app, "Text", "desktop-strings.json")));
+        using var catalog = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(app, "..", "..", "core", "SyncShark.Host", "Presentation", "desktop-strings.json")));
         var offenders = new List<string>();
         foreach (var file in Directory.EnumerateFiles(app, "*.xaml", SearchOption.AllDirectories))
         {

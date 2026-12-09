@@ -23,8 +23,7 @@ public sealed class FakeHostContractTests
         var host = TestHost.CreateHost();
         host.SetReachability(HostReachability.NotRunning);
 
-        var lines = await host.GetRunLinesAsync("run-design-autosync", RunLineDetail.Simple,
-            CancellationToken.None);
+        var lines = await host.ReadLines(host.HistoryTarget("run-design-autosync")!, CancellationToken.None, _ => Task.FromResult(true));
 
         Assert.Equal("notRunning", lines.Status);
         Assert.Null(lines.Value);
@@ -36,11 +35,9 @@ public sealed class FakeHostContractTests
         var host = TestHost.CreateHost();
         host.MarkRunLinesRefused("run-design-repair", "The host refused this read.");
 
-        var refused = await host.GetRunLinesAsync("run-design-repair", RunLineDetail.Simple,
-            CancellationToken.None);
+        var refused = await host.ReadLines(host.HistoryTarget("run-design-repair")!, CancellationToken.None, _ => Task.FromResult(true));
         host.MarkRunLinesUnavailable("run-team-repair");
-        var pruned = await host.GetRunLinesAsync("run-team-repair", RunLineDetail.Simple,
-            CancellationToken.None);
+        var pruned = await host.ReadLines(host.HistoryTarget("run-team-repair")!, CancellationToken.None, _ => Task.FromResult(true));
 
         Assert.Equal("refused", refused.Status);
         Assert.Equal("The host refused this read.", refused.Reason);
@@ -83,10 +80,8 @@ public sealed class FakeHostContractTests
 
         Assert.Contains(Assert.IsType<Page<RunInfo>>(runs.Value).Items,r=>r.Log=="run-design-live-autosync" && r.Current);
         Assert.Equal("run-design-live-repair",TestHost.Pair(await TestHost.ReadStatusAsync(host),TestHost.DesignPairId).RunningFull?.Log);
-        var autoLines = await host.GetRunLinesAsync("run-design-live-autosync",
-            RunLineDetail.Simple, CancellationToken.None);
-        var repairLines = await host.GetRunLinesAsync("run-design-live-repair",
-            RunLineDetail.Simple, CancellationToken.None);
+        var autoLines = await host.ReadLines(host.HistoryTarget("run-design-live-autosync")!, CancellationToken.None, _ => Task.FromResult(true));
+        var repairLines = await host.ReadLines(host.HistoryTarget("run-design-live-repair")!, CancellationToken.None, _ => Task.FromResult(true));
         Assert.Contains(Assert.IsType<LinePage>(autoLines.Value).Items, line => line.Event.What == "StageListing");
         Assert.Contains(Assert.IsType<LinePage>(repairLines.Value).Items, line => line.Event.What == "StageRepair");
         Assert.DoesNotContain(Assert.IsType<LinePage>(repairLines.Value).Items, line => line.Event.What == "StageListing");

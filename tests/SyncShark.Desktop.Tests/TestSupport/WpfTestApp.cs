@@ -14,6 +14,7 @@ public sealed class WpfTestApp : IDisposable
         {
             try
             {
+                OffscreenWindows.Install();
                 var dispatcher = Dispatcher.CurrentDispatcher;
                 var posted = new List<DispatcherOperation>();
                 void OnPost(object sender, DispatcherHookEventArgs e)
@@ -43,5 +44,8 @@ public sealed class WpfTestApp : IDisposable
         var dispatcher = application.Dispatcher;
         dispatcher.Invoke(() => application.Shutdown());
         dispatcher.Thread.Join();
+        // The run's proof that no window or popup reached a monitor.
+        System.IO.File.WriteAllLines(System.IO.Path.Combine(AppContext.BaseDirectory, "offscreen-windows.log"),
+            OffscreenWindows.Shown.Select(rect => $"{rect} onScreen={OffscreenWindows.OnAnyScreen(rect)}"));
     }
 }

@@ -110,7 +110,12 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         facts=pairs;CanAct=usable;OnPropertyChanged(nameof(CanAct));OnPropertyChanged(nameof(Unavailable));
         if(!PairOptions.SequenceEqual(options)){PairOptions=options;OnPropertyChanged(nameof(PairOptions));}
         var pair=options.FirstOrDefault(p=>p.PairId==(requestedPair??selectedPair?.PairId))??options.FirstOrDefault();
-        if(pair!=selectedPair){pathScope=null;OnPropertyChanged(nameof(ScopeText));selectedPair=pair;marker=null;before=null;periodEnd=null;changed=true;OnPropertyChanged(nameof(SelectedPair));OnPropertyChanged(nameof(FilterActive));}
+        if(pair!=selectedPair){
+            // Only another pair resets the scope; the same pair under a new name keeps the shown run's events.
+            if(pair?.PairId!=selectedPair?.PairId){pathScope=null;marker=null;before=null;periodEnd=null;}
+            selectedPair=pair;changed=true;
+            foreach(var name in new[]{nameof(ScopeText),nameof(SelectedPair),nameof(FilterActive)}) OnPropertyChanged(name);
+        }
         if(scope is {} target)SetPathScope(target.Path,target.Folder);
         SyncNowCommand.RaiseCanExecuteChanged();Retry.RaiseCanExecuteChanged();Reset.RaiseCanExecuteChanged();
         return changed || refresh ? Load(keepRows && !changed) : Task.CompletedTask;

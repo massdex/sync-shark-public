@@ -32,11 +32,13 @@ public sealed partial class HostApi
         Bind<SetIgnored>("ItemSetIgnored", (p,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Store!.Pairs.IgnoreAsync(p.Pair,NoticePath(p.Path,p.Notice),ct,p.Ignored,p.Notice) ? ApiResult.Ok : ApiResult.Absent); },ct));
         Bind<Pin>("ItemPin", (p,ct) => Mutate(async () => { host.Pin(await Pair(p.Pair,ct),PathNames.NormalizeCommandPath(p.Path),p.Pinned); return new(ApiResult.Ok); },ct));
         Bind<DeleteRefusedVersion>("ItemDeleteRefusedVersion", Delete);
+        Bind<ItemRename>("ItemRename", RenameItems);
+        Bind<HostSettings>("HostSetSettings", (p,ct) => Mutate(async () => { await host.SetFixWindowsNames(p.FixWindowsNames,ct); return new(ApiResult.Ok); },ct));
         Bind<AccountList>("AccountList",(p,ct) => commands.Accounts(ct,p.Id));
         Bind<Empty>("AccountConnect",(_,ct) => commands.Connect(host,ct));
         Bind<AccountId>("AccountDisconnect",async (p,ct) => await commands.Disconnect(host,p.Id,ct) is {} reason ? new(ApiResult.Partial,p,reason) : new(ApiResult.Ok,p));
         Bind<RemovePair>("PairRemove",(p,ct) => Mutate(async () => { await Pair(p.Id,ct); var result = await host.Remove(p.Id,p.Choice,ct); return new(result.Choices == null ? ApiResult.Ok : ApiResult.Choice,result); },ct));
-        Bind<AddPair>("PairAdd",async (p,ct) => new(ApiResult.Ok,await commands.Add(host,p,ct)));
+        Bind<AddPair>("PairAdd",async (p,ct) => string.IsNullOrWhiteSpace(p.Name) ? new(ApiResult.Invalid,Refusal:TextKey.PairNameRequired) : new(ApiResult.Ok,await commands.Add(host,p,ct)));
         BindProgress<RepairPair>("PairRepair",Repair);
         if (rows.Count != 0) throw new InvalidDataException(string.Join(",",rows.Keys));
     }
@@ -72,16 +74,21 @@ public sealed partial class HostApi
         return rows;
     }
     private async Task<ApiResult> Update(PairUpdate p,CancellationToken ct) {
-        if ((p.Name != null ? 1 : 0) + (p.Ignores != null ? 1 : 0) + (p.IgnoreRuleDelta != null ? 1 : 0) + (p.DropboxIcon.HasValue ? 1 : 0) + (p.NewFilesOnlineOnly.HasValue ? 1 : 0) != 1) return new(ApiResult.Invalid);
+        if ((p.Name != null ? 1 : 0) + (p.Ignores != null ? 1 : 0) + (p.IgnoreRuleDelta != null ? 1 : 0) + (p.DropboxIcon.HasValue ? 1 : 0) + (p.NewFilesOnlineOnly.HasValue ? 1 : 0) + (p.FixWindowsNames != null ? 1 : 0) != 1) return new(ApiResult.Invalid);
         return await Mutate(() => Apply(p,ct),ct);
     }
     private async Task<ApiResult> Apply(PairUpdate p,CancellationToken ct) {
         var pair = await Pair(p.Id,ct);
         if (p.Ignores?.Any(i => i == null || i.Value == null) == true) return new(ApiResult.Invalid);
-        if (p.IgnoreRuleDelta is {} delta) await host.Rules(pair,ApplyIgnoreRule(pair.Rules,delta),"",ct);
+        if (p.FixWindowsNames is {} fix) {
+            var rules = pair.Rules with { FixWindowsNames = fix switch { PairUpdate.AsApp => null, PairUpdate.On => true, PairUpdate.Off => false, _ => throw new ArgumentException(nameof(p.FixWindowsNames)) } };
+            await host.Store!.Pairs.SetRulesAsync(p.Id,rules,ct); // The loop reads its rules each turn; no Repair is asked.
+            if (!pair.Rules.FixesNames(host.FixWindowsNames) && rules.FixesNames(host.FixWindowsNames)) await host.NameNoticesDue(pair,ct);
+        }
+        else if (p.IgnoreRuleDelta is {} delta) await host.Rules(pair,ApplyIgnoreRule(pair.Rules,delta),"",ct);
         else if (p.Name != null || p.DropboxIcon.HasValue) {
             if (p.Name is {} name) {
-                if (string.IsNullOrWhiteSpace(name)) return new(ApiResult.Invalid);
+                if (string.IsNullOrWhiteSpace(name)) return new(ApiResult.Invalid,Refusal:TextKey.PairNameRequired);
                 await host.Store!.Pairs.SetNameAsync(p.Id,name,ct);
             } else await host.Store!.Pairs.SetDropboxIconAsync(p.Id,p.DropboxIcon!.Value,ct);
             var saved = await Pair(p.Id,ct);
@@ -92,10 +99,10 @@ public sealed partial class HostApi
     }
     private Task<ApiResult> Exclude(SetExclusion p,CancellationToken ct) => Mutate(async () => {
         var pair = await Pair(p.Id,ct); var rows = p.Rows ?? throw new ArgumentException(nameof(p.Rows)); string? next = null;
-        if (p.GroupBy != null || p.Group != null) {
+        if (p.GroupBy != null || p.Group != null || p.Search != null) {
             // A whole group is previewed from one page of its rows; a page with a Next means the group does not fit one step.
             if (!p.Preview || rows.Count != 0 || p.Group == null) throw new ArgumentException(nameof(p.Group));
-            var listed = await Page(Items(pair,new(p.Id,ItemList.Notices,GroupBy:p.GroupBy,Group:p.Group),ct),ct);
+            var listed = await Page(Items(pair,new(p.Id,ItemList.Notices,GroupBy:p.GroupBy,Group:p.Group,Search:p.Search),ct),ct);
             if (listed.Value is not Page<ItemInfo> page) return listed;
             rows = [.. page.Items.Select(i => new FolderStateChange(i.Path!,p.State,Notice:i.Code))]; next = page.Next;
         }
@@ -152,6 +159,6 @@ public sealed partial class HostApi
         catch (InvalidDataException e) { return new(ApiResult.Refused,Reason:e.Message); }
         catch (ArgumentException e) { return new(ApiResult.Invalid,Reason:e.Message); }
         catch (Exception e) when (e is JsonException or FormatException) { return new(ApiResult.Invalid); }
-        catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { return new(ApiResult.Failed,Reason:RunLog.FailureTag(e)); }
+        catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { return new(ApiResult.Failed,Reason:RunLog.FailureTag(e),Refusal:TextKey.RequestFailed); }
     }
 }

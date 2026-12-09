@@ -22,7 +22,7 @@ public sealed class ThemeService : IDisposable
     public ThemeService(Application application, string? preferenceFile = null)
     {
         _application = application;
-        preferencePath = preferenceFile ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SyncSharkDesktop", "theme.txt");
+        preferencePath = preferenceFile ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), InstanceName.Product, "theme.txt");
         Preference = LoadChoice(preferencePath, ThemeMode.System, IsChoice);
         _application.Resources[nameof(StatusIconStyle)] = LoadChoice(IconStylePath, StatusIconStyle.Combined, Enum.IsDefined);
     }
@@ -120,6 +120,15 @@ public sealed class ThemeService : IDisposable
         Preference = choice;
         Apply();
     }
+
+    private string FixWindowsNamesPath => Path.Combine(Path.GetDirectoryName(preferencePath) ?? "", "fix-windows-names.txt");
+    /// <summary>The app setting "Rename in Dropbox automatically when Windows cannot use a name"; off unless saved on.</summary>
+    public bool FixWindowsNames
+    {
+        get { try { return File.Exists(FixWindowsNamesPath) && bool.TryParse(File.ReadAllText(FixWindowsNamesPath), out var on) && on; } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; } }
+    }
+    /// <summary>Persists the automatic rename setting.</summary>
+    public void SelectFixWindowsNames(bool value) => SaveChoice(FixWindowsNamesPath, value.ToString());
 
     private string IconStylePath => Path.Combine(Path.GetDirectoryName(preferencePath) ?? "", "status-icons.txt");
     /// <summary>The appearance of internal activity status marks, independent of the theme.</summary>

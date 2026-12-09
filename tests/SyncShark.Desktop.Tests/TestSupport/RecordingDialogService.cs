@@ -12,6 +12,9 @@ public sealed class RecordingDialogService : IDialogService
     public Func<FolderSave,bool>? EditFolders {get;set;}
     public bool ConfirmFolders(FolderSave form) => EditFolders?.Invoke(form) ?? ConfirmResult;
     public bool ConfirmResult { get; set; } = true;
+    /// <summary>Edits or inspects each rename preview before answering it.</summary>
+    public Func<Massdex.SyncShark.Desktop.ViewModels.Notices.RenameForm,bool>? EditRename {get;set;}
+    public bool ConfirmRename(Massdex.SyncShark.Desktop.ViewModels.Notices.RenameForm form) => EditRename?.Invoke(form) ?? ConfirmResult;
 
 
 

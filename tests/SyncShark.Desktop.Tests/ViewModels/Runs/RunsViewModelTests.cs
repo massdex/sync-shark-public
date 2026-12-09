@@ -88,7 +88,7 @@ public sealed class RunsViewModelTests
     {
         var host=TestHost.CreateHost(); var status=await TestHost.ReadStatusAsync(host);
         var pair=TestHost.Pair(status,TestHost.DesignPairId);
-        var log=(await TestHost.DesignAutoSyncSummaryAsync(host)).RunId;
+        var log=await TestHost.DesignAutoSyncLogAsync(host);
         var proxy=new TestHostProxy(host);
         using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host);
         await vm.ApplyPairsAsync([pair with {CurrentLog=log}],true);

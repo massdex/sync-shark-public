@@ -8,7 +8,7 @@ namespace SyncShark.Core.Loop;
 // One pair owns observation, wakeups and the ordered turn that records its results.
 public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume, ILocalFiles files, Func<(IRemoteReader, IRemoteWriter)> provider,
     EngineSettings settings, ILog log, TimeProvider clock, Func<(bool Eligible, bool? Binding)>? rootState = null,
-    Func<bool, CancellationToken, Task>? setBound = null, Action? statusChanged = null)
+    Func<bool, CancellationToken, Task>? setBound = null, Action? statusChanged = null, Func<bool>? fixNamesApp = null)
 {
     private volatile PairActivitySlot activity = new() { Phase = new(PairActivityKind.Starting) };
     public PairActivityInfo? Activity => PairActivitySnapshot.Read(activity);
@@ -98,10 +98,10 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 log.Line(LogLine.Of("Failed", nameof(PairLoop), current.RemoteRoot, e.Message, nameof(Outcome.Permanent)));
                 return;
             }
-            catch (Exception e) when (!ct.IsCancellationRequested) { SessionFailed(e); failures++; failure=e; }
+            catch (Exception e) when (e is not RemoteReadStoppedException) { ct.ThrowIfCancellationRequested(); SessionFailed(e); failures++; failure=e; } // Stop wins over a failure the session would retry.
             finally
             {
-                journalDiskFull = null; volume.Detach(current.Id); session.Cancel();
+                journalDiskFull = null; volume.Detach(current.Id); session.Cancel(); EndRename();
                 if (feed != null) try { await feed; } catch (Exception) when (session.IsCancellationRequested) { }
             }
             if (failures != 0) await RetrySession(failures,failure,ct);
@@ -178,7 +178,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             var caught = volume.CaughtUp(current.Id, head);
             var (batch, nextDueMs) = DueBatch.Read(db, current.Id, now.ToUnixTimeMilliseconds(), writer.UploadBatchMaximum, ct);
             current = batch.Pair; scope = batch.Scope;
-            if (await RunRemoval(ActorFor((reader, writer), session.Cancel), sessionToken)) continue;
+            if (await RunRemoval(ActorFor((reader, writer), session.Cancel), sessionToken) || await RunRename(ActorFor((reader, writer), session.Cancel), sessionToken)) continue;
             var (ranRanges, rangeDueMs) = await ObserveRanges(reader, owned, session);
             if (ranRanges) continue;
             if (batch.Rows.Count != 0)
@@ -292,7 +292,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         for (int i = 0; i < steps.Count; i++)
             if (steps[i].Note == null && notes.TryGetValue(steps[i].Row.Key, out var note)) steps[i] = steps[i] with {Note = note};
         lock(activity) activity.Phase=new(PairActivityKind.Apply,PlannedChanges:steps.Count,ProcessedChanges:0);
-        var held=await actor.RunAsync(steps, remote.CaughtUp && caught, ct, ownedRoot: owned);
+        var named = new System.Collections.Concurrent.ConcurrentQueue<ItemRow>(); var held=await actor.RunAsync(steps, remote.CaughtUp && caught, ct, ownedRoot: owned, named: named); await FixNames(actor, named, ct);
         if (recheck != null) RequestRepair(recheck, requested:false);
         return (steps.Any(s => s.Op == Op.Download && s.Row.Local != null ||
             !held && s.Op == Op.MoveLocal && s.Row.Base?.IsFolder == true),held);

@@ -38,8 +38,8 @@ public static class TestHost
         return HostConnectionStateMapper.IsUsable(HostConnectionStateMapper.Map(status));
     }
 
-    internal static async Task<RunRowViewModel> DesignAutoSyncSummaryAsync(IHostClient host) =>
-        RunRowViewModel.Recent(Assert.IsType<Page<RunInfo>>((await host.GetRecentRunsAsync(DesignPairId,CancellationToken.None)).Value).Items,null).Single();
+    internal static async Task<string> DesignAutoSyncLogAsync(IHostClient host) =>
+        Assert.IsType<Page<RunInfo>>((await host.GetRecentRunsAsync(DesignPairId,CancellationToken.None)).Value).Items.Single().Log;
 
     /// <summary>Reads the status once.</summary>
     public static async Task<StatusRead> ReadStatusAsync(IHostClient host)

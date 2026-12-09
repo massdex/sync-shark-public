@@ -48,8 +48,8 @@ internal static class ForeignPlaceholderChecks
         File.WriteAllBytes(Full(matched),[3,2,1]); File.SetLastWriteTimeUtc(Full(matched),DateTimeOffset.FromUnixTimeSeconds(remote.Modified).UtcDateTime);
         await List(); await actor.RunAsync([new(Op.Record,Row(matched))],true,default,true);
         await actor.RunAsync([new(Op.Record,Row(folder))],true,default); // Baseline from before folders received ticks.
-        Check.Require(Row(folder).Base?.IsFolder==true && (await db.Observed.TakeDueAsync(pair.Id,long.MaxValue,int.MaxValue,default)).Rows.Count==0,"Folder was not settled before the upgrade Repair");
-        await List(); var upgrade=(await db.Observed.TakeDueAsync(pair.Id,long.MaxValue,int.MaxValue,default)).Rows.Single();
+        Check.Require(Row(folder).Base?.IsFolder==true && DueBatch.Read(db, pair.Id,long.MaxValue,int.MaxValue,default).Batch.Rows.Count==0,"Folder was not settled before the upgrade Repair");
+        await List(); var upgrade=DueBatch.Read(db, pair.Id,long.MaxValue,int.MaxValue,default).Batch.Rows.Single();
         Check.Require(upgrade.Path==folder,"Repair did not nominate the existing folder");
         await actor.RunAsync([new(Op.Record,upgrade)],true,default,true);
         using(var h=LocalNative.Open(Full(folder),LocalNative.ReadAttributes,FileShare.ReadWrite))
@@ -64,15 +64,15 @@ internal static class ForeignPlaceholderChecks
         }
         await DeniedBadge(Full(matched),async ()=>
         {
-            await List(); var work=await db.Observed.TakeDueAsync(pair.Id,long.MaxValue,int.MaxValue,default);
+            await List(); var work=DueBatch.Read(db, pair.Id,long.MaxValue,int.MaxValue,default).Batch;
             await actor.RunAsync([new(Op.Record,work.Rows.Single())],true,default,true);
-            Check.Require((await db.Observed.TakeDueAsync(pair.Id,long.MaxValue,int.MaxValue,default)).Rows.Count==0,"Denied badge scheduled a retry");
+            Check.Require(DueBatch.Read(db, pair.Id,long.MaxValue,int.MaxValue,default).Batch.Rows.Count==0,"Denied badge scheduled a retry");
         },()=>Row(matched));
         File.WriteAllBytes(Full(added),body); IdentityPathsChecks.Link(Full(alias),Full(added));
         File.WriteAllBytes(Full(single),body); File.SetAttributes(Full(single),FileAttributes.ReadOnly);
         try
         {
-            await List(); var due=await db.Observed.TakeDueAsync(pair.Id,long.MaxValue,int.MaxValue,default);
+            await List(); var due=DueBatch.Read(db, pair.Id,long.MaxValue,int.MaxValue,default).Batch;
             Check.Require(due.Rows.Count==4,"Repair lost a nomination or an ordinary local arrival");
             await actor.RunAsync(due.Rows.Select(r=>new Step(r.Base==null?Op.Upload:Op.Record,r)).ToArray(),true,default,true);
             foreach(var p in new[]{added,alias})
@@ -84,7 +84,7 @@ internal static class ForeignPlaceholderChecks
                 Check.Require(CloudFiles.CfGetPlaceholderInfo(h,out var tick).Version?.Rev==Row(single).Base?.RemoteRev && tick,"Read-only upload was not marked");
             using(var h=LocalNative.Open(Full(matched),LocalNative.ReadAttributes,FileShare.ReadWrite))
                 Check.Require(CloudFiles.CfGetPlaceholderInfo(h,out var synced).Version?.Rev==remote.Rev && synced,"Settled metadata did not mark the resident file");
-            Check.Require((await List()).MarkedDirty==0,"Unchanged Repair scheduled badge work");
+            Check.Require((await List()).Dirtied==0,"Unchanged Repair scheduled badge work");
         }
         finally { File.SetAttributes(Full(single),File.GetAttributes(Full(single)) & ~FileAttributes.ReadOnly); }
         using(var edit=File.Open(Full(matched),FileMode.Open,FileAccess.Write,FileShare.Read)) edit.Write(body);

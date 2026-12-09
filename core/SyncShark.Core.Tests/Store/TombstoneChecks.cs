@@ -73,7 +73,7 @@ internal static class TombstoneChecks
                 await o.ApplyLocalAsync(p, [new("A", local with { IsFolder = true }), new("A/new", local)], null, default);
                 await o.ApplyLocalAsync(p, [new("A", local with { IsFolder = true, FileId = 2 }), new("A/newer", local)], null, default);
                 using var c = db.Connect();
-                Check.Require(c.Find(p, "A/NEW")?.Local == null && c.Find(p, "A/NEWER")?.Local == local && (await o.TakeDueAsync(p, long.MaxValue, names.Length + 2, default)).Rows.Any(r => r.Key == "A/NEWER"), "Folder replacement lost the independent later edit");
+                Check.Require(c.Find(p, "A/NEW")?.Local == null && c.Find(p, "A/NEWER")?.Local == local && DueBatch.Read(db, p, long.MaxValue, names.Length + 2, default).Batch.Rows.Any(r => r.Key == "A/NEWER"), "Folder replacement lost the independent later edit");
                 await Page("A");
                 Check.Require(c.Find(p, "A/NEWER")?.Local == null && Present(p, "A0"), "Folder deletion after replacement crossed its range");
             }

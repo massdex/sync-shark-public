@@ -29,6 +29,10 @@
                       <ComboBox DockPanel.Dock="Right" VerticalAlignment="Center" IsEnabled="{Binding ExplorerIcon.Enabled}" ItemsSource="{Binding ExplorerIcon.Choices}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding ExplorerIcon.Value}" AutomationProperties.Name="{text:Text Key=ExplorerIcon}"/>
                       <StackPanel VerticalAlignment="Center"><TextBlock Style="{StaticResource SubTitle}" Text="{text:Text Key=ExplorerIcon}"/><TextBlock Style="{StaticResource ErrorText}" Text="{Binding ExplorerIcon.ErrorMessage}" Visibility="{Binding ExplorerIcon.HasError,Converter={StaticResource BooleanToVisibilityConverter}}" AutomationProperties.LiveSetting="Polite"/></StackPanel>
                       </DockPanel><Border Style="{StaticResource DividerLine}" Margin="0"/>
+                      <DockPanel Style="{StaticResource SettingRow}" IsEnabled="{Binding SelectedRow.IsSaved,FallbackValue=False}" ToolTip="{Binding SelectedRow.SaveFirst}" ToolTipService.ShowOnDisabled="True">
+                      <ComboBox DockPanel.Dock="Right" VerticalAlignment="Center" IsEnabled="{Binding FixNames.Enabled}" ItemsSource="{Binding FixNames.Choices}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding FixNames.Value}" AutomationProperties.Name="{text:Text Key=PairFixWindowsNames}"/>
+                      <StackPanel VerticalAlignment="Center"><TextBlock Style="{StaticResource SubTitle}" Text="{text:Text Key=PairFixWindowsNames}"/><TextBlock Style="{StaticResource ErrorText}" Text="{Binding FixNames.ErrorMessage}" Visibility="{Binding FixNames.HasError,Converter={StaticResource BooleanToVisibilityConverter}}" AutomationProperties.LiveSetting="Polite"/></StackPanel>
+                      </DockPanel><Border Style="{StaticResource DividerLine}" Margin="0"/>
                     </StackPanel></TabItem>
                   </TabControl>
                   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
