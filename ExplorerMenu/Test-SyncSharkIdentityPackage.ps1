@@ -8,10 +8,8 @@ $dll = Join-Path $BuildRoot 'desktop-build/native/SyncShark.Explorer.dll'
 $logo = Join-Path (Split-Path $PSScriptRoot) 'apps/SyncShark.Desktop/Assets/SyncShark-64.png'
 $roles = (Get-Content -Raw -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'tools/SyncShark.SignerIdentity.json') | ConvertFrom-Json).roles
 $appName = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../core/SyncShark.Host/Presentation/desktop-strings.json') | ConvertFrom-Json).AppName
-# The package adapter and the shipped registration read its errors from the setup catalogue, as setup and uninstall load it.
-if (-not ('Massdex.SyncShark.SetupMessages' -as [type])) { Add-Type -Path (Join-Path (Split-Path $PSScriptRoot) 'Installer/SetupMessages.cs') -ReferencedAssemblies ([System.Xml.XmlDocument].Assembly.Location) }
-[Massdex.SyncShark.SetupMessages]::Load((Join-Path (Split-Path $PSScriptRoot) 'Installer/setup-strings.xml'))
-try { [SyncSharkIdentityPackage]::Create($Output,$logo,$dll,"$Version.0",$BuildRoot,$roles.package.subject,$appName,(Join-Path $PSScriptRoot 'contract.json')) } catch { $key = $_.Exception.GetBaseException().Message; if ($key -cmatch '^explorer\.[a-z.]+$') { throw ([Massdex.SyncShark.SetupMessages]::Text($key,[object[]]@())) }; throw }
+. (Join-Path $PSScriptRoot 'Invoke-SyncSharkIdentityPackage.ps1')
+Invoke-SyncSharkIdentityPackage { [SyncSharkIdentityPackage]::Create($Output,$logo,$dll,"$Version.0",$BuildRoot,$roles.package.subject,$appName,(Join-Path $PSScriptRoot 'contract.json')) }
 $zip=[IO.Compression.ZipFile]::OpenRead($Output)
 try {
     $stream=$zip.GetEntry('SyncShark.Explorer.dll').Open()

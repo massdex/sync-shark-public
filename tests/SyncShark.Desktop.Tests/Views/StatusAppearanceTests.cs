@@ -18,7 +18,7 @@ public sealed partial class ReviewRegressionTests
         {TrayState.Waiting,"#FFFF4500","history"}, {TrayState.NeedsAttention,"#FFB22222","attention"},
         {TrayState.Refused,"#FFB22222","attention"}, {TrayState.Paused,"#FF808080","pause"},
         {TrayState.Off,"#FF808080","info"}, {TrayState.Starting,"#FF808080","sync"},
-        {TrayState.Updating,"#FF808080","sync"}, {TrayState.Unreachable,"#FF808080","attention"}
+        {TrayState.Updating,"#FF808080","sync"}, {TrayState.Unreachable,"#FFB22222","attention"}
     };
 
     [Theory, MemberData(nameof(StatusExamples))]
