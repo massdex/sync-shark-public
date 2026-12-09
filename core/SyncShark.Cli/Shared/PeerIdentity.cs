@@ -33,6 +33,7 @@ public static class PeerIdentity
         } catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception or UnauthorizedAccessException or IOException or CryptographicException) { return null; }
         finally { peer?.Dispose(); }
     }
+    // Limit: one entry per verified peer process still running; each entry is removed when its process exits.
     private static readonly Dictionary<int, Process> Verified = new();
     internal static bool SignedOnce(Process peer, Func<bool> verify)
     {
