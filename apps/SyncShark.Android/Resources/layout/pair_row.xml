@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="@dimen/shell_gutter" android:background="@color/shell_surface">
+  <LinearLayout android:id="@+id/edit_pair" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="@dimen/touch_target" android:focusable="true" android:clickable="true" android:background="?android:attr/selectableItemBackground">
+    <TextView android:id="@+id/pair_name_text" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="?android:attr/textAppearanceMedium" android:textStyle="bold" />
+    <TextView android:id="@+id/pair_state" android:layout_width="match_parent" android:layout_height="wrap_content" />
+    <TextView android:id="@+id/pair_operation" android:layout_width="match_parent" android:layout_height="wrap_content" />
+  </LinearLayout>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+    <Button android:id="@+id/sync_pair" style="?android:attr/borderlessButtonStyle" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="@string/sync_now" />
+    <Button android:id="@+id/pause_pair" style="?android:attr/borderlessButtonStyle" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" />
+  </LinearLayout>
+</LinearLayout>

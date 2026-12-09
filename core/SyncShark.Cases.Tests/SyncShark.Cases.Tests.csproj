@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Shared convergence case data only: no Windows types, so a platform test project can reference it and run the cases with its own fixture. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- The exporter is a console entry point: run `dotnet run` on this project (see Export/Program.cs). -->
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SyncShark.Core/SyncShark.Core.csproj" />
+    <ProjectReference Include="../SyncShark.Dropbox/SyncShark.Dropbox.csproj" />
+    <!-- The folder-state planner is internal to Host; the exporter reads its real decisions. -->
+    <ProjectReference Include="../SyncShark.Host/SyncShark.Host.csproj" />
+    <Using Include="SyncShark.Core.Contracts" />
+  </ItemGroup>
+</Project>
