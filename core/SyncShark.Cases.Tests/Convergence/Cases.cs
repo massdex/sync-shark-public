@@ -41,7 +41,9 @@ public static class Cases
         yield return FromBase("R.OneFolderRenamePc", two("aaa", "bbb"), [Change(Local, Move, "aaa", "ccc")], two("ccc", "bbb"), [Effect(Remote, MoveRemote, "aaa", "ccc")]);
         yield return FromBase("Q.PcFolderMoveCloudFolderDelete", tree, [Change(Remote, Delete, Old), Change(Local, Move, Old, New)], atNew, [], [Note(InfoMoveDeleted, "new")]);
         yield return FromBase("Q.CloudFolderMovePcFolderDelete", tree, [Change(Local, Delete, Old), Change(Remote, Move, Old, New)], atNew, [], [Note(InfoMoveDeleted, "new")]);
-        yield return FromBase("Q.PcFileMoveCloudFileDelete", tree, [Change(Remote, Delete, "old/a"), Change(Local, Move, "old/a", "old/sub/a")], [Dir(Old), File("old/b", 2), Dir("old/sub"), File("old/sub/a", 1), File("old/sub/c", 3), File("keep", 9)], [], [Note(InfoMoveDeleted, "old/sub/a")]);
+        yield return FromBase("Q.PcFileMoveCloudFileDelete", tree, [Change(Remote, Delete, "old/a"), Change(Local, Move, "old/a", "old/sub/a")], [Dir(Old), File("old/b", 2), Dir("old/sub"), File("old/sub/a", 1), File("old/sub/c", 3), File("keep", 9)], [], [Note(InfoMoveDeleted, "old/sub/a")])
+            // The held tombstone page lands only once the PC move is observed, so one turn decides both legs.
+            with { ContinuationLatency = TimeSpan.FromMilliseconds(1) };
         yield return FromBase("Q.ChildGoneBothThenCloudFolderMove", tree, [Change(Local, Delete, "old/sub/c"), Change(Remote, Move, Old, New)], atNew, [], [Note(InfoMoveDeleted, "new/sub/c")]);
         yield return FromBase("Q.ChildEditedCloudThenPcFolderDelete", tree, [Put(Remote, Edit, edited), Change(Local, Delete, "old/sub/c"), Change(Local, Delete, Old)], [Dir(Old), edited, File("keep", 9)], []);
         yield return FromBase("P.DeletePc", tree, [Change(Local, Delete, Old)], gone, [Effect(Remote, DeleteRemote, Old)]);
