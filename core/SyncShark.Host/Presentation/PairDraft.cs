@@ -19,7 +19,7 @@ public static class PairDraft
     public static PairInfo New(PairDef? template, IReadOnlyDictionary<string, string> accounts)
     {
         var account = template != null && accounts.ContainsKey(template.ConnectionId) ? template.ConnectionId : accounts.Keys.FirstOrDefault() ?? "";
-        return new(new("", template?.Name ?? ClientText.Get("NewPair"), template?.LocalRoot ?? "", template?.ConnectionId == account ? template.RemoteRoot : "", "", account, new([], []), null, null), false, null, null, null);
+        return new(new("", template?.Name ?? ClientText.Get(ClientKey.NewPair), template?.LocalRoot ?? "", template?.ConnectionId == account ? template.RemoteRoot : "", "", account, new([], []), null, null), false, null, null, null);
     }
 
     /// <summary>Whether the draft holds edits other than a root move: staged folders, ignore rules, a typed rule or a new name.</summary>
@@ -31,7 +31,7 @@ public static class PairDraft
 
     /// <summary>The account picker's tip: what it is, or why it is locked.</summary>
     public static string AccountTip(PairDef? pair, bool editable) =>
-        ClientText.Get(editable ? "Account" : pair?.Rules.FirstSynced == true ? "PairAccountLocked" : "SaveOrDiscardFirst");
+        ClientText.Get(editable ? ClientKey.Account : pair?.Rules.FirstSynced == true ? ClientKey.PairAccountLocked : ClientKey.SaveOrDiscardFirst);
 
     /// <summary>Connected accounts to choose from, plus the open pair's own account so it stays displayed, each with its label.</summary>
     public static IEnumerable<KeyValuePair<string, string>> AccountOptions(IEnumerable<string> ids, IReadOnlyDictionary<string, string> names, string? current) =>
@@ -49,7 +49,7 @@ public static class PairDraft
 
     /// <summary>Which root still needs a folder, as the text to show, or null; <paramref name="localName"/> names the client's own side.</summary>
     public static string? MissingFolder(PairDef draft, string localName) =>
-        draft.LocalRoot.Length == 0 || draft.RemoteRoot.Length == 0 ? ClientText.Format("PairFolderMissing", draft.LocalRoot.Length == 0 ? localName : ClientText.Get("Dropbox")) : null;
+        draft.LocalRoot.Length == 0 || draft.RemoteRoot.Length == 0 ? ClientText.Format(ClientKey.PairFolderMissing, draft.LocalRoot.Length == 0 ? localName : ClientText.Get(ClientKey.Dropbox)) : null;
 
     /// <summary>
     /// Why a new pair cannot be created, or null: a name, an existing local folder (the client's own check), a rooted Dropbox path and an
@@ -57,7 +57,7 @@ public static class PairDraft
     /// </summary>
     public static string? Invalid(PairDef draft, string name, Func<string, bool> localFolderExists, string device) =>
         string.IsNullOrWhiteSpace(name) || !localFolderExists(draft.LocalRoot) || !draft.RemoteRoot.StartsWith('/') || draft.ConnectionId.Length == 0
-            ? ClientText.Format("InvalidPairFields", device) : null;
+            ? ClientText.Format(ClientKey.InvalidPairFields, device) : null;
 
     /// <summary>The ignore rules a Save stores: the edited list plus the typed rule. Throws <see cref="InvalidDataException"/> when one does not parse.</summary>
     public static IgnoreRule[] Ignores(string ignores, string typedRule) =>

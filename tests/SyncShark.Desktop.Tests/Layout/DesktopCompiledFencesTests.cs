@@ -158,6 +158,9 @@ public sealed class DesktopCompiledFencesTests
             foreach (Match key in Regex.Matches(File.ReadAllText(file), @"\{\w+:Text\s+Key=(\w+)\}")) used.Add(key.Groups[1].Value);
         var generator = File.ReadAllText(Path.Combine(app, "..", "..", "ExplorerMenu", "Generate-ExplorerMenu.ps1"));
         foreach (Match key in Regex.Matches(generator, @"\$text\.(\w+)")) used.Add(key.Groups[1].Value);
+        // Shared presentation names client wording through the typed ClientKey, which compiles to a number, so read its source.
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(app, "..", "..", "core", "SyncShark.Host", "Presentation"), "*.cs"))
+            foreach (Match key in Regex.Matches(File.ReadAllText(file), @"ClientKey\.(\w+)")) used.Add(key.Groups[1].Value);
         // ActionText prefixes operation names; the settings and ignore-rule views look up enum names directly.
         used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.Op>().Select(op => "Effect" + op));
         foreach (var entry in Text.DesktopTextTests.AuditedOperations)

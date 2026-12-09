@@ -1,4 +1,5 @@
 using SyncShark.Core.Store;
+using SyncShark.Host.Presentation;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
@@ -10,6 +11,7 @@ public static class StringsChecks
     public static Task Run()
     {
         Check.Require(Text.All.Count == Enum.GetValues<TextKey>().Length, "Incomplete text registry");
+        Check.Require(ClientText.Strings.Count == Enum.GetValues<ClientKey>().Length, "Incomplete client text registry");
         Check.Require(Sql.All.Count == Enum.GetValues<SqlKey>().Length, "Incomplete SQL registry");
         Check.Require(Text.Get(TextKey.InfoMoveDeleted, (TextArg.Path, "new")) ==
             "The moved item was kept at new. It was no longer at its old path on the other side.", "A split move must not be reported as a deletion");
