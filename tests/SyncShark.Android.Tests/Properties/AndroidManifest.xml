@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- The production activities install their own toolbar; use the same no-action-bar theme in this APK. -->
+  <application android:theme="@style/ShellTheme" />
+</manifest>
