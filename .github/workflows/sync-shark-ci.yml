@@ -263,6 +263,64 @@ jobs:
           dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj -c Release -r android-arm64 -o "$RUNNER_TEMP/apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true
           ls "$RUNNER_TEMP"/apk/*.apk
 
+  android-emulator:
+    name: Run Android instrumentation on an emulator
+    runs-on: ubuntu-latest
+    env:
+      TEST_PACKAGE: io.massdex.syncshark.tests
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: *dotnetSdk
+      - *setupJava
+      - *installAndroidWorkload
+      - name: Publish x86-64 test APK
+        run: dotnet publish tests/SyncShark.Android.Tests/SyncShark.Android.Tests.csproj -c Release -r android-x64 -o "$RUNNER_TEMP/test-apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true
+      - name: Enable emulator acceleration
+        run: sudo chmod a+rw /dev/kvm
+      - name: Run adapter checks on a fresh AOSP emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          RUN_INSTRUMENTATION: |
+            # Capture continuously: later cases may rotate an early provider death out of the buffers.
+            adb -e logcat -b main -b system -b crash -v threadtime AndroidRuntime:E mono-rt:V monodroid:W DEBUG:I SyncTests:I '*:S' > "$RUNNER_TEMP/provider-crash.txt" &
+            logger=$!
+            trap 'kill "$logger" 2>/dev/null || true' EXIT
+            status=0
+            adb -e shell am instrument -w -r "$TEST_PACKAGE/runner.AndroidChecks" > "$RUNNER_TEMP/instrumentation.txt" || status=$?
+            cat "$RUNNER_TEMP/instrumentation.txt"
+            if [ "$status" -ne 0 ] || ! tail -n 1 "$RUNNER_TEMP/instrumentation.txt" | grep -Fx 'INSTRUMENTATION_CODE: -1'; then
+              cat "$RUNNER_TEMP/provider-crash.txt"
+              adb -e logcat -d -b crash
+              exit 1
+            fi
+          FULL_BIN_SETUP: |
+            # API 30 binds this credential-encrypted tree into each app namespace.
+            app=/data_mirror/data_ce/null/0/$1
+            dir=$app/no_backup/full-bin-fixture
+            mkdir -p "$dir"
+            owner=$(stat -c '%u:%g' "$app")
+            label=$(stat -c %C "$app")
+            chown "$owner" "$app/no_backup"
+            chcon "$label" "$app/no_backup"
+            # tmpfs rounds one byte up to a page; one nonempty file consumes it.
+            mount -t tmpfs -o size=1 tmpfs "$dir"
+            chown "$owner" "$dir"
+            chcon "$label" "$dir"
+            printf x > "$dir/fill"
+        with:
+          api-level: 30
+          arch: x86_64
+          script: |
+            adb -e install "$RUNNER_TEMP/test-apk/$TEST_PACKAGE-Signed.apk"
+            adb -e shell appops set --uid "$TEST_PACKAGE" MANAGE_EXTERNAL_STORAGE allow
+            printf '%s' "$FULL_BIN_SETUP" | adb -e shell -T "su 0 nsenter -t 1 -m -- sh -es -- $TEST_PACKAGE"
+            bash -c "$RUN_INSTRUMENTATION"
+
   signed-android-apk:
     name: Package test-key-signed Android APK
     if: github.event_name == 'workflow_dispatch'
