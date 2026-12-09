@@ -19,6 +19,7 @@ public sealed class RunLineRowViewModel(RunLine line, PairOption pair, RunHistor
     public string IconName => RunLineText.Icon(line);
     public TrayState? MarkState => RunLineText.Mark(run);
     public string Title => RunLineText.Title(line, run);
+    public string RowToolTip => line.Event.Path.Length == 0 ? Title : line.Event.Path;
     public string? SizeText => RunLineText.Size(line);
     public string Subtitle => RunLineText.Subtitle(line, run, DesktopText.Device, DesktopText.Bin);
     public string DetailText => RunLineText.Detail(line, run);

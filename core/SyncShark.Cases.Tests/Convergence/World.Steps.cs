@@ -115,9 +115,9 @@ public sealed partial class World
                     case Stimulus x:
                         if (x.Side == Side.Remote)
                             BlockNext(p, x.Path);
-                        if (row.Random != null && x is { Side: Side.Local, Operation: StimulusKind.Edit, Modified: null })
+                        if (row.Random != null && x is { Side: Side.Local, Operation: StimulusKind.Edit or StimulusKind.SafeSave, Modified: null })
                         {
-                            // A normal generated edit advances a provider-visible second; same-stamp edits have their own stimulus.
+                            // A normal generated edit or safe save advances a provider-visible second; same-stamp edits have their own stimulus.
                             var tick = Task.Delay(TimeSpan.FromSeconds(1), clock, ct);
                             while (!tick.IsCompleted) clock.AdvanceToNextTimer();
                         }
