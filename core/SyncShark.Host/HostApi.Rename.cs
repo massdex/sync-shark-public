@@ -1,0 +1,53 @@
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Core.Decide;
+
+namespace SyncShark.Host;
+
+public sealed partial class HostApi
+{
+    /// <summary>item.rename: a Preview maps notice rows to one line per target and checks the whole set against the host's records;
+    /// a Confirm runs the previewed lines in the pair's next ordered turn and replies a count per outcome word.</summary>
+    private async Task<ApiResult> RenameItems(ItemRename p,CancellationToken ct) {
+        var pair = await Pair(p.Pair,ct); var rows = p.Rows ?? throw new ArgumentException(nameof(p.Rows)); string? next = null;
+        if (p.Replacement is {} replacement && (p.Part is not {} part || !PathNames.IsWindowsPart(part) || replacement.Length == 0 || PathNames.RefusedCharacter(replacement) != null))
+            throw new ArgumentException(nameof(p.Replacement));
+        if (p.GroupBy != null || p.Group != null) {
+            // A whole group is previewed from one page of its rows; a page with a Next means the group does not fit one step.
+            if (!p.Preview || rows.Count != 0 || p.Group == null) throw new ArgumentException(nameof(p.Group));
+            var listed = await Page(Items(pair,new(p.Pair,ItemList.Notices,GroupBy:p.GroupBy,Group:p.Group),ct),ct);
+            if (listed.Value is not Page<ItemInfo> page) return listed;
+            rows = [.. page.Items.Where(i => i.Path != null).Select(i => new RenameLine(i.Path!,i.Code!))]; next = page.Next;
+        }
+        if (!p.Preview) return await ConfirmRenames(pair,rows,ct);
+        var store = host.Store!;
+        ItemRow? Find(string key) => store.Pairs.Find(pair.Id,key);
+        ItemRow? Visible(string path) => store.Pairs.VisibleNotice(pair.Id,path);
+        // One line per target, from the first notice that names it; a line sent again keeps its target, id and edited new name.
+        var lines = new List<(RenameLine Asked,Rename? Rename)>(); var targets = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows) {
+            var path = PathNames.NormalizeInventoryPath(row.Path);
+            var resolved = Visible(path) is { LastError: {} note } && note.Split('\t',2)[0] == row.Notice ? RenameChecks.Resolve(path,note,Find,p.Part,p.Replacement) : null;
+            if (resolved != null && !targets.Add(PathNames.Key(resolved.Target))) continue;
+            lines.Add((row,resolved == null ? null : resolved with { Target = row.Target ?? resolved.Target, Id = row.Id ?? resolved.Id, NewName = row.NewName ?? resolved.NewName }));
+        }
+        var renames = lines.Where(l => l.Rename != null).Select(l => l.Rename!).ToArray();
+        var checks = RenameChecks.Check(renames,Visible,Find);
+        var refusals = renames.Select((r,i) => (r,checks[i].Refusal)).ToDictionary(x => x.r,x => x.Refusal);
+        return new(ApiResult.Ok,new Page<RenameLine>([.. lines.Select(l => l.Rename is {} r
+            ? new RenameLine(l.Asked.Path,l.Asked.Notice,r.Target,r.Id,r.NewName,refusals[r] is {} refusal ? NoticeActionResult.Word(refusal) : null)
+            : l.Asked with { Outcome = NoticeActionResult.Changed })],next));
+    }
+    // The host does not hold its gate while the turn runs, as for a Repair.
+    private async Task<ApiResult> ConfirmRenames(PairDef pair,IReadOnlyList<RenameLine> rows,CancellationToken ct) {
+        var renames = rows.Select(r => new Rename(NoticePath(r.Path,r.Notice),r.Notice,PathNames.NormalizeInventoryPath(r.Target ?? throw new ArgumentException(nameof(r.Target))),
+            r.Id ?? throw new ArgumentException(nameof(r.Id)),r.NewName ?? throw new ArgumentException(nameof(r.NewName)))).ToArray();
+        Task<IReadOnlyList<RenameOutcome>?> waiting;
+        await host.Gate.WaitAsync(ct);
+        try {
+            if (host.StartupState != HostInfo.Ready) return new(ApiResult.NotReady,Reason:host.Refusal);
+            waiting = host.Rename(pair,renames,ct);
+        }
+        finally { host.Gate.Release(); }
+        return await waiting is {} done ? new(ApiResult.Ok,NoticeActionResult.Of(done.Select(NoticeActionResult.Word))) : new(ApiResult.NotReady);
+    }
+}

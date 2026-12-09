@@ -1,0 +1,47 @@
+using System.Globalization;
+using SyncShark.Cli.Shared.Api;
+
+namespace SyncShark.Host;
+
+public sealed partial class HostApi
+{
+    private IRemoteBrowser Browser(string id) {
+        if(!commands.Connections.Read(commands.ProductRoot).Contains(id,StringComparer.Ordinal)) throw new KeyNotFoundException();
+        return (IRemoteBrowser)host.Provider(id).Reader;
+    }
+    private static string BrowsePath(string path)=>path.Length==0?"":"/"+PathNames.NormalizeInventoryPath(path);
+    private Task<ApiResult> Search(ItemSearch p,Func<object?,Task> send,CancellationToken ct) => string.IsNullOrWhiteSpace(p.Query)
+        ? Task.FromResult(new ApiResult(ApiResult.Invalid)) : BrowserPages(Browser(p.Account).Search(BrowsePath(p.Path),p.Query.Trim(),ct),send,true,ct);
+    private async Task<ApiResult> Changes(FolderChanges p,Func<object?,Task> send,CancellationToken ct) {
+        if(string.IsNullOrWhiteSpace(p.Cursor)) return new(ApiResult.Invalid);
+        var browser=Browser(p.Account); bool changed; TimeSpan? backoff;
+        try { (changed,backoff)=await browser.Poll(p.Cursor,ct); }
+        catch(ListingCursorResetException) { return new(ApiResult.Stale); } // Dropbox reset the cursor: only a fresh listing can continue
+        return changed ? await BrowserPages(browser.Changes(p.Cursor,ct),send,false,ct,backoff:backoff) : new(ApiResult.Ok,new FolderCursor(p.Cursor,backoff?.TotalSeconds));
+    }
+    private static async Task<ApiResult> BrowserPages(IAsyncEnumerable<RemotePage> pages,Func<object?,Task> send,bool search,CancellationToken ct,bool missingIsEmpty=false,TimeSpan? backoff=null) {
+        var buffer=new FolderChildPage(true,send); string? cursor=null;
+        try {
+            await foreach(var page in pages.WithCancellation(ct)) {
+                foreach(var child in page.Entries) {
+                    var f=child.Facts; await buffer.Add(new(PathNames.Name(child.Path),f?.IsFolder==true,
+                        f is {IsFolder:false,Size:>=0}?f.Size:null,f is {IsFolder:false,Modified:not 0}?f.Modified:null,
+                        search?PathNames.Parent(child.Path).Trim('/'):null,f==null?true:null));
+                }
+                await buffer.Flush(); cursor=page.Cursor;
+            }
+            return new(ApiResult.Ok,new FolderCursor(search?null:cursor,backoff?.TotalSeconds));
+        } catch(FileNotFoundException) when(missingIsEmpty && !buffer.Emitted) { return new(ApiResult.Ok,new FolderCursor(null)); }
+        catch(ListingCursorResetException) { return new(ApiResult.Stale); } // Dropbox reset the cursor mid-read: only a fresh listing can continue
+        catch(Exception e) when(e is not (OperationCanceledException or OutOfMemoryException)) { return new(buffer.Emitted?ApiResult.Partial:ApiResult.Failed,Reason:RunLog.FailureTag(e)); }
+    }
+    private async Task<ApiResult> Thumbnails(ItemThumbnails p,CancellationToken ct) {
+        if((p.Paths.Length==0 || p.Paths.Length>FileThumbnail.BatchMaximum) || p.Size is not (FileThumbnail.List or FileThumbnail.Grid or FileThumbnail.Detail) || p.Paths.Any(string.IsNullOrWhiteSpace)) return new(ApiResult.Invalid);
+        var images=await Browser(p.Account).Thumbnails(p.Paths.Select(BrowsePath).ToArray(),p.Size,ct);
+        async IAsyncEnumerable<(string,Thumbnail)> Rows() {
+            await Task.CompletedTask;
+            for(int i=0;i<images.Length;i++) yield return ((i+1).ToString(CultureInfo.InvariantCulture),new(p.Paths[i],images[i]));
+        }
+        return await Page(Rows(),ct);
+    }
+}
