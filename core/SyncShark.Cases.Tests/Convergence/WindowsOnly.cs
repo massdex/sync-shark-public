@@ -16,6 +16,7 @@ public static class WindowsOnly
             return "Windows-only filename restriction";
         var reasons = row.Steps.Select(s => s switch {
             CreateJunction => "junction", TrimBin => "Windows bin trim",
+            KillAfterRecycle => "stop between recycle and install", // shortcut: the fixture's name denial cannot split recycle from install off Windows; add a fixture hook when Android needs this row
             Stimulus { Operation: HardLink or OpenInUse or CloseInUse or CreateReparseLink or CreatePlaceholder or FreeSpace or KeepOnPc or OpenFile or RegistrationLoss or Reset } x => x.Operation.ToString(),
             InjectFault { Fault.Kind: FaultKind.FileInUse } => "Windows open file sharing",
             InjectFault { Fault.Kind: FaultKind.AccessDenied } => "Windows ACL denial",
