@@ -131,9 +131,17 @@ actually landed.
 - The pair editor's draft rules (new-pair defaults, account and Dropbox-folder moves, required fields, staged folder outcomes, Save order and ignore-rule changes), the folder-change preview check and wording, the first-sync choices and the Dropbox folder picker's scope, result order and account names moved unchanged from Desktop into `SyncShark.Host.Presentation`, so Android can use them instead of copying them. Each client passes its own words for its side and its bin; Desktop's text is unchanged.
 - The Notices and Activity rules moved unchanged from Desktop into `SyncShark.Host.Presentation`, so Android can use them instead of copying them: which actions a notice row or the filtered set offers (with the action words the host also uses), the filter's reason and character choices and the requests they make, the checked Save preview and its result, the rename and swap checks, and the activity line order, run start and end projection, filter meaning and line wording. Each client passes its own word for its side; Desktop's text is unchanged.
 - The convergence driver, the fake Dropbox and the fake clock moved into that shared test assembly. A platform runs the cases by supplying a small device fixture (its local files, change observer, user changes, snapshots and bin); rows that need Windows are tagged so other platforms skip them by name. The Windows checks run through the same driver unchanged.
+- The engine logs a Relist stage line when a synced folder move or a lost effect restarts the session to refresh what lies beneath. The shared convergence driver uses it so, on a platform whose every session start walks the PC, the one walk after that refresh is not counted as a Repair unless it also lists Dropbox; any other walk still fails the row. The driver also reads a logged notice's reason without its escaped path, and accepts the kept-folder notice on a folder whose last step deleted it but the end tree keeps, not on a recreated one. When an end tree is wrong, the driver prints the expected and actual content IDs and, for that path on the device and in each pair's Dropbox and store, the digests, revision, cursor, dirty state and last recorded outcome.
+
+## 0.4.62
+
+### Changed
+- Host unavailable shows a grey status mark.
+
+### Internal
+- Desktop's Home status, pair editor, folder browser, Notices and Activity presentation logic is shared with the Android app. The shared test project is a library and the case exporter has its own project. Readable host refusals and the stage-sweep fix from 0.4.61 are included (0.4.61 was not deployed).
 
 ## 0.4.61
-
 ### Changed
 - Notices is one flat list with no grouping. The filter box matches Activity: reasons with short labels and counts, and a list of the invalid characters when there is more than one. Bulk actions sit in the title row and follow the filter; Search narrows them too. Rename and Swap open in a small box at once, and Swap on mixed characters uses one replacement for all.
 

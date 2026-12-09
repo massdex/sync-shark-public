@@ -30,7 +30,10 @@ public static class LocalInventory
             throw new ChangedUnderneathException(pair.LocalRoot);
     }
 
-    /// <summary>Reads identity, size and whole-second modification time; only a missing path means absence.</summary>
+    internal static long MtimeTicks(long seconds, long nanoseconds) =>
+        DateTimeOffset.FromUnixTimeSeconds(seconds).UtcTicks + nanoseconds / TimeSpan.NanosecondsPerTick;
+
+    /// <summary>Reads identity, size and modification time; only a missing path means absence.</summary>
     public static LocalFacts? Read(PairDef pair, string path)
     {
         try
@@ -38,8 +41,9 @@ public static class LocalInventory
             using var stat = Os.Lstat(Path.Combine(pair.LocalRoot, path))!;
             bool folder = OsConstants.S_ISDIR(stat.StMode);
             if (!folder && !OsConstants.S_ISREG(stat.StMode)) return new(false, 0, -1, 0);
-            return new(folder, stat.StIno, folder ? 0 : stat.StSize,
-                folder ? 0 : DateTimeOffset.FromUnixTimeSeconds(stat.StMtime).UtcTicks);
+            if (folder) return new(true, stat.StIno, 0, 0);
+            using var modified = stat.StMtim!;
+            return new(false, stat.StIno, stat.StSize, MtimeTicks(modified.TvSec, modified.TvNsec));
         }
         catch (ErrnoException e) when (e.Errno == OsConstants.Enoent || e.Errno == OsConstants.Enotdir) { return null; }
     }
