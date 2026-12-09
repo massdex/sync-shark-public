@@ -1,0 +1,82 @@
+using SyncShark.Cli.Shared.Api;
+using K = SyncShark.Core.Contracts.PairActivityKind;
+using PairPhase = SyncShark.Core.Loop.PairPhase;
+
+namespace SyncShark.Host.Presentation;
+
+/// <summary>Classifies pairs into the one status every client shows, with its word and glyph keys (design R5).</summary>
+public static class PairStateMapper
+{
+    /// <summary>Derives the status of the supplied pairs once the host is known to be usable.</summary>
+    public static TrayState Map(IReadOnlyList<PairInfo> pairs)
+    {
+        // A full disk stops the pair until the user frees space: it needs the user, it is not a Dropbox wait.
+        if (pairs.Any(p => p.Notices > 0 || p.ProblemText != null || p.Definition.LastError != null || p.Running && p.Phase == nameof(PairPhase.DiskFull)))
+            return TrayState.NeedsAttention;
+        if (pairs.Count == 0) return TrayState.Off;
+        if (pairs.All(p => p.Definition.Rules.Paused)) return TrayState.Paused;
+        if (pairs.Any(p => p.Running && p.Activity != null && ActivityState(p.Activity.Kind) == TrayState.Waiting)) return TrayState.Waiting;
+        if (pairs.Any(p => p.Running && (p.Activity is {} a ? ActivityState(a.Kind) == TrayState.Working : p.Phase is not (null or nameof(PairPhase.Idle))))) return TrayState.Working;
+        if (pairs.Any(p => p.Running && p.Activity?.Kind == K.Starting)) return TrayState.Starting;
+        return pairs.Any(p => p.Notices == null) ? TrayState.Unreachable : TrayState.Watching;
+    }
+
+    /// <summary>The status one observed operation shows.</summary>
+    public static TrayState ActivityState(K kind) => kind switch {
+        K.Idle => TrayState.Watching, K.Starting => TrayState.Starting,
+        K.WaitForRetry or K.WaitForDropbox => TrayState.Waiting,
+        _ => TrayState.Working
+    };
+
+    /// <summary>The scope's total is unknown unless the host supplied every count.</summary>
+    public static long? NoticeCount(IReadOnlyList<PairInfo> pairs) =>
+        pairs.Count == 0 || pairs.Any(p => p.Notices == null) ? null : pairs.Sum(p => p.Notices);
+
+    /// <summary>Whether a pair's row shows its activity card: a paused, failed or disk-full pair shows its state word instead.</summary>
+    public static bool ShowsActivity(PairInfo pair) =>
+        !pair.Definition.Rules.Paused && pair.Definition.LastError == null && pair.ProblemText == null && pair.Phase != nameof(PairPhase.DiskFull);
+
+    /// <summary>The state word shown in the tooltip and menu.</summary>
+    public static string StateText(TrayState state)
+    {
+        return state switch
+        {
+            TrayState.Updating => ClientText.Get("UpdateInProgress"),
+            TrayState.Waiting => ClientText.Get("ActivityWaitTitle"),
+            TrayState.Working => ClientText.Get("Working"),
+            TrayState.NeedsAttention => ClientText.Get("NeedsAttention"),
+            TrayState.Paused => ClientText.Get("PausedState"),
+            TrayState.Off => ClientText.Get("Off"),
+            TrayState.Starting => ClientText.Get("Starting"),
+            TrayState.Unreachable => ClientText.Get("Unavailable"),
+            TrayState.Refused => ClientText.Get("StartupRefused"),
+            _ => ClientText.Get("Watching"),
+        };
+    }
+
+    /// <summary>The state word for one pair: a pair needing attention because its disk is full says so.</summary>
+    public static string StateText(TrayState state, PairInfo? pair) =>
+        state == TrayState.NeedsAttention && pair?.Phase == nameof(PairPhase.DiskFull) ? ClientText.Get("WaitingForDiskSpace") : StateText(state);
+
+    /// <summary>The glyph key of a status mark; each client draws the glyph itself.</summary>
+    public static string Glyph(TrayState state) => Glyphs.GetValueOrDefault(state, "info");
+
+    /// <summary>The tone of a status mark; each client maps it to its own palette.</summary>
+    public static StatusTone Tone(TrayState state) => state switch
+    {
+        TrayState.Watching => StatusTone.Good,
+        TrayState.Working => StatusTone.Working,
+        TrayState.Waiting => StatusTone.Waiting,
+        TrayState.NeedsAttention or TrayState.Refused or TrayState.Unreachable => StatusTone.Attention,
+        _ => StatusTone.Neutral,
+    };
+
+    private static readonly IReadOnlyDictionary<TrayState, string> Glyphs = new Dictionary<TrayState, string>
+    {
+        [TrayState.Watching] = "check",
+        [TrayState.Working] = "sync", [TrayState.Starting] = "sync", [TrayState.Updating] = "sync",
+        [TrayState.Waiting] = "history",
+        [TrayState.NeedsAttention] = "attention", [TrayState.Refused] = "attention", [TrayState.Unreachable] = "attention",
+        [TrayState.Paused] = "pause",
+    };
+}

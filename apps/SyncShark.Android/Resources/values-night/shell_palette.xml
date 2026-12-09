@@ -1,0 +1,7 @@
+<resources>
+  <style name="ShellBase" parent="@android:style/Theme.Material.NoActionBar" />
+  <color name="shell_canvas">#0E1114</color>
+  <color name="shell_surface">#14181D</color>
+  <color name="shell_ink">#F1F3F6</color>
+  <color name="shell_accent">#87B5FF</color>
+</resources>
