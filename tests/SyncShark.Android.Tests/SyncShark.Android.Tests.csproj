@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>30.0</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>io.massdex.syncshark.tests</ApplicationId>
+    <AndroidPackageFormats>apk</AndroidPackageFormats>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../core/SyncShark.Cases.Tests/SyncShark.Cases.Tests.csproj" />
+    <ProjectReference Include="../../apps/SyncShark.Android/SyncShark.Android.csproj" />
+    <Using Include="SyncShark.Core.Contracts;SyncShark.Core.Tests;SyncShark.Core.Tests.Convergence;SyncShark.Core.Tests.Fakes;Android.Content" />
+    <Compile Include="../../core/SyncShark.Core.Tests/Fakes/*.cs" Exclude="../../core/SyncShark.Core.Tests/Fakes/*Checks.cs" LinkBase="Fakes" />
+    <Compile Include="../../core/SyncShark.Core.Tests/Check.cs;../../core/SyncShark.Core.Tests/Convergence/VersionLedger.cs" LinkBase="Assertions" />
+  </ItemGroup>
+</Project>
