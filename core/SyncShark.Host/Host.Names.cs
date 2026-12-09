@@ -26,8 +26,7 @@ public sealed partial class Host
     /// <summary>Saves the app settings the request names, keeping the others.</summary>
     internal Task SetAppSettings(HostSettings p, CancellationToken ct) => SaveAppSettings(p.FixWindowsNames ?? FixWindowsNames, ct);
     // Makes due the names notices of every pair the change turns automatic renaming on for (by each pair's own rule), saves the setting,
-    // then wakes those pairs. A failed save keeps the setting as it was: the notices it made due are decided again with the old value,
-    // which changes nothing.
+    // then wakes those pairs.
     private async Task SaveAppSettings(bool on, CancellationToken ct)
     {
         var store = await OpenStore(ct);

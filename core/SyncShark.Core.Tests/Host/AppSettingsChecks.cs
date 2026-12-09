@@ -72,18 +72,21 @@ internal static class AppSettingsChecks
     // a newer file refuses the start.
     private static async Task SettingsWithoutDatabase()
     {
-        foreach (var (text, refused) in new[] { ("{\"fixWindowsNames\":true}", false), ("{\"version\":2,\"fixWindowsNames\":false,\"pairs\":{}}", true) })
+        foreach (var (text, refused) in new (string? text, bool refused)[] { (null, true), ("{\"version\":2,\"fixWindowsNames\":true}", true), ("{\"fixWindowsNames\":true}", false), ("{\"version\":2,\"fixWindowsNames\":false,\"pairs\":{}}", true) })
         {
             var data = Directory.CreateTempSubdirectory();
             try
             {
                 var engine = Path.GetDirectoryName(ResourceNames.DatabasePath(data.FullName))!;
                 Directory.CreateDirectory(engine);
-                await File.WriteAllTextAsync(Path.Combine(engine, ResourceNames.SettingsFile), text);
+                var path = Path.Combine(engine, ResourceNames.SettingsFile);
+                if (text is null) Directory.CreateDirectory(path); // File.Exists hides this open error.
+                else await File.WriteAllTextAsync(path, text);
                 var host = new global::SyncShark.Host.Host(_ => throw new NotSupportedException(), new TestDoubles.PortableNames(), (_, _) => throw new NotSupportedException());
                 await host.AttachAsync(data.FullName, () => { }, default);
                 Check.Require(refused ? host.Refusal?.Contains(ResourceNames.SettingsFile, StringComparison.Ordinal) == true && host.Store == null : host.Refusal == null && host.FixWindowsNames,
                     $"A settings file of {text} with no database was not {(refused ? "refused" : "used")} at start");
+                if (refused && text != null) Check.Require(await File.ReadAllTextAsync(path) == text, "Refused settings were overwritten");
                 if (host.Store != null) await host.Store.DisposeAsync();
             }
             finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); data.Delete(true); }

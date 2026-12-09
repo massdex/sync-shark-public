@@ -34,6 +34,8 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
     private volatile IReadOnlyList<PairDef> topology = [];
     internal string StartupState => stopped ? HostInfo.Stopping : Refusal != null ? ApiResult.Refused : started ? HostInfo.Ready : HostInfo.Starting;
     private readonly Dictionary<string, CancellationTokenSource> pauseWaits = [];
+    private PeriodicTimer? settingsTick;
+    private Task settingsWrites = Task.CompletedTask;
     private volatile bool started, stopped;
     internal readonly SemaphoreSlim Gate = new(1);
     internal EngineSettings Settings { get; } = SettingsParser.Load();
@@ -52,7 +54,7 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
     {
         var path = ResourceNames.DatabasePath(dataFolder);
         (Db? existing, string? refusal) = (null, null);
-        try { if (File.Exists(path) || File.Exists(Path.Combine(Path.GetDirectoryName(path)!, ResourceNames.SettingsFile))) existing = await Db.OpenAsync(path, local, ct, new DiagnosticLog()); }
+        try { existing = await Db.OpenExistingAsync(path, local, ct, new DiagnosticLog()); }
         catch (Exception e) when (e is not (NotImplementedException or OperationCanceledException or OutOfMemoryException)) { refusal = e.Message; }
         Attach(existing, refusal, path, ResourceNames.LogDirectory(dataFolder), stopIntake, Path.Combine(dataFolder, DesktopFolder, DesktopFixNamesFile));
     }
@@ -78,8 +80,15 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
         files.Prune(logs, TimeSpan.FromDays(Settings.LogRetentionDays), Settings.Clock.GetUtcNow());
         SetTopology(pairs);
         foreach (var pair in pairs) { await Launch(pair, ct); ScheduleResume(pair); }
+        settingsTick = new(Settings.Backoff.RetryDelay(0), Settings.Clock);
+        settingsWrites = RetrySettings(settingsTick);
         started = true; Changed();
         await local.TrimBinAsync(pairs.Select(p => p.LocalRoot), Settings.Clock, ct);
+    }
+    private async Task RetrySettings(PeriodicTimer tick)
+    {
+        while (await tick.WaitForNextTickAsync())
+            if (Store is {} store) await store.RetrySettingsAsync();
     }
     internal Action<IReadOnlyList<PairDef>> PublishTopology { private get; init; } =
 #if WINDOWS
@@ -156,7 +165,7 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
     // The store is made at the first save that needs one: a pair add or an app setting.
     private async Task<Db> OpenStore(CancellationToken ct)
     {
-        if (Store == null) { Directory.CreateDirectory(Path.GetDirectoryName(database)!); Store = await Db.OpenAsync(database, local, ct); }
+        if (Store == null) { Directory.CreateDirectory(Path.GetDirectoryName(database)!); Store = await Db.OpenAsync(database, local, ct, new DiagnosticLog()); }
         return Store;
     }
     internal async Task Add(PairDef pair, CancellationToken ct)
@@ -299,6 +308,7 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
         try {
             if (stopped) return;
             stopped = true; Changed();
+            settingsTick?.Dispose(); await settingsWrites;
             foreach (var id in pauseWaits.Keys.ToArray()) CancelResume(id);
             try { await Task.WhenAll(members.Keys.ToArray().Select(id => Cancel(id, shutdownReason))); }
             finally { try { foreach (var root in roots.Values) root.Disconnect();

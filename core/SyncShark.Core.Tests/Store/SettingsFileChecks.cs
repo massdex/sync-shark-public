@@ -5,7 +5,7 @@ namespace SyncShark.Core.Tests.Store;
 
 /// <summary>Each pair's definition lives in the settings file beside the store and its sync state in the store: a definition survives a
 /// restart, a version 4 store copies its definitions into the file and keeps them as the source a missing file is made again from, an
-/// engine folder move carries an exclusion's path into the file, removing a pair removes its entry, and a failed save changes nothing.
+/// engine folder move carries an exclusion's path into the file, removing a pair removes its entry, and a failed replacement retries the committed snapshot.
 /// A file of another shape, a newer one, or one that cannot be read refuses the open.</summary>
 internal static class SettingsFileChecks
 {
@@ -80,6 +80,11 @@ internal static class SettingsFileChecks
             Raw(db, Version4("Pair A", root, "/Parent") + $"UPDATE pair SET rules_json='{JsonSerializer.Serialize(pair.Rules, PairStore.Json)}'; PRAGMA user_version=4;");
         }
         System.IO.File.WriteAllText(SettingsPath(root), "{\"fixWindowsNames\":true}");
+        var blocked = Directory.CreateDirectory(SettingsPath(root) + ".new");
+        await using (var attempt = await Db.OpenAsync(path, default))
+            Check.Require(attempt.Pairs.Find("a") != null && System.IO.File.ReadAllText(SettingsPath(root)) == "{\"fixWindowsNames\":true}",
+                "Failed migration save discarded the in-memory definition or replaced the legacy file");
+        blocked.Delete();
         await using (var db = await Db.OpenAsync(path, default))
         {
             using (var c = db.Connect()) Check.Require((long)c.Scalar(SqlKey.Version)! == 5, "The upgrade did not reach version 5");
@@ -94,16 +99,18 @@ internal static class SettingsFileChecks
                 && System.IO.File.Exists(SettingsPath(root)), "A missing settings file was not made again from the kept columns with one log line");
     }
 
-    // On a version 5 store, a file that is not the current shape (the old app-only file, no pairs, a null pair, a number of the wrong type),
+    // On a version 5 store, a file that is neither the exact app-only shape nor a well-formed settings snapshot,
     // one from a newer version whatever the key's case, and one that is not JSON all refuse the open, naming the file; the file stays.
     private static async Task Refusals(string root)
     {
         var path = Path.Combine(root, "store.db");
         await using (var db = await Db.OpenAsync(path, default)) await db.Pairs.AddAsync(Defined("a", root), default);
         var settings = SettingsPath(root);
+        var original = System.IO.File.ReadAllText(settings);
         var newer = Text.Get(TextKey.SettingsFileNewer, (TextArg.Path, settings), (TextArg.Value, "2"));
         foreach (var (text, refusal) in new[] {
-            ("{\"fixWindowsNames\":true}", settings), ("{\"version\":1,\"fixWindowsNames\":false}", settings), ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":null}", settings),
+            (NullRule("exclusions"), settings), (NullRule("ignores"), settings),
+            ("{}", settings), ("{\"version\":2,\"fixWindowsNames\":true}", settings), ("{\"version\":1,\"fixWindowsNames\":false}", settings), ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":null}", settings),
             ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":{\"a\":null}}", settings), ("{\"version\":\"one\",\"fixWindowsNames\":false,\"pairs\":{}}", settings),
             ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":{\"a\":{\"name\":\"Pair A\"}}}", settings),
             ("{\"version\":2,\"fixWindowsNames\":false,\"pairs\":{}}", newer), ("{\"Version\":2,\"fixWindowsNames\":false,\"pairs\":{}}", newer), ("{ not json", settings) })
@@ -112,6 +119,13 @@ internal static class SettingsFileChecks
             try { await using var db = await Db.OpenAsync(path, default); throw new InvalidOperationException($"A settings file of {text} opened"); }
             catch (InvalidDataException e) { Check.Require(e.Message.Contains(refusal, StringComparison.Ordinal), $"The refusal of {text} does not explain the settings file: {e.Message}"); }
             Check.Require(System.IO.File.ReadAllText(settings) == text, $"A refused settings file of {text} was replaced");
+        }
+
+        string NullRule(string property)
+        {
+            var doc = System.Text.Json.Nodes.JsonNode.Parse(original)!;
+            doc["pairs"]!["a"]![property]![0] = null;
+            return doc.ToJsonString();
         }
     }
 
@@ -133,7 +147,12 @@ internal static class SettingsFileChecks
             }
             foreach (var (name, local) in new[] { ("Old", (LocalFacts?)null), ("New", folder), ("New/child", file) }) await db.Observed.ApplyLocalAsync("m", [new(name, local)], null, default);
             var source = db.Pairs.Find("m", PathNames.Key("Old"))!; var target = db.Pairs.Find("m", PathNames.Key("New"))!;
+            var blocked = Directory.CreateDirectory(SettingsPath(root) + ".new");
             await db.Base.RecordAsync("m", [new(source, RecordKind.Synced, folder, cloudFolder, "New", null, 0, target)], default);
+            Check.Require(db.Pairs.Find("m")!.Rules.Exclusions.Single().Path == "New/Held", "Failed replacement discarded a committed move");
+            await db.RetrySettingsAsync();
+            blocked.Delete();
+            await db.RetrySettingsAsync();
         }
         Check.Require(Pairs(root).GetProperty("m").GetProperty("exclusions")[0].GetProperty("path").GetString() == "New/Held", "The folder move did not update the exclusion in the settings file");
         await using (var db = await Db.OpenAsync(path, default))
@@ -155,18 +174,17 @@ internal static class SettingsFileChecks
             Check.Require((await db.Pairs.ListAsync(default)).Select(p => p.Id).SequenceEqual(["b"]), "A removed pair came back after a restart");
     }
 
-    // A pause whose settings file cannot be saved fails and leaves the pair as it was, so the same request made again pauses it.
+    // A failed replacement does not undo the pause; retry needs no second pause command.
     private static async Task FailedSave(string root)
     {
         var path = Path.Combine(root, "store.db");
         await using var db = await Db.OpenAsync(path, default);
         await db.Pairs.AddAsync(Defined("a", root), default);
         var blocker = Directory.CreateDirectory(SettingsPath(root) + ".new"); // the save's temporary file cannot be created
-        try { await db.Pairs.SetPausedAsync(["a"], true, default); throw new InvalidOperationException("A pause whose settings file could not be saved succeeded"); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        Check.Require(!db.Pairs.Find("a")!.Rules.Paused && !Pairs(root).GetProperty("a").TryGetProperty("paused", out _), "A failed save changed the pause in use or in the file");
-        blocker.Delete();
         await db.Pairs.SetPausedAsync(["a"], true, default);
-        Check.Require(db.Pairs.Find("a")!.Rules.Paused && Pairs(root).GetProperty("a").GetProperty("paused").GetBoolean(), "Pausing again after a failed save did not pause");
+        Check.Require(db.Pairs.Find("a")!.Rules.Paused && !Pairs(root).GetProperty("a").TryGetProperty("paused", out _), "Failed replacement discarded the pause or changed the old file");
+        blocker.Delete();
+        await db.RetrySettingsAsync();
+        Check.Require(db.Pairs.Find("a")!.Rules.Paused && Pairs(root).GetProperty("a").GetProperty("paused").GetBoolean(), "Retry did not persist the pause");
     }
 }

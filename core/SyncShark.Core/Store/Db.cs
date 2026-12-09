@@ -16,7 +16,9 @@ public sealed class Db : IAsyncDisposable
     private readonly TimeProvider clock;
     private readonly ILocalFiles? localFiles;
     private readonly string settingsPath;
-    // The settings in use, as the settings file last saved holds them; a write stages its changes on its connection until then.
+    private volatile bool settingsDirty;
+    private ILog? log;
+    // Publish staged settings only when their transaction commits.
     private volatile SettingsFile settings = SettingsFile.Empty;
     /// <summary>The app setting: rename names Windows cannot use in Dropbox by itself.</summary>
     public bool FixWindowsNames => settings.FixWindowsNames;
@@ -45,10 +47,23 @@ public sealed class Db : IAsyncDisposable
     /// <summary>Opens the store that records local names by the rules of <paramref name="localFiles"/>, the device's files, and reads its
     /// settings file; <paramref name="log"/> gets the line saying the settings file of a store that had one is missing.</summary>
     public static Task<Db> OpenAsync(string filePath, ILocalFiles localFiles, CancellationToken ct, ILog? log = null) => OpenAsync(filePath, ct, TimeProvider.System, localFiles, log);
-    internal static async Task<Db> OpenAsync(string filePath, CancellationToken ct, TimeProvider clock, ILocalFiles? localFiles = null, ILog? log = null)
+    /// <summary>Opens existing state or settings; neither being present leaves the host without a store.</summary>
+    public static async Task<Db?> OpenExistingAsync(string filePath, ILocalFiles localFiles, CancellationToken ct, ILog log)
+    {
+        var saved = SettingsFile.Read(SettingsFile.PathFor(filePath));
+        if (saved == null)
+        {
+            try { File.GetAttributes(filePath); }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
+        }
+        return await OpenAsync(filePath, ct, TimeProvider.System, localFiles, log, saved);
+    }
+    internal static Task<Db> OpenAsync(string filePath, CancellationToken ct, TimeProvider clock, ILocalFiles? localFiles = null, ILog? log = null) =>
+        OpenAsync(filePath, ct, clock, localFiles, log, SettingsFile.Read(SettingsFile.PathFor(filePath)));
+    private static async Task<Db> OpenAsync(string filePath, CancellationToken ct, TimeProvider clock, ILocalFiles? localFiles, ILog? log, SettingsFile? saved)
     {
         ct.ThrowIfCancellationRequested();
-        var db = new Db(filePath, clock, localFiles);
+        var db = new Db(filePath, clock, localFiles) { log = log };
         using var c = db.Connect();
         var version = (long)c.Scalar(SqlKey.Version)!;
         if (version == 0)
@@ -71,15 +86,15 @@ public sealed class Db : IAsyncDisposable
         c.Exec(SqlKey.NoticeReasonIndex);
         // An upgraded store, a missing file or the app settings saved before pairs moved here: the definitions come from the database's copy
         // made before version 5. That copy is never written again, so a pair added or changed since comes back only from the file.
-        var saved = SettingsFile.Read(db.settingsPath, version < 5);
-        if (saved is null or { Version: 0 } || version is >= 1 and <= 4)
+        if (saved is null or { Version: 0 })
         {
             if (saved == null && version == 5) log?.Line(Text.Get(TextKey.SettingsFileMissing, (TextArg.Path, db.settingsPath)));
             var copied = StoreUpgrade.Definitions(c, saved?.FixWindowsNames == true);
-            if (saved != null || copied.Pairs.Count > 0) await copied.WriteAsync(db.settingsPath);
+            db.settingsDirty = saved != null || copied.Pairs.Count > 0;
             saved = copied;
         }
         db.settings = saved;
+        if (db.settingsDirty) await db.SaveSettings().ConfigureAwait(false);
         return db;
     }
 
@@ -125,12 +140,11 @@ public sealed class Db : IAsyncDisposable
                 var result = await run(c).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 tx.Commit();
-                // The file follows the commit, and the settings in use follow the file, so a failed save leaves them as they were and a retry
-                // makes the change again. A crash between the commit and the file leaves the file one change behind, an accepted limit.
                 if (!ReferenceEquals(c.Settings, saved))
                 {
-                    await c.Settings.WriteAsync(settingsPath).ConfigureAwait(false);
                     settings = c.Settings;
+                    settingsDirty = true;
+                    await SaveSettings().ConfigureAwait(false);
                 }
                 return result;
             }
@@ -146,6 +160,21 @@ public sealed class Db : IAsyncDisposable
         {
             gate.Release();
         }
+    }
+
+    // Called under the write gate: a failed replacement leaves the latest committed snapshot pending.
+    private async Task SaveSettings()
+    {
+        try { await settings.WriteAsync(settingsPath).ConfigureAwait(false); settingsDirty = false; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log?.Line(e.Message); }
+    }
+    /// <summary>Retries a pending settings replacement on the host tick, including when every pair is paused.</summary>
+    public async Task RetrySettingsAsync()
+    {
+        if (!settingsDirty) return;
+        await gate.WaitAsync().ConfigureAwait(false);
+        try { if (settingsDirty) await SaveSettings().ConfigureAwait(false); }
+        finally { gate.Release(); }
     }
 
     internal Task<T> Write<T>(Func<StoreConnection, T> run, CancellationToken ct) => Write<T>(c => Task.FromResult(run(c)), ct);
