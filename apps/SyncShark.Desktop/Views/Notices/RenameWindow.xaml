@@ -1,0 +1,29 @@
+<Window x:Class="Massdex.SyncShark.Desktop.Views.Notices.RenameWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text" xmlns:p="clr-namespace:Massdex.SyncShark.Desktop.Presentation" Title="{Binding Title}" Width="420" SizeToContent="Height" ResizeMode="NoResize" WindowStyle="None" AllowsTransparency="True" Background="Transparent" WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Foreground="{DynamicResource Ink}">
+  <!-- The same small box as the page filter, so it opens at once; the list is height-capped so it stays virtualized. -->
+  <Border CornerRadius="8" Background="{DynamicResource RaisedSurface}" BorderBrush="{DynamicResource Divider}" BorderThickness="1" Padding="10"><DockPanel>
+    <StackPanel DockPanel.Dock="Top">
+      <TextBlock Text="{Binding Title}" Margin="0,0,0,8" FontWeight="SemiBold"/>
+      <TextBlock Text="{Binding Explanation}" TextWrapping="Wrap" Visibility="{Binding Explanation,Converter={StaticResource StringNotEmptyToVisibility}}"/>
+      <StackPanel Visibility="{Binding SwapLabel,Converter={StaticResource StringNotEmptyToVisibility}}" Margin="0,4,0,0">
+        <Label Content="{Binding SwapLabel}" Target="{Binding ElementName=Replacement}"/>
+        <TextBox x:Name="Replacement" Text="{Binding Replacement,UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding SwapLabel}" AutomationProperties.HelpText="{t:Text Key=SwapHint}"/>
+        <TextBlock Style="{StaticResource Caption}" Text="{t:Text Key=SwapHint}"/>
+      </StackPanel>
+      <DockPanel Margin="0,8,0,4">
+        <CheckBox DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0" Content="{t:Text Key=RenameShowClashes}" IsChecked="{Binding ShowOnlyClashes}"/>
+        <TextBox Text="{Binding Search,UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{t:Text Key=NoticeSearch}"/>
+      </DockPanel>
+      <TextBlock Text="{Binding ClashText}" TextWrapping="Wrap"/>
+    </StackPanel>
+    <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0"><TextBlock Text="{Binding ErrorMessage}" Style="{StaticResource ErrorText}" TextWrapping="Wrap"/><StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+      <Button Style="{StaticResource IconButton}" ToolTip="{t:Text Key=Cancel}" IsCancel="True" IsDefault="True"><p:CommandGlyph IconName="close"/></Button>
+      <Button Style="{StaticResource IconButton}" ToolTip="{Binding ConfirmText}" AutomationProperties.Name="{Binding ConfirmText}" IsEnabled="{Binding Ready}" Click="Confirm"><p:CommandGlyph IconName="check"/></Button>
+    </StackPanel></StackPanel>
+    <ListBox MaxHeight="300" ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Style="{StaticResource ListRows}" ItemsSource="{Binding Shown}" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"><ListBox.ItemTemplate><DataTemplate><StackPanel Margin="4,8">
+      <TextBlock Text="{Binding Target}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+      <Label Content="{t:Text Key=RenameNewName}" Padding="0,4,0,2"/>
+      <TextBox Text="{Binding NewName,UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{t:Text Key=RenameNewName}"/>
+      <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Style="{StaticResource ErrorText}" Visibility="{Binding Status,Converter={StaticResource StringNotEmptyToVisibility}}"/>
+    </StackPanel></DataTemplate></ListBox.ItemTemplate></ListBox>
+  </DockPanel></Border>
+</Window>
