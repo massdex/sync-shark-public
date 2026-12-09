@@ -30,7 +30,7 @@ public sealed partial class PairsViewModel : ViewModelBase
         chooseStorage = Bind(async value => {
             if (Selected is not {} p || value is not bool choice) return;
             try {
-                var result = await host.Call("pair.update",new PairUpdate(p.Definition.Id, NewFilesOnlineOnly: choice));
+                var result = await host.Call(HostMethods.For<PairUpdate>(),new PairUpdate(p.Definition.Id, NewFilesOnlineOnly: choice));
                 Output = HostOutcomeText.ForPair(p.Definition.Name,result);
                 if (Selected is {} current && current.Definition.Id == p.Definition.Id && HostOutcomeText.Data<PairDef>(result) is {} saved && result.IsOk())
                     selected = current with { Definition = saved };
@@ -46,7 +46,7 @@ public sealed partial class PairsViewModel : ViewModelBase
             // A new pair keeps its name until Save creates it; an empty or unchanged name reverts.
             if (PairDraft.IsUnsaved(p.Definition) && !string.IsNullOrWhiteSpace(name)) Define(p.Definition with {Name=name});
             if (PairDraft.IsUnsaved(p.Definition) || string.IsNullOrWhiteSpace(name) || name == p.Definition.Name) { await CancelRename.ExecuteAsync(); return; }
-            var result = await host.Call("pair.update",new PairUpdate(p.Definition.Id,Name:name));
+            var result = await host.Call(HostMethods.For<PairUpdate>(),new PairUpdate(p.Definition.Id,Name:name));
             Output = HostOutcomeText.ForPair(p.Definition.Name,result);
             if (result.IsOk() && HostOutcomeText.Data<PairDef>(result) is {} saved) {
                 if (Pairs.FirstOrDefault(r => r.Facts.Definition.Id == saved.Id) is {} row) row.Facts = row.Facts with { Definition = saved };
@@ -63,12 +63,12 @@ public sealed partial class PairsViewModel : ViewModelBase
         }, source => source is null or PairDef);
         ConnectAccount = Command(async () => { var reply = await Accounts.ConnectAccount(); Output = reply.IsOk() && Accounts.ReadFailure is {} failure ? failure : HostOutcomeText.Display(reply); if (reply.IsOk()) Account = HostOutcomeText.Data<AccountId>(reply)?.Id; });
         Remove = Bind(async target => { if ((target as PairInfo ?? Selected) is {} p && await ResolveDraft() && Confirm(p,"RemoveConfig")) {
-            var result=await host.Call("pair.remove",new RemovePair(p.Definition.Id));
+            var result=await host.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id));
             if(result.Status==ApiResult.Choice && HostOutcomeText.Data<Removal>(result) is {Choices:{} choices}) {
                 if (!choices.Contains("download") || !choices.Contains("now")) { Output=HostOutcomeText.ForPair(p.Definition.Name,result); return; }
                 var answer=dialogs.Choose(new(DesktopText.Get("Remove"),p.Definition.Name+Environment.NewLine+DesktopText.Get("RemoveCloudCopies"),DesktopText.Get("RemoveDownload"),DesktopText.Get("Cancel"),false,DesktopText.Get("RemoveNow"), IsAlternateDestructive: true));
                 if(answer==null) return;
-                result=await host.Call("pair.remove",new RemovePair(p.Definition.Id,answer.Value?"download":"now"));
+                result=await host.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id,answer.Value?"download":"now"));
             }
             if(result.IsOk() && Selected?.Definition.Id==p.Definition.Id) await SelectAsync(null);
             if(result.IsOk()) Refresh(false); Output=HostOutcomeText.ForPair(p.Definition.Name,result); } }, _=>true);
@@ -254,7 +254,7 @@ public sealed partial class PairsViewModel : ViewModelBase
         if(target is not {} p) return;
         var choices=choice!="first-sync" ? null : p.Definition.Id==Selected?.Definition.Id ? restartChoices : new SyncChoices();
         if(!Confirm(p,label,choices)) return;
-        var reply=choices==null ? await host.Call("pair.acceptRoots",new AcceptRoots(p.Definition.Id,choice)) : await host.Call("pair.acceptRoots",new AcceptRoots(p.Definition.Id,choice,choices.DiffersValue,choices.OneSide.Value));
+        var reply=choices==null ? await host.Call(HostMethods.PairAcceptRoots,new AcceptRoots(p.Definition.Id,choice)) : await host.Call(HostMethods.PairAcceptRoots,new AcceptRoots(p.Definition.Id,choice,choices.DiffersValue,choices.OneSide.Value));
         Output=HostOutcomeText.ForPair(p.Definition.Name,reply);
         if(ReferenceEquals(choices,restartChoices)) { restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); }
     }
@@ -276,12 +276,12 @@ public sealed partial class PairsViewModel : ViewModelBase
         await PinPath(p.Definition,path,pinned);
     }
     internal async Task PinPath(PairDef pair,string path,bool pinned) {
-        var reply = await host.Call("item.pin", new Pin(pair.Id, path, pinned));
+        var reply = await host.Call(HostMethods.ItemPin, new Pin(pair.Id, path, pinned));
         Output = HostOutcomeText.ForPair(pair.Name, reply.IsOk() ? DesktopText.Format("AvailabilityRequested",path) : HostOutcomeText.Display(reply));
         ClearError();
     }
     public bool CanPause => Selected?.Definition.Rules.Paused==false;
-    private async Task PausePair(PairInfo? target,bool paused,string? duration=null) { if(target is {} p) Output=HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.setPaused",new SetPaused(paused,p.Definition.Id,PauseChoice.ResumeAt(duration)))); }
+    private async Task PausePair(PairInfo? target,bool paused,string? duration=null) { if(target is {} p) Output=HostOutcomeText.ForPair(p.Definition.Name,await host.Call(HostMethods.PairSetPaused,new SetPaused(paused,p.Definition.Id,PauseChoice.ResumeAt(duration)))); }
     /// <summary>Lists a folder of a saved pair; with no pair, the PC folder at an absolute path.</summary>
     internal async Task<FolderChild[]> Children(string? pair,string side,string path) {
         var reply=await host.Call(HostMethods.For<FolderChildren>(),new FolderChildren(pair,side,path));

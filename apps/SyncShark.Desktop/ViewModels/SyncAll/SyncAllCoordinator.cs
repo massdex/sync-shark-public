@@ -8,7 +8,7 @@ public static class SyncAllCoordinator
     public static async Task<string> Repair(IStructuredHost host,string id,string name)
     {
         try {
-            var reply = await host.Call("pair.repair",new RepairPair(id));
+            var reply = await host.Call(HostMethods.PairRepair,new RepairPair(id));
             var text = HostOutcomeText.Display(reply);
             if (reply.IsOk() && HostOutcomeText.Data<RunEvent?>(reply)?.RepairDirtied() is {} count) text = DesktopText.Format("RepairDirtiedCount",count);
             return HostOutcomeText.ForPair(name,text);

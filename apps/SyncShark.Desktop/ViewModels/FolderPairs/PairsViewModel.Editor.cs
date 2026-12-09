@@ -34,7 +34,7 @@ public sealed partial class PairsViewModel
         var d=moving!; var choices=restartChoices;
         if(PairDraft.MissingFolder(d,DesktopText.Get("PairThisComputer")) is {} missing) { Output=missing; return false; }
         if(!Confirm(p with {Definition=d},"ConfirmResetRoots",choices)) return false;
-        var reply=await host.Call("pair.acceptRoots",new AcceptRoots(d.Id,"first-sync",choices.DiffersValue,choices.OneSide.Value,d.ConnectionId,d.RemoteRoot));
+        var reply=await host.Call(HostMethods.PairAcceptRoots,new AcceptRoots(d.Id,"first-sync",choices.DiffersValue,choices.OneSide.Value,d.ConnectionId,d.RemoteRoot));
         Output=HostOutcomeText.ForPair(d.Name,reply);
         if(!reply.IsOk() || HostOutcomeText.Data<PairDef>(reply) is not {} moved || Selected?.Definition.Id!=d.Id) return false;
         moving=null; selected=p with {Definition=moved}; LoadDraft(selected); LoadTrees(selected); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); NotifySelection(); return true;
@@ -63,7 +63,7 @@ public sealed partial class PairsViewModel
         if(!dialogs.Confirm(new(DesktopText.Get("AddPair"),message,DesktopText.Get("CreatePair"),DesktopText.Get("Cancel"),false,Choices:choices))) return false;
         // The staged ignore rules are part of the new pair, so its first run already honours them.
         var request=new AddPair(name,d.LocalRoot,d.RemoteRoot,d.ConnectionId,choices.DiffersValue,choices.OneSide.Value,rules);
-        var reply=await host.Call("pair.add",request);
+        var reply=await host.Call(HostMethods.PairAdd,request);
         Output=HostOutcomeText.ForPair(name,reply);
         if(!reply.IsOk() || HostOutcomeText.Data<PairDef>(reply) is not {} created || selected is not {} open || !PairDraft.IsUnsaved(open.Definition)) return false;
         // The open card becomes the created pair; its staged folders are saved to it next. Its choices were used up by this action.
@@ -86,7 +86,7 @@ public sealed partial class PairsViewModel
         var submitted=Draft;
         try { var (rules,before,changes)=PairDraft.IgnoreChanges(baseline,submitted);
             foreach (var change in changes) {
-                var reply=await host.Call("pair.update",new PairUpdate(p.Definition.Id,IgnoreRuleDelta:change)); Output=HostOutcomeText.ForPair(p.Definition.Name,reply);
+                var reply=await host.Call(HostMethods.For<PairUpdate>(),new PairUpdate(p.Definition.Id,IgnoreRuleDelta:change)); Output=HostOutcomeText.ForPair(p.Definition.Name,reply);
                 if (!reply.IsOk() || Selected?.Definition.Id != p.Definition.Id) return false;
                 if(change.Added) before.Add(change.Rule); else before.Remove(change.Rule);
                 baseline=PairDraft.IgnoreText(before);

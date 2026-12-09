@@ -6,9 +6,10 @@ namespace SyncShark.Android.Screens;
 [Activity]
 public sealed class SettingsActivity : ScreenActivity
 {
+    private Settings settings;
     protected override void OnResume()
     {
         base.OnResume();
-        new Settings(this).Show();
+        (settings ??= new Settings(this)).Show();
     }
 }

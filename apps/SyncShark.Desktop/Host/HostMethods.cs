@@ -14,7 +14,17 @@ internal static class HostMethods
     internal static string PairGet {get;}=Catalog[nameof(PairGet)];
     internal static string PairList {get;}=Catalog[nameof(PairList)];
     internal static string AccountConnect {get;}=Catalog[nameof(AccountConnect)];
+    internal static string AccountDisconnect {get;}=Catalog[nameof(AccountDisconnect)];
     internal static string ItemPin {get;}=Catalog[nameof(ItemPin)];
+    internal static string ItemSetIgnored {get;}=Catalog[nameof(ItemSetIgnored)];
+    internal static string ItemRetry {get;}=Catalog[nameof(ItemRetry)];
+    internal static string ItemDeleteRefusedVersion {get;}=Catalog[nameof(ItemDeleteRefusedVersion)];
+    internal static string PairAdd {get;}=Catalog[nameof(PairAdd)];
+    internal static string PairRemove {get;}=Catalog[nameof(PairRemove)];
+    internal static string PairRepair {get;}=Catalog[nameof(PairRepair)];
+    internal static string PairAcceptRoots {get;}=Catalog[nameof(PairAcceptRoots)];
+    internal static string PairSetPaused {get;}=Catalog[nameof(PairSetPaused)];
+    internal static string PairSetExclusion {get;}=Catalog[nameof(PairSetExclusion)];
     internal static IReadOnlyList<string> Required {get;}=[For<FolderChildren>(),For<ItemSearch>(),For<ItemThumbnails>(),For<FolderChanges>(),For<AccountList>()];
     private static Dictionary<string,string> Load() {
         using var doc=CliCatalogResource.Load(typeof(ResourceNames).Assembly,ResourceNames.Cli);

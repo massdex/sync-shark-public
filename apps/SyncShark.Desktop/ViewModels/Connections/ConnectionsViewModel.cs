@@ -25,7 +25,7 @@ public sealed class ConnectionsViewModel : ViewModelBase
         });
         Disconnect = Bind(async target => {
             if (target is not string id) return;
-            var reply = await host.Call("account.disconnect", new AccountId(id));
+            var reply = await host.Call(HostMethods.AccountDisconnect, new AccountId(id));
             Output = HostOutcomeText.Display(reply);
             if (reply.Status is ApiResult.Ok or ApiResult.Partial) {
                 await LoadAccounts();
@@ -39,7 +39,7 @@ public sealed class ConnectionsViewModel : ViewModelBase
     public AsyncRelayCommand Manage { get; }
     internal async Task<ApiResult> ConnectAccount()
     {
-        var reply = await host.Call("account.connect",new Empty());
+        var reply = await host.Call(HostMethods.AccountConnect,new Empty());
         if (reply.IsOk()) await LoadAccounts();
         return reply;
     }
