@@ -88,18 +88,10 @@ internal static class ExclusionLoopChecks
         await using var f = new HostContractChecks.Fixture(cloud => new PairLoopChecks.Reader(account = cloud,
             (cursor, ct) => Interlocked.Exchange(ref script, null) is { } s ? s(cursor, ct) : account!.ContinueAsync(cursor, ct)));
         await f.Start();
-        string[] tries = ["K1a", "K1b", "K1c", "K1d", "K1e"];
-        var (pair, _) = await Synced(f, "Probe", [.. tries.Select(t => t + "/D/a.txt"), "K2/D/a.txt", "K3/D/a.txt"]);
-        // The PC journal can still be moving (the store's own writes, a slow runner); a not-caught-up probe rightly clears. Wait for a quiet
-        // moment and use a fresh folder for each try: a record kept proves the check passed, and a kept record always needs a passed check.
-        var kept = false;
-        foreach (var t in tries)
-        {
-            await Until(() => Idle(f, pair.Id), "idle before the probe");
-            await Save(f, pair.Id, t + "/D", FolderStateChange.NotSynced);
-            if (kept = Row(f, pair.Id, t + "/D/a.txt")?.Base != null) break;
-        }
-        Check.Require(kept, "A passed caught-up check must keep the clean record");
+        var (pair, _) = await Synced(f, "Probe", "K1/D/a.txt", "K2/D/a.txt", "K3/D/a.txt");
+        await Until(() => Idle(f, pair.Id), "idle before the probe");
+        await Save(f, pair.Id, "K1/D", FolderStateChange.NotSynced);
+        Check.Require(Row(f, pair.Id, "K1/D/a.txt")?.Base != null, "A passed caught-up check must keep the clean record");
         script = (cursor, _) => Task.FromResult(new RemotePage([], cursor, true));
         await Save(f, pair.Id, "K2/D", FolderStateChange.NotSynced);
         Check.Require(Row(f, pair.Id, "K2/D/a.txt")?.Base == null, "A probe page with more entries is not caught up");
@@ -226,21 +218,16 @@ internal static class ExclusionLoopChecks
 
     // A removal confirmed while the folder was Not synced has no current proof of its versions: it goes item by item, so a file changed while
     // hidden stays with the notice instead of going whole. Only a record kept at S to N is a removal target, and it is kept only when that
-    // Save's caught-up check passed; a busy PC journal can rightly fail it, so a fresh folder is used until one keeps its records.
+    // Save's caught-up check passed.
     private static async Task RemovalWithoutCurrentProofGoesItemByItem()
     {
         await using var f = new HostContractChecks.Fixture();
         await f.Start();
-        string[] tries = ["V1", "V2", "V3", "V4", "V5"];
-        var (pair, pc) = await Synced(f, "Proof", [.. tries.SelectMany(t => new[] { t + "/same.txt", t + "/edited.txt" })]);
-        var v = tries[0];
-        foreach (var t in tries)
-        {
-            await Until(() => Idle(f, pair.Id), "idle before the probe");
-            await Save(f, pair.Id, v = t, FolderStateChange.NotSynced);
-            if (Row(f, pair.Id, t + "/same.txt")?.Base != null) break;
-        }
-        Check.Require(Row(f, pair.Id, v + "/same.txt")?.Base != null, "No Not synced Save kept its records: the caught-up check never passed");
+        const string v = "V";
+        var (pair, pc) = await Synced(f, "Proof", v + "/same.txt", v + "/edited.txt");
+        await Until(() => Idle(f, pair.Id), "idle before the probe");
+        await Save(f, pair.Id, v, FolderStateChange.NotSynced);
+        Check.Require(Row(f, pair.Id, v + "/same.txt")?.Base != null, "The Not synced Save did not keep its records: the caught-up check failed");
         File.WriteAllBytes(Path.Combine(pc, v, "edited.txt"), [9, 9, 9, 9]);
         await Save(f, pair.Id, v, FolderStateChange.DropboxOnly);
         await Until(() => Pair(f, pair.Id).Rules.Removals.Count == 0, "the removal pass ends");

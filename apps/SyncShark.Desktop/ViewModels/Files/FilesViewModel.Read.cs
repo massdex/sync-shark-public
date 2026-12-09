@@ -33,7 +33,8 @@ public sealed partial class FilesViewModel
             var changes=await host.StreamAsync(HostMethods.For<FolderChanges>(),new FolderChanges(Current.Account,cursor),frame=>{
                 if(!ct.IsCancellationRequested){foreach(var item in frame.Deserialize<FolderChild[]>(ApiWire.Json)!) rows.Change(new(item,Current.Path)); Publish();}return Task.CompletedTask;},ct);
             if(ct.IsCancellationRequested)return;
-            if(!changes.IsOk()){list=true;continue;}
+            if(changes.Status==ApiResult.Stale){list=true;continue;}
+            if(!changes.IsOk()){ErrorMessage=DesktopText.Format("FilesFailure",HostOutcomeText.Display(changes));return;}
             var next=HostOutcomeText.Data<FolderCursor>(changes)??throw new InvalidDataException();cursor=next.Cursor;if(next.Backoff is >0)await Task.Delay(TimeSpan.FromSeconds(next.Backoff.Value),ct);
         }
     }catch(OperationCanceledException) when(ct.IsCancellationRequested){}catch(Exception ex) when(ex is not OutOfMemoryException){if(!ct.IsCancellationRequested){Status=null;ErrorMessage=DesktopText.Format("FilesFailure",ex.Message);}}

@@ -198,11 +198,6 @@ jobs:
           Clear-SetupPreparation $root
           if ([IO.File]::ReadAllText($marker) -cne 'incomplete extraction') { throw 'F007: unproven preparation was changed.' }
           if ($ownershipFailures.Count) { throw ($ownershipFailures -join "; ") }
-      - name: Check backup retention, content integrity, missing stores and finished work
-        if: ${{ always() && steps.build_projects.outcome == 'success' }}
-        shell: pwsh
-        run: |
-          $env:SYNC_SHARK_RELEASE_TEST_MODE='1'; & ./tools/Test-SyncSharkDeploy.ps1 -Fixture '37,46,47,49'
   release-fixtures:
     name: ${{ matrix.fixture }}
     runs-on: windows-latest

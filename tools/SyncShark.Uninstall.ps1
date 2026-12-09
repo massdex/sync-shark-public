@@ -1,6 +1,7 @@
 # Requires Windows PowerShell 5.1, the packaged registration module and setup resources.
 # Per-user house setup: the package builder fills in its own version and file hashes.
 # Nothing read from the installation is treated as a record of what setup owns.
+# The next version's setup reads PackageMembers below from this built file to remove only these members.
 $ErrorActionPreference = 'Stop'
 $script:PackageMembers = '@PUBLISHED_MEMBERS@'
 $script:PackageVersion = '@PUBLISHED_VERSION@'

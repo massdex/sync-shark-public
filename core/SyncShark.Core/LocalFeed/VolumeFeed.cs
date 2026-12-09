@@ -12,8 +12,9 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         internal readonly PairActivitySlot? Activity = PairActivitySlot.Current.Value;
         internal JournalPosition Cursor = Start;
         internal volatile bool DiskFull;
-        internal (JournalPosition Head, TaskCompletionSource Done)? Wait;
-        // A subscription is one live reader, not a value: Cursor and Wait change while the loop compares members.
+        // One waiter per position asked while the reader is behind it; each is released when the reader passes it or the pair is detached.
+        internal readonly Dictionary<JournalPosition,TaskCompletionSource> Waits=[];
+        // A subscription is one live reader, not a value: Cursor and Waits change while the loop compares members.
         public bool Equals(Member? other) => ReferenceEquals(this, other);
         public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
     }
@@ -36,14 +37,14 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
     {
         lock(pairs) return pairs.TryGetValue(id,out var m) && m.Cursor.JournalId==head.JournalId && m.Cursor.NextUsn>=head.NextUsn;
     }
-    // Completes when this pair's reader has passed the given journal position.
+    // Completes when this pair's reader has passed the given journal position, or when the pair is detached first.
     public Task ReachedAsync(string id,JournalPosition head)
     {
         lock(pairs)
         {
             if(!pairs.TryGetValue(id,out var m) || m.Cursor.JournalId==head.JournalId && m.Cursor.NextUsn>=head.NextUsn) return Task.CompletedTask;
-            m.Wait ??= (head,new(TaskCreationOptions.RunContinuationsAsynchronously));
-            return m.Wait.Value.Done.Task;
+            if(!m.Waits.TryGetValue(head,out var wait)) m.Waits[head]=wait=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            return wait.Task;
         }
     }
     // The returned reader reports the state of this attachment, not a later session for the same pair.
@@ -54,7 +55,12 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         lock(pairs) { pairs[pair.Id]=member; wake?.Cancel(); }
         return () => member.DiskFull;
     }
-    public void Detach(string id) { lock(pairs) { pairs.Remove(id); wake?.Cancel(); } }
+    public void Detach(string id) { lock(pairs) { if(pairs.Remove(id,out var m)) Release(m,_=>true); wake?.Cancel(); } }
+    // Call under the pairs lock.
+    private static void Release(Member m,Func<JournalPosition,bool> passed)
+    {
+        foreach(var (head,wait) in m.Waits.Where(w=>passed(w.Key)).ToArray()) { m.Waits.Remove(head); wait.SetResult(); }
+    }
     private void Retry(Member m) { lock(pairs) if(pairs.GetValueOrDefault(m.Pair.Id)==m) { Detach(m.Pair.Id); m.Repair(); } }
     public Task RunAsync(CancellationToken ct) { lock(pairs) return running ??= Task.Run(()=>Pump(ct)); }
     private async Task Pump(CancellationToken ct)
@@ -151,7 +157,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         // Advance only after all chunks; cursor-only acknowledgements of unrelated activity would feed the journal.
         if(names.Count!=0) await store.ApplyLocalAsync(pair.Id,seen,next,ct);
         bool resumed;
-        lock(pairs) { resumed=m.DiskFull; m.DiskFull=false; m.Cursor=next; if(m.Wait is {} w && next.JournalId==w.Head.JournalId && next.NextUsn>=w.Head.NextUsn) { m.Wait=null; w.Done.SetResult(); } }
+        lock(pairs) { resumed=m.DiskFull; m.DiskFull=false; m.Cursor=next; Release(m,head=>next.JournalId==head.JournalId && next.NextUsn>=head.NextUsn); }
         if(names.Count!=0 || resumed) m.Changed();
     }
     private async Task<Dictionary<string,(bool Folder,bool Arrival)>> PlaceRecords(Member m,IReadOnlyList<UsnRecord> records,DirectoryIdentity expected,PathScope scope,CancellationToken ct)

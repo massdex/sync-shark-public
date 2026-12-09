@@ -27,6 +27,18 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
     }
 
     [Fact]
+    public async Task A_pair_waiting_for_Dropbox_is_shown_waiting_not_working()
+    {
+        var (host, tray) = await CreateAsync();
+        var status = await TestHost.ReadStatusAsync(host);
+        var pair = TestHost.Pair("id", "Pair A", @"C:\Pair", "/Pair", "account") with { Running = true, Phase = "Acting",
+            Activity = new(global::SyncShark.Core.Contracts.PairActivityKind.WaitForDropbox) };
+        tray.ApplyStatus(status with {Pairs = [pair]}, false, true);
+        Assert.Equal(DesktopText.Get("ActivityWaitTitle"), Assert.Single(tray.Pairs).StateText);
+        Assert.Equal(DesktopText.Get("ActivityWaitTitle"), tray.StatusDescription);
+    }
+
+    [Fact]
     public async Task Status_builds_the_pair_rows_and_the_needs_attention_list()
     {
         var (_, viewModel) = await CreateAsync();
@@ -83,8 +95,8 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         var team = viewModel.Pairs.Single(pair => pair.PairId == TestHost.TeamPairId);
         Assert.Contains("Last Repair finished", design.LastRepairLine);
         Assert.Equal(DesktopText.Get("NoRepairYet"), team.LastRepairLine);
-        Assert.Equal(DesktopText.Get("NoRepairYet"),new TrayPairItem(design.Status with {LastSuccessfulFullEnd=null, HistoryReadable=true}).LastRepairLine);
-        Assert.Equal(DesktopText.Get("Unavailable"), new TrayPairItem(team.Status with { Notices = null }).NoticeText);
+        Assert.Equal(DesktopText.Get("NoRepairYet"),new TrayPairItem(design.Status with {LastSuccessfulFullEnd=null, HistoryReadable=true}, TrayState.Watching).LastRepairLine);
+        Assert.Equal(DesktopText.Get("Unavailable"), new TrayPairItem(team.Status with { Notices = null }, TrayState.Watching).NoticeText);
     }
 
     [Fact]

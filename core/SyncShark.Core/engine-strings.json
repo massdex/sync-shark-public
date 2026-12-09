@@ -29,7 +29,7 @@
   "SkipReservedName": "Not synced: Windows cannot use the name {Path}. Rename it in Dropbox to sync it.",
   "FailChanged": "Could not sync {Path}: its observed state changed or could not be confirmed as current. Sync will retry at the next sync opportunity.",
   "FailExcludeHoldsProtected": "Did not remove {Path}: it contains online-only, separately excluded or another pair's items, which are never touched.",
-  "DownloadRevisionMismatch": "Dropbox returned a different revision of {Path} than requested. The download was not used. Sync will retry at the next sync opportunity.",
+  "DownloadRevisionMismatch": "Dropbox returned a different revision of {Path} than requested. The download was not used.",
   "DownloadIncomplete": "The download of {Path} was incomplete. {Message}",
   "PublishFailed": "Could not put the new version of {Path} in place. {Message}",
   "RecycleUnavailable": "Kept {Path}: the Recycle Bin is not available for it.",

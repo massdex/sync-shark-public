@@ -57,6 +57,7 @@ internal static class CheckRegistry
         new(nameof(Act.InUseChecks), Act.InUseChecks.Run),
         new(nameof(Loop.KeepDiskFullCheck), Loop.KeepDiskFullCheck.Run),
         new(nameof(Loop.PairLoopChecks), Loop.PairLoopChecks.Run),
+        new(nameof(Loop.CaughtUpBoundaryCheck), Loop.CaughtUpBoundaryCheck.Run),
         new(nameof(Loop.UnusableRenameCheck), Loop.UnusableRenameCheck.Run),
         new(nameof(Loop.RenameTurnCheck), Loop.RenameTurnCheck.Run),
         new(nameof(Host.NoticeRenameChecks), Host.NoticeRenameChecks.Run),

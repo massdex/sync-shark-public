@@ -105,18 +105,18 @@ public sealed class TrayStateMapperTests
     {
         var status = MakeStatus(HostReachability.Ok, false, false, SyncState.NeedsAttention,
             SyncState.Working, SyncState.Watching, SyncState.Paused);
-        var waiting = status.Pairs[1] with { Phase = "DiskFull" };
+        var diskFull = status.Pairs[1] with { Phase = "DiskFull" };
         var unknown = status.Pairs[2] with { Notices = null };
         Assert.Equal(TrayState.NeedsAttention, TrayStateMapper.Map(status, false));
         Assert.Equal(TrayState.Working, TrayStateMapper.Map(status, false, [status.Pairs[1]]));
-        Assert.Equal(TrayState.Waiting, TrayStateMapper.Map(status, false, [waiting]));
+        Assert.Equal(TrayState.NeedsAttention, TrayStateMapper.Map(status, false, [diskFull]));
         Assert.Equal(TrayState.Watching, TrayStateMapper.Map(status, false, [status.Pairs[2]]));
         Assert.Equal(TrayState.Paused, TrayStateMapper.Map(status, false, [status.Pairs[3]]));
         Assert.Equal(TrayState.Unreachable, TrayStateMapper.Map(status, false, [unknown]));
         Assert.Equal(TrayState.Off, TrayStateMapper.Map(status, false, []));
         Assert.Equal(1L, TrayStateMapper.NoticeCount(status.Pairs));
-        Assert.Equal(0L, TrayStateMapper.NoticeCount([waiting]));
-        Assert.Null(TrayStateMapper.NoticeCount([waiting, unknown]));
+        Assert.Equal(0L, TrayStateMapper.NoticeCount([diskFull]));
+        Assert.Null(TrayStateMapper.NoticeCount([diskFull, unknown]));
         Assert.Null(TrayStateMapper.NoticeCount([]));
     }
 

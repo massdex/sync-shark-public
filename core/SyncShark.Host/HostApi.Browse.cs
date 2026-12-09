@@ -14,7 +14,9 @@ public sealed partial class HostApi
         ? Task.FromResult(new ApiResult(ApiResult.Invalid)) : BrowserPages(Browser(p.Account).Search(BrowsePath(p.Path),p.Query.Trim(),ct),send,true,ct);
     private async Task<ApiResult> Changes(FolderChanges p,Func<object?,Task> send,CancellationToken ct) {
         if(string.IsNullOrWhiteSpace(p.Cursor)) return new(ApiResult.Invalid);
-        var browser=Browser(p.Account); var (changed,backoff)=await browser.Poll(p.Cursor,ct);
+        var browser=Browser(p.Account); bool changed; TimeSpan? backoff;
+        try { (changed,backoff)=await browser.Poll(p.Cursor,ct); }
+        catch(ListingCursorResetException) { return new(ApiResult.Stale); } // Dropbox reset the cursor: only a fresh listing can continue
         return changed ? await BrowserPages(browser.Changes(p.Cursor,ct),send,false,ct,backoff:backoff) : new(ApiResult.Ok,new FolderCursor(p.Cursor,backoff?.TotalSeconds));
     }
     private static async Task<ApiResult> BrowserPages(IAsyncEnumerable<RemotePage> pages,Func<object?,Task> send,bool search,CancellationToken ct,bool missingIsEmpty=false,TimeSpan? backoff=null) {

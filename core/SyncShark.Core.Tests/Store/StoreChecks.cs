@@ -325,19 +325,19 @@ internal static class StoreChecks
         var tie = nameof(TextKey.InfoTiePcWon);
         await Remote(db, p, path, output);
         await db.Base.RecordAsync(p, [new(read, RecordKind.Synced, local, output, null, tie, 0)], default);
-        async Task<bool> Due() => DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Rows.Any(x => x.Key == read.Key);
-        Check.Require(!await Due() && (await NoticeFor(db, p, path))?.Error == tie, "Early winning revision queued another turn or lost the tie notice");
+        bool Due() => DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Rows.Any(x => x.Key == read.Key);
+        Check.Require(!Due() && (await NoticeFor(db, p, path))?.Error == tie, "Early winning revision queued another turn or lost the tie notice");
         read = (await Row(db, p, path))!;
         var edit = output with { Rev = "later" };
         await Remote(db, p, path, edit);
         await db.Base.RecordAsync(p, [new(read, RecordKind.Synced, local, output, null, tie, 0)], default);
-        Check.Require(await Due() && (await Row(db, p, path))?.Remote == edit, "A later revision was settled as an echo");
+        Check.Require(Due() && (await Row(db, p, path))?.Remote == edit, "A later revision was settled as an echo");
         read = (await Row(db, p, path))!;
         var changed = local with { FileId = local.FileId + 1 };
         await Local(db, p, path, changed);
         await db.Base.RecordAsync(p, [new(read, RecordKind.Synced, local, null, null, null, 0)], default);
         var after = await Row(db, p, path);
-        Check.Require(await Due() && after?.Local == changed && after.Remote == null, "A concurrent PC observation hid the completed remote delete");
+        Check.Require(Due() && after?.Local == changed && after.Remote == null, "A concurrent PC observation hid the completed remote delete");
     }
 
     private static async Task<Notice?> NoticeFor(Db db, string p, string path)

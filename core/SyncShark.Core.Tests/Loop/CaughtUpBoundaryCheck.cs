@@ -1,0 +1,53 @@
+using System.Threading.Channels;
+using SyncShark.Core.Act;
+using SyncShark.Core.LocalFeed;
+using SyncShark.Core.Loop;
+using SyncShark.Core.Store;
+using SyncShark.Core.Tests.Fakes;
+
+namespace SyncShark.Core.Tests.Loop;
+
+/// <summary>A Save's caught-up check against a scripted PC journal on a busy volume: the journal end keeps moving, and the reader
+/// reads only as far as each step allows. The check passes once the reader has passed the end as it stood when the check began, even
+/// while the end moves on and an earlier position is already waited on; it misses when the pair stops being observed first.</summary>
+internal static class CaughtUpBoundaryCheck
+{
+    // Retained reports the current end; each read returns a page of unrelated activity up to the next allowed position.
+    private sealed class ScriptedJournal(ulong id) : IVolumeJournal
+    {
+        internal ulong End;
+        internal readonly Channel<ulong> Steps = Channel.CreateUnbounded<ulong>();
+        public (ulong, JournalPosition) Retained(string root) => (0, new(id, Volatile.Read(ref End)));
+        public async Task<NtfsUsnPage> ReadAsync(string root, JournalPosition from, JournalPosition? end, int bytes, CancellationToken ct) =>
+            new(NtfsUsnPageStatus.Complete, await Steps.Reader.ReadAsync(ct), null, []);
+    }
+
+    public static async Task Run()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var ct = deadline.Token;
+        using var pc = new Convergence.PcUser(); var root = Directory.CreateDirectory(pc.At("pair")).FullName;
+        var cloud = new FakeDropbox(TimeProvider.System); var pair = await RepairChecks.Bound(root, cloud);
+        await using var db = await Db.OpenAsync(pc.At("fixture.db"), ct); await db.Pairs.AddAsync(pair, ct);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, ct);
+        var journal = new ScriptedJournal(9) { End = 100 }; var log = new RepairChecks.Log();
+        await using var volume = new VolumeFeed(root, db.Observed, log, journal);
+        await volume.AttachAsync(pair, () => new(pair, DriveType.Fixed), new(9, 100), () => { }, () => throw new InvalidDataException("Unexpected repair"), ct);
+        var loop = new PairLoop(pair, db, volume, new LocalWrites(), () => (cloud, cloud), SettingsParser.Load(), log, TimeProvider.System);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct); var pump = volume.RunAsync(stop.Token);
+        try
+        {
+            // Pass: the held loop already waits at 150; the Save's check begins at end 200; the end then moves to 300.
+            journal.End = 200; var held = volume.ReachedAsync(pair.Id, new(9, 150));
+            var pass = loop.CaughtUpAsync(["D"], ct);
+            journal.End = 300;
+            journal.Steps.Writer.TryWrite(150); await held.WaitAsync(ct);
+            journal.Steps.Writer.TryWrite(200);
+            Check.Require((await pass.WaitAsync(ct)).SequenceEqual(["D"]), "A reader past the check's own boundary failed the check while the journal end moved on");
+            // Miss: the reader has not reached the boundary when the pair stops being observed.
+            journal.End = 400; var miss = loop.CaughtUpAsync(["D"], ct);
+            volume.Detach(pair.Id);
+            Check.Require((await miss.WaitAsync(ct)).Count == 0, "A check passed although the reader never reached its boundary");
+        }
+        finally { stop.Cancel(); try { await pump; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
+    }
+}

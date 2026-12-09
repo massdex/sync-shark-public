@@ -16,6 +16,7 @@ public sealed class FilesReadTests
         public IReadOnlyCollection<PairInfo> Pairs=>[];
         internal Func<ItemThumbnails,CancellationToken,Task<Page<Thumbnail>>>? ThumbnailPage;
         internal FolderChild[]? Children;
+        internal ApiResult? ChangesResult;
         internal AccountInfo[] Accounts=[];
         public async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default)=>input is AccountList ? new ApiResult(ApiResult.Ok,Accounts) : input is ItemThumbnails p && ThumbnailPage!=null
             ? new ApiResult(ApiResult.Ok,await ThumbnailPage(p,ct)) : throw new InvalidOperationException();
@@ -23,6 +24,7 @@ public sealed class FilesReadTests
             Reads.Add((input!,ct,output));
             if(input is FolderChildren folder){await output(Frame(Children??[new FolderChild(folder.Path.Length==0?"Root file":"Child",false)]));return new(ApiResult.Ok,new FolderCursor("one"));}
             if(input is ItemSearch)return new(ApiResult.Partial,Reason:"fixture");
+            if(input is FolderChanges && ChangesResult is {} once){ChangesResult=null;return once;}
             if(Children==null && Reads.Count(r=>r.Input is FolderChanges)==1){await output(Frame(new FolderChild("Root file",false,Deleted:true),new FolderChild("Added",true)));return new(ApiResult.Ok,new FolderCursor("two"));}
             await Task.Delay(Timeout.Infinite,ct);throw new InvalidOperationException();
         }
@@ -43,6 +45,15 @@ public sealed class FilesReadTests
         vm.SetVisible(false);Assert.True(open.Token.IsCancellationRequested);vm.SetVisible(true);Assert.Equal("two",Assert.IsType<FolderChanges>(source.Reads.Last().Input).Cursor);
         Assert.Single(source.Reads,r=>r.Input is FolderChildren);vm.Search="needle";Assert.DoesNotContain(source.Reads,r=>r.Input is ItemSearch);
         await vm.SubmitSearch.ExecuteAsync();await open.Page(Source.Frame(new("Late",false),new("Stale",false)));Assert.Empty(vm.Rows);Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Format("FilesPartialSearch","fixture"),vm.ErrorMessage);Assert.IsType<ItemSearch>(source.Reads.Last().Input);
+        vm.SetVisible(false);
+    }
+    [Theory, InlineData(ApiResult.Failed,1), InlineData(ApiResult.Stale,2)]
+    public void A_failed_change_read_keeps_the_rows_and_only_a_reset_lists_again(string status,int listings){
+        var source=new Source{Children=[new("Kept",false)],ChangesResult=new(status,Reason:"fixture")};var actions=new RecordingExternalActions();
+        var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
+        vm.Scope("account");vm.SetVisible(true);
+        Assert.Equal(listings,source.Reads.Count(r=>r.Input is FolderChildren));Assert.Equal("Kept",Assert.Single(vm.Rows).Name);
+        Assert.Equal(status==ApiResult.Failed,vm.ErrorMessage!=null);
         vm.SetVisible(false);
     }
 }

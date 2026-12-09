@@ -63,7 +63,7 @@ public sealed partial class PairsViewModel : ViewModelBase
             if (host.UnavailableReason is {} reason) Output = reason; else { await Accounts.LoadAccounts(); if (Accounts.ReadFailure is {} failure) Output = failure; }
             await SelectAsync(NewPair(source as PairDef));
         }, source => source is null or PairDef);
-        ConnectAccount = Command(async () => { var reply = await Accounts.ConnectAccount(); Output = HostOutcomeText.Display(reply); if (reply.IsOk()) Account = HostOutcomeText.Data<AccountId>(reply)?.Id; });
+        ConnectAccount = Command(async () => { var reply = await Accounts.ConnectAccount(); Output = reply.IsOk() && Accounts.ReadFailure is {} failure ? failure : HostOutcomeText.Display(reply); if (reply.IsOk()) Account = HostOutcomeText.Data<AccountId>(reply)?.Id; });
         Remove = Bind(async target => { if ((target as PairInfo ?? Selected) is {} p && await ResolveDraft() && Confirm(p,"RemoveConfig")) {
             var result=await host.Call("pair.remove",new RemovePair(p.Definition.Id));
             if(result.Status==ApiResult.Choice && HostOutcomeText.Data<Removal>(result) is {Choices:{} choices}) {

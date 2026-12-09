@@ -92,7 +92,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         Navigation.Insert(0, new(DesktopText.Get("HomePage"), NavGlyph.home.ToString(), home));
         Navigation.Add(new(DesktopText.Get("NoticesPage"), NavGlyph.attention.ToString(), notices));
         Navigation.Add(new(DesktopText.Get("ConnectionsPage"), NavGlyph.cloud.ToString(), connections));
-        if (themes != null) Navigation.Add(new(DesktopText.Get("SettingsPage"), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes, released)));
+        if (themes != null) Navigation.Add(new(DesktopText.Get("SettingsPage"), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes, () => RefreshAsync())));
         _selectedNavigation = Navigation[0]; _currentViewModel = home; home.Refresh();
         navigate = Bind(async item => {
             var (value,pairId)=item is ValueTuple<NavigationItem,string> request ? request : ((NavigationItem)item!,null);
@@ -139,18 +139,21 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
     public string SelectedAccountId
     {
         get => selectedAccountId;
-        set
-        {
-            if (value == null || !SetProperty(ref selectedAccountId, value)) return;
-            Accounts.ScopeChanged();
-            filesPage.Scope(value);
-            Tray.ApplyStatus(lastStatus with { Pairs = StatusPairs }, IsStarting, _hostUsable, SelectedAccountId);
-            if (CurrentViewModel == homePage) homePage.Refresh();
-            if (CurrentViewModel == noticesPage) noticesPage.Refresh();
-            PairsPage.Refresh(false);
-            Runs.OperationCategory = null;
-            if (CurrentViewModel == Runs) _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true);
-        }
+        set { if (value != null && value != selectedAccountId) _ = ChangeAccount(value); }
+    }
+    // An account switch is a navigation: the editor's draft is resolved first, and Cancel keeps the old scope.
+    private async Task ChangeAccount(string value)
+    {
+        if (!await PairsPage.ResolveDraft()) { OnPropertyChanged(nameof(SelectedAccountId)); return; }
+        if (!SetProperty(ref selectedAccountId, value, nameof(SelectedAccountId))) return;
+        Accounts.ScopeChanged();
+        filesPage.Scope(value);
+        Tray.ApplyStatus(lastStatus with { Pairs = StatusPairs }, IsStarting, _hostUsable, SelectedAccountId);
+        if (CurrentViewModel == homePage) homePage.Refresh();
+        if (CurrentViewModel == noticesPage) noticesPage.Refresh();
+        PairsPage.Refresh(false);
+        Runs.OperationCategory = null;
+        if (CurrentViewModel == Runs) _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true);
     }
     /// <summary>Connected accounts keyed by ID, independent of the pair or account selected for an action.</summary>
     public IEnumerable<KeyValuePair<string,string>> AccountOptions => Accounts.Names.Prepend(new(string.Empty, DesktopText.Get("AllAccounts")));
@@ -401,7 +404,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         {
             ShowConnectionPanel = true;
             ConnectionTitle = DesktopText.Get("ConnectionIncompatibleTitle");
-            ConnectionDetail = (status.Host?.Reason??status.Reply.Reason);
+            ConnectionDetail = (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText");
             ShowStartButton = false;
             ShowCheckAgainButton = false;
             BannerText = null;
@@ -428,17 +431,12 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
                 HostConnectionState.NotRunning => DesktopText.Get("ConnectionNotRunningTitle"),
                 HostConnectionState.NoAnswer => DesktopText.Get("ConnectionNoAnswerTitle"),
                 HostConnectionState.NotTrusted => DesktopText.Get("ConnectionNotTrustedTitle"),
-                HostConnectionState.Incompatible =>
-                    (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText"),
                 _ => DesktopText.Get("ConnectionNoAnswerTitle"),
             };
             ConnectionDetail = connection switch
             {
                 HostConnectionState.NotRunning => DesktopText.Get("ConnectionNotRunningDetail"),
                 HostConnectionState.NoAnswer => status.Host?.State == HostInfo.Starting ? DesktopText.Get("StartingHint") : DesktopText.Get("ConnectionNoAnswerDetail"),
-                HostConnectionState.NotTrusted => null,
-                HostConnectionState.Incompatible =>
-                    (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText"),
                 _ => null,
             };
             BannerText = null;

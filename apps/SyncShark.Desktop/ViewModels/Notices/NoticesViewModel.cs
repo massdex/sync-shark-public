@@ -90,6 +90,7 @@ public sealed class NoticesViewModel : ViewModelBase
             applyingGroup = true;
             // A whole-group walk holds the page it reads, not the shown one: the open page and its pending read go, and the closing refresh shows it again.
             if (ticked.Length == 0) { pageRead.Cancel(); Open?.Show([],null); ShowRows(); }
+            var whole = Query(group,null,null); // the group as chosen now; a grouping change meanwhile does not change it
             try {
                 Output = await Task.Run(async () => {
                     int tried = 0, failures = 0; string? firstFailure = null, last = null;
@@ -97,7 +98,7 @@ public sealed class NoticesViewModel : ViewModelBase
                     async Task One(NoticeTarget t) { var result = await send(t)!; Count(HostOutcomeText.ForPair(t.PairName,result),result.IsOk()); }
                     if (ticked.Length != 0) foreach (var t in ticked) await One(t);
                     else for (string? after = null; ; ) {
-                        var reply = await host.Call("item.list",Query(group,after,null));
+                        var reply = await host.Call("item.list",whole with { After = after });
                         if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} page) { Count(HostOutcomeText.ForPair(group.Target.PairName,ReadFailure(reply)),false); break; }
                         foreach (var item in page.Items) await One(group.Target with { Item = item });
                         if ((after = page.Next) == null) break;

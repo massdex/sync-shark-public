@@ -103,18 +103,18 @@ internal static class NoticeRenameChecks
         // "app" stores no choice; an unrelated update leaves the choice; host.setSettings turns it on for pairs that follow the app.
         var b = await f.AddPaused("B");
         await Seed(db, b, [("A:", Names, false), ("z?", Names, false), ("w", InUse, false)]);
-        async Task<string[]> Due(PairDef pair) => [.. DueBatch.Read(db, pair.Id, long.MaxValue - 1, 10, default).Batch.Rows.Select(r => r.Path).Order(StringComparer.Ordinal)];
-        Check.Require((await Due(b)).Length == 0, "Setup: a seeded notice was due");
-        Check.Require((await Send("pair.update", new { id = b.Id, fixWindowsNames = "off" }, instance)).IsOk() && db.Pairs.Find(b.Id)!.Rules.FixWindowsNames == false && (await Due(b)).Length == 0,
+        string[] Due(PairDef pair) => [.. DueBatch.Read(db, pair.Id, long.MaxValue - 1, 10, default).Batch.Rows.Select(r => r.Path).Order(StringComparer.Ordinal)];
+        Check.Require(Due(b).Length == 0, "Setup: a seeded notice was due");
+        Check.Require((await Send("pair.update", new { id = b.Id, fixWindowsNames = "off" }, instance)).IsOk() && db.Pairs.Find(b.Id)!.Rules.FixWindowsNames == false && Due(b).Length == 0,
             "Off was not stored, or made notices due");
         Check.Require((await Send("pair.update", new { id = b.Id, fixWindowsNames = "on" }, instance)).IsOk() && db.Pairs.Find(b.Id)!.Rules.FixWindowsNames == true,
             "On was not stored");
-        Check.Require((await Due(b)).SequenceEqual(["A:", "z?"]), "Turning the setting on did not make every names notice due: " + string.Join(",", await Due(b)));
+        Check.Require(Due(b).SequenceEqual(["A:", "z?"]), "Turning the setting on did not make every names notice due: " + string.Join(",", Due(b)));
         Check.Require((await Send("pair.update", new { id = b.Id, name = "B2" }, instance)).IsOk() && db.Pairs.Find(b.Id)!.Rules.FixWindowsNames == true, "An unrelated update changed the choice");
         Check.Require((await Send("pair.update", new { id = b.Id, fixWindowsNames = "maybe" }, instance)).Status == ApiResult.Invalid, "An unknown choice was accepted");
         Check.Require((await Send("pair.update", new { id = b.Id, fixWindowsNames = "app" }, instance)).IsOk() && db.Pairs.Find(b.Id)!.Rules.FixWindowsNames == null, "As in Settings was not stored as no choice");
         await Seed(db, b, [("A:", Names, false), ("z?", Names, false)]);
-        Check.Require((await Send("host.setSettings", new { fixWindowsNames = true }, instance)).IsOk() && (await Due(b)).SequenceEqual(["A:", "z?"]),
+        Check.Require((await Send("host.setSettings", new { fixWindowsNames = true }, instance)).IsOk() && Due(b).SequenceEqual(["A:", "z?"]),
             "The app setting did not make the names notices of a pair that follows it due");
     }
 

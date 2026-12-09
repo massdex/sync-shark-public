@@ -5,7 +5,8 @@ $repository = Split-Path $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Import-SyncSharkSetupFixture.ps1')
 $script:SetupHost='Sync Shark.exe'
 $script:SetupCli='syncshark.exe'
-$script:SetupLayout=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('["Sync Shark.exe","syncshark.exe","content.txt"]'))
+$script:SetupUninstall='tools/SyncShark.Uninstall.ps1'
+$script:SetupLayout=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('["Sync Shark.exe","syncshark.exe","content.txt","tools/SyncShark.Uninstall.ps1"]'))
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 function Assert($Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Refuses([scriptblock]$Action, [string]$Message) {
@@ -38,6 +39,11 @@ class Program {
     if ($LASTEXITCODE) { throw 'Synthetic payload compilation failed.' }
     Copy-Item -LiteralPath (Join-Path $folder 'Sync Shark.exe') -Destination (Join-Path $folder 'syncshark.exe')
     [IO.File]::WriteAllText((Join-Path $folder 'content.txt'), $Version)
+    # The built uninstaller is the predecessor's record of the members it owns.
+    $members = @(foreach ($name in 'Sync Shark.exe','syncshark.exe','content.txt') { [ordered]@{Path=$name;Hash=(Get-FileHash -LiteralPath (Join-Path $folder $name) -Algorithm SHA256).Hash} })
+    $record = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $members -Compress)))
+    [void][IO.Directory]::CreateDirectory((Join-Path $folder 'tools'))
+    [IO.File]::WriteAllText((Join-Path $folder $script:SetupUninstall), "`$script:PackageMembers = '$record'")
     $archive = Join-Path $Root ($Version + '.zip')
     Compress-Archive -Path (Join-Path $folder '*') -DestinationPath $archive
     return $archive
@@ -91,9 +97,14 @@ $foreignJournal = $preparation + '.journal'
 $foreignActive = $preparation + '.active'
 New-Item -ItemType Junction -Path $foreignActive -Target $preparation | Out-Null
 [IO.File]::WriteAllText($state, 'stopped')
-[IO.File]::WriteAllText((Join-Path $install 'app/old-only.txt'), 'obsolete')
+[IO.File]::WriteAllText((Join-Path $install 'app/old-only.txt'), 'user file')
+[IO.File]::WriteAllText((Join-Path $install 'app/content.txt'), 'edited')
 Invoke-SetupInstall (Make-Payload '1.2.5') $install -Stop {}
-Assert (-not (Get-ChildItem -LiteralPath (Join-Path $install '.staging') -Filter '*.retired')) 'Obsolete program files were retained.'
+$retained = @(Get-ChildItem -LiteralPath (Join-Path $install '.staging') -Filter '*.retired')
+Assert ($retained.Count -eq 1 -and [IO.File]::ReadAllText((Join-Path $retained[0].FullName 'old-only.txt')) -ceq 'user file') 'Upgrade lost a file setup never installed.'
+$edited = Join-Path $retained[0].FullName 'content.txt'
+Assert ((Test-Path -LiteralPath $edited) -and [IO.File]::ReadAllText($edited) -ceq 'edited') 'Upgrade deleted a changed predecessor member.'
+Assert (@(Get-ChildItem -LiteralPath $retained[0].FullName -Recurse -Force).Count -eq 2) 'Unchanged predecessor members were retained.'
 Assert ([IO.File]::ReadAllText($state) -ceq 'stopped') 'Upgrade started a previously stopped host.'
 Assert ([IO.File]::ReadAllText($foreignJournal) -ceq 'keep') 'Name-only cleanup changed an unproven journal.'
 Assert ([SetupFileSystem]::Exists($foreignActive)) 'Name-only cleanup removed an unproven junction.'
@@ -106,4 +117,5 @@ Refuses { Invoke-SetupInstall $retry $install -Stop { param($candidate) & (Join-
 Assert ([IO.File]::ReadAllText($state) -ceq 'stopped') 'Fixture did not interrupt a stopped upgrade.'
 Invoke-SetupInstall $retry $install
 Assert ([IO.File]::ReadAllText($state) -ceq '1.2.6' -and -not (Test-Path (Join-Path $install 'setup.restart'))) 'Retry did not consume the restart intent.'
+Assert (@(Get-ChildItem -LiteralPath (Join-Path $install '.staging') -Filter '*.retired').Count -eq 1) 'An unchanged predecessor folder was retained.'
 Write-Host 'PASS fixed-folder install, legacy upgrade and startup migration, host restart policy, downgrade refusal and untouched data.'

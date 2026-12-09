@@ -296,7 +296,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     public string StatusDescription => DesktopText.Get(State switch
     {
         TrayState.Updating => "UpdateInProgress", TrayState.NeedsAttention => "AttentionHint", TrayState.Paused => "PausedHint", TrayState.Off => "OffHint",
-        TrayState.Working => "WorkingHint", TrayState.Starting => "StartingHint", TrayState.Watching => "WatchingHint", _ => "UnavailableHint"
+        TrayState.Working => "WorkingHint", TrayState.Waiting => "ActivityWaitTitle", TrayState.Starting => "StartingHint", TrayState.Watching => "WatchingHint", _ => "UnavailableHint"
     });
 
     /// <summary>Opens the Connections workspace when it is available.</summary>
@@ -355,7 +355,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         {
             foreach (var pair in scoped)
             {
-                Pairs.Add(new TrayPairItem(pair));
+                Pairs.Add(new TrayPairItem(pair, TrayStateMapper.Map(status, starting, [pair])));
             }
         }
 

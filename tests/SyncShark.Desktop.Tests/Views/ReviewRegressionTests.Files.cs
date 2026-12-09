@@ -70,6 +70,8 @@ public sealed partial class ReviewRegressionTests
             vm.ToggleView.Execute(null);view.UpdateLayout();view.TileSelect(vm.Rows[2],ModifierKeys.None);view.TileSelect(vm.Rows[5],ModifierKeys.Shift);
             Assert.Equal(vm.Rows.Skip(2).Take(4),vm.Selected);Assert.True(view.SelectByKey(vm.Rows[5],Key.Left,ModifierKeys.Shift));Assert.Equal(vm.Rows.Skip(2).Take(3),vm.Selected);
             Assert.True(view.SelectByKey(vm.Rows[3],Key.Space,ModifierKeys.Control));Assert.Equal(new[]{vm.Rows[2],vm.Rows[4]},vm.Selected);
+            vm.Descending=true;view.UpdateLayout();int at=vm.Rows.Select(r=>r.Name).ToList().IndexOf("003");view.TileSelect(vm.Rows[at-2],ModifierKeys.Shift);
+            Assert.Equal(vm.Rows.Skip(at-2).Take(3),vm.Selected); // the anchor follows its row through the re-sort
             vm.Scope("");vm.Visit(new("account","Parent/Child/Deep"));var crumbs=(ItemsControl)view.FindName("Breadcrumb");crumbs.Width=1;view.UpdateLayout();
             Assert.Contains(Buttons(crumbs),button=>button.CommandParameter is FilesViewModel.Location("account",""));
             var overflow=Assert.Single(Buttons(crumbs),button=>button.ContextMenu!=null);

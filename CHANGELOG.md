@@ -68,7 +68,18 @@ actually landed.
 
 ### Fixed
 
-- Adding a pair shows why the account list could not be read, instead of offering fewer accounts with no reason.
+- Switching account in the header asks about unsaved pair edits first, and Cancel keeps the current account.
+- Changing the grouping while a whole-group Retry, Ignore or Restore runs no longer stops it part-way.
+- Home and the Activity filter count only completed uploads, downloads, deletions and moves; failed ones stay on Notices.
+- Tray pair rows use the same state as the tray icon and Home, so a pair waiting for Dropbox shows Sync waiting instead of Working.
+- A full disk shows as needs attention, with its disk-space wording, instead of as a Dropbox slowdown.
+- An incompatible service with no reason still explains the version mismatch.
+- The Files page keeps its rows and shows the error when watching a folder fails, and lists the folder again only when Dropbox resets the folder cursor.
+- The automatic Dropbox rename setting is saved first and sent to the service by one sender, so Settings and the service no longer disagree.
+- Shift-click in the Files grid extends from the clicked file after sorting or refresh, not from a stale position.
+- A second launch no longer waits forever on a first Sync Shark window that stopped answering.
+- Adding a pair, or connecting an account while adding one, shows why the account list could not be read, instead of offering fewer accounts with no reason.
+- Saving a folder as Not synced on a busy PC keeps its clean records: the caught-up check waits for the PC reader to pass the journal end as it stood when the check began, instead of needing the reader at the moving end.
 - An item renamed in Dropbox to a name Windows cannot use keeps its old name on the PC, and the notice names the new Dropbox name. The refused PC rename no longer runs again every turn. Once the name is fixed in Dropbox, the PC rename completes, for folders as well as files.
 - Setting an item to Not synced, or keeping it on one side, clears its old failure notice, including one from a transfer that started before the change and failed after it.
 - A new pair is created with the ignore rules entered before Save, so its first run never syncs files they exclude.

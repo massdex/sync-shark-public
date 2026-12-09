@@ -653,7 +653,17 @@ public sealed class World(WorldKind kind, int seed)
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                if (elapsed.Elapsed >= budget) throw new TimeoutException($"{row.Id}: did not settle within {budget}");
+                if (elapsed.Elapsed >= budget) {
+                    // A build-stopping settle timeout must say why it never became quiet: phase, feed catch-up and outstanding retries.
+                    var detail = new List<string>(); var readHead = volume.Head();
+                    foreach (var p in pairs.Values) {
+                        var caught = volume.CaughtUp(p.Def.Id, readHead) && await db.Observed.RemoteCursorAsync(p.Def.Id, ct) == TreeCompare.Remote(p.Account, p.Def.RemoteRoot).Cursor;
+                        var dirty = new List<string>();
+                        await foreach (var dk in db.Observed.DirtyKeysAsync(p.Def.Id, ct)) if (!dk.Ignored) dirty.Add($"{dk.Key}@{dk.NextTryMs}");
+                        detail.Add($"{p.Def.Id}: phase={p.Loop.Status.Phase}, caughtUp={caught}, dirty=[{string.Join(",", dirty)}]");
+                    }
+                    throw new TimeoutException($"{row.Id}: did not settle within {budget}: {string.Join(" | ", detail)}");
+                }
                 var head = volume.Head();
                 foreach (var task in Tasks.Where(t => t.IsCompleted))
                     await task;

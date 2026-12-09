@@ -37,6 +37,11 @@ if ($first.archive_sha256 -cne $second.archive_sha256 -or $first.manifest_sha256
 }
 $verified = (& $verifier -Repository $repository -Archive $first.archive -Manifest $first.manifest) | ConvertFrom-Json
 if (-not $verified.ok -or $verified.commit -cne $Commit) { throw 'Untouched source archive was not independently verified.' }
+# A rerun into the same output must refuse and leave the verified set byte-identical.
+$refused = $false
+try { $null = & $builder -Repository $repository -Commit $Commit -OutputDirectory $firstDirectory } catch { $refused = $true }
+if (-not $refused -or (Get-FileHash $first.archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $first.archive_sha256 -or
+    (Get-FileHash $first.manifest -Algorithm SHA256).Hash.ToLowerInvariant() -cne $first.manifest_sha256) { throw 'A rerun replaced a verified source archive.' }
 
 function Read-TarMembers([string]$Path) {
     $members = [Collections.Generic.List[object]]::new()

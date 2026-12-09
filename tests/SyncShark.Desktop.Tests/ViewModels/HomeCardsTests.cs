@@ -129,4 +129,8 @@ public sealed class HomeCardsTests
     [InlineData(RunEventKind.Effect,"Record",-1)]
     public void Counts_only_recorded_changes(RunEventKind kind,string operation,int expected) =>
         Assert.Equal(expected,global::SyncShark.Cli.Shared.RunHistory.Category(new(kind,operation,"file","","")));
+
+    [Fact]
+    public void A_failed_upload_is_not_counted_as_an_upload() =>
+        Assert.Equal(-1,global::SyncShark.Cli.Shared.RunHistory.Category(new(RunEventKind.Effect,"Upload","file","",global::SyncShark.Cli.Shared.RunHistory.Failure)));
 }

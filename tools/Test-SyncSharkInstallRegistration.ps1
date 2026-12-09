@@ -55,6 +55,10 @@ public static IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wPa
         if(-not $LiteralPath.EndsWith('\Run') -or $Name -ne 'Sync Shark'){throw 'Unexpected startup registration'}
         $script:run.$Name=$Value
     }
+    function script:Remove-ItemProperty { param($LiteralPath,$Name)
+        if(-not $LiteralPath.EndsWith('\Run') -or $Name -ne 'Sync Shark Desktop'){throw 'Unexpected startup removal'}
+        $script:run.PSObject.Properties.Remove($Name)
+    }
     function script:Rename-ItemProperty { param($LiteralPath,$Name,$NewName)
         if(-not $LiteralPath.EndsWith('\Run') -or $Name -ne 'Sync Shark' -or $NewName -ne 'Sync Shark Desktop'){throw 'Unexpected startup rename'}
         $script:run | Add-Member NoteProperty $NewName $script:run.$Name
@@ -131,12 +135,16 @@ public static IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wPa
     }
     $script:registration.SyncSharkOwner=$owner
     $script:userPath += ';"d:/PRODUCT/app/"'
+    $script:run=[pscustomobject]@{'Sync Shark Desktop'='"D:\Product\app\Sync Shark Desktop.exe" --tray';'Sync Shark AutoSync'='"D:\Other\Tool.exe"'}
     Invoke-SyncSharkAppRegistration '1.2.5' Remove -HostExecutable 'Sync Shark.exe' -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'
     Invoke-SyncSharkAppRegistration '1.2.5' VerifyAbsent -HostExecutable 'Sync Shark.exe' -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'
+    if($script:run.PSObject.Properties['Sync Shark Desktop'] -or $script:run.'Sync Shark AutoSync' -cne '"D:\Other\Tool.exe"'){throw 'Uninstall kept Desktop startup or changed a foreign startup entry'}
+    $script:run | Add-Member NoteProperty 'Sync Shark Desktop' 'foreign.exe'
     $script:keyPresent=$true
     Invoke-SyncSharkAppRegistration '1.2.5' Remove -HostExecutable 'Sync Shark.exe' -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'
     Invoke-SyncSharkAppRegistration '1.2.5' VerifyAbsent -HostExecutable 'Sync Shark.exe' -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'
     Invoke-SyncSharkAppRegistration '1.2.5' Remove -HostExecutable 'Sync Shark.exe' -DesktopExecutable 'Sync Shark Desktop.exe' -ProductRoot 'D:\Product' -UninstallEntry 'tools/SyncShark.Uninstall.ps1'
+    if($script:run.'Sync Shark Desktop' -cne 'foreign.exe'){throw 'Uninstall removed a foreign Desktop startup value'}
     if($script:userPath -cne ($foreign+';"d:/PRODUCT/app/"') -or $script:pathKind -cne 'String' -or [SyncShark.EnvironmentNotice]::Calls -ne 2){throw 'Uninstall or replay changed foreign user PATH entries'}
     $argsForApp=@{HostExecutable='Sync Shark.exe';DesktopExecutable='Sync Shark Desktop.exe';ProductRoot='D:\Product';UninstallEntry='tools/SyncShark.Uninstall.ps1'}
     foreach ($kind in 'ExpandString','String',$null) {

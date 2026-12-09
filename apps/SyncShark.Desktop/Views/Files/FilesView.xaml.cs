@@ -12,7 +12,7 @@ public partial class FilesView : UserControl
     private FilesViewModel? attached;
     private FilesViewModel Model => attached ?? (FilesViewModel)DataContext;
     private IReadOnlyList<FilesRow>? displayed;
-    private bool updating; private int columns,anchor;
+    private bool updating; private int columns; private string? anchor;
     public FilesView()=>InitializeComponent();
     private void Attach(object sender,RoutedEventArgs e){if(DataContext is not FilesViewModel vm)return;attached=vm;Model.PropertyChanged+=Changed;UpdateRows();}
     private void Detach(object sender,RoutedEventArgs e){if(attached==null)return;attached.PropertyChanged-=Changed;CancelImages();attached=null;}

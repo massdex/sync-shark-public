@@ -1,4 +1,5 @@
 using Massdex.SyncShark.Desktop.Host.Contracts;
+using Massdex.SyncShark.Desktop.Services;
 using Massdex.SyncShark.Desktop.Text;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Tray;
@@ -7,11 +8,14 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Tray;
 public sealed class TrayPairItem
 {
 
-    /// <summary>Wraps one pair status value.</summary>
-    public TrayPairItem(PairInfo status)
+    /// <summary>Wraps one pair status value and its state from the one tray state mapper.</summary>
+    public TrayPairItem(PairInfo status, TrayState state)
     {
-        Status = status;
+        Status = status; State = state;
     }
+
+    /// <summary>The pair's state, mapped as the tray and Home map it.</summary>
+    public TrayState State { get; }
 
     /// <summary>The host's pair status.</summary>
     public PairInfo Status { get; }
@@ -23,7 +27,7 @@ public sealed class TrayPairItem
     public string Name => Status.Definition.Name;
 
     /// <summary>The state word.</summary>
-    public string StateText => DesktopText.Get(HasNotices || Status.Definition.LastError != null?"NeedsAttention":Status.Definition.Rules.Paused?"PausedState":Status.Phase=="Idle"?"Watching":Status.Running?"Working":"Unavailable");
+    public string StateText => TrayStateMapper.StateText(State);
 
     /// <summary>The last Repair line, or the honest not-yet answer.</summary>
     public string LastRepairLine => Status.LastSuccessfulFullEnd is {} finished

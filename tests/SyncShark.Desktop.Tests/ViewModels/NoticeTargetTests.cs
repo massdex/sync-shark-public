@@ -137,6 +137,17 @@ public class NoticeTargetTests
     }
 
     // Four rows of one reason (two pages), one ignore-only row and one appeared row; the summary is read.
+    [Fact]
+    public async Task A_grouping_change_during_a_whole_group_action_does_not_change_the_group_it_walks()
+    {
+        var (vm,host) = await Open();
+        var group = vm.ActivityRows.OfType<NoticeGroup>().Single(g => g.Target.Item.Code == "FailLocalInUse");
+        var walked = new List<string?>(); host.OnGroupRead = q => { walked.Add(q.GroupBy); vm.GroupBy = null; };
+        await vm.Retry.ExecuteAsync(group); host.OnGroupRead = null;
+        Assert.Equal([ItemList.ByReason,ItemList.ByReason],walked);
+        Assert.Equal(["a/1","a/2","b/3","b/4"],host.Sent.OfType<ItemPath>().Select(p => p.Path));
+    }
+
     private static async Task<(NoticesViewModel Vm,PagedHost Host)> Open()
     {
         var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);

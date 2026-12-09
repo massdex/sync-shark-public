@@ -8,15 +8,14 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Settings;
 public sealed class SettingsViewModel : ViewModelBase
 {
     /// <summary>Connect the preference editors to their saved values.</summary>
-    public SettingsViewModel(ThemeService themes, Host.IStructuredHost? host = null) : this(themes, WpfExternalActions.RunKey, host) { }
+    public SettingsViewModel(ThemeService themes, Func<Task>? readStatus = null) : this(themes, WpfExternalActions.RunKey, readStatus) { }
 
-    internal SettingsViewModel(ThemeService themes, string runKey, Host.IStructuredHost? host = null)
+    internal SettingsViewModel(ThemeService themes, string runKey, Func<Task>? readStatus = null)
     {
-        // The host holds it in memory: saved only once the host has taken it, so Settings shows what the host does; each connect resends it.
-        // shortcut: if the host applies the value but its reply is lost, Settings keeps the old value and the host the new one until the next toggle or host restart; route Settings through the connect send if that race shows up in normal use.
+        // The saved value is the one truth; the status read is its one sender to the host, which it resends until each host instance takes it.
         FixWindowsNames = new(() => themes.FixWindowsNames, async value => {
-            if (host != null && await host.Call("host.setSettings", new HostSettings(value)) is { } reply && !reply.IsOk()) throw new InvalidOperationException(HostOutcomeText.Display(reply));
             themes.SelectFixWindowsNames(value);
+            if (readStatus != null) await readStatus();
         });
         StartWithWindows = new(() => WpfExternalActions.StartsWithWindows(runKey), value => WpfExternalActions.SetStartWithWindows(value, runKey));
         IconStyle = new(() => themes.IconStyle, themes.SelectIcons);

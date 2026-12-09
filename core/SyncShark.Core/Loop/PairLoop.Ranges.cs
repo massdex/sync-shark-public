@@ -20,15 +20,19 @@ public sealed partial class PairLoop
         scope = new(current with { Rules = rules }, new DriveInfo(Path.GetPathRoot(current.LocalRoot)!).DriveType);
         Signal();
     }
-    /// <summary>One fresh caught-up check shared by every path of a Save: the PC journal is read to its tail and one Dropbox continue call
-    /// on the saved cursor is the last page. A path is caught up when that page has nothing in it or at any ancestor of it; an entry at the
-    /// pair root or outside it, a page with more, or an unavailable probe proves none. Returns the caught-up paths.</summary>
+    /// <summary>One fresh caught-up check shared by every path of a Save: the PC observation has recorded the journal up to its end as it
+    /// stood when the check began, and one Dropbox continue call on the saved cursor is the last page. A path is caught up when that page
+    /// has nothing in it or at any ancestor of it; an entry at the pair root or outside it, a page with more, or an unavailable probe
+    /// proves none. Returns the caught-up paths.</summary>
     public async Task<IReadOnlyList<string>> CaughtUpAsync(IReadOnlyList<string> paths, CancellationToken ct)
     {
         if (paths.Count == 0) return [];
         try
         {
-            if (!volume.CaughtUp(current.Id, volume.Head()) || await db.Observed.RemoteCursorAsync(current.Id, ct) is not { } cursor) return [];
+            // A fixed boundary: writes made on the volume after the check began never fail it.
+            var start = volume.Head();
+            await volume.ReachedAsync(current.Id, start).WaitAsync(ct);
+            if (!volume.CaughtUp(current.Id, start) || await db.Observed.RemoteCursorAsync(current.Id, ct) is not { } cursor) return [];
             var page = await provider().Item1.ContinueAsync(cursor, ct, retry: false);
             var root = PathNames.TrimDropboxRoot(current.RemoteRoot);
             var changed = page.Entries.Select(e => PathNames.RelativeUnderDropboxRoot(root, e.Path)).ToArray();

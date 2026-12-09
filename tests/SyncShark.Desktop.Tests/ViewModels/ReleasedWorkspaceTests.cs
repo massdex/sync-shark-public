@@ -113,7 +113,7 @@ public class ReleasedWorkspaceTests
         Assert.Equal("Watching", home.PairState);
         home.Pause.Execute(null);
         Assert.Equal("Paused", home.PairState);
-        var paused = new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayPairItem(home.Selected!);
+        var paused = new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayPairItem(home.Selected!, home.State);
         Assert.Equal("Paused", paused.StateText);
         Assert.Equal("Not available yet", paused.WaitingText);
         home.Resume.Execute(null);

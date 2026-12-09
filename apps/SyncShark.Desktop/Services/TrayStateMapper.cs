@@ -21,11 +21,12 @@ public static class TrayStateMapper
         if (!HostConnectionStateMapper.IsUsable(connection)) return TrayState.Unreachable;
 
         var pairs = scope ?? status.Pairs;
-        if (pairs.Any(p => p.Notices > 0 || p.ProblemText != null || p.Definition.LastError != null))
+        // A full disk stops the pair until the user frees space: it needs the user, it is not a Dropbox wait.
+        if (pairs.Any(p => p.Notices > 0 || p.ProblemText != null || p.Definition.LastError != null || p.Running && p.Phase == "DiskFull"))
             return TrayState.NeedsAttention;
         if (pairs.Count == 0) return TrayState.Off;
         if (pairs.All(p => p.Definition.Rules.Paused)) return TrayState.Paused;
-        if (pairs.Any(p => p.Running && (p.Phase == "DiskFull" || p.Activity != null && ActivityState(p.Activity.Kind) == TrayState.Waiting))) return TrayState.Waiting;
+        if (pairs.Any(p => p.Running && p.Activity != null && ActivityState(p.Activity.Kind) == TrayState.Waiting)) return TrayState.Waiting;
         if (pairs.Any(p => p.Running && (p.Activity is {} a ? ActivityState(a.Kind) == TrayState.Working : p.Phase is not (null or "Idle")))) return TrayState.Working;
         if (pairs.Any(p => p.Running && p.Activity?.Kind == K.Starting)) return TrayState.Starting;
         return pairs.Any(p => p.Notices == null) ? TrayState.Unreachable : TrayState.Watching;

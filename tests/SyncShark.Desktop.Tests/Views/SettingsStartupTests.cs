@@ -18,17 +18,14 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 public sealed class SettingsStartupTests(WpfTestApp wpf)
 {
     [Fact]
-    public void The_rename_setting_is_saved_and_shown_only_once_the_host_has_taken_it() => wpf.Run(app =>
+    public void The_rename_setting_is_saved_then_sent_by_the_one_status_read() => wpf.Run(app =>
     {
         var directory = Directory.CreateTempSubdirectory(); var palette = app.Resources.MergedDictionaries[0];
         using var themes = new ThemeService(app, Path.Combine(directory.FullName, "theme.txt"));
-        var host = new Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost([]) { Present = false };
-        var settings = new SettingsViewModel(themes, host);
+        var reads = new List<bool>();
+        var settings = new SettingsViewModel(themes, () => { reads.Add(themes.FixWindowsNames); return Task.CompletedTask; });
         settings.FixWindowsNames.Value = true;
-        Assert.False(settings.FixWindowsNames.Value); Assert.False(themes.FixWindowsNames); Assert.True(settings.FixWindowsNames.HasError);
-        host.Present = true;
-        settings.FixWindowsNames.Value = true;
-        Assert.True(settings.FixWindowsNames.Value); Assert.True(themes.FixWindowsNames); Assert.False(settings.FixWindowsNames.HasError);
+        Assert.True(settings.FixWindowsNames.Value); Assert.False(settings.FixWindowsNames.HasError); Assert.Equal([true], reads);
         directory.Delete(true); app.Resources.MergedDictionaries[0] = palette;
     });
 

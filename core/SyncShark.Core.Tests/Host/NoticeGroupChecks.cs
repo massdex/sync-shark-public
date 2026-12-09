@@ -74,8 +74,8 @@ internal static class NoticeGroupChecks
         // Case 5: Notice acts on the stored path only while the row still holds that reason and visibility.
         var top = new { pair = b.Id, path = "A:", notice = nameof(TextKey.FailLocalInUse) };
         Check.Require((await Call("item.retry", new { pair = b.Id, path = "A:", notice = nameof(TextKey.FailNameForbidden) })).Status == ApiResult.Absent &&
-            !await Due(db, b.Id, "A:"), "A Retry for another reason changed the row");
-        Check.Require((await Call("item.retry", top)).Status == ApiResult.Ok && await Due(db, b.Id, "A:"), "A top-level stored path was not retried");
+            !Due(db, b.Id, "A:"), "A Retry for another reason changed the row");
+        Check.Require((await Call("item.retry", top)).Status == ApiResult.Ok && Due(db, b.Id, "A:"), "A top-level stored path was not retried");
         Check.Require((await Call("item.setIgnored", new { pair = b.Id, path = "A:", ignored = true, notice = nameof(TextKey.FailLocalInUse) })).Status == ApiResult.Ok, "A top-level stored path was not ignored");
         Check.Require((await Call("item.setIgnored", new { pair = b.Id, path = "A:", ignored = true, notice = nameof(TextKey.FailLocalInUse) })).Status == ApiResult.Absent &&
             (await Call("item.retry", top)).Status == ApiResult.Absent, "An action for a visible notice acted on an ignored row");
@@ -103,6 +103,6 @@ internal static class NoticeGroupChecks
         await db.Base.RecordAsync(pair.Id, [.. due.Where(row => rows.Single(r => r.Path == row.Path).Note != null).Select(row => new Recorded(row, RecordKind.Failed, row.Local, row.Remote, null, rows.Single(r => r.Path == row.Path).Note, long.MaxValue))], default);
     }
 
-    private static async Task<bool> Due(Db db, string pair, string path) =>
+    private static bool Due(Db db, string pair, string path) =>
         DueBatch.Read(db, pair, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 100, default).Batch.Rows.Any(r => r.Path == path);
 }

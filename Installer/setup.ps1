@@ -4,6 +4,7 @@ $script:SetupHost = '@HOST@'
 $script:SetupCli = '@CLI@'
 $script:SetupLockFile = '@SETUPLOCK@'
 $script:SetupLayout = '@LAYOUT@'
+$script:SetupUninstall = '@UNINSTALL@'
 if (-not ('SetupFileSystem' -as [type])) {
     Add-Type -Path @((Join-Path $PSScriptRoot 'SetupFileSystem.cs'), (Join-Path $PSScriptRoot 'SetupMessages.cs')) -ReferencedAssemblies ([System.Xml.XmlDocument].Assembly.Location)
 }
@@ -109,6 +110,46 @@ function Clear-SetupPreparation([string]$Root) {
     [IO.Directory]::CreateDirectory((Join-Path $Root '.staging')) | Out-Null
 }
 
+# Delete only members the predecessor's built uninstaller records, unchanged; other files keep their folders.
+function Remove-SetupPredecessor([string]$Folder) {
+    $held = [Collections.Generic.List[object]]::new(); $files = [Collections.Generic.List[object]]::new()
+    $dirs = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $members = @()
+        $record = Join-Path $Folder $script:SetupUninstall
+        if ([SetupFileSystem]::Exists($record)) {
+            $bytes = [IO.File]::ReadAllBytes($record)
+            $ast = [Management.Automation.Language.Parser]::ParseInput([Text.Encoding]::UTF8.GetString($bytes),[ref]$null,[ref]$null)
+            $assignment = $ast.Find({ param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and "$($node.Left)" -ceq '$script:PackageMembers' }, $false)
+            if ($assignment.Right.Expression -is [Management.Automation.Language.StringConstantExpressionAst]) {
+                $listed = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($assignment.Right.Expression.Value)))
+                $members = @($listed) + @([pscustomobject]@{ Path = $script:SetupUninstall; Hash = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','') })
+            }
+        }
+        foreach ($member in $members) {
+            $path = [IO.Path]::GetFullPath((Join-Path $Folder $member.Path))
+            if (-not $path.StartsWith(($Folder + [IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)) { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.invalid',[object[]]@())) }
+            for ($dir = [IO.Path]::GetDirectoryName($path); -not $dirs.ContainsKey($dir); $dir = [IO.Path]::GetDirectoryName($dir)) {
+                $handle = [SetupFileSystem]::OpenMutableDirectory($dir); $held.Add($handle); $dirs.Add($dir,$handle)
+                if ($dir -ieq $Folder) { break }
+            }
+            if (-not [SetupFileSystem]::Exists($path)) { continue }
+            $file = [SetupFileSystem]::OpenMutableFile($path); $held.Add($file)
+            if ($file.Hash() -ceq $member.Hash) { $files.Add($file) }
+        }
+        foreach ($file in $files) { $file.Delete() }
+        foreach ($dir in @($dirs.Keys | Sort-Object Length -Descending)) {
+            # Foreign contents keep the directory. Deletion itself is handle-bound and non-recursive.
+            try { $dirs[$dir].Delete() } catch {
+                $errorCause = $_.Exception.GetBaseException()
+                if ($errorCause -isnot [ComponentModel.Win32Exception] -or $errorCause.NativeErrorCode -ne 145) { throw }
+            }
+        }
+    } finally { foreach ($item in $held) { $item.Dispose() }; $sha.Dispose() }
+    if ([SetupFileSystem]::Exists($Folder)) { Write-Warning ([Massdex.SyncShark.SetupMessages]::Text('preparation.retained',[object[]]@($Folder))) }
+}
+
 # Compare the observed, no-follow tree to the signed setup's layout and archive bytes, never to itself.
 function Assert-SetupPayload($Tree, [string]$Archive) {
     $files = [string[]](ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($script:SetupLayout))))
@@ -203,9 +244,8 @@ function Invoke-SetupInstall([string]$Archive, [string]$Root, [scriptblock]$Regi
             $stageHandle.Rename($destination); $stageHandle.Dispose(); $stageHandle = $null
             $published = Open-SetupTree $destination $expected
         }
-        foreach ($unused in $retired,$stageHandle) {
-            if ($unused) { $unused.Dispose(); [IO.Directory]::Delete($unused.Path,$true) }
-        }
+        if ($retired) { $retired.Dispose(); Remove-SetupPredecessor $retired.Path }
+        if ($stageHandle) { $stageHandle.Dispose(); [IO.Directory]::Delete($stageHandle.Path,$true) }
         if ($Register) { & $Register $version $legacyTarget }
         if ($restart) {
             & (Join-Path $destination $script:SetupCli) host start | Out-Null
