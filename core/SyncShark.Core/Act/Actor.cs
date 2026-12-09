@@ -5,7 +5,6 @@ using SyncShark.Core.Store;
 #if WINDOWS
 using SyncShark.Core.LocalFeed;
 #endif
-
 namespace SyncShark.Core.Act;
 
 // One action batch holds execution results until store recording; order and cancellation apply to the same steps.
@@ -44,8 +43,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         ItemFailedException item => Status(s,RecordKind.Failed,item.Cause.ToString()),
         _ => Status(s,RecordKind.Failed,LocalErrors.Cause(e,side==Side.Local?TextKey.FailLocalUnreadable:TextKey.FailRemoteUnreadable).ToString()) };
     private System.Collections.Concurrent.ConcurrentQueue<ItemRow>? named;
-    // Logged before the restart so the session start that follows is attributed to this refresh, not to lost observation.
-    internal void Relist() { log.Line(LogLine.Of("Stage",nameof(Relist),"","",LogLine.EndedOutcome)); relist(); }
+    internal void Relist() { log.Line(LogLine.Of("Stage",nameof(Relist),"","",LogLine.EndedOutcome)); relist(); } // Names the restart's start walk as this refresh.
     private async Task Record(List<Recorded> batch,CancellationToken ct)
     {
         if(batch.Count==0) return;
