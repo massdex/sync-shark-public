@@ -1,0 +1,5 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/screen_shell" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/shell_canvas">
+  <Toolbar android:id="@+id/screen_bar" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="?android:attr/actionBarSize" android:background="@color/shell_surface" />
+  <TextView android:id="@+id/screen_message" android:accessibilityLiveRegion="polite" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="@dimen/shell_gap" android:visibility="gone" />
+  <FrameLayout android:id="@+id/screen_body" android:layout_width="match_parent" android:layout_height="match_parent" />
+</LinearLayout>
