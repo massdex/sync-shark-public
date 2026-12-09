@@ -403,6 +403,7 @@
   "GeneralTab": "General",
   "AppearanceRow": "Appearance",
   "ThemeHint": "Choose how Sync Shark looks on this computer.",
+  "PreferenceUnreadable": "Sync Shark could not read a saved preference for {0} and is using the default until you choose again. {1}",
   "RecentActivityHeading": "Recent Activity",
   "ActivitySequence": "Sequence",
   "NoticeReason": "Reason",

@@ -19,8 +19,8 @@ public sealed class SettingsViewModel : ViewModelBase
             if (readStatus != null && (await readStatus()).SettingsRefused is {} refused) throw new InvalidOperationException(HostOutcomeText.Display(refused));
         });
         StartWithWindows = new(() => WpfExternalActions.StartsWithWindows(runKey), value => WpfExternalActions.SetStartWithWindows(value, runKey));
-        IconStyle = new(() => themes.IconStyle, themes.SelectIcons);
-        Choice = new(() => themes.Preference, themes.Select);
+        IconStyle = new(() => themes.ReadIconStyle(), themes.SelectIcons);
+        Choice = new(() => themes.ReadPreference(), themes.Select);
         OpenInstalledApps = Command<string>(link => { WpfExternalActions.OpenLink(link); ClearError(); });
     }
     /// <summary>The version and source revision stamped into this running Desktop build.</summary>
