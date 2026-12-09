@@ -45,14 +45,20 @@ public static class SyncSharkIdentityPackage
             parsed.Major > 65535 || parsed.Minor > 65535 || parsed.Build > 65535 || parsed.Revision > 65535)
             throw new ArgumentException("A four-part package version is required.");
         output = Path.GetFullPath(output); logo = Path.GetFullPath(logo); explorer = Path.GetFullPath(explorer);
+        FileInfo launcher = Inputs(output, logo, explorer, ownerAllocation, commandDll);
+        Write(output, logo, explorer, launcher, commandDll, Manifest(parsed.ToString(), packageSubject, appName, facts));
+    }
+    // Refuses an existing output and any input outside the owner build allocation or behind a reparse point; returns the launcher.
+    private static FileInfo Inputs(string output, string logo, string explorer, string ownerAllocation, string commandDll)
+    {
         string allocation = Path.GetFullPath(ownerAllocation).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (!output.StartsWith(allocation, StringComparison.OrdinalIgnoreCase) || Path.GetExtension(output) != ".msix")
             throw new InvalidOperationException("Package construction is confined to the existing owner build allocation.");
         if (File.Exists(output)) throw new IOException("Use a fresh output or clean the prior owner build artifact first.");
-        if (!File.Exists(logo)) throw new InvalidDataException("A product logo is required.");
+        if (!File.Exists(logo)) throw new InvalidDataException("explorer.package.logo");
         if (!explorer.StartsWith(allocation, StringComparison.OrdinalIgnoreCase) || Path.GetFileName(explorer) != commandDll ||
             !File.Exists(explorer) || new FileInfo(explorer).Length < 1)
-            throw new InvalidDataException("The exact Explorer build payload is required.");
+            throw new InvalidDataException("explorer.package.payload");
         for (var entry = new FileInfo(explorer) as FileSystemInfo; entry != null; entry = entry is FileInfo ? ((FileInfo)entry).Directory : ((DirectoryInfo)entry).Parent)
             if ((entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0) throw new IOException("Explorer payload cannot cross a reparse or offline item.");
         for (var parent = new DirectoryInfo(Path.GetDirectoryName(output)); parent != null; parent = parent.Parent)
@@ -60,7 +66,11 @@ public static class SyncSharkIdentityPackage
         var launcher = new FileInfo(Path.Combine(Path.GetDirectoryName(explorer), LauncherName));
         if (!launcher.Exists || (launcher.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0)
             throw new InvalidDataException("The packaged activation target is missing or not an ordinary file.");
-        string xml = Manifest(parsed.ToString(), packageSubject, appName, facts);
+        return launcher;
+    }
+    // Writes the package through the Windows packaging API and reads it back; a failure names the phase it stopped in.
+    private static void Write(string output, string logo, string explorer, FileInfo launcher, string commandDll, string xml)
+    {
         Factory factory = null; Writer writer = null; IStream target = null, picture = null, command = null, activation = null, manifest = null, readback = null; object reader = null;
         IntPtr hash = IntPtr.Zero; string phase = "Create Windows packaging factory";
         try
@@ -99,6 +109,7 @@ public static class SyncSharkIdentityPackage
     }
     // The Explorer identity facts (package, app, COM class and DLL names) are owned by ExplorerMenu/contract.json.
     // C# 5 and .NET Framework only: Windows PowerShell 5.1 compiles this file too. The contract is one flat object of strings.
+    // Refusals throw an Installer/setup-strings.xml key (explorer.*) as their message; the PowerShell caller shows its wording.
     private static Dictionary<string, string> Read(string contract)
     {
         string text = File.ReadAllText(contract).Trim();
@@ -110,7 +121,7 @@ public static class SyncSharkIdentityPackage
             facts.Add(match.Groups[1].Value, Regex.Unescape(match.Groups[2].Value));
             at = match.Index + match.Length;
         }
-        if (!Regex.IsMatch(text.Substring(at), @"^\s*}$")) throw new InvalidDataException("The Explorer contract is not a flat object of strings.");
+        if (!Regex.IsMatch(text.Substring(at), @"^\s*}$")) throw new InvalidDataException("explorer.contract.flat");
         return facts;
     }
     /// <summary>The exact AppxManifest.xml text for this version, signer subject and display name; writes nothing.</summary>

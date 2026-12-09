@@ -762,7 +762,17 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         var clear = FindVisualChildren<Button>(popup.Child).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == DesktopText.Get("ClearFilters"));
         Assert.Same(header.FindResource("LinkButton"), clear.Style);
         Assert.Equal("close", Assert.Single(FindVisualChildren<Massdex.SyncShark.Desktop.Presentation.CommandGlyph>(clear)).IconName);
-        return FindVisualChildren<ComboBox>(popup.Child).Single(box => box.Name is "Pair" or "NoticePair");
+        var picker = FindVisualChildren<ComboBox>(popup.Child).Single(box => box.Name is "Pair" or "NoticePair");
+        // The drop-downs sit at the top of the box, above the search.
+        var search = (TextBox)header.FindName("SearchField");
+        if (search.IsVisible) Assert.True(picker.TranslatePoint(new Point(), search).Y < 0);
+        // Escape from inside the box closes it; the funnel opens it again.
+        picker.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(popup.Child), 0, System.Windows.Input.Key.Escape) { RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent });
+        Assert.False(popup.IsOpen);
+        ((Button)header.FindName("Funnel")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        header.Dispatcher.Invoke(() => {},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Assert.True(popup.IsOpen);
+        return picker;
     }
 
     // Both first-sync choices render, each in a setting row laid out by rowStyle (directly or as the host's base style).

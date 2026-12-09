@@ -321,23 +321,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
             ?? (scoped.Select(p => p.RunningFull).FirstOrDefault(s => s != null) is {} repair ? repair.Log : null);
         refresh |= activityRun != active;
         activityRun = active;
-        Pairs.Clear();
-        if (status.Reply.IsOk())
-        {
-            foreach (var pair in scoped)
-            {
-                Pairs.Add(new TrayPairItem(pair, TrayStateMapper.Map(status, starting, [pair])));
-            }
-        }
-
-        var options = Pairs.Select(p => new PairOption(p.PairId,p.Name,HasFixtureData)).Prepend(new("",DesktopText.Get("TrayAllPairs"),false)).ToArray();
-        if (!PairOptions.SequenceEqual(options))
-        {
-            var selected = SelectedPair?.PairId;
-            PairOptions = options; OnPropertyChanged(nameof(PairOptions));
-            selectedPair = options.FirstOrDefault(p => p.PairId == selected) ?? options[0];
-            OnPropertyChanged(nameof(SelectedPair)); OnPropertyChanged(nameof(FilterActive)); refresh = true;
-        }
+        refresh |= ListPairs(status, starting, scoped);
         var oldCount=NoticeCount;
         NoticeCount = hostUsable && status.Reply.IsOk() ? PairStateMapper.NoticeCount(scoped) : null;
         if (!BellVisible) ShowingNotices = false;
@@ -352,6 +336,20 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(PauseResumeGlyph));
         UpdateCanAct();
         RaiseCommandStates();
+    }
+
+    // Lists the shown pairs and keeps the pair filter's choices in step with them; true when the choices changed.
+    private bool ListPairs(StatusRead status, bool starting, IReadOnlyCollection<PairInfo> scoped)
+    {
+        Pairs.Clear();
+        if (status.Reply.IsOk()) foreach (var pair in scoped) Pairs.Add(new TrayPairItem(pair, TrayStateMapper.Map(status, starting, [pair])));
+        var options = Pairs.Select(p => new PairOption(p.PairId,p.Name,HasFixtureData)).Prepend(new("",DesktopText.Get("TrayAllPairs"),false)).ToArray();
+        if (PairOptions.SequenceEqual(options)) return false;
+        var selected = SelectedPair?.PairId;
+        PairOptions = options; OnPropertyChanged(nameof(PairOptions));
+        selectedPair = options.FirstOrDefault(p => p.PairId == selected) ?? options[0];
+        OnPropertyChanged(nameof(SelectedPair)); OnPropertyChanged(nameof(FilterActive));
+        return true;
     }
 
     /// <summary>Sync Now for one pair from its tray submenu.</summary>

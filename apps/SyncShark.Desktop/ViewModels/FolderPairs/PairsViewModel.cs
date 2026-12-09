@@ -35,23 +35,9 @@ public sealed partial class PairsViewModel : ViewModelBase
         BeginRename = Bind(target => { if (target is PairInfo p && Pairs.FirstOrDefault(r => r.Facts.Definition.Id == p.Definition.Id) is {} row) RenameRow(row); return Task.CompletedTask; }, target => target is PairInfo);
         CancelRename = Command(() => { if (NameRow is {} row) DropTypedName(row); });
         Rename = Command(async () => { if (NameRow is {} row) await RenamePair(row); });
-        Add = Bind(async source => {
-            if (!await SelectAsync(null)) return;
-            ClearError();
-            if (host.UnavailableReason is {} reason) Output = reason; else { await Accounts.LoadAccounts(); if (Accounts.ReadFailure is {} failure) Output = failure; }
-            await SelectAsync(PairDraft.New(source as PairDef,Accounts.Names));
-        }, source => source is null or PairDef);
+        Add = Bind(AddPairAsync, source => source is null or PairDef);
         ConnectAccount = Command(async () => { var reply = await Accounts.ConnectAccount(); Output = reply.IsOk() && Accounts.ReadFailure is {} failure ? failure : HostOutcomeText.Display(reply); if (reply.IsOk()) Account = HostOutcomeText.Data<AccountId>(reply)?.Id; });
-        Remove = Bind(async target => { if ((target as PairInfo ?? Selected) is {} p && await ResolveDraft() && Confirm(p,"RemoveConfig")) {
-            var result=await host.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id));
-            if(result.Status==ApiResult.Choice && HostOutcomeText.Data<Removal>(result) is {Choices:{} choices}) {
-                if (!choices.Contains("download") || !choices.Contains("now")) { Output=HostOutcomeText.ForPair(p.Definition.Name,result); return; }
-                var answer=dialogs.Choose(new(DesktopText.Get("Remove"),p.Definition.Name+Environment.NewLine+DesktopText.Get("RemoveCloudCopies"),DesktopText.Get("RemoveDownload"),DesktopText.Get("Cancel"),false,DesktopText.Get("RemoveNow"), IsAlternateDestructive: true));
-                if(answer==null) return;
-                result=await host.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id,answer.Value?"download":"now"));
-            }
-            if(result.IsOk() && Selected?.Definition.Id==p.Definition.Id) await SelectAsync(null);
-            if(result.IsOk()) Refresh(false); Output=HostOutcomeText.ForPair(p.Definition.Name,result); } }, _=>true);
+        Remove = Bind(RemovePairAsync, _=>true);
         PickFile = Command(() => PickItem(dialogs.PickFile));
         BrowseLocal = Command(() => PickItem(dialogs.PickFolder, browse:true));
         PickFolder = Command(() => PickItem(dialogs.PickFolder));
@@ -74,6 +60,24 @@ public sealed partial class PairsViewModel : ViewModelBase
         SyncAll = Command(async () => { if (await ResolveDraft()) Output = await SyncAllCoordinator.RepairSyncingPairs(host,host.Pairs); });
         ClearFilters = Command(() => Search = ""); Refresh(); SelectedRow = Pairs.FirstOrDefault();
     }
+    // Opens a new draft, from a template pair when one is given, once any open draft is resolved.
+    private async Task AddPairAsync(object? source) {
+        if (!await SelectAsync(null)) return;
+        ClearError();
+        if (host.UnavailableReason is {} reason) Output = reason; else { await Accounts.LoadAccounts(); if (Accounts.ReadFailure is {} failure) Output = failure; }
+        await SelectAsync(PairDraft.New(source as PairDef,Accounts.Names));
+    }
+    // Removes the target (or selected) pair after confirmation; a host that offers to keep or drop its cloud copies asks once more.
+    private async Task RemovePairAsync(object? target) { if ((target as PairInfo ?? Selected) is {} p && await ResolveDraft() && Confirm(p,"RemoveConfig")) {
+        var result=await host.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id));
+        if(result.Status==ApiResult.Choice && HostOutcomeText.Data<Removal>(result) is {Choices:{} choices}) {
+            if (!choices.Contains("download") || !choices.Contains("now")) { Output=HostOutcomeText.ForPair(p.Definition.Name,result); return; }
+            var answer=dialogs.Choose(new(DesktopText.Get("Remove"),p.Definition.Name+Environment.NewLine+DesktopText.Get("RemoveCloudCopies"),DesktopText.Get("RemoveDownload"),DesktopText.Get("Cancel"),false,DesktopText.Get("RemoveNow"), IsAlternateDestructive: true));
+            if(answer==null) return;
+            result=await host.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id,answer.Value?"download":"now"));
+        }
+        if(result.IsOk() && Selected?.Definition.Id==p.Definition.Id) await SelectAsync(null);
+        if(result.IsOk()) Refresh(false); Output=HostOutcomeText.ForPair(p.Definition.Name,result); } }
     /// <summary>Filters the displayed pairs by name without changing configuration.</summary>
     public string Search
     {

@@ -70,7 +70,7 @@ public static class PairStateMapper
         TrayState.Watching => StatusTone.Good,
         TrayState.Working => StatusTone.Working,
         TrayState.Waiting => StatusTone.Waiting,
-        TrayState.NeedsAttention or TrayState.Refused => StatusTone.Attention, // Unavailable is grey (gui-0097).
+        TrayState.NeedsAttention or TrayState.Refused or TrayState.Unreachable => StatusTone.Attention,
         _ => StatusTone.Neutral,
     };
 

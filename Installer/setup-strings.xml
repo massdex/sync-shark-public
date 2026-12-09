@@ -30,6 +30,9 @@
   <message key="explorer.manifest.unexpected">Unexpected Explorer manifest or application target.</message>
   <message key="explorer.dll">Registered Explorer DLL differs from the signed package.</message>
   <message key="explorer.legacy">Legacy Explorer registration remains.</message>
+  <message key="explorer.package.logo">A product logo is required.</message>
+  <message key="explorer.package.payload">The exact Explorer build payload is required.</message>
+  <message key="explorer.contract.flat">The Explorer contract is not a flat object of strings.</message>
   <message key="path.missing">User PATH is missing.</message>
   <message key="path.invalid">User PATH is not a string.</message>
   <message key="path.cli">Installed CLI is missing from user PATH.</message>

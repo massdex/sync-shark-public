@@ -18,6 +18,9 @@ public sealed class CommandGlyph : ContentControl
         new PropertyMetadata("info", (owner, change) =>
             ((CommandGlyph)owner).SetIcon(change.NewValue?.ToString() ?? "info")));
 
+    /// <summary>Glyph names other types pass in code: each spells a <see cref="GeometryFor"/> case.</summary>
+    internal const string BrokenSync = "brokenSync", Paste = "Paste";
+
     /// <summary>Only file rows supply this name; Windows resolves its icon without opening the file.</summary>
     public static readonly DependencyProperty FileNameProperty = DependencyProperty.Register(
         nameof(FileName), typeof(string), typeof(CommandGlyph),

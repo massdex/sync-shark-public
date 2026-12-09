@@ -92,12 +92,16 @@ $msix = Join-Path $publish 'SyncShark.msix'
 if ($Step -in 'ExplorerPackage','Stage','VerifyOnly') {
     Assert-SyncSharkSignatureObservation (Get-SyncSharkSignatureObservation $explorerDll) $thumb $subject $subject $spki
     Add-Type -Path (Join-Path $repo 'ExplorerMenu/SyncShark.IdentityPackage.cs')
+    # The adapter throws setup-catalogue keys for its refusals; show their wording.
+    if (-not ('Massdex.SyncShark.SetupMessages' -as [type])) { Add-Type -Path (Join-Path $repo 'Installer/SetupMessages.cs') -ReferencedAssemblies ([System.Xml.XmlDocument].Assembly.Location) }
+    [Massdex.SyncShark.SetupMessages]::Load((Join-Path $repo 'Installer/setup-strings.xml'))
+    function Invoke-SyncSharkIdentityPackage([scriptblock]$Call) { try { & $Call } catch { $key = $_.Exception.GetBaseException().Message; if ($key -cmatch '^explorer\.[a-z.]+$') { throw ([Massdex.SyncShark.SetupMessages]::Text($key,[object[]]@())) }; throw } }
     $appName = (Get-Content -Raw -LiteralPath (Join-Path $repo 'core/SyncShark.Host/Presentation/desktop-strings.json') | ConvertFrom-Json).AppName
     if ($Step -eq 'ExplorerPackage') {
-        [SyncSharkIdentityPackage]::Create($msix,(Join-Path $repo 'apps/SyncShark.Desktop/Assets/SyncShark-64.png'),$explorerDll,"$version.0",$build,$packageRole.subject,$appName,(Join-Path $repo 'ExplorerMenu/contract.json'))
+        Invoke-SyncSharkIdentityPackage { [SyncSharkIdentityPackage]::Create($msix,(Join-Path $repo 'apps/SyncShark.Desktop/Assets/SyncShark-64.png'),$explorerDll,"$version.0",$build,$packageRole.subject,$appName,(Join-Path $repo 'ExplorerMenu/contract.json')) }
         exit
     }
-    [xml]$expectedManifest = [SyncSharkIdentityPackage]::Manifest("$version.0",$packageRole.subject,$appName,(Join-Path $repo 'ExplorerMenu/contract.json'))
+    [xml]$expectedManifest = Invoke-SyncSharkIdentityPackage { [SyncSharkIdentityPackage]::Manifest("$version.0",$packageRole.subject,$appName,(Join-Path $repo 'ExplorerMenu/contract.json')) }
     if ($expectedManifest.Package.Identity.Publisher -cne $packageRole.subject) { throw 'Package signer does not match the MSIX identity; signing is blocked.' }
     Assert-SyncSharkSignatureObservation (Get-SyncSharkSignatureObservation $msix) $packageRole.thumbprints $packageRole.subject $packageRole.subject $packageRole.spki
     $archive = [IO.Compression.ZipFile]::OpenRead($msix)

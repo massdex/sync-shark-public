@@ -2442,7 +2442,7 @@
       "members": [],
       "verdict": "FALSE-POSITIVE",
       "occurrence": 0,
-      "use": "ecffd515e23a~9713a55710bd~5a0d97d4de0c~f021e142d535~64a0564a4cce~a641",
+      "use": "f21ad80427d3~aee761eac6d6~7ee673392351~41deefb1e211~9ecb426cbc4a~280f",
       "reason": "The .NET 10 System.Windows.Forms.NotifyIcon.Text setter rejects a tooltip longer than 127 characters; the tray truncates to that platform limit."
     },
     {
@@ -2654,6 +2654,70 @@
       "occurrence": 0,
       "use": "eeb84b0eb5a8~2f6ef0b78f18~de269cc788a2~ccb197e71495~816ef2a39bba~bb6b",
       "reason": "Skip the leading breadcrumb before listing the middle crumbs; a positional invariant."
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>)"
+      ],
+      "hash": "b2efc4841b9e~a6c023655665~bd5a0d847d9d~972ba46a5bb8~24cc6b42f432~4bbc",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "f0cf01a8eb5b~6550235e610b~5dab3d72fb88~51434b3cc10e~dea503a1e46a~75aa",
+      "reason": "AppxManifest.xml markup of the Windows packaging schema around contract.json facts; read by the Windows packaging API, never shown to a user.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>)"
+      ],
+      "hash": "8df7531eeabb~0dfad4eaac8b~0593ef678bd2~59ad528242a5~d30f97cd9da2~c4b6",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "f0cf01a8eb5b~6550235e610b~5dab3d72fb88~51434b3cc10e~dea503a1e46a~75aa",
+      "reason": "AppxManifest.xml markup of the Windows packaging schema around contract.json facts; read by the Windows packaging API, never shown to a user.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>)"
+      ],
+      "hash": "c7edea9eb31f~af13fd93faf9~ad779e2f2025~cfda54682ae3~e1f39712d232~62e9",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "f0cf01a8eb5b~6550235e610b~5dab3d72fb88~51434b3cc10e~dea503a1e46a~75aa",
+      "reason": "AppxManifest.xml markup of the Windows packaging schema around contract.json facts; read by the Windows packaging API, never shown to a user.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>)"
+      ],
+      "hash": "a4a68cacc93f~6209e534dd73~01c7cebb4966~e4863e2836f4~582a1d8c3218~e6a5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "f0cf01a8eb5b~6550235e610b~5dab3d72fb88~51434b3cc10e~dea503a1e46a~75aa",
+      "reason": "AppxManifest.xml markup of the Windows packaging schema around contract.json facts; read by the Windows packaging API, never shown to a user.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
     }
   ],
   "register_reviews": []

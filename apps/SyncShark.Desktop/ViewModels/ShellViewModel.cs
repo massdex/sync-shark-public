@@ -103,11 +103,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         Tray.Account = () => SelectedAccountId.Length == 0 ? null : AccountName.Label(Accounts.Names, SelectedAccountId);
         Tray.ConnectionsPage = Command(() => { SelectView(connections); ShowWindowRequested?.Invoke(); });
         Tray.PairNoticesPage = Command<TrayPairItem>(pair => { OpenNotices(pair.PairId); ShowWindowRequested?.Invoke(); });
-        if (themes != null)
-        {
-            var settings = Navigation.Single(n => n.ViewModel is Settings.SettingsViewModel).ViewModel;
-            Tray.SettingsPage = Command(() => { SelectView(settings); ShowWindowRequested?.Invoke(); });
-        }
+        if (Settings is {} settings) Tray.SettingsPage = Command(() => { SelectView(settings); ShowWindowRequested?.Invoke(); });
         StartHostCommand = Command(async () => await StartHostInternalAsync(),
             () => !IsStarting && ShowStartButton);
         CheckAgainCommand = Command(() => RefreshAsync(true), () => !IsStarting);
@@ -351,17 +347,23 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         ErrorMessage = exception.Message;
         SetHostUsable(false);
         _pendingStartResult = null;
-        BannerText = null;
         StatusRead unavailable=new(new(ApiResult.Unknown),null,[]);
         lastStatus = unavailable;
         if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting);
         Tray.ApplyStatus(unavailable, false, false);
         if(Runs.CanAct) _=Runs.ApplyPairsAsync([],false);
+        ShowConnectionProblem(ClientText.Get(ClientKey.ConnectionFailedTitle), exception.Message, start: false, checkAgain: true);
+    }
+
+    // The connection panel replaces the screens with one reachability problem and the buttons that apply to it; no banner shows.
+    private void ShowConnectionProblem(string title, string? detail, bool start, bool checkAgain)
+    {
         ShowConnectionPanel = true;
-        ConnectionTitle = ClientText.Get(ClientKey.ConnectionFailedTitle);
-        ConnectionDetail = exception.Message;
-        ShowStartButton = false;
-        ShowCheckAgainButton = true;
+        ConnectionTitle = title;
+        ConnectionDetail = detail;
+        ShowStartButton = start;
+        ShowCheckAgainButton = checkAgain;
+        BannerText = null;
     }
 
     /// <summary>Stops host signals and releases the screens' subscriptions.</summary>
@@ -414,12 +416,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
 
         if (connection == HostConnectionState.Incompatible)
         {
-            ShowConnectionPanel = true;
-            ConnectionTitle = DesktopText.Get("ConnectionIncompatibleTitle");
-            ConnectionDetail = (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText");
-            ShowStartButton = false;
-            ShowCheckAgainButton = false;
-            BannerText = null;
+            ShowConnectionProblem(DesktopText.Get("ConnectionIncompatibleTitle"), (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText"), start: false, checkAgain: false);
             return;
         }
 
@@ -505,36 +502,16 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         switch (result.Status)
         {
             case HostStartStatus.Uncertain:
-                ShowConnectionPanel = true;
-                ConnectionTitle = DesktopText.Get("StartUncertainTitle");
-                ConnectionDetail = result.Message ?? DesktopText.Get("StartUncertainDetail");
-                ShowStartButton = false;
-                ShowCheckAgainButton = true;
-                BannerText = null;
+                ShowConnectionProblem(DesktopText.Get("StartUncertainTitle"), result.Message ?? DesktopText.Get("StartUncertainDetail"), start: false, checkAgain: true);
                 break;
             case HostStartStatus.Failed:
-                ShowConnectionPanel = true;
-                ConnectionTitle = ClientText.Get(ClientKey.ConnectionFailedTitle);
-                ConnectionDetail = result.Message ?? DesktopText.Get("ConnectionFailedFallback");
-                ShowStartButton = true;
-                ShowCheckAgainButton = true;
-                BannerText = null;
+                ShowConnectionProblem(ClientText.Get(ClientKey.ConnectionFailedTitle), result.Message ?? DesktopText.Get("ConnectionFailedFallback"), start: true, checkAgain: true);
                 break;
             case HostStartStatus.NotTrusted:
-                ShowConnectionPanel = true;
-                ConnectionTitle = DesktopText.Get("ConnectionNotTrustedTitle");
-                ConnectionDetail = null;
-                ShowStartButton = false;
-                ShowCheckAgainButton = false;
-                BannerText = null;
+                ShowConnectionProblem(DesktopText.Get("ConnectionNotTrustedTitle"), null, start: false, checkAgain: false);
                 break;
             case HostStartStatus.Incompatible:
-                ShowConnectionPanel = true;
-                ConnectionTitle = DesktopText.Get("ConnectionIncompatibleTitle");
-                ConnectionDetail = result.Message;
-                ShowStartButton = false;
-                ShowCheckAgainButton = false;
-                BannerText = null;
+                ShowConnectionProblem(DesktopText.Get("ConnectionIncompatibleTitle"), result.Message, start: false, checkAgain: false);
                 break;
         }
     }
