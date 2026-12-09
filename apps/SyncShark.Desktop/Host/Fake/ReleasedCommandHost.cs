@@ -109,16 +109,7 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         case PairUpdate { Name: {} name } when string.IsNullOrWhiteSpace(name): return new(ApiResult.Invalid);
         case PairUpdate u: var old=pairs[u.Id]; pairs[u.Id]=old with {Definition=old.Definition with {Name=u.Name??old.Definition.Name,Rules=old.Definition.Rules with {NewFilesOnlineOnly=u.NewFilesOnlineOnly??old.Definition.Rules.NewFilesOnlineOnly,DropboxIcon=u.DropboxIcon??old.Definition.Rules.DropboxIcon,FixWindowsNames=u.FixWindowsNames switch {null=>old.Definition.Rules.FixWindowsNames,PairUpdate.On=>true,PairUpdate.Off=>false,_=>null},Ignores=u.Ignores==null?old.Definition.Rules.Ignores:IgnoreRule.Normalize(u.Ignores)}}}; return new(ApiResult.Ok,pairs[u.Id].Definition);
         case Pin pin when method == HostMethods.ItemPin: _ = pairs[pin.Pair]; LastPin = pin; break;
-        case ItemList q:
-            // Search matches paths, so a search leaves out the pair row, as the host's does.
-            var listed=Items(q.Pair).Where(n=>n.Hidden==(q.View==ItemList.Ignored)&&(q.Search==null||n.Item.Path?.Contains(q.Search,StringComparison.OrdinalIgnoreCase)==true)).Select(n=>n.Item).ToArray();
-            // By Character, a row whose path Windows refuses is in the group of each refused part of its name, as the host groups its names rows.
-            IEnumerable<string> Reasons(ItemInfo i)=>q.GroupBy==ItemList.ByCharacter && i.Path!=null && global::SyncShark.Core.Contracts.PathNames.WindowsTarget(i.Path) is var (target,_)
-                ? global::SyncShark.Core.Contracts.PathNames.WindowsParts(global::SyncShark.Core.Contracts.PathNames.Name(target)) : [i.Code??i.Text??string.Empty];
-            // Like the host: ungrouped, the pair row then the item rows; grouped, one row per reason; a group lists its rows on one page.
-            return new(ApiResult.Ok,new Page<ItemInfo>(q.GroupBy==null ? [..listed.Where(i=>i.Path==null),..listed.Where(i=>i.Path!=null)] : q.Group==null
-                ? [..listed.Where(i=>i.Path!=null).SelectMany(i=>Reasons(i).Select(r=>(Reason:r,Item:i))).GroupBy(x=>x.Reason,x=>x.Item).Select(g=>new ItemInfo(null,g.Key,g.First().Text,Actions:[..g.First().Actions?.Where(a=>a!="deleteRefusedVersion")??[]],Count:g.Count()))]
-                : [..listed.Where(i=>i.Path!=null&&Reasons(i).Contains(q.Group))],null));
+        case ItemList q: return Notices(q);
         case DeleteRefusedVersion d: if(Items(d.Pair).RemoveAll(n=>!n.Hidden&&n.Item.Path==d.Path&&n.Item.Version==d.Version)!=1)return new(ApiResult.Stale);break;
         case SetIgnored s:var notices=Items(s.Pair);var i=notices.FindIndex(n=>n.Item.Path==s.Path&&n.Hidden!=s.Ignored);if(i<0)return new(ApiResult.Absent);notices[i]=(notices[i].Item with {Actions=s.Ignored?["restore"]:notices[i].Item.Version==null?["retry","ignore"]:["retry","ignore","deleteRefusedVersion"]},s.Ignored);break;
         case HostSettings: break;
@@ -126,5 +117,16 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         default: return new(ApiResult.Unsupported);
         }
         return new(ApiResult.Ok);
+    }
+    private ApiResult Notices(ItemList q) {
+        // Search matches paths, so a search leaves out the pair row, as the host's does.
+        var listed=Items(q.Pair).Where(n=>n.Hidden==(q.View==ItemList.Ignored)&&(q.Search==null||n.Item.Path?.Contains(q.Search,StringComparison.OrdinalIgnoreCase)==true)).Select(n=>n.Item).ToArray();
+        // By Character, a row whose path Windows refuses is in the group of each refused part of its name, as the host groups its names rows.
+        IEnumerable<string> Reasons(ItemInfo i)=>q.GroupBy==ItemList.ByCharacter && i.Path!=null && global::SyncShark.Core.Contracts.PathNames.WindowsTarget(i.Path) is var (target,_)
+            ? global::SyncShark.Core.Contracts.PathNames.WindowsParts(global::SyncShark.Core.Contracts.PathNames.Name(target)) : [i.Code??i.Text??string.Empty];
+        // Like the host: ungrouped, the pair row then the item rows; grouped, one row per reason; a group lists its rows on one page.
+        return new(ApiResult.Ok,new Page<ItemInfo>(q.GroupBy==null ? [..listed.Where(i=>i.Path==null),..listed.Where(i=>i.Path!=null)] : q.Group==null
+            ? [..listed.Where(i=>i.Path!=null).SelectMany(i=>Reasons(i).Select(r=>(Reason:r,Item:i))).GroupBy(x=>x.Reason,x=>x.Item).Select(g=>new ItemInfo(null,g.Key,g.First().Text,Actions:[..g.First().Actions?.Where(a=>a!="deleteRefusedVersion")??[]],Count:g.Count()))]
+            : [..listed.Where(i=>i.Path!=null&&Reasons(i).Contains(q.Group))],null));
     }
 }
