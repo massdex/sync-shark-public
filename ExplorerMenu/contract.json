@@ -1,0 +1,9 @@
+{
+  "ProjectionKey": "Software\\Massdex\\SyncShark\\ExplorerMenu",
+  "RootsValue": "LocalRoots",
+  "Argument": "--explorer",
+  "PackageName": "Massdex.SyncShark",
+  "AppId": "SyncShark",
+  "ClassId": "B2251D9A-7803-4F1F-8FE8-CBDA284BD5E9",
+  "CommandDll": "SyncShark.Explorer.dll"
+}
