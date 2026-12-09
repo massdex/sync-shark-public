@@ -35,6 +35,11 @@ public static class ClientText
 
     /// <summary>The wording for one typed key with its arguments formatted.</summary>
     public static string Format(ClientKey key, params object?[] arguments) => string.Format(CultureInfo.CurrentCulture, Get(key), arguments);
+    /// <summary>The wording for one key with its arguments formatted, or null when the table has none.</summary>
+    public static string? Find(string key, params object?[] arguments)
+    {
+        return Strings.ContainsKey(key) ? Format(key, arguments) : null;
+    }
 
     private static IReadOnlyDictionary<string, string> Load()
     {

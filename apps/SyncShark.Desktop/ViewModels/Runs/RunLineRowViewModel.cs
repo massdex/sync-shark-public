@@ -20,7 +20,7 @@ public sealed class RunLineRowViewModel(RunLine line, PairOption pair, RunHistor
     public TrayState? MarkState => RunLineText.Mark(run);
     public string Title => RunLineText.Title(line, run);
     public string? SizeText => RunLineText.Size(line);
-    public string Subtitle => RunLineText.Subtitle(line, run);
+    public string Subtitle => RunLineText.Subtitle(line, run, DesktopText.Device, DesktopText.Bin);
     public string DetailText => RunLineText.Detail(line, run);
     public DateTimeOffset? At => line.At;
     public DateTime? Day => line.At?.LocalDateTime.Date;

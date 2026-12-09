@@ -25,7 +25,7 @@ public sealed class RenameForm : ViewModelBase
     public string Replacement { get => replacement; set { if (SetProperty(ref replacement, value)) Edited(); } }
     public RenameRow[] Lines { get; private set; } = [];
     /// <summary>The single target's explanation, shown when one item is renamed.</summary>
-    public string? Explanation => RenameCheck.Explanation([.. Lines.Select(l => l.Line)]);
+    public string? Explanation => RenameCheck.Explanation([.. Lines.Select(l => l.Line)], DesktopText.Device);
     public string Search { get => search; set { if (SetProperty(ref search, value)) OnPropertyChanged(nameof(Shown)); } }
     public bool ShowOnlyClashes { get => showOnlyClashes; set { if (SetProperty(ref showOnlyClashes, value)) OnPropertyChanged(nameof(Shown)); } }
     /// <summary>The lines search and Show only clashes display; neither changes what Confirm sends.</summary>

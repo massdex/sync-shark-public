@@ -40,8 +40,8 @@ public static class RenameCheck
     public static string? Status(RenameLine line, string newName) =>
         Local(newName) ?? (line.Outcome == NoticeActionResult.Changed ? ClientText.Get(ClientKey.NoticeChanged) : line.Outcome is { } word ? OutcomeText(word) : null);
 
-    /// <summary>The single target's explanation, when one item is renamed.</summary>
-    public static string? Explanation(IReadOnlyList<RenameLine> lines) => lines is [{ } one] ? ClientText.Format(ClientKey.RenameExplain, PathNames.Name(one.Target ?? one.Path)) : null;
+    /// <summary>The single target's explanation, when one item is renamed; <paramref name="device"/> is the client's word for its own side.</summary>
+    public static string? Explanation(IReadOnlyList<RenameLine> lines, string device) => lines is [{ } one] ? ClientText.Format(ClientKey.RenameExplain, PathNames.Name(one.Target ?? one.Path), device) : null;
 
     /// <summary>
     /// The preview of the asked rows first, then of the current <paramref name="lines"/> (NewName null where the user did not edit it);

@@ -31,8 +31,8 @@ public static class RunLineText
     /// <summary>The recorded file size; none for a folder or an unrecorded size.</summary>
     public static string? Size(RunLine line) => !ActivityMatch.IsFolder(line.Event) && line.Event.Size is long bytes && bytes >= 0 ? ClientText.FormatSize((ulong)bytes) : null;
 
-    /// <summary>What the event did, or the run's outcome and counts.</summary>
-    public static string Subtitle(RunLine line, RunHistory? run) => run == null ? RunEventText.ActionText(line.Event) : Outcome(run) + ": " + Counts(run);
+    /// <summary>What the event did, given the client's device and bin words, or the run's outcome and counts.</summary>
+    public static string Subtitle(RunLine line, RunHistory? run, string device, string bin) => run == null ? RunEventText.ActionText(line.Event, device, bin) : Outcome(run) + ": " + Counts(run);
 
     /// <summary>The event's detail, or what started the run.</summary>
     public static string Detail(RunLine line, RunHistory? run) => run == null ? line.Event.Detail : Trigger(run);

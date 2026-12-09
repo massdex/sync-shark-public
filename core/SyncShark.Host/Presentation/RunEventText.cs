@@ -21,17 +21,17 @@ public static class RunEventText
     public static bool IsExplorerStatusFailure(RunEvent item) => item.Kind == RunEventKind.Effect && item.Outcome == nameof(RunEventKind.Failed) &&
         FailureKey(item) is "FailedReconcilePin" or "FailedMarkAgreedRoot";
 
-    /// <summary>The words for what the event did, waited for or failed to do.</summary>
-    public static string ActionText(RunEvent item)
+    /// <summary>The words for what the event did, waited for or failed to do, given the client's device and bin words.</summary>
+    public static string ActionText(RunEvent item, string device, string bin)
     {
         if (item.Kind == RunEventKind.Wait) return item.What switch {
             "" => ClientText.Get(ClientKey.ActivityRateWait),
             DropboxProtocol.ListFolder or DropboxProtocol.ListFolderContinue or DropboxProtocol.ListFolderLongpoll => ClientText.Get(ClientKey.ActivityListingWait),
-            _ => ClientText.Strings.GetValueOrDefault(nameof(RunEventKind.Wait) + item.What, ClientText.Get(ClientKey.ActivitySessionWait)) };
+            _ => ClientText.Find(nameof(RunEventKind.Wait) + item.What, device, bin) ?? ClientText.Get(ClientKey.ActivitySessionWait) };
         if (item.Kind == RunEventKind.Failed || item.Outcome == nameof(RunEventKind.Failed))
-            return ClientText.Strings.GetValueOrDefault(FailureKey(item), ClientText.Get(ClientKey.ActivityItemFailed));
+            return ClientText.Find(FailureKey(item), device, bin) ?? ClientText.Get(ClientKey.ActivityItemFailed);
         var op = DisplayOperation(item);
-        return IsCompletedEffect(item) && ClientText.Strings.TryGetValue("Effect" + op, out var text) ? text :
+        return IsCompletedEffect(item) && ClientText.Find("Effect" + op, device, bin) is {} text ? text :
             string.Join(" ", new[] { item.What, item.Outcome }.Where(value => !string.IsNullOrEmpty(value)));
     }
 
