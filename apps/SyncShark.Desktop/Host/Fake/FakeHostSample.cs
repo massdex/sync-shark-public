@@ -1,8 +1,6 @@
-using Massdex.SyncShark.Desktop.Host.Contracts;
-
 namespace Massdex.SyncShark.Desktop.Host.Fake;
 
-/// <summary>The neutral sample data one fake host starts with.</summary>
+/// <summary>The neutral sample data one fake host starts with, in the shapes the host serves.</summary>
 internal sealed record FakeHostSample(
-    List<FakePairState> Pairs,
-    Dictionary<string, FakeRunState> Runs);
+    IReadOnlyList<(PairInfo Pair, string AccountName, ItemInfo[] Notices)> Pairs,
+    IReadOnlyList<FakeRunState> Runs);

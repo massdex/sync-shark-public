@@ -22,6 +22,10 @@ public sealed partial class World
             string? previous = null;
             bool stable = false;
             long samples = 0;
+            // Fake time moves only after every PC change made so far is observed, so a held Dropbox page never lands before a slower PC feed.
+            var made = volume.Head();
+            foreach (var p in pairs.Values)
+                await volume.ReachedAsync(p.Def.Id, made).WaitAsync(ct);
             while (true)
             {
                 ct.ThrowIfCancellationRequested();

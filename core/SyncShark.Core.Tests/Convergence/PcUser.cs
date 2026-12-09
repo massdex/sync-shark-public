@@ -39,7 +39,9 @@ public sealed class PcUser : IDeviceFixture
                 FileSystemInfo[]? children=null;
                 try {
                     var attr=File.GetAttributes(file.FullName);
-                    var access=PcUser.IsLink(file.FullName, attr) ? EntryAccess.ReparseLink : LocalFacts.IsOnlineOnlyAttributes(attr) ? EntryAccess.Placeholder : EntryAccess.Normal;
+                    // A file the user freed is the engine's to dehydrate; an in-flight read would hydrate it again (Windows recalls on the open), so it reads as online-only.
+                    var freeing=inFlight && !dir && attr.HasFlag(LocalFacts.Unpinned);
+                    var access=PcUser.IsLink(file.FullName, attr) ? EntryAccess.ReparseLink : LocalFacts.IsOnlineOnlyAttributes(attr) || freeing ? EntryAccess.Placeholder : EntryAccess.Normal;
                     if(dir && access==EntryAccess.Normal) children=((DirectoryInfo)file).GetFileSystemInfos();
                     byte[]? bytes=dir ? null : [];
                     if(!dir && access==EntryAccess.Normal) {

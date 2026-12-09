@@ -38,35 +38,31 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
     {
         var count = Items(pair.Definition.Id).Count(n => !n.Hidden);
         if (pair.Notices != count) pair = pair with { Notices = count };
-        if (state.FindPair(pair.Definition.Id) is not {} sample) return pair;
-        var members=state.Runs.Values.Where(x=>x.PairId==pair.Definition.Id);
-        var runs=members.Where(x=>x.Kind!=RunKind.AutoSync);
-        RepairSpan? Span(FakeRunState? run)=>run==null?null:new(run.RunId,0,run.IsLive?null:run.Lines.Count(),run.EndedAt,run.IsLive?null:run.Outcome==RunOutcome.Completed,run.StartedAt);
+        var members=state.Runs.Values.Where(x=>x.PairId==pair.Definition.Id).ToArray();
+        if (members.Length == 0) return pair; // A pair seeded without fixture runs keeps the run facts it was given.
+        var runs=members.Where(x=>!x.IsAutoSync);
+        RepairSpan? Span(FakeRunState? run)=>run==null?null:new(run.RunId,0,run.IsLive?null:run.Lines.Count(),run.EndedAt,run.IsLive?null:run.Completed,run.StartedAt);
         var ended = runs.Where(x => x.EndedAt.HasValue);
-        return pair with { CurrentLog=members.Where(x=>x.IsLive).MinBy(x=>x.StartedAt)?.RunId, Phase=sample.State==SyncState.Working?nameof(PairPhase.Acting):nameof(PairPhase.Idle), RunningFull=Span(runs.FirstOrDefault(x=>x.IsLive)), LastEndedFull=Span(ended.MaxBy(x=>x.EndedAt)),LastSuccessfulFullEnd=ended.Where(x=>x.Outcome==RunOutcome.Completed).Max(x=>x.EndedAt),HistoryReadable=true };
+        return pair with { CurrentLog=members.Where(x=>x.IsLive).MinBy(x=>x.StartedAt)?.RunId, Phase=members.Any(x=>x.IsLive)?nameof(PairPhase.Acting):nameof(PairPhase.Idle), RunningFull=Span(runs.FirstOrDefault(x=>x.IsLive)), LastEndedFull=Span(ended.MaxBy(x=>x.EndedAt)),LastSuccessfulFullEnd=ended.Where(x=>x.Completed).Max(x=>x.EndedAt),HistoryReadable=true };
     }
     private readonly Dictionary<string,List<(ItemInfo Item,bool Hidden)>> items=new();
     internal List<(ItemInfo Item,bool Hidden)> Items(string id)=>items[id];
-    public static ReleasedCommandHost Sample() { var state=new FakeHostState(); state.LoadSample(FakeHostSamples.Create()); return Sample(state); }
+    public static ReleasedCommandHost Sample() => Sample(new FakeHostState());
     internal static ReleasedCommandHost Sample(FakeHostState state) {
+        var sample=FakeHostSamples.Create();
+        foreach(var run in sample.Runs) state.Runs[run.RunId]=run;
         var host=new ReleasedCommandHost([],state);
-        foreach(var p in state.Pairs) {
-            var exclusions=p.StoredExclusions.Where(x=>x.Kind==ExclusionKind.Keep).Select(e=>{var local=e.Side==ExclusionSide.ThisPc;var root=(local?p.LocalRoot:p.DropboxRoot).TrimEnd('/','\\');return new global::SyncShark.Core.Contracts.Exclusion(e.Path[(root.Length+1)..].Replace('\\','/'));}).ToArray();
-            var def=new PairDef(p.PairId,p.Name,p.LocalRoot,p.DropboxRoot,global::SyncShark.Dropbox.DropboxProtocol.ProviderId,p.AccountId,new(exclusions,p.IgnoreRules,Paused:p.Paused,FirstSyncs:[new("",p.FirstRunPolicy,OneSidePolicy.RespectDeletes)]),null,p.Notices.FirstOrDefault()?.Reason);
-            host.Put(new(def,!p.Paused,null,0,null,HistoryReadable:true,ProblemText:def.LastError),p.AccountName); var notices=host.Items(p.PairId);
-            notices.AddRange(p.Notices.Select(n=>(new ItemInfo(n.Path,Text:n.Reason+Environment.NewLine+n.Fix,Actions:["retry","ignore"]),false)));
-            if(p.Notices.Count!=0) {var path=FakeStrings.Get("SampleRefusalPath");notices.Add((new(path,Text:FakeStrings.Get("RecycleUnavailable").Replace("{Path}",path),Actions:["retry","ignore","deleteRefusedVersion"],Version:Guid.NewGuid().ToString("N")),false));}
-        }
+        foreach(var (pair,account,notices) in sample.Pairs) { host.Put(pair,account); host.Items(pair.Definition.Id).AddRange(notices.Select(n=>(n,false))); }
         return host;
     }
     public ReleasedCommandHost(IEnumerable<PairInfo> seed):this(seed,new FakeHostState()) {}
-    private ReleasedCommandHost(IEnumerable<PairInfo> seed,FakeHostState state) { this.state=state; pairs=new(); accounts=new(); foreach(var p in seed) Put(p); }
+    private ReleasedCommandHost(IEnumerable<PairInfo> seed,FakeHostState state) { this.state=state; pairs=state.Pairs; accounts=new(); foreach(var p in seed) Put(p); }
     private void Put(PairInfo p,string? displayName=null) {pairs[p.Definition.Id]=p; accounts.TryAdd(p.Definition.ConnectionId,new(p.Definition.ConnectionId,displayName,Provider:p.Definition.Provider));items.TryAdd(p.Definition.Id,[]);}
     public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) {
-        ct.ThrowIfCancellationRequested(); if(!Present) return Task.FromResult(new ApiResult(ApiResult.NotRunning)); Sends++;
-        if(StartupRefusal is {} reason || state.Reachability!=HostReachability.Ok) return Task.FromResult(new ApiResult(ApiResult.Unavailable,Reason:StartupRefusal??FakeHostText.HostDidNotAnswer));
+        ct.ThrowIfCancellationRequested(); var refused=state.NotServing(); if(refused?.Status==ApiResult.NotRunning) return Task.FromResult(refused); Sends++;
+        if(refused!=null) return Task.FromResult(refused);
         ApiResult reply;
-        try { reply=Apply(method,input); } catch(Exception e) when(e is InvalidDataException or ArgumentException or KeyNotFoundException) { reply=new(ApiResult.Invalid,Reason:e.Message); }
+        try { lock(state.Gate) reply=Apply(method,input); } catch(Exception e) when(e is InvalidDataException or ArgumentException or KeyNotFoundException) { reply=new(ApiResult.Invalid,Reason:e.Message); }
         if(LoseNextReply) { LoseNextReply=false; return Task.FromResult(new ApiResult(ApiResult.Unknown)); }
         if(reply.IsOk() && method != HostMethods.For<AccountList>() && input is not (ItemList or RepairPair or FolderChildren or ItemThumbnails or SetExclusion { Preview:true })) Changed?.Invoke();
         return HoldReplies is {} hold ? hold.ContinueWith(_=>reply,TaskScheduler.Default) : Task.FromResult(reply);
@@ -111,7 +107,7 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         case Pin pin when method == HostMethods.ItemPin: _ = pairs[pin.Pair]; LastPin = pin; break;
         case ItemList q: return Notices(q);
         case DeleteRefusedVersion d: if(Items(d.Pair).RemoveAll(n=>!n.Hidden&&n.Item.Path==d.Path&&n.Item.Version==d.Version)!=1)return new(ApiResult.Stale);break;
-        case SetIgnored s:var notices=Items(s.Pair);var i=notices.FindIndex(n=>n.Item.Path==s.Path&&n.Hidden!=s.Ignored);if(i<0)return new(ApiResult.Absent);notices[i]=(notices[i].Item with {Actions=s.Ignored?["restore"]:notices[i].Item.Version==null?["retry","ignore"]:["retry","ignore","deleteRefusedVersion"]},s.Ignored);break;
+        case SetIgnored s:var notices=Items(s.Pair);var i=notices.FindIndex(n=>n.Item.Path==s.Path&&n.Hidden!=s.Ignored);if(i<0)return new(ApiResult.Absent);notices[i]=(notices[i].Item with {Actions=s.Ignored?[NoticeOffer.Restore]:notices[i].Item.Version==null?[NoticeOffer.Retry,NoticeOffer.Ignore]:[NoticeOffer.Retry,NoticeOffer.Ignore,NoticeOffer.DeleteRefusedVersion]},s.Ignored);break;
         case HostSettings: break;
         case ItemPath v: if(!Items(v.Pair).Any(n=>n.Item.Path==v.Path&&!n.Hidden))return new(ApiResult.Absent);break;
         default: return new(ApiResult.Unsupported);
@@ -126,7 +122,7 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
             ? global::SyncShark.Core.Contracts.PathNames.WindowsParts(global::SyncShark.Core.Contracts.PathNames.Name(target)) : [i.Code??i.Text??string.Empty];
         // Like the host: ungrouped, the pair row then the item rows; grouped, one row per reason; a group lists its rows on one page.
         return new(ApiResult.Ok,new Page<ItemInfo>(q.GroupBy==null ? [..listed.Where(i=>i.Path==null),..listed.Where(i=>i.Path!=null)] : q.Group==null
-            ? [..listed.Where(i=>i.Path!=null).SelectMany(i=>Reasons(i).Select(r=>(Reason:r,Item:i))).GroupBy(x=>x.Reason,x=>x.Item).Select(g=>new ItemInfo(null,g.Key,g.First().Text,Actions:[..g.First().Actions?.Where(a=>a!="deleteRefusedVersion")??[]],Count:g.Count()))]
+            ? [..listed.Where(i=>i.Path!=null).SelectMany(i=>Reasons(i).Select(r=>(Reason:r,Item:i))).GroupBy(x=>x.Reason,x=>x.Item).Select(g=>new ItemInfo(null,g.Key,g.First().Text,Actions:[..g.First().Actions?.Where(a=>a!=NoticeOffer.DeleteRefusedVersion)??[]],Count:g.Count()))]
             : [..listed.Where(i=>i.Path!=null&&Reasons(i).Contains(q.Group))],null));
     }
 }

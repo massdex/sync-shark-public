@@ -35,6 +35,9 @@ public static class ClientText
 
     /// <summary>The wording for one typed key with its arguments formatted.</summary>
     public static string Format(ClientKey key, params object?[] arguments) => string.Format(CultureInfo.CurrentCulture, Get(key), arguments);
+
+    /// <summary>The message when a saved preference cannot be read and the default is used; the OS reason stays data.</summary>
+    public static string PreferenceUnreadable(string choice, string reason) => Format(ClientKey.PreferenceUnreadable, choice, reason);
     /// <summary>The wording for one key with its arguments formatted, or null when the table has none.</summary>
     public static string? Find(string key, params object?[] arguments)
     {
