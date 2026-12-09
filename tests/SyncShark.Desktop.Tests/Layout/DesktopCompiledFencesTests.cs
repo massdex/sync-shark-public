@@ -52,7 +52,7 @@ public sealed class DesktopCompiledFencesTests
         ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FolderChangeRow"] = [" { ", "both", "dropbox", "pc", "synced"],
         ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.PairsViewModel"] = [" { ", ".", "..", "delete", "download", "first-sync", "keep", "local", "malformed", "now", "remote", "sync"],
         ["Massdex.SyncShark.Desktop.ViewModels.FreshnessGate"] = ["malformed", "ok", "unavailable"],
-        ["Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel"] = ["DiskFull", "FileChanges", "g", "unavailable"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel"] = ["FileChanges", "g", "unavailable"],
         ["Massdex.SyncShark.Desktop.ViewModels.HostConnectionStateMapper"] = ["notRunning", "notTrusted", "refused", "unsupported"],
         ["Massdex.SyncShark.Desktop.ViewModels.HostOutcomeText"] = [": ", "ok", "unknown"],
         ["Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeRow"] = [" { ", ": ", "G"],

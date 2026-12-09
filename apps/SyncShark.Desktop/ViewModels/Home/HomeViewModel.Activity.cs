@@ -30,11 +30,11 @@ public sealed partial class HomeViewModel
         var instance=status.Host?.Instance;
         if(legacy!=instance) legacy=null;
         (string Instance,string Pair,string Log)? next=shownHome && !starting && status.Reply.IsOk() && status.Host is {State:HostInfo.Ready,Version:ApiWire.Version}
-            && Selected is {Running:true,CurrentLog:{} log,Definition.Rules.Paused:false,Definition.LastError:null,ProblemText:null} p
-            && instance!=null && p.Phase!="DiskFull" ? (instance,p.Definition.Id,log) : null;
+            && Selected is {Running:true,CurrentLog:{} log} p && PairStateMapper.ShowsActivity(p)
+            && instance!=null ? (instance,p.Definition.Id,log) : null;
         if(next!=target) { target=next; requestedRecovery=false; session?.Cancel(); Card=null; displayedKind=null;
             if(next!=null && Selected?.Activity is {} seed) {
-                Card=HomeActivityCard.From(seed,Selected,DateTimeOffset.UtcNow,DesktopText.Get("ThisPc")); displayedKind=seed.Kind;
+                Card=HomeActivityCard.From(seed,Selected,DateTimeOffset.UtcNow,DesktopText.Get("ThisPc"),DesktopText.Device); displayedKind=seed.Kind;
             } }
         Announce(next==null?null:displayedKind);
         if(next==null || legacy==instance || session!=null || SampleActivity==null) return;
@@ -45,11 +45,11 @@ public sealed partial class HomeViewModel
         bool Display(PairInfo? row) {
             if(owner.IsCancellationRequested || target!=key || Selected is not {} selected) return false;
             if(row==null) { Card=null; return true; }
-            if(row.Definition.Id!=key.Pair || !row.Running || (row.CurrentLog!=key.Log && !(row.CurrentLog==null && row.Activity==null)) || row.Definition.Rules.Paused || row.Definition.LastError!=null || row.Phase=="DiskFull") {
+            if(row.Definition.Id!=key.Pair || !row.Running || (row.CurrentLog!=key.Log && !(row.CurrentLog==null && row.Activity==null)) || !PairStateMapper.ShowsActivity(row)) {
                 Card=null; stale=true; return false;
             }
             if(row.Activity==null) { legacy=key.Instance; Card=null; return false; }
-            requestedRecovery=false; Card=HomeActivityCard.From(row.Activity,selected with {Definition=row.Definition},DateTimeOffset.UtcNow,DesktopText.Get("ThisPc")); displayedKind=row.Activity.Kind; Announce(displayedKind); return true;
+            requestedRecovery=false; Card=HomeActivityCard.From(row.Activity,selected with {Definition=row.Definition},DateTimeOffset.UtcNow,DesktopText.Get("ThisPc"),DesktopText.Device); displayedKind=row.Activity.Kind; Announce(displayedKind); return true;
         }
         try { var result=await SampleActivity!(key.Instance,key.Pair,Display,owner.Token); failed=!result.IsOk(); }
         catch(Exception e) when(e is OperationCanceledException or IOException or TimeoutException or InvalidDataException or System.Text.Json.JsonException) { failed=true; }

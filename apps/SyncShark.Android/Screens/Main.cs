@@ -11,6 +11,7 @@ using SyncShark.Android.Runtime;
 using SyncShark.Android.Storage;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
+using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
 
@@ -163,11 +164,18 @@ public sealed class Main : ScreenActivity
     {
         var pause = !pair.Definition.Rules.Paused;
         var action = GetString(sync ? Resource.String.sync_now : pause ? Resource.String.pause : Resource.String.resume);
-        Run(async () => {
+        if (!sync && pause) {
+            var choices = PauseChoice.All;
+            new AlertDialog.Builder(this).SetTitle(string.Format(GetString(Resource.String.pair_action), pair.Definition.Name, action))
+                .SetItems(choices.Select(c => ClientText.Get(c.TextKey)).ToArray(), (_, e) => Submit(PauseChoice.ResumeAt(choices[e.Which].Choice)))
+                .SetNegativeButton(Resource.String.cancel, (_, _) => { }).Show();
+        } else Submit(null);
+
+        void Submit(DateTimeOffset? resumeAt) => Run(async () => {
             var result = sync ? await Host.Request(ScreenHost.Method(CommandKeys.Repair), new RepairPair(pair.Definition.Id))
-                : await Host.Request(ScreenHost.Method(CommandKeys.Pause), new SetPaused(pause, pair.Definition.Id));
+                : await Host.Request(ScreenHost.Method(CommandKeys.Pause), new SetPaused(pause, pair.Definition.Id, resumeAt));
             if (IsFinishing || IsDestroyed) return;
-            Message(string.Format(GetString(result.IsOk() ? Resource.String.pair_command_done : Resource.String.pair_command_unknown), pair.Definition.Name, action));
+            Message(ScreenHost.DisplayRefusal(result) ?? string.Format(GetString(result.IsOk() ? Resource.String.pair_command_done : Resource.String.pair_command_unknown), pair.Definition.Name, action));
         });
     }
 }

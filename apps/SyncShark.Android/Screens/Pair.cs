@@ -66,10 +66,10 @@ internal sealed class Pair(ScreenActivity ui)
             if (accounts.Length == 0) { ui.Label(ui.GetString(Resource.String.connect_a_dropbox_account_in_settings_first)); return; }
             var account = Choices(form, ui.GetString(Resource.String.dropbox_account), accounts.Select(a => a.DisplayName ?? a.Id).ToArray());
             ui.Button(ui.GetString(Resource.String.add_pair), () => ui.Run(() => {
-                var pairName = name.Text;
+                var pairName = name.Text ?? string.Empty;
                 var dropboxFolder = remote.Text;
                 var accountId = accounts.ElementAtOrDefault(account.SelectedItemPosition)?.Id;
-                if (string.IsNullOrWhiteSpace(pairName) || string.IsNullOrWhiteSpace(selected) || dropboxFolder?.StartsWith('/') != true || string.IsNullOrWhiteSpace(accountId))
+                if (string.IsNullOrWhiteSpace(selected) || dropboxFolder?.StartsWith('/') != true || string.IsNullOrWhiteSpace(accountId))
                     throw new System.ComponentModel.WarningException(ui.GetString(Resource.String.invalid_pair_fields));
                 var (differs, oneSide) = choices();
                 var add = new AddPair(pairName, selected, dropboxFolder, accountId, differs, oneSide);

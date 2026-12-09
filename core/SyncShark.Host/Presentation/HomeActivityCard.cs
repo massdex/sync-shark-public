@@ -18,18 +18,18 @@ public sealed record HomeActivityCard(
 {
     /// <summary>
     /// Builds the card for one observed operation of the pair at the given time. <paramref name="localName"/> is the
-    /// client's word for its own side (Desktop "This PC").
+    /// client's word for its own side (Desktop "This PC") and <paramref name="device"/> its device noun (Desktop "PC").
     /// </summary>
-    public static HomeActivityCard From(PairActivityInfo a,PairInfo pair,DateTimeOffset now,string localName) {
+    public static HomeActivityCard From(PairActivityInfo a,PairInfo pair,DateTimeOffset now,string localName,string device) {
         string? path=a.ReadPath??a.WritePath; var name=path==null?null:PathNames.Name(path);
         bool scan=a.Kind is K.CheckRemote or K.ReadLocal or K.ReadBoth;
         bool wait=a.Kind is K.WaitForDropbox or K.WaitForRetry or K.WaitForObservations;
         var named=name is {Length:>0};
-        var title=Title(a,pair,name,localName);
+        var title=Title(a,pair,name,localName,device);
         string? read=scan?ClientText.Format("HomeMetadata",a.Kind==K.ReadBoth?ClientText.Format("HomeBothSides",localName):ClientText.SideName(a.Kind==K.ReadLocal?Side.Local:Side.Remote,localName)):
             !wait?Endpoint("HomeReading",a.ReadSide,a.ReadPath,localName):null;
         string? note=wait?Wait(a,now):named?ClientText.Get("HomeOneActive"):null;
-        if(a.Kind==K.ReadBoth && a.ItemCount!=null && a.DropboxPage>0) read=ClientText.Format("HomeDetailPair",ClientText.Format("HomeLocalCount",a.ItemCount),ClientText.Format("HomeRemotePage",a.DropboxPage));
+        if(a.Kind==K.ReadBoth && a.ItemCount!=null && a.DropboxPage>0) read=ClientText.Format("HomeDetailPair",ClientText.Format("HomeLocalCount",a.ItemCount,device),ClientText.Format("HomeRemotePage",a.DropboxPage));
         if(a.RepairFolder!=null) { var folder=ClientText.Format("HomeRepairFolder",a.RepairFolder); read=read==null?folder:ClientText.Format("HomeDetailPair",folder,read); }
         if(a.PlannedChanges!=null && a.Kind is not (K.Record or K.Apply)) { note=title; title=ClientText.Format("HomeApplyCount",a.PlannedChanges); }
         if(a.Kind==K.Download && a.FileSize is >=0) note=ClientText.Format("HomeDetailPair",note,ClientText.Format("HomeFileSize",ClientText.FormatSize((ulong)a.FileSize)));
@@ -42,11 +42,11 @@ public sealed record HomeActivityCard(
         var fraction=(double)done/total;
         return card with {Percent=100*fraction,Bytes=ClientText.Format("HomeBytes",fraction,ClientText.FormatSize((ulong)done),ClientText.FormatSize((ulong)total)),ProgressName=ClientText.Format("HomeTransferProgress",name)};
     }
-    private static string Title(PairActivityInfo a,PairInfo pair,string? name,string localName) {
+    private static string Title(PairActivityInfo a,PairInfo pair,string? name,string localName,string device) {
         var named=name is {Length:>0};
         return a.Kind switch {
             K.Idle=>ClientText.Get(pair.Notices>0?"NeedsAttention":pair.Notices==0 && pair.Definition.FirstSyncDone?"HomeIdle":"HomeWatching"),
-            K.ReadLocal when a.ItemCount!=null=>ClientText.Format("HomeLocalCount",a.ItemCount),
+            K.ReadLocal when a.ItemCount!=null=>ClientText.Format("HomeLocalCount",a.ItemCount,device),
             K.CheckRemote when a.DropboxPage>0=>ClientText.Format("HomeRemotePage",a.DropboxPage),
             K.Compare when a.ItemCount!=null=>ClientText.Format("HomeCompareCount",a.ItemCount),
             K.CreateFolder when !named && a.ItemCount>1=>ClientText.Format("HomeCreateFolderGroup",a.ItemCount,ClientText.SideName(a.WriteSide,localName)),

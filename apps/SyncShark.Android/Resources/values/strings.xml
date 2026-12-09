@@ -51,7 +51,7 @@
   <string name="folder_settings">Folder settings</string>
   <string name="folder_state">Folder state</string>
   <string name="host_unavailable">Sync host unavailable. Refresh when a permitted network is connected.</string>
-  <string name="invalid_pair_fields">Enter a pair name, choose a phone folder and a Dropbox account, and enter a Dropbox folder starting with /.</string>
+  <string name="invalid_pair_fields">Choose a phone folder and a Dropbox account, and enter a Dropbox folder starting with /.</string>
   <string name="keep_both_copies_without_syncing_them">Keep both copies without syncing them.</string>
   <string name="keep_everything">Keep everything</string>
   <string name="keep_not_synced">Keep not synced</string>
@@ -87,7 +87,6 @@
   <string name="save">Save</string>
   <string name="save_question">Save folder settings?</string>
   <string name="settings">Settings</string>
-  <string name="stopped">Stopped</string>
   <string name="storage_operation_failed">Storage operation failed</string>
   <string name="sync_again">Sync again</string>
   <string name="sync_now">Sync now</string>

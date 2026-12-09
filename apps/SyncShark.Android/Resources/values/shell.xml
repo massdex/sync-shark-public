@@ -15,7 +15,13 @@
   <string name="pairs_heading">Folder pairs</string>
   <string name="empty_pairs">No folder pairs yet. Add a pair to start syncing.</string>
   <string name="loading_pairs">Loading folder pairs…</string>
-  <string name="status_line">●  {0}</string>
+  <string name="this_phone">This phone</string>
+  <string name="glyph_check" translatable="false">✓</string>
+  <string name="glyph_sync" translatable="false">↻</string>
+  <string name="glyph_history" translatable="false">◷</string>
+  <string name="glyph_attention" translatable="false">!</string>
+  <string name="glyph_pause" translatable="false">Ⅱ</string>
+  <string name="glyph_info" translatable="false">ⓘ</string>
   <string name="pair_action">{0}: {1}</string>
   <string name="pair_command_done">{0}: {1} completed.</string>
   <string name="pair_command_unknown">{0}: Sync Shark could not confirm that {1} completed.</string>

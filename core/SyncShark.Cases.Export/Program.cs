@@ -7,7 +7,7 @@ namespace SyncShark.Core.Tests.Exporter;
 
 /// <summary>
 /// Writes the shared case data and engine input→output vectors as versioned JSON for other platforms.
-/// One command: `dotnet run --project core/SyncShark.Cases.Tests` (add -c Release for a faster run).
+/// One command: `dotnet run --project core/SyncShark.Cases.Export` (add -c Release for a faster run).
 /// </summary>
 internal static class Program
 {
@@ -67,6 +67,6 @@ internal static class Program
         return path;
     }
 
-    // This file sits in Exporter/; output goes to the project's export/ beside it.
-    private static string ProjectDirectory([CallerFilePath] string file = "") => Path.GetDirectoryName(Path.GetDirectoryName(file))!;
+    // Output goes to the project's export/ beside this file.
+    private static string ProjectDirectory([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;
 }

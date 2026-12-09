@@ -70,7 +70,7 @@
   "HomePlanProgress": "{0:N0} of {1:N0} processed",
   "HomeDetailPair": "{0} · {1}",
   "HomeRecordCount": "Saving {0:N0} results",
-  "HomeLocalCount": "Checking PC changes: {0:N0} items",
+  "HomeLocalCount": "Checking {1} changes: {0:N0} items",
   "HomeRemotePage": "Checking Dropbox changes: page {0:N0}",
   "HomeRepairFolder": "Repairing {0}",
   "HomeFileSize": "File size: {0}",

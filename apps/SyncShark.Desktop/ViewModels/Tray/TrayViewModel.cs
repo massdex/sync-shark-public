@@ -400,7 +400,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     {
         if (state is not (TrayState.Working or TrayState.Waiting)) return fallback;
         var pair = pairs?.FirstOrDefault(p => p.Running && p.Activity is {} a && PairStateMapper.ActivityState(a.Kind) == state);
-        return pair?.Activity is {} activity ? HomeActivityCard.From(activity, pair, DateTimeOffset.Now, DesktopText.Get("ThisPc")).Headline
+        return pair?.Activity is {} activity ? HomeActivityCard.From(activity, pair, DateTimeOffset.Now, DesktopText.Get("ThisPc"), DesktopText.Device).Headline
             : state == TrayState.Working ? DesktopText.Get("HomeLiveUnavailable") : fallback;
     }
 

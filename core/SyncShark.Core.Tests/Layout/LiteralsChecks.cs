@@ -218,7 +218,7 @@ public static class LiteralsChecks
             if ((attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("literal artifact: source symlink");
             if ((attributes & FileAttributes.Directory) != 0)
             {
-                if (Path.GetFileName(entry) is not ("bin" or "obj" or ".git") && !entry.EndsWith(".Tests", StringComparison.Ordinal))
+                if (Path.GetFileName(entry) is not ("bin" or "obj" or ".git") && !entry.EndsWith(".Tests", StringComparison.Ordinal) && !entry.EndsWith(".Cases.Export", StringComparison.Ordinal))
                     foreach (var child in Files(entry)) yield return child;
             }
             else if (Path.GetExtension(entry) == ".cs") yield return entry;

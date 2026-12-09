@@ -11,23 +11,23 @@ public sealed class HomeCardsTests
     [Fact]
     public void Card_reports_observed_endpoints_and_only_measured_upload_bytes() {
         var p=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account") with { Notices=1 };
-        var now=DateTimeOffset.UnixEpoch; var pc=ClientText.Get("ThisPc");
+        var now=DateTimeOffset.UnixEpoch; var pc=ClientText.Get("ThisPc"); var device=ClientText.Get("PcNoun");
         var operation=new PairActivityInfo(PairActivityKind.Upload,Side.Local,Side.Remote,"Folder/File.txt","folder/File.txt",12,3,9L<<20,20L<<20);
-        var card=HomeActivityCard.From(operation,p,now,pc);
+        var card=HomeActivityCard.From(operation,p,now,pc,device);
         Assert.Equal("Uploading File.txt",card.Headline); Assert.Equal(TrayState.NeedsAttention,card.Mark);
         Assert.EndsWith("This PC · Folder/File.txt",card.Read); Assert.EndsWith("Dropbox · folder/File.txt",card.Write);
         Assert.Equal(45,card.Percent); Assert.Contains(ClientText.FormatSize(9UL<<20),card.Bytes); Assert.Contains("3 of 12",card.Batch);
-        var download=HomeActivityCard.From(new(PairActivityKind.Download,Side.Remote,Side.Local,"File.txt","File.txt",FileSize:512),p,now,pc);
+        var download=HomeActivityCard.From(new(PairActivityKind.Download,Side.Remote,Side.Local,"File.txt","File.txt",FileSize:512),p,now,pc,device);
         Assert.Contains("File size: 512 B",download.Note); Assert.Null(download.Bytes); Assert.Null(download.ProgressName);
-        Assert.Null(HomeActivityCard.From(operation with {Kind=PairActivityKind.Download},p,now,pc).Bytes);
-        var wait=HomeActivityCard.From(new(PairActivityKind.WaitForDropbox,RetryAtUtc:now.AddSeconds(30)),p,now,pc);
+        Assert.Null(HomeActivityCard.From(operation with {Kind=PairActivityKind.Download},p,now,pc,device).Bytes);
+        var wait=HomeActivityCard.From(new(PairActivityKind.WaitForDropbox,RetryAtUtc:now.AddSeconds(30)),p,now,pc,device);
         Assert.Contains("Retry in 30 s",wait.Note); Assert.Null(wait.Bytes); Assert.Null(wait.Read);
-        Assert.DoesNotContain("Retry in",HomeActivityCard.From(new(PairActivityKind.WaitForDropbox,RetryAtUtc:now),p,now,pc).Note);
-        Assert.Equal("Applying 0 changes",HomeActivityCard.From(new(PairActivityKind.Apply,PlannedChanges:0),p,now,pc).Headline);
-        var retry=HomeActivityCard.From(new(PairActivityKind.WaitForRetry,RetryAtUtc:now.AddSeconds(4),WaitReason:"Connection interrupted"),p,now,pc);
+        Assert.DoesNotContain("Retry in",HomeActivityCard.From(new(PairActivityKind.WaitForDropbox,RetryAtUtc:now),p,now,pc,device).Note);
+        Assert.Equal("Applying 0 changes",HomeActivityCard.From(new(PairActivityKind.Apply,PlannedChanges:0),p,now,pc,device).Headline);
+        var retry=HomeActivityCard.From(new(PairActivityKind.WaitForRetry,RetryAtUtc:now.AddSeconds(4),WaitReason:"Connection interrupted"),p,now,pc,device);
         Assert.Contains("Connection interrupted",retry.Headline); Assert.Equal("Retry in 4 s",retry.Note);
-        Assert.Null(HomeActivityCard.From(new(PairActivityKind.WaitForObservations,ReadSide:Side.Remote),p,now,pc).Note);
-        Assert.Equal("Needs attention",HomeActivityCard.From(new(PairActivityKind.Idle),p,now,pc).Headline,StringComparer.OrdinalIgnoreCase);
+        Assert.Null(HomeActivityCard.From(new(PairActivityKind.WaitForObservations,ReadSide:Side.Remote),p,now,pc,device).Note);
+        Assert.Equal("Needs attention",HomeActivityCard.From(new(PairActivityKind.Idle),p,now,pc,device).Headline,StringComparer.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -36,11 +36,30 @@ public sealed class HomeCardsTests
         var now=DateTimeOffset.UnixEpoch;
         var folders=new PairActivityInfo(PairActivityKind.CreateFolder,WriteSide:Side.Local,ItemCount:2);
         var both=new PairActivityInfo(PairActivityKind.ReadBoth);
-        Assert.Equal("Creating 2 folders on This PC",HomeActivityCard.From(folders,p,now,ClientText.Get("ThisPc")).Headline);
-        Assert.Equal("Reading metadata · This PC and Dropbox",HomeActivityCard.From(both,p,now,ClientText.Get("ThisPc")).Read);
-        Assert.Equal("Creating 2 folders on Phone",HomeActivityCard.From(folders,p,now,"Phone").Headline);
-        Assert.Equal("Reading metadata · Phone and Dropbox",HomeActivityCard.From(both,p,now,"Phone").Read);
-        Assert.Equal("Writing · Phone",HomeActivityCard.From(folders,p,now,"Phone").Write);
+        Assert.Equal("Creating 2 folders on This PC",HomeActivityCard.From(folders,p,now,ClientText.Get("ThisPc"),"PC").Headline);
+        Assert.Equal("Reading metadata · This PC and Dropbox",HomeActivityCard.From(both,p,now,ClientText.Get("ThisPc"),"PC").Read);
+        Assert.Equal("Creating 2 folders on Phone",HomeActivityCard.From(folders,p,now,"Phone","phone").Headline);
+        Assert.Equal("Reading metadata · Phone and Dropbox",HomeActivityCard.From(both,p,now,"Phone","phone").Read);
+        Assert.Equal("Writing · Phone",HomeActivityCard.From(folders,p,now,"Phone","phone").Write);
+        var counted=new PairActivityInfo(PairActivityKind.ReadBoth,ItemCount:5,DropboxPage:2);
+        Assert.Equal("Checking PC changes: 5 items",HomeActivityCard.From(counted with {Kind=PairActivityKind.ReadLocal},p,now,ClientText.Get("ThisPc"),ClientText.Get("PcNoun")).Headline);
+        Assert.Equal("Checking phone changes: 5 items · Checking Dropbox changes: page 2",HomeActivityCard.From(counted,p,now,"Phone","phone").Read);
+    }
+
+    [Fact]
+    public void Card_shows_only_for_rows_whose_state_does_not_hide_it() {
+        var p=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account") with {Running=true};
+        Assert.True(PairStateMapper.ShowsActivity(p));
+        Assert.False(PairStateMapper.ShowsActivity(p with {Definition=p.Definition with {Rules=p.Definition.Rules with {Paused=true}}}));
+        Assert.False(PairStateMapper.ShowsActivity(p with {Definition=p.Definition with {LastError="StoredKey"}}));
+        Assert.False(PairStateMapper.ShowsActivity(p with {ProblemText="Readable problem"}));
+        Assert.False(PairStateMapper.ShowsActivity(p with {Phase="DiskFull"}));
+    }
+
+    [Fact]
+    public void Each_state_maps_to_its_shared_tone() {
+        Assert.Equal([StatusTone.Good,StatusTone.Working,StatusTone.Waiting,StatusTone.Attention,StatusTone.Attention,StatusTone.Attention,StatusTone.Neutral,StatusTone.Neutral],
+            new[] {TrayState.Watching,TrayState.Working,TrayState.Waiting,TrayState.NeedsAttention,TrayState.Refused,TrayState.Unreachable,TrayState.Paused,TrayState.Off}.Select(PairStateMapper.Tone));
     }
 
     [Fact]

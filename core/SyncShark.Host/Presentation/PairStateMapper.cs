@@ -32,6 +32,10 @@ public static class PairStateMapper
     public static long? NoticeCount(IReadOnlyList<PairInfo> pairs) =>
         pairs.Count == 0 || pairs.Any(p => p.Notices == null) ? null : pairs.Sum(p => p.Notices);
 
+    /// <summary>Whether a pair's row shows its activity card: a paused, failed or disk-full pair shows its state word instead.</summary>
+    public static bool ShowsActivity(PairInfo pair) =>
+        !pair.Definition.Rules.Paused && pair.Definition.LastError == null && pair.ProblemText == null && pair.Phase != nameof(PairPhase.DiskFull);
+
     /// <summary>The state word shown in the tooltip and menu.</summary>
     public static string StateText(TrayState state)
     {
@@ -56,6 +60,16 @@ public static class PairStateMapper
 
     /// <summary>The glyph key of a status mark; each client draws the glyph itself.</summary>
     public static string Glyph(TrayState state) => Glyphs.GetValueOrDefault(state, "info");
+
+    /// <summary>The tone of a status mark; each client maps it to its own palette.</summary>
+    public static StatusTone Tone(TrayState state) => state switch
+    {
+        TrayState.Watching => StatusTone.Good,
+        TrayState.Working => StatusTone.Working,
+        TrayState.Waiting => StatusTone.Waiting,
+        TrayState.NeedsAttention or TrayState.Refused or TrayState.Unreachable => StatusTone.Attention,
+        _ => StatusTone.Neutral,
+    };
 
     private static readonly IReadOnlyDictionary<TrayState, string> Glyphs = new Dictionary<TrayState, string>
     {
