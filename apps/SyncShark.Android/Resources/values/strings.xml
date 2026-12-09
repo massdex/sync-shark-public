@@ -63,4 +63,14 @@
   <string name="notice_rename_dropbox">Rename in Dropbox</string>
   <string name="notice_on_phone">This item also exists on this phone. No change was made.</string>
   <string name="notice_changed">The notice changed. No change was made.</string>
+  <string name="network_heading">Network</string>
+  <string name="no_accounts">No Dropbox accounts connected.</string>
+  <string name="connected_account">{0} — Connected</string>
+  <string name="account_outcome">{0}: {1}</string>
+  <string name="bulk_actions">Actions for the filtered set ({0})</string>
+  <string name="all_choices">All</string>
+  <string name="preview_action">Preview changes</string>
+  <string name="no_recorded_activity">No activity recorded in this period.</string>
+  <string name="run_events">Show this run’s events</string>
+  <string name="row_separator">" &#183; "</string>
 </resources>
