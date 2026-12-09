@@ -8,6 +8,8 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Notices;
 /// character Windows cannot use, one per character. At most one reason and one character are chosen; none chosen means all.</summary>
 public sealed class NoticeChoices(Action changed) : ObservableObject
 {
+    private const string NoticeShort = nameof(NoticeShort);
+    private const string NoticeChoice = nameof(NoticeChoice);
     private ItemInfo[] reasons = [], parts = [];
     private string? reason, part;
     public IReadOnlyList<ActivityChoice> Reasons { get; private set; } = [];
@@ -37,14 +39,14 @@ public sealed class NoticeChoices(Action changed) : ObservableObject
 
     private void Rebuild()
     {
-        Reasons = Options(reasons, r => DesktopText.Find("NoticeShort" + r.Code) ?? r.Text ?? r.Code!, reason, value => { reason = value; part = null; parts = []; });
+        Reasons = Options(reasons, r => DesktopText.Find(NoticeShort + r.Code) ?? r.Text ?? r.Code!, reason, value => { reason = value; part = null; parts = []; });
         Characters = Options(parts, p => RenameForm.PartText(p.Code!), part, value => part = value);
         OnPropertyChanged(nameof(Reasons)); OnPropertyChanged(nameof(Characters)); OnPropertyChanged(nameof(HasCharacters));
     }
 
     // One option per summary with its count, all with the notice icon; choosing one unchooses the others, and unticking the chosen one chooses none.
     private ActivityChoice[] Options(ItemInfo[] rows, Func<ItemInfo, string> label, string? chosen, Action<string?> choose) =>
-        [.. rows.Select(row => new ActivityChoice(DesktopText.Format("NoticeChoice", label(row), row.Count), "attention", on => {
+        [.. rows.Select(row => new ActivityChoice(DesktopText.Format(NoticeChoice, label(row), row.Count), "attention", on => {
             choose(on ? row.Code : null);
             Rebuild();
             changed();

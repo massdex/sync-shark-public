@@ -17,12 +17,16 @@ public sealed class RenameForm : ViewModelBase
     private string replacement = string.Empty, search = string.Empty;
     private bool showOnlyClashes, ready;
     private int generation;
+    private const string SwapCharacter = nameof(SwapCharacter);
+    private const string RenameTitle = nameof(RenameTitle);
+    private const string SwapReplace = nameof(SwapReplace);
+    private const string SwapReplaceAll = nameof(SwapReplaceAll);
     internal RenameForm(IStructuredHost host, ItemRename asked, bool swap = false) { this.host = host; this.asked = asked; this.swap = swap; }
 
     /// <summary>The refused part Swap character replaces; null replaces every refused part.</summary>
     public string? Part => asked.Part;
-    public string Title => DesktopText.Get(swap ? "SwapCharacter" : "RenameTitle");
-    public string? SwapLabel => !swap ? null : Part is { } part ? DesktopText.Format("SwapReplace", PartText(part)) : DesktopText.Get("SwapReplaceAll");
+    public string Title => DesktopText.Get(swap ? SwapCharacter : RenameTitle);
+    public string? SwapLabel => !swap ? null : Part is { } part ? DesktopText.Format(SwapReplace, PartText(part)) : DesktopText.Get(SwapReplaceAll);
     /// <summary>The replacement Swap character uses; empty uses the default.</summary>
     public string Replacement { get => replacement; set { if (SetProperty(ref replacement, value)) Edited(); } }
     public RenameRow[] Lines { get; private set; } = [];

@@ -28,6 +28,9 @@ public sealed class NoticesViewModel : ViewModelBase
     private long generation;
     private CancellationTokenSource reads = new();
     private NoticeRow[] roots = [];
+    private const string NoticeRetryAll = nameof(NoticeRetryAll);
+    private const string NoticeIgnoreAll = nameof(NoticeIgnoreAll);
+    private const string NoticeUnhideAll = nameof(NoticeUnhideAll);
     internal Task Load { get; private set; } = Task.CompletedTask;
     private bool applying;
     private bool reading;
@@ -194,9 +197,9 @@ public sealed class NoticesViewModel : ViewModelBase
     private string? Done { set { progress = value; OnPropertyChanged(nameof(HeaderStatus)); } }
     private long SetCount => Choices.Scope.Sum(s => s.Count ?? 0);
     public string ItemCountLabel => ReadError != null && roots.Length == 0 ? string.Empty : Text.DesktopText.Format("NoticeItemCount",SetCount);
-    public string RetryLabel => Text.DesktopText.Format("NoticeRetryAll",SetCount);
-    public string IgnoreLabel => Text.DesktopText.Format("NoticeIgnoreAll",SetCount);
-    public string RestoreLabel => Text.DesktopText.Format("NoticeUnhideAll",SetCount);
+    public string RetryLabel => Text.DesktopText.Format(NoticeRetryAll,SetCount);
+    public string IgnoreLabel => Text.DesktopText.Format(NoticeIgnoreAll,SetCount);
+    public string RestoreLabel => Text.DesktopText.Format(NoticeUnhideAll,SetCount);
     private NoticeRow ToRow(PairInfo owner, ItemInfo item, bool hidden) => new(new(owner.Definition.Id,owner.Definition.Name,item,hidden),null,this) { CopyPath = copyPath };
     public IReadOnlyList<NoticeRow> ActivityRows { get; private set; } = [];
     /// <summary>Replace the shown page with the one after it.</summary>
