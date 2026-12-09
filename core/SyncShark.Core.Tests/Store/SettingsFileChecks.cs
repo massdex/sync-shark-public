@@ -1,0 +1,172 @@
+using System.Text.Json;
+using SyncShark.Core.Store;
+
+namespace SyncShark.Core.Tests.Store;
+
+/// <summary>Each pair's definition lives in the settings file beside the store and its sync state in the store: a definition survives a
+/// restart, a version 4 store copies its definitions into the file and keeps them as the source a missing file is made again from, an
+/// engine folder move carries an exclusion's path into the file, removing a pair removes its entry, and a failed save changes nothing.
+/// A file of another shape, a newer one, or one that cannot be read refuses the open.</summary>
+internal static class SettingsFileChecks
+{
+    private static readonly DateTimeOffset Since = DateTimeOffset.UnixEpoch.AddDays(3);
+
+    public static async Task Run()
+    {
+        foreach (var check in new Func<string, Task>[] { SurvivesRestart, Migration, Refusals, EngineMove, Remove, FailedSave })
+        {
+            var temp = Directory.CreateTempSubdirectory();
+            try { await check(temp.FullName); }
+            finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
+        }
+    }
+
+    /// <summary>Turns a store made by this version into a version 4 one, whose pair rows hold the given definition and their rules, for
+    /// checks that build an older store; the caller sets the older version.</summary>
+    internal static string Version4(string name, string root, string remote) =>
+        $"UPDATE pair SET name='{name}', local_root='{root.Replace("'", "''")}', remote_root='{remote}', provider='dropbox', connection_id='account', rules_json=state_json; " +
+        "ALTER TABLE pair DROP COLUMN state_json;";
+
+    private static PairDef Defined(string id, string root) => new(id, "Pair A", root, "/Parent", "dropbox", "account",
+        new([new("Gone", Kept.Remote), new("Held", Kept.Both, Since)], [new(IgnoreRule.KindName.FileExtension, ".tmp")], NewFilesOnlineOnly: true, DropboxIcon: true,
+            FirstSyncs: [new FirstSyncRange("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes, Scanned: true)], FixWindowsNames: false), null, null);
+
+    private static string Json(PairDef pair) => JsonSerializer.Serialize(pair, PairStore.Json);
+    private static string SettingsPath(string root) => Path.Combine(root, ResourceNames.SettingsFile);
+    private static JsonElement Pairs(string root) => JsonDocument.Parse(System.IO.File.ReadAllText(SettingsPath(root))).RootElement.GetProperty("pairs");
+    private static void Raw(Db db, string sql) { using var c = db.Connect(); using var cmd = c.Connection.CreateCommand(); cmd.CommandText = sql; cmd.ExecuteNonQuery(); }
+    private static string Column(Db db, string column, string id)
+    {
+        using var c = db.Connect(); using var cmd = c.Connection.CreateCommand();
+        cmd.CommandText = $"SELECT {column} FROM pair WHERE id='{id}'";
+        return (string)cmd.ExecuteScalar()!;
+    }
+
+    // The whole definition comes back after a restart; the file holds no sync state, the state column no definition, and the columns kept
+    // from before version 5 stay empty. A timed pause keeps its resume time in the store; only the pause with none is in the file.
+    private static async Task SurvivesRestart(string root)
+    {
+        var path = Path.Combine(root, "store.db");
+        var pair = Defined("a", root);
+        var timed = Defined("b", root) with { Rules = Defined("b", root).Rules with { Paused = true, ResumeAt = Since } };
+        var paused = Defined("c", root) with { Rules = Defined("c", root).Rules with { Paused = true } };
+        await using (var db = await Db.OpenAsync(path, default))
+            foreach (var p in new[] { pair, timed, paused }) await db.Pairs.AddAsync(p, default);
+        var text = System.IO.File.ReadAllText(SettingsPath(root));
+        Check.Require(text.Contains("\"Pair A\"") && text.Contains(".tmp") && !text.Contains("since") && !text.Contains("firstSyncs") && !text.Contains("resumeAt"),
+            "The settings file lacks the definition or holds sync state");
+        Check.Require(!Pairs(root).GetProperty("b").TryGetProperty("paused", out _) && Pairs(root).GetProperty("c").GetProperty("paused").GetBoolean(),
+            "A timed pause was saved as the user's standing pause, or a pause with no resume time was not");
+        await using (var db = await Db.OpenAsync(path, default))
+        {
+            foreach (var p in new[] { pair, timed, paused })
+                Check.Require(db.Pairs.Find(p.Id) is {} back && Json(back) == Json(p), $"Pair {p.Id} did not survive a restart whole");
+            var state = Column(db, "state_json", "a");
+            Check.Require(!state.Contains("Pair A") && !state.Contains(".tmp") && !state.Contains("Gone") && state.Contains("Held"), "The state column holds definition, or lost an exclusion's since");
+            Check.Require(Column(db, "name", "a") == "" && Column(db, "local_root", "a") == "", "A pair added since version 5 wrote the columns kept from before it");
+        }
+    }
+
+    // A version 4 store, with the app setting saved by the host before pairs moved: the upgrade writes each definition into the file and
+    // keeps the app setting and the sync state; the old columns stay as they were. Without the file afterwards, the next open makes it
+    // again from those columns and logs one line.
+    private static async Task Migration(string root)
+    {
+        var path = Path.Combine(root, "store.db");
+        var pair = Defined("a", root);
+        await using (var db = await Db.OpenAsync(path, default))
+        {
+            await db.Pairs.AddAsync(pair, default);
+            Raw(db, Version4("Pair A", root, "/Parent") + $"UPDATE pair SET rules_json='{JsonSerializer.Serialize(pair.Rules, PairStore.Json)}'; PRAGMA user_version=4;");
+        }
+        System.IO.File.WriteAllText(SettingsPath(root), "{\"fixWindowsNames\":true}");
+        await using (var db = await Db.OpenAsync(path, default))
+        {
+            using (var c = db.Connect()) Check.Require((long)c.Scalar(SqlKey.Version)! == 5, "The upgrade did not reach version 5");
+            Check.Require(Column(db, "name", "a") == "Pair A" && Column(db, "rules_json", "a").Contains(".tmp"), "The upgrade did not keep the definition columns");
+            Check.Require(db.Pairs.Find("a") is {} back && Json(back) == Json(pair), "The upgrade changed the pair");
+            Check.Require(db.FixWindowsNames && Pairs(root).GetProperty("a").GetProperty("name").GetString() == "Pair A", "The upgrade lost the app setting or did not write the definition");
+        }
+        System.IO.File.Delete(SettingsPath(root));
+        var lines = new List<string>();
+        await using (var db = await Db.OpenAsync(path, default, TimeProvider.System, null, new Loop.RepairChecks.Log(lines.Add)))
+            Check.Require(db.Pairs.Find("a") is {} back && Json(back) == Json(pair) && lines.SequenceEqual([Text.Get(TextKey.SettingsFileMissing, (TextArg.Path, SettingsPath(root)))])
+                && System.IO.File.Exists(SettingsPath(root)), "A missing settings file was not made again from the kept columns with one log line");
+    }
+
+    // On a version 5 store, a file that is not the current shape (the old app-only file, no pairs, a null pair, a number of the wrong type),
+    // one from a newer version whatever the key's case, and one that is not JSON all refuse the open, naming the file; the file stays.
+    private static async Task Refusals(string root)
+    {
+        var path = Path.Combine(root, "store.db");
+        await using (var db = await Db.OpenAsync(path, default)) await db.Pairs.AddAsync(Defined("a", root), default);
+        var settings = SettingsPath(root);
+        var newer = Text.Get(TextKey.SettingsFileNewer, (TextArg.Path, settings), (TextArg.Value, "2"));
+        foreach (var (text, refusal) in new[] {
+            ("{\"fixWindowsNames\":true}", settings), ("{\"version\":1,\"fixWindowsNames\":false}", settings), ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":null}", settings),
+            ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":{\"a\":null}}", settings), ("{\"version\":\"one\",\"fixWindowsNames\":false,\"pairs\":{}}", settings),
+            ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":{\"a\":{\"name\":\"Pair A\"}}}", settings),
+            ("{\"version\":2,\"fixWindowsNames\":false,\"pairs\":{}}", newer), ("{\"Version\":2,\"fixWindowsNames\":false,\"pairs\":{}}", newer), ("{ not json", settings) })
+        {
+            System.IO.File.WriteAllText(settings, text);
+            try { await using var db = await Db.OpenAsync(path, default); throw new InvalidOperationException($"A settings file of {text} opened"); }
+            catch (InvalidDataException e) { Check.Require(e.Message.Contains(refusal, StringComparison.Ordinal), $"The refusal of {text} does not explain the settings file: {e.Message}"); }
+            Check.Require(System.IO.File.ReadAllText(settings) == text, $"A refused settings file of {text} was replaced");
+        }
+    }
+
+    // A folder the PC user moved, as the engine observes and records it, carries the exclusion inside it into the file, with its since
+    // kept in the store.
+    private static async Task EngineMove(string root)
+    {
+        var path = Path.Combine(root, "store.db");
+        var folder = new LocalFacts(true, 40, 0, 1); var file = new LocalFacts(false, 41, 2, 3);
+        var cloudFolder = new RemoteFacts(true, "f", null, null, 0, 1); var cloudFile = new RemoteFacts(false, "g", "r", "h", 2, 3);
+        await using (var db = await Db.OpenAsync(path, default))
+        {
+            await db.Pairs.AddAsync(new("m", "Pair A", root, "", "dropbox", "account", new([new("Old/Held", Kept.Both, Since)], []), null, null), default);
+            foreach (var (name, local, remote) in new[] { ("Old", folder, cloudFolder), ("Old/child", file, cloudFile) })
+            {
+                await db.Observed.ApplyLocalAsync("m", [new(name, local)], null, default);
+                await db.Observed.ApplyRemoteAsync("m", [new(name, remote)], null, default);
+                await db.Base.RecordAsync("m", [new(db.Pairs.Find("m", PathNames.Key(name))!, RecordKind.Synced, local, remote, null, null, 0)], default);
+            }
+            foreach (var (name, local) in new[] { ("Old", (LocalFacts?)null), ("New", folder), ("New/child", file) }) await db.Observed.ApplyLocalAsync("m", [new(name, local)], null, default);
+            var source = db.Pairs.Find("m", PathNames.Key("Old"))!; var target = db.Pairs.Find("m", PathNames.Key("New"))!;
+            await db.Base.RecordAsync("m", [new(source, RecordKind.Synced, folder, cloudFolder, "New", null, 0, target)], default);
+        }
+        Check.Require(Pairs(root).GetProperty("m").GetProperty("exclusions")[0].GetProperty("path").GetString() == "New/Held", "The folder move did not update the exclusion in the settings file");
+        await using (var db = await Db.OpenAsync(path, default))
+            Check.Require(db.Pairs.Find("m")!.Rules.Exclusions.SequenceEqual([new Exclusion("New/Held", Kept.Both, Since)]), "The moved exclusion lost its since or its path after a restart");
+    }
+
+    // Removing a pair removes its entry from the file and leaves the others.
+    private static async Task Remove(string root)
+    {
+        var path = Path.Combine(root, "store.db");
+        await using (var db = await Db.OpenAsync(path, default))
+        {
+            await db.Pairs.AddAsync(Defined("a", root), default);
+            await db.Pairs.AddAsync(Defined("b", root), default);
+            await db.Pairs.RemoveAsync("a", default);
+        }
+        Check.Require(Pairs(root).EnumerateObject().Select(p => p.Name).SequenceEqual(["b"]), "Removing a pair left its entry in the settings file or removed another");
+        await using (var db = await Db.OpenAsync(path, default))
+            Check.Require((await db.Pairs.ListAsync(default)).Select(p => p.Id).SequenceEqual(["b"]), "A removed pair came back after a restart");
+    }
+
+    // A pause whose settings file cannot be saved fails and leaves the pair as it was, so the same request made again pauses it.
+    private static async Task FailedSave(string root)
+    {
+        var path = Path.Combine(root, "store.db");
+        await using var db = await Db.OpenAsync(path, default);
+        await db.Pairs.AddAsync(Defined("a", root), default);
+        var blocker = Directory.CreateDirectory(SettingsPath(root) + ".new"); // the save's temporary file cannot be created
+        try { await db.Pairs.SetPausedAsync(["a"], true, default); throw new InvalidOperationException("A pause whose settings file could not be saved succeeded"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        Check.Require(!db.Pairs.Find("a")!.Rules.Paused && !Pairs(root).GetProperty("a").TryGetProperty("paused", out _), "A failed save changed the pause in use or in the file");
+        blocker.Delete();
+        await db.Pairs.SetPausedAsync(["a"], true, default);
+        Check.Require(db.Pairs.Find("a")!.Rules.Paused && Pairs(root).GetProperty("a").GetProperty("paused").GetBoolean(), "Pausing again after a failed save did not pause");
+    }
+}

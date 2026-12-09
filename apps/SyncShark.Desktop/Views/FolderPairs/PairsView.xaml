@@ -1,0 +1,60 @@
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:h="clr-namespace:Massdex.SyncShark.Desktop.Views.Shared" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:pause="clr-namespace:SyncShark.Cli.Shared.Api" xmlns:text="clr-namespace:Massdex.SyncShark.Desktop.Text" xmlns:local="clr-namespace:Massdex.SyncShark.Desktop.Views.FolderPairs" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" x:Class="Massdex.SyncShark.Desktop.Views.FolderPairs.PairsView">
+  <UserControl.Resources>
+    <ResourceDictionary>
+    <local:PairHeaderConverter x:Key="PairHeader"/>
+    </ResourceDictionary>
+  </UserControl.Resources>
+  <Grid Margin="20">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition/>
+    </Grid.RowDefinitions>
+    <h:PageHeader Title="{text:Text Key=Pairs}" Margin="0,0,0,14" FilterActive="{Binding FilterActive}" SearchLabel="{text:Text Key=PairSearch}"><h:PageHeader.Actions><StackPanel Orientation="Horizontal"><Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=AddPair}" Command="{Binding Add}" ><g:CommandGlyph IconName="add"/></Button><Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=SyncAllNow}" Command="{Binding SyncAll}" ><g:CommandGlyph IconName="sync"/></Button></StackPanel></h:PageHeader.Actions></h:PageHeader>
+    <StackPanel Grid.Row="1">
+    <TextBlock Text="{Binding ErrorMessage}" Style="{StaticResource ErrorText}" Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+    <TextBlock Margin="0,0,0,12" x:Name="CommandFeedback" Style="{StaticResource ActionText}" Text="{Binding Output}"
+                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                   Visibility="{Binding Output, Converter={StaticResource StringNotEmptyToVisibility}}"/>
+    </StackPanel>
+    <ListBox Style="{StaticResource PairCards}" AutomationProperties.HelpText="{text:Text Key=EmptyPairs}" Grid.Row="2" Background="Transparent" Foreground="{DynamicResource Ink}" BorderThickness="0" ItemsSource="{Binding Pairs}" SelectedItem="{Binding SelectedRow}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel">
+
+      <ListBox.ItemTemplate>
+        <DataTemplate>
+          <Border DataContext="{Binding Facts}" Background="{DynamicResource RaisedSurface}" Padding="12,8" Margin="0,0,0,1"><Border.Style><Style TargetType="Border"><Setter Property="BorderThickness" Value="0"/><Style.Triggers><DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter Property="BorderThickness" Value="1,0,0,0"/><Setter Property="BorderBrush" Value="{DynamicResource FocusBrush}"/></DataTrigger></Style.Triggers></Style></Border.Style>
+            <StackPanel>
+              <DockPanel x:Name="HeaderRow">
+                <Button DockPanel.Dock="Right" IsEnabled="{Binding DataContext.IsSaved,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Style="{StaticResource IconButton}" ToolTip="{Binding DataContext.SaveFirst,RelativeSource={RelativeSource AncestorType=ListBoxItem},TargetNullValue={text:Text Key=PairMenu}}" AutomationProperties.Name="{text:Text Key=PairMenu}" Click="OpenActions" ContextMenuOpening="OpenActions"><g:CommandGlyph IconName="more"/>
+                  <Button.ContextMenu><ContextMenu Style="{StaticResource WorkspaceMenu}">
+                    <g:WorkspaceMenuItem Header="{text:Text Key=ThisPc}"><MenuItem.Icon><g:CommandGlyph IconName="computer"/></MenuItem.Icon><g:WorkspaceMenuItem Header="{text:Text Key=OpenLocalFolder}" Command="{Binding OpenLocal}"><MenuItem.Icon><g:CommandGlyph IconName="external"/></MenuItem.Icon></g:WorkspaceMenuItem><g:WorkspaceMenuItem Header="{text:Text Key=CopyLocalPath}" Command="{Binding CopyLocal}"><MenuItem.Icon><g:CommandGlyph IconName="copy"/></MenuItem.Icon></g:WorkspaceMenuItem></g:WorkspaceMenuItem>
+                    <g:WorkspaceMenuItem Header="{text:Text Key=Dropbox}"><MenuItem.Icon><g:CommandGlyph IconName="dropbox"/></MenuItem.Icon><g:WorkspaceMenuItem Header="{text:Text Key=OpenRemoteFolder}" Command="{Binding OpenRemote}"><MenuItem.Icon><g:CommandGlyph IconName="external"/></MenuItem.Icon></g:WorkspaceMenuItem><g:WorkspaceMenuItem Header="{text:Text Key=CopyRemoteLink}" Command="{Binding CopyRemote}"><MenuItem.Icon><g:CommandGlyph IconName="copy"/></MenuItem.Icon></g:WorkspaceMenuItem></g:WorkspaceMenuItem>
+                    <Separator/>
+                    <g:WorkspaceMenuItem Header="{text:Text Key=RepairNow}" Command="{Binding Sync}"><MenuItem.Icon><g:CommandGlyph IconName="sync"/></MenuItem.Icon></g:WorkspaceMenuItem>
+                    <g:WorkspaceMenuItem Header="{text:Text Key=PauseSync}" Visibility="{Binding CanPause,Converter={StaticResource BooleanToVisibilityConverter}}"><MenuItem.Icon><g:CommandGlyph IconName="pause"/></MenuItem.Icon><g:WorkspaceMenuItem Header="{text:Text Key=PairPauseHalfHour}" Command="{Binding Pause}" Tag="{x:Static pause:PauseChoice.HalfHour}"><MenuItem.Icon><g:CommandGlyph IconName="history"/></MenuItem.Icon></g:WorkspaceMenuItem><g:WorkspaceMenuItem Header="{text:Text Key=PairPauseTomorrow}" Command="{Binding Pause}" Tag="{x:Static pause:PauseChoice.Tomorrow}"><MenuItem.Icon><g:CommandGlyph IconName="history"/></MenuItem.Icon></g:WorkspaceMenuItem><g:WorkspaceMenuItem Header="{text:Text Key=PairPauseIndefinitely}" Tag="{x:Static pause:PauseChoice.Indefinite}" Command="{Binding Pause}"><MenuItem.Icon><g:CommandGlyph IconName="pause"/></MenuItem.Icon></g:WorkspaceMenuItem></g:WorkspaceMenuItem>
+                    <g:WorkspaceMenuItem Header="{text:Text Key=ResumeSync}" Command="{Binding Resume}" Visibility="{Binding Selected.Definition.Rules.Paused,Converter={StaticResource BooleanToVisibilityConverter}}"><MenuItem.Icon><g:CommandGlyph IconName="play"/></MenuItem.Icon></g:WorkspaceMenuItem>
+                    <Separator/>
+                    <g:WorkspaceMenuItem Header="{text:Text Key=Rename}" Command="{Binding BeginRename}"><MenuItem.Icon><g:CommandGlyph IconName="edit"/></MenuItem.Icon></g:WorkspaceMenuItem>
+                    <g:WorkspaceMenuItem Header="{text:Text Key=ConfirmKeepRoots}" Command="{Binding KeepRoots}"><MenuItem.Icon><g:CommandGlyph IconName="check"/></MenuItem.Icon></g:WorkspaceMenuItem><g:WorkspaceMenuItem Header="{text:Text Key=ConfirmResetRoots}" Command="{Binding ResetRoots}"><MenuItem.Icon><g:CommandGlyph IconName="sync"/></MenuItem.Icon></g:WorkspaceMenuItem>
+                    <g:WorkspaceMenuItem Header="{text:Text Key=DuplicatePairFields}" Tag="duplicate" Command="{Binding Add}"><MenuItem.Icon><g:CommandGlyph IconName="copy"/></MenuItem.Icon></g:WorkspaceMenuItem><g:WorkspaceMenuItem Header="{text:Text Key=RemoveConfig}" Command="{Binding Remove}"><MenuItem.Icon><g:CommandGlyph IconName="delete" Foreground="{DynamicResource AttentionBrush}"/></MenuItem.Icon></g:WorkspaceMenuItem>
+                  </ContextMenu></Button.ContextMenu></Button>
+                <CheckBox DockPanel.Dock="Right" IsEnabled="{Binding DataContext.IsSaved,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" ToolTip="{Binding DataContext.SwitchTip,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" AutomationProperties.Name="{Binding DataContext.SwitchTip,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" ToolTipService.ShowOnDisabled="True" Style="{StaticResource PairToggle}" IsChecked="{Binding DataContext.IsSyncing,RelativeSource={RelativeSource AncestorType=ListBoxItem},Mode=OneWay}" Click="TogglePause"/>
+                <Button DockPanel.Dock="Left" Style="{StaticResource IconButton}" Click="ToggleHeader" ToolTip="{text:Text Key=ActivityDetails}"><g:CommandGlyph x:Name="PairChevron" IconName="right"/></Button>
+                <Button x:Name="Pencil" DockPanel.Dock="Right" Visibility="Hidden" Style="{StaticResource IconButton}" ToolTip="{text:Text Key=Rename}" AutomationProperties.Name="{text:Text Key=Rename}" Command="{Binding DataContext.BeginRename,RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}"><g:CommandGlyph IconName="edit"/></Button>
+                <Grid>
+                  <ContentControl x:Name="Header" Focusable="False" ContentTemplate="{StaticResource ActivityRow}">
+                    <ContentControl.Content><MultiBinding Converter="{StaticResource PairHeader}"><Binding/><Binding Path="DataContext.Accounts.Names" RelativeSource="{RelativeSource AncestorType=ListBox}"/><Binding Path="DataContext.BeginRename" RelativeSource="{RelativeSource AncestorType=ListBox}"/></MultiBinding></ContentControl.Content>
+                  </ContentControl>
+                  <TextBox x:Name="NameBox" Visibility="Collapsed" VerticalAlignment="Center" IsEnabled="{Binding DataContext.EditsAllowed,RelativeSource={RelativeSource AncestorType=ListBox}}" AutomationProperties.Name="{text:Text Key=Name}" Text="{Binding DataContext.NameDraft,RelativeSource={RelativeSource AncestorType=ListBox},UpdateSourceTrigger=PropertyChanged}" KeyDown="NameKey" LostKeyboardFocus="NameDone" IsVisibleChanged="NameShown"/>
+                </Grid>
+              </DockPanel>
+              <local:PairEditor Margin="0,10,0,0" DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ListBox}}" Visibility="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem},Converter={StaticResource BooleanToVisibilityConverter}}"/>
+            </StackPanel>
+          </Border>
+          <DataTemplate.Triggers><DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="PairChevron" Property="IconName" Value="down"/></DataTrigger>
+            <Trigger SourceName="HeaderRow" Property="IsMouseOver" Value="True"><Setter TargetName="Pencil" Property="Visibility" Value="Visible"/></Trigger>
+            <DataTrigger Binding="{Binding DataContext.IsRenaming,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="Header" Property="Visibility" Value="Collapsed"/><Setter TargetName="NameBox" Property="Visibility" Value="Visible"/></DataTrigger></DataTemplate.Triggers>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+  </Grid>
+</UserControl>
