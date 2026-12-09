@@ -1,0 +1,251 @@
+using SyncShark.Core.Act;
+using SyncShark.Core.LocalFeed;
+using SyncShark.Core.Loop;
+using SyncShark.Core.Store;
+using SyncShark.Core.Tests.Fakes;
+
+namespace SyncShark.Core.Tests.Loop;
+
+internal static class RepairChecks
+{
+    internal sealed class Log(Action<string>? receive = null) : ILog { public void Line(string text) => receive?.Invoke(text); }
+    internal static async Task<PairDef> Bound(string root, FakeDropbox account)
+    {
+        account.User.CreateFolder("/Parent");
+        var ids = await SyncShark.Host.Host.ReadRootsAsync(new SyncShark.Core.Act.LocalWrites(), root, "/Parent", account, default);
+        return new("pair", "Pair", root, "/Parent", account.Provider, "account", new([], []), ids, null);
+    }
+
+    public static async Task Run()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var root = dir.CreateSubdirectory("pc").FullName;
+            var account = new FakeDropbox(TimeProvider.System);
+            var pair = await Bound(root, account); var log = new Log();
+            await using var db = await Db.OpenAsync(Path.Combine(dir.FullName, "fixture.db"), default);
+            await db.Pairs.AddAsync(pair, default);
+            await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log);
+            var scope = new PathScope(pair, new DriveInfo(Path.GetPathRoot(root)!).DriveType);
+            account.User.CreateFolder("/Parent/listed"); Directory.CreateDirectory(Path.Combine(root, "walked"));
+            var saved = new RemoteFacts(true, "id:absent", null, null, 0, 0);
+            await db.Observed.ApplyRemoteAsync(pair.Id, [new("missing", saved)], null, default);
+            await FullStage(pair, scope, volume, db, account, log);
+            await FullStageJoinsSibling(pair, scope, volume, account, log);
+            account.Faults.Add(new(nameof(account.ListAsync), 0, 1, FaultKind.ListingFailed));
+            var r = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, null, log, default);
+            Check.Require(r.LocalComplete && !r.RemoteComplete, "Incomplete list was treated as complete or discarded a complete walk");
+            var due = await db.Observed.TakeDueAsync(pair.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default);
+            Check.Require(due.Rows.Any(x => x.Path == "missing" && x.Remote == saved) && due.Rows.Any(x => x.Path == "walked" && x.Local?.IsFolder == true), "Partial Repair lost known facts");
+            r = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, null, log, default);
+            Check.Require(r.LocalComplete && r.RemoteComplete && await db.Observed.LocalCursorAsync(pair.Id, default) == null && await db.Observed.RemoteCursorAsync(pair.Id, default) == null, "Repair wrote a feed cursor");
+            var again = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, null, log, default);
+            Check.Require(again.MarkedDirty == 0, "Unchanged Repair dirtied rows");
+            var docs = Directory.CreateDirectory(Path.Combine(root, "Docs"));
+            File.WriteAllText(Path.Combine(docs.FullName, "Report.txt"), "fixture");
+            const string rel = "Docs/Report.txt";
+            var ranged = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, PathNames.Key(rel), log, default);
+            var row = (await db.Observed.TakeDueAsync(pair.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default)).Rows.Single(x => x.Key == PathNames.Key(rel));
+            Check.Require(ranged.LocalComplete && row.Path == rel && row.LocalName == "Report.txt", "Range Repair recorded the key instead of the on-disk path");
+            await LostBinding();
+            await IgnoredFailure(pair, db, scope, volume, account, log);
+            foreach (var side in new[] { Side.Local, Side.Remote }) await CarriedChild(pair, db, scope, account, log, side);
+            await FailedWalkEndsRepair(pair, db, account);
+            await RejectedRefreshStopsPair(pair, db, volume, log);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    public class PreparedStore : System.Reflection.DispatchProxy
+    {
+        internal IRepairSession Session = null!;
+        protected override object Invoke(System.Reflection.MethodInfo? method, object?[]? args) =>
+            method?.Name == nameof(IObservedStore.OpenRepairAsync) ? Task.FromResult(Session) : throw new NotSupportedException();
+    }
+
+    private static async Task FullStage(PairDef pair, PathScope scope, VolumeFeed volume, Db db, FakeDropbox cloud, ILog log)
+    {
+        foreach (var table in new[] { "seen_local", "seen_remote" })
+        {
+            using var c = db.Connect();
+            var store = System.Reflection.DispatchProxy.Create<IObservedStore, PreparedStore>();
+            ((PreparedStore)(object)store).Session = ((ObservedStore)db.Observed).OpenRepair(c, pair.Id, false, null);
+            using (var cmd = c.Connection.CreateCommand())
+            {
+                // Cap only this TEMP database at its current size; the next observed row needs an overflow page.
+                cmd.CommandText = "PRAGMA temp.page_size";
+                var pageBytes = (long)cmd.ExecuteScalar()!;
+                cmd.CommandText = $"CREATE TEMP TABLE fill(data); CREATE TEMP TRIGGER fill_stage BEFORE INSERT ON {table} BEGIN INSERT INTO fill VALUES(zeroblob({pageBytes})); END; PRAGMA temp.max_page_count=1";
+                cmd.ExecuteNonQuery();
+            }
+            try { await Repair.RunAsync(pair, scope, volume, store, cloud, false, null, log, default); throw new InvalidDataException("Full stage returned a partial Repair"); }
+            catch (InsufficientSpaceException e) when (e.InnerException is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: SQLitePCL.raw.SQLITE_FULL }) { }
+        }
+    }
+
+    private sealed class BlockedStage(Side full) : IRepairSession
+    {
+        private readonly TaskCompletionSource siblingEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool siblingExited;
+
+        private async Task Stage(Side side, CancellationToken ct)
+        {
+            if (side == full) {
+                await siblingEntered.Task.WaitAsync(ct);
+                throw new InsufficientSpaceException(new System.ComponentModel.Win32Exception(112));
+            }
+            using var registration = ct.Register(() => Cancelled.TrySetResult());
+            siblingEntered.TrySetResult();
+            await Release.Task; // Cancellation starts cleanup; the scan has not returned yet.
+            siblingExited = true;
+            ct.ThrowIfCancellationRequested();
+        }
+        public Task AddLocalAsync(IReadOnlyList<LocalSeen> rows, CancellationToken ct) => Stage(Side.Local, ct);
+        public Task AddRemoteAsync(IReadOnlyList<RemoteSeen> rows, CancellationToken ct) => Stage(Side.Remote, ct);
+        public Task AddUnreadAsync(string key, bool folder, CancellationToken ct) => throw new NotSupportedException();
+        public Task AddDeletedNamesAsync(IReadOnlyList<string> keys, CancellationToken ct) => throw new NotSupportedException();
+        public Task<int> MergeAsync(bool local, bool remote, CancellationToken ct) => throw new InvalidDataException("Full stage reached merge");
+        public ValueTask DisposeAsync() {
+            Check.Require(siblingExited, "Repair disposed staging before the sibling exited");
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private static async Task FullStageJoinsSibling(PairDef pair, PathScope scope, VolumeFeed volume, FakeDropbox cloud, ILog log)
+    {
+        foreach (var side in new[] { Side.Local, Side.Remote }) {
+            var activity=PairActivitySlot.Current.Value=new(); var stage = new BlockedStage(side);
+            var store = System.Reflection.DispatchProxy.Create<IObservedStore, PreparedStore>();
+            ((PreparedStore)(object)store).Session = stage;
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var run = Repair.RunAsync(pair, scope, volume, store, cloud, false, null, log, stop.Token);
+            try {
+                await stage.Cancelled.Task.WaitAsync(stop.Token);
+                lock(activity) Check.Require(activity.RepairFolder==pair.LocalRoot && (side==Side.Local?activity.RemoteReadToken:activity.LocalReadToken)>0,"Remaining reader lost its scan flag");
+                Check.Require(!run.IsCompleted, "Repair returned after a failed scan while its sibling was still held");
+                stop.Token.ThrowIfCancellationRequested(); // The failing scan, not the caller, must cancel the sibling.
+            } finally {
+                stage.Release.TrySetResult();
+                try { await run; throw new InvalidDataException("Staging failure was lost"); }
+                catch (InsufficientSpaceException) { }
+                lock(activity) Check.Require(activity.LocalReadToken==0 && activity.RemoteReadToken==0 && activity.RepairFolder==null,"Repair leaked scan facts after failure");
+            }
+        }
+    }
+
+    internal static async Task LostBinding()
+    {
+        using var pc = new Convergence.PcUser();
+        var root = Directory.CreateDirectory(pc.At("pair")).FullName;
+        var account = new FakeDropbox(TimeProvider.System);
+        var pair = await Bound(root, account);
+        await using var db = await Db.OpenAsync(pc.At("fixture.db"), default);
+        await db.Pairs.AddAsync(pair, default);
+        var log = new Log(); var scope = new PathScope(pair, DriveType.Fixed);
+        await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log);
+        const string name = "gone";
+        var previous = new LocalFacts(false, 1, 1, DateTime.UnixEpoch.Ticks, FileAttributes.Offline);
+        await db.Observed.ApplyLocalAsync(pair.Id, [new(name, previous)], null, default);
+        foreach (var range in new string?[] { null, PathNames.Key(name) })
+        {
+            var walk = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, range, log, default, owned: true);
+            using var read = db.Connect();
+            Check.Require(!walk.LocalComplete && read.Find(pair.Id, PathNames.Key(name))?.Local == previous,
+                "A full or ranged walk admitted an absence after the registration disappeared");
+        }
+    }
+
+    // Pre-upgrade observations exist even though today's intake would ignore the file.
+    private static void SeedLock(Db db, PairDef pair, string path)
+    {
+        using var c = db.Connect(); using var cmd = c.Connection.CreateCommand();
+        cmd.CommandText = "INSERT INTO item(pair_id,key,path,local_exists,local_file_id,local_size,local_mtime,remote_exists,remote_id,remote_size,remote_modified,base_exists,last_error) VALUES($p,$k,$path,1,1,1,0,1,'id',1,0,1,$error)";
+        cmd.Parameters.AddWithValue("$p", pair.Id); cmd.Parameters.AddWithValue("$k", PathNames.Key(path));
+        cmd.Parameters.AddWithValue("$path", path); cmd.Parameters.AddWithValue("$error", nameof(TextKey.FailLocalInUse)); cmd.ExecuteNonQuery();
+    }
+
+    private static async Task IgnoredFailure(PairDef pair, Db db, PathScope scope, VolumeFeed volume, FakeDropbox account, ILog log)
+    {
+        const string path = "~$locked";
+        using var held = new FileStream(Path.Combine(pair.LocalRoot, path), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        held.WriteByte(1); SeedLock(db, pair, path);
+        const string protectedPath = "unread/~$locked";
+        SeedLock(db, pair, protectedPath); account.User.CreateFolder("/Parent/unread"); account.SeedUnreadable("/Parent/unread");
+        account.User.CreateFolder("/Parent/.~gone"); account.User.Delete("/Parent/.~gone");
+        // Deleted names belong to the pending whole-pair range that owns them.
+        await db.Pairs.SetRulesAsync(pair.Id, pair.Rules with { FirstSyncs = [new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes)] }, default);
+        await db.Pairs.BeginFirstSyncAsync(pair.Id, "", default);
+        await Repair.RunAsync(pair, scope, volume, db.Observed, account, true, null, log, default);
+        Check.Require(await db.Observed.IsDeletedNameAsync(pair.Id, PathNames.Key(".~gone"), default), "First Repair lost a possible folder tombstone");
+        using var c = db.Connect();
+        Check.Require(c.Find(pair.Id, PathNames.Key(path)) is { LastError: null } && held.Length == 1 &&
+            c.Find(pair.Id, PathNames.Key(protectedPath))?.LastError == nameof(TextKey.FailLocalInUse), "Repair did not retire the ignored file failure without touching the file");
+    }
+
+    private static async Task CarriedChild(PairDef pair, Db db, PathScope scope, FakeDropbox account, ILog log, Side destination)
+    {
+        var name = destination == Side.Local ? ".~archive" : "folder"; var key = PathNames.Key(name); var child = name + "/~$draft";
+        var folder = Directory.CreateDirectory(Path.Combine(pair.LocalRoot, name));
+        var local = LocalStat.Read(folder.FullName)!; var remote = account.User.CreateFolder("/Parent/" + name);
+        await db.Observed.ApplyLocalAsync(pair.Id, [new(name, local)], null, default);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [new(name, remote)], null, default);
+        using (var c = db.Connect()) await db.Base.RecordAsync(pair.Id, [new(c.Find(pair.Id, key)!, RecordKind.Synced, local, remote, null, null, 0)], default);
+        SeedLock(db, pair, child);
+        if (destination == Side.Local) {
+            File.WriteAllText(Path.Combine(pair.LocalRoot, child), "a"); account.User.Delete("/Parent/" + name);
+            await db.Observed.ApplyRemoteAsync(pair.Id, [new(name, null)], null, default);
+        } else {
+            folder.Delete(); account.User.Create("/Parent/" + child, [1]);
+            await db.Observed.ApplyLocalAsync(pair.Id, [new(name, null)], null, default);
+        }
+        var actor = new SyncShark.Core.Act.Actor(pair, () => scope, db.Observed, db.Base, new LocalWrites(), account, account, SettingsParser.Load(), log, TimeProvider.System, () => {});
+        using var read = db.Connect();
+        await actor.RunAsync([new(destination == Side.Local ? Op.DeleteLocal : Op.DeleteRemote, read.Find(pair.Id, key)!)], true, default);
+        Check.Require(!Directory.Exists(folder.FullName) && (await account.ReadOneAsync("/Parent/" + name, default)).Facts == null && read.Find(pair.Id, PathNames.Key(child)) == null, "Folder delete must carry its previously synced lock file: " + destination);
+    }
+
+    private static async Task RejectedRefreshStopsPair(PairDef pair, Db db, VolumeFeed volume, ILog log)
+    {
+        var vault = new Dropbox.CredentialStoreChecks.Vault().Store();
+        var id = SyncShark.Dropbox.Connections.CreateConnectionId("fixture");
+        vault.Save(id, "fixture");
+        int calls = 0;
+        using var http = new HttpClient(new Dropbox.DropboxProviderChecks.ReplyWire((_, _) => {
+            calls++;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest) { Content = new StringContent("""{"error":"invalid_grant"}""") });
+        }));
+        var api = Dropbox.DropboxProviderChecks.BoundApi(http, TimeProvider.System);
+        var token = SyncShark.Dropbox.SignIn.AccessTokenSource(api.SendAsync, vault, id, "fixture", "root", "home");
+        var scoped = api.CreateAccountScope(log, token, "root");
+        var provider = new SyncShark.Dropbox.DropboxProvider(scoped, new SyncShark.Dropbox.Dispatcher(scoped));
+        await new PairLoop(pair, db, volume, new LocalWrites(), () => (provider, provider), SettingsParser.Load(), log, TimeProvider.System).RunAsync(default);
+        var notice = false;
+        await foreach (var n in db.Pairs.NoticesAsync(pair.Id, default)) notice |= n.Path == null && n.Error == nameof(TextKey.AccountMissing);
+        Check.Require(calls == 1 && notice, "Rejected refresh did not stop with an account notice");
+    }
+
+    private static async Task FailedWalkEndsRepair(PairDef pair, Db db, FakeDropbox account)
+    {
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var stop = new CancellationTokenSource();
+        var log = new Log(line => {
+            lines.Enqueue(line);
+            // Observe the complete failed attempt, then stop before the retry on the frozen clock.
+            if (line.Split(LogLine.FieldSeparator) is ["Wait", nameof(PairLoop), ..] or ["Failed", ..]) stop.Cancel();
+        });
+        // The pair's bound roots are valid; only the local journal-head read has no volume.
+        await using var volume = new VolumeFeed(string.Empty, db.Observed, log);
+        var loop = new PairLoop(pair, db, volume, new LocalWrites(), () => (account, account), SettingsParser.Load(), log, new TestDoubles.FakeTimeProvider());
+        try { await loop.RunAsync(stop.Token); } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        var records = lines.Select(line => line.Split(LogLine.FieldSeparator)).ToArray();
+        var repair = records.Where(r => r[0] == "Stage" && r[1] == nameof(TextKey.StageRepair)).ToArray();
+        Check.Require(repair.Length == 2 && repair[0][2] == "" && repair[1][2] == repair[0][2] &&
+            repair[0][^1] == LogLine.InProgressOutcome && repair[1][^1] == LogLine.EndedOutcome &&
+            repair[1][3].Contains("; local=0; remote=1;", StringComparison.Ordinal) && records.All(r => r[0] != "Failed"),
+            "A failed walk must end the Repair with local=0, without a pair-stop record");
+    }
+
+}
