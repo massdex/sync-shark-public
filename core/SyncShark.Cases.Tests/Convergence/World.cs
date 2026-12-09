@@ -38,7 +38,7 @@ public sealed partial class World(WorldKind kind, int seed, Func<FakeTimeProvide
         internal readonly List<(string, string, string, string)> Effects = [];
         internal readonly HashSet<ExpectedNotice> Notices = [];
         internal bool Repaired;
-        private bool refreshed;
+        private bool refreshed, resuming;
         internal void Observe(string line)
         {
             var parts = line.Split(LogLine.FieldSeparator);
@@ -47,9 +47,12 @@ public sealed partial class World(WorldKind kind, int seed, Func<FakeTimeProvide
                 if (parts is ["Stage", nameof(Actor.Relist), ..]) refreshed = walksEveryStart;
                 if (parts is ["Stage", nameof(TextKey.StageRepair), var range, var trigger, LogLine.InProgressOutcome])
                 {
-                    Repaired |= !(refreshed && range.Length == 0 && trigger == LogLine.Automatic);
+                    resuming = refreshed && range.Length == 0 && trigger == LogLine.Automatic;
+                    Repaired |= !resuming;
                     refreshed = false;
                 }
+                // The resuming walk is local only: a whole-pair Dropbox listing (a page or its failure) makes it a full Repair.
+                if (resuming && parts is [_, nameof(TextKey.StageDropboxPages) or nameof(TextKey.ReadDropboxFailed), "", ..]) Repaired = true;
                 if (parts[0] != "Effect") return;
                 if (expected.Effects.Count != 0 && Effects.Count <= expected.Effects.Count) Effects.Add((parts[1], parts[2], parts[4], MoveOperation.IsMove(parts[1]) ? parts[3] : ""));
                 // A note is its reason, then a tab and its argument; the log field escapes the tab (PairStore reads the same split).
