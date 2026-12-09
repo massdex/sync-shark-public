@@ -1,0 +1,103 @@
+using System;
+using System.ComponentModel;
+using System.Collections.Generic;
+using SyncShark.Cli.Shared;
+using System.Linq;
+using System.Threading.Tasks;
+using Android.App;
+using static SyncShark.Android.Screens.Notices;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Host.Presentation;
+
+namespace SyncShark.Android.Screens;
+
+internal sealed class NoticeActions(Main ui, Notices notices)
+{
+    internal sealed record Choice(string Word, string Label, string State = null, string Effect = null);
+    private static readonly Choice[] Choices = [new(NoticeOffer.Retry,"NoticeRetry"), new(NoticeOffer.Ignore,"NoticeIgnore"), new(NoticeOffer.Restore,"NoticeUnhide"),
+        new(NoticeOffer.Rename,"RenameTitle"), new(NoticeOffer.Swap,"SwapCharacter"), new(NoticeOffer.DeleteRefusedVersion,"NoticeDelete"),
+        new(NoticeOffer.Exclude,"NoticeExclude",FolderStateChange.NotSynced,"FolderKeepBoth"), new(NoticeOffer.KeepNotSynced,"KeepNotSynced",FolderStateChange.NotSynced,"FolderKeepBoth"),
+        new(NoticeOffer.KeepDropboxOnly,"NoticeKeepDropboxOnly",FolderStateChange.DropboxOnly,"NoticeKeptDropboxOnly"), new(NoticeOffer.SyncAgain,"NoticeSyncAgain",FolderStateChange.Synced,"FolderSynced")];
+    internal Choice[] Offered(ItemInfo item) => Choices.Where(c => item != null ? NoticeOffer.Row(item, notices.hidden, c.Word) :
+        c.Word != NoticeOffer.DeleteRefusedVersion && c.Word != NoticeOffer.SyncAgain && (c.State != null || IsRename(c) ? NoticeOffer.OneSet(notices.filter.Scope,c.Word) : NoticeOffer.Set(notices.filter.Scope,c.Word))).ToArray();
+    private static bool IsRename(Choice c) => c.Word == NoticeOffer.Rename || c.Word == NoticeOffer.Swap;
+    internal void Menu(ItemInfo item, Choice[] choices) => notices.Choose(item == null ? notices.pair.Definition.Name : item.Path + Environment.NewLine + item.Text,
+        choices.Select(c => T(c.Label)).ToArray(), i => ui.Run(() => Busy(() => Action(item, choices[i]))));
+    internal async Task Busy(Func<Task> work) {
+        if (notices.working || !notices.overlay.IsShowing) return;
+        notices.working = true;
+        try { await work(); }
+        catch (Exception e) when (e is WarningException or System.IO.IOException or InvalidOperationException or System.Text.Json.JsonException) {
+            await notices.Load(result:e is WarningException ? e.Message : ui.GetString(Resource.String.request_not_completed));
+        } finally { notices.working = false; }
+    }
+    private string Device => ui.GetString(Resource.String.phone);
+    private string Failure(ApiResult result) => ScreenHost.DisplayRefusal(result) ?? string.Format(ui.GetString(Resource.String.account_outcome),result.Status,ui.GetString(Resource.String.request_not_completed));
+    private void Confirm(string title, string message, Func<Task> send) => new AlertDialog.Builder(ui).SetTitle(title).SetMessage(message)
+        .SetNegativeButton(Resource.String.cancel, (_, _) => { }).SetPositiveButton(title, (_, _) => ui.Run(() => Busy(send))).Show();
+    internal async Task<Page<TItem>> Preview<TItem,TInput>(string method, TInput input) {
+        var reply = await ui.Host.Request(method,input);
+        var page = reply.IsOk() ? ScreenHost.Value<Page<TItem>>(reply.Value) : null;
+        if (NoticePreview.TooLarge(reply,page)) throw new WarningException(T("NoticeSelectFewer"));
+        return page ?? throw new WarningException(Failure(reply));
+    }
+    internal async Task Finished<TInput>(string method, TInput input, bool rename) {
+        var reply = await ui.Host.Request(method,input);
+        await notices.Load(result: reply.IsOk() ? NoticePreview.Result(ScreenHost.Value<NoticeActionResult>(reply.Value),rename,Device) : Failure(reply));
+    }
+    private async Task Action(ItemInfo item, Choice c) {
+        var id = notices.Id; var title = T(c.Label);
+        if (IsRename(c)) {
+            var swap = c.Word == NoticeOffer.Swap;
+            await new NoticeRename(ui,notices,this).Show(item == null ? notices.filter.SetRename(id,notices.filter.Scope.Single(),swap,notices.search) : new ItemRename(id,[new(item.Path,item.Code)],true,Part:swap ? notices.filter.Part : null),swap);
+        } else if (c.State != null) {
+            if (c.Word == NoticeOffer.SyncAgain) {
+                notices.Choose(ui.GetString(Resource.String.when_files_differ),FirstSyncChoice.Differs.Select(d=>FirstSyncChoice.DiffersText(d,Device)).ToArray(), d =>
+                    notices.Choose(ui.GetString(Resource.String.files_on_one_side),FirstSyncChoice.OneSide.Select(FirstSyncChoice.OneSideText).ToArray(), o => {
+                        var winner=FirstSyncChoice.Differs[d]; var single=FirstSyncChoice.OneSide[o];
+                        ui.Run(()=>Busy(()=> FirstSyncChoice.Refusal(winner,single) is {} refused ? notices.Load(result:refused) :
+                            State(item,c,FirstSyncChoice.DiffersValue(winner),single,FirstSyncChoice.Effect(winner,single,Device,ui.GetString(Resource.String.app_private_bin)))));
+                    }));
+            } else await State(item,c);
+        } else if (c.Word == NoticeOffer.DeleteRefusedVersion) {
+            Confirm(title,string.Format(ui.GetString(Resource.String.delete_question),item.Path),async () => {
+                var reply = await ui.Host.Request(ScreenHost.Method(CommandKeys.DeleteNotice),new DeleteRefusedVersion(id,item.Path,item.Version)); await notices.Load(result:reply.IsOk() ? null : Failure(reply)); });
+        } else {
+            async Task Apply() {
+                await foreach (var row in Targets(item)) {
+                    if (!NoticeOffer.Row(row,notices.hidden,c.Word)) continue;
+                    if (!notices.overlay.IsShowing) return;
+                    var reply = c.Word == NoticeOffer.Retry ? await ui.Host.Request(ScreenHost.Method(CommandKeys.Retry),new ItemPath(id,row.Path,row.Code)) : await ui.Host.Request(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored(id,row.Path,c.Word==NoticeOffer.Ignore,row.Code));
+                    if (!reply.IsOk()) { await notices.Load(result:Failure(reply)); return; }
+                }
+                await notices.Load();
+            }
+            if (item == null) Confirm(title,string.Format(ui.GetString(Resource.String.bulk_actions),NoticeOffer.Count(notices.filter.Scope)),Apply); else await Apply();
+        }
+    }
+    private async IAsyncEnumerable<ItemInfo> Targets(ItemInfo item) {
+        if (item != null) { yield return item; yield break; }
+        foreach (var summary in notices.filter.Scope) {
+            var query = notices.filter.SetPage(notices.Id,notices.hidden,summary,notices.search);
+            while (notices.overlay.IsShowing) {
+                var page=ScreenHost.Value<Page<ItemInfo>>(await ui.Host.Call(ScreenHost.Method(nameof(ItemList)),query));
+                foreach (var row in page.Items) yield return row;
+                if (page.Next==null) break;
+                query=query with { After=page.Next };
+            }
+        }
+    }
+    private async Task State(ItemInfo item,Choice c,string differs=null,string single=null,string effect=null) {
+        var id=notices.Id; var code=item?.Code ?? notices.filter.Notice(notices.filter.Scope.Single());
+        var request=item==null ? notices.filter.SetPreview(id,notices.filter.Scope.Single(),c.State,notices.search) : new SetExclusion(id,[new(item.Path,c.State,differs,single,Notice:code)],true);
+        var method=ScreenHost.Method(CommandKeys.PairsExclude);
+        var page=await Preview<FolderStateOutcome,SetExclusion>(method,request);
+        if (!notices.overlay.IsShowing) return;
+        var admitted=NoticePreview.Admitted(page.Items);
+        var message=NoticePreview.Lines(page.Items,c.Effect,Device);
+        if (admitted.Length==0) { await notices.Load(result:message); return; }
+        var confirmed=NoticePreview.Confirm(id,admitted,c.State,code);
+        if(single!=null) confirmed=confirmed with { Rows=confirmed.Rows.Select(r=>r with {Differs=differs,OneSide=single}).ToArray() };
+        Confirm(T(c.Label),string.Join(Environment.NewLine,new[]{item?.Path??notices.pair.Definition.Name,message,effect}.Where(s=>s!=null)),()=>Finished(method,confirmed,false));
+    }
+}
