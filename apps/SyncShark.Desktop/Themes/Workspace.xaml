@@ -244,6 +244,8 @@
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
+  <!-- A Notices title-row action on the filtered set; one the host does not offer on every filtered notice is not shown. -->
+  <Style x:Key="NoticeSetAction" TargetType="Button" BasedOn="{StaticResource IconButton}"><Setter Property="CommandParameter" Value="{Binding Choices}"/><Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style>
   <Style x:Key="AvailableNoticeAction" TargetType="local:WorkspaceMenuItem" BasedOn="{StaticResource {x:Type local:WorkspaceMenuItem}}"><Style.Triggers>
     <Trigger Property="Command" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
     <Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger>

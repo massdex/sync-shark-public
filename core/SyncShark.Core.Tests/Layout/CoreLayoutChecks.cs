@@ -33,7 +33,8 @@ internal static class CoreLayoutChecks
             var refs = Includes("ProjectReference").Select(p => Path.GetFullPath(p, folder)).ToArray();
             foreach (var path in refs.Where(p => !Inside(core, p))) faults.Add($"C1 {project}: {path}");
             var linked = Includes("Compile").SelectMany(pattern => LinkedSources(core, folder, pattern, faults)).ToArray();
-            if (project.EndsWith(".Tests.csproj", StringComparison.Ordinal)) continue;
+            // Test projects and the case exporter (which reads the real planner and decider to write shared vectors) are not production modules.
+            if (project.EndsWith(".Tests.csproj", StringComparison.Ordinal) || project.EndsWith("SyncShark.Cases.Export.csproj", StringComparison.Ordinal)) continue;
             var trees = LiteralsChecks.Files(folder).Concat(linked).Distinct(StringComparer.OrdinalIgnoreCase)
                 .Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), LiteralsChecks.WindowsSource, path: f)).ToArray();
             var imports = new[] { "System", "System.IO", "System.Collections.Generic", "System.Linq", "System.Net.Http", "System.Threading", "System.Threading.Tasks" }.Concat(Includes("Using"));
@@ -76,6 +77,7 @@ internal static class CoreLayoutChecks
     {
         "SyncShark.Core.Loop" when type.Name is "Repair" or "RepairResult" => "Repair",
         "SyncShark.Cli.Shared" or "SyncShark.Cli.Shared.Api" => "Shared",
+        "SyncShark.Host.Presentation" => "Host",
         var ns when ns.StartsWith("SyncShark.", StringComparison.Ordinal) => ns.Split('.')[^1],
         _ => ""
     };

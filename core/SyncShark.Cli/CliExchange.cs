@@ -43,7 +43,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
             return (r.Status == ApiResult.Failed ? TransientExitCode : SuccessExitCode,true);
         } catch (Unsuccessful failure) {
             var r = failure.Result;
-            var reason = r.Reason ?? (r.Status,Key) switch {
+            var reason = r.ShownReason() ?? (r.Status,Key) switch {
                 (ApiResult.Stale,CommandKeys.DeleteNotice) => Text.Get(TextKey.NoticeDeleteRefused,(TextArg.Path,PathNames.NormalizeCommandPath(Rel))),
                 (ApiResult.Absent,Retry or Ignore or RestoreNotice) => Text.Get(TextKey.ItemNotFound,(TextArg.Path,PathNames.NormalizeCommandPath(Rel))),
                 (ApiResult.Absent,_) when Id != null => Text.Get(TextKey.PairUnknown,(TextArg.Pair,Id)), _ => r.Status };

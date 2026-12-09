@@ -1,4 +1,4 @@
-namespace Massdex.SyncShark.Desktop.Services;
+namespace SyncShark.Host.Presentation;
 
 /// <summary>The one tray state the icon, tooltip and menu agree on (design section 2.2 R5).</summary>
 public enum TrayState

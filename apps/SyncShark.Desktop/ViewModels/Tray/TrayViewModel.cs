@@ -124,7 +124,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
             {
                 var reply = await _released!.Call(HostMethods.For<ItemList>(),new ItemList(pair.PairId,ItemList.Notices));
                 if (!feedReads.IsCurrent(generation)) return;
-                if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} page) { FeedError = reply.Reason ?? reply.Status; continue; }
+                if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} page) { FeedError = reply.ShownReason() ?? reply.Status; continue; }
                 var open = Command(() => PairNoticesPage?.ExecuteAsync(pair) ?? Task.CompletedTask);
                 // The flyout hides when a dialog opens, so its rows offer only the one-click actions; the rest are on the Notices page.
                 foreach (var item in page.Items) notices.Add(new(new(pair.PairId,pair.Name,item with { Actions = [.. item.Actions?.Where(a => a is "retry" or "ignore") ?? []] },false),open,NoticeActions));
@@ -147,24 +147,24 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
                     if (!feedReads.IsCurrent(generation)) return;
                     var reply = await _host!.ListLogsAsync(new(pair.PairId,after,PeriodStart.ToUniversalTime()),CancellationToken.None);
                     if (!feedReads.IsCurrent(generation)) return;
-                    if (!reply.IsOk()) { FeedError = reply.Reason ?? reply.Status; break; }
+                    if (!reply.IsOk()) { FeedError = reply.ShownReason() ?? reply.Status; break; }
                     if (HostOutcomeText.Data<Page<RunInfo>>(reply) is {} logs)
                     {
                         foreach (var log in logs.Items.Where(l => l.PreviousUtc == null)) // the newest log before the period holds nothing to show
                         {
                             if (!feedReads.IsCurrent(generation)) return;
-                            var projection=new ActivityHistory(new(pair.PairId,pair.Name,HasFixtureData),log.Current,Choices);
+                            var projection=new ActivityHistory<RunLineRowViewModel>(log.Current,Choices.Matches); var option=new PairOption(pair.PairId,pair.Name,HasFixtureData);
                             void Accept(RunLine line) {
-                                var row=projection.Project(line,Show,prior=>history.Remove(prior));
+                                var row=projection.Project(line,Show,(shown,run)=>new(shown,option,run),prior=>history.Remove(prior));
                                 if(row==null || !(row.Run?.InWindow(line.At,PeriodStart,DateTime.Today.AddDays(1),row.Run.Outcome==global::SyncShark.Cli.Shared.RunHistory.Running) ?? InPeriod(line)) || !Matches(pair.PairId,pair.Name,row.Title,row.Subtitle,line.Text)) return;
-                                if(history.Count==RunsViewModel.DisplayLimit && RunsViewModel.Order(line,history[^1].Line)>=0) return;
+                                if(history.Count==RunsViewModel.DisplayLimit && RunLine.Order(line,history[^1].Line)>=0) return;
                                 row.OpenPairCommand=openPair;row.WithPathActions(pair.Status.Definition,External);
-                                line.InsertInto(history,other=>RunsViewModel.Order(other.Line,line),()=>row);
+                                line.InsertInto(history,other=>RunLine.Order(other.Line,line),()=>row);
                                 if(history.Count>RunsViewModel.DisplayLimit) history.RemoveAt(RunsViewModel.DisplayLimit);
                             }
                             if(log.Log==activityRun) appendLine=Accept;
                             await feedReads.ReadHistoryAsync(_host!,generation,new(pair.PairId,log.Log,ShowFiles:true,Since:PeriodStart.ToUniversalTime(),RunWindow:Show!="FileChanges"),(result,lines) => {
-                                if (!result.IsOk()) FeedError = result.Reason ?? result.Status;
+                                if (!result.IsOk()) FeedError = result.ShownReason() ?? result.Status;
                                 foreach (var line in lines) Accept(line);
                                 if (_host is LiveHost live && log.Log==activityRun && result.IsOk() && HostOutcomeText.Data<LinePage>(result) is {Next:null} end) {
                                     live.Activity.Select(log.Log,end.Position,lines.LastOrDefault()?.Sequence ?? 0);
@@ -341,7 +341,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(SelectedPair)); OnPropertyChanged(nameof(FilterActive)); refresh = true;
         }
         var oldCount=NoticeCount;
-        NoticeCount = hostUsable && status.Reply.IsOk() ? TrayStateMapper.NoticeCount(scoped) : null;
+        NoticeCount = hostUsable && status.Reply.IsOk() ? PairStateMapper.NoticeCount(scoped) : null;
         if (!BellVisible) ShowingNotices = false;
         OnPropertyChanged(nameof(NoticeCount)); OnPropertyChanged(nameof(BellVisible));
         GlobalPaused = TrayStateMapper.EveryPairPaused(status);
@@ -369,7 +369,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
 
     private async Task PauseResume(object? duration)
     {
-        var reply = await _released!.Call("pair.setPaused",new SetPaused(!GlobalPaused, ResumeAt: GlobalPaused ? null : Home.HomeViewModel.ResumeAt(duration)));
+        var reply = await _released!.Call("pair.setPaused",new SetPaused(!GlobalPaused, ResumeAt: GlobalPaused ? null : PauseChoice.ResumeAt(duration)));
         RecordOutcome(HostOutcomeText.Display(reply));
     }
 
@@ -391,7 +391,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     private void ApplyState(TrayState state, IReadOnlyList<PairInfo>? pairs = null)
     {
         State = state;
-        var text = TrayStateMapper.StateText(state);
+        var text = PairStateMapper.StateText(state);
         StateText = text;
         Tooltip = DesktopText.Format("SyncSharkTrayFormat", TooltipText(state, text, pairs));
     }
@@ -399,8 +399,8 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     private static string TooltipText(TrayState state, string fallback, IReadOnlyList<PairInfo>? pairs)
     {
         if (state is not (TrayState.Working or TrayState.Waiting)) return fallback;
-        var pair = pairs?.FirstOrDefault(p => p.Running && p.Activity is {} a && TrayStateMapper.ActivityState(a.Kind) == state);
-        return pair?.Activity is {} activity ? Home.HomeActivityCard.From(activity, pair, DateTimeOffset.Now).Headline
+        var pair = pairs?.FirstOrDefault(p => p.Running && p.Activity is {} a && PairStateMapper.ActivityState(a.Kind) == state);
+        return pair?.Activity is {} activity ? HomeActivityCard.From(activity, pair, DateTimeOffset.Now, DesktopText.Get("ThisPc"), DesktopText.Device).Headline
             : state == TrayState.Working ? DesktopText.Get("HomeLiveUnavailable") : fallback;
     }
 

@@ -104,7 +104,6 @@ public sealed class Commands
 
     internal async Task<PairDef> Add(Host host,AddPair p,CancellationToken ct) {
         if (!Directory.Exists(p.Local) || !Path.IsPathFullyQualified(p.Local)) throw new InvalidDataException(Text.Get(TextKey.LocalRootMissing,(TextArg.Path,p.Local)));
-        ArgumentException.ThrowIfNullOrWhiteSpace(p.Name);
         if (p.Ignores?.Any(i => i == null || i.Value == null) == true) throw new ArgumentException(nameof(p.Ignores));
         var (policy,oneSide) = FolderStatePlan.Choices(p.FirstSync,p.OneSide,host.Settings);
         var pair = new PairDef(ResourceNames.NewId(),p.Name,PathNames.NormalizeLocalPath(p.Local),DropboxRoot(p.Remote),

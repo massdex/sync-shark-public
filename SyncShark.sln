@@ -20,6 +20,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SyncShark.Android", "apps\S
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SyncShark.Cases.Tests", "core\SyncShark.Cases.Tests\SyncShark.Cases.Tests.csproj", "{48CD2E68-A219-4C51-8E93-64FD3493214A}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SyncShark.Cases.Export", "core\SyncShark.Cases.Export\SyncShark.Cases.Export.csproj", "{ED751142-E0AE-4DB3-A4B4-77F22F4411B9}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -62,5 +64,9 @@ Global
 		{48CD2E68-A219-4C51-8E93-64FD3493214A}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{48CD2E68-A219-4C51-8E93-64FD3493214A}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{48CD2E68-A219-4C51-8E93-64FD3493214A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{ED751142-E0AE-4DB3-A4B4-77F22F4411B9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{ED751142-E0AE-4DB3-A4B4-77F22F4411B9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{ED751142-E0AE-4DB3-A4B4-77F22F4411B9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{ED751142-E0AE-4DB3-A4B4-77F22F4411B9}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

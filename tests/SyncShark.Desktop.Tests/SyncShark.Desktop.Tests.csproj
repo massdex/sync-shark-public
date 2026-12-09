@@ -31,7 +31,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../ExplorerMenu/ExplorerMenuTests.cs" />
-    <Compile Include="../../core/SyncShark.Core.Tests/TestDoubles/FakeTimeProvider.cs" Link="TestSupport/FakeTimeProvider.cs" />
+    <Compile Include="../../core/SyncShark.Cases.Tests/TestDoubles/FakeTimeProvider.cs" Link="TestSupport/FakeTimeProvider.cs" />
     <ProjectReference Include="..\..\apps\SyncShark.Desktop\SyncShark.Desktop.csproj" />
   </ItemGroup>
 </Project>

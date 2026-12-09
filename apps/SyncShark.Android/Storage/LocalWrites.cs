@@ -181,6 +181,6 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
 
     public (long Volume, string FileId) RootIdentity(string path) => LocalInventory.RootIdentity(path);
     public Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => Bin.TrimAsync(clock, ct);
-    // Android shared storage offers no exclusive-writer proof for somebody else's open stage.
-    public Task RecycleStagesAsync(PairDef pair, CancellationToken ct) => Task.CompletedTask;
+    // The host has drained this pair's transfers; Android cannot check other apps' open handles.
+    bool ILocalFiles.MayMoveStage(PairDef pair, string path) => true;
 }

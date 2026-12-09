@@ -15,11 +15,6 @@ public sealed record NoticeRow(NoticeTarget Target,AsyncRelayCommand? OpenPairCo
     public bool IsUnlinked => Actions?.SyncAgain.CanExecute(Target)==true;
     public string IconName => "attention";
     internal Func<string, AsyncRelayCommand>? CopyPath { get; init; }
-    /// <summary>The expanded group whose page holds this row; null for the pair row.</summary>
-    public NoticeGroup? Group { get; init; }
-    public bool Tickable => Group != null;
-    /// <summary>Ticked rows are what a group button acts on; the group keeps the ticks so the row stays a value.</summary>
-    public bool Ticked { get => Group?.IsTicked(this) == true; set => Group?.Tick(this, value); }
     public IEnumerable<Field> DetailFields
     {
         get

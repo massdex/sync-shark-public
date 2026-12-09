@@ -116,7 +116,7 @@ public sealed class PairsViewModelTests
         var paused = host.Pairs.Single(p => p.Definition.Id == id);
         Assert.True(paused.Definition.Rules.Paused); Assert.Null(paused.Definition.Rules.ResumeAt);
         var status = new StatusRead(new("ok"), new HostInfo("sample", ApiWire.Version, [], "ready", null, 0), host.Pairs.ToArray());
-        Assert.Equal(Massdex.SyncShark.Desktop.Services.TrayState.Paused, Massdex.SyncShark.Desktop.Services.TrayStateMapper.Map(status, false, [paused]));
+        Assert.Equal(TrayState.Paused, Massdex.SyncShark.Desktop.Services.TrayStateMapper.Map(status, false, [paused]));
         Assert.False(row.IsSyncing); Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get("PairPausedTip"), row.SwitchTip);
         await page.TogglePause.ExecuteAsync(row.Facts); page.Refresh();
         Assert.False(host.Pairs.Single(p => p.Definition.Id == id).Definition.Rules.Paused); Assert.True(row.IsSyncing);
@@ -282,7 +282,7 @@ public sealed class PairsViewModelTests
         using (var browser = page.Browser()!) page.ChooseRemote(browser, browser.Roots.Single());
         page.NameDraft = " "; var sends = host.Sends;
         await page.Save.ExecuteAsync();
-        Assert.Equal(sends, host.Sends); Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get("InvalidPairFields"), page.Output);
+        Assert.Equal(sends, host.Sends); Assert.Equal("Enter a name, existing absolute PC folder, Dropbox path and connection ID.", page.Output);
         Assert.Equal(0, page.Selected!.Definition.Id.Length);
     }
 

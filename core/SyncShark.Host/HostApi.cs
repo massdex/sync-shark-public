@@ -38,7 +38,7 @@ public sealed partial class HostApi
         Bind<Empty>("AccountConnect",(_,ct) => commands.Connect(host,ct));
         Bind<AccountId>("AccountDisconnect",async (p,ct) => await commands.Disconnect(host,p.Id,ct) is {} reason ? new(ApiResult.Partial,p,reason) : new(ApiResult.Ok,p));
         Bind<RemovePair>("PairRemove",(p,ct) => Mutate(async () => { await Pair(p.Id,ct); var result = await host.Remove(p.Id,p.Choice,ct); return new(result.Choices == null ? ApiResult.Ok : ApiResult.Choice,result); },ct));
-        Bind<AddPair>("PairAdd",async (p,ct) => new(ApiResult.Ok,await commands.Add(host,p,ct)));
+        Bind<AddPair>("PairAdd",async (p,ct) => string.IsNullOrWhiteSpace(p.Name) ? new(ApiResult.Invalid,Refusal:TextKey.PairNameRequired) : new(ApiResult.Ok,await commands.Add(host,p,ct)));
         BindProgress<RepairPair>("PairRepair",Repair);
         if (rows.Count != 0) throw new InvalidDataException(string.Join(",",rows.Keys));
     }
@@ -88,7 +88,7 @@ public sealed partial class HostApi
         else if (p.IgnoreRuleDelta is {} delta) await host.Rules(pair,ApplyIgnoreRule(pair.Rules,delta),"",ct);
         else if (p.Name != null || p.DropboxIcon.HasValue) {
             if (p.Name is {} name) {
-                if (string.IsNullOrWhiteSpace(name)) return new(ApiResult.Invalid);
+                if (string.IsNullOrWhiteSpace(name)) return new(ApiResult.Invalid,Refusal:TextKey.PairNameRequired);
                 await host.Store!.Pairs.SetNameAsync(p.Id,name,ct);
             } else await host.Store!.Pairs.SetDropboxIconAsync(p.Id,p.DropboxIcon!.Value,ct);
             var saved = await Pair(p.Id,ct);
@@ -99,10 +99,10 @@ public sealed partial class HostApi
     }
     private Task<ApiResult> Exclude(SetExclusion p,CancellationToken ct) => Mutate(async () => {
         var pair = await Pair(p.Id,ct); var rows = p.Rows ?? throw new ArgumentException(nameof(p.Rows)); string? next = null;
-        if (p.GroupBy != null || p.Group != null) {
+        if (p.GroupBy != null || p.Group != null || p.Search != null) {
             // A whole group is previewed from one page of its rows; a page with a Next means the group does not fit one step.
             if (!p.Preview || rows.Count != 0 || p.Group == null) throw new ArgumentException(nameof(p.Group));
-            var listed = await Page(Items(pair,new(p.Id,ItemList.Notices,GroupBy:p.GroupBy,Group:p.Group),ct),ct);
+            var listed = await Page(Items(pair,new(p.Id,ItemList.Notices,GroupBy:p.GroupBy,Group:p.Group,Search:p.Search),ct),ct);
             if (listed.Value is not Page<ItemInfo> page) return listed;
             rows = [.. page.Items.Select(i => new FolderStateChange(i.Path!,p.State,Notice:i.Code))]; next = page.Next;
         }
@@ -159,6 +159,6 @@ public sealed partial class HostApi
         catch (InvalidDataException e) { return new(ApiResult.Refused,Reason:e.Message); }
         catch (ArgumentException e) { return new(ApiResult.Invalid,Reason:e.Message); }
         catch (Exception e) when (e is JsonException or FormatException) { return new(ApiResult.Invalid); }
-        catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { return new(ApiResult.Failed,Reason:RunLog.FailureTag(e)); }
+        catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { return new(ApiResult.Failed,Reason:RunLog.FailureTag(e),Refusal:TextKey.RequestFailed); }
     }
 }

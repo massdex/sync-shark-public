@@ -16,7 +16,7 @@ Import-Module (Join-Path $PSScriptRoot 'SyncShark.Release.psm1') -Force
 $names = Get-SyncSharkInstallerNames $BuildRoot
 $native = Join-Path $BuildRoot 'desktop-build/native'
 Add-Type -Path (Join-Path $Repository 'ExplorerMenu/SyncShark.IdentityPackage.cs')
-$text = Get-Content -Raw -LiteralPath (Join-Path $Repository 'apps/SyncShark.Desktop/Text/desktop-strings.json') | ConvertFrom-Json
+$text = Get-Content -Raw -LiteralPath (Join-Path $Repository 'core/SyncShark.Host/Presentation/desktop-strings.json') | ConvertFrom-Json
 $relative = Join-Path $names.ProductFolder 'app' $names.DesktopExecutable
 [IO.File]::WriteAllLines((Join-Path $native 'ExplorerTarget.g.h'), @(
     "#define EXPLORER_DESKTOP L$(ConvertTo-Json $relative -Compress)",

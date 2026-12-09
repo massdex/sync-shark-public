@@ -241,4 +241,6 @@ public enum TextKey
     FailRemovalLeftItems,
     FailBothCopiesKept,
     MatchNeedsWinner,
+    PairNameRequired,
+    RequestFailed,
 }

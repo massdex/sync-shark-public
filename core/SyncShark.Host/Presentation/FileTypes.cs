@@ -1,9 +1,10 @@
-namespace Massdex.SyncShark.Desktop.Presentation;
+namespace SyncShark.Host.Presentation;
 
 /// <summary>Classifies a recorded extension, without consulting a file or its Windows association.</summary>
-internal static class FileTypes
+public static class FileTypes
 {
-    internal static FileGroup FromExtension(string extension) => extension.ToLowerInvariant() switch
+    /// <summary>The file family of a recorded extension.</summary>
+    public static FileGroup FromExtension(string extension) => extension.ToLowerInvariant() switch
     {
         ".doc" or ".docx" or ".docm" or ".odt" or ".rtf" or ".pages" => FileGroup.Documents,
         ".xls" or ".xlsx" or ".xlsm" or ".ods" or ".csv" or ".tsv" or ".numbers" => FileGroup.Spreadsheets,

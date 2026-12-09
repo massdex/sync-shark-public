@@ -91,7 +91,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         }
     }
     internal void RecoverActivity() => HostChanged?.Invoke(this,EventArgs.Empty);
-    internal static T Value<T>(ApiResult result) where T:class => result.IsOk() && result.Value is JsonElement json && json.Deserialize<T>(ReadJson) is {} value ? value : throw new InvalidDataException(result.Reason ?? result.Status);
+    internal static T Value<T>(ApiResult result) where T:class => result.IsOk() && result.Value is JsonElement json && json.Deserialize<T>(ReadJson) is {} value ? value : throw new InvalidDataException(result.ShownReason() ?? result.Status);
     private static readonly JsonSerializerOptions ReadJson = new(ApiWire.Json) { UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip };
     private async Task<List<T>> Pages<T,U>(string method,Func<string?,U> request,CancellationToken ct)
     {
@@ -174,7 +174,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
                             var response=await ReadLines(target with {After=group.Key,End=w.Position},ct,page=>Task.FromResult(Deliver(page)));
                             if(ct.IsCancellationRequested) return;
                             if(response.IsOk()) Deliver((LinePage)response.Value!);
-                            else { if(response.Status==ApiResult.Malformed && (response.Value is JsonElement json ? json.Deserialize<LinePage>(ReadJson) : response.Value as LinePage) is {} partial) Deliver(partial); foreach(var reader in readers) reader.Deliver?.Invoke(new(key!,[],response.Reason??response.Status)); target=null; break; }
+                            else { if(response.Status==ApiResult.Malformed && (response.Value is JsonElement json ? json.Deserialize<LinePage>(ReadJson) : response.Value as LinePage) is {} partial) Deliver(partial); foreach(var reader in readers) reader.Deliver?.Invoke(new(key!,[],response.ShownReason()??response.Status)); target=null; break; }
                         }
                     } catch(Exception e) when(e is IOException or InvalidDataException or JsonException or TimeoutException) {
                         if(ct.IsCancellationRequested)return;

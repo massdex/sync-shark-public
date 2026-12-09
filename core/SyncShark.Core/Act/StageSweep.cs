@@ -22,7 +22,7 @@ public static class StageSweep
                     if (!local.MayMoveStage(pair, name)) continue;
                     await local.Recycle(pair, name, expected, ct); // Recycle rechecks the facts before it moves anything.
                 }
-                catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException or ItemFailedException or System.Runtime.InteropServices.COMException) { } // Busy, replaced or not recyclable: leave it in place.
+                catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException or ItemFailedException or InsufficientSpaceException or System.Runtime.InteropServices.COMException) { } // Busy, replaced, not recyclable or no room to keep it: leave it in place.
             }
         }
         catch (Exception e) when (e is ChangedUnderneathException || LocalErrors.IsFileFailure(e)) { } // Missing or inaccessible root.

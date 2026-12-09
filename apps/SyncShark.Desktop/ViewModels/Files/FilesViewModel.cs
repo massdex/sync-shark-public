@@ -34,7 +34,7 @@ public sealed partial class FilesViewModel : ViewModelBase
     public string Search {get=>search;set { if(SetProperty(ref search,value) && value.Length==0 && query.Length!=0) Find(); }}
     public bool Searching=>query.Length!=0;
     public string? SearchCaption=>Searching?DesktopText.Format("FilesResults",query):null;
-    private string Label(Location l)=>l.Path.Length>0?l.Path.Split('/')[^1]:l.Account.Length>0?DesktopText.AccountLabel(accounts.Names,l.Account):DesktopText.Get("AllAccounts");
+    private string Label(Location l)=>l.Path.Length>0?l.Path.Split('/')[^1]:l.Account.Length>0?AccountName.Label(accounts.Names,l.Account):DesktopText.Get("AllAccounts");
     public IEnumerable<Crumb> Crumbs {get { if(All){yield return new(Label(Current),Current,true);yield break;}
         var loc=new Location(Current.Account,""); yield return new(Label(loc),loc,Current==loc); foreach(var part in Current.Path.Split('/',StringSplitOptions.RemoveEmptyEntries)) { loc=loc with {Path=PathNames.Child(loc.Path,part)}; yield return new(part,loc,loc==Current); } }}
     public string BackTip=>position>0?DesktopText.Format("FilesBackTo",Label(history[position-1])):DesktopText.Get("FilesBack");
@@ -67,5 +67,5 @@ public sealed partial class FilesViewModel : ViewModelBase
     public string Title=>Selected.Count==1?Selected[0].Name:DesktopText.Format("FilesSelected",Selected.Count);
     public IEnumerable<Field> DetailFields {get { if(Selected.Count==0) yield break;
         if(Selected.Count==1) { var r=Selected[0]; yield return new(DesktopText.Get("ActivityKind"),r.Kind); if(!All) {yield return new(DesktopText.Get("Account"),Label(new(Current.Account,""))); yield return new(DesktopText.Get("FilesLocation"),r.Parent.Length==0?Label(new(Current.Account,"")):r.Parent,Command(()=>Visit(Current with {Path=r.Parent}))); if(r.Modified.Length>0)yield return new(DesktopText.Get("FilesModified"),r.Modified);} }
-        if(Selected.Any(r=>r.Item.Size.HasValue)) yield return new(DesktopText.Get("FilesSize"),DesktopText.FormatSize(Selected.Aggregate(0UL,(sum,r)=>sum+(ulong)(r.Item.Size??0)))); }}
+        if(Selected.Any(r=>r.Item.Size.HasValue)) yield return new(DesktopText.Get("FilesSize"),ClientText.FormatSize(Selected.Aggregate(0UL,(sum,r)=>sum+(ulong)(r.Item.Size??0)))); }}
 }

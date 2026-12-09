@@ -15,7 +15,7 @@ public sealed class FilesRow(FolderChild item,string parent,Connections.Connecti
     public string LastColumn=>account?.Space??Size;
     public string Icon=>account?.Icon ?? (Item.IsFolder?"folder":"file");
     public string? IconFile=>Item.IsFolder?null:Name;
-    public string Size=>Item.Size is {} bytes?DesktopText.FormatSize((ulong)bytes):string.Empty;
+    public string Size=>Item.Size is {} bytes?ClientText.FormatSize((ulong)bytes):string.Empty;
     public string Modified=>Item.Modified is {} time?DateTimeOffset.FromUnixTimeSeconds(time).LocalDateTime.ToString("g"):string.Empty;
     public string Kind=>DesktopText.Get(Item.IsFolder?"FilesFolder":"FilesFile");
     public string Help=>string.Join(", ",new[]{Kind,Size,Modified}.Where(s=>s.Length!=0));

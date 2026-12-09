@@ -1,7 +1,9 @@
+using System;
 using System.Collections.Generic;
 using Android.Views;
 using Android.Widget;
 using SyncShark.Cli.Shared.Api;
+using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
 
@@ -32,7 +34,7 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
     {
         private readonly Main ui;
         private readonly View edit;
-        private readonly TextView name, status, operation;
+        private readonly TextView name, glyph, status;
         private readonly Button sync, pause;
         private PairInfo pair;
 
@@ -41,8 +43,8 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
             this.ui = ui;
             edit = view.FindViewById(Resource.Id.edit_pair);
             name = view.FindViewById<TextView>(Resource.Id.pair_name_text);
+            glyph = view.FindViewById<TextView>(Resource.Id.pair_glyph);
             status = view.FindViewById<TextView>(Resource.Id.pair_state);
-            operation = view.FindViewById<TextView>(Resource.Id.pair_operation);
             sync = view.FindViewById<Button>(Resource.Id.sync_pair);
             pause = view.FindViewById<Button>(Resource.Id.pause_pair);
             edit.Click += (_, _) => PairActivity.Open(ui, pair.Definition.Id);
@@ -50,17 +52,31 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
             pause.Click += (_, _) => ui.Command(pair, false);
         }
 
+        private void BindMark(TrayState state)
+        {
+            glyph.SetText(PairStateMapper.Glyph(state) switch {
+                "check" => Resource.String.glyph_check, "sync" => Resource.String.glyph_sync,
+                "history" => Resource.String.glyph_history, "attention" => Resource.String.glyph_attention,
+                "pause" => Resource.String.glyph_pause, _ => Resource.String.glyph_info
+            });
+            glyph.SetTextColor(ui.GetColorStateList(PairStateMapper.Tone(state) switch {
+                StatusTone.Good => Resource.Color.mark_watching, StatusTone.Working => Resource.Color.mark_working,
+                StatusTone.Waiting => Resource.Color.mark_waiting,
+                StatusTone.Attention => Resource.Color.mark_attention,
+                _ => Resource.Color.mark_neutral
+            }));
+        }
+
         internal void Bind(PairInfo value)
         {
             pair = value;
             name.Text = pair.Definition.Name;
-            // Use the existing words, without classifying unknown phases as healthy.
-            var words = pair.ProblemText ?? pair.Phase ?? ui.GetString(Resource.String.stopped);
-            status.Text = string.Format(ui.GetString(Resource.String.status_line), words);
-            var activity = pair.Activity;
-            var detail = activity?.WaitReason ?? activity?.WritePath ?? activity?.ReadPath ?? activity?.RepairFolder;
-            operation.Text = detail;
-            operation.Visibility = string.IsNullOrEmpty(detail) ? ViewStates.Gone : ViewStates.Visible;
+            var state = PairStateMapper.Map([pair]);
+            var card = PairStateMapper.ShowsActivity(pair) && pair.Activity is {} activity
+                ? HomeActivityCard.From(activity, pair, DateTimeOffset.UtcNow, ui.GetString(Resource.String.this_phone), ui.GetString(Resource.String.phone)) : null;
+            var words = card?.Headline ?? PairStateMapper.StateText(state, pair);
+            status.Text = words;
+            BindMark(state);
             pause.SetText(pair.Definition.Rules.Paused ? Resource.String.resume : Resource.String.pause);
             var format = ui.GetString(Resource.String.pair_action);
             edit.ContentDescription = string.Format(format, name.Text, words);

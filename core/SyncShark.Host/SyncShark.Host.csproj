@@ -17,8 +17,11 @@
     <ProjectReference Include="../SyncShark.Core/SyncShark.Core.csproj" />
     <ProjectReference Include="../SyncShark.Dropbox/SyncShark.Dropbox.csproj" />
     <Using Include="SyncShark.Core.Contracts" />
-    <!-- The case exporter records the folder-state planner's real decisions. -->
+    <!-- The shared convergence driver reads real pair roots and the case exporter records the folder-state planner's real decisions. -->
     <InternalsVisibleTo Include="SyncShark.Cases.Tests" />
+    <InternalsVisibleTo Include="SyncShark.Cases.Export" />
+    <!-- Every client renders the Desktop wording from this one table. -->
+    <EmbeddedResource Include="Presentation/desktop-strings.json" LogicalName="SyncShark.DesktopStrings.json" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
     <EmbeddedResource Include="../../ExplorerMenu/contract.json" LogicalName="ExplorerMenu.contract.json" />

@@ -92,7 +92,7 @@ $msix = Join-Path $publish 'SyncShark.msix'
 if ($Step -in 'ExplorerPackage','Stage','VerifyOnly') {
     Assert-SyncSharkSignatureObservation (Get-SyncSharkSignatureObservation $explorerDll) $thumb $subject $subject $spki
     Add-Type -Path (Join-Path $repo 'ExplorerMenu/SyncShark.IdentityPackage.cs')
-    $appName = (Get-Content -Raw -LiteralPath (Join-Path $repo 'apps/SyncShark.Desktop/Text/desktop-strings.json') | ConvertFrom-Json).AppName
+    $appName = (Get-Content -Raw -LiteralPath (Join-Path $repo 'core/SyncShark.Host/Presentation/desktop-strings.json') | ConvertFrom-Json).AppName
     [xml]$expectedManifest = [SyncSharkIdentityPackage]::Manifest("$version.0",$packageRole.subject,$appName)
     if ($expectedManifest.Package.Identity.Publisher -cne $packageRole.subject) { throw 'Package signer does not match the MSIX identity; signing is blocked.' }
     if ($Step -eq 'ExplorerPackage') {

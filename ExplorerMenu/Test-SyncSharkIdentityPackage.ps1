@@ -7,7 +7,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $dll = Join-Path $BuildRoot 'desktop-build/native/SyncShark.Explorer.dll'
 $logo = Join-Path (Split-Path $PSScriptRoot) 'apps/SyncShark.Desktop/Assets/SyncShark-64.png'
 $roles = (Get-Content -Raw -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'tools/SyncShark.SignerIdentity.json') | ConvertFrom-Json).roles
-$appName = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../apps/SyncShark.Desktop/Text/desktop-strings.json') | ConvertFrom-Json).AppName
+$appName = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../core/SyncShark.Host/Presentation/desktop-strings.json') | ConvertFrom-Json).AppName
 [SyncSharkIdentityPackage]::Create($Output,$logo,$dll,"$Version.0",$BuildRoot,$roles.package.subject,$appName)
 $zip=[IO.Compression.ZipFile]::OpenRead($Output)
 try {

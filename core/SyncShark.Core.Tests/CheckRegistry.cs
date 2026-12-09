@@ -56,6 +56,7 @@ internal static class CheckRegistry
         new(nameof(Act.ActorChecks.ConcurrentDownloads), Act.ActorChecks.ConcurrentDownloads),
         new(nameof(Act.RemovalChecks), Act.RemovalChecks.Run),
         new(nameof(Act.InUseChecks), Act.InUseChecks.Run),
+        new(nameof(Act.StageSweepChecks), Act.StageSweepChecks.Run),
         new(nameof(Loop.KeepDiskFullCheck), Loop.KeepDiskFullCheck.Run),
         new(nameof(Loop.PairLoopChecks), Loop.PairLoopChecks.Run),
         new(nameof(Loop.StopDuringFailedWalkCheck), Loop.StopDuringFailedWalkCheck.Run),

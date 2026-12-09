@@ -4,35 +4,6 @@ namespace SyncShark.Core.Tests.Convergence;
 
 public sealed class TreeCompare
 {
-    internal static IEnumerable<TreeEntry> Local(string root,bool inFlight=false) {
-        return Directory.Exists(root) ? Read(new DirectoryInfo(root).EnumerateFileSystemInfos()) : [];
-        IEnumerable<TreeEntry> Read(IEnumerable<FileSystemInfo> entries) {
-            foreach(var file in entries) {
-                if(inFlight && StageNames.IsStage(file.Name)) continue;
-                var name=Path.GetRelativePath(root,file.FullName).Replace(Path.DirectorySeparatorChar,'/');
-                var dir=file is DirectoryInfo;
-                TreeEntry entry;
-                FileSystemInfo[]? children=null;
-                try {
-                    var attr=File.GetAttributes(file.FullName);
-                    var access=PcUser.IsLink(file.FullName, attr) ? EntryAccess.ReparseLink : LocalFacts.IsOnlineOnlyAttributes(attr) ? EntryAccess.Placeholder : EntryAccess.Normal;
-                    if(dir && access==EntryAccess.Normal) children=((DirectoryInfo)file).GetFileSystemInfos();
-                    byte[]? bytes=dir ? null : [];
-                    if(!dir && access==EntryAccess.Normal) {
-                        using var input=File.Open(file.FullName,FileMode.Open,FileAccess.Read,FileShare.ReadWrite | FileShare.Delete);
-                        using var buffer=new MemoryStream(); input.CopyTo(buffer); bytes=buffer.ToArray();
-                    }
-                    entry=new(name,bytes,Access:access);
-                } catch(IOException ex) when(inFlight && ex is FileNotFoundException or DirectoryNotFoundException) {
-                    continue;
-                } catch(Exception ex) when(ex is UnauthorizedAccessException || ex is IOException && (ex.HResult & ushort.MaxValue) is 32 or 33) {
-                    entry=new(name,dir ? null : [],Access:EntryAccess.Unreadable);
-                }
-                yield return entry;
-                if(children!=null) foreach(var child in Read(children)) yield return child;
-            }
-        }
-    }
     internal static (List<TreeEntry> Tree,string Cursor) Remote(FakeDropbox account,string root) {
         var snapshot=account.Snapshot(root);
         List<TreeEntry> tree=[];

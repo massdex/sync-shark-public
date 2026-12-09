@@ -24,7 +24,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     private int previewCapacity;
     private (string? Pair,string Show,string Period,int Capacity,DateTime Day) shown;
     public int PreviewCapacity { get => previewCapacity; set { if(SetProperty(ref previewCapacity,value)) Reload(); } }
-    private string period=Runs.ActivityFilter.DefaultPeriod, show=Runs.ActivityFilter.DefaultShow, progress=string.Empty;
+    private string period=ActivityFilter.DefaultPeriod, show=ActivityFilter.DefaultShow, progress=string.Empty;
     private readonly long[] totals = new long[4];
     /// <summary>The selected pair's first page of notices, each row with its own actions; the Notices page holds the rest.</summary>
     public NoticesViewModel Notices { get; }
@@ -61,7 +61,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     public string? NoticeCountText => Selected?.Notices switch {
         1 => DesktopText.Get("OneOpenNotice"), > 1 and var count => DesktopText.Format("OpenNoticeCount",count), _ => null };
     /// <summary>Reports the selected pair's known configuration and notice state, not an inferred transfer outcome.</summary>
-    public string PairState => Card?.Headline ?? (State == TrayState.NeedsAttention && Selected?.Phase == "DiskFull" ? DesktopText.Get("WaitingForDiskSpace") : TrayStateMapper.StateText(State));
+    public string PairState => Card?.Headline ?? PairStateMapper.StateText(State, Selected);
     public TrayState State => Card?.Mark ?? Coarse;
     private TrayState Coarse => TrayStateMapper.Map(status,starting,Selected is {} p ? [p] : []);
     public void ApplyStatus(StatusRead value,bool isStarting,bool refreshNotices=false) { status=value; starting=isStarting; Refresh(refreshNotices); }
@@ -95,9 +95,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         else if (refreshNotices || noticesChanged) Notices.Refresh();
     }
     private void NotifySelectedFacts() { UpdateActivity(); OnPropertyChanged(nameof(NoticeCountText)); OnPropertyChanged(nameof(PairState)); OnPropertyChanged(nameof(State)); OnPropertyChanged(nameof(LastRepair)); OnPropertyChanged(nameof(PauseLabel)); TogglePause.RaiseCanExecuteChanged(); }
-    internal static DateTimeOffset? ResumeAt(object? duration) => duration switch {
-        "HalfHour" => DateTimeOffset.Now.AddMinutes(30), "Tomorrow" => new DateTimeOffset(DateTime.Today.AddDays(1)), _ => null };
-    private async Task PausePair(bool paused, object? duration=null) { if (Selected is {} p) { Output = HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.setPaused",new SetPaused(paused,p.Definition.Id,paused ? ResumeAt(duration) : null))); Refresh(); } }
+    private async Task PausePair(bool paused, object? duration=null) { if (Selected is {} p) { Output = HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.setPaused",new SetPaused(paused,p.Definition.Id,paused ? PauseChoice.ResumeAt(duration) : null))); Refresh(); } }
 
 
 
@@ -117,16 +115,16 @@ public sealed partial class HomeViewModel : ViewModelBase
 
     private async Task ReadHistory(IHostClient source,PairInfo pair,long generation)
     {
-        var rows=new SortedSet<Runs.RunLineRowViewModel>(Comparer<Runs.RunLineRowViewModel>.Create((a,b)=>Runs.RunsViewModel.Order(a.Line,b.Line))); var counts=new long[totals.Length]; bool partial=false;
+        var rows=new SortedSet<Runs.RunLineRowViewModel>(Comparer<Runs.RunLineRowViewModel>.Create((a,b)=>RunLine.Order(a.Line,b.Line))); var counts=new long[totals.Length]; bool partial=false;
         var until=DateTime.Today.AddDays(1);
-        var since=until.AddDays(-Runs.ActivityFilter.Days(Period));
-        var pairLink=Command(()=>openPair(pair.Definition.Id));
-        void Accept(IReadOnlyList<RunLine> page, Runs.ActivityHistory projection) {
+        var since=until.AddDays(-ActivityFilter.Days(Period));
+        var pairLink=Command(()=>openPair(pair.Definition.Id)); var option=new Runs.PairOption(pair.Definition.Id,pair.Definition.Name,false);
+        void Accept(IReadOnlyList<RunLine> page, ActivityHistory<Runs.RunLineRowViewModel> projection) {
             foreach(var line in page) {
                 if(line.At is not {} at) continue;
                 bool inPeriod=at.LocalDateTime >= since && at.LocalDateTime < until;
                 var item=line.Event; int kind=RunHistory.Category(item); if(inPeriod && kind>=0) counts[kind]++;
-                var row=projection.Project(line,Show,prior=>rows.Remove(prior));
+                var row=projection.Project(line,Show,(shown,run)=>new(shown,option,run),prior=>rows.Remove(prior));
                 if(row == null || !(row.Run?.InWindow(at,since,until,row.Run.Outcome==RunHistory.Running) ?? inPeriod) || PreviewCapacity==0) continue;
                 row.OpenPairCommand=pairLink;rows.Add(row.WithPathActions(pair.Definition,External));
                 if(rows.Count>PreviewCapacity) rows.Remove(rows.Max!);
@@ -142,7 +140,7 @@ public sealed partial class HomeViewModel : ViewModelBase
                 if (!reply.IsOk() || HostOutcomeText.Data<Page<RunInfo>>(reply) is not {} logs) {partial=true; break;}
                 foreach(var log in logs.Items) {
                     if(log.PreviousUtc.HasValue) continue;
-                    var projection=new Runs.ActivityHistory(new(pair.Definition.Id,pair.Definition.Name,false),log.Log==pair.CurrentLog);
+                    var projection=new ActivityHistory<Runs.RunLineRowViewModel>(log.Log==pair.CurrentLog);
                     await history.ReadHistoryAsync(source,generation,new(pair.Definition.Id,log.Log,Since:since.ToUniversalTime(),Until:until.ToUniversalTime(),RunWindow:Show!="FileChanges"), (result,page)=> {
                         partial |= !result.IsOk();
                         if(page.Count!=0) Accept(page,projection);

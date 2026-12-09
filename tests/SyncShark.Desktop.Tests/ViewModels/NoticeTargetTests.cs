@@ -9,143 +9,193 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 public class NoticeTargetTests
 {
     [Fact]
-    public async Task By_default_every_notice_is_its_own_row_with_its_actions_and_nothing_is_grouped()
+    public async Task Every_notice_is_its_own_row_with_its_actions_and_the_counts_live_in_the_filter()
     {
         var (vm,host) = await Open();
-        host.Sent.Clear(); vm.GroupBy = null; await vm.Load;
-        // One page is read and held, as for an expanded group, not the whole list.
-        Assert.Null(Assert.Single(host.Sent.OfType<ItemList>()).GroupBy);
-        Assert.Empty(vm.ActivityRows.OfType<NoticeGroup>());
-        Assert.Equal(["a/1","a/2"],Paths(vm,_ => true)); Assert.True(vm.MorePages);
-        var inUse = vm.ActivityRows.OfType<NoticeRow>().First().Target;
+        host.Sent.Clear(); vm.Refresh(); await vm.Load;
+        // The reason summary for the filter, then one page of the list, not the whole list.
+        Assert.Equal([(ItemList.ByReason,null),(null,null)],host.Sent.OfType<ItemList>().Select(q => (q.GroupBy,q.Group)));
+        Assert.Equal(["Open in another app (4)","Invalid name (1)","Appeared on this PC (1)"],vm.Choices.Reasons.Select(c => c.Label));
+        Assert.Equal(["a/1","a/2"],Paths(vm)); Assert.True(vm.MorePages);
+        var inUse = vm.ActivityRows.First().Target;
         Assert.True(vm.Retry.CanExecute(inUse)); Assert.True(vm.Exclude.CanExecute(inUse));
-        vm.Search = "2"; Assert.Equal(["a/2"],Paths(vm,_ => true)); vm.Search = "";
+        vm.Search = "2"; await vm.Load; Assert.Equal(["a/2"],Paths(vm)); vm.Search = ""; await vm.Load;
         await vm.NextPage.ExecuteAsync(null); await vm.Load;
-        Assert.Equal(["b/3","b/4"],Paths(vm,_ => true));
+        Assert.Equal(["b/3","b/4"],Paths(vm));
         await vm.NextPage.ExecuteAsync(null); await vm.Load;
-        Assert.Equal(["n","d"],Paths(vm,_ => true)); Assert.False(vm.MorePages); Assert.False(vm.NextPage.CanExecute(null));
-        // A new page starts ungrouped on its first page.
+        Assert.Equal(["n:","d"],Paths(vm)); Assert.False(vm.MorePages); Assert.False(vm.NextPage.CanExecute(null));
+        // A new page starts unfiltered on its first page.
         var fresh = new NoticesViewModel(host,new RecordingDialogService());
-        Assert.Null(fresh.GroupBy); fresh.Refresh(); await fresh.Load;
-        Assert.Equal(["a/1","a/2"],Paths(fresh,_ => true));
+        fresh.Refresh(); await fresh.Load;
+        Assert.False(fresh.FilterActive); Assert.Equal(["a/1","a/2"],Paths(fresh));
     }
 
     [Fact]
-    public async Task Groups_hold_one_page_and_group_actions_page_through_the_host()
+    public async Task A_chosen_reason_lists_its_rows_and_set_actions_walk_every_page_of_it()
     {
         var (vm,host) = await Open();
-        NoticeGroup Group(string reason) => vm.ActivityRows.OfType<NoticeGroup>().Single(g => g.Target.Item.Code == reason);
-        string[] Shown() => Paths(vm,_ => true);
-        Assert.Equal(3,vm.ActivityRows.Count); Assert.Empty(Shown());
-        Assert.Equal("4 items: In use.",Group("FailLocalInUse").Title);
+        // Unfiltered, no action is offered on every notice of this set.
+        Assert.False(vm.Retry.CanExecute(vm.Choices)); Assert.False(vm.Ignore.CanExecute(vm.Choices));
+        await Choose(vm,"Open in another app");
+        Assert.True(vm.FilterActive); Assert.Equal(["a/1","a/2"],Paths(vm));
+        Assert.Equal(("reason","FailLocalInUse"),(host.Sent.OfType<ItemList>().Last().GroupBy,host.Sent.OfType<ItemList>().Last().Group));
+        await vm.NextPage.ExecuteAsync(null); await vm.Load;
+        Assert.Equal(["b/3","b/4"],Paths(vm)); Assert.False(vm.MorePages);
 
-        vm.ToggleGroup.Execute(Group("FailLocalInUse")); await vm.Load;
-        Assert.Equal(["a/1","a/2"],Shown());
-        await vm.NextPage.ExecuteAsync(Group("FailLocalInUse")); await vm.Load;
-        Assert.Equal(["b/3","b/4"],Shown()); Assert.False(vm.NextPage.CanExecute(Group("FailLocalInUse")));
-        vm.ToggleGroup.Execute(Group("FailNameForbidden")); await vm.Load;
-        Assert.False(Group("FailLocalInUse").Expanded); Assert.Equal(["n"],Shown());
-        vm.ToggleGroup.Execute(Group("FailLocalInUse")); await vm.Load;
-        Assert.Equal(["a/1","a/2"],Shown());
-
-        // Retry all: one call per row of the group across both pages, sent with the group's reason, while one page is shown.
+        // Retry all: one call per row of the set across both pages, sent with the reason.
         host.Sent.Clear();
-        Assert.Equal("Retry all 4",Group("FailLocalInUse").RetryLabel);
-        var held = new List<int>(); host.OnGroupRead = _ => held.Add(vm.ActivityRows.OfType<NoticeRow>().Count());
-        await vm.Retry.ExecuteAsync(Group("FailLocalInUse")); await vm.Load;
-        host.OnGroupRead = null;
+        Assert.Equal("Retry all 4",vm.RetryLabel); Assert.True(vm.Retry.CanExecute(vm.Choices));
+        await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load;
         Assert.Equal(["a/1","a/2","b/3","b/4"],host.Sent.OfType<ItemPath>().Select(p => p.Path));
-        // The walk's two page reads and the closing refresh's read all happen with no other page shown.
-        Assert.Equal([0,0,0],held);
         Assert.All(host.Sent.OfType<ItemPath>(),p => Assert.Equal("FailLocalInUse",p.Notice));
-        Assert.Equal(["a/1","a/2"],Shown());
 
-        // Ticked rows only.
-        foreach (var row in vm.ActivityRows.OfType<NoticeRow>()) row.Ticked = true;
-        Assert.Equal("Retry 2 ticked items",Group("FailLocalInUse").RetryLabel);
-        host.Sent.Clear();
-        await vm.Retry.ExecuteAsync(Group("FailLocalInUse")); await vm.Load;
-        Assert.Equal(["a/1","a/2"],host.Sent.OfType<ItemPath>().Select(p => p.Path));
-        await vm.NextPage.ExecuteAsync(Group("FailLocalInUse")); await vm.Load;
-        Assert.Equal("Retry all 4",Group("FailLocalInUse").RetryLabel);
-
-        // The row Exclude, Sync again and Keep not synced commands are offered as before.
-        var file = vm.ActivityRows.OfType<NoticeRow>().First().Target;
-        Assert.True(vm.Exclude.CanExecute(file));
-        vm.ToggleGroup.Execute(Group("InfoAppearedOnPc")); await vm.Load;
-        var appeared = vm.ActivityRows.OfType<NoticeRow>().Single().Target;
+        // Unticking the chosen reason shows every notice again.
+        vm.Choices.Reasons.Single(c => c.Selected).Selected = false; await vm.Load;
+        Assert.False(vm.FilterActive); Assert.Equal(["a/1","a/2"],Paths(vm));
+        await Choose(vm,"Appeared on this PC");
+        var appeared = vm.ActivityRows.Single().Target;
         Assert.True(vm.SyncAgain.CanExecute(appeared)); Assert.True(vm.KeepNotSynced.CanExecute(appeared)); Assert.False(vm.Retry.CanExecute(appeared));
     }
 
     [Fact]
-    public async Task Ticks_stay_only_on_rows_of_the_shown_page()
+    public async Task The_characters_are_offered_when_the_chosen_names_hold_more_than_one()
     {
         var (vm,host) = await Open();
-        vm.ToggleGroup.Execute(vm.ActivityRows.OfType<NoticeGroup>().First()); await vm.Load;
-        foreach (var row in vm.ActivityRows.OfType<NoticeRow>()) row.Ticked = true;
-        var a1 = host.Inner.Items("p").Single(n => n.Item.Path == "a/1");
-        host.Inner.Items("p").Remove(a1);
+        host.Inner.Items("p").Add((new("q?","FailNameForbidden","Name.",Actions:["rename","swap","ignore"]),false));
         vm.Refresh(); await vm.Load;
-        Assert.Equal(["a/2","b/3"],Paths(vm,_ => true)); Assert.Equal(["a/2"],Paths(vm,r => r.Ticked));
-        // The row comes back on the same page: the user never ticked this notice, so it is not ticked.
-        host.Inner.Items("p").Insert(0,a1);
-        vm.Refresh(); await vm.Load;
-        Assert.Equal(["a/1","a/2"],Paths(vm,_ => true)); Assert.Equal(["a/2"],Paths(vm,r => r.Ticked));
-    }
-
-    [Fact]
-    public async Task A_group_action_on_a_collapsed_group_releases_the_open_page_and_its_pending_read()
-    {
-        var (vm,host) = await Open();
-        NoticeGroup Group(string reason) => vm.ActivityRows.OfType<NoticeGroup>().Single(g => g.Target.Item.Code == reason);
-        vm.ToggleGroup.Execute(Group("FailLocalInUse")); await vm.Load;
-        host.Reads.Clear(); host.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        var next = vm.NextPage.ExecuteAsync(Group("FailLocalInUse"));
-        var held = new List<int>(); host.OnGroupRead = q => { if (q.Group == "FailNameForbidden") held.Add(vm.ActivityRows.OfType<NoticeRow>().Count()); };
-        var bulk = vm.Ignore.ExecuteAsync(Group("FailNameForbidden"));
-        host.Hold.SetResult(); await Task.WhenAll(next,bulk); await vm.Load;
-        host.OnGroupRead = null;
-        // The walk read B's page with no other page shown; A's pending Next page was cancelled, and the refresh shows A's page again.
-        Assert.Equal([0],held);
-        Assert.Contains(host.Reads,t => t.IsCancellationRequested);
-        Assert.Equal(["a/1","a/2"],Paths(vm,_ => true));
+        Assert.False(vm.Choices.HasCharacters);
+        await Choose(vm,"Invalid name");
+        Assert.True(vm.Choices.HasCharacters);
+        Assert.Equal(["n:","q?"],Paths(vm));
+        vm.Choices.Characters.Single(c => c.Label.StartsWith("\u201C?\u201D",StringComparison.Ordinal)).Selected = true; await vm.Load;
+        Assert.Equal(["q?"],Paths(vm));
+        Assert.Equal(("character","?"),(host.Sent.OfType<ItemList>().Last().GroupBy,host.Sent.OfType<ItemList>().Last().Group));
     }
 
     [Fact]
     public async Task A_newer_search_cancels_the_read_it_replaces()
     {
         var (vm,host) = await Open();
-        vm.ToggleGroup.Execute(vm.ActivityRows.OfType<NoticeGroup>().First()); await vm.Load;
+        await Choose(vm,"Open in another app");
         host.Reads.Clear(); host.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
         vm.Search = "a"; var first = vm.Load;
         vm.Search = "b"; var second = vm.Load;
         host.Hold.SetResult(); await Task.WhenAll(first,second);
-        Assert.Equal(2,host.Reads.Count); Assert.Single(host.Reads,t => t.IsCancellationRequested);
-        Assert.Equal(["b/3","b/4"],Paths(vm,_ => true)); Assert.Null(vm.ReadError);
+        // The replaced read is cancelled before or while it is sent; only the newer one is answered.
+        Assert.Single(host.Reads,t => !t.IsCancellationRequested);
+        Assert.Equal(["b/3","b/4"],Paths(vm)); Assert.Null(vm.ReadError);
     }
 
     [Fact]
     public async Task A_page_read_after_a_failed_one_clears_the_failure()
     {
         var (vm,host) = await Open();
-        var group = vm.ActivityRows.OfType<NoticeGroup>().First();
-        vm.ToggleGroup.Execute(group); await vm.Load;
-        host.Fail = true; await vm.NextPage.ExecuteAsync(group); await vm.Load;
-        Assert.NotNull(vm.ReadError); Assert.Equal(["a/1","a/2"],Paths(vm,_ => true));
-        host.Fail = false; await vm.NextPage.ExecuteAsync(group); await vm.Load;
-        Assert.Equal(["b/3","b/4"],Paths(vm,_ => true)); Assert.Null(vm.ReadError);
+        await Choose(vm,"Open in another app");
+        host.Fail = true; await vm.NextPage.ExecuteAsync(null); await vm.Load;
+        Assert.NotNull(vm.ReadError); Assert.Equal(["a/1","a/2"],Paths(vm));
+        host.Fail = false; await vm.NextPage.ExecuteAsync(null); await vm.Load;
+        Assert.Equal(["b/3","b/4"],Paths(vm)); Assert.Null(vm.ReadError);
     }
 
-    // Four rows of one reason (two pages), one ignore-only row and one appeared row; the summary is read.
     [Fact]
-    public async Task A_grouping_change_during_a_whole_group_action_does_not_change_the_group_it_walks()
+    public async Task A_filter_change_during_a_set_action_does_not_change_the_set_it_walks()
     {
         var (vm,host) = await Open();
-        var group = vm.ActivityRows.OfType<NoticeGroup>().Single(g => g.Target.Item.Code == "FailLocalInUse");
-        var walked = new List<string?>(); host.OnGroupRead = q => { walked.Add(q.GroupBy); vm.GroupBy = null; };
-        await vm.Retry.ExecuteAsync(group); host.OnGroupRead = null;
-        Assert.Equal([ItemList.ByReason,ItemList.ByReason],walked);
+        await Choose(vm,"Open in another app");
+        var walked = new List<string?>(); host.OnGroupRead = q => { walked.Add(q.Group); vm.Choices.Clear(); };
+        await vm.Retry.ExecuteAsync(vm.Choices); host.OnGroupRead = null;
+        Assert.Equal(["FailLocalInUse","FailLocalInUse"],walked.Take(2));
         Assert.Equal(["a/1","a/2","b/3","b/4"],host.Sent.OfType<ItemPath>().Select(p => p.Path));
+    }
+
+    [Fact]
+    public async Task Search_narrows_the_counts_and_every_set_action_like_the_list()
+    {
+        var (vm,host) = await Open();
+        // A reason and a search: the list, the count and Retry all keep to the matching rows of the reason.
+        await Choose(vm,"Open in another app");
+        vm.Search = "b"; await vm.Load;
+        Assert.Equal(["b/3","b/4"],Paths(vm)); Assert.Equal("Retry all 2",vm.RetryLabel);
+        host.Sent.Clear();
+        await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load;
+        Assert.Equal(["b/3","b/4"],host.Sent.OfType<ItemPath>().Select(p => p.Path));
+        Assert.All(host.Sent.OfType<ItemList>(),q => Assert.Equal("b",q.Search));
+
+        // No reason: a search that leaves out the rows without Retry offers it; Ignore all walks both pages of matching rows while it hides them.
+        vm.Choices.Reasons.Single(c => c.Selected).Selected = false; await vm.Load;
+        vm.Search = "/"; await vm.Load;
+        Assert.Equal(["a/1","a/2"],Paths(vm)); Assert.True(vm.MorePages);
+        Assert.Equal(["Open in another app (4)"],vm.Choices.Reasons.Select(c => c.Label));
+        Assert.True(vm.Retry.CanExecute(vm.Choices)); Assert.Equal("Ignore all 4",vm.IgnoreLabel);
+        host.Sent.Clear();
+        await vm.Ignore.ExecuteAsync(vm.Choices); await vm.Load;
+        Assert.Equal(["a/1","a/2","b/3","b/4"],host.Sent.OfType<SetIgnored>().Select(p => p.Path));
+        Assert.All(host.Sent.OfType<ItemList>(),q => Assert.Equal("/",q.Search));
+        Assert.All(host.Inner.Items("p").Where(n => n.Item.Path is "n:" or "d"),n => Assert.False(n.Hidden));
+    }
+
+    [Fact]
+    public async Task A_search_with_no_match_keeps_the_chosen_reason_for_the_search_after_it()
+    {
+        var (vm,_) = await Open();
+        await Choose(vm,"Open in another app");
+        // Typing through a string no row matches: the reason stays chosen with no rows, count 0 and no set action.
+        vm.Search = "bz"; await vm.Load;
+        Assert.Empty(vm.ActivityRows); Assert.True(vm.FilterActive);
+        Assert.Equal("Open in another app (0)",vm.Choices.Reasons.Single(c => c.Selected).Label);
+        Assert.False(vm.Retry.CanExecute(vm.Choices)); Assert.False(vm.Ignore.CanExecute(vm.Choices)); Assert.False(vm.Exclude.CanExecute(vm.Choices));
+        vm.Search = "b"; await vm.Load;
+        Assert.Equal(["b/3","b/4"],Paths(vm)); Assert.Equal("Retry all 2",vm.RetryLabel); Assert.True(vm.Retry.CanExecute(vm.Choices));
+        // Still clearable: unticking it shows every match of the search.
+        vm.Choices.Reasons.Single(c => c.Selected).Selected = false; await vm.Load;
+        Assert.DoesNotContain(vm.Choices.Reasons,c => c.Selected);
+    }
+
+    [Fact]
+    public async Task A_search_matching_only_other_reasons_or_characters_shows_no_rows_and_no_set_action()
+    {
+        var (vm,host) = await Open();
+        await Choose(vm,"Open in another app");
+        vm.Search = "d"; await vm.Load;
+        Assert.Empty(vm.ActivityRows); Assert.Equal("Open in another app (0)",vm.Choices.Reasons.Single(c => c.Selected).Label);
+        foreach (var action in new[] { vm.Retry, vm.Ignore, vm.Exclude, vm.SyncAgain, vm.KeepNotSynced, vm.KeepDropboxOnly, vm.Rename, vm.Swap })
+            Assert.False(action.CanExecute(vm.Choices));
+
+        vm.Search = ""; await vm.Load; vm.Choices.Reasons.Single(c => c.Selected).Selected = false; await vm.Load;
+        host.Inner.Items("p").Add((new("q?","FailNameForbidden","Name.",Actions:["rename","swap","ignore"]),false));
+        await Choose(vm,"Invalid name");
+        vm.Choices.Characters.Single(c => c.Label.StartsWith("\u201C:\u201D",StringComparison.Ordinal)).Selected = true; await vm.Load;
+        vm.Search = "q"; await vm.Load;
+        Assert.Empty(vm.ActivityRows);
+        Assert.StartsWith("\u201C:\u201D",vm.Choices.Characters.Single(c => c.Selected).Label,StringComparison.Ordinal);
+        Assert.False(vm.Swap.CanExecute(vm.Choices)); Assert.False(vm.Rename.CanExecute(vm.Choices)); Assert.False(vm.Ignore.CanExecute(vm.Choices));
+    }
+
+    [Fact]
+    public async Task A_set_action_waits_for_the_summary_of_the_current_filter()
+    {
+        var (vm,host) = await Open();
+        await Choose(vm,"Open in another app");
+        Assert.True(vm.Retry.CanExecute(vm.Choices));
+        host.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.Search = "b";
+        Assert.False(vm.Retry.CanExecute(vm.Choices));
+        host.Hold.SetResult(); host.Hold = null; await vm.Load;
+        Assert.True(vm.Retry.CanExecute(vm.Choices));
+        host.Fail = true; vm.Search = "a"; await vm.Load;
+        Assert.NotNull(vm.ReadError); Assert.False(vm.Retry.CanExecute(vm.Choices));
+    }
+
+    [Fact]
+    public async Task The_pair_notice_is_listed_once_on_the_unfiltered_first_page()
+    {
+        var (vm,host) = await Open();
+        host.Inner.Items("p").Insert(0,(new ItemInfo(null,"PairPaused","Paused."),false));
+        vm.Refresh(); await vm.Load;
+        Assert.Null(vm.ActivityRows[0].Target.Item.Path); Assert.Equal(["a/1"],Paths(vm).Skip(1));
+        Assert.DoesNotContain(vm.Choices.Reasons,c => c.Label.StartsWith("Paused",StringComparison.Ordinal));
+        vm.Search = "a"; await vm.Load;
+        Assert.DoesNotContain(vm.ActivityRows,r => r.Target.Item.Path == null);
     }
 
     private static async Task<(NoticesViewModel Vm,PagedHost Host)> Open()
@@ -153,14 +203,15 @@ public class NoticeTargetTests
         var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);
         foreach (var name in new[] { "a/1", "a/2", "b/3", "b/4" })
             inner.Items("p").Add((new(name,"FailLocalInUse","In use.",Actions:["retry","exclude","ignore"]),false));
-        inner.Items("p").Add((new("n","FailNameForbidden","Name.",Actions:["ignore"]),false));
+        inner.Items("p").Add((new("n:","FailNameForbidden","Name.",Actions:["ignore"]),false));
         inner.Items("p").Add((new("d","InfoAppearedOnPc","Appeared.",Actions:["syncAgain","keepNotSynced"]),false));
         var host = new PagedHost(inner);
         var vm = new NoticesViewModel(host,new RecordingDialogService());
-        vm.GroupBy = ItemList.ByReason; await vm.Load;
+        vm.Refresh(); await vm.Load;
         return (vm,host);
     }
-    private static string[] Paths(NoticesViewModel vm,Func<NoticeRow,bool> which) => [.. vm.ActivityRows.OfType<NoticeRow>().Where(which).Select(r => r.Target.Item.Path!)];
+    private static string[] Paths(NoticesViewModel vm) => [.. vm.ActivityRows.Select(r => r.Target.Item.Path!)];
+    private static async Task Choose(NoticesViewModel vm,string label) { vm.Choices.Reasons.Single(c => c.Label.StartsWith(label,StringComparison.Ordinal)).Selected = true; await vm.Load; }
 
     // Two rows per group page and per ungrouped page, so one group or the list spans pages; records every request and can hold, fail or watch group page reads.
     private sealed class PagedHost(ReleasedCommandHost inner) : IStructuredHost

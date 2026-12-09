@@ -39,18 +39,20 @@ internal static class NoticeGroupChecks
         Check.Require(Paths(await List(new { pair = a.Id, view = "notices", groupBy = "reason", group = nameof(TextKey.FailLocalInUse), after = PathNames.Key("a/1") })) is ["a/2", "b/3"], "A group page did not start after its key");
         Check.Require(Paths(await List(new { pair = a.Id, view = "notices", groupBy = "reason", group = nameof(TextKey.FailLocalInUse), search = "b" })) is ["b/3"], "Search did not filter the group by path");
         Check.Require(Paths(await List(new { pair = a.Id, view = "notices" })) is ["a/1", "a/2", "b/3", "n"], "The flat listing changed");
+        Check.Require(Paths(await List(new { pair = a.Id, view = "notices", search = "b" })) is ["b/3"], "Search did not filter the flat listing by path");
+        Check.Require(Paths(await List(new { pair = a.Id, view = "ignored", search = "c" })) is ["c/5"], "Search did not filter the Ignored listing by path");
         // Unset optional fields are left out of the frame: an older host rejects unknown fields, and flat rows stay as they were.
         foreach (var unset in new object[] { new ItemList(a.Id, ItemList.Notices), new ItemPath(a.Id, "a/1"), new SetIgnored(a.Id, "a/1", true), new ItemInfo("a/1") })
             Check.Require(JsonSerializer.SerializeToElement(unset, ApiWire.Json).EnumerateObject().All(p => p.Name is not ("groupBy" or "group" or "search" or "notice" or "count")),
                 "An unset optional field was sent: " + JsonSerializer.Serialize(unset, ApiWire.Json));
         foreach (var bad in new object[] { new { pair = a.Id, view = "notices", groupBy = "folder" }, new { pair = a.Id, view = "notices", group = "x" },
-            new { pair = a.Id, view = "notices", search = "x" }, new { pair = a.Id, view = "folderKept", path = "x", groupBy = "reason" } })
+            new { pair = a.Id, view = "folderKept", path = "x", search = "x" }, new { pair = a.Id, view = "folderKept", path = "x", groupBy = "reason" } })
             Check.Require((await Call("item.list", bad)).Status == ApiResult.Invalid, "An unknown or partial grouping was accepted");
 
         // Case 3: actions come from the host table on rows and group rows alike.
-        Check.Require(groups[0].Actions is ["retry", "exclude", "ignore"] && groups[1].Actions is ["rename", "keepDropboxOnly", "ignore"], "Group rows did not carry their reason's actions");
+        Check.Require(groups[0].Actions is ["retry", "exclude", "ignore"] && groups[1].Actions is ["rename", "swap", "keepDropboxOnly", "ignore"], "Group rows did not carry their reason's actions");
         var rows = await List(new { pair = a.Id, view = "notices" });
-        Check.Require(rows.Single(r => r.Path == "n").Actions is ["rename", "keepDropboxOnly", "ignore"] && rows.Single(r => r.Path == "a/1").Actions is ["retry", "exclude", "ignore"], "Rows did not carry their reason's actions");
+        Check.Require(rows.Single(r => r.Path == "n").Actions is ["rename", "swap", "keepDropboxOnly", "ignore"] && rows.Single(r => r.Path == "a/1").Actions is ["retry", "exclude", "ignore"], "Rows did not carry their reason's actions");
         Check.Require((await List(new { pair = a.Id, view = "ignored" })).Single().Actions is ["restore"], "An ignored row did not offer Restore only");
 
         var b = await f.AddPaused("B");
@@ -67,8 +69,10 @@ internal static class NoticeGroupChecks
             "A derived reason did not list its Save actions or was not counted");
         await db.Pairs.SetPairErrorAsync(b.Id, nameof(TextKey.FailRootUnbound), default);
         bGroups = await List(new { pair = b.Id, view = "notices", groupBy = "reason" });
-        Check.Require(bGroups[0] is { Path: null, Count: null, Actions: [] } && bGroups.Skip(1).All(g => g.Count != null && g.Actions!.Length != 0),
-            "The pair row listed actions or its group rows lost theirs");
+        var flat = await List(new { pair = b.Id, view = "notices" });
+        // The pair notice is listed once, first in the flat list; the reason summaries count only item rows.
+        Check.Require(flat[0] is { Path: null, Count: null, Actions: [] } && flat.Skip(1).All(r => r.Path != null) && bGroups.All(g => g.Count != null && g.Actions!.Length != 0),
+            "The pair row listed actions, was not listed once first, or reached the summaries");
         await db.Pairs.SetPairErrorAsync(b.Id, null, default);
 
         // Case 5: Notice acts on the stored path only while the row still holds that reason and visibility.
