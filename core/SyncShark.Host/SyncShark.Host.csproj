@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>SyncShark.Core.Host</PackageId>
+    <TargetFrameworks>net10.0-windows;net10.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RuntimeIdentifiers Condition="'$(TargetFramework)' == 'net10.0-windows'">win-x64</RuntimeIdentifiers>
+    <AssemblyName>Sync Shark</AssemblyName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <ApplicationIcon>Assets/SyncShark.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <OutputType>WinExe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SyncShark.Core/SyncShark.Core.csproj" />
+    <ProjectReference Include="../SyncShark.Dropbox/SyncShark.Dropbox.csproj" />
+    <Using Include="SyncShark.Core.Contracts" />
+    <!-- The case exporter records the folder-state planner's real decisions. -->
+    <InternalsVisibleTo Include="SyncShark.Cases.Tests" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <EmbeddedResource Include="../../ExplorerMenu/contract.json" LogicalName="ExplorerMenu.contract.json" />
+    <EmbeddedResource Include="../../tools/SyncShark.SignerIdentity.json" LogicalName="SyncShark.SignerIdentity.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../SyncShark.Cli/Shared/**/*.cs" LinkBase="Shared" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <Compile Remove="HostServer.cs;Program.cs;ExplorerIntegration.cs;../SyncShark.Cli/Shared/PeerIdentity.cs;../SyncShark.Cli/Shared/PipeName.cs" />
+  </ItemGroup>
+</Project>
