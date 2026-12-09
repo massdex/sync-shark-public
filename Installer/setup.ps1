@@ -1,0 +1,318 @@
+param([string]$Payload, [switch]$FunctionsOnly)
+$ErrorActionPreference = 'Stop'
+$script:SetupHost = '@HOST@'
+$script:SetupCli = '@CLI@'
+$script:SetupLockFile = '@SETUPLOCK@'
+$script:SetupLayout = '@LAYOUT@'
+$script:SetupUninstall = '@UNINSTALL@'
+$script:SetupStatus = '@STATUS@'
+$script:SetupHostStart = '@HOSTSTART@'
+$script:SetupHostAbsent = '@HOSTABSENT@'
+if (-not ('SetupFileSystem' -as [type])) {
+    Add-Type -Path @((Join-Path $PSScriptRoot 'SetupFileSystem.cs'), (Join-Path $PSScriptRoot 'SetupMessages.cs')) -ReferencedAssemblies ([System.Xml.XmlDocument].Assembly.Location)
+}
+[Massdex.SyncShark.SetupMessages]::Load((Join-Path $PSScriptRoot 'setup-strings.xml'))
+
+function Open-SetupDirectories([string]$Path, [switch]$Create) {
+    $held = [SetupFileSystem]::OpenAncestry($Path, [bool]$Create)
+    $held.Reverse()
+    return ,$held
+}
+
+function Get-SetupVersion([string]$Executable) {
+    $parents = Open-SetupDirectories ([IO.Path]::GetDirectoryName($Executable))
+    $file = $null
+    try {
+        $file = [SetupFileSystem]::OpenFile($Executable)
+        $value = [Diagnostics.FileVersionInfo]::GetVersionInfo($Executable).ProductVersion
+        if ($value -cnotmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(\+[a-fA-F0-9]{40})?$') {
+            throw ([Massdex.SyncShark.SetupMessages]::Text('version.invalid', [object[]]@($Executable)))
+        }
+        return [version]($value.Split('+')[0])
+    } finally {
+        if ($file) { $file.Dispose() }
+        foreach ($item in $parents) { $item.Dispose() }
+    }
+}
+
+function Assert-SetupUpgrade([version]$Candidate, [string]$PreviousTarget) {
+    $hostPath = Join-Path $PreviousTarget $script:SetupHost
+    if (-not [SetupFileSystem]::Exists($hostPath)) { $hostPath = Join-Path $PreviousTarget 'SyncShark.exe' }
+    if ($Candidate -le (Get-SetupVersion $hostPath)) {
+        throw ([Massdex.SyncShark.SetupMessages]::Text('version.upgrade', [object[]]@()))
+    }
+}
+
+function Get-SetupTree([string]$Root) {
+    $result = [Collections.Generic.List[object]]::new()
+    $pending = [Collections.Generic.Queue[string]]::new()
+    $pending.Enqueue($Root)
+    $directories = [Collections.Generic.List[IDisposable]]::new()
+    try {
+        while ($pending.Count) {
+            $directory = $pending.Dequeue()
+            $held = [SetupFileSystem]::OpenDirectory($directory)
+            $directories.Add($held)
+            $result.Add([pscustomobject]@{ Path = $directory.Substring($Root.Length); Directory = $true; Identity = $held.Identity; Hash = $null })
+            foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($directory)) {
+                if ([IO.File]::GetAttributes($entry) -band [IO.FileAttributes]::Directory) { $pending.Enqueue($entry); continue }
+                $file = [SetupFileSystem]::OpenFile($entry)
+                try { $result.Add([pscustomobject]@{ Path = $entry.Substring($Root.Length); Directory = $false; Identity = $file.Identity; Hash = $file.Hash() }) }
+                finally { $file.Dispose() }
+            }
+        }
+        return ,$result.ToArray()
+    } finally { foreach ($held in $directories) { $held.Dispose() } }
+}
+
+function Open-SetupTree([string]$Root, $Manifest) {
+    $held = [Collections.Generic.List[object]]::new()
+    try {
+        $known = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($entry in $Manifest) {
+            if (-not $known.Add($Root + $entry.Path)) { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.duplicate', [object[]]@())) }
+            if ($entry.Path -and ($entry.Path -notmatch '^\\' -or $entry.Path -match '(^|[\\/])\.\.([\\/]|$)')) { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.invalid', [object[]]@())) }
+            $path = $Root + $entry.Path
+            if (-not ([SetupFileSystem]::Exists($path))) {
+                throw ([Massdex.SyncShark.SetupMessages]::Text('payload.missing', [object[]]@($path)))
+            }
+            $item = if ($entry.Directory) {
+                [SetupFileSystem]::OpenDirectory($path)
+            } else {
+                [SetupFileSystem]::OpenFile($path)
+            }
+            $held.Add($item)
+            if ($item.Identity -cne $entry.Identity -or (-not $entry.Directory -and $item.Hash() -cne $entry.Hash)) {
+                throw ([Massdex.SyncShark.SetupMessages]::Text('recovery.changed', [object[]]@($path)))
+            }
+        }
+        # The held objects cannot be replaced or rewritten; newly added children are never deleted.
+        foreach ($entry in $Manifest) {
+            if (-not $entry.Directory -or -not ([SetupFileSystem]::Exists($Root + $entry.Path))) { continue }
+            foreach ($actual in [IO.Directory]::EnumerateFileSystemEntries($Root + $entry.Path)) {
+                if (-not $known.Contains($actual)) { throw ([Massdex.SyncShark.SetupMessages]::Text('recovery.foreign', [object[]]@($actual))) }
+            }
+        }
+        return ,$held
+    } catch { foreach ($item in $held) { $item.Dispose() }; throw }
+}
+
+# Earlier unproved preparations belong to nobody we can identify. Never enumerate them for cleanup.
+function Clear-SetupPreparation([string]$Root) {
+    [IO.Directory]::CreateDirectory((Join-Path $Root '.staging')) | Out-Null
+}
+
+# Best effort after publication: delete only listed members whose hashes still match; anything unlisted, changed or
+# unremovable stays in the folder with a warning. The retired predecessor is listed by its built uninstaller; a
+# same-version retry's unused stage passes the inventory already checked against the signed archive as $Inventory.
+function Remove-SetupPredecessor([string]$Folder, $Inventory) {
+    $held = [Collections.Generic.List[object]]::new(); $files = [Collections.Generic.List[object]]::new()
+    $dirs = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $members = @(); $unproved = $false; $source = $null
+        $record = Join-Path $Folder $script:SetupUninstall
+        if ($Inventory) { $members = @($Inventory | Where-Object { -not $_.Directory } | ForEach-Object { [pscustomobject]@{ Path = $_.Path.TrimStart(''); Hash = $_.Hash } }) }
+        elseif ([SetupFileSystem]::Exists($record)) {
+            # Hold the record against writers while its bytes are read.
+            $reader = [SetupFileSystem]::OpenFile($record)
+            try {
+                $bytes = [IO.File]::ReadAllBytes($record)
+                if ($reader.Hash() -cne [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')) {
+                    throw ([Massdex.SyncShark.SetupMessages]::Text('recovery.changed',[object[]]@($record)))
+                }
+            } finally { $reader.Dispose() }
+            $ast = [Management.Automation.Language.Parser]::ParseInput([Text.Encoding]::UTF8.GetString($bytes),[ref]$null,[ref]$null)
+            $assignment = $ast.Find({ param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and "$($node.Left)" -ceq '$script:PackageMembers' }, $false)
+            if ($assignment.Right.Expression -is [Management.Automation.Language.StringConstantExpressionAst]) {
+                $listed = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($assignment.Right.Expression.Value)))
+                $members = @($listed)
+            }
+        }
+        # The uninstaller holds no hash for itself; it goes only when every member it lists was proven and removed.
+        foreach ($member in @($members) + @($(if ($members.Count -and -not $Inventory) { [pscustomobject]@{ Path = $script:SetupUninstall; Hash = $null } }))) {
+            $path = [IO.Path]::GetFullPath((Join-Path $Folder $member.Path))
+            if (-not $path.StartsWith(($Folder + [IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)) { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.invalid',[object[]]@())) }
+            # A listed file that is gone is not proven removed by setup, so the uninstaller is kept.
+            if (-not [SetupFileSystem]::Exists($path)) { $unproved = $true; continue }
+            for ($dir = [IO.Path]::GetDirectoryName($path); -not $dirs.ContainsKey($dir); $dir = [IO.Path]::GetDirectoryName($dir)) {
+                $handle = [SetupFileSystem]::OpenMutableDirectory($dir); $held.Add($handle); $dirs.Add($dir,$handle)
+                if ($dir -ieq $Folder) { break }
+            }
+            $file = [SetupFileSystem]::OpenMutableFile($path); $held.Add($file)
+            if ($null -eq $member.Hash) { $source = $file }
+            elseif ($file.Hash() -ceq $member.Hash) { $files.Add($file) } else { $unproved = $true }
+        }
+        foreach ($file in $files) { $file.Delete() }
+        if ($source -and -not $unproved -and $source.Hash() -ceq [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')) { $source.Delete() }
+        foreach ($dir in @($dirs.Keys | Sort-Object Length -Descending)) {
+            # Foreign contents keep the directory. Deletion itself is handle-bound and non-recursive.
+            try { $dirs[$dir].Delete() } catch {
+                $errorCause = $_.Exception.GetBaseException()
+                if ($errorCause -isnot [ComponentModel.Win32Exception] -or $errorCause.NativeErrorCode -ne 145) { throw }
+            }
+        }
+    } catch { Write-Warning $_.Exception.Message }
+    finally { foreach ($item in $held) { $item.Dispose() }; $sha.Dispose() }
+    # Warning only: an unreadable residue never blocks registration or restart.
+    $kept = try { [SetupFileSystem]::Exists($Folder) } catch { $true }
+    if ($kept) { Write-Warning ([Massdex.SyncShark.SetupMessages]::Text('preparation.retained',[object[]]@($Folder))) }
+}
+
+# Compare the observed, no-follow tree to the signed setup's layout and archive bytes, never to itself.
+function Assert-SetupPayload($Tree, [string]$Archive) {
+    $files = [string[]](ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($script:SetupLayout))))
+    $expected = [Collections.Generic.HashSet[string]]::new($files,[StringComparer]::Ordinal)
+    $directories = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    [void]$directories.Add('')
+    foreach ($name in $files) {
+        for ($parent=[IO.Path]::GetDirectoryName($name); $parent; $parent=[IO.Path]::GetDirectoryName($parent)) { [void]$directories.Add($parent.Replace('\','/')) }
+    }
+    $observed = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($item in $Tree) {
+        $name = $item.Path.TrimStart('\').Replace('\','/')
+        if ($item.Directory) { if ($directories.Remove($name)) { continue } }
+        elseif ($expected.Remove($name)) { $observed.Add($name,$item.Hash); continue }
+        throw ([Massdex.SyncShark.SetupMessages]::Text('recovery.foreign',[object[]]@($name)))
+    }
+    if ($expected.Count) { throw ([Massdex.SyncShark.SetupMessages]::Text('payload.missing',[object[]]@(($expected -join ', ')))) }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip=[IO.Compression.ZipFile]::OpenRead($Archive); $sha=[Security.Cryptography.SHA256]::Create()
+    try {
+        foreach ($entry in $zip.Entries) {
+            if (-not $entry.Name) { continue }
+            $name=$entry.FullName.Replace('\','/'); $inputStream=$entry.Open()
+            try { $hash=[BitConverter]::ToString($sha.ComputeHash($inputStream)).Replace('-','') } finally { $inputStream.Dispose() }
+            if (-not $observed.ContainsKey($name) -or $hash -cne $observed[$name]) { throw ([Massdex.SyncShark.SetupMessages]::Text('recovery.changed',[object[]]@($name))) }
+            [void]$observed.Remove($name)
+        }
+        if ($observed.Count) { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.invalid',[object[]]@())) }
+    } finally { $sha.Dispose(); $zip.Dispose() }
+}
+
+function Invoke-SetupInstall([string]$Archive, [string]$Root, [scriptblock]$Register, [scriptblock]$Stop) {
+    $Root = [IO.Path]::GetFullPath($Root)
+    $parents = Open-SetupDirectories $Root -Create
+    $restart = $claim = $legacy = $legacyRoot = $legacyClaim = $stageHandle = $published = $retired = $null
+    try {
+        $claim = [SetupFileSystem]::OpenSetupClaim((Join-Path $Root $script:SetupLockFile))
+        Clear-SetupPreparation $Root
+        $parents.Insert(0,[SetupFileSystem]::OpenDirectory((Join-Path $Root '.staging')))
+        $stage = Join-Path $Root ('.staging/' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+        $stageHandle = [SetupFileSystem]::OpenDirectory($stage)
+        Expand-Archive -LiteralPath $Archive -DestinationPath $stage
+        $version = Get-SetupVersion (Join-Path $stage $script:SetupHost)
+        $expected = Get-SetupTree $stage
+        Assert-SetupPayload $expected $Archive
+        $destination = Join-Path $Root 'app'
+        $legacyPath = Join-Path $Root 'active'
+        $versions = Join-Path $Root 'versions'
+        $legacyTarget = $previousTarget = $null
+        $obsolete = @()
+        if ([SetupFileSystem]::Exists($legacyPath)) {
+            $legacyRoot = [SetupFileSystem]::OpenDirectory($versions)
+            $legacyClaim = [SetupFileSystem]::OpenSetupClaim((Join-Path $versions $script:SetupLockFile))
+            $legacy = [SetupFileSystem]::OpenJunction($legacyPath)
+            $legacyTarget = $legacy.JunctionTarget(); $previousTarget = $legacyTarget
+            if ([IO.Path]::GetDirectoryName($previousTarget) -ine $versions -or [IO.Path]::GetFileName($previousTarget) -notmatch '^\d+\.\d+\.\d+$') { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.invalid',[object[]]@())) }
+            $obsolete = @(Get-ChildItem -LiteralPath $versions -Force -Directory | Where-Object Name -match '^\d+\.\d+\.\d+$')
+        }
+        $fixed = [SetupFileSystem]::Exists($destination)
+        if ($fixed) {
+            $installedVersion = Get-SetupVersion (Join-Path $destination $script:SetupHost)
+            if ($installedVersion -eq $version) {
+                $observed = Get-SetupTree $destination
+                Assert-SetupPayload $observed $Archive
+                $published = Open-SetupTree $destination $observed
+            } else {
+                $previousTarget = $destination
+                $obsolete += Get-Item -LiteralPath $destination
+            }
+        }
+        if ($previousTarget) { Assert-SetupUpgrade $version $previousTarget }
+        $restartPath = Join-Path $Root 'setup.restart'
+        # Setup creates its restart intent empty and never writes it; any other file at that name is not setup's.
+        $foreignRestart = $false
+        if ([SetupFileSystem]::Exists($restartPath)) {
+            $restart = [SetupFileSystem]::OpenClaim($restartPath)
+            if (-not $restart.IsEmpty()) { $restart.Dispose(); $restart = $null; $foreignRestart = $true }
+        }
+        if ($previousTarget -and $Stop) {
+            $verified = Open-SetupTree $stage $expected
+            try {
+                $cli = Join-Path $stage $script:SetupCli
+                & $cli ($script:SetupStatus.Split(' ')) | Out-Null
+                if ($LASTEXITCODE -notin 0,[int]$script:SetupHostAbsent) { throw ([Massdex.SyncShark.SetupMessages]::Text('host.status',[object[]]@($LASTEXITCODE))) }
+                if ($LASTEXITCODE -eq 0 -and -not $restart) {
+                    # Without a durable intent a failed registration would leave the host stopped for good.
+                    if ($foreignRestart) { throw ([Massdex.SyncShark.SetupMessages]::Text('host.marker',[object[]]@($restartPath))) }
+                    $restart = [SetupFileSystem]::OpenClaim($restartPath)
+                }
+                $null = & $Stop $stage $obsolete
+            } finally { foreach ($item in $verified) { $item.Dispose() } }
+        }
+        if (-not $published) {
+            if ($fixed) {
+                $retired = [SetupFileSystem]::OpenMutableDirectory($destination)
+                $retired.Rename($stage + '.retired')
+            }
+            $stageHandle.Dispose(); $stageHandle = [SetupFileSystem]::OpenMutableDirectory($stage)
+            if ($stageHandle.Identity -cne $expected[0].Identity) { throw ([Massdex.SyncShark.SetupMessages]::Text('recovery.changed',[object[]]@($stage))) }
+            $stageHandle.Rename($destination); $stageHandle.Dispose(); $stageHandle = $null
+            $published = Open-SetupTree $destination $expected
+        }
+        if ($retired) { $retired.Dispose(); Remove-SetupPredecessor $retired.Path }
+        if ($stageHandle) { $unused = $stageHandle.Path; $stageHandle.Dispose(); $stageHandle = $null; Remove-SetupPredecessor $unused $expected }
+        if ($Register) { & $Register $version $legacyTarget }
+        if ($restart) {
+            & (Join-Path $destination $script:SetupCli) ($script:SetupHostStart.Split(' ')) | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw ([Massdex.SyncShark.SetupMessages]::Text('host.restart',[object[]]@($version,$LASTEXITCODE))) }
+            if ($restart.IsEmpty()) { $restart.Delete() }
+        }
+        if ($legacy) {
+            $legacy.Delete(); $legacyClaim.Delete()
+            foreach ($folder in $obsolete) { if ($folder.FullName -ine $destination) { [IO.Directory]::Delete($folder.FullName,$true) } }
+            $legacyRoot.Dispose()
+            $oldStage = Join-Path $versions '.staging'
+            if ([IO.Directory]::Exists($oldStage) -and -not @(Get-ChildItem -LiteralPath $oldStage -Force).Count) { [IO.Directory]::Delete($oldStage) }
+            if (@(Get-ChildItem -LiteralPath $versions -Force).Count) {
+                $leftovers = $stage + '.legacy'
+                [IO.Directory]::Move($versions,$leftovers)
+                Write-Warning ([Massdex.SyncShark.SetupMessages]::Text('preparation.retained',[object[]]@($leftovers)))
+            } else { [IO.Directory]::Delete($versions) }
+        }
+        return $version
+    } finally {
+        foreach ($item in $published) { $item.Dispose() }
+        foreach ($item in @($restart,$retired,$legacy,$legacyClaim,$legacyRoot,$stageHandle,$claim) + $parents.ToArray()) { if ($item) { $item.Dispose() } }
+    }
+}
+
+if (-not $FunctionsOnly) {
+    try {
+        $root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) '@PRODUCT@'
+        $version = Invoke-SetupInstall $Payload $root {
+            param($version,$previousTarget)
+            Import-Module (Join-Path (Join-Path $root 'app') '@REGISTRATION@') -Force
+            Invoke-SyncSharkAppRegistration $version Register -PreviousTarget $previousTarget -HostExecutable $script:SetupHost -DesktopExecutable '@DESKTOP@' -ProductRoot $root -UninstallEntry '@UNINSTALL@'
+            Invoke-SyncSharkAppRegistration $version Verify -HostExecutable $script:SetupHost -DesktopExecutable '@DESKTOP@' -ProductRoot $root -UninstallEntry '@UNINSTALL@'
+        } {
+            param($candidate,$obsolete)
+            . (Join-Path $candidate '@UNINSTALL@')
+            foreach ($folder in $obsolete) {
+                $held = [SetupFileSystem]::OpenDirectory($folder.FullName)
+                try {
+                    $path = Join-Path $folder.FullName '@DESKTOP@'
+                    if ([SetupFileSystem]::Exists($path)) {
+                        $desktop = [SetupFileSystem]::OpenFile($path)
+                        try { Stop-PackageDesktop $desktop } finally { $desktop.Dispose() }
+                    }
+                } finally { $held.Dispose() }
+            }
+            & $script:StopPackageHost (Join-Path $candidate $script:SetupCli)
+        }
+        Write-Output ([Massdex.SyncShark.SetupMessages]::Text('install.success',[object[]]@($version)))
+    }
+    catch { [Console]::Error.WriteLine($_); exit 1 }
+}
