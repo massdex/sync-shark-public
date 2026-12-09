@@ -1,0 +1,37 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <application android:label="@string/app_name">
+    <!-- .NET for Android resolves these namespace-qualified component names to their generated Java wrappers. -->
+    <activity android:name="syncshark.android.screens.Main" android:theme="@style/ShellTheme" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+    <activity android:name="syncshark.android.screens.HistoryActivity" android:label="@string/activity"
+              android:theme="@style/ShellTheme" android:exported="false" />
+    <activity android:name="syncshark.android.screens.SettingsActivity" android:label="@string/settings"
+              android:theme="@style/ShellTheme" android:exported="false" />
+    <activity android:name="syncshark.android.screens.PairActivity" android:label="@string/folder_settings"
+              android:theme="@style/ShellTheme" android:exported="false" android:windowSoftInputMode="adjustResize"
+              android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+    <activity android:name="com.dropbox.core.android.AuthActivity"
+              android:exported="true" android:launchMode="singleTask"
+              android:configChanges="orientation|keyboard">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="db-${dropboxKey}" android:host="1" android:path="/connect" />
+      </intent-filter>
+    </activity>
+    <service android:name="io.massdex.syncshark.SyncService" android:foregroundServiceType="specialUse">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-configured continuous two-way folder sync" />
+    </service>
+  </application>
+</manifest>
