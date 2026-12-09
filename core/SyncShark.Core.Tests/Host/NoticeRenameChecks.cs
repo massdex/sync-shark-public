@@ -25,7 +25,7 @@ internal static class NoticeRenameChecks
     {
         foreach (var (name, expected) in new[] {
             ("a:b.txt", "a_b.txt"), ("q?\"<>|*.txt", "q______.txt"), ("end.", "end_"), ("end ", "end_"), ("CON", "CON_"), ("con.txt", "con_.txt"),
-            ("LPT1.log", "LPT1_.log"), ("COMÂ¹", "COMÂ¹_"), ("CON.", "CON__"), ("a:b?.", "a_b__"), ("fine.txt", "fine.txt") })
+            ("LPT1.log", "LPT1_.log"), ("COM¹", "COM¹_"), ("CON.", "CON__"), ("a:b?.", "a_b__"), ("fine.txt", "fine.txt") })
         {
             var repaired = PathNames.WindowsName(name, PathNames.DefaultReplacement);
             Check.Require(repaired == expected && PathNames.IsWindowsName(repaired), $"{name} was repaired to {repaired}, not {expected}");
