@@ -1,0 +1,10 @@
+<resources>
+  <style name="ShellBase" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:windowLightNavigationBar">true</item>
+  </style>
+  <color name="shell_canvas">#F7F5F2</color>
+  <color name="shell_surface">#FFFFFF</color>
+  <color name="shell_ink">#1E1919</color>
+  <color name="shell_accent">#0061FE</color>
+</resources>
