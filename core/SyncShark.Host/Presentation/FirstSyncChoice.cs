@@ -39,8 +39,11 @@ public static class FirstSyncChoice
         FolderStateChange.Keep => "KeepEverything", FolderStateChange.Match => "MatchExactly", _ => "RespectDeletes" });
 
     /// <summary>The engine's reason these two choices cannot be used together, otherwise the effect of the "files on one side" choice.</summary>
+    /// <summary>The engine's reason these choices cannot be used together, or null when they can.</summary>
+    public static string? Refusal(FirstRunPolicy differs, string oneSide) => FirstSyncRange.Refusal(differs, Policy(oneSide));
+
     public static string Effect(FirstRunPolicy differs, string oneSide, string device, string bin) =>
-        FirstSyncRange.Refusal(differs, Policy(oneSide)) ?? (oneSide == FolderStateChange.Match
+        Refusal(differs, oneSide) ?? (oneSide == FolderStateChange.Match
             ? differs == FirstRunPolicy.LocalWins ? ClientText.Format("MatchPcEffect", device) : ClientText.Format("MatchDropboxEffect", device, bin)
             : ClientText.Get(oneSide == FolderStateChange.Respect ? "RespectEffect" : "KeepEverythingEffect"));
 

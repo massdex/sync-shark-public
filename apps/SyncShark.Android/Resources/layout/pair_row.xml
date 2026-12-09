@@ -5,7 +5,6 @@
       <TextView android:id="@+id/pair_glyph" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="@dimen/shell_gap" android:importantForAccessibility="no" />
       <TextView android:id="@+id/pair_state" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" />
     </LinearLayout>
-    <TextView android:id="@+id/pair_operation" android:layout_width="match_parent" android:layout_height="wrap_content" />
   </LinearLayout>
   <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
     <Button android:id="@+id/sync_pair" style="?android:attr/borderlessButtonStyle" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="@string/sync_now" />
