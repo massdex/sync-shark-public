@@ -120,9 +120,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         SyncNowCommand.RaiseCanExecuteChanged();Retry.RaiseCanExecuteChanged();Reset.RaiseCanExecuteChanged();
         return changed || refresh ? Load(keepRows && !changed) : Task.CompletedTask;
     }
-    // Stable across rescans, including simultaneous events in different logs.
     internal static readonly int DisplayLimit = global::SyncShark.Core.Contracts.SettingsParser.Load().StoragePageSize;
-    internal static int Order(RunLine a,RunLine b){var n=Nullable.Compare(b.At,a.At);if(n==0)n=string.CompareOrdinal(a.Pair,b.Pair);if(n==0)n=string.CompareOrdinal(a.Log,b.Log);return n!=0?n:b.Sequence.CompareTo(a.Sequence);}
     private async Task Load(bool keepRows=false)
     {
         StopHistory();var generation=gate.Generation;using var scope=new CancellationTokenSource();pending=scope;
@@ -138,20 +136,20 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
             foreach(var pair in pairs){
                 var definition=facts.FirstOrDefault(p=>p.Definition.Id==pair.PairId)?.Definition;
                 async Task Read(string log,bool isCurrent=false){
-                    var projection=new ActivityHistory(pair,isCurrent,Choices);long ordinal=0;
+                    var projection=new ActivityHistory<RunLineRowViewModel>(isCurrent,Choices.Matches);long ordinal=0;
                     void Accept(IReadOnlyList<RunLine> items){foreach(var line in items){
                             ordinal=line.Sequence;
                             var local=line.At?.LocalDateTime;
                             if(span==null && local<start) Earlier(local.Value.Date);
                             if(span!=null && (line.At < span.Run!.Start || line.At > SpanEnd(span) || line.Event.Kind == global::SyncShark.Cli.Shared.RunEventKind.Stage))continue;
-                            var row=projection.Project(line,span!=null ? "AllActivity" : show,prior=>rows.Remove(prior));
+                            var row=projection.Project(line,span!=null ? "AllActivity" : show,(shown,run)=>new(shown,pair,run),prior=>rows.Remove(prior));
                             if(span==null && !(row?.Run?.InWindow(line.At,start,end,row.Run.Outcome==global::SyncShark.Cli.Shared.RunHistory.Running) ?? !(local<start || local>=end)))continue;
-                            if(row==null || cursor!=null && Order(line,cursor)<=0)continue;
+                            if(row==null || cursor!=null && RunLine.Order(line,cursor)<=0)continue;
                             if(OperationCategory is int category && (line.At == null || global::SyncShark.Cli.Shared.RunHistory.Category(line.Event) != category))continue;
                             if(pathScope?.Matches(line.Event.Path)==false)continue;
                             if(search.Length!=0 && !(row.Run == null ? line.Text : row.Title+" "+row.Subtitle+" "+row.DetailText).Contains(search,StringComparison.CurrentCultureIgnoreCase) && !pair.Name.Contains(search,StringComparison.CurrentCultureIgnoreCase) && !line.Event.Kind.ToString().Contains(search,StringComparison.CurrentCultureIgnoreCase))continue;
-                            if(rows.Count==DisplayLimit && Order(line,rows[^1].Line)>0){overflow=true;continue;}
-                            line.InsertInto(rows,other=>Order(other.Line,line),()=>{
+                            if(rows.Count==DisplayLimit && RunLine.Order(line,rows[^1].Line)>0){overflow=true;continue;}
+                            line.InsertInto(rows,other=>RunLine.Order(other.Line,line),()=>{
                                 if(row.Run!=null) row.ShowEvents=Command(()=>ShowRunEvents(row));row.OpenPairCommand=Command(()=>OpenPair?.Invoke(row.Line.Pair!),()=>OpenPair!=null);row.WithPathActions(definition,External);return row;
                             });
                             if(rows.Count>DisplayLimit){rows.RemoveAt(DisplayLimit);overflow=true;}
@@ -182,7 +180,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         }catch(OperationCanceledException) when(scope.IsCancellationRequested){return;}catch(Exception ex){if(gate.IsCurrent(generation))ErrorMessage=ex.Message;failed=true;}
         finally{if(pending==scope)pending=null;}
         await gate.FinishReadAsync(generation,()=>{
-            ShowRows(); if(span==null && detail!=null) detail=Runs.FirstOrDefault(r=>Order(r.Line,detail.Line)==0);more=overflow;previousDay=previous;HasOlder=previous.HasValue;RunsEmptyState=failed?DesktopText.Get("ActivityUnreadable"):Runs.Count==0 && CanAct?DesktopText.Get("ActivityNoMatch"):null;Publish();});
+            ShowRows(); if(span==null && detail!=null) detail=Runs.FirstOrDefault(r=>RunLine.Order(r.Line,detail.Line)==0);more=overflow;previousDay=previous;HasOlder=previous.HasValue;RunsEmptyState=failed?DesktopText.Get("ActivityUnreadable"):Runs.Count==0 && CanAct?DesktopText.Get("ActivityNoMatch"):null;Publish();});
     }
     private Task ShowRunEvents(RunLineRowViewModel row) {
         Choices.Clear();pathScope=null;OnPropertyChanged(nameof(ScopeText));marker=row;before=null;search="";show="AllActivity";OperationCategory=null;

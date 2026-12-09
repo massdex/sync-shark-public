@@ -33,7 +33,7 @@ public sealed class RunsViewModelTests
         using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){Search=path};
         await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
         Assert.NotEmpty(vm.Runs); Assert.All(vm.Runs,row=>{
-            Assert.Equal(action,DesktopText.ActionText(row.Line.Event)); Assert.Equal(action,row.Subtitle);
+            Assert.Equal(action,RunEventText.ActionText(row.Line.Event)); Assert.Equal(action,row.Subtitle);
             if(oldPath.Length!=0) Assert.Contains(row.DetailFields,f=>f.Label=="Previous path" && f.Value==oldPath);
         });
     }
@@ -51,10 +51,10 @@ public sealed class RunsViewModelTests
     [InlineData("Fetch", true)]
     public void File_changes_omits_only_metadata_failures(string operation, bool fileChange)
     {
-        var projection = new ActivityHistory(new("pair", "Pair A", false), true);
-        var line = new global::Massdex.SyncShark.Desktop.Host.Contracts.RunLine(1,"pair","log",null,new(RunEventKind.Effect,operation,"a","","Failed"));
-        Assert.Equal(fileChange, projection.Project(line, "FileChanges", _ => {}) != null);
-        Assert.NotNull(projection.Project(line, "AllActivity", _ => {}));
+        var projection = new ActivityHistory<RunLineRowViewModel>(true);
+        var line = new RunLine(1,"pair","log",null,new(RunEventKind.Effect,operation,"a","","Failed"));
+        Assert.Equal(fileChange, projection.Project(line, "FileChanges", Row, _ => {}) != null);
+        Assert.NotNull(projection.Project(line, "AllActivity", Row, _ => {}));
     }
 
     [Theory]
@@ -180,14 +180,16 @@ public sealed class RunsViewModelTests
     [InlineData(true,RunHistory.Running)]
     public void Unpaired_start_uses_log_liveness_and_end_replaces_only_its_kind(bool current,string outcome)
     {
-        var at=DateTimeOffset.Now;var projection=new ActivityHistory(new("p","Pair A",false),current);
+        var at=DateTimeOffset.Now;var projection=new ActivityHistory<RunLineRowViewModel>(current);
         var run=new RunHistory(RunHistory.AutoSync,global::SyncShark.Core.Contracts.LogLine.Automatic,at,RunHistory.Running);
         var rows=new List<RunLineRowViewModel>();
-        void Add(RunHistory boundary){var row=projection.Project(new(rows.Count,"p","log",at,RunEvent.Parse(boundary.Line())),"Runs",r=>rows.Remove(r));rows.Add(row!);}
+        void Add(RunHistory boundary){var row=projection.Project(new(rows.Count,"p","log",at,RunEvent.Parse(boundary.Line())),"Runs",Row,r=>rows.Remove(r));rows.Add(row!);}
         Add(run);Add(run with {Kind=RunHistory.Repair});Assert.All(rows,r=>{ Assert.Equal(outcome,r.Run!.Outcome); Assert.Contains(DesktopText.Get(current?"RunOutcomeRunning":"RunUnexpected"),r.Subtitle); });
         Add(run with {Kind=RunHistory.Repair,Outcome=RunHistory.Completed});Assert.Equal(2,rows.Count);Assert.Equal(RunHistory.Completed,rows[1].Run!.Outcome);
         Assert.Equal(current,run.InWindow(at,at.AddDays(1),at.AddDays(2),current));
         Assert.True((run with {Outcome=RunHistory.Completed}).InWindow(at.AddDays(2),at.AddDays(1),at.AddDays(2),false));
-        Assert.Null(projection.Project(new(1,"stage"),"AllActivity",_=>{}));
+        Assert.Null(projection.Project(new(1,"stage"),"AllActivity",Row,_=>{}));
     }
+
+    private static RunLineRowViewModel Row(RunLine line, RunHistory? run) => new(line, new("p", "Pair A", false), run);
 }

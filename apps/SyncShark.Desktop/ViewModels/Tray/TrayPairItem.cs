@@ -31,7 +31,7 @@ public sealed class TrayPairItem
 
     /// <summary>The last Repair line, or the honest not-yet answer.</summary>
     public string LastRepairLine => Status.LastSuccessfulFullEnd is {} finished
-        ? DesktopText.Format("LastRepairFinishedFormat", Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel.LocalTime(finished))
+        ? DesktopText.Format("LastRepairFinishedFormat", RunLineText.LocalTime(finished))
         : DesktopText.Get(Status.HistoryReadable ? "NoRepairYet" : "NotAvailableYet");
 
     /// <summary>The open-notice count.</summary>

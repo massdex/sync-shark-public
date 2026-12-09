@@ -23,8 +23,6 @@ public sealed class FolderSave : ViewModelBase
         foreach(var row in rows) { row.PropertyChanged+=(_,e)=>{ if(e.PropertyName==nameof(row.Outcome)) _=Preview(); }; row.Choices.PropertyChanged+=(_,e)=>{ if(e.PropertyName is nameof(SyncChoices.Differs) or nameof(SyncChoices.OneSide)) _=Preview(); }; }
     }
     private SetExclusion Batch(bool preview) => FolderChangeBatch.Batch(pair,Rows.Select(r=>(r.Path,r.Outcome.Value,r.ShowChoices?r.Choices.DiffersValue:null,r.ShowChoices?r.Choices.OneSide.Value:null)),notice,preview ? null : previewed);
-    /// <summary>Why the host did not admit a notice row, or null for an outcome it plans.</summary>
-    internal static string? Refusal(string outcome) => FolderChangeText.Refusal(outcome,DesktopText.Device);
     public async Task Preview() {
         var version=++generation; Ready=false; ClearError();
         try {

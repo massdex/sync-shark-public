@@ -1,24 +1,18 @@
 using System.Collections.Frozen;
-using System.Text.Json;
+using SyncShark.Host.Presentation;
+using static SyncShark.Host.Presentation.NoticeOffer;
 
 namespace SyncShark.Host;
 
 /// <summary>The one place that says which actions each notice reason offers, in display order.</summary>
 internal static class NoticeActions
 {
-    // Each action word is its member name in the wire's camel case, so the word and its name cannot drift apart.
-    internal static readonly string Retry = JsonNamingPolicy.CamelCase.ConvertName(nameof(Retry)), Ignore = JsonNamingPolicy.CamelCase.ConvertName(nameof(Ignore)), Restore = JsonNamingPolicy.CamelCase.ConvertName(nameof(Restore)),
-        Exclude = JsonNamingPolicy.CamelCase.ConvertName(nameof(Exclude)), KeepDropboxOnly = JsonNamingPolicy.CamelCase.ConvertName(nameof(KeepDropboxOnly)),
-        SyncAgain = JsonNamingPolicy.CamelCase.ConvertName(nameof(SyncAgain)), KeepNotSynced = JsonNamingPolicy.CamelCase.ConvertName(nameof(KeepNotSynced)),
-        Rename = JsonNamingPolicy.CamelCase.ConvertName(nameof(Rename)), Swap = JsonNamingPolicy.CamelCase.ConvertName(nameof(Swap));
-    // The action is the wire name of the command that performs it, so it is derived from that command's input record.
-    internal static readonly string DeleteRefusedVersion = JsonNamingPolicy.CamelCase.ConvertName(nameof(SyncShark.Cli.Shared.Api.DeleteRefusedVersion));
     private static readonly string[] Default = [Retry, Ignore], IgnoreOnly = [Ignore], RetryExclude = [Retry, Exclude, Ignore], ExcludeOnly = [Exclude, Ignore];
     // No Retry where the note waits for the item's own next observation or the decision gives the same answer on the same state;
     // derived notices store nothing, so they offer only the Save that settles them.
     private static readonly FrozenDictionary<string, string[]> Table = new Dictionary<string, string[]>
     {
-        [nameof(TextKey.FailNameForbidden)] = [Rename, Swap, KeepDropboxOnly, Ignore], [nameof(TextKey.FailSkipped)] = ExcludeOnly,
+        [nameof(TextKey.FailNameForbidden)] = [NoticeOffer.Rename, Swap, KeepDropboxOnly, Ignore], [nameof(TextKey.FailSkipped)] = ExcludeOnly,
         [nameof(TextKey.FailLocalUnreadable)] = RetryExclude, [nameof(TextKey.FailRemoteUnreadable)] = RetryExclude,
         [nameof(TextKey.FailLocalInUse)] = RetryExclude, [nameof(TextKey.FailLocalInUseOrAccessDenied)] = RetryExclude, [nameof(TextKey.FailLocalNoSpace)] = RetryExclude,
         [nameof(TextKey.RecycleFailed)] = RetryExclude, [nameof(TextKey.RecycleUnavailable)] = RetryExclude, [nameof(TextKey.FailKindDiffers)] = RetryExclude,

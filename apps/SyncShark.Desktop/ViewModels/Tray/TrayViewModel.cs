@@ -153,13 +153,13 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
                         foreach (var log in logs.Items.Where(l => l.PreviousUtc == null)) // the newest log before the period holds nothing to show
                         {
                             if (!feedReads.IsCurrent(generation)) return;
-                            var projection=new ActivityHistory(new(pair.PairId,pair.Name,HasFixtureData),log.Current,Choices);
+                            var projection=new ActivityHistory<RunLineRowViewModel>(log.Current,Choices.Matches); var option=new PairOption(pair.PairId,pair.Name,HasFixtureData);
                             void Accept(RunLine line) {
-                                var row=projection.Project(line,Show,prior=>history.Remove(prior));
+                                var row=projection.Project(line,Show,(shown,run)=>new(shown,option,run),prior=>history.Remove(prior));
                                 if(row==null || !(row.Run?.InWindow(line.At,PeriodStart,DateTime.Today.AddDays(1),row.Run.Outcome==global::SyncShark.Cli.Shared.RunHistory.Running) ?? InPeriod(line)) || !Matches(pair.PairId,pair.Name,row.Title,row.Subtitle,line.Text)) return;
-                                if(history.Count==RunsViewModel.DisplayLimit && RunsViewModel.Order(line,history[^1].Line)>=0) return;
+                                if(history.Count==RunsViewModel.DisplayLimit && RunLine.Order(line,history[^1].Line)>=0) return;
                                 row.OpenPairCommand=openPair;row.WithPathActions(pair.Status.Definition,External);
-                                line.InsertInto(history,other=>RunsViewModel.Order(other.Line,line),()=>row);
+                                line.InsertInto(history,other=>RunLine.Order(other.Line,line),()=>row);
                                 if(history.Count>RunsViewModel.DisplayLimit) history.RemoveAt(RunsViewModel.DisplayLimit);
                             }
                             if(log.Log==activityRun) appendLine=Accept;

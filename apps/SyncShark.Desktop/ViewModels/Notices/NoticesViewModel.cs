@@ -50,57 +50,56 @@ public sealed class NoticesViewModel : ViewModelBase
         // The page after keeps its start until its read succeeds, so a failed read can be tried again.
         NextPage = Bind(_ => { page = (page.Next,page.Next); Refresh(); return Load; }, _ => MorePages);
         // The listed reason goes with every row action, so a row whose notice changed meanwhile is left alone.
-        Retry = Action(CanRetry, t => host.Call("item.retry", new ItemPath(t.PairId,t.Item.Path!,t.Item.Code)), "retry");
-        Ignore = Action(CanIgnore, t => host.Call("item.setIgnored",new SetIgnored(t.PairId,t.Item.Path!,true,t.Item.Code)), "ignore");
-        Restore = Action(CanRestore, t => host.Call("item.setIgnored",new SetIgnored(t.PairId,t.Item.Path!,false,t.Item.Code)), "restore");
+        Retry = Action(NoticeOffer.Retry, t => host.Call("item.retry", new ItemPath(t.PairId,t.Item.Path!,t.Item.Code)));
+        Ignore = Action(NoticeOffer.Ignore, t => host.Call("item.setIgnored",new SetIgnored(t.PairId,t.Item.Path!,true,t.Item.Code)));
+        Restore = Action(NoticeOffer.Restore, t => host.Call("item.setIgnored",new SetIgnored(t.PairId,t.Item.Path!,false,t.Item.Code)));
         // The row's Save box with its first-sync choices; its Preview and Confirm carry the notice, so the host admits the row as it does a set.
         AsyncRelayCommand Folder(string word,FolderChangeRow.Option from,FolderChangeRow.Option to) => Bind(async parameter=>{
             if(Target(parameter) is not {} t || await FolderSave.Confirm(host,dialogs,t.PairId,[new(t.Item.Path!,from,to)],t.Item.Code) is not {} reply) return;
             Output=Result(t.PairName,reply,rename:false); if(reply.IsOk()) Refresh();
-        },parameter=>Target(parameter) is { Hidden:false, Item.Path:{Length:>0} } t && Allows(t,word));
-        SyncAgain=Folder("syncAgain",FolderChangeRow.Both,FolderChangeRow.Synced);
-        KeepNotSynced=StateAction("keepNotSynced",FolderStateChange.NotSynced,"KeepNotSynced","NoticeKeepNotSyncedCount","FolderKeepBoth",null);
-        Exclude=StateAction("exclude",FolderStateChange.NotSynced,"NoticeExclude","NoticeExcludeCount","FolderKeepBoth",Folder("exclude",FolderChangeRow.Synced,FolderChangeRow.Both));
-        KeepDropboxOnly=StateAction("keepDropboxOnly",FolderStateChange.DropboxOnly,"NoticeKeepDropboxOnly","NoticeKeepDropboxOnlyCount","NoticeKeptDropboxOnly",null);
-        Rename = RenameAction("rename",swap:false);
-        Swap = RenameAction("swap",swap:true);
-        Delete = Action(t => !t.Hidden && Allows(t,"deleteRefusedVersion") && !string.IsNullOrEmpty(t.Item.Version), t =>
+        },parameter=>RowAllows(parameter,word));
+        SyncAgain=Folder(NoticeOffer.SyncAgain,FolderChangeRow.Both,FolderChangeRow.Synced);
+        KeepNotSynced=StateAction(NoticeOffer.KeepNotSynced,FolderStateChange.NotSynced,"KeepNotSynced","NoticeKeepNotSyncedCount","FolderKeepBoth",null);
+        Exclude=StateAction(NoticeOffer.Exclude,FolderStateChange.NotSynced,"NoticeExclude","NoticeExcludeCount","FolderKeepBoth",Folder(NoticeOffer.Exclude,FolderChangeRow.Synced,FolderChangeRow.Both));
+        KeepDropboxOnly=StateAction(NoticeOffer.KeepDropboxOnly,FolderStateChange.DropboxOnly,"NoticeKeepDropboxOnly","NoticeKeepDropboxOnlyCount","NoticeKeptDropboxOnly",null);
+        Rename = RenameAction(NoticeOffer.Rename,swap:false);
+        Swap = RenameAction(NoticeOffer.Swap,swap:true);
+        Delete = Action(NoticeOffer.DeleteRefusedVersion, t =>
             dialogs.Confirm(ConfirmRequest.DeletePcFile(t.PairName,t.Item.Path!))
-                ? host.Call("item.deleteRefusedVersion",new DeleteRefusedVersion(t.PairId,t.Item.Path!,t.Item.Version!)) : null, null);
+                ? host.Call("item.deleteRefusedVersion",new DeleteRefusedVersion(t.PairId,t.Item.Path!,t.Item.Version!)) : null, set:false);
     }
 
-    internal static bool Allows(NoticeTarget target,string action) => target.Item.Actions?.Contains(action) == true;
-    internal static bool CanRetry(NoticeTarget target) => Allows(target,"retry");
-    internal static bool CanIgnore(NoticeTarget target) => !target.Hidden && Allows(target,"ignore");
-    internal static bool CanRestore(NoticeTarget target) => target.Hidden && Allows(target,"restore");
     private NoticeTarget? Target(object? parameter) => parameter is null ? Detail?.Target : parameter as NoticeTarget;
-    // The host offers the action on every notice of the filtered set; summaries still loading or failed for the current filter are not that set.
-    private bool SetAllows(string word) => !applying && !Reading && ReadError == null && Choices.Scope is { Length: > 0 } set && set.All(s => s.Actions?.Contains(word) == true);
+    private bool RowAllows(object? parameter,string word) => Target(parameter) is {} t && NoticeOffer.Row(t.Item,t.Hidden,word);
+    // Summaries still loading or failed for the current filter are not the filtered set.
+    private bool Settled => !applying && !Reading && ReadError == null;
+    private bool SetAllows(string word) => Settled && NoticeOffer.Set(Choices.Filter.Scope,word);
     // The host matches Search on the list, the summaries, the set walks and the set previews alike.
     private string? HostSearch => Search.Length == 0 ? null : Search;
-    // A set action that previews through the host names one host group, so it needs the filtered set to be one summary.
-    private bool OneGroupAllows(string word) => Choices.Scope.Length == 1 && SetAllows(word);
+    private bool OneGroupAllows(string word) => Settled && NoticeOffer.OneSet(Choices.Filter.Scope,word);
     private static NoticeTarget SetTarget(PairInfo owner,ItemInfo item,bool hidden) => new(owner.Definition.Id,owner.Definition.Name,item,hidden);
 
-    private AsyncRelayCommand Action(Func<NoticeTarget,bool> allowed, Func<NoticeTarget,Task<ApiResult>?> send, string? word) => Bind(async parameter =>
+    private AsyncRelayCommand Action(string word, Func<NoticeTarget,Task<ApiResult>?> send, bool set = true) => Bind(async parameter =>
     {
         if (parameter is NoticeChoices chosen)
         {
             // The whole filtered set, each summary's rows read one page at a time; one host call per row.
             if (pair is not {} owner) return;
-            var hidden = Ignored; var set = chosen.Scope; var groupBy = chosen.GroupBy ?? ItemList.ByReason; var search = HostSearch; var total = set.Sum(s => s.Count ?? 0);
+            var hidden = Ignored; var scope = chosen.Filter.Scope; var total = NoticeOffer.Count(scope);
+            var walks = scope.Select(summary => chosen.Filter.SetPage(owner.Definition.Id,hidden,summary,HostSearch)).ToArray();
             IProgress<int> shown = new Progress<int>(done => { if (applying) Done = Text.DesktopText.Format("NoticeGroupProgress",done,total); });
             applying = true; RaiseActions();
             try {
                 Output = await Task.Run(async () => {
                     int tried = 0, failures = 0; string? firstFailure = null, last = null;
                     void Count(string text,bool ok) { tried++; last = text; if (!ok) { failures++; firstFailure ??= text; } shown.Report(tried); }
-                    foreach (var summary in set)
-                        for (string? after = null; ; ) {
-                            var reply = await host.Call(HostMethods.For<ItemList>(),new ItemList(owner.Definition.Id,hidden ? ItemList.Ignored : ItemList.Notices,after,GroupBy:groupBy,Group:summary.Code,Search:search));
+                    foreach (var walk in walks)
+                        for (var query = walk; ; ) {
+                            var reply = await host.Call(HostMethods.For<ItemList>(),query);
                             if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} read) { Count(HostOutcomeText.ForPair(owner.Definition.Name,ReadFailure(reply)),false); break; }
                             foreach (var item in read.Items) { var result = await send(SetTarget(owner,item,hidden))!; Count(HostOutcomeText.ForPair(owner.Definition.Name,result),result.IsOk()); }
-                            if ((after = read.Next) == null) break;
+                            if (read.Next == null) break;
+                            query = query with { After = read.Next };
                         }
                     return failures == 0 ? last ?? string.Empty : Text.DesktopText.Format("NoticeGroupFailed",failures,tried,firstFailure);
                 });
@@ -111,17 +110,13 @@ public sealed class NoticesViewModel : ViewModelBase
         var reply = await pending;
         if (reply.IsOk()) Refresh();
         Output = HostOutcomeText.ForPair(target.PairName,reply);
-    }, parameter => parameter is NoticeChoices ? word != null && SetAllows(word) : Target(parameter) is {} target && !string.IsNullOrEmpty(target.Item.Path) && allowed(target));
+    }, parameter => parameter is NoticeChoices ? set && SetAllows(word) : RowAllows(parameter,word));
 
     // The text of a notice Confirm reply: how many were done, or the first row not done and why.
-    private static string Result(string pairName,ApiResult reply,bool rename) {
-        if (!reply.IsOk() || HostOutcomeText.Data<NoticeActionResult>(reply) is not {} result) return HostOutcomeText.ForPair(pairName,reply);
-        long done = result.Counts.GetValueOrDefault(NoticeActionResult.Done), total = result.Counts.Sum(c => c.Value);
-        if (result.FirstNotDone is not {} first) return rename ? Text.DesktopText.Format("RenameDoneCount",done) : Text.DesktopText.Format("NoticeStateDone",done);
-        return Text.DesktopText.Format("NoticeGroupFailed",total - done,total,rename ? RenameForm.OutcomeText(first) : FolderSave.Refusal(first));
-    }
+    private static string Result(string pairName,ApiResult reply,bool rename) => reply.IsOk() && HostOutcomeText.Data<NoticeActionResult>(reply) is {} result
+        ? NoticePreview.Result(result,rename,Text.DesktopText.Device) : HostOutcomeText.ForPair(pairName,reply);
     // The filtered set's one summary as a target of the shown pair, or one row.
-    private (ItemInfo? Set,NoticeTarget? Owner) Targets(object? parameter) => parameter is NoticeChoices { Scope: [var one] } && pair is {} owner
+    private (ItemInfo? Set,NoticeTarget? Owner) Targets(object? parameter) => parameter is NoticeChoices { Filter.Scope: [var one] } && pair is {} owner
         ? (one,SetTarget(owner,one,Ignored)) : (null,Target(parameter));
 
     // Rename in Dropbox and Swap character: the filtered set, or one row. The small box opens at once and its first preview fills it; Confirm
@@ -130,9 +125,8 @@ public sealed class NoticesViewModel : ViewModelBase
     {
         var (set,found) = Targets(parameter);
         if (found is not {} owner) return;
-        var part = swap ? Choices.Part : null;
-        var form = new RenameForm(host,set == null ? new(owner.PairId,[new RenameLine(owner.Item.Path!,owner.Item.Code!)],true,Part:part)
-            : new(owner.PairId,[],true,Choices.GroupBy ?? ItemList.ByReason,set.Code,Part:part,Search:HostSearch),swap);
+        var form = new RenameForm(host,set == null ? new(owner.PairId,[new RenameLine(owner.Item.Path!,owner.Item.Code!)],true,Part:swap ? Choices.Filter.Part : null)
+            : Choices.Filter.SetRename(owner.PairId,set,swap,HostSearch),swap);
         form.Edited();
         if (!dialogs.ConfirmRename(form)) return;
         await form.Previewing;
@@ -142,7 +136,7 @@ public sealed class NoticesViewModel : ViewModelBase
         catch (InvalidDataException) { Output = Text.DesktopText.Get("NoticeSelectFewer"); return; }
         Output = Result(owner.PairName,reply,rename:true);
         Refresh();
-    }, parameter => parameter is NoticeChoices ? OneGroupAllows(word) : Target(parameter) is { Hidden:false, Item.Path:{Length:>0} } t && Allows(t,word));
+    }, parameter => parameter is NoticeChoices ? OneGroupAllows(word) : RowAllows(parameter,word));
 
     /// <summary>Selects one pair's visible notices with no search and no filter choice; the caller's one refresh reads them.</summary>
     public void ShowVisible(PairInfo? value)
@@ -157,23 +151,21 @@ public sealed class NoticesViewModel : ViewModelBase
         if (parameter is not NoticeChoices && row != null) { await row.ExecuteAsync(parameter); return; }
         var (set,found) = Targets(parameter);
         if (found is not {} owner) return;
-        // A character summary's code is the character; its rows hold the chosen reason.
-        var notice = set != null ? Choices.Reason ?? set.Code! : owner.Item.Code!; var fewer = Text.DesktopText.Get("NoticeSelectFewer");
-        string Explain(string outcome) => FolderSave.Refusal(outcome) ?? Text.DesktopText.Get(resultKey);
+        var notice = set != null ? Choices.Filter.Notice(set) : owner.Item.Code!; var fewer = Text.DesktopText.Get("NoticeSelectFewer");
         async Task<ApiResult?> Send(SetExclusion input) { try { return await Task.Run(() => host.Call("pair.setExclusion",input)); } catch (InvalidDataException) { return null; } } // A request over the frame is refused before sending.
         var reply = await Send(set == null ? new(owner.PairId,[new FolderStateChange(owner.Item.Path!,state,Notice:notice)],true)
-            : new(owner.PairId,[],true,Choices.GroupBy ?? ItemList.ByReason,set.Code,state,HostSearch));
-        if (reply == null || reply.Status == ApiResult.Unrepresentable || reply.IsOk() && HostOutcomeText.Data<Page<FolderStateOutcome>>(reply) is { Next: not null }) { Output = fewer; return; }
+            : Choices.Filter.SetPreview(owner.PairId,set,state,HostSearch));
+        if (reply == null || NoticePreview.TooLarge(reply,reply.IsOk() ? HostOutcomeText.Data<Page<FolderStateOutcome>>(reply) : null)) { Output = fewer; return; }
         if (!reply.IsOk() || HostOutcomeText.Data<Page<FolderStateOutcome>>(reply) is not {} preview) { Output = HostOutcomeText.ForPair(owner.PairName,reply); return; }
-        var lines = string.Join(Environment.NewLine,preview.Items.GroupBy(o => Explain(o.Outcome)).Select(g => Text.DesktopText.Format("NoticePreviewLine",g.Count(),g.Key)));
-        var admitted = preview.Items.Where(o => o.Outcome != NoticeActionResult.Changed && o.Outcome != NoticeActionResult.OnPc).ToArray();
+        var lines = NoticePreview.Lines(preview.Items,resultKey,Text.DesktopText.Device);
+        var admitted = NoticePreview.Admitted(preview.Items);
         if (admitted.Length == 0) { Output = lines; return; }
         if (!dialogs.Confirm(new(Text.DesktopText.Get(titleKey),lines,Text.DesktopText.Format(confirmKey,admitted.Length),Text.DesktopText.Get("CancelSafe"),false))) return;
-        reply = await Send(new(owner.PairId,[.. admitted.Select(o => new FolderStateChange(o.Path,state,Notice:notice,Outcome:o.Outcome))]));
+        reply = await Send(NoticePreview.Confirm(owner.PairId,admitted,state,notice));
         if (reply == null) { Output = fewer; return; }
         Output = Result(owner.PairName,reply,rename:false);
         Refresh();
-    }, parameter => parameter is NoticeChoices ? OneGroupAllows(word) : row?.CanExecute(parameter) ?? Target(parameter) is { Hidden:false, Item.Path:{Length:>0} } t && Allows(t,word));
+    }, parameter => parameter is NoticeChoices ? OneGroupAllows(word) : row?.CanExecute(parameter) ?? RowAllows(parameter,word));
 
     /// <summary>Pairs available for filtering.</summary>
     public IReadOnlyCollection<PairInfo> Pairs { get; private set; }
@@ -192,10 +184,10 @@ public sealed class NoticesViewModel : ViewModelBase
     /// <summary>The shown notices: the page's rows, the pair notice first on the unfiltered list's first page.</summary>
     public IReadOnlyList<ItemInfo> Rows => [.. roots.Select(r => r.Target.Item)];
     public string? ReadError { get; private set; }
-    public bool FilterActive => Search.Length!=0 || Ignored || Pair != Pairs.FirstOrDefault() || Choices.Active;
+    public bool FilterActive => Search.Length!=0 || Ignored || Pair != Pairs.FirstOrDefault() || Choices.Filter.Active;
     public string HeaderStatus => ReadError ?? progress ?? ItemCountLabel;
     private string? Done { set { progress = value; OnPropertyChanged(nameof(HeaderStatus)); } }
-    private long SetCount => Choices.Scope.Sum(s => s.Count ?? 0);
+    private long SetCount => NoticeOffer.Count(Choices.Filter.Scope);
     public string ItemCountLabel => ReadError != null && roots.Length == 0 ? string.Empty : Text.DesktopText.Format("NoticeItemCount",SetCount);
     public string RetryLabel => Text.DesktopText.Format(NoticeRetryAll,SetCount);
     public string IgnoreLabel => Text.DesktopText.Format(NoticeIgnoreAll,SetCount);
@@ -274,9 +266,8 @@ public sealed class NoticesViewModel : ViewModelBase
     {
         try
         {
-            var view = hidden ? ItemList.Ignored : ItemList.Notices;
-            var (reason, groupBy, group, after) = (Choices.Reason, Choices.GroupBy, Choices.Group, page.After);
             var search = HostSearch;
+            var (summary, characters, shown) = (NoticeFilter.Summary(id,hidden,search), Choices.Filter.ReadsCharacters ? NoticeFilter.CharacterSummary(id,hidden,search) : null, Choices.Filter.Page(id,hidden,page.After,search));
             var result = await Task.Run(async () => {
                 async Task<(ItemInfo[] Rows,string? Next,string? Error)> List(ItemList query,bool whole) {
                     var rows = new List<ItemInfo>();
@@ -289,15 +280,15 @@ public sealed class NoticesViewModel : ViewModelBase
                     }
                 }
                 var none = (Rows: Array.Empty<ItemInfo>(), Next: (string?)null, Error: (string?)null);
-                var reasons = await List(new(id,view,GroupBy:ItemList.ByReason,Search:search),true);
-                var parts = reasons.Error == null && reason == nameof(TextKey.FailNameForbidden) ? await List(new(id,view,GroupBy:ItemList.ByCharacter,Search:search),true) : none;
-                var rows = reasons.Error == null && parts.Error == null ? await List(new(id,view,after,GroupBy:groupBy,Group:group,Search:search),false) : none;
+                var reasons = await List(summary,true);
+                var parts = reasons.Error == null && characters != null ? await List(characters,true) : none;
+                var rows = reasons.Error == null && parts.Error == null ? await List(shown,false) : none;
                 return (reasons, parts, rows, error: reasons.Error ?? parts.Error ?? rows.Error);
             },ct);
             if (read != generation) return;
             if (result.error != null) { ShowReadError(result.error); return; }
             if (pair is not {} owner) return;
-            Choices.Show(result.reasons.Rows, [.. result.parts.Rows.Where(p => p.Code is {} code && global::SyncShark.Core.Contracts.PathNames.IsWindowsPart(code))]);
+            Choices.Show(result.reasons.Rows, NoticeFilter.WindowsParts(result.parts.Rows));
             roots = [.. result.rows.Rows.Select(i => ToRow(owner,i,hidden))];
             page.Next = result.rows.Next; ReadError = null;
             ShowRows(); RaiseActions(); NextPage.RaiseCanExecuteChanged();

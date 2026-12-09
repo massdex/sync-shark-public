@@ -1,5 +1,3 @@
-using System.Globalization;
-using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Presentation;
 using Massdex.SyncShark.Desktop.Text;
 using SyncShark.Cli.Shared;
@@ -12,28 +10,18 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Runs;
 public sealed class RunLineRowViewModel(RunLine line, PairOption pair, RunHistory? run=null) : ViewModelBase
 {
     public RunLine Line => line;
-    internal static string LocalTime(DateTimeOffset? time) => time?.ToLocalTime().ToString("ddd d MMM yyyy HH:mm", CultureInfo.CurrentCulture) ?? DesktopText.Get("Unavailable");
     public RunHistory? Run => run;
     public AsyncRelayCommand? ShowEvents { get; internal set; }
     public string PairName => pair.Name;
-    private bool Folder => ActivityChoices.IsFolder(line.Event);
-    public string? FileName => line.IsPerFile && !Folder ? Path.GetFileName(line.Event.Path) : null;
-    public bool IsCompletedEffect => DesktopText.IsCompletedEffect(line.Event);
-    public string IconName => Folder ? "folder" : FileName != null ? "file" : "info";
-    public TrayState? MarkState => run?.Outcome switch {
-        null => null, RunHistory.Completed => TrayState.Watching, RunHistory.Running => TrayState.Working,
-        RunHistory.Paused => TrayState.Paused, RunHistory.ServiceStopped or RunHistory.Quit => TrayState.Off, _ => TrayState.NeedsAttention };
-    public string Title => run != null ? DesktopText.Get(run.Kind == RunHistory.AutoSync ? "RunKindAutoSync" : "RunKindRepair") :
-        (line.IsPerFile || line.Event.Kind == RunEventKind.Failed) && line.Event.Path.Length != 0 ? Path.GetFileName(line.Event.Path) :
-        line.Event.Kind switch { RunEventKind.Wait => DesktopText.Get("ActivityWaitTitle"), RunEventKind.Failed => DesktopText.Get("ActivityFailureTitle"), _ => line.Event.What };
-    public string? SizeText => !Folder && line.Event.Size is long bytes && bytes >= 0 ? ClientText.FormatSize((ulong)bytes) : null;
-    public string Subtitle => run == null ? DesktopText.ActionText(line.Event) : OutcomeText + ": " + Counts;
-    private string TriggerText => DesktopText.Get(run!.Trigger == LogLine.Requested ? "RunRequested" : "RunAutomatic");
-    private string OutcomeText => DesktopText.Get(run!.Outcome switch {
-        RunHistory.Completed=>"RunOutcomeCompleted",RunHistory.Running=>"RunOutcomeRunning",RunHistory.Failure=>"RunOutcomeFailed",
-        RunHistory.Paused=>"RunOutcomeStoppedByPause",RunHistory.ServiceStopped=>"RunOutcomeStoppedByHostStop",RunHistory.Quit=>"Quit",_=>"RunUnexpected" });
-    private string Counts => run!.Outcome is RunHistory.Running or RunHistory.Unexpected ? DesktopText.Get("NotAvailableYet") : DesktopText.Format("RunCounts",run.Uploads,run.Downloads,run.Deletions,run.Moves,run.Failed);
-    public string DetailText => run == null ? line.Event.Detail : TriggerText;
+    private bool Folder => ActivityMatch.IsFolder(line.Event);
+    public string? FileName => RunLineText.FileName(line);
+    public bool IsCompletedEffect => RunEventText.IsCompletedEffect(line.Event);
+    public string IconName => RunLineText.Icon(line);
+    public TrayState? MarkState => RunLineText.Mark(run);
+    public string Title => RunLineText.Title(line, run);
+    public string? SizeText => RunLineText.Size(line);
+    public string Subtitle => RunLineText.Subtitle(line, run);
+    public string DetailText => RunLineText.Detail(line, run);
     public DateTimeOffset? At => line.At;
     public DateTime? Day => line.At?.LocalDateTime.Date;
     public string? ExactTime => line.At?.LocalDateTime.ToString("G");
@@ -58,7 +46,7 @@ public sealed class RunLineRowViewModel(RunLine line, PairOption pair, RunHistor
     public AsyncRelayCommand? OpenPathCommand { get; internal set; }
     public sealed record Field(string Label,string Value,AsyncRelayCommand? Command=null);
     public IEnumerable<Field> DetailFields => run != null ? new Field[]{new(DesktopText.Get("Pair"),PairName),new(DesktopText.Get("ActivityKind"),Title),
-        new(DesktopText.Get("RunTrigger"),TriggerText),new(DesktopText.Get("RunStarted"),LocalTime(run.Start)),
-        new(DesktopText.Get("RunEnded"),run.Outcome is RunHistory.Running or RunHistory.Unexpected ? OutcomeText : LocalTime(line.At)),
-        new(DesktopText.Get("ActivityOutcome"),OutcomeText),new(DesktopText.Get("RunTotals"),Counts)} : new Field[]{new(DesktopText.Get("Pair"),PairName),new(DesktopText.Get("ActivitySequence"),line.Sequence.ToString()),new(DesktopText.Get("LogScope"),line.Log??""),new(DesktopText.Get("ActivityTime"),ExactTime??""),new(DesktopText.Get("ActivityKind"),line.Event.Kind.ToString()),new(DesktopText.Get("ActivityOperation"),line.Event.What),new(DesktopText.Get("RelativePath"),line.Event.Path,OpenPathCommand),new(DesktopText.Get(DesktopText.HasMovePaths(line.Event) ? "PreviousPath" : "ActivityDetails"),DetailText),new(DesktopText.Get("ActivityOutcome"),line.Event.Outcome),new(DesktopText.Get("ActivitySize"),SizeText??"")}.Where(f=>f.Value.Length!=0);
+        new(DesktopText.Get("RunTrigger"),RunLineText.Trigger(run)),new(DesktopText.Get("RunStarted"),RunLineText.LocalTime(run.Start)),
+        new(DesktopText.Get("RunEnded"),run.Outcome is RunHistory.Running or RunHistory.Unexpected ? RunLineText.Outcome(run) : RunLineText.LocalTime(line.At)),
+        new(DesktopText.Get("ActivityOutcome"),RunLineText.Outcome(run)),new(DesktopText.Get("RunTotals"),RunLineText.Counts(run))} : new Field[]{new(DesktopText.Get("Pair"),PairName),new(DesktopText.Get("ActivitySequence"),line.Sequence.ToString()),new(DesktopText.Get("LogScope"),line.Log??""),new(DesktopText.Get("ActivityTime"),ExactTime??""),new(DesktopText.Get("ActivityKind"),line.Event.Kind.ToString()),new(DesktopText.Get("ActivityOperation"),line.Event.What),new(DesktopText.Get("RelativePath"),line.Event.Path,OpenPathCommand),new(DesktopText.Get(RunEventText.HasMovePaths(line.Event) ? "PreviousPath" : "ActivityDetails"),DetailText),new(DesktopText.Get("ActivityOutcome"),line.Event.Outcome),new(DesktopText.Get("ActivitySize"),SizeText??"")}.Where(f=>f.Value.Length!=0);
 }

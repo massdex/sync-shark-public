@@ -4,6 +4,7 @@ using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Decide;
 using SyncShark.Core.Store;
 using SyncShark.Host;
+using SyncShark.Host.Presentation;
 
 namespace SyncShark.Core.Tests.Host;
 
@@ -115,11 +116,11 @@ internal static class NoticeRenameChecks
         var byPart = await List(new { pair = a.Id, view = ItemList.Notices, groupBy = ItemList.ByCharacter });
         Check.Require(byPart.Select(g => (g.Code, g.Count)).SequenceEqual([(":", 6L), ("?", 2L), (InUse, 1L)]) && byReason.Single(g => g.Code == Names).Count == 7,
             "The Character summaries were " + string.Join(", ", byPart.Select(g => (g.Code, g.Count))));
-        Check.Require(byPart.Single(g => g.Code == ":").Actions!.Contains(NoticeActions.Swap) && !byPart.Single(g => g.Code == InUse).Actions!.Contains(NoticeActions.Swap) &&
-            byReason.Single(g => g.Code == Names).Actions!.Contains(NoticeActions.Swap) && byReason.Single(g => g.Code == Names).Actions!.Contains(NoticeActions.Rename),
+        Check.Require(byPart.Single(g => g.Code == ":").Actions!.Contains(NoticeOffer.Swap) && !byPart.Single(g => g.Code == InUse).Actions!.Contains(NoticeOffer.Swap) &&
+            byReason.Single(g => g.Code == Names).Actions!.Contains(NoticeOffer.Swap) && byReason.Single(g => g.Code == Names).Actions!.Contains(NoticeOffer.Rename),
             "Swap and Rename were not offered on the names reason only");
         var colon = await List(new { pair = a.Id, view = ItemList.Notices, groupBy = ItemList.ByCharacter, group = ":" });
-        Check.Require(colon.Select(r => r.Path).SequenceEqual(["a:b?", "bad:/1", "bad:/2", "bad:/3", "x:", "y:"]) && colon.All(r => r.Code == Names && r.Actions!.Contains(NoticeActions.Swap)),
+        Check.Require(colon.Select(r => r.Path).SequenceEqual(["a:b?", "bad:/1", "bad:/2", "bad:/3", "x:", "y:"]) && colon.All(r => r.Code == Names && r.Actions!.Contains(NoticeOffer.Swap)),
             "Group = part did not list that part's rows with the names reason and Swap");
         var group = await Rename(new { pair = a.Id, rows = Array.Empty<object>(), preview = true, groupBy = ItemList.ByCharacter, group = "?", part = "?", replacement = "-" });
         Check.Require(group.Select(l => (l.Target, l.NewName)).SequenceEqual([("a:b?", "a_b-"), ("X?", "X-")]), "A whole Character group was not previewed with its Swap: " + string.Join(", ", group.Select(l => (l.Target, l.NewName))));
