@@ -1,0 +1,90 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Android.Views;
+using Android.Widget;
+using Google.Android.Material.Button;
+using Google.Android.Material.Dialog;
+using Google.Android.Material.MaterialSwitch;
+using SyncShark.Android.Runtime;
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Host.Presentation;
+
+namespace SyncShark.Android.Screens;
+
+/// <summary>Device preferences, provider connections and bin actions for the Settings destination.</summary>
+internal sealed class Settings(Main ui)
+{
+    internal bool NeedsRefresh { get; set; }
+    internal void Show()
+    {
+        NeedsRefresh = false;
+        ui.StartPage(ui.GetString(Resource.String.settings));
+        var page = ui.Page;
+        var gap = ui.Resources.GetDimensionPixelSize(Resource.Dimension.shell_gutter);
+        page.SetPadding(gap,0,gap,gap);
+        Section(ui.GetString(Resource.String.dropbox_accounts));
+        var accounts = new LinearLayout(ui) { Orientation=Orientation.Vertical }; page.AddView(accounts);
+        ui.Button(ui.GetString(Resource.String.connect_dropbox_account), () => ui.Run(() => Change(ScreenHost.Method(CommandKeys.AccountsConnect),new Empty())));
+        Section(ClientText.Get(ClientKey.AppearanceRow));
+        Choice(ClientText.Get(ClientKey.ThemeChoice), ui.Appearance.Theme, ui.Appearance.Label, v=>{ui.Appearance.Select(v); ui.Recreate();});
+        Choice(ClientText.Get(ClientKey.StatusIconStyle), ui.Appearance.Badges, v=>ClientText.Get(v.ToString()), v=>{ui.Appearance.Select(v); Show();});
+        Section(ui.GetString(Resource.String.network_heading));
+        var mobile = new MaterialSwitch(ui) { Text=ui.GetString(Resource.String.allow_sync_on_mobile_data), Checked=NetworkPolicy.AllowsMobileData(ui) };
+        page.AddView(mobile); mobile.CheckedChange+=(_,e)=>NetworkPolicy.SetMobileData(ui,e.IsChecked);
+        Section(ui.GetString(Resource.String.editor_bin));
+        var size = ui.Label(ui.GetString(Resource.String.bin_unavailable));
+        if (Main.Bin is {} bin) {
+            async Task ReadSize() {
+                var bytes = await Task.Run(()=>bin.SizeAsync(ui.Token));
+                if (ui.Page==page) size.Text=string.Format(ui.GetString(Resource.String.bin_bytes),bytes);
+            }
+            ui.Run(ReadSize);
+            ui.Button(ui.GetString(Resource.String.empty_bin),()=>new MaterialAlertDialogBuilder(ui).SetTitle(Resource.String.empty_question)
+                .SetMessage(Resource.String.empty_warning).SetNegativeButton(Resource.String.cancel,(_,_)=>{})
+                .SetPositiveButton(Resource.String.empty,(_,_)=>ui.Run(async()=>{await Task.Run(()=>bin.EmptyAsync(ui.Token)); await ReadSize();})).Show());
+        }
+        ui.Run(async()=>{
+            var rows=ScreenHost.Value<AccountInfo[]>(await ui.Host.Call(ScreenHost.Method(nameof(AccountList)),new AccountList()));
+            if (ui.Page!=page) return;
+            if (rows.Length==0) ui.Label(ui.GetString(Resource.String.no_accounts),accounts);
+            foreach(var account in rows) Account(accounts,account);
+        });
+    }
+    private void Section(string title)
+    {
+        var heading=ui.Label(title); heading.SetTextAppearance(Resource.Style.SectionTitle); heading.AccessibilityHeading=true;
+        heading.SetPadding(0,ui.Resources.GetDimensionPixelSize(Resource.Dimension.shell_gutter),0,0);
+    }
+    private void Choice<T>(string title,T current,Func<T,string> label,Action<T> select) where T:struct,Enum
+    {
+        var values=Enum.GetValues<T>();
+        var row=ui.LayoutInflater.Inflate(Resource.Layout.choice_row,ui.Page,false);
+        row.FindViewById<TextView>(Resource.Id.row_title).Text=title;
+        row.FindViewById<TextView>(Resource.Id.row_detail).Text=label(current); ui.Page.AddView(row);
+        row.Click+=(_,_)=>new MaterialAlertDialogBuilder(ui).SetTitle(title).SetSingleChoiceItems(values.Select(label).ToArray(),Array.IndexOf(values,current),
+            (sender,e)=>{((AndroidX.AppCompat.App.AlertDialog)sender).Dismiss(); if(!values[e.Which].Equals(current))select(values[e.Which]);})
+            .SetNegativeButton(Resource.String.cancel,(_,_)=>{}).Show();
+    }
+    private void Account(LinearLayout accounts,AccountInfo account)
+    {
+        var name=AccountName.Readable(account);
+        var row=ui.LayoutInflater.Inflate(Resource.Layout.account_row,accounts,false);
+        row.FindViewById<TextView>(Resource.Id.row_title).Text=string.Format(ui.GetString(Resource.String.connected_account),name);
+        var menuButton=row.FindViewById<ImageButton>(Resource.Id.account_menu);
+        var action=string.Format(ui.GetString(Resource.String.disconnect_account),name); menuButton.ContentDescription=action;
+        menuButton.Click+=(_,_)=>{
+            var popup=new PopupMenu(ui,menuButton); popup.Menu.Add(action);
+            popup.MenuItemClick+=(_,e)=>{ e.Handled=true; new MaterialAlertDialogBuilder(ui).SetTitle(name).SetMessage(Resource.String.disconnect_question)
+                .SetNegativeButton(Resource.String.cancel,(_,_)=>{}).SetPositiveButton(Resource.String.disconnect,(_,_)=>ui.Run(()=>Change(ScreenHost.Method(CommandKeys.AccountsDisconnect),new AccountId(account.Id)))).Show();};
+            popup.Show();
+        }; accounts.AddView(row);
+    }
+    private async Task Change<T>(string method,T input)
+    {
+        var result=await ui.Host.Request(method,input);
+        if(ui.IsDestroyed||ui.IsFinishing||!ui.IsSettings)return;
+        Show(); if(!result.IsOk())ui.Message(ScreenHost.Failure(result));
+    }
+}
