@@ -14,6 +14,7 @@ actually landed.
 
 ### Added
 
+- A separate CI job runs Android storage and sync checks on an emulator.
 - The native Android app project builds an APK from the shared .NET libraries in a dedicated CI job.
 - Android folder access: an in-app folder picker with All files access on internal shared storage, independent nested pairs, a local inventory walk and change observation that rescans after any lost notice.
 - Android sign-in: Dropbox sign-in returns to the app, and the refresh token is kept encrypted with Android Keystore in no-backup storage. A release signed with the release keystore requires the Dropbox app key.

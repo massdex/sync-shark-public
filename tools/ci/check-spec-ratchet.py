@@ -3,20 +3,19 @@
 
 Requires: Python 3.10+ (standard library only; its sqlite3 must include the JSON functions) and git on PATH; any OS and shell.
 
-Threshold source: full-spec-audit.md checklist 9/10 and M3 (standards 1.3):
-functions >40 physical lines; files >300 physical lines. Class declarations
-also use 300, per declaration/file, NOT an invented aggregate partial limit.
-Attributes are excluded from function spans, as in the audit's scan_long.py.
-No automatic exemption from a comment: justifications still require review.
+Size thresholds come from engineering standards 1.3: functions >40 physical
+lines; files >300 physical lines. Class declarations also use 300, per
+declaration/file, NOT an invented aggregate partial limit. Attributes are
+excluded from function spans. No automatic exemption from a comment:
+justifications still require review.
 
-M5/M6 (standards 2.1/2.2/2.4): repository-wide heuristic counts reuse the markers in
-swarm/scripts/classify.py and scan_tunables.py behind strings.csv/tunables.csv.
-They include exception text, CLI vocabulary, literal durations, tunable-named
-initializers/defaults, threshold/call literals and global settings reads.
-Strings, tunables and Microsoft.Data references retain repository totals. The
-trusted entry point also compares entity-owned content fingerprints, so removing
-unrelated debt cannot finance new findings. Literal values are never printed.
-Microsoft.Data.* is counted outside Storage. T1 owns edges.
+Standards 2.1/2.2/2.4: repository-wide heuristic counts of user text and
+tunables. They include exception text, CLI vocabulary, literal durations,
+tunable-named initializers/defaults, threshold/call literals and global settings
+reads. Strings, tunables and Microsoft.Data references retain repository totals.
+The trusted entry point also compares entity-owned content fingerprints, so
+removing unrelated debt cannot finance new findings. Literal values are never
+printed. Microsoft.Data.* is counted outside Storage.
 
 The baseline was seeded once from 832e0009. There is deliberately no bootstrap
 CLI. Reviewed candidate lowering is checked against immutable release rows.

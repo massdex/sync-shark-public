@@ -168,10 +168,14 @@ def current_verdict(records, unit):
 
 
 def register_sections(text):
-    headings = list(SECTION.finditer(text))
+    # Every level-two heading ends the section before it; only source headings are sections.
+    headings = list(re.finditer(r'^## [^\r\n]*$', text, re.M))
     for index, heading in enumerate(headings):
+        admitted = SECTION.match(heading[0])
+        if admitted is None:
+            continue
         end = headings[index + 1].start() if index + 1 < len(headings) else len(text)
-        yield heading[1].strip(), heading.start(), end, text[heading.start():end]
+        yield admitted[1].strip(), heading.start(), end, text[heading.start():end]
 
 
 def register_source(root, relative):

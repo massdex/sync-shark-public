@@ -104,6 +104,8 @@ public class NoticeTargetTests
         await Choose(vm,"Open in another app");
         var walked = new List<string?>(); host.OnGroupRead = q => { walked.Add(q.Group); vm.Choices.Clear(); };
         await vm.Retry.ExecuteAsync(vm.Choices); host.OnGroupRead = null;
+        // The walk ends with a refresh whose reads still add to Sent; wait for it before reading Sent.
+        await vm.Load;
         Assert.Equal(["FailLocalInUse","FailLocalInUse"],walked.Take(2));
         Assert.Equal(["a/1","a/2","b/3","b/4"],host.Sent.OfType<ItemPath>().Select(p => p.Path));
     }

@@ -469,7 +469,7 @@ class RatchetChecks(unittest.TestCase):
         self.put(const + use)
         self.receipt('Reviewed text.')
         self.assertEqual((0, 0), (scanned(), self.trusted_strings()))
-        self.put(const + use + '    void Show() { Console.WriteLine(Note); }\n')  # Sol's new consumer
+        self.put(const + use + '    void Show() { Console.WriteLine(Note); }\n')  # a new consumer
         self.assertEqual((1, 1), (scanned(), self.trusted_strings()))
         for members in (const.replace('private', 'internal') + use, const.replace('const', 'static readonly') + use,
                         const + use + '#if DEBUG\n    void Show() { }\n#endif\n'):
@@ -1044,6 +1044,32 @@ class RatchetChecks(unittest.TestCase):
     def test_register_sections_name_files_under_any_source_root(self):
         text = '# Debt\n\n## core/SyncShark.Core/Example.cs\n\nPending split.\n\n## Tooling review reasons\n\nProse.\n'
         self.assertEqual(['core/SyncShark.Core/Example.cs'], [s[0] for s in ratchet.reviews.register_sections(text)])
+
+    def test_current_root_split_receipt_survives_export_and_other_headings_supply_none(self):
+        relative = 'Installer/Example.cs'
+        (self.root / 'Installer').mkdir()
+        (self.root / relative).write_text(self.source.read_text(encoding='utf-8'), encoding='utf-8')
+        pending = {'key': [relative, 'long-member', 'Example', 'Run()'], 'verdict': 'SPLIT-PENDING'}
+        ledger = {'verdicts': [pending], 'register_reviews': []}
+        register = self.root / ratchet.reviews.REGISTER
+        register.parent.mkdir(parents=True, exist_ok=True)
+        register.write_text('# Debt\n\n## ' + relative + '\n\nPending split.\n', encoding='utf-8')
+        ratchet.reviews.refresh_register(self.root, [relative], ratchet.lex)
+        receipt = ratchet.reviews.RECEIPT.search(register.read_text(encoding='utf-8'))[0]
+        public = self.root / 'public.md'
+        with contextlib.redirect_stdout(io.StringIO()):
+            ratchet.reviews._main(['spec_reviews.py', '--register', str(register), str(public)])
+        self.assertEqual('# Structure debt register\n\n## ' + relative + '\n' + receipt + '\n',
+                         public.read_text(encoding='utf-8'))
+        register.write_bytes(public.read_bytes())
+        self.assertEqual(0, ratchet.reviews.check_register(self.root, ledger, ratchet.lex, []))
+        # The same receipt under a non-source heading belongs to that heading, not to the section above it.
+        for heading in ('## tests/Example.cs', '## Tooling notes'):
+            with self.subTest(heading=heading):
+                register.write_text('# Debt\n\n## ' + relative + '\n\nPending split.\n\n' + heading + '\n\n'
+                                    + receipt + '\n', encoding='utf-8')
+                self.assertEqual(1, ratchet.reviews.check_register(self.root, ledger, ratchet.lex, []))
+                self.assertNotIn(receipt, ratchet.reviews.public_register(register.read_text(encoding='utf-8')))
 
     def test_register_requires_its_own_section_update_each_time(self):
         self.register_file()
