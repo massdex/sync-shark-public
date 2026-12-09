@@ -1,0 +1,26 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:Massdex.SyncShark.Desktop.Presentation">
+    <SolidColorBrush x:Key="OnAccent" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="OnWarning" Color="#1E1919" />
+    <SolidColorBrush x:Key="DropboxBrandBlue" Color="#FF0061FF" />
+    <SolidColorBrush x:Key="DropboxCloud" Color="#B4C8E1" />
+    <SolidColorBrush x:Key="SelectedInk" Color="#F1F3F6" />
+    <SolidColorBrush x:Key="Canvas" Color="#0E1114" />
+    <SolidColorBrush x:Key="Surface" Color="#14181D" />
+    <SolidColorBrush x:Key="RaisedSurface" Color="#191E24" />
+    <SolidColorBrush x:Key="Ink" Color="#F1F3F6" />
+    <SolidColorBrush x:Key="Border" Color="#2C3037" />
+    <SolidColorBrush x:Key="Divider" Color="#2C3037" />
+    <SolidColorBrush x:Key="ControlSurface" Color="#202328" />
+    <SolidColorBrush x:Key="HoverSurface" Color="#242931" />
+    <SolidColorBrush x:Key="SelectedSurface" Color="#202D41" />
+    <SolidColorBrush x:Key="DisabledSurface" Color="#242321" />
+    <SolidColorBrush x:Key="ScrollThumb" Color="#514D49" />
+    <SolidColorBrush x:Key="FocusBrush" Color="#87B5FF" />
+    <SolidColorBrush x:Key="RunningBrush" Color="#0061FE" />
+    <SolidColorBrush x:Key="AttentionBrush" Color="#E74949" />
+    <SolidColorBrush x:Key="PausedBrush" Color="#E8BC74" />
+    <SolidColorBrush x:Key="MutedInkBrush" Color="#A5ABB5" />
+    <SolidColorBrush x:Key="FinishedBrush" Color="#8CD4A6" />
+</ResourceDictionary>
