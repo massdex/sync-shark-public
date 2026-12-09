@@ -142,7 +142,9 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
     public void Startup_refusal_keeps_the_actual_Activity_retry_enabled_and_mutations_disabled() => wpf.Run(app =>
     {
         var host = new FakeHostClient(FakeHostScenario.StartupRefused);
-        using var shell = new Massdex.SyncShark.Desktop.ViewModels.ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
+        var statusReads = 0;
+        var proxy = new TestHostProxy(host) { StatusHook = ct => { statusReads++; return host.GetStatusAsync(ct); } };
+        using var shell = new Massdex.SyncShark.Desktop.ViewModels.ShellViewModel(proxy, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
         shell.LoadAsync().GetAwaiter().GetResult();
         var window = new Massdex.SyncShark.Desktop.Views.Shell.MainWindow {DataContext = shell, ShowActivated = false, ShowInTaskbar = false};
         try
@@ -152,11 +154,11 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
             Assert.True(retry.IsEnabled && retry.Focusable);
             Assert.Same(window.FindResource("LinkButton"), retry.Style);
             var repair = Buttons(window).Single(button => button.Command == shell.Runs.SyncNowCommand); Assert.False(repair.IsEnabled);
-            var sends = host.Commands.Sends;
+            var sends = host.Commands.Sends; var readsBefore = statusReads;
             var peer = new System.Windows.Automation.Peers.ButtonAutomationPeer(retry);
             ((System.Windows.Automation.Provider.IInvokeProvider)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke)!).Invoke();
             window.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            Assert.Equal(sends, host.Commands.Sends); Assert.True(shell.HasBanner); Assert.False(shell.Tray.CanAct);
+            Assert.Equal(sends, host.Commands.Sends); Assert.True(statusReads > readsBefore); Assert.True(shell.HasBanner); Assert.False(shell.Tray.CanAct);
         }
         finally { window.Hide(); window.DataContext = null; window.Close(); }
     });

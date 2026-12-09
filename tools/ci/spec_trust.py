@@ -18,7 +18,7 @@ BASELINE = 'tools/ci/spec-baseline.jsonl'
 MANIFEST = 'tools/ci/spec-baseline-files.jsonl'
 POLICY = ('tools/ci/spec-verdicts.json', 'tools/ci/structure-debt.md')
 OPTIONAL_POLICY = ('docs/OWNERSHIP.md', 'tools/Test-PreReview.ps1')
-SOURCE_ROOTS = ('core', 'apps/SyncShark.Android')
+SOURCE_ROOTS = ('core', 'apps/SyncShark.Android', 'apps/SyncShark.Desktop')
 # 'src' is the pre-core layout, kept for older releases and the ratchet's own fixtures.
 ACCEPTED_ROOTS = ('src', *SOURCE_ROOTS)
 ENFORCEMENT = ('tools/ci/check-spec-ratchet.py', 'tools/ci/spec_file_identity.py',

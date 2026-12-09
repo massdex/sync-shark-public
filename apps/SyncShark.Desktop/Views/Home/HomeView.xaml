@@ -34,7 +34,7 @@
 
           <Canvas MinHeight="260" x:Name="PreviewSpace" ClipToBounds="True"><ListBox AutomationProperties.HelpText="{text:Text Key=ActivityNoMatch}" Tag="{Binding Reading}" Style="{StaticResource ActivityRows}" x:Name="RecentList" SizeChanged="MeasurePreview" DataContextChanged="PreviewChanged" Width="{Binding ActualWidth,ElementName=PreviewSpace}" Height="{Binding ActualHeight,ElementName=PreviewSpace}" ItemsSource="{Binding Recent}" ItemTemplate="{StaticResource ActivityRow}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"></ListBox></Canvas>
         </DockPanel></Border>
-        <StackPanel Grid.Column="1"><Border Style="{StaticResource Card}"><StackPanel>
+        <DockPanel Grid.Column="1"><Border DockPanel.Dock="Top" Style="{StaticResource Card}"><StackPanel>
           <DockPanel><ComboBox DockPanel.Dock="Right" Style="{StaticResource IconPicker}" Tag="history" ToolTip="{Binding SelectedItem.Content,RelativeSource={RelativeSource Self}}" AutomationProperties.Name="{text:Text Key=ActivityPeriod}" SelectedValuePath="Tag" SelectedValue="{Binding Period}"><ComboBoxItem Tag="Today" Content="{text:Text Key=Today}"/><ComboBoxItem Tag="SevenDays" Content="{text:Text Key=ActivityWeek}"/><ComboBoxItem Tag="ThirtyDays" Content="{text:Text Key=ActivityMonth}"/></ComboBox>
             <TextBlock Style="{StaticResource SectionTitle}" Text="{text:Text Key=HomeChanges}"/><TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Visibility="{Binding Progress,Converter={StaticResource StringNotEmptyToVisibility}}" Text="{Binding Progress}" AutomationProperties.LiveSetting="Polite"/></DockPanel>
           <Button Style="{StaticResource LinkButton}" HorizontalContentAlignment="Stretch" Command="{Binding OpenCount}" CommandParameter="Upload" ToolTip="{text:Text Key=HomeUploads}"><DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Counts[0]}"/><TextBlock Text="{text:Text Key=HomeUploads}"/></DockPanel></Button>
@@ -43,11 +43,12 @@
           <Button Style="{StaticResource LinkButton}" HorizontalContentAlignment="Stretch" Command="{Binding OpenCount}" CommandParameter="Move" ToolTip="{text:Text Key=HomeMoves}"><DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Counts[3]}"/><TextBlock Text="{text:Text Key=HomeMoves}"/></DockPanel></Button>
           <TextBlock Text="{Binding LastRepair}" TextWrapping="Wrap"/>
         </StackPanel></Border>
-        <Border Margin="0,8,0,0" Style="{StaticResource Card}"><StackPanel>
-          <DockPanel><Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" ToolTip="{text:Text Key=ViewAllNotices}" Command="{Binding NoticesPage}"><g:CommandGlyph IconName="external"/></Button><TextBlock Style="{StaticResource SectionTitle}" Text="{text:Text Key=NoticesPage}"/></DockPanel>
-          <StackPanel DataContext="{Binding Notices}"><ListBox AutomationProperties.HelpText="{text:Text Key=EmptyNotices}" Tag="{Binding Reading}" Style="{StaticResource ActivityRows}" ItemsSource="{Binding ActivityRows}" SelectedValuePath="Target.Item" SelectedValue="{Binding Row}" ItemTemplate="{StaticResource ActivityRow}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
-          <TextBlock Text="{Binding Output}" TextWrapping="Wrap"/><ContentControl Content="{Binding ReadError}" Tag="{Binding RefreshRead}" Style="{StaticResource ReadFailureHost}"/><TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap"/></StackPanel>
-        </StackPanel></Border></StackPanel>
+        <Border Margin="0,8,0,0" Style="{StaticResource Card}"><DockPanel>
+          <DockPanel DockPanel.Dock="Top"><Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" ToolTip="{text:Text Key=ViewAllNotices}" Command="{Binding NoticesPage}"><g:CommandGlyph IconName="external"/></Button><TextBlock Style="{StaticResource SectionTitle}" Text="{text:Text Key=NoticesPage}"/></DockPanel>
+          <DockPanel DataContext="{Binding Notices}"><StackPanel DockPanel.Dock="Bottom"><TextBlock Text="{Binding Output}" TextWrapping="Wrap"/><ContentControl Content="{Binding ReadError}" Tag="{Binding RefreshRead}" Style="{StaticResource ReadFailureHost}"/><TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap"/></StackPanel>
+          <!-- Same host as RecentList: the Canvas adds no height, so the list gets the space left and builds only visible rows. -->
+          <Canvas x:Name="NoticeSpace" ClipToBounds="True"><ListBox x:Name="NoticeList" AutomationProperties.HelpText="{text:Text Key=EmptyNotices}" Tag="{Binding Reading}" Style="{StaticResource ActivityRows}" Width="{Binding ActualWidth,ElementName=NoticeSpace}" Height="{Binding ActualHeight,ElementName=NoticeSpace}" ItemsSource="{Binding ActivityRows}" SelectedValuePath="Target.Item" SelectedValue="{Binding Row}" ItemTemplate="{StaticResource ActivityRow}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/></Canvas></DockPanel>
+        </DockPanel></Border></DockPanel>
       </Grid>
     </Grid>
   </ScrollViewer>

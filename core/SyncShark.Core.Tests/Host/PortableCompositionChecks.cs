@@ -48,6 +48,42 @@ internal static class PortableCompositionChecks
         finally { temp.Delete(true); }
         await RetainedAccountOnUiThread();
         await RetainedAccountBrowseReturnsAtOnce();
+        await FolderChangesResetIsStale(longpoll: true);
+        await FolderChangesResetIsStale(longpoll: false);
+    }
+
+    // Dropbox's cursor reset, on the longpoll or on the continue after it, answers Stale so the Files page lists the folder again.
+    private static async Task FolderChangesResetIsStale(bool longpoll)
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            var credentials = new CredentialStoreChecks.Vault().Store();
+            static Task<HttpResponseMessage> Reset() => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Conflict)
+                { Content = new StringContent(JsonSerializer.Serialize(new Dictionary<string,object> { ["error_summary"] = "reset/", ["error"] = new Dictionary<string,string> { [".tag"] = "reset" } })) });
+            using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((request, _) => {
+                if (request.RequestUri == Routes.Endpoint("oauth2/token"))
+                    return DropboxProviderChecks.Json(JsonSerializer.Serialize(new { access_token = "fixture-access", refresh_token = "fixture-refresh",
+                        scope = string.Join(' ', SignIn.RequiredScopes), account_id = "fixture-account" }));
+                var route = Routes.NameOf(request.RequestUri);
+                if (route == DropboxProtocol.ListFolderLongpoll) return longpoll ? Reset() : DropboxProviderChecks.Json("{\"changes\":true}");
+                if (route == DropboxProtocol.ListFolderContinue) return Reset();
+                return DropboxProviderChecks.Json(JsonSerializer.Serialize(new { account_id = "fixture-account", name = new { display_name = "Pair A account" },
+                    root_info = new { root_namespace_id = "root", home_namespace_id = "home" } }));
+            }));
+            var root = temp.FullName;
+            var commands = new Commands(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), credentials, new NoSignIn());
+            var id = Connections.CreateConnectionId("fixture-account");
+            commands.Connections.SetConnected(root, ref root, id, true); credentials.Save(id, "fixture-refresh");
+            var host = new SyncShark.Host.Host(account => commands.ProviderFor(account, default), new PortableNames(), (_, _) => throw new NotSupportedException());
+            await using var store = await Db.OpenAsync(Path.Combine(root, "store.db"), default);
+            host.Attach(store, null, Path.Combine(root, "store.db"), Path.Combine(root, "logs"), () => { });
+            await host.StartAsync(default);
+            var reply = await new HostApi(host, commands).Call("folder.changes", new FolderChanges(id, "fixture-cursor"));
+            await host.StopAsync(default);
+            Check.Require(reply.Status == ApiResult.Stale, $"A cursor reset on the {(longpoll ? "longpoll" : "continue")} answered {reply.Status}, not Stale");
+        }
+        finally { temp.Delete(true); }
     }
 
     // A UI thread blocked in the call never runs what is posted to it.

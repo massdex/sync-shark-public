@@ -120,12 +120,16 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         var rows=ReadPairs(info?.State==HostInfo.Ready ? await Pages<PairInfo,PageFrom>("pair.list",a=>new(a),ct) : null);
         if(info?.State!=HostInfo.Ready) StopWatch(); else RestartWatch();
         // The host holds the app settings in memory: each host instance receives the saved value until it has acknowledged that value.
-        if(info is {State:HostInfo.Ready} ready && FixWindowsNames?.Invoke() is {} fix && settingsSent!=(ready.Instance,fix) && (await Call("host.setSettings",new HostSettings(fix),ct)).IsOk()) settingsSent=(ready.Instance,fix);
+        ApiResult? refused=null;
+        if(info is {State:HostInfo.Ready} ready && FixWindowsNames?.Invoke() is {} fix && settingsSent!=(ready.Instance,fix)) {
+            var sent=await Call("host.setSettings",new HostSettings(fix),ct);
+            if(sent.IsOk()) settingsSent=(ready.Instance,fix); else refused=sent;
+        }
         foreach(var p in rows) {
             if (p.CurrentLog is {} log) runTargets[log]=new(p.Definition.Id,log);
             foreach(var span in new[]{p.RunningFull,p.LastEndedFull}.OfType<RepairSpan>()) runTargets[SpanKey(span)]=new(p.Definition.Id,span.Log,span.Start,End:span.End);
         }
-        return new(answer,info,rows);
+        return new(answer,info,rows,SettingsRefused:refused);
     }
     private async Task RefreshAfterSetup(TimeSpan delay, CancellationToken ct)
     {

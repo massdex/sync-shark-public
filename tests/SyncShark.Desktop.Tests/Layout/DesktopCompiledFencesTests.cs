@@ -15,72 +15,76 @@ namespace Massdex.SyncShark.Desktop.Tests.Layout;
 /// </summary>
 public sealed class DesktopCompiledFencesTests
 {
-    private static readonly HashSet<string> NonUiLiterals = new(StringComparer.Ordinal)
+    // Words that are protocol values, binding tags, glyph keys or OS syntax, pinned to the type that uses them:
+    // the same word elsewhere is checked like any other literal.
+    private static readonly Dictionary<string, HashSet<string>> NonUiSites = new(StringComparer.Ordinal)
     {
-        "ExplorerOutsidePair", "ExplorerInvalid", "ExplorerRetention", "Retention", ".", ExplorerHandlers.Argument, "?preview=", "null", "SyncSharkDesktop." /* per-user pipe name prefix */,
-        // OS executable/argument syntax, settings filename, and released CLI option values are not UI wording.
-        global::Massdex.SyncShark.Desktop.Services.WpfExternalActions.TrayArgument, "0.#",
-        "CreateRemoteFolder", "CreateLocalFolder", "EffectCreateRemoteFolder", "EffectCreateLocalFolder", "NoticeRefreshFailed", "NoticeUnreadable",
-        "missing", "unreadable", "notReady", "refused", "starting", ":0", "Idle", "Acting", "ok", "unsupported", "invalid", "failed", "notRunning", "unavailable", "notTrusted", "stale", "absent", "partial", "ready", "remote", "retry", "ignore", "restore", "deleteRefusedVersion", "exclude", "keepNotSynced", "keepDropboxOnly", "rename", "swap", ItemList.ByCharacter, PairUpdate.AsApp, PairUpdate.On, PairUpdate.Off, global::SyncShark.Core.Contracts.PathNames.EndsWithDot, global::SyncShark.Core.Contracts.PathNames.EndsWithSpace, global::SyncShark.Core.Contracts.PathNames.ReservedName, nameof(global::SyncShark.Core.Contracts.TextKey.FailNameForbidden), NoticeActionResult.OnPc, NoticeActionResult.Done, ApiResult.Unrepresentable, ItemList.ByReason, "1", " ", "pairs", "cancel", "download", "now", "online-only",
-        global::SyncShark.Cli.Shared.InstallerNames.HostExecutable, global::SyncShark.Core.Contracts.ResourceNames.HostReadyArgument,
-        // Protocol values, binding tags, glyph keys, and OS command syntax; not labels.
-        ApiResult.Malformed, global::SyncShark.Core.Contracts.LogLine.InProgressOutcome, global::SyncShark.Core.Contracts.LogLine.EndedOutcome,
-        nameof(global::SyncShark.Core.Contracts.TextKey.StageRepair), "DiskFull", "StatusMark", "check", "PairFolderTree", "RoomyActivityRowHeight", "delete", "copy", "edit", "external", "compactRows", "DropboxIconTemplate", "duplicate", "HalfHour", "Tomorrow",
-        FolderStateChange.Synced, FolderStateChange.NotSynced, FolderStateChange.Respect, FolderStateChange.Match, FolderStateOutcome.SyncAgain, FolderStateOutcome.StopSync, FolderStateOutcome.RemovePc, FolderStateOutcome.RemoveDropbox, FolderStateOutcome.CopyToPc, FolderStateOutcome.CopyToDropbox, FolderStateOutcome.LastKnown, FolderStateOutcome.NotKnown, nameof(global::SyncShark.Core.Contracts.TextKey.InfoAppearedOnPc), nameof(global::SyncShark.Core.Contracts.TextKey.InfoAppearedInDropbox), "brokenSync", // Folder-state API values and glyph.
-        "computer", "file", "SevenDays", "ThirtyDays", global::SyncShark.Core.Contracts.LogLine.Requested, "FileChanges", "Runs", "AllActivity", "G", " \u2013 ", " \u2014 ",
-        global::SyncShark.Cli.Shared.InstallerNames.DesktopExecutable, global::SyncShark.Cli.Shared.InstallerNames.HostAssembly, " " + Massdex.SyncShark.Desktop.Services.WpfExternalActions.TrayArgument,
-        "explorer.exe", "\"", "theme.txt", "status-icons.txt", "fix-windows-names.txt", ".new", "{Run}", "{Finished}", "{Count}", "{Value}", "none", "*.", "-", ":", "O", "choice", "..", "g", "local", "dropbox", "pc", "keep", "first-sync", "newest",
-        "{Pair}", "{Name}", "{LocalRoot}", "{DropboxRoot}", "{Account}", "{FirstRun}", "{Side}", "{Path}",
-        "ddd d MMM yyyy HH:mm",
-        "Sync Shark Desktop activation",
-        "The Desktop strings resource is missing.",
-        "SyncSharkDesktop",
-        "AppsUseLightTheme",
-        "info",
-        "unknown",
-        "sync",
-        "folder",
-        "history",
-        "activity",
-        "document",
-        "add",
-        "play",
-        "pause",
-        "Dark",
-        "Light",
-        "HighContrast",
-        "RunningBrush", "FinishedBrush",
-        "PausedBrush",
-        "AttentionBrush",
-        "MutedInkBrush",
-        "DangerIconButton", "PathSegment", "right", "close", "minimize", "maximize",
-        "_CreateDelegate",
-        "Massdex.SyncShark.Desktop.Text.desktop-strings.json",
-        ".SingleInstance",
-        ".Activate",
-        "Theme.xaml",
-        "pair-design",
-        "run-design-live-autosync",
-        "run-design-live-repair",
-        "--scenario=",
-        "--scenario",
-        "pair-",
-        "ex-",
-        "run-sync-now-",
-        "fake-host",
-        "SingleInstance",
-        " (",
-        " )",
-        ")",
-        " { ",
-        " }",
-        ": ",
-        " - ",
-        ".",
-        "N",
-        ",",
-        "Activate",
-        "application",
+        ["Massdex.SyncShark.Desktop.App"] = ["--scenario", "--scenario=", "--tray"],
+        ["Massdex.SyncShark.Desktop.ExplorerHandlers"] = ["?preview="],
+        ["Massdex.SyncShark.Desktop.ExplorerRequest"] = [" { ", "--explorer"],
+        ["Massdex.SyncShark.Desktop.Host.Contracts.FolderNotice"] = ["InfoAppearedInDropbox", "InfoAppearedOnPc"],
+        ["Massdex.SyncShark.Desktop.Host.Contracts.HostStartResult"] = [" { "],
+        ["Massdex.SyncShark.Desktop.Host.Contracts.PairNotice"] = [" { "],
+        ["Massdex.SyncShark.Desktop.Host.Contracts.RunLine"] = [" { "],
+        ["Massdex.SyncShark.Desktop.Host.Contracts.StatusRead"] = [" { ", "unavailable"],
+        ["Massdex.SyncShark.Desktop.Host.Contracts.StoredExclusion"] = [" { "],
+        ["Massdex.SyncShark.Desktop.Host.Fake.FakeHostClient"] = ["InProgress", "pair-design", "run-design-live-autosync", "run-design-live-repair"],
+        ["Massdex.SyncShark.Desktop.Host.Fake.FakeHostSample"] = [" { "],
+        ["Massdex.SyncShark.Desktop.Host.Fake.FakeHostScenarios"] = ["--scenario", "--scenario="],
+        ["Massdex.SyncShark.Desktop.Host.Fake.FakeRunService"] = [":0", "Ended", "InProgress", "invalid", "missing", "notRunning", "ok", "refused", "unavailable"],
+        ["Massdex.SyncShark.Desktop.Host.Fake.FakeRunState"] = ["Requested", global::SyncShark.Core.Contracts.LogLine.Automatic],
+        ["Massdex.SyncShark.Desktop.Host.Fake.FakeStatusReader"] = ["fake-host", "notRunning", "notTrusted", "ok", "refused", "unknown", "unsupported"],
+        ["Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost"] = ["Acting", "Idle", "N", "absent", "both", "copyToDropbox", "copyToPc", "deleteRefusedVersion", "dropbox", "ignore", "invalid", "local", "match", "none", "notKnown", "notRunning", "off", "ok", "on", "pc", "refused", "remote", "removeDropbox", "removePc", "restore", "retry", "stopSync", "syncAgain", "synced", "unavailable", "unknown", "unsupported", "{Path}"],
+        ["Massdex.SyncShark.Desktop.Host.IHostClient"] = ["unsupported"],
+        ["Massdex.SyncShark.Desktop.Host.IStructuredHost"] = ["unsupported"],
+        ["Massdex.SyncShark.Desktop.Host.LiveHost"] = ["--notify-ready", ".", "1", ":", "Sync Shark.exe", "invalid", "malformed", "missing", "notReady", "notRunning", "notTrusted", "ok", "unavailable", "unsupported"],
+        ["Massdex.SyncShark.Desktop.Presentation.CommandGlyph"] = ["DropboxIconTemplate", "dropbox"],
+        ["Massdex.SyncShark.Desktop.Services.ConfirmRequest"] = [" { "],
+        ["Massdex.SyncShark.Desktop.Services.InstanceName"] = [".", ".Activate", ".SingleInstance", "SyncSharkDesktop", "SyncSharkDesktop.", "unknown"],
+        ["Massdex.SyncShark.Desktop.Services.SingleInstance"] = [".", "null"],
+        ["Massdex.SyncShark.Desktop.Services.StatusColour"] = ["check", "pause", "sync"],
+        ["Massdex.SyncShark.Desktop.Services.ThemeService"] = [".new", "AppsUseLightTheme", "SyncSharkDesktop", "fix-windows-names.txt", "status-icons.txt", "theme.txt"],
+        ["Massdex.SyncShark.Desktop.Services.TrayController"] = ["close", "folder", "sync"],
+        ["Massdex.SyncShark.Desktop.Services.TrayIconFactory"] = ["StatusMark"],
+        ["Massdex.SyncShark.Desktop.Services.TrayStateMapper"] = ["DiskFull", "Idle"],
+        ["Massdex.SyncShark.Desktop.Services.WpfExternalActions"] = [" --tray", "\"", "Sync Shark Desktop.exe", "explorer.exe"],
+        ["Massdex.SyncShark.Desktop.Text.DesktopText"] = ["0.#", "The Desktop strings resource is missing."],
+        ["Massdex.SyncShark.Desktop.ViewModels.Connections.ConnectionsViewModel"] = [" { ", "dropbox", "ok"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Files.FilesRow"] = ["file", "folder", "g"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel"] = [" { ", "?preview=", "absent"],
+        ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.DropboxFolderBrowser"] = ["remote"],
+        ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FirstSyncOption"] = [" { "],
+        ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FolderChangeRow"] = [" { ", "both", "copyToDropbox", "copyToPc", "dropbox", "lastKnown", "malformed", "none", "notKnown", "pc", "removeDropbox", "removePc", "stopSync", "syncAgain", "synced"],
+        ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FolderSave"] = ["malformed", "pc", "refused"],
+        ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.PairsViewModel"] = [" { ", ".", "..", "delete", "download", "first-sync", "local", "malformed", "now", "remote", "sync"],
+        ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.SyncChoices"] = ["dropbox", "match", "newest", "pc", "respect"],
+        ["Massdex.SyncShark.Desktop.ViewModels.FreshnessGate"] = ["malformed", "ok", "unavailable"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Home.HomeActivityCard"] = [" { "],
+        ["Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel"] = ["DiskFull", "FileChanges", "HalfHour", "Tomorrow", "g", "unavailable"],
+        ["Massdex.SyncShark.Desktop.ViewModels.HostConnectionStateMapper"] = ["notRunning", "notTrusted", "refused", "unsupported"],
+        ["Massdex.SyncShark.Desktop.ViewModels.HostOutcomeText"] = [": ", "ok", "unknown"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeGroup"] = ["character", "exclude", "keepDropboxOnly", "keepNotSynced"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeRow"] = [" { ", ": ", "G"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeTarget"] = [" { "],
+        ["Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel"] = ["FailNameForbidden", "both", "deleteRefusedVersion", "dropbox", "exclude", "ignore", "keepDropboxOnly", "keepNotSynced", "notReady", "notRunning", "notTrusted", "restore", "retry", "syncAgain", "unavailable", "unrepresentable", "unsupported"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Notices.RenameForm"] = ["endsWithDot", "endsWithSpace", "reservedName", "unrepresentable"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Runs.ActivityChoices"] = ["delete", "download", "edit", "folder"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Runs.ActivityFilter"] = ["FileChanges", "SevenDays", "ThirtyDays"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Runs.ActivityHistory"] = ["FileChanges"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Runs.PairOption"] = [" { "],
+        ["Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel"] = [" { ", ": ", "G", "Requested", "copy", "file", "folder"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Runs.RunRowViewModel"] = [" { ", "AttentionBrush", "FinishedBrush", "MutedInkBrush", "PausedBrush", "RunningBrush", "ddd d MMM yyyy HH:mm"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Runs.RunsViewModel"] = [" \u2013 ", ": ", "FileChanges", "Retention", "ThirtyDays", "Move"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Settings.FixNamesPreference"] = ["app", "off", "on"],
+        ["Massdex.SyncShark.Desktop.ViewModels.ShellViewModel"] = ["activity", "folder", "unavailable", "unknown"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Tray.TrayPairItem"] = [" (", ")"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel"] = ["FileChanges", "Idle", "ignore", "malformed", "pause", "play", "retry"],
+        ["Massdex.SyncShark.Desktop.Views.Dialogs.ConfirmWindow"] = ["DangerIconButton"],
+        ["Massdex.SyncShark.Desktop.Views.Files.FilesView"] = ["folder"],
+        ["Massdex.SyncShark.Desktop.Views.FolderPairs.PairHeaderConverter"] = ["computer", "dropbox"],
+        ["Massdex.SyncShark.Desktop.Views.FolderPairs.PairsView"] = ["duplicate"],
+        ["Massdex.SyncShark.Desktop.Views.Home.HomeView"] = ["RoomyActivityRowHeight"],
+        ["XamlGeneratedNamespace.GeneratedInternalTypeHelper"] = ["_CreateDelegate"],
     };
 
     private static readonly HashSet<string> ResourceKeys = LoadResourceKeys();
@@ -142,19 +146,7 @@ public sealed class DesktopCompiledFencesTests
     public void No_user_sentence_is_hardcoded_outside_the_text_module()
     {
         var literals = StringLiterals(typeof(DesktopText).Assembly).ToArray();
-        var protocolValues = typeof(global::SyncShark.Dropbox.DropboxProtocol).GetFields(BindingFlags.Public | BindingFlags.Static)
-            .Where(f => f.IsLiteral && f.FieldType == typeof(string)).Select(f => (string)f.GetRawConstantValue()!).ToHashSet(StringComparer.Ordinal);
-        // These words are protocol values at these sites; a hardcoded UI label elsewhere still fails.
-        var offenders = literals.Except<(string Owner, string Value)>([
-            (typeof(global::Massdex.SyncShark.Desktop.Host.Fake.FakeRunState).FullName + "..ctor", global::SyncShark.Core.Contracts.LogLine.Automatic),
-            (typeof(global::Massdex.SyncShark.Desktop.ViewModels.Runs.RunsViewModel).FullName + "." + nameof(global::Massdex.SyncShark.Desktop.ViewModels.Runs.RunsViewModel.SetHomeFilters), "Move")])
-            .Where(item => !(item.Owner == typeof(global::Massdex.SyncShark.Desktop.Presentation.FileTypes).FullName + ".FromExtension" && Regex.IsMatch(item.Value, @"^\.[a-z0-9]+$")))
-            .Where(item => IsUserVisible(item.Value) && !(item.Owner == typeof(DesktopText).FullName + "." + nameof(DesktopText.ActionText) &&
-                protocolValues.Contains(item.Value)))
-            .Select(item => item.Owner + ": " + item.Value)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-
+        var offenders = Offenders(literals);
         Assert.True(offenders.Length == 0, string.Join(Environment.NewLine, offenders));
 
         var app = SourceTextFenceTests.DesktopSource();
@@ -176,6 +168,28 @@ public sealed class DesktopCompiledFencesTests
         Assert.Empty(catalog.RootElement.EnumerateObject().Select(key => key.Name).Except(used));
     }
 
+    private static string[] Offenders(IEnumerable<(string Type, string Owner, string Value)> literals)
+    {
+        var protocolValues = typeof(global::SyncShark.Dropbox.DropboxProtocol).GetFields(BindingFlags.Public | BindingFlags.Static)
+            .Where(f => f.IsLiteral && f.FieldType == typeof(string)).Select(f => (string)f.GetRawConstantValue()!).ToHashSet(StringComparer.Ordinal);
+        return literals
+            .Where(item => !(NonUiSites.TryGetValue(item.Type, out var words) && words.Contains(item.Value)))
+            .Where(item => !(item.Owner == typeof(global::Massdex.SyncShark.Desktop.Presentation.FileTypes).FullName + ".FromExtension" && Regex.IsMatch(item.Value, @"^\.[a-z0-9]+$")))
+            .Where(item => IsUserVisible(item.Value) && !(item.Owner == typeof(DesktopText).FullName + "." + nameof(DesktopText.ActionText) &&
+                protocolValues.Contains(item.Value)))
+            .Select(item => item.Owner + ": " + item.Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    [Fact]
+    public void A_pinned_word_is_allowed_only_in_its_own_type()
+    {
+        var (type, word) = (typeof(global::Massdex.SyncShark.Desktop.Services.StatusColour).FullName!, "pause");
+        Assert.Empty(Offenders([(type, type + ".Pinned", word)]));
+        Assert.Single(Offenders([(typeof(DesktopText).FullName!, typeof(DesktopText).FullName + ".Elsewhere", word)]));
+    }
+
     [Fact]
     public void The_string_classifier_rejects_new_wording_and_non_ui_text()
     {
@@ -184,8 +198,6 @@ public sealed class DesktopCompiledFencesTests
         Assert.True(IsUserVisible("Bogus!"));
         Assert.True(IsUserVisible("Retry / try again."));
         Assert.True(IsUserVisible("?"));
-        Assert.False(IsUserVisible("ddd d MMM yyyy HH:mm"));
-        Assert.False(IsUserVisible("Sync Shark Desktop activation"));
         Assert.False(IsUserVisible("M 0 0 L 10 10"));
     }
 
@@ -220,6 +232,9 @@ public sealed class DesktopCompiledFencesTests
             "Massdex.SyncShark.Desktop.Views"));
         Assert.False(IsAllowedDependency("Massdex.SyncShark.Desktop.Services",
             "Massdex.SyncShark.Desktop.Host.Fake"));
+        Assert.True(IsAllowedDependency("Massdex.SyncShark.Desktop.ViewModels", "SyncShark.Core.Contracts"));
+        Assert.False(IsAllowedDependency("Massdex.SyncShark.Desktop.ViewModels", "SyncShark.Core.Store"));
+        Assert.False(IsAllowedDependency("Massdex.SyncShark.Desktop.Host", "SyncShark.Core.Loop"));
     }
 
     [Fact]
@@ -256,7 +271,7 @@ public sealed class DesktopCompiledFencesTests
             return false;
         }
 
-        if (NonUiLiterals.Contains(value) || ResourceKeys.Contains(value) || InternalNames.Contains(value))
+        if (ResourceKeys.Contains(value) || InternalNames.Contains(value))
         {
             return false;
         }
@@ -329,6 +344,12 @@ public sealed class DesktopCompiledFencesTests
 
     private static bool IsAllowedDependency(string source, string target)
     {
+        // MODULES.md: Desktop uses SyncShark.Core for contract types only, never its engine or store.
+        if (Regex.IsMatch(target, @"^SyncShark\.Core(\.|$)"))
+        {
+            return Regex.IsMatch(target, @"^SyncShark\.Core\.Contracts(\.|$)");
+        }
+
         if (!target.StartsWith("Massdex.SyncShark.Desktop", StringComparison.Ordinal))
         {
             return true;
@@ -530,10 +551,12 @@ public sealed class DesktopCompiledFencesTests
         }
     }
 
-    private static IEnumerable<(string Owner, string Value)> StringLiterals(Assembly assembly)
+    private static IEnumerable<(string Type, string Owner, string Value)> StringLiterals(Assembly assembly)
     {
         foreach (var type in assembly.GetTypes())
         {
+            var outer = type;
+            while (outer.DeclaringType is { } declaring) outer = declaring;
             if (type == typeof(global::SyncShark.Dropbox.DropboxProtocol) || type.DeclaringType == typeof(global::SyncShark.Dropbox.DropboxProtocol) || type.Namespace is "SyncShark.Cli.Shared" or "SyncShark.Cli.Shared.Api") continue; // Linked protocol code is not Desktop UI text.
             if (type.FullName is "Massdex.SyncShark.Desktop.Host.Fake.FakeHostSamples" or
                 "Massdex.SyncShark.Desktop.Host.Fake.FakeHostText")
@@ -552,7 +575,7 @@ public sealed class DesktopCompiledFencesTests
 
                 foreach (var value in MethodLiterals(method))
                 {
-                    yield return (type.FullName + "." + method.Name, value);
+                    yield return (outer.FullName!, type.FullName + "." + method.Name, value);
                 }
             }
         }

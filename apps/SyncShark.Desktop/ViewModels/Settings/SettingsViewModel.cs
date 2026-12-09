@@ -8,14 +8,15 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Settings;
 public sealed class SettingsViewModel : ViewModelBase
 {
     /// <summary>Connect the preference editors to their saved values.</summary>
-    public SettingsViewModel(ThemeService themes, Func<Task>? readStatus = null) : this(themes, WpfExternalActions.RunKey, readStatus) { }
+    public SettingsViewModel(ThemeService themes, Func<Task<StatusRead>>? readStatus = null) : this(themes, WpfExternalActions.RunKey, readStatus) { }
 
-    internal SettingsViewModel(ThemeService themes, string runKey, Func<Task>? readStatus = null)
+    internal SettingsViewModel(ThemeService themes, string runKey, Func<Task<StatusRead>>? readStatus = null)
     {
         // The saved value is the one truth; the status read is its one sender to the host, which it resends until each host instance takes it.
+        // A refusal stays on the row: the value is saved but the host is not using it yet.
         FixWindowsNames = new(() => themes.FixWindowsNames, async value => {
             themes.SelectFixWindowsNames(value);
-            if (readStatus != null) await readStatus();
+            if (readStatus != null && (await readStatus()).SettingsRefused is {} refused) throw new InvalidOperationException(HostOutcomeText.Display(refused));
         });
         StartWithWindows = new(() => WpfExternalActions.StartsWithWindows(runKey), value => WpfExternalActions.SetStartWithWindows(value, runKey));
         IconStyle = new(() => themes.IconStyle, themes.SelectIcons);

@@ -153,7 +153,11 @@ jobs:
       - name: Run the solution's test projects
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
-        run: dotnet test SyncShark.sln -c Release --no-build
+        run: |
+          dotnet test SyncShark.sln -c Release --no-build | Tee-Object -Variable testResults
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # A solution run that drops or discovers nothing in the Desktop project still exits 0.
+          if (-not ($testResults -match 'Passed!.* Passed:\s+[1-9][0-9]*,.* - SyncShark\.Desktop\.Tests\.dll')) { throw 'No Desktop tests ran.' }
       - name: Run core checks with their own inventory
         # Twice the measured 205-second full run, rounded up. Tee streams the active case before cancellation.
         timeout-minutes: 7

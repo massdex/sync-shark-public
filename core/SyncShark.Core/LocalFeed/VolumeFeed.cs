@@ -12,7 +12,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         internal readonly PairActivitySlot? Activity = PairActivitySlot.Current.Value;
         internal JournalPosition Cursor = Start;
         internal volatile bool DiskFull;
-        // One waiter per position asked while the reader is behind it; each is released when the reader passes it or the pair is detached.
+        // One waiter per position asked while the reader is behind it; each is released when the reader passes it, fails or stops.
         internal readonly Dictionary<JournalPosition,TaskCompletionSource> Waits=[];
         // A subscription is one live reader, not a value: Cursor and Waits change while the loop compares members.
         public bool Equals(Member? other) => ReferenceEquals(this, other);
@@ -37,7 +37,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
     {
         lock(pairs) return pairs.TryGetValue(id,out var m) && m.Cursor.JournalId==head.JournalId && m.Cursor.NextUsn>=head.NextUsn;
     }
-    // Completes when this pair's reader has passed the given journal position, or when the pair is detached first.
+    // Completes when this pair's reader has passed the given journal position, or when it fails or stops first.
     public Task ReachedAsync(string id,JournalPosition head)
     {
         lock(pairs)
@@ -52,7 +52,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
     {
         await store.ApplyLocalAsync(pair.Id,[],start,ct);
         var member=new Member(pair,scope,start,changed,repair,owned,reconcile);
-        lock(pairs) { pairs[pair.Id]=member; wake?.Cancel(); }
+        lock(pairs) { if(pairs.Remove(pair.Id,out var old)) Release(old,_=>true); pairs[pair.Id]=member; wake?.Cancel(); }
         return () => member.DiskFull;
     }
     public void Detach(string id) { lock(pairs) { if(pairs.Remove(id,out var m)) Release(m,_=>true); wake?.Cancel(); } }
@@ -61,8 +61,10 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
     {
         foreach(var (head,wait) in m.Waits.Where(w=>passed(w.Key)).ToArray()) { m.Waits.Remove(head); wait.SetResult(); }
     }
+    // A failed pass or a stopped pump settles every wait now; each waiter decides from CaughtUp, not after the back-off.
+    private void ReleaseAll() { lock(pairs) foreach(var m in pairs.Values) Release(m,_=>true); }
     private void Retry(Member m) { lock(pairs) if(pairs.GetValueOrDefault(m.Pair.Id)==m) { Detach(m.Pair.Id); m.Repair(); } }
-    public Task RunAsync(CancellationToken ct) { lock(pairs) return running ??= Task.Run(()=>Pump(ct)); }
+    public Task RunAsync(CancellationToken ct) { lock(pairs) return running ??= Task.Run(async ()=>{ try { await Pump(ct); } finally { ReleaseAll(); } }); }
     private async Task Pump(CancellationToken ct)
     {
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct,lifetime.Token);
@@ -105,6 +107,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
     private async Task<int> BackOffAsync(Exception e,Member[] unread,int attempts,CancellationToken ct)
     {
         log.Line(LogLine.Of("Wait",nameof(Apply),volumeRoot,e.Message,nameof(Outcome.Transient)));
+        ReleaseAll();
         await settings.Backoff.WaitAsync(settings.Backoff.RetryDelay(attempts),settings.Clock,ct);
         foreach(var m in unread) Retry(m);
         return attempts;

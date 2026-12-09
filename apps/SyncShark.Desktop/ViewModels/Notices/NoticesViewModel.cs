@@ -88,8 +88,7 @@ public sealed class NoticesViewModel : ViewModelBase
             var ticked = group.Ticked; var total = ticked.Length != 0 ? ticked.Length : group.Target.Item.Count ?? 0;
             IProgress<int> shown = new Progress<int>(done => { if (applyingGroup) Done = Text.DesktopText.Format("NoticeGroupProgress",done,total); });
             applyingGroup = true;
-            // A whole-group walk holds the page it reads, not the shown one: the open page and its pending read go, and the closing refresh shows it again.
-            if (ticked.Length == 0) { pageRead.Cancel(); Open?.Show([],null); ShowRows(); }
+            if (ticked.Length == 0) { pageRead.Cancel(); Open?.Show([],null); ShowRows(); } // A whole-group walk holds the page it reads, not the shown one: the open page and its pending read go, and the closing refresh shows it again.
             var whole = Query(group,null,null); // the group as chosen now; a grouping change meanwhile does not change it
             try {
                 Output = await Task.Run(async () => {

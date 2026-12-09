@@ -17,6 +17,8 @@
     <ProjectReference Include="../SyncShark.Core/SyncShark.Core.csproj" />
     <ProjectReference Include="../SyncShark.Dropbox/SyncShark.Dropbox.csproj" />
     <Using Include="SyncShark.Core.Contracts" />
+    <!-- The case exporter records the folder-state planner's real decisions. -->
+    <InternalsVisibleTo Include="SyncShark.Cases.Tests" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
     <EmbeddedResource Include="../../ExplorerMenu/contract.json" LogicalName="ExplorerMenu.contract.json" />

@@ -110,35 +110,46 @@ function Clear-SetupPreparation([string]$Root) {
     [IO.Directory]::CreateDirectory((Join-Path $Root '.staging')) | Out-Null
 }
 
-# Delete only members the predecessor's built uninstaller records, unchanged; other files keep their folders.
+# Best effort after publication: delete only members the predecessor's built uninstaller lists whose hashes still
+# match; anything unlisted, changed or unremovable (the uninstaller included) stays in the retired folder with a warning.
 function Remove-SetupPredecessor([string]$Folder) {
     $held = [Collections.Generic.List[object]]::new(); $files = [Collections.Generic.List[object]]::new()
     $dirs = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
-        $members = @()
+        $members = @(); $unproved = $false; $source = $null
         $record = Join-Path $Folder $script:SetupUninstall
         if ([SetupFileSystem]::Exists($record)) {
-            $bytes = [IO.File]::ReadAllBytes($record)
+            # Hold the record against writers while its bytes are read.
+            $reader = [SetupFileSystem]::OpenFile($record)
+            try {
+                $bytes = [IO.File]::ReadAllBytes($record)
+                if ($reader.Hash() -cne [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')) {
+                    throw ([Massdex.SyncShark.SetupMessages]::Text('recovery.changed',[object[]]@($record)))
+                }
+            } finally { $reader.Dispose() }
             $ast = [Management.Automation.Language.Parser]::ParseInput([Text.Encoding]::UTF8.GetString($bytes),[ref]$null,[ref]$null)
             $assignment = $ast.Find({ param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and "$($node.Left)" -ceq '$script:PackageMembers' }, $false)
             if ($assignment.Right.Expression -is [Management.Automation.Language.StringConstantExpressionAst]) {
                 $listed = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($assignment.Right.Expression.Value)))
-                $members = @($listed) + @([pscustomobject]@{ Path = $script:SetupUninstall; Hash = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','') })
+                $members = @($listed)
             }
         }
-        foreach ($member in $members) {
+        # The uninstaller holds no hash for itself; it goes only when every member it lists was proven and removed.
+        foreach ($member in @($members) + @($(if ($members.Count) { [pscustomobject]@{ Path = $script:SetupUninstall; Hash = $null } }))) {
             $path = [IO.Path]::GetFullPath((Join-Path $Folder $member.Path))
             if (-not $path.StartsWith(($Folder + [IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)) { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.invalid',[object[]]@())) }
+            if (-not [SetupFileSystem]::Exists($path)) { continue }
             for ($dir = [IO.Path]::GetDirectoryName($path); -not $dirs.ContainsKey($dir); $dir = [IO.Path]::GetDirectoryName($dir)) {
                 $handle = [SetupFileSystem]::OpenMutableDirectory($dir); $held.Add($handle); $dirs.Add($dir,$handle)
                 if ($dir -ieq $Folder) { break }
             }
-            if (-not [SetupFileSystem]::Exists($path)) { continue }
             $file = [SetupFileSystem]::OpenMutableFile($path); $held.Add($file)
-            if ($file.Hash() -ceq $member.Hash) { $files.Add($file) }
+            if ($null -eq $member.Hash) { $source = $file }
+            elseif ($file.Hash() -ceq $member.Hash) { $files.Add($file) } else { $unproved = $true }
         }
         foreach ($file in $files) { $file.Delete() }
+        if ($source -and -not $unproved -and $source.Hash() -ceq [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')) { $source.Delete() }
         foreach ($dir in @($dirs.Keys | Sort-Object Length -Descending)) {
             # Foreign contents keep the directory. Deletion itself is handle-bound and non-recursive.
             try { $dirs[$dir].Delete() } catch {
@@ -146,7 +157,8 @@ function Remove-SetupPredecessor([string]$Folder) {
                 if ($errorCause -isnot [ComponentModel.Win32Exception] -or $errorCause.NativeErrorCode -ne 145) { throw }
             }
         }
-    } finally { foreach ($item in $held) { $item.Dispose() }; $sha.Dispose() }
+    } catch { Write-Warning $_.Exception.Message }
+    finally { foreach ($item in $held) { $item.Dispose() }; $sha.Dispose() }
     if ([SetupFileSystem]::Exists($Folder)) { Write-Warning ([Massdex.SyncShark.SetupMessages]::Text('preparation.retained',[object[]]@($Folder))) }
 }
 

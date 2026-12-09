@@ -42,7 +42,7 @@ public sealed class SingleInstance : IDisposable
             byte[] message = [PipeFrame.Call,..Encoding.UTF8.GetBytes(request?.Serialize() ?? "null")];
             await PipeFrame.WriteAsync(client,message,attempt.Token);
             reply = await PipeFrame.ReadAsync(client,attempt.Token);
-        } catch (OperationCanceledException) { throw new IOException(DesktopText.Get("InstanceUnavailable")); }
+        } catch (OperationCanceledException) { reply = []; } // No acknowledgement: the same refusal as a wrong reply.
         if (!reply.AsSpan().SequenceEqual(new byte[]{PipeFrame.Result,(byte)'1'})) throw new IOException(DesktopText.Get("InstanceUnavailable"));
     }
 

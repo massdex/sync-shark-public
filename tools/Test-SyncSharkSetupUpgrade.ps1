@@ -104,7 +104,8 @@ $retained = @(Get-ChildItem -LiteralPath (Join-Path $install '.staging') -Filter
 Assert ($retained.Count -eq 1 -and [IO.File]::ReadAllText((Join-Path $retained[0].FullName 'old-only.txt')) -ceq 'user file') 'Upgrade lost a file setup never installed.'
 $edited = Join-Path $retained[0].FullName 'content.txt'
 Assert ((Test-Path -LiteralPath $edited) -and [IO.File]::ReadAllText($edited) -ceq 'edited') 'Upgrade deleted a changed predecessor member.'
-Assert (@(Get-ChildItem -LiteralPath $retained[0].FullName -Recurse -Force).Count -eq 2) 'Unchanged predecessor members were retained.'
+Assert (-not (Test-Path -LiteralPath (Join-Path $retained[0].FullName 'Sync Shark.exe')) -and -not (Test-Path -LiteralPath (Join-Path $retained[0].FullName 'syncshark.exe'))) 'Unchanged predecessor members were retained.'
+Assert (Test-Path -LiteralPath (Join-Path $retained[0].FullName $script:SetupUninstall)) 'Upgrade deleted the uninstaller of an unproved predecessor.'
 Assert ([IO.File]::ReadAllText($state) -ceq 'stopped') 'Upgrade started a previously stopped host.'
 Assert ([IO.File]::ReadAllText($foreignJournal) -ceq 'keep') 'Name-only cleanup changed an unproven journal.'
 Assert ([SetupFileSystem]::Exists($foreignActive)) 'Name-only cleanup removed an unproven junction.'
@@ -117,5 +118,20 @@ Refuses { Invoke-SetupInstall $retry $install -Stop { param($candidate) & (Join-
 Assert ([IO.File]::ReadAllText($state) -ceq 'stopped') 'Fixture did not interrupt a stopped upgrade.'
 Invoke-SetupInstall $retry $install
 Assert ([IO.File]::ReadAllText($state) -ceq '1.2.6' -and -not (Test-Path (Join-Path $install 'setup.restart'))) 'Retry did not consume the restart intent.'
-Assert (@(Get-ChildItem -LiteralPath (Join-Path $install '.staging') -Filter '*.retired').Count -eq 1) 'An unchanged predecessor folder was retained.'
+Assert (@(Get-ChildItem -LiteralPath (Join-Path $install '.staging') -Filter '*.retired').Count -eq 1) 'A fully proven predecessor folder was retained.'
+
+# An edit to the uninstaller outside its list does not stop removal of a fully proven predecessor.
+[IO.File]::AppendAllText((Join-Path $install ('app/' + $script:SetupUninstall)), "`n# edited")
+[IO.File]::WriteAllText($state,'stopped')
+Invoke-SetupInstall (Make-Payload '1.2.7') $install -Stop {}
+Assert (@(Get-ChildItem -LiteralPath (Join-Path $install '.staging') -Filter '*.retired').Count -eq 1) 'A fully proven predecessor folder was retained.'
+
+# A member that cannot be deleted stays behind; registration and restart still run.
+[IO.File]::SetAttributes((Join-Path $install 'app/content.txt'), [IO.FileAttributes]::ReadOnly)
+[IO.File]::WriteAllText($state,'running')
+$script:registered = $false
+$upgrade = Make-Payload '1.2.8'
+try { Invoke-SetupInstall $upgrade $install -Stop { param($candidate) & (Join-Path $candidate $script:SetupCli) host stop } -Register { $script:registered = $true } } catch { Write-Host "Upgrade failed: $_" }
+Assert ($script:registered -and [IO.File]::ReadAllText($state) -ceq '1.2.8') 'Cleanup failure stopped registration or restart.'
+Assert (@(Get-ChildItem -LiteralPath (Join-Path $install '.staging') -Recurse -Filter content.txt | Where-Object { [IO.File]::ReadAllText($_.FullName) -ceq '1.2.7' }).Count -eq 1) 'An unremovable member was not retained.'
 Write-Host 'PASS fixed-folder install, legacy upgrade and startup migration, host restart policy, downgrade refusal and untouched data.'

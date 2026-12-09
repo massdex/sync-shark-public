@@ -154,7 +154,9 @@ function Invoke-SyncSharkAppRegistration {
     # Desktop's Start with Windows value; only its exact own command is removed with the install.
     $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     $startupName = [IO.Path]::GetFileNameWithoutExtension($DesktopExecutable)
-    $startup = (Get-ItemProperty -LiteralPath $runKey -ErrorAction SilentlyContinue).PSObject.Properties[$startupName]
+    # The Run key and its values are optional; read errors on a present key stay loud.
+    $runValues = if (Test-Path -LiteralPath $runKey) { Get-ItemProperty -LiteralPath $runKey }
+    $startup = if ($runValues) { $runValues.PSObject.Properties[$startupName] }
     $ownStartup = $startup -and $startup.Value -in @(('"' + $executable + '"'),('"' + $executable + '" --tray'))
     $values = @{ DisplayName='Sync Shark'; DisplayVersion=$Version; Publisher='Massdex';
         InstallLocation=$runtime; UninstallString=$uninstall; SyncSharkOwner=$owner }

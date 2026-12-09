@@ -32,6 +32,7 @@ public sealed partial class HostApi
             }
             return new(ApiResult.Ok,new FolderCursor(search?null:cursor,backoff?.TotalSeconds));
         } catch(FileNotFoundException) when(missingIsEmpty && !buffer.Emitted) { return new(ApiResult.Ok,new FolderCursor(null)); }
+        catch(ListingCursorResetException) { return new(ApiResult.Stale); } // Dropbox reset the cursor mid-read: only a fresh listing can continue
         catch(Exception e) when(e is not (OperationCanceledException or OutOfMemoryException)) { return new(buffer.Emitted?ApiResult.Partial:ApiResult.Failed,Reason:RunLog.FailureTag(e)); }
     }
     private async Task<ApiResult> Thumbnails(ItemThumbnails p,CancellationToken ct) {

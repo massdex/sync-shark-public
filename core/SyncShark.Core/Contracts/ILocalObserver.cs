@@ -16,8 +16,8 @@ public interface ILocalObserver : IAsyncDisposable
     /// <summary>Whether the pair's observation has recorded every change up to <paramref name="head"/>.</summary>
     bool CaughtUp(string pairId, JournalPosition head);
 
-    /// <summary>Completes when the pair's observation has recorded every change up to <paramref name="head"/>, or when the pair stops
-    /// being observed first; <see cref="CaughtUp"/> tells which.</summary>
+    /// <summary>Completes when the pair's observation has recorded every change up to <paramref name="head"/>, or when its observation
+    /// fails or stops first; <see cref="CaughtUp"/> tells which.</summary>
     Task ReachedAsync(string pairId, JournalPosition head);
 
     /// <summary>Starts recording the pair's changes from <paramref name="start"/>, after the walk that took it has been stored, so a

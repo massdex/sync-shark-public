@@ -66,7 +66,7 @@ public sealed class RetainedHistoryTests
         var read=gate.ReadHistoryAsync(host,gate.Generation,new("pair","log"),(_,_)=>published=true);
         gate.Advance();
         Assert.True(sent.IsCancellationRequested);
-        reply.SetResult(new(ApiResult.Ok,new LinePage([],0,null)));
+        reply.SetResult(new(ApiResult.Ok,new LinePage([new(DateTimeOffset.UnixEpoch,new(RunEventKind.Effect,"Upload","late","","ok"))],1,null)));
         await read;
         Assert.False(published);
     }

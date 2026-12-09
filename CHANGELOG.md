@@ -68,14 +68,15 @@ actually landed.
 
 ### Fixed
 
+- Desktop no longer stops responding on Home with many open notices: the Home notices card shows only the rows that fit and scrolls, and Recent activity is no longer rebuilt for log lines that change none of its rows.
 - Switching account in the header asks about unsaved pair edits first, and Cancel keeps the current account.
 - Changing the grouping while a whole-group Retry, Ignore or Restore runs no longer stops it part-way.
 - Home and the Activity filter count only completed uploads, downloads, deletions and moves; failed ones stay on Notices.
 - Tray pair rows use the same state as the tray icon and Home, so a pair waiting for Dropbox shows Sync waiting instead of Working.
 - A full disk shows as needs attention, with its disk-space wording, instead of as a Dropbox slowdown.
 - An incompatible service with no reason still explains the version mismatch.
-- The Files page keeps its rows and shows the error when watching a folder fails, and lists the folder again only when Dropbox resets the folder cursor.
-- The automatic Dropbox rename setting is saved first and sent to the service by one sender, so Settings and the service no longer disagree.
+- The Files page keeps its rows and shows the error when watching a folder fails, and lists the folder again when Dropbox resets the folder cursor, whether on the wait for changes or while reading them.
+- The automatic Dropbox rename setting is saved first and sent to the service by one sender, so Settings and the service no longer disagree. If the service refuses it, the setting row shows why.
 - Shift-click in the Files grid extends from the clicked file after sorting or refresh, not from a stale position.
 - A second launch no longer waits forever on a first Sync Shark window that stopped answering.
 - Adding a pair, or connecting an account while adding one, shows why the account list could not be read, instead of offering fewer accounts with no reason.
@@ -115,6 +116,7 @@ actually landed.
 
 ### Internal
 
+- The spec ratchet covers the Desktop app's sources, starting from the debt measured in the pinned release. CI fails when the solution test run executes no Desktop tests. The Desktop text fence allows each non-UI word only in the type that uses it, and Desktop may depend on Core only through its contracts. Several Desktop tests now assert the reads and rows they claim to check.
 - The Android app project is part of the locked solution build, CI runs every test project in the solution, and the spec ratchet covers Android sources from zero debt. A restore that writes a lock file now fails the build.
 - The shared convergence cases (scenarios and expected end states) live in a `net10.0` test assembly that other platforms' test projects can reference. The Windows checks run the same cases unchanged.
 

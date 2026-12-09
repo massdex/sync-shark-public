@@ -121,16 +121,13 @@ public sealed class FakeHostClientTests
     }
 
     [Fact]
-    public async Task Simple_lines_leave_out_per_file_effects_and_detailed_lines_keep_them()
+    public async Task Detailed_lines_keep_per_file_effects()
     {
         var host = TestHost.CreateHost();
 
-        var simple = await host.GetRunLinesAsync("run-design-autosync", RunLineDetail.Simple,
-            CancellationToken.None);
         var detailed = await host.GetRunLinesAsync("run-design-autosync", RunLineDetail.Detailed,
             CancellationToken.None);
 
-        Assert.Equal("ok", simple.Status);
         Assert.Equal("ok", detailed.Status);
         Assert.Contains(Assert.IsType<LinePage>(detailed.Value).Items, line=>line.Event.Kind==global::SyncShark.Cli.Shared.RunEventKind.Effect);
     }

@@ -5,10 +5,14 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- The exporter is a console entry point: run `dotnet run` on this project (see Export/Program.cs). -->
+    <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../SyncShark.Core/SyncShark.Core.csproj" />
     <ProjectReference Include="../SyncShark.Dropbox/SyncShark.Dropbox.csproj" />
+    <!-- The folder-state planner is internal to Host; the exporter reads its real decisions. -->
+    <ProjectReference Include="../SyncShark.Host/SyncShark.Host.csproj" />
     <Using Include="SyncShark.Core.Contracts" />
   </ItemGroup>
 </Project>

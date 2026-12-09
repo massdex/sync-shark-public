@@ -131,8 +131,8 @@ public sealed partial class HomeViewModel : ViewModelBase
                 row.OpenPairCommand=pairLink;rows.Add(row.WithPathActions(pair.Definition,External));
                 if(rows.Count>PreviewCapacity) rows.Remove(rows.Max!);
             }
-            counts.CopyTo(totals,0); Recent=rows.ToArray();
-            OnPropertyChanged(nameof(Counts)); OnPropertyChanged(nameof(Recent));
+            counts.CopyTo(totals,0); OnPropertyChanged(nameof(Counts));
+            if(!rows.SequenceEqual(Recent)) { Recent=rows.ToArray(); OnPropertyChanged(nameof(Recent)); } // A new list rebuilds every row: publish only a changed set.
         }
         try {
             string? after=null;

@@ -22,10 +22,15 @@ public sealed class SettingsStartupTests(WpfTestApp wpf)
     {
         var directory = Directory.CreateTempSubdirectory(); var palette = app.Resources.MergedDictionaries[0];
         using var themes = new ThemeService(app, Path.Combine(directory.FullName, "theme.txt"));
-        var reads = new List<bool>();
-        var settings = new SettingsViewModel(themes, () => { reads.Add(themes.FixWindowsNames); return Task.CompletedTask; });
+        var reads = new List<bool>(); ApiResult? refusal = new(ApiResult.Unsupported, Reason: "This service cannot take app settings.");
+        var settings = new SettingsViewModel(themes, () => { reads.Add(themes.FixWindowsNames);
+            return Task.FromResult(new Massdex.SyncShark.Desktop.Host.Contracts.StatusRead(new(ApiResult.Ok), null, [], SettingsRefused: refusal)); });
+        // The host refused it: the value is saved, and the row says the host is not using it.
         settings.FixWindowsNames.Value = true;
-        Assert.True(settings.FixWindowsNames.Value); Assert.False(settings.FixWindowsNames.HasError); Assert.Equal([true], reads);
+        Assert.True(settings.FixWindowsNames.Value); Assert.True(settings.FixWindowsNames.HasError);
+        Assert.Equal(Massdex.SyncShark.Desktop.ViewModels.HostOutcomeText.Display(refusal), settings.FixWindowsNames.ErrorMessage);
+        refusal = null; settings.FixWindowsNames.Value = true;
+        Assert.True(settings.FixWindowsNames.Value); Assert.False(settings.FixWindowsNames.HasError); Assert.Equal([true, true], reads);
         directory.Delete(true); app.Resources.MergedDictionaries[0] = palette;
     });
 

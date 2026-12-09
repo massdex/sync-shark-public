@@ -267,7 +267,7 @@ public sealed class PairsViewModelTests
         string folder;
         using (var browser = page.Browser()!) { var root = browser.Roots.Single(); await root.Load.ExecuteAsync(); var child = root.Folders.First()!; folder = child.Name; page.ChooseRemote(browser, child); }
         var remote = Assert.Single(page.RemoteTree); await remote.Load.ExecuteAsync();
-        Assert.False(remote.HasError); Assert.Null(remote.Included); Assert.All(remote.Nodes, n => Assert.Null(n!.Included));
+        Assert.False(remote.HasError); Assert.Null(remote.Included); Assert.NotEmpty(remote.Nodes); Assert.All(remote.Nodes, n => Assert.Null(n!.Included));
         await page.BrowseLocal.ExecuteAsync(); var local = Assert.Single(page.LocalTree);
         await local.Load.ExecuteAsync(); Assert.NotEmpty(local.Nodes); Assert.Null(local.Included); Assert.False(local.HasError); Assert.Empty(host.Pairs);
         await page.Save.ExecuteAsync();
@@ -350,7 +350,7 @@ public sealed class PairsViewModelTests
         pending=new(); var retry=root.Load.ExecuteAsync(); Assert.True(root.Load.IsExecuting); pending.SetResult(new(ApiResult.Ok,new FolderChild[]{new("x.txt",false)})); await retry;
         var file=Assert.Single(root.Nodes); Assert.Equal("x.txt",file!.FileName); Assert.False(root.HasError);
         host.ChildReply=()=>Task.FromResult(new ApiResult(ApiResult.Ok,new FolderChild[]{new("bad/name",false)})); await root.Load.ExecuteAsync();
-        Assert.True(root.HasError); Assert.Same(file,Assert.Single(root.Nodes)); Assert.All(host.Reads,r=>Assert.Equal(new FolderChildren(pair.Id,"remote",""),r)); Assert.Empty(host.Batches);
+        Assert.True(root.HasError); Assert.Same(file,Assert.Single(root.Nodes)); Assert.Equal(Enumerable.Repeat(new FolderChildren(pair.Id,"remote",""),3),host.Reads); Assert.Empty(host.Batches);
     }
 
     [Fact]
