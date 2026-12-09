@@ -31,19 +31,18 @@ internal sealed class NoticeActions(Main ui, Notices notices)
             await notices.Load(result:e is WarningException ? e.Message : ui.GetString(Resource.String.request_not_completed));
         } finally { notices.working = false; }
     }
-    private string Device => ui.GetString(Resource.String.phone);
-    private string Failure(ApiResult result) => ScreenHost.DisplayRefusal(result) ?? string.Format(ui.GetString(Resource.String.account_outcome),result.Status,ui.GetString(Resource.String.request_not_completed));
+    private string Device => ui.GetString(Resource.String.editor_phone);
     private void Confirm(string title, string message, Func<Task> send) => new AlertDialog.Builder(ui).SetTitle(title).SetMessage(message)
         .SetNegativeButton(Resource.String.cancel, (_, _) => { }).SetPositiveButton(title, (_, _) => ui.Run(() => Busy(send))).Show();
     internal async Task<Page<TItem>> Preview<TItem,TInput>(string method, TInput input) {
         var reply = await ui.Host.Request(method,input);
         var page = reply.IsOk() ? ScreenHost.Value<Page<TItem>>(reply.Value) : null;
         if (NoticePreview.TooLarge(reply,page)) throw new WarningException(T(ClientKey.NoticeSelectFewer));
-        return page ?? throw new WarningException(Failure(reply));
+        return page ?? throw new WarningException(ScreenHost.Failure(reply));
     }
     internal async Task Finished<TInput>(string method, TInput input, bool rename) {
         var reply = await ui.Host.Request(method,input);
-        await notices.Load(result: reply.IsOk() ? NoticePreview.Result(ScreenHost.Value<NoticeActionResult>(reply.Value),rename,Device) : Failure(reply));
+        await notices.Load(result: reply.IsOk() ? NoticePreview.Result(ScreenHost.Value<NoticeActionResult>(reply.Value),rename,Device) : ScreenHost.Failure(reply));
     }
     private async Task Action(ItemInfo item, Choice c) {
         var id = notices.Id; var title = T(c.Label);
@@ -56,21 +55,23 @@ internal sealed class NoticeActions(Main ui, Notices notices)
                     notices.Choose(ui.GetString(Resource.String.files_on_one_side),FirstSyncChoice.OneSide.Select(FirstSyncChoice.OneSideText).ToArray(), o => {
                         var winner=FirstSyncChoice.Differs[d]; var single=FirstSyncChoice.OneSide[o];
                         ui.Run(()=>Busy(()=> FirstSyncChoice.Refusal(winner,single) is {} refused ? notices.Load(result:refused) :
-                            State(item,c,FirstSyncChoice.DiffersValue(winner),single,FirstSyncChoice.Effect(winner,single,Device,ui.GetString(Resource.String.app_private_bin)))));
+                            State(item,c,FirstSyncChoice.DiffersValue(winner),single,FirstSyncChoice.Effect(winner,single,Device,ui.GetString(Resource.String.editor_bin)))));
                     }));
             } else await State(item,c);
         } else if (c.Word == NoticeOffer.DeleteRefusedVersion) {
             Confirm(title,string.Format(ui.GetString(Resource.String.delete_question),item.Path),async () => {
-                var reply = await ui.Host.Request(ScreenHost.Method(CommandKeys.DeleteNotice),new DeleteRefusedVersion(id,item.Path,item.Version)); await notices.Load(result:reply.IsOk() ? null : Failure(reply)); });
+                var reply = await ui.Host.Request(ScreenHost.Method(CommandKeys.DeleteNotice),new DeleteRefusedVersion(id,item.Path,item.Version)); await notices.Load(result:reply.IsOk() ? null : ScreenHost.Failure(reply)); });
         } else {
             async Task Apply() {
+                int tried = 0, failed = 0; string first = null;
                 await foreach (var row in Targets(item)) {
                     if (!NoticeOffer.Row(row,notices.hidden,c.Word)) continue;
                     if (!notices.overlay.IsShowing) return;
                     var reply = c.Word == NoticeOffer.Retry ? await ui.Host.Request(ScreenHost.Method(CommandKeys.Retry),new ItemPath(id,row.Path,row.Code)) : await ui.Host.Request(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored(id,row.Path,c.Word==NoticeOffer.Ignore,row.Code));
-                    if (!reply.IsOk()) { await notices.Load(result:Failure(reply)); return; }
+                    tried++;
+                    if (!reply.IsOk()) { failed++; first ??= ScreenHost.Failure(reply); }
                 }
-                await notices.Load();
+                await notices.Load(result:item != null ? first : failed == 0 ? ClientText.Format(ClientKey.NoticeStateDone,tried) : ClientText.Format(ClientKey.NoticeGroupFailed,failed,tried,first));
             }
             if (item == null) Confirm(title,string.Format(ui.GetString(Resource.String.bulk_actions),NoticeOffer.Count(notices.filter.Scope)),Apply); else await Apply();
         }

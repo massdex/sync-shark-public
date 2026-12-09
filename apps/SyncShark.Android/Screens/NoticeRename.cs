@@ -14,11 +14,19 @@ internal sealed class NoticeRename(Main ui, Notices notices, NoticeActions actio
 {
     internal async Task Show(ItemRename asked, bool swap)
     {
-        var first = await actions.Preview<RenameLine,ItemRename>(ScreenHost.Method(nameof(ItemRename)),RenameCheck.Preview(asked,[],swap,string.Empty));
+        var lines = await Preview(RenameCheck.Preview(asked,[],swap,string.Empty));
         if (!notices.overlay.IsShowing) return;
-        var lines = RenameCheck.Shown(first);
         if (lines.Length == 0) { await notices.Load(result:T(ClientKey.NoticeChanged)); return; }
         Edit(asked,swap,lines);
+    }
+
+    // A group query asks for the whole group. Explicit previews may return only the paths requested.
+    private async Task<RenameLine[]> Preview(ItemRename request) {
+        var reply = await actions.Preview<RenameLine,ItemRename>(ScreenHost.Method(nameof(ItemRename)),request);
+        var shown = RenameCheck.Shown(reply);
+        if (request.GroupBy != null) return shown;
+        var paths = request.Rows.Select(r=>r.Path).ToHashSet(StringComparer.Ordinal);
+        return shown.Where(r=>paths.Contains(r.Path)).ToArray();
     }
 
     private void Edit(ItemRename asked,bool swap,RenameLine[] lines) {
@@ -47,12 +55,12 @@ internal sealed class NoticeRename(Main ui, Notices notices, NoticeActions actio
             var version = ++generation; save.Enabled = false;
             var rows = lines.Select(l => l with { NewName = edited.Contains(l.Path) ? fields[l.Path].Text : null }).ToArray();
             var invalid = RenameCheck.Refused(swap,replacement.Text) ?? rows.Where(l=>l.NewName!=null).Select(l=>RenameCheck.Local(l.NewName)).FirstOrDefault(s=>s!=null);
-            if (invalid != null) { status.Text = invalid; return; }
-            Page<RenameLine> page;
-            try { page=await actions.Preview<RenameLine,ItemRename>(ScreenHost.Method(nameof(ItemRename)),RenameCheck.Preview(asked,rows,swap,replacement.Text)); }
+            if (invalid != null || rows.Length == 0) { status.Text = invalid ?? T(ClientKey.NoticeChanged); return; }
+            RenameLine[] preview;
+            try { preview=await Preview(RenameCheck.Preview(asked,rows,swap,replacement.Text)); }
             catch (System.ComponentModel.WarningException e) { if (dialog.IsShowing && version==generation) status.Text=e.Message; return; }
             if (!dialog.IsShowing || version != generation) return;
-            lines = RenameCheck.Shown(page); rendering = true;
+            lines = preview; rendering = true;
             foreach (var l in lines) if (!edited.Contains(l.Path)) fields[l.Path].Text = l.NewName;
             rendering = false; Display(lines);
         }

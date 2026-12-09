@@ -22,7 +22,7 @@ internal sealed class Settings(SettingsActivity ui)
         var mobile = new Switch(ui) { Text = ui.GetString(Resource.String.allow_sync_on_mobile_data), Checked = NetworkPolicy.AllowsMobileData(ui) };
         mobile.CheckedChange += (_, e) => NetworkPolicy.SetMobileData(ui, e.IsChecked);
         page.AddView(mobile);
-        ui.Label(ui.GetString(Resource.String.app_private_bin));
+        ui.Label(ui.GetString(Resource.String.editor_bin));
         var size = ui.Label(ui.GetString(Resource.String.bin_unavailable));
         if (Main.Bin is {} bin) {
             async Task ReadSize() {
@@ -55,7 +55,6 @@ internal sealed class Settings(SettingsActivity ui)
         var result = await ui.Host.Request(method, input);
         if (ui.IsDestroyed || ui.IsFinishing) return;
         Show();
-        if (!result.IsOk()) ui.Message(string.Format(ui.GetString(Resource.String.account_outcome), result.Status,
-            ScreenHost.DisplayRefusal(result) ?? ui.GetString(Resource.String.request_not_completed)));
+        if (!result.IsOk()) ui.Message(ScreenHost.Failure(result));
     }
 }
