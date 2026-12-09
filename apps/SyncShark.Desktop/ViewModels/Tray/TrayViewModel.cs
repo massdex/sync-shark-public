@@ -124,7 +124,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
             {
                 var reply = await _released!.Call(HostMethods.For<ItemList>(),new ItemList(pair.PairId,ItemList.Notices));
                 if (!feedReads.IsCurrent(generation)) return;
-                if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} page) { FeedError = reply.Reason ?? reply.Status; continue; }
+                if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} page) { FeedError = reply.ShownReason() ?? reply.Status; continue; }
                 var open = Command(() => PairNoticesPage?.ExecuteAsync(pair) ?? Task.CompletedTask);
                 // The flyout hides when a dialog opens, so its rows offer only the one-click actions; the rest are on the Notices page.
                 foreach (var item in page.Items) notices.Add(new(new(pair.PairId,pair.Name,item with { Actions = [.. item.Actions?.Where(a => a is "retry" or "ignore") ?? []] },false),open,NoticeActions));
@@ -147,7 +147,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
                     if (!feedReads.IsCurrent(generation)) return;
                     var reply = await _host!.ListLogsAsync(new(pair.PairId,after,PeriodStart.ToUniversalTime()),CancellationToken.None);
                     if (!feedReads.IsCurrent(generation)) return;
-                    if (!reply.IsOk()) { FeedError = reply.Reason ?? reply.Status; break; }
+                    if (!reply.IsOk()) { FeedError = reply.ShownReason() ?? reply.Status; break; }
                     if (HostOutcomeText.Data<Page<RunInfo>>(reply) is {} logs)
                     {
                         foreach (var log in logs.Items.Where(l => l.PreviousUtc == null)) // the newest log before the period holds nothing to show
@@ -164,7 +164,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
                             }
                             if(log.Log==activityRun) appendLine=Accept;
                             await feedReads.ReadHistoryAsync(_host!,generation,new(pair.PairId,log.Log,ShowFiles:true,Since:PeriodStart.ToUniversalTime(),RunWindow:Show!="FileChanges"),(result,lines) => {
-                                if (!result.IsOk()) FeedError = result.Reason ?? result.Status;
+                                if (!result.IsOk()) FeedError = result.ShownReason() ?? result.Status;
                                 foreach (var line in lines) Accept(line);
                                 if (_host is LiveHost live && log.Log==activityRun && result.IsOk() && HostOutcomeText.Data<LinePage>(result) is {Next:null} end) {
                                     live.Activity.Select(log.Log,end.Position,lines.LastOrDefault()?.Sequence ?? 0);
@@ -400,7 +400,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     {
         if (state is not (TrayState.Working or TrayState.Waiting)) return fallback;
         var pair = pairs?.FirstOrDefault(p => p.Running && p.Activity is {} a && PairStateMapper.ActivityState(a.Kind) == state);
-        return pair?.Activity is {} activity ? HomeActivityCard.From(activity, pair, DateTimeOffset.Now).Headline
+        return pair?.Activity is {} activity ? HomeActivityCard.From(activity, pair, DateTimeOffset.Now, DesktopText.Get("ThisPc")).Headline
             : state == TrayState.Working ? DesktopText.Get("HomeLiveUnavailable") : fallback;
     }
 

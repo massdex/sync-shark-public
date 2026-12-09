@@ -14,6 +14,8 @@
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
     <Using Include="SyncShark.Core.Contracts" />
     <InternalsVisibleTo Include="SyncShark.Core.Tests" />
+    <!-- The shared convergence driver opens the store on its fake clock. -->
+    <InternalsVisibleTo Include="SyncShark.Cases.Tests" />
     <EmbeddedResource Include="file-thumbnails.json" LogicalName="SyncShark.FileThumbnails.json" />
     <EmbeddedResource Include="engine-cli.json" LogicalName="SyncShark.EngineCli.json" />
     <EmbeddedResource Include="engine-settings.json" LogicalName="SyncShark.EngineSettings.json" />

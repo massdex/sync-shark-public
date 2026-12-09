@@ -124,6 +124,21 @@ internal static class HostContractChecks
         var created = await f.Commands.Add(f.Host, new AddPair("Ignored", pc, "/Ignored", "account", null, null, [rule]), default);
         Check.Require(created.Rules.Ignores.SequenceEqual([rule]), "A new pair started without its ignore rules");
     }
+    /// <summary>A refusal reaches a client as a display-safe text key: the host's own (an unnamed pair) or a generic one for an unexpected exception,
+    /// whose text stays in the diagnostic Reason only. A result without one keeps its old wire shape.</summary>
+    public static async Task DisplaySafeRefusals()
+    {
+        await using var f = new Fixture(); await f.Start();
+        var api = new HostApi(f.Host,f.Commands); var pc = f.Folder.CreateSubdirectory("Unnamed"); f.Cloud.User.CreateFolder("/Unnamed");
+        var unnamed = await api.Call("pair.add",new AddPair(" ",pc.FullName,"/Unnamed","account"));
+        Check.Require(unnamed is { Status: ApiResult.Invalid, Refusal: TextKey.PairNameRequired } && unnamed.ShownReason() == Text.Get(TextKey.PairNameRequired)
+            && (f.Host.Store == null || (await f.Host.Store.Pairs.ListAsync(default)).Count == 0), "An unnamed pair was not refused with its text key");
+        // The fake Dropbox throws a plain DirectoryNotFoundException for a missing folder: no refusal of the host's own; its tag stays in Reason.
+        var failed = await api.Call("pair.add",new AddPair("Named",pc.FullName,"/Nowhere","account"));
+        Check.Require(failed is { Status: ApiResult.Failed, Refusal: TextKey.RequestFailed, Reason: not null }
+            && failed.ShownReason() == Text.Get(TextKey.RequestFailed), "An unexpected exception did not reply the generic text key");
+        Check.Require(!JsonSerializer.Serialize(new ApiResult(ApiResult.Ok),ApiWire.Json).Contains("refusal"), "A result without a refusal changed its wire shape");
+    }
     public static async Task Run()
     {
         await using (var fresh = new Fixture()) {
@@ -185,6 +200,6 @@ internal static class HostContractChecks
         var status = await refused.Call(0, "status");
         Check.Require(status.Contains(Text.Get(TextKey.UnsupportedStoreVersion, (TextArg.Value, "99"))) && await refused.Call(1, "pairs", "list") == status, "Failed store open must serve only the refusal");
         await refused.Call(0, "host", "stop"); Check.Require(refused.Stopping, "Failed store open must allow stop");
-        await HostContractChecks.AccountChange(); await HostContractChecks.PcFolderWithoutPair(); await HostContractChecks.AddKeepsIgnores();
+        await HostContractChecks.AccountChange(); await HostContractChecks.PcFolderWithoutPair(); await HostContractChecks.AddKeepsIgnores(); await HostContractChecks.DisplaySafeRefusals();
     }
 }

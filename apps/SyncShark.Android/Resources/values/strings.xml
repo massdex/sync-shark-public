@@ -21,7 +21,6 @@
   <string name="browse_dropbox_folders">Browse Dropbox folders</string>
   <string name="browse_phone_folders">Browse phone folders</string>
   <string name="cancel">Cancel</string>
-  <string name="choose_a_phone_folder_first">Choose a phone folder first</string>
   <string name="choose_phone_folder">Choose phone folder</string>
   <string name="close">Close</string>
   <string name="confirm_roots">Sync {0} with {1}?</string>
@@ -53,6 +52,7 @@
   <string name="folder_settings">Folder settings</string>
   <string name="folder_state">Folder state</string>
   <string name="host_unavailable">Sync host unavailable. Refresh when a permitted network is connected.</string>
+  <string name="invalid_pair_fields">Enter a pair name, choose a phone folder and a Dropbox account, and enter a Dropbox folder starting with /.</string>
   <string name="keep_both_copies_without_syncing_them">Keep both copies without syncing them.</string>
   <string name="keep_everything">Keep everything</string>
   <string name="keep_not_synced">Keep not synced</string>
@@ -82,6 +82,7 @@
   <string name="remove_dropbox_effect">Remove the entire Dropbox folder, including ignored files. Recover it in Dropbox history.</string>
   <string name="remove_phone_effect">Move the entire phone folder, including ignored files, to the app-private bin.</string>
   <string name="replaces_nested_rules">" Replaces nested rules: "</string>
+  <string name="request_not_completed">Sync Shark could not confirm that the request completed.</string>
   <string name="respect_deletes">Respect deletes</string>
   <string name="resume">Resume</string>
   <string name="root_separator">" ↔ "</string>

@@ -12,6 +12,9 @@ public static class ClientText
 {
     private const string ResourceName = "SyncShark.DesktopStrings.json";
 
+    // Decimal size units step by 1000 (SI prefixes, BIPM SI Brochure 9th edition, table 7).
+    private const decimal SiPrefixStep = 1000;
+
     /// <summary>Every wording by key.</summary>
     public static IReadOnlyDictionary<string, string> Strings { get; } = Load();
 
@@ -39,15 +42,15 @@ public static class ClientText
         return values;
     }
 
-    /// <summary>The name of one side of a pair.</summary>
-    public static string SideName(Side? side) => Get(side==Side.Local?"ThisPc":"Dropbox");
+    /// <summary>The name of one side of a pair; <paramref name="localName"/> is the client's word for its own side.</summary>
+    public static string SideName(Side? side, string localName) => side==Side.Local?localName:Get("Dropbox");
 
     /// <summary>A byte count in decimal units.</summary>
     public static string FormatSize(ulong bytes)
     {
         ReadOnlySpan<string> units = ["SizeB", "SizeKB", "SizeMB", "SizeGB", "SizeTB", "SizePB", "SizeEB"];
         decimal size = bytes; int unit = 0;
-        while (size >= 1000) { size /= 1000; unit++; }
-        return $"{size:0.#} {Get(units[unit])}";
+        while (size >= SiPrefixStep) { size /= SiPrefixStep; unit++; }
+        return Format("SizeValue", size, Get(units[unit]));
     }
 }

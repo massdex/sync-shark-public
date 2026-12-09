@@ -50,6 +50,10 @@ public static class PairStateMapper
         };
     }
 
+    /// <summary>The state word for one pair: a pair needing attention because its disk is full says so.</summary>
+    public static string StateText(TrayState state, PairInfo? pair) =>
+        state == TrayState.NeedsAttention && pair?.Phase == nameof(PairPhase.DiskFull) ? ClientText.Get("WaitingForDiskSpace") : StateText(state);
+
     /// <summary>The glyph key of a status mark; each client draws the glyph itself.</summary>
     public static string Glyph(TrayState state) => Glyphs.GetValueOrDefault(state, "info");
 

@@ -17,6 +17,7 @@ public static class PauseChoice
         [(HalfHour, "PairPauseHalfHour"), (Tomorrow, "PairPauseTomorrow"), (Indefinite, "PairPauseIndefinitely")];
 
     /// <summary>The resume time for a choice; no time for an indefinite or unknown choice.</summary>
+    // Each length is what the choice's name says: half of one hour, or the next local midnight one day after today's.
     public static DateTimeOffset? ResumeAt(object? duration) => duration switch {
-        HalfHour => DateTimeOffset.Now.AddMinutes(30), Tomorrow => new DateTimeOffset(DateTime.Today.AddDays(1)), _ => null };
+        HalfHour => DateTimeOffset.Now.AddTicks(TimeSpan.TicksPerHour / 2), Tomorrow => new DateTimeOffset(DateTime.Today.AddTicks(TimeSpan.TicksPerDay)), _ => null };
 }

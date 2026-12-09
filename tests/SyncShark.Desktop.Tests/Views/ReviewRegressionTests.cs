@@ -26,15 +26,14 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
         var item = new ItemInfo("folder/item", "unknown-code", "First line." + Environment.NewLine + "Full explanation.", 3, retry, Version: "v1");
         host.Items("sample").Add((item, false));
         host.Items("sample").Add((new(null, Text: "Pair issue", NextRetryMs: long.MaxValue), false));
-        vm.GroupBy = ItemList.ByReason; await vm.Load;
-        // The pair row, then the item's group, expanded to show the item.
-        vm.ToggleGroup.Execute(vm.ActivityRows[1]); await vm.Load;
+        // The pair row, then the item's row.
+        vm.Refresh(); await vm.Load;
         wpf.Run(_ => WithView(new Massdex.SyncShark.Desktop.Views.Notices.NoticesView { DataContext = vm }, view =>
         {
             var list = Assert.IsType<ListBox>(view.FindName("NoticeList"));
             var panel = Assert.IsType<ContentControl>(view.FindName("Panel"));
             Assert.False(panel.IsVisible);
-            list.SelectedIndex = 2; view.UpdateLayout();
+            list.SelectedIndex = 1; view.UpdateLayout();
             Assert.True(panel.IsVisible); Assert.Same(view.FindResource("DetailPanel"), panel.ContentTemplate);
             Assert.Same(list.SelectedItem, panel.Content);
             var fields = vm.Detail!.DetailFields.ToDictionary(f => f.Label);
@@ -51,20 +50,25 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
     }
 
     [Fact]
-    public async Task Notice_groups_show_only_the_actions_the_host_offers()
+    public async Task Set_actions_in_the_title_row_follow_the_filter()
     {
         var host = Host();
         host.Items("sample").Add((new("a", "FailLocalInUse", "In use.", Actions: ["retry", "ignore"]), false));
         host.Items("sample").Add((new("n", "FailNameForbidden", "Name.", Actions: ["ignore"]), false));
         var vm = new Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel(host, new RecordingDialogService());
-        vm.GroupBy = ItemList.ByReason; await vm.Load;
-        wpf.Run(_ => WithView(new Massdex.SyncShark.Desktop.Views.Notices.NoticesView { DataContext = vm }, view =>
+        vm.Refresh(); await vm.Load;
+        Massdex.SyncShark.Desktop.Views.Notices.NoticesView? page = null;
+        bool Offered(System.Windows.Input.ICommand command) => Buttons(page!).Any(b => b.IsVisible && b.Command == command && b.CommandParameter == vm.Choices);
+        // Unfiltered, only what every notice offers.
+        wpf.Run(_ => WithView(page = new Massdex.SyncShark.Desktop.Views.Notices.NoticesView { DataContext = vm }, view =>
         {
-            object[] Offering(System.Windows.Input.ICommand command) => [.. Buttons(view).Where(b => b.IsVisible && b.Command == command).Select(b => b.CommandParameter)];
-            var inUse = vm.ActivityRows.OfType<Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeGroup>().Single(g => g.Target.Item.Code == "FailLocalInUse");
-            Assert.Equal([inUse], Offering(vm.Retry));
-            Assert.Equal(2, Offering(vm.Ignore).Length);
-            Assert.Empty(Offering(vm.Restore));
+            Assert.True(Offered(vm.Ignore)); Assert.False(Offered(vm.Retry)); Assert.False(Offered(vm.Restore));
+        }));
+        // A filtered subset reveals what it allows. The shown page's buttons listen to the commands, so the choice is made on their thread, as in the app.
+        wpf.Run(_ => vm.Choices.Reasons.Single(c => c.Label.StartsWith("Open in another app", StringComparison.Ordinal)).Selected = true); await vm.Load;
+        wpf.Run(_ => WithView(page = new Massdex.SyncShark.Desktop.Views.Notices.NoticesView { DataContext = vm }, view =>
+        {
+            Assert.True(Offered(vm.Ignore)); Assert.True(Offered(vm.Retry)); Assert.False(Offered(vm.Exclude));
         }));
     }
 

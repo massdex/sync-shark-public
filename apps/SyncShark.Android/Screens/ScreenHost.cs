@@ -18,7 +18,7 @@ internal sealed class ScreenHost(CancellationToken token)
 
     internal async Task<object> Call<T>(string method, T input)
     {
-        var api = await SyncService.Api.WaitAsync(token) ?? throw new InvalidOperationException(global::Android.App.Application.Context.GetString(Resource.String.host_unavailable));
+        var api = await SyncService.Api.WaitAsync(token) ?? throw new System.ComponentModel.WarningException(global::Android.App.Application.Context.GetString(Resource.String.host_unavailable));
         var result = await api.Call(method, input, token);
         if (!result.IsOk()) throw new InvalidOperationException(result.Reason ?? result.Status);
         return result.Value;

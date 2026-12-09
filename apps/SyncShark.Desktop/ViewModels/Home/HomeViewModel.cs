@@ -61,7 +61,7 @@ public sealed partial class HomeViewModel : ViewModelBase
     public string? NoticeCountText => Selected?.Notices switch {
         1 => DesktopText.Get("OneOpenNotice"), > 1 and var count => DesktopText.Format("OpenNoticeCount",count), _ => null };
     /// <summary>Reports the selected pair's known configuration and notice state, not an inferred transfer outcome.</summary>
-    public string PairState => Card?.Headline ?? (State == TrayState.NeedsAttention && Selected?.Phase == "DiskFull" ? DesktopText.Get("WaitingForDiskSpace") : PairStateMapper.StateText(State));
+    public string PairState => Card?.Headline ?? PairStateMapper.StateText(State, Selected);
     public TrayState State => Card?.Mark ?? Coarse;
     private TrayState Coarse => TrayStateMapper.Map(status,starting,Selected is {} p ? [p] : []);
     public void ApplyStatus(StatusRead value,bool isStarting,bool refreshNotices=false) { status=value; starting=isStarting; Refresh(refreshNotices); }

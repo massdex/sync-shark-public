@@ -118,6 +118,9 @@ public sealed class TrayStateMapperTests
         Assert.Equal(0L, PairStateMapper.NoticeCount([diskFull]));
         Assert.Null(PairStateMapper.NoticeCount([diskFull, unknown]));
         Assert.Null(PairStateMapper.NoticeCount([]));
+        Assert.Equal("Waiting for disk space", PairStateMapper.StateText(TrayState.NeedsAttention, diskFull));
+        Assert.Equal("Needs attention", PairStateMapper.StateText(TrayState.NeedsAttention, status.Pairs[0]));
+        Assert.Equal("Working", PairStateMapper.StateText(TrayState.Working, diskFull));
     }
 
     private static StatusRead MakeStatus(HostReachability reachability, bool globalPaused,

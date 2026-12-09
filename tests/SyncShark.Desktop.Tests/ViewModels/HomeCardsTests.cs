@@ -11,23 +11,36 @@ public sealed class HomeCardsTests
     [Fact]
     public void Card_reports_observed_endpoints_and_only_measured_upload_bytes() {
         var p=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account") with { Notices=1 };
-        var now=DateTimeOffset.UnixEpoch;
+        var now=DateTimeOffset.UnixEpoch; var pc=ClientText.Get("ThisPc");
         var operation=new PairActivityInfo(PairActivityKind.Upload,Side.Local,Side.Remote,"Folder/File.txt","folder/File.txt",12,3,9L<<20,20L<<20);
-        var card=HomeActivityCard.From(operation,p,now);
+        var card=HomeActivityCard.From(operation,p,now,pc);
         Assert.Equal("Uploading File.txt",card.Headline); Assert.Equal(TrayState.NeedsAttention,card.Mark);
         Assert.EndsWith("This PC · Folder/File.txt",card.Read); Assert.EndsWith("Dropbox · folder/File.txt",card.Write);
         Assert.Equal(45,card.Percent); Assert.Contains(ClientText.FormatSize(9UL<<20),card.Bytes); Assert.Contains("3 of 12",card.Batch);
-        var download=HomeActivityCard.From(new(PairActivityKind.Download,Side.Remote,Side.Local,"File.txt","File.txt",FileSize:512),p,now);
+        var download=HomeActivityCard.From(new(PairActivityKind.Download,Side.Remote,Side.Local,"File.txt","File.txt",FileSize:512),p,now,pc);
         Assert.Contains("File size: 512 B",download.Note); Assert.Null(download.Bytes); Assert.Null(download.ProgressName);
-        Assert.Null(HomeActivityCard.From(operation with {Kind=PairActivityKind.Download},p,now).Bytes);
-        var wait=HomeActivityCard.From(new(PairActivityKind.WaitForDropbox,RetryAtUtc:now.AddSeconds(30)),p,now);
+        Assert.Null(HomeActivityCard.From(operation with {Kind=PairActivityKind.Download},p,now,pc).Bytes);
+        var wait=HomeActivityCard.From(new(PairActivityKind.WaitForDropbox,RetryAtUtc:now.AddSeconds(30)),p,now,pc);
         Assert.Contains("Retry in 30 s",wait.Note); Assert.Null(wait.Bytes); Assert.Null(wait.Read);
-        Assert.DoesNotContain("Retry in",HomeActivityCard.From(new(PairActivityKind.WaitForDropbox,RetryAtUtc:now),p,now).Note);
-        Assert.Equal("Applying 0 changes",HomeActivityCard.From(new(PairActivityKind.Apply,PlannedChanges:0),p,now).Headline);
-        var retry=HomeActivityCard.From(new(PairActivityKind.WaitForRetry,RetryAtUtc:now.AddSeconds(4),WaitReason:"Connection interrupted"),p,now);
+        Assert.DoesNotContain("Retry in",HomeActivityCard.From(new(PairActivityKind.WaitForDropbox,RetryAtUtc:now),p,now,pc).Note);
+        Assert.Equal("Applying 0 changes",HomeActivityCard.From(new(PairActivityKind.Apply,PlannedChanges:0),p,now,pc).Headline);
+        var retry=HomeActivityCard.From(new(PairActivityKind.WaitForRetry,RetryAtUtc:now.AddSeconds(4),WaitReason:"Connection interrupted"),p,now,pc);
         Assert.Contains("Connection interrupted",retry.Headline); Assert.Equal("Retry in 4 s",retry.Note);
-        Assert.Null(HomeActivityCard.From(new(PairActivityKind.WaitForObservations,ReadSide:Side.Remote),p,now).Note);
-        Assert.Equal("Needs attention",HomeActivityCard.From(new(PairActivityKind.Idle),p,now).Headline,StringComparer.OrdinalIgnoreCase);
+        Assert.Null(HomeActivityCard.From(new(PairActivityKind.WaitForObservations,ReadSide:Side.Remote),p,now,pc).Note);
+        Assert.Equal("Needs attention",HomeActivityCard.From(new(PairActivityKind.Idle),p,now,pc).Headline,StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Card_names_the_local_side_with_the_client_word() {
+        var p=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account");
+        var now=DateTimeOffset.UnixEpoch;
+        var folders=new PairActivityInfo(PairActivityKind.CreateFolder,WriteSide:Side.Local,ItemCount:2);
+        var both=new PairActivityInfo(PairActivityKind.ReadBoth);
+        Assert.Equal("Creating 2 folders on This PC",HomeActivityCard.From(folders,p,now,ClientText.Get("ThisPc")).Headline);
+        Assert.Equal("Reading metadata · This PC and Dropbox",HomeActivityCard.From(both,p,now,ClientText.Get("ThisPc")).Read);
+        Assert.Equal("Creating 2 folders on Phone",HomeActivityCard.From(folders,p,now,"Phone").Headline);
+        Assert.Equal("Reading metadata · Phone and Dropbox",HomeActivityCard.From(both,p,now,"Phone").Read);
+        Assert.Equal("Writing · Phone",HomeActivityCard.From(folders,p,now,"Phone").Write);
     }
 
     [Fact]

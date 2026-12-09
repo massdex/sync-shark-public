@@ -1,6 +1,7 @@
 using System.Text.Json;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
+using SyncShark.Core.Decide;
 using SyncShark.Core.Store;
 using SyncShark.Host;
 
@@ -14,6 +15,7 @@ internal static class NoticeRenameChecks
     public static async Task Run()
     {
         Repairs();
+        OwnRowIsNoClash();
         await Preview();
     }
 
@@ -29,6 +31,7 @@ internal static class NoticeRenameChecks
         }
         Check.Require(PathNames.WindowsName("a:b?.", "_", ":", "-") == "a-b__", "Swap did not give the other refused parts the default");
         Check.Require(PathNames.WindowsName("end.", "_", PathNames.EndsWithDot, "x") == "endx", "Swap of the final dot did not use its replacement");
+        Check.Require(RenameChecks.Resolve("a:b?.", Names, _ => null, null, "-")?.NewName == "a-b--", "Swap with no part did not give every refused part its replacement");
         var still = PathNames.WindowsName("a:", "_", ":", ".");
         Check.Require(still == "a." && !PathNames.IsWindowsName(still), "A repair that is still unusable was not reported as unusable");
         foreach (var (path, target, part) in new[] { ("a/b:c/d:e", "a/b:c", ":"), ("CON/x", "CON", PathNames.ReservedName), ("a/x.", "a/x.", PathNames.EndsWithDot),
@@ -37,6 +40,31 @@ internal static class NoticeRenameChecks
         Check.Require(PathNames.WindowsTarget("ok/fine.txt") == null, "A usable path had a refused target");
         Check.Require(PathNames.RefusedCharacter("a:b") == ':' && PathNames.RefusedCharacter("a/b") == '/' && PathNames.RefusedCharacter("-") == null,
             "A replacement's refused character was not found");
+    }
+
+    // A Dropbox rename to a name Windows refuses leaves the PC copy, with the notice, at the old name; the default new name is often that
+    // old name. Renaming back is not a clash while that PC copy is still the one last synced with the Dropbox item and Dropbox holds nothing
+    // at the old name; a replaced PC file, an occupied Dropbox name or any other recorded item at the new name is a clash.
+    private static void OwnRowIsNoClash()
+    {
+        static ItemRow Row(string path, string? note, long? local, string? id, BaseFacts? synced = null) => new(PathNames.Key(path), path, null, null,
+            local is { } file ? new LocalFacts(false, file, 1, 1) : null, id == null ? null : new RemoteFacts(false, id, "rev", "hash", 1, 1), synced, 0, note);
+        static BaseFacts Synced(long file, string id) => new(false, file, 1, 1, id, "rev", "hash", 1, 1);
+        RenameOutcome? Back(ItemRow own)
+        {
+            var rows = new[] { own, Row("a:b", null, null, "id:a:b"), Row("c_d", null, 3, null), Row("c:d", Names, null, "id:c:d") }.ToDictionary(r => r.Key);
+            ItemRow? Find(string key) => rows.GetValueOrDefault(key);
+            ItemRow? Visible(string path) => Find(PathNames.Key(path)) is { LastError: not null } row ? row : null;
+            var renames = new[] { RenameChecks.Resolve("a_b", Names + "	a:b", Find)!, RenameChecks.Resolve("c:d", Names, Find)! };
+            Check.Require(renames.Select(r => (r.Target, r.NewName)).SequenceEqual([("a:b", "a_b"), ("c:d", "c_d")]), "Setup: the renames resolved to " + string.Join(", ", renames.Select(r => (r.Target, r.NewName))));
+            var checks = RenameChecks.Check(renames, Visible, Find);
+            Check.Require(checks[1].Refusal == RenameOutcome.Clash, "The rename onto another recorded item was " + checks[1].Refusal);
+            return checks[0].Refusal;
+        }
+        Check.Require(Back(Row("a_b", Names + "	a:b", 1, null, Synced(1, "id:a:b"))) == null, "The rename back to the notice's own PC copy was a clash");
+        Check.Require(Back(Row("a_b", Names + "	a:b", 2, null, Synced(1, "id:a:b"))) == RenameOutcome.Clash, "The rename back onto a replaced PC file was not a clash");
+        Check.Require(Back(Row("a_b", Names + "	a:b", 1, "id:other", Synced(1, "id:a:b"))) == RenameOutcome.Clash, "The rename back onto an occupied Dropbox name was not a clash");
+        Check.Require(Back(Row("a_b", Names + "	a:b", 1, null)) == RenameOutcome.Clash, "The rename back onto a PC file never synced with the item was not a clash");
     }
 
     private static async Task Preview()
@@ -55,7 +83,7 @@ internal static class NoticeRenameChecks
         var a = await f.AddPaused("A");
         var db = f.Host.Store!;
         await Seed(db, a, [("bad:", null, true), ("bad:/1", Names, false), ("bad:/2", Names, false), ("bad:/3", Names, false), ("x:", Names, false), ("X?", Names, false),
-            ("y:", Names, false), ("y_", null, false), ("u", InUse, false)]);
+            ("y:", Names, false), ("y_", null, false), ("u", InUse, false), ("a:b?", Names, false)]);
         object Row(string path) => new { path, notice = Names };
 
         // Case 13: three notices under one unusable folder give one target line; new names that differ only in capitals clash both; a recorded item at a new name clashes.
@@ -75,24 +103,36 @@ internal static class NoticeRenameChecks
                 $"Swap accepted the replacement '{replacement}'");
         Check.Require((await Rename(new { pair = a.Id, rows = new[] { Row("x:") }, preview = true, part = ":" })).Single().NewName == "x_", "Swap without a replacement did not use _");
         Check.Require((await Rename(new { pair = a.Id, rows = new[] { Row("x:") }, preview = true, part = ":", replacement = "-" })).Single().NewName == "x-", "Swap did not use its replacement");
+        Check.Require((await Rename(new { pair = a.Id, rows = new[] { Row("x:"), Row("X?") }, preview = true, replacement = "-" })).Select(l => l.NewName).SequenceEqual(["x-", "X-"]),
+            "Swap over mixed characters did not replace each with the one replacement");
         var unusable = (await Rename(new { pair = a.Id, rows = new[] { Row("y:") }, preview = true, part = ":", replacement = "." })).Single();
         Check.Require(unusable.NewName == "y." && unusable.Outcome == NoticeActionResult.Word(RenameOutcome.Unusable), "A still unusable result was not marked");
 
-        // Case 15 (listing): Character summaries carry the part as Code and add Swap; Group = part lists its rows; the counts add up to the names reason's; a Reason summary lists no Swap.
+        // Case 15 (listing): Character summaries carry the part as Code and count a name once under each of its parts ("a:b?" under ":" and "?");
+        // Group = part lists its rows; the names reason offers Swap.
         async Task<ItemInfo[]> List(object input) => (await Send("item.list", input, instance)).Value is Page<ItemInfo> page ? [.. page.Items] : throw new InvalidDataException("item.list failed");
         var byReason = await List(new { pair = a.Id, view = ItemList.Notices, groupBy = ItemList.ByReason });
         var byPart = await List(new { pair = a.Id, view = ItemList.Notices, groupBy = ItemList.ByCharacter });
-        Check.Require(byPart.Select(g => (g.Code, g.Count)).SequenceEqual([(":", 5L), ("?", 1L), (InUse, 1L)]) &&
-            byPart.Where(g => g.Code != InUse).Sum(g => g.Count) == byReason.Single(g => g.Code == Names).Count,
+        Check.Require(byPart.Select(g => (g.Code, g.Count)).SequenceEqual([(":", 6L), ("?", 2L), (InUse, 1L)]) && byReason.Single(g => g.Code == Names).Count == 7,
             "The Character summaries were " + string.Join(", ", byPart.Select(g => (g.Code, g.Count))));
         Check.Require(byPart.Single(g => g.Code == ":").Actions!.Contains(NoticeActions.Swap) && !byPart.Single(g => g.Code == InUse).Actions!.Contains(NoticeActions.Swap) &&
-            !byReason.Single(g => g.Code == Names).Actions!.Contains(NoticeActions.Swap) && byReason.Single(g => g.Code == Names).Actions!.Contains(NoticeActions.Rename),
-            "Swap was not offered on Character groups only, or Rename was not offered on the names reason");
+            byReason.Single(g => g.Code == Names).Actions!.Contains(NoticeActions.Swap) && byReason.Single(g => g.Code == Names).Actions!.Contains(NoticeActions.Rename),
+            "Swap and Rename were not offered on the names reason only");
         var colon = await List(new { pair = a.Id, view = ItemList.Notices, groupBy = ItemList.ByCharacter, group = ":" });
-        Check.Require(colon.Select(r => r.Path).SequenceEqual(["bad:/1", "bad:/2", "bad:/3", "x:", "y:"]) && colon.All(r => r.Code == Names && r.Actions!.Contains(NoticeActions.Swap)),
+        Check.Require(colon.Select(r => r.Path).SequenceEqual(["a:b?", "bad:/1", "bad:/2", "bad:/3", "x:", "y:"]) && colon.All(r => r.Code == Names && r.Actions!.Contains(NoticeActions.Swap)),
             "Group = part did not list that part's rows with the names reason and Swap");
         var group = await Rename(new { pair = a.Id, rows = Array.Empty<object>(), preview = true, groupBy = ItemList.ByCharacter, group = "?", part = "?", replacement = "-" });
-        Check.Require(group.Single() is { Target: "X?", NewName: "X-" }, "A whole Character group was not previewed with its Swap");
+        Check.Require(group.Select(l => (l.Target, l.NewName)).SequenceEqual([("a:b?", "a_b-"), ("X?", "X-")]), "A whole Character group was not previewed with its Swap: " + string.Join(", ", group.Select(l => (l.Target, l.NewName))));
+
+        // Search narrows the list, the summaries and a group preview alike; the pair notice has no path, so a search leaves it out.
+        Check.Require((await List(new { pair = a.Id, view = ItemList.Notices, search = "bad" })).Select(r => r.Path).SequenceEqual(["bad:/1", "bad:/2", "bad:/3"]),
+            "An ungrouped search did not list only the matching rows");
+        Check.Require((await List(new { pair = a.Id, view = ItemList.Notices, groupBy = ItemList.ByReason, search = "bad" })).Select(g => (g.Code, g.Count)).SequenceEqual([(Names, 3L)]),
+            "The reason summaries did not count only the matching rows");
+        Check.Require((await List(new { pair = a.Id, view = ItemList.Notices, groupBy = ItemList.ByCharacter, search = "?" })).Select(g => (g.Code, g.Count)).SequenceEqual([(":", 1L), ("?", 2L)]),
+            "The Character summaries did not count only the matching rows");
+        var searched = await Rename(new { pair = a.Id, rows = Array.Empty<object>(), preview = true, groupBy = ItemList.ByReason, group = Names, search = "y" });
+        Check.Require(searched.Select(l => l.Target).SequenceEqual(["y:"]), "A group preview did not keep to the search: " + string.Join(", ", searched.Select(l => l.Target)));
 
         // Case 15 (stopped pair): a Confirm on a pair that is not running is refused and changes nothing.
         var refused = await Send("item.rename", new { pair = a.Id, rows = new[] { lines[0] with { Outcome = null } } }, instance);

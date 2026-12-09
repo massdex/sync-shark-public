@@ -17,7 +17,7 @@ public sealed class ActivityChoices
 
     internal ActivityChoices(Action changed)
     {
-        ActivityChoice Option<T>(HashSet<T> selected, T id, string key, string icon) => new(key,icon,on => {
+        ActivityChoice Option<T>(HashSet<T> selected, T id, string key, string icon) => new(DesktopText.Get(key),icon,on => {
             if (on) selected.Add(id); else selected.Remove(id);
             if (!clearing) changed();
         });

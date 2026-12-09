@@ -93,8 +93,8 @@ internal sealed class Notices(Main ui)
         var request = new SetExclusion(id, [change], Preview: true);
         var preview = ScreenHost.Value<Page<FolderStateOutcome>>(await ui.Host.Call(method, request)).Items.Single();
         if (ui.Page != home) return;
-        if (preview.Outcome == NoticeActionResult.OnPc) throw new InvalidOperationException(ui.GetString(Resource.String.notice_on_phone));
-        if (preview.Outcome == NoticeActionResult.Changed) throw new InvalidOperationException(ui.GetString(Resource.String.notice_changed));
+        if (preview.Outcome == NoticeActionResult.OnPc) throw new System.ComponentModel.WarningException(ui.GetString(Resource.String.notice_on_phone));
+        if (preview.Outcome == NoticeActionResult.Changed) throw new System.ComponentModel.WarningException(ui.GetString(Resource.String.notice_changed));
         new AlertDialog.Builder(ui).SetTitle(notice.Path).SetMessage(message).SetNegativeButton(Resource.String.cancel, (_, _) => { })
             .SetPositiveButton(Resource.String.save, (_, _) => ui.Run(async () => {
                 var confirmed = new SetExclusion(id, [change with { Outcome = preview.Outcome }]);
@@ -108,7 +108,7 @@ internal sealed class Notices(Main ui)
         var line = ScreenHost.Value<Page<RenameLine>>(await ui.Host.Call("item.rename", request)).Items.Single();
         if (ui.Page != home) return;
         if (line.Target == null || line.Outcome == NoticeActionResult.Changed)
-            throw new InvalidOperationException(ui.GetString(Resource.String.notice_changed));
+            throw new System.ComponentModel.WarningException(ui.GetString(Resource.String.notice_changed));
         var name = new EditText(ui) { Text = line.NewName };
         name.SetSingleLine(true);
         new AlertDialog.Builder(ui).SetTitle(Resource.String.notice_rename_dropbox).SetMessage(line.Target).SetView(name)

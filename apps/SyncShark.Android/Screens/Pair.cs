@@ -41,7 +41,7 @@ internal sealed class Pair(Main ui)
             var winner = new[] { OptionKeys.NewestValue, OptionKeys.PcValue, OptionKeys.DropboxValue }[differs.SelectedItemPosition];
             var oneSide = new[] { FolderStateChange.Respect, FolderStateChange.Keep, FolderStateChange.Match }[single.SelectedItemPosition];
             if (winner == OptionKeys.NewestValue && oneSide == FolderStateChange.Match)
-                throw new InvalidOperationException(ui.GetString(Resource.String.match_requires_winner));
+                throw new System.ComponentModel.WarningException(ui.GetString(Resource.String.match_requires_winner));
             return (winner, oneSide);
         };
     }
@@ -66,10 +66,14 @@ internal sealed class Pair(Main ui)
             if (accounts.Length == 0) { ui.Label(ui.GetString(Resource.String.connect_a_dropbox_account_in_settings_first)); return; }
             var account = Choices(ui.GetString(Resource.String.dropbox_account), accounts.Select(a => a.DisplayName ?? a.Id).ToArray());
             ui.Button(ui.GetString(Resource.String.add_pair), () => ui.Run(() => {
+                var pairName = name.Text;
+                var dropboxFolder = remote.Text;
+                var accountId = accounts.ElementAtOrDefault(account.SelectedItemPosition)?.Id;
+                if (string.IsNullOrWhiteSpace(pairName) || string.IsNullOrWhiteSpace(selected) || dropboxFolder?.StartsWith('/') != true || string.IsNullOrWhiteSpace(accountId))
+                    throw new System.ComponentModel.WarningException(ui.GetString(Resource.String.invalid_pair_fields));
                 var (differs, oneSide) = choices();
-                var add = new AddPair(name.Text, selected, remote.Text, accounts[account.SelectedItemPosition].Id, differs, oneSide);
-                if (selected == null) throw new InvalidOperationException(ui.GetString(Resource.String.choose_a_phone_folder_first));
-                var message = string.Format(ui.GetString(Resource.String.confirm_roots), selected, remote.Text);
+                var add = new AddPair(pairName, selected, dropboxFolder, accountId, differs, oneSide);
+                var message = string.Format(ui.GetString(Resource.String.confirm_roots), selected, dropboxFolder);
                 if (oneSide == FolderStateChange.Match) message += ui.GetString(Resource.String.match_removal_warning);
                 new AlertDialog.Builder(ui).SetMessage(message).SetNegativeButton(Resource.String.cancel, (_, _) => { })
                     .SetPositiveButton(Resource.String.add, (_, _) => ui.Run(async () => { await ui.Host.Call("pair.add", add); if (ui.Page == form) ui.Home(); })).Show();

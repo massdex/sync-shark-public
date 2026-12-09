@@ -7,19 +7,26 @@ using RenameOutcome = SyncShark.Core.Contracts.RenameOutcome;
 namespace Massdex.SyncShark.Desktop.ViewModels.Notices;
 
 /// <summary>The shared preview of Rename in Dropbox and Swap character: one line per target with its editable new name, the clash count, a
-/// display-only search and "Show only clashes"; notices that cleared meanwhile are dropped. Every edit previews the whole set again; Confirm sends exactly the lines the last preview admitted.</summary>
+/// display-only search and "Show only clashes"; notices that cleared meanwhile are dropped. Every edit previews the whole set again; Confirm sends exactly the lines the last preview admitted.
+/// The box shows before the first preview answers; a preview that admits nothing says why in the box.</summary>
 public sealed class RenameForm : ViewModelBase
 {
     private readonly IStructuredHost host;
     private readonly ItemRename asked;
+    private readonly bool swap;
     private string replacement = string.Empty, search = string.Empty;
     private bool showOnlyClashes, ready;
     private int generation;
-    internal RenameForm(IStructuredHost host, ItemRename asked) { this.host = host; this.asked = asked; }
+    private const string SwapCharacter = nameof(SwapCharacter);
+    private const string RenameTitle = nameof(RenameTitle);
+    private const string SwapReplace = nameof(SwapReplace);
+    private const string SwapReplaceAll = nameof(SwapReplaceAll);
+    internal RenameForm(IStructuredHost host, ItemRename asked, bool swap = false) { this.host = host; this.asked = asked; this.swap = swap; }
 
-    /// <summary>The refused part Swap character replaces, or null for Rename.</summary>
+    /// <summary>The refused part Swap character replaces; null replaces every refused part.</summary>
     public string? Part => asked.Part;
-    public string? SwapLabel => Part is { } part ? DesktopText.Format("SwapReplace", PartText(part)) : null;
+    public string Title => DesktopText.Get(swap ? SwapCharacter : RenameTitle);
+    public string? SwapLabel => !swap ? null : Part is { } part ? DesktopText.Format(SwapReplace, PartText(part)) : DesktopText.Get(SwapReplaceAll);
     /// <summary>The replacement Swap character uses; empty uses the default.</summary>
     public string Replacement { get => replacement; set { if (SetProperty(ref replacement, value)) Edited(); } }
     public RenameRow[] Lines { get; private set; } = [];
@@ -32,8 +39,6 @@ public sealed class RenameForm : ViewModelBase
     public string ClashText => DesktopText.Format("RenameClashCount", Lines.Count(l => l.Clash));
     public string ConfirmText => DesktopText.Format("RenameCount", Lines.Count(l => l.Admitted));
     public bool Ready { get => ready; private set => SetProperty(ref ready, value); }
-    /// <summary>True when the set does not fit one step: a preview with more to come, or a request or reply over the pipe frame.</summary>
-    public bool TooMany { get; private set; }
 
     /// <summary>The text of a refused part: the character itself, or the name of a final dot, final space or reserved name.</summary>
     public static string PartText(string part) => part switch {
@@ -50,17 +55,18 @@ public sealed class RenameForm : ViewModelBase
     /// <summary>Previews the asked rows first, then the current lines with their edits; a superseded preview cannot enable Confirm.</summary>
     public async Task Preview()
     {
-        var version = ++generation; Ready = false; TooMany = false; ClearError();
-        if (Part != null && PathNames.RefusedCharacter(Replacement) is { } refused) { ErrorMessage = DesktopText.Format("SwapRefused", refused); return; }
+        var version = ++generation; Ready = false; ClearError();
+        if (swap && PathNames.RefusedCharacter(Replacement) is { } refused) { ErrorMessage = DesktopText.Format("SwapRefused", refused); return; }
         if (Lines.FirstOrDefault(l => l.Local != null) is { } typed) { ErrorMessage = typed.Local; return; }
-        var input = Lines.Length == 0 ? asked : asked with { Rows = [.. Lines.Select(l => l.Line with { NewName = l.Edited ? l.NewName : null, Outcome = null })], GroupBy = null, Group = null };
-        input = input with { Replacement = Part != null && Replacement.Length != 0 ? Replacement : null };
+        var input = Lines.Length == 0 ? asked : asked with { Rows = [.. Lines.Select(l => l.Line with { NewName = l.Edited ? l.NewName : null, Outcome = null })], GroupBy = null, Group = null, Search = null };
+        input = input with { Replacement = swap && Replacement.Length != 0 ? Replacement : null };
         ApiResult reply;
         try { reply = await Task.Run(() => host.Call(HostMethods.For<ItemRename>(), input)); }
-        catch (InvalidDataException) { if (version == generation) TooMany = true; return; } // A request over the frame is refused before sending.
+        catch (InvalidDataException) { if (version == generation) ErrorMessage = DesktopText.Get("NoticeSelectFewer"); return; } // A request over the frame is refused before sending.
         if (version != generation) return;
         var read = reply.IsOk() ? HostOutcomeText.Data<Page<RenameLine>>(reply) : null;
-        if (reply.Status == ApiResult.Unrepresentable || read is { Next: not null }) { TooMany = true; return; }
+        // The set does not fit one step: a preview with more to come, or a reply over the pipe frame.
+        if (reply.Status == ApiResult.Unrepresentable || read is { Next: not null }) { ErrorMessage = DesktopText.Get("NoticeSelectFewer"); return; }
         if (read is not { } page) { ErrorMessage = HostOutcomeText.Display(reply); return; }
         var edited = Lines.Where(l => l.Edited).ToDictionary(l => l.Line.Path, l => l.NewName, PathNames.Comparer);
         // A line with no target is a notice that has since cleared: nothing to rename or check, so it is left out.
@@ -68,6 +74,7 @@ public sealed class RenameForm : ViewModelBase
         Lines = [.. page.Items.Where(line => line.Target != null).Select(line => new RenameRow(line, this, edited.ContainsKey(line.Path)))];
         foreach (var name in new[] { nameof(Lines), nameof(Shown), nameof(ClashText), nameof(ConfirmText), nameof(Explanation) }) OnPropertyChanged(name);
         Ready = Lines.Any(l => l.Admitted);
+        if (Lines.Length == 0) ErrorMessage = DesktopText.Get("NoticeChanged");
     }
 
     /// <summary>The Confirm of exactly the lines the last preview admitted.</summary>

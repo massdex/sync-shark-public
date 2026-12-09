@@ -272,9 +272,9 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.True(shown);
         Assert.Equal(pair.PairId, notices.Pair?.Definition.Id);
         Assert.False(notices.Ignored); Assert.Equal("", notices.Search); Assert.Equal(1, reads);
-        // The same page as the sidebar's: one row per notice, nothing grouped.
-        Assert.Contains(notices.ActivityRows.OfType<NoticeRow>(), r => r.Target.Item.Path == "a/1");
-        Assert.Empty(notices.ActivityRows.OfType<NoticeGroup>());
+        // The same page as the sidebar's: one row per notice, nothing chosen in the filter.
+        Assert.Contains(notices.ActivityRows, r => r.Target.Item.Path == "a/1");
+        Assert.DoesNotContain(notices.Choices.Reasons, c => c.Selected);
     }
 
     [Fact]

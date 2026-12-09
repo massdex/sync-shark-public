@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Shared convergence case data only: no Windows types, so a platform test project can reference it and run the cases with its own fixture. -->
+  <!-- Shared convergence case data and the shared driver (World, the fake Dropbox and the clock): no Windows types, so a platform test project references it and runs the cases through its own IDeviceFixture. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
@@ -14,5 +14,7 @@
     <!-- The folder-state planner is internal to Host; the exporter reads its real decisions. -->
     <ProjectReference Include="../SyncShark.Host/SyncShark.Host.csproj" />
     <Using Include="SyncShark.Core.Contracts" />
+    <!-- The Windows checks drive the same fakes and driver. -->
+    <InternalsVisibleTo Include="SyncShark.Core.Tests" />
   </ItemGroup>
 </Project>

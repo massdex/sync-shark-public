@@ -18,7 +18,7 @@ internal static class NoticeActions
     // derived notices store nothing, so they offer only the Save that settles them.
     private static readonly FrozenDictionary<string, string[]> Table = new Dictionary<string, string[]>
     {
-        [nameof(TextKey.FailNameForbidden)] = [Rename, KeepDropboxOnly, Ignore], [nameof(TextKey.FailSkipped)] = ExcludeOnly,
+        [nameof(TextKey.FailNameForbidden)] = [Rename, Swap, KeepDropboxOnly, Ignore], [nameof(TextKey.FailSkipped)] = ExcludeOnly,
         [nameof(TextKey.FailLocalUnreadable)] = RetryExclude, [nameof(TextKey.FailRemoteUnreadable)] = RetryExclude,
         [nameof(TextKey.FailLocalInUse)] = RetryExclude, [nameof(TextKey.FailLocalInUseOrAccessDenied)] = RetryExclude, [nameof(TextKey.FailLocalNoSpace)] = RetryExclude,
         [nameof(TextKey.RecycleFailed)] = RetryExclude, [nameof(TextKey.RecycleUnavailable)] = RetryExclude, [nameof(TextKey.FailKindDiffers)] = RetryExclude,
@@ -37,9 +37,6 @@ internal static class NoticeActions
     /// <summary>A hidden notice offers Restore only; a bound refused version, which only an item row carries, adds Permanently delete.</summary>
     internal static string[] For(string reason, bool hidden, string? version) =>
         hidden ? [Restore] : [.. Table.GetValueOrDefault(reason, Default), .. version == null ? [] : new[] { DeleteRefusedVersion }];
-
-    /// <summary>A Character group and its rows hold one refused part, so they add Swap character to the names reason's actions.</summary>
-    internal static string[] ForPart(bool hidden) => hidden ? For(nameof(TextKey.FailNameForbidden), hidden, null) : [.. For(nameof(TextKey.FailNameForbidden), hidden, null), Swap];
 
     /// <summary>Whether a reason is derived from the rules and the records rather than stored on the row.</summary>
     internal static bool Derived(string reason) => reason is nameof(TextKey.InfoAppearedOnPc) or nameof(TextKey.InfoAppearedInDropbox);

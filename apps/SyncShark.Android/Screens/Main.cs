@@ -55,6 +55,7 @@ public sealed class Main : global::Android.App.Activity
         battery = null;
         Page = new LinearLayout(this) { Orientation = Orientation.Vertical };
         var scroll = new ScrollView(this);
+        scroll.SetFitsSystemWindows(true);
         scroll.AddView(Page);
         SetContentView(scroll);
         if (!home) Button(GetString(Resource.String.main), Home);
@@ -80,7 +81,8 @@ public sealed class Main : global::Android.App.Activity
         try { await work(); }
         catch (System.OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (JsonException) { if (!IsDestroyed) Toast.MakeText(this, GetString(Resource.String.unreadable_sync_response), ToastLength.Long).Show(); }
-        catch (InvalidOperationException e) { if (!IsDestroyed) Toast.MakeText(this, e.Message, ToastLength.Long).Show(); }
+        catch (System.ComponentModel.WarningException e) { if (!IsDestroyed) Toast.MakeText(this, e.Message, ToastLength.Long).Show(); }
+        catch (InvalidOperationException) { if (!IsDestroyed) Toast.MakeText(this, Resource.String.request_not_completed, ToastLength.Long).Show(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
             if (!IsDestroyed) Toast.MakeText(this, GetString(Resource.String.storage_operation_failed), ToastLength.Long).Show();
         }
