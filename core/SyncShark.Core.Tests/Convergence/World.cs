@@ -145,7 +145,6 @@ public sealed class World(WorldKind kind, int seed)
         private readonly Dictionary<string, (CancellationTokenSource Stop, Task Task)> running = [];
         private readonly Dictionary<string, (Fault Fault, string? Path)> localFaults = [];
         private readonly Dictionary<(string, Fault), TaskCompletionSource> crashes = [];
-        private readonly Dictionary<string, TaskCompletionSource> kills = [];
         private Exception? downloadEditError;
         private Task feed = Task.CompletedTask;
         private IEnumerable<Task> Tasks => running.Values.Select(x => x.Task).Append(feed);
@@ -227,7 +226,7 @@ public sealed class World(WorldKind kind, int seed)
                 await Step(s);
             }
             await Settle();
-            Check.Require(localFaults.Count == 0 && kills.Count == 0 && pairs.Values.All(p => p.Account.Faults.PendingCount == 0 && p.Account.DuringDownload == null), "A scripted fault never fired");
+            Check.Require(localFaults.Count == 0 && pairs.Values.All(p => p.Account.Faults.PendingCount == 0 && p.Account.DuringDownload == null), "A scripted fault never fired");
             if (downloadEditError != null) throw new InvalidOperationException("Scripted download edit failed", downloadEditError);
             await AssertEnd();
         }
@@ -250,18 +249,6 @@ public sealed class World(WorldKind kind, int seed)
                                 try { Race(p, change.Edit); }
                                 catch (Exception error) { downloadEditError = error; throw; }
                             }
-                        };
-                        break;
-                    case KillAfterRecycle kill:
-                        var killed = kills[kill.Pair] = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                        p.Account.DuringDownload = () => {
-                            p.Account.DuringDownload = null;
-                            // Place recycles the replaced file next and records nothing before installing, so dying here leaves the same state.
-                            var full = pc.At(PathNames.Child(p.Root, kill.Path));
-                            Check.Require(RecycleBin.RecycleAsync(full, LocalStat.Read(full)!, CancellationToken.None).GetAwaiter().GetResult(), "Kill could not recycle " + kill.Path);
-                            stop.Cancel();
-                            killed.TrySetResult();
-                            throw new OperationCanceledException(stop.Token);
                         };
                         break;
                     case BeforeRemoteMove move:
@@ -462,10 +449,9 @@ public sealed class World(WorldKind kind, int seed)
 
         private async Task Reopen(Pair p, Restart r)
         {
-            var killed = kills.Remove(p.Def.Id, out var kill);
-            if (r.Kind == RestartKind.CrashAfterMember || killed)
+            if (r.Kind == RestartKind.CrashAfterMember)
             {
-                var fired = killed ? kill!.Task : crashes[(p.Def.Id, r.AtMember!)].Task;
+                var fired = crashes[(p.Def.Id, r.AtMember!)].Task;
                 while (!fired.IsCompleted)
                 {
                     ct.ThrowIfCancellationRequested();

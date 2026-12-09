@@ -110,7 +110,6 @@ actually landed.
 
 ### Fixed
 - Desktop no longer stops responding on Home with many open notices: the Home notices card shows only the rows that fit and scrolls, and Recent activity is no longer rebuilt for log lines that change none of its rows.
-- If Sync Shark stops at the wrong moment while Sync again replaces a PC file with Dropbox's version, the next start downloads Dropbox's copy again instead of deleting it from Dropbox.
 
 ## 0.4.57
 

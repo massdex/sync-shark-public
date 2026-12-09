@@ -133,11 +133,6 @@ public static class CasesB
         var moved = Old with { Path = "moved" }; var moveFault = new Fault(nameof(IRemoteWriter.MoveAsync), 0, 1, FaultKind.LostAfterWrite);
         yield return Row("G7.L109CrashAfterMoveBeforeSave", Start([Old]), [new InjectFault(A, moveFault), S(Local, Move, I, moved.Path),
             new Restart(A, RestartKind.CrashAfterMember, moveFault, true)], End([moved], []));
-        // Sync again on a Not synced folder whose clean base is the Dropbox copy: newest wins picks Dropbox over the older PC edit;
-        // dying between recycling the PC edit and installing Dropbox's copy must not read as a PC delete of a synced file.
-        var notSyncedEdit = File(C, "edited while not synced") with { Modified = Epoch.AddDays(-1) };
-        yield return Row("G7.SyncAgainKillAfterRecycle", Start(Tree), [S(Local, AddExclusion, D, settle: true), Write(Local, Edit, notSyncedEdit, true),
-            new KillAfterRecycle(A, C), S(Local, RemoveExclusion, D), Clean()], End(Tree, [L(Download, C)]));
         yield return Row("G7.A18RestartAfterParentBinding", Start([Folder, Child]), [S(Local, Move, D, "moved"), Clean()],
             End([Dir("moved"), Child with { Path = "moved/child" }], [R(MoveRemote, D, "moved")]));
         yield return Row("G7.A02RestartAfterCreateBeforeListing", Start([]), [S(Remote, CreateFolder, D), Write(Remote, CreateFile, Child), Clean()],

@@ -214,9 +214,6 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                 if(result.Kind==RecordKind.Failed && result.Note==nameof(TextKey.RecycleFailed)) throw new ItemFailedException(path,TextKey.RecycleFailed,null);
                 return result.Local==null && result.Kind is RecordKind.Unbase or RecordKind.Synced && result.Note!=nameof(TextKey.InfoFolderKept);
             }
-            // Replacing a PC file with the recorded Dropbox version (a who-wins choice): drop the record first, or a stop between
-            // recycling the PC file and installing would read as a PC delete of a synced file and delete Dropbox's copy.
-            if(l!=null && r.Base is {IsFolder:false} saved && saved.RemoteHash==remote.Hash) await store.RecordAsync(pair.Id,[Status(s,RecordKind.Unbase)],ct);
             var facts=await files.Place(pair,path,remote,l,stream,hash,RemoveFolder,ct,reader.NewHash);
             return Settle(s,ownedRoot,path,facts,remote);
         }
