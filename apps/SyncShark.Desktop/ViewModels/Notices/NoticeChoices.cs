@@ -18,7 +18,7 @@ public sealed class NoticeChoices(Action changed) : ObservableObject
 
     private void Rebuild()
     {
-        Reasons = Options(Filter.Reasons, NoticeFilter.ReasonLabel, Filter.Reason, Filter.ChooseReason);
+        Reasons = Options(Filter.Reasons, row => NoticeFilter.ReasonLabel(row, Text.DesktopText.Device, Text.DesktopText.Bin), Filter.Reason, Filter.ChooseReason);
         Characters = Options(Filter.Characters, NoticeFilter.PartLabel, Filter.Part, Filter.ChoosePart);
         OnPropertyChanged(nameof(Reasons)); OnPropertyChanged(nameof(Characters)); OnPropertyChanged(nameof(HasCharacters));
     }

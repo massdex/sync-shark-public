@@ -38,7 +38,7 @@ public sealed class SharedNoticeTests
         var kept = Assert.Single(filter.Scope);
         Assert.Equal(0, kept.Count);
         Assert.False(NoticeOffer.Set(filter.Scope, NoticeOffer.Rename));
-        Assert.Equal("Invalid name (0)", NoticeFilter.ReasonLabel(kept));
+        Assert.Equal("Invalid name (0)", NoticeFilter.ReasonLabel(kept, "phone", "bin"));
         filter.Show([new(null, nameof(TextKey.FailNameForbidden), Actions: Words, Count: 4)], [new(null, ":", Count: 3), new(null, "?", Count: 1)]);
         filter.ChoosePart("?");
         Assert.Equal(ItemList.ByCharacter, filter.GroupBy);
@@ -55,13 +55,22 @@ public sealed class SharedNoticeTests
     {
         FolderStateOutcome Row(string path, string outcome) => new(path, "", "", false, FolderStateChange.DropboxOnly, outcome, null, null, FolderStateOutcome.NotKnown, [], []);
         FolderStateOutcome[] items = [Row("a", FolderStateOutcome.None), Row("b", NoticeActionResult.OnPc), Row("c", NoticeActionResult.Changed)];
-        Assert.Equal(string.Join(Environment.NewLine, "1 items: Kept in Dropbox only, not copied to this PC", "1 items: This item is also on this phone. Change it in the Dropbox tree.",
+        Assert.Equal(string.Join(Environment.NewLine, "1 items: Kept in Dropbox only, not copied to this phone", "1 items: This item is also on this phone. Change it in the Dropbox tree.",
             "1 items: Changed since the preview. Nothing was done."), NoticePreview.Lines(items, "NoticeKeptDropboxOnly", "phone"));
         var confirm = NoticePreview.Confirm("p", NoticePreview.Admitted(items), FolderStateChange.DropboxOnly, "r");
         Assert.Equal(("a", "r", FolderStateOutcome.None), (Assert.Single(confirm.Rows).Path, confirm.Rows[0].Notice, confirm.Rows[0].Outcome));
         var failed = new NoticeActionResult(new Dictionary<string, long> { [NoticeActionResult.Done] = 1, [NoticeActionResult.OnPc] = 1 }, NoticeActionResult.OnPc);
         Assert.Equal("1 of 2 actions failed. This item is also on this phone. Change it in the Dropbox tree.", NoticePreview.Result(failed, rename: false, "phone"));
         Assert.True(NoticePreview.TooLarge(new ApiResult(ApiResult.Ok), new Page<RenameLine>([], "next")));
+    }
+
+    [Fact]
+    public void Notice_labels_activity_and_rename_words_take_the_clients_device_and_bin_words()
+    {
+        Assert.Equal("bin failed (2)", NoticeFilter.ReasonLabel(new(null, nameof(TextKey.RecycleFailed), Count: 2), "phone", "bin"));
+        Assert.Equal("Deletion synced to phone (in bin)", RunEventText.ActionText(new(global::SyncShark.Cli.Shared.RunEventKind.Effect, "DeleteLocal", "a", "", "Local"), "phone", "bin"));
+        Assert.Equal("Retrying phone change scan", RunEventText.ActionText(new(global::SyncShark.Cli.Shared.RunEventKind.Wait, "Apply", "", "", "Transient"), "phone", "bin"));
+        Assert.EndsWith("then copies it to this phone. Other devices see the new name.", RenameCheck.Explanation([new RenameLine("a:", "r", "a_")], "phone"));
     }
 
     [Fact]

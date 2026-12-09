@@ -95,7 +95,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         else if (refreshNotices || noticesChanged) Notices.Refresh();
     }
     private void NotifySelectedFacts() { UpdateActivity(); OnPropertyChanged(nameof(NoticeCountText)); OnPropertyChanged(nameof(PairState)); OnPropertyChanged(nameof(State)); OnPropertyChanged(nameof(LastRepair)); OnPropertyChanged(nameof(PauseLabel)); TogglePause.RaiseCanExecuteChanged(); }
-    private async Task PausePair(bool paused, object? duration=null) { if (Selected is {} p) { Output = HostOutcomeText.ForPair(p.Definition.Name,await host.Call("pair.setPaused",new SetPaused(paused,p.Definition.Id,paused ? PauseChoice.ResumeAt(duration) : null))); Refresh(); } }
+    private async Task PausePair(bool paused, object? duration=null) { if (Selected is {} p) { Output = HostOutcomeText.ForPair(p.Definition.Name,await host.Call(HostMethods.PairSetPaused,new SetPaused(paused,p.Definition.Id,paused ? PauseChoice.ResumeAt(duration) : null))); Refresh(); } }
 
 
 

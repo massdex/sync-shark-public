@@ -10,7 +10,7 @@ namespace SyncShark.Host.Presentation;
 public static class RunLineText
 {
     /// <summary>A time in the activity's long local form, or "unavailable".</summary>
-    public static string LocalTime(DateTimeOffset? time) => time?.ToLocalTime().ToString("ddd d MMM yyyy HH:mm", CultureInfo.CurrentCulture) ?? ClientText.Get("Unavailable");
+    public static string LocalTime(DateTimeOffset? time) => time?.ToLocalTime().ToString("ddd d MMM yyyy HH:mm", CultureInfo.CurrentCulture) ?? ClientText.Get(ClientKey.Unavailable);
 
     /// <summary>The changed file's name; null for a folder or a line about no one file.</summary>
     public static string? FileName(RunLine line) => line.IsPerFile && !ActivityMatch.IsFolder(line.Event) ? Path.GetFileName(line.Event.Path) : null;
@@ -24,27 +24,27 @@ public static class RunLineText
         RunHistory.Paused => TrayState.Paused, RunHistory.ServiceStopped or RunHistory.Quit => TrayState.Off, _ => TrayState.NeedsAttention };
 
     /// <summary>The run kind, the changed item's name, or the event's own title.</summary>
-    public static string Title(RunLine line, RunHistory? run) => run != null ? ClientText.Get(run.Kind == RunHistory.AutoSync ? "RunKindAutoSync" : "RunKindRepair") :
+    public static string Title(RunLine line, RunHistory? run) => run != null ? ClientText.Get(run.Kind == RunHistory.AutoSync ? ClientKey.RunKindAutoSync : ClientKey.RunKindRepair) :
         (line.IsPerFile || line.Event.Kind == RunEventKind.Failed) && line.Event.Path.Length != 0 ? Path.GetFileName(line.Event.Path) :
-        line.Event.Kind switch { RunEventKind.Wait => ClientText.Get("ActivityWaitTitle"), RunEventKind.Failed => ClientText.Get("ActivityFailureTitle"), _ => line.Event.What };
+        line.Event.Kind switch { RunEventKind.Wait => ClientText.Get(ClientKey.ActivityWaitTitle), RunEventKind.Failed => ClientText.Get(ClientKey.ActivityFailureTitle), _ => line.Event.What };
 
     /// <summary>The recorded file size; none for a folder or an unrecorded size.</summary>
     public static string? Size(RunLine line) => !ActivityMatch.IsFolder(line.Event) && line.Event.Size is long bytes && bytes >= 0 ? ClientText.FormatSize((ulong)bytes) : null;
 
-    /// <summary>What the event did, or the run's outcome and counts.</summary>
-    public static string Subtitle(RunLine line, RunHistory? run) => run == null ? RunEventText.ActionText(line.Event) : Outcome(run) + ": " + Counts(run);
+    /// <summary>What the event did, given the client's device and bin words, or the run's outcome and counts.</summary>
+    public static string Subtitle(RunLine line, RunHistory? run, string device, string bin) => run == null ? RunEventText.ActionText(line.Event, device, bin) : Outcome(run) + ": " + Counts(run);
 
     /// <summary>The event's detail, or what started the run.</summary>
     public static string Detail(RunLine line, RunHistory? run) => run == null ? line.Event.Detail : Trigger(run);
 
     /// <summary>Whether the run was requested or automatic.</summary>
-    public static string Trigger(RunHistory run) => ClientText.Get(run.Trigger == LogLine.Requested ? "RunRequested" : "RunAutomatic");
+    public static string Trigger(RunHistory run) => ClientText.Get(run.Trigger == LogLine.Requested ? ClientKey.RunRequested : ClientKey.RunAutomatic);
 
     /// <summary>How the run ended, or that it is running or ended unexpectedly.</summary>
     public static string Outcome(RunHistory run) => ClientText.Get(run.Outcome switch {
-        RunHistory.Completed=>"RunOutcomeCompleted",RunHistory.Running=>"RunOutcomeRunning",RunHistory.Failure=>"RunOutcomeFailed",
-        RunHistory.Paused=>"RunOutcomeStoppedByPause",RunHistory.ServiceStopped=>"RunOutcomeStoppedByHostStop",RunHistory.Quit=>"Quit",_=>"RunUnexpected" });
+        RunHistory.Completed=>ClientKey.RunOutcomeCompleted,RunHistory.Running=>ClientKey.RunOutcomeRunning,RunHistory.Failure=>ClientKey.RunOutcomeFailed,
+        RunHistory.Paused=>ClientKey.RunOutcomeStoppedByPause,RunHistory.ServiceStopped=>ClientKey.RunOutcomeStoppedByHostStop,RunHistory.Quit=>ClientKey.Quit,_=>ClientKey.RunUnexpected });
 
     /// <summary>The run's totals; not available while it runs or after it ended unexpectedly.</summary>
-    public static string Counts(RunHistory run) => run.Outcome is RunHistory.Running or RunHistory.Unexpected ? ClientText.Get("NotAvailableYet") : ClientText.Format("RunCounts",run.Uploads,run.Downloads,run.Deletions,run.Moves,run.Failed);
+    public static string Counts(RunHistory run) => run.Outcome is RunHistory.Running or RunHistory.Unexpected ? ClientText.Get(ClientKey.NotAvailableYet) : ClientText.Format(ClientKey.RunCounts,run.Uploads,run.Downloads,run.Deletions,run.Moves,run.Failed);
 }

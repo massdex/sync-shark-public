@@ -20,11 +20,20 @@ public sealed class TreeCompare
         }
         return (tree,snapshot.Cursor);
     }
+    /// <summary>An entry's access and content ID, "/" for a folder; "absent" when there is none.</summary>
+    internal static string Digest(TreeEntry? e) => e == null ? "absent" : e.Access + ":" + (e.Bytes == null ? "/" : VersionLedger.Id(e.Bytes));
+    private static bool Same(TreeEntry e, TreeEntry? a) => a != null && e.Access==a.Access && (e.Bytes is null ? a.Bytes is null : a.Bytes is not null && (a.Access==EntryAccess.Unreadable || e.Bytes.AsSpan().SequenceEqual(a.Bytes)));
+    /// <summary>The first path missing, extra or different on the actual side; null when the trees are equal.</summary>
+    internal static string? Difference(IEnumerable<TreeEntry> expected,IEnumerable<TreeEntry> actual) {
+        var left = expected.ToDictionary(e=>e.Path,StringComparer.Ordinal);
+        var right = actual.ToDictionary(e=>e.Path,StringComparer.Ordinal);
+        return left.Keys.Union(right.Keys).FirstOrDefault(path => !left.TryGetValue(path,out var e) || !Same(e,right.GetValueOrDefault(path)));
+    }
     internal static void Equal(IEnumerable<TreeEntry> expected,IEnumerable<TreeEntry> actual,string label) {
         var left = expected.ToDictionary(e=>e.Path,StringComparer.Ordinal);
         var right = actual.ToDictionary(e=>e.Path,StringComparer.Ordinal);
         Check.Require(left.Count==right.Count,$"{label}: expected [{string.Join(",",left.Keys)}], found [{string.Join(",",right.Keys)}]");
-        foreach(var (path,e) in left) Check.Require(right.TryGetValue(path,out var a) && e.Access==a.Access && (e.Bytes is null ? a.Bytes is null : a.Bytes is not null && (a.Access==EntryAccess.Unreadable || e.Bytes.AsSpan().SequenceEqual(a.Bytes))), $"{label}: {path}");
+        foreach(var (path,e) in left) Check.Require(Same(e,right.GetValueOrDefault(path)), $"{label}: {path}: expected {Digest(e)}, found {Digest(right.GetValueOrDefault(path))}");
     }
     internal static void Multiset<T>(IEnumerable<T> expected,IEnumerable<T> actual,string label) where T:notnull {
         var counts=expected.GroupBy(e=>e).ToDictionary(g=>g.Key,g=>g.Count());

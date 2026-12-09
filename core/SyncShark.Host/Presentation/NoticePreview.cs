@@ -16,9 +16,9 @@ public static class NoticePreview
     /// <summary>Whether the set does not fit one step: a reply over the pipe frame, or a preview with more to come.</summary>
     public static bool TooLarge<T>(ApiResult reply, Page<T>? preview) => reply.Status == ApiResult.Unrepresentable || preview is { Next: not null };
 
-    /// <summary>One line per previewed effect with its count; an admitted row reads <paramref name="resultKey"/>.</summary>
+    /// <summary>One line per previewed effect with its count; an admitted row reads <paramref name="resultKey"/>, given the device word.</summary>
     public static string Lines(IEnumerable<FolderStateOutcome> items, string resultKey, string device) =>
-        string.Join(Environment.NewLine, items.GroupBy(o => FolderChangeText.Refusal(o.Outcome, device) ?? ClientText.Get(resultKey)).Select(g => ClientText.Format(NoticePreviewLine, g.Count(), g.Key)));
+        string.Join(Environment.NewLine, items.GroupBy(o => FolderChangeText.Refusal(o.Outcome, device) ?? ClientText.Format(resultKey, device)).Select(g => ClientText.Format(NoticePreviewLine, g.Count(), g.Key)));
 
     /// <summary>The previewed rows the host admits: not changed meanwhile and not on this device.</summary>
     public static FolderStateOutcome[] Admitted(IEnumerable<FolderStateOutcome> items) =>

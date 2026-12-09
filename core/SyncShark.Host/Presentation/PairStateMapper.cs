@@ -41,22 +41,22 @@ public static class PairStateMapper
     {
         return state switch
         {
-            TrayState.Updating => ClientText.Get("UpdateInProgress"),
-            TrayState.Waiting => ClientText.Get("ActivityWaitTitle"),
-            TrayState.Working => ClientText.Get("Working"),
-            TrayState.NeedsAttention => ClientText.Get("NeedsAttention"),
-            TrayState.Paused => ClientText.Get("PausedState"),
-            TrayState.Off => ClientText.Get("Off"),
-            TrayState.Starting => ClientText.Get("Starting"),
-            TrayState.Unreachable => ClientText.Get("Unavailable"),
-            TrayState.Refused => ClientText.Get("StartupRefused"),
-            _ => ClientText.Get("Watching"),
+            TrayState.Updating => ClientText.Get(ClientKey.UpdateInProgress),
+            TrayState.Waiting => ClientText.Get(ClientKey.ActivityWaitTitle),
+            TrayState.Working => ClientText.Get(ClientKey.Working),
+            TrayState.NeedsAttention => ClientText.Get(ClientKey.NeedsAttention),
+            TrayState.Paused => ClientText.Get(ClientKey.PausedState),
+            TrayState.Off => ClientText.Get(ClientKey.Off),
+            TrayState.Starting => ClientText.Get(ClientKey.Starting),
+            TrayState.Unreachable => ClientText.Get(ClientKey.Unavailable),
+            TrayState.Refused => ClientText.Get(ClientKey.StartupRefused),
+            _ => ClientText.Get(ClientKey.Watching),
         };
     }
 
     /// <summary>The state word for one pair: a pair needing attention because its disk is full says so.</summary>
     public static string StateText(TrayState state, PairInfo? pair) =>
-        state == TrayState.NeedsAttention && pair?.Phase == nameof(PairPhase.DiskFull) ? ClientText.Get("WaitingForDiskSpace") : StateText(state);
+        state == TrayState.NeedsAttention && pair?.Phase == nameof(PairPhase.DiskFull) ? ClientText.Get(ClientKey.WaitingForDiskSpace) : StateText(state);
 
     /// <summary>The glyph key of a status mark; each client draws the glyph itself.</summary>
     public static string Glyph(TrayState state) => Glyphs.GetValueOrDefault(state, "info");

@@ -50,9 +50,9 @@ public sealed class NoticesViewModel : ViewModelBase
         // The page after keeps its start until its read succeeds, so a failed read can be tried again.
         NextPage = Bind(_ => { page = (page.Next,page.Next); Refresh(); return Load; }, _ => MorePages);
         // The listed reason goes with every row action, so a row whose notice changed meanwhile is left alone.
-        Retry = Action(NoticeOffer.Retry, t => host.Call("item.retry", new ItemPath(t.PairId,t.Item.Path!,t.Item.Code)));
-        Ignore = Action(NoticeOffer.Ignore, t => host.Call("item.setIgnored",new SetIgnored(t.PairId,t.Item.Path!,true,t.Item.Code)));
-        Restore = Action(NoticeOffer.Restore, t => host.Call("item.setIgnored",new SetIgnored(t.PairId,t.Item.Path!,false,t.Item.Code)));
+        Retry = Action(NoticeOffer.Retry, t => host.Call(HostMethods.ItemRetry, new ItemPath(t.PairId,t.Item.Path!,t.Item.Code)));
+        Ignore = Action(NoticeOffer.Ignore, t => host.Call(HostMethods.ItemSetIgnored,new SetIgnored(t.PairId,t.Item.Path!,true,t.Item.Code)));
+        Restore = Action(NoticeOffer.Restore, t => host.Call(HostMethods.ItemSetIgnored,new SetIgnored(t.PairId,t.Item.Path!,false,t.Item.Code)));
         // The row's Save box with its first-sync choices; its Preview and Confirm carry the notice, so the host admits the row as it does a set.
         AsyncRelayCommand Folder(string word,FolderChangeRow.Option from,FolderChangeRow.Option to) => Bind(async parameter=>{
             if(Target(parameter) is not {} t || await FolderSave.Confirm(host,dialogs,t.PairId,[new(t.Item.Path!,from,to)],t.Item.Code) is not {} reply) return;
@@ -66,7 +66,7 @@ public sealed class NoticesViewModel : ViewModelBase
         Swap = RenameAction(NoticeOffer.Swap,swap:true);
         Delete = Action(NoticeOffer.DeleteRefusedVersion, t =>
             dialogs.Confirm(ConfirmRequest.DeletePcFile(t.PairName,t.Item.Path!))
-                ? host.Call("item.deleteRefusedVersion",new DeleteRefusedVersion(t.PairId,t.Item.Path!,t.Item.Version!)) : null, set:false);
+                ? host.Call(HostMethods.ItemDeleteRefusedVersion,new DeleteRefusedVersion(t.PairId,t.Item.Path!,t.Item.Version!)) : null, set:false);
     }
 
     private NoticeTarget? Target(object? parameter) => parameter is null ? Detail?.Target : parameter as NoticeTarget;
@@ -152,7 +152,7 @@ public sealed class NoticesViewModel : ViewModelBase
         var (set,found) = Targets(parameter);
         if (found is not {} owner) return;
         var notice = set != null ? Choices.Filter.Notice(set) : owner.Item.Code!; var fewer = Text.DesktopText.Get("NoticeSelectFewer");
-        async Task<ApiResult?> Send(SetExclusion input) { try { return await Task.Run(() => host.Call("pair.setExclusion",input)); } catch (InvalidDataException) { return null; } } // A request over the frame is refused before sending.
+        async Task<ApiResult?> Send(SetExclusion input) { try { return await Task.Run(() => host.Call(HostMethods.PairSetExclusion,input)); } catch (InvalidDataException) { return null; } } // A request over the frame is refused before sending.
         var reply = await Send(set == null ? new(owner.PairId,[new FolderStateChange(owner.Item.Path!,state,Notice:notice)],true)
             : Choices.Filter.SetPreview(owner.PairId,set,state,HostSearch));
         if (reply == null || NoticePreview.TooLarge(reply,reply.IsOk() ? HostOutcomeText.Data<Page<FolderStateOutcome>>(reply) : null)) { Output = fewer; return; }

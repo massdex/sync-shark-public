@@ -369,7 +369,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
 
     private async Task PauseResume(object? duration)
     {
-        var reply = await _released!.Call("pair.setPaused",new SetPaused(!GlobalPaused, ResumeAt: GlobalPaused ? null : PauseChoice.ResumeAt(duration)));
+        var reply = await _released!.Call(HostMethods.PairSetPaused,new SetPaused(!GlobalPaused, ResumeAt: GlobalPaused ? null : PauseChoice.ResumeAt(duration)));
         RecordOutcome(HostOutcomeText.Display(reply));
     }
 
