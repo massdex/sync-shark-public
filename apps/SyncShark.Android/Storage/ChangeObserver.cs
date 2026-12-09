@@ -31,6 +31,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         internal readonly Dictionary<string, (ulong First, bool Arrival)> Pending = new(StringComparer.Ordinal);
         internal ulong? Recording, LastApplied;
         internal bool Walking;
+        internal bool CanRecord => !Walking && !Queue.AwaitingDestination;
         internal readonly SemaphoreSlim Writer = new(1);
         internal readonly CancellationTokenSource Stop = new();
         internal TaskCompletionSource Progress = NewSignal();
@@ -50,7 +51,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
             foreach (var member in pairs.Values)
             {
                 Drain(member);
-                if (member.Pending.Count != 0 && !member.Walking) member.Queue.Wake();
+                if (member.Pending.Count != 0 && member.CanRecord) member.Queue.Wake();
             }
             boundary.Value = position;
             return new(generation, position);
@@ -60,7 +61,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
     public bool CaughtUp(string pairId, JournalPosition head)
     {
         lock (pairs) return pairs.TryGetValue(pairId, out var m) && !m.Lost && m.Scope != null &&
-            head.JournalId == generation && !m.Walking && !(m.Recording <= head.NextUsn) && !m.Pending.Values.Any(p => p.First <= head.NextUsn);
+            head.JournalId == generation && m.CanRecord && !(m.Recording <= head.NextUsn) && !m.Pending.Values.Any(p => p.First <= head.NextUsn);
     }
 
     public async Task ReachedAsync(string pairId, JournalPosition head)
@@ -129,7 +130,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         lock (pairs)
         {
             if (m.Lost) return;
-            try { if (!m.Queue.Watch(m.Pair.LocalRoot, folder)) Lose(m); }
+            try { if (!m.Queue.Watch(folder)) Lose(m); }
             catch (IOException) { Lose(m); throw; }
         }
     }
@@ -196,7 +197,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         {
             Drain(m);
             if (m.Lost) return;
-            if (m.Walking || m.Pending.Count == 0 && start == null) return;
+            if (!m.CanRecord || m.Pending.Count == 0 && start == null) return;
             paths = m.Pending.ToArray();
             m.Recording = paths.Length == 0 ? null : m.Pending.Values.Min(p => p.First);
             m.Pending.Clear();
@@ -246,7 +247,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
             while (!ct.IsCancellationRequested)
             {
                 bool pending;
-                lock (pairs) { if (m.Lost) return; pending = !m.Walking && m.Pending.Count != 0; }
+                lock (pairs) { if (m.Lost) return; pending = m.CanRecord && m.Pending.Count != 0; }
                 if (!m.Queue.Ready(fds, pending)) continue;
                 await m.Writer.WaitAsync(ct).ConfigureAwait(false);
                 try { ct.ThrowIfCancellationRequested(); await Record(m, ct).ConfigureAwait(false); }

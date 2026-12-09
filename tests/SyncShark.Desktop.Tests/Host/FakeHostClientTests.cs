@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
@@ -67,6 +68,51 @@ public sealed class FakeHostClientTests
         var archive = TestHost.Pair(status, TestHost.ArchivePairId);
         Assert.Null(archive.LastEndedFull);
         Assert.Null(archive.LastSuccessfulFullEnd);
+    }
+
+    [Fact]
+    public async Task The_folder_stream_the_fixture_advertises_reaches_its_sample_folders()
+    {
+        IStructuredHost host = TestHost.CreateHost();
+        var rows = new List<FolderChild>();
+
+        var reply = await host.StreamAsync(HostMethods.For<FolderChildren>(), new FolderChildren(null, null, "", true, "acct-work"),
+            frame => { rows.AddRange(frame.Deserialize<FolderChild[]>(ApiWire.Json)!); return Task.CompletedTask; }, default);
+
+        Assert.Equal(ApiResult.Ok, reply.Status);
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row => Assert.True(row.IsFolder));
+    }
+
+    [Fact]
+    public async Task Run_history_follows_the_pairs_the_commands_keep()
+    {
+        var host = TestHost.CreateHost();
+        var log = Assert.IsType<Page<RunInfo>>((await host.ListLogsAsync(new(TestHost.DesignPairId), default)).Value).Items[0].Log;
+        Assert.True((await host.ReadLines(new(TestHost.DesignPairId, log), default, _ => Task.FromResult(true))).IsOk());
+
+        Assert.True((await host.Call("pair.remove", new RemovePair(TestHost.DesignPairId, "now"))).IsOk());
+        var added = Assert.IsType<global::SyncShark.Core.Contracts.PairDef>((await host.Call("pair.add",
+            new AddPair("Added", @"C:\Sample\Added", "/Added", "acct-work"))).Value);
+
+        Assert.Equal(ApiResult.Absent, (await host.ListLogsAsync(new(TestHost.DesignPairId), default)).Status);
+        Assert.Equal(ApiResult.Absent, (await host.ReadLines(new(TestHost.DesignPairId, log), default, _ => Task.FromResult(true))).Status);
+        Assert.Empty(Assert.IsType<Page<RunInfo>>((await host.ListLogsAsync(new(added.Id), default)).Value).Items);
+    }
+
+    [Fact]
+    public async Task A_startup_refusal_answers_not_ready_to_every_call_but_status()
+    {
+        var host = TestHost.CreateHost();
+        var log = Assert.IsType<Page<RunInfo>>((await host.ListLogsAsync(new(TestHost.DesignPairId), default)).Value).Items[0].Log;
+        host.SetReachability(HostReachability.Ok, "Refused at startup.", startupRefused: true);
+
+        Assert.Equal(ApiResult.Ok, (await TestHost.ReadStatusAsync(host)).Reply.Status);
+        Assert.Equal(ApiResult.NotReady, (await host.Call(HostMethods.For<AccountList>(), new Empty())).Status);
+        Assert.Equal(ApiResult.NotReady, (await ((IStructuredHost)host).StreamAsync(HostMethods.For<FolderChildren>(),
+            new FolderChildren(null, null, "", true, "acct-work"), _ => Task.CompletedTask, default)).Status);
+        Assert.Equal(ApiResult.NotReady, (await host.ListLogsAsync(new(TestHost.DesignPairId), default)).Status);
+        Assert.Equal(ApiResult.NotReady, (await host.ReadLines(new(TestHost.DesignPairId, log), default, _ => Task.FromResult(true))).Status);
     }
 
     [Fact]

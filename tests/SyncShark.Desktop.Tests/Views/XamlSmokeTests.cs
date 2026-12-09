@@ -387,7 +387,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
     });
 
     [Fact]
-    public void Activity_row_shows_only_leaf_action_and_recorded_size_without_a_path_tooltip() => wpf.Run(app =>
+    public void Activity_row_shows_only_leaf_action_and_recorded_size_with_the_path_in_its_tooltip() => wpf.Run(app =>
     {
         const string path = "Projects/A long intermediate directory/Another intermediate directory/Reports/example.txt";
         var row = new RunLineRowViewModel(new(1,"pair","log",null,new global::SyncShark.Cli.Shared.RunEvent(global::SyncShark.Cli.Shared.RunEventKind.Effect,"Upload",path,"","Remote") {Size=0}), new("pair","Pair A",false));
@@ -396,7 +396,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         view.Width=400; Layout(view);
         Assert.Equal("Uploaded to Dropbox",FindVisualChildren<TextBlock>(view).Single(t=>t.Name=="ActionSubtitle").Text);
         Assert.Equal("example.txt",row.Title);
-        Assert.DoesNotContain(FindVisualChildren<FrameworkElement>(view), e=>e.ToolTip is string tip && tip.Contains("Projects"));
+        Assert.Equal(path,FindVisualChildren<Border>(view).Single(b=>b.Name=="Frame").ToolTip);
         Assert.DoesNotContain(FindVisualChildren<TextBlock>(view), e=>e.Text.Contains("Projects"));
         Assert.Equal("0 B",FindVisualChildren<TextBlock>(view).Single(t=>t.Name=="Size").Text);
     });

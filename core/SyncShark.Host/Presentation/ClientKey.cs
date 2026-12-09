@@ -70,7 +70,7 @@ public enum ClientKey
     RunOutcomeCompleted, RunOutcomeFailed, RunOutcomeStoppedByPause, RunOutcomeStoppedByHostStop, DisabledReason, FolderNotOnPc,
     ChooseFolderTitle, ClipboardBusy, HomePage, ConnectionsPage, SettingsPage, NoticesPage,
     ThemeChoice, RepairNow, DisconnectAction, IgnoredRows, GeneralTab, AppearanceRow,
-    ThemeHint, RecentActivityHeading, ActivitySequence, NoticeReason, NoticeAttempts, NoticeNextRetry,
+    ThemeHint, PreferenceUnreadable, RecentActivityHeading, ActivitySequence, NoticeReason, NoticeAttempts, NoticeNextRetry,
     NoticeVersion, FolderTab, StatusTab, WorkspaceMenu, NoticeRetry, NoticeIgnore,
     NoticeExclude, NoticeDelete, DeleteConfirmation, CancelSafe, SelectedPairLabel, InvalidPairFields,
     RemoveCloudCopies, RemoveDownload, RemoveNow, RemoveConfig, ConfirmKeepRoots, ConfirmResetRoots,

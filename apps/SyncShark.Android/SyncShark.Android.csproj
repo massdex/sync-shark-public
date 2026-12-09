@@ -6,6 +6,24 @@
     <ApplicationId>io.massdex.syncshark</ApplicationId>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
   </PropertyGroup>
+  <!-- The emulator builds this same app and resource table, with an isolated install and the cases assembly's friend identity. -->
+  <PropertyGroup Condition="'$(SyncSharkInstrumented)' == 'true'">
+    <ApplicationId>io.massdex.syncshark.tests</ApplicationId>
+    <AssemblyName>SyncShark.Android.Tests</AssemblyName>
+    <RootNamespace>SyncShark.Android</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SyncSharkInstrumented)' == 'true'">
+    <Compile Include="../../tests/SyncShark.Android.Tests/*.cs" LinkBase="Tests" />
+    <ProjectReference Include="../../core/SyncShark.Cases.Tests/SyncShark.Cases.Tests.csproj" />
+    <Using Include="SyncShark.Core.Contracts;SyncShark.Core.Tests;SyncShark.Core.Tests.Fakes;Android.Content" />
+  </ItemGroup>
+  <Target Name="CheckReleaseExcludesInstrumentation" BeforeTargets="CoreCompile" Condition="'$(Configuration)' == 'Release' and '$(SyncSharkInstrumented)' != 'true'">
+    <ItemGroup>
+      <_TestSource Include="@(Compile)" Condition="$([System.String]::Copy('%(Compile.FullPath)').Contains('SyncShark.Android.Tests'))" />
+    </ItemGroup>
+    <Error Condition="'$(ApplicationId)' != 'io.massdex.syncshark' or '@(_TestSource)' != '' or @(ProjectReference->AnyHaveMetadataValue('Filename','SyncShark.Cases.Tests'))" Text="Instrumentation must not ship in the product APK." />
+  </Target>
   <ItemGroup>
     <ProjectReference Include="../../core/SyncShark.Core/SyncShark.Core.csproj" />
     <ProjectReference Include="../../core/SyncShark.Dropbox/SyncShark.Dropbox.csproj" />
