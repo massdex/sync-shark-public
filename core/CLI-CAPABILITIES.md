@@ -8,7 +8,7 @@
 | `files download` | `files download --account <id> --path <path> --local <directory> [--version <rev>]` | Download a verified file, revision or folder ZIP without overwriting. |
 | `files upload` | `files upload --account <id> --local <source> --path <destination> [--version <rev>]` | Upload a file or folder; replacing a file requires its captured revision. |
 | `files restore` | `files restore --account <id> --path <path> [--version <rev>] --confirm` | Restore the newest retained deleted file or the selected revision. |
-| `drives install` | `drives install` | Install the supported WinFsp runtime on this PC. |
+| `drives install` | `drives install` | Install the supported WinFsp runtime on this PC via `SyncShark.DriveMount`. |
 | `drives list` | `drives list` | List account drive preferences, mount state and driver readiness. |
 | `drives enable` | `drives enable --account <id> --letter <letter> --title <title>` | Enable the account drive at the selected letter. |
 | `drives disable` | `drives disable --account <id> --confirm` | Disable the account drive. |

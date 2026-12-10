@@ -47,12 +47,14 @@ public sealed partial class NoticesViewModel : ViewModelBase
         Choices = new(() => { page = default; OnPropertyChanged(nameof(FilterActive)); Refresh(); });
         ClearFilters = Command(() => { ShowVisible(Pairs.FirstOrDefault()); page = default; Refresh(); });
         RefreshRead = Command(Refresh);
-            NextPage = Bind(_ => { page = (page.Next,page.Next); Refresh(); return Load; }, _ => MorePages);
+        // The page after keeps its start until its read succeeds, so a failed read can be tried again.
+        NextPage = Bind(_ => { page = (page.Next,page.Next); Refresh(); return Load; }, _ => MorePages);
         // The listed reason goes with every row action, so a row whose notice changed meanwhile is left alone.
         Retry = Action(NoticeOffer.Retry, t => host.Call(HostMethods.ItemRetry, new ItemPath(t.PairId,t.Item.Path!,t.Item.Code)));
         Ignore = Action(NoticeOffer.Ignore, t => host.Call(HostMethods.ItemSetIgnored,new SetIgnored(t.PairId,t.Item.Path!,true,t.Item.Code)));
         Restore = Action(NoticeOffer.Restore, t => host.Call(HostMethods.ItemSetIgnored,new SetIgnored(t.PairId,t.Item.Path!,false,t.Item.Code)));
-            AsyncRelayCommand Folder(string word,FolderChangeRow.Option from,FolderChangeRow.Option to) => Bind(async parameter=>{
+        // The row's Save box with its first-sync choices; its Preview and Confirm carry the notice, so the host admits the row as it does a set.
+        AsyncRelayCommand Folder(string word,FolderChangeRow.Option from,FolderChangeRow.Option to) => Bind(async parameter=>{
             if(Target(parameter) is not {} t || await FolderSave.Confirm(host,dialogs,t.PairId,[new(t.Item.Path!,from,to)],t.Item.Code) is not {} reply) return;
             Output=Result(t.PairName,reply,rename:false); if(reply.IsOk()) Refresh();
         },parameter=>RowAllows(parameter,word));
@@ -110,8 +112,10 @@ public sealed partial class NoticesViewModel : ViewModelBase
         Output = HostOutcomeText.ForPair(target.PairName,reply);
     }, parameter => parameter is NoticeChoices ? set && SetAllows(word) : RowAllows(parameter,word));
 
+    // The text of a notice Confirm reply: how many were done, or the first row not done and why.
     private static string Result(string pairName,ApiResult reply,bool rename) => reply.IsOk() && HostOutcomeText.Data<NoticeActionResult>(reply) is {} result
         ? NoticePreview.Result(result,rename,Text.DesktopText.Device) : HostOutcomeText.ForPair(pairName,reply);
+    // The filtered set's one summary as a target of the shown pair, or one row.
     private (ItemInfo? Set,NoticeTarget? Owner) Targets(object? parameter) => parameter is NoticeChoices { Filter.Scope: [var one] } && pair is {} owner
         ? (one,SetTarget(owner,one,Ignored)) : (null,Target(parameter));
 

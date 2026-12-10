@@ -1,8 +1,8 @@
 using System.Runtime.InteropServices;
 using SyncShark.Cli.Shared.Api;
-using SyncShark.DriveHelper;
+using SyncShark.DriveMount;
 
-namespace SyncShark.DriveHelper.Tests;
+namespace SyncShark.DriveMount.Tests;
 
 internal static class DriveChecks
 {

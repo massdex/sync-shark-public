@@ -8,10 +8,10 @@ $versionProperty = @(if ($Version) { "-p:Version=$Version" })
 Import-Module (Join-Path $PSScriptRoot 'SyncShark.Release.psm1') -Force
 $explorerDll = [IO.Path]::GetFullPath((Get-SyncSharkExplorerDll $Repository $BuildRoot))
 # Host, CLI and Desktop use the same single-file packaging and locked restore.
-foreach ($project in 'core/SyncShark.Host/SyncShark.Host.csproj','core/SyncShark.Cli/SyncShark.Cli.csproj','apps/SyncShark.Desktop/SyncShark.Desktop.csproj','core/SyncShark.DriveHelper/SyncShark.DriveHelper.csproj') {
+foreach ($project in 'core/SyncShark.Host/SyncShark.Host.csproj','core/SyncShark.Cli/SyncShark.Cli.csproj','apps/SyncShark.Desktop/SyncShark.Desktop.csproj','core/SyncShark.DriveMount/SyncShark.DriveMount.csproj') {
     $framework = if ($project.StartsWith('apps/')) { 'net10.0-windows10.0.19041.0' } else { 'net10.0-windows' }
     $destination=$OutputDirectory
-    if ($project -like '*/SyncShark.DriveHelper.csproj') {
+    if ($project -like '*/SyncShark.DriveMount.csproj') {
         $names=Get-SyncSharkInstallerNames $LayoutBuildRoot
         $destination=Join-Path $OutputDirectory $names.DriveFolder
     }
@@ -19,16 +19,16 @@ foreach ($project in 'core/SyncShark.Host/SyncShark.Host.csproj','core/SyncShark
     if ($LASTEXITCODE) { throw "Publish failed for ${project}: $LASTEXITCODE" }
 }
 
-# Archive only the helper and its exact linked source/build inputs, with the project's relative layout.
-$helperProject=Join-Path $Repository $project
-[xml]$definition=[IO.File]::ReadAllText($helperProject)
-$helperDir=Split-Path $helperProject
-$inputs=@('core/SyncShark.DriveHelper','Directory.Build.props','global.json') + @(foreach($item in $definition.SelectNodes('//Compile[@Include] | //EmbeddedResource[@Include]')) {
-    [IO.Path]::GetRelativePath($Repository,[IO.Path]::GetFullPath((Join-Path $helperDir $item.Include))).Replace([IO.Path]::DirectorySeparatorChar,'/')
+# Archive only the mount process and its exact linked source/build inputs, with the project's relative layout.
+$mountProject=Join-Path $Repository $project
+[xml]$definition=[IO.File]::ReadAllText($mountProject)
+$mountDir=Split-Path $mountProject
+$inputs=@('core/SyncShark.DriveMount','Directory.Build.props','global.json') + @(foreach($item in $definition.SelectNodes('//Compile[@Include] | //EmbeddedResource[@Include]')) {
+    [IO.Path]::GetRelativePath($Repository,[IO.Path]::GetFullPath((Join-Path $mountDir $item.Include))).Replace([IO.Path]::DirectorySeparatorChar,'/')
 })
 & git -C $Repository archive --format=zip "--output=$(Join-Path $destination $names.DriveSource)" $SourceCommit -- @inputs
 if ($LASTEXITCODE) { throw 'Cannot archive the exact corresponding source.' }
-foreach($notice in 'LICENSE','NOTICE') {Copy-Item -LiteralPath (Join-Path $helperDir $notice) -Destination $destination}
+foreach($notice in 'LICENSE','NOTICE') {Copy-Item -LiteralPath (Join-Path $mountDir $notice) -Destination $destination}
 
 # The protected package activates the same external Desktop that setup and Start use.
 $names = Get-SyncSharkInstallerNames $LayoutBuildRoot

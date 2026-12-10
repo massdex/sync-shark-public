@@ -76,6 +76,7 @@ internal static class CheckRegistry
         new(nameof(Host.LogTextChecks), Host.LogTextChecks.Run),
         new(nameof(Host.RunEventWireChecks), Host.RunEventWireChecks.Run),
         new(nameof(Host.LogFilesChecks), Host.LogFilesChecks.Run),
+        new(nameof(Host.DrivePeerChecks), Host.DrivePeerChecks.Run),
         new(nameof(Host.HostServerChecks), Host.HostServerChecks.Run),
         new(nameof(Host.RunLogChecks), Host.RunLogChecks.Run),
         new(nameof(Host.LiveOutputChecks), Host.LiveOutputChecks.Run),

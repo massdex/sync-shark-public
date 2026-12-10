@@ -3,7 +3,7 @@ using System.Text.Json;
 using SyncShark.Core.Act;
 using SyncShark.Cli.Shared.Api;
 
-namespace SyncShark.DriveHelper;
+namespace SyncShark.DriveMount;
 
 /// <summary>One mounted account calls Files through the host pipe. No credentials or provider API here.</summary>
 internal sealed class DriveOperations(string account,Func<string,object,Func<JsonElement,Task>?,Task<ApiResult>> call,

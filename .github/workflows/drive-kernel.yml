@@ -12,7 +12,7 @@ jobs:
           persist-credentials: false
       - name: Exercise Win32 file close and flush against a gated fake account
         shell: pwsh
-        run: dotnet run --project core/SyncShark.DriveHelper.Tests -c Debug -- --drive-kernel
+        run: dotnet run --project core/SyncShark.DriveMount.Tests -c Debug -- --drive-kernel
   unavailable:
     if: ${{ vars.DISPOSABLE_WINFSP_RUNNER != 'true' }}
     runs-on: windows-latest

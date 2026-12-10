@@ -4,9 +4,9 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using SyncShark.Cli.Shared.Api;
-using SyncShark.DriveHelper;
+using SyncShark.DriveMount;
 
-namespace SyncShark.DriveHelper.Tests;
+namespace SyncShark.DriveMount.Tests;
 
 // An explicit, disposable Windows runner only. The ordinary check registry never mounts a volume.
 internal static class DriveKernelChecks

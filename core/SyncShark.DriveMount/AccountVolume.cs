@@ -5,7 +5,7 @@ using Fsp;
 using Fsp.Interop;
 using Info = Fsp.Interop.FileInfo;
 
-namespace SyncShark.DriveHelper;
+namespace SyncShark.DriveMount;
 
 internal sealed partial class AccountVolume(DriveOperations ops, Func<DrivePreference> preference,Action<string> label) : FileSystemBase
 {

@@ -118,10 +118,9 @@ public static class LiteralsChecks
             }
             if(target?.Split('.').Last()=="RunEvent" && obj.ArgumentList?.Arguments.Any(a=>Message(a.Expression))==true) return true;
         }
-        bool InstallerUrl(LiteralExpressionSyntax l,string value) => file=="core/SyncShark.DriveHelper/WinFspInstaller.cs" && value=="https://github.com/winfsp/winfsp/releases/download/v2.2/" && l.FirstAncestorOrSelf<VariableDeclaratorSyntax>()?.Identifier.ValueText=="DownloadUri";
         foreach (var literal in root.DescendantNodes().OfType<LiteralExpressionSyntax>())
         {
-            if (literal.Token.Value is string text && ((text.StartsWith("https://", StringComparison.Ordinal) && !InstallerUrl(literal,text)) ||
+            if (literal.Token.Value is string text && (text.StartsWith("https://", StringComparison.Ordinal) ||
                 literal.Ancestors().OfType<ObjectCreationExpressionSyntax>().Any(creation=>creation.Type.ToString().EndsWith("Exception",StringComparison.Ordinal) && creation.Type.ToString().Split('.').Last() is not ("ArgumentNullException" or "ArgumentOutOfRangeException" or "ObjectDisposedException") &&
                     (text.Any(char.IsWhiteSpace) || text.Any(char.IsLetter) && literal.Parent is ArgumentSyntax arg && creation.ArgumentList?.Arguments.FirstOrDefault()==arg)))) return true;
             if(literal.Token.Value is string word && words?.Contains(word)==true && (literal.Ancestors().Any(n=>n is CaseSwitchLabelSyntax or ConstantPatternSyntax or BinaryExpressionSyntax or SwitchExpressionArmSyntax) ||

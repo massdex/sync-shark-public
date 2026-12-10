@@ -12,7 +12,7 @@ actually landed.
 
 ## [Unreleased]
 
-- Account drives run in a separate GPLv3 helper. Failed saves stay on disk and can be located from Notices after a restart. Windows rejects sync roots overlapping drive-image storage.
+- Account drives run in the separate GPLv3 SyncShark.DriveMount process. Failed saves stay on disk and can be located from Notices after a restart. Windows rejects sync roots overlapping drive-image storage.
 - Settings and `drives install` use the same verified WinFsp installer.
 
 ## 0.4.68

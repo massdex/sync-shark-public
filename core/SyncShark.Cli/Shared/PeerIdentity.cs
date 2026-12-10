@@ -83,7 +83,7 @@ public static class PeerIdentity
         var file = new TrustFile { Size = (uint)Marshal.SizeOf<TrustFile>(), Path = image };
         var ptr = Marshal.AllocHGlobal((int)file.Size);
         Marshal.StructureToPtr(file, ptr, false);
-        var trust = new TrustData { Size=(uint)Marshal.SizeOf<TrustData>(), Ui=WtdUiNone, Choice=WtdChoiceFile, File=ptr, Action=WtdStateActionVerify, Revocation=packagePublisher==null ? 0u : 1u, Flags=packagePublisher==null ? WtdOfflineUrlRetrieval : 0u };
+        var trust = new TrustData { Size=(uint)Marshal.SizeOf<TrustData>(), Ui=WtdUiNone, Choice=WtdChoiceFile, File=ptr, Action=WtdStateActionVerify, Revocation=packagePublisher==null ? WtdRevokeNone : WtdRevokeWholeChain, Flags=packagePublisher==null ? WtdOfflineUrlRetrieval : 0u };
         var action = new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
         try {
             var status = WinVerifyTrust(-1, ref action, ref trust);
@@ -95,7 +95,7 @@ public static class PeerIdentity
             if (leaf == 0) return false;
             using var cert = new X509Certificate2(Marshal.ReadIntPtr(leaf, IntPtr.Size));
             if (packagePublisher != null) return cert.GetNameInfo(X509NameType.SimpleName,false)==packagePublisher &&
-                WTHelperGetProvSignerFromChain(provider,0,true,0)!=0;
+                WTHelperGetProvSignerFromChain(provider,0,RequireCounterSigner,0)!=0;
             using var resource = typeof(PeerIdentity).Assembly.GetManifestResourceStream("SyncShark.SignerIdentity.json");
             if (resource == null) return false;
             using var pins = JsonDocument.Parse(resource);
@@ -110,6 +110,10 @@ public static class PeerIdentity
         }
     }
     // WINTRUST_DATA values from wintrust.h.
+    // Pinned local binaries are checked offline; a downloaded installer must pass whole-chain revocation.
+    private const uint WtdRevokeNone = 0, WtdRevokeWholeChain = 1;
+    // The installer must also have a timestamp signer, not just the expected publisher.
+    private const bool RequireCounterSigner = true;
     private const uint WtdUiNone = 2;
     private const uint WtdChoiceFile = 1;
     private const uint WtdStateActionVerify = 1;

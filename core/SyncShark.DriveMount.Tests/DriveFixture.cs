@@ -1,8 +1,8 @@
 using System.Text.Json;
 using SyncShark.Cli.Shared.Api;
-using SyncShark.DriveHelper;
+using SyncShark.DriveMount;
 
-namespace SyncShark.DriveHelper.Tests;
+namespace SyncShark.DriveMount.Tests;
 
 /// <summary>Account-scoped Files command boundary, not a second fake Dropbox client.</summary>
 internal sealed class DriveFixture : IDisposable

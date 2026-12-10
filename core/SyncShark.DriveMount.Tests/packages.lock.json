@@ -16,7 +16,7 @@
         "resolved": "5.0.0",
         "contentHash": "SxHB3nuNrpptVk+vZ/F+7OHEpoHUIKKMl02bUmYHQr1r+glbZQxs7pRtsf4ENO29TVm2TH3AEeep2fJcy92oYw=="
       },
-      "syncshark.drivehelper": {
+      "syncshark.drivemount": {
         "type": "Project"
       }
     }

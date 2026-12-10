@@ -1,4 +1,4 @@
-namespace SyncShark.DriveHelper.Tests;
+namespace SyncShark.DriveMount.Tests;
 internal static class Program
 {
     internal static async Task<int> Main(string[] args) {

@@ -174,7 +174,7 @@ jobs:
         run: &coreChecks |
           $inventory = (Get-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'core/CLI-CAPABILITIES.md')).FullName
           # The Windows Shell uses the process manifest for long-path recycling; dotnet.exe opts in unlike the shipped host.
-          & ./core/SyncShark.DriveHelper.Tests/bin/Release/net10.0-windows/SyncShark.DriveHelper.Tests.exe
+          & ./core/SyncShark.DriveMount.Tests/bin/Release/net10.0-windows/SyncShark.DriveMount.Tests.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & ./core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.exe $env:GITHUB_WORKSPACE $inventory --strict | Tee-Object -Variable coreResults
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

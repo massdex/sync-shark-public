@@ -113,7 +113,7 @@ if ($OwnershipCheck) {
                 }
                 if ($name -ceq $layout.DriveMember) {
                     $contract | Add-Member driveMember $name
-                    try { $null=Get-SyncSharkSignedMemberHashes $contract; throw 'Missing helper pin was admitted.' }
+                    try { $null=Get-SyncSharkSignedMemberHashes $contract; throw 'Missing mount executable pin was admitted.' }
                     catch { if ($_.Exception.Message -cne 'Signed executable roles differ from their pins.') { throw } }
                 }
                 $contract.signedMembers | Add-Member $name $hash
@@ -136,7 +136,7 @@ if ($OwnershipCheck) {
         & (Join-Path $repository 'ExplorerMenu/Test-SyncSharkIdentityPackage.ps1') -BuildRoot $case -Output (Join-Path $publish 'SyncShark.msix') -Version $version
         $source=[IO.Compression.ZipFile]::OpenRead((Join-Path $publish (Join-Path $names.DriveFolder $names.DriveSource)))
         try {
-            $project='core/SyncShark.DriveHelper/SyncShark.DriveHelper.csproj'
+            $project='core/SyncShark.DriveMount/SyncShark.DriveMount.csproj'
             $reader=[IO.StreamReader]::new($source.GetEntry($project).Open());try {[xml]$spec=$reader.ReadToEnd()} finally {$reader.Dispose()}
             foreach($input in $spec.SelectNodes('//Compile[@Include] | //EmbeddedResource[@Include]')) {
                 $member=[IO.Path]::GetRelativePath($repository,[IO.Path]::GetFullPath((Join-Path (Join-Path $repository (Split-Path $project)) $input.Include))).Replace([IO.Path]::DirectorySeparatorChar,'/')

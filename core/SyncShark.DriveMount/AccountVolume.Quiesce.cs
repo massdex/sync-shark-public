@@ -1,5 +1,5 @@
 #if WINDOWS
-namespace SyncShark.DriveHelper;
+namespace SyncShark.DriveMount;
 
 internal sealed partial class AccountVolume
 {

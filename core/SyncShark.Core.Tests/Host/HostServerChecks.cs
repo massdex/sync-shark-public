@@ -10,7 +10,7 @@ namespace SyncShark.Core.Tests.Host;
 internal static class HostServerChecks
 {
     private static void DriveScope() {
-        Check.Require(!PeerIdentity.IsUserClient(Path.ChangeExtension(InstallerNames.DriveExecutable,"dll")) && PeerIdentity.IsUserClient(Path.ChangeExtension(InstallerNames.CliExecutable,"dll")),"Signed helper classified as an unrestricted user client");
+        Check.Require(!PeerIdentity.IsUserClient(Path.ChangeExtension(InstallerNames.DriveExecutable,"dll")) && PeerIdentity.IsUserClient(Path.ChangeExtension(InstallerNames.CliExecutable,"dll")),"Signed mount process classified as an unrestricted user client");
         var run=Path.Combine(Path.GetTempPath(),ResourceNames.NewId());var body=Path.Combine(run,ResourceNames.NewId(),SyncShark.Core.Act.DriveImages.Body);
         Check.Require(HostApi.DrivePeer.InsideRun(run,body,false) && HostApi.DrivePeer.InsideRun(run,Path.Combine(body,"file"),true) &&
             !HostApi.DrivePeer.InsideRun(run,run+"-other",false) && !HostApi.DrivePeer.InsideRun(run,Path.Combine(body,"file:other"),true),"Stage scope admits an escape or rejects its assigned body");

@@ -22,9 +22,9 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SyncShark.Cases.Tests", "co
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SyncShark.Cases.Export", "core\SyncShark.Cases.Export\SyncShark.Cases.Export.csproj", "{ED751142-E0AE-4DB3-A4B4-77F22F4411B9}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SyncShark.DriveHelper", "core\SyncShark.DriveHelper\SyncShark.DriveHelper.csproj", "{A5B731D5-0BDA-43ED-9CC6-81C04343FE2A}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SyncShark.DriveMount", "core\SyncShark.DriveMount\SyncShark.DriveMount.csproj", "{A5B731D5-0BDA-43ED-9CC6-81C04343FE2A}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SyncShark.DriveHelper.Tests", "core\SyncShark.DriveHelper.Tests\SyncShark.DriveHelper.Tests.csproj", "{FB57706F-D3F3-41F2-957B-D5C5F80B1532}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SyncShark.DriveMount.Tests", "core\SyncShark.DriveMount.Tests\SyncShark.DriveMount.Tests.csproj", "{FB57706F-D3F3-41F2-957B-D5C5F80B1532}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

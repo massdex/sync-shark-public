@@ -97,14 +97,17 @@ public sealed class HostServer : IDisposable
             using (pipe) try {
                 using var peer = PeerIdentity.AuthenticatedPeer(pipe,out var userClient);
                 if (peer is null) return;
-                var child=await api.MatchDrive(peer);
-                if(child==null && !userClient)return;
-                await DispatchAsync(pipe, api, intake.Token,child==null?null:new HostApi.DrivePeer(api,child,pipe));
+                await DispatchPeer(pipe,api,peer,userClient,intake.Token);
             } catch (Exception e) when (e is JsonException or InvalidDataException or IOException || e is OperationCanceledException && intake.IsCancellationRequested) { /* End this connection without replay. */ }
             catch (Exception e) when (e is not OutOfMemoryException) {
                 Console.Error.WriteLine(RunLog.FailureTag(e));
             }
         }
+    }
+    internal static async Task DispatchPeer(Stream pipe,HostApi api,System.Diagnostics.Process peer,bool userClient,CancellationToken ct) {
+        var child=await api.MatchDrive(peer);
+        if(child==null && !userClient)return;
+        await DispatchAsync(pipe, api, ct,child==null?null:new HostApi.DrivePeer(api,child,pipe));
     }
     internal static async Task DispatchAsync(Stream pipe, HostApi api, CancellationToken ct,HostApi.DrivePeer? child=null) {
         while (true) {

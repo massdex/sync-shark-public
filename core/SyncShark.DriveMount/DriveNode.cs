@@ -1,6 +1,6 @@
 #if WINDOWS
 using SyncShark.Cli.Shared.Api;
-namespace SyncShark.DriveHelper;
+namespace SyncShark.DriveMount;
 
 /// <summary>All descriptors of one identity see one image. Callers serialize operations on this node only.</summary>
 internal sealed class DriveNode(string path, ItemMetadata facts)

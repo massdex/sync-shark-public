@@ -5,7 +5,7 @@ using System.Runtime.Loader;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
-namespace SyncShark.DriveHelper;
+namespace SyncShark.DriveMount;
 
 // Do not initialize winfsp-msil before installation: a failed CLR type initializer cannot be retried in this host.
 internal static class WinFspRuntime

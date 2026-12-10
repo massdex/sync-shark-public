@@ -8,13 +8,14 @@ namespace SyncShark.Host;
 
 public sealed partial class Host
 {
-    private sealed class Slot { internal readonly SemaphoreSlim Gate=new(1); internal Child? Child; internal string? Error; }
+    internal sealed class Slot { internal readonly SemaphoreSlim Gate=new(1); internal Child? Child; internal string? Error; }
     internal sealed class Child(string account,DrivePreference preference,string directory) {
         internal readonly string Account=account, Directory=directory; internal readonly char Letter=preference.Letter; internal readonly string Title=preference.Title;
         internal Process? Process; internal Stream? Lifetime; internal bool Mounted, Draining;
         internal readonly TaskCompletionSource Registered=new(TaskCreationOptions.RunContinuationsAsynchronously), Ready=new(TaskCreationOptions.RunContinuationsAsynchronously), Exited=new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
     private readonly ConcurrentDictionary<string,Slot> drives=new(StringComparer.Ordinal);
+    internal Slot DriveSlot(string account) => drives.GetOrAdd(account,_=>new());
     private readonly object children=new();
     private volatile bool endingDrives;
     private HostApi? driveApi;
@@ -33,13 +34,13 @@ public sealed partial class Host
     }
     // Keep this account's mount gate through credential removal, so a simultaneous Enable cannot reattach it.
     internal async Task<string?> DisconnectDrive(string account,Func<Task<string?>> revoke,CancellationToken ct) {
-        var slot=drives.GetOrAdd(account,_=>new()); await slot.Gate.WaitAsync(ct);
+        var slot=DriveSlot(account); await slot.Gate.WaitAsync(ct);
         try {
             await StopChild(slot); await SaveDrive(account,null,ct); return await revoke();
         } finally { slot.Gate.Release(); }
     }
     internal async Task<ApiResult> ConfigureDrive(string account,DrivePreference? preference,bool persist,CancellationToken ct) {
-        var slot=drives.GetOrAdd(account,_=>new()); Child? launched=null;
+        var slot=DriveSlot(account); Child? launched=null;
         try {
             await slot.Gate.WaitAsync(ct);
             try {

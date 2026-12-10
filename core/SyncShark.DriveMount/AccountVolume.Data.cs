@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using SyncShark.Cli.Shared.Api;
 using Info = Fsp.Interop.FileInfo;
 
-namespace SyncShark.DriveHelper;
+namespace SyncShark.DriveMount;
 
 internal sealed partial class AccountVolume
 {

@@ -31,7 +31,7 @@
     <AssemblyMetadata Include="SyncSharkSourceRevision" Value="$(SyncSharkSourceRevision)" />
   </ItemGroup>
   <Target Name="RequireBoundSyncSharkReleaseIdentity" BeforeTargets="CoreCompile"
-          Condition="'$(Configuration)' == 'Release' and ('$(MSBuildProjectName)' == 'SyncShark.Cli' or '$(MSBuildProjectName)' == 'SyncShark.Core' or '$(MSBuildProjectName)' == 'SyncShark.Dropbox' or '$(MSBuildProjectName)' == 'SyncShark.Host' or '$(MSBuildProjectName)' == 'SyncShark.DriveHelper') and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(SyncSharkSourceRevision)', '^[0-9a-f]{40}$'))">
+          Condition="'$(Configuration)' == 'Release' and ('$(MSBuildProjectName)' == 'SyncShark.Cli' or '$(MSBuildProjectName)' == 'SyncShark.Core' or '$(MSBuildProjectName)' == 'SyncShark.Dropbox' or '$(MSBuildProjectName)' == 'SyncShark.Host' or '$(MSBuildProjectName)' == 'SyncShark.DriveMount') and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(SyncSharkSourceRevision)', '^[0-9a-f]{40}$'))">
     <Error Text="Release builds require SyncSharkSourceRevision to be the exact lowercase 40-character candidate commit." />
   </Target>
   <PropertyGroup Condition="'$(SyncSharkBuildRoot)' != ''">

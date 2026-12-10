@@ -1,6 +1,6 @@
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
-namespace SyncShark.DriveHelper;
+namespace SyncShark.DriveMount;
 
 internal static class Program
 {

@@ -14,7 +14,7 @@ $PublishedApp = [IO.Path]::GetFullPath($PublishedApp).TrimEnd('\','/')
 Import-Module (Join-Path $PSScriptRoot 'SyncShark.Release.psm1')
 $names = Get-SyncSharkInstallerNames $BuildRoot
 $files = [string[]]$names.InstalledFiles
-if(![IO.File]::Exists((Join-Path $PublishedApp (Join-Path $names.DriveFolder $names.DriveSource)))) { throw 'The corresponding drive helper source is missing.' }
+if(![IO.File]::Exists((Join-Path $PublishedApp (Join-Path $names.DriveFolder $names.DriveSource)))) { throw 'The corresponding drive mount source is missing.' }
 $uninstallPath = @($files | Where-Object { $_.EndsWith('.ps1',[StringComparison]::Ordinal) })
 $registration = @($files | Where-Object { $_.EndsWith('.psm1',[StringComparison]::Ordinal) })
 if ($uninstallPath.Count -ne 1 -or $registration.Count -ne 1) { throw 'Expected one uninstall entry and one registration module.' }

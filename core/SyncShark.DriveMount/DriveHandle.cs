@@ -1,6 +1,6 @@
 #if WINDOWS
 using SyncShark.Cli.Shared.Api;
-namespace SyncShark.DriveHelper;
+namespace SyncShark.DriveMount;
 
 /// <summary>WinFsp may ask again for the entry that did not fit in its last buffer.</summary>
 internal sealed class DriveHandle(bool writable) : IDisposable

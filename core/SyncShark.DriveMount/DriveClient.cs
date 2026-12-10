@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
-namespace SyncShark.DriveHelper;
+namespace SyncShark.DriveMount;
 
 internal sealed class DriveClient(DriveAdmission expected)
 {

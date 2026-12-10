@@ -4,7 +4,7 @@ using SyncShark.Core.Act;
 using SyncShark.Core.Contracts;
 namespace SyncShark.Cli.Shared;
 
-/// <summary>Start only the verified installed helper. No shell or inherited credentials in launch arguments.</summary>
+/// <summary>Start only the verified installed mount process. No shell or inherited credentials in launch arguments.</summary>
 internal static class DriveProgram
 {
     internal static Process Start(params string[] args) {

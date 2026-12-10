@@ -3,7 +3,7 @@ using Fsp;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace SyncShark.DriveHelper;
+namespace SyncShark.DriveMount;
 
 internal sealed class DriveMount : IDisposable
 {
