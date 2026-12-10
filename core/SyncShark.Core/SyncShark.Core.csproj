@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0-windows;net10.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RuntimeIdentifiers Condition="'$(TargetFramework)' == 'net10.0-windows'">win-x64;win-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <Compile Remove="Act/Actor.Online.cs;Act/DeleteSink.cs;Act/IFileOperation*.cs;Act/IShellItem.cs;Act/LocalWrites.cs;Act/NativeWrites.cs;Act/RecycleBin.cs;Act/RecycleRefusal.Delete.cs;LocalFeed/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.11" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
+    <Using Include="SyncShark.Core.Contracts" />
+    <InternalsVisibleTo Include="SyncShark.Core.Tests" />
+    <!-- The shared convergence driver opens the store on its fake clock. -->
+    <InternalsVisibleTo Include="SyncShark.Cases.Tests" />
+    <EmbeddedResource Include="file-thumbnails.json" LogicalName="SyncShark.FileThumbnails.json" />
+    <EmbeddedResource Include="engine-cli.json" LogicalName="SyncShark.EngineCli.json" />
+    <EmbeddedResource Include="engine-settings.json" LogicalName="SyncShark.EngineSettings.json" />
+    <EmbeddedResource Include="engine-path-case.json" LogicalName="SyncShark.EnginePathCase.json" />
+    <EmbeddedResource Include="engine-strings.json" LogicalName="SyncShark.EngineStrings.json" />
+    <EmbeddedResource Include="Store/engine-sql.json" LogicalName="SyncShark.EngineSql.json" />
+    <EmbeddedResource Include="Store/schema.sql" LogicalName="SyncShark.Store.schema.sql" />
+  </ItemGroup>
+</Project>
