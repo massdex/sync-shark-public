@@ -1,0 +1,39 @@
+using Massdex.SyncShark.Desktop.Host.Fake;
+using Massdex.SyncShark.Desktop.Tests.TestSupport;
+using Massdex.SyncShark.Desktop.Text;
+using Massdex.SyncShark.Desktop.ViewModels.Connections;
+
+namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
+
+public sealed class AccountRowsTests
+{
+    [Theory]
+    [InlineData("Work", "Work")]
+    [InlineData(null, "account-a")]
+    [InlineData(" ", "account-a")]
+    [InlineData("label@example.invalid", "account-a")]
+    public void Row_uses_saved_name_or_id(string? name, string expected)
+    {
+        var row = new ConnectionsViewModel.AccountRow("account-a", new("account-a", name), 0);
+        Assert.Equal(expected, row.Title);
+    }
+
+    [Fact]
+    public async Task Disconnect_targets_row_id_not_detail_selection_and_preserves_pair_count()
+    {
+        var host = new ReleasedCommandHost([TestHost.Pair("a", "Pair A", @"C:\sample", "/sample", "first"),
+            TestHost.Pair("b", "Pair B", @"C:\other", "/other", "second")]);
+        var external = new RecordingExternalActions();
+        var vm = new ConnectionsViewModel(host, external);
+        await vm.LoadAccounts();
+        await vm.CopyId.ExecuteAsync("second");
+        Assert.Equal("second", Assert.Single(external.CopiedTexts));
+        Assert.False(vm.Disconnect.CanExecute(null));
+        await vm.Disconnect.ExecuteAsync("second");
+        Assert.Contains("first", vm.Names.Keys);
+        var row = Assert.Single(vm.Rows, x => x.Id == "second");
+        Assert.Equal(1, row.PairCount);
+        Assert.Null(row.Facts);
+        Assert.Equal(DesktopText.Get("Unavailable"), row.Status);
+    }
+}
