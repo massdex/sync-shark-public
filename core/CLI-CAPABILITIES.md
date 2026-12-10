@@ -26,7 +26,7 @@
 | `repair` | `repair --pair <id> [--show-files]` | Compare both sides against the saved records, optionally showing individual file operations as they happen. |
 | `notices` | `notices --pair <id>` | List current notices for a pair. |
 | `notices ignored` | `notices ignored --pair <id>` | List hidden item notices for a pair. |
-| `notices exclude` | `notices exclude --pair <id> --rel <path> [--keep both\|pc\|dropbox]` | Stop syncing the item of this notice, while it still holds the notice; with pc or dropbox, recoverably remove the other side's copy. |
+| `notices exclude` | `notices exclude --pair <id> --rel <path> [--keep both\|dropbox]` | Stop syncing the item of this notice, while it still holds the notice; with dropbox, recoverably remove the PC copy. |
 | `notices restore` | `notices restore --pair <id> --rel <path>` | Show a hidden notice again. |
 | `notices delete` | `notices delete --pair <id> --rel <path> --version <version>` | Permanently delete only the PC file named by this recycle refusal. |
 | `notices rename` | `notices rename --pair <id> --rel <path> [--name <new name>] [--character <character>] [--swap <replacement>]` | Rename the item in Dropbox so Windows can use its name, with the suggested name unless --name gives one; --swap replaces the refused characters, or only --character, with your own text. Says why when it cannot. |

@@ -20,7 +20,7 @@ internal static class StoreChecks
                 await db.Pairs.AddAsync(other, default);
                 using (var c = db.Connect()) {
                     using var cmd = c.Connection.CreateCommand();
-                    cmd.CommandText = "CREATE TRIGGER reject_pause BEFORE UPDATE OF rules_json ON pair WHEN OLD.id='second' BEGIN SELECT RAISE(ABORT,'save failed'); END";
+                    cmd.CommandText = "CREATE TRIGGER reject_pause BEFORE UPDATE OF state_json ON pair WHEN OLD.id='second' BEGIN SELECT RAISE(ABORT,'save failed'); END";
                     cmd.ExecuteNonQuery();
                     try { await db.Pairs.SetPausedAsync([pair.Id,other.Id],true,default); throw new InvalidOperationException("Expected save failure"); }
                     catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode == 19) { }

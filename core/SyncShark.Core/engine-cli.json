@@ -251,8 +251,8 @@
     },
     {
       "command": "notices exclude",
-      "usage": "notices exclude --pair <id> --rel <path> [--keep both|pc|dropbox]",
-      "effect": "Stop syncing the item of this notice, while it still holds the notice; with pc or dropbox, recoverably remove the other side's copy.",
+      "usage": "notices exclude --pair <id> --rel <path> [--keep both|dropbox]",
+      "effect": "Stop syncing the item of this notice, while it still holds the notice; with dropbox, recoverably remove the PC copy.",
       "key": "NoticesExclude",
       "options": [
         "Pair",
