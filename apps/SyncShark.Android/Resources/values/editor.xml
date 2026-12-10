@@ -1,0 +1,17 @@
+<resources>
+  <string name="editor_first_sync">First sync only</string>
+  <string name="editor_first_help">These choices are used when this pair starts or you explicitly start it over. They do not change normal syncing.</string>
+  <string name="editor_create_question">Create pair?</string>
+  <string name="editor_phone_folder">Phone folder</string>
+  <string name="editor_dropbox_folder">Dropbox folder</string>
+  <string name="editor_change_dropbox">Change Dropbox folder</string>
+  <string name="editor_root_locked">This pair has completed its first sync. To use another Dropbox folder, remove this pair configuration, then choose Add pair.</string>
+  <string name="editor_unsaved">Create the pair first so its folders can be checked before you choose which side keeps them.</string>
+  <string name="editor_moving">Save or discard the folder change before editing exclusions.</string>
+  <string name="editor_ignore_rules">Ignore rules</string>
+  <string name="editor_ignore_help">Ignore rules match names or patterns. They do not choose which side keeps a folder.</string>
+  <string name="editor_pending">Pending change</string>
+  <string name="editor_expand">Expand</string>
+  <string name="editor_collapse">Collapse</string>
+  <string name="editor_saved_rule">Saved folder rule</string>
+</resources>
