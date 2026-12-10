@@ -45,7 +45,12 @@ public sealed class PairsViewModelTests
         Assert.Equal(folder, page.Chosen!.RemoteRoot);
         var choices = page.EditorChoices; choices.Differs = choices.DiffersOptions.Last(); choices.OneSide = choices.OneSideOptions.First(o => o != choices.OneSide);
         await page.Save.ExecuteAsync();
-        Assert.Equal(new AcceptRoots(pending.Id, "first-sync", choices.DiffersValue, choices.OneSide.Value, other, folder,pending.LocalRoot,ExpectedRoots:pending.Roots), Assert.Single(sent.Sent.OfType<AcceptRoots>()));
+        var expected = new AcceptRoots(pending.Id, "first-sync", choices.DiffersValue, choices.OneSide.Value, other, folder,pending.LocalRoot,ExpectedRoots:pending.Roots);
+        var rows = pending.Rules.Exclusions.Select(e => new FolderStateChange(e.Path, FolderStateChange.PcOnly)).ToArray();
+        Assert.NotEmpty(rows);
+        Assert.Collection(sent.Sent.OfType<AcceptRoots>(),
+            preview => { Assert.Equal(expected with { Preview=true }, preview with { Rows=null }); Assert.Equal(rows,preview.Rows); },
+            apply => { Assert.Equal(expected,apply with { Rows=null }); Assert.Equal(rows.Select(r => r with { Outcome=FolderStateOutcome.None }),apply.Rows); });
         var moved = host.Pairs.Single(p => p.Definition.Id == pending.Id).Definition;
         Assert.Equal((other, folder), (moved.ConnectionId, moved.RemoteRoot)); Assert.Same(choices, dialogs.Confirmations.Last().Choices); Assert.NotSame(choices, page.EditorChoices);
         Assert.Equal(other, page.Account); Assert.True(await page.ResolveDraft());

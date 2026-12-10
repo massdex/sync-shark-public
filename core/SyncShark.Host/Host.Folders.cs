@@ -22,12 +22,8 @@ public sealed partial class Host
             var key = PathNames.Key(row.Path);
             if (row.Target == null && !row.Synced) continue;
             if (row.Synced && !pair.Rules.Exclusions.Any(e => PathNames.Key(e.Path) == key))
-                foreach (var folder in PathNames.Ancestors(row.Path).Where(a => stored.Covers(PathNames.Key(a)))) if (!children.ContainsKey(folder)) {
-                    var expected = siblings?.GetValueOrDefault(folder);
-                    var names = preview && expected!=null ? expected : await Children(pair, folder, ct);
-                    if(!preview && siblings!=null && (expected==null || !names.ToHashSet(PathNames.Comparer).SetEquals(expected))) throw new InvalidDataException(ApiResult.Stale);
-                    children.Add(folder,names);
-                }
+                foreach (var folder in PathNames.Ancestors(row.Path).Where(a => stored.Covers(PathNames.Key(a))))
+                    if (!children.ContainsKey(folder)) children.Add(folder, await ScopeChildren(pair,folder,preview,siblings,ct));
             if(preview) continue;
             // Kept on the PC must hold the bytes: online-only files, which exist only on Windows, are downloaded first; on failure nothing changes.
             // An item that cannot be read refuses the Save before anything is written.
@@ -81,6 +77,13 @@ public sealed partial class Host
         var side = row.Outcome is FolderStateOutcome.RemoveDropbox or FolderStateOutcome.CopyToPc ? Side.Remote : Side.Local;
         var (files, bytes) = Store!.Pairs.Counts(pair.Id, PathNames.Key(row.Path), side);
         return row with { Files = files, Bytes = bytes };
+    }
+    private async Task<IReadOnlyList<string>> ScopeChildren(PairDef pair,string folder,bool preview,IReadOnlyDictionary<string,string[]>? siblings,CancellationToken ct) {
+        var expected=siblings?.GetValueOrDefault(folder);
+        if(preview && expected!=null) return expected;
+        var names=await Children(pair,folder,ct);
+        if(!preview && siblings!=null && (expected==null || !names.ToHashSet(PathNames.Comparer).SetEquals(expected))) throw new InvalidDataException(ApiResult.Stale);
+        return names;
     }
     private async Task<IReadOnlyList<string>> Children(PairDef pair, string folder, CancellationToken ct) {
         async Task<List<string>> Read(string side,string path) {

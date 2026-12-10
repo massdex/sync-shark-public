@@ -115,7 +115,7 @@ public sealed partial class HostApi
     },ct);
     private async Task<ApiResult> Roots(AcceptRoots p,CancellationToken ct) {
         // A pair moves to another account only with its Dropbox folder there, and only by starting afresh.
-        if (p.Choice is not (OptionKeys.KeepValue or OptionKeys.FirstSyncValue) || (p.Account == null) != (p.Remote == null) || (p.Account != null || p.Local != null) && p.Choice != OptionKeys.FirstSyncValue) return new(ApiResult.Invalid);
+        if (!p.ValidChoice()) return new(ApiResult.Invalid);
         var (differs,oneSide) = FolderStatePlan.Choices(p.Differs,p.OneSide,host.Settings);
         await Pair(p.Id,ct); return new(ApiResult.Ok,await Commands.AcceptRoots(host,p,p.Choice == OptionKeys.KeepValue ? null : new FirstSyncRange("",differs,oneSide),ct));
     }

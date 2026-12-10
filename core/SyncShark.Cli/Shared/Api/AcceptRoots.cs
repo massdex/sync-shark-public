@@ -9,4 +9,8 @@ public sealed record AcceptRoots([property: System.Text.Json.Serialization.JsonR
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Local = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] FolderStateChange[]? Rows = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Preview = false,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SyncShark.Core.Contracts.RootIds? ExpectedRoots = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SyncShark.Core.Contracts.RootIds? ExpectedRoots = null)
+{
+    internal bool ValidChoice() => Choice is OptionKeys.KeepValue or OptionKeys.FirstSyncValue && (Account == null) == (Remote == null) &&
+        (Account == null && Local == null || Choice == OptionKeys.FirstSyncValue);
+}

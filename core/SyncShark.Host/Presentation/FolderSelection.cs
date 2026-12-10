@@ -36,7 +36,7 @@ public sealed class FolderSelection
     public async Task StageUnchanged(PairDef pair,FolderDraft draft,Func<string,string,Task<FolderChild[]>> list) {
         var rows=(await Project(list)).ToDictionary(r=>r.Path,r=>r.State!,PathNames.Comparer);
         foreach(var path in pair.Rules.Exclusions.Select(r=>r.Path).Union(rows.Keys,PathNames.Comparer).OrderBy(p=>p.Length))
-            draft.Stage(path,rows.GetValueOrDefault(path,FolderStateChange.Synced));
+            draft.Stage(path,rows.GetValueOrDefault(path,FolderDraft.UnexcludedState));
     }
     private bool Included(string side,string? address) {
         var choices=Choices(side);

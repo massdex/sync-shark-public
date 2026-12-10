@@ -2,7 +2,7 @@ using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Presentation;
 using Massdex.SyncShark.Desktop.Text;
-using PathNames=SyncShark.Core.Contracts.PathNames;
+using Massdex.SyncShark.Desktop.Services;
 using OptionKeys=SyncShark.Cli.Shared.OptionKeys;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
@@ -35,7 +35,7 @@ public sealed partial class PairsViewModel
         var choices=choice==OptionKeys.KeepValue ? null : d.Id==Selected?.Definition.Id ? restartChoices : new SyncChoices();
         if(!Confirm(p with {Definition=d},choice==OptionKeys.KeepValue ? "ConfirmKeepRoots" : "ConfirmResetRoots",choices)) return false;
         var request=new AcceptRoots(d.Id,choice,choices?.DiffersValue,choices?.OneSide.Value,to?.ConnectionId,to?.RemoteRoot,to?.LocalRoot,ExpectedRoots:to==null?null:p.Definition.Roots);
-        var reply=to==null ? await host.Call(HostMethods.PairAcceptRoots,request) : await SaveScope(d,(rows,preview)=>host.Call(HostMethods.PairAcceptRoots,request with {Rows=rows.Length==0?null:rows,Preview=preview}));
+        var reply=to==null ? await host.Call(HostMethods.PairAcceptRoots,request) : await SaveScope(d,(rows,preview)=>host.Call(HostMethods.PairAcceptRoots,request with {Rows=rows,Preview=preview}));
         if(reply==null) return false;
         Output=HostOutcomeText.ForPair(d.Name,reply);
         if(!reply.IsOk()) return false;
@@ -68,7 +68,7 @@ public sealed partial class PairsViewModel
         if(!dialogs.Confirm(new(DesktopText.Get("AddPair"),message,DesktopText.Get("CreatePair"),DesktopText.Get("Cancel"),false,Choices:choices))) return false;
         // The staged ignore rules are part of the new pair, so its first run already honours them.
         var request=new AddPair(name,d.LocalRoot,d.RemoteRoot,d.ConnectionId,choices.DiffersValue,choices.OneSide.Value,rules);
-        var reply=await SaveScope(d,(rows,preview)=>host.Call(HostMethods.PairAdd,request with {Rows=rows.Length==0?null:rows,Preview=preview}));
+        var reply=await SaveScope(d,(rows,preview)=>host.Call(HostMethods.PairAdd,request with {Rows=rows,Preview=preview}));
         if(reply==null) return false;
         Output=HostOutcomeText.ForPair(name,reply);
         if(!reply.IsOk() || HostOutcomeText.Data<PairDef>(reply) is not {} created || selected is not {} open || !PairDraft.IsUnsaved(open.Definition)) return false;
@@ -76,7 +76,7 @@ public sealed partial class PairsViewModel
         selected=host.Pairs.FirstOrDefault(p=>p.Definition.Id==created.Id) ?? open with {Definition=created};
         RuleInput=""; LoadDraft(selected); LoadTrees(selected); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); Refresh(); NotifySelection(); return true;
     }
-    private async Task<ApiResult?> SaveScope(PairDef d,Func<FolderStateChange[],bool,Task<ApiResult>> send) {
+    private async Task<ApiResult?> SaveScope(PairDef d,Func<FolderStateChange[]?,bool,Task<ApiResult>> send) {
         var scope=selection; var projected=await scope.Project(Listing);
         while(Editing?.SameEndpoints(d)==true && ReferenceEquals(selection,scope)) {
             var rows=projected.Select(r=>new FolderChangeRow(r.Path,FolderChangeRow.Synced,FolderChangeRow.State(r.State!))).ToArray();
@@ -87,7 +87,9 @@ public sealed partial class PairsViewModel
                     var fresh=await scope.Project(Listing);
                     if(!fresh.ToHashSet().SetEquals(projected)) { refreshed=fresh; return new(ApiResult.Stale); }
                 }
-                return await send(batch.Rows.ToArray(),batch.Preview);
+                // An empty scope has no exclusions to preview or send on the wire.
+                var scopeRows=batch.Rows is [] ? null : batch.Rows.ToArray();
+                return await send(scopeRows,batch.Preview);
             }
             var reply=rows.Length==0 ? await Submit(new(d.Id,[])) : await FolderSave.Confirm(host,dialogs,d.Id,rows,submit:Submit,endpoints:string.Join(Environment.NewLine,d.LocalRoot,d.RemoteRoot,ClientText.Get(ClientKey.ScopeNoRemoval)));
             if(refreshed==null) return reply;
@@ -95,6 +97,32 @@ public sealed partial class PairsViewModel
         }
         return new(ApiResult.Stale);
     }
+    /// <summary>Resolves pending ignore edits and reports whether the requested navigation may proceed.</summary>
+    public async Task<bool> ResolveDraft()
+    {
+        if (saving != null) return false; // a save in flight (a create is never resent) keeps the editor open
+        // An unsaved pair is itself a pending edit.
+        if (!(Selected is {} open && PairDraft.IsUnsaved(open.Definition)) && moving==null && !projectUnchanged && !selectionError && !Edited) return true;
+        var answer = dialogs.ResolveDraft();
+        if (answer == DraftChoice.Save) return await SaveOnce();
+        if (answer == DraftChoice.Cancel) return false;
+        Discard.Execute(null); return true;
+    }
+    // Unsaved edits other than an account move: folders, ignore rules, the typed rule and the name.
+    private bool Edited => PairDraft.HasEdits(folderDraft.Staged.Count,RuleInput,Draft,baseline,SelectedRow?.PendingName,Selected?.Definition.Name);
+    private void EditsChanged() { OnPropertyChanged(nameof(AccountEditable)); OnPropertyChanged(nameof(AccountTip)); }
+    // Every Save entry point shares the one save in flight until the host answers.
+    private Task<bool>? saving;
+    /// <summary>False while a save is in flight: the editor's inputs are read-only, so no edit made meanwhile is lost.</summary>
+    public bool Editable => saving == null;
+    private Task<bool> SaveOnce() {
+        if (saving != null) return saving;
+        var run = Saving(); if (!run.IsCompleted) { saving = run; OnPropertyChanged(nameof(Editable)); OnPropertyChanged(nameof(EditsAllowed)); } // a save that finished at once has nothing left to share
+        return run;
+    }
+    private async Task<bool> Saving() { try { return await SaveDraft(); } finally { saving = null; OnPropertyChanged(nameof(Editable)); OnPropertyChanged(nameof(EditsAllowed)); } }
+    private void LoadDraft(PairInfo? target) => Draft=baseline=target==null?"":PairDraft.IgnoreText(target.Definition.Rules.Ignores);
+    private bool Confirm(PairInfo p,string label,SyncChoices? choices=null)=>dialogs.Confirm(new(DesktopText.Get(label),string.Join(Environment.NewLine,DesktopText.Get(label),p.Definition.Id,p.Definition.Name,p.Definition.LocalRoot,p.Definition.RemoteRoot),DesktopText.Get("ConfirmChange"),DesktopText.Get("Cancel"),true,Choices:choices));
     // One Save: the shared order runs this editor's steps.
     private async Task<bool> SaveDraft() {
         if(selectionError || Selected is not {} p) return false;

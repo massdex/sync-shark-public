@@ -48,8 +48,8 @@ internal static class NoticeStateActionChecks
         var b = await f.AddPaused("B");
         await Seed(db, b, [("n", names, false), ("A:", names, false), ("m", names, true)]);
         var kept = await Preview(new { id = b.Id, rows = new[] { "n", "A:", "m" }.Select(p => new { path = p, state = "dropbox", notice = names }), preview = true });
-        Check.Require(kept.Select(o => o.Outcome).SequenceEqual([FolderStateOutcome.RemovePc, FolderStateOutcome.RemovePc, NoticeActionResult.OnPc]), "Preview did not refuse the row with a PC side");
-        var keptDone = await Confirm(new { id = b.Id, rows = new[] { "n", "A:", "m" }.Select(p => new { path = p, state = "dropbox", notice = names, outcome = FolderStateOutcome.RemovePc }) });
+        Check.Require(kept.Select(o => (o.Path,o.Outcome)).SequenceEqual([("n",FolderStateOutcome.None), ("A:",FolderStateOutcome.None), ("m",NoticeActionResult.OnPc)]), "Preview did not refuse the row with a PC side");
+        var keptDone = await Confirm(new { id = b.Id, rows = kept.Select(row => new { path = row.Path, state = "dropbox", notice = names, outcome = row.Outcome }) });
         Check.Require(keptDone.Counts[NoticeActionResult.Done] == 2 && keptDone.Counts[NoticeActionResult.OnPc] == 1 && keptDone.FirstNotDone == NoticeActionResult.OnPc,
             "Confirm did not keep two rows in Dropbox only and refuse the one on this PC");
         var rules = db.Pairs.Find(b.Id)!.Rules;

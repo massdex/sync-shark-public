@@ -10,6 +10,7 @@ namespace SyncShark.Host.Presentation;
 /// </summary>
 public sealed class FolderDraft
 {
+    internal static string UnexcludedState => FolderStateChange.Synced;
     private readonly Dictionary<string, string> staged = new(PathNames.Comparer);
     private Dictionary<string, string> stored = new(PathNames.Comparer);
     private Dictionary<string, int> below = new(PathNames.Comparer);
@@ -45,7 +46,7 @@ public sealed class FolderDraft
     public string CurrentState(string path)
     {
         foreach (var parent in PathNames.Ancestors(path).Prepend(path)) if (stored.TryGetValue(parent, out var state)) return state;
-        return FolderStateChange.Synced;
+        return UnexcludedState;
     }
 
     /// <summary>The folder's effective outcome, including staged changes.</summary>
@@ -125,7 +126,7 @@ public sealed class FolderDraft
             if (staged.TryGetValue(parent, out var proposed)) return proposed;
             if (stored.TryGetValue(parent, out var inherited)) return inherited;
         }
-        return FolderStateChange.Synced;
+        return UnexcludedState;
     }
 
     // The one-side state that keeps a folder on this side only.

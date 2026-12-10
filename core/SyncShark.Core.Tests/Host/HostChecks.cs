@@ -30,7 +30,7 @@ internal static class HostChecks
     {
         using var pc = new PcUser();
         await using var f = new HostContractChecks.Fixture(); await f.Start();
-        var pair = LocalWalkChecks.Pair(pc.Root) with { Id = id, Rules = new([], [], Paused: true) };
+        var pair = new PairDef(id,"Pair",pc.Root,"/",f.Cloud.Provider,"account",new([], [], Paused: true),null,null);
         await f.Host.Add(pair, default);
         var own = StageNames.For(pair); var held = StageNames.For(pair);
         var other = StageNames.For(pair with { Id = pair.Id + "-other" });

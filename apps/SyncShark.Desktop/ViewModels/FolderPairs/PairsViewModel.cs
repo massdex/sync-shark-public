@@ -225,32 +225,6 @@ public sealed partial class PairsViewModel : ViewModelBase
     public bool FilterActive => Search.Length!=0;
     /// <summary>Clears the name filter without changing pair configuration.</summary>
     public AsyncRelayCommand ClearFilters {get;}
-    /// <summary>Resolves pending ignore edits and reports whether the requested navigation may proceed.</summary>
-    public async Task<bool> ResolveDraft()
-    {
-        if (saving != null) return false; // a save in flight (a create is never resent) keeps the editor open
-        // An unsaved pair is itself a pending edit.
-        if (!(Selected is {} open && PairDraft.IsUnsaved(open.Definition)) && moving==null && !projectUnchanged && !selectionError && !Edited) return true;
-        var answer = dialogs.ResolveDraft();
-        if (answer == DraftChoice.Save) return await SaveOnce();
-        if (answer == DraftChoice.Cancel) return false;
-        Discard.Execute(null); return true;
-    }
-    // Unsaved edits other than an account move: folders, ignore rules, the typed rule and the name.
-    private bool Edited => PairDraft.HasEdits(folderDraft.Staged.Count,RuleInput,Draft,baseline,SelectedRow?.PendingName,Selected?.Definition.Name);
-    private void EditsChanged() { OnPropertyChanged(nameof(AccountEditable)); OnPropertyChanged(nameof(AccountTip)); }
-    // Every Save entry point shares the one save in flight until the host answers.
-    private Task<bool>? saving;
-    /// <summary>False while a save is in flight: the editor's inputs are read-only, so no edit made meanwhile is lost.</summary>
-    public bool Editable => saving == null;
-    private Task<bool> SaveOnce() {
-        if (saving != null) return saving;
-        var run = Saving(); if (!run.IsCompleted) { saving = run; OnPropertyChanged(nameof(Editable)); OnPropertyChanged(nameof(EditsAllowed)); } // a save that finished at once has nothing left to share
-        return run;
-    }
-    private async Task<bool> Saving() { try { return await SaveDraft(); } finally { saving = null; OnPropertyChanged(nameof(Editable)); OnPropertyChanged(nameof(EditsAllowed)); } }
-    private void LoadDraft(PairInfo? target) => Draft=baseline=target==null?"":PairDraft.IgnoreText(target.Definition.Rules.Ignores);
-    private bool Confirm(PairInfo p,string label,SyncChoices? choices=null)=>dialogs.Confirm(new(DesktopText.Get(label),string.Join(Environment.NewLine,DesktopText.Get(label),p.Definition.Id,p.Definition.Name,p.Definition.LocalRoot,p.Definition.RemoteRoot),DesktopText.Get("ConfirmChange"),DesktopText.Get("Cancel"),true,Choices:choices));
     private void PickItem(Func<string?,string?> pick, bool browse=false) {
         if (Selected is not {} p || pick(p.Definition.LocalRoot) is not {} path || Selected?.Definition.Id!=p.Definition.Id) return;
         if (browse) { PickRoot("local",path); return; }
