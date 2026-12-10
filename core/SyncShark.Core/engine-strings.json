@@ -62,7 +62,7 @@
   "OutcomeBusy": "Dropbox is busy, try again later",
   "OutcomeUnconfirmed": "Dropbox did not confirm the rename; if it happened, the notice clears by itself",
   "NoticePathRequired": "{Value} requires --rel <path>.",
-  "NoticeItemActions": "Actions: retry or ignore --pair <id> --rel <path>; to stop syncing, notices exclude --pair <id> --side <side> --rel <path>.",
+  "NoticeItemActions": "Actions: retry or ignore --pair <id> --rel <path>; to stop syncing, notices exclude --pair <id> --rel <path>.",
   "NoticeRetryRefusal": "Retry the item to check whether a file can be permanently deleted.",
   "NoticeDeleteAction": "Permanently delete the kept PC file: notices delete --pair {Pair} --rel <path> --version {Value}",
   "RecycleFailed": "Could not move {Path} to the Recycle Bin. {Message}",
