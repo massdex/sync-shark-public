@@ -12,10 +12,22 @@ actually landed.
 
 ## [Unreleased]
 
+## 0.4.64
+
 ### Added
 
 - Create a Dropbox folder from the Desktop folder picker or `folders create` in the CLI. An existing name is reported rather than renamed or replaced.
 - Native Windows ARM64 builds of the host, CLI, Desktop and Explorer add-in alongside x64.
+- CLI commands for the remaining client-only actions: `notices rename` renames a names notice's item in Dropbox, `pairs fix-names` sets a pair's automatic rename choice, and `settings fix-names` sets the app-wide one. The host keeps every user setting in one versioned settings file beside its database (`settings.json`): the app-wide settings and each pair's definition (name, folders, account, new-files choice, fix-names choice, Explorer icon, ignore rules, folder states and pause). The database keeps only sync state. The first start after the upgrade copies each pair's definition out of the database into the file; the database keeps that copy, unchanged, and a missing file is made again from it. If a settings write fails, committed changes stay in use and the host retries the file on its next tick. A file from a newer version, or one that cannot be read or is not of the expected shape, stops the start with a message naming it, also before the first pair exists. `notices rename-all` previews and, with `--confirm`, renames a whole group of names notices, with `--swap` for character swap; `notices exclude` acts on the notice's stored path and reason. The Desktop's saved fix-names choice is carried into the host once. `pause --for half-hour|tomorrow` pauses with an automatic resume, as the Desktop and Android menus do.
+- `retry-all`, `ignore-all` and `notices restore-all` act on every listed notice that offers the action, matching `--search`; they preview by default and act with `--confirm`.
+- `notices rename --swap <replacement> [--character <character>]` swaps one notice's refused characters with your own text, and `notices keep-dropbox-all` previews and, with `--confirm`, keeps a whole group of names notices only in Dropbox.
+
+### Fixed
+
+- CLI notice actions say why an item was not changed in words, not with a protocol word.
+- A failed save of the app settings keeps the setting as it was, so the reply matches what is stored.
+- Taking over the Desktop's saved fix-names choice as On makes the waiting names notices due, as turning the setting on does.
+- A `--character` that is not a part Windows refuses is refused instead of selecting every names notice.
 
 ## 0.4.63
 

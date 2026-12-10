@@ -3,11 +3,13 @@ using SyncShark.Core.Contracts;
 
 namespace SyncShark.Core.Store;
 
-/// <summary>Moves a version 2 store to version 3 in the caller's transaction; nothing on disk or in the cloud changes.</summary>
+/// <summary>Moves an older store a version on in the caller's transaction; no synced file on disk or in the cloud changes.</summary>
 internal static class StoreUpgrade
 {
     // Column positions in the pairs-to-migrate result.
     private const int IdColumn = 0, RulesColumn = 1, PolicyColumn = 2, DoneColumn = 3;
+    // Column positions in the pair-definitions result.
+    private const int NameColumn = 1, LocalColumn = 2, RemoteColumn = 3, ProviderColumn = 4, ConnectionColumn = 5, SplitRulesColumn = 6;
     internal static void ToVersion3(StoreConnection c, DateTimeOffset now)
     {
         var pairs = c.Rows(SqlKey.PairsToMigrate, r => (Id: r.GetString(IdColumn), Rules: r.GetString(RulesColumn), Policy: r.GetString(PolicyColumn), Done: r.GetBoolean(DoneColumn)));
@@ -23,4 +25,11 @@ internal static class StoreUpgrade
         }
         c.Exec(SqlKey.DropFirstSyncColumns);
     }
+
+    /// <summary>The settings made from the pair definitions the database kept from before version 5, with the given app setting. Nothing
+    /// in the database changes.</summary>
+    internal static SettingsFile Definitions(StoreConnection c, bool fixWindowsNames) =>
+        c.Rows(SqlKey.PairDefinitions, r => new PairDef(r.GetString(IdColumn), r.GetString(NameColumn), r.GetString(LocalColumn), r.GetString(RemoteColumn),
+            r.GetString(ProviderColumn), r.GetString(ConnectionColumn), JsonSerializer.Deserialize<PairRules>(r.GetString(SplitRulesColumn), PairStore.Json) ?? throw new InvalidDataException(r.GetString(IdColumn)), null, null))
+        .Aggregate(SettingsFile.Empty with { FixWindowsNames = fixWindowsNames }, (settings, pair) => settings.With(pair.Id, PairStore.Definition(pair)));
 }

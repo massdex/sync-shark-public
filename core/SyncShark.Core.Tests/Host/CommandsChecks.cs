@@ -29,6 +29,19 @@ internal static class CommandsChecks
         await f.Call(2, "pairs", "explorer-icon", "--pair", id, "--choice", "download");
         await f.Call(0, "pairs", "explorer-icon", "--pair", id, "--choice", "sync-shark");
         Check.Require(!db.Pairs.Find(id)!.Rules.DropboxIcon, "Default icon was not restored");
+        await f.Call(0, "pairs", "fix-names", "--pair", id, "--choice", "on");
+        Check.Require(db.Pairs.Find(id)!.Rules is { FixWindowsNames: true, NewFilesOnlineOnly: true }, "Fix-names on was not stored, or lost another pair rule");
+        await f.Call(2, "pairs", "fix-names", "--pair", id, "--choice", "download");
+        await f.Call(0, "pairs", "fix-names", "--pair", id, "--choice", "app");
+        Check.Require(db.Pairs.Find(id)!.Rules.FixWindowsNames == null, "Fix-names app did not store no choice");
+        var before = DateTimeOffset.Now;
+        await f.Call(0, "pause", "--pair", id, "--for", "half-hour");
+        Check.Require(db.Pairs.Find(id)!.Rules is { Paused: true, ResumeAt: { } resume } && resume >= before.AddMinutes(30) && resume <= DateTimeOffset.Now.AddMinutes(30),
+            "Pause --for half-hour did not resume after half an hour");
+        await f.Call(2, "pause", "--pair", id, "--for", "week");
+        await f.Call(2, "resume", "--pair", id, "--for", "tomorrow");
+        await f.Call(0, "pause", "--pair", id);
+        Check.Require(db.Pairs.Find(id)!.Rules is { Paused: true, ResumeAt: null }, "Pause without --for kept a resume time");
         await f.Call(2, "pairs", "new-files", "--pair", id, "--choice", "cancel");
         await f.Call(0, "pairs", "new-files", "--pair", id, "--choice", "download");
         Check.Require(!(await db.Pairs.ListAsync(default)).Single().Rules.NewFilesOnlineOnly, "Download did not clear online-only arrivals");

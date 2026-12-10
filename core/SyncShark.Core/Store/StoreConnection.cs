@@ -10,6 +10,14 @@ internal sealed class StoreConnection : IDisposable
     // All work made due by one atomic write becomes visible together.
     internal long? DueAt { get; set; }
 
+    private SettingsFile? staged;
+    /// <summary>The store's committed settings, read at each use so a long-lived connection sees the latest.</summary>
+    internal Func<SettingsFile> Committed { get; init; } = () => SettingsFile.Empty;
+    /// <summary>The settings this connection reads pairs with: a write's staged changes until its commit ends, otherwise the committed ones.</summary>
+    internal SettingsFile Settings { get => staged ?? Committed(); set => staged = value; }
+    /// <summary>Drops a write's staged settings.</summary>
+    internal void Unstage() => staged = null;
+
     internal StoreConnection(string configuration)
     {
         Connection = new(configuration);

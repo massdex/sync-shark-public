@@ -25,7 +25,7 @@ internal static class NoticeActionsChecks
         await db.Pairs.MarkScannedAsync(id, db.Pairs.Find(id)!.Rules.FirstSyncs.Single(r => r.Path == leaf), default);
         // The next decision writes the notice again.
         Check.Require(DueBatch.Read(db, id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default).Batch.Rows.Any(r => r.Path == leaf), "Including the provider name did not make it due again");
-        await f.Call(0, "notices", "exclude", "--pair", id, "--rel", leaf);
+        await f.Call(0, "pairs", "exclude", "--pair", id, "--rel", leaf);
     }
 
     public static async Task Run()

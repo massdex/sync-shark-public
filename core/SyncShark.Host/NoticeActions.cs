@@ -1,6 +1,6 @@
 using System.Collections.Frozen;
-using SyncShark.Host.Presentation;
-using static SyncShark.Host.Presentation.NoticeOffer;
+using SyncShark.Cli.Shared.Api;
+using static SyncShark.Cli.Shared.Api.NoticeOffer;
 
 namespace SyncShark.Host;
 
@@ -30,7 +30,7 @@ internal static class NoticeActions
 
     /// <summary>A hidden notice offers Restore only; a bound refused version, which only an item row carries, adds Permanently delete.</summary>
     internal static string[] For(string reason, bool hidden, string? version) =>
-        hidden ? [Restore] : [.. Table.GetValueOrDefault(reason, Default), .. version == null ? [] : new[] { DeleteRefusedVersion }];
+        hidden ? [Restore] : [.. Table.GetValueOrDefault(reason, Default), .. version == null ? [] : new[] { NoticeOffer.DeleteRefusedVersion }];
 
     /// <summary>Whether a reason is derived from the rules and the records rather than stored on the row.</summary>
     internal static bool Derived(string reason) => reason is nameof(TextKey.InfoAppearedOnPc) or nameof(TextKey.InfoAppearedInDropbox);

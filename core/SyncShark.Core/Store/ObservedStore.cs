@@ -12,7 +12,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
     // Column positions in the rename-destination and local-cursor results.
     private const int PathColumn = 0, NameColumn = 1, JournalColumn = 0, UsnColumn = 1;
     internal const string InUse = nameof(TextKey.FailLocalInUse), Ambiguous = nameof(TextKey.FailLocalInUseOrAccessDenied);
-    internal static PathScope Scope(StoreConnection c, string p) => Scope(c, c.Rows(SqlKey.OnePair, PairStore.Pair, ("p", p)).Single());
+    internal static PathScope Scope(StoreConnection c, string p) => Scope(c, PairStore.One(c, p));
     internal static PathScope Scope(StoreConnection c, PairDef pair)
     {
         var scope = new PathScope(pair, new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType);

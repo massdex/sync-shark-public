@@ -93,7 +93,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         Navigation.Insert(0, new(DesktopText.Get("HomePage"), NavGlyph.home.ToString(), home));
         Navigation.Add(new(DesktopText.Get("NoticesPage"), NavGlyph.attention.ToString(), notices));
         Navigation.Add(new(DesktopText.Get("ConnectionsPage"), NavGlyph.cloud.ToString(), connections));
-        if (themes != null) Navigation.Add(new(DesktopText.Get("SettingsPage"), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes, async () => { await RefreshAsync(); return lastStatus; })));
+        if (themes != null) Navigation.Add(new(DesktopText.Get("SettingsPage"), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes, released)));
         _selectedNavigation = Navigation[0]; _currentViewModel = home; home.Refresh();
         navigate = Bind(async item => {
             var (value,pairId)=item is ValueTuple<NavigationItem,string> request ? request : ((NavigationItem)item!,null);
@@ -393,15 +393,13 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         var connection = HostConnectionStateMapper.Map(status);
         var hostUsable = HostConnectionStateMapper.IsUsable(connection);
         SetHostUsable(hostUsable);
-        StatusRead consumerStatus = !hostUsable
-            ? status with { Pairs = [] }
-            : status;
         lastStatus = status;
+        Settings?.ApplyStatus(status);
         bool filesAvailable=hostUsable && status.Host is {} hostInfo && HostMethods.Required.All(hostInfo.Methods.Contains);
         if(filesAvailable && !Navigation.Contains(filesItem))Navigation.Insert(Navigation.IndexOf(Navigation.Single(n=>n.ViewModel==PairsPage))+1,filesItem);
         else if(!filesAvailable && Navigation.Contains(filesItem)){if(CurrentViewModel==filesPage)SelectView(homePage);Navigation.Remove(filesItem);}
         if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting);
-        ApplyTrayStatus(consumerStatus, hostUsable);
+        ApplyTrayStatus(status with { Pairs = StatusPairs }, hostUsable);
         if(CurrentViewModel==Runs || Runs.CanAct && (!hostUsable || IsStarting)) _=Runs.ApplyPairsAsync(ScopedPairs,hostUsable && !IsStarting,refreshHistory);
         OnPropertyChanged(nameof(ActivityRetryVisible));
 

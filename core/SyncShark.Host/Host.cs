@@ -34,6 +34,8 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
     private volatile IReadOnlyList<PairDef> topology = [];
     internal string StartupState => stopped ? HostInfo.Stopping : Refusal != null ? ApiResult.Refused : started ? HostInfo.Ready : HostInfo.Starting;
     private readonly Dictionary<string, CancellationTokenSource> pauseWaits = [];
+    private PeriodicTimer? settingsTick;
+    private Task settingsWrites = Task.CompletedTask;
     private volatile bool started, stopped;
     internal readonly SemaphoreSlim Gate = new(1);
     internal EngineSettings Settings { get; } = SettingsParser.Load();
@@ -42,17 +44,19 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
     private string database = null!, logs = null!;
     internal Action StopIntake { get; private set; } = null!;
 
-    public void Attach(Db? store, string? refusal, string databasePath, string logDirectory, Action stopIntake)
-        => (Store, Refusal, database, logs, StopIntake) = (store, refusal, databasePath, logDirectory, stopIntake);
+    /// <summary>Attaches the store; <paramref name="desktopFixNames"/> is the Desktop's old app fix-names file, taken once as the store opens.</summary>
+    public void Attach(Db? store, string? refusal, string databasePath, string logDirectory, Action stopIntake, string? desktopFixNames = null)
+        => (Store, Refusal, database, logs, StopIntake, this.desktopFixNames) = (store, refusal, databasePath, logDirectory, stopIntake, desktopFixNames);
 
-    /// <summary>Opens the existing database in the app data folder, or records why it cannot be opened, then attaches it with that folder's logs.</summary>
+    /// <summary>Opens the existing database in the app data folder, or records why it cannot be opened, then attaches it with that folder's logs.
+    /// A settings file with no database yet opens the store too, so its app settings apply and a file that cannot be used refuses the start.</summary>
     public async Task AttachAsync(string dataFolder, Action stopIntake, CancellationToken ct)
     {
         var path = ResourceNames.DatabasePath(dataFolder);
         (Db? existing, string? refusal) = (null, null);
-        try { if (File.Exists(path)) existing = await Db.OpenAsync(path, local, ct); }
+        try { existing = await Db.OpenExistingAsync(path, local, ct, new DiagnosticLog()); }
         catch (Exception e) when (e is not (NotImplementedException or OperationCanceledException or OutOfMemoryException)) { refusal = e.Message; }
-        Attach(existing, refusal, path, ResourceNames.LogDirectory(dataFolder), stopIntake);
+        Attach(existing, refusal, path, ResourceNames.LogDirectory(dataFolder), stopIntake, Path.Combine(dataFolder, DesktopFolder, DesktopFixNamesFile));
     }
 
     internal Task<IReadOnlyList<PairDef>> List(CancellationToken ct) => Store?.Pairs.ListAsync(ct) ?? Task.FromResult<IReadOnlyList<PairDef>>([]);
@@ -71,12 +75,20 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
     private async Task StartLocked(CancellationToken ct)
     {
         if (started || stopped || Refusal != null) return;
+        await ImportDesktopFixNames(ct);
         var pairs = await List(ct);
         files.Prune(logs, TimeSpan.FromDays(Settings.LogRetentionDays), Settings.Clock.GetUtcNow());
         SetTopology(pairs);
         foreach (var pair in pairs) { await Launch(pair, ct); ScheduleResume(pair); }
+        settingsTick = new(Settings.Backoff.RetryDelay(0), Settings.Clock);
+        settingsWrites = RetrySettings(settingsTick);
         started = true; Changed();
         await local.TrimBinAsync(pairs.Select(p => p.LocalRoot), Settings.Clock, ct);
+    }
+    private async Task RetrySettings(PeriodicTimer tick)
+    {
+        while (await tick.WaitForNextTickAsync())
+            if (Store is {} store) await store.RetrySettingsAsync();
     }
     internal Action<IReadOnlyList<PairDef>> PublishTopology { private get; init; } =
 #if WINDOWS
@@ -145,11 +157,17 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
         var remote = await reader.RootIdAsync(remoteRoot, ct);
         return new(volume, file, remote.FolderId, remote.NamespaceId);
     }
+    // The store is made at the first save that needs one: a pair add or an app setting.
+    private async Task<Db> OpenStore(CancellationToken ct)
+    {
+        if (Store == null) { Directory.CreateDirectory(Path.GetDirectoryName(database)!); Store = await Db.OpenAsync(database, local, ct, new DiagnosticLog()); }
+        return Store;
+    }
     internal async Task Add(PairDef pair, CancellationToken ct)
     {
-        if (Store == null) { Directory.CreateDirectory(Path.GetDirectoryName(database)!); Store = await Db.OpenAsync(database, local, ct); }
+        var store = await OpenStore(ct);
         if (pair.Roots == null) pair = pair with { Roots = await ReadRoots(pair,ct) };
-        await Change(await List(ct), pair, false, false, () => Store.Pairs.AddAsync(pair, ct), ct);
+        await Change(await List(ct), pair, false, false, () => store.Pairs.AddAsync(pair, ct), ct);
         ActionStage(pair.Id, TextKey.StagePairAdded);
         ScheduleResume(pair);
     }
@@ -255,25 +273,6 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
     }
     internal Task Rules(PairDef pair, PairRules rules, string range, CancellationToken ct) =>
         members.GetValueOrDefault(pair.Id)?.Loop is {} loop ? loop.UpdateRulesAsync(rules, range, ct) : Store!.Pairs.SetRulesAsync(pair.Id, rules, ct);
-    internal (PairStatus? Status,RunLog? Log,PairActivityInfo? Activity) LivePair(string id) =>
-        members.TryGetValue(id,out var m) && !m.Stop.IsCancellationRequested && !m.Running.IsCompleted ? (m.Loop.Status,m.Log,m.Loop.Activity) : default;
-    internal PairStatus? Progress(string id) => members.TryGetValue(id,out var m) && !m.Running.IsCompleted ? m.Loop.Status : null;
-    internal async Task<(SyncShark.Cli.Shared.Api.RepairSpan? Latest,DateTimeOffset? Success,bool Complete)> History(string id,CancellationToken ct) {
-        if (!lastRepairs.TryGetValue(id,out var prior)) {
-            prior = await files.History(logs,id,Settings.LogReadBufferBytes,ct);
-            if (prior.Complete) lastRepairs.TryAdd(id,prior);
-        }
-        var live = CurrentLog(id)?.Snapshot.Last;
-        if (live != null && (prior.Latest == null || live.EndTime >= prior.Latest.EndTime)) prior.Latest = live;
-        if (Progress(id)?.LastRepairEnd is {} at && (prior.Success == null || at>prior.Success)) prior.Success = at;
-        return prior;
-    }
-    private Member Active(PairDef pair) => members.TryGetValue(pair.Id,out var member) && !member.Running.IsCompleted ? member :
-        throw new InvalidDataException(pair.LastError ?? Text.Get(TextKey.PairNotSyncing,(TextArg.Pair,pair.Id)));
-    internal Task<RunEvent?> Follow(PairDef pair,bool showFiles,Func<RunEvent?,Task> progress,CancellationToken ct) {
-        var member = Active(pair);
-        return new LiveOutput().FollowAsync(member.Log,() => member.Loop.RequestRepair(),showFiles,progress,Settings,member.Log.Ended,ct);
-    }
     internal async Task<bool> Retry(string id, string rel, CancellationToken ct, string? notice = null)
     {
         var result = await Store!.Pairs.RetryAsync(id, rel, ct, notice);
@@ -287,6 +286,7 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
         try {
             if (stopped) return;
             stopped = true; Changed();
+            settingsTick?.Dispose(); await settingsWrites;
             foreach (var id in pauseWaits.Keys.ToArray()) CancelResume(id);
             try { await Task.WhenAll(members.Keys.ToArray().Select(id => Cancel(id, shutdownReason))); }
             finally { try { foreach (var root in roots.Values) root.Disconnect();

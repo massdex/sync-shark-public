@@ -10,7 +10,6 @@ internal sealed class PreferencePaths
     {
         Theme = themeFile;
         var folder = Path.GetDirectoryName(themeFile) ?? "";
-        FixWindowsNames = Path.Combine(folder, "fix-windows-names.txt");
         IconStyle = Path.Combine(folder, "status-icons.txt");
     }
 
@@ -18,14 +17,11 @@ internal sealed class PreferencePaths
     internal static PreferencePaths Default { get; } =
         new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), InstanceName.Product, "theme.txt"));
 
-    /// <summary>The theme file the caller supplied, with the other two preferences kept beside it.</summary>
+    /// <summary>The theme file the caller supplied, with the other preference kept beside it.</summary>
     internal static PreferencePaths Beside(string themeFile) => new(themeFile);
 
     /// <summary>The saved theme choice.</summary>
     internal string Theme { get; }
-
-    /// <summary>The saved automatic-rename setting.</summary>
-    internal string FixWindowsNames { get; }
 
     /// <summary>The saved activity-mark style.</summary>
     internal string IconStyle { get; }

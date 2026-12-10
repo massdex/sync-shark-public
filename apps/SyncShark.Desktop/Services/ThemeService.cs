@@ -136,14 +136,6 @@ public sealed class ThemeService : IDisposable
         Apply();
     }
 
-    /// <summary>The app setting "Rename in Dropbox automatically when Windows cannot use a name"; off unless saved on.</summary>
-    public bool FixWindowsNames
-    {
-        get { try { return File.Exists(_preferencePaths.FixWindowsNames) && bool.TryParse(File.ReadAllText(_preferencePaths.FixWindowsNames), out var on) && on; } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; } }
-    }
-    /// <summary>Persists the automatic rename setting.</summary>
-    public void SelectFixWindowsNames(bool value) => SaveChoice(_preferencePaths.FixWindowsNames, value.ToString());
-
     /// <summary>The appearance of internal activity status marks, independent of the theme.</summary>
     public StatusIconStyle IconStyle => (StatusIconStyle)_application.Resources[nameof(StatusIconStyle)];
     /// <summary>Persists the new style and immediately updates visible activity marks.</summary>

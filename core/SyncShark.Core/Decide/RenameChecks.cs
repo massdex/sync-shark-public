@@ -36,7 +36,7 @@ public static class RenameChecks
                 PathNames.WindowsTarget(refused) is not var (named, _) || PathNames.Key(named) != PathNames.Key(r.Target) ||
                 target?.Remote is not { } remote || remote.Id != r.Id;
             RenameOutcome? refusal = changed ? RenameOutcome.Changed : PathNames.IsWindowsName(r.NewName) ? null : RenameOutcome.Unusable;
-            return (Refusal: refusal, Target: target, Key: PathNames.Key(r.Target), NewKey: PathNames.Key(PathNames.Folder(r.Target) + r.NewName));
+            return (Refusal: refusal, Target: target, Key: PathNames.Key(r.Target), NewKey: NewKey(r));
         }).ToArray();
         var open = checkedRows.Where(c => c.Refusal == null).ToArray();
         var targets = open.GroupBy(c => c.Key).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
@@ -44,6 +44,9 @@ public static class RenameChecks
         return [.. checkedRows.Select(c => c.Refusal == null && (targets.Contains(c.Key) || names.Contains(c.NewKey) || find(c.NewKey) is { } taken && (taken.Remote != null || taken.Local != null && !Counterpart(taken, c.Target)))
             ? ((RenameOutcome?)RenameOutcome.Clash, c.Target) : (c.Refusal, c.Target))];
     }
+
+    /// <summary>The key a rename gives its target.</summary>
+    public static string NewKey(Rename rename) => PathNames.Key(PathNames.Folder(rename.Target) + rename.NewName);
 
     private static bool Counterpart(ItemRow taken, ItemRow? target) =>
         taken is { Local: { } local, Base: { } synced } && synced.LocalFileId == local.FileId && synced.RemoteId == target?.Remote?.Id;

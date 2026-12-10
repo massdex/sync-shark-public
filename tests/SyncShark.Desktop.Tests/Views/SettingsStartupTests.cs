@@ -18,19 +18,24 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 public sealed class SettingsStartupTests(WpfTestApp wpf)
 {
     [Fact]
-    public void The_rename_setting_is_saved_then_sent_by_the_one_status_read() => wpf.Run(app =>
+    public void The_rename_setting_is_read_from_the_host_and_saved_by_it() => wpf.Run(app =>
     {
         var directory = Directory.CreateTempSubdirectory(); var palette = app.Resources.MergedDictionaries[0];
         using var themes = new ThemeService(app, Path.Combine(directory.FullName, "theme.txt"));
-        var reads = new List<bool>(); ApiResult? refusal = new(ApiResult.Unsupported, Reason: "This service cannot take app settings.");
-        var settings = new SettingsViewModel(themes, () => { reads.Add(themes.FixWindowsNames);
-            return Task.FromResult(new Massdex.SyncShark.Desktop.Host.Contracts.StatusRead(new(ApiResult.Ok), null, [], SettingsRefused: refusal)); });
-        // The host refused it: the value is saved, and the row says the host is not using it.
-        settings.FixWindowsNames.Value = true;
+        var host = new Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost([]);
+        var settings = new SettingsViewModel(themes, host);
+        HostInfo Info(bool fix) => new("host", ApiWire.Version, [], HostInfo.Ready, null, 0, new(fix));
+        // The row shows the host's saved value from the status read.
+        settings.ApplyStatus(new(new(ApiResult.Ok), Info(true), []));
+        Assert.True(settings.FixWindowsNames.Value);
+        // A change is sent to the host; while the host refuses it, the row keeps the host's value and shows why.
+        host.StartupRefusal = "This service cannot take app settings.";
+        settings.FixWindowsNames.Value = false;
         Assert.True(settings.FixWindowsNames.Value); Assert.True(settings.FixWindowsNames.HasError);
-        Assert.Equal(Massdex.SyncShark.Desktop.ViewModels.HostOutcomeText.Display(refusal), settings.FixWindowsNames.ErrorMessage);
-        refusal = null; settings.FixWindowsNames.Value = true;
-        Assert.True(settings.FixWindowsNames.Value); Assert.False(settings.FixWindowsNames.HasError); Assert.Equal([true, true], reads);
+        host.StartupRefusal = null; var sends = host.Sends;
+        settings.FixWindowsNames.Value = false;
+        Assert.False(settings.FixWindowsNames.Value); Assert.False(settings.FixWindowsNames.HasError); Assert.Equal(sends + 1, host.Sends);
+        Assert.False(File.Exists(Path.Combine(directory.FullName, "fix-windows-names.txt")));
         directory.Delete(true); app.Resources.MergedDictionaries[0] = palette;
     });
 

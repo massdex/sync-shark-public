@@ -21,6 +21,7 @@ internal static class HostContractChecks
         public Commands Commands { get; set; } = new();
         public bool Stopping { get; private set; }
         public int Providers { get; private set; }
+        public string? DesktopFixNames { get; set; }
         public string PathToStore => Path.Combine(Folder.FullName, ResourceNames.DatabaseFile);
         public Fixture(Func<FakeDropbox, IRemoteReader>? reader = null, FakeDropbox? cloud = null, ILocalFiles? local = null) {
             Cloud = cloud ?? new(TimeProvider.System);
@@ -29,13 +30,14 @@ internal static class HostContractChecks
             Host = createHost();
         }
         public async Task Restart() { await Host.StopAsync(default); Host = createHost(); await Start(); }
+        public string LogFolder => Path.Combine(Folder.FullName, ResourceNames.LogsFolder);
         public async Task Start()
         {
             Db? db = null;
             string? refusal = null;
             try { if (File.Exists(PathToStore)) db = await Db.OpenAsync(PathToStore, default); }
             catch (InvalidDataException e) { refusal = e.Message; }
-            Host.Attach(db, refusal, PathToStore, Path.Combine(Folder.FullName, ResourceNames.LogsFolder), () => Stopping = true);
+            Host.Attach(db, refusal, PathToStore, LogFolder, () => Stopping = true, DesktopFixNames);
             if (refusal == null) await Host.StartAsync(default);
         }
         public async Task<string> Call(int expected, params string[] args)

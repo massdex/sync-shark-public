@@ -28,11 +28,38 @@ public static class PeerIdentity
             }
             var actual = Image(peer);
             if (actual == null || !ExpectedImage(Path.GetFileName(actual), pipe is NamedPipeServerStream) ||
-                !SignedProduct(@"\\?\GLOBALROOT" + actual) || peer.HasExited || !pipe.IsConnected) return null;
+                !SignedOnce(peer, () => SignedProduct(@"\\?\GLOBALROOT" + actual)) || peer.HasExited || !pipe.IsConnected) return null;
             var authenticated = peer; peer = null; return authenticated;
         } catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception or UnauthorizedAccessException or IOException or CryptographicException) { return null; }
         finally { peer?.Dispose(); }
     }
+    // Limit: one entry per verified peer process still running; each entry is removed when its process exits.
+    private static readonly Dictionary<int, Process> Verified = new();
+    internal static bool SignedOnce(Process peer, Func<bool> verify)
+    {
+        // The caller already holds the peer handle (token and image lookup), pinning this PID throughout verification.
+        var pid = peer.Id;
+        lock (Verified) if (Verified.TryGetValue(pid, out var held)) return Live(held);
+        if (peer.HasExited || !verify()) return false;
+        lock (Verified) {
+            if (Verified.TryGetValue(pid, out var held)) return Live(held);
+            var entry = Process.GetProcessById(pid);
+            try {
+                _ = entry.SafeHandle; // Keep a separate handle to the same process after the caller disposes its own.
+                entry.Exited += (_, _) => {
+                    lock (Verified) if (Verified.TryGetValue(pid, out var current) && ReferenceEquals(current, entry)) {
+                        Verified.Remove(pid); entry.Dispose();
+                    }
+                };
+                Verified.Add(pid, entry);
+                entry.EnableRaisingEvents = true;
+                return Live(entry);
+            } catch { Verified.Remove(pid); entry.Dispose(); throw; }
+        }
+    }
+    // WAIT_TIMEOUT is the only result proving the held process is still running.
+    private static bool Live(Process process) => WaitForSingleObject(process.SafeHandle, 0) == WaitHandle.WaitTimeout;
+    [DllImport("kernel32.dll")] private static extern uint WaitForSingleObject(SafeProcessHandle process, uint milliseconds);
     internal static bool ExpectedImage(string name, bool client) => client
         ? name.Equals(InstallerNames.CliExecutable, StringComparison.OrdinalIgnoreCase) || name.Equals(InstallerNames.DesktopExecutable, StringComparison.OrdinalIgnoreCase)
         : name.Equals(InstallerNames.HostExecutable, StringComparison.OrdinalIgnoreCase);

@@ -1,7 +1,6 @@
 using System.Text.Json;
-using SyncShark.Cli.Shared.Api;
 
-namespace SyncShark.Host.Presentation;
+namespace SyncShark.Cli.Shared.Api;
 
 /// <summary>
 /// The notice action words and which of them a row or the filtered set offers. The host lists each notice's actions; a set action is

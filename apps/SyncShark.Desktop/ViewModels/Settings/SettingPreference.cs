@@ -17,6 +17,9 @@ public sealed class SettingPreference<T> : ViewModelBase where T : struct
         save = Bind(async value => { await write((T)value!); ClearError(); OnPropertyChanged(nameof(Value)); }, value => value is T);
     }
 
+    /// <summary>Shows the value read again, after its source changed elsewhere.</summary>
+    internal void Reload() => OnPropertyChanged(nameof(Value));
+
     /// <summary>Reads back the persisted choice, including after an unsuccessful edit.</summary>
     public T Value
     {

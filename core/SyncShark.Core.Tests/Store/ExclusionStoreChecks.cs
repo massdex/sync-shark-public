@@ -42,14 +42,16 @@ internal static class ExclusionStoreChecks
             await db.Pairs.AddAsync(new("done", "Pair B", root, "", "dropbox", "account", new([], []), null, null), default);
             await db.Pairs.AddAsync(new("fresh", "Pair C", root, "", "dropbox", "account", new([], []), null, null), default);
             await Synced(db, "old", "Docs", true); await Synced(db, "old", "Docs/a.txt", false); await Synced(db, "old", "keep.txt", false);
-            Raw(db, "ALTER TABLE pair ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)); ALTER TABLE pair ADD COLUMN first_sync_policy TEXT NOT NULL DEFAULT 'NewestWins'; ALTER TABLE pair ADD COLUMN first_sync_done INTEGER NOT NULL DEFAULT 0 CHECK (first_sync_done IN (0, 1));" +
+            Raw(db, SettingsFileChecks.Version4("Pair A", root, "") + "ALTER TABLE pair ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)); ALTER TABLE pair ADD COLUMN first_sync_policy TEXT NOT NULL DEFAULT 'NewestWins'; ALTER TABLE pair ADD COLUMN first_sync_done INTEGER NOT NULL DEFAULT 0 CHECK (first_sync_done IN (0, 1));" +
                 "UPDATE pair SET first_sync_policy='LocalWins', first_sync_done=0, rules_json='{\"exclusions\":[{\"side\":0,\"path\":\"Docs\"},{\"side\":1,\"path\":\"docs\"},{\"side\":1,\"path\":\"Other\"}],\"ignores\":[]}' WHERE id='old';" +
                 "UPDATE pair SET first_sync_done=1, enabled=0, rules_json='{\"exclusions\":[],\"ignores\":[],\"resumeAt\":\"2030-01-01T00:00:00+00:00\"}' WHERE id='done'; PRAGMA user_version=2;");
         }
+        // Version 2 had no settings file; discard the version 5 fixture definition before reopening.
+        System.IO.File.Delete(Path.Combine(root, ResourceNames.SettingsFile));
         await using (var db = await Db.OpenAsync(path, default))
         {
             using var c = db.Connect();
-            Check.Require((long)c.Scalar(SqlKey.Version)! == 4, "Upgrade did not reach version 4");
+            Check.Require((long)c.Scalar(SqlKey.Version)! == 5, "Upgrade did not reach version 5");
             using (var cmd = c.Connection.CreateCommand()) { cmd.CommandText = "SELECT count(*) FROM pragma_table_info('pair') WHERE name='enabled'"; Check.Require((long)cmd.ExecuteScalar()! == 0, "The switched-off column was not dropped"); }
             using (var cmd = c.Connection.CreateCommand()) { cmd.CommandText = "SELECT count(*) FROM pragma_table_info('pair') WHERE name LIKE 'first_sync%'"; Check.Require((long)cmd.ExecuteScalar()! == 0, "First-sync columns were not dropped"); }
             var old = db.Pairs.Find("old")!; var done = db.Pairs.Find("done")!;
@@ -102,13 +104,10 @@ internal static class ExclusionStoreChecks
         notices.Clear(); await foreach (var n in db.Pairs.NoticesAsync("p", default)) notices.Add(n);
         Check.Require(db.Pairs.Find("p")!.Rules.Removals.Count == 0 && notices.Any(n => n is { Path: "D", Error: nameof(TextKey.FailRemovalLeftItems) }), "A refused removal shows its notice on the rule's root");
         // Rename: a rule root renamed on one side keeps its rule at the old path too; a destination record is kept.
-        using (var c = db.Connect())
-        {
-            PairStore.MoveExclusions(c, "p", "N", "M", copy: true);
-            Check.Require(db.Pairs.Find("p")!.Rules.Exclusions.Select(e => e.Path).Order().SequenceEqual(["D", "M", "N"]), "A one-side rename copies the rule");
-            PairStore.MoveExclusions(c, "p", "N", "M");
-            Check.Require(db.Pairs.Find("p")!.Rules.Exclusions.Select(e => e.Path).Order().SequenceEqual(["D", "M"]), "A move onto a recorded path keeps one record");
-        }
+        await db.Write(c => { PairStore.MoveExclusions(c, "p", "N", "M", copy: true); return 0; }, default);
+        Check.Require(db.Pairs.Find("p")!.Rules.Exclusions.Select(e => e.Path).Order().SequenceEqual(["D", "M", "N"]), "A one-side rename copies the rule");
+        await db.Write(c => { PairStore.MoveExclusions(c, "p", "N", "M"); return 0; }, default);
+        Check.Require(db.Pairs.Find("p")!.Rules.Exclusions.Select(e => e.Path).Order().SequenceEqual(["D", "M"]), "A move onto a recorded path keeps one record");
         Check.Require(db.Pairs.Counts("p", PathNames.Key("a"), Side.Local) == (1, 3), "Save box counts come from one range aggregate of records");
     }
 

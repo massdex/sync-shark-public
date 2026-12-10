@@ -29,6 +29,20 @@ internal static class TimedPauseChecks
         await f.Host.Pause(null, false, default);
         Check.Require(f.Host.Progress(b.Id) != null, "Resume All left an individually paused pair stopped");
 
+        await f.Host.Pause(f.Host.Store!.Pairs.Find(a.Id), true, default, due);
+        await f.Host.Pause(f.Host.Store.Pairs.Find(b.Id), true, default);
+        var blocked = Directory.CreateDirectory(Path.Combine(f.Folder.FullName, ResourceNames.SettingsFile + ".new"));
+        await f.Host.Pause(null, false, default);
+        Check.Require((await f.Host.List(default)).All(p => !p.Rules.Paused && p.Rules.ResumeAt == null && f.Host.Progress(p.Id) != null),
+            "Failed settings replacement stranded a mixed Resume All pair");
+        using var persisted = new FileSystemWatcher(f.Folder.FullName) { EnableRaisingEvents = true };
+        var replaced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        persisted.Renamed += (_, e) => { if (e.Name == ResourceNames.SettingsFile) replaced.TrySetResult(); };
+        blocked.Delete();
+        await replaced.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await f.Restart();
+        Check.Require(f.Host.Progress(a.Id) != null && f.Host.Progress(b.Id) != null, "Resume All did not survive the retry");
+
         async Task WaitForResume() {
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             while (true) {

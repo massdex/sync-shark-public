@@ -44,7 +44,6 @@ public sealed class ThemeServiceTests(WpfTestApp wpf)
             using var themes = new ThemeService(app,path);
             Assert.Equal(ThemeMode.System, themes.Preference);
             Assert.Equal(StatusIconStyle.Combined, themes.IconStyle);
-            Assert.False(themes.FixWindowsNames);
         } finally { if (original == null) app.Resources.Remove(key); else app.Resources[key] = original; directory.Delete(true); }
     });
 

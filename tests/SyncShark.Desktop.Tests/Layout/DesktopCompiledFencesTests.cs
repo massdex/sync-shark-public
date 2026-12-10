@@ -38,7 +38,7 @@ public sealed class DesktopCompiledFencesTests
         ["Massdex.SyncShark.Desktop.Services.ConfirmRequest"] = [" { "],
         ["Massdex.SyncShark.Desktop.Services.DropboxFolderLink"] = ["?preview="],
         ["Massdex.SyncShark.Desktop.Services.InstanceName"] = [".", ".Activate", ".SingleInstance", "SyncSharkDesktop", "SyncSharkDesktop.", "unknown"],
-        ["Massdex.SyncShark.Desktop.Services.PreferencePaths"] = ["SyncSharkDesktop", "fix-windows-names.txt", "status-icons.txt", "theme.txt"],
+        ["Massdex.SyncShark.Desktop.Services.PreferencePaths"] = ["SyncSharkDesktop", "status-icons.txt", "theme.txt"],
         ["Massdex.SyncShark.Desktop.Services.SingleInstance"] = [".", "null"],
         ["Massdex.SyncShark.Desktop.Services.ThemeService"] = [".new", "AppsUseLightTheme"],
         ["Massdex.SyncShark.Desktop.Services.TrayController"] = ["close", "folder", "sync"],
@@ -70,6 +70,7 @@ public sealed class DesktopCompiledFencesTests
         ["Massdex.SyncShark.Desktop.Views.FolderPairs.PairHeaderConverter"] = ["computer", "dropbox"],
         ["Massdex.SyncShark.Desktop.Views.FolderPairs.PairsView"] = ["duplicate"],
         ["Massdex.SyncShark.Desktop.Views.Home.HomeView"] = ["RoomyActivityRowHeight"],
+        ["SyncShark.Cli.Shared.Api.PauseChoice"] = ["half-hour", "indefinite", "tomorrow"],
         ["SyncShark.Host.Presentation.ActivityFilter"] = ["FileChanges", "SevenDays", "ThirtyDays"],
         ["SyncShark.Host.Presentation.ActivityHistory`1"] = ["FileChanges"],
         ["SyncShark.Host.Presentation.ActivityMatch"] = ["delete", "download", "edit", "folder"],
@@ -81,7 +82,6 @@ public sealed class DesktopCompiledFencesTests
         ["SyncShark.Host.Presentation.HomeActivityCard"] = [" { "],
         ["SyncShark.Host.Presentation.NoticeFilter"] = ["FailNameForbidden", "NoticeShort", "character"],
         ["SyncShark.Host.Presentation.NoticePreview"] = ["unrepresentable"],
-        ["SyncShark.Host.Presentation.PauseChoice"] = ["HalfHour", "Indefinite", "Tomorrow"],
         ["SyncShark.Host.Presentation.PairStateMapper"] = ["DiskFull", "Idle", "check", "pause", "sync"],
         ["SyncShark.Host.Presentation.RenameCheck"] = ["endsWithDot", "endsWithSpace", "reservedName"],
         ["SyncShark.Host.Presentation.RunLine"] = [" { "],
@@ -166,6 +166,7 @@ public sealed class DesktopCompiledFencesTests
         used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.Op>().Select(op => "Effect" + op));
         foreach (var entry in Text.DesktopTextTests.AuditedOperations)
             used.Add((entry[2] is "Failed" ? "Failed" : (string)entry[0]) + (string)entry[1]);
+        used.UnionWith(global::SyncShark.Cli.Shared.Api.PauseChoice.All.Select(choice => choice.TextKey));
         used.UnionWith(Enum.GetNames<global::Massdex.SyncShark.Desktop.Services.StatusIconStyle>());
         used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.RenameOutcome>().Select(outcome => "Rename" + outcome));
         used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.IgnoreRule.KindName>());

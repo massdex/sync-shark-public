@@ -54,7 +54,7 @@ public partial class App : Application
         }
         else
         {
-            var live = new LiveHost { FixWindowsNames = () => _themeService.FixWindowsNames };
+            var live = new LiveHost();
             _shell = new ShellViewModel(live, dispatcher, dialogs, new WpfExternalActions(), live, _themeService);
         }
         _mainWindow = new MainWindow { DataContext = _shell };

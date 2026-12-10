@@ -1,16 +1,16 @@
-namespace SyncShark.Host.Presentation;
+namespace SyncShark.Cli.Shared.Api;
 
-/// <summary>The pause durations every client offers and the resume time each one sends with the pause.</summary>
+/// <summary>The pause durations every client and the CLI offer, by their command words, and the resume time each one sends with the pause.</summary>
 public static class PauseChoice
 {
     /// <summary>Pause for half an hour.</summary>
-    public const string HalfHour = "HalfHour";
+    public const string HalfHour = "half-hour";
 
     /// <summary>Pause until the start of tomorrow.</summary>
-    public const string Tomorrow = "Tomorrow";
+    public const string Tomorrow = "tomorrow";
 
     /// <summary>Pause until the user resumes.</summary>
-    public const string Indefinite = "Indefinite";
+    public const string Indefinite = "indefinite";
 
     /// <summary>Each choice in menu order with the text key of its label.</summary>
     public static IReadOnlyList<(string Choice, string TextKey)> All { get; } =

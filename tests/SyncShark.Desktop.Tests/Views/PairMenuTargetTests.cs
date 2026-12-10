@@ -44,7 +44,7 @@ public sealed partial class ReviewRegressionTests
     [Fact]
     public void Home_and_pair_card_pause_menus_list_the_shared_durations_and_send_the_chosen_one() => wpf.Run(_ =>
     {
-        var choices = global::SyncShark.Host.Presentation.PauseChoice.All;
+        var choices = global::SyncShark.Cli.Shared.Api.PauseChoice.All;
         var a = TestHost.Pair("a", "Pair A", @"C:\A", "/A", "account");
         var b = TestHost.Pair("b", "Pair B", @"C:\B", "/B", "account");
         var host = new PauseRecorder(new ReleasedCommandHost([a, b]));
