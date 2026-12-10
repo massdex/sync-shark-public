@@ -523,6 +523,7 @@ internal static partial class ActorChecks
                     provider.DownloadBytes=null; await Run(Op.Download,leaf);
                     Check.Require(!LocalFacts.IsPointer(LocalStat.Read(Full(leaf))) && File.ReadAllBytes(Full(leaf)).SequenceEqual(original) &&
                         Ticked(leaf) && Info(leaf).Version?.Rev=="first" && Row(leaf).Base?.RemoteRev=="first","Keep did not install and record the decided revision");
+                    Check.Require(effects.Count(line=>line==LogLine.Effect(nameof(Op.Keep),leaf,"",nameof(Side.Local),first.Size))==1,"Changed-revision Keep must report one local effect for the installed revision");
 
                     const string kept="kept"; await Observe(kept,next); await Run(Op.PlaceOnline,kept);
                     async Task<Op> ApplyKeptObservation()
