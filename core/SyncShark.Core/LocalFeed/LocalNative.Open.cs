@@ -5,6 +5,7 @@ namespace SyncShark.Core.LocalFeed;
 
 internal static partial class LocalNative
 {
+    internal const uint ReadData=0x80000000; // winnt.h GENERIC_READ
     internal const uint BackupSemantics=0x02000000; // winbase.h FILE_FLAG_BACKUP_SEMANTICS
     private const uint OpenReparsePoint=0x00200000; // winbase.h FILE_FLAG_OPEN_REPARSE_POINT
     internal const uint NoRecallAndOpenReparsePoint=DriveIdentity.OpenNoRecall | OpenReparsePoint;

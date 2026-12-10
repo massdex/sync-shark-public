@@ -1,3 +1,4 @@
+using SyncShark.Core.Act;
 using System.Runtime.InteropServices;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.DriveMount;
@@ -54,14 +55,14 @@ internal static class DriveChecks
         using var f=new DriveFixture(); var run=f.Root.CreateSubdirectory(ResourceNames.NewId());
         var saves=new List<FailedSaveRow>();
         foreach(var reason in new[]{"lost reply","conflict"}) {
-            var body=SyncShark.Core.Act.DriveImages.NewBody(run.FullName); var file=Path.Combine(body,"failed.json");
-            File.WriteAllBytes(file,[1]); var save=new FailedSaveRow("account","doc",reason,file); saves.Add(save); FailedImage.Keep(save);
+            var body=DriveImages.NewBody(run.FullName); var file=Path.Combine(body,"failed.json");
+            File.WriteAllBytes(file,[1]); var save=new FailedSaveRow("account","doc",reason,file); saves.Add(save); DriveImages.KeepFailedSave(save);
         }
-        var incomplete=SyncShark.Core.Act.DriveImages.NewBody(run.FullName);File.WriteAllBytes(Path.Combine(incomplete,"doc"),[2]);
+        var incomplete=DriveImages.NewBody(run.FullName);File.WriteAllBytes(Path.Combine(incomplete,"doc"),[2]);
         File.WriteAllText(Path.Combine(Directory.GetParent(incomplete)!.FullName,"failed.json"),"{");
-        Check.Require(FailedImage.Read(f.Root.FullName).ToHashSet().SetEquals(saves),"Restart lost distinct retained images or followed incomplete metadata");
+        Check.Require(DriveImages.ReadFailedSaves(f.Root.FullName).ToHashSet().SetEquals(saves),"Restart lost distinct retained images or followed incomplete metadata");
         File.Move(saves[0].LocalPath,Path.Combine(f.Root.FullName,"recovered"));
-        Check.Require(FailedImage.Read(f.Root.FullName).SequenceEqual(saves.Skip(1)),"Removed image still reported");
+        Check.Require(DriveImages.ReadFailedSaves(f.Root.FullName).SequenceEqual(saves.Skip(1)),"Removed image still reported");
     }
     private static void ClosedDestinationConflict() {
         using var f=new DriveFixture(); f.Files["doc"]=("d","fresh",[1]); f.Files["temp"]=("t","source",[2]);

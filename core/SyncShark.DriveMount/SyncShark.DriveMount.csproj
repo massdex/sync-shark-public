@@ -49,8 +49,8 @@
     <Compile Include="../SyncShark.Cli/Shared/Api/LiveItem.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/Api/DriveStateRow.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/Api/DriveSet.cs" LinkBase="Shared" />
-    <Compile Include="../SyncShark.Cli/Shared/Api/FailedImage.cs" LinkBase="Shared" />
-    <Compile Include="../SyncShark.Cli/Shared/Api/FailedSaveRow.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Act/DriveImages.FailedSaves.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/FailedSaveRow.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/PipeFrame.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/PipeName.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/InstallerNames.Images.cs" LinkBase="Shared" />

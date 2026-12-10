@@ -8,7 +8,7 @@ using Microsoft.CodeAnalysis.Operations;
 namespace SyncShark.Core.Tests.Layout;
 
 /// <summary>Checks core project references, module ownership and the frozen store schema.</summary>
-internal static class CoreLayoutChecks
+internal static partial class CoreLayoutChecks
 {
     internal static CheckArguments Arguments { get; } = CheckArguments.Parse(Environment.GetCommandLineArgs()[1..]);
 
@@ -40,6 +40,8 @@ internal static class CoreLayoutChecks
             var imports = new[] { "System", "System.IO", "System.Collections.Generic", "System.Linq", "System.Net.Http", "System.Threading", "System.Threading.Tasks" }.Concat(Includes("Using"));
             var usings = CSharpSyntaxTree.ParseText(string.Join("\n", imports.Select(n => $"global using {n};")));
             var references = libraries.Concat(refs.Where(p => Inside(core, p)).Select(p => MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, AssemblyName(p) + ".dll"))));
+            var external = Path.Combine(AppContext.BaseDirectory,"layout-refs",AssemblyName(project));
+            if (Directory.Exists(external)) references = references.Concat(Directory.GetFiles(external,"*.dll").Select(p => MetadataReference.CreateFromFile(p)));
             var compilation = CSharpCompilation.Create(AssemblyName(project), trees.Append(usings), references,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable));
             var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
@@ -111,7 +113,7 @@ internal static class CoreLayoutChecks
                 if (type.Name == "IRemoteWriter" && module != "Act") yield return "C3 remote write";
                 if (type.Name == "IBaseStore" && module != "Act" && !(module == "Import" && name == "ImportAsync")) yield return "C4 base write";
                 // The host writes only its own database folder, and removes the Desktop's old settings file once it has taken it; the store writes its settings file.
-                if (!mayWrite && FileWrite(model, node, m) && !(module == "Host" && node.Parent?.Parent is InvocationExpressionSyntax callSite &&
+                if (!mayWrite && FileWrite(model, node, m) && !DriveWrite(module,file,m) && !(module == "Host" && node.Parent?.Parent is InvocationExpressionSyntax callSite &&
                     (file, callSite.ToString()) is ("Host.cs", "Directory.CreateDirectory(Path.GetDirectoryName(database)!)") or ("Host.Names.cs", "File.Delete(file)"))) yield return $"C3 file write {m}";
             }
             if (module is "LocalFeed" or "RemoteFeed" or "Repair" && member && (target is "Decide" or "Act" || type.Name is "IBaseStore" or "IRemoteWriter" or "IPairStore" || type.Name == "IObservedStore" && !Observed(module, name))) yield return $"C5 observer -> {name}";
@@ -134,7 +136,7 @@ internal static class CoreLayoutChecks
 
     private static bool Allowed(string from, string to, string type, string name, bool member, string file, SyntaxNode? site = null)
     {
-        if (to == "Contracts") return true;
+        if (to == "Contracts" || DriveEdge(from,to,type,name,member,file)) return true;
         if(to=="LocalFeed" && type=="LocalChildren")return (!member || name=="In") && (from=="Act" && file=="SelectedFiles.cs" || from=="Host" && file is "HostApi.Children.cs" or "Host.Folders.cs");
         if(to=="Act" && type=="AccountActions")return (from=="Loop" && file=="PairLoop.cs" && (!member || name==".ctor")) || (from=="Host" && file.StartsWith("HostApi.Files",StringComparison.Ordinal) && (!member || name is "Files" or "Stat" or "Root" or "Delete" or "Preview" or "Download" or "Upload"));
         if (to == "LocalFeed" && type == "ReadOplock")
@@ -251,6 +253,9 @@ internal static class CoreLayoutChecks
             !Allowed("Host", "Store", "IObservedStore", "OnlineOnlyListAsync", true, "Render.cs") || Observed("LocalFeed", "OnlineOnlyListAsync") ||
             Allowed("Host", "LocalFeed", "LocalWalk", "WalkAsync", true, "Render.cs") || !Allowed("Host", "LocalFeed", "LocalStat", "Read", true, "Render.cs") ||
             Allowed("Host", "LocalFeed", "LocalStat", "Write", true, "Render.cs")) faults.Add("Online-only module boundaries");
+        if (DriveEdge("DriveMount","Store","Db","OpenAsync",true,"DriveClient.cs") ||
+            DriveEdge("Shared","Act","SelectedFiles","Export",true,"DriveProgram.cs") ||
+            DriveEdge("Host","Act","DriveImages","KeepFailedSave",true,"Host.DriveNotices.cs")) faults.Add("Drive ownership boundaries");
         foreach (var (rule, module, file, code) in cases)
         {
             var tree = CSharpSyntaxTree.ParseText(code, path: file); var model = compilation.AddSyntaxTrees(tree).GetSemanticModel(tree);

@@ -7,6 +7,8 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Build the mount for layout inspection, never load it or WinFsp into the test runner. -->
+    <ProjectReference Include="../SyncShark.DriveMount/SyncShark.DriveMount.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../SyncShark.Core/SyncShark.Core.csproj" />
     <ProjectReference Include="../SyncShark.Dropbox/SyncShark.Dropbox.csproj" />
     <ProjectReference Include="../SyncShark.Host/SyncShark.Host.csproj" />
@@ -15,4 +17,10 @@
     <Using Include="SyncShark.Core.Contracts" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
   </ItemGroup>
+  <Target Name="CopyMountLayoutReference" AfterTargets="Build">
+    <MSBuild Projects="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly','false'))" Targets="ResolveReferences">
+      <Output TaskParameter="TargetOutputs" ItemName="MountReference" />
+    </MSBuild>
+    <Copy SourceFiles="@(MountReference->WithMetadataValue('NuGetPackageId','winfsp.net'))" DestinationFolder="$(TargetDir)layout-refs/SyncShark.DriveMount" />
+  </Target>
 </Project>

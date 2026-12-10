@@ -138,8 +138,11 @@ if ($OwnershipCheck) {
         try {
             $project='core/SyncShark.DriveMount/SyncShark.DriveMount.csproj'
             $reader=[IO.StreamReader]::new($source.GetEntry($project).Open());try {[xml]$spec=$reader.ReadToEnd()} finally {$reader.Dispose()}
+            $repoPrefix=[IO.Path]::GetFullPath($repository).TrimEnd([IO.Path]::DirectorySeparatorChar)+[IO.Path]::DirectorySeparatorChar
             foreach($input in $spec.SelectNodes('//Compile[@Include] | //EmbeddedResource[@Include]')) {
-                $member=[IO.Path]::GetRelativePath($repository,[IO.Path]::GetFullPath((Join-Path (Join-Path $repository (Split-Path $project)) $input.Include))).Replace([IO.Path]::DirectorySeparatorChar,'/')
+                $full=[IO.Path]::GetFullPath((Join-Path (Join-Path $repository (Split-Path $project)) $input.Include))
+                if(!$full.StartsWith($repoPrefix,[StringComparison]::OrdinalIgnoreCase)){throw "Source outside repository: $full"}
+                $member=$full.Substring($repoPrefix.Length).Replace([IO.Path]::DirectorySeparatorChar,'/')
                 if(!$source.GetEntry($member)){throw "Missing corresponding source: $member"}
             }
         } finally {$source.Dispose()}

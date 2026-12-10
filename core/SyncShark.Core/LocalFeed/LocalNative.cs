@@ -10,7 +10,7 @@ namespace SyncShark.Core.LocalFeed;
 internal static partial class LocalNative
 {
     // Native handles stay open across verification and mutation. OPEN_REPARSE_POINT never follows the leaf.
-    internal const uint ReadData=0x80000000, WriteData=0x40000000; // winnt.h GENERIC_READ, GENERIC_WRITE
+    internal const uint WriteData=0x40000000; // winnt.h GENERIC_WRITE
     internal const uint MarkAccess = (uint)(FileSystemRights.ReadData | FileSystemRights.ChangePermissions);
     internal const uint DeleteAccess=(uint)FileSystemRights.Delete, Traverse=(uint)FileSystemRights.Traverse,
         ReadAttributes=(uint)FileSystemRights.ReadAttributes, WriteAttributes=(uint)FileSystemRights.WriteAttributes;

@@ -1,3 +1,4 @@
+using SyncShark.Core.Act;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.CompilerServices;
@@ -66,7 +67,7 @@ internal sealed class DriveClient(DriveAdmission expected)
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
     private MountedVolume OpenMount(DrivePreference pref) {
-        var ops=new DriveOperations(expected.Account,Call,Children,()=>SyncShark.Core.Act.DriveImages.NewBody(expected.RunDirectory),FailedImage.Keep);
+        var ops=new DriveOperations(expected.Account,Call,Children,()=>DriveImages.NewBody(expected.RunDirectory),DriveImages.KeepFailedSave);
         bool launching=true;
         DrivePreference Current() {
             if(launching)return pref;

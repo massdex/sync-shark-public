@@ -235,9 +235,10 @@ public sealed class DesktopCompiledFencesTests
         foreach (var type in assembly.GetTypes())
         {
             var source = NamespaceOf(type);
-            foreach (var target in Dependencies(type).Select(NamespaceOf).Distinct(StringComparer.Ordinal))
+            foreach (var dependency in Dependencies(type))
             {
-                if (!IsAllowedDependency(source, target))
+                var target = NamespaceOf(dependency);
+                if (!IsAllowedDependency(source,target) && !IsVerifiedLaunchDependency(type,dependency))
                 {
                     violations.Add(source + " -> " + target + " (" + type.FullName + ")");
                 }
@@ -261,6 +262,9 @@ public sealed class DesktopCompiledFencesTests
         Assert.True(IsAllowedDependency("Massdex.SyncShark.Desktop.ViewModels", "SyncShark.Core.Contracts"));
         Assert.False(IsAllowedDependency("Massdex.SyncShark.Desktop.ViewModels", "SyncShark.Core.Store"));
         Assert.False(IsAllowedDependency("Massdex.SyncShark.Desktop.Host", "SyncShark.Core.Loop"));
+        Assert.True(IsVerifiedLaunchDependency(typeof(global::SyncShark.Cli.Shared.DriveProgram),typeof(global::SyncShark.Core.Act.SelectedFiles)));
+        Assert.False(IsVerifiedLaunchDependency(typeof(PairsViewModel),typeof(global::SyncShark.Core.Act.SelectedFiles)));
+        Assert.False(IsVerifiedLaunchDependency(typeof(global::SyncShark.Cli.Shared.DriveProgram),typeof(global::SyncShark.Core.Act.DriveImages)));
     }
 
     [Fact]
@@ -367,6 +371,12 @@ public sealed class DesktopCompiledFencesTests
 
         return names;
     }
+
+    // The common signed launcher holds the executable and its ancestors through launch. CoreLayoutChecks
+    // also fences the individual OpenFile and DirectoryChain constructor calls in this exact source.
+    private static bool IsVerifiedLaunchDependency(Type source,Type target) =>
+        source==typeof(global::SyncShark.Cli.Shared.DriveProgram) &&
+        (target==typeof(global::SyncShark.Core.Act.SelectedFiles) || target==typeof(global::SyncShark.Core.Act.SelectedFiles.DirectoryChain));
 
     private static bool IsAllowedDependency(string source, string target)
     {
