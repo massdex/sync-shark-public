@@ -340,7 +340,7 @@
     {
       "command": "pairs account",
       "usage": "pairs account --pair <id> --account <id> --path <folder> [--local <folder>] [--differs newest|pc|dropbox] [--one-side keep|respect|match]",
-      "effect": "Change the pair endpoints and start a new first sync with these choices.",
+      "effect": "Change the pair endpoints and start a new first sync with these choices; the move starts with no folder states.",
       "key": "PairsAccount",
       "options": [
         "Local",

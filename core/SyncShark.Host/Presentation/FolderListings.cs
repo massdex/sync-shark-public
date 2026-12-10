@@ -8,6 +8,7 @@ public sealed class FolderListings
 {
     private readonly Dictionary<string,Task<FolderChild[]>> pending=new(PathNames.Comparer);
     private readonly Dictionary<string,HashSet<string>> folders=new(PathNames.Comparer);
+    public static bool SameRules(PairDef? listed, PairDef? current) => current != null && ReferenceEquals(listed?.Rules.Exclusions, current.Rules.Exclusions);
     public async Task<FolderChild[]> Get(string side,string address,Func<Task<FolderChild[]>> fetch) {
         string key=side+":"+address;
         Task<FolderChild[]> read;

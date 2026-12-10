@@ -103,19 +103,21 @@ public sealed class PairsViewModelTests
         Assert.Equal("one", page.Selected!.Definition.Id); Assert.Equal("FileName:pending.txt", page.Draft);
     }
 
-    [Fact]
-    public async Task Account_locks_once_the_first_sync_has_completed_even_after_starting_over()
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task Changing_account_after_first_sync_starts_a_new_first_sync(bool restarted)
     {
-        var other = TestHost.Pair("other","Other",@"C:\other","/other","second");
-        var done = TestHost.Pair("done","Done",@"C:\done","/done","account"); done = done with { Definition = done.Definition with { Rules = done.Definition.Rules with { FirstSynced = true } } }; // started over: its whole-pair first sync is pending again
-        var host = new ReleasedCommandHost([done, other]); var page = Page(host,new RecordingDialogService());
-        page.SelectPair("done"); Assert.False(page.Selected!.Definition.FirstSyncDone);
-        Assert.False(page.AccountEditable); Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get("PairAccountLocked"), page.AccountTip);
-        page.Account = "second"; Assert.Equal("account", page.Account); Assert.True(await page.ResolveDraft());
-        Assert.Equal(ApiResult.Refused, (await host.Call("pair.acceptRoots", new AcceptRoots("done", "first-sync", Account: "second", Remote: "/other"))).Status);
-        Assert.Equal("account", host.Pairs.Single(p => p.Definition.Id == "done").Definition.ConnectionId);
-        await page.Add.ExecuteAsync(); Assert.True(page.AccountEditable);
-        var last = page.Accounts.Ids.Last(); page.Account = last; Assert.Equal(last, page.SelectedRow!.Facts.Definition.ConnectionId);
+        var done = TestHost.Pair("done","Done",@"C:\done","/done","account");
+        var rules = done.Definition.Rules;
+        done = done with { Definition = done.Definition with { Rules = rules with { FirstSynced = true, FirstSyncs = restarted ? rules.FirstSyncs : [] } } };
+        var host = new ReleasedCommandHost([done, TestHost.Pair("other","Other",@"C:\other","/other","second")]);
+        var sent = new RecordingHost(host); var page = Page(sent,new RecordingDialogService());
+        page.SelectPair("done"); Assert.True(page.AccountEditable);
+        page.Account = "second";
+        using (var browser = page.Browser()!) page.ChooseRemote(browser, browser.Roots.Single());
+        await page.Save.ExecuteAsync();
+        var move = Assert.Single(sent.Sent.OfType<AcceptRoots>());
+        Assert.Equal(("done", "first-sync", "second", "/", done.Definition.LocalRoot), (move.Id, move.Choice, move.Account, move.Remote, move.Local));
+        Assert.Equal("second", host.Pairs.Single(p => p.Definition.Id == "done").Definition.ConnectionId);
     }
 
     [Fact]

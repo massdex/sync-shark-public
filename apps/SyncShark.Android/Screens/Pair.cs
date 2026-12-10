@@ -37,6 +37,7 @@ internal sealed partial class Pair(ScreenActivity ui)
         var pair = string.IsNullOrEmpty(id) ? PairDraft.New(null, accounts) : ScreenHost.Value<PairInfo>(await ui.Host.Call("pair.get", new PairId(id)));
         if (!Alive) return;
         saved = pair.Definition;
+        ObserveRules();
         draft = saved with { LocalRoot = state?.GetString("local") ?? saved.LocalRoot, RemoteRoot = state?.GetString("remote") ?? saved.RemoteRoot, ConnectionId = state?.GetString("account") ?? saved.ConnectionId };
         name = state?.GetString("name") ?? saved.Name;
         baseline = PairDraft.IgnoreText(saved.Rules.Ignores); ignores = state?.GetString("ignores") ?? baseline;

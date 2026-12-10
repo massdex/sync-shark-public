@@ -13,22 +13,22 @@ public sealed class FolderNode : ViewModelBase
     private bool expanded;
     private readonly bool explorer;
     private readonly FolderSelection owner;
-    private object? evidenceRules;
-    private bool Appeared => appeared && (!explorer || InPair is {Length:>0}) && page.Selected?.Definition.Rules.Exclusions is {} rules && ReferenceEquals(rules,evidenceRules);
+    private PairDef? listedPair;
+    private bool Appeared => appeared && (!explorer || InPair is {Length:>0}) && FolderListings.SameRules(listedPair,page.Selected?.Definition);
     private bool listedNotSynced, appeared;
     /// <summary>Without a pair, the node lists through the account, or below the absolute PC folder root.</summary>
     public FolderNode(PairsViewModel page,PairDef? pair,string side,string path,string name,bool folder,bool notSynced=false,string? account=null,string? root=null,bool appeared=false,bool explorer=false) {
-        this.explorer=explorer; owner=page.Selection; evidenceRules=pair?.Rules.Exclusions;
+        this.explorer=explorer; owner=page.Selection; listedPair=pair;
         this.page=page;this.pair=pair;this.side=side;this.path=path;Name=name; IsFile=!folder; listedNotSynced=notSynced; this.appeared=appeared;
         Nodes=folder && (pair!=null || account!=null || root!=null) ? [null] : []; // WPF shows an expander before the first listing; a node nothing can list has none.
         Load=Command(async ()=>{
-            ClearError(); var rules=page.Selected?.Definition.Rules.Exclusions;
+            ClearError(); var listed=page.Selected?.Definition;
             var rows=explorer ? await page.Listing(side,path) : pair!=null ? await page.Children(pair.Id,side,path) : account!=null ? await page.AccountChildren(account,path) : await page.Children(null,side,Path.Join(root,path));
             if(explorer && (!page.CurrentTree(owner) || side==SetExclusion.Remote && pair?.ConnectionId!=page.CurrentAccount)) return;
             var kept=Nodes.OfType<FolderNode>().DistinctBy(n=>(n.Name,n.IsFile)).ToDictionary(n=>(n.Name,n.IsFile));
             Nodes=FolderPicker.ListOrder(rows,ExplorerOrder.Names).Select(row=> {
                 var child=kept.GetValueOrDefault((row.Name,!row.IsFolder)) ?? new FolderNode(page,pair,side,explorer ? FolderSelection.Child(side,path,row.Name) : PathNames.Child(path,row.Name),row.Name,row.IsFolder,account:account,root:root,explorer:explorer);
-                child.evidenceRules=rules; return child.Observe(row);
+                child.listedPair=listed; return child.Observe(row);
             }).ToArray(); OnPropertyChanged(nameof(Nodes)); OnPropertyChanged(nameof(Folders));
             if(explorer && Nodes.Any(n=>n?.IsFile==false)) await page.Counterpart(side,path);
         });

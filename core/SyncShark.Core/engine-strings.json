@@ -76,7 +76,6 @@
   "InfoMovedTwice": "{Path} was moved to different places on the two sides; it now exists in both places.",
   "PairUnknown": "There is no pair with id {Pair}.",
   "PairNotSyncing": "Pair {Pair} is not syncing.",
-  "PairAccountLocked": "Pair {Pair} has completed its first sync, so its account cannot change.",
   "LocalRootMissing": "The local folder {Path} does not exist.",
   "DropboxPathInvalid": "The Dropbox folder must start with / (for example /Projects); got {Path}.",
   "AccountMissing": "The Dropbox account {Account} is not connected.",

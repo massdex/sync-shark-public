@@ -53,7 +53,6 @@ public enum TextKey
     InfoMovedTwice,
     PairUnknown,
     PairNotSyncing,
-    PairAccountLocked,
     LocalRootMissing,
     DropboxPathInvalid,
     AccountMissing,

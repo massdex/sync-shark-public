@@ -5,6 +5,14 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs;
 
 public sealed class FolderSelectionTests
 {
+    [Fact]
+    public void Listing_evidence_belongs_to_the_exclusions_at_browse_time() {
+        var pair=TestSupport.TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a").Definition;
+        pair=pair with {Rules=pair.Rules with {Exclusions=[new("Leaf",Kept.Local)]}};
+        Assert.True(FolderListings.SameRules(pair,pair with {Name="Pair B"}));
+        Assert.False(FolderListings.SameRules(pair,pair with {Rules=pair.Rules with {Exclusions=[new("Leaf",Kept.Remote)]}}));
+        Assert.False(FolderListings.SameRules(pair,null));
+    }
     [Theory,InlineData(4),InlineData(240)]
     public async Task Mixed_depth_branches_share_parent_listings_and_do_not_inventory_selected_subtrees(int width) {
         var selection=new FolderSelection(); var cache=new FolderListings(); var calls=new Dictionary<string,int>();

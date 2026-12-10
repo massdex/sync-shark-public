@@ -51,6 +51,8 @@ public sealed class PairActivity : ScreenActivity
         Run(async () => { await editor.Open(state, Intent.GetStringExtra(nameof(PairId.Id)), state == null ? Intent.GetStringExtra(nameof(FolderStateChange.Path)) : null); pending = null; });
     }
 
+    internal override void PairsChanged() { base.PairsChanged(); editor?.ObserveRules(); }
+
     protected override void OnSaveInstanceState(Bundle state) { base.OnSaveInstanceState(state); if (pending != null) state.PutAll(pending); editor.Store(state); }
     internal override void LeaveTask() => editor.Leave();
     internal override bool SelectPeer(int id)

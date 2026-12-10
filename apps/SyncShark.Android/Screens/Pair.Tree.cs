@@ -1,9 +1,4 @@
-using System;
-using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Threading.Tasks;
-using Android.OS;
 using Android.Widget;
 using SyncShark.Android.Storage;
 using SyncShark.Cli.Shared;
@@ -15,6 +10,15 @@ namespace SyncShark.Android.Screens;
 
 internal sealed partial class Pair
 {
+    private PairDef listedPair;
+    internal void ObserveRules() {
+        if (saved == null || Fresh) return;
+        var watched = ui.Pairs.FirstOrDefault(p => p.Definition.Id == saved.Id)?.Definition;
+        // Watch replies reconstruct the rules; only the mapping and rules loaded into this draft can vouch for a listing.
+        var current = watched != null && saved.SameEndpoints(watched) && saved.Rules.Exclusions.SequenceEqual(watched.Rules.Exclusions) ? saved : null;
+        if (ReferenceEquals(listedPair,current)) return;
+        listedPair=current; listings=new(); expanded.Clear();
+    }
     private void ShowExplorer() {
         Explorer(form.Fields,OptionKeys.LocalValue,FolderAccess.SharedRoot,Device);
         if(draft.ConnectionId.Length!=0) Explorer(form.Fields,SetExclusion.Remote,"/",FolderPicker.Location(null));
@@ -31,7 +35,14 @@ internal sealed partial class Pair
             var mark=new ImageView(ui){ContentDescription=ClientText.Get(ClientKey.FolderBroken)};mark.SetImageResource(Resource.Drawable.ic_broken_sync);line.AddView(mark);
         }
         if(rel is {Length:>0}) check.LongClick+=(_,e)=>{e.Handled=true;HistoryMenu.Show(check,()=>((PairActivity)ui).History(saved.Id,rel,true));};
-        check.Click+=(_,_)=>{ if(!projectUnchanged && rel is {Length:>0}) {folders.Toggle(side,rel,appeared,tick); options[rel]=(differs,null,appeared);} else {selection.SetFolder(side,path,tick!=true); DeriveRoots();} Render(); };
+        var listed=listedPair; var snapshot=listings;
+        check.Click+=(_,_)=>{
+            if(!projectUnchanged && rel is {Length:>0}) {
+                var observed=appeared && snapshot==listings && FolderListings.SameRules(listed,saved);
+                folders.Toggle(side,rel,observed,tick); options[rel]=(differs,null,observed);
+            } else {selection.SetFolder(side,path,tick!=true); DeriveRoots();}
+            Render();
+        };
         if(!folder) return;
         var open=expanded.TryGetValue((side,path),out var rows);
         var button=new Button(ui){Text=ui.GetString(open?Resource.String.editor_collapse:Resource.String.editor_expand),ContentDescription=title};line.AddView(button);
