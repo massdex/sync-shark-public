@@ -19,5 +19,9 @@ $capture = if ($DocReports) { @('--no-incremental', "-p:DocReports=$DocReports")
 if ($LASTEXITCODE -or !$DocReports) { exit $LASTEXITCODE }
 # Instrumentation adds tests/ sources. The Android Build target generates Maven bindings before C# compilation.
 $android = Join-Path $PSScriptRoot '../../apps/SyncShark.Android/SyncShark.Android.csproj'
-& dotnet build $android -c Release -r android-x64 --artifacts-path "$DocReports/android-build" -p:RestoreLockedMode=true -p:SyncSharkInstrumented=true "-p:SyncSharkSourceRevision=$SourceRevision" "-p:DocReports=$DocReports/instrumented" --nologo
+$instrumentation = @('--artifacts-path', "$DocReports/android-build", '-p:SyncSharkInstrumented=true', '-p:Configuration=Release')
+# Restore the declared runtime set, not an android-x64 override propagated into each referenced project's lock.
+& dotnet restore $android @instrumentation --locked-mode
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+& dotnet build $android @instrumentation --no-restore -r android-x64 "-p:SyncSharkSourceRevision=$SourceRevision" "-p:DocReports=$DocReports/instrumented" --nologo
 exit $LASTEXITCODE
