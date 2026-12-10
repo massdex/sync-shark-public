@@ -1,0 +1,32 @@
+<resources>
+  <string name="health_title">Health check</string>
+  <string name="health_badge">Health check: action needed</string>
+  <string name="health_problem">Problem</string>
+  <string name="health_warning">Warning</string>
+  <string name="health_ok">OK</string>
+  <string name="health_line">{0}: {1}</string>
+  <string name="health_fix">Fix</string>
+  <string name="health_repair">Restart watchers and rescan</string>
+  <string name="health_copy">Copy report</string>
+  <string name="health_busy">Service unavailable or busy. Try again.</string>
+  <string name="health_restarted">Watchers restarted. Paused pairs and network restrictions are unchanged.</string>
+  <string name="health_account_ok">Dropbox: the latest account check succeeded.</string>
+  <string name="health_account_failed">Dropbox: the last account check could not verify every connection. Check the network and accounts in Settings.</string>
+  <string name="health_account_missing">Dropbox: no account connected.</string>
+  <string name="health_account_unknown">Dropbox: connection not verified. Open Settings to check accounts.</string>
+  <string name="health_notif_ok">Notifications are allowed.</string>
+  <string name="health_notif_off">Notifications are turned off.</string>
+  <string name="health_battery_ok">Battery optimisation is off for Sync Shark.</string>
+  <string name="health_battery_off">Battery optimisation may stop background sync.</string>
+  <string name="health_storage_ok">All files access is allowed.</string>
+  <string name="health_storage_off">All files access is missing.</string>
+  <string name="health_wifi_wait">Waiting for Wi-Fi: mobile data is not allowed for sync.</string>
+  <string name="health_wifi_ok">The Wi-Fi-only rule is not holding sync on mobile data.</string>
+  <string name="health_pairs_unknown">Watcher status is unavailable.</string>
+  <string name="health_paused">paused by user</string>
+  <string name="health_watching">watcher running</string>
+  <string name="health_stopped">watcher not running</string>
+  <string name="health_network_hold">waiting for a permitted network</string>
+  <string name="health_no_sync">not recorded</string>
+  <string name="health_pair">Pair {0}: {1}. Last successful full sync: {2}.</string>
+</resources>

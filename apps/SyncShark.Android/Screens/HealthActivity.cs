@@ -1,0 +1,61 @@
+using System.Collections.Generic;
+using System.Linq;
+using Android.App;
+using Android.Content;
+using Android.OS;
+using Android.Views;
+using SyncShark.Android.Runtime;
+using SystemSettings=Android.Provider.Settings;
+
+namespace SyncShark.Android.Screens;
+
+/// <summary>Displays local health observations and routes each action to the owner of that setting.</summary>
+[Activity(Theme="@style/ShellTheme",Exported=false)]
+public sealed class HealthActivity : ScreenActivity
+{
+    private List<HealthChecks.Row> displayed;
+    protected override void OnCreate(Bundle state)
+    {
+        base.OnCreate(state); Navigation.Visibility=ViewStates.Gone; Back.Enabled=true;
+    }
+    protected override void OnResume() { base.OnResume(); Show(); }
+    internal override void PairsChanged() { base.PairsChanged(); Show(); }
+    internal override void LeaveTask() => Finish();
+    internal override bool SelectPeer(int id) => false;
+    private void Show()
+    {
+        var checks=HealthChecks.Read(this,Intent.GetIntExtra(nameof(Main.AccountHealth),Resource.String.health_account_unknown));
+        if(displayed!=null && displayed.SequenceEqual(checks)) return;
+        displayed=checks;
+        StartPage(GetString(Resource.String.health_title));
+        int gap=Resources.GetDimensionPixelSize(Resource.Dimension.shell_gutter); Page.SetPadding(gap,gap,gap,gap);
+        foreach(var check in checks) {
+            Label(HealthChecks.Report(this,[check]));
+            if(check.Fix!=0) Button(GetString(Resource.String.health_fix),()=>Fix(check.Fix));
+        }
+        Button(GetString(Resource.String.health_repair),Repair);
+        Button(GetString(Resource.String.health_copy),()=>{
+            var clipboard=(ClipboardManager)GetSystemService(ClipboardService);
+            clipboard.PrimaryClip=ClipData.NewPlainText(GetString(Resource.String.health_title),HealthChecks.Report(this,checks));
+        });
+    }
+    private void Fix(int action)
+    {
+        if(action==Resource.String.notification_settings) BatterySetup.FixNotifications(this);
+        else if(action==Resource.String.manual_launch_steps) BatterySetup.ShowGuidance(this);
+        else if(action==Resource.String.health_repair) Repair();
+        else if(action==Resource.String.dropbox_accounts) {
+            SetResult(Result.Ok,new Intent().PutExtra(Main.PeerResult,Resource.Id.tab_settings)); Finish();
+        } else if(action==Resource.String.network_heading) StartActivity(new Intent(SystemSettings.ActionWifiSettings));
+        else StartActivity(new Intent(action==Resource.String.background_setup?SystemSettings.ActionRequestIgnoreBatteryOptimizations:SystemSettings.ActionManageAppAllFilesAccessPermission,
+            global::Android.Net.Uri.FromParts("package",PackageName,null)));
+    }
+    public override void OnRequestPermissionsResult(int code,string[] permissions,global::Android.Content.PM.Permission[] grants)
+    {
+        base.OnRequestPermissionsResult(code,permissions,grants); BatterySetup.PermissionResult(this,code,grants,false); Show();
+    }
+    private void Repair() => Run(async()=>{
+        var restarted=await SyncService.RestartWatchers(); if(IsDestroyed || IsFinishing) return;
+        Snapshot.Refresh(); Message(GetString(restarted?Resource.String.health_restarted:Resource.String.health_busy));
+    });
+}
