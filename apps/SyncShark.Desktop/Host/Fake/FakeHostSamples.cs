@@ -1,8 +1,6 @@
-using FirstRunPolicy = SyncShark.Core.Contracts.FirstRunPolicy;
 using SyncShark.Cli.Shared;
-using Op = SyncShark.Core.Contracts.Op;
-using Side = SyncShark.Core.Contracts.Side;
-using Massdex.SyncShark.Desktop.Host.Contracts;
+using SyncShark.Core.Contracts;
+using SyncShark.Dropbox;
 
 namespace Massdex.SyncShark.Desktop.Host.Fake;
 
@@ -19,128 +17,109 @@ internal static class FakeHostSamples
 
     internal static FakeHostSample Create()
     {
-        var pairs = new List<FakePairState>();
-        var runs = new Dictionary<string, FakeRunState>(StringComparer.Ordinal);
+        var bothChanged = FakeStrings.Get("SampleBothChanged");
+        var folderChanged = FakeStrings.Get("SampleFolderChanged");
+        return new(
+        [
+            (Pair("pair-design", FakeStrings.Get("SampleDesignName"), "acct-work", FakeStrings.Get("SampleDesignLocal"), FakeStrings.Get("SampleDesignRemote"),
+                    [new("Scratch"), new("References")],
+                    [new(IgnoreRuleKind.FileExtension, ".tmp"), new(IgnoreRuleKind.FolderName, "node_modules")], problem: bothChanged),
+                FakeStrings.Get("SampleWorkAccount"),
+                [Notice(FakeStrings.Get("SampleDesignBrief"), bothChanged, FakeStrings.Get("SampleReviewVersions")), Refusal()]),
+            (Pair("pair-archive", FakeStrings.Get("SampleArchiveName"), "acct-work", FakeStrings.Get("SampleArchiveLocal"),
+                    FakeStrings.Get("SampleArchiveRemote"), [], [new(IgnoreRuleKind.FileName, "Thumbs.db")]),
+                FakeStrings.Get("SampleWorkAccount"), []),
+            (Pair("pair-team", FakeStrings.Get("SampleTeamName"), "acct-work", FakeStrings.Get("SampleTeamLocal"), FakeStrings.Get("SampleTeamRemote"),
+                    [new("Shared")], [new(IgnoreRuleKind.FileNamePrefix, "~$")], problem: folderChanged),
+                FakeStrings.Get("SampleWorkAccount"),
+                [Notice(FakeStrings.Get("SampleTeamNotes"), folderChanged, FakeStrings.Get("SampleNoticesFix")),
+                    Notice(FakeStrings.Get("SampleTeamPlan"), bothChanged, FakeStrings.Get("SampleNoticesFix")), Refusal()]),
+            (Pair("pair-photos", "Photos", "acct-personal", @"C:\Sample\Photos", "/Photos",
+                    [new("Screenshots")], [], paused: true),
+                FakeStrings.Get("SamplePersonalAccount"), []),
+        ],
+        [CreateDesignAutoSync(), CreateDesignRepair(), CreateArchiveAutoSync(), CreateTeamAutoSync(), CreateTeamRepair(), CreatePhotosRepair()]);
+    }
 
-        var design = new FakePairState(
-            "pair-design", "Design assets", "acct-work", "Work account", @"C:\Sample\Studio\Design assets",
-            "/Design assets", FirstRunPolicy.NewestWins, SyncState.Watching);
-        design.StoredExclusions.Add(new("ex-design-scratch", ExclusionSide.ThisPc,
-            @"C:\Sample\Studio\Design assets\Scratch", ExclusionKind.Keep));
-        design.StoredExclusions.Add(new("ex-design-refs", ExclusionSide.Dropbox,
-            "/Design assets/References", ExclusionKind.Keep));
-        design.IgnoreRules.Add(new(IgnoreRuleKind.FileExtension, ".tmp"));
-        design.IgnoreRules.Add(new(IgnoreRuleKind.FolderName, "node_modules"));
-        design.Notices.Add(new PairNotice("Design brief.pdf", FakeStrings.Get("SampleBothChanged"), FakeStrings.Get("SampleReviewVersions")));
-        AddRun(design, runs, CreateDesignAutoSync());
-        AddRun(design, runs, CreateDesignRepair());
-        pairs.Add(design);
+    private static PairInfo Pair(string id, string name, string account, string local, string remote,
+        Exclusion[] exclusions, IgnoreRule[] ignores, bool paused = false, string? problem = null)
+    {
+        var definition = new PairDef(id, name, local, remote, DropboxProtocol.ProviderId, account,
+            new(exclusions, ignores, Paused: paused, FirstSyncs: [new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes)]),
+            null, problem);
+        return new(definition, !paused, null, 0, null, HistoryReadable: true, ProblemText: problem);
+    }
 
-        var archive = new FakePairState(
-            "pair-archive", "Design assets / Archive", "acct-work", "Work account",
-            @"C:\Sample\Studio\Design assets\Archive", "/Design assets/Archive",
-            FirstRunPolicy.NewestWins, SyncState.Watching);
-        archive.IgnoreRules.Add(new(IgnoreRuleKind.FileName, "Thumbs.db"));
-        AddRun(archive, runs, CreateArchiveAutoSync());
-        pairs.Add(archive);
+    private static ItemInfo Notice(string path, string reason, string fix) =>
+        new(path, Text: reason + Environment.NewLine + fix, Actions: [NoticeOffer.Retry, NoticeOffer.Ignore]);
 
-        var team = new FakePairState(
-            "pair-team", "Team documents", "acct-work", "Work account", @"C:\Sample\Team documents",
-            "/Team documents", FirstRunPolicy.NewestWins, SyncState.NeedsAttention);
-        team.StoredExclusions.Add(new("ex-team-old", ExclusionSide.ThisPc,
-            @"C:\Sample\Team documents\Old drafts", ExclusionKind.Removing));
-        team.StoredExclusions.Add(new("ex-team-shared", ExclusionSide.Dropbox,
-            "/Team documents/Shared", ExclusionKind.Keep));
-        team.IgnoreRules.Add(new(IgnoreRuleKind.FileNamePrefix, "~$"));
-        team.Notices.Add(new PairNotice(
-            "Team documents / notes",
-            FakeStrings.Get("SampleFolderChanged"), FakeStrings.Get("SampleNoticesFix")));
-        team.Notices.Add(new PairNotice(
-            "Team documents / plan.txt",
-            FakeStrings.Get("SampleBothChanged"), FakeStrings.Get("SampleNoticesFix")));
-        AddRun(team, runs, CreateTeamAutoSync());
-        AddRun(team, runs, CreateTeamRepair());
-        pairs.Add(team);
-
-        var photos = new FakePairState(
-            "pair-photos", "Photos", "acct-personal", "Personal account", @"C:\Sample\Photos", "/Photos",
-            FirstRunPolicy.NewestWins, SyncState.Paused);
-        photos.Paused = true;
-        photos.StoredExclusions.Add(new("ex-photos-screens", ExclusionSide.ThisPc,
-            @"C:\Sample\Photos\Screenshots", ExclusionKind.Keep));
-        photos.StoredExclusions.Add(new("ex-photos-originals", ExclusionSide.Dropbox,
-            "/Photos/Originals", ExclusionKind.Removing));
-        AddRun(photos, runs, CreatePhotosRepair());
-        pairs.Add(photos);
-
-        return new FakeHostSample(pairs, runs);
+    // A refused deletion whose version can be deleted, shown beside each pair's other notices.
+    private static ItemInfo Refusal()
+    {
+        var path = FakeStrings.Get("SampleRefusalPath");
+        return new(path, Text: FakeStrings.Get("RecycleUnavailable").Replace("{Path}", path),
+            Actions: [NoticeOffer.Retry, NoticeOffer.Ignore, NoticeOffer.DeleteRefusedVersion], Version: Guid.NewGuid().ToString("N"));
     }
 
     private static FakeRunState CreateDesignAutoSync()
     {
-        var run = new FakeRunState("run-design-autosync", "pair-design", RunKind.AutoSync, At(27, 9, 0));
+        var run = new FakeRunState("run-design-autosync", "pair-design", RunHistory.AutoSync, LogLine.Automatic, At(27, 9, 0));
         run.Append(Listing(LogLine.InProgressOutcome));
-        run.Append(Effect(Op.Upload, "Design brief.pdf", Side.Remote));
-        run.Append(Effect(Op.Download, "Brand guide.pdf", Side.Local));
+        run.Append(Effect(Op.Upload, FakeStrings.Get("SampleDesignBrief"), Side.Remote));
+        run.Append(Effect(Op.Download, FakeStrings.Get("SampleBrandGuide"), Side.Local));
         run.Append(Effect(Op.DeleteLocal, "Draft.txt", Side.Local));
         run.Append(Effect(Op.MoveRemote, "Final/layout.svg", Side.Remote, "Draft/layout.svg"));
         run.Append(Listing(LogLine.EndedOutcome));
-        run.End(RunOutcome.Completed, At(27, 9, 5));
+        run.End(RunHistory.Completed, At(27, 9, 5));
         return run;
     }
 
     private static FakeRunState CreateDesignRepair()
     {
-        var run = new FakeRunState("run-design-repair", "pair-design", RunKind.RepairRequested,
+        var run = new FakeRunState("run-design-repair", "pair-design", RunHistory.Repair, LogLine.Requested,
             At(27, 8, 40));
         run.Append(RepairStart);
         run.Append(RepairEnd);
-        run.End(RunOutcome.Completed, At(27, 8, 55));
+        run.End(RunHistory.Completed, At(27, 8, 55));
         return run;
     }
 
     private static FakeRunState CreateArchiveAutoSync()
     {
-        var run = new FakeRunState("run-archive-autosync", "pair-archive", RunKind.AutoSync,
+        var run = new FakeRunState("run-archive-autosync", "pair-archive", RunHistory.AutoSync, LogLine.Automatic,
             At(27, 8, 20));
-        run.Append(Effect(Op.Download, "Design brief.pdf", Side.Local));
-        run.End(RunOutcome.Completed, At(27, 8, 30));
+        run.Append(Effect(Op.Download, FakeStrings.Get("SampleDesignBrief"), Side.Local));
+        run.End(RunHistory.Completed, At(27, 8, 30));
         return run;
     }
 
     private static FakeRunState CreateTeamAutoSync()
     {
-        var run = new FakeRunState("run-team-autosync", "pair-team", RunKind.AutoSync, At(27, 8, 0));
-        run.Append(new RunEvent(RunEventKind.Wait, global::SyncShark.Dropbox.DropboxProtocol.ListFolder, "", "Too many requests", "Transient"));
-        run.End(RunOutcome.Failed, At(27, 8, 2));
+        var run = new FakeRunState("run-team-autosync", "pair-team", RunHistory.AutoSync, LogLine.Automatic, At(27, 8, 0));
+        run.Append(new RunEvent(RunEventKind.Wait, DropboxProtocol.ListFolder, "", FakeStrings.Get("SampleRateLimited"), "Transient"));
+        run.End(RunHistory.Failure, At(27, 8, 2));
         return run;
     }
 
     private static FakeRunState CreateTeamRepair()
     {
-        var run = new FakeRunState("run-team-repair", "pair-team", RunKind.RepairRequested,
+        var run = new FakeRunState("run-team-repair", "pair-team", RunHistory.Repair, LogLine.Requested,
             At(26, 17, 30));
         run.Append(RepairStart);
         run.Append(new RunEvent(RunEventKind.Stage, nameof(TextKey.StageRepair), "", "", nameof(RunEventKind.Failed)));
-        run.End(RunOutcome.Failed, At(26, 17, 40));
+        run.End(RunHistory.Failure, At(26, 17, 40));
         return run;
     }
 
     private static FakeRunState CreatePhotosRepair()
     {
-        var run = new FakeRunState("run-photos-repair", "pair-photos", RunKind.RepairAutomatic,
+        var run = new FakeRunState("run-photos-repair", "pair-photos", RunHistory.Repair, LogLine.Automatic,
             At(26, 12, 0));
         run.Append(RepairStart);
-        run.Append(Effect(Op.Download, "Sample album.zip", Side.Local));
+        run.Append(Effect(Op.Download, FakeStrings.Get("SampleAlbum"), Side.Local));
         run.Append(RepairEnd);
-        run.End(RunOutcome.Completed, At(26, 12, 6));
+        run.End(RunHistory.Completed, At(26, 12, 6));
         return run;
-    }
-
-    private static void AddRun(FakePairState pair, Dictionary<string, FakeRunState> runs, FakeRunState run)
-    {
-        runs[run.RunId] = run;
-        pair.RunIds.Add(run.RunId);
     }
 
     private static DateTimeOffset At(int day, int hour, int minute)

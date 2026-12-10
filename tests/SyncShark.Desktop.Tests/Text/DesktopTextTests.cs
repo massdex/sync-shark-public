@@ -2,7 +2,7 @@ using Massdex.SyncShark.Desktop.Text;
 
 namespace Massdex.SyncShark.Desktop.Tests.Text;
 
-/// <summary>R16: all user-visible wording is served by the one Desktop text module.</summary>
+/// <summary>All user-visible wording is served by the one Desktop text module.</summary>
 public sealed class DesktopTextTests
 {
     [Fact]
@@ -41,7 +41,7 @@ public sealed class DesktopTextTests
     [Theory]
     [MemberData(nameof(AuditedOperations))]
     public void Activity_describes_only_the_recorded_operation(string kind, string what, string outcome, string expected) =>
-        Assert.Equal(expected, DesktopText.ActionText(new(Enum.Parse<global::SyncShark.Cli.Shared.RunEventKind>(kind), what, "", "", outcome)));
+        Assert.Equal(expected, RunEventText.ActionText(new(Enum.Parse<global::SyncShark.Cli.Shared.RunEventKind>(kind), what, "", "", outcome), DesktopText.Device, DesktopText.Bin));
 
     [Fact]
     public void An_unknown_key_is_returned_honestly()

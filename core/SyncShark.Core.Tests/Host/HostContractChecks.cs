@@ -21,6 +21,7 @@ internal static class HostContractChecks
         public Commands Commands { get; set; } = new();
         public bool Stopping { get; private set; }
         public int Providers { get; private set; }
+        public string? DesktopFixNames { get; set; }
         public string PathToStore => Path.Combine(Folder.FullName, ResourceNames.DatabaseFile);
         public Fixture(Func<FakeDropbox, IRemoteReader>? reader = null, FakeDropbox? cloud = null, ILocalFiles? local = null) {
             Cloud = cloud ?? new(TimeProvider.System);
@@ -29,13 +30,14 @@ internal static class HostContractChecks
             Host = createHost();
         }
         public async Task Restart() { await Host.StopAsync(default); Host = createHost(); await Start(); }
+        public string LogFolder => Path.Combine(Folder.FullName, ResourceNames.LogsFolder);
         public async Task Start()
         {
             Db? db = null;
             string? refusal = null;
             try { if (File.Exists(PathToStore)) db = await Db.OpenAsync(PathToStore, default); }
             catch (InvalidDataException e) { refusal = e.Message; }
-            Host.Attach(db, refusal, PathToStore, Path.Combine(Folder.FullName, ResourceNames.LogsFolder), () => Stopping = true);
+            Host.Attach(db, refusal, PathToStore, LogFolder, () => Stopping = true, DesktopFixNames);
             if (refusal == null) await Host.StartAsync(default);
         }
         public async Task<string> Call(int expected, params string[] args)
@@ -124,6 +126,21 @@ internal static class HostContractChecks
         var created = await f.Commands.Add(f.Host, new AddPair("Ignored", pc, "/Ignored", "account", null, null, [rule]), default);
         Check.Require(created.Rules.Ignores.SequenceEqual([rule]), "A new pair started without its ignore rules");
     }
+    /// <summary>A refusal reaches a client as a display-safe text key: the host's own (an unnamed pair) or a generic one for an unexpected exception,
+    /// whose text stays in the diagnostic Reason only. A result without one keeps its old wire shape.</summary>
+    public static async Task DisplaySafeRefusals()
+    {
+        await using var f = new Fixture(); await f.Start();
+        var api = new HostApi(f.Host,f.Commands); var pc = f.Folder.CreateSubdirectory("Unnamed"); f.Cloud.User.CreateFolder("/Unnamed");
+        var unnamed = await api.Call("pair.add",new AddPair(" ",pc.FullName,"/Unnamed","account"));
+        Check.Require(unnamed is { Status: ApiResult.Invalid, Refusal: TextKey.PairNameRequired } && unnamed.ShownReason() == Text.Get(TextKey.PairNameRequired)
+            && (f.Host.Store == null || (await f.Host.Store.Pairs.ListAsync(default)).Count == 0), "An unnamed pair was not refused with its text key");
+        // The fake Dropbox throws a plain DirectoryNotFoundException for a missing folder: no refusal of the host's own; its tag stays in Reason.
+        var failed = await api.Call("pair.add",new AddPair("Named",pc.FullName,"/Nowhere","account"));
+        Check.Require(failed is { Status: ApiResult.Failed, Refusal: TextKey.RequestFailed, Reason: not null }
+            && failed.ShownReason() == Text.Get(TextKey.RequestFailed), "An unexpected exception did not reply the generic text key");
+        Check.Require(!JsonSerializer.Serialize(new ApiResult(ApiResult.Ok),ApiWire.Json).Contains("refusal"), "A result without a refusal changed its wire shape");
+    }
     public static async Task Run()
     {
         await using (var fresh = new Fixture()) {
@@ -176,6 +193,21 @@ internal static class HostContractChecks
             Check.Require(Directory.Exists(pair.LocalRoot) && (await fresh.Host.Store!.Pairs.ListAsync(default)).Count == 0, "Removal affected user files or retained the pair");
             await fresh.Call(0, "host", "stop"); Check.Require(fresh.Stopping, "Stop did not cancel intake");
         }
+        await using (var held = new Fixture()) {
+            await held.Host.SetRunnersHeldAsync(true,default); await held.Start();
+            var commands=new Commands(held.Folder.FullName,held.Commands.Api,new(_ => null, (_,_) => { }, _ => { }));
+            var account = SyncShark.Dropbox.Connections.CreateConnectionId("fixture-account");
+            var root = commands.ProductRoot;
+            commands.Connections.SetConnected(commands.ProductRoot,ref root,account,true);
+            Check.Require((await new HostApi(held.Host,commands).Call("account.disconnect",new AccountId(account))).IsOk() &&
+                !commands.Connections.Read(commands.ProductRoot).Contains(account), "Held host did not disconnect the account");
+            var active=await held.Add("Active"); var paused=await held.AddPaused("Paused");
+            Check.Require(held.Host.CurrentLog(active.Id)==null && !active.Rules.Paused, "Policy hold started or paused the new pair");
+            await held.Host.SetRunnersHeldAsync(false,default);
+            Check.Require(held.Host.CurrentLog(active.Id)!=null && held.Host.CurrentLog(paused.Id)==null, "Release did not preserve user pause");
+            await held.Host.SetRunnersHeldAsync(true,default);
+            Check.Require(held.Host.CurrentLog(active.Id)==null && !held.Host.Store!.Pairs.Find(active.Id)!.Rules.Paused, "Holding a running pair changed its pause setting");
+        }
         await using var refused = new Fixture();
         using (var source = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = refused.PathToStore, Pooling = false }.ToString())) {
             source.Open(); using var command = source.CreateCommand();
@@ -185,6 +217,6 @@ internal static class HostContractChecks
         var status = await refused.Call(0, "status");
         Check.Require(status.Contains(Text.Get(TextKey.UnsupportedStoreVersion, (TextArg.Value, "99"))) && await refused.Call(1, "pairs", "list") == status, "Failed store open must serve only the refusal");
         await refused.Call(0, "host", "stop"); Check.Require(refused.Stopping, "Failed store open must allow stop");
-        await HostContractChecks.AccountChange(); await HostContractChecks.PcFolderWithoutPair(); await HostContractChecks.AddKeepsIgnores();
+        await HostContractChecks.AccountChange(); await HostContractChecks.PcFolderWithoutPair(); await HostContractChecks.AddKeepsIgnores(); await HostContractChecks.DisplaySafeRefusals();
     }
 }

@@ -16,7 +16,9 @@ public partial class PageHeader : UserControl
     internal void ShowSearch(){if(SearchLabel==null)return;FilterPopup.IsOpen=true;SearchField.Focus();}
     public static readonly DependencyProperty SearchCommandProperty=DependencyProperty.Register(nameof(SearchCommand),typeof(System.Windows.Input.ICommand),typeof(PageHeader));
     public System.Windows.Input.ICommand? SearchCommand {get=>(System.Windows.Input.ICommand?)GetValue(SearchCommandProperty);set=>SetValue(SearchCommandProperty,value);}
-    private void SearchKeys(object sender,System.Windows.Input.KeyEventArgs e){if(SearchCommand!=null && e.Key==System.Windows.Input.Key.Escape){FilterPopup.IsOpen=false;Funnel.Focus();e.Handled=true;return;}if(SearchCommand!=null && e.Key==System.Windows.Input.Key.Enter){SearchCommand.Execute(null);FilterPopup.IsOpen=false;Funnel.Focus();e.Handled=true;}}
+    // Escape reaches here from the funnel or from inside the box; an open drop-down list takes its own Escape first.
+    private void FilterKeys(object sender,System.Windows.Input.KeyEventArgs e){if(e.Key!=System.Windows.Input.Key.Escape||!FilterPopup.IsOpen)return;FilterPopup.IsOpen=false;Funnel.Focus();e.Handled=true;}
+    private void SearchKeys(object sender,System.Windows.Input.KeyEventArgs e){if(SearchCommand!=null && e.Key==System.Windows.Input.Key.Enter){SearchCommand.Execute(null);FilterPopup.IsOpen=false;Funnel.Focus();e.Handled=true;}}
     private void OpenFilters(object sender, RoutedEventArgs e) => FilterPopup.IsOpen = true;
     public static readonly DependencyProperty TitleProperty = DependencyProperty.Register(nameof(Title), typeof(string), typeof(PageHeader));
     public string? Title { get => (string?)GetValue(TitleProperty); set => SetValue(TitleProperty, value); }

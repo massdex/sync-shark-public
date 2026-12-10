@@ -1,7 +1,42 @@
+using SyncShark.Cli.Shared;
+
 namespace SyncShark.Host;
 
 public sealed partial class Host
 {
+    private Dictionary<string,(bool Repair,bool Requested)>? heldRunners;
+    /// <summary>Apply the platform's network policy before StartAsync and on later changes, without changing user pause settings.</summary>
+    public async Task SetRunnersHeldAsync(bool held,CancellationToken ct)
+    {
+        await Gate.WaitAsync(ct);
+        try {
+            if (stopped) return;
+            var changed = held != (heldRunners != null);
+            if (held) {
+                heldRunners ??= [];
+                var active = members.Keys;
+                foreach (var id in active) heldRunners.TryAdd(id,default);
+                await Task.WhenAll(active.Select(id => Cancel(id,RunHistory.Paused)));
+            } else if (heldRunners is {} waiting) {
+                foreach (var pair in await List(ct))
+                    if (waiting.TryGetValue(pair.Id, out var launch)) await LaunchNow(pair,CancellationToken.None,launch.Repair,launch.Requested);
+                heldRunners = null;
+            }
+            if (changed) Changed();
+        } finally { Gate.Release(); }
+    }
+    private Task Launch(PairDef pair, CancellationToken ct, bool repair = false, bool requested = false)
+    {
+        if (heldRunners == null) return LaunchNow(pair,ct,repair,requested);
+        var queued = heldRunners.GetValueOrDefault(pair.Id);
+        heldRunners[pair.Id] = (queued.Repair || repair, queued.Requested || requested);
+        return Task.CompletedTask;
+    }
+    internal async Task Restart(string id, CancellationToken ct)
+    {
+        await Cancel(id);
+        if ((await List(ct)).FirstOrDefault(p => p.Id == id) is {} pair) await Launch(pair, ct);
+    }
     private void CancelResume(string id)
     {
         if (pauseWaits.Remove(id, out var wait)) { wait.Cancel(); wait.Dispose(); }
@@ -36,7 +71,7 @@ public sealed partial class Host
             var updated = pair with { Rules = pair.Rules with { Paused = pause, ResumeAt = resumeAt } };
             var priorRun = members.GetValueOrDefault(pair.Id)?.Log.Id;
             ScheduleResume(updated);
-            if (pause) await Cancel(pair.Id, SyncShark.Cli.Shared.RunHistory.Paused); else await Launch(updated, ct, requested:requested);
+            if (pause) await Cancel(pair.Id, RunHistory.Paused); else await Launch(updated, ct, requested:requested);
             ActionStage(pair.Id, pause ? TextKey.StagePaused : TextKey.StageResumed, priorRun);
         }
         if (pause) await Task.WhenAll(changed.Select(Apply));

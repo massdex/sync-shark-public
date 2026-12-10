@@ -1,38 +1,24 @@
-# Requires Windows PowerShell 5.1. Exercises the actual installer claim against a disposable reader.
+# Requires Windows PowerShell 5.1. Exercise both dialog choices without showing UI.
 param([Parameter(Mandatory)][string]$Root)
 $ErrorActionPreference = 'Stop'
 . (Join-Path (Split-Path $PSScriptRoot) 'Installer/setup.ps1') -FunctionsOnly
-Add-Type -TypeDefinition @'
-using System;
-using System.ComponentModel;
-using System.IO;
-using System.Runtime.ExceptionServices;
-public static class OverlappingSetupProbe
-{
-    public static void Check(string path, Action acquire)
-    {
-        using (File.Open(path, FileMode.CreateNew)) { }
-        using (var probe = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-        {
-            bool collided = false;
-            // Release only after the actual exclusive open collides, independent of scheduling speed.
-            EventHandler<FirstChanceExceptionEventArgs> release = delegate(object sender, FirstChanceExceptionEventArgs e) {
-                var error = e.Exception as Win32Exception;
-                if (error != null && error.NativeErrorCode == 32) { collided = true; probe.Dispose(); }
-            };
-            AppDomain.CurrentDomain.FirstChanceException += release;
-            try { acquire(); }
-            finally { AppDomain.CurrentDomain.FirstChanceException -= release; }
-            if (!collided) throw new InvalidOperationException("The probe did not overlap the exclusive open.");
-        }
-    }
-}
-'@
 $path = Join-Path $Root ([guid]::NewGuid().ToString('N'))
-[OverlappingSetupProbe]::Check($path, { $claim = [SetupFileSystem]::OpenSetupClaim($path); $claim.Dispose() })
-$holder = [SetupFileSystem]::OpenSetupClaim($path)
+$holder = [SetupFileSystem]::OpenClaim($path)
 try {
-    try { $other = [SetupFileSystem]::OpenSetupClaim($path); $other.Dispose(); throw 'A competing installer was admitted.' }
+    $script:choices = 0
+    function Confirm-SetupClaimRetry { $script:choices++; return $false }
+    try { $other = Open-SetupInstallClaim $path; $other.Dispose(); throw 'A competing installer was admitted.' }
     catch { if ($_.Exception.GetBaseException().NativeErrorCode -ne 32) { throw } }
+    if ($script:choices -ne 1) { throw 'Cancel did not stop after the first choice.' }
+
+    $script:choices = 0
+    function Confirm-SetupClaimRetry {
+        $script:choices++
+        if ($script:choices -eq 2) { $holder.Dispose() }
+        return $true
+    }
+    $claim = Open-SetupInstallClaim $path
+    $claim.Dispose()
+    if ($script:choices -ne 2) { throw 'Setup did not retry once for each choice.' }
 } finally { $holder.Dispose() }
-'PASS transient probe releases the claim; persistent installer contention is refused.'
+'PASS Cancel preserves the sharing violation; Retry attempts the claim again.'

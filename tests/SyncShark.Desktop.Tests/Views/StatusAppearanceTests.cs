@@ -54,7 +54,7 @@ public sealed partial class ReviewRegressionTests
                 TrayState.Waiting=>new(PairActivityKind.WaitForRetry), _=>new(PairActivityKind.Idle) } };
         var host=new ReleasedCommandHost(state==TrayState.Off?[]:[p]);
         if(state==TrayState.NeedsAttention) host.Items(p.Definition.Id).Add(TestHost.Notice("Example notice",null,null));
-        var vm=new HomeViewModel(host,_=>{},_=>{},_=>{});
+        var vm=new HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{});
         vm.ApplyStatus(new(new(state==TrayState.Unreachable?ApiResult.Unavailable:ApiResult.Ok),new("peer",1,["pair.get"],state==TrayState.Refused?ApiResult.Refused:HostInfo.Ready,null,1),[p],state==TrayState.Updating),state==TrayState.Starting);
         vm.ShowActivity(state!=TrayState.Updating); return vm;
     }

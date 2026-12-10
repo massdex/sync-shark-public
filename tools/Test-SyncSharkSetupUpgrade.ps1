@@ -5,6 +5,7 @@ $repository = Split-Path $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Import-SyncSharkSetupFixture.ps1')
 $script:SetupHost='Sync Shark.exe'
 $script:SetupCli='syncshark.exe'
+$script:SetupStatus='status'; $script:SetupHostStart='host start'; $script:SetupHostAbsent='3'
 $script:SetupUninstall='tools/SyncShark.Uninstall.ps1'
 $script:SetupLayout=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('["Sync Shark.exe","syncshark.exe","content.txt","tools/SyncShark.Uninstall.ps1"]'))
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -116,21 +117,50 @@ Assert ([IO.File]::ReadAllText((Join-Path $preparation 'partial')) -ceq 'incompl
 $retry = Make-Payload '1.2.6'
 Refuses { Invoke-SetupInstall $retry $install -Stop { param($candidate) & (Join-Path $candidate $script:SetupCli) host stop } -Register { throw 'interrupted registration' } } 'Registration interruption was ignored.'
 Assert ([IO.File]::ReadAllText($state) -ceq 'stopped') 'Fixture did not interrupt a stopped upgrade.'
+# The retry's stage is unused; a file added to it after its check is not package content and stays.
+$checkPayload = ${function:Assert-SetupPayload}
+function Assert-SetupPayload($Tree, [string]$Archive) {
+    & $checkPayload $Tree $Archive
+    foreach ($stage in [IO.Directory]::GetDirectories((Join-Path $install '.staging'), '????????????????????????????????')) {
+        $foreign = Join-Path $stage 'foreign.txt'
+        $content = Join-Path $stage 'content.txt'
+        if ([IO.File]::Exists($content) -and [IO.File]::ReadAllText($content) -ceq '1.2.6' -and -not [IO.File]::Exists($foreign)) {
+            [IO.File]::WriteAllText($foreign, 'not package content')
+            # A list rewritten after the check is not trusted, even when it names the added file with its true hash.
+            $hash = (Get-FileHash -LiteralPath $foreign -Algorithm SHA256).Hash
+            $list = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @(@{ Path = 'foreign.txt'; Hash = $hash }) -Compress)))
+            [IO.File]::WriteAllText((Join-Path $stage $script:SetupUninstall), "`$script:PackageMembers = '$list'")
+        }
+    }
+}
 Invoke-SetupInstall $retry $install
+${function:Assert-SetupPayload} = $checkPayload
 Assert ([IO.File]::ReadAllText($state) -ceq '1.2.6' -and -not (Test-Path (Join-Path $install 'setup.restart'))) 'Retry did not consume the restart intent.'
+$foreign = @(Get-ChildItem -LiteralPath (Join-Path $install '.staging') -Recurse -Filter foreign.txt)
+Assert ($foreign.Count -eq 1 -and [IO.File]::ReadAllText($foreign[0].FullName) -ceq 'not package content') 'Retry cleanup removed a file that is not package content.'
+Assert (-not (Test-Path -LiteralPath (Join-Path $foreign[0].DirectoryName 'Sync Shark.exe'))) 'Retry kept the unused stage members.'
 Assert (@(Get-ChildItem -LiteralPath (Join-Path $install '.staging') -Filter '*.retired').Count -eq 1) 'A fully proven predecessor folder was retained.'
 
 # An edit to the uninstaller outside its list does not stop removal of a fully proven predecessor.
 [IO.File]::AppendAllText((Join-Path $install ('app/' + $script:SetupUninstall)), "`n# edited")
 [IO.File]::WriteAllText($state,'stopped')
+# A non-empty file at the restart intent's name is not setup's: it neither restarts the host nor is removed.
+$unowned = Join-Path $install 'setup.restart'
+[IO.File]::WriteAllText($unowned, 'not a restart intent')
 Invoke-SetupInstall (Make-Payload '1.2.7') $install -Stop {}
+Assert ([IO.File]::ReadAllText($state) -ceq 'stopped' -and [IO.File]::ReadAllText($unowned) -ceq 'not a restart intent') 'Setup consumed a restart intent it did not create.'
 Assert (@(Get-ChildItem -LiteralPath (Join-Path $install '.staging') -Filter '*.retired').Count -eq 1) 'A fully proven predecessor folder was retained.'
+
+# With that file in place, setup cannot record a restart, so it leaves a running host running and refuses.
+[IO.File]::WriteAllText($state,'running')
+$upgrade = Make-Payload '1.2.8'
+Refuses { Invoke-SetupInstall $upgrade $install -Stop { param($candidate) & (Join-Path $candidate $script:SetupCli) host stop } } 'Setup stopped a running host without a durable restart intent.'
+Assert ([IO.File]::ReadAllText($state) -ceq 'running' -and [IO.File]::ReadAllText($unowned) -ceq 'not a restart intent') 'Setup stopped the host or used a restart intent it did not create.'
+[IO.File]::Delete($unowned)
 
 # A member that cannot be deleted stays behind; registration and restart still run.
 [IO.File]::SetAttributes((Join-Path $install 'app/content.txt'), [IO.FileAttributes]::ReadOnly)
-[IO.File]::WriteAllText($state,'running')
 $script:registered = $false
-$upgrade = Make-Payload '1.2.8'
 try { Invoke-SetupInstall $upgrade $install -Stop { param($candidate) & (Join-Path $candidate $script:SetupCli) host stop } -Register { $script:registered = $true } } catch { Write-Host "Upgrade failed: $_" }
 Assert ($script:registered -and [IO.File]::ReadAllText($state) -ceq '1.2.8') 'Cleanup failure stopped registration or restart.'
 Assert (@(Get-ChildItem -LiteralPath (Join-Path $install '.staging') -Recurse -Filter content.txt | Where-Object { [IO.File]::ReadAllText($_.FullName) -ceq '1.2.7' }).Count -eq 1) 'An unremovable member was not retained.'

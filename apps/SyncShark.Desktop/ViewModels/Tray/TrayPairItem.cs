@@ -26,13 +26,11 @@ public sealed class TrayPairItem
     /// <summary>The pair name.</summary>
     public string Name => Status.Definition.Name;
 
-    /// <summary>The state word.</summary>
-    public string StateText => TrayStateMapper.StateText(State);
+    /// <summary>The state word, worded for this pair as Home words it.</summary>
+    public string StateText => PairStateMapper.StateText(State, Status);
 
-    /// <summary>The last Repair line, or the honest not-yet answer.</summary>
-    public string LastRepairLine => Status.LastSuccessfulFullEnd is {} finished
-        ? DesktopText.Format("LastRepairFinishedFormat", Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel.LocalTime(finished))
-        : DesktopText.Get(Status.HistoryReadable ? "NoRepairYet" : "NotAvailableYet");
+    /// <summary>The last Repair line, the same line Home shows.</summary>
+    public string LastRepairLine => RunLineText.LastRepair(Status);
 
     /// <summary>The open-notice count.</summary>
     public long? OpenNoticeCount => Status.Notices;

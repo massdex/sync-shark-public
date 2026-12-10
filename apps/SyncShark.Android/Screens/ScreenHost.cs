@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using SyncShark.Android.Runtime;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Contracts;
+using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
 
@@ -33,11 +34,19 @@ internal sealed class ScreenHost(CancellationToken token)
         return await api.Call(method, input, token, progress);
     }
 
+    // ShownReason falls back to diagnostic Reason when the host supplied no display-safe key.
+    internal static string DisplayRefusal(ApiResult result) => result.Refusal.HasValue ? result.ShownReason() : null;
+
+    internal static string Failure(ApiResult result) => DisplayRefusal(result) ?? ClientText.Get(result.Status == ApiResult.Unknown ? ClientKey.ResultUnknown : ClientKey.SyncSharkDidNotComplete);
+
     // Only for callers that require a completed, single-value reply. Choice, Partial and cursors use Request.
     internal async Task<object> Call<T>(string method, T input)
     {
         var result = await Request(method, input);
-        if (!result.IsOk()) throw new InvalidOperationException(result.Reason ?? result.Status);
+        if (!result.IsOk()) {
+            if (DisplayRefusal(result) is {} refusal) throw new WarningException(refusal);
+            throw new InvalidOperationException(result.Reason ?? result.Status);
+        }
         return result.Value;
     }
 

@@ -1,5 +1,5 @@
 """C#-aware masking and class-member parsing for the spec ratchet (stdlib only).
-Adapted from the engineering audit lexer; no external packages.
+No external packages.
 
 mask(src) returns a string of the same length in which comments, preprocessor lines, string and char literal
 text are blanked to spaces (newlines kept), while interpolation holes stay as code. All offsets are preserved.

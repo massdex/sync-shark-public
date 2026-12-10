@@ -29,7 +29,7 @@ public sealed class RecycleBinReader
     }
     public IEnumerable<string> RecoveredVersions(string runRoot) {
         foreach(var (_,payload) in Owned(runRoot)) {
-            if (Directory.Exists(payload)) { foreach(var e in TreeCompare.Local(payload)) if(e.Bytes is {} bytes) yield return VersionLedger.Id(bytes); }
+            if (Directory.Exists(payload)) { foreach(var e in PcUser.Local(payload)) if(e.Bytes is {} bytes) yield return VersionLedger.Id(bytes); }
             else { using var file=File.OpenRead(payload); yield return Convert.ToHexString(SHA256.HashData(file)); }
         }
     }

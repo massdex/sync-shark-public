@@ -20,4 +20,7 @@ public static class DropboxFolderLink
             root.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
         return Home + (encoded.Length == 0 ? string.Empty : "/" + encoded);
     }
+
+    /// <summary>Builds the preview link for one file: its parent folder's link opened on the file name.</summary>
+    public static string File(string parent, string name) => Build(parent) + "?preview=" + Uri.EscapeDataString(name);
 }

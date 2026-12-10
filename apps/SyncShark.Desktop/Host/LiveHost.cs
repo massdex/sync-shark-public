@@ -31,13 +31,14 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
 
     private readonly EngineSettings settings = SettingsParser.Load();
     private int timeout => settings.HostPipeConnectTimeoutMilliseconds;
+    // Polls PairGet for Home's live activity card. The one-second interval has two jobs and no existing host signal
+    // replaces it: while a slow response is pending it clears the stale card, and after each read it paces the next poll
+    // (without it the loop would re-request as fast as the host replies). No measured basis for one second is recorded.
+    private static readonly TimeSpan RefreshCadence = TimeSpan.FromTicks(TimeSpan.TicksPerSecond);
     public IReadOnlyCollection<PairInfo> Pairs { get; private set; } = [];
     public string? UnavailableReason => info?.State==HostInfo.Ready?null:info?.Reason??ApiResult.Unavailable;
     public event EventHandler? HostChanged;
     public event Action? Changed;
-    /// <summary>The app setting the host receives on each connect.</summary>
-    internal Func<bool>? FixWindowsNames { get; init; }
-    private (string Instance,bool Value)? settingsSent;
     public event EventHandler<LiveLinesEventArgs>? LiveLinesReceived { add {} remove {} }
     public void Dispose() => lifetime.Cancel();
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
@@ -82,21 +83,19 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         var input=new PairId(pair,DefinitionOnly:true);
         while(true) {
             ct.ThrowIfCancellationRequested();
-            var interval=Task.Delay(TimeSpan.FromSeconds(1),clock,ct);
+            var interval=Task.Delay(RefreshCadence,clock,ct);
             var read=ApiExchange.Send(pipe,HostMethods.PairGet,input,instance,ct);
             if(await Task.WhenAny(read,interval)==interval && !read.IsCompleted && !ct.IsCancellationRequested) display(null);
             var result=await read; ct.ThrowIfCancellationRequested();
-            if(!result.IsOk() || !display(Value<PairInfo>(result))) return result;
+            if(!result.IsOk() || !display(ApiExchange.Required<PairInfo>(result))) return result;
             await interval;
         }
     }
     internal void RecoverActivity() => HostChanged?.Invoke(this,EventArgs.Empty);
-    internal static T Value<T>(ApiResult result) where T:class => result.IsOk() && result.Value is JsonElement json && json.Deserialize<T>(ReadJson) is {} value ? value : throw new InvalidDataException(result.Reason ?? result.Status);
-    private static readonly JsonSerializerOptions ReadJson = new(ApiWire.Json) { UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip };
     private async Task<List<T>> Pages<T,U>(string method,Func<string?,U> request,CancellationToken ct)
     {
         List<T> items=[]; string? after=null;
-        do { var page=Value<Page<T>>(await Call(method,request(after),ct)); items.AddRange(page.Items); after=page.Next; } while(after!=null);
+        do { var page=ApiExchange.Required<Page<T>>(await Call(method,request(after),ct)); items.AddRange(page.Items); after=page.Next; } while(after!=null);
         return items;
     }
     public async Task<StatusRead> GetStatusAsync(CancellationToken ct)
@@ -110,7 +109,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
             return StatusRead.Installing;
         }
         var answer=await Call(HostMethods.HostGet,new Empty(),ct);
-        info=answer.IsOk() ? Value<HostInfo>(answer) : null;
+        info=answer.IsOk() ? ApiExchange.Required<HostInfo>(answer) : null;
         // A cutover can launch the replacement host after setup releases the lock.
         if (reconnectAttempt is int attempt && (answer.Status is ApiResult.NotRunning or ApiResult.Unavailable || info?.State == HostInfo.Starting))
         {
@@ -123,17 +122,11 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         else reconnectAttempt = null;
         var rows=ReadPairs(info?.State==HostInfo.Ready ? await Pages<PairInfo,PageFrom>(HostMethods.PairList,a=>new(a),ct) : null);
         if(info?.State!=HostInfo.Ready) StopWatch(); else RestartWatch();
-        // The host holds the app settings in memory: each host instance receives the saved value until it has acknowledged that value.
-        ApiResult? refused=null;
-        if(info is {State:HostInfo.Ready} ready && FixWindowsNames?.Invoke() is {} fix && settingsSent!=(ready.Instance,fix)) {
-            var sent=await Call(HostMethods.HostSetSettings,new HostSettings(fix),ct);
-            if(sent.IsOk()) settingsSent=(ready.Instance,fix); else refused=sent;
-        }
         foreach(var p in rows) {
             if (p.CurrentLog is {} log) runTargets[log]=new(p.Definition.Id,log);
             foreach(var span in new[]{p.RunningFull,p.LastEndedFull}.OfType<RepairSpan>()) runTargets[SpanKey(span)]=new(p.Definition.Id,span.Log,span.Start,End:span.End);
         }
-        return new(answer,info,rows,SettingsRefused:refused);
+        return new(answer,info,rows);
     }
     private async Task RefreshAfterSetup(TimeSpan delay, CancellationToken ct)
     {
@@ -158,7 +151,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
                 var r=await Call(HostMethods.HostWatch,new Watch(generation,target?.Pair,target?.Log,published),ct);
                 if(ct.IsCancellationRequested) return;
                 if(!r.IsOk()) { if(r.Status is not (ApiResult.Unsupported or ApiResult.NotReady)) notify=RecoverActivity; return; }
-                var w=Value<Wake>(r);
+                var w=ApiExchange.Required<Wake>(r);
                 if(target!=null && w.Position!=published && w.Available) {
                     try {
                         foreach(var group in readers.GroupBy(d=>d.Position).Where(g=>g.Key!=w.Position)) {
@@ -174,7 +167,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
                             var response=await ReadLines(target with {After=group.Key,End=w.Position},ct,page=>Task.FromResult(Deliver(page)));
                             if(ct.IsCancellationRequested) return;
                             if(response.IsOk()) Deliver((LinePage)response.Value!);
-                            else { if(response.Status==ApiResult.Malformed && (response.Value is JsonElement json ? json.Deserialize<LinePage>(ReadJson) : response.Value as LinePage) is {} partial) Deliver(partial); foreach(var reader in readers) reader.Deliver?.Invoke(new(key!,[],response.Reason??response.Status)); target=null; break; }
+                            else { if(response.Status==ApiResult.Malformed && ApiExchange.Optional<LinePage>(response) is {} partial) Deliver(partial); foreach(var reader in readers) reader.Deliver?.Invoke(new(key!,[],response.ShownReason()??response.Status)); target=null; break; }
                         }
                     } catch(Exception e) when(e is IOException or InvalidDataException or JsonException or TimeoutException) {
                         if(ct.IsCancellationRequested)return;
@@ -202,7 +195,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         while(true) {
             var result=await ApiExchange.Send(pipe,HostMethods.For<RunLines>(),request,instance,token);
             if(!result.IsOk()) return result;
-            var page=Value<LinePage>(result);
+            var page=ApiExchange.Required<LinePage>(result);
             if(page.Next is not {} next) return result with { Value=page };
             if(next<=request.After) return new(ApiResult.Malformed,page);
             if(!await more(page)) throw new OperationCanceledException();

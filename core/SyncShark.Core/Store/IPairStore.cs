@@ -23,9 +23,11 @@ public interface IPairStore
     (long Files, long Bytes) Counts(string pairId, string key, Side side);
     Task FinishRemovalAsync(string pairId, PendingRemoval removal, string? notice, CancellationToken ct);
     IAsyncEnumerable<Notice> NoticesAsync(string? pairId, CancellationToken ct, bool ignored = false, string? after = null, string? reason = null, string? search = null);
-    Task<IReadOnlyDictionary<string, long>> NoticeCountsAsync(string pairId, bool ignored, CancellationToken ct);
+    Task<IReadOnlyDictionary<string, long>> NoticeCountsAsync(string pairId, bool ignored, CancellationToken ct, string? search = null);
     Task<(bool Found, bool Unread)> RetryAsync(string pairId, string path, CancellationToken ct, string? notice = null);
     ItemRow? VisibleNotice(string pairId, string path);
+    /// <summary>Find rows and visible notices on one connection. Lookups read live until Load starts a preview snapshot, batching its keys and reading each further key once.</summary>
+    T Lookup<T>(string pairId, Func<Func<string, ItemRow?>, Func<string, ItemRow?>, Action<IEnumerable<string>>, T> read);
     Task<bool> WithVisibleNoticeAsync(string pairId, string path, Action<PairDef, ItemRow> action, CancellationToken ct);
     Task NameNoticesDueAsync(string pairId, CancellationToken ct);
     Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true, string? notice = null);

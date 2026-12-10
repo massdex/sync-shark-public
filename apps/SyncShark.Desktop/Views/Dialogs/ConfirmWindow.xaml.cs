@@ -12,8 +12,8 @@ public partial class ConfirmWindow : Window
         InitializeComponent();
         DataContext = request;
         var danger = (Style)FindResource("DangerIconButton");
-        if (request.IsDestructive) ConfirmButton.Style = danger;
-        if (request.IsAlternateDestructive) AlternateButton.Style = danger;
+        if (request.IsDestructive) Footer.ConfirmButton.Style = danger;
+        if (request.IsAlternateDestructive) Footer.AlternateButton.Style = danger;
     }
 
     /// <summary>Show the request modally; distinguish its primary and alternate actions from Cancel.</summary>
@@ -24,11 +24,5 @@ public partial class ConfirmWindow : Window
     }
 
     /// <summary>Whether the user selected the alternate action in the confirmation window.</summary>
-    public bool AlternateChosen { get; private set; }
-    private void ChooseAlternate_Click(object sender, RoutedEventArgs e) { AlternateChosen = true; DialogResult = true; }
-
-    private void Confirm_Click(object sender, RoutedEventArgs e)
-    {
-        DialogResult = true;
-    }
+    public bool AlternateChosen => Footer.AlternateChosen;
 }

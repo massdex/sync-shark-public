@@ -108,7 +108,7 @@ internal static class FolderMoveBoundaryCheck
             TreeCompare.Multiset([nameof(Op.MoveLocal), nameof(Op.Download)], effects, "Folder move effects");
             Check.Require((await cloud.ReadOneAsync(path, ct)).Facts == original, "Folder move replaced child identity or revision");
             TreeEntry[] expected = [new("new", null), new("new/child", bytes), new("witness",bytes)];
-            TreeCompare.Equal(expected, TreeCompare.Local(root), "PC after move");
+            TreeCompare.Equal(expected, PcUser.Local(root), "PC after move");
             TreeCompare.Equal(expected, TreeCompare.Remote(cloud, pair.RemoteRoot).Tree, "Dropbox after move");
             File.Move(pc.At("pair/new/child"), pc.At("removed"));
             await volume.ReachedAsync(pair.Id, volume.Head()).WaitAsync(ct); await Settle();

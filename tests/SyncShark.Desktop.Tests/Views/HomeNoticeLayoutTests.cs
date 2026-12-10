@@ -19,7 +19,7 @@ public sealed class HomeNoticeLayoutTests(WpfTestApp wpf)
         for (int i = 0; i < count; i++)
             host.Items("p").Add((new($"Folder/file{i}", Text: $"Reason {i}.", Actions: ["retry", "ignore"]), false));
         HomeViewModel home = null!; HomeView view = null!;
-        wpf.Run(_ => { home = new HomeViewModel(host, _ => {}, _ => {}, _ => {}); home.Reload(); });
+        wpf.Run(_ => { home = new HomeViewModel(host, _ => Task.CompletedTask, _ => {}, _ => {}); home.Reload(); });
         await home.Notices.Load;
         wpf.Run(_ => { view = new HomeView { DataContext = home, Width = 840, Height = 600 }; Layout(view); });
         await home.Notices.Load; // the first layout sets PreviewCapacity, which rereads the notices

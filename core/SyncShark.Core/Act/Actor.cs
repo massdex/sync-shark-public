@@ -5,7 +5,6 @@ using SyncShark.Core.Store;
 #if WINDOWS
 using SyncShark.Core.LocalFeed;
 #endif
-
 namespace SyncShark.Core.Act;
 
 // One action batch holds execution results until store recording; order and cancellation apply to the same steps.
@@ -44,6 +43,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         ItemFailedException item => Status(s,RecordKind.Failed,item.Cause.ToString()),
         _ => Status(s,RecordKind.Failed,LocalErrors.Cause(e,side==Side.Local?TextKey.FailLocalUnreadable:TextKey.FailRemoteUnreadable).ToString()) };
     private System.Collections.Concurrent.ConcurrentQueue<ItemRow>? named;
+    internal void Relist() { log.Line(LogLine.Of("Stage",nameof(Relist),"","",LogLine.EndedOutcome)); relist(); } // Names the restart's start walk as this refresh.
     private async Task Record(List<Recorded> batch,CancellationToken ct)
     {
         if(batch.Count==0) return;
@@ -53,7 +53,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         foreach (var record in batch)
             if (record.Kind == RecordKind.Failed) log.Line(LogLine.Of(nameof(RecordKind.Failed), nameof(Record), record.Read.Path, record.Note ?? "", nameof(RecordKind.Failed)));
         // The move reply names the folder, not the revisions or missing names beneath it.
-        if(batch.Any(r=>r.Kind==RecordKind.Lost || r is {Kind:RecordKind.Synced,Other:not null,Read:{Remote:not null,Base.IsFolder:true}})) relist();
+        if(batch.Any(r=>r.Kind==RecordKind.Lost || r is {Kind:RecordKind.Synced,Other:not null,Read:{Remote:not null,Base.IsFolder:true}})) Relist();
         log.Line(LogLine.Of("Stage","RecordAsync","",Text.Get(TextKey.RecordStageDetail,
             (TextArg.Count, batch.Count.ToString(InvariantCulture)),
             (TextArg.Elapsed, Stopwatch.GetElapsedTime(start).TotalMilliseconds.ToString("F0", InvariantCulture))),LogLine.EndedOutcome));
@@ -113,12 +113,12 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
             {
                 using var create=Show(new(PairActivityKind.CreateFolder,WriteSide:Side.Remote,WritePath:names.Length==1?names[0]:null,ItemCount:names.Length));
                 var replies=await writer.CreateFoldersAsync(names.Select(Remote).ToArray(),ct);
-                if(replies.Count!=names.Length || replies.Any(r=>r.Outcome==Outcome.Lost)) { relist(); ct.ThrowIfCancellationRequested(); }
+                if(replies.Count!=names.Length || replies.Any(r=>r.Outcome==Outcome.Lost)) { Relist(); ct.ThrowIfCancellationRequested(); }
                 for(int i=0;i<names.Length;i++)
                     if(replies.Count==names.Length && (replies[i].Outcome==Outcome.Done || replies[i] is {Outcome:Outcome.Changed,Facts.IsFolder:true})) ensured.Add(PathNames.Key(names[i]));
                     else failed.Add((Side.Remote,PathNames.Key(names[i])));
             }
-            catch(Exception) when(!ct.IsCancellationRequested) { relist(); throw; }
+            catch(Exception) when(!ct.IsCancellationRequested) { Relist(); throw; }
         }
         remote.RemoveAll(s=> {if(!PathNames.Ancestors(s.Row.Path).Any(a=>failed.Contains((Side.Remote,PathNames.Key(a))))) return false;
             results.Add(Status(s,RecordKind.Waiting)); return true;});

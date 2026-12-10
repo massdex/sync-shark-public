@@ -1,6 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text" xmlns:local="clr-namespace:Massdex.SyncShark.Desktop.Presentation">
+                    xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text" xmlns:local="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:p="clr-namespace:SyncShark.Host.Presentation">
     <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
 
     <DataTemplate x:Key="DropboxIconTemplate">
@@ -244,6 +244,8 @@
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
+  <!-- A Notices title-row action on the filtered set; one the host does not offer on every filtered notice is not shown. -->
+  <Style x:Key="NoticeSetAction" TargetType="Button" BasedOn="{StaticResource IconButton}"><Setter Property="CommandParameter" Value="{Binding Choices}"/><Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style>
   <Style x:Key="AvailableNoticeAction" TargetType="local:WorkspaceMenuItem" BasedOn="{StaticResource {x:Type local:WorkspaceMenuItem}}"><Style.Triggers>
     <Trigger Property="Command" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
     <Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
@@ -432,8 +434,22 @@
     <Style x:Key="ActionText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Setter Property="FontSize" Value="13" /><Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}" /><Setter Property="TextWrapping" Value="Wrap" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
     <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="{DynamicResource RaisedSurface}" /><Setter Property="CornerRadius" Value="14" /><Setter Property="Padding" Value="20" /></Style>
     <Style x:Key="DividerLine" TargetType="Border"><Setter Property="Background" Value="{DynamicResource Divider}" /><Setter Property="Height" Value="1" /><Setter Property="Margin" Value="0,10" /></Style>
-    <Style x:Key="SettingRow" TargetType="DockPanel"><Setter Property="Margin" Value="0,16"/></Style>
     <Style x:Key="SettingHint" TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="Margin" Value="0,5,18,0"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
+    <Style TargetType="local:SettingRow"><Setter Property="Focusable" Value="False"/><Setter Property="IsTabStop" Value="False"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="local:SettingRow">
+        <StackPanel><DockPanel Margin="0,16"><ContentPresenter DockPanel.Dock="Right" VerticalAlignment="Center"/>
+          <StackPanel VerticalAlignment="Center"><TextBlock Style="{StaticResource SubTitle}" Text="{TemplateBinding Title}"/><TextBlock x:Name="HintText" Style="{StaticResource SettingHint}" Text="{TemplateBinding Hint}"/>
+            <TextBlock x:Name="ErrorText" Style="{StaticResource ErrorText}" Text="{TemplateBinding Error}" AutomationProperties.LiveSetting="Polite"/></StackPanel></DockPanel>
+          <Border Style="{StaticResource DividerLine}" Margin="0"/></StackPanel>
+        <ControlTemplate.Triggers><Trigger Property="Hint" Value="{x:Null}"><Setter TargetName="HintText" Property="Visibility" Value="Collapsed"/></Trigger>
+          <Trigger Property="Error" Value="{x:Null}"><Setter TargetName="ErrorText" Property="Visibility" Value="Collapsed"/></Trigger><Trigger Property="Error" Value=""><Setter TargetName="ErrorText" Property="Visibility" Value="Collapsed"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter></Style>
+    <!-- A dialog's layout for setting rows: title, then the control, then the hint. -->
+    <Style x:Key="StackedSettingRow" TargetType="local:SettingRow"><Setter Property="Focusable" Value="False"/><Setter Property="IsTabStop" Value="False"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="local:SettingRow">
+        <StackPanel><TextBlock TextWrapping="Wrap" Text="{TemplateBinding Title}"/><ContentPresenter/><TextBlock x:Name="HintText" TextWrapping="Wrap" Style="{StaticResource Caption}" Text="{TemplateBinding Hint}"/></StackPanel>
+        <ControlTemplate.Triggers><Trigger Property="Hint" Value="{x:Null}"><Setter TargetName="HintText" Property="Visibility" Value="Collapsed"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter></Style>
     <Style x:Key="TrayCardStyle" TargetType="Border"><Setter Property="Background" Value="{DynamicResource Surface}" /><Setter Property="BorderBrush" Value="{DynamicResource Border}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="12" /><Setter Property="Padding" Value="18" /></Style>
 <Style x:Key="WorkspaceTab" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="TabItem">
           <Setter Property="Foreground" Value="{DynamicResource MutedInkBrush}"/><Setter Property="Padding" Value="16,11"/>
@@ -542,7 +558,7 @@
 <Style x:Key="FileBands" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}"><Setter Property="ItemContainerStyle"><Setter.Value><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Focusable" Value="False"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></Setter.Value></Setter></Style>
 <Style x:Key="PairCards" TargetType="ListBox" BasedOn="{StaticResource ListRows}"><Setter Property="ItemContainerStyle"><Setter.Value><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Padding" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></Setter.Value></Setter></Style>
 <Style x:Key="RetentionPeriod" TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}"><Setter Property="Visibility" Value="Collapsed"/>
-              <Style.Triggers><DataTrigger Binding="{Binding Period}" Value="Retention"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+              <Style.Triggers><DataTrigger Binding="{Binding Period}" Value="{x:Static p:ActivityFilter.Retention}"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
             </Style>
     <Style x:Key="FormChoice" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
       <Setter Property="HorizontalAlignment" Value="Left"/><Setter Property="MinWidth" Value="168"/>
@@ -551,7 +567,8 @@
     <Style x:Key="DiffersChoice" TargetType="ComboBox" BasedOn="{StaticResource FormChoice}"><Setter Property="ItemsSource" Value="{Binding DiffersOptions}"/><Setter Property="DisplayMemberPath" Value="Text"/><Setter Property="SelectedItem" Value="{Binding Differs}"/></Style>
     <Style x:Key="OneSideChoice" TargetType="ComboBox" BasedOn="{StaticResource FormChoice}"><Setter Property="ItemsSource" Value="{Binding OneSideOptions}"/><Setter Property="DisplayMemberPath" Value="Text"/><Setter Property="SelectedItem" Value="{Binding OneSide}"/></Style>
     <DataTemplate x:Key="FirstSyncChoices" xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text">
-      <StackPanel><TextBlock TextWrapping="Wrap" Text="{t:Text Key=FirstDiffers}"/><ComboBox Style="{StaticResource DiffersChoice}" AutomationProperties.Name="{t:Text Key=FirstDiffers}"/>
-        <TextBlock TextWrapping="Wrap" Text="{t:Text Key=FirstOneSide}"/><ComboBox Style="{StaticResource OneSideChoice}" AutomationProperties.Name="{t:Text Key=FirstOneSide}"/><TextBlock Text="{Binding OneSideEffect}" TextWrapping="Wrap" Style="{StaticResource Caption}"/></StackPanel>
+      <!-- The first-sync choices; the host lays out the rows (the pair Settings tab as settings rows, dialogs with StackedSettingRow). -->
+      <StackPanel><local:SettingRow Title="{t:Text Key=FirstDiffers}"><ComboBox Style="{StaticResource DiffersChoice}" AutomationProperties.Name="{t:Text Key=FirstDiffers}"/></local:SettingRow>
+        <local:SettingRow Title="{t:Text Key=FirstOneSide}" Hint="{Binding OneSideEffect}"><ComboBox Style="{StaticResource OneSideChoice}" AutomationProperties.Name="{t:Text Key=FirstOneSide}"/></local:SettingRow></StackPanel>
     </DataTemplate>
 </ResourceDictionary>

@@ -13,7 +13,8 @@ internal static class ExplorerMenu
         var folder = (File.GetAttributes(path) & FileAttributes.Directory) != 0;
         PairDef? best = null;
         string? relative = null;
-        var depth = -1;
+        const int noMatchingRoot = -1;
+        var depth = noMatchingRoot;
         foreach (var pair in pairs)
         {
             var root = PathNames.NormalizeLocalPath(pair.Definition.LocalRoot);

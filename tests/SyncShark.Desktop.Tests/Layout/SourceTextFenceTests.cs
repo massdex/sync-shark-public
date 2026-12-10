@@ -12,7 +12,7 @@ using System.Xml.Linq;
 namespace Massdex.SyncShark.Desktop.Tests.Layout;
 
 /// <summary>
-/// R16/R21 XAML string-ownership fence: every valid XAML attribute form is parsed with an XML
+/// XAML string-ownership fence: every valid XAML attribute form is parsed with an XML
 /// parser; an explicit formatting-only list is the only allowance. The C# side is checked against
 /// the compiled assembly in DesktopCompiledFencesTests. The source folder is supplied by the build
 /// as assembly metadata, so the check works from any checkout location and a redirected build.</summary>
@@ -30,7 +30,7 @@ public sealed class SourceTextFenceTests
     public void Xaml_attributes_do_not_hardcode_product_words()
     {
         var app = DesktopSource();
-        using var catalog = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(app, "Text", "desktop-strings.json")));
+        using var catalog = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(app, "..", "..", "core", "SyncShark.Host", "Presentation", "desktop-strings.json")));
         var offenders = new List<string>();
         foreach (var file in Directory.EnumerateFiles(app, "*.xaml", SearchOption.AllDirectories))
         {

@@ -6,10 +6,9 @@ using Forms = System.Windows.Forms;
 
 namespace Massdex.SyncShark.Desktop.Services;
 
-/// <summary>Renders the same status mark as Home at Windows notification icon sizes.</summary>
+/// <summary>Renders the same status mark as Home at the Windows notification icon size.</summary>
 public sealed class TrayIconFactory : IDisposable
 {
-    private static readonly int[] IconSizes = [16, 20, 24, 32, 40, 48];
     // Microsoft "Icons" file format: a 6-byte ICONDIR (reserved 0, type 1 = icon, image count), then one 16-byte ICONDIRENTRY
     // per image (width, height, no palette, reserved, one colour plane, 32 bits per pixel, PNG byte count, PNG offset).
     // WPF device-independent pixels are 1/96 inch.
@@ -32,11 +31,12 @@ public sealed class TrayIconFactory : IDisposable
         icons.Clear();
     }
 
+    // One frame at the small-icon size Windows reports for this display, the size the notification area draws.
     private static Icon Create(TrayState state)
     {
         var mark = new System.Windows.Controls.ContentPresenter { Content = state,
             ContentTemplate = (DataTemplate)Application.Current.FindResource("StatusMark") };
-        var frames = IconSizes.Select(size => {
+        var frames = new[] { Forms.SystemInformation.SmallIconSize.Width }.Select(size => {
             var bounds = new System.Windows.Size(size, size);
             mark.Measure(bounds); mark.Arrange(new Rect(bounds)); mark.UpdateLayout();
             var image = new RenderTargetBitmap(size, size, DipsPerInch, DipsPerInch, PixelFormats.Pbgra32);

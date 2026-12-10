@@ -1,4 +1,20 @@
 {
+  "SampleDesignName": "Design assets",
+  "SampleDesignLocal": "C:\\Sample\\Studio\\Design assets",
+  "SampleDesignRemote": "/Design assets",
+  "SampleDesignBrief": "Design brief.pdf",
+  "SampleArchiveName": "Design assets / Archive",
+  "SampleArchiveLocal": "C:\\Sample\\Studio\\Design assets\\Archive",
+  "SampleArchiveRemote": "/Design assets/Archive",
+  "SampleTeamName": "Team documents",
+  "SampleTeamLocal": "C:\\Sample\\Team documents",
+  "SampleTeamRemote": "/Team documents",
+  "SampleTeamNotes": "Team documents / notes",
+  "SampleTeamPlan": "Team documents / plan.txt",
+  "SamplePersonalAccount": "Personal account",
+  "SampleWorkAccount": "Work account",
+  "SampleBrandGuide": "Brand guide.pdf",
+  "SampleAlbum": "Sample album.zip",
   "SampleDocumentsFolder": "Documents", "SamplePhotosFolder": "Photos", "SampleNotesFile": "Notes.txt", "SampleImageFile": "Sample.jpg", "SampleLiveUpload": "Note.txt",
   "CompatibilityMismatch": "The host and this Desktop version do not match.",
   "StartupRefused": "The host refused startup: the state file is damaged.",
@@ -15,5 +31,7 @@
   "SampleBothChanged": "Both copies changed.",
   "SampleReviewVersions": "Review the two versions.",
   "SampleFolderChanged": "A folder changed on this PC and in Dropbox. Repair is blocked until you choose a side.",
-  "SampleNoticesFix": "Run: syncshark notices --pair pair-team"
+  "SampleNoticesFix": "Run: syncshark notices --pair pair-team",
+  "SampleRateLimited": "Too many requests",
+  "ScenarioSwitch": "--scenario"
 }

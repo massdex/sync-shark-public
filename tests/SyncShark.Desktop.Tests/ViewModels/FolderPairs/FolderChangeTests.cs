@@ -90,10 +90,10 @@ public sealed class FolderChangeTests
         var choices=row.Choices; Assert.Equal(FolderStateChange.Respect,choices.OneSide.Value);
         // The engine refuses Newest wins with Match exactly; its reason replaces the effect while the choice is made, and the choice stays.
         choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.DropboxWins);
-        var match=choices.OneSideOptions.Single(o=>o.Value==FolderStateChange.Match); choices.OneSide=match; Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get("MatchDropboxEffect"),choices.OneSideEffect);
+        var match=choices.OneSideOptions.Single(o=>o.Value==FolderStateChange.Match); choices.OneSide=match; Assert.Equal("For items with no sync record, move PC-only items to the Recycle Bin and copy Dropbox-only items to this PC.",choices.OneSideEffect);
         choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.NewestWins); Assert.Equal(match,choices.OneSide);
         Assert.Equal(global::SyncShark.Core.Contracts.Text.Get(global::SyncShark.Core.Contracts.TextKey.MatchNeedsWinner),choices.OneSideEffect);
-        choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.LocalWins); Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get("MatchPcEffect"),choices.OneSideEffect);
+        choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.LocalWins); Assert.Equal("For items with no sync record, delete Dropbox-only items from Dropbox and copy PC-only items to Dropbox.",choices.OneSideEffect);
         row.Outcome=Dropbox; row.ApplyPreview(new("Photos","synced","synced",false,"dropbox",FolderStateOutcome.RemovePc,2,1000,FolderStateOutcome.Current,["synced","pc","dropbox","both"],["Photos/Child"]));
         Assert.False(row.ShowChoices); Assert.Contains("Recycle Bin",row.Explanation); Assert.DoesNotContain("Last known",row.Counts); Assert.Contains("Photos/Child",row.Nested);
     }

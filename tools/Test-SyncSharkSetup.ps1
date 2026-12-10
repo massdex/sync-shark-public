@@ -178,6 +178,7 @@ Refuses { Invoke-SetupInstall $new $target } 'Retry adopted a different candidat
 
 $manifest = [xml][IO.File]::ReadAllText((Join-Path $repository 'Installer/setup.manifest'))
 Assert ($manifest.assembly.trustInfo.security.requestedPrivileges.requestedExecutionLevel.level -ceq 'asInvoker') 'Setup elevation contract changed.'
-Assert ([IO.File]::ReadAllText((Join-Path $repository 'Installer/SyncSharkSetup.cs')).Contains('-ExecutionPolicy Bypass')) 'Setup lost process-scoped policy.'
+$shellSource = [IO.File]::ReadAllText((Join-Path $repository 'Installer/SyncSharkSetup.cs'))
+Assert ($shellSource.Contains('ExecutionPolicySwitch = "-ExecutionPolicy"') -and $shellSource.Contains('ExecutionPolicySwitch, "Bypass"')) 'Setup lost process-scoped policy.'
 Write-Host "Setup checks passed; unelevated=$RequireNonAdmin; retained synthetic evidence: $Root"
 & cmd /c exit 0

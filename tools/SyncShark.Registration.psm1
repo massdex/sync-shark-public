@@ -8,15 +8,21 @@ function Get-SyncSharkNormalizedPath([string]$Path) {
         [IO.Path]::AltDirectorySeparatorChar)
 }
 
+# The release preflight also calls this module without the installer assembly loaded.
+function Get-SyncSharkTreeError([string]$Key, [string]$Root) {
+    $messages = [xml](Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../Installer/setup-strings.xml'))
+    $messages.SelectSingleNode("/messages/message[@key='$Key']").InnerText -f $Root
+}
+
 function Assert-SyncSharkOrdinaryTree([string]$Root, [switch]$AllowMissing, [switch]$RootOnly) {
     if (-not (Test-Path -LiteralPath $Root)) {
         if ($AllowMissing) { return }
-        throw "Missing tree: $Root"
+        throw (Get-SyncSharkTreeError 'directory.missing' $Root)
     }
     $rootItem = Get-Item -LiteralPath $Root -Force
-    if (-not $rootItem.PSIsContainer) { throw "Expected a directory: $Root" }
+    if (-not $rootItem.PSIsContainer) { throw (Get-SyncSharkTreeError 'directory.expected' $Root) }
     if (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-        throw "Mutable tree root is a reparse point: $Root"
+        throw (Get-SyncSharkTreeError 'directory.reparse' $Root)
     }
     if ($RootOnly) { return }
     $reparse = Get-ChildItem -LiteralPath $Root -Force -Recurse |
@@ -70,13 +76,13 @@ function Update-SyncSharkUserPath([string]$Runtime, [string]$Operation) {
     $key = 'HKCU:\Environment'
     if (!(Test-Path -LiteralPath $key)) {
         if ($Operation -eq 'Remove') { return }
-        if ($Operation -eq 'Verify') { throw 'User PATH is missing.' }
+        if ($Operation -eq 'Verify') { throw ([Massdex.SyncShark.SetupMessages]::Text('path.missing',[object[]]@())) }
         New-Item -Path $key | Out-Null
     }
     $registry = Get-Item -LiteralPath $key
     try {
         $raw = $registry.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-        if ($null -ne $raw -and $raw -isnot [string]) { throw 'User PATH is not a string.' }
+        if ($null -ne $raw -and $raw -isnot [string]) { throw ([Massdex.SyncShark.SetupMessages]::Text('path.invalid',[object[]]@())) }
         $kind = if ($null -eq $raw) { 'ExpandString' } else { $registry.GetValueKind('Path') }
     } finally { if ($registry -is [IDisposable]) { $registry.Dispose() } }
     $runtimeEntry = if ($Runtime.Contains(';')) { '"' + $Runtime + '"' } else { $Runtime }
@@ -97,7 +103,7 @@ function Update-SyncSharkUserPath([string]$Runtime, [string]$Operation) {
             if ([string]::Equals($path, $Runtime, [StringComparison]::OrdinalIgnoreCase)) { return }
         }
     }
-    if ($Operation -eq 'Verify') { throw 'Installed CLI is missing from user PATH.' }
+    if ($Operation -eq 'Verify') { throw ([Massdex.SyncShark.SetupMessages]::Text('path.cli',[object[]]@())) }
     $updated = if ($Operation -eq 'Remove') { $keep -join ';' } elseif ($raw) { $raw + ';' + $runtimeEntry } else { $runtimeEntry }
     if ($updated -ceq [string]$raw) { return }
     New-ItemProperty -LiteralPath $key -Name Path -Value $updated -PropertyType $kind -Force | Out-Null
@@ -120,27 +126,27 @@ function Update-SyncSharkStartup($oldRuntime,$PreviousTarget,$runtime,$HostExecu
             Set-ItemProperty -LiteralPath $runKey -Name $name -Value ('"' + (Join-Path $runtime $leaf) + '"' + $arguments)
         }
         # Older Desktop switches used the host name. Never rename a host or foreign command.
+        # Legacy: these old values were written with the tray switch of that time, so they keep their own spelling.
         if ($name -eq 'Sync Shark' -and $leaf -ieq $DesktopExecutable -and $arguments -in @('',' --tray') -and -not $entries.PSObject.Properties[$desktopName]) {
             Rename-ItemProperty -LiteralPath $runKey -Name $name -NewName $desktopName
         }
     }
 }
 
-function Invoke-SyncSharkExplorerRegistration([string]$Operation,[string]$Runtime,[string]$Version,[string]$DesktopExecutable) {
+function Invoke-SyncSharkExplorerRegistration([string]$Operation,[string]$Runtime,[string]$Version,[string]$DesktopExecutable,$Contract) {
     . (Join-Path $PSScriptRoot '../ExplorerMenu/Registration.ps1')
     $roles = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'SyncShark.SignerIdentity.json') | ConvertFrom-Json).roles
-    $projectionKey = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../ExplorerMenu/contract.json') | ConvertFrom-Json).ProjectionKey
     Add-Type -Path (Join-Path $PSScriptRoot '../ExplorerMenu/SyncShark.IdentityPackage.cs')
-    Invoke-ExplorerPackage $Operation $Runtime $Version $DesktopExecutable $roles.package.subject $roles.publisher.subject $projectionKey ([SyncSharkIdentityPackage]::LauncherName)
+    Invoke-ExplorerPackage $Operation $Runtime $Version $DesktopExecutable $roles.package.subject $roles.publisher.subject $Contract ([SyncSharkIdentityPackage]::LauncherName)
 }
 
 function Invoke-SyncSharkAppRegistration {
     param([string]$Version,[ValidateSet('Register','Remove','Verify','VerifyAbsent')][string]$Operation,[Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9 .-]+[.]exe$')][string]$HostExecutable,
         [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9 .-]+[.]exe$')][string]$DesktopExecutable,
         [Parameter(Mandatory)][string]$ProductRoot,[Parameter(Mandatory)][string]$UninstallEntry,[string]$PreviousTarget)
-    if ($Version -cnotmatch '^\d+\.\d+\.\d+$') { throw 'An exact registration version is required.' }
+    if ($Version -cnotmatch '^\d+\.\d+\.\d+$') { throw ([Massdex.SyncShark.SetupMessages]::Text('registration.version',[object[]]@())) }
     $root=Get-SyncSharkNormalizedPath $ProductRoot
-    if ($root -ine $ProductRoot -or [IO.Path]::IsPathRooted($UninstallEntry) -or $UninstallEntry -notmatch '^(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+[.]ps1$') { throw 'Invalid package registration paths.' }
+    if ($root -ine $ProductRoot -or [IO.Path]::IsPathRooted($UninstallEntry) -or $UninstallEntry -notmatch '^(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+[.]ps1$') { throw ([Massdex.SyncShark.SetupMessages]::Text('registration.paths',[object[]]@())) }
     $runtime = Join-Path $root 'app'
     $oldRuntime = Join-Path $root 'active'
     $executable = Join-Path $runtime $DesktopExecutable
@@ -157,7 +163,10 @@ function Invoke-SyncSharkAppRegistration {
     # The Run key and its values are optional; read errors on a present key stay loud.
     $runValues = if (Test-Path -LiteralPath $runKey) { Get-ItemProperty -LiteralPath $runKey }
     $startup = if ($runValues) { $runValues.PSObject.Properties[$startupName] }
-    $ownStartup = $startup -and $startup.Value -in @(('"' + $executable + '"'),('"' + $executable + '" --tray'))
+    # The launch contract, read once: Desktop writes its tray switch from it, so ownership is tested with the same value,
+    # and the Explorer registration takes its identity from it.
+    $contract = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../ExplorerMenu/contract.json') | ConvertFrom-Json)
+    $ownStartup = $startup -and $startup.Value -in @(('"' + $executable + '"'),('"' + $executable + '" ' + $contract.TrayArgument))
     $values = @{ DisplayName='Sync Shark'; DisplayVersion=$Version; Publisher='Massdex';
         InstallLocation=$runtime; UninstallString=$uninstall; SyncSharkOwner=$owner }
     $existing = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
@@ -171,7 +180,7 @@ function Invoke-SyncSharkAppRegistration {
     }
     if ($keyExists -and -not $emptyKey -and ($null -eq $existing -or $null -eq $existing.PSObject.Properties['SyncSharkOwner'] -or
             $existing.SyncSharkOwner -cne $owner)) {
-        throw 'Another installation owns the uninstall registration. Nothing was changed.'
+        throw ([Massdex.SyncShark.SetupMessages]::Text('registration.owned',[object[]]@()))
     }
     $shell = New-Object -ComObject WScript.Shell
     try {
@@ -179,20 +188,20 @@ function Invoke-SyncSharkAppRegistration {
         if (Test-Path -LiteralPath $shortcut) {
             $item = Get-Item -LiteralPath $shortcut -Force
             if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                throw 'The Start-menu shortcut must be an ordinary file.'
+                throw ([Massdex.SyncShark.SetupMessages]::Text('shortcut.ordinary',[object[]]@()))
             }
             $link = $shell.CreateShortcut($shortcut)
             $ours = $link.TargetPath -ieq $executable -and $link.Arguments -ceq ''
             $predecessor = $link.TargetPath -ieq $oldExecutable -and $link.Arguments -in @('', '--cli engine host start --yes')
             $previousHost = $link.TargetPath -in @($hostPath,(Join-Path $oldRuntime $HostExecutable),(Join-Path $oldRuntime $DesktopExecutable)) -and $link.Arguments -ceq ''
             if (!$ours -and !$predecessor -and !$previousHost) {
-                throw 'Another application owns the Start-menu shortcut. Nothing was changed.'
+                throw ([Massdex.SyncShark.SetupMessages]::Text('shortcut.owned',[object[]]@()))
             }
         }
         if ($Operation -eq 'Register') {
             Assert-SyncSharkOrdinaryTree $runtime -RootOnly
             if (-not (Test-Path -LiteralPath (Join-Path $runtime $UninstallEntry) -PathType Leaf)) {
-                throw 'The installed uninstall entry point is missing.'
+                throw ([Massdex.SyncShark.SetupMessages]::Text('registration.uninstall',[object[]]@()))
             }
             if (-not $keyExists) { New-Item -Path $key | Out-Null }
             # Ownership precedes descriptive fields so an interrupted owned write can be replayed.
@@ -218,16 +227,16 @@ function Invoke-SyncSharkAppRegistration {
             if ($keyExists) { Remove-Item -LiteralPath $key }
             if ($ownStartup) { Remove-ItemProperty -LiteralPath $runKey -Name $startupName }
         } elseif ($Operation -eq 'VerifyAbsent') {
-            if ($null -ne $link -or $keyExists -or $ownStartup) { throw 'Application registration remains.' }
+            if ($null -ne $link -or $keyExists -or $ownStartup) { throw ([Massdex.SyncShark.SetupMessages]::Text('registration.remains',[object[]]@())) }
         } else {
-            if ($null -eq $link -or $null -eq $existing) { throw 'Application registration is missing.' }
-            if ($link.TargetPath -ine $executable -or $link.Arguments -cne '') { throw 'Start menu must launch the Desktop app.' }
+            if ($null -eq $link -or $null -eq $existing) { throw ([Massdex.SyncShark.SetupMessages]::Text('registration.missing',[object[]]@())) }
+            if ($link.TargetPath -ine $executable -or $link.Arguments -cne '') { throw ([Massdex.SyncShark.SetupMessages]::Text('shortcut.target',[object[]]@())) }
             foreach ($name in $values.Keys) {
-                if ($existing.$name -cne $values[$name]) { throw "Application registration differs: $name" }
+                if ($existing.$name -cne $values[$name]) { throw ([Massdex.SyncShark.SetupMessages]::Text('registration.differs',[object[]]@($name))) }
             }
             Update-SyncSharkUserPath $runtime $Operation
         }
-        Invoke-SyncSharkExplorerRegistration $Operation $runtime $Version $DesktopExecutable
+        Invoke-SyncSharkExplorerRegistration $Operation $runtime $Version $DesktopExecutable $contract
     } finally {
         if ($null -ne $link -and [Runtime.InteropServices.Marshal]::IsComObject($link)) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link) }
         if ([Runtime.InteropServices.Marshal]::IsComObject($shell)) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) }

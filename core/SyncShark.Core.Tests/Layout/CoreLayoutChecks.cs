@@ -33,7 +33,8 @@ internal static class CoreLayoutChecks
             var refs = Includes("ProjectReference").Select(p => Path.GetFullPath(p, folder)).ToArray();
             foreach (var path in refs.Where(p => !Inside(core, p))) faults.Add($"C1 {project}: {path}");
             var linked = Includes("Compile").SelectMany(pattern => LinkedSources(core, folder, pattern, faults)).ToArray();
-            if (project.EndsWith(".Tests.csproj", StringComparison.Ordinal)) continue;
+            // Test projects and the case exporter (which reads the real planner and decider to write shared vectors) are not production modules.
+            if (project.EndsWith(".Tests.csproj", StringComparison.Ordinal) || project.EndsWith("SyncShark.Cases.Export.csproj", StringComparison.Ordinal)) continue;
             var trees = LiteralsChecks.Files(folder).Concat(linked).Distinct(StringComparer.OrdinalIgnoreCase)
                 .Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), LiteralsChecks.WindowsSource, path: f)).ToArray();
             var imports = new[] { "System", "System.IO", "System.Collections.Generic", "System.Linq", "System.Net.Http", "System.Threading", "System.Threading.Tasks" }.Concat(Includes("Using"));
@@ -76,6 +77,7 @@ internal static class CoreLayoutChecks
     {
         "SyncShark.Core.Loop" when type.Name is "Repair" or "RepairResult" => "Repair",
         "SyncShark.Cli.Shared" or "SyncShark.Cli.Shared.Api" => "Shared",
+        "SyncShark.Host.Presentation" => "Host",
         var ns when ns.StartsWith("SyncShark.", StringComparison.Ordinal) => ns.Split('.')[^1],
         _ => ""
     };
@@ -99,7 +101,8 @@ internal static class CoreLayoutChecks
             // Inactive until the Windows SDK target supplies the WinRT symbols to this compilation.
             if (type.Name == "StorageProviderSyncRootManager" && ns == "Windows.Storage.Provider" && member && !(module == "LocalFeed" && file == "CloudFiles.cs")) yield return "C3 sync root declaration owner";
             if (target == "LocalFeed" && type.Name == "CloudFiles" && member && module == "LocalFeed" && file != "CloudFiles.cs" && !CloudAccess(module, name)) yield return $"C3 {module} -> CloudFiles.{name}";
-            var mayWrite = module == "Act" || module == "Dropbox" && file is "Connections.cs" or "CredentialStore.cs" || module == "Shared" && file == "LogFiles.cs" || module == "Host" && file == "ImportStep.cs";
+            var mayWrite = module == "Act" || module == "Dropbox" && file is "Connections.cs" or "CredentialStore.cs" || module == "Shared" && file == "LogFiles.cs" || module == "Host" && file == "ImportStep.cs"
+                || module == "Store" && file == "SettingsFile.cs";
             if (!mayWrite && symbol is IPropertySymbol { SetMethod: not null } && type.ContainingNamespace.ToDisplayString() == "System.IO" && type.Name is "FileSystemInfo" or "FileInfo" or "DirectoryInfo" && node.Ancestors().OfType<AssignmentExpressionSyntax>().Any(assign => assign.Left == node || assign.Left is MemberAccessExpressionSyntax access && access.Name == node)) yield return $"C3 file property {name}";
             if (symbol is IMethodSymbol m)
             {
@@ -107,8 +110,9 @@ internal static class CoreLayoutChecks
                 if (type.Name == "RecycleBin" && name == "TrimAsync" && !(module == "Act" && file == "LocalWrites.cs")) yield return "C2 recycle trim";
                 if (type.Name == "IRemoteWriter" && module != "Act") yield return "C3 remote write";
                 if (type.Name == "IBaseStore" && module != "Act" && !(module == "Import" && name == "ImportAsync")) yield return "C4 base write";
-                if (!mayWrite && FileWrite(model, node, m) && !(module == "Host" && file == "Host.cs" &&
-                    node.Parent?.Parent is InvocationExpressionSyntax callSite && callSite.IsEquivalentTo(SyntaxFactory.ParseExpression("Directory.CreateDirectory(Path.GetDirectoryName(database)!)")))) yield return $"C3 file write {m}";
+                // The host writes only its own database folder, and removes the Desktop's old settings file once it has taken it; the store writes its settings file.
+                if (!mayWrite && FileWrite(model, node, m) && !(module == "Host" && node.Parent?.Parent is InvocationExpressionSyntax callSite &&
+                    (file, callSite.ToString()) is ("Host.cs", "Directory.CreateDirectory(Path.GetDirectoryName(database)!)") or ("Host.Names.cs", "File.Delete(file)"))) yield return $"C3 file write {m}";
             }
             if (module is "LocalFeed" or "RemoteFeed" or "Repair" && member && (target is "Decide" or "Act" || type.Name is "IBaseStore" or "IRemoteWriter" or "IPairStore" || type.Name == "IObservedStore" && !Observed(module, name))) yield return $"C5 observer -> {name}";
             if (target == "Contracts" && type.Name == "IRemoteReader" && member && !Reader(module, name)) yield return $"C6 reader -> {name}";
@@ -149,7 +153,7 @@ internal static class CoreLayoutChecks
             "Repair" => to == "Store" && type == "IRepairSession",
             "Loop" => to is "Repair" or "RemoteFeed" || to == "Decide" && type is "Decider" or "DecideInput" or "RenameChecks" || to == "Act" && type == "Actor" || to == "Store" && (type is "Db" or "IPairStore" or "DueBatch" or "MoveMatch" or "DirtyKey" or "RecordKind" || type == "IBaseStore" && !member),
             "Import" => to == "Store" && (type == "IBaseStore" && (!member || name == "ImportAsync") || type == "SqlKey" || type == "Sql" && (!member || name == "Get")),
-            "Host" => to is "Dropbox" or "Import" or "Shared" || to == "Decide" && type == "RenameChecks" || to == "Loop" && type is "PairLoop" or "PairStatus" or "PairPhase" || to == "Act" && (type == "LocalWrites" && file == "Host.cs" && (!member || name == ".ctor") || type == "RecycleRefusal" && (!member || (file, name) is ("Commands.cs", "Delete") or ("Render.cs", "BoundHash") or ("HostApi.Pages.cs", "BoundHash")) || type == "StageSweep" && file == "Host.cs" && (!member || name == "RecycleAsync")) || to == "LocalFeed" && type == "VolumeFeed" || to == "Store" && (type == "Db" && (!member || name is "OpenAsync" or "DisposeAsync" or "Base" or "Pairs" or "Observed") || type is "IPairStore" or "Notice"),
+            "Host" => to is "Dropbox" or "Import" or "Shared" || to == "Decide" && type == "RenameChecks" || to == "Loop" && type is "PairLoop" or "PairStatus" or "PairPhase" || to == "Act" && (type == "LocalWrites" && file == "Host.cs" && (!member || name == ".ctor") || type == "RecycleRefusal" && (!member || (file, name) is ("Commands.cs", "Delete") or ("Render.cs", "BoundHash") or ("HostApi.Pages.cs", "BoundHash")) || type == "StageSweep" && file == "Host.cs" && (!member || name == "RecycleAsync")) || to == "LocalFeed" && type == "VolumeFeed" || to == "Store" && (type == "Db" && (!member || name is "OpenAsync" or "DisposeAsync" or "Base" or "Pairs" or "Observed" or "FixWindowsNames" or "SetFixWindowsNamesAsync" or "OpenExistingAsync" or "RetrySettingsAsync") || type is "IPairStore" or "Notice"),
             "Cli" => to == "Shared", _ => false
         };
     }

@@ -1233,6 +1233,1659 @@
       "use": "620c29837bed~e40016419c23~cdbbe8ad14ba~d99f956a842a~c6e7f7b82e17~8693",
       "reason": "Engine API method from engine-cli.json (item.deleteRefusedVersion); this call dispatches the protocol name, not user text.",
       "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostClient.cs",
+        "magic-tunables",
+        "FakeHostClient",
+        "StartLiveAutoSyncAndRepair()"
+      ],
+      "hash": "71fc7d021a78~55aadb0ba546~7624aac54706~35cd732707f7~bb70fe56102e~b037",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "83c381320d05~02c14edb9d6b~84b36d29af5d~8efda6e4c743~215783ab79c4~ab9e",
+      "reason": "Design-time fake-host sample: the sample repair is registered at once with a synthetic start time one second after the live sample run, so it lists after it."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "ec59773040a3~748911ee1efa~ae6566301651~5b043f1a852f~4d6f5b5e88f1~5363",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "12909f19d68b~f3296020d758~7aed97ce05a6~8ab86ab5a3f0~716a35094bdb~88b4",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "d13039c60503~ccd4fe0a943a~62fc16e20ed1~d0386e6d48f5~e75542e2c5d2~ed66",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "85df31fbabed~3d9ca25955b0~61f28192ea30~fd58de5c94d3~937b94394cf1~d2a4",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "cac45307207b~2d9bc1cfc117~e34d11ac6ce5~d54f5356d4c5~c1813990a8bb~38c6",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "30eea5aac847~f637d7334e6e~abc4cbbe5934~e4e59ab55957~18923b9f1948~7c84",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "18d0cb0f7e9a~2ac020173a61~2e99a7bfe834~f89d628485fe~fa1d0c511a42~8822",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "5204eb26e6e7~6fe71e6c4b67~ed2c18523e43~3d1808c0c674~a57c133675c7~9075",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "372cec28d6d6~814748f79ffd~67b161d9d5dd~9dfa61c79dc0~4cd812b058c6~5d8d",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "ee96c1f0539f~3acbcdb7ae6d~333337d34c16~275f35859530~dd5b02b68dad~d9a5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "f13dc34aa2d1~9e66f6c5fc65~52dc5a0006cf~77f14e9b34e7~fd6f785ae34d~2047",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "ae594165f5fa~7a070142e84c~d3d976beb96a~8da85ef87104~4cc9e76e28ff~8042",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "68ddfc8da15a~5d6dde92ece7~81307491d4cf~b27addd11488~cf8cb5a15481~eb17",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "210968889da2~1d1ff2c18514~4ce3e4384702~73ddbd4ec966~96210da2c5e3~0cbb",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "2c1ed992c7ec~55c6724eb97f~21f807130165~32668cbca504~5cac1e21de26~25bc",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "4ac2f8fb8da0~769f778b8b37~63dddddb16f7~78111bed5e74~f7c7d6fd3a3a~fbce",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "7e596ed45250~ebe697bc6575~2cf0d3b91160~288f8b207004~9756060aff11~fa13",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static CreateArchiveAutoSync()"
+      ],
+      "hash": "30eea5aac847~f637d7334e6e~abc4cbbe5934~e4e59ab55957~18923b9f1948~7c84",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "f74c980dfcd3~ab022488f5ca~ce6368d759c1~71eed52b9884~f63414b59d3b~bb0e",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static CreateDesignAutoSync()"
+      ],
+      "hash": "30eea5aac847~f637d7334e6e~abc4cbbe5934~e4e59ab55957~18923b9f1948~7c84",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "81749980c3cb~2206f41b2202~caac3f7151b4~52b19222c948~e6950de3b43a~96ff",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static CreateDesignAutoSync()"
+      ],
+      "hash": "0c77bc664218~fcceb10d31ff~25551bd11e34~aa9aba22f3db~75f8b0da027d~e11b",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "81749980c3cb~2206f41b2202~caac3f7151b4~52b19222c948~e6950de3b43a~96ff",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static CreatePhotosRepair()"
+      ],
+      "hash": "7537efc410b4~52e152022d71~02c3164a7342~d0d2f8495f71~45342db29892~852b",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "b30f1285cacf~fe475cc68056~bc975d528204~30756ff2c53f~10f82b1a753e~0d64",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static RepairEnd"
+      ],
+      "hash": "fbde2212bd53~d9b2a857669b~7a4506fbde23~f5093dfe2206~2388c2da7cc4~a4bd",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "786b08fe43a4~2ef83d70435a~4a01a1060828~aa1612a11cf9~3da2f85fdce4~2551",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "magic-tunables",
+        "FakeHostSamples",
+        "static At(int,int,int)"
+      ],
+      "hash": "fde9f9efaf8b~49781424ee9a~be5f7d86714a~55ef76d190ae~04175ff8a4f4~fcf2",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "4b87d6bcf8aa~44d3bed8ed10~b3c35e3c20c9~2280dbdbcf5c~12ce486e65fd~4de9",
+      "reason": "Design-time fake-host sample date anchor: day 27 maps to today and day 26 to yesterday; demonstration dates only, not a tunable."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/LiveHost.cs",
+        "magic-tunables",
+        "LiveHost",
+        "GetStatusAsync(CancellationToken)"
+      ],
+      "hash": "9b1db2d5226b~1ba18826e998~12df5e904451~23f4b211e64e~68c5f5c4e1a2~8e89",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0f91bd4ee64d~10afa47d6111~7a42c5afd751~fe8e4c86f336~6de93084df1a~62b7",
+      "reason": "Reconnection attempt counter: zero is its initial count and each failed reconnect increments it; not a retry policy or tunable."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/LiveHost.cs",
+        "magic-tunables",
+        "LiveHost",
+        "GetStatusAsync(CancellationToken)"
+      ],
+      "hash": "340d4bc702c1~44fb31c1a567~1667e5139fc5~615bb342d820~03eb1c2fb535~ec13",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0f91bd4ee64d~10afa47d6111~7a42c5afd751~fe8e4c86f336~6de93084df1a~62b7",
+      "reason": "Reconnection attempt counter: zero is its initial count and each failed reconnect increments it; not a retry policy or tunable."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "a185432e1560~7e76fcac132c~ea0ef239dc16~539051892659~a44650b53452~5911",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "fcd58e590f0b~59b9569e1e57~60a48d4f641c~dc3448d20374~b9c082f49b27~ba10",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "c7914bfcecb7~c6e00a798ef4~66132320759f~bb2448aa4146~d2b1ffd1f55e~651d",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "325743ce95f5~815f2d92a15b~1ff967059582~774d9adb0a3d~d3db1b3d788a~eccc",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "8b12e0ee24cd~4a46458ddef2~03727062a08e~c6b75ebe13a8~10c480530404~93d7",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "96fe56289e0f~4582446edf5e~d61691d826c3~cb441926d60f~d630714f3d78~68ce",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "5aa88e480ddc~1f019d39524a~2f4b0411ea94~58e4fbfcc9cc~ee67e6ea3e14~6966",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "f86dcb3d07e0~95726c5e7a93~aeeb7e98b68b~b09b10096f7c~a6eaede262b2~30fa",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "880480f0cfdf~0db281b68042~366754005a4a~8a972f128908~7994d04255a7~2748",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "3e77da3d2006~661f2d02ced3~93f89c7652f2~85fbf185d678~e08450ae4c28~67db",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "bb41adc8834f~1f037f08434f~4e86917876e6~2096f875bb31~a77918055eb5~e87b",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "bdff06fd3017~895bc4daf487~7d92689065cb~a32894965f8a~62e092463646~6c76",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "7f1a93e0be72~8889d1d57788~afbe57810099~89415a62b73a~227bf1f7be0d~6231",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "01f0a85bd825~98b44e03f7e3~65eadb843d4f~f7b5405a0b83~f63c76f3296f~dfc5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "2c6e2dee298f~84df3730e9a1~974c69b05b97~865a3e5082ee~146f5f371f21~044f",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "cc75f2548a69~42a5dc2dd5e7~b335aa1aa05a~cfc84cac45b0~ff1e0431f66c~6aa9",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "d52806eebe25~84e8888277a9~9544f08383c7~b4d416db37c3~ddfe9fd230df~a086",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "7820e62f2099~ba5dc1568cb5~fad977ff852b~a9bd6deff4c0~a792210647f8~c210",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "7574349cc897~37003be4fe6c~40ee3a093125~0322fbd43fc7~412a154a8cf1~6f18",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "471a51a89ca0~693967a532c5~ee99599d38f8~25f5b5a6d457~fbc232cfc10c~3d13",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "7634eb9429b6~4d6385db1ad2~000bba3cb048~3681df246b63~1e041b1a0baf~d0bb",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "5ebfa457de0e~2d033b226402~8769fa4e357b~02b1d84f68ae~1a5b3b6d2d5a~0904",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "f3973976e02a~de9253f183ab~5364b7f1c598~e06c9ad394cf~9886aab27ede~ce43",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "262e1ec566f9~97fe6a80f13c~246f8959c202~b27151b13661~97f81af4bea4~6765",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "11cfe3386ea9~3eb76c5f1156~8776c2d2751a~04856a7f7b53~fe57de9a472b~a829",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "408ea44211e3~6bf6cfb77ea1~783ea1ca7b22~a421171b1fb3~32fa4120168a~b481",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "c4ae1600de70~5cb2726fbeb9~9bc54499566d~b9257d33d9bd~fc4d8d45ad21~bf99",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "a74d825ccd70~5b760fcfffb3~3f1d7a4ef1bf~932fc40fd542~9bbe8cc18539~2ea6",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "ecfcac076d63~6d884e401364~337277431998~3ddf440d058e~014e25d30a43~739c",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "7135a3589a05~74f17688a66b~0004253f7f75~11a03ccfce87~32f011b052b4~15f0",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "afa73782ce9b~a315939fbbd2~4b758c844c48~60f78c4f37ce~2942fefe7851~b7c5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "ba3a9f045624~a0a5e7bcedab~10a9a3780ce1~d4ab9fd075a4~eef82d151b0f~3471",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "16d24cccdf70~39d429ee92d1~abd230640b11~e6649c611003~a87bd9d5341c~3ae5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "160437d8fcc9~67699c9f89f5~9f7e233daba6~9d2ec63e0a7b~b92c47996c57~5040",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "30abe5183e41~f2eff64fe763~c03160156f0e~192f76531ca3~b680388a9c0b~34ee",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "3cc7ade6c084~4b653a1f86ff~c11aeb7975fb~bdf364634f64~9708ec31f82d~15bf",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "43e3419cb098~c0be64bbea31~f6d90b35be2e~73462d381f24~28df2abcf9aa~6385",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "0366791b0cfb~57b81efde8d2~f432984f8211~d6052a985bbb~f402dc4e11ce~3cdf",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "d2fec35974b4~6143381acbd7~d431df3efd4e~27db69986480~f65bfbb070b2~ba2f",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "55c2171a660b~bc0e8ab46781~c90b3a5ca4cb~97d3cb78fc2e~853ab66813e9~875f",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "aaaaacd6400c~2cbe4025ff91~b2d2520e8251~4bf7f599c8b1~f5eeb26f1603~4bb1",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "d6aaf880d3e7~f5dfebdceb83~09f4cf8baff6~e12f37423dee~8d6d3255cbe5~e0f5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "03f3614d3124~a7bf2f12af01~aaad36cc3aa3~6c0e3c33e1ed~78b0014835e2~dbab",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "928955adb08a~6eacfd56c77e~694f22e4578e~36a3677fe6da~c1b252ca9587~18eb",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "d73c6acbfa66~77e506e578b9~d837bbc88dfa~c780db409a7f~ab00f0d7ff1c~e3b1",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "1669ff71d8db~b989062a5948~d7007e87a76b~58e2d2f2f63a~e35d2e7c5fb5~a3df",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "317685350e0c~0135e7c2146c~8abfd596d446~287135c1bcac~dbe95abde98e~599a",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "8717ffe22739~45d882e892c4~0ca2e5a8170d~b8eaf3e46142~796e2e16dfeb~659e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "985c71a8f6c5~8edb40f728e6~92c8fb77a21b~ca921c98b83a~4b22bb9d4c0a~4109",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/TrayController.cs",
+        "magic-tunables",
+        "TrayController",
+        "static MaxTooltipLength"
+      ],
+      "hash": "d41c97155a3f~8555080fb3d6~6fe4360855f2~9a1299f10034~7cd550e11384~831e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "f21ad80427d3~aee761eac6d6~7ee673392351~41deefb1e211~9ecb426cbc4a~280f",
+      "reason": "The .NET 10 System.Windows.Forms.NotifyIcon.Text setter rejects a tooltip longer than 127 characters; the tray truncates to that platform limit."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/TrayPlacement.cs",
+        "magic-tunables",
+        "TrayPlacement",
+        "static SwpNoSize"
+      ],
+      "hash": "3ad8302cbc24~f89bb5b1d578~845533b200f7~3473352f9c79~9aa771ee8251~d70a",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "ef3060c3476f~29ef4d8e9d59~e75b371d2c80~82bfe6efde6e~e0277e040bcc~cbac",
+      "reason": "winuser.h SWP_NOSIZE = 0x0001: move the flyout window without resizing it."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Views/Files/FilesView.xaml.cs",
+        "magic-tunables",
+        "FilesView",
+        "Columns()"
+      ],
+      "hash": "ea96ce5486cb~3f097deece44~bcfec5b778d2~aac4f754bed5~bdc234dc594e~5b89",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "ad6982f1d0a4~d788b70a2087~7416e74a2bba~0a13cf1f16f5~62421ab77acf~a045",
+      "reason": "At least one file column is shown even when the pane is narrower than one tile; a positional invariant of the column layout, not a spacing preference."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Views/Files/FilesView.xaml.cs",
+        "magic-tunables",
+        "FilesView",
+        "FitPath()"
+      ],
+      "hash": "0fe29d3bd616~c33bcf8b46f4~745e5ac1b3d4~ac8268434468~64ef4b31e952~ea60",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "eeb84b0eb5a8~2f6ef0b78f18~de269cc788a2~ccb197e71495~816ef2a39bba~bb6b",
+      "reason": "Fewer than three breadcrumb rows (first, overflow, last) need no overflow row; a positional invariant, not a threshold."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Views/Files/FilesView.xaml.cs",
+        "magic-tunables",
+        "FilesView",
+        "FitPath()"
+      ],
+      "hash": "b195e49f460f~da7af25bc8f9~0d6f9670c6a6~13e41b766c46~9942b3906382~1ba6",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "eeb84b0eb5a8~2f6ef0b78f18~de269cc788a2~ccb197e71495~816ef2a39bba~bb6b",
+      "reason": "The hide loop starts after the first two breadcrumb rows, so the leading crumb and the row hosting the overflow button both stay visible; a positional invariant."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Views/Files/FilesView.xaml.cs",
+        "magic-tunables",
+        "FilesView",
+        "FitPath()"
+      ],
+      "hash": "480b3abffa83~9f88b2007c56~6c1ea3bbc22c~475a2e5c6dd2~7f4e77fc54ec~ab9d",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "eeb84b0eb5a8~2f6ef0b78f18~de269cc788a2~ccb197e71495~816ef2a39bba~bb6b",
+      "reason": "Skip the leading breadcrumb before listing the middle crumbs; a positional invariant."
+    },
+    {
+      "key": [
+        "Installer/SyncSharkSetup.cs",
+        "user-strings",
+        "SyncSharkSetup",
+        "static Main(string[])"
+      ],
+      "hash": "6110bc0382b0~2aade572216f~f19d26a7e92b~dd09378925ce~31b4d24f2852~66a4",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "828e77abc9ae~aea9fda9cf5d~f301b616d269~c1a01f999307~45202055717c~dee2",
+      "reason": "Temporary directory name prefix.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "Installer/SyncSharkSetup.cs",
+        "user-strings",
+        "SyncSharkSetup",
+        "static Main(string[])"
+      ],
+      "hash": "1a1bb21a9397~edb300265669~0e02822f9b88~586ee47490ce~91f456857bf9~b216",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "828e77abc9ae~aea9fda9cf5d~f301b616d269~c1a01f999307~45202055717c~dee2",
+      "reason": "Embedded resource filename.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "Installer/SyncSharkSetup.cs",
+        "user-strings",
+        "SyncSharkSetup",
+        "static Main(string[])"
+      ],
+      "hash": "162ee25f9f32~5752f30e90e4~9e0bfb6a1861~7f5b29ab72ee~d032af83fd99~5736",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "828e77abc9ae~aea9fda9cf5d~f301b616d269~c1a01f999307~45202055717c~dee2",
+      "reason": "Embedded resource filename.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "Installer/SyncSharkSetup.cs",
+        "user-strings",
+        "SyncSharkSetup",
+        "static Main(string[])"
+      ],
+      "hash": "941d4c898679~103363494614~db5bdc6e6fb1~4a50657a24f5~d09cdaae31c3~16d3",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "828e77abc9ae~aea9fda9cf5d~f301b616d269~c1a01f999307~45202055717c~dee2",
+      "reason": "PowerShell process arguments, not a displayed message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/ExplorerMenu.cs",
+        "user-strings",
+        "ExplorerMenu",
+        "static Dispatch(ExplorerRequest,ShellViewModel)"
+      ],
+      "hash": "1234c090f4be~e6c03ab97413~b80282fda4c9~3bc8a53ecabc~15b598c80358~2762",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "a060010a59e1~149028ae2ab0~f75acb7a2e45~0cd55fabe263~2a97aa547083~c849",
+      "reason": "Key passed to DesktopText.Get; the visible message is already catalogued.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/ExplorerRequest.cs",
+        "user-strings",
+        "ExplorerRequest",
+        "static Parse(string[])"
+      ],
+      "hash": "f5de9c16f327~1dd244692013~b27cb5026b7d~dc829d407396~3833c3e78bd7~b900",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "af09fbb2ccbd~0475e57cb322~0d40277235a9~a8c79f3d8d2f~fca4c009d639~ca7e",
+      "reason": "Key passed to DesktopText.Get; the visible message is already catalogued.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/ExplorerRequest.cs",
+        "user-strings",
+        "ExplorerRequest",
+        "static Validate(ExplorerRequest)"
+      ],
+      "hash": "f5de9c16f327~1dd244692013~b27cb5026b7d~dc829d407396~3833c3e78bd7~b900",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "5bd829a4248b~5921973213be~868df20be524~acae2f56d78d~c6523268eaeb~c640",
+      "reason": "Key passed to DesktopText.Get; the visible message is already catalogued.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/ExplorerRequest.cs",
+        "user-strings",
+        "ExplorerRequest",
+        "static Deserialize(string)"
+      ],
+      "hash": "f5de9c16f327~1dd244692013~b27cb5026b7d~dc829d407396~3833c3e78bd7~b900",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "c770f3d5e3ac~cee324dca929~491a6f21fd65~37204fbb291a~06982e2c90b6~b373",
+      "reason": "Key passed to DesktopText.Get; the visible message is already catalogued.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "Installer/SetupFileSystem.cs",
+        "magic-tunables",
+        "SetupFileSystem",
+        "static MaximumReparseBytes"
+      ],
+      "hash": "7b9f7d6b5f67~879b9b05e0e6~53829d9a7740~f4b93138f4b0~f73fe6a2927e~db1e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "3feab9cc0ac8~b9bf074ae5ca~7cfdece0aa75~22049eddaa35~f8b325831218~ca7d",
+      "reason": "MAXIMUM_REPARSE_DATA_BUFFER_SIZE is fixed by the Windows SDK, not an application setting."
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "fd2a1faaf582~895fe2ccce43~a5718fbc109b~347176cc102b~e5dfcd37f836~5b52",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "5148186e8e0c~b9d28034c3ea~1f90b949b4cc~6770a4480c3e~057e8da51e09~be68",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "cdf2ab54b18d~494865d5cbec~3644966a4765~cd312341a021~791dc6799d4e~b8b3",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "ea38423a37bb~4dd97c090f0b~e7f3b8dc385a~6fe78a84d9db~e5c4f4c5d1f5~69a3",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "79f2a287c52e~4ff77d7b6abe~f72b2064fd83~62afbd1561b7~31a181590875~cb7e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "b2efc4841b9e~a6c023655665~bd5a0d847d9d~972ba46a5bb8~24cc6b42f432~4bbc",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "ff902a1ab698~64dcf38b71a6~fc3819bf8274~80c386d32582~9af31b37bee8~8944",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "8df7531eeabb~0dfad4eaac8b~0593ef678bd2~59ad528242a5~d30f97cd9da2~c4b6",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "4110dd28dfe5~bc8a903c43c2~bad4e466a332~8f2b08f60766~d4f884a40eac~426e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "c366d1abcce2~a16b3cc43797~d9fdd24b7777~27083241563d~55856e2526fb~b701",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "b158dbecbc49~eddfbe8cff02~914ab4fa1058~46b9c649d19c~523fdb49b4fa~70fc",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "c7edea9eb31f~af13fd93faf9~ad779e2f2025~cfda54682ae3~e1f39712d232~62e9",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "a4a68cacc93f~6209e534dd73~01c7cebb4966~e4863e2836f4~582a1d8c3218~e6a5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "4961c0174541~2b2d0c7c4a13~06858f138ded~28293098f2c7~9feac0dc94aa~8c28",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
     }
   ],
   "register_reviews": []

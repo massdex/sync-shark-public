@@ -20,7 +20,7 @@ internal static class StoreChecks
                 await db.Pairs.AddAsync(other, default);
                 using (var c = db.Connect()) {
                     using var cmd = c.Connection.CreateCommand();
-                    cmd.CommandText = "CREATE TRIGGER reject_pause BEFORE UPDATE OF rules_json ON pair WHEN OLD.id='second' BEGIN SELECT RAISE(ABORT,'save failed'); END";
+                    cmd.CommandText = "CREATE TRIGGER reject_pause BEFORE UPDATE OF state_json ON pair WHEN OLD.id='second' BEGIN SELECT RAISE(ABORT,'save failed'); END";
                     cmd.ExecuteNonQuery();
                     try { await db.Pairs.SetPausedAsync([pair.Id,other.Id],true,default); throw new InvalidOperationException("Expected save failure"); }
                     catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode == 19) { }
@@ -88,7 +88,7 @@ internal static class StoreChecks
                 Check.Require(plan.Read() && plan.GetString(3).Contains("SEARCH item USING INDEX item_online_only (pair_id=? AND key>?)", StringComparison.Ordinal) && !plan.Read(),
                     "Online-only list must seek the candidate index in key order on an upgraded store");
             cmd.Parameters.Clear();
-            cmd.CommandText = "DROP INDEX item_online_only; ALTER TABLE item DROP COLUMN local_cloud; DROP INDEX item_due; ALTER TABLE pair ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)); ALTER TABLE pair ADD COLUMN first_sync_policy TEXT NOT NULL DEFAULT 'NewestWins'; ALTER TABLE pair ADD COLUMN first_sync_done INTEGER NOT NULL DEFAULT 1 CHECK (first_sync_done IN (0, 1)); PRAGMA user_version=1";
+            cmd.CommandText = SettingsFileChecks.Version4("Cloud", root, "") + "DROP INDEX item_online_only; ALTER TABLE item DROP COLUMN local_cloud; DROP INDEX item_due; ALTER TABLE pair ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)); ALTER TABLE pair ADD COLUMN first_sync_policy TEXT NOT NULL DEFAULT 'NewestWins'; ALTER TABLE pair ADD COLUMN first_sync_done INTEGER NOT NULL DEFAULT 1 CHECK (first_sync_done IN (0, 1)); PRAGMA user_version=1";
             cmd.ExecuteNonQuery();
         }
         await using var db = await Db.OpenAsync(path, default);

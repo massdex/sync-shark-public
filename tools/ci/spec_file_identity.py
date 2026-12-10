@@ -44,7 +44,7 @@ def source_files(root, source_roots=('src',)):
             if child.is_symlink():
                 raise ValueError('symlink in source tree')
             if child.is_dir() and child.name not in ('bin', 'obj', '.git'):
-                if not (folder == folder_root and folder.name == 'core' and child.name.endswith('.Tests')):
+                if not (folder == folder_root and folder.name == 'core' and child.name.endswith(('.Tests', '.Export'))):
                     yield from walk(child, folder_root)
             elif child.is_file() and child.suffix == '.cs':
                 yield child

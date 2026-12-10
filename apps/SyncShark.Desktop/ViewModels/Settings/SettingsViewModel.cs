@@ -1,27 +1,36 @@
 using System.Reflection;
 using Massdex.SyncShark.Desktop.Services;
 using Massdex.SyncShark.Desktop.Presentation;
+using Massdex.SyncShark.Desktop.Host;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Settings;
 
-/// <summary>Exposes the Desktop theme preference without changing host settings.</summary>
+/// <summary>Exposes the Desktop preferences and the host's app setting for names Windows cannot use.</summary>
 public sealed class SettingsViewModel : ViewModelBase
 {
     /// <summary>Connect the preference editors to their saved values.</summary>
-    public SettingsViewModel(ThemeService themes, Func<Task<StatusRead>>? readStatus = null) : this(themes, WpfExternalActions.RunKey, readStatus) { }
+    public SettingsViewModel(ThemeService themes, IStructuredHost? host = null) : this(themes, WpfExternalActions.RunKey, host) { }
 
-    internal SettingsViewModel(ThemeService themes, string runKey, Func<Task<StatusRead>>? readStatus = null)
+    internal SettingsViewModel(ThemeService themes, string runKey, IStructuredHost? host = null)
     {
-        // The saved value is the one truth; the status read is its one sender to the host, which it resends until each host instance takes it.
-        // A refusal stays on the row: the value is saved but the host is not using it yet.
-        FixWindowsNames = new(() => themes.FixWindowsNames, async value => {
-            themes.SelectFixWindowsNames(value);
-            if (readStatus != null && (await readStatus()).SettingsRefused is {} refused) throw new InvalidOperationException(HostOutcomeText.Display(refused));
+        // The host saves the app setting: the row shows the value of the last status read and saves through host.setSettings; a refusal stays on the row.
+        FixWindowsNames = new(() => fixWindowsNames, async value => {
+            if (host == null) return;
+            var reply = await host.Call(HostMethods.HostSetSettings, new HostSettings(FixWindowsNames: value));
+            if (!reply.IsOk()) throw new InvalidOperationException(HostOutcomeText.Display(reply));
+            fixWindowsNames = value;
         });
         StartWithWindows = new(() => WpfExternalActions.StartsWithWindows(runKey), value => WpfExternalActions.SetStartWithWindows(value, runKey));
-        IconStyle = new(() => themes.IconStyle, themes.SelectIcons);
-        Choice = new(() => themes.Preference, themes.Select);
+        IconStyle = new(() => themes.ReadIconStyle(), themes.SelectIcons);
+        Choice = new(() => themes.ReadPreference(), themes.Select);
         OpenInstalledApps = Command<string>(link => { WpfExternalActions.OpenLink(link); ClearError(); });
+    }
+    private bool fixWindowsNames;
+    /// <summary>Shows the app settings of a status read; a host with no store yet reports none, and the row keeps its value.</summary>
+    internal void ApplyStatus(StatusRead status)
+    {
+        if (status.Host?.Settings is not { } settings) return;
+        fixWindowsNames = settings.FixWindowsNames; FixWindowsNames.Reload();
     }
     /// <summary>The version and source revision stamped into this running Desktop build.</summary>
     public string? Version { get; } = typeof(SettingsViewModel).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;

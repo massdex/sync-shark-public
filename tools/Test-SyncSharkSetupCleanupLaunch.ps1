@@ -15,7 +15,8 @@ if ($OwnershipCheck) {
         [IO.File]::WriteAllText($probe, 'param($Payload) if ([IO.File]::ReadAllText($Payload) -cne "fixture") {exit 3}; [IO.File]::WriteAllText((Join-Path $PSScriptRoot "foreign.txt"),"preserved"); [IO.File]::WriteAllText($env:SETUP_FIXTURE_RECORD,$PSScriptRoot); exit 23')
         $archive = Join-Path $case 'payload.zip'; [IO.File]::WriteAllText($archive,'fixture')
         $exe = Join-Path $case 'setup.exe'; $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-        $resources = @("/resource:$archive,payload.zip", "/resource:$probe,setup.ps1")
+        $native = switch ((Get-CimInstance Win32_Processor | Select-Object -First 1).Architecture) { 9 { 'x64' }; 12 { 'arm64' }; default { throw 'Unsupported fixture processor.' } }
+        $resources = @("/resource:$archive,payload-$native.zip", "/resource:$probe,setup.ps1")
         foreach ($name in 'SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml') { $resources += ("/resource:" + (Join-Path $installer $name) + ',' + $name) }
         & $compiler /nologo /target:exe /reference:System.Xml.dll ("/out:" + $exe) @resources (Join-Path $installer 'SyncSharkSetup.cs') (Join-Path $installer 'SetupMessages.cs')
         if ($LASTEXITCODE -ne 0) { throw 'Fixture shell compilation failed.' }
@@ -23,6 +24,16 @@ if ($OwnershipCheck) {
         try { $env:SETUP_FIXTURE_RECORD = $record; $child = Start-Process $exe -PassThru -Wait; try { $code = $child.ExitCode } finally { $child.Dispose() } }
         finally { $env:SETUP_FIXTURE_RECORD = $saved }
         if ($code -ne 23 -or [IO.File]::ReadAllText((Join-Path ([IO.File]::ReadAllText($record)) 'foreign.txt')) -cne 'preserved') { throw 'Shell did not run its extracted setup and retain unowned content.' }
+        $wrong = if ($native -eq 'arm64') { 'x64' } else { 'arm64' }
+        $resources[0] = "/resource:$archive,payload-$wrong.zip"
+        & $compiler /nologo /target:exe /reference:System.Xml.dll ("/out:" + $exe) @resources (Join-Path $installer 'SyncSharkSetup.cs') (Join-Path $installer 'SetupMessages.cs')
+        if ($LASTEXITCODE) { throw 'Wrong-architecture fixture compilation failed.' }
+        $stderr = Join-Path $case 'wrong-arch.stderr'
+        $child = Start-Process $exe -PassThru -Wait -RedirectStandardError $stderr
+        try {
+            $text = ([xml][IO.File]::ReadAllText((Join-Path $installer 'setup-strings.xml'))).SelectSingleNode("/messages/message[@key='shell.architecture']").InnerText -f $wrong,$native
+            if ($child.ExitCode -ne 1 -or [IO.File]::ReadAllText($stderr).Trim() -cne $text) { throw 'Wrong-architecture setup was not refused before extraction.' }
+        } finally { $child.Dispose() }
     } else {
         . (Join-Path $PSScriptRoot 'Import-SyncSharkSetupFixture.ps1')
         $script:SetupHost = 'Sync Shark.exe'
@@ -148,7 +159,7 @@ if ($OwnershipCheck) {
             try { $stream.CopyTo($dest) } finally { $dest.Dispose(); $stream.Dispose() }
         }
         . (Join-Path $resources 'setup.ps1') -FunctionsOnly
-        $isolated = Join-Path $case 'installed-package'; $zipPath=Join-Path $resources 'payload.zip'; Invoke-SetupInstall $zipPath $isolated
+        $isolated = Join-Path $case 'installed-package'; $zipPath=Join-Path $resources 'payload-x64.zip'; Invoke-SetupInstall $zipPath $isolated
         if (Test-Path -LiteralPath (Join-Path $isolated 'app/unrelated.txt')) { throw 'Unrelated publish input shipped.' }
         # Replace only the fixture's Desktop with a long-lived console image; never start the product.
         $desktopPath = Join-Path $isolated ('app/' + $names.DesktopExecutable)
@@ -175,7 +186,7 @@ if ($OwnershipCheck) {
             if ($changedName -cne $names.CliExecutable -and (Get-FileHash -LiteralPath $cli).Hash -cne $apphostHash) { throw 'Changing a different executable modified the CLI.' }
             $stopCalls=[Collections.Generic.List[string]]::new(); $failure=$null
             try { Remove-SyncSharkPackage $changedRoot { throw 'Unexpected unregister.' } { param($path) $stopCalls.Add($path) } } catch { $failure=$_.Exception.Message }
-            if ($stopCalls.Count -or $failure -notlike "Installed member changed; nothing was removed: *\$changedName") { $issues += "Stop must reject changed $changedName before calling the CLI." }
+            if ($stopCalls.Count -or $failure -notlike ([Massdex.SyncShark.SetupMessages]::Text('uninstall.changed',[object[]]@("*\$changedName")))) { $issues += "Stop must reject changed $changedName before calling the CLI." }
             else { Write-Host "PASS changed $changedName rejected before stop callback." }
         }
         # Check sharing at callback time, not just a hash before it; the probe opens without changing bytes.
@@ -230,7 +241,7 @@ if ($OwnershipCheck) {
         if ($mutation -ceq $original) { throw 'Partial-removal fixture did not bind.' }
         [IO.File]::WriteAllText($entry,$mutation,[Text.UTF8Encoding]::new($false))
         try { & (Join-Path $PSScriptRoot 'Test-SyncSharkUninstall.ps1') -Root $mutatedRoot -Archive $zipPath; throw 'Partial removal passed.' }
-        catch { if ($_.Exception.Message -notlike "Runtime member remains: *\$($names.CliExecutable)") { throw } }
+        catch { if ($_.Exception.Message -notlike ([Massdex.SyncShark.SetupMessages]::Text('uninstall.remains',[object[]]@("*\$($names.CliExecutable)")))) { throw } }
         if (-not [IO.File]::Exists($entry)) { throw 'Finalization lost its retry entry.' }
         Write-Host 'PASS finalization refused a retained runtime executable before unregistering.'
         # Independently exercise the archive-wide oracle with a leaked support file after the finalization boundary.
@@ -249,7 +260,7 @@ if ($OwnershipCheck) {
 }
 Add-Type -AssemblyName System.IO.Compression
 $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($Setup))
-$stream = $assembly.GetManifestResourceStream('payload.zip')
+$stream = $assembly.GetManifestResourceStream('payload-x64.zip')
 try {
     $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Read)
     try {

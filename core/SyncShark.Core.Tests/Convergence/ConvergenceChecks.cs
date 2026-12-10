@@ -5,16 +5,17 @@ namespace SyncShark.Core.Tests.Convergence;
 
 internal static class ConvergenceChecks
 {
+    private static IDeviceFixture Pc(FakeTimeProvider clock) => new PcUser(clock);
     public static async Task Run(CheckArguments options) {
         int seed=options.Seed??0;
         foreach (var cap in new[] {2, 3, 4}) foreach (var row in Cases.FolderOperations())
-            await new World(row.World, seed).RunAsync(row with {TurnSize = cap}, CancellationToken.None);
+            await new World(row.World, seed, Pc).RunAsync(row with {TurnSize = cap}, CancellationToken.None);
         var first=await Replay(seed); var second=await Replay(seed);
         Check.Require(first.SequenceEqual(second),$"smoke seed {seed}: replay differs");
         Console.WriteLine($"smoke seed {seed}: {first.Count} replay records matched");
         var rename=RenameWithOccupiedTarget();
-        await new World(rename.World,seed).RunAsync(rename,CancellationToken.None);
-        foreach(var row in Cases.Rows.Concat(CasesB.Rows)) await new World(row.World,seed).RunAsync(row,CancellationToken.None);
+        await new World(rename.World,seed,Pc).RunAsync(rename,CancellationToken.None);
+        foreach(var row in Cases.Rows.Concat(CasesB.Rows)) await new World(row.World,seed,Pc).RunAsync(row,CancellationToken.None);
     }
     private static async Task<List<string>> Replay(int seed) {
         var random=new Random(seed); var version=0;
@@ -40,7 +41,7 @@ internal static class ConvergenceChecks
             if(s.Side==Side.Local) Check.Require(File.GetLastWriteTimeUtc(pc.At(PathNames.Child(root,s.Path)))==clock.GetUtcNow().UtcDateTime,"PC stamp differs from fixture time");
             trace.Add($"{s.Side}:{s.Operation}:{s.Path}:{VersionLedger.Id(s.Bytes!)}");
             if(s.Settle) {
-                var local=TreeCompare.Local(pc.At(root)).Single(); var snapshot=TreeCompare.Remote(account,remote);
+                var local=PcUser.Local(pc.At(root)).Single(); var snapshot=TreeCompare.Remote(account,remote);
                 var cloud=snapshot.Tree.Single();
                 TreeCompare.Equal([new("a",((Stimulus)steps[^2]).Bytes)],[local],"PC checkpoint");
                 TreeCompare.Equal([new("b",s.Bytes)],[cloud],"Dropbox checkpoint");

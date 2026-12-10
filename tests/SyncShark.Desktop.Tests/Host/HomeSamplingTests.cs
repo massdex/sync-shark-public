@@ -30,7 +30,7 @@ public sealed class HomeSamplingTests(ITestOutputHelper output)
         var shown=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cleared=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<ApiResult>? session=null;
-        var home=new HomeViewModel(new ReleasedCommandHost([pair]),_=>{},_=>{},_=>{}) {
+        var home=new HomeViewModel(new ReleasedCommandHost([pair]),_ => Task.CompletedTask,_=>{},_=>{}) {
             SampleActivity=(instance,id,display,token)=>session=LiveHost.Sample(client,instance,id,row=> {
                 var keep=display(row);
                 if(row==null) cleared.TrySetResult(); else if(row.Activity==upload) shown.TrySetResult();
@@ -84,7 +84,7 @@ public sealed class HomeSamplingTests(ITestOutputHelper output)
         var allocated=GC.GetTotalAllocatedBytes(true); var elapsed=Stopwatch.StartNew();
         var reply=await LiveHost.Sample(client,"instance","pair",row=>{
             if(row==null) return true;
-            var card=HomeActivityCard.From(row.Activity!,pair,DateTimeOffset.UtcNow);
+            var card=HomeActivityCard.From(row.Activity!,pair,DateTimeOffset.UtcNow,ClientText.Get("ThisPc"),ClientText.Get("PcNoun"));
             Assert.Equal(transfer,card.Bytes!=null); return ++rows<samples; },TimeProvider.System,ct);
         await serving; elapsed.Stop(); var bytes=GC.GetTotalAllocatedBytes(true)-allocated;
         output.WriteLine($"offline-pipe transfer={transfer} samples={calls} connections=1 elapsed_ms={elapsed.Elapsed.TotalMilliseconds:F1} duplex_bytes={wire} process_cpu_ms={(process.TotalProcessorTime-cpu).TotalMilliseconds:F2} process_alloc_bytes={bytes}");

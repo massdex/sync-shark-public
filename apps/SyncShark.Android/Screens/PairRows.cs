@@ -1,7 +1,9 @@
+using System;
 using System.Collections.Generic;
 using Android.Views;
 using Android.Widget;
 using SyncShark.Cli.Shared.Api;
+using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
 
@@ -32,8 +34,9 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
     {
         private readonly Main ui;
         private readonly View edit;
-        private readonly TextView name, status, operation;
-        private readonly Button sync, pause;
+        private readonly TextView name, glyph, status;
+        private readonly Google.Android.Material.Button.MaterialButton sync, pause;
+        private readonly ImageView fin;
         private PairInfo pair;
 
         internal Row(Main ui, View view)
@@ -41,27 +44,48 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
             this.ui = ui;
             edit = view.FindViewById(Resource.Id.edit_pair);
             name = view.FindViewById<TextView>(Resource.Id.pair_name_text);
+            glyph = view.FindViewById<TextView>(Resource.Id.pair_glyph);
             status = view.FindViewById<TextView>(Resource.Id.pair_state);
-            operation = view.FindViewById<TextView>(Resource.Id.pair_operation);
-            sync = view.FindViewById<Button>(Resource.Id.sync_pair);
-            pause = view.FindViewById<Button>(Resource.Id.pause_pair);
+            fin = view.FindViewById<ImageView>(Resource.Id.pair_fin);
+            sync = view.FindViewById<Google.Android.Material.Button.MaterialButton>(Resource.Id.sync_pair);
+            pause = view.FindViewById<Google.Android.Material.Button.MaterialButton>(Resource.Id.pause_pair);
             edit.Click += (_, _) => PairActivity.Open(ui, pair.Definition.Id);
+            edit.LongClick += (_,e)=>{e.Handled=true; HistoryMenu.Show(edit,()=>ui.PairHistory(pair.Definition.Id));};
             sync.Click += (_, _) => ui.Command(pair, true);
             pause.Click += (_, _) => ui.Command(pair, false);
+        }
+
+        private void BindMark(TrayState state)
+        {
+            glyph.SetText(PairStateMapper.Glyph(state) switch {
+                "check" => Resource.String.glyph_check, "sync" => Resource.String.glyph_sync,
+                "history" => Resource.String.glyph_history, "attention" => Resource.String.glyph_attention,
+                "pause" => Resource.String.glyph_pause, _ => Resource.String.glyph_info
+            });
+            var tone = ui.GetColorStateList(PairStateMapper.Tone(state) switch {
+                StatusTone.Good => Resource.Color.mark_watching, StatusTone.Working => Resource.Color.mark_working,
+                StatusTone.Waiting => Resource.Color.mark_waiting,
+                StatusTone.Attention => Resource.Color.mark_attention,
+                _ => Resource.Color.mark_neutral
+            });
+            var mark = ui.Appearance.Badges;
+            fin.ImageTintList = mark == Appearance.Mark.Symbol ? status.TextColors : tone;
+            glyph.Visibility = mark == Appearance.Mark.Colour ? ViewStates.Gone : ViewStates.Visible;
+            glyph.SetTextColor(status.TextColors);
         }
 
         internal void Bind(PairInfo value)
         {
             pair = value;
             name.Text = pair.Definition.Name;
-            // Use the existing words, without classifying unknown phases as healthy.
-            var words = pair.ProblemText ?? pair.Phase ?? ui.GetString(Resource.String.stopped);
-            status.Text = string.Format(ui.GetString(Resource.String.status_line), words);
-            var activity = pair.Activity;
-            var detail = activity?.WaitReason ?? activity?.WritePath ?? activity?.ReadPath ?? activity?.RepairFolder;
-            operation.Text = detail;
-            operation.Visibility = string.IsNullOrEmpty(detail) ? ViewStates.Gone : ViewStates.Visible;
+            var state = PairStateMapper.Map([pair]);
+            var card = PairStateMapper.ShowsActivity(pair) && pair.Activity is {} activity
+                ? HomeActivityCard.From(activity, pair, DateTimeOffset.UtcNow, ui.GetString(Resource.String.this_phone), ui.GetString(Resource.String.editor_phone)) : null;
+            var words = card?.Headline ?? PairStateMapper.StateText(state, pair);
+            status.Text = words;
+            BindMark(state);
             pause.SetText(pair.Definition.Rules.Paused ? Resource.String.resume : Resource.String.pause);
+            pause.SetIconResource(pair.Definition.Rules.Paused ? Resource.Drawable.ic_resume : Resource.Drawable.ic_pause);
             var format = ui.GetString(Resource.String.pair_action);
             edit.ContentDescription = string.Format(format, name.Text, words);
             sync.ContentDescription = string.Format(format, name.Text, sync.Text);

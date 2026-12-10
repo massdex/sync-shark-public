@@ -55,14 +55,22 @@ jobs:
       - &installAndroidWorkload
         name: Install the .NET Android workload
         run: dotnet workload install android
+      - &cacheAndroidMaven
+        name: Cache Android Maven downloads
+        uses: actions/cache@v4
+        with:
+          path: &androidMavenPath ${{ runner.temp }}/android-maven
+          key: android-maven-${{ runner.os }}-${{ hashFiles('apps/SyncShark.Android/SyncShark.Android.csproj') }}
       - name: Build the solution from their locks
         id: build_projects
+        env:
+          MavenCacheDirectory: *androidMavenPath
         shell: pwsh
         run: ./tools/ci/build-projects.ps1 -SourceRevision $env:GITHUB_SHA
       - name: Check Explorer COM selection and commands offline
         shell: pwsh
         run: |
-          $dll = @(Get-ChildItem apps/SyncShark.Desktop/obj -Filter SyncShark.Explorer.dll -Recurse -File)
+          $dll = @(Get-ChildItem apps/SyncShark.Desktop/obj -Filter (Get-Content -Raw ExplorerMenu/contract.json | ConvertFrom-Json).CommandDll -Recurse -File)
           if ($dll.Count -ne 1) { throw 'Expected one built Explorer DLL.' }
           $fixture = Join-Path $env:RUNNER_TEMP 'ExplorerCommandChecks.exe'
           $header = @(Get-ChildItem apps/SyncShark.Desktop/obj -Filter ExplorerCommands.g.h -Recurse -File)[0]
@@ -123,7 +131,7 @@ jobs:
       - name: Activate the change journal on the pre-review TEMP volume
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
-        run: |
+        run: &enableJournal |
           # Test-PreReview puts its fixture roots under LOCALAPPDATA by default. RUNNER_TEMP need not be NTFS.
           $volume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:LOCALAPPDATA))
           if ($volume.DriveFormat -ne 'NTFS') { throw "Pre-review fixtures require NTFS: $($volume.Name) is $($volume.DriveFormat)." }
@@ -160,10 +168,10 @@ jobs:
           if (-not ($testResults -match 'Passed!.* Passed:\s+[1-9][0-9]*,.* - SyncShark\.Desktop\.Tests\.dll')) { throw 'No Desktop tests ran.' }
       - name: Run core checks with their own inventory
         # Twice the measured 205-second full run, rounded up. Tee streams the active case before cancellation.
-        timeout-minutes: 7
+        timeout-minutes: &coreTimeout 7
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
-        run: |
+        run: &coreChecks |
           $inventory = (Get-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'core/CLI-CAPABILITIES.md')).FullName
           # The Windows Shell uses the process manifest for long-path recycling; dotnet.exe opts in unlike the shipped host.
           & ./core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.exe $env:GITHUB_WORKSPACE $inventory --strict | Tee-Object -Variable coreResults
@@ -175,7 +183,7 @@ jobs:
         shell: pwsh
         run: |
           "Pinned release comparison: ${{ steps.ratchet.outcome }}; required for integration: $env:RATCHET_REQUIRED" >> $env:GITHUB_STEP_SUMMARY
-      - name: Check F007 unproven setup preparation
+      - name: Check unproven setup preparation
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: powershell
         run: |
@@ -185,10 +193,10 @@ jobs:
             try {
               if (-not $check.Parameters.ContainsKey('OwnershipCheck')) { throw 'This checkout lacks the ownership assertion.' }
               & $check -OwnershipCheck $mode
-              Write-Host "PASS F007 ownership: $mode"
+              Write-Host "PASS ownership: $mode"
             } catch {
               $ownershipFailures += "${mode}: $($_.Exception.Message)"
-              Write-Host "::error::F007 ownership ${mode}: $($_.Exception.Message)"
+              Write-Host "::error::ownership ${mode}: $($_.Exception.Message)"
             }
           }
           . ./Installer/setup.ps1 -FunctionsOnly
@@ -198,10 +206,41 @@ jobs:
           $marker = Join-Path $stage 'partial'
           [IO.File]::WriteAllText($marker, 'incomplete extraction')
           # A deletion request is the failing observation; do not perform it on the fixture.
-          function Remove-SetupTree { throw 'F007: setup selected unproven preparation for removal.' }
+          function Remove-SetupTree { throw 'setup selected unproven preparation for removal.' }
           Clear-SetupPreparation $root
-          if ([IO.File]::ReadAllText($marker) -cne 'incomplete extraction') { throw 'F007: unproven preparation was changed.' }
+          if ([IO.File]::ReadAllText($marker) -cne 'incomplete extraction') { throw 'unproven preparation was changed.' }
           if ($ownershipFailures.Count) { throw ($ownershipFailures -join "; ") }
+  windows-arm64:
+    name: Native ARM64 core and Desktop checks
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: *dotnetSdk
+      - name: Install pinned Zig cross-compiler
+        shell: pwsh
+        run: *installZig
+      - name: Activate the change journal on the fixture volume
+        shell: pwsh
+        run: *enableJournal
+      - name: Build native core checks and run Desktop checks
+        shell: pwsh
+        run: |
+          if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'Arm64' -or (dotnet --info | Out-String) -notmatch 'RID:\s+win-arm64') { throw 'ARM64 SDK required.' }
+          $flags = @('-c','Release','-p:RestoreLockedMode=true',"-p:SyncSharkSourceRevision=$env:GITHUB_SHA","-p:SyncSharkZigPath=$env:ZIG_EXE")
+          dotnet build core/SyncShark.Core.Tests/SyncShark.Core.Tests.csproj @flags
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet test tests/SyncShark.Desktop.Tests/SyncShark.Desktop.Tests.csproj @flags | Tee-Object -Variable desktop
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!($desktop -match 'Passed!.* Passed:\s+[1-9][0-9]*,.* - SyncShark\.Desktop\.Tests\.dll')) { throw 'No Desktop tests ran.' }
+      - name: Run native core checks
+        timeout-minutes: *coreTimeout
+        shell: pwsh
+        run: *coreChecks
+
   release-fixtures:
     name: ${{ matrix.fixture }}
     runs-on: windows-latest
@@ -221,6 +260,12 @@ jobs:
         if: matrix.fixture == 'pre-review'
         shell: pwsh
         run: ./tools/Test-PreReview.ps1 -SelfTest
+      - name: Hosted lane and mandatory-outcome fixtures
+        if: matrix.fixture == 'pre-review'
+        shell: pwsh
+        run: |
+          ./tools/ci/check-lane-selection.ps1
+          ./tools/ci/Test-MandatoryChecks.ps1
       - name: Registration fixture
         if: matrix.fixture == 'registration'
         shell: pwsh
@@ -256,12 +301,79 @@ jobs:
           dotnet-version: *dotnetSdk
       - *setupJava
       - *installAndroidWorkload
+      - *cacheAndroidMaven
       - name: Publish phone APK against shared libraries
         env:
+          MavenCacheDirectory: *androidMavenPath
           DropboxAppKey: ci-build-only
         run: &publishAndroidApk |
           dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj -c Release -r android-arm64 -o "$RUNNER_TEMP/apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true
           ls "$RUNNER_TEMP"/apk/*.apk
+
+  android-emulator:
+    name: Run Android instrumentation on an emulator
+    runs-on: ubuntu-latest
+    env:
+      TEST_PACKAGE: io.massdex.syncshark.tests
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: *dotnetSdk
+      - *setupJava
+      - *installAndroidWorkload
+      - *cacheAndroidMaven
+      - name: Restore locked instrumentation dependencies
+        run: |
+          dotnet restore apps/SyncShark.Android/SyncShark.Android.csproj --locked-mode -p:SyncSharkInstrumented=true -p:Configuration=Release -p:EnableWindowsTargeting=true
+          git diff --exit-code -- apps/SyncShark.Android/packages.instrumented.lock.json apps/SyncShark.Android/packages.lock.json
+      - name: Publish x86-64 test APK
+        env:
+          MavenCacheDirectory: *androidMavenPath
+        run: dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj --no-restore -p:SyncSharkInstrumented=true -p:DropboxAppKey=ci-build-only -c Release -r android-x64 -o "$RUNNER_TEMP/test-apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true
+      - name: Enable emulator acceleration
+        run: sudo chmod a+rw /dev/kvm
+      - name: Run adapter checks on a fresh AOSP emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          RUN_INSTRUMENTATION: |
+            # Capture continuously: later cases may rotate an early provider death out of the buffers.
+            adb -e logcat -b main -b system -b crash -v threadtime AndroidRuntime:E mono-rt:V monodroid:W DEBUG:I SyncTests:I '*:S' > "$RUNNER_TEMP/provider-crash.txt" &
+            logger=$!
+            trap 'kill "$logger" 2>/dev/null || true' EXIT
+            status=0
+            adb -e shell am instrument -w -r "$TEST_PACKAGE/runner.AndroidChecks" > "$RUNNER_TEMP/instrumentation.txt" || status=$?
+            cat "$RUNNER_TEMP/instrumentation.txt"
+            if [ "$status" -ne 0 ] || ! tail -n 1 "$RUNNER_TEMP/instrumentation.txt" | grep -Fx 'INSTRUMENTATION_CODE: -1'; then
+              cat "$RUNNER_TEMP/provider-crash.txt"
+              adb -e logcat -d -b crash
+              exit 1
+            fi
+          FULL_BIN_SETUP: |
+            # API 30 binds this credential-encrypted tree into each app namespace.
+            app=/data_mirror/data_ce/null/0/$1
+            dir=$app/no_backup/full-bin-fixture
+            mkdir -p "$dir"
+            owner=$(stat -c '%u:%g' "$app")
+            label=$(stat -c %C "$app")
+            chown "$owner" "$app/no_backup"
+            chcon "$label" "$app/no_backup"
+            # tmpfs rounds one byte up to a page; one nonempty file consumes it.
+            mount -t tmpfs -o size=1 tmpfs "$dir"
+            chown "$owner" "$dir"
+            chcon "$label" "$dir"
+            printf x > "$dir/fill"
+        with:
+          api-level: 30
+          arch: x86_64
+          script: |
+            adb -e install "$RUNNER_TEMP/test-apk/$TEST_PACKAGE-Signed.apk"
+            adb -e shell appops set --uid "$TEST_PACKAGE" MANAGE_EXTERNAL_STORAGE allow
+            printf '%s' "$FULL_BIN_SETUP" | adb -e shell -T "su 0 nsenter -t 1 -m -- sh -es -- $TEST_PACKAGE"
+            bash -c "$RUN_INSTRUMENTATION"
 
   signed-android-apk:
     name: Package test-key-signed Android APK
@@ -272,6 +384,7 @@ jobs:
       - *androidDotnet
       - *setupJava
       - *installAndroidWorkload
+      - *cacheAndroidMaven
       - name: Decode test signing keystore
         env:
           ENCODED_KEYSTORE: ${{ secrets.ANDROID_TEST_KEYSTORE }}
@@ -281,6 +394,8 @@ jobs:
           printf '%s' "$ENCODED_KEYSTORE" | base64 --decode > "$AndroidSigningKeyStore"
       - name: Publish test-key-signed APK
         env:
+          SyncSharkDiagnostics: 'true'
+          MavenCacheDirectory: *androidMavenPath
           AndroidKeyStore: 'true'
           AndroidSigningKeyStore: *testKeystore
           AndroidSigningKeyAlias: syncshark

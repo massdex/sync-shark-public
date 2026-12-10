@@ -1,4 +1,6 @@
-# Requires PowerShell 7. The hosted lane runs the entire offline registry, not a group matrix.
+#requires -Version 7.0
+# Requires: PowerShell 7 on any OS; reads repository files only.
+# The hosted lane runs the entire offline registry, not a group matrix.
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $workflow = Get-Content -Raw -LiteralPath (Join-Path $root '.github/workflows/sync-shark-ci.yml')

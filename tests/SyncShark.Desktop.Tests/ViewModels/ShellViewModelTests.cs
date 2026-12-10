@@ -15,10 +15,11 @@ public sealed class ShellViewModelTests
     private sealed class LogCounter(FakeHostClient host) : Massdex.SyncShark.Desktop.Host.IHostClient
     {
         public int Calls { get; private set; }
+        public List<string> Pairs { get; } = [];
         public event EventHandler? HostChanged { add => host.HostChanged += value; remove => host.HostChanged -= value; }
         public event EventHandler<LiveLinesEventArgs>? LiveLinesReceived { add => host.LiveLinesReceived += value; remove => host.LiveLinesReceived -= value; }
         public async Task<StatusRead> GetStatusAsync(CancellationToken ct) { var status=await host.GetStatusAsync(ct); return status with {Pairs=status.Pairs.Select(p=>p with {Phase=Calls.ToString()}).ToArray()}; }
-        public Task<ApiResult> ListLogsAsync(RunList page,CancellationToken ct) { Calls++; return host.ListLogsAsync(page,ct); }
+        public Task<ApiResult> ListLogsAsync(RunList page,CancellationToken ct) { Calls++; Pairs.Add(page.Pair); return host.ListLogsAsync(page,ct); }
         public Task<ApiResult> GetRecentRunsAsync(string id,CancellationToken ct) => throw new NotSupportedException();
         public Task<HostStartResult> StartHostAsync(CancellationToken ct) => host.StartHostAsync(ct);
     }
@@ -31,13 +32,69 @@ public sealed class ShellViewModelTests
         await shell.LoadAsync();
         var home = Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel>(shell.CurrentViewModel);
         home.Period = "SevenDays";
-        await home.OpenCount.ExecuteAsync("Move");
+        await home.OpenCount.ExecuteAsync(home.Counts.Single(count => count.Label == Massdex.SyncShark.Desktop.Text.DesktopText.Get("HomeMoves")).Category);
         Assert.Same(shell.Runs, shell.CurrentViewModel);
         Assert.Equal(home.Selected!.Definition.Id, shell.Runs.SelectedPair!.PairId);
         Assert.Equal("SevenDays", shell.Runs.Period);
         Assert.Equal(3, shell.Runs.OperationCategory);
         shell.Runs.Search = "notes";
         Assert.Null(shell.Runs.OperationCategory);
+    }
+
+    private sealed class FailingHost(ReleasedCommandHost inner) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    {
+        public bool Fail { get; set; }
+        public string? UnavailableReason => inner.UnavailableReason;
+        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
+        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
+        public Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default) => Fail ? throw new System.IO.IOException("pipe closed") : inner.Call(method, input, ct);
+    }
+
+    [Fact]
+    public async Task Explorer_history_in_another_account_asks_once_and_reads_only_the_requested_pair()
+    {
+        var host = TestHost.CreateHost(); var reader = new LogCounter(host);
+        var dialogs = new RecordingDialogService { DraftAnswer = DraftChoice.Save };
+        using var shell = new ShellViewModel(reader,new SynchronousDispatcher(),dialogs,new RecordingExternalActions(),host.Commands);
+        await shell.LoadAsync();
+        var personal = host.Commands.Pairs.First(p => p.Definition.ConnectionId != TestHost.WorkAccountId).Definition.Id;
+        var work = host.Commands.Pairs.First(p => p.Definition.ConnectionId == TestHost.WorkAccountId).Definition.Id;
+        shell.SelectedAccountId = TestHost.WorkAccountId;
+        shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.Runs); // Activity on all of Work's pairs
+        reader.Pairs.Clear();
+        await shell.ShowItemHistory(personal, "notes.txt", false);
+        Assert.Empty(shell.SelectedAccountId);
+        Assert.Equal(personal, shell.Runs.SelectedPair!.PairId);
+        Assert.NotEmpty(reader.Pairs); Assert.All(reader.Pairs, id => Assert.Equal(personal, id)); // no unfiltered read first
+
+        shell.SelectedAccountId = TestHost.WorkAccountId;
+        shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.PairsPage);
+        shell.PairsPage.SelectPair(work);
+        shell.PairsPage.Draft = "FileName:pending.txt";
+        var asked = dialogs.DraftQuestions; var hold = new TaskCompletionSource(); host.Commands.HoldReplies = hold.Task; reader.Pairs.Clear();
+        var opening = shell.ShowItemHistory(personal, "notes.txt", false);
+        Assert.Equal(TestHost.WorkAccountId, shell.SelectedAccountId); Assert.Same(shell.PairsPage, shell.CurrentViewModel); Assert.Empty(reader.Pairs); // nothing moves while Save is held
+        hold.SetResult(); host.Commands.HoldReplies = null; await opening;
+        Assert.Equal(asked + 1, dialogs.DraftQuestions);
+        Assert.Empty(shell.SelectedAccountId); Assert.Same(shell.Runs, shell.CurrentViewModel);
+        Assert.NotEmpty(reader.Pairs); Assert.All(reader.Pairs, id => Assert.Equal(personal, id));
+    }
+
+    [Fact]
+    public async Task A_failed_save_while_opening_a_pair_from_an_activity_row_is_shown()
+    {
+        var host = TestHost.CreateHost(); var released = new FailingHost(host.Commands);
+        using var shell = new ShellViewModel(host,new SynchronousDispatcher(),new RecordingDialogService { DraftAnswer = DraftChoice.Save },new RecordingExternalActions(),released);
+        await shell.LoadAsync();
+        shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.Runs);
+        var row = shell.Runs.Runs.First(r => r.OpenPairCommand != null);
+        shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.PairsPage);
+        shell.PairsPage.SelectPair(host.Commands.Pairs.First(p => p.Definition.Id != row.Line.Pair).Definition.Id);
+        shell.PairsPage.Draft = "FileName:pending.txt";
+        released.Fail = true;
+        await row.OpenPairCommand!.ExecuteAsync();
+        Assert.Equal("pipe closed", shell.Runs.ErrorMessage);
+        Assert.Same(shell.PairsPage, shell.CurrentViewModel);
     }
 
     [Fact]
@@ -71,7 +128,7 @@ public sealed class ShellViewModelTests
         await shell.RefreshAsync(); shell.SelectedNavigation=entry;
         Assert.False(Assert.Single(started).IsCancellationRequested);
         page.SetResult(new(ApiResult.Ok,new LinePage([new(DateTimeOffset.Now,new(global::SyncShark.Cli.Shared.RunEventKind.Effect,"Upload","entry","","Remote"))],1,null)));
-        await finished.Task; Assert.True(home.Counts[0]>0);
+        await finished.Task; Assert.True(home.Counts[0].Count>0);
     }
 
     [Fact]

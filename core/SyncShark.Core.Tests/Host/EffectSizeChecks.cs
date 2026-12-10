@@ -117,5 +117,15 @@ internal static class EffectSizeChecks
         var before=await Read(null);var after=await Read(since);
         Check.Require(before.Opens==closed+1 && before.Rows==closed*4096+3 && after.Opens==1 && after.Rows==1 && after.Bytes<before.Bytes,"Today still reads closed history or sends old rows");
         Console.WriteLine($"Today ({closed} closed + 1 overlap): {before.Opens} -> {after.Opens} opens; {before.Bytes} -> {after.Bytes} framed reply bytes");
+
+        var start=since.AddMilliseconds(486);
+        var run=new RunHistory(RunHistory.Repair,LogLine.Automatic,start,RunHistory.Completed);
+        var id=ResourceNames.NewId();var pathClosed=files.Resolve(folder,pair,id)!;
+        File.WriteAllLines(pathClosed,[start.ToString("O")+LogLine.FieldSeparator+run.Line()]);
+        File.SetLastWriteTimeUtc(pathClosed,since.UtcDateTime);
+        bool eligible=false;
+        await foreach(var (_,row) in host.Runs(new(pair,Since:start),default))
+            if(row.Log==id) eligible=row.PreviousUtc==null;
+        Check.Require(eligible,"A whole-second mtime hid the closed run at its own start");
     }
 }

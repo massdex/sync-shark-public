@@ -4,6 +4,7 @@
     {"key":"ItemSearch","method":"item.search","kind":"read","cli":[]},
     {"key":"ItemThumbnails","method":"item.thumbnails","kind":"read","cli":[]},
     {"key":"FolderChanges","method":"folder.changes","kind":"read","cli":[]},
+    {"key":"CreateFolder","method":"folder.create","kind":"act","cli":["FoldersCreate"]},
     {"key":"FolderChildren","method":"folder.children","kind":"read","cli":[]},
     {"key":"RunList","method":"run.list","kind":"read","cli":[]},
     {"key":"RunLines","method":"run.lines","kind":"read","cli":[]},
@@ -19,15 +20,15 @@
     {"key": "HostStop", "method": "host.stop", "kind": "act", "cli": ["HostStop"]},
     {"key": "PairGet", "method": "pair.get", "kind": "read", "cli": ["PairsExclusions", "IgnoresList"]},
     {"key": "PairSetPaused", "method": "pair.setPaused", "kind": "act", "cli": ["Pause", "Resume"]},
-    {"key": "PairUpdate", "method": "pair.update", "kind": "act", "cli": ["IgnoresSet", "PairsNewFiles", "PairsExplorerIcon", "PairsRename"]},
-    {"key": "PairSetExclusion", "method": "pair.setExclusion", "kind": "act", "cli": ["PairsInclude", "PairsExclude"]},
+    {"key": "PairUpdate", "method": "pair.update", "kind": "act", "cli": ["IgnoresSet", "PairsNewFiles", "PairsExplorerIcon", "PairsRename", "PairsFixNames"]},
+    {"key": "PairSetExclusion", "method": "pair.setExclusion", "kind": "act", "cli": ["PairsInclude", "PairsExclude", "NoticesExclude", "NoticesKeepDropboxAll"]},
     {"key": "PairAcceptRoots", "method": "pair.acceptRoots", "kind": "act", "cli": ["PairsRoot", "PairsAccount"]},
-    {"key": "ItemRetry", "method": "item.retry", "kind": "act", "cli": ["Retry"]},
-    {"key": "ItemSetIgnored", "method": "item.setIgnored", "kind": "act", "cli": ["Ignore", "RestoreNotice"]},
+    {"key": "ItemRetry", "method": "item.retry", "kind": "act", "cli": ["Retry", "RetryAll"]},
+    {"key": "ItemSetIgnored", "method": "item.setIgnored", "kind": "act", "cli": ["Ignore", "RestoreNotice", "IgnoreAll", "RestoreAll"]},
     {"key": "ItemPin", "method": "item.pin", "kind": "act", "cli": ["MakeOnlineOnly", "KeepOnThisPc"]},
     {"key": "ItemDeleteRefusedVersion", "method": "item.deleteRefusedVersion", "kind": "act", "cli": ["DeleteNotice"]},
-    {"key": "ItemRename", "method": "item.rename", "kind": "act", "cli": []},
-    {"key": "HostSetSettings", "method": "host.setSettings", "kind": "act", "cli": []}
+    {"key": "ItemRename", "method": "item.rename", "kind": "act", "cli": ["NoticesRename", "NoticesRenameAll"]},
+    {"key": "HostSetSettings", "method": "host.setSettings", "kind": "act", "cli": ["SettingsFixNames"]}
   ],
   "commands": [
     {
@@ -84,6 +85,20 @@
         "Pair",
         "Choice"
       ]
+    },
+    {
+      "command": "pairs fix-names",
+      "usage": "pairs fix-names --pair <id> --choice app|on|off",
+      "effect": "Choose whether this pair renames in Dropbox by itself the names Windows cannot use; app follows the app-wide choice.",
+      "key": "PairsFixNames",
+      "options": ["Pair", "Choice"]
+    },
+    {
+      "command": "settings fix-names",
+      "usage": "settings fix-names --choice on|off",
+      "effect": "Set the app-wide choice to rename in Dropbox by itself the names Windows cannot use.",
+      "key": "SettingsFixNames",
+      "options": ["Choice"]
     },
     {
       "command": "make online-only",
@@ -190,11 +205,12 @@
     },
     {
       "command": "pause",
-      "usage": "pause [--pair <id>]",
-      "effect": "Pause one or all current pairs across restarts and upgrades.",
+      "usage": "pause [--pair <id>] [--for half-hour|tomorrow]",
+      "effect": "Pause one or all current pairs across restarts and upgrades; with --for, resume by itself after half an hour or at the start of tomorrow.",
       "key": "Pause",
       "options": [
-        "Pair"
+        "Pair",
+        "For"
       ]
     },
     {
@@ -236,9 +252,9 @@
     },
     {
       "command": "notices exclude",
-      "usage": "notices exclude --pair <id> --rel <path> [--keep both|pc|dropbox]",
-      "effect": "Stop syncing the folder; with pc or dropbox, recoverably remove the other side's copy.",
-      "key": "PairsExclude",
+      "usage": "notices exclude --pair <id> --rel <path> [--keep both|dropbox]",
+      "effect": "Stop syncing the item of this notice, while it still holds the notice; with dropbox, recoverably remove the PC copy.",
+      "key": "NoticesExclude",
       "options": [
         "Pair",
         "Rel",
@@ -265,6 +281,34 @@
         "Rel",
         "Version"
       ]
+    },
+    {
+      "command": "notices rename",
+      "usage": "notices rename --pair <id> --rel <path> [--name <new name>] [--character <character>] [--swap <replacement>]",
+      "effect": "Rename the item in Dropbox so Windows can use its name, with the suggested name unless --name gives one; --swap replaces the refused characters, or only --character, with your own text. Says why when it cannot.",
+      "key": "NoticesRename",
+      "options": ["Pair", "Rel", "Name", "Character", "Swap"]
+    },
+    {
+      "command": "notices rename-all",
+      "usage": "notices rename-all --pair <id> [--character <character>] [--search <text>] [--swap <replacement>] [--confirm]",
+      "effect": "Preview renaming in Dropbox every notice of a name Windows cannot use, or those of one character, matching the search; --swap replaces with your own text. With --confirm, rename them as previewed.",
+      "key": "NoticesRenameAll",
+      "options": ["Pair", "Character", "Search", "Swap", "Confirm"]
+    },
+    {
+      "command": "notices restore-all",
+      "usage": "notices restore-all --pair <id> [--search <text>] [--confirm]",
+      "effect": "Preview showing again every hidden notice matching the search. With --confirm, show them again.",
+      "key": "RestoreAll",
+      "options": ["Pair", "Search", "Confirm"]
+    },
+    {
+      "command": "notices keep-dropbox-all",
+      "usage": "notices keep-dropbox-all --pair <id> [--character <character>] [--search <text>] [--confirm]",
+      "effect": "Preview keeping only in Dropbox every notice of a name Windows cannot use, or those of one character, matching the search. With --confirm, keep them only in Dropbox and recoverably remove their PC copies.",
+      "key": "NoticesKeepDropboxAll",
+      "options": ["Pair", "Character", "Search", "Confirm"]
     },
     {
       "command": "logs",
@@ -337,7 +381,22 @@
         "Pair",
         "Rel"
       ]
-    }
+    },
+    {
+      "command": "retry-all",
+      "usage": "retry-all --pair <id> [--search <text>] [--confirm]",
+      "effect": "Preview retrying every notice that offers Retry, matching the search. With --confirm, retry them.",
+      "key": "RetryAll",
+      "options": ["Pair", "Search", "Confirm"]
+    },
+    {
+      "command": "ignore-all",
+      "usage": "ignore-all --pair <id> [--search <text>] [--confirm]",
+      "effect": "Preview hiding every notice that offers Ignore, matching the search. With --confirm, hide them.",
+      "key": "IgnoreAll",
+      "options": ["Pair", "Search", "Confirm"]
+    },
+    {"command":"folders create","usage":"folders create --account <id> --path <parent> --name <name>","effect":"Create one Dropbox folder under the parent (/ for the account root); an existing name is not renamed or replaced.","key":"FoldersCreate","options":["Account","Path","Name"]}
   ],
   "options": [
     {
@@ -358,7 +417,10 @@
         "now",
         "online-only",
         "sync-shark",
-        "dropbox"
+        "dropbox",
+        "app",
+        "on",
+        "off"
       ]
     },
     {
@@ -448,6 +510,36 @@
         "respect",
         "match"
       ]
+    },
+    {
+      "key": "For",
+      "flag": "--for",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Character",
+      "flag": "--character",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Search",
+      "flag": "--search",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Swap",
+      "flag": "--swap",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Confirm",
+      "flag": "--confirm",
+      "takesValue": false,
+      "values": []
     },
     {
       "key": "Version",

@@ -18,7 +18,9 @@ namespace Massdex.SyncShark.Desktop.Services;
 /// </summary>
 public sealed class TrayController : IDisposable
 {
-    private const int MaxTooltipLength = 63;
+    // .NET 10's System.Windows.Forms.NotifyIcon.Text setter rejects a tooltip longer than 127 characters (verified on
+    // 10.0.15; the platform exposes no public constant for this limit, so the value is stated here from that source).
+    private const int MaxTooltipLength = 127;
     private readonly TrayViewModel _viewModel;
     private readonly TrayIconFactory _icons = new();
     private readonly ThemeService _themes;
@@ -186,7 +188,7 @@ public sealed class TrayController : IDisposable
         menu.Items.Add(new Separator());
         var pause = WorkspaceMenuItem.Entry(model.PauseResumeText, model.PauseResumeGlyph, model.PauseResumeCommand);
         pause.IsEnabled = model.CanAct; pause.ToolTip = model.DisabledReason; menu.Items.Add(pause);
-        var sync = WorkspaceMenuItem.Entry(DesktopText.Get("SyncAllNow"), "sync", model.SyncAllCommand);
+        var sync = WorkspaceMenuItem.Entry(model.SyncAllText, "sync", model.SyncAllCommand);
         sync.ToolTip = model.DisabledReason; menu.Items.Add(sync);
         menu.Items.Add(WorkspaceMenuItem.Entry(DesktopText.Get("OpenSyncShark"), "home", model.OpenSyncSharkCommand));
         menu.Items.Add(WorkspaceMenuItem.Entry(DesktopText.Get("Quit"), "close", model.QuitCommand));

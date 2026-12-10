@@ -1,129 +1,103 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
-using global::Android.App;
-using global::Android.Widget;
+using Android.Views;
+using Android.Widget;
+using Google.Android.Material.BottomSheet;
+using Google.Android.Material.Dialog;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
-using SyncShark.Core.Contracts;
+using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
 
-internal sealed class Notices(Main ui)
+/// <summary>Shows the current, host-filtered notice page and its admitted actions.</summary>
+internal sealed class Notices(ScreenActivity ui)
 {
-    /// <summary>Offers actions on the selected notice only; dismissing the overlay changes nothing.</summary>
+    internal readonly NoticeFilter filter = new();
+    internal PairInfo pair;
+    internal bool hidden, working;
+    internal string search;
+    internal BottomSheetDialog overlay;
+    private View body;
+    private IReadOnlyList<PairInfo> availablePairs;
+    private string initialPair, next;
+    private NoticeActions actions;
+    internal string Id => pair.Definition.Id;
+    internal static string T(ClientKey key) => ClientText.Get(key);
     internal async Task Show()
     {
-        var home = ui.Page;
-        var notices = new List<(PairInfo Pair, ItemInfo Notice)>();
-        foreach (var pair in ui.Pairs) {
-            if (ui.Page != home) return;
-            if (pair.Notices is not > 0) continue;
-            var rows = await ui.Host.Rows<ItemInfo>("item.list", after => new ItemList(pair.Definition.Id, ItemList.Notices, after));
-            notices.AddRange(rows.Select(n => (pair, n)));
+        body=ui.LayoutInflater.Inflate(Resource.Layout.notices_sheet,null);
+        overlay=new BottomSheetDialog(ui); overlay.SetContentView(body);
+        var sheet=(View)body.Parent;
+        var layout=sheet.LayoutParameters; layout.Height=ViewGroup.LayoutParams.MatchParent; sheet.LayoutParameters=layout;
+        actions=new NoticeActions(ui,this);
+        body.FindViewById(Resource.Id.notice_filter).Click+=(_,_)=>{if(!working)new NoticeFilters(ui,this,ui.Snapshot.Items ?? availablePairs).Show();};
+        body.FindViewById(Resource.Id.notice_bulk).Click+=(_,_)=>{if(!working)actions.Menu(body.FindViewById(Resource.Id.notice_bulk),null);};
+        body.FindViewById<Button>(Resource.Id.notice_next).Text=T(ClientKey.NoticeNextPage);
+        body.FindViewById(Resource.Id.notice_next).Click+=(_,_)=>{if(!working && next!=null)ui.Run(()=>Load(next));};
+        body.FindViewById(Resource.Id.notice_retry_read).Click+=(_,_)=>{if(!working)ui.Run(()=>Load());};
+        body.FindViewById(Resource.Id.notice_close).Click+=(_,_)=>overlay.Dismiss();
+        overlay.Show(); overlay.Behavior.State=BottomSheetBehavior.StateExpanded;
+        await Load();
+    }
+    internal void Choose(string title,string[] labels,Action<int> chosen) => new MaterialAlertDialogBuilder(ui).SetTitle(title)
+        .SetItems(labels,(_,e)=>chosen(e.Which)).SetNegativeButton(Resource.String.cancel,(_,_)=>{}).Show();
+    internal Task<List<ItemInfo>> All(ItemList input) => ui.Host.Rows<ItemInfo>(ScreenHost.Method(nameof(ItemList)),after=>input with { After=after });
+    internal async Task Load(string after=null,string result=null)
+    {
+        if(!overlay.IsShowing)return;
+        ShowPending();
+        try {
+            if (pair==null) {
+                availablePairs=ui.Snapshot.Items ?? await ui.Host.Rows<PairInfo>(ScreenHost.Method(CommandKeys.PairsList),after=>new PageFrom(after));
+                if(!overlay.IsShowing)return;
+                pair=availablePairs.FirstOrDefault(p=>p.Notices>0) ?? availablePairs.FirstOrDefault();
+                if(pair==null){ShowMessage(T(ClientKey.EmptyNotices));return;}
+                initialPair=Id;
+            }
+            var reasons=await All(NoticeFilter.Summary(Id,hidden,search));
+            var parts=filter.ReadsCharacters ? await All(NoticeFilter.CharacterSummary(Id,hidden,search)) : [];
+            var rows=ScreenHost.Value<Page<ItemInfo>>(await ui.Host.Call(ScreenHost.Method(nameof(ItemList)),filter.Page(Id,hidden,after,search)));
+            if(!overlay.IsShowing)return;
+            filter.Show([..reasons],NoticeFilter.WindowsParts(parts)); Paint(rows,result);
+        } catch(Exception e) when(e is WarningException or JsonException or InvalidOperationException or IOException) {
+            if(!overlay.IsShowing)return;
+            ShowMessage(e is WarningException ? e.Message : T(ClientKey.NoticeUnreadable));
+            body.FindViewById(Resource.Id.notice_retry_read).Visibility=ViewStates.Visible;
         }
-        if (ui.Page != home || notices.Count == 0) return;
-        var labels = notices.Select(n => string.Format(ui.GetString(Resource.String.notice_row), n.Pair.Definition.Name, n.Notice.Path, n.Notice.Text)).ToArray();
-        new AlertDialog.Builder(ui).SetTitle(Resource.String.notices).SetItems(labels, (_, e) => {
-            var (pair, notice) = notices[e.Which];
-            if (notice.Path == null) return;
-            if (notice.Code is nameof(TextKey.InfoAppearedOnPc) or nameof(TextKey.InfoAppearedInDropbox)) Appeared(home, pair, notice);
-            else Actions(home, pair, notice);
-        }).SetNegativeButton(Resource.String.close, (_, _) => { }).Show();
     }
-
-    private void Appeared(LinearLayout home, PairInfo pair, ItemInfo notice)
+    private void ShowPending()
     {
-        new AlertDialog.Builder(ui).SetTitle(notice.Text)
-            .SetItems(new[] { ui.GetString(Resource.String.sync_again), ui.GetString(Resource.String.keep_not_synced) }, (_, choice) => ui.Run(async () => {
-                if (choice.Which == 0) { PairActivity.Open(ui, pair.Definition.Id, notice.Path); return; }
-                var editor = new Pair(ui);
-                var state = await editor.Preview(pair.Definition.Id, new FolderStateChange(notice.Path));
-                if (ui.Page != home) return;
-                var row = state.Rows.Single();
-                if (row.Appeared) await ui.Host.Call("pair.setExclusion", new SetExclusion(pair.Definition.Id, [new(row.Path, FolderStateChange.NotSynced)]));
-            })).SetNegativeButton(Resource.String.close, (_, _) => { }).Show();
+        ShowMessage(T(ClientKey.LoadingRows));
+        body.FindViewById(Resource.Id.notice_progress).Visibility=ViewStates.Visible;
+        body.FindViewById(Resource.Id.notice_filter).Enabled=false;
+        body.FindViewById(Resource.Id.notice_bulk).Visibility=ViewStates.Gone;
+        body.FindViewById(Resource.Id.notice_next).Visibility=ViewStates.Gone;
+        body.FindViewById(Resource.Id.notice_retry_read).Visibility=ViewStates.Gone;
+        body.FindViewById<ListView>(Resource.Id.notice_items).Adapter=null;
     }
-
-    private void Actions(LinearLayout home, PairInfo pair, ItemInfo notice)
+    private void ShowMessage(string text)
     {
-        var actions = notice.Actions ?? [];
-        if (actions.Length == 0) return;
-        new AlertDialog.Builder(ui).SetTitle(notice.Text).SetItems(actions, (_, choice) =>
-            ui.Run(() => Perform(home, pair, notice, actions[choice.Which])))
-            .SetNegativeButton(Resource.String.close, (_, _) => { }).Show();
+        body.FindViewById(Resource.Id.notice_progress).Visibility=ViewStates.Gone;
+        body.FindViewById<TextView>(Resource.Id.notice_feedback).Text=text;
     }
-
-    private async Task Perform(LinearLayout home, PairInfo pair, ItemInfo notice, string action)
+    private void Paint(Page<ItemInfo> rows,string result)
     {
-        var id = pair.Definition.Id;
-        if (action == "exclude") { await ConfirmState(home, id, notice, FolderStateChange.NotSynced, Resource.String.keep_both_copies_without_syncing_them); return; }
-        if (action == JsonNamingPolicy.CamelCase.ConvertName(nameof(KeepDropboxOnly))) { await KeepDropboxOnly(home, id, notice); return; }
-        if (action == "rename") { await Rename(home, id, notice); return; }
-        if (action == JsonNamingPolicy.CamelCase.ConvertName(nameof(DeleteRefusedVersion)) && notice.Version != null) {
-            ConfirmDelete(pair, notice);
-            return;
-        }
-        if (action == "retry") await ui.Host.Call("item.retry", new ItemPath(id, notice.Path, notice.Code));
-        else if (action == "ignore" || action == "restore")
-            await ui.Host.Call(ScreenHost.Method(CommandKeys.Ignore), new SetIgnored(id, notice.Path, action == "ignore", notice.Code));
-        else throw new InvalidOperationException(ApiResult.Unsupported);
-    }
-
-    private Task KeepDropboxOnly(LinearLayout home, string id, ItemInfo notice) =>
-        ConfirmState(home, id, notice, FolderStateChange.DropboxOnly, Resource.String.notice_keep_dropbox);
-
-    private async Task ConfirmState(LinearLayout home, string id, ItemInfo notice, string state, int message)
-    {
-        var method = ScreenHost.Method(CommandKeys.PairsExclude);
-        var change = new FolderStateChange(notice.Path, state, Notice: notice.Code);
-        var request = new SetExclusion(id, [change], Preview: true);
-        var preview = ScreenHost.Value<Page<FolderStateOutcome>>(await ui.Host.Call(method, request)).Items.Single();
-        if (ui.Page != home) return;
-        if (preview.Outcome == NoticeActionResult.OnPc) throw new System.ComponentModel.WarningException(ui.GetString(Resource.String.notice_on_phone));
-        if (preview.Outcome == NoticeActionResult.Changed) throw new System.ComponentModel.WarningException(ui.GetString(Resource.String.notice_changed));
-        new AlertDialog.Builder(ui).SetTitle(notice.Path).SetMessage(message).SetNegativeButton(Resource.String.cancel, (_, _) => { })
-            .SetPositiveButton(Resource.String.save, (_, _) => ui.Run(async () => {
-                var confirmed = new SetExclusion(id, [change with { Outcome = preview.Outcome }]);
-                Finished(await ui.Host.Call(method, confirmed));
-            })).Show();
-    }
-
-    private async Task Rename(LinearLayout home, string id, ItemInfo notice)
-    {
-        var request = new ItemRename(id, [new RenameLine(notice.Path, notice.Code)], Preview: true);
-        var line = ScreenHost.Value<Page<RenameLine>>(await ui.Host.Call("item.rename", request)).Items.Single();
-        if (ui.Page != home) return;
-        if (line.Target == null || line.Outcome == NoticeActionResult.Changed)
-            throw new System.ComponentModel.WarningException(ui.GetString(Resource.String.notice_changed));
-        var name = new EditText(ui) { Text = line.NewName };
-        name.SetSingleLine(true);
-        new AlertDialog.Builder(ui).SetTitle(Resource.String.notice_rename_dropbox).SetMessage(line.Target).SetView(name)
-            .SetNegativeButton(Resource.String.cancel, (_, _) => { }).SetPositiveButton(Resource.String.save, (_, _) => ui.Run(async () => {
-                var checkedLine = line;
-                if (name.Text != line.NewName) {
-                    var edited = line with { NewName = name.Text, Outcome = null };
-                    checkedLine = ScreenHost.Value<Page<RenameLine>>(await ui.Host.Call("item.rename", request with { Rows = [edited] })).Items.Single();
-                }
-                if (ui.Page != home) return;
-                if (checkedLine.Outcome != null) throw new InvalidOperationException(checkedLine.Outcome);
-                Finished(await ui.Host.Call("item.rename", new ItemRename(id, [checkedLine])));
-            })).Show();
-    }
-
-    private static void Finished(object reply)
-    {
-        var result = ScreenHost.Value<NoticeActionResult>(reply);
-        if (result.FirstNotDone is {} reason) throw new InvalidOperationException(reason);
-    }
-
-    private void ConfirmDelete(PairInfo pair, ItemInfo notice)
-    {
-        new AlertDialog.Builder(ui).SetMessage(string.Format(ui.GetString(Resource.String.delete_question), notice.Path))
-            .SetNegativeButton(Resource.String.cancel, (_, _) => { }).SetPositiveButton(Resource.String.delete_version, (_, _) => ui.Run(async () => {
-                await ui.Host.Call("item.deleteRefusedVersion", new DeleteRefusedVersion(pair.Definition.Id, notice.Path, notice.Version));
-            })).Show();
+        ShowMessage(string.Join(Environment.NewLine,new[]{result,rows.Items.Count==0?T(ClientKey.EmptyNotices):null}.Where(s=>s!=null)));
+        body.FindViewById<TextView>(Resource.Id.notice_scope).Text=string.Join(ui.GetString(Resource.String.row_separator),pair.Definition.Name,T(hidden?ClientKey.IgnoredRows:ClientKey.NoticeShowCurrent));
+        var funnel=body.FindViewById<ImageButton>(Resource.Id.notice_filter); funnel.Enabled=true;
+        bool active=filter.Active || hidden || !string.IsNullOrEmpty(search) || Id!=initialPair;
+        funnel.SetImageResource(active?Resource.Drawable.ic_filter_active:Resource.Drawable.ic_filter);
+        funnel.ContentDescription=active?ui.GetString(Resource.String.filters_active):T(ClientKey.ActivityFilters);
+        var bulk=body.FindViewById(Resource.Id.notice_bulk);
+        bulk.ContentDescription=string.Format(ui.GetString(Resource.String.bulk_actions),NoticeOffer.Count(filter.Scope));
+        bulk.Visibility=actions.Offered(null).Length==0?ViewStates.Gone:ViewStates.Visible;
+        next=rows.Next; body.FindViewById(Resource.Id.notice_next).Visibility=next==null?ViewStates.Gone:ViewStates.Visible;
+        body.FindViewById<ListView>(Resource.Id.notice_items).Adapter=new NoticeRows(ui,this,actions,rows.Items);
     }
 }

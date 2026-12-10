@@ -1,3 +1,4 @@
+using SyncShark.Cli.Shared;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 
 namespace Massdex.SyncShark.Desktop.Host.Fake;
@@ -20,20 +21,20 @@ public sealed class FakeHostClient : IHostClient, IStructuredHost
 
     public string? UnavailableReason => Commands.UnavailableReason;
     public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) => Commands.Call(method,input,ct);
+    public Task<ApiResult> StreamAsync<T>(string method,T input,Func<System.Text.Json.JsonElement,Task> output,CancellationToken ct) => Commands.StreamAsync(method,input,output,ct);
     public IReadOnlyCollection<PairInfo> Pairs => Commands.Pairs;
     public event Action? Changed { add => Commands.Changed+=value; remove => Commands.Changed-=value; }
 
     /// <summary>Creates the fake with the neutral sample data and one offline acceptance scenario.</summary>
     /// <param name="scenario">The offline acceptance case the running Desktop should show.</param>
     /// <param name="simulateLive">
-    /// When true, Sync Now runs emit a few live lines on a sample clock; false keeps every call deterministic
+    /// When true, Sync Now runs emit a few live lines in their scripted order; false keeps every call deterministic
     /// for tests.
     /// </param>
     public FakeHostClient(FakeHostScenario scenario = FakeHostScenario.Default, bool simulateLive = false,
         Func<Task>? liveDelay = null)
     {
         _state.SimulateLive = simulateLive;
-        _state.LoadSample(FakeHostSamples.Create());
         _runs = new FakeRunService(_state, _signals, liveDelay);
         Commands = ReleasedCommandHost.Sample(_state);
         _status=new(_state,Commands);
@@ -117,13 +118,7 @@ public sealed class FakeHostClient : IHostClient, IStructuredHost
     {
         lock (_state.Gate)
         {
-            if (_state.Runs.Remove(runId))
-            {
-                foreach (var pair in _state.Pairs)
-                {
-                    pair.RunIds.Remove(runId);
-                }
-            }
+            _state.Runs.Remove(runId);
         }
     }
 
@@ -195,23 +190,20 @@ public sealed class FakeHostClient : IHostClient, IStructuredHost
 
     private void StartLiveAutoSyncAndRepair()
     {
-        var pair = _state.FindPair("pair-design");
-        if (pair is null)
+        const string pair = "pair-design";
+        if (!_state.Pairs.ContainsKey(pair))
         {
             return;
         }
 
-        var autoSync = new FakeRunState("run-design-live-autosync", pair.PairId, RunKind.AutoSync,
+        var autoSync = new FakeRunState("run-design-live-autosync", pair, RunHistory.AutoSync, LogLine.Automatic,
             DateTimeOffset.UtcNow);
         autoSync.Append(FakeHostSamples.Listing(LogLine.InProgressOutcome));
-        var repair = new FakeRunState("run-design-live-repair", pair.PairId, RunKind.RepairRequested,
-            DateTimeOffset.UtcNow.AddSeconds(1));
+        var repair = new FakeRunState("run-design-live-repair", pair, RunHistory.Repair, LogLine.Requested,
+            DateTimeOffset.UtcNow.AddTicks(TimeSpan.TicksPerSecond));
         repair.Append(FakeHostSamples.RepairStart);
         _state.Runs[autoSync.RunId] = autoSync;
         _state.Runs[repair.RunId] = repair;
-        pair.RunIds.Add(autoSync.RunId);
-        pair.RunIds.Add(repair.RunId);
-        pair.State = SyncState.Working;
         if (_state.SimulateLive)
         {
             _runs.ScheduleLiveAutoSync(autoSync, repair);

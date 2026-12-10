@@ -34,7 +34,7 @@ public sealed partial class FilesViewModel : ViewModelBase
     public string Search {get=>search;set { if(SetProperty(ref search,value) && value.Length==0 && query.Length!=0) Find(); }}
     public bool Searching=>query.Length!=0;
     public string? SearchCaption=>Searching?DesktopText.Format("FilesResults",query):null;
-    private string Label(Location l)=>l.Path.Length>0?l.Path.Split('/')[^1]:l.Account.Length>0?DesktopText.AccountLabel(accounts.Names,l.Account):DesktopText.Get("AllAccounts");
+    private string Label(Location l)=>l.Path.Length>0?l.Path.Split('/')[^1]:l.Account.Length>0?AccountName.Label(accounts.Names,l.Account):DesktopText.Get("AllAccounts");
     public IEnumerable<Crumb> Crumbs {get { if(All){yield return new(Label(Current),Current,true);yield break;}
         var loc=new Location(Current.Account,""); yield return new(Label(loc),loc,Current==loc); foreach(var part in Current.Path.Split('/',StringSplitOptions.RemoveEmptyEntries)) { loc=loc with {Path=PathNames.Child(loc.Path,part)}; yield return new(part,loc,loc==Current); } }}
     public string BackTip=>position>0?DesktopText.Format("FilesBackTo",Label(history[position-1])):DesktopText.Get("FilesBack");
@@ -46,7 +46,7 @@ public sealed partial class FilesViewModel : ViewModelBase
     private void Step(int delta) { if(delta<0 && Searching){Search="";return;} position+=delta; Navigate(); }
     internal void Up() { if(Current.Path.Length>0) Visit(Current with {Path=PathNames.Parent(Current.Path)}); else if(scope.Length==0 && !All) Visit(new("","")); }
     internal void Open(FilesRow row) { if(row.Account!=null) Visit(new(row.Account,"")); else if(row.Item.IsFolder) Visit(Current with {Path=row.Path}); else Online(row); }
-    private void Online(FilesRow row)=>external.OpenDropboxFolder(row.Item.IsFolder?DropboxFolderLink.Build(row.Path):DropboxFolderLink.Build(row.Parent)+"?preview="+Uri.EscapeDataString(row.Name));
+    private void Online(FilesRow row)=>external.OpenDropboxFolder(row.Item.IsFolder?DropboxFolderLink.Build(row.Path):DropboxFolderLink.File(row.Parent,row.Name));
     private void Find() { var text=Search.Trim(); if(text==query || All) return; query=text; Reset(); }
     private void Navigate() { query="";Search="";Reset(); }
     private void Reset() { cursor=null; complete=false; rows.Clear(); Publish(); Selection([]); ChangedLocation(); Reload(); }
@@ -64,8 +64,8 @@ public sealed partial class FilesViewModel : ViewModelBase
     public IReadOnlyList<FilesRow> Selected {get;private set;}=[];
     internal void Selection(IReadOnlyList<FilesRow> items){Selected=items;OpenOnline.RaiseCanExecuteChanged();OnPropertyChanged(nameof(Detail));OnPropertyChanged(nameof(Title));OnPropertyChanged(nameof(DetailFields));}
     public FilesViewModel? Detail=>Selected.Count==0?null:this;
-    public string Title=>Selected.Count==1?Selected[0].Name:DesktopText.Format("FilesSelected",Selected.Count);
+    public string Title=>Selected.Count==1?Selected[0].Name:ClientText.Format(ClientKey.FilesSelected,Selected.Count);
     public IEnumerable<Field> DetailFields {get { if(Selected.Count==0) yield break;
         if(Selected.Count==1) { var r=Selected[0]; yield return new(DesktopText.Get("ActivityKind"),r.Kind); if(!All) {yield return new(DesktopText.Get("Account"),Label(new(Current.Account,""))); yield return new(DesktopText.Get("FilesLocation"),r.Parent.Length==0?Label(new(Current.Account,"")):r.Parent,Command(()=>Visit(Current with {Path=r.Parent}))); if(r.Modified.Length>0)yield return new(DesktopText.Get("FilesModified"),r.Modified);} }
-        if(Selected.Any(r=>r.Item.Size.HasValue)) yield return new(DesktopText.Get("FilesSize"),DesktopText.FormatSize(Selected.Aggregate(0UL,(sum,r)=>sum+(ulong)(r.Item.Size??0)))); }}
+        if(Selected.Any(r=>r.Item.Size.HasValue)) yield return new(DesktopText.Get("FilesSize"),ClientText.FormatSize(Selected.Aggregate(0UL,(sum,r)=>sum+(ulong)(r.Item.Size??0)))); }}
 }

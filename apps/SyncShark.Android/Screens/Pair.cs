@@ -2,171 +2,157 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using global::Android.App;
-using global::Android.Widget;
+using Android.App;
+using Android.OS;
+using Android.Widget;
 using SyncShark.Android.Storage;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Contracts;
+using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
 
-internal sealed class Pair(ScreenActivity ui)
+/// <summary>Renders a new or saved pair using the shared editor's rules.</summary>
+internal sealed partial class Pair(ScreenActivity ui)
 {
-    private EditText Field(string label)
+    private PairDef saved, draft;
+    private string name, ignores, baseline;
+    private Dictionary<string,string> accounts;
+    private bool busy;
+    private readonly PairEditorView form = new(ui);
+    private EditText nameField, ignoreField;
+    private string Device => ui.GetString(Resource.String.editor_phone);
+    private string Bin => ui.GetString(Resource.String.editor_bin);
+    private bool Fresh => PairDraft.IsUnsaved(saved);
+    private bool Moving => !Fresh && PairDraft.Move(saved, draft) != null;
+    private bool NeedsRoots => saved.LastError == nameof(TextKey.FailRootChanged);
+    private bool Edited => PairDraft.HasEdits(folders.Staged.Count, "", ignores, baseline, name, saved.Name);
+    internal bool CanRemove => saved != null && !Fresh && browser == null;
+    private bool Alive => !ui.IsDestroyed && !ui.IsFinishing && !ui.Token.IsCancellationRequested;
+    internal async Task Open(Bundle state, string id, string appeared)
     {
-        ui.Label(label);
-        var field = new EditText(ui);
-        field.SetSingleLine(true);
-        ui.Page.AddView(field);
-        return field;
+        accounts = ScreenHost.Value<AccountInfo[]>(await ui.Host.Call("account.list", new AccountList())).ToDictionary(a => a.Id, AccountName.Readable);
+        id = state?.GetString("pair") ?? id;
+        var pair = string.IsNullOrEmpty(id) ? PairDraft.New(null, accounts) : ScreenHost.Value<PairInfo>(await ui.Host.Call("pair.get", new PairId(id)));
+        if (!Alive) return;
+        saved = pair.Definition;
+        draft = saved with { LocalRoot = state?.GetString("local") ?? saved.LocalRoot, RemoteRoot = state?.GetString("remote") ?? saved.RemoteRoot, ConnectionId = state?.GetString("account") ?? saved.ConnectionId };
+        name = state?.GetString("name") ?? saved.Name;
+        baseline = PairDraft.IgnoreText(saved.Rules.Ignores); ignores = state?.GetString("ignores") ?? baseline;
+        var index = FolderDraft.Index(saved.Rules.Exclusions); folders.Load(index.States, index.Below);
+        RestoreFolders(state);
+        differs = (FirstRunPolicy)(state?.GetInt("differs", (int)differs) ?? (int)differs); oneSide = state?.GetString("oneSide") ?? oneSide;
+        form.Section = state?.GetInt(nameof(form.Section)) ?? 0;
+        Render();
+        var focus = state?.GetString("focus");
+        if ((focus == "name" ? nameField : focus == "ignores" ? ignoreField : null) is {} field) { field.RequestFocus(); field.SetSelection(Math.Min(state.GetInt("cursor"), field.Text.Length)); }
+        if (state != null) form.RestorePosition(state.GetInt("scroll"));
+        if (appeared != null) await EditFolder(appeared, true);
+        else if (state?.GetString("browserPath") is {} path) Browse(path, state.GetString("browserQuery"), state.GetInt("scroll"));
     }
-
-    private Spinner Choices(LinearLayout form, string label, params string[] names)
+    internal void Store(Bundle state)
     {
-        ui.Label(label, form);
-        var chooser = new Spinner(ui);
-        var adapter = new ArrayAdapter<string>(ui, global::Android.Resource.Layout.SimpleSpinnerItem, names);
-        adapter.SetDropDownViewResource(global::Android.Resource.Layout.SimpleSpinnerDropDownItem);
-        chooser.Adapter = adapter;
-        form.AddView(chooser);
-        return chooser;
+        if (saved == null) return;
+        state.PutInt(nameof(form.Section),form.Section);
+        if (form.Scroll is {} scroll) state.PutInt("scroll",scroll.ScrollY);
+        if ((nameField?.HasFocus == true ? nameField : ignoreField?.HasFocus == true ? ignoreField : null) is {} field) { state.PutString("focus",field == nameField ? "name" : "ignores"); state.PutInt("cursor",field.SelectionStart); }
+        state.PutBoolean("saving", busy); state.PutString("pair", saved.Id); state.PutString("local", draft.LocalRoot); state.PutString("remote", draft.RemoteRoot);
+        state.PutString("account", draft.ConnectionId); state.PutString("name", name); state.PutString("ignores", ignores);
+        state.PutInt("differs", (int)differs); state.PutString("oneSide", oneSide); StoreFolders(state); browser?.Store(state);
     }
-
-    private Func<(string Differs, string OneSide)> FirstSyncChoices(LinearLayout form)
+    private void Render()
     {
-        var differs = Choices(form, ui.GetString(Resource.String.when_files_differ), ui.GetString(Resource.String.newest_wins), ui.GetString(Resource.String.phone_wins), ui.GetString(Resource.String.dropbox_wins));
-        var single = Choices(form, ui.GetString(Resource.String.files_on_one_side), ui.GetString(Resource.String.respect_deletes), ui.GetString(Resource.String.keep_everything), ui.GetString(Resource.String.match_exactly));
-        return () => {
-            var winner = new[] { OptionKeys.NewestValue, OptionKeys.PcValue, OptionKeys.DropboxValue }[differs.SelectedItemPosition];
-            var oneSide = new[] { FolderStateChange.Respect, FolderStateChange.Keep, FolderStateChange.Match }[single.SelectedItemPosition];
-            if (winner == OptionKeys.NewestValue && oneSide == FolderStateChange.Match)
-                throw new System.ComponentModel.WarningException(ui.GetString(Resource.String.match_requires_winner));
-            return (winner, oneSide);
-        };
+        browser?.Detach(); browser = null;
+        form.Show(Fresh ? ClientText.Get(ClientKey.AddPair) : saved.Name, Fresh || Moving || NeedsRoots,
+            RenderSection, () => Start(SaveAndClose), Leave);
+        ui.InvalidateOptionsMenu();
     }
-
-    internal void ShowPair(PairInfo pair)
+    private void RenderSection()
     {
-        if (pair != null) {
-            EditPair(pair, new Dictionary<string, FolderStateChange>(PathNames.Comparer));
-            return;
+        nameField = ignoreField = null;
+        if (form.Section == 0) RenderFolders();
+        else if (form.Section == 1) RenderExclusions();
+        else {
+            if (ShowFirstSyncChoices(saved, NeedsRoots)) FirstSyncFields();
+            if (!Fresh && !Moving && NeedsRoots) {
+                form.Button(ClientText.Get(ClientKey.ConfirmKeepRoots), () => Start(() => AcceptExisting(true)));
+                form.Button(ClientText.Get(ClientKey.ConfirmResetRoots), () => Start(() => AcceptExisting(false)));
+            }
         }
-        ui.StartPage(ui.GetString(Resource.String.add_pair));
-        var form = ui.Page;
-        var name = Field(ui.GetString(Resource.String.pair_name));
-        var local = ui.Label(ui.GetString(Resource.String.no_phone_folder_selected));
-        string selected = null;
-        ui.Button(ui.GetString(Resource.String.choose_phone_folder), () => FolderAccess.Pick(ui, folder => local.Text = selected = folder));
-        var remote = Field(ui.GetString(Resource.String.dropbox_folder_starting_with));
-        var choices = FirstSyncChoices(form);
-        ui.Run(async () => {
-            var accounts = ScreenHost.Value<AccountInfo[]>(await ui.Host.Call("account.list", new AccountList()));
-            if (ui.Page != form) return;
-            if (accounts.Length == 0) { ui.Label(ui.GetString(Resource.String.connect_a_dropbox_account_in_settings_first)); return; }
-            var account = Choices(form, ui.GetString(Resource.String.dropbox_account), accounts.Select(a => a.DisplayName ?? a.Id).ToArray());
-            ui.Button(ui.GetString(Resource.String.add_pair), () => ui.Run(() => {
-                var pairName = name.Text;
-                var dropboxFolder = remote.Text;
-                var accountId = accounts.ElementAtOrDefault(account.SelectedItemPosition)?.Id;
-                if (string.IsNullOrWhiteSpace(pairName) || string.IsNullOrWhiteSpace(selected) || dropboxFolder?.StartsWith('/') != true || string.IsNullOrWhiteSpace(accountId))
-                    throw new System.ComponentModel.WarningException(ui.GetString(Resource.String.invalid_pair_fields));
-                var (differs, oneSide) = choices();
-                var add = new AddPair(pairName, selected, dropboxFolder, accountId, differs, oneSide);
-                var message = string.Format(ui.GetString(Resource.String.confirm_roots), selected, dropboxFolder);
-                if (oneSide == FolderStateChange.Match) message += ui.GetString(Resource.String.match_removal_warning);
-                new AlertDialog.Builder(ui).SetMessage(message).SetNegativeButton(Resource.String.cancel, (_, _) => { })
-                    .SetPositiveButton(Resource.String.add, (_, _) => ui.Run(async () => { await ui.Host.Call("pair.add", add); if (ui.Page == form) ui.Finish(); })).Show();
-                return Task.CompletedTask;
-            }));
-        });
     }
-
-    private string StateName(string state) => state switch {
-        FolderStateChange.PcOnly => ui.GetString(Resource.String.only_on_this_phone), FolderStateChange.DropboxOnly => ui.GetString(Resource.String.only_in_dropbox),
-        FolderStateChange.NotSynced => ui.GetString(Resource.String.not_synced), FolderStateChange.Synced => ui.GetString(Resource.String.synced), _ => state
-    };
-
-    internal async Task<FolderStates> Preview(string id, params FolderStateChange[] changes) =>
-        ScreenHost.Value<FolderStates>(await ui.Host.Call("pair.setExclusion", new SetExclusion(id, changes, Preview: true)));
-
-    private void EditPair(PairInfo pair, Dictionary<string, FolderStateChange> changes)
+    internal static bool ShowFirstSyncChoices(PairDef pair, bool needsRoots) => !pair.Rules.FirstSynced || needsRoots;
+    private void FirstSyncFields()
     {
-        ui.StartPage(pair.Definition.Name);
-        var form = ui.Page;
-        ui.Label(pair.Definition.LocalRoot + ui.GetString(Resource.String.root_separator) + pair.Definition.RemoteRoot);
-        async Task OpenFolder(string path)
-        {
-            var state = await Preview(pair.Definition.Id, new FolderStateChange(path));
-            if (ui.Page == form) EditFolder(pair, state.Rows.Single(), changes);
+        ui.Label(ui.GetString(Resource.String.editor_first_sync),form.Fields);
+        ui.Label(ui.GetString(Resource.String.editor_first_help),form.Fields);
+        ChoiceFields(form.Fields, differs, oneSide, (a,b) => { differs=a; oneSide=b; });
+    }
+    private void RenderFolders()
+    {
+        global::Android.Views.View account = null, remote = null;
+        void Locks() {
+            bool editable = PairDraft.AccountEditable(saved,Edited);
+            if (account != null) { account.Enabled = editable; account.TooltipText = PairDraft.AccountTip(saved,editable); }
+            if (remote != null) remote.Enabled = editable && draft.ConnectionId.Length != 0;
         }
-        ui.Button(ui.GetString(Resource.String.browse_phone_folders), () => ui.Run(() => Browse(pair, form, OptionKeys.LocalValue, string.Empty, OpenFolder)));
-        ui.Button(ui.GetString(Resource.String.browse_dropbox_folders), () => ui.Run(() => Browse(pair, form, SetExclusion.Remote, string.Empty, OpenFolder)));
-        foreach (var rule in pair.Definition.Rules.Exclusions) ui.Button(rule.Path, () => ui.Run(() => OpenFolder(rule.Path)));
-        foreach (var change in changes.Values) ui.Button(string.Format(ui.GetString(Resource.String.draft_row), change.Path, StateName(change.State)), () => {
-            changes.Remove(change.Path);
-            EditPair(pair, changes);
-        });
-        if (changes.Count != 0) ui.Button(ui.GetString(Resource.String.preview_save), () => ui.Run(async () => {
-            var rows = changes.Values.ToArray();
-            var preview = await Preview(pair.Definition.Id, rows);
-            if (ui.Page != form) return;
-            var message = string.Join(ui.GetString(Resource.String.paragraph_break), preview.Rows.Zip(rows, Describe));
-            new AlertDialog.Builder(ui).SetTitle(Resource.String.save_question).SetMessage(message)
-                .SetNegativeButton(Resource.String.cancel, (_, _) => { })
-                .SetPositiveButton(Resource.String.save, (_, _) => ui.Run(async () => {
-                    await ui.Host.Call("pair.setExclusion", new SetExclusion(pair.Definition.Id, rows));
-                    if (ui.Page == form) ui.Finish();
-                })).Show();
-        }));
+        nameField = form.Field(ui.GetString(Resource.String.pair_name),name,true,!Moving,s=>{ name=s; Locks(); });
+        if (Fresh) form.Row(ui.GetString(Resource.String.choose_phone_folder),draft.LocalRoot,()=>
+            PhoneFolderPicker.Pick(ui,path=>{draft=draft with {LocalRoot=path}; Render();},draft.LocalRoot));
+        else ui.Label(string.Format(ui.GetString(Resource.String.editor_label_value),ui.GetString(Resource.String.editor_phone_folder),draft.LocalRoot),form.Fields);
+        account = form.Row(ClientText.Get(ClientKey.Account),AccountName.Label(accounts,draft.ConnectionId),ChooseAccount,folder:false);
+        if (PairDraft.AccountEditable(saved,Edited)) form.Button(ui.GetString(Resource.String.connect_dropbox_account),()=>Start(Connect));
+        if (accounts.Count == 0) ui.Label(ui.GetString(Resource.String.connect_a_dropbox_account_in_settings_first),form.Fields);
+        var rootAction = RootAction(saved,draft);
+        if (rootAction == null) {
+            ui.Label(string.Format(ui.GetString(Resource.String.editor_label_value),ui.GetString(Resource.String.editor_dropbox_folder),saved.RemoteRoot),form.Fields);
+            ui.Label(ui.GetString(Resource.String.editor_root_locked),form.Fields);
+            form.Button(ClientText.Get(ClientKey.Remove),Remove);
+        } else {
+            remote = form.Row(ui.GetString(rootAction.Value),draft.RemoteRoot,()=>Browse(draft.RemoteRoot));
+            if (!Fresh && Edited) ui.Label(ClientText.Get(ClientKey.SaveOrDiscardFirst),form.Fields);
+        }
+        Locks();
     }
-
-    private async Task Browse(PairInfo pair, LinearLayout form, string side, string path, Func<string, Task> openFolder)
+    internal static int? RootAction(PairDef saved,PairDef draft) => saved.Rules.FirstSynced ? null :
+        draft.RemoteRoot.Length == 0 ? Resource.String.editor_choose_dropbox : Resource.String.editor_change_dropbox;
+    private void ShowError(int section,string message,bool ignore=false,bool invalidName=false)
     {
-        var listing = ScreenHost.Value<FolderChild[]>(await ui.Host.Call("folder.children", new FolderChildren(pair.Definition.Id, side, path, Paged: true)));
-        if (ui.Page != form) return;
-        var folders = listing.Where(child => child.IsFolder).ToArray();
-        var dialog = new AlertDialog.Builder(ui).SetTitle(path.Length == 0 ? pair.Definition.Name : path)
-            .SetItems(folders.Select(child => child.Name).ToArray(), (_, e) => ui.Run(() => Browse(pair, form, side, PathNames.Child(path, folders[e.Which].Name), openFolder)))
-            .SetNegativeButton(Resource.String.cancel, (_, _) => { });
-        if (path.Length != 0) dialog.SetPositiveButton(Resource.String.edit_this_folder, (_, _) => ui.Run(() => openFolder(path)));
-        dialog.Show();
+        form.Section=section; Render();
+        var field=ignore?ignoreField:invalidName?nameField:null;
+        if(field!=null) { field.Error=message; field.RequestFocus(); } else ui.Message(message);
     }
-
-    private string Describe(FolderStateOutcome row, FolderStateChange change)
+    private async Task Connect()
     {
-        var effect = row.Outcome switch {
-            FolderStateOutcome.RemovePc => ui.GetString(Resource.String.remove_phone_effect),
-            FolderStateOutcome.RemoveDropbox => ui.GetString(Resource.String.remove_dropbox_effect),
-            FolderStateOutcome.CopyToPc => ui.GetString(Resource.String.copy_to_phone_effect),
-            FolderStateOutcome.CopyToDropbox => ui.GetString(Resource.String.copy_to_dropbox_effect),
-            FolderStateOutcome.StopSync => ui.GetString(Resource.String.keep_both_copies_without_syncing_them),
-            FolderStateOutcome.SyncAgain => ui.GetString(Resource.String.rejoin_effect),
-            _ => ui.GetString(Resource.String.no_change)
-        };
-        var counts = row.Files.HasValue && row.Bytes.HasValue ? string.Format(ui.GetString(Resource.String.folder_counts), row.Files, row.Bytes, row.Counts) : ui.GetString(Resource.String.counts_unknown);
-        if (change.OneSide == FolderStateChange.Match) effect += ui.GetString(Resource.String.match_removal_warning);
-        if (row.Replaced.Count != 0) effect += ui.GetString(Resource.String.replaces_nested_rules) + string.Join(ui.GetString(Resource.String.list_separator), row.Replaced);
-        return string.Format(ui.GetString(Resource.String.folder_preview), row.Path, StateName(row.Displayed), StateName(row.State), effect, counts);
+        var connected = ScreenHost.Value<AccountId>(await ui.Host.Call("account.connect",new Empty()));
+        accounts = ScreenHost.Value<AccountInfo[]>(await ui.Host.Call("account.list",new AccountList())).ToDictionary(a => a.Id,AccountName.Readable);
+        if (!Alive) return;
+        if (PairDraft.AccountEditable(saved,Edited) && accounts.ContainsKey(connected.Id) && connected.Id != draft.ConnectionId) draft = PairDraft.WithAccount(draft,connected.Id);
+        Render();
     }
-
-    internal void EditFolder(PairInfo pair, FolderStateOutcome row, Dictionary<string, FolderStateChange> changes, string selected = null)
+    private void ChooseAccount()
     {
-        var form = new LinearLayout(ui) { Orientation = Orientation.Vertical };
-        var scroll = new ScrollView(ui);
-        scroll.AddView(form);
-        ui.Label(ui.GetString(Resource.String.current) + StateName(row.Displayed), form);
-        var chooser = Choices(form, ui.GetString(Resource.String.folder_state), row.Reachable.Select(StateName).ToArray());
-        chooser.SetSelection(row.Reachable.ToList().IndexOf(selected ?? row.Displayed));
-        var choices = row.Displayed == FolderStateChange.NotSynced ? FirstSyncChoices(form) : null;
-        new AlertDialog.Builder(ui).SetTitle(row.Path).SetView(scroll)
-            .SetNegativeButton(Resource.String.cancel, (_, _) => { })
-            .SetPositiveButton(Resource.String.apply_to_draft, (_, _) => ui.Run(() => {
-                var target = row.Reachable[chooser.SelectedItemPosition];
-                var options = target == FolderStateChange.Synced ? choices?.Invoke() : null;
-                changes[row.Path] = new FolderStateChange(row.Path, target, options?.Differs, options?.OneSide);
-                EditPair(pair, changes);
-                return Task.CompletedTask;
-            })).Show();
+        var options = PairDraft.AccountOptions(accounts.Keys.Append(draft.ConnectionId).Where(s => s.Length != 0).Distinct(), accounts, draft.ConnectionId).ToArray();
+        new Google.Android.Material.Dialog.MaterialAlertDialogBuilder(ui).SetTitle(ClientText.Get("Account")).SetItems(options.Select(x => x.Value).ToArray(), (_,e) => {
+            var id = options[e.Which].Key; if (id == draft.ConnectionId) return; draft = PairDraft.WithAccount(draft,id); Render();
+        }).SetNegativeButton(Resource.String.cancel, (_,_) => {}).Show();
+    }
+    private void Start(Func<Task> action)
+    {
+        if (busy) return; busy = true;
+        ui.Window.AddFlags(global::Android.Views.WindowManagerFlags.NotTouchable);
+        ui.Run(async () => { try { await action(); } finally { busy = false; if (Alive) ui.Window.ClearFlags(global::Android.Views.WindowManagerFlags.NotTouchable); } });
+    }
+    internal void Leave()
+    {
+        if (browser != null) browser.Back();
+        else Leave(ui.Finish);
+    }
+    internal void Leave(Action destination)
+    {
+        if (busy) return;
+        if (saved == null || !(Fresh || Moving || Edited)) { destination(); return; }
+        new Google.Android.Material.Dialog.MaterialAlertDialogBuilder(ui).SetMessage(ClientText.Get("SaveRulesPrompt")).SetPositiveButton(Resource.String.save, (_,_) => Start(async () => { if (await Save() && Alive) destination(); }))
+            .SetNegativeButton(ClientText.Get("DiscardRules"), (_,_) => destination()).SetNeutralButton(Resource.String.cancel, (_,_) => {}).Show();
     }
 }

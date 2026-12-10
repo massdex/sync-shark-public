@@ -11,13 +11,13 @@ public class NoticeRenameTests
     private const string Names = "FailNameForbidden";
 
     [Fact]
-    public async Task A_group_rename_previews_once_and_confirms_only_the_admitted_lines()
+    public async Task A_filtered_rename_previews_once_and_confirms_only_the_admitted_lines()
     {
         var (vm, host, dialogs) = await Open();
         host.Preview = input => Reply(new Page<RenameLine>([Line("a:","a_",null),Line("b:","b_","clash"),Line("c:","c_","changed")],null));
         RenameForm? shown = null;
-        dialogs.EditRename = form => { shown = form; return true; };
-        await vm.Rename.ExecuteAsync(Group(vm,Names));
+        dialogs.EditRename = form => { form.Previewing.GetAwaiter().GetResult(); shown = form; return true; };
+        await vm.Rename.ExecuteAsync(vm.Choices);
         var preview = Assert.Single(host.Renames,r => r.Preview);
         Assert.Equal(("reason",Names),(preview.GroupBy,preview.Group)); Assert.Empty(preview.Rows);
         Assert.NotNull(shown);
@@ -32,16 +32,42 @@ public class NoticeRenameTests
     }
 
     [Fact]
-    public async Task A_rename_too_large_for_one_step_shows_select_fewer_and_sends_no_confirm()
+    public async Task A_set_swap_previews_only_the_searched_notices_and_its_edits_send_the_lines()
+    {
+        var (vm, host, dialogs) = await Open();
+        vm.Search = "b"; await vm.Load;
+        Assert.Equal(["b:"],vm.ActivityRows.Select(r => r.Target.Item.Path));
+        host.Preview = input => Reply(new Page<RenameLine>([Line("b:","b_",null)],null));
+        dialogs.EditRename = form => { form.Previewing.GetAwaiter().GetResult(); form.Replacement = "-"; form.Previewing.GetAwaiter().GetResult(); return false; };
+        await vm.Swap.ExecuteAsync(vm.Choices);
+        Assert.Equal([("reason",(string?)Names,(string?)"b",0),(null,null,null,1)],host.Renames.Select(r => (r.GroupBy,r.Group,r.Search,r.Rows.Count)));
+    }
+
+    [Fact]
+    public async Task The_box_opens_before_the_preview_answers()
+    {
+        var (vm, host, dialogs) = await Open();
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Preview = input => { answer.Task.Wait(); return Reply(new Page<RenameLine>([Line("a:","a_",null)],null)); };
+        bool openedEarly = false;
+        dialogs.EditRename = form => { openedEarly = !form.Previewing.IsCompleted && form.Lines.Length == 0 && !form.Ready; answer.SetResult(); return false; };
+        await vm.Swap.ExecuteAsync(vm.Choices);
+        Assert.True(openedEarly, "The box waited for the preview before it opened");
+        Assert.DoesNotContain(host.Renames,r => !r.Preview);
+    }
+
+    [Fact]
+    public async Task A_rename_too_large_for_one_step_says_select_fewer_in_the_box_and_sends_no_confirm()
     {
         var (vm, host, dialogs) = await Open();
         foreach (Func<ItemRename,ApiResult> preview in new Func<ItemRename,ApiResult>[] {
             _ => Reply(new Page<RenameLine>([Line("a:","a_",null)],"a:")), _ => new(ApiResult.Unrepresentable), _ => throw new System.IO.InvalidDataException("message") })
         {
-            host.Preview = preview; host.Renames.Clear(); var asked = false; dialogs.EditRename = _ => asked = true;
-            await vm.Rename.ExecuteAsync(Group(vm,Names));
-            Assert.Equal("Too many items for one step. Select fewer.",vm.Output);
-            Assert.DoesNotContain(host.Renames,r => !r.Preview); Assert.False(asked);
+            host.Preview = preview; host.Renames.Clear(); string? said = null;
+            dialogs.EditRename = form => { form.Previewing.GetAwaiter().GetResult(); said = form.ErrorMessage; return form.Ready; };
+            await vm.Rename.ExecuteAsync(vm.Choices);
+            Assert.Equal("Too many items for one step. Select fewer.",said);
+            Assert.DoesNotContain(host.Renames,r => !r.Preview);
         }
     }
 
@@ -50,7 +76,7 @@ public class NoticeRenameTests
     {
         var (_, host, _) = await Open();
         host.Preview = input => Reply(new Page<RenameLine>([.. (input.Rows.Count == 0 ? [new RenameLine("a:",Names)] : input.Rows).Select(r => Line(r.Path,r.NewName ?? "a" + (input.Replacement ?? "_"),null))],null));
-        var form = new RenameForm(host,new("p",[new("a:",Names)],true,Part:":"));
+        var form = new RenameForm(host,new("p",[new("a:",Names)],true,Part:":"),swap:true);
         await form.Preview();
         Assert.Equal("a_",Assert.Single(form.Lines).NewName); Assert.True(form.Ready);
         Assert.Equal("Replace \u201C:\u201D with:",form.SwapLabel);
@@ -69,6 +95,13 @@ public class NoticeRenameTests
         form.Lines[0].NewName = "x/y"; await form.Previewing;
         Assert.Equal("A name cannot contain a slash.",form.ErrorMessage);
         Assert.Equal(sent,host.Renames.Count);
+
+        // With no character chosen, Swap gives every character Windows refuses the one replacement.
+        var mixed = new RenameForm(host,new("p",[new("a:",Names)],true),swap:true);
+        Assert.Equal("Replace every character Windows cannot use with:",mixed.SwapLabel);
+        mixed.Replacement = "-"; await mixed.Previewing;
+        Assert.Equal(("-",null),(host.Renames.Last().Replacement,host.Renames.Last().Part));
+        Assert.Null(new RenameForm(host,new("p",[new("a:",Names)],true)).SwapLabel);
     }
 
     [Fact]
@@ -90,21 +123,22 @@ public class NoticeRenameTests
         var (vm, host, _) = await Open();
         NoticeTarget Row(params string[] actions) => new("p","Pair A",new("x:",Names,"Name.",Actions:actions),false);
         Assert.True(vm.Rename.CanExecute(Row("rename","keepDropboxOnly"))); Assert.False(vm.Rename.CanExecute(Row("keepDropboxOnly","ignore")));
-        Assert.False(vm.Swap.CanExecute(Row("rename","swap")), "Swap needs an open Character group");
-        Assert.True(Group(vm,Names).CanRename); Assert.False(Group(vm,Names).CanSwap);
+        Assert.True(vm.Swap.CanExecute(Row("rename","swap"))); Assert.False(vm.Swap.CanExecute(Row("rename")));
+        // The filtered set is offered what the host offers on its summary.
+        Assert.True(vm.Rename.CanExecute(vm.Choices)); Assert.True(vm.Swap.CanExecute(vm.Choices)); Assert.False(vm.Exclude.CanExecute(vm.Choices));
         Assert.Empty(host.Renames);
     }
 
     private static async Task<(NoticesViewModel, RenamingHost, RecordingDialogService)> Open()
     {
         var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);
-        foreach (var name in new[] { "a:", "b:", "c:" }) inner.Items("p").Add((new(name,Names,"Name.",Actions:["rename","keepDropboxOnly","ignore"]),false));
+        foreach (var name in new[] { "a:", "b:", "c:" }) inner.Items("p").Add((new(name,Names,"Name.",Actions:["rename","swap","keepDropboxOnly","ignore"]),false));
         var host = new RenamingHost(inner); var dialogs = new RecordingDialogService();
         var vm = new NoticesViewModel(host,dialogs);
-        vm.GroupBy = ItemList.ByReason; await vm.Load;
+        vm.Refresh(); await vm.Load;
+        vm.Choices.Reasons.Single().Selected = true; await vm.Load;
         return (vm, host, dialogs);
     }
-    private static NoticeGroup Group(NoticesViewModel vm,string reason) => vm.ActivityRows.OfType<NoticeGroup>().Single(g => g.Target.Item.Code == reason);
     private static RenameLine Line(string path,string newName,string? outcome) => new(path,Names,path,"id:" + path,newName,outcome);
     private static ApiResult Reply(object value) => new(ApiResult.Ok,value);
 

@@ -192,12 +192,16 @@ public static class PathNames
     }
 
     /// <summary>Accept shell path separators without restricting names to Windows transfer names.</summary>
-    public static string NormalizeCommandPath(string value)
+    public static string NormalizeCommandPath(string value) => NormalizeCommandPath(value, allowDriveName: false);
+
+    /// <summary>A stored notice can have a bare drive name, such as A:, that is ambiguous in other commands.</summary>
+    public static string NormalizeCommandPath(string value, bool allowDriveName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
         var path = value.AsSpan().Trim("/\\");
         // check the untrimmed value too: trimming would turn a UNC path (\\server\share) into a relative one
-        if (path.IsEmpty || Path.IsPathFullyQualified(value) || Path.IsPathFullyQualified(path) || (Path.IsPathRooted(path) && Path.GetPathRoot(path).Length == path.Length)) throw new ArgumentException(Text.Get(TextKey.RelativePathRequired), nameof(value));
+        if (path.IsEmpty || Path.IsPathFullyQualified(value) || Path.IsPathFullyQualified(path) ||
+            (!allowDriveName && Path.IsPathRooted(path) && Path.GetPathRoot(path).Length == path.Length)) throw new ArgumentException(Text.Get(TextKey.RelativePathRequired), nameof(value));
         return NormalizeInventoryPath(RelativePaths.JoinSegments(path));
     }
 
@@ -238,19 +242,29 @@ public static class PathNames
 
     /// <summary>The name with each part Windows refuses repaired: a refused character or a final dot or space becomes the replacement, and a
     /// reserved stem gets the replacement after it. The given part uses its own replacement. The result may still be unusable; check it.</summary>
-    public static string WindowsName(string name, string replacement, string? part = null, string? partReplacement = null)
+    public static string WindowsName(string name, string replacement, string? part = null, string? partReplacement = null) =>
+        Repair(name, refused => refused == part ? partReplacement ?? replacement : replacement);
+
+    /// <summary>Every part of the name Windows refuses, each once, as <see cref="WindowsName"/> repairs them.</summary>
+    public static IReadOnlySet<string> WindowsParts(string name)
     {
-        string For(string refused) => refused == part ? partReplacement ?? replacement : replacement;
+        var parts = new SortedSet<string>(StringComparer.Ordinal);
+        Repair(name, refused => { parts.Add(refused); return refused; });
+        return parts;
+    }
+
+    private static string Repair(string name, Func<string, string> replace)
+    {
         var stem = RelativePaths.Stem(name).Length;
         var reserved = RelativePaths.IsReservedStem(name.AsSpan(0, stem));
         var final = name.EndsWith('.') ? EndsWithDot : name.EndsWith(' ') ? EndsWithSpace : null;
-        var repaired = new StringBuilder(name.Length + replacement.Length);
+        var repaired = new StringBuilder(name.Length + 1);
         for (var i = 0; i <= name.Length; i++)
         {
-            if (i == stem && reserved) repaired.Append(For(ReservedName));
+            if (i == stem && reserved) repaired.Append(replace(ReservedName));
             if (i == name.Length) break;
-            if (i == name.Length - 1 && final != null) repaired.Append(For(final));
-            else if (RelativePaths.IsRefusedCharacter(name[i])) repaired.Append(For(name[i].ToString()));
+            if (i == name.Length - 1 && final != null) repaired.Append(replace(final));
+            else if (RelativePaths.IsRefusedCharacter(name[i])) repaired.Append(replace(name[i].ToString()));
             else repaired.Append(name[i]);
         }
         return repaired.ToString();

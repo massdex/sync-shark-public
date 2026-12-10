@@ -20,8 +20,9 @@ public sealed partial class HostApi
         rows = Catalog();
         Bind<PageFrom>("PairList", (p,ct) => Page(Pairs(p,ct),ct));
         BindProgress<FolderChildren>("FolderChildren", Children);
+        Bind<CreateFolder>(nameof(CreateFolder), Create);
         BindReads();
-        Bind<Empty>("HostGet", (_,_) => { var generation = host.Generation; return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, routes.Keys.ToArray(), host.StartupState, host.Refusal,generation))); });
+        Bind<Empty>("HostGet", (_,_) => { var generation = host.Generation; return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, routes.Keys.ToArray(), host.StartupState, host.Refusal,generation,host.AppSettings))); });
         Bind<Empty>("HostStop", (_,_) => { host.StopIntake(); return Task.FromResult(new ApiResult(ApiResult.Ok)); });
         Bind<PairId>("PairGet", async (p,ct) => new(ApiResult.Ok, await Info(await Pair(p.Id,ct),p.DefinitionOnly,ct)));
         Bind<SetPaused>("PairSetPaused", (p,ct) => Mutate(async () => { await host.Pause(p.Id == null ? null : await Pair(p.Id,ct),p.Paused,ct,p.ResumeAt); return new(ApiResult.Ok); },ct));
@@ -33,12 +34,12 @@ public sealed partial class HostApi
         Bind<Pin>("ItemPin", (p,ct) => Mutate(async () => { host.Pin(await Pair(p.Pair,ct),PathNames.NormalizeCommandPath(p.Path),p.Pinned); return new(ApiResult.Ok); },ct));
         Bind<DeleteRefusedVersion>("ItemDeleteRefusedVersion", Delete);
         Bind<ItemRename>("ItemRename", RenameItems);
-        Bind<HostSettings>("HostSetSettings", (p,ct) => Mutate(async () => { await host.SetFixWindowsNames(p.FixWindowsNames,ct); return new(ApiResult.Ok); },ct));
+        Bind<HostSettings>("HostSetSettings", (p,ct) => Mutate(async () => { await host.SetAppSettings(p,ct); return new(ApiResult.Ok); },ct));
         Bind<AccountList>("AccountList",(p,ct) => commands.Accounts(ct,p.Id));
         Bind<Empty>("AccountConnect",(_,ct) => commands.Connect(host,ct));
         Bind<AccountId>("AccountDisconnect",async (p,ct) => await commands.Disconnect(host,p.Id,ct) is {} reason ? new(ApiResult.Partial,p,reason) : new(ApiResult.Ok,p));
         Bind<RemovePair>("PairRemove",(p,ct) => Mutate(async () => { await Pair(p.Id,ct); var result = await host.Remove(p.Id,p.Choice,ct); return new(result.Choices == null ? ApiResult.Ok : ApiResult.Choice,result); },ct));
-        Bind<AddPair>("PairAdd",async (p,ct) => new(ApiResult.Ok,await commands.Add(host,p,ct)));
+        Bind<AddPair>("PairAdd",async (p,ct) => string.IsNullOrWhiteSpace(p.Name) ? new(ApiResult.Invalid,Refusal:TextKey.PairNameRequired) : new(ApiResult.Ok,await commands.Add(host,p,ct)));
         BindProgress<RepairPair>("PairRepair",Repair);
         if (rows.Count != 0) throw new InvalidDataException(string.Join(",",rows.Keys));
     }
@@ -61,7 +62,8 @@ public sealed partial class HostApi
         var act = row.GetProperty("kind").GetString() switch { "act" => true, "watch" or "read" => false, _ => throw new InvalidDataException(key) };
         routes.Add(row.GetProperty("method").GetString()!,async (body,progress,ct) => {
             var input = ApiWire.Input<T>(body); var result = await handler(input,progress,ct);
-            if (act && result.Status is ApiResult.Ok or ApiResult.Partial) host.Changed(); return result;
+            // A preview changes nothing, so it does not make watchers reload.
+            if (act && input is not (ItemRename { Preview: true } or SetExclusion { Preview: true }) && result.Status is ApiResult.Ok or ApiResult.Partial) host.Changed(); return result;
         });
     }
     private static Dictionary<string,JsonElement> Catalog() {
@@ -88,7 +90,7 @@ public sealed partial class HostApi
         else if (p.IgnoreRuleDelta is {} delta) await host.Rules(pair,ApplyIgnoreRule(pair.Rules,delta),"",ct);
         else if (p.Name != null || p.DropboxIcon.HasValue) {
             if (p.Name is {} name) {
-                if (string.IsNullOrWhiteSpace(name)) return new(ApiResult.Invalid);
+                if (string.IsNullOrWhiteSpace(name)) return new(ApiResult.Invalid,Refusal:TextKey.PairNameRequired);
                 await host.Store!.Pairs.SetNameAsync(p.Id,name,ct);
             } else await host.Store!.Pairs.SetDropboxIconAsync(p.Id,p.DropboxIcon!.Value,ct);
             var saved = await Pair(p.Id,ct);
@@ -99,10 +101,10 @@ public sealed partial class HostApi
     }
     private Task<ApiResult> Exclude(SetExclusion p,CancellationToken ct) => Mutate(async () => {
         var pair = await Pair(p.Id,ct); var rows = p.Rows ?? throw new ArgumentException(nameof(p.Rows)); string? next = null;
-        if (p.GroupBy != null || p.Group != null) {
+        if (p.GroupBy != null || p.Group != null || p.Search != null) {
             // A whole group is previewed from one page of its rows; a page with a Next means the group does not fit one step.
             if (!p.Preview || rows.Count != 0 || p.Group == null) throw new ArgumentException(nameof(p.Group));
-            var listed = await Page(Items(pair,new(p.Id,ItemList.Notices,GroupBy:p.GroupBy,Group:p.Group),ct),ct);
+            var listed = await Page(Items(pair,new(p.Id,ItemList.Notices,GroupBy:p.GroupBy,Group:p.Group,Search:p.Search),ct),ct);
             if (listed.Value is not Page<ItemInfo> page) return listed;
             rows = [.. page.Items.Select(i => new FolderStateChange(i.Path!,p.State,Notice:i.Code))]; next = page.Next;
         }
@@ -159,6 +161,6 @@ public sealed partial class HostApi
         catch (InvalidDataException e) { return new(ApiResult.Refused,Reason:e.Message); }
         catch (ArgumentException e) { return new(ApiResult.Invalid,Reason:e.Message); }
         catch (Exception e) when (e is JsonException or FormatException) { return new(ApiResult.Invalid); }
-        catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { return new(ApiResult.Failed,Reason:RunLog.FailureTag(e)); }
+        catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { return new(ApiResult.Failed,Reason:RunLog.FailureTag(e),Refusal:TextKey.RequestFailed); }
     }
 }

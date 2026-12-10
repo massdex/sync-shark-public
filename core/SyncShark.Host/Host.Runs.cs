@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using SyncShark.Core.Loop;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 
@@ -22,6 +23,25 @@ public sealed partial class Host
         using var log = new RunLog(files, files.Resolve(logs, id, run)!, Settings.LogBufferCharacters, run, Changed);
         log.Line(line);
     }
+    internal (PairStatus? Status,RunLog? Log,PairActivityInfo? Activity) LivePair(string id) =>
+        members.TryGetValue(id,out var m) && !m.Stop.IsCancellationRequested && !m.Running.IsCompleted ? (m.Loop.Status,m.Log,m.Loop.Activity) : default;
+    internal PairStatus? Progress(string id) => members.TryGetValue(id,out var m) && !m.Running.IsCompleted ? m.Loop.Status : null;
+    internal async Task<(SyncShark.Cli.Shared.Api.RepairSpan? Latest,DateTimeOffset? Success,bool Complete)> History(string id,CancellationToken ct) {
+        if (!lastRepairs.TryGetValue(id,out var prior)) {
+            prior = await files.History(logs,id,Settings.LogReadBufferBytes,ct);
+            if (prior.Complete) lastRepairs.TryAdd(id,prior);
+        }
+        var live = CurrentLog(id)?.Snapshot.Last;
+        if (live != null && (prior.Latest == null || live.EndTime >= prior.Latest.EndTime)) prior.Latest = live;
+        if (Progress(id)?.LastRepairEnd is {} at && (prior.Success == null || at>prior.Success)) prior.Success = at;
+        return prior;
+    }
+    private Member Active(PairDef pair) => members.TryGetValue(pair.Id,out var member) && !member.Running.IsCompleted ? member :
+        throw new InvalidDataException(pair.LastError ?? Text.Get(TextKey.PairNotSyncing,(TextArg.Pair,pair.Id)));
+    internal Task<RunEvent?> Follow(PairDef pair,bool showFiles,Func<RunEvent?,Task> progress,CancellationToken ct) {
+        var member = Active(pair);
+        return new LiveOutput().FollowAsync(member.Log,() => member.Loop.RequestRepair(),showFiles,progress,Settings,member.Log.Ended,ct);
+    }
     internal RunLog? CurrentLog(string id) => members.TryGetValue(id,out var m) && !m.Running.IsCompleted ? m.Log : null;
     internal async Task<Wake> Watch(Watch input,CancellationToken ct) {
         if (input.Generation < 0 || (input.Pair == null) != (input.Log == null) || input.Pair == null && input.Position != null || input.Position < 0) throw new ArgumentException(nameof(input));
@@ -40,10 +60,11 @@ public sealed partial class Host
         await Task.CompletedTask;
         IEnumerable<RunInfo> Window(){
             RunInfo? previous=null;
+            // Filesystems may truncate the last write to a whole second.
+            var cutoff=input.Since is {} since ? DateTimeOffset.FromUnixTimeSeconds(since.ToUnixTimeSeconds()) : (DateTimeOffset?)null;
             foreach(var (id,file) in files.Retained(logs,input.Pair)) {
                 ct.ThrowIfCancellationRequested();var current=CurrentLog(input.Pair);bool active=current?.Id==id;
-                // RunLog timestamps before appending; only a closed writer has a final last-write time.
-                if(!active && input.Since.HasValue && file.LastWriteTimeUtc < input.Since && file.LastWriteTimeUtc > DateTime.FromFileTimeUtc(0)) {
+                if(!active && cutoff.HasValue && file.LastWriteTimeUtc < cutoff && file.LastWriteTimeUtc > DateTime.FromFileTimeUtc(0)) {
                     if(file.Length!=0 && (previous==null || file.LastWriteTimeUtc>previous.PreviousUtc))
                         previous=new(id,file.CreationTimeUtc,false,PreviousUtc:file.LastWriteTimeUtc);
                     continue;

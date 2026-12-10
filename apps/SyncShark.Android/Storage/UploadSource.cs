@@ -28,7 +28,7 @@ internal static class UploadSource
             }
             Verify();
             if (before.Inode != expected.FileId || before.Size != expected.Size ||
-                DateTimeOffset.FromUnixTimeSeconds(before.Modified).UtcTicks != expected.MtimeTicks)
+                LocalInventory.MtimeTicks(before.Modified, before.ModifiedNs) != expected.MtimeTicks)
                 throw new ChangedUnderneathException(full);
             return new LocalReadStream(file, Verify);
         }
