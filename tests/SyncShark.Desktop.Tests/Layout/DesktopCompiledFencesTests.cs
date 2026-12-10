@@ -73,7 +73,7 @@ public sealed class DesktopCompiledFencesTests
         ["SyncShark.Cli.Shared.Api.PauseChoice"] = ["half-hour", "indefinite", "tomorrow"],
         ["SyncShark.Host.Presentation.ActivityFilter"] = ["FileChanges", "SevenDays", "ThirtyDays"],
         ["SyncShark.Host.Presentation.ActivityHistory`1"] = ["FileChanges"],
-        ["SyncShark.Host.Presentation.ActivityMatch"] = ["delete", "download", "edit", "folder"],
+        ["SyncShark.Host.Presentation.ActivityMatch"] = ["computer", "delete", "download", "edit", "folder"],
         ["SyncShark.Host.Presentation.ClientText"] = ["0.#"],
         ["SyncShark.Host.Presentation.FirstSyncChoice"] = ["dropbox", "keep", "match", "newest", "pc", "respect"],
         ["SyncShark.Host.Presentation.FolderChangeBatch"] = ["both", "malformed", "synced"],
