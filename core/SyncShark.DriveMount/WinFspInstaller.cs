@@ -18,13 +18,13 @@ internal static class WinFspInstaller
         var uri=new Uri(release.RootElement.GetProperty("download").GetString()!,UriKind.Absolute);
         var directory=DriveImages.NewRun(); var path=Path.Combine(directory,Path.GetFileName(uri.LocalPath)); bool created=false;
         try {
-            using var parent=new StagePin(directory);
+            using var parent=new SelectedFiles.DirectoryChain(directory);
             using var http=new HttpClient();
             using var response=await http.GetAsync(uri,HttpCompletionOption.ResponseHeadersRead,ct);
             response.EnsureSuccessStatusCode();
             if(response.Content.Headers.ContentLength!=Bytes) throw new InvalidDataException(Text.Get(TextKey.WinFspSize));
             using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)) { created=true; await response.Content.CopyToAsync(output,ct); }
-            using var held=StagePin.OpenFile(path);
+            using var held=SelectedFiles.OpenFile(path);
             if(held.Length!=Bytes || !CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(held,ct),Convert.FromHexString(Digest)) || !PeerIdentity.SignedProduct(path,Publisher))
                 throw new InvalidDataException(Text.Get(TextKey.WinFspSignature));
             ct.ThrowIfCancellationRequested();

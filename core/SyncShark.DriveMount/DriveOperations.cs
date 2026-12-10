@@ -46,7 +46,7 @@ internal sealed class DriveOperations(string account,Func<string,object,Func<Jso
     internal string Download(string path,string rev,string target) {
         var file=One("item.download",new ItemDownload(account,[new(path,rev)],target),path).GetString() ?? throw new InvalidDataException();
         if(!Path.IsPathFullyQualified(file) || !string.Equals(Path.GetDirectoryName(Path.GetFullPath(file)),target,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
-        using var parent=new StagePin(target); using var held=StagePin.OpenFile(file); return file;
+        using var parent=new SelectedFiles.DirectoryChain(target); using var held=SelectedFiles.OpenFile(file); return file;
     }
     internal ItemMetadata Upload(string source,string to,string? ifRev) {
         var committed=Facts(One("item.upload",new ItemUpload(account,[new(source,to,ifRev)]),source,to));

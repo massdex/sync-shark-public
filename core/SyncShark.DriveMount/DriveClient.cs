@@ -65,7 +65,7 @@ internal sealed class DriveClient(DriveAdmission expected)
         if(await eof!=0) throw new InvalidDataException();
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private DriveMount OpenMount(DrivePreference pref) {
+    private MountedVolume OpenMount(DrivePreference pref) {
         var ops=new DriveOperations(expected.Account,Call,Children,()=>SyncShark.Core.Act.DriveImages.NewBody(expected.RunDirectory),FailedImage.Keep);
         bool launching=true;
         DrivePreference Current() {
@@ -73,7 +73,7 @@ internal sealed class DriveClient(DriveAdmission expected)
             var reply=Call("drive.list",new Empty(),null).GetAwaiter().GetResult();
             return ApiExchange.Optional<DriveStateRow[]>(reply) is [{Preference:{} actual}] && reply.IsOk() ? actual : throw new IOException(reply.ShownReason());
         }
-        var mount=new DriveMount(expected.Account,ops,()=>Current(),title=>{
+        var mount=new MountedVolume(expected.Account,ops,()=>Current(),title=>{
             var reply=Call("drive.set",new DriveSet(expected.Account,pref with {Title=title}),null).GetAwaiter().GetResult(); DriveOperations.Require(reply.Status,reply.Reason);
         });
         launching=false;return mount;

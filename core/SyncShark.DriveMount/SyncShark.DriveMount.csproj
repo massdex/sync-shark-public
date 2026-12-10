@@ -55,7 +55,7 @@
     <Compile Include="../SyncShark.Cli/Shared/PipeName.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/InstallerNames.Images.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/PeerIdentity.cs" LinkBase="Shared" />
-    <Compile Include="../SyncShark.Core/Act/StagePin.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Act/SelectedFiles.DirectoryChain.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Act/DriveImages.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/LocalFeed/DriveIdentity.Path.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/LocalFeed/LocalNative.Open.cs" LinkBase="Shared" />

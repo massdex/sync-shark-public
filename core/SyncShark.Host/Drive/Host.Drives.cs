@@ -67,7 +67,7 @@ public sealed partial class Host
                 slot.Child=child;
             }
             if(DriveInfo.GetDrives().Any(d=>char.ToUpperInvariant(d.Name[0])==pref.Letter)) throw new IOException(Text.Get(TextKey.DriveLetterUsed));
-            var process=DriveProgram.Start(InstallerNames.DriveMount,driveApi!.instance,account,pref.Letter.ToString(),pref.Title,child.Directory);
+            var process=DriveProgram.Start(InstallerNames.MountVerb,driveApi!.instance,account,pref.Letter.ToString(),pref.Title,child.Directory);
             lock(children) child.Process=process;
             _=Reap(process); return child;
         } catch {lock(children) if(slot.Child==child)slot.Child=null;RemoveEmptyRun(child.Directory);throw;}

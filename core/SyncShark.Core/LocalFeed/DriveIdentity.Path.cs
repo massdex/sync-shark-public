@@ -4,7 +4,8 @@ namespace SyncShark.Core.LocalFeed;
 
 public static partial class DriveIdentity
 {
-    internal const uint OpenNoRecall = 0x00100000; // winbase.h FILE_FLAG_OPEN_NO_RECALL
+    // winbase.h FILE_FLAG_OPEN_NO_RECALL: do not recall an object that changed since its parent listed it.
+    internal const uint OpenNoRecall = 0x00100000;
     /// <summary>Returns the fully qualified spelling for an absolute-path Win32 call, never for stored paths.</summary>
     public static string ToExtendedWindowsPath(string path)
     {

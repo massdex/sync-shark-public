@@ -5,12 +5,12 @@ using System.Text;
 
 namespace SyncShark.DriveMount;
 
-internal sealed class DriveMount : IDisposable
+internal sealed class MountedVolume : IDisposable
 {
     private readonly FileSystemHost driver;
     private readonly AccountVolume volume;
     internal Task Stopped=>volume.Stopped;
-    internal DriveMount(string account,DriveOperations ops,Func<DrivePreference> preference,Action<string> label)
+    internal MountedVolume(string account,DriveOperations ops,Func<DrivePreference> preference,Action<string> label)
     {
         volume=new(ops,preference,label);
         var mount=preference().Letter+":";

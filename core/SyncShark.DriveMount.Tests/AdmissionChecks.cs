@@ -15,7 +15,7 @@ internal static class AdmissionChecks
         // FirstPipeInstance refuses rather than contacting a real host if this isolated runner already has one.
         using var fake=new NamedPipeServerStream(PipeName.Name,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.FirstPipeInstance|PipeOptions.CurrentUserOnly);
         var start=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,InstallerNames.DriveExecutable)){UseShellExecute=false};
-        foreach(var arg in new[]{InstallerNames.DriveMount,slot.Instance,slot.Account,slot.Letter.ToString(),"Test",slot.RunDirectory})start.ArgumentList.Add(arg);
+        foreach(var arg in new[]{InstallerNames.MountVerb,slot.Instance,slot.Account,slot.Letter.ToString(),"Test",slot.RunDirectory})start.ArgumentList.Add(arg);
         var connected=fake.WaitForConnectionAsync(); using var child=Process.Start(start)!; var exit=child.WaitForExitAsync();
         if(await Task.WhenAny(connected,exit)!=connected) throw new InvalidDataException("Mount process did not attempt its host bootstrap");
         await connected; await exit; Check.Require(child.ExitCode!=0,"An unsigned fake host admitted the real mount process");

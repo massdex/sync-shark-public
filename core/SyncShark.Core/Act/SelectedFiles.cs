@@ -5,35 +5,18 @@ using SyncShark.Core.LocalFeed;
 namespace SyncShark.Core.Act;
 
 /// <summary>Windows file-picker targets: pin each physical directory through the operation, never follow a reparse-point substitution.</summary>
-public static class SelectedFiles
+public static partial class SelectedFiles
 {
-    private sealed class DirectoryChain : IDisposable
-    {
-        private readonly Stack<SafeFileHandle> held = new();
-        internal SafeFileHandle Last => held.Peek();
-        internal DirectoryChain(string directory)
-        {
-            if (!Path.IsPathFullyQualified(directory)) throw new ArgumentException(nameof(directory));
-            string full=Path.GetFullPath(directory), current=Path.GetPathRoot(full)!;
-            try {
-                Hold(current);
-                foreach (var part in full[current.Length..].Split(Path.DirectorySeparatorChar,StringSplitOptions.RemoveEmptyEntries)) {
-                    current=Path.Combine(current,part); Hold(current);
-                }
-            } catch { Dispose(); throw; }
-        }
-        private void Hold(string path) {
-            var h=LocalNative.Open(path,LocalNative.ReadAttributes|LocalNative.Traverse,FileShare.ReadWrite);held.Push(h);
-            if (LocalNative.Facts(h) is not {IsFolder:true,Size:>=0}) throw new ChangedUnderneathException(path);
-        }
-        public void Dispose(){while(held.TryPop(out var h))h.Dispose();}
+    // Picker targets may include resident cloud directories; private mount paths must be ordinary directories.
+    private static void CheckPickerDirectory(SafeFileHandle h,string path) {
+        if (LocalNative.Facts(h) is not {IsFolder:true,Size:>=0}) throw new ChangedUnderneathException(path);
     }
 
     /// <summary>Publish only a completed fill, beside rather than over any existing file.</summary>
     public static async Task<string> Export(string directory,string name,Func<FileStream,Task> fill,CancellationToken ct)
     {
         if(!PathNames.IsWindowsName(name) || StageNames.IsStage(name)) throw new ArgumentException(nameof(name));
-        using var parent=new DirectoryChain(directory);
+        using var parent=new DirectoryChain(directory,CheckPickerDirectory);
         using var stage=new DownloadStage(StageNames.ForExport(directory),FileAccess.Write);
         await fill(stage.File);ct.ThrowIfCancellationRequested();
         // User-visible collision suffix; keep the selected extension last.
@@ -53,7 +36,7 @@ public static class SelectedFiles
     {
         if (!Path.IsPathFullyQualified(source)) throw new ArgumentException(nameof(source));
         var full=Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
-        using var parents=new DirectoryChain(Path.GetDirectoryName(full) ?? throw new ArgumentException(nameof(source)));
+        using var parents=new DirectoryChain(Path.GetDirectoryName(full) ?? throw new ArgumentException(nameof(source)),CheckPickerDirectory);
         var pending=new List<UploadItem>();
         try {await Visit(full,to,rev);await Flush();}
         finally {foreach(var item in pending)item.Content.Dispose();}

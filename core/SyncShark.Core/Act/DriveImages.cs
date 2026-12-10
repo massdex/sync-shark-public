@@ -15,9 +15,9 @@ public static partial class DriveImages
         acl.AddAccessRule(new(sid,FileSystemRights.FullControl,InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
         var dir=new DirectoryInfo(Root);
         Directory.CreateDirectory(dir.Parent!.FullName);
-        using var parent=new StagePin(dir.Parent.FullName);
+        using var parent=new SelectedFiles.DirectoryChain(dir.Parent.FullName);
         dir.Create(acl);
-        using var pinned=new StagePin(dir.FullName);
+        using var pinned=new SelectedFiles.DirectoryChain(dir.FullName);
         if (dir.GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access) != acl.GetSecurityDescriptorSddlForm(AccessControlSections.Access))
             dir.SetAccessControl(acl); // The old parent may have an inherited DACL.
         return dir;
@@ -25,7 +25,7 @@ public static partial class DriveImages
     public static string NewRun()=>EnsureRoot().CreateSubdirectory(ResourceNames.NewId()).FullName;
     public const string Body = "body";
     public static string NewBody(string run) {
-        using var held=new StagePin(run);
+        using var held=new SelectedFiles.DirectoryChain(run);
         return Directory.CreateDirectory(Path.Combine(run,ResourceNames.NewId(),Body)).FullName;
     }
 }

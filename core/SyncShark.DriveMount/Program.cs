@@ -10,7 +10,7 @@ internal static class Program
             switch(args) {
                 case [InstallerNames.DriveProbe]: return WinFspRuntime.Ready()?Success:Failed;
                 case [InstallerNames.DriveInstall]: await WinFspInstaller.Install(default); return Success;
-                case [InstallerNames.DriveMount,var instance,var account,[var letter],var title,var directory]:
+                case [InstallerNames.MountVerb,var instance,var account,[var letter],var title,var directory]:
                     var pref=new DrivePreference(letter,title).Validate();
                     await new DriveClient(new(instance,ApiWire.Version,Environment.ProcessId,account,pref.Letter,directory)).Mount(pref);return Success;
                 default:return Failed;

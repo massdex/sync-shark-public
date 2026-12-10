@@ -24,8 +24,8 @@ public sealed partial class HostApi
             var (path,file)=Scope(call,child.Account);
             if(path==null)return await api.Call(frame,ct,send);
             if(!InsideRun(child.Directory,path,file))throw new UnauthorizedAccessException();
-            using var held=new StagePin(file?Path.GetDirectoryName(path)!:path);
-            using var bytes=file?StagePin.OpenFile(path):null;
+            using var held=new SelectedFiles.DirectoryChain(file?Path.GetDirectoryName(path)!:path);
+            using var bytes=file?SelectedFiles.OpenFile(path):null;
             return await api.Call(frame,ct,send);
         }
         internal static bool InsideRun(string run,string path,bool file) {

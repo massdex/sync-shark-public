@@ -9,8 +9,8 @@ internal static class DriveProgram
 {
     internal static Process Start(params string[] args) {
         var dir=Path.Combine(AppContext.BaseDirectory,InstallerNames.DriveFolder);
-        using var ancestors=new StagePin(dir);
-        var path=Path.Combine(dir,InstallerNames.DriveExecutable); using var held=StagePin.OpenFile(path);
+        using var ancestors=new SelectedFiles.DirectoryChain(dir);
+        var path=Path.Combine(dir,InstallerNames.DriveExecutable); using var held=SelectedFiles.OpenFile(path);
         if(!PeerIdentity.SignedProduct(path)) throw new UnauthorizedAccessException();
         var start=new ProcessStartInfo(path){UseShellExecute=false,WorkingDirectory=dir,CreateNoWindow=true};
         foreach(var arg in args) start.ArgumentList.Add(arg);

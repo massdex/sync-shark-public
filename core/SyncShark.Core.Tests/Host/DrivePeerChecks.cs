@@ -30,7 +30,7 @@ internal static class DrivePeerChecks
         try { Check.Require(await host.MatchDrive(foreign) == null,"Unrelated live process matched the occupied slot"); }
         finally { foreign.StandardInput.Close(); await foreign.WaitForExitAsync(); }
 
-        byte[] Frame(string method,object input) => ApiWire.Frame(PipeFrame.Call,new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input,ApiWire.Json),api.instance));
+        byte[] Frame(string method,object input,string? instance=null) => ApiWire.Frame(PipeFrame.Call,new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input,ApiWire.Json),instance ?? api.instance));
         var peer = new HostApi.DrivePeer(api,child,lifetime);
         Task<ApiResult> Call(string method,object input) => peer.Call(Frame(method,input),default,_=>Task.CompletedTask);
         static async Task Denied(Func<Task> call,string reason) {
@@ -52,7 +52,12 @@ internal static class DrivePeerChecks
         Check.Require((await Call("drive.list",new Empty())).IsOk() && child.Mounted && child.Ready.Task.IsCompletedSuccessfully,"Lifetime did not announce readiness");
         Check.Require(!(await Call("drive.list",new Empty())).IsOk(),"Lifetime announced readiness twice");
         await Denied(()=>Call("drive.set",new DriveSet("other",null)),"Lifetime accepted a work command");
+        var work=new HostApi.DrivePeer(api,child,other);
+        Task<ApiResult> Work(string method,string instance) => work.Call(Frame(method,new Empty(),instance),default,_=>Task.CompletedTask);
+        Check.Require((await Work("host.get",api.instance)).IsOk() && (await Work("drive.list",api.instance)).IsOk(),"Live work pipe not admitted");
+        await Denied(()=>Work("drive.list","other-instance"),"Admitted work pipe accepted a foreign instance");
         slot.Child=null;
+        await Denied(()=>Work("drive.list",api.instance),"Removed child reached the work handler");
         Check.Require(host.Admit(child,other,api.instance)==null && !host.ChildList(child,other).IsOk(),"Removed child retained admission or readiness");
     }
 }

@@ -16,7 +16,7 @@ internal static class DriveKernelChecks
         if(!WinFspRuntime.Ready()) { Console.Error.WriteLine("NOT RUN: supported WinFsp is not registered on this runner."); return 2; }
         using var f=new DriveFixture(); var occupied=DriveInfo.GetDrives().Select(d=>char.ToUpperInvariant(d.Name[0])).ToHashSet();
         char free=Enumerable.Range('D','Z'-'D'+1).Select(c=>(char)c).First(c=>!occupied.Contains(c));
-        var preference=new DrivePreference(free,"Drive checks"); using var mount=new DriveMount("fixture",f.Ops,()=>preference,title=>preference=preference with {Title=title});
+        var preference=new DrivePreference(free,"Drive checks"); using var mount=new MountedVolume("fixture",f.Ops,()=>preference,title=>preference=preference with {Title=title});
         var root=$"{free}:\\";
         foreach(string mode in new[]{"close","duplicate","mapping","flush-error"}) {
             var key="DriveCheck"+Guid.NewGuid().ToString("N"); using var ack=new EventWaitHandle(false,EventResetMode.ManualReset,key);
