@@ -1,0 +1,4 @@
+<resources>
+  <string name="diagnostics">Diagnostics</string>
+  <string name="export_diagnostics">Export diagnostics</string>
+</resources>
