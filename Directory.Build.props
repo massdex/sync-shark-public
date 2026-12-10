@@ -1,6 +1,8 @@
 <Project>
   <PropertyGroup>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- XML documentation is a build artifact, not an installed application file. -->
+    <PublishDocumentationFiles>false</PublishDocumentationFiles>
     <WarningsNotAsErrors>$(WarningsNotAsErrors);CS1591;CS1570;CS1573;CS1587</WarningsNotAsErrors>
     <Version Condition="'$(Version)' == ''">0.4.68</Version>
     <SyncSharkSourceRevision Condition="'$(SyncSharkSourceRevision)' == ''">UNBOUND</SyncSharkSourceRevision>

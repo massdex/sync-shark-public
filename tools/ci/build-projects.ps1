@@ -17,7 +17,7 @@ if ($written) {
 $capture = if ($DocReports) { @('--no-incremental', "-p:DocReports=$DocReports") } else { @() }
 & dotnet build $solution @capture -c Release --no-restore "-p:SyncSharkZigPath=$env:ZIG_EXE" "-p:SyncSharkSourceRevision=$SourceRevision" --nologo
 if ($LASTEXITCODE -or !$DocReports) { exit $LASTEXITCODE }
-# The solution does not compile the instrumentation sources under tests/. Keep its restore and intermediates separate.
+# Instrumentation adds tests/ sources. The Android Build target generates Maven bindings before C# compilation.
 $android = Join-Path $PSScriptRoot '../../apps/SyncShark.Android/SyncShark.Android.csproj'
-& dotnet build $android -c Release -t:Compile --artifacts-path "$DocReports/android-build" -p:RestoreLockedMode=true -p:SyncSharkInstrumented=true "-p:SyncSharkSourceRevision=$SourceRevision" "-p:DocReports=$DocReports/instrumented" --nologo
+& dotnet build $android -c Release -r android-x64 --artifacts-path "$DocReports/android-build" -p:RestoreLockedMode=true -p:SyncSharkInstrumented=true "-p:SyncSharkSourceRevision=$SourceRevision" "-p:DocReports=$DocReports/instrumented" --nologo
 exit $LASTEXITCODE
