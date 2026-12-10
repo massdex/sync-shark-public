@@ -14,7 +14,7 @@ using SyncShark.Core.Contracts;
 
 namespace Massdex.SyncShark.Desktop.Services;
 
-internal sealed record ReleaseUpdate(Version Version, string Notes, string Setup, long Bytes);
+internal sealed record ReleaseUpdate(Version Version, string Notes, string Setup, long Bytes, long SumsBytes);
 
 /// <summary>Manual stable release discovery and verified detached setup launch.</summary>
 internal sealed class ReleaseUpdates(HttpClient http)
@@ -49,8 +49,12 @@ internal sealed class ReleaseUpdates(HttpClient http)
             if (matches.Length != 1 || matches[0].GetProperty("browser_download_url").GetString() != Asset(version,asset) || !matches[0].GetProperty("size").TryGetInt64(out var size) || size <= 0) throw Invalid();
             return size;
         }
-        _ = Size(Sums); var notes = root.GetProperty("body").GetString();
-        return new(version,!string.IsNullOrWhiteSpace(notes) ? notes : throw Invalid(),name,Size(name));
+        var sumsBytes = Size(Sums);
+        // Two ASCII lines: a SHA-256 hex digest, two spaces, the native setup name and at most CRLF.
+        var maxSumsBytes = 2 * (SHA256.HashSizeInBytes * 2 + 2 + 2) + SetupName(version,Architecture.X64).Length + SetupName(version,Architecture.Arm64).Length;
+        if (sumsBytes > maxSumsBytes) throw Invalid();
+        var notes = root.GetProperty("body").GetString();
+        return new(version,!string.IsNullOrWhiteSpace(notes) ? notes : throw Invalid(),name,Size(name),sumsBytes);
     }
     internal static byte[] Checksum(string manifest, string name)
     {
@@ -63,7 +67,10 @@ internal sealed class ReleaseUpdates(HttpClient http)
     {
         var name = SetupName(offer.Version,RuntimeInformation.OSArchitecture); if (name != offer.Setup) throw Invalid();
         using var sums = await Get(Asset(offer.Version,Sums),ct).ConfigureAwait(false);
-        var digest = Checksum(await sums.Content.ReadAsStringAsync(ct).ConfigureAwait(false),name);
+        using var sumsStream = await sums.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var manifest = new MemoryStream();
+        await CopyAssetAsync(sumsStream,manifest,offer.SumsBytes,ct).ConfigureAwait(false);
+        var digest = Checksum(System.Text.Encoding.ASCII.GetString(manifest.GetBuffer(),0,(int)manifest.Length),name);
         var local = new Guid("F1B32785-6FBA-4FCF-9D55-7B8E7F157091"); // FOLDERID_LocalAppData; bypass package redirection.
         Marshal.ThrowExceptionForHR(SHGetKnownFolderPath(ref local,0x10000,0,out var buffer));
         string root; try {root = Path.Combine(Marshal.PtrToStringUni(buffer)!,ResourceNames.ProductFolder,"updates");} finally {Marshal.FreeCoTaskMem(buffer);}
@@ -77,7 +84,7 @@ internal sealed class ReleaseUpdates(HttpClient http)
             using (var response = await Get(Asset(offer.Version,name),ct).ConfigureAwait(false))
             await using (var target = new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
                 using var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                await CopySetupAsync(input,target,offer.Bytes,ct).ConfigureAwait(false);
+                await CopyAssetAsync(input,target,offer.Bytes,ct).ConfigureAwait(false);
             }
             var exe = SetupFileSystem.OpenFile(path); held.Add(exe);
             SealLaunchDirectory(folder,path);
@@ -91,11 +98,11 @@ internal sealed class ReleaseUpdates(HttpClient http)
     {
         var security = new DirectorySecurity(); security.SetAccessRuleProtection(true,false);
         using var user = WindowsIdentity.GetCurrent();
-        security.AddAccessRule(new FileSystemAccessRule(user.User!,FileSystemRights.ReadAndExecute,AccessControlType.Allow));
+        security.AddAccessRule(new FileSystemAccessRule(user.User!,FileSystemRights.ReadAndExecute | FileSystemRights.Delete,InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
         new DirectoryInfo(folder).SetAccessControl(security);
         if (!Directory.EnumerateFileSystemEntries(folder).SequenceEqual([path])) throw Invalid();
     }
-    internal static async Task CopySetupAsync(Stream input, Stream output, long bytes, CancellationToken ct)
+    internal static async Task CopyAssetAsync(Stream input, Stream output, long bytes, CancellationToken ct)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(81920); // Stream.CopyTo default buffer size.
         try {
@@ -107,7 +114,7 @@ internal sealed class ReleaseUpdates(HttpClient http)
             if (bytes != 0) throw Invalid();
         } finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
-    private static void CleanCompleted(string root)
+    internal static void CleanCompleted(string root)
     {
         foreach (var marker in Directory.EnumerateFiles(root,"*.complete")) {
             var id = Path.GetFileNameWithoutExtension(marker); if (!Guid.TryParseExact(id,"N",out _)) continue;
@@ -137,8 +144,8 @@ internal sealed class ReleaseUpdates(HttpClient http)
         dynamic result = services.ExecMethod_("Win32_Process","Create",input);
         if ((uint)result.ReturnValue != 0 || (uint)result.ProcessId == 0) throw new IOException(DesktopText.Get("UpdateHandoff"));
         using var child = Process.GetProcessById(checked((int)result.ProcessId));
-        if (!image.IsProcessImage(child.SafeHandle)) throw new IOException(DesktopText.Get("UpdateHandoff"));
         try {
+            if (!image.IsProcessImage(child.SafeHandle)) throw new IOException(DesktopText.Get("UpdateHandoff"));
             using var self = Process.GetCurrentProcess();
             if (child.SessionId != self.SessionId) throw new IOException(DesktopText.Get("UpdateHandoff"));
             foreach (var item in held) item.HoldThrough(child.SafeHandle);

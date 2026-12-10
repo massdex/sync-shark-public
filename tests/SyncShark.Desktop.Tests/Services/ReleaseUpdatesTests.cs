@@ -12,14 +12,14 @@ public sealed class ReleaseUpdatesTests
 {
     private sealed class Feed : HttpMessageHandler
     {
-        public int Calls; public bool Offline;
+        public int Calls; public bool Offline; public int SumsBytes = 12;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
         {
             Calls++; if (Offline) throw new HttpRequestException();
             Assert.Equal("https://api.github.com/repos/massdex/sync-shark-releases/releases/latest",request.RequestUri?.AbsoluteUri);
             var names = new[] { "SyncShark-Setup-v0.4.10-arm64.exe", "SyncShark-Setup-v0.4.10-x64.exe", "SHA256SUMS" };
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new {
-                tag_name = "v0.4.10", draft = false, prerelease = false, body = "Public notes", assets = names.Select(name => new { name,size=12,browser_download_url="https://github.com/massdex/sync-shark-releases/releases/download/v0.4.10/"+name }) })) });
+                tag_name = "v0.4.10", draft = false, prerelease = false, body = "Public notes", assets = names.Select(name => new { name,size=name=="SHA256SUMS" ? SumsBytes : 12,browser_download_url="https://github.com/massdex/sync-shark-releases/releases/download/v0.4.10/"+name }) })) });
         }
     }
     [Theory]
@@ -32,6 +32,8 @@ public sealed class ReleaseUpdatesTests
         Assert.Equal($"SyncShark-Setup-v0.4.10-{suffix}.exe",offer.Setup); Assert.True(offer.Version > ReleaseUpdates.Stable("0.4.9"));
         Assert.Equal(ReleaseUpdates.Stable("0.4.10"),offer.Version); Assert.True(offer.Version < ReleaseUpdates.Stable("0.4.11"));
         await Assert.ThrowsAsync<PlatformNotSupportedException>(() => updates.CheckAsync(Architecture.X86));
+        feed.SumsBytes = int.MaxValue;
+        await Assert.ThrowsAsync<InvalidDataException>(() => updates.CheckAsync(arch));
     }
     [Fact]
     public void Sealed_attempt_refuses_a_neighbour_even_after_handles_close()
@@ -40,15 +42,35 @@ public sealed class ReleaseUpdatesTests
         var file=Path.Combine(dir.FullName,"setup.exe");File.WriteAllBytes(file,[1]);
         try {
             ReleaseUpdates.SealLaunchDirectory(dir.FullName,file);
+            using (var setup = new FileInfo(file).Create(FileMode.Open,FileSystemRights.ReadAndExecute,FileShare.Read,new FileStreamOptions().BufferSize,FileOptions.None,new FileSecurity()))
+                Assert.Equal(1,setup.ReadByte());
             Assert.Throws<UnauthorizedAccessException>(()=>File.WriteAllText(file+".config","fixture"));
             Assert.False(File.Exists(file+".config"));
         } finally {dir.SetAccessControl(security);dir.Delete(true);}
+    }
+    [Fact]
+    public void Completed_sealed_attempt_is_removed_only_after_release()
+    {
+        var root=Directory.CreateTempSubdirectory(); var dir=root.CreateSubdirectory(Guid.NewGuid().ToString("N"));
+        var file=Path.Combine(dir.FullName,"setup.exe"); var marker=dir.FullName+".complete";
+        try {
+            File.WriteAllBytes(file,[1]);
+            using (var folder=SetupFileSystem.OpenDirectory(dir.FullName))
+            using (var exe=SetupFileSystem.OpenFile(file)) {
+                ReleaseUpdates.SealLaunchDirectory(dir.FullName,file);
+                File.WriteAllText(marker,string.Join((char)10,"setup.exe",folder.Identity,exe.Identity,exe.Hash()));
+                ReleaseUpdates.CleanCompleted(root.FullName);
+                Assert.True(File.Exists(marker)); Assert.True(File.Exists(file));
+            }
+            ReleaseUpdates.CleanCompleted(root.FullName);
+            Assert.Empty(root.EnumerateFileSystemInfos());
+        } finally { root.Delete(true); }
     }
     [Theory][InlineData(2)][InlineData(4)]
     public async Task Truncated_or_oversized_download_is_not_accepted(int expected)
     {
         using var input=new MemoryStream([1,2,3]); using var output=new MemoryStream();
-        await Assert.ThrowsAsync<InvalidDataException>(() => ReleaseUpdates.CopySetupAsync(input,output,expected,default));
+        await Assert.ThrowsAsync<InvalidDataException>(() => ReleaseUpdates.CopyAssetAsync(input,output,expected,default));
     }
     [Fact]
     public void Reject_missing_duplicate_truncated_and_noncanonical_metadata()

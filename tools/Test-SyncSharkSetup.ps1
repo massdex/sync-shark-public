@@ -174,6 +174,27 @@ Assert ($variant -cne $script) 'Publication fixture did not bind.'
 Assert ((Invoke-SetupVariant $variant $case $new $target) -ne 0) 'Changed payload was published.'
 Assert ([IO.File]::ReadAllText((Join-Path $target 'active/content.txt')) -ceq '1.2.3') 'Changed payload switched the active launcher.'
 
+$partial = Join-Path $target 'app'
+Assert ([IO.File]::ReadAllText((Join-Path $partial 'content.txt')) -ceq 'foreign bytes') 'Changed payload was lost.'
+# A power cut can land on either side of the host copy. Neither state is a published tree.
+foreach ($withHost in $false,$true) {
+    $retryTarget = if ($withHost) { $target } else { Join-Path $case 'missing-host' }
+    if ($withHost) { [IO.File]::Copy((Join-Path $Root 'payload-1.2.4/Sync Shark.exe'),(Join-Path $partial $script:SetupHost),$true) }
+    else { [void][IO.Directory]::CreateDirectory((Join-Path $retryTarget 'app')); [IO.File]::WriteAllText((Join-Path $retryTarget 'app/content.txt'),'foreign bytes') }
+    Invoke-SetupInstall $new $retryTarget
+    Assert ((Active-Version $retryTarget) -ceq '1.2.4') 'Retry adopted a different candidate.'
+    Assert-SetupPayload (Get-SetupTree (Join-Path $retryTarget 'app')) $new
+    $retained = @(Get-ChildItem -LiteralPath (Join-Path $retryTarget '.staging') -Directory -Filter '*.retired')
+    Assert ($retained.Count -eq 1 -and [IO.File]::ReadAllText((Join-Path $retained[0].FullName 'content.txt')) -ceq 'foreign bytes') 'Retry lost changed predecessor bytes.'
+}
+
+$boundary = 'Assert-SetupChildren $destination $expected'
+$variant = $script.Replace($boundary,('[IO.File]::WriteAllText((Join-Path $destination ''foreign''),''keep''); ' + $boundary))
+Assert ($variant -cne $script) 'Unexpected destination child fixture did not bind.'
+$target = Join-Path $case 'unexpected-child'
+Assert ((Invoke-SetupVariant $variant $case $new $target) -ne 0) 'Setup published an unexpected destination child.'
+Assert ([IO.File]::ReadAllText((Join-Path $target 'app/foreign')) -ceq 'keep') 'Setup removed a foreign destination child.'
+
 $manifest = [xml][IO.File]::ReadAllText((Join-Path $repository 'Installer/setup.manifest'))
 Assert ($manifest.assembly.trustInfo.security.requestedPrivileges.requestedExecutionLevel.level -ceq 'asInvoker') 'Setup elevation contract changed.'
 $shellSource = [IO.File]::ReadAllText((Join-Path $repository 'Installer/SyncSharkSetup.cs'))

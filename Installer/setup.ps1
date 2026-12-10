@@ -36,10 +36,14 @@ function Get-SetupVersion([string]$Executable) {
     }
 }
 
-function Assert-SetupUpgrade([version]$Candidate, [string]$PreviousTarget) {
+function Get-SetupLegacyVersion([string]$PreviousTarget) {
     $hostPath = Join-Path $PreviousTarget $script:SetupHost
     if (-not [SetupFileSystem]::Exists($hostPath)) { $hostPath = Join-Path $PreviousTarget 'SyncShark.exe' }
-    if ($Candidate -le (Get-SetupVersion $hostPath)) {
+    Get-SetupVersion $hostPath
+}
+
+function Assert-SetupUpgrade([version]$Candidate, [version]$PreviousVersion) {
+    if ($Candidate -le $PreviousVersion) {
         throw ([Massdex.SyncShark.SetupMessages]::Text('version.upgrade', [object[]]@()))
     }
 }
@@ -66,12 +70,24 @@ function Get-SetupTree([string]$Root) {
     } finally { foreach ($held in $directories) { $held.Dispose() } }
 }
 
+function Assert-SetupChildren([string]$Root, $Manifest) {
+    $known = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($entry in $Manifest) {
+        if (-not $known.Add($Root + $entry.Path)) { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.duplicate', [object[]]@())) }
+    }
+    # The held objects cannot be replaced or rewritten; newly added children are never deleted.
+    foreach ($entry in $Manifest) {
+        if (-not $entry.Directory) { continue }
+        foreach ($actual in [IO.Directory]::EnumerateFileSystemEntries($Root + $entry.Path)) {
+            if (-not $known.Contains($actual)) { throw ([Massdex.SyncShark.SetupMessages]::Text('recovery.foreign', [object[]]@($actual))) }
+        }
+    }
+}
+
 function Open-SetupTree([string]$Root, $Manifest) {
     $held = [Collections.Generic.List[object]]::new()
     try {
-        $known = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($entry in $Manifest) {
-            if (-not $known.Add($Root + $entry.Path)) { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.duplicate', [object[]]@())) }
             if ($entry.Path -and ($entry.Path -notmatch '^\\' -or $entry.Path -match '(^|[\\/])\.\.([\\/]|$)')) { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.invalid', [object[]]@())) }
             $path = $Root + $entry.Path
             if (-not ([SetupFileSystem]::Exists($path))) {
@@ -87,13 +103,7 @@ function Open-SetupTree([string]$Root, $Manifest) {
                 throw ([Massdex.SyncShark.SetupMessages]::Text('recovery.changed', [object[]]@($path)))
             }
         }
-        # The held objects cannot be replaced or rewritten; newly added children are never deleted.
-        foreach ($entry in $Manifest) {
-            if (-not $entry.Directory -or -not ([SetupFileSystem]::Exists($Root + $entry.Path))) { continue }
-            foreach ($actual in [IO.Directory]::EnumerateFileSystemEntries($Root + $entry.Path)) {
-                if (-not $known.Contains($actual)) { throw ([Massdex.SyncShark.SetupMessages]::Text('recovery.foreign', [object[]]@($actual))) }
-            }
-        }
+        Assert-SetupChildren $Root $Manifest
         return ,$held
     } catch { foreach ($item in $held) { $item.Dispose() }; throw }
 }
@@ -263,25 +273,29 @@ function Invoke-SetupInstall([string]$Archive, [string]$Root, [scriptblock]$Regi
         $destination = Join-Path $Root 'app'
         $legacyPath = Join-Path $Root 'active'
         $versions = Join-Path $Root 'versions'
-        $legacyTarget = $previousTarget = $null
+        $legacyTarget = $null
         $obsolete = @()
         if ([SetupFileSystem]::Exists($legacyPath)) {
             $legacyRoot = [SetupFileSystem]::OpenDirectory($versions)
             $legacyClaim = Open-SetupInstallClaim (Join-Path $versions $script:SetupLockFile)
             $legacy = [SetupFileSystem]::OpenJunction($legacyPath)
-            $legacyTarget = $legacy.JunctionTarget(); $previousTarget = $legacyTarget
-            if ([IO.Path]::GetDirectoryName($previousTarget) -ine $versions -or [IO.Path]::GetFileName($previousTarget) -notmatch '^\d+\.\d+\.\d+$') { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.invalid',[object[]]@())) }
+            $legacyTarget = $legacy.JunctionTarget()
+            if ([IO.Path]::GetDirectoryName($legacyTarget) -ine $versions -or [IO.Path]::GetFileName($legacyTarget) -notmatch '^\d+\.\d+\.\d+$') { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.invalid',[object[]]@())) }
             $obsolete = @(Get-ChildItem -LiteralPath $versions -Force -Directory | Where-Object Name -match '^\d+\.\d+\.\d+$')
         }
         $fixed = [SetupFileSystem]::Exists($destination)
         if ($fixed) {
-            $installedVersion = Get-SetupVersion (Join-Path $destination $script:SetupHost)
-            if ($installedVersion -eq $version) {
-                $observed = Get-SetupTree $destination
-                Assert-SetupPayload $observed $Archive
-                $published = Open-SetupTree $destination $observed
-            } else {
-                $previousTarget = $destination
+            $installedVersion = $null
+            try {
+                $installedVersion = Get-SetupVersion (Join-Path $destination $script:SetupHost)
+                if ($installedVersion -eq $version) {
+                    $observed = Get-SetupTree $destination
+                    Assert-SetupPayload $observed $Archive
+                    $published = Open-SetupTree $destination $observed
+                }
+            } catch { Write-Warning $_.Exception.Message } # Retire an incomplete copy instead of requiring manual recovery.
+            if (-not $published) {
+                if ($installedVersion -and $installedVersion -ne $version) { Assert-SetupUpgrade $version $installedVersion }
                 $obsolete += Get-Item -LiteralPath $destination
             }
         }
@@ -290,7 +304,7 @@ function Invoke-SetupInstall([string]$Archive, [string]$Root, [scriptblock]$Regi
             $source = if ($published) { $destination } else { $stage }
             $package = & $ValidatePackage $source $version
         }
-        if ($previousTarget) { Assert-SetupUpgrade $version $previousTarget }
+        if ($legacyTarget) { Assert-SetupUpgrade $version (Get-SetupLegacyVersion $legacyTarget) }
         $restartPath = Join-Path $Root 'setup.restart'
         # Setup creates its restart intent empty and never writes it; any other file at that name is not setup's.
         $foreignRestart = $false
@@ -298,7 +312,7 @@ function Invoke-SetupInstall([string]$Archive, [string]$Root, [scriptblock]$Regi
             $restart = [SetupFileSystem]::OpenClaim($restartPath)
             if (-not $restart.IsEmpty()) { $restart.Dispose(); $restart = $null; $foreignRestart = $true }
         }
-        if ($previousTarget -and $Stop) {
+        if ($obsolete.Count -and $Stop) {
             $cli = Join-Path $stage $script:SetupCli
             & $cli ($script:SetupStatus.Split(' ')) | Out-Null
             if ($LASTEXITCODE -notin 0,[int]$script:SetupHostAbsent) { throw ([Massdex.SyncShark.SetupMessages]::Text('host.status',[object[]]@($LASTEXITCODE))) }
@@ -332,6 +346,7 @@ function Invoke-SetupInstall([string]$Archive, [string]$Root, [scriptblock]$Regi
                         if ($member.Hash() -cne $entry.Hash) { throw ([Massdex.SyncShark.SetupMessages]::Text('recovery.changed',[object[]]@($path))) }
                     }
                 }
+                Assert-SetupChildren $destination $expected
             } catch {
                 if ($retired) {
                     foreach ($item in $published) { $item.Dispose() }; $published = $null

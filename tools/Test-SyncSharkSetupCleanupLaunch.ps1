@@ -58,8 +58,8 @@ if ($OwnershipCheck) {
         try {
             $legacy = Join-Path $case 'legacy'; [void][IO.Directory]::CreateDirectory($legacy)
             Copy-Item (Join-Path $payload 'Sync Shark.exe') (Join-Path $legacy 'SyncShark.exe')
-            Assert-SetupUpgrade ([version]'1.2.4') $legacy
-            try { Assert-SetupUpgrade ([version]'1.2.2') $legacy; throw 'Legacy downgrade accepted.' } catch { if (-not $_.Exception.Message.Contains([Massdex.SyncShark.SetupMessages]::Text('version.upgrade',[object[]]@()))) { throw } }
+            Assert-SetupUpgrade ([version]'1.2.4') (Get-SetupLegacyVersion $legacy)
+            try { Assert-SetupUpgrade ([version]'1.2.2') (Get-SetupLegacyVersion $legacy); throw 'Legacy downgrade accepted.' } catch { if (-not $_.Exception.Message.Contains([Massdex.SyncShark.SetupMessages]::Text('version.upgrade',[object[]]@()))) { throw } }
         } catch { $issues += "Legacy predecessor upgrade: $_" }
         # Invalid or interrupted staging must leave the installed host runnable.
         $candidate = Join-Path $case 'candidate'; [void][IO.Directory]::CreateDirectory($candidate)

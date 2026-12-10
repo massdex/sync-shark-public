@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $repository = Split-Path $PSScriptRoot
 if (-not $Root) { $Root = Join-Path ([IO.Path]::GetTempPath()) ('setup-mutants-' + [guid]::NewGuid().ToString('N')) }
 $mutants = @(
-    @('downgrade', 'setup.ps1', 'Assert-SetupUpgrade $version $previousTarget', '$null = $version', 'Direct downgrade was accepted.'),
+    @('downgrade', 'setup.ps1', 'Assert-SetupUpgrade $version $installedVersion', '$null = $version', 'Direct downgrade was accepted.'),
     @('payload-proof', 'setup.ps1', 'if ($item.Identity -cne $entry.Identity -or (-not $entry.Directory -and $item.Hash() -cne $entry.Hash)) {', 'if ($false) {', 'Changed payload was admitted for publication.'),
     @('owned-members', 'setup.ps1', 'Remove-SetupPredecessor $retired.Path }', '[IO.Directory]::Delete($retired.Path,$true) }', 'Upgrade lost a file setup never installed.'),
     @('uninstaller-unproved', 'setup.ps1', 'if ($source -and -not $unproved -and', 'if ($source -and', 'Upgrade deleted the uninstaller of an unproved predecessor.'),
