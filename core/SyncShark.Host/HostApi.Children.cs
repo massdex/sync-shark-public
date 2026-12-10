@@ -1,0 +1,60 @@
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+
+namespace SyncShark.Host;
+
+public sealed partial class HostApi
+{
+    private async Task<ApiResult> Children(FolderChildren p, Func<object?,Task> sendPage, CancellationToken ct)
+    {
+        if (p.Account != null) {
+            if (p.Pair != null || p.Side != null) return new(ApiResult.Invalid);
+            var browser = Browser(p.Account);
+            return await BrowserPages(browser.Children(BrowsePath(p.Path),p.IncludeDeleted == true,ct),sendPage,false,ct,missingIsEmpty:true);
+        }
+        // A pair not created yet lists its chosen PC folder by absolute path: below its drive, as a pair with no records.
+        if (p.Pair == null && p.Side == OptionKeys.LocalValue && p.IncludeDeleted == null && Path.IsPathFullyQualified(p.Path) && Path.GetPathRoot(p.Path) is {} drive)
+            return await PairChildren(p with { Path = Path.GetRelativePath(drive, p.Path) is var rel && rel != "." ? rel : "" },
+                new PairDef("", "", drive, "", "", "", new([], []), null, null), sendPage, ct);
+        if (p.Pair == null || p.Side == null || p.IncludeDeleted != null) return new(ApiResult.Invalid);
+        return await PairChildren(p,await Pair(p.Pair,ct),sendPage,ct);
+    }
+
+    // The device's rule reads the local path as given: the command rewrite could name a different folder. Null for a refused path or side.
+    private string? PairPath(FolderChildren p)
+    {
+        var path = p.Path.Length == 0 ? "" : PathNames.NormalizeCommandPath(p.Path);
+        var local = p.Side == OptionKeys.LocalValue;
+        return !local && p.Side != SetExclusion.Remote ? null : local && path.Length != 0 ? host.LocalName(p.Path) : path;
+    }
+
+    private async Task<ApiResult> PairChildren(FolderChildren p,PairDef pair,Func<object?,Task> sendPage,CancellationToken ct)
+    {
+        if (PairPath(p) is not {} path) return new(ApiResult.Invalid);
+        var ruled = new Dictionary<string, Exclusion>(PathNames.Comparer);
+        foreach (var rule in pair.Rules.Exclusions)
+            if (PathNames.Same(PathNames.Parent(rule.Path), path)) ruled.TryAdd(PathNames.Name(rule.Path), rule);
+        var observed = new HashSet<string>(PathNames.Comparer);
+        var buffer = new FolderChildPage(p.Paged, sendPage);
+        bool checkedOther = false;
+        return await host.ListChildren(p.Side!, path, pair, buffer, Add, ct);
+
+        async ValueTask Add(string name, bool folder) {
+            if (!p.SingleSide && folder && ruled.ContainsKey(name) && !checkedOther) {
+                checkedOther = true;
+                var other = p with { Side = p.Side == OptionKeys.LocalValue ? SetExclusion.Remote : OptionKeys.LocalValue };
+                // Only positive sightings mark a copy. A failed opposite listing must not hide the side the user opened.
+                if (PairPath(other) is {} otherPath)
+                    await host.ListChildren(other.Side!, otherPath, pair, new FolderChildPage(false, sendPage), Observe, ct, retry: false);
+            }
+            bool both = folder && observed.Contains(name);
+            bool appeared = folder && (p.SingleSide || both) && ruled.TryGetValue(name,out var rule) && rule.Kept != Kept.Both && rule.Appeared(host.Store!.Pairs.Find(pair.Id, PathNames.Key(rule.Path)));
+            await buffer.Add(new(name, folder, NotSynced: both ? true : null, Appeared: appeared));
+        }
+        ValueTask Observe(string name, bool folder) {
+            if (folder && ruled.ContainsKey(name)) observed.Add(name);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+}
