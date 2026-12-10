@@ -122,7 +122,7 @@ internal static class CoreLayoutChecks
 
     private static bool Reader(string module, string name) => module switch
     {
-        "Act" => name is "ReadOneAsync" or "Clock" or "DownloadAsync" or "LastDeletionAsync" or "NewHash" or "ChildrenAsync", "Repair" => name is "ListAsync" or "ReadOneAsync" or "RootIdAsync", "Host" => name is "RootIdAsync" or "ChildrenAsync",
+        "Act" => name is "ReadOneAsync" or "Clock" or "DownloadAsync" or "LastDeletionAsync" or "NewHash" or "ChildrenAsync" or "WithTransferAsync", "Repair" => name is "ListAsync" or "ReadOneAsync" or "RootIdAsync", "Host" => name is "RootIdAsync" or "ChildrenAsync",
         "RemoteFeed" => name is "RootIdAsync" or "ContinueAsync" or "WaitForChangeAsync", "Loop" => name is "Clock" or "RootIdAsync" or "ContinueAsync", _ => module is "Dropbox" or "Contracts"
     };
     private static bool Observed(string module, string name) => name switch

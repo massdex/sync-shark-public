@@ -185,6 +185,15 @@ public sealed partial class Actor
         CloudFiles.CfSetPinState(h,state);
     }
 
+    // Runs one Release inside the provider's transfer pool, like a download; a full disk stops releases not yet admitted.
+    private async Task<Task<Recorded>?> PooledRelease(Step s,CancellationToken ct,CancellationToken spaceExhausted)
+    {
+        using var opening=CancellationTokenSource.CreateLinkedTokenSource(ct,spaceExhausted);
+        try { return Task.FromResult(await reader.WithTransferAsync(()=>Release(s,ct),opening.Token)); }
+        catch(OperationCanceledException) when(spaceExhausted.IsCancellationRequested && !ct.IsCancellationRequested) { return null; }
+        catch(Exception e) when(!ct.IsCancellationRequested && !InsufficientSpaceException.IsDiskFull(e)) { return Task.FromResult(Status(s,RecordKind.Refused)); }
+    }
+
     private async Task<Recorded> Release(Step s,CancellationToken ct)
     {
         var row=s.Row; var path=On(row,Side.Local);

@@ -173,13 +173,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
     {
         var r=s.Row;
 #if WINDOWS
-        if(s.Op==Op.Release)
-        {
-            using var opening=CancellationTokenSource.CreateLinkedTokenSource(ct,spaceExhausted);
-            try { return Task.FromResult(await reader.WithTransferAsync(()=>Release(s,ct),opening.Token)); }
-            catch(OperationCanceledException) when(spaceExhausted.IsCancellationRequested && !ct.IsCancellationRequested) { return null; }
-            catch(Exception e) when(!ct.IsCancellationRequested && !InsufficientSpaceException.IsDiskFull(e)) { return Task.FromResult(Status(s,RecordKind.Refused)); }
-        }
+        if(s.Op==Op.Release) return await PooledRelease(s,ct,spaceExhausted);
         if(ownedRoot && r.Base is {IsFolder:false} b && r.Local is {IsFolder:false} l && l.FileId==b.LocalFileId && LocalNative.IsLink(l.Cloud) &&
             (s.Op==Op.DeleteLocal || s.Op is Op.Download or Op.PlaceOnline && r.Remote?.Hash!=b.RemoteHash)) Badge(s.Op,On(r,Side.Local),l,null,b);
 #endif
