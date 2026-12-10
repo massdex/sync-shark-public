@@ -77,8 +77,8 @@ public sealed partial class Host
     }
     private async Task<IReadOnlyList<string>> Children(PairDef pair, string folder, CancellationToken ct) {
         var names = new HashSet<string>(PathNames.Comparer);
-        if (!OperatingSystem.IsWindows() || PathNames.IsWindowsTransferPath(folder)) {
-            var local = Path.Combine(SyncRoot.Physical(pair.LocalRoot), folder);
+        if (LocalName(folder) is {} name) {
+            var local = Path.Combine(SyncRoot.Physical(pair.LocalRoot), name);
             if (Directory.Exists(local)) foreach (var child in new DirectoryInfo(local).EnumerateFileSystemInfos()) names.Add(child.Name);
         }
         try {
