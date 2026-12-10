@@ -13,7 +13,7 @@
       <TextBlock Margin="0,8,0,0" Style="{StaticResource SubTitle}" Text="{text:Text Key=AppName}"/>
       <TextBlock TextWrapping="Wrap" Text="{Binding Version}"/>
       <TextBlock Margin="0,12,0,4" Style="{StaticResource SubTitle}" Text="{text:Text Key=UpdatesTitle}"/>
-      <StackPanel Orientation="Horizontal"><Button Command="{Binding CheckForUpdates}" Content="{text:Text Key=CheckForUpdates}"/><Button Margin="8,0,0,0" Command="{Binding UpdateNow}" Content="{text:Text Key=UpdateNow}" Visibility="{Binding HasOffer,Converter={StaticResource BooleanToVisibilityConverter}}"/></StackPanel>
+      <StackPanel Orientation="Horizontal"><Button Style="{StaticResource LinkButton}" Command="{Binding CheckForUpdates}" Content="{text:Text Key=CheckForUpdates}"/><Button Margin="8,0,0,0" Style="{StaticResource LinkButton}" Command="{Binding UpdateNow}" Content="{text:Text Key=UpdateNow}" Visibility="{Binding HasOffer,Converter={StaticResource BooleanToVisibilityConverter}}"/></StackPanel>
       <ItemsControl Template="{StaticResource LoadingRows}" Visibility="{Binding UpdateBusy,Converter={StaticResource BooleanToVisibilityConverter}}"/>
       <TextBlock TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Text="{Binding UpdateText}"/>
       <Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=InstalledApps}" x:Name="InstalledApps" HorizontalAlignment="Left" Command="{Binding OpenInstalledApps}" CommandParameter="ms-settings:appsfeatures"><g:CommandGlyph IconName="external"/></Button>

@@ -359,10 +359,13 @@ function Invoke-SetupInstall([string]$Archive, [string]$Root, [scriptblock]$Regi
                 throw
             }
         }
-        if ($Register) { & $Register $version $legacyTarget $package }
-        foreach ($item in $verified) { $item.Dispose() }; $verified = $null
-        $unused = $stageHandle.Path; $stageHandle.Dispose(); $stageHandle = $null; Remove-SetupPredecessor $unused $expected
-        if ($retired) { $retired.Dispose(); Remove-SetupPredecessor $retired.Path }
+        try {
+            if ($Register) { & $Register $version $legacyTarget $package }
+        } finally {
+            foreach ($item in $verified) { $item.Dispose() }; $verified = $null
+            $unused = $stageHandle.Path; $stageHandle.Dispose(); $stageHandle = $null; Remove-SetupPredecessor $unused $expected
+            if ($retired) { $retired.Dispose(); Remove-SetupPredecessor $retired.Path }
+        }
         if ($reservation) { $reservation.Dispose(); $reservation = $null }
         if ($restart) {
             & (Join-Path $destination $script:SetupCli) ($script:SetupHostStart.Split(' ')) | Out-Null

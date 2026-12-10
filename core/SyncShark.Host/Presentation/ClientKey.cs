@@ -92,4 +92,7 @@ public enum ClientKey
     NoticeShortInfoNewestRemoteWon, NoticeShortInfoTiePcWon, NoticeShortInfoCapitalsDiffer, NoticeShortInfoMovedTwice, NoticeShortInfoMoveDeleted, NoticeShortInfoMoveEdited,
     NoticeShortFailRemovalLeftItems, NoticeShortDownloadIncomplete, NoticeShortDownloadHashMismatch, NoticeShortDownloadRevisionMismatch, NoticeShortDropboxRefused, NoticeShortClashNameTaken,
     NoticeShortFailDropboxTooManyFiles, NoticeShortFailDropboxNoPermission, NoticeShortFailDropboxNoSpace, NoticeShortFailDropboxNameRejected, NoticeShortInfoAppearedOnPc, NoticeShortInfoAppearedInDropbox,
+    UpdatesTitle, CheckForUpdates, UpdateNow, UpdateChecking, UpdateDownloading, UpdateAvailable,
+    UpdateCurrent, UpdateOlder, UpdateOffline, UpdateUnsupported, UpdateInvalid, UpdateHandoff,
+    UpdateFailed, UpdateLaunched,
 }
