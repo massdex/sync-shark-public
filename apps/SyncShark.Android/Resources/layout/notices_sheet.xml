@@ -1,0 +1,16 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:paddingHorizontal="@dimen/shell_gutter">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+    <TextView android:text="@string/notices" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textAppearance="@style/TextAppearance.Material3.TitleLarge" android:accessibilityHeading="true"/>
+    <ImageButton android:id="@+id/notice_filter" android:layout_width="@dimen/touch_target" android:layout_height="@dimen/touch_target" android:src="@drawable/ic_filter" android:tint="?attr/colorOnSurface" android:background="?attr/selectableItemBackgroundBorderless"/>
+    <ImageButton android:id="@+id/notice_bulk" android:layout_width="@dimen/touch_target" android:layout_height="@dimen/touch_target" android:src="@drawable/ic_overflow" android:tint="?attr/colorOnSurface" android:background="?attr/selectableItemBackgroundBorderless" android:visibility="gone"/>
+  </LinearLayout>
+  <TextView android:id="@+id/notice_scope" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="?attr/colorOnSurfaceVariant"/>
+  <ProgressBar android:id="@+id/notice_progress" style="?android:attr/progressBarStyleHorizontal" android:indeterminate="true" android:layout_width="match_parent" android:layout_height="wrap_content"/>
+  <TextView android:id="@+id/notice_feedback" android:layout_width="match_parent" android:layout_height="wrap_content" android:accessibilityLiveRegion="polite"/>
+  <com.google.android.material.button.MaterialButton android:id="@+id/notice_retry_read" style="@style/Widget.Material3.Button.TextButton" android:text="@string/refresh" android:layout_width="wrap_content" android:layout_height="wrap_content" android:visibility="gone"/>
+  <ListView android:id="@+id/notice_items" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"/>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="end|center_vertical">
+    <com.google.android.material.button.MaterialButton android:id="@+id/notice_next" style="@style/Widget.Material3.Button.TextButton" android:layout_width="wrap_content" android:layout_height="wrap_content" android:visibility="gone"/>
+    <com.google.android.material.button.MaterialButton android:id="@+id/notice_close" style="@style/Widget.Material3.Button.TextButton" android:text="@string/close" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+  </LinearLayout>
+</LinearLayout>
