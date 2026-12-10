@@ -1,0 +1,8 @@
+<Project>
+  <!-- Capture each real compiler invocation separately; inner builds own TargetFramework and defines. -->
+  <Target Name="CaptureDocumentationDiagnostics" BeforeTargets="CoreCompile" Condition="'$(DocReports)' != ''">
+    <MakeDir Directories="$(DocReports)" />
+    <PropertyGroup><ErrorLog>$(DocReports)/$(MSBuildProjectName).$(TargetFramework).sarif,version=2.1</ErrorLog></PropertyGroup>
+    <WriteLinesToFile File="$(DocReports)/$(MSBuildProjectName).$(TargetFramework).sarif.defines" Lines="$(DefineConstants)" Overwrite="true" />
+  </Target>
+</Project>

@@ -1,0 +1,35 @@
+"""Requires: Python 3.10+, any OS/shell. Exercise the same comparison used by both gates."""
+from collections import Counter
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import runpy
+import tempfile
+
+check = runpy.run_path(str(Path(__file__).with_name('check-quality-ratchet.py')))
+compare = check['compare']
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    for name in ('core/a.cs', 'tests/b.cs', 'apps/c.cs'):
+        path = root / name
+        path.parent.mkdir()
+        path.write_text('class C {\nvoid M() { }\nvoid N() { }\n}', encoding='utf-8')
+    report = root / 'report.json'
+    def scan(first='core/a.cs', second='tests/b.cs', fragment='return foo();', copies=1, line=2):
+        clone = {'fragment': fragment, 'firstFile': {'name': first, 'start': line, 'startLoc': {'column': 1}},
+                 'secondFile': {'name': second, 'start': 2, 'startLoc': {'column': 1}} }
+        report.write_text(json.dumps({'statistics': {'formats': {'csharp': {'sources': {first: {}}}}},
+                                      'duplicates': [clone] * copies}), encoding='utf-8')
+        return check['clone_rows'](report, root, root)
+    original = scan()
+    assert compare(scan('tests/b.cs', 'core/a.cs'), original, 'clone') == 0
+    assert compare(scan(line=3), original, 'clone') == 1
+    assert compare(scan(copies=2), original, 'clone') == 1
+    assert compare(scan(fragment='return bar();'), original, 'clone') == 1
+    assert compare(scan(second='apps/c.cs'), original, 'clone') == 1
+    with redirect_stdout(io.StringIO()) as text:
+        assert compare(Counter(), original, 'doc') == 0
+    assert 'improved' in text.getvalue()
+    assert compare(original, Counter(), 'baseline') == 1
+print('PASS baseline comparisons')
