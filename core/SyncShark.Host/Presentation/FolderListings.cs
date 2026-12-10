@@ -11,7 +11,7 @@ public sealed class FolderListings
     private readonly Dictionary<string,HashSet<string>> folders=new(PathNames.Comparer);
     public static bool SameRules(PairDef? listed, PairDef? current) => current != null && ReferenceEquals(listed?.Rules.Exclusions, current.Rules.Exclusions);
     public async Task<FolderChild[]> Get(string side,string address,Func<Task<FolderChild[]>> fetch) {
-        string key=PathNames.Child(side,address);
+        string key=side+":"+address;
         Task<FolderChild[]> read;
         lock(pending) {
             if(!pending.TryGetValue(key,out var found)) pending.Add(key,read=fetch());
@@ -22,12 +22,12 @@ public sealed class FolderListings
     }
     public IReadOnlyDictionary<string,string[]>? Siblings(PairDef pair,IEnumerable<FolderStateChange> rows) {
         Dictionary<string,string[]>? known=null;
-        lock(pending) foreach(var parent in rows.Where(r=>r.State==FolderDraft.UnexcludedState).SelectMany(r=>PathNames.Ancestors(r.Path)).Distinct(PathNames.Comparer)) {
+        lock(pending) foreach(var parent in rows.Where(r=>r.State==FolderStateChange.Synced).SelectMany(r=>PathNames.Ancestors(r.Path)).Distinct(PathNames.Comparer)) {
             var local=FolderSelection.Child(OptionKeys.LocalValue,pair.LocalRoot,parent); var remote=FolderSelection.Child(SetExclusion.Remote,pair.RemoteRoot,parent);
-            if(pending.GetValueOrDefault(PathNames.Child(OptionKeys.LocalValue,local)) is not {IsCompletedSuccessfully:true} pc || pending.GetValueOrDefault(PathNames.Child(SetExclusion.Remote,remote)) is not {IsCompletedSuccessfully:true} dbx) continue;
+            if(pending.GetValueOrDefault("local:"+local) is not {IsCompletedSuccessfully:true} pc || pending.GetValueOrDefault("remote:"+remote) is not {IsCompletedSuccessfully:true} dbx) continue;
             (known??=new(PathNames.Comparer))[parent]=pc.Result.Concat(dbx.Result).Select(c=>c.Name).Distinct(PathNames.Comparer).ToArray();
         }
         return known;
     }
-    public bool ContainsFolder(string side,string address,string name) { lock(pending) return folders.TryGetValue(PathNames.Child(side,address),out var names) && names.Contains(name); }
+    public bool ContainsFolder(string side,string address,string name) { lock(pending) return folders.TryGetValue(side+":"+address,out var names) && names.Contains(name); }
 }

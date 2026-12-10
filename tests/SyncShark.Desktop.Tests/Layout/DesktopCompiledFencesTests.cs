@@ -79,6 +79,8 @@ public sealed class DesktopCompiledFencesTests
         ["SyncShark.Host.Presentation.FolderChangeBatch"] = ["both", "malformed", "synced"],
         ["SyncShark.Host.Presentation.FolderChangeText"] = ["both", "copyToDropbox", "copyToPc", "dropbox", "lastKnown", "malformed", "none", "notKnown", "pc", "refused", "removeDropbox", "removePc", "stopSync", "syncAgain", "synced"],
         ["SyncShark.Host.Presentation.FolderDraft"] = ["both", "dropbox", "local", "pc", "synced"],
+        ["SyncShark.Host.Presentation.FolderListings"] = [":", "local:", "remote:", "synced"],
+        ["SyncShark.Host.Presentation.FolderSelection"] = ["synced"],
         ["SyncShark.Host.Presentation.HomeActivityCard"] = [" { "],
         ["SyncShark.Host.Presentation.NoticeFilter"] = ["FailNameForbidden", "NoticeShort", "character"],
         ["SyncShark.Host.Presentation.NoticePreview"] = ["unrepresentable"],
