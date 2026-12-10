@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>30</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>io.massdex.syncshark</ApplicationId>
+    <AndroidPackageFormats>apk</AndroidPackageFormats>
+  </PropertyGroup>
+  <!-- The emulator builds this same app and resource table, with an isolated install and the cases assembly's friend identity. -->
+  <PropertyGroup Condition="'$(SyncSharkInstrumented)' == 'true'">
+    <ApplicationId>io.massdex.syncshark.tests</ApplicationId>
+    <AssemblyName>SyncShark.Android.Tests</AssemblyName>
+    <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/packages.instrumented.lock.json</NuGetLockFilePath>
+    <RootNamespace>SyncShark.Android</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SyncSharkInstrumented)' == 'true'">
+    <Compile Include="../../tests/SyncShark.Android.Tests/*.cs" LinkBase="Tests" />
+    <ProjectReference Include="../../core/SyncShark.Cases.Tests/SyncShark.Cases.Tests.csproj" />
+    <Using Include="SyncShark.Core.Contracts;SyncShark.Core.Tests;SyncShark.Core.Tests.Fakes;Android.Content" />
+  </ItemGroup>
+  <Target Name="CheckReleaseExcludesInstrumentation" BeforeTargets="CoreCompile" Condition="'$(Configuration)' == 'Release' and '$(SyncSharkInstrumented)' != 'true'">
+    <ItemGroup>
+      <_TestSource Include="@(Compile)" Condition="$([System.String]::Copy('%(Compile.FullPath)').Contains('SyncShark.Android.Tests'))" />
+    </ItemGroup>
+    <Error Condition="'$(ApplicationId)' != 'io.massdex.syncshark' or '@(_TestSource)' != '' or @(ProjectReference->AnyHaveMetadataValue('Filename','SyncShark.Cases.Tests'))" Text="Instrumentation must not ship in the product APK." />
+  </Target>
+  <ItemGroup>
+    <ProjectReference Include="../../core/SyncShark.Core/SyncShark.Core.csproj" />
+    <ProjectReference Include="../../core/SyncShark.Dropbox/SyncShark.Dropbox.csproj" />
+    <ProjectReference Include="../../core/SyncShark.Host/SyncShark.Host.csproj" />
+  </ItemGroup>
+  <PropertyGroup>
+    <AndroidManifestPlaceholders>$(AndroidManifestPlaceholders);dropboxKey=$(DropboxAppKey)</AndroidManifestPlaceholders>
+  </PropertyGroup>
+  <Target Name="RequireDropboxAppKey" BeforeTargets="PrepareForPublish;SignAndroidPackage" Condition="'$(AndroidKeyStore)' == 'true' and '$(DropboxAppKey)' == ''">
+    <Error Text="Supply DropboxAppKey for the registered Dropbox application." />
+  </Target>
+  <!-- Maven items do not resolve transitives; these are the dependencies of the two SDK POMs. -->
+  <ItemGroup>
+    <AndroidMavenLibrary Include="com.dropbox.core:dropbox-android-sdk" Version="8.0.2" Bind="true" />
+    <AndroidMavenLibrary Include="com.dropbox.core:dropbox-core-sdk" Version="8.0.2" Bind="true" />
+    <AndroidMavenLibrary Include="com.fasterxml.jackson.core:jackson-core" Version="2.15.0" Bind="false" />
+    <AndroidMavenLibrary Include="com.google.code.findbugs:jsr305" Version="3.0.2" Bind="false" />
+    <!-- Dropbox Android requests Kotlin 2.4.0. Its NuGet binding supplies the one stdlib jar and the
+         annotations binding (Java 26.1.0) instead of also packaging Kotlin’s legacy annotations 13.0 jar. -->
+    <PackageReference Include="Xamarin.Google.Android.Material" Version="1.14.0.1" />
+    <PackageReference Include="Xamarin.Kotlin.StdLib" Version="2.4.0.1" JavaArtifact="org.jetbrains.kotlin:kotlin-stdlib:2.4.0" />
+  </ItemGroup>
+</Project>

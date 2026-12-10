@@ -1,0 +1,8 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:minHeight="@dimen/touch_target" android:paddingHorizontal="@dimen/shell_gutter" android:paddingVertical="@dimen/shell_gap">
+  <ImageView android:id="@+id/row_icon" android:layout_width="24dp" android:layout_height="24dp" android:layout_marginEnd="@dimen/shell_gutter" android:tint="?attr/colorOnSurfaceVariant" android:importantForAccessibility="no"/>
+  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical">
+    <TextView android:id="@id/row_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="@style/TextAppearance.Material3.TitleMedium"/>
+    <TextView android:id="@id/row_detail" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="@style/TextAppearance.Material3.BodyMedium" android:textColor="?attr/colorOnSurfaceVariant"/>
+  </LinearLayout>
+  <TextView android:id="@+id/row_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="@dimen/shell_gap" android:textAppearance="@style/TextAppearance.Material3.LabelMedium" android:textColor="?attr/colorOnSurfaceVariant"/>
+</LinearLayout>
