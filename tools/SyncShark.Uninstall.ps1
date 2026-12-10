@@ -43,7 +43,7 @@ function Remove-SyncSharkPackage([string]$Root, [scriptblock]$Unregister, [scrip
         # Pin ordinary ancestors and share the setup claim through the last filesystem effect.
         foreach ($handle in [SetupFileSystem]::OpenAncestry($Root, $false)) { $held.Add($handle) }
         $ancestry = [Collections.Generic.Stack[string]]::new()
-        $held.Add([SetupFileSystem]::OpenSetupClaim((Join-Path $Root '@SETUPLOCK@')))
+        $held.Add([SetupFileSystem]::OpenClaim((Join-Path $Root '@SETUPLOCK@')))
         $self = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($script:UninstallSource))).Replace('-','')
         if ($Stop) {
             $launch = [Collections.Generic.List[IDisposable]]::new()

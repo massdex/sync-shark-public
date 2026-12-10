@@ -118,7 +118,7 @@ function Get-SyncSharkInstallerNames([string]$BuildRoot) {
 }
 
 # One name for the setup artifact, shared by the setup builder, the release preparer and the signed launcher.
-function Get-SyncSharkSetupName([string]$Version) { "SyncShark-Setup-v$Version.exe" }
+function Get-SyncSharkSetupName([string]$Version, [Parameter(Mandatory)][ValidateSet('x64','arm64')][string]$Architecture) { "SyncShark-Setup-v$Version-$Architecture.exe" }
 
 # The built Explorer DLL; its file name is the package's CommandDll, owned by ExplorerMenu/contract.json.
 function Get-SyncSharkExplorerDll([string]$Repository, [string]$BuildRoot) {

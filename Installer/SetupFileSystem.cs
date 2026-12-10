@@ -86,8 +86,6 @@ public sealed class SetupFileSystem : IDisposable
     public static SetupFileSystem OpenMutableFile(string path) { return new SetupFileSystem(path, false, false, false, true); }
     /// <summary>Creates or opens the file with no sharing; the handle is the exclusive claim while held.</summary>
     public static SetupFileSystem OpenClaim(string path) { return new SetupFileSystem(path, false, true, false, false, true); }
-    /// <summary>Takes the exclusive setup claim, failing with the sharing violation while another installer holds it.</summary>
-    public static SetupFileSystem OpenSetupClaim(string path) { return OpenClaim(path); }
     /// <summary>Opens a mount-point junction itself, not its target, with write and delete access.</summary>
     public static SetupFileSystem OpenJunction(string path) { return new SetupFileSystem(path, true, true, true); }
 

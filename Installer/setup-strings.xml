@@ -66,6 +66,8 @@
   <message key="registration.missing">Application registration is missing.</message>
   <message key="shortcut.target">Start menu must launch the Desktop app.</message>
   <message key="registration.differs">Application registration differs: {0}</message>
+  <message key="shell.architecture">This setup is for {0} PCs. Download the {1} setup for this PC.</message>
+  <message key="shell.unsupported">Sync Shark setup requires an x64 or ARM64 PC.</message>
   <message key="shell.arguments">Unsupported setup arguments.</message>
   <message key="shell.payload">Missing embedded setup payload.</message>
 </messages>

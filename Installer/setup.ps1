@@ -198,7 +198,7 @@ function Confirm-SetupClaimRetry {
 
 function Open-SetupInstallClaim([string]$Path) {
     while ($true) {
-        try { return [SetupFileSystem]::OpenSetupClaim($Path) }
+        try { return [SetupFileSystem]::OpenClaim($Path) }
         catch [ComponentModel.Win32Exception] {
             if ($_.Exception.GetBaseException().NativeErrorCode -ne 32 -or -not (Confirm-SetupClaimRetry)) { throw }
         }

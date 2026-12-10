@@ -81,7 +81,7 @@ $zip = [IO.Compression.ZipFile]::Open($archive,[IO.Compression.ZipArchiveMode]::
 try { foreach ($name in $files) { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $payload $name),$name) } }
 finally { $zip.Dispose() }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$setup = Join-Path $OutputDirectory (Get-SyncSharkSetupName $version)
+$setup = Join-Path $OutputDirectory (Get-SyncSharkSetupName $version $Architecture)
 if (Test-Path -LiteralPath $setup) { throw 'Setup output already exists; use a new output directory.' }
 & $compiler /nologo /target:exe /optimize+ /reference:System.Xml.dll "/out:$setup" "/resource:$archive,$payloadName" "/resource:$(Join-Path $work 'setup.ps1'),setup.ps1" "/resource:$(Join-Path $repository 'Installer/SetupFileSystem.cs'),SetupFileSystem.cs" "/resource:$(Join-Path $repository 'Installer/SetupMessages.cs'),SetupMessages.cs" "/resource:$(Join-Path $repository 'Installer/setup-strings.xml'),setup-strings.xml" "/win32manifest:$(Join-Path $repository 'Installer/setup.manifest')" (Join-Path $repository 'Installer/SyncSharkSetup.cs') (Join-Path $repository 'Installer/SetupMessages.cs')
 if ($LASTEXITCODE -ne 0) { throw "Setup compilation failed: $LASTEXITCODE" }

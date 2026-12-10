@@ -31,7 +31,7 @@ if ($OwnershipCheck) {
         $stderr = Join-Path $case 'wrong-arch.stderr'
         $child = Start-Process $exe -PassThru -Wait -RedirectStandardError $stderr
         try {
-            $text = ([xml][IO.File]::ReadAllText((Join-Path $installer 'setup-strings.xml'))).SelectSingleNode("/messages/message[@key='explorer.package.architecture']").InnerText
+            $text = ([xml][IO.File]::ReadAllText((Join-Path $installer 'setup-strings.xml'))).SelectSingleNode("/messages/message[@key='shell.architecture']").InnerText -f $wrong,$native
             if ($child.ExitCode -ne 1 -or [IO.File]::ReadAllText($stderr).Trim() -cne $text) { throw 'Wrong-architecture setup was not refused before extraction.' }
         } finally { $child.Dispose() }
     } else {

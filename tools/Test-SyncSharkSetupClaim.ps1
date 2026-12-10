@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][string]$Root)
 $ErrorActionPreference = 'Stop'
 . (Join-Path (Split-Path $PSScriptRoot) 'Installer/setup.ps1') -FunctionsOnly
 $path = Join-Path $Root ([guid]::NewGuid().ToString('N'))
-$holder = [SetupFileSystem]::OpenSetupClaim($path)
+$holder = [SetupFileSystem]::OpenClaim($path)
 try {
     $script:choices = 0
     function Confirm-SetupClaimRetry { $script:choices++; return $false }

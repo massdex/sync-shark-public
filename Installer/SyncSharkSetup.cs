@@ -19,11 +19,16 @@ internal static class SyncSharkSetup
     {
         ushort processMachine, nativeMachine;
         if (!IsWow64Process2(new IntPtr(-1), out processMachine, out nativeMachine)) throw new System.ComponentModel.Win32Exception();
-        string name = nativeMachine == ImageFileMachineArm64 ? "payload-arm64.zip" :
-                      nativeMachine == ImageFileMachineAmd64 ? "payload-x64.zip" : null;
-        if (name == null || Assembly.GetExecutingAssembly().GetManifestResourceInfo(name) == null)
-            throw new PlatformNotSupportedException(SetupMessages.Text("explorer.package.architecture"));
-        return name;
+        string pc = nativeMachine == ImageFileMachineArm64 ? "arm64" : nativeMachine == ImageFileMachineAmd64 ? "x64" : null;
+        if (pc == null) throw new PlatformNotSupportedException(SetupMessages.Text("shell.unsupported"));
+        foreach (string architecture in new[] { "x64", "arm64" })
+        {
+            string name = "payload-" + architecture + ".zip";
+            if (Assembly.GetExecutingAssembly().GetManifestResourceInfo(name) == null) continue;
+            if (architecture != pc) throw new PlatformNotSupportedException(SetupMessages.Text("shell.architecture", architecture, pc));
+            return name;
+        }
+        throw new InvalidDataException(SetupMessages.Text("shell.payload"));
     }
 
     // Extracts the embedded setup into a fresh temporary folder and returns the Windows PowerShell setup's exit code.

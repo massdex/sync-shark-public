@@ -69,7 +69,7 @@ if ([Diagnostics.FileVersionInfo]::GetVersionInfo($cli).ProductVersion -cne $exp
 $installedFiles = @($names.InstalledFiles)
 $signable = @($names.HostExecutable,$names.CliExecutable,$names.DesktopExecutable)
 $runtimeFiles = @($installedFiles | Where-Object { !$_.StartsWith('tools/',[StringComparison]::Ordinal) })
-$setupName = Get-SyncSharkSetupName $version
+$setupName = Get-SyncSharkSetupName $version $Architecture
 $setup = Join-Path $deploy $setupName
 function Get-ReleasePredecessor {
     $preparedPredecessor=$null
@@ -235,7 +235,7 @@ if ($Step -eq 'SignedScripts') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SyncShark.Release.psm1') -Destination $deploy
     Copy-Item -LiteralPath (Join-Path $payloadRoot 'tools/SyncShark.Registration.psm1') -Destination $deploy
     $contract=[ordered]@{
-        product='Massdex.SyncShark';version=$version;sourceRevision=$SourceCommit
+        product='Massdex.SyncShark';version=$version;sourceRevision=$SourceCommit;architecture=$Architecture
         previousVersion=$metadata.PreviousVersion;previousTreeSha256=$metadata.PreviousTreeSha256
         registrationSha256=(Get-SyncSharkSha256 (Join-Path $deploy 'SyncShark.Registration.psm1'))
         moduleSha256=(Get-SyncSharkSha256 (Join-Path $deploy 'SyncShark.Release.psm1'));manifestSha256=$manifestHash
@@ -262,7 +262,7 @@ $header=Get-Content -LiteralPath $scriptPath -TotalCount 1
 $prefix='# SyncSharkUpdateContract: '
 if (!$header.StartsWith($prefix,[StringComparison]::Ordinal) -or $header.Length -gt $releaseContractLineLimit) { throw 'Signed release contract is missing or oversized.' }
 $contract=$header.Substring($prefix.Length)|ConvertFrom-Json
-if ($contract.product -cne 'Massdex.SyncShark' -or $contract.version -cne $version -or
+if ($contract.product -cne 'Massdex.SyncShark' -or $contract.version -cne $version -or $contract.architecture -cne $Architecture -or
     $contract.sourceRevision -cne $SourceCommit -or
     $contract.previousVersion -cne $metadata.PreviousVersion -or $contract.previousTreeSha256 -cne $metadata.PreviousTreeSha256 -or
     $contract.hostExecutable -cne $names.HostExecutable -or $contract.cliExecutable -cne $names.CliExecutable -or $contract.desktopExecutable -cne $names.DesktopExecutable -or
