@@ -1,0 +1,13 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:paddingHorizontal="@dimen/shell_gutter">
+  <TextView android:id="@+id/folder_location" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingVertical="@dimen/shell_gap" android:textAppearance="@style/TextAppearance.Material3.TitleMedium" android:accessibilityHeading="true" />
+  <com.google.android.material.textfield.TextInputLayout android:id="@+id/folder_search_box" style="@style/Widget.Material3.TextInputLayout.OutlinedBox" android:layout_width="match_parent" android:layout_height="wrap_content">
+    <com.google.android.material.textfield.TextInputEditText android:id="@+id/folder_query" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:imeOptions="actionSearch"/>
+  </com.google.android.material.textfield.TextInputLayout>
+  <ProgressBar android:id="@+id/folder_progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="wrap_content" android:indeterminate="true"/>
+  <TextView android:id="@+id/folder_message" android:layout_width="match_parent" android:layout_height="wrap_content" android:accessibilityLiveRegion="polite"/>
+  <ListView android:id="@+id/folder_children" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"/>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="end|center_vertical">
+    <com.google.android.material.button.MaterialButton style="@style/Widget.Material3.Button.TextButton" android:id="@+id/folder_cancel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/cancel"/>
+    <com.google.android.material.button.MaterialButton android:id="@+id/folder_select" android:layout_width="wrap_content" android:layout_height="wrap_content" android:enabled="false"/>
+  </LinearLayout>
+</LinearLayout>
