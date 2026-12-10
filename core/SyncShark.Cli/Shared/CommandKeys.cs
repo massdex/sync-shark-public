@@ -1,0 +1,47 @@
+namespace SyncShark.Cli.Shared;
+
+/// <summary>Stable keys in the embedded CLI catalog.</summary>
+public static class CommandKeys
+{
+    public const string PairsList = nameof(PairsList);
+    public const string PairsAdd = nameof(PairsAdd);
+    public const string PairsRemove = nameof(PairsRemove);
+    public const string PairsRename = nameof(PairsRename);
+    public const string PairsExplorerIcon = nameof(PairsExplorerIcon);
+    public const string PairsNewFiles = nameof(PairsNewFiles);
+    public const string PairsFixNames = nameof(PairsFixNames);
+    public const string SettingsFixNames = nameof(SettingsFixNames);
+    public const string MakeOnlineOnly = nameof(MakeOnlineOnly);
+    public const string KeepOnThisPc = nameof(KeepOnThisPc);
+    public const string OnlineOnlyList = nameof(OnlineOnlyList);
+    public const string PairsExclude = nameof(PairsExclude);
+    public const string PairsInclude = nameof(PairsInclude);
+    public const string PairsExclusions = nameof(PairsExclusions);
+    public const string IgnoresList = nameof(IgnoresList);
+    public const string IgnoresSet = nameof(IgnoresSet);
+    public const string HostWatch = nameof(HostWatch);
+    public const string HostStart = nameof(HostStart);
+    public const string HostStop = nameof(HostStop);
+    public const string Status = nameof(Status);
+    public const string Pause = nameof(Pause);
+    public const string Resume = nameof(Resume);
+    public const string Repair = nameof(Repair);
+    public const string Notices = nameof(Notices);
+    public const string IgnoredNotices = nameof(IgnoredNotices);
+    public const string RestoreNotice = nameof(RestoreNotice);
+    public const string DeleteNotice = nameof(DeleteNotice);
+    public const string NoticesRename = nameof(NoticesRename);
+    public const string NoticesRenameAll = nameof(NoticesRenameAll);
+    public const string NoticesExclude = nameof(NoticesExclude);
+    public const string NoticesKeepDropboxAll = nameof(NoticesKeepDropboxAll);
+    public const string Logs = nameof(Logs);
+    public const string AccountsConnect = nameof(AccountsConnect);
+    public const string AccountsDisconnect = nameof(AccountsDisconnect);
+    public const string PairsAccount = nameof(PairsAccount);
+    public const string PairsRoot = nameof(PairsRoot);
+    public const string Retry = nameof(Retry);
+    public const string Ignore = nameof(Ignore);
+    public const string RetryAll = nameof(RetryAll);
+    public const string IgnoreAll = nameof(IgnoreAll);
+    public const string RestoreAll = nameof(RestoreAll);
+}

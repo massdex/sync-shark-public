@@ -1,0 +1,107 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Android.App;
+using Android.Content;
+using Android.Views;
+using Android.Widget;
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Host.Presentation;
+
+namespace SyncShark.Android.Screens;
+
+/// <summary>Reads bounded pages from each log and appends only the active feed while visible.</summary>
+internal sealed class ActivityScreen(HistoryActivity ui, CancellationToken token)
+{
+    private sealed record Row(RunLine Line, RunHistory Run, string Pair);
+    private string Label(Row row) {
+        var (line,run,pair) = row;
+        return string.Join(separator,new[]{RunLineText.Title(line,run),RunLineText.Subtitle(line,run,device,bin),pair,RunLineText.Size(line),RunLineText.LocalTime(line.At)}.Where(s=>!string.IsNullOrEmpty(s)));
+    }
+    private sealed class Feed(RunLines query, string name, bool current, ActivityHistory<Row> history) {
+        internal RunLines Query = query; internal readonly string Name = name; internal readonly bool Current = current;
+        internal readonly ActivityHistory<Row> History = history; internal long Sequence, Position; internal bool More;
+    }
+    private readonly ScreenHost host = new(token);
+    private readonly string separator = ui.GetString(Resource.String.row_separator);
+    private readonly string device = ui.GetString(Resource.String.editor_phone), bin = ui.GetString(Resource.String.editor_bin);
+    private readonly List<Feed> feeds = []; private readonly List<Row> rows = [];
+    private long generation; private bool following;
+    private ListView list; private Button more; private TextView status; private bool failed;
+    private string Log => ui.Intent.GetStringExtra(nameof(RunLines.Log));
+    internal int Position => list?.FirstVisiblePosition ?? 0;
+    internal async Task Open(int position) {
+        ui.StartPage(ui.GetString(Resource.String.activity),false);
+        if (Log == null) ui.Button(ClientText.Get(ClientKey.ActivityFilters),ui.Filters);
+        status=ui.Label(ClientText.Get(ClientKey.ActivityReading));
+        more=ui.Button(ui.GetString(Resource.String.more),()=>ui.Run(More,token)); more.Visibility=ViewStates.Gone;
+        list=new ListView(ui); ui.Page.AddView(list); list.ItemClick+=(_,e)=>Detail(rows[e.Position]);
+        var info=ScreenHost.Value<HostInfo>(await host.Call(ScreenHost.Method(CommandKeys.Status),new Empty()));
+        generation=info.Generation;
+        var pairs=await host.Rows<PairInfo>(ScreenHost.Method(CommandKeys.PairsList),after=>new PageFrom(after,DefinitionOnly:true)); token.ThrowIfCancellationRequested(); ui.Pairs=pairs;
+        var tomorrow=DateTime.Today.AddTicks(TimeSpan.TicksPerDay); var end=(DateTimeOffset)tomorrow; DateTimeOffset? until=end; var since=(DateTimeOffset)tomorrow.AddDays(-ActivityFilter.Days(ui.Period));
+        if (Log!=null) { since=new DateTimeOffset(ui.Intent.GetLongExtra(nameof(RunLines.Since),0),TimeSpan.Zero); until=ui.Intent.HasExtra(nameof(RunLines.Until))?new DateTimeOffset(ui.Intent.GetLongExtra(nameof(RunLines.Until),0),TimeSpan.Zero):null; }
+        foreach(var pair in pairs.Where(p=>Log!=null?p.Definition.Id==ui.Intent.GetStringExtra(nameof(RunLines.Pair)):ui.PairId==null || p.Definition.Id==ui.PairId)) {
+            var logs=await host.Rows<RunInfo>(ScreenHost.Method(nameof(RunList)),after=>new RunList(pair.Definition.Id,after,since)); token.ThrowIfCancellationRequested();
+            foreach(var log in logs.Where(l=>l.PreviousUtc==null && (Log==null || Log==l.Log))) {
+                var query=new RunLines(pair.Definition.Id,log.Log,ShowFiles:Log!=null || ui.Show!="Runs",Since:since,Until:until,RunWindow:Log==null && ui.Show!=ActivityFilter.DefaultShow);
+                var feed=new Feed(query,pair.Definition.Name,log.Current,new(log.Current,e=>ActivityMatch.Matches(e,ui.Operations,ui.Types))); feeds.Add(feed); await Page(feed);
+            }
+        }
+        for(int n=0;n<ui.Reading.Pages && feeds.Any(f=>f.More);n++) await NextPages();
+        Paint(); list.SetSelection(position);
+        await StartFollowing();
+    }
+    private async Task StartFollowing() {
+        var active=feeds.FirstOrDefault(f=>f.Current);
+        if(following || failed || active?.More==true || Log!=null && active==null) return;
+        following=true;
+        while(!token.IsCancellationRequested) {
+            var next=await Follow(active,generation); if(next==null || failed) return; generation=next.Value;
+        }
+    }
+    private async Task<long?> Follow(Feed feed,long generation) {
+        var wake=ScreenHost.Value<Wake>(await host.Call(ScreenHost.Method(CommandKeys.HostWatch),new Watch(generation,feed?.Query.Pair,feed?.Query.Log,feed?.Position)));
+        token.ThrowIfCancellationRequested();
+        if(feed==null || !wake.Available || wake.Generation!=generation) { ui.Refresh(); return null; }
+        if(wake.Position is {} end && end!=feed.Position) {
+            feed.Query=feed.Query with {After=feed.Position,End=end}; do { await Page(feed); } while(feed.More); Paint();
+        }
+        return wake.Generation;
+    }
+    private async Task NextPages() { foreach(var f in feeds.Where(f=>f.More).ToArray()) await Page(f); }
+    private async Task More() { more.Enabled=false; try { await NextPages(); ui.Reading.Pages++; Paint(); } finally { more.Enabled=true; } await StartFollowing(); }
+    private async Task Page(Feed f) {
+        var reply=await host.Request(ScreenHost.Method(nameof(RunLines)),f.Query); token.ThrowIfCancellationRequested();
+        if(!reply.IsOk()) { failed=true; f.More=false; return; }
+        var page=ScreenHost.Value<LinePage>(reply.Value);
+        foreach(var item in page.Items) {
+            var line=new RunLine(++f.Sequence,f.Query.Pair,f.Query.Log,item.At,item.Event);
+            if(Log!=null && item.Event.Kind==RunEventKind.Stage) continue;
+            var row=f.History.Project(line,Log==null?ui.Show:nameof(ClientKey.AllActivity),(l,r)=>new(l,r,f.Name),prior=>rows.Remove(prior));
+            if(row==null || ui.Search.Length!=0 && !Label(row).Contains(ui.Search,StringComparison.CurrentCultureIgnoreCase) && !line.Text.Contains(ui.Search,StringComparison.CurrentCultureIgnoreCase)) continue;
+            line.InsertInto(rows,other=>RunLine.Order(other.Line,line),()=>row);
+        }
+        f.Position=page.Position; f.More=page.Next!=null; f.Query=f.Query with {After=page.Next??page.Position,End=page.End??f.Query.End};
+    }
+    private void Paint() {
+        var pos=Position; var top=list.GetChildAt(0)?.Top??0;
+        list.Adapter=new ArrayAdapter<string>(ui,global::Android.Resource.Layout.SimpleListItem1,rows.Select(Label).ToArray()); list.SetSelectionFromTop(pos,top);
+        status.Text=failed?ClientText.Get(ClientKey.ActivityUnreadable):rows.Count!=0?string.Empty:ActivityFilter.IsActive(ui.Show,ui.Period,ui.PairId)||ui.Search.Length!=0||ui.Operations.Count!=0||ui.Types.Count!=0?ClientText.Get(ClientKey.ActivityNoMatch):ui.GetString(Resource.String.no_recorded_activity);
+        more.Visibility=feeds.Any(f=>f.More)?ViewStates.Visible:ViewStates.Gone;
+    }
+    private static string Stamp(DateTimeOffset? at) => at is {} value ? System.Xml.XmlConvert.ToString(value.ToLocalTime()) : null;
+    private void Detail(Row row) {
+        var line=row.Line; var run=row.Run;
+        var detail=new AlertDialog.Builder(ui).SetTitle(RunLineText.Title(line,run)).SetMessage(string.Join(Environment.NewLine,new[]{row.Pair,line.Event.Path,RunLineText.Subtitle(line,run,device,bin),RunLineText.Detail(line,run),Stamp(run?.Start),Stamp(line.At),RunLineText.Size(line)}.Where(s=>!string.IsNullOrEmpty(s))))
+            .SetNegativeButton(Resource.String.close,(_,_)=>{});
+        if(run!=null) detail.SetPositiveButton(Resource.String.run_events,(_,_)=>{
+            using var intent=new Intent(ui,typeof(HistoryActivity)); intent.PutExtra(nameof(RunLines.Pair),line.Pair).PutExtra(nameof(RunLines.Log),line.Log).PutExtra(nameof(RunLines.Since),run.Start.UtcTicks);
+            if(run.Outcome is not (RunHistory.Running or RunHistory.Unexpected) && line.At is {} at) intent.PutExtra(nameof(RunLines.Until),at.AddTicks(1).UtcTicks); ui.StartActivity(intent);
+        });
+        detail.Show();
+    }
+}
