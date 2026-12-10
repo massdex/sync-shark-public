@@ -1,0 +1,22 @@
+using System.Windows;
+using System.Windows.Media.Imaging;
+using Massdex.SyncShark.Desktop.Text;
+using Windows.Data.Pdf;
+namespace Massdex.SyncShark.Desktop.Views.Files;
+
+public partial class FilesView
+{
+    private byte[]? showing; private bool playing;
+    private void ClearPreview(){showing=null;PdfPage.Source=null;PageCount.Text="";Player.Close();playing=false;VideoPanel.Visibility=Visibility.Collapsed;}
+    private async void RenderMedia(){
+        if(Model.Video is {} url){if(Player.Source==url)return;ClearPreview();VideoPanel.Visibility=Visibility.Visible;Player.Source=url;Player.Play();playing=true;return;}
+        var pdf=Model.Pdf;if(pdf!=null && ReferenceEquals(showing,pdf))return;ClearPreview();if(pdf==null)return;showing=pdf;
+        try {using var bytes=new MemoryStream(pdf,false);using var input=bytes.AsRandomAccessStream();var doc=await PdfDocument.LoadFromStreamAsync(input);
+            if(!ReferenceEquals(showing,pdf))return;using var page=doc.GetPage(0);using var image=new MemoryStream();using var target=image.AsRandomAccessStream();await page.RenderToStreamAsync(target);
+            if(!ReferenceEquals(showing,pdf))return;image.Position=0;var bitmap=new BitmapImage();bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.StreamSource=image;bitmap.EndInit();bitmap.Freeze();PdfPage.Source=bitmap;PageCount.Text=DesktopText.Format("FilesPageCount",doc.PageCount);
+        }catch(Exception e) when(e is not OutOfMemoryException){if(ReferenceEquals(showing,pdf))PageCount.Text=e.Message;}
+    }
+    private void VideoOpened(object sender,RoutedEventArgs e){if(Player.NaturalDuration.HasTimeSpan)Seek.Maximum=Player.NaturalDuration.TimeSpan.TotalSeconds;}
+    private void PlayPause(object sender,RoutedEventArgs e){if(playing)Player.Pause();else Player.Play();playing=!playing;}
+    private void SeekVideo(object sender,RoutedPropertyChangedEventArgs<double> e){if(Player.Source!=null)Player.Position=TimeSpan.FromSeconds(e.NewValue);}
+}

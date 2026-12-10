@@ -1,0 +1,69 @@
+using System.Runtime.InteropServices;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Host;
+
+namespace SyncShark.Core.Tests.Host;
+
+internal static class DriveChecks
+{
+    internal static Task Run() {
+        using(var f=new DriveFixture()) {
+            f.Files["doc"]=("d","before",[1,2,3]); var h=f.Open("doc",true);var reader=f.Open("doc");
+            Check.Require(f.Volume.Open("\\doc",0,2,out _,out _,out _,out _)==Fsp.FileSystemBase.STATUS_SHARING_VIOLATION,"Second writer admitted");
+            Check.Require(!f.Calls.Any(c=>c.Method=="item.download"),"Metadata open loaded the file");
+            Check.Require(f.Volume.SetBasicInfo(h.Node,h.Descriptor,uint.MaxValue,0,0,1,0,out _)==Fsp.FileSystemBase.STATUS_NOT_SUPPORTED,"Clean timestamp update accepted");
+            Write(f,h,1,[9]); Check.Require(Read(f,reader,0,4).SequenceEqual(new byte[]{1,9,3}),"Readers did not share completed writes");
+            f.Volume.Flush(h.Node,h.Descriptor,out _); f.Close(h); f.Close(reader);
+            Check.Require(f.Calls.Count(c=>c.Method=="item.download")==1 && f.Calls.Count(c=>c.Method=="item.upload")==1,"Repeated transfer");
+            var zero=f.Open("zero",true,true);f.Close(zero); Check.Require(f.Files["zero"].Body.Length==0,"Empty create was not published");
+        }
+        Disposition(); DirectoryMarkers();
+        foreach(var disposition in new[]{ApiResult.Ok,ApiResult.Conflict,ApiResult.Unknown,"delete failure"}) Replace(disposition);
+        using(var f=new DriveFixture()) {
+            f.Files["doc"]=("d","before",[1]);var old=f.Open("doc",true);var r=f.Open("doc"); Write(f,old,0,[7]);f.UploadError=ApiResult.Unknown;
+            try {f.Volume.Flush(old.Node,old.Descriptor,out _);throw new InvalidDataException("Flush did not report failure");} catch(IOException) { }
+            f.Close(old); var keep=f.Notices.Single().LocalPath;Check.Require(f.Calls.Count(c=>c.Method=="item.upload")==1,"Unconfirmed commit replayed");
+            f.UploadError=null; var next=f.Open("doc",true);f.Volume.SetFileSize(next.Node,next.Descriptor,0,false,out _);Write(f,next,0,[8]);f.Close(next);
+            f.Volume.Stop();f.Close(r); Check.Require(File.ReadAllBytes(keep).SequenceEqual(new byte[]{7}) && f.Files["doc"].Body.SequenceEqual(new byte[]{8}),"Later save or stop damaged a failed save");
+        }
+        return Task.CompletedTask;
+    }
+    private static void Disposition() {
+        using var f=new DriveFixture(); var h=f.Open("unpublished",true,true);
+        f.Volume.SetDelete(h.Node,h.Descriptor,"",true); f.Volume.Flush(h.Node,h.Descriptor,out _);
+        f.Volume.Cleanup(h.Node,h.Descriptor,"",Fsp.FileSystemBase.CleanupDelete); f.Volume.Close(h.Node,h.Descriptor);
+        Check.Require(!f.Calls.Any(c=>c.Method is "item.upload" or "item.delete"),"Deleting an unpublished file performed remote work");
+        f.Files["doc"]=("d","old",[1]);h=f.Open("doc",true);Write(f,h,0,[2]);f.Volume.SetDelete(h.Node,h.Descriptor,"",true);
+        f.Volume.SetDelete(h.Node,h.Descriptor,"",false);f.Close(h);
+        Check.Require(f.Files["doc"].Body.SequenceEqual(new byte[]{2}),"Cancelling delete lost the pending write");
+        var root=f.Open("");Check.Require(f.Volume.CanDelete(root.Node,root.Descriptor,"\\")<0,"Directory deletion could recurse");f.Close(root);
+    }
+    private static void DirectoryMarkers() {
+        using var f=new DriveFixture(); f.Files["a"]=("a","1",[1]); f.Files["b"]=("b","1",[2]);
+        var root=f.Open("");object context=null!;
+        bool Next(string? marker,out string name)=>f.Volume.ReadDirectoryEntry(root.Node,root.Descriptor,null!,marker!,ref context,out name,out _);
+        Check.Require(Next(null,out var a) && a=="a" && Next(null,out var b) && b=="b","Directory listing did not yield both names");
+        context=null!; Check.Require(Next("a",out b) && b=="b" && !Next("a",out _),"Tiny buffer lost its unreturned entry");
+        context=null!;Check.Require(Next(null,out a) && a=="a","Directory restart failed");f.Close(root);
+    }
+    private static void Replace(string result) {
+        using var f=new DriveFixture(); f.Files["doc"]=("d","old",[1]);f.Files["temp"]=("t","source",[2]);
+        var target=f.Open("doc"); var source=f.Open("temp");
+        if(result==ApiResult.Conflict) f.Files["doc"]=("d","concurrent",[3]);
+        if(result==ApiResult.Unknown)f.UploadError=result; if(result=="delete failure")f.DeleteError=ApiResult.Unknown;
+        try {f.Volume.Rename(source.Node,source.Descriptor,"\\temp","\\doc",true); Check.Require(result==ApiResult.Ok,"Unexpected replace success");}
+        catch(IOException) when(result!=ApiResult.Ok) { }
+        var upload=f.Calls.Single(c=>c.Method=="item.upload"); Check.Require(upload.Input.GetProperty("items")[0].GetProperty("ifRev").GetString()=="old","Replacement used a fresh revision");
+        var deletion=f.Calls.Where(c=>c.Method=="item.delete").ToArray();bool confirmed=result is ApiResult.Ok or "delete failure";
+        Check.Require(deletion.Length==(confirmed?1:0) && deletion.All(c=>c.Input.GetProperty("items")[0].GetProperty("id").GetString()=="t"),"Replacement deleted the wrong version");
+        f.Close(source);f.Close(target);
+        Check.Require(f.Files["doc"].Id=="d" && f.Files.ContainsKey("temp")== (result!=ApiResult.Ok),"Unexpected identity or source deletion");
+        if(!confirmed) Check.Require(File.ReadAllBytes(f.Notices.Single().LocalPath).SequenceEqual(new byte[]{2}),"Failed replacement lost the attempted image");
+    }
+    private static void Write(DriveFixture f,(object Node,object Descriptor) h,ulong offset,byte[] bytes) {
+        var pinned=GCHandle.Alloc(bytes,GCHandleType.Pinned);try {Check.Require(f.Volume.Write(h.Node,h.Descriptor,pinned.AddrOfPinnedObject(),offset,(uint)bytes.Length,false,false,out var n,out _)==0 && n==bytes.Length,"Write failed");}finally{pinned.Free();}
+    }
+    private static byte[] Read(DriveFixture f,(object Node,object Descriptor) h,ulong offset,int length) {
+        byte[] bytes=new byte[length];var pinned=GCHandle.Alloc(bytes,GCHandleType.Pinned);try {Check.Require(f.Volume.Read(h.Node,h.Descriptor,pinned.AddrOfPinnedObject(),offset,(uint)length,out var n)==0,"Read failed");return bytes[..(int)n];}finally{pinned.Free();}
+    }
+}
