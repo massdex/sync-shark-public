@@ -70,6 +70,7 @@ public sealed class SignInCallback(Action<Uri>? openBrowser = null) : SignIn.IAu
 
     private static string Page(TextKey heading, TextKey message) => CliCatalogResource.Fill(PageTemplate.Value.Html,
         [(nameof(BrandMark.FinPath), WebUtility.HtmlEncode(BrandMark.FinPath)),
+         (nameof(BrandMark.WavePath), WebUtility.HtmlEncode(BrandMark.WavePath)),
          (nameof(TextArg.Name), WebUtility.HtmlEncode(Text.Get(TextKey.ProductName))),
          (nameof(TextArg.Label), WebUtility.HtmlEncode(Text.Get(heading))),
          (nameof(TextArg.Message), WebUtility.HtmlEncode(Text.Get(message)))]);

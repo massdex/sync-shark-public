@@ -203,17 +203,18 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
     [Fact]
     public void An_expanding_folder_displays_one_loading_row_where_its_child_will_appear() => wpf.Run(app =>
     {
-        var folder=new TreeViewItem { Header="Folder", IsExpanded=true, DataContext=new {Loading=true} };
+        dynamic node=new System.Dynamic.ExpandoObject(); node.Expanded=false; node.Loading=true;
+        var folder=new TreeViewItem { Header="Folder", DataContext=node };
         var child=new TreeViewItem {Header="Child"}; folder.Items.Add(child);
         var window=new Window {Content=new TreeView {Items={folder}}, ShowInTaskbar=false, ShowActivated=false};
         try {
-            window.Show(); window.UpdateLayout();
+            window.Show(); folder.IsExpanded=true; window.UpdateLayout();
             var fin=Assert.Single(FindVisualChildren<Image>(folder),image=>image.IsVisible);
             var header=FindVisualChildren<TextBlock>(folder).Single(b=>b.Text=="Folder");
             var position=fin.TranslatePoint(new Point(),folder); var label=header.TranslatePoint(new Point(),folder);
             Assert.True(position.X>label.X && position.Y>=label.Y+header.ActualHeight);
             Assert.Contains(FindVisualChildren<TextBlock>(folder),b=>b.IsVisible && b.Text==DesktopText.Get("LoadingRows"));
-            folder.DataContext=new {Loading=false}; window.UpdateLayout();
+            node.Loading=false; window.UpdateLayout();
             Assert.True(child.IsVisible); Assert.False(fin.IsVisible);
             Assert.InRange(position.Y,child.TranslatePoint(new Point(),folder).Y,child.TranslatePoint(new Point(0,child.ActualHeight),folder).Y);
         } finally {window.Close();}
@@ -561,7 +562,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             Assert.Equal(brand.FontSize,title.FontSize); Assert.Equal(brand.FontWeight,title.FontWeight);
             Assert.Equal(TextWrapping.NoWrap,title.TextWrapping);
             var fin = Assert.IsType<System.Windows.Controls.Image>(trayHeader.Icon);
-            Assert.Same(FindVisualChildren<System.Windows.Controls.Image>(main).Single(i => i.Style == main.FindResource("BrandFin")).Style,fin.Style);
+            Assert.Same(FindVisualChildren<System.Windows.Controls.Image>(main).Single(i => i.TemplatedParent is null && i.Style == main.FindResource("BrandFin")).Style,fin.Style);
             Assert.True(((TextBlock)trayHeader.FindName("Heading")).DesiredSize.Width <= trayHeader.ActualWidth);
             shell.Runs.Search="sample"; shell.Runs.Period="ThirtyDays"; shell.Runs.ClearFilters.Execute(null);
             Assert.Empty(shell.Runs.Search); Assert.False(shell.Runs.FilterActive);

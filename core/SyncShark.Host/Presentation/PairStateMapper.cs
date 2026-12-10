@@ -79,12 +79,12 @@ public static class PairStateMapper
         _ => StatusTone.Neutral,
     };
 
-    private static readonly IReadOnlyDictionary<TrayState, string> Glyphs = new Dictionary<TrayState, string>
+    internal static readonly IReadOnlyDictionary<TrayState, string> Glyphs = new Dictionary<TrayState, string>
     {
         [TrayState.Watching] = "check",
         [TrayState.Working] = "sync", [TrayState.Starting] = "sync", [TrayState.Updating] = "sync",
         [TrayState.Waiting] = "history",
         [TrayState.NeedsAttention] = "attention", [TrayState.Refused] = "attention", [TrayState.Unreachable] = "attention",
-        [TrayState.Paused] = "pause",
+        [TrayState.Paused] = "pause", [TrayState.Off] = "info",
     };
 }

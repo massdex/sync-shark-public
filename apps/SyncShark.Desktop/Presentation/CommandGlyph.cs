@@ -57,15 +57,6 @@ public sealed class CommandGlyph : ContentControl
     {
         var data = name switch
         {
-            "Documents" => "M5,2 H15 L20,7 V22 H5 Z M8,11 H17 M8,15 H17 M8,19 H14",
-            "Spreadsheets" => "M3,4 H21 V20 H3 Z M3,9 H21 M3,14 H21 M9,9 V20 M15,9 V20",
-            "Presentations" => "M2,3 H22 M4,4 V16 H20 V4 M12,16 V20 M8,22 L12,19 16,22",
-            "Pdf" => "M5,2 H15 L20,7 V22 H5 Z M7,18 Q12,12 12,7 Q12,13 17,16 Q12,14 7,18",
-            "Images" => "M3,4 H21 V20 H3 Z M4,17 L9,11 13,15 16,12 20,17 M15,8 H16",
-            "Video" => "M2,5 H16 V19 H2 Z M16,10 L22,6 V18 L16,14",
-            "Audio" => "M9,17 V5 L20,3 V15 M9,17 A3,3 0 1 1 6,14 H9 M20,15 A3,3 0 1 1 17,12 H20",
-            "Archives" => "M5,2 H19 V22 H5 Z M11,2 V5 H13 V8 H11 V11 H13 V14 M10,15 H14 V19 H10 Z",
-            "CodeText" => "M8,6 L2,12 8,18 M16,6 L22,12 16,18 M14,4 L10,20",
             "FilterUpload" => "M12,20 V4 M5,11 L12,4 19,11",
             "download" => "M12,4 V20 M5,13 L12,20 19,13",
             "Cut" => "M8,15 L20,3 M16,15 L4,3 M9,18 A3,3 0 1 1 3,18 A3,3 0 1 1 9,18 M21,18 A3,3 0 1 1 15,18 A3,3 0 1 1 21,18",
@@ -79,21 +70,16 @@ public sealed class CommandGlyph : ContentControl
             "compactRows" => "M4,7 H20 M4,12 H20 M4,17 H20",
             "filter" => "M3,4 H21 L14,13 V20 L10,18 V13 Z",
             "bell" => "M4,17 H20 L18,14 V10 A6,6 0 0 0 6,10 V14 Z M10,20 Q12,23 14,20",
-            nameof(FileGroup.Other) or "file" => "M5,2 H14 L20,8 V22 H5 Z M14,2 V8 H20",
+            "file" => GlyphPaths.For(FileGroup.Other),
             "settings" => "M9,3 H15 L16,6 19,6 22,11 20,14 21,17 16,21 12,20 9,21 4,17 5,14 2,11 5,6 8,6 Z M16,12 A4,4 0 1 1 8,12 A4,4 0 1 1 16,12",
             "person" => "M17,7 A5,5 0 1 1 7,7 A5,5 0 1 1 17,7 M3,23 V20 C3,12 21,12 21,20 V23",
             "search" => "M18,10 A7,7 0 1 1 4,10 A7,7 0 1 1 18,10 M16,16 L22,22",
             "home" => "M3,10 L12,3 21,10 M5,9 V21 H10 V14 H14 V21 H19 V9",
             "activity" => "M2,12 H6 L9,4 14,20 17,12 H22",
-            nameof(FileGroup.Folders) or "folder" => "M3,6 H9 L11,8 H21 V20 H3 Z M3,6 V4 H9 L11,6",
+            "folder" => GlyphPaths.For(FileGroup.Folders),
             "cloud" => "M6,19 H18 C24,19 24,10 18,10 C18,2 6,2 6,10 C0,10 0,19 6,19 Z",
-            "attention" => "M22,12 A10,10 0 1 1 2,12 A10,10 0 1 1 22,12 M12,7 V13 M12,17 V18",
-            "history" => "M3,10 A9,9 0 1 1 4,18 M3,3 V10 H10 M12,7 V12 L16,14",
             BrokenSync => "M4,4 L20,20 M3,10 A9,9 0 0 1 5,6 M10,3 A9,9 0 0 1 19,5 L21,8 M21,2 V8 H15 M21,14 A9,9 0 0 1 19,18 M14,21 A9,9 0 0 1 5,19 L3,16 M3,22 V16 H9",
-            "sync" => "M3,10 A9,9 0 0 1 19,5 L21,8 M21,2 V8 H15 M21,14 A9,9 0 0 1 5,19 L3,16 M3,22 V16 H9",
-            "pause" => "M6,4 H9 V20 H6 Z M15,4 H18 V20 H15 Z",
             "play" => "M7,3 L21,12 7,21 Z",
-            "check" => "M4,12 L9,17 20,6",
             "save" => "M4,3 H17 L21,7 V21 H3 V3 Z M7,3 V10 H17 V3 M7,21 V14 H17 V21",
             "delete" => "M4,6 H20 M9,6 V3 H15 V6 M6,6 L7,21 H17 L18,6 M10,10 V17 M14,10 V17",
             "close" => "M5,5 L19,19 M19,5 L5,19",
@@ -106,7 +92,7 @@ public sealed class CommandGlyph : ContentControl
             "down" => "M5,8 L12,15 19,8",
             "more" => "M12,4 V5 M12,11 V12 M12,18 V19",
             "computer" => "M2,3 H22 V17 H2 Z M12,17 V22 M7,22 H17",
-            _ => "M22,12 A10,10 0 1 1 2,12 A10,10 0 1 1 22,12 M12,10 V18 M12,6 V7",
+            _ => GlyphPaths.Named.GetValueOrDefault(name ?? "info") ?? GlyphPaths.Named["info"],
         };
         return Geometry.Parse(data);
     }

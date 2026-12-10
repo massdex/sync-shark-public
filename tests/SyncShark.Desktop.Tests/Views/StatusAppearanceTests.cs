@@ -21,6 +21,15 @@ public sealed partial class ReviewRegressionTests
         {TrayState.Updating,"#FF808080","sync"}, {TrayState.Unreachable,"#FFB22222","attention"}
     };
 
+    [Fact]
+    public void Every_file_group_and_status_has_drawable_geometry()
+    {
+        foreach (var group in Enum.GetValues<FileGroup>())
+            Assert.False(Geometry.Parse(GlyphPaths.For(group)).Bounds.IsEmpty, group.ToString());
+        foreach (var state in Enum.GetValues<TrayState>())
+            Assert.False(Geometry.Parse(GlyphPaths.For(state)).Bounds.IsEmpty, state.ToString());
+    }
+
     [Theory, MemberData(nameof(StatusExamples))]
     public void Tray_home_and_fins_agree(TrayState state,string colour,string badge) => wpf.Run(app => {
         var key=nameof(StatusIconStyle); var prior=app.Resources[key];
