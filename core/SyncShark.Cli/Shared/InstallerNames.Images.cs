@@ -8,7 +8,7 @@ public static partial class InstallerNames
     public const string DriveFolder = "DriveMount", DriveExecutable = "SyncShark.DriveMount.exe";
     public const string DriveMember = DriveFolder + "/" + DriveExecutable;
     public const string DriveSource = "source.zip";
-    public const string DriveProbe = "--probe", DriveInstall = "install", MountVerb = "mount";
+    public const string DriveProbe = "probe", DriveInstall = "install", MountVerb = "mount";
     public const string CliExecutable = "syncshark.exe";
     public const string DesktopExecutable = HostAssembly + " Desktop.exe";
 }

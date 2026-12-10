@@ -19,7 +19,7 @@ public sealed class DesktopCompiledFencesTests
     // the same word elsewhere is checked like any other literal.
     private static readonly Dictionary<string, HashSet<string>> NonUiSites = new(StringComparer.Ordinal)
     {
-        ["Massdex.SyncShark.Desktop.ViewModels.Settings.DriveSettings"] = ["--probe", "install", "https://github.com/winfsp/winfsp"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Settings.DriveSettings"] = ["probe", "install", "https://github.com/winfsp/winfsp"],
         ["Massdex.SyncShark.Desktop.App"] = ["--scenario", "--scenario=", "--tray"],
         ["Massdex.SyncShark.Desktop.ExplorerRequest"] = [" { ", "--explorer"],
         ["Massdex.SyncShark.Desktop.Host.Contracts.HostStartResult"] = [" { "],

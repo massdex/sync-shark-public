@@ -2886,6 +2886,36 @@
       "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
       "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
       "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "core/SyncShark.DriveMount/AccountVolume.cs",
+        "magic-tunables",
+        "AccountVolume",
+        "static Describe(DriveNode)"
+      ],
+      "hash": "f672cb526b7c~699dd8229e75~59435bf8a21e~14176ebd5e85~a8defdf33907~ba1f",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "7cd13599de91~c45e6c2d6eb9~070e5914c542~88653d4c1323~075a9fd6db11~d234",
+      "reason": "FILE_INFO size fallback: 0 is the structural unknown length (the field is unsigned and has no negative unknown), not a tunable; the line comment states it."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Drive/Host.DrivePeer.cs",
+        "magic-tunables",
+        "Host",
+        "ChildTitle(Child,DriveSet,CancellationToken)"
+      ],
+      "hash": "6a7748f344b8~f5c1d25ceb33~10b55035b92c~707e00446323~694eb63b0a5c~4291",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "6fb5b4d52592~d0db296a3df7~4272d3301216~e19f4b5c89ee~9d70329c2049~4ecc",
+      "reason": "SemaphoreSlim.WaitAsync(0, ct) is the documented try-acquire (a zero timeout tests the gate and returns at once); not a tunable wait. The preceding comment states why a draining child must not queue."
     }
   ],
   "register_reviews": []

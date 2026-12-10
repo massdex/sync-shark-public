@@ -282,7 +282,7 @@ try {
     $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Read)
     try {
         $executables = @($zip.Entries | Where-Object { $_.FullName -like '*.exe' })
-        $required = @('Sync Shark.exe','syncshark.exe','Sync Shark Desktop.exe')
+        $required = @('Sync Shark.exe','syncshark.exe','Sync Shark Desktop.exe','DriveMount/SyncShark.DriveMount.exe')
         if ($executables.Count -ne $required.Count) { throw 'Unexpected number of standalone executable entry points.' }
         foreach ($name in $required) {
             $entry = $zip.GetEntry($name)
