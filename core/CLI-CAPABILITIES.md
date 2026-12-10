@@ -1,0 +1,56 @@
+# Sync Shark command line
+
+| Command | Usage | Effect |
+|---|---|---|
+| `pairs list` | `pairs list` | List the configured pairs. |
+| `pairs add` | `pairs add --name <name> --local <folder> --path <folder> --account <id> [--first-sync newest\|pc\|dropbox] [--one-side keep\|respect\|match]` | Add a pair and choose how its first sync treats differing files and items on one side only. |
+| `pairs remove` | `pairs remove --pair <id> [--choice cancel\|download\|now]` | Remove the pair without changing Dropbox. With online-only files, omit --choice to see the choices, cancel to keep the pair, download to keep local copies, or now to remove without downloading. |
+| `pairs rename` | `pairs rename --pair <id> --name <name>` | Rename a pair without starting a sync. |
+| `pairs explorer-icon` | `pairs explorer-icon --pair <id> --choice sync-shark\|dropbox` | Choose the Explorer icon for this pair. |
+| `pairs new-files` | `pairs new-files --pair <id> --choice online-only\|download` | Choose how new Dropbox files arrive in this pair. |
+| `pairs fix-names` | `pairs fix-names --pair <id> --choice app\|on\|off` | Choose whether this pair renames in Dropbox by itself the names Windows cannot use; app follows the app-wide choice. |
+| `settings fix-names` | `settings fix-names --choice on\|off` | Set the app-wide choice to rename in Dropbox by itself the names Windows cannot use. |
+| `make online-only` | `make online-only --pair <id> --rel <path>` | Mark a file or folder as online-only. Check progress with online-only list. |
+| `keep on this pc` | `keep on this pc --pair <id> --rel <path>` | Mark a file or folder to keep on this PC. Check progress with online-only list. |
+| `online-only list` | `online-only list [--pair <id>]` | Show online-only files and folder pin states without starting the host. |
+| `pairs exclude` | `pairs exclude --pair <id> --rel <path> [--keep both\|pc\|dropbox]` | Stop syncing the folder; with pc or dropbox, recoverably remove the other side's copy. |
+| `pairs include` | `pairs include --pair <id> --rel <path> [--differs newest\|pc\|dropbox] [--one-side keep\|respect\|match]` | Sync the folder again: a one-side folder copies its kept side; a Not synced folder uses the chosen first-sync rules. |
+| `pairs exclusions` | `pairs exclusions --pair <id>` | List the configured exclusions. |
+| `ignores list` | `ignores list --pair <id>` | List the ignore rules. |
+| `ignores set` | `ignores set --pair <id> --rules <rules>` | Replace this pair’s ignore rules. |
+| `host start` | `host start` | Start the background host or attach to the one already running. |
+| `host stop` | `host stop` | Stop the background host. |
+| `status` | `status [--pair <id>]` | Read current status without starting the host. |
+| `pause` | `pause [--pair <id>] [--for half-hour\|tomorrow]` | Pause one or all current pairs across restarts and upgrades; with --for, resume by itself after half an hour or at the start of tomorrow. |
+| `resume` | `resume [--pair <id>]` | Resume one pair or every paused pair. |
+| `repair` | `repair --pair <id> [--show-files]` | Compare both sides against the saved records, optionally showing individual file operations as they happen. |
+| `notices` | `notices --pair <id>` | List current notices for a pair. |
+| `notices ignored` | `notices ignored --pair <id>` | List hidden item notices for a pair. |
+| `notices exclude` | `notices exclude --pair <id> --rel <path> [--keep both\|dropbox]` | Stop syncing the item of this notice, while it still holds the notice; with dropbox, recoverably remove the PC copy. |
+| `notices restore` | `notices restore --pair <id> --rel <path>` | Show a hidden notice again. |
+| `notices delete` | `notices delete --pair <id> --rel <path> --version <version>` | Permanently delete only the PC file named by this recycle refusal. |
+| `notices rename` | `notices rename --pair <id> --rel <path> [--name <new name>] [--character <character>] [--swap <replacement>]` | Rename the item in Dropbox so Windows can use its name, with the suggested name unless --name gives one; --swap replaces the refused characters, or only --character, with your own text. Says why when it cannot. |
+| `notices restore-all` | `notices restore-all --pair <id> [--search <text>] [--confirm]` | Preview showing again every hidden notice matching the search. With --confirm, show them again. |
+| `notices keep-dropbox-all` | `notices keep-dropbox-all --pair <id> [--character <character>] [--search <text>] [--confirm]` | Preview keeping only in Dropbox every notice of a name Windows cannot use, or those of one character, matching the search. With --confirm, keep them only in Dropbox and recoverably remove their PC copies. |
+| `notices rename-all` | `notices rename-all --pair <id> [--character <character>] [--search <text>] [--swap <replacement>] [--confirm]` | Preview renaming in Dropbox every notice of a name Windows cannot use, or those of one character, matching the search; --swap replaces with your own text. With --confirm, rename them as previewed. |
+| `logs` | `logs --pair <id> --run <id> [--show-files]` | Read run logs, optionally including individual file operations. |
+| `accounts connect` | `accounts connect` | Connect a Dropbox account through browser sign-in. |
+| `accounts disconnect` | `accounts disconnect --account <id>` | Disconnect the account and pause affected pairs without deleting files. |
+| `pairs account` | `pairs account --pair <id> --account <id> --path <folder> [--differs newest\|pc\|dropbox] [--one-side keep\|respect\|match]` | Move a pair whose first sync has never completed to a folder in another account; its first sync starts afresh with these choices. |
+| `pairs root` | `pairs root --pair <id> --choice keep\|first-sync [--differs newest\|pc\|dropbox] [--one-side keep\|respect\|match]` | Accept the observed roots and choose how to resume. |
+| `retry` | `retry --pair <id> --rel <path>` | Retry the path. |
+| `ignore` | `ignore --pair <id> --rel <path>` | Hide the notice for the path. |
+| `retry-all` | `retry-all --pair <id> [--search <text>] [--confirm]` | Preview retrying every notice that offers Retry, matching the search. With --confirm, retry them. |
+| `ignore-all` | `ignore-all --pair <id> [--search <text>] [--confirm]` | Preview hiding every notice that offers Ignore, matching the search. With --confirm, hide them. |
+
+## Local API wire format
+
+Use the existing local, user-scoped named pipe. Verify the host process and its pinned publisher; the host checks the calling process on every new connection. Only explicitly admitted signed client images can attach. Do not treat a busy pipe, refusal, or EOF as an absent host.
+
+A frame starts with one kind byte and a four-byte unsigned little-endian payload length, followed by exactly that many bytes (at most 1 MiB). Kind 5 is a Call; kind 6 is its terminal Result. Bodies are UTF-8 JSON. Send one complete exchange at a time; wait for the terminal before writing another call. Use another checked connection for a blocking watch. Repair emits progress (kind 2, a structured run event or `null` for the quiet interval). Folder listings, search and folder changes also use kind 2, with arrays of direct children or matches. Progress does not mean completion.
+
+First send `{"version":1,"method":"host.get","params":{}}`. An `ok` result's `value` contains the instance and available methods; read the startup state before treating empty data as authoritative. Example subsequent call: `{"version":1,"instance":"<observed instance>","method":"pair.setExclusion","params":{"id":"<pair>","side":"local","path":"Folder","excluded":true}}`. Action arguments are exact, case-sensitive fields. Unknown methods and versions are unsupported; a replaced instance is stale. An absent target, not-ready host, choice, partial effect or failure is not success. Ignore extra result fields; never assume an unknown choice is actionable. Losing a terminal after a possible write leaves the outcome unknown: reattach and read current state, **do not replay**.
+
+[Shared contract records](SyncShark.Cli/Shared/Api/) define message bodies; [operations](SyncShark.Core/engine-cli.json) identifies their wire names. Read pages using the returned exclusive `next` until null. Positions in log lines are complete-record byte offsets scoped to that log. Preserve `position` even on an empty filtered page. Changing the target or filter starts a new read. A missing or unreadable log is not an empty successful read. Watches compare the generation from before the visible read and, optionally, the selected log's consumed position; a log-only append does not advance the state generation.
+
+Every host method that changes state has a CLI command; no action is client-only. Client display preferences (start at sign-in, theme, activity mark style) are per-device looks, not app actions, and stay in each client. Desktop-only interactive browsing: Files streams account folder rows, searches, thumbnails and live folder changes for its visible workspace. These read-only host methods have no CLI aliases.
