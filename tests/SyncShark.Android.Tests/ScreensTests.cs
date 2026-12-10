@@ -69,6 +69,7 @@ internal static class ScreensTests
         await host.Add(id);
         await host.Store.Pairs.SetPausedAsync([id], true, default);
         await RecordNotice(host, id, "blocked");
+        ShellNavigationTests.SeedRun(host,id);
     }
 
     private static async Task RecordNotice(TestHost host, string id, string leaf)
@@ -77,6 +78,20 @@ internal static class ScreensTests
         await host.Store.Observed.ApplyLocalAsync(id, [new(leaf, facts)], null, default);
         var row = host.Store.Pairs.Find(id, PathNames.Key(leaf))!;
         await host.Store.Base.RecordAsync(id, [new(row, RecordKind.Failed, facts, null, null, nameof(TextKey.FailLocalInUse), long.MaxValue)], default);
+    }
+
+    private static void Peers(Main main)
+    {
+        var nav = main.FindViewById<Google.Android.Material.BottomNavigation.BottomNavigationView>(Resource.Id.peer_navigation)!;
+        Check.Require(nav.Menu.Size() == 3 && nav.SelectedItemId == Resource.Id.tab_pairs, nameof(Resource.Id.peer_navigation));
+        Check.Require(main.FindViewById(Resource.Id.add_pair_fab)!.IsShown, nameof(Resource.Id.add_pair_fab));
+        var toolbar = main.FindViewById<Google.Android.Material.AppBar.MaterialToolbar>(Resource.Id.screen_bar)!;
+        var bell = toolbar.Menu.FindItem(Resource.Id.notices_action)!.ActionView!;
+        Check.Require(bell.IsShown && bell.FindViewById<TextView>(Resource.Id.notice_count)!.Text == "1", nameof(Notices));
+        foreach (var peer in new[]{Resource.Id.tab_settings,Resource.Id.tab_activity,Resource.Id.tab_pairs}) {
+            Check.Require(nav.FindViewById(peer)!.PerformClick() && nav.SelectedItemId == peer, nameof(nav.SelectedItemId));
+            Check.Require(main.FindViewById(Resource.Id.add_pair_fab)!.IsShown == (peer == Resource.Id.tab_pairs), nameof(Resource.Id.add_pair_fab));
+        }
     }
 
     internal static async Task Overlay(Instrumentation runner, CancellationToken ct)
@@ -100,11 +115,7 @@ internal static class ScreensTests
                 setup?.PerformClick();
             });
             runner.WaitForIdleSync();
-            runner.RunOnMainSync(() => {
-                using var menu = new PopupMenu(main, root);
-                main.OnCreateOptionsMenu(menu.Menu!);
-                Check.Require(menu.Menu!.FindItem(Resource.Id.notices_action) != null, nameof(Notices));
-            });
+            runner.RunOnMainSync(() => Peers(main));
             var notices = new Notices(main);
             Task load = Task.CompletedTask;
             runner.RunOnMainSync(() => load = notices.Show());
@@ -113,6 +124,7 @@ internal static class ScreensTests
                 Check.Require(notices.overlay.IsShowing && notices.filter.Reasons.Single().Count == 1, nameof(Notices));
                 notices.overlay.Dismiss();
             });
+            await ShellNavigationTests.Run(runner,main);
         }
         finally { runner.RunOnMainSync(main.Finish); }
     }

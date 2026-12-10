@@ -17,18 +17,27 @@ internal sealed partial class Pair
     private readonly FolderDraft folders = new();
     private readonly Dictionary<string,(FirstRunPolicy Winner,string Single,bool Appeared)> options = new(PathNames.Comparer);
     private PairBrowser browser;
-    private void Browse(string side, string path = "", string query = "")
+    private void Browse(string side, string path = "", string query = "", int? editorScroll = null)
     {
+        var returnTo = editorScroll ?? form.Scroll.ScrollY;
         browser = new PairBrowser(ui, side.Length == 0 ? null : saved, side, draft.ConnectionId, AccountName.Label(accounts,draft.ConnectionId));
-        browser.Show(path,query,chosen => { if (side.Length == 0) { draft = draft with { RemoteRoot = FolderPicker.ChosenRoot(chosen) }; Render(); } else ui.Run(() => EditFolder(chosen)); });
+        browser.Show(path,query,chosen => {
+            if (chosen != null && side.Length == 0) draft = draft with { RemoteRoot = FolderPicker.ChosenRoot(chosen) };
+            Render(); form.RestorePosition(returnTo);
+            if (chosen != null && side.Length != 0) ui.Run(() => EditFolder(chosen));
+        });
+        ui.InvalidateOptionsMenu();
     }
     internal async Task<FolderStates> Preview(string id, params FolderStateChange[] changes) => ScreenHost.Value<FolderStates>(await ui.Host.Call("pair.setExclusion",new SetExclusion(id,changes,Preview:true)));
     private void FolderRows()
     {
+        bool any=false;
         foreach (var path in saved.Rules.Exclusions.Select(r => r.Path).Union(folders.Staged.Keys,PathNames.Comparer)) {
+            any=true;
             string state = folders.Staged.GetValueOrDefault(path) ?? folders.CurrentState(path);
-            ui.Button(path + ": " + FolderChangeText.StateName(state,Device), () => ui.Run(() => EditFolder(path)));
+            form.Row(path, FolderChangeText.StateName(state,Device), () => ui.Run(() => EditFolder(path)));
         }
+        if (!any)ui.Label(ClientText.Get(ClientKey.EmptyExclusions),form.Fields);
     }
     private async Task EditFolder(string path, bool appeared = false)
     {
@@ -38,14 +47,14 @@ internal sealed partial class Pair
         ui.Label(ClientText.Format("FolderCurrent",FolderChangeText.StateName(row.Displayed,Device)),form);
         var selected = appeared ? FolderStateChange.Synced : folders.Staged.GetValueOrDefault(path) ?? row.Displayed;
         if (row.Reachable.Count == 0) return;
-        var chooser = Spinner(form,ui.GetString(Resource.String.folder_state),row.Reachable.Select(v => FolderChangeText.StateName(v,Device)).ToArray(),row.Reachable.ToList().IndexOf(selected));
+        var chooser = new EditorChoice(ui,form,ui.GetString(Resource.String.folder_state),row.Reachable.Select(v => FolderChangeText.StateName(v,Device)).ToArray(),row.Reachable.ToList().IndexOf(selected));
         var settings = new LinearLayout(ui) { Orientation = Orientation.Vertical }; form.AddView(settings);
         var (a,b,_) = options.GetValueOrDefault(path,(FirstSyncChoice.DefaultDiffers,FirstSyncChoice.DefaultOneSide,row.Appeared));
         b ??= FirstSyncChoice.DefaultOneSide;
-        void ShowOptions() => settings.Visibility = chooser.SelectedItemPosition >= 0 && FolderChangeBatch.OffersChoices(row.Displayed,row.Reachable[chooser.SelectedItemPosition]) ? global::Android.Views.ViewStates.Visible : global::Android.Views.ViewStates.Gone;
-        ChoiceFields(settings,a,b,(w,s) => { a=w; b=s; }); ShowOptions(); chooser.ItemSelected += (_,_) => ShowOptions();
-        new AlertDialog.Builder(ui).SetTitle(path).SetView(scroll).SetNegativeButton(Resource.String.cancel, (_,_) => {}).SetPositiveButton(Resource.String.apply_to_draft, (_,_) => ui.Run(() => {
-            var target = row.Reachable[chooser.SelectedItemPosition]; bool choices = FolderChangeBatch.OffersChoices(row.Displayed,target);
+        void ShowOptions() => settings.Visibility = chooser.Index >= 0 && FolderChangeBatch.OffersChoices(row.Displayed,row.Reachable[chooser.Index]) ? global::Android.Views.ViewStates.Visible : global::Android.Views.ViewStates.Gone;
+        ChoiceFields(settings,a,b,(w,s) => { a=w; b=s; }); ShowOptions(); chooser.Changed += ShowOptions;
+        new Google.Android.Material.Dialog.MaterialAlertDialogBuilder(ui).SetTitle(path).SetView(scroll).SetNegativeButton(Resource.String.cancel, (_,_) => {}).SetPositiveButton(Resource.String.apply_to_draft, (_,_) => ui.Run(() => {
+            var target = row.Reachable[chooser.Index]; bool choices = FolderChangeBatch.OffersChoices(row.Displayed,target);
             if (choices) Effect(a,b);
             folders.Stage(path,target,row.Appeared); options[path] = (a,choices ? b : null,row.Appeared); Render(); return Task.CompletedTask;
         })).Show();

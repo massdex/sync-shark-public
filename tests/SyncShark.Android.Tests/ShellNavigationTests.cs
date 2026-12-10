@@ -1,0 +1,138 @@
+using Android.App;
+using Android.Content.Res;
+using Android.Views;
+using Android.Views.Inspectors;
+using Android.Widget;
+using Google.Android.Material.Button;
+using SyncShark.Android.Screens;
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Host;
+using SyncShark.Host.Presentation;
+
+namespace SyncShark.Android.Tests;
+
+/// <summary>Drives the visible shell against the service fixture; no product navigation hooks.</summary>
+internal static class ShellNavigationTests
+{
+    private const string EventFile = "example.txt";
+    internal static void SeedRun(TestHost host,string pair)
+    {
+        var files=new LogFiles(); var id=ResourceNames.NewId();
+        var path=files.Resolve(host.Disk.State,pair,id)!;
+        var run=new RunHistory(RunHistory.Repair,LogLine.Requested,DateTimeOffset.UtcNow,RunHistory.Completed);
+        using (var log=new RunLog(files,path,SettingsParser.Load().LogBufferCharacters)) {
+            log.Line(LogLine.Of(nameof(RunEventKind.Effect),nameof(Op.Upload),EventFile,"","")); log.Line(run.Line());
+        }
+        // A closed file can have a coarser timestamp than the run it contains.
+        File.SetLastWriteTimeUtc(path,DateTimeOffset.FromUnixTimeSeconds(run.Start.ToUnixTimeSeconds()).UtcDateTime);
+    }
+    internal static async Task Run(Instrumentation runner,Main main)
+    {
+        await ZeroNotices(runner,main);
+        await DirtyEditor(runner,main);
+        await RunBack(runner,main);
+        await Theme(runner,main);
+    }
+    private static async Task ZeroNotices(Instrumentation runner,Main main)
+    {
+        await main.Host.Call(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored("pair","blocked",true));
+        await Rendered(runner,main,()=>main.Pairs.Count!=0 && main.Pairs.All(p=>p.Notices==0));
+        runner.RunOnMainSync(()=>{
+            var bell=main.FindViewById<Google.Android.Material.AppBar.MaterialToolbar>(Resource.Id.screen_bar)!.Menu.FindItem(Resource.Id.notices_action)!.ActionView!;
+            Check.Require(bell.IsShown && bell.FindViewById(Resource.Id.notice_count)!.Visibility==ViewStates.Gone && bell.PerformClick(),nameof(Resource.Id.notice_count));
+        });
+        runner.WaitForIdleSync(); runner.RunOnMainSync(()=>{
+            var close=WindowInspector.GlobalWindowViews.Select(v=>v.FindViewById(Resource.Id.notice_close)).Last(v=>v?.IsShown==true);
+            Check.Require(close!.PerformClick(),nameof(Resource.Id.notice_close));
+        });
+    }
+    private static async Task DirtyEditor(Instrumentation runner,Main main)
+    {
+        var editor=await Opened<PairActivity>(runner,()=>main.FindViewById(Resource.Id.add_pair_fab)!.PerformClick());
+        try {
+            await Rendered(runner,editor,()=>editor.FindViewById(Resource.Id.editor_input)?.IsShown==true);
+            runner.RunOnMainSync(()=>{
+                editor.FindViewById<EditText>(Resource.Id.editor_input)!.Text=nameof(DirtyEditor);
+                editor.Navigation.FindViewById(Resource.Id.tab_settings)!.PerformClick();
+            });
+            runner.WaitForIdleSync();runner.RunOnMainSync(()=>ScreensTests.ClickDialog(global::Android.Resource.Id.Button3));
+            runner.WaitForIdleSync();runner.RunOnMainSync(()=>{
+                Check.Require(!editor.IsFinishing && editor.FindViewById<EditText>(Resource.Id.editor_input)!.Text==nameof(DirtyEditor),nameof(Resource.Id.editor_input));
+                editor.Navigation.FindViewById(Resource.Id.tab_settings)!.PerformClick();
+            });
+            runner.WaitForIdleSync();runner.RunOnMainSync(()=>ScreensTests.ClickDialog(global::Android.Resource.Id.Button2));
+            await Rendered(runner,main,()=>main.IsSettings);
+            var found=ScreenHost.Value<Page<PairInfo>>(await main.Host.Call(ScreenHost.Method(CommandKeys.PairsList),new PageFrom()));
+            Check.Require(found.Items.Single().Definition.Id=="pair",nameof(PairDef.Id));
+        } finally { runner.RunOnMainSync(()=>{if(!editor.IsFinishing && !editor.IsDestroyed)editor.Finish();}); }
+    }
+    private static async Task RunBack(Instrumentation runner,Main main)
+    {
+        runner.RunOnMainSync(()=>{main.Navigation.SelectedItemId=Resource.Id.tab_activity;main.FindViewById(Resource.Id.mode_runs)!.PerformClick();});
+        var label=ClientText.Get(ClientKey.RunKindRepair);
+        TextView? Title(string text)=>Tree(main.Page).OfType<TextView>().FirstOrDefault(v=>v.Id==Resource.Id.row_title && v.Text==text);
+        await Rendered(runner,main,()=>Title(label)!=null,"initial Runs list");
+        runner.RunOnMainSync(()=>{
+            var title=Title(label)!; var list=Tree(main.Page).OfType<ListView>().Single();int pos=list.GetPositionForView(title);
+            Check.Require(list.PerformItemClick(list.GetChildAt(pos-list.FirstVisiblePosition),pos,list.GetItemIdAtPosition(pos)),nameof(RunBack));
+        });
+        runner.WaitForIdleSync();runner.RunOnMainSync(()=>{
+            var events=WindowInspector.GlobalWindowViews.SelectMany(Tree).OfType<Button>().Last(b=>b.Text==main.GetString(Resource.String.run_events)&&b.IsShown);
+            Check.Require(events.PerformClick(),nameof(Resource.String.run_events));
+        });
+        await Rendered(runner,main,()=>Title(EventFile)!=null && main.FindViewById(Resource.Id.mode_runs)==null,"selected run events");
+        runner.RunOnMainSync(main.OnBackPressedDispatcher.OnBackPressed);
+        await Rendered(runner,main,()=>Title(label)!=null,"Runs list after Back");
+        runner.RunOnMainSync(()=>Check.Require(main.Navigation.SelectedItemId==Resource.Id.tab_activity && main.FindViewById<MaterialButton>(Resource.Id.mode_runs)!.Checked,nameof(Resource.Id.mode_runs)));
+    }
+    private static async Task Theme(Instrumentation runner,Main main)
+    {
+        var before=main.Appearance.Theme;
+        var after=before==Appearance.Palette.Dark?Appearance.Palette.Light:Appearance.Palette.Dark;
+        Main? replacement=null;
+        try {
+            runner.RunOnMainSync(()=>{
+                main.Navigation.SelectedItemId=Resource.Id.tab_settings;
+                var title=Tree(main.Page).OfType<TextView>().Single(t=>t.Id==Resource.Id.row_title && t.Text==ClientText.Get(ClientKey.ThemeChoice));
+                var row=(View)title.Parent!; while(!row.Clickable)row=(View)row.Parent!; row.PerformClick();
+            });
+            runner.WaitForIdleSync();
+            replacement=await Opened<Main>(runner,()=>{
+                var list=WindowInspector.GlobalWindowViews.SelectMany(Tree).OfType<ListView>().Last(v=>v.IsShown);
+                int pos=Array.IndexOf(Enum.GetValues<Appearance.Palette>(),after);
+                Check.Require(list.PerformItemClick(list.GetChildAt(pos-list.FirstVisiblePosition),pos,list.GetItemIdAtPosition(pos)),nameof(Appearance.Theme));
+            });
+            runner.RunOnMainSync(()=>{
+                var night=replacement.Resources!.Configuration!.UiMode & UiMode.NightMask;
+                Check.Require(replacement!=main && replacement.IsSettings && replacement.Appearance.Theme==after && night==(after==Appearance.Palette.Dark?UiMode.NightYes:UiMode.NightNo),nameof(Theme));
+            });
+        } finally { new Appearance(runner.TargetContext!).Select(before); if(replacement!=null)runner.RunOnMainSync(replacement.Finish); }
+    }
+    private static IEnumerable<View> Tree(View view)
+    {
+        yield return view;
+        if(view is ViewGroup group)for(int i=0;i<group.ChildCount;i++)foreach(var child in Tree(group.GetChildAt(i)!))yield return child;
+    }
+    private static async Task<T> Opened<T>(Instrumentation runner,Action open) where T:Activity
+    {
+        var monitor=runner.AddMonitor(Java.Lang.Class.FromType(typeof(T)).Name!,null,false)!;
+        try {
+            runner.RunOnMainSync(open);
+            var next=await Task.Run(()=>runner.WaitForMonitorWithTimeout(monitor,(long)TimeSpan.FromSeconds(EngineSettings.QuietSeconds).TotalMilliseconds));
+            return next as T ?? throw new InvalidDataException(nameof(Opened)+": "+typeof(T).Name);
+        } finally { runner.RemoveMonitor(monitor); }
+    }
+    private static async Task Rendered(Instrumentation runner,Activity activity,Func<bool> ready,string? step=null)
+    {
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+        var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var root=activity.Window!.DecorView;
+        void Layout(object? sender,EventArgs args){if(ready())done.TrySetResult();}
+        runner.RunOnMainSync(()=>{root.ViewTreeObserver!.GlobalLayout+=Layout;Layout(null,EventArgs.Empty);});
+        try { await done.Task.WaitAsync(limit.Token); }
+        catch (OperationCanceledException) when (step != null && limit.IsCancellationRequested) {
+            runner.RunOnMainSync(()=>global::Android.Util.Log.Info("SyncTests",step+": "+string.Join(" | ",Tree(root).OfType<TextView>().Where(v=>v.IsShown).Select(v=>v.Text))));
+            throw new TimeoutException(step);
+        } finally {runner.RunOnMainSync(()=>root.ViewTreeObserver!.GlobalLayout-=Layout);}
+    }
+}

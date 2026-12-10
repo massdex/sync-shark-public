@@ -11,7 +11,7 @@ using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
 
-internal sealed class NoticeActions(Main ui, Notices notices)
+internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
 {
     internal sealed record Choice(string Word, ClientKey Label, string State = null, ClientKey? Effect = null);
     private static readonly Choice[] Choices = [new(NoticeOffer.Retry,ClientKey.NoticeRetry), new(NoticeOffer.Ignore,ClientKey.NoticeIgnore), new(NoticeOffer.Restore,ClientKey.NoticeUnhide),
@@ -21,8 +21,18 @@ internal sealed class NoticeActions(Main ui, Notices notices)
     internal Choice[] Offered(ItemInfo item) => Choices.Where(c => item != null ? NoticeOffer.Row(item, notices.hidden, c.Word) :
         c.Word != NoticeOffer.DeleteRefusedVersion && c.Word != NoticeOffer.SyncAgain && (c.State != null || IsRename(c) ? NoticeOffer.OneSet(notices.filter.Scope,c.Word) : NoticeOffer.Set(notices.filter.Scope,c.Word))).ToArray();
     private static bool IsRename(Choice c) => c.Word == NoticeOffer.Rename || c.Word == NoticeOffer.Swap;
-    internal void Menu(ItemInfo item, Choice[] choices) => notices.Choose(item == null ? notices.pair.Definition.Name : item.Path + Environment.NewLine + item.Text,
-        choices.Select(c => T(c.Label)).ToArray(), i => ui.Run(() => Busy(() => Action(item, choices[i]))));
+    internal void Menu(global::Android.Views.View anchor,ItemInfo item)
+    {
+        var offered=Offered(item);
+        if(offered.Length==0)return;
+        var popup=new global::Android.Widget.PopupMenu(ui,anchor);
+        for(int i=0;i<offered.Length;i++) {
+            using var title = new Java.Lang.String(T(offered[i].Label));
+            popup.Menu.Add(0,i,0,title);
+        }
+        popup.MenuItemClick+=(_,e)=>{e.Handled=true;ui.Run(()=>Busy(()=>Action(item,offered[e.Item.ItemId])));};
+        popup.Show();
+    }
     internal async Task Busy(Func<Task> work) {
         if (notices.working || !notices.overlay.IsShowing) return;
         notices.working = true;
@@ -32,7 +42,7 @@ internal sealed class NoticeActions(Main ui, Notices notices)
         } finally { notices.working = false; }
     }
     private string Device => ui.GetString(Resource.String.editor_phone);
-    private void Confirm(string title, string message, Func<Task> send) => new AlertDialog.Builder(ui).SetTitle(title).SetMessage(message)
+    private void Confirm(string title, string message, Func<Task> send) => new Google.Android.Material.Dialog.MaterialAlertDialogBuilder(ui).SetTitle(title).SetMessage(message)
         .SetNegativeButton(Resource.String.cancel, (_, _) => { }).SetPositiveButton(title, (_, _) => ui.Run(() => Busy(send))).Show();
     internal async Task<Page<TItem>> Preview<TItem,TInput>(string method, TInput input) {
         var reply = await ui.Host.Request(method,input);

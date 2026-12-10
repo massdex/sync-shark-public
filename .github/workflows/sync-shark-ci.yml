@@ -315,8 +315,12 @@ jobs:
           dotnet-version: *dotnetSdk
       - *setupJava
       - *installAndroidWorkload
+      - name: Restore locked instrumentation dependencies
+        run: |
+          dotnet restore apps/SyncShark.Android/SyncShark.Android.csproj --locked-mode -p:SyncSharkInstrumented=true -p:Configuration=Release -p:EnableWindowsTargeting=true
+          git diff --exit-code -- apps/SyncShark.Android/packages.instrumented.lock.json apps/SyncShark.Android/packages.lock.json
       - name: Publish x86-64 test APK
-        run: dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj -p:SyncSharkInstrumented=true -p:DropboxAppKey=ci-build-only -c Release -r android-x64 -o "$RUNNER_TEMP/test-apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true
+        run: dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj --no-restore -p:SyncSharkInstrumented=true -p:DropboxAppKey=ci-build-only -c Release -r android-x64 -o "$RUNNER_TEMP/test-apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true
       - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
       - name: Run adapter checks on a fresh AOSP emulator

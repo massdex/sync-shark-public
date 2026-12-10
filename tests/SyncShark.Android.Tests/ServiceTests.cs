@@ -65,8 +65,9 @@ public sealed class ServiceTests : Activity
             using var service = new Intent(context, typeof(SyncService));
             if (context.StopService(service))
             {
-                await stopped.Task.WaitAsync(limit.Token);
-                Check.Require(await SyncService.Api.WaitAsync(limit.Token) == null, nameof(SyncService.Api));
+                using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+                await stopped.Task.WaitAsync(shutdown.Token);
+                Check.Require(await SyncService.Api.WaitAsync(shutdown.Token) == null, nameof(SyncService.Api));
             }
         }
         Check.Require(stopped.Task.IsCompletedSuccessfully, nameof(SyncService.OnDestroy));

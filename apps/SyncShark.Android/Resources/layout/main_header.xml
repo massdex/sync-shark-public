@@ -1,13 +1,5 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="@dimen/shell_gutter" android:orientation="vertical">
   <TextView android:id="@+id/battery_warning" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/battery_warning" android:visibility="gone" />
-  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-    <Button android:id="@+id/go_activity" style="?android:attr/borderlessButtonStyle" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="@string/activity" />
-    <Button android:id="@+id/go_settings" style="?android:attr/borderlessButtonStyle" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="@string/settings" />
-  </LinearLayout>
-  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
-    <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textAppearance="?android:attr/textAppearanceLarge" android:accessibilityHeading="true" android:text="@string/pairs_heading" />
-    <Button android:id="@+id/go_add" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/shell_accent" android:text="@string/add_pair" />
-  </LinearLayout>
   <ProgressBar android:id="@+id/pairs_loading" style="?android:attr/progressBarStyleSmall" android:layout_gravity="center_horizontal" android:layout_width="wrap_content" android:layout_height="wrap_content" android:contentDescription="@string/loading_pairs" />
   <TextView android:id="@+id/empty_pairs" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/empty_pairs" android:visibility="gone" />
   <Button android:id="@+id/retry_pairs" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/refresh" android:visibility="gone" />

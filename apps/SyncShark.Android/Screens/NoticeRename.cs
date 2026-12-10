@@ -10,7 +10,7 @@ using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
 
-internal sealed class NoticeRename(Main ui, Notices notices, NoticeActions actions)
+internal sealed class NoticeRename(ScreenActivity ui, Notices notices, NoticeActions actions)
 {
     internal async Task Show(ItemRename asked, bool swap)
     {
@@ -32,16 +32,13 @@ internal sealed class NoticeRename(Main ui, Notices notices, NoticeActions actio
     private void Edit(ItemRename asked,bool swap,RenameLine[] lines) {
         var form = new LinearLayout(ui) { Orientation = Orientation.Vertical }; var scroll = new ScrollView(ui); scroll.AddView(form);
         var fields = new Dictionary<string,EditText>(); var edited = new HashSet<string>();
-        var replacement = new EditText(ui); replacement.SetSingleLine(true);
-        if (swap) { ui.Label(RenameCheck.SwapLabel(true,asked.Part),form); form.AddView(replacement); }
+        var replacement = swap ? EditorInput.Add(ui,form,RenameCheck.SwapLabel(true,asked.Part),string.Empty) : null;
         if (RenameCheck.Explanation(lines,ui.GetString(Resource.String.editor_phone)) is {} explanation) ui.Label(explanation,form);
         foreach (var line in lines) {
-            ui.Label(line.Target,form);
-            var field = new EditText(ui) { Text = line.NewName, ContentDescription = line.Target }; field.SetSingleLine(true);
-            fields.Add(line.Path,field); form.AddView(field);
+            fields.Add(line.Path,EditorInput.Add(ui,form,line.Target,line.NewName));
         }
         var status = ui.Label(string.Empty,form);
-        var dialog = new AlertDialog.Builder(ui).SetTitle(RenameCheck.Title(swap)).SetView(scroll)
+        var dialog = new Google.Android.Material.Dialog.MaterialAlertDialogBuilder(ui).SetTitle(RenameCheck.Title(swap)).SetView(scroll)
             .SetNegativeButton(Resource.String.cancel, (_, _) => { }).SetPositiveButton(Resource.String.save, (_, _) => { }).Create();
         dialog.Show(); var save = dialog.GetButton((int)global::Android.Content.DialogButtonType.Positive);
         RenameLine[] admitted = []; int generation = 0; bool rendering = false;
@@ -52,12 +49,12 @@ internal sealed class NoticeRename(Main ui, Notices notices, NoticeActions actio
             save.Text = ClientText.Format(ClientKey.RenameCount,admitted.Length); save.Enabled = admitted.Length != 0;
         }
         async Task Changed() {
-            var version = ++generation; save.Enabled = false;
+            var version = ++generation; save.Enabled = false; status.Text=T(ClientKey.LoadingRows);
             var rows = lines.Select(l => l with { NewName = edited.Contains(l.Path) ? fields[l.Path].Text : null }).ToArray();
-            var invalid = RenameCheck.Refused(swap,replacement.Text) ?? rows.Where(l=>l.NewName!=null).Select(l=>RenameCheck.Local(l.NewName)).FirstOrDefault(s=>s!=null);
+            var invalid = RenameCheck.Refused(swap,replacement?.Text ?? string.Empty) ?? rows.Where(l=>l.NewName!=null).Select(l=>RenameCheck.Local(l.NewName)).FirstOrDefault(s=>s!=null);
             if (invalid != null || rows.Length == 0) { status.Text = invalid ?? T(ClientKey.NoticeChanged); return; }
             RenameLine[] preview;
-            try { preview=await Preview(RenameCheck.Preview(asked,rows,swap,replacement.Text)); }
+            try { preview=await Preview(RenameCheck.Preview(asked,rows,swap,replacement?.Text ?? string.Empty)); }
             catch (System.ComponentModel.WarningException e) { if (dialog.IsShowing && version==generation) status.Text=e.Message; return; }
             if (!dialog.IsShowing || version != generation) return;
             lines = preview; rendering = true;
@@ -65,7 +62,7 @@ internal sealed class NoticeRename(Main ui, Notices notices, NoticeActions actio
             rendering = false; Display(lines);
         }
         foreach (var (path,field) in fields) field.TextChanged += (_,_) => { if (!rendering) { edited.Add(path); ui.Run(Changed); } };
-        replacement.TextChanged += (_,_) => ui.Run(Changed);
+        if (replacement != null) replacement.TextChanged += (_,_) => ui.Run(Changed);
         Display(lines);
         save.Click += (_,_) => { if (save.Enabled) { save.Enabled = false; dialog.Dismiss(); ui.Run(()=>actions.Busy(()=>actions.Finished(ScreenHost.Method(nameof(ItemRename)),RenameCheck.Confirm(asked.Pair,admitted),true))); } };
     }

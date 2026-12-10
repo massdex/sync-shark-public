@@ -12,33 +12,36 @@ namespace SyncShark.Android.Screens;
 public sealed class PairActivity : ScreenActivity
 {
     private Pair editor;
-    private PairBack back;
     private Bundle pending;
     internal static void Open(Context context, string id = null, string appeared = null)
     {
         using var intent = new Intent(context, typeof(PairActivity));
         if (id != null) intent.PutExtra(nameof(PairId.Id), id);
         if (appeared != null) intent.PutExtra(nameof(FolderStateChange.Path), appeared);
-        context.StartActivity(intent);
+        if (context is Main main) main.StartActivityForResult(intent, Main.EditRequest);
+        else context.StartActivity(intent);
     }
 
     protected override void OnCreate(Bundle state)
     {
         base.OnCreate(state);
         editor = new Pair(this); pending = state;
-        if (System.OperatingSystem.IsAndroidVersionAtLeast(33)) { back = new PairBack(editor.Leave); OnBackInvokedDispatcher.RegisterOnBackInvokedCallback(0,back); }
+        Back.Enabled = true;
         StartPage(GetString(Resource.String.folder_settings));
         if (state?.GetBoolean("saving") == true) { Message(GetString(Resource.String.editor_interrupted)); return; }
         Run(async () => { await editor.Open(state, Intent.GetStringExtra(nameof(PairId.Id)), state == null ? Intent.GetStringExtra(nameof(FolderStateChange.Path)) : null); pending = null; });
     }
 
     protected override void OnSaveInstanceState(Bundle state) { base.OnSaveInstanceState(state); if (pending != null) state.PutAll(pending); editor.Store(state); }
-    protected override void OnDestroy()
+    internal override void LeaveTask() => editor.Leave();
+    internal override bool SelectPeer(int id)
     {
-        if (System.OperatingSystem.IsAndroidVersionAtLeast(33) && back != null) OnBackInvokedDispatcher.UnregisterOnBackInvokedCallback(back);
-        base.OnDestroy();
+        editor?.Leave(() => {
+            using var result = new Intent(); result.PutExtra(Main.PeerResult,id);
+            SetResult(Result.Ok,result); Finish();
+        });
+        return false;
     }
-    public override void OnBackPressed() => editor.Leave();
     public override bool OnOptionsItemSelected(IMenuItem item)
     {
         if (item.ItemId == global::Android.Resource.Id.Home) { editor.Leave(); return true; }

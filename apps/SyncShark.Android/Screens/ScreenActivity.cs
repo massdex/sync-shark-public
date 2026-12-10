@@ -5,6 +5,12 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Android.App;
+using AndroidX.AppCompat.App;
+using Google.Android.Material.AppBar;
+using Google.Android.Material.BottomNavigation;
+using SyncShark.Host.Presentation;
+using SyncShark.Cli.Shared.Api;
+using System.Collections.Generic;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
@@ -13,7 +19,7 @@ using SyncShark.Android.Runtime;
 namespace SyncShark.Android.Screens;
 
 /// <summary>Hosts a native destination with one inset-aware bar, content area and request lifetime.</summary>
-public abstract class ScreenActivity : Activity
+public abstract class ScreenActivity : AppCompatActivity
 {
     private readonly CancellationTokenSource lifetime = new();
     private FrameLayout body;
@@ -22,18 +28,67 @@ public abstract class ScreenActivity : Activity
     internal CancellationToken Token => lifetime.Token;
     internal LinearLayout Page { get; private set; }
 
+    internal Appearance Appearance { get; private set; }
+    internal VisiblePairs Snapshot { get; private set; }
+    internal IReadOnlyList<PairInfo> Pairs => Snapshot.Items ?? [];
+    internal BottomNavigationView Navigation { get; private set; }
+    internal TaskBack Back { get; private set; }
+    private View bell;
+    internal abstract bool SelectPeer(int id);
+    internal abstract void LeaveTask();
+
     protected override void OnCreate(Bundle state)
     {
+        Appearance = new Appearance(this);
+        Appearance.Apply(this);
         base.OnCreate(state);
+        Window.SetDecorFitsSystemWindows(false);
+        Window.SetStatusBarColor(global::Android.Graphics.Color.Transparent);
+        Window.SetNavigationBarColor(global::Android.Graphics.Color.Transparent);
+        var bars = AndroidX.Core.View.WindowCompat.GetInsetsController(Window, Window.DecorView);
+        var light = (Resources.Configuration.UiMode & global::Android.Content.Res.UiMode.NightMask) != global::Android.Content.Res.UiMode.NightYes;
+        bars.AppearanceLightStatusBars = bars.AppearanceLightNavigationBars = light;
         SetContentView(Resource.Layout.screen_shell);
-        FindViewById(Resource.Id.screen_shell).SetFitsSystemWindows(true);
-        SetActionBar(FindViewById<Toolbar>(Resource.Id.screen_bar));
-        ActionBar.SetDisplayHomeAsUpEnabled(this is not Main);
+        FindViewById(Resource.Id.screen_shell).SetOnApplyWindowInsetsListener(new ShellInsets());
+        SetSupportActionBar(FindViewById<MaterialToolbar>(Resource.Id.screen_bar));
+        SupportActionBar.SetDisplayHomeAsUpEnabled(this is not Main);
+        Navigation = FindViewById<BottomNavigationView>(Resource.Id.peer_navigation);
+        Navigation.ItemSelected += (_, e) => e.Handled = SelectPeer(e.Item.ItemId);
+        Navigation.ItemReselected += (_, e) => SelectPeer(e.Item.ItemId);
+        Back = new TaskBack(LeaveTask);
+        OnBackPressedDispatcher.AddCallback(this, Back);
+        Snapshot = new VisiblePairs(this);
         body = FindViewById<FrameLayout>(Resource.Id.screen_body);
         message = FindViewById<TextView>(Resource.Id.screen_message);
         Host = new ScreenHost(Token);
         // Android can restore a secondary activity first after a process restart.
         SyncService.Open(this);
+    }
+
+    protected override void OnStart() { base.OnStart(); Snapshot.Refresh(); }
+    protected override void OnStop() { Snapshot.Stop(); base.OnStop(); }
+
+    public override bool OnCreateOptionsMenu(IMenu menu)
+    {
+        var item = menu.Add(0, Resource.Id.notices_action, 0, Resource.String.notices);
+        item.SetShowAsAction(ShowAsAction.Always);
+        item.SetActionView(Resource.Layout.notice_bell);
+        bell = item.ActionView;
+        bell.Click += (_, _) => Run(new Notices(this).Show);
+        PaintBell();
+        base.OnCreateOptionsMenu(menu);
+        return true;
+    }
+
+    internal virtual void PairsChanged() => PaintBell();
+    private void PaintBell()
+    {
+        if (bell == null) return;
+        var count = PairStateMapper.NoticeCount(Pairs);
+        var badge = bell.FindViewById<TextView>(Resource.Id.notice_count);
+        badge.Visibility = count > 0 ? ViewStates.Visible : ViewStates.Gone;
+        badge.Text = count?.ToString();
+        bell.ContentDescription = count > 0 ? string.Format(GetString(Resource.String.notices_count), count) : GetString(Resource.String.notices);
     }
 
     protected override void OnDestroy()
@@ -46,8 +101,9 @@ public abstract class ScreenActivity : Activity
 
     public override bool OnOptionsItemSelected(IMenuItem item)
     {
+        if (item.ItemId == Resource.Id.notices_action) { Run(new Notices(this).Show); return true; }
         if (item.ItemId != global::Android.Resource.Id.Home) return base.OnOptionsItemSelected(item);
-        Finish();
+        LeaveTask();
         return true;
     }
 
@@ -72,7 +128,7 @@ public abstract class ScreenActivity : Activity
 
     internal Button Button(string text, Action tap)
     {
-        var button = new Button(this) { Text = text };
+        var button = new Google.Android.Material.Button.MaterialButton(this) { Text = text };
         button.Click += (_, _) => tap();
         Page.AddView(button);
         return button;
