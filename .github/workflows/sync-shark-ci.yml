@@ -235,6 +235,8 @@ jobs:
           $flags = @('-c','Release','-p:RestoreLockedMode=true',"-p:SyncSharkSourceRevision=$env:GITHUB_SHA","-p:SyncSharkZigPath=$env:ZIG_EXE")
           dotnet build core/SyncShark.Core.Tests/SyncShark.Core.Tests.csproj @flags
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build core/SyncShark.DriveMount.Tests/SyncShark.DriveMount.Tests.csproj @flags
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet test tests/SyncShark.Desktop.Tests/SyncShark.Desktop.Tests.csproj @flags | Tee-Object -Variable desktop
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (!($desktop -match 'Passed!.* Passed:\s+[1-9][0-9]*,.* - SyncShark\.Desktop\.Tests\.dll')) { throw 'No Desktop tests ran.' }
