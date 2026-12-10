@@ -1,3 +1,72 @@
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Account:SignInReturn.OnCreate(Bundle?):void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Account:SignInReturn.OnResume():void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Account:SignInReturn.OnSaveInstanceState(Bundle):void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Runtime:SyncService.OnBind(Intent):IBinder", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Runtime:SyncService.OnCreate():void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Runtime:SyncService.OnDestroy():void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Runtime:SyncService.OnStartCommand(Intent, StartCommandFlags, int):StartCommandResult", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:Main.OnActivityResult(int, Result, Intent):void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:Main.OnCreate(Bundle):void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:Main.OnCreateOptionsMenu(IMenu):bool", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:Main.OnOptionsItemSelected(IMenuItem):bool", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:Main.OnResume():void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:Main.OnSaveInstanceState(Bundle):void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:Main.OnStart():void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:Main.OnStop():void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:PairActivity.OnActivityResult(int, Result, Intent):void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:PairActivity.OnCreate(Bundle):void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:PairActivity.OnCreateOptionsMenu(IMenu):bool", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:PairActivity.OnOptionsItemSelected(IMenuItem):bool", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:PairActivity.OnSaveInstanceState(Bundle):void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:ScreenActivity.OnCreate(Bundle):void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:ScreenActivity.OnCreateOptionsMenu(IMenu):bool", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:ScreenActivity.OnDestroy():void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:ScreenActivity.OnOptionsItemSelected(IMenuItem):bool", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:ScreenActivity.OnStart():void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Screens:ScreenActivity.OnStop():void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.AttachAsync(PairDef, Func<PathScope>, JournalPosition, Action, Action, CancellationToken, bool, Action<string, long, bool>?):Task<Func<bool>>", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.CaughtUp(string, JournalPosition):bool", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.Detach(string):void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.DisposeAsync():ValueTask", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.Head():JournalPosition", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.ReachedAsync(string, JournalPosition):Task", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.ReadRangeRoot(PairDef, string, bool, PathScope, Action<string, long, bool>?):LocalSeen?", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.RunAsync(CancellationToken):Task", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.WalkAsync(PairDef, PathScope, string?, CancellationToken, bool, Action<string, long, bool>?):IAsyncEnumerable<WalkBatch>", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.WalksEveryStart:bool", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Bin:PrivateBin", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.CheckName(string):void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Folder(PairDef, string, LocalFacts?):LocalFacts", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.HasEntries(PairDef, string, LocalFacts?):bool", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Move(PairDef, string, string, LocalFacts?, bool):LocalFacts", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Place(PairDef, string, RemoteFacts, LocalFacts?, Stream, IContentHash, Func<Task<bool>>, CancellationToken, Func<IContentHash>?):Task<LocalFacts>", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Read(PairDef, string):LocalFacts?", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Recycle(PairDef, string, LocalFacts, CancellationToken, Func<IContentHash>?):Task", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.RootIdentity(string):(long Volume, string FileId)", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Source(PairDef, string, LocalFacts?):LocalReadStream", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.TrimBinAsync(IEnumerable<string>, TimeProvider, CancellationToken):Task", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:PrivateBin.EmptyAsync(CancellationToken):Task", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:PrivateBin.SizeAsync(CancellationToken):Task<long>", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ConvergenceTests.ConvergenceTests()", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ConvergenceTests.ConvergenceTests(nint, JniHandleOwnership)", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ConvergenceTests.OnCreate(Bundle?):void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ConvergenceTests.OnStart():void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:CrashProbe.Call(string, string?, Bundle?):Bundle", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:CrashProbe.CrashProbe()", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:CrashProbe.CrashProbe(nint, JniHandleOwnership)", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:CrashProbe.Delete(Uri, string?, string[]?):int", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:CrashProbe.GetType(Uri):string?", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:CrashProbe.Insert(Uri, ContentValues?):Uri?", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:CrashProbe.OnCreate():bool", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:CrashProbe.Query(Uri, string[]?, string?, string[]?, string?):ICursor?", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:CrashProbe.Update(Uri, ContentValues?, string?, string[]?):int", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ServiceTests", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ServiceTests.NoBackupFilesDir:Java.IO.File?", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ServiceTests.OnCreate(Bundle?):void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ServiceTests.OnDestroy():void", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ServiceTests.ServiceTests()", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ServiceTests.ServiceTests(nint, JniHandleOwnership)", ""], "value": 1}
+{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android:AndroidApplication.OnCreate():void", ""], "value": 1}
 {"key": ["SyncShark.Cases.Tests", "CS1591", "SyncShark.Core.Tests.Convergence:AddPair", ""], "value": 1}
 {"key": ["SyncShark.Cases.Tests", "CS1591", "SyncShark.Core.Tests.Convergence:AddPair.AddPair(string, PairStart, bool)", ""], "value": 1}
 {"key": ["SyncShark.Cases.Tests", "CS1591", "SyncShark.Core.Tests.Convergence:AddPair.Configuration", ""], "value": 1}
