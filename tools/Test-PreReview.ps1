@@ -666,7 +666,7 @@ if ($RunTests -or $StaticFence) {
             }
         }
     } finally {
-        if (!$onRunner -and (Test-Path -LiteralPath $evidence)) { Remove-Item -LiteralPath $evidence -Recurse -Force }
+        if (!$onRunner -and (Test-Path -LiteralPath $evidence)) { Remove-Item -LiteralPath $evidence -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
 

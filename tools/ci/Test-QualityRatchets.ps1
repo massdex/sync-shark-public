@@ -10,7 +10,8 @@ try {
         '    public const int Limit = 1;', '    public static int StaticField;', '    public event System.Action Changed;',
         '    public Api() {}', '    public int Count { get; }', '    public void Run(int input) {}', '}')
     Set-Content "$fixture/Api.cs" $source
-    $log = "$fixture/Example.fixture.sarif"
+    $capture = [IO.Directory]::CreateDirectory("$fixture/capture").FullName
+    $log = "$capture/Example.fixture.sarif"
     [IO.File]::WriteAllText("$log.defines",'')
     function New-Warning($line,$word,$symbol,$rule='CS1591') {
         @{ ruleId=$rule; message=@{text="Missing documentation for '$symbol'"}; locations=@(@{physicalLocation=@{
@@ -21,7 +22,7 @@ try {
         (New-Warning 5 StaticField 'Api.StaticField'),(New-Warning 6 Changed 'Api.Changed'),(New-Warning 7 Api 'Api.Api()'),
         (New-Warning 8 Count 'Api.Count'),(New-Warning 9 Run 'Api.Run(int)'))
     function Write-Report($results) { @{version='2.1.0';runs=@(@{results=@($results)})} | ConvertTo-Json -Depth 12 | Set-Content $log }
-    function Read-Sites { & "$PSScriptRoot/Get-DocDiagnostics.ps1" -Root $fixture -Reports $fixture -Output "$fixture/keys"; [IO.File]::ReadAllLines("$fixture/keys") }
+    function Read-Sites { & "$PSScriptRoot/Get-DocDiagnostics.ps1" -Root $fixture -Reports $capture -Output "$fixture/keys"; [IO.File]::ReadAllLines("$fixture/keys") }
     try { Read-Sites; throw 'Missing SARIF was accepted.' } catch [Management.Automation.ItemNotFoundException] {
         if ($_.Exception.Message -notlike "*Example.fixture.sarif*") { throw }
     }
@@ -47,8 +48,14 @@ try {
     Set-Content -LiteralPath $log '{"version":"2.1.0","runs":[{}]}'
     Assert-DocFailure 'Invalid compiler evidence'
     Write-Report @()
-    Assert-DocFailure 'Invalid compiler evidence'
-    $warning.locations[0].physicalLocation.artifactLocation.uri = 'Unknown.cs'
+    if (@(Read-Sites).Count) { throw 'A warning-free compilation produced documentation keys.' }
+    Set-Content "$fixture/.gitignore" 'obj/'
+    foreach ($generated in 'obj/Generated.cs','capture/android-build/Generated.cs') {
+        $warning.locations[0].physicalLocation.artifactLocation.uri = $generated
+        Write-Report @($warnings[0], $warning)
+        if (@(Read-Sites).Count -ne 1) { throw "Generated warning changed authored keys: $generated" }
+    }
+    $warning.locations[0].physicalLocation.artifactLocation.uri = 'capture-other/Unknown.cs'
     Write-Report @($warning)
     Assert-DocFailure 'Unmatched CS1573 source'
     & python -I "$PSScriptRoot/test-quality-ratchet.py"

@@ -122,10 +122,10 @@ jobs:
         run: |
           $candidate = git log -1 --format=%s HEAD
           if ($env:GITHUB_REF -like 'refs/heads/ci/*' -and $candidate -cmatch '^[0-9a-f]{12}$') {
-            # Public snapshot history is synthetic. The exporter publishes the private merge base with -PublishBase.
+            # Public snapshot history is synthetic. The exporter publishes the matching main merge-base snapshot first.
             $baseRef = 'refs/heads/base/' + ($env:GITHUB_REF -replace '^refs/heads/ci/', '') + "-$candidate"
             git fetch --no-tags --depth=1 origin $baseRef
-            if ($LASTEXITCODE) { throw "Missing candidate base $baseRef; export the lane with -PublishBase." }
+            if ($LASTEXITCODE) { throw "Missing candidate base $baseRef; re-export this lane." }
             $base = git rev-parse FETCH_HEAD
           } else {
             git fetch --no-tags --unshallow origin $env:GITHUB_SHA '+refs/heads/main:refs/remotes/origin/main'

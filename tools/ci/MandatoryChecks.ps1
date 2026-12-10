@@ -32,7 +32,7 @@ function Invoke-MandatoryQualityRatchet {
         if ($Kind -eq 'doc') {
             & "$ci/Get-DocDiagnostics.ps1" -Reports $Evidence -Output $report
             $instrumented = Join-Path $Evidence 'instrumented'
-            & "$ci/Get-DocDiagnostics.ps1" -Reports $instrumented -Output "$instrumented/keys.jsonl" -Project 'SyncShark.Android'
+            & "$ci/Get-DocDiagnostics.ps1" -Reports $instrumented -CaptureRoot $Evidence -Output "$instrumented/keys.jsonl" -Project 'SyncShark.Android'
             [IO.File]::AppendAllLines($report,[IO.File]::ReadLines("$instrumented/keys.jsonl"))
         } else {
             # A silent scan must not reuse a report left by an earlier run.
