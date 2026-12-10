@@ -1,0 +1,23 @@
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:h="clr-namespace:Massdex.SyncShark.Desktop.Views.Shared" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:status="clr-namespace:SyncShark.Host.Presentation" xmlns:text="clr-namespace:Massdex.SyncShark.Desktop.Text" x:Class="Massdex.SyncShark.Desktop.Views.Settings.SettingsView">
+  <Grid Margin="20"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+    <h:PageHeader Title="{text:Text Key=SettingsPage}" />
+    <TabControl Grid.Row="1" Grid.RowSpan="2" Margin="0,14,0,0" Style="{StaticResource WorkspaceTabs}" Background="Transparent" BorderThickness="0">
+      <TabItem Header="{text:Text Key=GeneralTab}"><Border Style="{StaticResource Card}"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+      <g:SettingRow Title="{text:Text Key=AppearanceRow}" Hint="{text:Text Key=ThemeHint}" Error="{Binding Choice.ErrorMessage}"><ComboBox Width="150" ItemsSource="{Binding Choices}" SelectedItem="{Binding Choice.Value}" AutomationProperties.Name="{text:Text Key=ThemeChoice}"/></g:SettingRow>
+      <g:SettingRow Title="{text:Text Key=StatusIconStyle}" Hint="{text:Text Key=StatusIconStyleHint}" Error="{Binding IconStyle.ErrorMessage}"><StackPanel Orientation="Horizontal"><ContentPresenter x:Name="FinPreview" Width="32" Height="32" Margin="0,0,10,0" Content="{x:Static status:TrayState.Watching}" ContentTemplate="{StaticResource StatusMark}" AutomationProperties.Name="{text:Text Key=RunOutcomeCompleted}"/><ComboBox MinWidth="180" VerticalAlignment="Center" ItemsSource="{Binding IconStyles}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding IconStyle.Value}" AutomationProperties.Name="{text:Text Key=StatusIconStyle}"/></StackPanel></g:SettingRow>
+      <g:SettingRow Title="{text:Text Key=StartWithWindows}" Hint="{text:Text Key=StartWithWindowsHint}" Error="{Binding StartWithWindows.ErrorMessage}"><CheckBox x:Name="StartupToggle" Style="{StaticResource PairToggle}" AutomationProperties.Name="{text:Text Key=StartWithWindows}" IsChecked="{Binding StartWithWindows.Value}"/></g:SettingRow>
+      <g:SettingRow Title="{text:Text Key=FixWindowsNames}" Hint="{text:Text Key=FixWindowsNamesHint}" Error="{Binding FixWindowsNames.ErrorMessage}"><CheckBox Style="{StaticResource PairToggle}" AutomationProperties.Name="{text:Text Key=FixWindowsNames}" IsChecked="{Binding FixWindowsNames.Value}"/></g:SettingRow>
+      <g:SettingRow DataContext="{Binding DataContext.Tray, RelativeSource={RelativeSource AncestorType=Window}}" Title="{text:Text Key=AutomaticSync}"><g:SettingRow.Hint><MultiBinding StringFormat="{}{0}&#10;{1}"><Binding Source="{text:Text Key=AutomaticSyncHint}"/><Binding Path="MenuStateLine"/></MultiBinding></g:SettingRow.Hint><Button Style="{StaticResource IconButton}" ToolTip="{Binding PauseResumeText}" x:Name="PauseResume" Command="{Binding PauseResumeCommand}"><g:CommandGlyph IconName="{Binding PauseResumeGlyph}"/></Button></g:SettingRow>
+    </StackPanel></ScrollViewer></Border></TabItem>
+      <TabItem Header="{text:Text Key=AboutTab}"><Border Style="{StaticResource Card}"><StackPanel>
+      <TextBlock Margin="0,8,0,0" Style="{StaticResource SubTitle}" Text="{text:Text Key=AppName}"/>
+      <TextBlock TextWrapping="Wrap" Text="{Binding Version}"/>
+      <TextBlock Margin="0,12,0,4" Style="{StaticResource SubTitle}" Text="{text:Text Key=UpdatesTitle}"/>
+      <StackPanel Orientation="Horizontal"><Button Command="{Binding CheckForUpdates}" Content="{text:Text Key=CheckForUpdates}"/><Button Margin="8,0,0,0" Command="{Binding UpdateNow}" Content="{text:Text Key=UpdateNow}" Visibility="{Binding HasOffer,Converter={StaticResource BooleanToVisibilityConverter}}"/></StackPanel>
+      <ItemsControl Template="{StaticResource LoadingRows}" Visibility="{Binding UpdateBusy,Converter={StaticResource BooleanToVisibilityConverter}}"/>
+      <TextBlock TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Text="{Binding UpdateText}"/>
+      <Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=InstalledApps}" x:Name="InstalledApps" HorizontalAlignment="Left" Command="{Binding OpenInstalledApps}" CommandParameter="ms-settings:appsfeatures"><g:CommandGlyph IconName="external"/></Button>
+      <TextBlock Style="{StaticResource ErrorText}" Text="{Binding ErrorMessage}" Visibility="{Binding HasError,Converter={StaticResource BooleanToVisibilityConverter}}" AutomationProperties.LiveSetting="Polite"/><Border Style="{StaticResource DividerLine}"/>
+    </StackPanel></Border></TabItem></TabControl>
+  </Grid>
+</UserControl>
