@@ -8,7 +8,8 @@ namespace SyncShark.Host;
 public sealed partial class HostApi
 {
     internal readonly string instance = ResourceNames.NewId();
-    private readonly Dictionary<string, Func<JsonElement,Func<object?,Task>,CancellationToken,Task<ApiResult>>> routes = new(StringComparer.Ordinal);
+    private const string HostGet = nameof(HostGet);
+    private readonly Dictionary<string, (string Key, Func<JsonElement,Func<object?,Task>,CancellationToken,Task<ApiResult>> Handle)> routes = new(StringComparer.Ordinal);
     private readonly Host host;
     private readonly Commands commands;
     private readonly Dictionary<string,JsonElement> rows;
@@ -23,7 +24,7 @@ public sealed partial class HostApi
         Bind<CreateFolder>(nameof(CreateFolder), Create);
         BindReads();
         BindFiles();
-        Bind<Empty>("HostGet", (_,_) => { var generation = host.Generation; return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, routes.Keys.ToArray(), host.StartupState, host.Refusal,generation,host.AppSettings))); });
+        Bind<Empty>(HostGet, (_,_) => { var generation = host.Generation; return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, routes.Keys.ToArray(), host.StartupState, host.Refusal,generation,host.AppSettings))); });
         Bind<Empty>("HostStop", (_,_) => { host.StopIntake(); return Task.FromResult(new ApiResult(ApiResult.Ok)); });
         Bind<PairId>("PairGet", async (p,ct) => new(ApiResult.Ok, await Info(await Pair(p.Id,ct),p.DefinitionOnly,ct)));
         Bind<SetPaused>("PairSetPaused", (p,ct) => Mutate(async () => { await host.Pause(p.Id == null ? null : await Pair(p.Id,ct),p.Paused,ct,p.ResumeAt); return new(ApiResult.Ok); },ct));
@@ -61,11 +62,11 @@ public sealed partial class HostApi
     private void BindProgress<T>(string key,Func<T,Func<object?,Task>,CancellationToken,Task<ApiResult>> handler) where T : class {
         if (!rows.Remove(key, out var row)) throw new InvalidDataException(key);
         var act = row.GetProperty("kind").GetString() switch { "act" => true, "watch" or "read" => false, _ => throw new InvalidDataException(key) };
-        routes.Add(row.GetProperty("method").GetString()!,async (body,progress,ct) => {
+        routes.Add(row.GetProperty("method").GetString()!,(key,async (body,progress,ct) => {
             var input = ApiWire.Input<T>(body); var result = await handler(input,progress,ct);
             // A preview changes nothing, so it does not make watchers reload.
             if (act && input is not (ItemRename { Preview: true } or SetExclusion { Preview: true }) && result.Status is ApiResult.Ok or ApiResult.Partial) host.Changed(); return result;
-        });
+        }));
     }
     private static Dictionary<string,JsonElement> Catalog() {
         using var doc = CliCatalogResource.Load(typeof(Text).Assembly, ResourceNames.Cli);
@@ -165,10 +166,10 @@ public sealed partial class HostApi
     public async Task<ApiResult> Call(byte[] frame,CancellationToken ct,Func<object?,Task>? progress = null) {
         try {
             using var doc = JsonDocument.Parse(frame.AsMemory(1)); var call = ApiWire.Input<ApiCall>(doc.RootElement);
-            if (call.Version != ApiWire.Version || !routes.TryGetValue(call.Method,out var handler)) return new(ApiResult.Unsupported);
+            if (call.Version != ApiWire.Version || !routes.TryGetValue(call.Method,out var route)) return new(ApiResult.Unsupported);
             if (call.Instance != instance && (call.Method != "host.get" || call.Instance != null)) return new(ApiResult.Stale);
             if (call.Method is not ("host.get" or "host.stop" or "host.watch") && host.StartupState != HostInfo.Ready) return new(ApiResult.NotReady,Reason:host.Refusal);
-            return await handler(call.Params,progress ?? (_ => Task.CompletedTask),ct);
+            return await route.Handle(call.Params,progress ?? (_ => Task.CompletedTask),ct);
         } catch (KeyNotFoundException e) { return new(ApiResult.Absent,Reason:e.Message); }
         catch (InvalidDataException e) { return new(ApiResult.Refused,Reason:e.Message); }
         catch (ArgumentException e) { return new(ApiResult.Invalid,Reason:e.Message); }

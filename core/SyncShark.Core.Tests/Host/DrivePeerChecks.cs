@@ -56,6 +56,10 @@ internal static class DrivePeerChecks
         Task<ApiResult> Work(string method,string instance) => work.Call(Frame(method,new Empty(),instance),default,_=>Task.CompletedTask);
         Check.Require((await Work("host.get",api.instance)).IsOk() && (await Work("drive.list",api.instance)).IsOk(),"Live work pipe not admitted");
         await Denied(()=>Work("drive.list","other-instance"),"Admitted work pipe accepted a foreign instance");
+        Task<ApiResult> Scoped(string method,object input) => work.Call(Frame(method,input),default,_=>Task.CompletedTask);
+        Check.Require((await Scoped("item.stat",new ItemStat(child.Account,Path:"doc"))).Status==ApiResult.NotReady,"Assigned stat did not reach the starting host");
+        foreach(var (method,input) in new (string,object)[]{("item.stat",new ItemStat("other",Path:"doc")),("account.list",new AccountList()),("folder.children",new FolderChildren("pair","local","")),("notice.failedSaves",new Empty()),("item.restore",new ItemRestore(child.Account,[new("doc","rev")])),("host.stop",new Empty()),("unknown",new Empty()),("ITEM.STAT",new ItemStat(child.Account,Path:"doc"))})
+            await Denied(()=>Scoped(method,input),"Foreign or user-only command reached dispatch");
         slot.Child=null;
         await Denied(()=>Work("drive.list",api.instance),"Removed child reached the work handler");
         Check.Require(host.Admit(child,other,api.instance)==null && !host.ChildList(child,other).IsOk(),"Removed child retained admission or readiness");

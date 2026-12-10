@@ -14,14 +14,15 @@ public sealed partial class HostApi
             using var doc=JsonDocument.Parse(frame.AsMemory(1));var call=ApiWire.Input<ApiCall>(doc.RootElement);
             if(call.Version!=ApiWire.Version || call.Instance!=api.instance || !api.host.Live(child)) throw new UnauthorizedAccessException();
             T Input<T>() where T:class =>ApiWire.Input<T>(call.Params);
+            if(call.Method==null || !api.routes.TryGetValue(call.Method,out var route)) throw new UnauthorizedAccessException();
             if(!admitted) {
-                if(call.Method!="host.get") throw new UnauthorizedAccessException(); _=Input<Empty>();
+                if(route.Key!=HostGet) throw new UnauthorizedAccessException(); _=Input<Empty>();
                 var assignment=api.host.Admit(child,pipe,api.instance) ?? throw new UnauthorizedAccessException(); admitted=true; return new(ApiResult.Ok,assignment);
             }
-            if(call.Method=="drive.list") { _=Input<Empty>(); return api.host.ChildList(child,pipe); }
+            if(route.Key==nameof(DriveList)) { _=Input<Empty>(); return api.host.ChildList(child,pipe); }
             if(pipe==child.Lifetime) throw new UnauthorizedAccessException();
-            if(call.Method=="drive.set") return await api.host.ChildTitle(child,Input<DriveSet>(),ct);
-            var (path,file)=Scope(call,child.Account);
+            if(route.Key==nameof(DriveSet)) return await api.host.ChildTitle(child,Input<DriveSet>(),ct);
+            var (path,file)=Scope(route.Key,call.Params,child.Account);
             if(path==null)return await api.Call(frame,ct,send);
             if(!InsideRun(child.Directory,path,file))throw new UnauthorizedAccessException();
             using var held=new SelectedFiles.DirectoryChain(file?Path.GetDirectoryName(path)!:path);
@@ -33,18 +34,18 @@ public sealed partial class HostApi
             var parts=relative.Split('/');
             return (file ? parts is [_,DriveImages.Body,var leaf] && PathNames.IsWindowsName(leaf) : parts is [_,DriveImages.Body]) && Guid.TryParseExact(parts[0],ResourceNames.IdFormat,out _);
         }
-        internal static (string? Path,bool File) Scope(ApiCall call,string assigned) {
-            T Input<T>() where T:class =>ApiWire.Input<T>(call.Params);
+        private static (string? Path,bool File) Scope(string key,JsonElement args,string assigned) {
+            T Input<T>() where T:class =>ApiWire.Input<T>(args);
             string? account=null,path=null; bool file=false;
-            switch(call.Method) {
-                case "account.list": account=Input<AccountList>().Id;break;
-                case "item.stat" when Input<ItemStat>() is {} p && (p.Path==null)!=(p.Id==null): account=p.Account;break;
-                case "folder.create": account=Input<CreateFolder>().Account;break;
-                case "folder.children" when Input<FolderChildren>() is {Pair:null,Side:null,IncludeDeleted:not true,Paged:true,StrictMissing:true} p: account=p.Account;break;
-                case "item.delete" when Input<ItemDelete>() is { Items:[{Rev.Length:>0}] } p: account=p.Account;break;
-                case "item.move" when Input<ItemMove>() is { Moves:[{}],Copy:not true } p: account=p.Account;break;
-                case "item.download" when Input<ItemDownload>() is { Items:[{Rev.Length:>0}] } p: account=p.Account;path=p.Target;break;
-                case "item.upload" when Input<ItemUpload>() is { Items:[{} entry] } p: account=p.Account;path=entry.Source;file=true;break;
+            switch(key) {
+                case nameof(AccountList): account=Input<AccountList>().Id;break;
+                case nameof(ItemStat) when Input<ItemStat>() is {} p && (p.Path==null)!=(p.Id==null): account=p.Account;break;
+                case nameof(CreateFolder): account=Input<CreateFolder>().Account;break;
+                case nameof(FolderChildren) when Input<FolderChildren>() is {Pair:null,Side:null,IncludeDeleted:not true,Paged:true,StrictMissing:true} p: account=p.Account;break;
+                case nameof(ItemDelete) when Input<ItemDelete>() is { Items:[{Rev.Length:>0}] } p: account=p.Account;break;
+                case nameof(ItemMove) when Input<ItemMove>() is { Moves:[{}],Copy:not true } p: account=p.Account;break;
+                case nameof(ItemDownload) when Input<ItemDownload>() is { Items:[{Rev.Length:>0}] } p: account=p.Account;path=p.Target;break;
+                case nameof(ItemUpload) when Input<ItemUpload>() is { Items:[{} entry] } p: account=p.Account;path=entry.Source;file=true;break;
                 default:throw new UnauthorizedAccessException();
             }
             if(account!=assigned)throw new UnauthorizedAccessException();

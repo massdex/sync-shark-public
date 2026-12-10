@@ -83,7 +83,7 @@ public static class PeerIdentity
         var file = new TrustFile { Size = (uint)Marshal.SizeOf<TrustFile>(), Path = image };
         var ptr = Marshal.AllocHGlobal((int)file.Size);
         Marshal.StructureToPtr(file, ptr, false);
-        var trust = new TrustData { Size=(uint)Marshal.SizeOf<TrustData>(), Ui=WtdUiNone, Choice=WtdChoiceFile, File=ptr, Action=WtdStateActionVerify, Revocation=packagePublisher==null ? WtdRevokeNone : WtdRevokeWholeChain, Flags=packagePublisher==null ? WtdOfflineUrlRetrieval : 0u };
+        var trust = new TrustData { Size=(uint)Marshal.SizeOf<TrustData>(), Ui=WtdUiNone, Choice=WtdChoiceFile, File=ptr, Action=WtdStateActionVerify, Revocation=packagePublisher==null ? WtdRevokeNone : WtdRevokeWholeChain, Flags=packagePublisher==null ? WtdOfflineUrlRetrieval : WtdFlagsNone };
         var action = new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
         try {
             var status = WinVerifyTrust(-1, ref action, ref trust);
@@ -118,6 +118,7 @@ public static class PeerIdentity
     private const uint WtdChoiceFile = 1;
     private const uint WtdStateActionVerify = 1;
     private const uint WtdStateActionClose = 2;
+    private const uint WtdFlagsNone = 0;
     private const uint WtdOfflineUrlRetrieval = 0x1000; // wintrust.h WTD_CACHE_ONLY_URL_RETRIEVAL
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] private struct TrustFile { public uint Size; public string Path; public nint File,Subject; }
     [StructLayout(LayoutKind.Sequential)] private struct TrustData {

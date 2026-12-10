@@ -14,11 +14,6 @@ internal static class HostServerChecks
         var run=Path.Combine(Path.GetTempPath(),ResourceNames.NewId());var body=Path.Combine(run,ResourceNames.NewId(),SyncShark.Core.Act.DriveImages.Body);
         Check.Require(HostApi.DrivePeer.InsideRun(run,body,false) && HostApi.DrivePeer.InsideRun(run,Path.Combine(body,"file"),true) &&
             !HostApi.DrivePeer.InsideRun(run,run+"-other",false) && !HostApi.DrivePeer.InsideRun(run,Path.Combine(body,"file:other"),true),"Stage scope admits an escape or rejects its assigned body");
-        void Scope(string method,object input) => HostApi.DrivePeer.Scope(new(ApiWire.Version,method,JsonSerializer.SerializeToElement(input,ApiWire.Json),"instance"),"mine");
-        Scope("item.stat",new ItemStat("mine",Path:"doc"));
-        foreach(var (method,input) in new (string,object)[]{("item.stat",new ItemStat("other",Path:"doc")),("account.list",new AccountList()),("folder.children",new FolderChildren("pair","local","")),("notice.failedSaves",new Empty()),("item.restore",new ItemRestore("mine",[new("doc","rev")])),("host.stop",new Empty())}) {
-            try {Scope(method,input);throw new InvalidDataException("Foreign or user-only command reached dispatch");}catch(UnauthorizedAccessException) { }
-        }
     }
     public static async Task Run()
     {
