@@ -4,6 +4,9 @@ namespace SyncShark.Core.Act;
 
 public sealed partial class Actor
 {
+    internal static async Task<WriteResult> CreateFolderAsync(IRemoteWriter writer,string path,CancellationToken ct) =>
+        (await writer.CreateFoldersAsync([path],ct)).Single();
+
     // Deleting a folder mirrors a deletion: the other side is already gone. A confirmed removal takes a side whose other side still holds a copy.
     private static bool Eligible(ItemRow r,Side side,bool removal=false) => (removal || (side==Side.Remote ? r.Local==null : r.Remote==null)) && Matches(r,side);
     private static bool Matches(ItemRow r,Side side)

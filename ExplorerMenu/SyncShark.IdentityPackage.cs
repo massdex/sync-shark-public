@@ -12,6 +12,7 @@ public static class SyncSharkIdentityPackage
 {
     /// <summary>File name of the packaged activation target the Explorer command starts.</summary>
     public const string LauncherName = "ExplorerTarget.exe";
+    public const string ManifestTemplateName = "AppxManifest.template.xml";
     [StructLayout(LayoutKind.Sequential)] private struct Settings { public int ForceZip32; public IntPtr HashMethod; }
     [ComImport, Guid("beb94909-e451-438b-b5a7-d79e767b75d8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface Factory
@@ -36,7 +37,7 @@ public static class SyncSharkIdentityPackage
     /// packaging reader to prove it is well formed. Synchronous: the Windows packaging API (IAppxFactory) has no
     /// asynchronous or cancellable form. Refuses an existing output or any input outside the owner build allocation.
     /// </summary>
-    public static void Create(string output, string logo, string explorer, string version, string ownerAllocation, string packageSubject, string appName, string contract, Func<string, object[], string> text)
+    public static void Create(string output, string logo, string explorer, string version, string ownerAllocation, string packageSubject, string appName, string contract, Func<string, object[], string> text, string architecture)
     {
         var facts = Read(contract);
         string commandDll = facts["CommandDll"];
@@ -46,7 +47,7 @@ public static class SyncSharkIdentityPackage
             throw new ArgumentException("explorer.package.version");
         output = Path.GetFullPath(output); logo = Path.GetFullPath(logo); explorer = Path.GetFullPath(explorer);
         FileInfo launcher = Inputs(output, logo, explorer, ownerAllocation, commandDll);
-        Write(output, logo, explorer, launcher, commandDll, Manifest(parsed.ToString(), packageSubject, appName, facts, text), text);
+        Write(output, logo, explorer, launcher, commandDll, Manifest(parsed.ToString(), packageSubject, appName, contract, facts, text, architecture), text);
     }
     // Refuses an existing output and any input outside the owner build allocation or behind a reparse point; returns the launcher.
     private static FileInfo Inputs(string output, string logo, string explorer, string ownerAllocation, string commandDll)
@@ -125,28 +126,18 @@ public static class SyncSharkIdentityPackage
         return facts;
     }
     /// <summary>The exact AppxManifest.xml text for this version, signer subject and display name; writes nothing.</summary>
-    public static string Manifest(string version, string packageSubject, string appName, string contract, Func<string, object[], string> text)
+    public static string Manifest(string version, string packageSubject, string appName, string contract, Func<string, object[], string> text, string architecture)
     {
-        return Manifest(version, packageSubject, appName, Read(contract), text);
+        return Manifest(version, packageSubject, appName, contract, Read(contract), text, architecture);
     }
-    private static string Manifest(string version, string packageSubject, string appName, Dictionary<string, string> facts, Func<string, object[], string> text)
+    private static string Manifest(string version, string packageSubject, string appName, string contract, Dictionary<string, string> facts, Func<string, object[], string> text, string architecture)
     {
+        if (architecture != "x64" && architecture != "arm64") throw new ArgumentException(text("explorer.package.architecture", new object[0]));
         string title = System.Security.SecurityElement.Escape(appName);
-        return "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
-            "<Package xmlns=\"http://schemas.microsoft.com/appx/manifest/foundation/windows10\" " +
-            "xmlns:uap=\"http://schemas.microsoft.com/appx/manifest/uap/windows10\" xmlns:uap10=\"http://schemas.microsoft.com/appx/manifest/uap/windows10/10\" " +
-            "xmlns:desktop4=\"http://schemas.microsoft.com/appx/manifest/desktop/windows10/4\" xmlns:desktop5=\"http://schemas.microsoft.com/appx/manifest/desktop/windows10/5\" " +
-            "xmlns:com=\"http://schemas.microsoft.com/appx/manifest/com/windows10\" xmlns:rescap=\"http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities\" IgnorableNamespaces=\"uap uap10 desktop4 desktop5 com rescap\">" +
-            "<Identity Name=\"" + facts["PackageName"] + "\" Publisher=\"" + System.Security.SecurityElement.Escape(packageSubject) + "\" Version=\"" + version + "\" ProcessorArchitecture=\"x64\"/>" +
-            "<Properties><DisplayName>" + title + "</DisplayName><PublisherDisplayName>Massdex</PublisherDisplayName><Logo>Assets\\SyncShark-64.png</Logo></Properties>" +
-            "<Resources><Resource Language=\"en-us\"/></Resources><Dependencies><TargetDeviceFamily Name=\"Windows.Desktop\" MinVersion=\"10.0.19041.0\" MaxVersionTested=\"10.0.26100.0\"/></Dependencies>" +
-            "<Applications><Application Id=\"" + facts["AppId"] + "\" Executable=\"" + LauncherName + "\" uap10:TrustLevel=\"mediumIL\" uap10:RuntimeBehavior=\"packagedClassicApp\">" +
-            "<uap:VisualElements AppListEntry=\"none\" DisplayName=\"" + title + "\" Description=\"" + System.Security.SecurityElement.Escape(text("explorer.package.description", new object[] { appName })) + "\" BackgroundColor=\"transparent\" Square150x150Logo=\"Assets\\SyncShark-64.png\" Square44x44Logo=\"Assets\\SyncShark-64.png\"/>" +
-            "<Extensions><com:Extension Category=\"windows.comServer\" uap10:RuntimeBehavior=\"packagedClassicApp\" uap10:TrustLevel=\"mediumIL\"><com:ComServer><com:SurrogateServer DisplayName=\"" + title + "\"><com:Class Id=\"" + facts["ClassId"] + "\" Path=\"" + facts["CommandDll"] + "\" ThreadingModel=\"STA\"/></com:SurrogateServer></com:ComServer></com:Extension>" +
-            "<desktop4:Extension Category=\"windows.fileExplorerContextMenus\"><desktop4:FileExplorerContextMenus>" +
-            "<desktop5:ItemType Type=\"*\"><desktop5:Verb Id=\"SyncShark\" Clsid=\"" + facts["ClassId"] + "\"/></desktop5:ItemType>" +
-            "<desktop5:ItemType Type=\"Directory\"><desktop5:Verb Id=\"SyncShark\" Clsid=\"" + facts["ClassId"] + "\"/></desktop5:ItemType>" +
-            "</desktop4:FileExplorerContextMenus></desktop4:Extension></Extensions></Application></Applications>" +
-            "<Capabilities><rescap:Capability Name=\"runFullTrust\"/><rescap:Capability Name=\"unvirtualizedResources\"/></Capabilities></Package>";
+        string template = File.ReadAllText(Path.Combine(Path.GetDirectoryName(contract), ManifestTemplateName));
+        return string.Format(System.Globalization.CultureInfo.InvariantCulture, template,
+            facts["PackageName"], System.Security.SecurityElement.Escape(packageSubject), version, architecture, title,
+            facts["AppId"], LauncherName, System.Security.SecurityElement.Escape(text("explorer.package.description", new object[] { appName })),
+            facts["ClassId"], facts["CommandDll"]);
     }
 }

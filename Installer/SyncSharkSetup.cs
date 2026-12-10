@@ -2,11 +2,28 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using Massdex.SyncShark;
 
 // Embedded-resource setup shell adapted from LiminalInstaller; no UI or elevation.
 internal static class SyncSharkSetup
 {
+    private const ushort ImageFileMachineArm64 = 0xaa64;
+    private const ushort ImageFileMachineAmd64 = 0x8664;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool IsWow64Process2(IntPtr process, out ushort processMachine, out ushort nativeMachine);
+
+    // Native machine, not the architecture of an emulated setup process.
+    private static string PayloadName()
+    {
+        ushort processMachine, nativeMachine;
+        if (!IsWow64Process2(new IntPtr(-1), out processMachine, out nativeMachine)) throw new System.ComponentModel.Win32Exception();
+        if (nativeMachine == ImageFileMachineArm64) return "payload-arm64.zip";
+        if (nativeMachine == ImageFileMachineAmd64) return "payload-x64.zip";
+        throw new PlatformNotSupportedException();
+    }
+
     // Extracts the embedded setup into a fresh temporary folder and returns the Windows PowerShell setup's exit code.
     // The wait is synchronous: this console shell has no work of its own and no cancellation source besides process exit.
     private static int Main(string[] args)
@@ -20,7 +37,7 @@ internal static class SyncSharkSetup
             Console.Error.WriteLine(SetupMessages.Text("preparation.retained", root));
             foreach (string name in new[] { "payload.zip", "setup.ps1", "SetupFileSystem.cs", "SetupMessages.cs", "setup-strings.xml" })
             {
-                using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+                using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(name == "payload.zip" ? PayloadName() : name))
                 using (Stream output = new FileStream(Path.Combine(root, name), FileMode.CreateNew))
                 {
                     if (input == null) throw new InvalidDataException(SetupMessages.Text("shell.payload"));

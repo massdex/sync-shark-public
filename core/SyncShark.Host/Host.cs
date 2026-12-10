@@ -107,12 +107,6 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
         if (!roots.ContainsKey(pair.Id)) Entry(pair, new DiagnosticLog());
         return roots[pair.Id];
     }
-    private Task Launch(PairDef pair, CancellationToken ct, bool repair = false, bool requested = false)
-    {
-        if (heldRunners == null) return LaunchNow(pair,ct,repair,requested);
-        heldRunners.Add(pair.Id);
-        return Task.CompletedTask;
-    }
     private async Task LaunchNow(PairDef pair,CancellationToken ct,bool repair=false,bool requested=false)
     {
         if (stopped || members.TryGetValue(pair.Id, out var previous) && !previous.Running.IsCompleted) return;
@@ -144,11 +138,6 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
             lastRepairs.TryRemove(id,out _);
             member.Log.Dispose(); member.Stop.Dispose();
         }
-    }
-    internal async Task Restart(string id, CancellationToken ct)
-    {
-        await Cancel(id);
-        if ((await List(ct)).FirstOrDefault(p => p.Id == id) is {} pair) await Launch(pair, ct);
     }
     internal static async Task<RootIds> ReadRootsAsync(ILocalFiles files, string path, string remoteRoot, IRemoteReader reader, CancellationToken ct)
     {

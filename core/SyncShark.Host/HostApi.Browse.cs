@@ -1,5 +1,6 @@
 using System.Globalization;
 using SyncShark.Cli.Shared.Api;
+using SyncShark.Core.Loop;
 
 namespace SyncShark.Host;
 
@@ -12,7 +13,7 @@ public sealed partial class HostApi
     private IRemoteBrowser Browser(string id) => (IRemoteBrowser)BrowseProvider(id).Reader;
     private async Task<ApiResult> Create(CreateFolder p,CancellationToken ct) {
         var path=p.DropboxPath();
-        var result=(await BrowseProvider(p.Account).Writer.CreateFoldersAsync([path],ct)).Single();
+        var result=await PairLoop.CreateFolderAsync(BrowseProvider(p.Account).Writer,path,ct);
         return result.Outcome switch {
             Outcome.Done => new(ApiResult.Ok,path),
             Outcome.Changed => new(ApiResult.Conflict,Reason:Text.Get(TextKey.ClashNameTaken,(TextArg.Path,path))),

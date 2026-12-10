@@ -24,6 +24,17 @@ public sealed partial class Host
             Changed();
         } finally { Gate.Release(); }
     }
+    private Task Launch(PairDef pair, CancellationToken ct, bool repair = false, bool requested = false)
+    {
+        if (heldRunners == null) return LaunchNow(pair,ct,repair,requested);
+        heldRunners.Add(pair.Id);
+        return Task.CompletedTask;
+    }
+    internal async Task Restart(string id, CancellationToken ct)
+    {
+        await Cancel(id);
+        if ((await List(ct)).FirstOrDefault(p => p.Id == id) is {} pair) await Launch(pair, ct);
+    }
     private void CancelResume(string id)
     {
         if (pauseWaits.Remove(id, out var wait)) { wait.Cancel(); wait.Dispose(); }

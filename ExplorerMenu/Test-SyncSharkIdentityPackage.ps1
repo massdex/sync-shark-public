@@ -9,7 +9,7 @@ $logo = Join-Path (Split-Path $PSScriptRoot) 'apps/SyncShark.Desktop/Assets/Sync
 $roles = (Get-Content -Raw -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'tools/SyncShark.SignerIdentity.json') | ConvertFrom-Json).roles
 $appName = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../core/SyncShark.Host/Presentation/desktop-strings.json') | ConvertFrom-Json).AppName
 . (Join-Path $PSScriptRoot 'Invoke-SyncSharkIdentityPackage.ps1')
-Invoke-SyncSharkIdentityPackage { [SyncSharkIdentityPackage]::Create($Output,$logo,$dll,"$Version.0",$BuildRoot,$roles.package.subject,$appName,(Join-Path $PSScriptRoot 'contract.json'),$packageText) }
+Invoke-SyncSharkIdentityPackage { [SyncSharkIdentityPackage]::Create($Output,$logo,$dll,"$Version.0",$BuildRoot,$roles.package.subject,$appName,(Join-Path $PSScriptRoot 'contract.json'),$packageText,'x64') }
 $zip=[IO.Compression.ZipFile]::OpenRead($Output)
 try {
     $stream=$zip.GetEntry('SyncShark.Explorer.dll').Open()

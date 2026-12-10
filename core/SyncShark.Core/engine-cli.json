@@ -31,7 +31,6 @@
     {"key": "HostSetSettings", "method": "host.setSettings", "kind": "act", "cli": []}
   ],
   "commands": [
-    {"command":"folders create","usage":"folders create --account <id> --path <parent> --name <name>","effect":"Create one Dropbox folder under the parent (/ for the account root); an existing name is not renamed or replaced.","key":"FoldersCreate","options":["Account","Path","Name"]},
     {
       "command": "pairs list",
       "usage": "pairs list",
@@ -339,7 +338,8 @@
         "Pair",
         "Rel"
       ]
-    }
+    },
+    {"command":"folders create","usage":"folders create --account <id> --path <parent> --name <name>","effect":"Create one Dropbox folder under the parent (/ for the account root); an existing name is not renamed or replaced.","key":"FoldersCreate","options":["Account","Path","Name"]}
   ],
   "options": [
     {

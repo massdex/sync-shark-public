@@ -5,6 +5,8 @@ param(
     [Parameter(Mandatory)][string]$PublishedApp,
     [Parameter(Mandatory)][string]$BuildRoot,
     [Parameter(Mandatory)][string]$OutputDirectory,
+    [ValidateSet('x64','arm64')][string]$Architecture='x64',
+    [string]$OtherPublishedApp,
     [switch]$StageOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -74,13 +76,24 @@ if ($StageOnly) { return }
 $layout = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $files -Compress)))
 $install = [IO.File]::ReadAllText((Join-Path $repository 'Installer/setup.ps1')).Replace('@UNINSTALL@',$uninstallPath[0]).Replace('@LAYOUT@',$layout).Replace('@CLI@',$names.CliExecutable).Replace('@HOST@',$names.HostExecutable).Replace('@DESKTOP@',$names.DesktopExecutable).Replace('@PRODUCT@',$names.ProductFolder).Replace('@SETUPLOCK@',$names.SetupLockFile).Replace('@REGISTRATION@',$registration[0]).Replace('@STATUS@',$command.Status).Replace('@HOSTSTART@',$command.HostStart).Replace('@HOSTABSENT@',[string]$names.HostAbsentExitCode)
 [IO.File]::WriteAllText((Join-Path $work 'setup.ps1'),$install,[Text.UTF8Encoding]::new($false))
-$archive = Join-Path $work 'payload.zip'
-$zip = [IO.Compression.ZipFile]::Open($archive,[IO.Compression.ZipArchiveMode]::Create)
-try { foreach ($name in $files) { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $payload $name),$name) } }
-finally { $zip.Dispose() }
+$payloads = [ordered]@{ $Architecture = $payload }
+if ($OtherPublishedApp) {
+    $other = if ($Architecture -eq 'arm64') { 'x64' } else { 'arm64' }
+    $otherStage = Join-Path $work $other
+    & $PSCommandPath -StageOnly -BuildRoot $BuildRoot -PublishedApp $OtherPublishedApp -OutputDirectory $otherStage
+    $payloads[$other] = Join-Path $otherStage 'app'
+    if ([Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $payloads[$other] $names.HostExecutable)).ProductVersion -cne [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $payload $names.HostExecutable)).ProductVersion) { throw 'Setup architectures differ in product revision.' }
+}
+$payloadResources = @(foreach ($cpu in $payloads.Keys) {
+    $archive = Join-Path $work "payload-$cpu.zip"
+    $zip = [IO.Compression.ZipFile]::Open($archive,[IO.Compression.ZipArchiveMode]::Create)
+    try { foreach ($name in $files) { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $payloads[$cpu] $name),$name) } }
+    finally { $zip.Dispose() }
+    "/resource:$archive,payload-$cpu.zip"
+})
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $setup = Join-Path $OutputDirectory (Get-SyncSharkSetupName $version)
 if (Test-Path -LiteralPath $setup) { throw 'Setup output already exists; use a new output directory.' }
-& $compiler /nologo /target:exe /optimize+ /reference:System.Xml.dll "/out:$setup" "/resource:$archive,payload.zip" "/resource:$(Join-Path $work 'setup.ps1'),setup.ps1" "/resource:$(Join-Path $repository 'Installer/SetupFileSystem.cs'),SetupFileSystem.cs" "/resource:$(Join-Path $repository 'Installer/SetupMessages.cs'),SetupMessages.cs" "/resource:$(Join-Path $repository 'Installer/setup-strings.xml'),setup-strings.xml" "/win32manifest:$(Join-Path $repository 'Installer/setup.manifest')" (Join-Path $repository 'Installer/SyncSharkSetup.cs') (Join-Path $repository 'Installer/SetupMessages.cs')
+& $compiler /nologo /target:exe /optimize+ /reference:System.Xml.dll "/out:$setup" @payloadResources "/resource:$(Join-Path $work 'setup.ps1'),setup.ps1" "/resource:$(Join-Path $repository 'Installer/SetupFileSystem.cs'),SetupFileSystem.cs" "/resource:$(Join-Path $repository 'Installer/SetupMessages.cs'),SetupMessages.cs" "/resource:$(Join-Path $repository 'Installer/setup-strings.xml'),setup-strings.xml" "/win32manifest:$(Join-Path $repository 'Installer/setup.manifest')" (Join-Path $repository 'Installer/SyncSharkSetup.cs') (Join-Path $repository 'Installer/SetupMessages.cs')
 if ($LASTEXITCODE -ne 0) { throw "Setup compilation failed: $LASTEXITCODE" }
 Write-Host "Unsigned setup: $setup. Owner signs this final executable separately. Retained build inputs: $work"

@@ -15,6 +15,7 @@ actually landed.
 ### Added
 
 - Create a Dropbox folder from the Desktop folder picker or `folders create` in the CLI. An existing name is reported rather than renamed or replaced.
+- Native Windows ARM64 builds of the host, CLI, Desktop and Explorer add-in alongside x64.
 
 ## 0.4.63
 

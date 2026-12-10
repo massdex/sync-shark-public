@@ -11,6 +11,12 @@ public sealed partial class PairLoop
     private readonly HashSet<PendingRemoval> interrupted = [];
     // Removals whose Save proved, before hiding the folder, that every observation was caught up; only these may go in one step.
     private readonly HashSet<PendingRemoval> proven = [];
+    public async Task UpdateRulesAsync(PairRules rules, string range, CancellationToken ct)
+    {
+        await db.Pairs.SetRulesAsync(current.Id, rules, ct);
+        scope = new(current with { Rules = rules }, new DriveInfo(Path.GetPathRoot(current.LocalRoot)!).DriveType);
+        RequestRepair(range);
+    }
     /// <summary>A Save stored new folder states: observe with them at once; range Repairs and removals run as the loop's next work.
     /// provenRemovals are the removals the Save proved caught up before it hid their folders.</summary>
     public void RulesSaved(PairRules rules, IEnumerable<PendingRemoval>? provenRemovals = null)

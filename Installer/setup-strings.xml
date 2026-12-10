@@ -32,6 +32,7 @@
   <message key="explorer.manifest.unexpected">Unexpected Explorer manifest or application target.</message>
   <message key="explorer.dll">Registered Explorer DLL differs from the signed package.</message>
   <message key="explorer.legacy">Legacy Explorer registration remains.</message>
+  <message key="explorer.package.architecture">The Explorer package requires x64 or ARM64.</message>
   <message key="explorer.package.version">A four-part package version is required.</message>
   <message key="explorer.package.allocation">Package construction is confined to the existing owner build allocation.</message>
   <message key="explorer.package.fresh">Use a fresh output or clean the prior owner build artifact first.</message>

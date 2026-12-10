@@ -15,7 +15,7 @@ if ($OwnershipCheck) {
         [IO.File]::WriteAllText($probe, 'param($Payload) if ([IO.File]::ReadAllText($Payload) -cne "fixture") {exit 3}; [IO.File]::WriteAllText((Join-Path $PSScriptRoot "foreign.txt"),"preserved"); [IO.File]::WriteAllText($env:SETUP_FIXTURE_RECORD,$PSScriptRoot); exit 23')
         $archive = Join-Path $case 'payload.zip'; [IO.File]::WriteAllText($archive,'fixture')
         $exe = Join-Path $case 'setup.exe'; $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-        $resources = @("/resource:$archive,payload.zip", "/resource:$probe,setup.ps1")
+        $resources = @("/resource:$archive,payload-x64.zip", "/resource:$probe,setup.ps1")
         foreach ($name in 'SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml') { $resources += ("/resource:" + (Join-Path $installer $name) + ',' + $name) }
         & $compiler /nologo /target:exe /reference:System.Xml.dll ("/out:" + $exe) @resources (Join-Path $installer 'SyncSharkSetup.cs') (Join-Path $installer 'SetupMessages.cs')
         if ($LASTEXITCODE -ne 0) { throw 'Fixture shell compilation failed.' }
@@ -148,7 +148,7 @@ if ($OwnershipCheck) {
             try { $stream.CopyTo($dest) } finally { $dest.Dispose(); $stream.Dispose() }
         }
         . (Join-Path $resources 'setup.ps1') -FunctionsOnly
-        $isolated = Join-Path $case 'installed-package'; $zipPath=Join-Path $resources 'payload.zip'; Invoke-SetupInstall $zipPath $isolated
+        $isolated = Join-Path $case 'installed-package'; $zipPath=Join-Path $resources 'payload-x64.zip'; Invoke-SetupInstall $zipPath $isolated
         if (Test-Path -LiteralPath (Join-Path $isolated 'app/unrelated.txt')) { throw 'Unrelated publish input shipped.' }
         # Replace only the fixture's Desktop with a long-lived console image; never start the product.
         $desktopPath = Join-Path $isolated ('app/' + $names.DesktopExecutable)
@@ -249,7 +249,7 @@ if ($OwnershipCheck) {
 }
 Add-Type -AssemblyName System.IO.Compression
 $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($Setup))
-$stream = $assembly.GetManifestResourceStream('payload.zip')
+$stream = $assembly.GetManifestResourceStream('payload-x64.zip')
 try {
     $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Read)
     try {

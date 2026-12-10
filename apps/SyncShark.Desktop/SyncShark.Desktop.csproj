@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
@@ -39,10 +40,14 @@
     <EmbeddedResource Include="Host\Fake\fake-strings.json" />
   </ItemGroup>
   <PropertyGroup>
+    <ExplorerRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</ExplorerRid>
+    <ExplorerRid Condition="'$(ExplorerRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</ExplorerRid>
+    <ExplorerCpu Condition="'$(ExplorerRid)' == 'win-arm64'">aarch64</ExplorerCpu>
+    <ExplorerCpu Condition="'$(ExplorerCpu)' == ''">x86_64</ExplorerCpu>
     <MenuDir>$(MSBuildProjectDirectory)\..\..\ExplorerMenu</MenuDir>
     <!-- The DLL file name is the package's CommandDll, owned by contract.json. -->
     <ExplorerCommandDll>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MenuDir)\contract.json')), '"CommandDll"\s*:\s*"([^"]+)"').Groups[1].Value)</ExplorerCommandDll>
-    <SyncSharkExplorerBinary Condition="'$(SyncSharkExplorerBinary)' == ''">$(BaseIntermediateOutputPath)native\$(ExplorerCommandDll)</SyncSharkExplorerBinary>
+    <SyncSharkExplorerBinary Condition="'$(SyncSharkExplorerBinary)' == ''">$(BaseIntermediateOutputPath)native\$(ExplorerCpu)\$(ExplorerCommandDll)</SyncSharkExplorerBinary>
   </PropertyGroup>
   <Target Name="GenerateExplorerCommands" BeforeTargets="PrepareForBuild;CoreCompile" Inputs="$(MenuDir)\contract.json;$(MSBuildProjectDirectory)\..\..\core\SyncShark.Host\Presentation\desktop-strings.json;$(MenuDir)\commands.tsv;$(MenuDir)\Generate-ExplorerMenu.ps1" Outputs="$(IntermediateOutputPath)ExplorerCommands.g.cs;$(IntermediateOutputPath)ExplorerCommands.g.h">
     <Exec Command="pwsh -NoProfile -File &quot;$(MenuDir)\Generate-ExplorerMenu.ps1&quot; -OutputDirectory &quot;$(IntermediateOutputPath).&quot;" />
@@ -50,6 +55,6 @@
   <Target Name="BuildExplorerMenu" BeforeTargets="CoreCompile" DependsOnTargets="GenerateExplorerCommands" Condition="'$(DesignTimeBuild)' != 'true' and !$([System.String]::Copy('$(MSBuildProjectName)').EndsWith('_wpftmp'))" Inputs="$(MenuDir)\ExplorerIcon.rc;$(ApplicationIcon);$(MenuDir)\ExplorerCommand.c;$(MenuDir)\ExplorerFailure.h;$(MenuDir)\ExplorerCommand.def;$(IntermediateOutputPath)ExplorerCommands.g.h" Outputs="$(SyncSharkExplorerBinary)">
     <Error Condition="!Exists('$(SyncSharkZigPath)')" Text="The pinned Zig toolchain is required for the native Explorer command." />
     <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(SyncSharkExplorerBinary)'))" />
-    <Exec Command="&quot;$(SyncSharkZigPath)&quot; cc -target x86_64-windows-gnu -shared -O2 -s -Wall -Wextra -Werror -Wno-misleading-indentation -I&quot;$(IntermediateOutputPath).&quot; -o &quot;$(SyncSharkExplorerBinary)&quot; &quot;$(MenuDir)\ExplorerIcon.rc&quot; &quot;$(MenuDir)\ExplorerCommand.c&quot; &quot;$(MenuDir)\ExplorerCommand.def&quot; -lole32 -ladvapi32 -luser32 -luuid" />
+    <Exec Command="&quot;$(SyncSharkZigPath)&quot; cc -target $(ExplorerCpu)-windows-gnu -shared -O2 -s -Wall -Wextra -Werror -Wno-misleading-indentation -I&quot;$(IntermediateOutputPath).&quot; -o &quot;$(SyncSharkExplorerBinary)&quot; &quot;$(MenuDir)\ExplorerIcon.rc&quot; &quot;$(MenuDir)\ExplorerCommand.c&quot; &quot;$(MenuDir)\ExplorerCommand.def&quot; -lole32 -ladvapi32 -luser32 -luuid" />
   </Target>
 </Project>
