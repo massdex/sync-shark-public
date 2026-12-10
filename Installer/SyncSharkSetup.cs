@@ -50,6 +50,25 @@ internal static class SyncSharkSetup
             "-File", "\"" + Path.Combine(root, "setup.ps1") + "\"", "-Payload", "\"" + Path.Combine(root, "payload.zip") + "\"");
     }
 
+    private static void ExtractVerifiedResources(string root, string payload, List<SetupFileSystem> held)
+    {
+        foreach (string name in new[] { "payload.zip", "setup.ps1", "HostPipeAdmission.cs", "SetupFileSystem.cs", "SetupMessages.cs", "setup-strings.xml" })
+        {
+            using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(name == "payload.zip" ? payload : name))
+            {
+                if (input == null) throw new InvalidDataException(SetupMessages.Text("shell.payload"));
+                string path = Path.Combine(root, name);
+                using (Stream output = new FileStream(path, FileMode.CreateNew)) input.CopyTo(output);
+                var member = SetupFileSystem.OpenFile(path);
+                held.Add(member);
+                input.Position = 0;
+                using (var sha = SHA256.Create())
+                    if (member.Hash() != BitConverter.ToString(sha.ComputeHash(input)).Replace("-", ""))
+                        throw new InvalidDataException(SetupMessages.Text("recovery.changed", path));
+            }
+        }
+    }
+
     // Extracts the embedded setup into a fresh temporary folder and returns the Windows PowerShell setup's exit code.
     // The wait is synchronous: this console shell has no work of its own and no cancellation source besides process exit.
     private static int Main(string[] args)
@@ -65,21 +84,7 @@ internal static class SyncSharkSetup
             held.Add(SetupFileSystem.OpenDirectory(root));
             // A temporary pathname is not proof that the shell owns every child at exit.
             Console.Error.WriteLine(SetupMessages.Text("preparation.retained", root));
-            foreach (string name in new[] { "payload.zip", "setup.ps1", "HostPipeAdmission.cs", "SetupFileSystem.cs", "SetupMessages.cs", "setup-strings.xml" })
-            {
-                using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(name == "payload.zip" ? payload : name))
-                {
-                    if (input == null) throw new InvalidDataException(SetupMessages.Text("shell.payload"));
-                    string path = Path.Combine(root, name);
-                    using (Stream output = new FileStream(path, FileMode.CreateNew)) input.CopyTo(output);
-                    var member = SetupFileSystem.OpenFile(path);
-                    held.Add(member);
-                    input.Position = 0;
-                    using (var sha = SHA256.Create())
-                        if (member.Hash() != BitConverter.ToString(sha.ComputeHash(input)).Replace("-", ""))
-                            throw new InvalidDataException(SetupMessages.Text("recovery.changed", path));
-                }
-            }
+            ExtractVerifiedResources(root, payload, held);
             var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"));
             start.UseShellExecute = false;
             // A PowerShell 7 parent would leak its module path into Windows PowerShell and load the wrong Archive module.

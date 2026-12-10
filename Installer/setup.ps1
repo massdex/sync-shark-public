@@ -10,7 +10,7 @@ $script:SetupStatus = '@STATUS@'
 $script:SetupHostStart = '@HOSTSTART@'
 $script:SetupHostAbsent = '@HOSTABSENT@'
 if (-not ('SetupFileSystem' -as [type])) {
-    Add-Type -Path @((Join-Path $PSScriptRoot 'HostPipeAdmission.cs'), (Join-Path $PSScriptRoot 'SetupFileSystem.cs'), (Join-Path $PSScriptRoot 'SetupMessages.cs')) -ReferencedAssemblies ([System.Xml.XmlDocument].Assembly.Location)
+    Add-Type -Path @((Join-Path $PSScriptRoot '../core/SyncShark.Host/HostPipeAdmission.cs'), (Join-Path $PSScriptRoot 'SetupFileSystem.cs'), (Join-Path $PSScriptRoot 'SetupMessages.cs')) -ReferencedAssemblies ([System.Xml.XmlDocument].Assembly.Location)
 }
 [Massdex.SyncShark.SetupMessages]::Load((Join-Path $PSScriptRoot 'setup-strings.xml'))
 

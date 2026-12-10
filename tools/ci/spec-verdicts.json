@@ -2886,6 +2886,102 @@
       "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
       "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
       "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/ReleaseUpdates.cs",
+        "user-strings",
+        "ReleaseUpdates",
+        "static SetupName(Version,Architecture)"
+      ],
+      "hash": "73ea03acc86a~7eab61d48dc5~a55f24a2ba8c~f22ab9e6d5f1~b2e85bceee96~4558",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "23354525100c~e475f515c43e~5969558655a9~84712a41f1d6~6953d09a7a18~ae17",
+      "reason": "Exact release asset filename from Get-SyncSharkSetupName, not a displayed message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/ReleaseUpdates.cs",
+        "user-strings",
+        "ReleaseUpdates",
+        "static SetupName(Version,Architecture)"
+      ],
+      "hash": "7787451009a4~8bac5e9a9289~649718f4fb19~cb932ef4f811~4559a199f9d8~512e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "23354525100c~e475f515c43e~5969558655a9~84712a41f1d6~6953d09a7a18~ae17",
+      "reason": "DesktopText.Get resolves this key to the catalogued unsupported-architecture message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/ReleaseUpdates.cs",
+        "user-strings",
+        "ReleaseUpdates",
+        "static Launch(string,SetupFileSystem,List<SetupFileSystem>)"
+      ],
+      "hash": "bd1caf29a313~44a6d6009a80~e61a7e821412~b0de9c9260c4~3c0eb69a9382~f505",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "7d0648d8fe85~b19897c4d1fe~ec52205398b1~20d63465572e~292672737296~871b",
+      "reason": "DesktopText.Get resolves this key to the catalogued setup handoff error.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/ReleaseUpdates.cs",
+        "user-strings",
+        "ReleaseUpdates",
+        "static Launch(string,SetupFileSystem,List<SetupFileSystem>)"
+      ],
+      "hash": "bd1caf29a313~44a6d6009a80~e61a7e821412~b0de9c9260c4~3c0eb69a9382~f505",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 1,
+      "use": "7d0648d8fe85~b19897c4d1fe~ec52205398b1~20d63465572e~292672737296~871b",
+      "reason": "DesktopText.Get resolves this key to the catalogued setup handoff error.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/ReleaseUpdates.cs",
+        "user-strings",
+        "ReleaseUpdates",
+        "static Launch(string,SetupFileSystem,List<SetupFileSystem>)"
+      ],
+      "hash": "bd1caf29a313~44a6d6009a80~e61a7e821412~b0de9c9260c4~3c0eb69a9382~f505",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 2,
+      "use": "7d0648d8fe85~b19897c4d1fe~ec52205398b1~20d63465572e~292672737296~871b",
+      "reason": "DesktopText.Get resolves this key to the catalogued setup handoff error.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/ReleaseUpdates.cs",
+        "user-strings",
+        "ReleaseUpdates",
+        "static Launch(string,SetupFileSystem,List<SetupFileSystem>)"
+      ],
+      "hash": "bd1caf29a313~44a6d6009a80~e61a7e821412~b0de9c9260c4~3c0eb69a9382~f505",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 3,
+      "use": "7d0648d8fe85~b19897c4d1fe~ec52205398b1~20d63465572e~292672737296~871b",
+      "reason": "DesktopText.Get resolves this key to the catalogued setup handoff error.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
     }
   ],
   "register_reviews": []

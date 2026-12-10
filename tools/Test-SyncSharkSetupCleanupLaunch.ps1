@@ -16,8 +16,8 @@ if ($OwnershipCheck) {
         $archive = Join-Path $case 'payload.zip'; [IO.File]::WriteAllText($archive,'fixture')
         $exe = Join-Path $case 'setup.exe'; $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
         $native = switch ((Get-CimInstance Win32_Processor | Select-Object -First 1).Architecture) { 9 { 'x64' }; 12 { 'arm64' }; default { throw 'Unsupported fixture processor.' } }
-        $resources = @("/resource:$archive,payload-$native.zip", "/resource:$probe,setup.ps1")
-        foreach ($name in 'HostPipeAdmission.cs','SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml') { $resources += ("/resource:" + (Join-Path $installer $name) + ',' + $name) }
+        $resources = @("/resource:$archive,payload-$native.zip", "/resource:$probe,setup.ps1", "/resource:$(Join-Path $installer '../core/SyncShark.Host/HostPipeAdmission.cs'),HostPipeAdmission.cs")
+        foreach ($name in 'SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml') { $resources += ("/resource:" + (Join-Path $installer $name) + ',' + $name) }
         & $compiler /nologo /target:exe /reference:System.Xml.dll ("/out:" + $exe) @resources (Join-Path $installer 'SyncSharkSetup.cs') (Join-Path $installer 'SetupMessages.cs') (Join-Path $installer 'SetupFileSystem.cs')
         if ($LASTEXITCODE -ne 0) { throw 'Fixture shell compilation failed.' }
         $saved = $env:SETUP_FIXTURE_RECORD

@@ -8,12 +8,13 @@ if ($RequireNonAdmin) {
     if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'The required unelevated fixture is running as administrator.' }
 }
 . (Join-Path $PSScriptRoot 'Import-SyncSharkSetupFixture.ps1')
-$script = [IO.File]::ReadAllText((Join-Path $repository 'Installer/setup.ps1'))
+$script = [IO.File]::ReadAllText((Join-Path $repository 'Installer/setup.ps1')).Replace('../core/SyncShark.Host/HostPipeAdmission.cs', 'HostPipeAdmission.cs')
 # Only fixture copies are instrumented; no runtime failure hook ships in setup.
 function Invoke-SetupVariant([string]$Source, [string]$Case, [string]$Archive, [string]$Install,
     [string]$NativeSource, [string]$Action = 'Invoke-SetupInstall $Archive $Install') {
     [IO.Directory]::CreateDirectory($Case) | Out-Null
-    foreach ($resource in @('HostPipeAdmission.cs','SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml')) {
+    Copy-Item -LiteralPath (Join-Path $repository 'core/SyncShark.Host/HostPipeAdmission.cs') -Destination $Case
+    foreach ($resource in @('SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml')) {
         Copy-Item -LiteralPath (Join-Path $repository ('Installer/' + $resource)) -Destination $Case
     }
     if ($NativeSource) { [IO.File]::WriteAllText((Join-Path $Case 'SetupFileSystem.cs'), $NativeSource) }

@@ -29,7 +29,9 @@ foreach ($mutant in $mutants) {
     $tools = Join-Path $case 'tools'
     [IO.Directory]::CreateDirectory($installer) | Out-Null
     [IO.Directory]::CreateDirectory($tools) | Out-Null
-    foreach ($name in @('setup.ps1','HostPipeAdmission.cs','SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml','setup.manifest','SyncSharkSetup.cs')) {
+    $hostSources = [IO.Directory]::CreateDirectory((Join-Path $case 'core/SyncShark.Host'))
+    Copy-Item -LiteralPath (Join-Path $repository 'core/SyncShark.Host/HostPipeAdmission.cs') -Destination $hostSources.FullName
+    foreach ($name in @('setup.ps1','SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml','setup.manifest','SyncSharkSetup.cs')) {
         Copy-Item -LiteralPath (Join-Path $repository ('Installer/' + $name)) -Destination $installer
     }
     $fixture = Join-Path $tools 'Test-SyncSharkSetup.ps1'

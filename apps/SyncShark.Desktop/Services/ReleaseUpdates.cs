@@ -14,8 +14,6 @@ using SyncShark.Core.Contracts;
 
 namespace Massdex.SyncShark.Desktop.Services;
 
-internal sealed record ReleaseUpdate(Version Version, string Notes, string Setup, long Bytes, long SumsBytes);
-
 /// <summary>Manual stable release discovery and verified detached setup launch.</summary>
 internal sealed class ReleaseUpdates(HttpClient http)
 {
@@ -51,7 +49,8 @@ internal sealed class ReleaseUpdates(HttpClient http)
         }
         var sumsBytes = Size(Sums);
         // Two ASCII lines: a SHA-256 hex digest, two spaces, the native setup name and at most CRLF.
-        var maxSumsBytes = 2 * (SHA256.HashSizeInBytes * 2 + 2 + 2) + SetupName(version,Architecture.X64).Length + SetupName(version,Architecture.Arm64).Length;
+        int LineLength(Architecture arch) => SHA256.HashSizeInBytes * 2 + "  ".Length + SetupName(version,arch).Length + "\r\n".Length;
+        var maxSumsBytes = LineLength(Architecture.X64) + LineLength(Architecture.Arm64);
         if (sumsBytes > maxSumsBytes) throw Invalid();
         var notes = root.GetProperty("body").GetString();
         return new(version,!string.IsNullOrWhiteSpace(notes) ? notes : throw Invalid(),name,Size(name),sumsBytes);
@@ -104,7 +103,7 @@ internal sealed class ReleaseUpdates(HttpClient http)
     }
     internal static async Task CopyAssetAsync(Stream input, Stream output, long bytes, CancellationToken ct)
     {
-        var buffer = ArrayPool<byte>.Shared.Rent(81920); // Stream.CopyTo default buffer size.
+        var buffer = ArrayPool<byte>.Shared.Rent(EngineSettings.StreamCopyBufferBytes);
         try {
             int read;
             while ((read = await input.ReadAsync(buffer,ct).ConfigureAwait(false)) != 0) {

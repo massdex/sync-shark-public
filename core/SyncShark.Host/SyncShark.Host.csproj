@@ -24,7 +24,6 @@
     <EmbeddedResource Include="Presentation/desktop-strings.json" LogicalName="SyncShark.DesktopStrings.json" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
-    <Compile Include="../../Installer/HostPipeAdmission.cs" />
     <EmbeddedResource Include="../../ExplorerMenu/contract.json" LogicalName="ExplorerMenu.contract.json" />
     <EmbeddedResource Include="../../tools/SyncShark.SignerIdentity.json" LogicalName="SyncShark.SignerIdentity.json" />
   </ItemGroup>
@@ -32,6 +31,6 @@
     <Compile Include="../SyncShark.Cli/Shared/**/*.cs" LinkBase="Shared" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
-    <Compile Remove="HostServer.cs;Program.cs;ExplorerIntegration.cs;../SyncShark.Cli/Shared/PeerIdentity.cs;../SyncShark.Cli/Shared/PipeName.cs" />
+    <Compile Remove="HostPipeAdmission.cs;HostServer.cs;Program.cs;ExplorerIntegration.cs;../SyncShark.Cli/Shared/PeerIdentity.cs;../SyncShark.Cli/Shared/PipeName.cs" />
   </ItemGroup>
 </Project>
