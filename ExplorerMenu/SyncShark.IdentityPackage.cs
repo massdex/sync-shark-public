@@ -12,6 +12,7 @@ public static class SyncSharkIdentityPackage
 {
     /// <summary>File name of the packaged activation target the Explorer command starts.</summary>
     public const string LauncherName = "ExplorerTarget.exe";
+    public const string ManifestTemplateName = "AppxManifest.template.xml";
     [StructLayout(LayoutKind.Sequential)] private struct Settings { public int ForceZip32; public IntPtr HashMethod; }
     [ComImport, Guid("beb94909-e451-438b-b5a7-d79e767b75d8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface Factory
@@ -131,9 +132,9 @@ public static class SyncSharkIdentityPackage
     }
     private static string Manifest(string version, string packageSubject, string appName, string contract, Dictionary<string, string> facts, Func<string, object[], string> text, string architecture)
     {
-        if (architecture != "x64" && architecture != "arm64") throw new ArgumentException("explorer.package.architecture");
+        if (architecture != "x64" && architecture != "arm64") throw new ArgumentException(text("explorer.package.architecture", new object[0]));
         string title = System.Security.SecurityElement.Escape(appName);
-        string template = File.ReadAllText(Path.Combine(Path.GetDirectoryName(contract), "AppxManifest.template.xml"));
+        string template = File.ReadAllText(Path.Combine(Path.GetDirectoryName(contract), ManifestTemplateName));
         return string.Format(System.Globalization.CultureInfo.InvariantCulture, template,
             facts["PackageName"], System.Security.SecurityElement.Escape(packageSubject), version, architecture, title,
             facts["AppId"], LauncherName, System.Security.SecurityElement.Escape(text("explorer.package.description", new object[] { appName })),
