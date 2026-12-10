@@ -93,7 +93,8 @@ public sealed class SharedEditorTests
         var draft = new FolderDraft();
         draft.Stage("Parent", FolderStateChange.DropboxOnly);
         draft.Stage("Parent/Child", FolderStateChange.Synced);
-        var snapshot = new Dictionary<string, string>(draft.Staged);
+        // Child first: replaying this order through Stage would let the one-side parent drop the child's exception.
+        var snapshot = draft.Staged.OrderByDescending(p => p.Key.Length).ToDictionary(p => p.Key, p => p.Value);
         draft.Clear(); draft.Stage("Other", FolderStateChange.NotSynced);
         draft.RestoreStaged(snapshot);
         Assert.Equal(snapshot.OrderBy(p => p.Key), draft.Staged.OrderBy(p => p.Key));
