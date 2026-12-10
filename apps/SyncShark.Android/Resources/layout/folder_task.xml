@@ -1,0 +1,22 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:paddingHorizontal="@dimen/shell_gutter">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+    <HorizontalScrollView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:scrollbars="none">
+      <LinearLayout android:id="@+id/folder_crumbs" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
+    </HorizontalScrollView>
+    <ImageButton android:id="@+id/folder_search" style="@style/ShellIconAction" android:src="@drawable/ic_folder_search" android:contentDescription="@string/picker_search" android:tooltipText="@string/picker_search"/>
+    <ImageButton android:id="@+id/folder_new" style="@style/ShellIconAction" android:src="@drawable/ic_plus" android:contentDescription="@string/picker_new" android:tooltipText="@string/picker_new"/>
+  </LinearLayout>
+  <com.google.android.material.button.MaterialButton android:id="@+id/folder_system" style="@style/Widget.Material3.Button.TextButton" android:visibility="gone" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/picker_system"/>
+  <com.google.android.material.textfield.TextInputLayout android:id="@+id/folder_search_box" android:hint="@string/picker_search" android:visibility="gone" style="@style/Widget.Material3.TextInputLayout.OutlinedBox" android:layout_width="match_parent" android:layout_height="wrap_content">
+    <com.google.android.material.textfield.TextInputEditText android:id="@+id/folder_query" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:imeOptions="actionSearch"/>
+  </com.google.android.material.textfield.TextInputLayout>
+  <ProgressBar android:id="@+id/folder_progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="wrap_content" android:indeterminate="true"/>
+  <TextView android:id="@+id/folder_message" android:layout_width="match_parent" android:layout_height="wrap_content" android:accessibilityLiveRegion="polite"/>
+  <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+    <LinearLayout android:id="@+id/folder_children" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
+  </ScrollView>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="end|center_vertical">
+    <com.google.android.material.button.MaterialButton style="@style/Widget.Material3.Button.TextButton" android:id="@+id/folder_cancel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/cancel"/>
+    <com.google.android.material.button.MaterialButton android:id="@+id/folder_select" android:layout_width="wrap_content" android:layout_height="wrap_content" android:enabled="false"/>
+  </LinearLayout>
+</LinearLayout>
