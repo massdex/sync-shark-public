@@ -146,8 +146,8 @@ internal static class HostContractChecks
         await using (var fresh = new Fixture()) {
             await fresh.Start();
             var api = new HostApi(fresh.Host,fresh.Commands);
-            Task<ApiResult> Call(string method,object input,string? instance = null) => api.Call(ApiWire.Frame(PipeFrame.Call,
-                new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input),instance)),default);
+            Task<ApiResult> Call(string method,object input,string? instance = null,Func<object?,Task>? progress = null) => api.Call(ApiWire.Frame(PipeFrame.Call,
+                new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input),instance)),default,progress);
             var hello = (HostInfo)(await Call("host.get",new {})).Value!;
             Check.Require(hello.State == "ready" && hello.Methods.Contains("run.lines"),"Missing authenticated discovery facts");
             var ended = await fresh.Host.Watch(new(hello.Generation,"pair","old-log",0),default);
@@ -183,12 +183,23 @@ internal static class HostContractChecks
             Check.Require((await Call("pair.setExclusion",new {id,rows=new[]{new{path="Folder",state="both"}}},hello.Instance)).Status == "ok" && fresh.Host.Store!.Pairs.Find(id)!.Rules.Exclusions.Count == 1,"Typed exclusion missing");
             Check.Require((await Call("item.list",new {pair=id,view="notices"},hello.Instance)).Value is Page<ItemInfo> { Items.Count:0, Next:null },"Empty notice page changed meaning");
             Check.Require((await Call("item.deleteRefusedVersion",new {pair=id,path="missing",version="old"},hello.Instance)).Status == "stale","Missing refusal was accepted");
-            Check.Require((await Call("pair.repair",new {id},hello.Instance)).Status == "refused","Inactive repair reported completion");
+            Check.Require((await Call("pair.repair",new {id},hello.Instance)).Status == "refused","Paused repair reported completion");
             Check.Require((await Call("run.list",new {pair=id},hello.Instance)).Value is Page<RunInfo> { Items.Count:1 },"Pausing lost the first run history");
             Check.Require((await Call("run.lines",new {pair=id,log=ResourceNames.NewId()},hello.Instance)).Status == "missing","Missing log was treated as readable");
             await fresh.Call(2, "repair", "--pair", "unknown"); await fresh.Call(2, "repair", "--pair", pair.Id);
             await fresh.Call(0, "pause", "--pair", pair.Id);
             Check.Require((await fresh.Call(2, "repair", "--pair", pair.Id)).Contains(Text.Get(TextKey.PairNotSyncing, (TextArg.Pair, pair.Id))), "Paused pair repair not refused");
+            Check.Require(fresh.Host.CurrentLog(id) == null, "Repair launched a paused pair");
+            await fresh.Call(0, "resume", "--pair", id);
+            await fresh.Host.DetachAccount([pair],pair.ConnectionId);
+            Check.Require(fresh.Host.CurrentLog(id) == null, "Fixture runner did not stop");
+            bool requested = false;
+            var repaired = await Call("pair.repair",new {id},hello.Instance,e => {
+                requested |= e is RunEvent { FullRepair: true, Detail: LogLine.Requested, Outcome: LogLine.InProgressOutcome };
+                return Task.CompletedTask;
+            });
+            Check.Require(requested && repaired is { Status: ApiResult.Ok, Value: RunEvent { FullRepair: true, SuccessfulRepairEnd: true } } && fresh.Host.CurrentLog(id) != null,
+                "Repair did not restart the stopped pair and return its completed full scan");
             await fresh.Call(0, "pairs", "remove", "--pair", pair.Id, "--choice", "download");
             Check.Require(Directory.Exists(pair.LocalRoot) && (await fresh.Host.Store!.Pairs.ListAsync(default)).Count == 0, "Removal affected user files or retained the pair");
             await fresh.Call(0, "host", "stop"); Check.Require(fresh.Stopping, "Stop did not cancel intake");

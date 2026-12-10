@@ -49,15 +49,15 @@ public sealed class Repair
         finally
         {
             if(slot!=null) lock(slot) slot.RepairFolder=null;
-            scan.LogEnd(log,range,dirtied,local,remote,merge);
+            scan.LogEnd(log,range,dirtied,local,listRemote ? remote : null,merge);
         }
     }
 
-    private void LogEnd(ILog log,string range,int dirtied,bool local,bool remote,Stopwatch merge) {
+    private void LogEnd(ILog log,string range,int dirtied,bool local,bool? remote,Stopwatch merge) {
         log.Line(LogLine.Of("Stage", nameof(TextKey.StageRepair), range, Text.Get(TextKey.RepairStageDetail,
                 (TextArg.Count, dirtied.ToString(InvariantCulture)),
                 (TextArg.Local, (local ? 1 : 0).ToString(InvariantCulture)),
-                (TextArg.Dropbox, (remote ? 1 : 0).ToString(InvariantCulture)),
+                (TextArg.Dropbox, remote switch { true => "1", false => "0", null => "skipped" }),
                 (TextArg.Started, walk.ElapsedMilliseconds.ToString(InvariantCulture)),
                 (TextArg.SourceCount, localRows.ToString(InvariantCulture)),
                 (TextArg.Finished, list.ElapsedMilliseconds.ToString(InvariantCulture)),

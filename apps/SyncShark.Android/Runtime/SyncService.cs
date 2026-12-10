@@ -13,10 +13,17 @@ namespace SyncShark.Android.Runtime;
 [Service(Name = "io.massdex.syncshark.SyncService", Exported = false)]
 public sealed class SyncService : Service
 {
-    private const string Channel = "background-sync";
+    internal const string Channel = "background-sync";
     // Android requires a nonzero notification ID; this service owns exactly one notification.
     private const int NotificationId = 1;
     private NetworkPolicy network;
+    internal static bool NotificationsAllowed(Context context)
+    {
+        var manager=(NotificationManager)context.GetSystemService(NotificationService);
+        return NotificationsAllowed(manager.AreNotificationsEnabled(),manager.GetNotificationChannel(Channel)?.Importance);
+    }
+    internal static bool NotificationsAllowed(bool packageAllowed,NotificationImportance? importance) =>
+        packageAllowed && importance.HasValue && importance!=NotificationImportance.None;
     private static SyncService current;
     private static SyncService hosting;
     private static Runner runner;
@@ -81,9 +88,10 @@ public sealed class SyncService : Service
                     continue;
                 }
                 if (current == null) { endpoint.TrySetResult(null); return; }
-                bool held = !NetworkPolicy.CanSync(current);
-                await runner.SetRunnersHeldAsync(held, CancellationToken.None);
-                if (hosting == current && held == !NetworkPolicy.CanSync(current)) return;
+                var policy = NetworkPolicy.Evaluate(current);
+                bool held = policy != NetworkPolicy.Decision.Allowed;
+                await runner.SetRunnersHeldAsync(held, CancellationToken.None, reason: policy == NetworkPolicy.Decision.WaitingForWifi ? current.GetString(Resource.String.waiting_for_wifi) : null);
+                if (hosting == current && policy == NetworkPolicy.Evaluate(current)) return;
             }
         } finally { reconciling = false; }
     }
@@ -97,7 +105,8 @@ public sealed class SyncService : Service
             var session = await Task.Run(() => CreateHost(service.StopSelf, token));
             runner = session.Host;
             token.ThrowIfCancellationRequested();
-            await runner.SetRunnersHeldAsync(!NetworkPolicy.CanSync(service), token);
+            var policy = NetworkPolicy.Evaluate(service);
+            await runner.SetRunnersHeldAsync(policy != NetworkPolicy.Decision.Allowed, token, reason: policy == NetworkPolicy.Decision.WaitingForWifi ? service.GetString(Resource.String.waiting_for_wifi) : null);
             await Task.Run(() => runner.StartAsync(token));
             token.ThrowIfCancellationRequested();
             endpoint.SetResult(session.Api);

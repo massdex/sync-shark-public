@@ -80,11 +80,11 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
         WithView(new PairsView { DataContext = vm }, view =>
         {
             vm.Pause.Execute(null); vm.Sync.Execute(null);
-            AssertVisibleReply(view, vm.Output, "Repair is blocked");
+            AssertVisibleReply(view, vm.ErrorMessage, "Repair is blocked");
             vm.Draft = "invalid rule"; vm.Save.Execute(null);
-            AssertVisibleReply(view, vm.Output, "must use kind:value");
+            AssertVisibleReply(view, vm.ErrorMessage, "must use kind:value");
             vm.SetIncluded(vm.Selected!.Definition,"local","../outside",false).GetAwaiter().GetResult();
-            AssertVisibleReply(view, vm.Output, "contained relative");
+            AssertVisibleReply(view, vm.ErrorMessage, "contained relative");
         });
     });
 
@@ -191,11 +191,11 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
         finally { window.Close(); }
     }
 
-    private static void AssertVisibleReply(FrameworkElement view, string reply, string reason)
+    private static void AssertVisibleReply(FrameworkElement view, string? reply, string reason)
     {
         Assert.Contains(reason, reply);
         view.UpdateLayout();
-        var line = Assert.IsType<TextBlock>(view.FindName("CommandFeedback"));
+        var line = Assert.IsType<TextBlock>(view.FindName("PageError"));
         Assert.True(line.IsVisible && line.ActualHeight > 0 && line.ActualWidth > 0);
         Assert.Equal(reply, line.Text);
     }

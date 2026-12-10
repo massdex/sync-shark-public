@@ -1,3 +1,4 @@
+using SyncShark.Core.Act;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using SyncShark.Core.Loop;
@@ -14,6 +15,43 @@ public sealed partial class Host
     internal long Generation { get { lock(changes) return generation; } }
     internal void Changed(bool state = true) {
         lock(changes) { if (state) generation++; wake?.TrySetResult(); wake = null; }
+    }
+    private async Task LaunchNow(PairDef pair,CancellationToken ct,bool repair=false,bool requested=false,Action<RunLog,PairLoop>? onRunner=null)
+    {
+        if (stopped) return;
+        if (members.TryGetValue(pair.Id, out var previous) && !previous.Running.IsCompleted) {
+            onRunner?.Invoke(previous.Log,previous.Loop);
+            return;
+        }
+        await Sweep(pair, ct);
+        RefreshIcon(pair); // Registered pairs stay visible in Explorer while paused.
+        if (pair.Rules.Paused) return;
+        if (previous != null) {
+            members.TryRemove(pair.Id,out _); previous.Log.Dispose(); previous.Stop.Dispose();
+        }
+        var run = ResourceNames.NewId();
+        var path = files.Resolve(logs, pair.Id, run) ?? throw new InvalidDataException(pair.Id);
+        var log = new RunLog(files, path, Settings.LogBufferCharacters,run,Changed);
+        var stop = new CancellationTokenSource();
+        var loop = Entry(pair, log);
+        if (repair) loop.RequestRepair();
+        log.StartSession(requested);
+        onRunner?.Invoke(log,loop);
+        var running = Task.Run(async () => { DiagnosticLog.PairLog.Value = log; try { await loop.RunAsync(stop.Token); } finally { log.FinishSession(); } });
+        members[pair.Id] = new(log,stop,loop,running);
+        Changed();
+        _ = running.ContinueWith(task => { log.End(); lastRepairs.TryRemove(pair.Id,out _); Changed(); },CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+    }
+    private async Task Cancel(string id, string reason = RunHistory.Completed)
+    {
+        if (!members.TryRemove(id, out var member)) return;
+        member.Log.StopReason = reason;
+        try { await member.Stop.CancelAsync(); await member.Running; }
+        catch (OperationCanceledException) when (member.Stop.IsCancellationRequested) { }
+        finally {
+            lastRepairs.TryRemove(id,out _);
+            member.Log.Dispose(); member.Stop.Dispose();
+        }
     }
     private void ActionStage(string id, TextKey key, string? priorRun = null)
     {
@@ -38,10 +76,6 @@ public sealed partial class Host
     }
     private Member Active(PairDef pair) => members.TryGetValue(pair.Id,out var member) && !member.Running.IsCompleted ? member :
         throw new InvalidDataException(pair.LastError ?? Text.Get(TextKey.PairNotSyncing,(TextArg.Pair,pair.Id)));
-    internal Task<RunEvent?> Follow(PairDef pair,bool showFiles,Func<RunEvent?,Task> progress,CancellationToken ct) {
-        var member = Active(pair);
-        return new LiveOutput().FollowAsync(member.Log,() => member.Loop.RequestRepair(),showFiles,progress,Settings,member.Log.Ended,ct);
-    }
     internal RunLog? CurrentLog(string id) => members.TryGetValue(id,out var m) && !m.Running.IsCompleted ? m.Log : null;
     internal async Task<Wake> Watch(Watch input,CancellationToken ct) {
         if (input.Generation < 0 || (input.Pair == null) != (input.Log == null) || input.Pair == null && input.Position != null || input.Position < 0) throw new ArgumentException(nameof(input));

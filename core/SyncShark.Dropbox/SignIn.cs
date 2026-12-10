@@ -169,8 +169,9 @@ public sealed class SignIn
             var space = await scope.CallJsonAsync(DropboxProtocol.GetSpaceUsage, "null", DropboxAccount.Space, ct);
             return (account.DisplayName, account.AccountType, space.Used, space.Total);
         }
-        catch (Exception e) when (!ct.IsCancellationRequested && e is (HttpRequestException or IOException or InvalidDataException or OperationCanceledException or System.Text.Json.JsonException))
+        catch (Exception e) when (!ct.IsCancellationRequested && e is not OutOfMemoryException)
         {
+            log.Line(e.GetType().Name);
             return (account.DisplayName, account.AccountType, null, null);
         }
     }
@@ -201,7 +202,8 @@ public sealed class SignIn
         var account = await DropboxAccount.ReadAsync(send, token.AccessToken, ct);
         // The predecessor rejected a token response naming a different account before trusting the account read.
         if (token.AccountId is not null && !string.Equals(token.AccountId, account.AccountId, StringComparison.Ordinal))
-            throw new InvalidDataException(Text.Get(TextKey.RootDropboxIdentityInvalid));
+            throw new InvalidDataException(Text.Get(TextKey.RootDropboxIdentityInvalid),
+                string.IsNullOrWhiteSpace(token.AccountId) ? null : new DropboxIdentityRejectedException(TextKey.RootDropboxIdentityInvalid));
         return (account.AccountId, account.RootNamespaceId, account.HomeNamespaceId, token.AccessToken, token.ExpiresUtc, account.DisplayName, account.AccountType);
     }
 
@@ -269,7 +271,7 @@ public sealed class SignIn
             {
                 var account = await OpenVerifiedAsync(send, connectionId, refresh, ct);
                 if (Connections.CreateConnectionId(account.AccountId) == connectionId) return account;
-                if (!fromLegacy) throw new InvalidOperationException(Text.Get(TextKey.RootDropboxScopeChanged));
+                if (!fromLegacy) throw new DropboxIdentityRejectedException(TextKey.RootDropboxScopeChanged);
             }
             catch (DropboxCredentialUnavailableException) { /* Revoked access also needs sign-in. */ }
         }

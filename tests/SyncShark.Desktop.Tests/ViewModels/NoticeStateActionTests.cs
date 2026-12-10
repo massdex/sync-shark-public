@@ -23,7 +23,7 @@ public class NoticeStateActionTests
         Assert.Equal("Exclude 1 items",request.ConfirmText); Assert.Contains("Changed since the preview",request.Message);
         var confirm = Assert.Single(host.Saves,s => !s.Preview);
         Assert.Equal([("a/1","both",InUse,"stopSync")],confirm.Rows.Select(r => (r.Path,r.State,r.Notice,r.Outcome)));
-        Assert.Equal("Done: 1 items.",vm.Output);
+        Assert.Null(vm.ErrorMessage);
 
         // A refusal on this PC is shown and never confirmed.
         host.Saves.Clear(); dialogs.Confirmations.Clear();
@@ -47,7 +47,7 @@ public class NoticeStateActionTests
         {
             host.Preview = preview; host.Saves.Clear();
             await vm.Exclude.ExecuteAsync(vm.Choices);
-            Assert.Equal("Too many items for one step. Select fewer.",vm.Output);
+            Assert.Equal("Too many items for one step. Select fewer.",vm.ErrorMessage);
             Assert.DoesNotContain(host.Saves,s => !s.Preview); Assert.Empty(dialogs.Confirmations);
         }
     }
@@ -81,7 +81,7 @@ public class NoticeStateActionTests
             ? Reply(new NoticeActionResult(new Dictionary<string,long> { ["changed"] = 1 },"changed")) : Done(written = true, input);
         dialogs.EditFolders = _ => cleared = true;
         await vm.Exclude.ExecuteAsync(new NoticeTarget("p","Pair A",new("a/1",InUse,"In use.",Actions:["retry","exclude","ignore"]),false));
-        Assert.False(written); Assert.Contains("Changed since the preview",vm.Output);
+        Assert.False(written); Assert.Contains("Changed since the preview",vm.ErrorMessage);
         Assert.All(host.Saves,s => Assert.Equal(InUse,Assert.Single(s.Rows).Notice));
 
         // Row Keep not synced is previewed first; cancelling its box sends no Confirm.

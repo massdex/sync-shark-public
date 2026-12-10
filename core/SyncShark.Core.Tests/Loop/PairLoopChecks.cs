@@ -364,6 +364,7 @@ internal static class PairLoopChecks
     {
         private readonly List<(ulong At, string Path, string Full)> kept = [];
         private ulong at; internal int Walks;
+        internal Action? LoseObservation { get; private set; }
         public bool WalksEveryStart => true;
         public JournalPosition Head() { lock (kept) return new(0, at); }
         internal void Saw(string path, string full) { lock (kept) kept.Add((++at, path, full)); }
@@ -374,6 +375,7 @@ internal static class PairLoopChecks
             List<LocalSeen> seen; ulong recorded;
             lock (kept) { seen = kept.Where(k => k.At > start.NextUsn).Select(k => new LocalSeen(k.Path, LocalStat.Read(k.Full))).ToList(); recorded = at; }
             await store.ApplyLocalAsync(pair.Id, seen, new(start.JournalId, recorded), ct);
+            LoseObservation = repair;
             if (seen.Count != 0) changed();
             return () => false;
         }
@@ -412,7 +414,7 @@ internal static class PairLoopChecks
         }
         await using var observer = volume = new JournalFree(new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log), db.Observed, Save);
         var reader = new Reader(cloud);
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), () => (reader, cloud), SettingsParser.Load(), log, clock);
+        var loop = new PairLoop(pair, db, volume, new LocalWrites(), () => { lock (volume) return (reader, cloud); }, SettingsParser.Load(), log, clock);
         loop.RequestRepair(PathNames.Key("dir/a")); loop.RequestRepair(PathNames.Key("dir/b")); // Two item Retries queued before a start whose walk fails.
         bool Uploaded(string name) => cloud.Snapshot(pair.RemoteRoot).Entries.Any(e => e.Path.EndsWith("/" + name, StringComparison.Ordinal));
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var running = loop.RunAsync(stop.Token);
@@ -446,6 +448,12 @@ internal static class PairLoopChecks
             await Settle(walks);
             Check.Require(Uploaded("late"), "A save made after a Sync again walk passed its folder was missed");
             Check.Require(Uploaded("sibling"), "Sync again dropped a change outside its folder that observation had seen but not yet recorded");
+            lock (volume) // Hold the next session at provider lookup until the lost attachment is sampled.
+            {
+                Check.Require(!running.IsCompleted && loop.Status.ObservationAttached, "A live attached watcher was not reported");
+                volume.LoseObservation!();
+                Check.Require(!running.IsCompleted && !loop.Status.ObservationAttached, "A live runner reported its cancelled watcher as attached");
+            }
         }
         finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
         Check.Require(Uploaded("local") && File.ReadAllBytes(Path.Combine(root, "remote")).SequenceEqual(new byte[] { 2 }), "Start without a journal did not walk and settle both sides");

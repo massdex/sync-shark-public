@@ -1,5 +1,6 @@
 {
   "FinPath": "M12 77C29 66 35 44 46 27C56 12 68 7 86 8C72 25 70 49 84 72C61 60 38 68 12 77Z",
+  "WavePath": "M13 85C39 73 63 76 88 85C62 83 42 91 13 91Z",
   "OnlineOnlyMarked": "Marked.",
   "OnlineOnlyRemoveChoices": "Choose cancel to keep this pair, download to keep local copies before removal, or now to remove without downloading.",
   "OnlineOnlyForeignRoot": "Another provider manages {Path}.",

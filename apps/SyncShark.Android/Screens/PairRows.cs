@@ -33,26 +33,34 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
     private sealed class Row : Java.Lang.Object
     {
         private readonly Main ui;
-        private readonly View edit;
-        private readonly TextView name, glyph, status;
-        private readonly Google.Android.Material.Button.MaterialButton sync, pause;
+        private readonly View menu;
+        private readonly TextView name, glyph, status, roots;
         private readonly ImageView fin;
         private PairInfo pair;
 
         internal Row(Main ui, View view)
         {
             this.ui = ui;
-            edit = view.FindViewById(Resource.Id.edit_pair);
+            menu = view.FindViewById(Resource.Id.pair_menu);
             name = view.FindViewById<TextView>(Resource.Id.pair_name_text);
             glyph = view.FindViewById<TextView>(Resource.Id.pair_glyph);
             status = view.FindViewById<TextView>(Resource.Id.pair_state);
+            roots = view.FindViewById<TextView>(Resource.Id.pair_roots);
             fin = view.FindViewById<ImageView>(Resource.Id.pair_fin);
-            sync = view.FindViewById<Google.Android.Material.Button.MaterialButton>(Resource.Id.sync_pair);
-            pause = view.FindViewById<Google.Android.Material.Button.MaterialButton>(Resource.Id.pause_pair);
-            edit.Click += (_, _) => PairActivity.Open(ui, pair.Definition.Id);
-            edit.LongClick += (_,e)=>{e.Handled=true; HistoryMenu.Show(edit,()=>ui.PairHistory(pair.Definition.Id));};
-            sync.Click += (_, _) => ui.Command(pair, true);
-            pause.Click += (_, _) => ui.Command(pair, false);
+            menu.Click += (_,_)=>OpenMenu();
+        }
+        private void OpenMenu()
+        {
+            var popup=new PopupMenu(ui,menu); var target=pair;
+            foreach(int action in new[]{Resource.String.pair_edit_action,Resource.String.sync_now,
+                target.Definition.Rules.Paused?Resource.String.resume:Resource.String.home_pause,Resource.String.show_history})
+                popup.Menu.Add(0,action,0,action);
+            popup.MenuItemClick+=(_,e)=>{
+                e.Handled=true; int action=e.Item.ItemId;
+                if(action==Resource.String.pair_edit_action) PairActivity.Open(ui,target.Definition.Id);
+                else if(action==Resource.String.show_history) ui.PairHistory(target.Definition.Id);
+                else ui.Command(target,action==Resource.String.sync_now);
+            }; popup.Show();
         }
 
         private void BindMark(TrayState state)
@@ -84,12 +92,8 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
             var words = card?.Headline ?? PairStateMapper.StateText(state, pair);
             status.Text = words;
             BindMark(state);
-            pause.SetText(pair.Definition.Rules.Paused ? Resource.String.resume : Resource.String.pause);
-            pause.SetIconResource(pair.Definition.Rules.Paused ? Resource.Drawable.ic_resume : Resource.Drawable.ic_pause);
-            var format = ui.GetString(Resource.String.pair_action);
-            edit.ContentDescription = string.Format(format, name.Text, words);
-            sync.ContentDescription = string.Format(format, name.Text, sync.Text);
-            pause.ContentDescription = string.Format(format, name.Text, pause.Text);
+            roots.Text=string.Join(System.Environment.NewLine,pair.Definition.LocalRoot,pair.Definition.RemoteRoot);
+            menu.ContentDescription=string.Format(ui.GetString(Resource.String.pair_action),name.Text,ui.GetString(Resource.String.row_options));
         }
     }
 }

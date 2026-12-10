@@ -78,10 +78,11 @@ public sealed class Commands
                 try {
                     var facts = await SignIn.AccountFactsAsync(Api, new Host.DiagnosticLog(), Credentials, a.Key, ct);
                     if (a.Value == null && facts.DisplayName is {} name) RememberName(a.Key, name);
-                    return new AccountInfo(a.Key, a.Value ?? facts.DisplayName, facts.Used, facts.Total, facts.AccountType, DropboxProtocol.ProviderId);
+                    return new AccountInfo(a.Key, a.Value ?? facts.DisplayName, facts.Used, facts.Total, facts.AccountType, DropboxProtocol.ProviderId, Verified: true);
                 } catch (Exception e) when (e is not OutOfMemoryException && !ct.IsCancellationRequested) {
                     new Host.DiagnosticLog().Line(RunLog.FailureTag(e));
-                    return new AccountInfo(a.Key, a.Value, Provider: DropboxProtocol.ProviderId);
+                    return new AccountInfo(a.Key, a.Value, Provider: DropboxProtocol.ProviderId,
+                        Verified: e.GetBaseException() is DropboxCredentialUnavailableException or DropboxIdentityRejectedException ? false : null);
                 }
             }));
             return new(ApiResult.Ok, rows);

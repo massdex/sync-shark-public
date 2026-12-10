@@ -22,6 +22,17 @@ public sealed class TrayStateMapperTests
         Assert.Equal(expected, TrayStateMapper.Map(status with { Pairs = [status.Pairs[0] with { Running = true, Activity = new(kind) }] }, false));
     }
 
+    [Theory]
+    [InlineData(false, TrayState.Waiting, "Waiting for Wi-Fi")]
+    [InlineData(true, TrayState.Paused, "Paused")]
+    public void Stopped_pair_shows_the_policy_reason_unless_paused(bool paused, TrayState expected, string text)
+    {
+        var pair = MakeStatus(HostReachability.Ok, paused, false, SyncState.Watching).Pairs[0] with { HoldReason = "Waiting for Wi-Fi" };
+        var state = PairStateMapper.Map([pair]);
+        Assert.Equal(expected, state);
+        Assert.Equal(text, PairStateMapper.StateText(state, pair));
+    }
+
     [Fact]
     public void Needs_attention_outranks_working()
     {

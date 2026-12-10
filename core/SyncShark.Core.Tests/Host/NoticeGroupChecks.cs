@@ -89,7 +89,7 @@ internal static class NoticeGroupChecks
             (await Call("item.retry", new { pair = a.Id, path = "a/1" })).Status == ApiResult.Ok, "A call without Notice changed meaning");
 
         using var c = db.Connect();
-        foreach (var key in new[] { SqlKey.NoticeReasonPage, SqlKey.NoticeCounts })
+        foreach (var key in new[] { SqlKey.NoticeReasonPage, SqlKey.NoticeCounts, SqlKey.IgnoredNotices })
         {
             using var plan = c.Cmd(key, ("p", a.Id), ("ignored", false), ("reason", "x"), ("after", null), ("search", null));
             plan.CommandText = "EXPLAIN QUERY PLAN " + plan.CommandText;

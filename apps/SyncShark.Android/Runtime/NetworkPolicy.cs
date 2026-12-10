@@ -52,9 +52,12 @@ public sealed class NetworkPolicy : BroadcastReceiver
 
     internal static bool HasInternet(Context context) => InternetNetwork(context) != null;
 
-    internal static bool CanSync(Context context)
+    internal enum Decision { Allowed, WaitingForWifi, Offline }
+    internal static Decision Evaluate(bool wifi,bool cellular,bool mobileAllowed) => wifi ? Decision.Allowed :
+        cellular ? (mobileAllowed ? Decision.Allowed : Decision.WaitingForWifi) : Decision.Offline;
+    internal static Decision Evaluate(Context context)
     {
-        var caps = InternetNetwork(context);
-        return caps != null && (caps.HasTransport(TransportType.Wifi) || (AllowsMobileData(context) && caps.HasTransport(TransportType.Cellular)));
+        var caps=InternetNetwork(context);
+        return Evaluate(caps?.HasTransport(TransportType.Wifi)==true,caps?.HasTransport(TransportType.Cellular)==true,AllowsMobileData(context));
     }
 }

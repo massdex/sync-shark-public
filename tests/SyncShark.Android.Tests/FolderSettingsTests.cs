@@ -51,6 +51,8 @@ internal static class FolderSettingsTests
         var child=PathNames.Child(path,"nested");
         Check.Require(ExclusionTree.Displayed(draft,path,true)==FolderStateChange.NotSynced &&
             ExclusionTree.Displayed(draft,child,false)==FolderStateChange.DropboxOnly,"Appeared or inherited saved outcome missing");
+        draft.Stage(path,FolderStateChange.PcOnly);
+        Check.Require(ExclusionTree.Displayed(draft,child,false)==FolderStateChange.PcOnly,"Child did not show the staged parent outcome");
         draft.Stage(path,FolderStateChange.Synced,true);
         Check.Require(ExclusionTree.Displayed(draft,path,true)==FolderStateChange.Synced && ExclusionTree.Displayed(draft,child,false)==FolderStateChange.Synced,"Staging did not override the stored outcome");
     }

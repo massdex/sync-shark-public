@@ -119,38 +119,6 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
         if (!roots.ContainsKey(pair.Id)) Entry(pair, new DiagnosticLog());
         return roots[pair.Id];
     }
-    private async Task LaunchNow(PairDef pair,CancellationToken ct,bool repair=false,bool requested=false)
-    {
-        if (stopped || members.TryGetValue(pair.Id, out var previous) && !previous.Running.IsCompleted) return;
-        await StageSweep.RecycleAsync(local, pair, ct);
-        RefreshIcon(pair); // Registered pairs stay visible in Explorer while paused.
-        if (pair.Rules.Paused) return;
-        if (previous != null) {
-            members.TryRemove(pair.Id,out _); previous.Log.Dispose(); previous.Stop.Dispose();
-        }
-        var run = ResourceNames.NewId();
-        var path = files.Resolve(logs, pair.Id, run) ?? throw new InvalidDataException(pair.Id);
-        var log = new RunLog(files, path, Settings.LogBufferCharacters,run,Changed);
-        var stop = new CancellationTokenSource();
-        var loop = Entry(pair, log);
-        if (repair) loop.RequestRepair();
-        log.StartSession(requested);
-        var running = Task.Run(async () => { DiagnosticLog.PairLog.Value = log; try { await loop.RunAsync(stop.Token); } finally { log.FinishSession(); } });
-        members[pair.Id] = new(log,stop,loop,running);
-        Changed();
-        _ = running.ContinueWith(task => { log.End(); lastRepairs.TryRemove(pair.Id,out _); Changed(); },CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
-    }
-    private async Task Cancel(string id, string reason = RunHistory.Completed)
-    {
-        if (!members.TryRemove(id, out var member)) return;
-        member.Log.StopReason = reason;
-        try { await member.Stop.CancelAsync(); await member.Running; }
-        catch (OperationCanceledException) when (member.Stop.IsCancellationRequested) { }
-        finally {
-            lastRepairs.TryRemove(id,out _);
-            member.Log.Dispose(); member.Stop.Dispose();
-        }
-    }
     internal static async Task<RootIds> ReadRootsAsync(ILocalFiles files, string path, string remoteRoot, IRemoteReader reader, CancellationToken ct)
     {
         var (volume, file) = files.RootIdentity(path);
@@ -188,7 +156,7 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
         var pair = before.Single(p => p.Id == id);
         if (choice == null && BoundIfAvailable(pair)) return new(SyncShark.Cli.Shared.Api.Removal.NeedsChoice,[OptionKeys.DownloadValue,OptionKeys.NowValue,OptionKeys.CancelValue]);
         await Change(before, pair, true, true, () => Store!.Pairs.RemoveAsync(id, ct), ct, now: choice == OptionKeys.NowValue, requireChoice: choice == null);
-        await StageSweep.RecycleAsync(local, pair, CancellationToken.None);
+        await Sweep(pair, CancellationToken.None);
         CancelResume(id);
         lastRepairs.TryRemove(id, out _);
         return new(choice is null ? "removed" : "forgotten");
@@ -295,4 +263,5 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
                 finally { if (Store != null) await Store.DisposeAsync(); Store = null; } }
         } finally { Gate.Release(); }
     }
+    private Task Sweep(PairDef pair, CancellationToken ct) => StageSweep.RecycleAsync(local, pair, ct); // StageSweep stays in Host.cs (layout rule)
 }

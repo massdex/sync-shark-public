@@ -21,7 +21,7 @@ public sealed class NoticesViewModel : ViewModelBase
     private readonly Func<string, AsyncRelayCommand> copyPath;
     private (string? Id,bool Hidden) scope;
     private bool ignored;
-    private string search = string.Empty, output = string.Empty;
+    private string search = string.Empty;
     // The one page shown: where it starts and where the page after it starts.
     private (string? After,string? Next) page;
     private string? progress;
@@ -56,7 +56,7 @@ public sealed class NoticesViewModel : ViewModelBase
         // The row's Save box with its first-sync choices; its Preview and Confirm carry the notice, so the host admits the row as it does a set.
         AsyncRelayCommand Folder(string word,FolderChangeRow.Option from,FolderChangeRow.Option to) => Bind(async parameter=>{
             if(Target(parameter) is not {} t || await FolderSave.Confirm(host,dialogs,t.PairId,[new(t.Item.Path!,from,to)],t.Item.Code) is not {} reply) return;
-            Output=Result(t.PairName,reply,rename:false); if(reply.IsOk()) Refresh();
+            ErrorMessage=Result(t.PairName,reply,rename:false); if(reply.IsOk()) Refresh();
         },parameter=>RowAllows(parameter,word));
         SyncAgain=Folder(NoticeOffer.SyncAgain,FolderChangeRow.Both,FolderChangeRow.Synced);
         KeepNotSynced=StateAction(NoticeOffer.KeepNotSynced,FolderStateChange.NotSynced,NoticeActionDisplay.KeepNotSynced,ClientKey.NoticeKeepNotSyncedCount,ClientKey.FolderKeepBoth,null);
@@ -90,18 +90,18 @@ public sealed class NoticesViewModel : ViewModelBase
             IProgress<int> shown = new Progress<int>(done => { if (applying) Done = ClientText.Format(ClientKey.NoticeGroupProgress,done,total); });
             applying = true; RaiseActions();
             try {
-                Output = await Task.Run(async () => {
-                    int tried = 0, failures = 0; string? firstFailure = null, last = null;
-                    void Count(string text,bool ok) { tried++; last = text; if (!ok) { failures++; firstFailure ??= text; } shown.Report(tried); }
+                ErrorMessage = await Task.Run(async () => {
+                    int tried = 0, failures = 0; string? firstFailure = null;
+                    void Count(string? error) { tried++; if (error != null) { failures++; firstFailure ??= error; } shown.Report(tried); }
                     foreach (var walk in walks)
                         for (var query = walk; ; ) {
                             var (rows,next,error) = await Read(host,query,whole:false);
-                            if (error != null) { Count(HostOutcomeText.ForPair(owner.Definition.Name,error),false); break; }
-                            foreach (var item in rows) { var result = await send(SetTarget(owner,item,hidden))!; Count(HostOutcomeText.ForPair(owner.Definition.Name,result),result.IsOk()); }
+                            if (error != null) { Count(HostOutcomeText.ForPair(owner.Definition.Name,error)); break; }
+                            foreach (var item in rows) { var result = await send(SetTarget(owner,item,hidden))!; Count(HostOutcomeText.Failure(owner.Definition.Name,result)); }
                             if (next == null) break;
                             query = query with { After = next };
                         }
-                    return failures == 0 ? last ?? string.Empty : ClientText.Format(ClientKey.NoticeGroupFailed,failures,tried,firstFailure);
+                    return failures == 0 ? null : ClientText.Format(ClientKey.NoticeGroupFailed,failures,tried,firstFailure);
                 });
             } finally { applying = false; Done = null; Refresh(); }
             return;
@@ -109,12 +109,12 @@ public sealed class NoticesViewModel : ViewModelBase
         if (Target(parameter) is not {} target || send(target) is not {} pending) return;
         var reply = await pending;
         if (reply.IsOk()) Refresh();
-        Output = HostOutcomeText.ForPair(target.PairName,reply);
+        ErrorMessage = HostOutcomeText.Failure(target.PairName,reply);
     }, parameter => parameter is NoticeChoices ? set && SetAllows(word) : RowAllows(parameter,word));
 
-    // The text of a notice Confirm reply: how many were done, or the first row not done and why.
-    private static string Result(string pairName,ApiResult reply,bool rename) => reply.IsOk() && HostOutcomeText.Data<NoticeActionResult>(reply) is {} result
-        ? NoticePreview.Result(result,rename,Text.DesktopText.Device) : HostOutcomeText.ForPair(pairName,reply);
+    // An accepted Confirm can still report refused rows.
+    private static string? Result(string pairName,ApiResult reply,bool rename) => reply.IsOk() && HostOutcomeText.Data<NoticeActionResult>(reply) is { FirstNotDone: not null } result
+        ? NoticePreview.Result(result,rename,Text.DesktopText.Device) : HostOutcomeText.Failure(pairName,reply);
     // The filtered set's one summary as a target of the shown pair, or one row.
     private (ItemInfo? Set,NoticeTarget? Owner) Targets(object? parameter) => parameter is NoticeChoices { Filter.Scope: [var one] } && pair is {} owner
         ? (one,SetTarget(owner,one,Ignored)) : (null,Target(parameter));
@@ -133,8 +133,8 @@ public sealed class NoticesViewModel : ViewModelBase
         if (!form.Ready) return;
         ApiResult reply;
         try { reply = await Task.Run(() => host.Call(HostMethods.For<ItemRename>(),form.Confirm())); }
-        catch (InvalidDataException) { Output = ClientText.Get(ClientKey.NoticeSelectFewer); return; }
-        Output = Result(owner.PairName,reply,rename:true);
+        catch (InvalidDataException) { ErrorMessage = ClientText.Get(ClientKey.NoticeSelectFewer); return; }
+        ErrorMessage = Result(owner.PairName,reply,rename:true);
         Refresh();
     }, parameter => parameter is NoticeChoices ? OneGroupAllows(word) : RowAllows(parameter,word));
 
@@ -155,15 +155,16 @@ public sealed class NoticesViewModel : ViewModelBase
         async Task<ApiResult?> Send(SetExclusion input) { try { return await Task.Run(() => host.Call(HostMethods.PairSetExclusion,input)); } catch (InvalidDataException) { return null; } } // A request over the frame is refused before sending.
         var reply = await Send(set == null ? new(owner.PairId,[new FolderStateChange(owner.Item.Path!,state,Notice:notice)],true)
             : Choices.Filter.SetPreview(owner.PairId,set,state,HostSearch));
-        if (reply == null || NoticePreview.TooLarge(reply,reply.IsOk() ? HostOutcomeText.Data<Page<FolderStateOutcome>>(reply) : null)) { Output = fewer; return; }
-        if (!reply.IsOk() || HostOutcomeText.Data<Page<FolderStateOutcome>>(reply) is not {} preview) { Output = HostOutcomeText.ForPair(owner.PairName,reply); return; }
+        if (reply == null || NoticePreview.TooLarge(reply,reply.IsOk() ? HostOutcomeText.Data<Page<FolderStateOutcome>>(reply) : null)) { ErrorMessage = fewer; return; }
+        if (!reply.IsOk()) { ErrorMessage = HostOutcomeText.ForPair(owner.PairName,reply); return; }
+        if (HostOutcomeText.Data<Page<FolderStateOutcome>>(reply) is not {} preview) { ErrorMessage = ClientText.Get(ClientKey.NoticeUnreadable); return; }
         var lines = NoticePreview.Lines(preview.Items,resultKey.ToString(),Text.DesktopText.Device);
         var admitted = NoticePreview.Admitted(preview.Items,Text.DesktopText.Device);
-        if (admitted.Length == 0) { Output = lines; return; }
+        if (admitted.Length == 0) { ErrorMessage = lines; return; }
         if (!dialogs.Confirm(new(shown.Label,lines,ClientText.Format(confirmKey,admitted.Length),ClientText.Get(ClientKey.CancelSafe),false))) return;
         reply = await Send(FolderChangeBatch.Batch(owner.PairId,admitted.Select(o => (o.Path,state,(string?)null,(string?)null)),notice,FolderChangeBatch.Outcomes(admitted)));
-        if (reply == null) { Output = fewer; return; }
-        Output = Result(owner.PairName,reply,rename:false);
+        if (reply == null) { ErrorMessage = fewer; return; }
+        ErrorMessage = Result(owner.PairName,reply,rename:false);
         Refresh();
     }, parameter => parameter is NoticeChoices ? OneGroupAllows(word) : row?.CanExecute(parameter) ?? RowAllows(parameter,word));
 
@@ -209,8 +210,6 @@ public sealed class NoticesViewModel : ViewModelBase
         set { detail = value; OnPropertyChanged(nameof(Row)); OnPropertyChanged(); RaiseActions(); }
     }
     private void RaiseActions() { foreach (var command in new[] { Retry, Ignore, Restore, Exclude, SyncAgain, KeepNotSynced, KeepDropboxOnly, Rename, Swap, Delete }) command?.RaiseCanExecuteChanged(); }
-    /// <summary>Last host outcome, including an unknown result.</summary>
-    public string Output { get => output; private set => SetProperty(ref output,value); }
     /// <summary>Retry the item.</summary>
     public AsyncRelayCommand Retry { get; }
     /// <summary>Hide the notice.</summary>

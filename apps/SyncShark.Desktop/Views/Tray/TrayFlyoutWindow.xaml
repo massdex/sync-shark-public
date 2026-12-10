@@ -9,13 +9,13 @@
         </StackPanel></h:PageHeader.AfterFilter><h:PageHeader.AfterAccount>
           <Button Style="{StaticResource IconButton}" Command="{Binding OpenSyncSharkCommand}" ToolTip="{text:Text Key=OpenSyncShark}" AutomationProperties.Name="{text:Text Key=OpenSyncShark}"><g:CommandGlyph IconName="external"/></Button>
 </h:PageHeader.AfterAccount></h:PageHeader>
-        <StackPanel DockPanel.Dock="Top"><TextBlock Text="{Binding NoticeActions.Output}" Visibility="{Binding NoticeActions.Output,Converter={StaticResource StringNotEmptyToVisibility}}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/><TextBlock Text="{Binding NoticeActions.ErrorMessage}" Visibility="{Binding NoticeActions.HasError,Converter={StaticResource BooleanToVisibilityConverter}}" TextWrapping="Wrap"/></StackPanel>
+        <TextBlock DockPanel.Dock="Top" AutomationProperties.LiveSetting="Polite" Text="{Binding NoticeActions.ErrorMessage}" Visibility="{Binding NoticeActions.HasError,Converter={StaticResource BooleanToVisibilityConverter}}" TextWrapping="Wrap"/>
         <ContentControl DockPanel.Dock="Top" Content="{Binding FeedError}" Tag="{Binding RetryFeed}" Style="{StaticResource ReadFailureHost}"/>
-        <StackPanel DockPanel.Dock="Top" Visibility="{Binding IsUpdating,Converter={StaticResource BooleanToVisibilityConverter}}"><TextBlock Text="{Binding StateText}" AutomationProperties.LiveSetting="Polite"/><ProgressBar IsIndeterminate="True" Height="4" AutomationProperties.Name="{Binding StateText}"/></StackPanel>
+        <Grid><ContentControl Template="{StaticResource PageLoading}" Content="{Binding StateText}" AutomationProperties.Name="{Binding StateText}" Visibility="{Binding IsUpdating,Converter={StaticResource BooleanToVisibilityConverter}}"/>
         <Grid Visibility="{Binding IsUpdating,Converter={StaticResource InverseBoolToVisibility}}">
           <ListBox AutomationProperties.HelpText="{text:Text Key=ActivityNoMatch}" Tag="{Binding Reading}" Style="{StaticResource ActivityRows}" VirtualizingPanel.IsVirtualizingWhenGrouping="True" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.PanningMode="VerticalOnly" HorizontalContentAlignment="Stretch" ItemsSource="{Binding Activity}" ItemTemplate="{StaticResource ActivityRow}" Visibility="{Binding ShowingNotices,Converter={StaticResource InverseBoolToVisibility}}"><ListBox.GroupStyle><StaticResource ResourceKey="ActivityDayGroup"/></ListBox.GroupStyle></ListBox>
           <ListBox AutomationProperties.HelpText="{text:Text Key=EmptyNotices}" Tag="{Binding Reading}" Style="{StaticResource ActivityRows}" VirtualizingPanel.IsVirtualizingWhenGrouping="True" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.PanningMode="VerticalOnly" HorizontalContentAlignment="Stretch" ItemsSource="{Binding CurrentNotices}" ItemTemplate="{StaticResource ActivityRow}" Visibility="{Binding ShowingNotices,Converter={StaticResource BooleanToVisibilityConverter}}"/>
-        </Grid>
+        </Grid></Grid>
     </DockPanel>
   </Border>
 </Window>

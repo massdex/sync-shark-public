@@ -16,13 +16,20 @@ internal static class AccountFactsChecks
         var credentials = new CredentialStoreChecks.Vault().Store();
         credentials.Save(id, "fixture-refresh");
         int identities = 0, quotas = 0;
+        string tokenAccount = account, identityAccount = account;
+        HttpStatusCode identityStatus = HttpStatusCode.OK;
+        using var cancel = new CancellationTokenSource();
+        bool cancelIdentity = false, revoked = false;
         string? plan = "basic", usage = """{"used":17,"allocation":{".tag":"individual","allocated":100}}""";
         using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((request, _) => {
             if (request.RequestUri == Routes.Endpoint("oauth2/token"))
-                return DropboxProviderChecks.Json(JsonSerializer.Serialize(new { access_token = "fixture-access", account_id = account }));
+                return revoked ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("""{"error":"invalid_grant"}""") }) :
+                    DropboxProviderChecks.Json(JsonSerializer.Serialize(new { access_token = "fixture-access", account_id = tokenAccount }));
             if (request.RequestUri == Routes.Endpoint(DropboxProtocol.GetCurrentAccount)) {
                 Interlocked.Increment(ref identities);
-                return DropboxProviderChecks.Json(JsonSerializer.Serialize(new { account_id = account,
+                if (cancelIdentity) { cancel.Cancel(); cancel.Token.ThrowIfCancellationRequested(); }
+                if (identityStatus != HttpStatusCode.OK) return Task.FromResult(new HttpResponseMessage(identityStatus));
+                return DropboxProviderChecks.Json(JsonSerializer.Serialize(new { account_id = identityAccount,
                     account_type = plan == null ? null : new Dictionary<string,string> { [".tag"] = plan },
                     root_info = new { root_namespace_id = "root", home_namespace_id = "home" } }));
             }
@@ -34,19 +41,40 @@ internal static class AccountFactsChecks
         var commands = new SyncShark.Host.Commands(root, DropboxProviderChecks.BoundApi(http, TimeProvider.System), credentials);
         commands.Connections.SetConnected(root, ref root, id, true, name);
         Check.Require(identities == 0 && quotas == 0, "Account facts requested before listing");
-        async Task Expect(ulong? used, ulong? total, int lists) {
+        async Task Expect(ulong? used, ulong? total, int identityCalls, int quotaCalls, bool? verified) {
             var rows = (AccountInfo[])(await commands.Accounts(default)).Value!;
-            Check.Require(rows.Single() == new AccountInfo(id, name, used, total, plan, DropboxProtocol.ProviderId), "Incorrect account identity, quota or plan");
-            Check.Require(identities == lists && quotas == lists, "Expected one request per facts route per list");
+            var row = rows.Single();
+            Check.Require(row == new AccountInfo(id, name, used, total, plan, DropboxProtocol.ProviderId, verified), "Incorrect account identity, verification, quota or plan");
+            var json = JsonSerializer.SerializeToElement(row, ApiWire.Json);
+            Check.Require(json.TryGetProperty("verified", out var value) == verified.HasValue &&
+                (!verified.HasValue || value.GetBoolean() == verified), "Incorrect verification on the wire");
+            Check.Require(identities == identityCalls && quotas == quotaCalls, "Unexpected verification or quota requests");
         }
         var missing = (AccountInfo[])(await commands.Accounts(default, "not-connected")).Value!;
         Check.Require(missing.Length == 0 && identities == 0 && quotas == 0, "A card refresh queried a different account");
-        await Expect(17, 100, 1);
+        await Expect(17, 100, 1, 1, true);
         plan = null; usage = """{"used":0,"allocation":{".tag":"individual","allocated":0}}""";
-        await Expect(0, 0, 2);
+        await Expect(0, 0, 2, 2, true);
         plan = "basic"; usage = null;
-        await Expect(null, null, 3);
+        await Expect(null, null, 3, 3, true);
         plan = null; usage = "{}";
-        await Expect(null, null, 4);
+        await Expect(null, null, 4, 4, true);
+        identityStatus = HttpStatusCode.ServiceUnavailable;
+        await Expect(null, null, 5, 4, null);
+        identityStatus = HttpStatusCode.Unauthorized;
+        await Expect(null, null, 6, 4, false);
+        identityStatus = HttpStatusCode.OK; tokenAccount = "other-account";
+        await Expect(null, null, 7, 4, false);
+        identityAccount = tokenAccount;
+        await Expect(null, null, 8, 4, false);
+        tokenAccount = "";
+        await Expect(null, null, 9, 4, null);
+        cancelIdentity = true;
+        try { await commands.Accounts(cancel.Token); throw new InvalidOperationException("Caller cancellation returned account rows"); }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        cancelIdentity = false; revoked = true;
+        await Expect(null, null, 10, 4, false);
+        credentials.Remove(id);
+        await Expect(null, null, 10, 4, false);
     }
 }

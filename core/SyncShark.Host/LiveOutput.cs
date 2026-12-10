@@ -18,7 +18,7 @@ public sealed class LiveOutput
         void Seen(RunEvent item, long offset) {
             lock (gate) {
                 if (stopped || terminal.HasValue) return;
-                if (item.FullRepair && item.Outcome == LogLine.InProgressOutcome) started = true;
+                if (item.FullRepair && item.Outcome == LogLine.InProgressOutcome) started = item.Detail == LogLine.Requested;
                 if (started && item.FullRepair && item.Outcome == LogLine.EndedOutcome) terminal = item;
                 else latest = offset; // Read only the prefix before the terminal event; send that event exactly once below.
                 Wake();

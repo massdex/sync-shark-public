@@ -9,7 +9,7 @@ namespace SyncShark.Android.Storage;
 /// <summary>Builds an archive from explicit engine paths, never from the account store or the data root.</summary>
 internal static class DiagnosticArchive
 {
-    internal static string Build(string root,string cache,string version)
+    internal static string Build(string root,string cache,string version,string report)
     {
         var output=Directory.CreateDirectory(Path.Combine(cache,"diagnostics"));
         var name=ResourceNames.NewId(); var zip=Path.Combine(output.FullName,name+".zip");
@@ -17,6 +17,7 @@ internal static class DiagnosticArchive
         try {
             using var archive=ZipFile.Open(zip,ZipArchiveMode.Create);
             using(var writer=new StreamWriter(archive.CreateEntry("version.txt").Open())) writer.WriteLine(version);
+            using(var writer=new StreamWriter(archive.CreateEntry("health-check.txt").Open())) writer.WriteLine(report);
             var logs=new DirectoryInfo(ResourceNames.LogDirectory(root));
             if(logs.Exists) foreach(var file in logs.EnumerateFiles(ResourceNames.LogPattern)) {
                 using var input=file.Open(FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);

@@ -39,7 +39,7 @@ public sealed class PairsViewModelTests
         Assert.Equal(other, page.Account); Assert.Empty(page.RemoteTree); Assert.Equal(sends, host.Sends);
         Assert.Equal((pending.ConnectionId, pending.RemoteRoot), host.Pairs.Select(p => p.Definition).Where(d => d.Id == pending.Id).Select(d => (d.ConnectionId, d.RemoteRoot)).Single());
         await page.Save.ExecuteAsync();
-        Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Format("PairFolderMissing", Massdex.SyncShark.Desktop.Text.DesktopText.Get("Dropbox")), page.Output); Assert.Equal(sends, host.Sends);
+        Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Format("PairFolderMissing", Massdex.SyncShark.Desktop.Text.DesktopText.Get("Dropbox")), page.ErrorMessage); Assert.Equal(sends, host.Sends);
         string folder;
         using (var browser = page.Browser()!) { Assert.Null(browser.Pair); Assert.Equal(other, browser.AccountId); var root = browser.Roots.Single(); await root.Load.ExecuteAsync(); var child = root.Folders.First()!; folder = "/" + child.RelativePath; page.ChooseRemote(browser, child); }
         Assert.Equal(folder, Assert.Single(page.RemoteTree).Name);
@@ -141,10 +141,10 @@ public sealed class PairsViewModelTests
         await page.Add.ExecuteAsync(); await page.ConnectAccount.ExecuteAsync(); var account = Assert.Single(page.Accounts.Ids); Assert.Equal(account, page.Account);
         var sends = host.Sends;
         await page.Save.ExecuteAsync();
-        Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Format("PairFolderMissing", Massdex.SyncShark.Desktop.Text.DesktopText.Get("PairThisComputer")), page.Output);
+        Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Format("PairFolderMissing", Massdex.SyncShark.Desktop.Text.DesktopText.Get("PairThisComputer")), page.ErrorMessage);
         await page.BrowseLocal.ExecuteAsync(); Assert.Equal(AppContext.BaseDirectory, Assert.Single(page.LocalTree).Name);
         await page.Save.ExecuteAsync();
-        Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Format("PairFolderMissing", Massdex.SyncShark.Desktop.Text.DesktopText.Get("Dropbox")), page.Output);
+        Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Format("PairFolderMissing", Massdex.SyncShark.Desktop.Text.DesktopText.Get("Dropbox")), page.ErrorMessage);
         Assert.Equal(sends, host.Sends); Assert.Empty(host.Pairs);
         using (var browser = page.Browser()!) { Assert.Null(browser.Pair); var root = browser.Roots.Single(); await root.Load.ExecuteAsync(); page.ChooseRemote(browser, root.Folders.First()!); }
         Assert.Single(page.RemoteTree); page.NameDraft = "Sample";
@@ -291,9 +291,9 @@ public sealed class PairsViewModelTests
     public void A_refused_storage_choice_shows_on_its_own_row_and_keeps_the_saved_value()
     {
         var host = ReleasedCommandHost.Sample(); var page = Page(host,new RecordingDialogService()); page.SelectPair(host.Pairs.First().Definition.Id);
-        Assert.False(page.NewFilesOnlineOnly.Value); var output = page.Output; host.StartupRefusal = "The host is unavailable.";
+        Assert.False(page.NewFilesOnlineOnly.Value); var error = page.ErrorMessage; host.StartupRefusal = "The host is unavailable.";
         page.NewFilesOnlineOnly.Value = true;
-        Assert.False(page.NewFilesOnlineOnly.Value); Assert.Contains(host.StartupRefusal, page.NewFilesOnlineOnly.ErrorMessage); Assert.Equal(output, page.Output);
+        Assert.False(page.NewFilesOnlineOnly.Value); Assert.Contains(host.StartupRefusal, page.NewFilesOnlineOnly.ErrorMessage); Assert.Equal(error, page.ErrorMessage);
         host.StartupRefusal = null; page.NewFilesOnlineOnly.Value = true;
         Assert.True(page.NewFilesOnlineOnly.Value); Assert.False(page.NewFilesOnlineOnly.HasError);
     }
@@ -375,7 +375,7 @@ public sealed class PairsViewModelTests
         using (var browser = page.Browser()!) page.ChooseRemote(browser, browser.Roots.Single());
         page.NameDraft = " "; var sends = host.Sends;
         await page.Save.ExecuteAsync();
-        Assert.Equal(sends, host.Sends); Assert.Equal("Enter a name, existing absolute PC folder, Dropbox path and connection ID.", page.Output);
+        Assert.Equal(sends, host.Sends); Assert.Equal("Enter a name, existing absolute PC folder, Dropbox path and connection ID.", page.ErrorMessage);
         Assert.Equal(0, page.Selected!.Definition.Id.Length);
     }
 
@@ -386,7 +386,7 @@ public sealed class PairsViewModelTests
         host.Present = false;
         var page = Page(host,new RecordingDialogService());
         await page.Add.ExecuteAsync();
-        Assert.Equal(FakeHostText.HostCannotServe, page.Output);
+        Assert.Equal(FakeHostText.HostCannotServe, page.ErrorMessage);
     }
 
     [Fact]
@@ -394,9 +394,9 @@ public sealed class PairsViewModelTests
     {
         var page = Page(new AccountFailureHost(),new RecordingDialogService());
         await page.Add.ExecuteAsync();
-        Assert.Equal(AccountFailureHost.Failure, page.Output);
+        Assert.Equal(AccountFailureHost.Failure, page.ErrorMessage);
         await page.ConnectAccount.ExecuteAsync();
-        Assert.Equal(AccountFailureHost.Failure, page.Output);
+        Assert.Equal(AccountFailureHost.Failure, page.ErrorMessage);
     }
 
     [Theory, InlineData(true), InlineData(false)]
@@ -422,7 +422,7 @@ public sealed class PairsViewModelTests
         var host=new SelectionHost(pair,"ok","ok") {SaveReply=new(status,Reason:reason)}; var external=new RecordingExternalActions();
         var editor=new PairsViewModel(host,new RecordingDialogService(),external,new(host,external));
         await editor.SetIncluded(pair,"local","Photos",false); await editor.Save.ExecuteAsync();
-        Assert.Contains("all its files must be available on this PC",editor.Output); Assert.Contains(reason,editor.Output);
+        Assert.Contains("all its files must be available on this PC",editor.ErrorMessage); Assert.Contains(reason,editor.ErrorMessage);
         Assert.Empty(editor.Selected!.Definition.Rules.Exclusions); Assert.False(editor.Tick(pair,"Photos","local"));
         Assert.Collection(host.Batches,b=>Assert.True(b.Preview),b=>{Assert.False(b.Preview);Assert.Equal(FolderStateChange.PcOnly,Assert.Single(b.Rows).State);});
     }

@@ -14,7 +14,8 @@ internal static class Diagnostics
     {
         var root=FolderAccess.DataRoot(ui); var cache=ui.CacheDir.AbsolutePath;
         var version=typeof(Main).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion;
-        var zip=await Task.Run(()=>DiagnosticArchive.Build(root,cache,version));
+        var report=HealthChecks.Report(ui,HealthChecks.Read(ui));
+        var zip=await Task.Run(()=>DiagnosticArchive.Build(root,cache,version,report));
         if(ui.IsDestroyed || ui.IsFinishing) return;
         var uri=FileProvider.GetUriForFile(ui,ui.PackageName+".diagnostics",new Java.IO.File(zip));
         using var send=new Intent(Intent.ActionSend); send.SetType("application/zip"); send.PutExtra(Intent.ExtraStream,uri);

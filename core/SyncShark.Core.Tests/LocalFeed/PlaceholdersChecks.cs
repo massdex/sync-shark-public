@@ -130,6 +130,28 @@ internal static class PlaceholdersChecks
             "Removing the exclusion must clear both pin bits before inventory without changing content");
     }
 
+    private static async Task ExcludedFolderChecks(PairDef pair)
+    {
+        const string leaf="excluded-folder";
+        var folder=Directory.CreateDirectory(Path.Combine(pair.LocalRoot,leaf));
+        File.WriteAllText(Path.Combine(folder.FullName,"child"),"resident");
+        var scope=new PathScope(pair with { Rules=new([new(leaf)],[]) },DriveType.Fixed);
+        var log=new Loop.RepairChecks.Log();
+        int marks=0;
+        for(int walk=0;walk<2;walk++)
+        {
+            await foreach(var batch in LocalWalk.WalkAsync(pair.LocalRoot,pair.Roots!,scope,null,default,reconcile:(path,id,excluded)=>{
+                if(path==leaf) marks++;
+                SyncShark.Core.Act.Actor.ReconcilePin(pair,path,id,excluded,log); }))
+                Check.Require(!batch.Seen.Any(row=>row.Path.StartsWith(leaf+"/",StringComparison.Ordinal)),"Repair entered the excluded folder");
+            Check.Require(marks==1,"Repair must mark the existing folder once, not on every walk");
+        }
+        dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application",throwOnError:true)!)!;
+        object state=shell.Namespace(pair.LocalRoot).ParseName(leaf).ExtendedProperty("System.StorageProviderState");
+        const int Excluded=9; // propkey.h: STORAGEPROVIDERSTATE_EXCLUDED
+        Check.Require(Convert.ToInt32(state)==Excluded,"Explorer must report the ordinary folder as excluded, not pending upload");
+    }
+
     private static async Task RegisteredPlaceholderChecks(string root)
     {
         string id = Guid.NewGuid().ToString("N");
@@ -168,6 +190,7 @@ internal static class PlaceholdersChecks
             }, _ => { }, new Loop.RepairChecks.Log(errors.Enqueue));
             try
             {
+                await ExcludedFolderChecks(pair);
                 await ExclusionPinChecks(pair,version,body);
                 TimeResidentMarks(root,version,body);
                 CloudFiles.CfCreatePlaceholders(folder, leaf, version, DateTimeOffset.UtcNow);

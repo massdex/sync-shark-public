@@ -42,15 +42,7 @@ internal sealed class ExclusionTree(ScreenActivity ui,PairDef pair,FolderDraft d
         foreach (var item in children) Node(side,PathNames.Child(path,item.Name),item.Name,item.NotSynced == true,group);
     }
     internal static string Displayed(FolderDraft draft,string path,bool appeared) =>
-        appeared && draft.HasRule(path) && !draft.Staged.ContainsKey(path) ? FolderStateChange.NotSynced : Outcome(draft,path);
-    private static string Outcome(FolderDraft draft,string path)
-    {
-        foreach (var current in PathNames.Ancestors(path).Prepend(path)) {
-            if (draft.Staged.TryGetValue(current,out var staged)) return staged;
-            if (draft.HasRule(current)) return draft.CurrentState(current);
-        }
-        return FolderStateChange.Synced;
-    }
+        appeared && draft.HasRule(path) && !draft.Staged.ContainsKey(path) ? FolderStateChange.NotSynced : draft.Outcome(path);
     private async Task Toggle(string side,string path,MaterialButton button)
     {
         if (!expanded.Remove((side,path))) {

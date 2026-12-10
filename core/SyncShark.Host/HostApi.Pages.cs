@@ -22,13 +22,13 @@ public sealed partial class HostApi
         return new(ApiResult.Ok,new Page<T>(items,null));
     }
     private async Task<PairInfo> Info(PairDef pair,bool definitionOnly,CancellationToken ct) {
-        var (status,log,activity)=host.LivePair(pair.Id); var phase=status?.Phase.ToString();
-        if (definitionOnly) return Fit(new(pair,phase != null,phase,null,null,CurrentLog:log?.Id,Activity:activity));
+        var (status,log,activity)=host.LivePair(pair.Id); var phase=status?.Phase.ToString(); var attached=status?.ObservationAttached ?? false;
+        if (definitionOnly) return Fit(new(pair,phase != null,phase,null,null,CurrentLog:log?.Id,Activity:activity,HoldReason:host.HoldReason,ObservationAttached:attached));
         long notices = 0;
         await foreach (var _ in host.Store!.Pairs.NoticesAsync(pair.Id,ct)) notices++;
         var history = await host.History(pair.Id,ct);
         return Fit(new(pair,phase != null,phase,notices,history.Success,log?.Snapshot.Full,history.Latest,history.Complete,
-            pair.LastError is {} error ? Render.Reason(pair,error) : null,log?.Id,activity));
+            pair.LastError is {} error ? Render.Reason(pair,error) : null,log?.Id,activity,host.HoldReason,attached));
     }
     private static PairInfo Fit(PairInfo row) {
         if(row.Activity is not {} a) return row;

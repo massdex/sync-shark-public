@@ -14,7 +14,7 @@ internal sealed class PairsPage(Main ui)
     private ListView list;
     private PairRows rows;
     private ProgressBar loading;
-    private TextView empty, battery;
+    private TextView empty;
     private Button retry;
     private Bundle restore;
 
@@ -25,8 +25,6 @@ internal sealed class PairsPage(Main ui)
         list = new ListView(ui) { ItemsCanFocus = true, Divider = null };
         list.SetClipToPadding(false);
         var header = ui.LayoutInflater.Inflate(Resource.Layout.main_header, list, false);
-        battery = header.FindViewById<TextView>(Resource.Id.battery_warning);
-        battery.Visibility = BatterySetup.ShouldWarn(ui) ? ViewStates.Visible : ViewStates.Gone;
         loading = header.FindViewById<ProgressBar>(Resource.Id.pairs_loading);
         empty = header.FindViewById<TextView>(Resource.Id.empty_pairs);
         retry = header.FindViewById<Button>(Resource.Id.retry_pairs);
@@ -40,7 +38,6 @@ internal sealed class PairsPage(Main ui)
     }
     internal void Update()
     {
-        battery.Visibility = BatterySetup.ShouldWarn(ui) ? ViewStates.Visible : ViewStates.Gone;
         rows.Update(ui.Pairs);
         loading.Visibility = ViewStates.Gone;
         retry.Visibility = ui.Snapshot.Items == null ? ViewStates.Visible : ViewStates.Gone;

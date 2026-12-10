@@ -21,6 +21,24 @@ public sealed partial class ReviewRegressionTests
         {TrayState.Updating,"#FF808080","sync"}, {TrayState.Unreachable,"#FFB22222","attention"}
     };
 
+    [Fact]
+    public void Every_file_group_and_status_has_drawable_geometry()
+    {
+        using var catalog = CliCatalogResource.Load(typeof(CliCatalogResource).Assembly, "SyncShark.GlyphPaths.json");
+        foreach (var group in Enum.GetValues<FileGroup>())
+        {
+            var path = GlyphPaths.For(group);
+            Assert.Equal(catalog.RootElement.GetProperty(group.ToString()).GetString(), path);
+            Assert.False(Geometry.Parse(path).Bounds.IsEmpty, group.ToString());
+        }
+        foreach (var state in Enum.GetValues<TrayState>())
+        {
+            var path = GlyphPaths.For(state);
+            Assert.Equal(catalog.RootElement.GetProperty(PairStateMapper.Glyph(state)).GetString(), path);
+            Assert.False(Geometry.Parse(path).Bounds.IsEmpty, state.ToString());
+        }
+    }
+
     [Theory, MemberData(nameof(StatusExamples))]
     public void Tray_home_and_fins_agree(TrayState state,string colour,string badge) => wpf.Run(app => {
         var key=nameof(StatusIconStyle); var prior=app.Resources[key];

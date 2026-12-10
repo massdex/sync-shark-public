@@ -12,6 +12,35 @@ actually landed.
 
 ## [Unreleased]
 
+### Changed
+
+- Android: Home opens on all pairs, with change totals that open Activity. Pair cards put commands in a menu, and Settings includes health checks, permission fixes and repair. Wi-Fi-only holds now identify the reason.
+- Android Activity separates the action, pair, size and time, moves search into Filters, and offers path copying from the row menu. Notices use the same compact row layout.
+- Android: swiping between Home, Pairs, Activity and Settings now drags the neighbouring page into view, and each page keeps its own place; a page loads its data only when it comes into view and stops when you leave it.
+- Android: switching tabs hides the keyboard, releases the old page's focus and clears its status message.
+- Android: one header layout, two button styles (text and icon-only with a long-press label), one list-row layout with a vertical three-dot menu, and lists that update in place without jumping.
+
+## 0.4.68
+
+### Added
+
+- Repair on a pair that has stopped now starts it (respecting pause, Wi-Fi-only and folder checks) and reports done only when the requested full re-check finishes.
+- The account list reports whether each sign-in was verified, failed, or could not be checked.
+- Each pair reports whether its folder watcher is attached.
+
+### Internal
+
+- Split two large Host files to stay under the size limit; no behaviour change.
+
+## 0.4.67
+
+### Fixed
+
+- Run history no longer marks a successful local-only Repair as failed. A Repair that did not need a Dropbox listing now counts as complete when its local side finished; a required side that did not finish still shows as failed.
+- A pair held by the Android Wi-Fi-only rule now shows Waiting with its reason instead of Watching. Paused and error states still take priority.
+
+## 0.4.66
+
 ### Added
 
 - Android keeps account commands available when sync is Wi-Fi-only, explains its quiet notification on first run, and lets you revisit notification and battery settings.
@@ -20,6 +49,11 @@ actually landed.
 - Android opens on Home with pair status, sync controls, change counts and notices. Swipe between destinations or pair editor tabs.
 - Android Activity has an always-visible search, and files, folders and pairs offer Show history.
 - Android test builds can export diagnostics (pair logs and a consistent copy of the sync database, never credentials) through the share sheet.
+
+### Fixed
+
+- `notices exclude --keep pc` is refused by the CLI before it reaches the background app.
+- A pair run held while sync is not allowed keeps any requested Repair for when it resumes.
 
 ### Internal
 

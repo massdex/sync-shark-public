@@ -182,7 +182,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
                     }
                     window.UpdateLayout(); var list=FindVisualChildren<ListBox>(window).Single(b=>b.Name=="HistoryList");
                     Assert.Equal(i,list.Items.Count); Assert.Equal(1,starts);
-                    if(i==0) Assert.True(Assert.Single(FindVisualChildren<ProgressBar>(list)).IsIndeterminate);
+                    if(i==0) Assert.Same(window.FindResource("LoadingRows"),list.Template);
                     Assert.Equal(DesktopText.Get("ActivityReading"),shell.Runs.RunsEmptyState);
                 });
                 var row=new LogLineInfo(DateTimeOffset.Now,new(global::SyncShark.Cli.Shared.RunEventKind.Effect,"Upload",$"entry-{i}","","Remote"));
@@ -201,14 +201,36 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
     }
 
     [Fact]
+    public void An_expanding_folder_displays_one_loading_row_where_its_child_will_appear() => wpf.Run(app =>
+    {
+        dynamic node=new System.Dynamic.ExpandoObject(); node.Expanded=false; node.Loading=true;
+        var folder=new TreeViewItem { Header="Folder", DataContext=node };
+        var child=new TreeViewItem {Header="Child"}; folder.Items.Add(child);
+        var window=new Window {Content=new TreeView {Items={folder}}, ShowInTaskbar=false, ShowActivated=false};
+        try {
+            window.Show(); folder.IsExpanded=true; window.UpdateLayout();
+            var fin=Assert.Single(FindVisualChildren<Image>(folder),image=>image.IsVisible);
+            var header=FindVisualChildren<TextBlock>(folder).Single(b=>b.Text=="Folder");
+            var position=fin.TranslatePoint(new Point(),folder); var label=header.TranslatePoint(new Point(),folder);
+            Assert.True(position.X>label.X && position.Y>=label.Y+header.ActualHeight);
+            Assert.Contains(FindVisualChildren<TextBlock>(folder),b=>b.IsVisible && b.Text==DesktopText.Get("LoadingRows"));
+            node.Loading=false; window.UpdateLayout();
+            Assert.True(child.IsVisible); Assert.False(fin.IsVisible);
+            Assert.InRange(position.Y,child.TranslatePoint(new Point(),folder).Y,child.TranslatePoint(new Point(0,child.ActualHeight),folder).Y);
+        } finally {window.Close();}
+    });
+
+    [Fact]
     public void An_empty_list_displays_loading_then_its_placeholder_then_real_rows() => wpf.Run(app =>
     {
         var list=new ListBox {Style=(Style)app.FindResource("ListRows"),Tag=true};
         var window=new Window {Content=list,ShowInTaskbar=false,ShowActivated=false};
         try { window.Show(); System.Windows.Automation.AutomationProperties.SetHelpText(list,"No folder pairs to show."); window.UpdateLayout();
-        Assert.True(Assert.Single(FindVisualChildren<ProgressBar>(list)).IsIndeterminate);
-        Assert.NotNull(Assert.Single(FindVisualChildren<Image>(list)).Source);
-        list.Tag=false; Layout(list); Assert.Empty(FindVisualChildren<ProgressBar>(list));
+        Assert.Empty(FindVisualChildren<ProgressBar>(list));
+        var fin=Assert.Single(FindVisualChildren<Image>(list)); Assert.NotNull(fin.Source); Assert.True(fin.HasAnimatedProperties);
+        Assert.Equal(new Massdex.SyncShark.Desktop.Presentation.CommandGlyph().Width,fin.Width);
+        Assert.Contains(FindVisualChildren<TextBlock>(list),b=>b.Text==DesktopText.Get("LoadingRows"));
+        list.Tag=false; Layout(list); Assert.Empty(FindVisualChildren<Image>(list));
         Assert.Contains(FindVisualChildren<TextBlock>(list),b=>b.Text=="No folder pairs to show.");
         list.Items.Add("Pair A"); window.UpdateLayout(); Assert.NotNull(list.ItemContainerGenerator.ContainerFromIndex(0));
         } finally { window.Close(); }
@@ -540,7 +562,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             Assert.Equal(brand.FontSize,title.FontSize); Assert.Equal(brand.FontWeight,title.FontWeight);
             Assert.Equal(TextWrapping.NoWrap,title.TextWrapping);
             var fin = Assert.IsType<System.Windows.Controls.Image>(trayHeader.Icon);
-            Assert.Same(FindVisualChildren<System.Windows.Controls.Image>(main).Single(i => i.Style == main.FindResource("BrandFin")).Style,fin.Style);
+            Assert.Same(FindVisualChildren<System.Windows.Controls.Image>(main).Single(i => i.TemplatedParent is null && i.Style == main.FindResource("BrandFin")).Style,fin.Style);
             Assert.True(((TextBlock)trayHeader.FindName("Heading")).DesiredSize.Width <= trayHeader.ActualWidth);
             shell.Runs.Search="sample"; shell.Runs.Period="ThirtyDays"; shell.Runs.ClearFilters.Execute(null);
             Assert.Empty(shell.Runs.Search); Assert.False(shell.Runs.FilterActive);
@@ -763,9 +785,11 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         Assert.Same(header.FindResource("LinkButton"), clear.Style);
         Assert.Equal("close", Assert.Single(FindVisualChildren<Massdex.SyncShark.Desktop.Presentation.CommandGlyph>(clear)).IconName);
         var picker = FindVisualChildren<ComboBox>(popup.Child).Single(box => box.Name is "Pair" or "NoticePair");
-        // The drop-downs sit at the top of the box, above the search.
         var search = (TextBox)header.FindName("SearchField");
-        if (search.IsVisible) Assert.True(picker.TranslatePoint(new Point(), search).Y < 0);
+        if (search.IsVisible) {
+            Assert.Equal(picker.ActualHeight, search.ActualHeight);
+            Assert.All(FindVisualChildren<ComboBox>(popup.Child), box => Assert.True(box.TranslatePoint(new Point(), search).Y >= search.ActualHeight));
+        }
         // Escape from inside the box closes it; the funnel opens it again.
         picker.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(popup.Child), 0, System.Windows.Input.Key.Escape) { RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent });
         Assert.False(popup.IsOpen);

@@ -17,6 +17,7 @@
     <!-- The shared convergence driver opens the store on its fake clock. -->
     <InternalsVisibleTo Include="SyncShark.Cases.Tests" />
     <EmbeddedResource Include="file-thumbnails.json" LogicalName="SyncShark.FileThumbnails.json" />
+    <EmbeddedResource Include="glyph-paths.json" LogicalName="SyncShark.GlyphPaths.json" />
     <EmbeddedResource Include="engine-cli.json" LogicalName="SyncShark.EngineCli.json" />
     <EmbeddedResource Include="engine-settings.json" LogicalName="SyncShark.EngineSettings.json" />
     <EmbeddedResource Include="engine-path-case.json" LogicalName="SyncShark.EnginePathCase.json" />

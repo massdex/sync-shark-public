@@ -4,9 +4,6 @@ using System.Linq;
 using System.Threading;
 using Android.OS;
 using Android.Views;
-using Android.Widget;
-using Google.Android.Material.Button;
-using Google.Android.Material.Chip;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Cli.Shared;
 using SyncShark.Host.Presentation;
@@ -24,10 +21,6 @@ internal sealed class HistoryPage
     internal HistoryPath Scope => scope;
     internal int Days => Period==ActivityFilter.Retention ? Main.RetentionDays : ActivityFilter.Days(Period);
     internal void SelectPair(string pair){if(PairId!=pair) scope=null; PairId=pair;}
-    internal void SearchFor(string text,int cursor)
-    {
-        scope=null; Search=text; Stop(); Reading=default; Open(cursor); ui.UpdateNavigation();
-    }
     internal void Target(string pair,string path,bool folder)
     {
         Run=null; Reading=default; Show=ActivityFilter.DefaultShow; Period=ActivityFilter.Retention; PairId=pair;
@@ -69,12 +62,13 @@ internal sealed class HistoryPage
         visible?.Cancel(); visible?.Dispose(); visible = null; screen = null;
     }
     internal void HostChanged(long value) => screen?.HostChanged(value);
+    internal void Preview() => new ActivityScreen(ui,this,CancellationToken.None).BuildView();
     internal void Resume() { if (visible == null) Open(); }
-    internal void Open(int? searchCursor=null)
+    internal void Open()
     {
         Stop(); visible = CancellationTokenSource.CreateLinkedTokenSource(ui.Token);
         var token = visible.Token;
-        screen = new ActivityScreen(ui,this,token); ui.Run(()=>screen.Open(Reading.position,searchCursor),token);
+        screen = new ActivityScreen(ui,this,token); ui.Run(()=>screen.Open(Reading.position),token);
     }
     internal void DrillDown(RunLine line, RunHistory run)
     {
@@ -104,28 +98,4 @@ internal sealed class HistoryPage
         item.SetIcon(Filtered ? Resource.Drawable.ic_filter_active : Resource.Drawable.ic_filter); item.SetShowAsAction(ShowAsAction.Always);
     }
     internal void Filters() => new HistoryFilters(ui,this).Show();
-    internal void AddControls()
-    {
-        var segment = ui.LayoutInflater.Inflate(Resource.Layout.activity_modes, ui.Page, false);
-        var group = segment.FindViewById<MaterialButtonToggleGroup>(Resource.Id.activity_modes);
-        foreach (var (id,value,key) in new[] { (Resource.Id.mode_files,ActivityFilter.DefaultShow,ClientKey.ActivityFileChanges),
-            (Resource.Id.mode_runs,ActivityFilter.Runs,ClientKey.ActivityRuns), (Resource.Id.mode_all,nameof(ClientKey.AllActivity),ClientKey.ActivityAll) }) {
-            var button = group.FindViewById<MaterialButton>(id); button.Text = ClientText.Get(key);
-            if (value == Show) group.Check(id);
-            button.Click += (_,_)=> { if (Show != value) { Show=value; Changed(); } };
-        }
-        ui.Page.AddView(segment);
-        var chips = new ChipGroup(ui);
-        void Applied(string text, Action clear) {
-            var chip = new Chip(ui) { Text=text, CloseIconVisible=true, Clickable=true };
-            chip.Click += (_,_)=>{clear(); Changed();}; chips.AddView(chip);
-        }
-        if (Period == ActivityFilter.Retention) Applied(ui.GetString(Resource.String.retained_history),()=>Period=ActivityFilter.DefaultPeriod);
-        else if (Period != ActivityFilter.DefaultPeriod) Applied(ClientText.Get(Period=="SevenDays"?ClientKey.ActivityWeek:ClientKey.ActivityMonth),()=>Period=ActivityFilter.DefaultPeriod);
-        if (PairId != null) Applied(Pairs.FirstOrDefault(p=>p.Definition.Id==PairId)?.Definition.Name ?? ClientText.Get(ClientKey.SelectedPairLabel),()=>{PairId=null;scope=null;});
-        if (scope?.Folder==true) Applied(scope.Path,()=>{scope=null; Search=string.Empty;});
-        foreach (var op in Operations) Applied(ClientText.Get(op),()=>Operations.Remove(op));
-        foreach (var type in Types) Applied(ClientText.Get(nameof(FileGroup)+type),()=>Types.Remove(type));
-        if (chips.ChildCount != 0) ui.Page.AddView(chips);
-    }
 }

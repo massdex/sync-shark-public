@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Android.Views;
 using Android.Widget;
@@ -18,8 +19,17 @@ internal sealed class Settings(Main ui)
 {
     private string pendingAccountFailure;
     internal bool NeedsRefresh { get; set; }
+    private CancellationTokenSource visible;
+    internal void Stop()
+    {
+        visible?.Cancel(); visible?.Dispose(); visible = null;
+        NeedsRefresh = true;
+    }
     internal void Show()
     {
+        Stop();
+        visible = CancellationTokenSource.CreateLinkedTokenSource(ui.Token);
+        var token = visible.Token;
         NeedsRefresh = false;
         ui.StartPage(ui.GetString(Resource.String.settings));
         if (pendingAccountFailure != null) { ui.Message(pendingAccountFailure); pendingAccountFailure=null; }
@@ -28,33 +38,43 @@ internal sealed class Settings(Main ui)
         page.SetPadding(gap,0,gap,gap);
         Section(ui.GetString(Resource.String.dropbox_accounts));
         var accounts = new LinearLayout(ui) { Orientation=Orientation.Vertical }; page.AddView(accounts);
-        ui.Button(ui.GetString(Resource.String.connect_dropbox_account), Connect);
+        ActionRow(Resource.String.connect_dropbox_account, Connect);
+        Section(ui.GetString(Resource.String.network_heading));
+        ui.Page.AddView(MobileSwitch(ui));
         Section(ClientText.Get(ClientKey.AppearanceRow));
         Choice(ClientText.Get(ClientKey.ThemeChoice), ui.Appearance.Theme, ui.Appearance.Label, v=>{ui.Appearance.Select(v); ui.Recreate();});
         Choice(ClientText.Get(ClientKey.StatusIconStyle), ui.Appearance.Badges, v=>ClientText.Get(v.ToString()), v=>{ui.Appearance.Select(v); Show();});
         ShowServiceSettings();
+        ShowBin(token);
+        Section(ui.GetString(Resource.String.diagnostics));
+        ActionRow(Resource.String.health_title,()=>HealthActivity.Open(ui));
+#if SYNC_SHARK_DIAGNOSTICS
+        ActionRow(Resource.String.export_diagnostics,()=>ui.Run(()=>Diagnostics.Share(ui)));
+#endif
+        ui.Run(async()=>{
+            AccountInfo[] rows=null;
+            try { rows=ScreenHost.Value<AccountInfo[]>(await new ScreenHost(token).Call(ScreenHost.Method(nameof(AccountList)),new AccountList())); }
+            finally { if(!token.IsCancellationRequested) HealthChecks.AccountsChecked(rows); }
+            if (token.IsCancellationRequested || ui.Page!=page) return;
+            if (rows.Length==0) ui.Label(ui.GetString(Resource.String.no_accounts),accounts);
+            foreach(var account in rows) Account(accounts,account);
+        },token);
+    }
+    private void ShowBin(CancellationToken token)
+    {
         Section(ui.GetString(Resource.String.editor_bin));
+        var page = ui.Page;
         var size = ui.Label(ui.GetString(Resource.String.bin_unavailable));
         if (Main.Bin is {} bin) {
             async Task ReadSize() {
-                var bytes = await Task.Run(()=>bin.SizeAsync(ui.Token));
-                if (ui.Page==page) size.Text=string.Format(ui.GetString(Resource.String.bin_bytes),bytes);
+                var bytes = await Task.Run(()=>bin.SizeAsync(token),token);
+                if (!token.IsCancellationRequested && ui.Page==page) size.Text=string.Format(ui.GetString(Resource.String.bin_bytes),bytes);
             }
-            ui.Run(ReadSize);
-            ui.Button(ui.GetString(Resource.String.empty_bin),()=>new MaterialAlertDialogBuilder(ui).SetTitle(Resource.String.empty_question)
+            ui.Run(ReadSize,token);
+            ActionRow(Resource.String.empty_bin,()=>new MaterialAlertDialogBuilder(ui).SetTitle(Resource.String.empty_question)
                 .SetMessage(Resource.String.empty_warning).SetNegativeButton(Resource.String.cancel,(_,_)=>{})
-                .SetPositiveButton(Resource.String.empty,(_,_)=>ui.Run(async()=>{await Task.Run(()=>bin.EmptyAsync(ui.Token)); await ReadSize();})).Show());
+                .SetPositiveButton(Resource.String.empty,(_,_)=>ui.Run(async()=>{await Task.Run(()=>bin.EmptyAsync(ui.Token)); if (!token.IsCancellationRequested) await ReadSize();},token)).Show());
         }
-#if SYNC_SHARK_DIAGNOSTICS
-        Section(ui.GetString(Resource.String.diagnostics));
-        ui.Button(ui.GetString(Resource.String.export_diagnostics),()=>ui.Run(()=>Diagnostics.Share(ui)));
-#endif
-        ui.Run(async()=>{
-            var rows=ScreenHost.Value<AccountInfo[]>(await ui.Host.Call(ScreenHost.Method(nameof(AccountList)),new AccountList()));
-            if (ui.Page!=page) return;
-            if (rows.Length==0) ui.Label(ui.GetString(Resource.String.no_accounts),accounts);
-            foreach(var account in rows) Account(accounts,account);
-        });
     }
     private void Connect()
     {
@@ -63,11 +83,9 @@ internal sealed class Settings(Main ui)
     }
     private void ShowServiceSettings()
     {
-        Section(ui.GetString(Resource.String.network_heading));
-        ui.Page.AddView(MobileSwitch(ui));
         Section(ui.GetString(Resource.String.background_sync));
-        ui.Button(ui.GetString(Resource.String.notification_settings), () => BatterySetup.OpenNotifications(ui));
-        ui.Button(ui.GetString(Resource.String.background_setup), () => BatterySetup.ShowGuidance(ui));
+        ActionRow(Resource.String.notification_settings, () => BatterySetup.OpenNotifications(ui));
+        ActionRow(Resource.String.background_setup, () => BatterySetup.ShowGuidance(ui));
     }
     internal static MaterialSwitch MobileSwitch(global::Android.Content.Context context)
     {
@@ -76,6 +94,12 @@ internal sealed class Settings(Main ui)
         mobile.JumpDrawablesToCurrentState();
         mobile.CheckedChange += (_,e) => NetworkPolicy.SetMobileData(context,e.IsChecked);
         return mobile;
+    }
+    private void ActionRow(int label,Action action)
+    {
+        var row=ListRow.Create(ui.Page); ListRow.Bind(row,Resource.Drawable.ic_chevron,ui.GetString(label),null);
+        row.FindViewById(Resource.Id.row_detail).Visibility=ViewStates.Gone;
+        row.Focusable=true; row.Click+=(_,_)=>action(); ui.Page.AddView(row);
     }
     private void Section(string title)
     {
@@ -111,6 +135,6 @@ internal sealed class Settings(Main ui)
         var result=await ui.Host.Request(method,input);
         if(ui.IsDestroyed||ui.IsFinishing)return;
         if(!result.IsOk())pendingAccountFailure=ScreenHost.Failure(result);
-        if(ui.IsSettings)Show();
+        if(ui.IsSettings && visible != null)Show();
     }
 }

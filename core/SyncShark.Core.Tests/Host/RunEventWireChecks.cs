@@ -15,6 +15,9 @@ internal static class RunEventWireChecks
         var item = new RunEvent(RunEventKind.Stage, nameof(TextKey.StageRepair), "", "dirtied=2; local=1; remote=1", LogLine.EndedOutcome);
         Check.Require(Names(item).SequenceEqual(Fields), "RunEvent JSON carries an unexpected field");
         Check.Require(Names(item with { Size = 7 }).SequenceEqual(["detail", "kind", "outcome", "path", "size", "what"]), "Sized RunEvent JSON carries an unexpected field");
+        Check.Require((item with { Detail = "local=1; remote=skipped" }).SuccessfulRepairEnd &&
+            !(item with { Detail = "local=1; remote=0" }).SuccessfulRepairEnd,
+            "A completed walk succeeds only when the remote listing completed or was not selected");
         return Task.CompletedTask;
     }
 

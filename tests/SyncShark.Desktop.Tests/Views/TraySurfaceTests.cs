@@ -100,7 +100,9 @@ public sealed partial class XamlSmokeTests
             reader.StatusHook=_=>Task.FromResult(StatusRead.Installing); shell.RefreshAsync().GetAwaiter().GetResult();
             main.UpdateLayout(); tray.UpdateLayout();
             foreach(var window in new Window[]{main,tray}) {
-                // One update bar, the house one; Home's notice list may still show its own loading bar while its first read is pending.
+                var loading=Assert.Single(FindVisualChildren<ContentControl>(window),c=>c.IsVisible && c.Template==window.FindResource("PageLoading"));
+                Assert.Equal(DesktopText.Get("UpdateInProgress"),loading.Content);
+                Assert.NotNull(Assert.Single(FindVisualChildren<Image>(loading)).Source);
                 Assert.Single(FindVisualChildren<ProgressBar>(window),b=>b.IsVisible && b.IsIndeterminate && System.Windows.Automation.AutomationProperties.GetName(b)==DesktopText.Get("UpdateInProgress"));
             }
             void Wheel(UIElement element) { element.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice,Environment.TickCount,-120){RoutedEvent=UIElement.MouseWheelEvent});tray.UpdateLayout(); }

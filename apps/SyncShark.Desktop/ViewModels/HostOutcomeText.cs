@@ -9,6 +9,7 @@ public static class HostOutcomeText
 {
     internal static string ForPair(string name,string text) => name + ": " + text;
     internal static string ForPair(string name,ApiResult result) => ForPair(name,Display(result));
+    internal static string? Failure(string name,ApiResult result) => result.IsOk() ? null : ForPair(name,result);
     internal static string Display(ApiResult result) => result.ShownReason() ?? (result.Status switch { ApiResult.Ok => DesktopText.Get("RunOutcomeCompleted"), ApiResult.Unknown=>DesktopText.Get("ResultUnknown"), _=>result.Status });
     internal static T? Data<T>(ApiResult reply) => ApiExchange.Optional<T>(reply);
     /// <summary>The host's refusal text, or the honest fallback sentence for each non-success outcome.</summary>

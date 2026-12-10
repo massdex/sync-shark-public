@@ -23,6 +23,17 @@ public sealed class ServiceTests : Activity
 
     internal static void Network(Context context)
     {
+        Check.Require(!SyncService.NotificationsAllowed(true,NotificationImportance.None),"blocked service channel");
+        Check.Require(SyncService.NotificationsAllowed(true,NotificationImportance.Low),"quiet channel remains enabled");
+        Check.Require(!SyncService.NotificationsAllowed(false,NotificationImportance.Low),"package disabled");
+        Check.Require(HealthChecks.RunnerState(false,false,false)==Resource.String.health_network_hold, "held runner");
+        Check.Require(HealthChecks.RunnerState(false,false,true)==Resource.String.health_stopped, "stopped runner");
+        Check.Require(HealthChecks.RunnerState(true,false,true)==Resource.String.health_paused, "paused runner");
+        AccountResult();
+        Check.Require(NetworkPolicy.Evaluate(false,true,false)==NetworkPolicy.Decision.WaitingForWifi,"cellular held");
+        Check.Require(NetworkPolicy.Evaluate(false,true,true)==NetworkPolicy.Decision.Allowed,"cellular allowed");
+        Check.Require(NetworkPolicy.Evaluate(false,false,false)==NetworkPolicy.Decision.Offline,"offline is not a Wi-Fi hold");
+        Check.Require(NetworkPolicy.Evaluate(true,true,false)==NetworkPolicy.Decision.Allowed,"Wi-Fi takes precedence");
         using var disk = new TestStorage(context);
         using var first = new TestStorage.BinContext(context, disk.State);
         Check.Require(NetworkPolicy.AllowsMobileData(first), "default");
@@ -31,6 +42,22 @@ public sealed class ServiceTests : Activity
         Check.Require(!NetworkPolicy.AllowsMobileData(reopened), "reopen");
         NetworkPolicy.SetMobileData(reopened, true);
         Check.Require(NetworkPolicy.AllowsMobileData(first), "enable");
+    }
+
+    private static void AccountResult()
+    {
+        int observed=0;
+        void Changed() => observed=HealthChecks.LastAccount;
+        HealthChecks.AccountChanged+=Changed;
+        try {
+            HealthChecks.AccountsChecked([]);
+            HealthChecks.AccountsChecked([new AccountInfo("example","cached")]);
+            Check.Require(observed==Resource.String.health_account_unknown,"cached name is inconclusive");
+            HealthChecks.AccountsChecked([new AccountInfo("example",UsedBytes:0,Verified:false)]);
+            Check.Require(observed==Resource.String.health_account_failed,"verification failure overrides cached facts");
+            HealthChecks.AccountsChecked([new AccountInfo("example",Verified:true)]);
+            Check.Require(observed==Resource.String.health_account_ok,"open health receives account completion");
+        } finally { HealthChecks.AccountChanged-=Changed; HealthChecks.AccountsChecked(null); }
     }
 
     internal static async Task Lifecycle(Instrumentation runner)
@@ -80,6 +107,7 @@ public sealed class ServiceTests : Activity
         runner.RunOnMainSync(() => BatterySetup.ShowFirstRun(activity));
         runner.WaitForIdleSync();
         runner.RunOnMainSync(() => {
+            Check.Require(!File.Exists(BatterySetup.Marker(activity)), "opening setup is not an answer");
             var text = WindowInspector.GlobalWindowViews.Select(v => v.FindViewById<TextView>(global::Android.Resource.Id.Message)).Last(v => v?.IsShown == true)!.Text!;
             if (OperatingSystem.IsAndroidVersionAtLeast(33) && activity.CheckSelfPermission(global::Android.Manifest.Permission.PostNotifications)
                 != global::Android.Content.PM.Permission.Granted) {
@@ -95,6 +123,7 @@ public sealed class ServiceTests : Activity
         });
         runner.WaitForIdleSync();
         runner.RunOnMainSync(() => {
+            Check.Require(File.Exists(BatterySetup.Marker(activity)), "setup answer persisted");
             BatterySetup.ShowFirstRun(activity);
             Check.Require(!WindowInspector.GlobalWindowViews.Any(v => v.FindViewById<Button>(global::Android.Resource.Id.Button2)?.IsShown == true), nameof(BatterySetup.ShowFirstRun));
             using var mobile = Settings.MobileSwitch(activity);

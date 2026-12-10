@@ -45,6 +45,9 @@ public sealed class FolderDraft
         return FolderStateChange.Synced;
     }
 
+    /// <summary>The folder's effective outcome, including staged changes.</summary>
+    public string Outcome(string path) => staged.TryGetValue(path, out var state) ? state : BeforeDraft(path);
+
     /// <summary>Drops every staged outcome.</summary>
     public void Clear() => staged.Clear();
 

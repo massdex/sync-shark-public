@@ -20,9 +20,13 @@ public static class FolderAccess
     internal const string PrimaryVolume = "primary:";
     internal static string SharedRoot => StorageEnvironment.ExternalStorageDirectory!.CanonicalPath;
 
+    internal static bool Allowed => StorageEnvironment.IsExternalStorageManager;
+    internal static void OpenSettings(Activity activity) => activity.StartActivity(new Intent(Settings.ActionManageAppAllFilesAccessPermission,
+        global::Android.Net.Uri.FromParts("package",activity.PackageName,null)));
+
     internal static void RequireAvailable(string path)
     {
-        if (!StorageEnvironment.IsExternalStorageManager)
+        if (!Allowed)
             throw new UnauthorizedAccessException(Text.Get(TextKey.RootLocalAccessDenied));
         if (StorageEnvironment.ExternalStorageState != StorageEnvironment.MediaMounted)
             throw new IOException(Text.Get(TextKey.RootUnavailable));

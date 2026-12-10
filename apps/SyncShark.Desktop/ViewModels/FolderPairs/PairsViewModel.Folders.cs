@@ -36,7 +36,7 @@ public sealed partial class PairsViewModel
             path=PathNames.NormalizeCommandPath(path); await LoadExclusions(); if(Selected?.Definition.Id!=pair.Id) return;
             folderDraft.SetIncluded(side,path,included,observedBoth);
             NotifyTicks();
-        } catch(Exception e) when(e is ArgumentException or InvalidDataException) { Output=HostOutcomeText.ForPair(pair.Name,e.Message); }
+        } catch(Exception e) when(e is ArgumentException or InvalidDataException) { ErrorMessage=HostOutcomeText.ForPair(pair.Name,e.Message); }
     }
     private void Stage(PairDef pair,string path,Option state) {
         if(pair.Id==Selected?.Definition.Id) folderDraft.Stage(path,state.Value);
@@ -48,7 +48,7 @@ public sealed partial class PairsViewModel
         var rows=folderDraft.Staged.Select(e=>new FolderChangeRow(e.Key,State(folderDraft.CurrentState(e.Key)),State(e.Value))).ToArray();
         var reply=await FolderSave.Confirm(host,dialogs,pair.Definition.Id,rows);
         if(reply==null || Selected?.Definition.Id!=pair.Definition.Id) return false;
-        Output=HostOutcomeText.ForPair(pair.Definition.Name,reply);
+        ErrorMessage=HostOutcomeText.Failure(pair.Definition.Name,reply);
         if(!reply.IsOk()) return false;
         foreach(var row in rows) folderDraft.Unstage(row.Path);
         if(HostOutcomeText.Data<FolderStates>(reply)?.Rules is {} rules) selected=Selected with { Definition=Selected.Definition with { Rules=rules } };

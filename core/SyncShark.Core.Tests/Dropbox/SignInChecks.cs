@@ -214,6 +214,8 @@ internal static class SignInChecks
 
         Check.Require(SignInCallback.AcknowledgementPage(true).Contains($"d=\"{BrandMark.FinPath}\"", StringComparison.Ordinal),
             "The return page did not render the shared fin outline");
+        Check.Require(SignInCallback.AcknowledgementPage(true).Contains($"d=\"{BrandMark.WavePath}\"", StringComparison.Ordinal),
+            "The return page did not render the shared wave outline");
         var received = Text.Get(TextKey.SignInReturnReceived);
         var retry = Text.Get(TextKey.SignInReturnInvalid);
         Check.Require(SignInCallback.AcknowledgementPage(received: true).Contains(received, StringComparison.Ordinal) &&

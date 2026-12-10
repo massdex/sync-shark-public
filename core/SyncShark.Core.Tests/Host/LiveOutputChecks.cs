@@ -45,7 +45,8 @@ internal static class LiveOutputChecks
             using (var loopEnd = new CancellationTokenSource())
             using (var capture = new StringWriter()) {
                 var code = await new LiveOutput().FollowAsync(log, () => {
-                    log.Line(Stage("start", LogLine.InProgressOutcome));
+                    log.Line(Stage(LogLine.Automatic)); log.Line(Stage("local=1; remote=skipped", LogLine.EndedOutcome));
+                    log.Line(Stage(LogLine.Requested));
                     log.Line(LogLine.Of(nameof(RunEventKind.Failed), nameof(TextKey.StageLocalWalk), "", "", nameof(Outcome.Transient)));
                     log.Line(Stage("wrong-range", LogLine.EndedOutcome, "child"));
                     log.Line(good); log.Line(good);
@@ -56,7 +57,7 @@ internal static class LiveOutputChecks
             }
             foreach (bool show in new[] { false, true }) {
                 using var writer = new SlowOutput();
-                var waiting = new LiveOutput().FollowAsync(log, () => log.Line(Stage("pending")), show, item => writer.WriteLineAsync((item is {} e ? LogText.Format(e) : "").AsMemory()),
+                var waiting = new LiveOutput().FollowAsync(log, () => log.Line(Stage(LogLine.Requested)), show, item => writer.WriteLineAsync((item is {} e ? LogText.Format(e) : "").AsMemory()),
                     settings, default, default);
                 if (await Task.WhenAny(writer.Entered.Task, waiting) == waiting)
                     throw new InvalidDataException($"live output ended before its first stage: {await waiting}");
@@ -66,7 +67,7 @@ internal static class LiveOutputChecks
                 writer.Continue.SetResult();
                 Check.Require(await waiting == RunEvent.Parse(good), "completed repair failed");
                 var text = writer.ToString();
-                Check.Require(text.Contains("pending") && text.Contains("visible-file") == show && !text.Contains("local=1; remote=1") && !text.Contains("after-terminal"), "wrong live prefix or duplicated completion");
+                Check.Require(text.Contains(LogLine.Requested) && text.Contains("visible-file") == show && !text.Contains("local=1; remote=1") && !text.Contains("after-terminal"), "wrong live prefix or duplicated completion");
             }
             foreach (bool canWrite in new[] { false, true }) {
                 using var broken = new RunLog(new BrokenFiles((_, _) => canWrite ? new StringWriter() : new BrokenWriter()), "unused", settings.LogBufferCharacters);
@@ -74,7 +75,7 @@ internal static class LiveOutputChecks
                 var waiting = new LiveOutput().FollowAsync(broken, () => { }, false, e => writer.WriteLineAsync(e.ToString()), settings, default, default);
                 broken.Line(good); broken.Line(Stage("range", path: "child")); broken.Line(Stage("range", LogLine.EndedOutcome, "child"));
                 Check.Require(!waiting.IsCompleted, "previous or range repair released the waiter");
-                broken.Line(Stage("started")); broken.Line(Stage("local=1; remote=0", LogLine.EndedOutcome));
+                broken.Line(Stage(LogLine.Requested)); broken.Line(Stage("local=1; remote=0", LogLine.EndedOutcome));
                 Check.Require(await waiting == RunEvent.Parse(Stage("local=1; remote=0", LogLine.EndedOutcome)), "log failure hid partial repair completion");
             }
             var id = ResourceNames.NewId();

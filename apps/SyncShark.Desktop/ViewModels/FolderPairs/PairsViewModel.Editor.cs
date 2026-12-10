@@ -33,11 +33,11 @@ public sealed partial class PairsViewModel
     // A fresh first sync of the open pair uses the editor's choices, which only an accepted request uses up.
     private async Task<bool> AcceptRoots(PairInfo p,string choice,PairDef? to=null) {
         var d=to ?? p.Definition;
-        if(to!=null && PairDraft.MissingFolder(to,DesktopText.Get("PairThisComputer")) is {} missing) { Output=missing; return false; }
+        if(to!=null && PairDraft.MissingFolder(to,DesktopText.Get("PairThisComputer")) is {} missing) { ErrorMessage=missing; return false; }
         var choices=choice==OptionKeys.KeepValue ? null : d.Id==Selected?.Definition.Id ? restartChoices : new SyncChoices();
         if(!Confirm(p with {Definition=d},choice==OptionKeys.KeepValue ? "ConfirmKeepRoots" : "ConfirmResetRoots",choices)) return false;
         var reply=await host.Call(HostMethods.PairAcceptRoots,new AcceptRoots(d.Id,choice,choices?.DiffersValue,choices?.OneSide.Value,to?.ConnectionId,to?.RemoteRoot));
-        Output=HostOutcomeText.ForPair(d.Name,reply);
+        ErrorMessage=HostOutcomeText.Failure(d.Name,reply);
         if(!reply.IsOk()) return false;
         if(ReferenceEquals(choices,restartChoices)) { restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); }
         if(to==null) return true;
@@ -47,7 +47,7 @@ public sealed partial class PairsViewModel
     // The ignore rules a Save stores: the list plus the typed rule; null, with the reason shown, when one does not parse.
     private IgnoreRule[]? StagedIgnores() {
         try { return PairDraft.Ignores(Draft,RuleInput); }
-        catch(InvalidDataException e) { Output=e.Message; return null; }
+        catch(InvalidDataException e) { ErrorMessage=e.Message; return null; }
     }
     /// <summary>Connects an account and, while the account can change, chooses it.</summary>
     public AsyncRelayCommand ConnectAccount {get;}
@@ -61,15 +61,15 @@ public sealed partial class PairsViewModel
     }
     private async Task<bool> Create(PairInfo pair) {
         var d=pair.Definition; var name=SelectedRow?.PendingName ?? d.Name; var choices=restartChoices;
-        if(PairDraft.MissingFolder(d,DesktopText.Get("PairThisComputer")) is {} missing) { Output=missing; return false; }
-        if(PairDraft.Invalid(d,name,root=>Path.IsPathFullyQualified(root) && Directory.Exists(root),DesktopText.Device) is {} invalid) { Output=invalid; return false; }
+        if(PairDraft.MissingFolder(d,DesktopText.Get("PairThisComputer")) is {} missing) { ErrorMessage=missing; return false; }
+        if(PairDraft.Invalid(d,name,root=>Path.IsPathFullyQualified(root) && Directory.Exists(root),DesktopText.Device) is {} invalid) { ErrorMessage=invalid; return false; }
         if(StagedIgnores() is not {} rules) return false;
         var message=string.Join(Environment.NewLine,name,d.LocalRoot,d.RemoteRoot,AccountName.Label(Accounts.Names,d.ConnectionId));
         if(!dialogs.Confirm(new(DesktopText.Get("AddPair"),message,DesktopText.Get("CreatePair"),DesktopText.Get("Cancel"),false,Choices:choices))) return false;
         // The staged ignore rules are part of the new pair, so its first run already honours them.
         var request=new AddPair(name,d.LocalRoot,d.RemoteRoot,d.ConnectionId,choices.DiffersValue,choices.OneSide.Value,rules);
         var reply=await host.Call(HostMethods.PairAdd,request);
-        Output=HostOutcomeText.ForPair(name,reply);
+        ErrorMessage=HostOutcomeText.Failure(name,reply);
         if(!reply.IsOk() || HostOutcomeText.Data<PairDef>(reply) is not {} created || selected is not {} open || !PairDraft.IsUnsaved(open.Definition)) return false;
         // The open card becomes the created pair; its staged folders are saved to it next. Its choices were used up by this action.
         selected=host.Pairs.FirstOrDefault(p=>p.Definition.Id==created.Id) ?? open with {Definition=created};
@@ -93,13 +93,13 @@ public sealed partial class PairsViewModel
         var submitted=Draft;
         try { var (rules,before,changes)=PairDraft.IgnoreChanges(baseline,submitted);
             foreach (var change in changes) {
-                var reply=await host.Call(HostMethods.For<PairUpdate>(),new PairUpdate(p.Definition.Id,IgnoreRuleDelta:change)); Output=HostOutcomeText.ForPair(p.Definition.Name,reply);
+                var reply=await host.Call(HostMethods.For<PairUpdate>(),new PairUpdate(p.Definition.Id,IgnoreRuleDelta:change)); ErrorMessage=HostOutcomeText.Failure(p.Definition.Name,reply);
                 if (!reply.IsOk() || Selected?.Definition.Id != p.Definition.Id) return false;
                 if(change.Added) before.Add(change.Rule); else before.Remove(change.Rule);
                 baseline=PairDraft.IgnoreText(before);
             }
             baseline=PairDraft.IgnoreText(rules); if(Draft!=submitted) return false; Draft=baseline; return true;
-        } catch(InvalidDataException e) { Output=HostOutcomeText.ForPair(p.Definition.Name,e.Message); return false; }
+        } catch(InvalidDataException e) { ErrorMessage=HostOutcomeText.ForPair(p.Definition.Name,e.Message); return false; }
     }
     internal DropboxFolderBrowser? Browser() {
         if(Editing is not {} pair || pair.ConnectionId.Length==0) return null;

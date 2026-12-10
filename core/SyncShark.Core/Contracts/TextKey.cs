@@ -269,4 +269,5 @@ public enum TextKey
     MatchNeedsWinner,
     PairNameRequired,
     RequestFailed,
+    WavePath,
 }

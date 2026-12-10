@@ -17,7 +17,7 @@ public sealed partial class PairsViewModel : ViewModelBase
     public Connections.ConnectionsViewModel Accounts { get; }
     private readonly IStructuredHost host;
     private readonly IDialogService dialogs;
-    private string search = "", draft = "", baseline = "", output = "";
+    private string search = "", draft = "", baseline = "";
     private PairInfo? selected;
 
     /// <summary>Connects the pair list and inline editor to host commands, dialogs, and location actions.</summary>
@@ -36,7 +36,7 @@ public sealed partial class PairsViewModel : ViewModelBase
         CancelRename = Command(() => { if (NameRow is {} row) DropTypedName(row); });
         Rename = Command(async () => { if (NameRow is {} row) await RenamePair(row); });
         Add = Bind(AddPairAsync, source => source is null or PairDef);
-        ConnectAccount = Command(async () => { var reply = await Accounts.ConnectAccount(); Output = reply.IsOk() && Accounts.ReadFailure is {} failure ? failure : HostOutcomeText.Display(reply); if (reply.IsOk()) Account = HostOutcomeText.Data<AccountId>(reply)?.Id; });
+        ConnectAccount = Command(async () => { var reply = await Accounts.ConnectAccount(); ErrorMessage = reply.IsOk() ? Accounts.ReadFailure : HostOutcomeText.Display(reply); if (reply.IsOk()) Account = HostOutcomeText.Data<AccountId>(reply)?.Id; });
         Remove = Bind(RemovePairAsync, _=>true);
         PickFile = Command(() => PickItem(dialogs.PickFile));
         BrowseLocal = Command(() => PickItem(dialogs.PickFolder, browse:true));
@@ -50,34 +50,34 @@ public sealed partial class PairsViewModel : ViewModelBase
         AddRule = Command(()=>{ Draft=PairDraft.IgnoreText(PairDraft.Ignores(Draft,RuleInput)); RuleInput=""; ClearError(); });
         Save=Command(()=>SaveOnce()); Discard=Command(()=>{ if(saving!=null) return; if(Selected is {} p && PairDraft.IsUnsaved(p.Definition)) { Open(null); return; } ClearFolderDraft(); Draft=baseline; RuleInput=""; if(SelectedRow is {} row) row.PendingName=null; RenameRow(null); if(moving!=null) { moving=null; LoadTrees(selected); OnPropertyChanged(nameof(Account)); OnPropertyChanged(nameof(EditsAllowed)); } });
         TogglePause=Bind(target=>(target as PairInfo??Selected) is {} p ? PausePair(p,!p.Definition.Rules.Paused) : Task.CompletedTask,_=>true);
-        Sync=Bind(async target=>{ if((target as PairInfo??Selected) is {} p && await ResolveDraft()) Output=await SyncAllCoordinator.Repair(host,p.Definition.Id,p.Definition.Name); },_=>true);
+        Sync=Bind(async target=>{ if((target as PairInfo??Selected) is {} p && await ResolveDraft()) ErrorMessage=await SyncAllCoordinator.Repair(host,p.Definition.Id,p.Definition.Name,failuresOnly:true); },_=>true);
         Pause=Bind(value=>value is ValueTuple<PairInfo,string?> item ? PausePair(item.Item1,true,item.Item2) : PausePair(Selected,true),_=>true);
         Resume=Bind(value=>PausePair(value as PairInfo??Selected,false),_=>true);
         OpenLocal = Command(value => { if ((value as PairInfo??Selected) is {} p) external.OpenLocalFolder(p.Definition.LocalRoot); });
         CopyLocal = Command(value => { if ((value as PairInfo??Selected) is {} p) external.CopyText(p.Definition.LocalRoot); });
         OpenRemote = Command(value => { if ((value as PairInfo??Selected) is {} p) external.OpenDropboxFolder(DropboxFolderLink.Build(p.Definition.RemoteRoot)); });
         CopyRemote = Command(value => { if ((value as PairInfo??Selected) is {} p) external.CopyText(DropboxFolderLink.Build(p.Definition.RemoteRoot)); });
-        SyncAll = Command(async () => { if (await ResolveDraft()) Output = await SyncAllCoordinator.RepairSyncingPairs(host,host.Pairs); });
+        SyncAll = Command(async () => { if (await ResolveDraft()) ErrorMessage = await SyncAllCoordinator.RepairSyncingPairs(host,host.Pairs,failuresOnly:true); });
         ClearFilters = Command(() => Search = ""); Refresh(); SelectedRow = Pairs.FirstOrDefault();
     }
     // Opens a new draft, from a template pair when one is given, once any open draft is resolved.
     private async Task AddPairAsync(object? source) {
         if (!await SelectAsync(null)) return;
         ClearError();
-        if (host.UnavailableReason is {} reason) Output = reason; else { await Accounts.LoadAccounts(); if (Accounts.ReadFailure is {} failure) Output = failure; }
+        if (host.UnavailableReason is {} reason) ErrorMessage = reason; else { await Accounts.LoadAccounts(); if (Accounts.ReadFailure is {} failure) ErrorMessage = failure; }
         await SelectAsync(PairDraft.New(source as PairDef,Accounts.Names));
     }
     // Removes the target (or selected) pair after confirmation; a host that offers to keep or drop its cloud copies asks once more.
     private async Task RemovePairAsync(object? target) { if ((target as PairInfo ?? Selected) is {} p && await ResolveDraft() && Confirm(p,"RemoveConfig")) {
         var result=await host.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id));
         if(result.Status==ApiResult.Choice && HostOutcomeText.Data<Removal>(result) is {Choices:{} choices}) {
-            if (!choices.Contains("download") || !choices.Contains("now")) { Output=HostOutcomeText.ForPair(p.Definition.Name,result); return; }
+            if (!choices.Contains("download") || !choices.Contains("now")) { ErrorMessage=HostOutcomeText.Failure(p.Definition.Name,result); return; }
             var answer=dialogs.Choose(new(DesktopText.Get("Remove"),p.Definition.Name+Environment.NewLine+DesktopText.Get("RemoveCloudCopies"),DesktopText.Get("RemoveDownload"),DesktopText.Get("Cancel"),false,DesktopText.Get("RemoveNow"), IsAlternateDestructive: true));
             if(answer==null) return;
             result=await host.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id,answer.Value?"download":"now"));
         }
         if(result.IsOk() && Selected?.Definition.Id==p.Definition.Id) await SelectAsync(null);
-        if(result.IsOk()) Refresh(false); Output=HostOutcomeText.ForPair(p.Definition.Name,result); } }
+        if(result.IsOk()) Refresh(false); ErrorMessage=HostOutcomeText.Failure(p.Definition.Name,result); } }
     /// <summary>Filters the displayed pairs by name without changing configuration.</summary>
     public string Search
     {
@@ -163,7 +163,7 @@ public sealed partial class PairsViewModel : ViewModelBase
         if (PairDraft.IsUnsaved(p.Definition) && !string.IsNullOrWhiteSpace(name)) Define(p.Definition with {Name=name});
         if (PairDraft.IsUnsaved(p.Definition) || string.IsNullOrWhiteSpace(name) || name == p.Definition.Name) { DropTypedName(row); return true; }
         var result = await host.Call(HostMethods.For<PairUpdate>(),new PairUpdate(p.Definition.Id,Name:name));
-        Output = HostOutcomeText.ForPair(p.Definition.Name,result);
+        ErrorMessage = HostOutcomeText.Failure(p.Definition.Name,result);
         if (!result.IsOk() || HostOutcomeText.Data<PairDef>(result) is not {} saved) return false;
         row.Facts = row.Facts with { Definition = saved };
         if (Selected is {} current && current.Definition.Id == saved.Id) { selected = current with { Definition = saved }; OnPropertyChanged(nameof(Selected)); }
@@ -196,8 +196,6 @@ public sealed partial class PairsViewModel : ViewModelBase
     public AsyncRelayCommand KeepOnPc { get; }
     /// <summary>Requests online-only availability of the chosen path.</summary>
     public AsyncRelayCommand FreeSpace { get; }
-    /// <summary>The returned command text displayed on this page.</summary>
-    public string Output { get => output; private set => SetProperty(ref output,value); }
     /// <summary>Opens a new unsaved pair in the pair editor; Save creates it.</summary>
     public AsyncRelayCommand Add {get;}
     /// <summary>Confirms removal of the selected pair's configuration, not its files.</summary>
@@ -278,11 +276,10 @@ public sealed partial class PairsViewModel : ViewModelBase
     }
     internal async Task PinPath(PairDef pair,string path,bool pinned) {
         var reply = await host.Call(HostMethods.ItemPin, new Pin(pair.Id, path, pinned));
-        Output = HostOutcomeText.ForPair(pair.Name, reply.IsOk() ? DesktopText.Format("AvailabilityRequested",path) : HostOutcomeText.Display(reply));
-        ClearError();
+        ErrorMessage = HostOutcomeText.Failure(pair.Name,reply);
     }
     public bool CanPause => Selected?.Definition.Rules.Paused==false;
-    private async Task PausePair(PairInfo? target,bool paused,string? duration=null) { if(target is {} p) Output=await SyncAllCoordinator.Pause(host,p,paused,duration); }
+    private async Task PausePair(PairInfo? target,bool paused,string? duration=null) { if(target is {} p) ErrorMessage=await SyncAllCoordinator.Pause(host,p,paused,duration,failuresOnly:true); }
     /// <summary>Lists a folder of a saved pair; with no pair, the PC folder at an absolute path.</summary>
     internal async Task<IEnumerable<FolderChild>> Children(string? pair,string side,string path) {
         var reply=await host.Call(HostMethods.For<FolderChildren>(),new FolderChildren(pair,side,path));

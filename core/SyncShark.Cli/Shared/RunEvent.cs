@@ -18,7 +18,7 @@ public readonly record struct RunEvent(RunEventKind Kind, string What, string Pa
         get {
             if (!RepairStage || Outcome != LogLine.EndedOutcome) return false;
             var facts = Detail.Split("; ", StringSplitOptions.None);
-            return facts.Contains("local=1") && facts.Contains("remote=1");
+            return facts.Contains("local=1") && Array.Exists(facts, fact => fact is "remote=1" or "remote=skipped");
         }
     }
 

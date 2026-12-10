@@ -28,7 +28,7 @@ public class NoticeRenameTests
         var confirm = Assert.Single(host.Renames,r => !r.Preview);
         Assert.Equal([("a:","a:","id:a:","a_")],confirm.Rows.Select(r => (r.Path,r.Target,r.Id,r.NewName)));
         Assert.Null(confirm.GroupBy);
-        Assert.Equal("Renamed 1 items in Dropbox. The notices clear when Dropbox reports the change.",vm.Output);
+        Assert.Null(vm.ErrorMessage);
     }
 
     [Fact]

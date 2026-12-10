@@ -27,6 +27,8 @@ internal sealed class Notices(ScreenActivity ui)
     private IReadOnlyList<PairInfo> availablePairs;
     private string initialPair, next;
     private NoticeActions actions;
+    private StableRows<(string,string,string,bool),ItemInfo> items;
+    internal bool RowsReady=>body.FindViewById(Resource.Id.notice_filter).Enabled;
     internal string Id => pair.Definition.Id;
     internal static string T(ClientKey key) => ClientText.Get(key);
     internal async Task Show()
@@ -36,6 +38,8 @@ internal sealed class Notices(ScreenActivity ui)
         var sheet=(View)body.Parent;
         var layout=sheet.LayoutParameters; layout.Height=ViewGroup.LayoutParams.MatchParent; sheet.LayoutParameters=layout;
         actions=new NoticeActions(ui,this);
+        var column=body.FindViewById<LinearLayout>(Resource.Id.notice_items);var template=new NoticeRows(ui,this,actions,column);
+        items=new(column,i=>(Id,i.Path,i.Code,hidden),template.Create,template.Bind);
         body.FindViewById(Resource.Id.notice_filter).Click+=(_,_)=>{if(!working)new NoticeFilters(ui,this,ui.Snapshot.Items ?? availablePairs).Show();};
         body.FindViewById(Resource.Id.notice_bulk).Click+=(_,_)=>{if(!working)actions.Menu(body.FindViewById(Resource.Id.notice_bulk),null);};
         body.FindViewById<Button>(Resource.Id.notice_next).Text=T(ClientKey.NoticeNextPage);
@@ -79,7 +83,6 @@ internal sealed class Notices(ScreenActivity ui)
         body.FindViewById(Resource.Id.notice_bulk).Visibility=ViewStates.Gone;
         body.FindViewById(Resource.Id.notice_next).Visibility=ViewStates.Gone;
         body.FindViewById(Resource.Id.notice_retry_read).Visibility=ViewStates.Gone;
-        body.FindViewById<ListView>(Resource.Id.notice_items).Adapter=null;
     }
     private void ShowMessage(string text)
     {
@@ -98,6 +101,6 @@ internal sealed class Notices(ScreenActivity ui)
         bulk.ContentDescription=string.Format(ui.GetString(Resource.String.bulk_actions),NoticeOffer.Count(filter.Scope));
         bulk.Visibility=actions.Offered(null).Length==0?ViewStates.Gone:ViewStates.Visible;
         next=rows.Next; body.FindViewById(Resource.Id.notice_next).Visibility=next==null?ViewStates.Gone:ViewStates.Visible;
-        body.FindViewById<ListView>(Resource.Id.notice_items).Adapter=new NoticeRows(ui,this,actions,rows.Items);
+        items.Update(rows.Items);
     }
 }

@@ -1,17 +1,15 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="@dimen/shell_gutter" android:paddingVertical="@dimen/shell_gap">
 <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content" app:cardCornerRadius="8dp" app:cardElevation="0dp" app:cardBackgroundColor="?attr/colorSurfaceContainer" app:strokeColor="?attr/colorOutlineVariant" app:strokeWidth="1dp">
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="@dimen/shell_gutter" android:background="?attr/colorSurfaceContainer">
-  <LinearLayout android:id="@+id/edit_pair" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="@dimen/touch_target" android:focusable="true" android:clickable="true" android:background="?android:attr/selectableItemBackground">
-    <TextView android:id="@+id/pair_name_text" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="@style/TextAppearance.Material3.TitleMedium" android:textStyle="bold" />
+  <LinearLayout android:orientation="horizontal" android:gravity="center_vertical" android:layout_width="match_parent" android:layout_height="wrap_content">
+    <TextView android:id="@+id/pair_name_text" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textAppearance="@style/TextAppearance.Material3.TitleMedium" />
+    <include android:id="@+id/pair_menu" layout="@layout/row_overflow" />
+  </LinearLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
       <ImageView android:id="@+id/pair_fin" android:src="@drawable/shark_fin" android:layout_width="24dp" android:layout_height="24dp" android:importantForAccessibility="no" />
       <TextView android:id="@+id/pair_glyph" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="@dimen/shell_gap" android:importantForAccessibility="no" />
       <TextView android:id="@+id/pair_state" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" />
     </LinearLayout>
-  </LinearLayout>
-  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="end">
-    <com.google.android.material.button.MaterialButton android:id="@+id/sync_pair" style="@style/Widget.Material3.Button.TextButton" app:icon="@drawable/ic_sync" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/sync_now" />
-    <com.google.android.material.button.MaterialButton android:id="@+id/pause_pair" style="@style/Widget.Material3.Button.TextButton" android:layout_width="wrap_content" android:layout_height="wrap_content" />
-  </LinearLayout>
+  <TextView android:id="@+id/pair_roots" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="@style/TextAppearance.Material3.BodyMedium" />
 </LinearLayout>
 </com.google.android.material.card.MaterialCardView></FrameLayout>

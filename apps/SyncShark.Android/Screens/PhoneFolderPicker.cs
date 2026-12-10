@@ -18,13 +18,7 @@ internal sealed class PhoneFolderPicker(Activity activity, Action<string> select
     /// <summary>Requests All files access when needed; call again after Settings returns to select a folder.</summary>
     internal static void Pick(Activity activity, Action<string> selected, string start = null)
     {
-        if (!global::Android.OS.Environment.IsExternalStorageManager)
-        {
-            using var settings = new global::Android.Content.Intent(global::Android.Provider.Settings.ActionManageAppAllFilesAccessPermission,
-                global::Android.Net.Uri.Parse("package:" + activity.PackageName));
-            activity.StartActivity(settings);
-            return;
-        }
+        if (!FolderAccess.Allowed) { FolderAccess.OpenSettings(activity); return; }
         new PhoneFolderPicker(activity, selected).Show(start ?? FolderAccess.SharedRoot);
     }
 

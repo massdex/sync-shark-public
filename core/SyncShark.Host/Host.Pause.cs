@@ -1,17 +1,20 @@
 using SyncShark.Cli.Shared;
+using SyncShark.Core.Loop;
 
 namespace SyncShark.Host;
 
 public sealed partial class Host
 {
     private Dictionary<string,(bool Repair,bool Requested)>? heldRunners;
+    internal string? HoldReason { get; private set; }
     /// <summary>Apply the platform's network policy before StartAsync and on later changes, without changing user pause settings.</summary>
-    public async Task SetRunnersHeldAsync(bool held,CancellationToken ct)
+    public async Task SetRunnersHeldAsync(bool held,CancellationToken ct,string? reason = null)
     {
         await Gate.WaitAsync(ct);
         try {
             if (stopped) return;
-            var changed = held != (heldRunners != null);
+            var nextReason = held ? reason : null;
+            var changed = held != (heldRunners != null) || HoldReason != nextReason;
             if (held) {
                 heldRunners ??= [];
                 var active = members.Keys;
@@ -22,12 +25,14 @@ public sealed partial class Host
                     if (waiting.TryGetValue(pair.Id, out var launch)) await LaunchNow(pair,CancellationToken.None,launch.Repair,launch.Requested);
                 heldRunners = null;
             }
+            HoldReason = nextReason;
             if (changed) Changed();
         } finally { Gate.Release(); }
     }
-    private Task Launch(PairDef pair, CancellationToken ct, bool repair = false, bool requested = false)
+    internal Task Launch(PairDef pair, CancellationToken ct, bool repair = false, bool requested = false, Action<RunLog,PairLoop>? onRunner = null)
     {
-        if (heldRunners == null) return LaunchNow(pair,ct,repair,requested);
+        if (heldRunners == null) return LaunchNow(pair,ct,repair,requested,onRunner);
+        if (onRunner != null) return Task.CompletedTask; // An interactive Repair is refused, not queued for Wi-Fi.
         var queued = heldRunners.GetValueOrDefault(pair.Id);
         heldRunners[pair.Id] = (queued.Repair || repair, queued.Requested || requested);
         return Task.CompletedTask;

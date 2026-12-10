@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 
@@ -39,7 +40,8 @@ internal static class DropboxAccount
         try { request.Headers.Authorization = new AuthenticationHeaderValue(DropboxProtocol.BearerScheme, accessToken); }
         catch (FormatException) { throw new InvalidDataException(Text.Get(TextKey.RootDropboxIdentityInvalid)); }
         using var response = await send(request, ct);
-        if (!response.IsSuccessStatusCode) throw new HttpRequestException(Text.Get(TextKey.SignInReturnRetry), null, response.StatusCode);
+        if (!response.IsSuccessStatusCode) throw new HttpRequestException(Text.Get(TextKey.SignInReturnRetry),
+            response.StatusCode == HttpStatusCode.Unauthorized ? new DropboxIdentityRejectedException(TextKey.SignInReturnRetry) : null, response.StatusCode);
         return await SignInTokens.ReadJsonAsync(response, ct);
     }
 }

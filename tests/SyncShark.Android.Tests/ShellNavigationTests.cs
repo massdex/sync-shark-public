@@ -29,27 +29,83 @@ internal static class ShellNavigationTests
     }
     internal static async Task Run(Instrumentation runner,Main main)
     {
+        runner.RunOnMainSync(() => FoundationTests.Rows(main));
+        await FoundationTests.RemovedAnchor(runner,main);
+        TargetedFilters(runner,main);
+        LeavingActivityReleasesSearch(runner,main);
+        EnteringPairsClearsMessage(runner,main);
         await HomeChangesLink(runner,main);
         await ZeroNotices(runner,main);
         await DirtyEditor(runner,main);
         await RunBack(runner,main);
         await Theme(runner,main);
     }
+    private static void TargetedFilters(Instrumentation runner,Main main)
+    {
+        var history=new HistoryPage(main,null);
+        runner.RunOnMainSync(()=>{history.Target(nameof(TargetedFilters),nameof(SeedRun),true);history.Filters();});
+        runner.WaitForIdleSync();
+        runner.RunOnMainSync(()=>{
+            var fields=FilterViews().ToArray();
+            var period=fields.OfType<Spinner>().Single(s=>s.ContentDescription==ClientText.Get(ClientKey.ActivityPeriod));
+            period.SetSelection(Enumerable.Range(0,period.Count).Single(i=>period.GetItemAtPosition(i)?.ToString()==ClientText.Get(ClientKey.Today)));
+            fields.OfType<EditText>().Single().Text=EventFile;
+            try {
+                fields.OfType<Button>().Single(b=>b.Text==main.GetString(Resource.String.apply_filters)).PerformClick();
+                Check.Require(history.PairId==nameof(TargetedFilters) && history.Period==ActivityFilter.Today && history.Search==EventFile &&
+                    history.Scope?.Matches(nameof(SeedRun)+"/"+EventFile)==true && !history.Scope.Matches(EventFile),nameof(TargetedFilters));
+            } finally {history.Stop();}
+        });
+    }
+    private static void LeavingActivityReleasesSearch(Instrumentation runner,Main main)
+    {
+        runner.SetInTouchMode(true);
+        runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_activity);
+        runner.WaitForIdleSync();
+        runner.RunOnMainSync(()=>{
+            Check.Require(!Tree(main.Page).OfType<EditText>().Any(),nameof(ClientKey.ActivitySearch));
+            main.FindViewById(Resource.Id.activity_filter)!.PerformClick();
+        });
+        runner.WaitForIdleSync();
+        runner.RunOnMainSync(()=>{
+            var search=FilterViews().OfType<EditText>().Single();
+            Check.Require(search.RequestFocus() && search.HasFocus,nameof(EditText.RequestFocus));
+            FilterViews().OfType<Button>().Single(b=>b.Text==ClientText.Get(ClientKey.ClearFilters)).PerformClick();
+            main.Navigation.SelectedItemId=Resource.Id.tab_home;
+            Check.Require(main.CurrentFocus!=search,nameof(LeavingActivityReleasesSearch));
+        });
+    }
+    private static IEnumerable<View> FilterViews()=>WindowInspector.GlobalWindowViews.Where(v=>v.IsShown && v.FindViewById(Resource.Id.editor_input)!=null).SelectMany(Tree);
+    private static void EnteringPairsClearsMessage(Instrumentation runner,Main main)
+    {
+        runner.RunOnMainSync(()=>{
+            main.Message(nameof(EnteringPairsClearsMessage));
+            var strip=main.FindViewById<TextView>(Resource.Id.screen_message)!;
+            Check.Require(strip.Visibility==ViewStates.Visible,nameof(Resource.Id.screen_message));
+            main.Navigation.SelectedItemId=Resource.Id.tab_pairs;
+            Check.Require(strip.Visibility==ViewStates.Gone && string.IsNullOrEmpty(strip.Text),nameof(EnteringPairsClearsMessage));
+        });
+    }
     private static async Task HomeChangesLink(Instrumentation runner, Main main)
     {
         runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_home);
-        var text=string.Format(main.GetString(Resource.String.home_count),ClientText.Get(ClientKey.HomeUploads),1);
-        Button? Uploads()=>Tree(main.Page).OfType<Button>().FirstOrDefault(v=>v.Text==text);
-        await Rendered(runner,main,()=>Uploads()!=null,"selected pair upload count");
-        runner.RunOnMainSync(()=>Uploads()!.PerformClick());
-        await Rendered(runner,main,()=>main.Navigation.SelectedItemId==Resource.Id.tab_activity &&
-            Tree(main.Page).OfType<TextView>().Any(v=>v.Text==ClientText.Get(ClientKey.FilterUpload)),"upload filter");
-        runner.RunOnMainSync(()=>Tree(main.Page).OfType<Google.Android.Material.Chip.Chip>().Single(v=>v.Text==ClientText.Get(ClientKey.FilterUpload)).PerformClick());
+        View? Uploads()=>Tree(main.Page).FirstOrDefault(v=>v.IsShown && v.Id==Resource.Id.row_trailing &&
+            v is ViewGroup slot && slot.GetChildAt(0) is TextView value && value.Text==1.ToString() &&
+            v.Parent is View row && row.FindViewById<TextView>(Resource.Id.row_title)?.Text==ClientText.Get(ClientKey.HomeUploads))?.Parent as View;
+        await Rendered(runner,main,()=>Uploads()!=null && Tree(main.Page).OfType<Spinner>().Any(s=>s.SelectedView is TextView label && label.Text==ClientText.Get(ClientKey.TrayAllPairs)),"all-pairs upload count");
+        runner.RunOnMainSync(()=>Check.Require(Uploads()!.PerformClick(),"upload row click"));
+        runner.RunOnMainSync(()=>{
+            using var state=new global::Android.OS.Bundle(); runner.CallActivityOnSaveInstanceState(main,state);
+            var route=state.GetBundle("history")!;
+            Check.Require(main.Navigation.SelectedItemId==Resource.Id.tab_activity && route.GetString(nameof(HistoryPage.PairId))==null &&
+                route.GetString(nameof(HistoryPage.Period))==ActivityFilter.Today &&
+                route.GetStringArray(nameof(HistoryPage.Operations))!.SequenceEqual([nameof(ClientKey.FilterUpload)]),"all pairs, today, uploads only");
+        });
         runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_home);
-        Swipe(runner,main.FindViewById(Resource.Id.peer_frame)!);
+        Swipe(runner,main.FindViewById(Resource.Id.peer_frame)!, FoundationTests.Neighbours);
         await Rendered(runner,main,()=>main.Navigation.SelectedItemId==Resource.Id.tab_pairs,"Home to Pairs swipe");
     }
-    private static void Swipe(Instrumentation runner,View frame)
+    private static void Swipe(Instrumentation runner,View frame, Action<View>? duringDrag = null)
     {
         // Start and finish inside the content, outside system Back edges.
         const float start=.75f,finish=.25f,height=.60f;
@@ -59,7 +115,9 @@ internal static class ShellNavigationTests
             using var motion=MotionEvent.Obtain(down,global::Android.OS.SystemClock.UptimeMillis(),action,xy[0]+frame.Width*x,xy[1]+frame.Height*height,0)!;
             runner.SendPointerSync(motion);
         }
-        Send(MotionEventActions.Down,start); Send(MotionEventActions.Move,(start+finish)/2); Send(MotionEventActions.Move,finish); Send(MotionEventActions.Up,finish);
+        Send(MotionEventActions.Down,start); Send(MotionEventActions.Move,(start+finish)/2); Send(MotionEventActions.Move,finish);
+        if (duringDrag != null) runner.RunOnMainSync(() => duringDrag(frame));
+        Send(MotionEventActions.Up,finish);
     }
     private static async Task ZeroNotices(Instrumentation runner,Main main)
     {
@@ -101,22 +159,29 @@ internal static class ShellNavigationTests
     }
     private static async Task RunBack(Instrumentation runner,Main main)
     {
-        runner.RunOnMainSync(()=>{main.Navigation.SelectedItemId=Resource.Id.tab_activity;main.FindViewById(Resource.Id.mode_runs)!.PerformClick();});
+        runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_activity);
+        await Rendered(runner,main,()=>main.FindViewById(Resource.Id.activity_filter)?.IsShown==true);
+        runner.RunOnMainSync(()=>main.FindViewById(Resource.Id.activity_filter)!.PerformClick());runner.WaitForIdleSync();
+        runner.RunOnMainSync(()=>{
+            var modes=FilterViews().OfType<Spinner>().Single(s=>s.ContentDescription==ClientText.Get(ClientKey.ActivityShow));
+            modes.SetSelection(Enumerable.Range(0,modes.Count).Single(i=>modes.GetItemAtPosition(i)?.ToString()==ClientText.Get(ClientKey.ActivityRuns)));
+            FilterViews().OfType<Button>().Single(b=>b.Text==main.GetString(Resource.String.apply_filters)).PerformClick();
+        });
         var label=ClientText.Get(ClientKey.RunKindRepair);
         TextView? Title(string text)=>Tree(main.Page).OfType<TextView>().FirstOrDefault(v=>v.Id==Resource.Id.row_title && v.Text==text);
         await Rendered(runner,main,()=>Title(label)!=null,"initial Runs list");
         runner.RunOnMainSync(()=>{
-            var title=Title(label)!; var list=Tree(main.Page).OfType<ListView>().Single();int pos=list.GetPositionForView(title);
-            Check.Require(list.PerformItemClick(list.GetChildAt(pos-list.FirstVisiblePosition),pos,list.GetItemIdAtPosition(pos)),nameof(RunBack));
+            View row=Title(label)!;while(!row.Clickable)row=(View)row.Parent!;
+            Check.Require(row.PerformClick(),nameof(RunBack));
         });
         runner.WaitForIdleSync();runner.RunOnMainSync(()=>{
             var events=WindowInspector.GlobalWindowViews.SelectMany(Tree).OfType<Button>().Last(b=>b.Text==main.GetString(Resource.String.run_events)&&b.IsShown);
             Check.Require(events.PerformClick(),nameof(Resource.String.run_events));
         });
-        await Rendered(runner,main,()=>Title(EventFile)!=null && main.FindViewById(Resource.Id.mode_runs)==null,"selected run events");
+        await Rendered(runner,main,()=>Title(EventFile)!=null && main.FindViewById(Resource.Id.activity_filter)==null,"selected run events");
         runner.RunOnMainSync(main.OnBackPressedDispatcher.OnBackPressed);
         await Rendered(runner,main,()=>Title(label)!=null,"Runs list after Back");
-        runner.RunOnMainSync(()=>Check.Require(main.Navigation.SelectedItemId==Resource.Id.tab_activity && main.FindViewById<MaterialButton>(Resource.Id.mode_runs)!.Checked,nameof(Resource.Id.mode_runs)));
+        runner.RunOnMainSync(()=>Check.Require(main.Navigation.SelectedItemId==Resource.Id.tab_activity && main.FindViewById(Resource.Id.activity_filter)?.ContentDescription==main.GetString(Resource.String.filters_active),nameof(Resource.String.filters_active)));
     }
     private static async Task Theme(Instrumentation runner,Main main)
     {

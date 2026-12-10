@@ -11,12 +11,7 @@
       <RowDefinition/>
     </Grid.RowDefinitions>
     <h:PageHeader Title="{text:Text Key=Pairs}" Margin="0,0,0,14" FilterActive="{Binding FilterActive}" SearchLabel="{text:Text Key=PairSearch}"><h:PageHeader.Actions><StackPanel Orientation="Horizontal"><Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=AddPair}" Command="{Binding Add}" ><g:CommandGlyph IconName="add"/></Button><Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=SyncAllNow}" Command="{Binding SyncAll}" ><g:CommandGlyph IconName="sync"/></Button></StackPanel></h:PageHeader.Actions></h:PageHeader>
-    <StackPanel Grid.Row="1">
-    <TextBlock Text="{Binding ErrorMessage}" Style="{StaticResource ErrorText}" Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-    <TextBlock Margin="0,0,0,12" x:Name="CommandFeedback" Style="{StaticResource ActionText}" Text="{Binding Output}"
-                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
-                   Visibility="{Binding Output, Converter={StaticResource StringNotEmptyToVisibility}}"/>
-    </StackPanel>
+    <TextBlock Grid.Row="1" x:Name="PageError" AutomationProperties.LiveSetting="Polite" Text="{Binding ErrorMessage}" Style="{StaticResource ErrorText}" Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
     <ListBox Style="{StaticResource PairCards}" AutomationProperties.HelpText="{text:Text Key=EmptyPairs}" Grid.Row="2" Background="Transparent" Foreground="{DynamicResource Ink}" BorderThickness="0" ItemsSource="{Binding Pairs}" SelectedItem="{Binding SelectedRow}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel">
 
       <ListBox.ItemTemplate>

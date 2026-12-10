@@ -125,11 +125,22 @@ public sealed partial class HostApi
         try { await Commands.DeleteNotice(host,pair,row,p.Version,ct); return new(ApiResult.Ok); } catch (InvalidDataException e) { return new(ApiResult.Stale,Reason:e.Message); }
     }
     private async Task<ApiResult> Repair(RepairPair p,Func<object?,Task> progress,CancellationToken ct) {
-        Task<RunEvent?> waiting;
+        Task<RunEvent?>? waiting = null;
         await host.Gate.WaitAsync(ct);
-        try { waiting = host.Follow(await Pair(p.Id,ct),p.ShowFiles,e=>progress(e),ct); }
-        finally { host.Gate.Release(); }
-        var end = await waiting; return new(end?.SuccessfulRepairEnd == true ? ApiResult.Ok : ApiResult.Failed,end,end == null ? RepairPair.MemberEnded : null);
+        try {
+            if (host.StartupState != HostInfo.Ready) return new(ApiResult.NotReady,Reason:host.Refusal);
+            var pair = await Pair(p.Id,ct);
+            if (!pair.Rules.Paused) await host.Launch(pair,ct,requested:true,onRunner:(log,loop) =>
+                waiting = new LiveOutput().FollowAsync(log,() => loop.RequestRepair(),p.ShowFiles,e=>progress(e),host.Settings,log.Ended,ct));
+            if (waiting == null) return new(ApiResult.Refused,Reason:(pair.Rules.Paused ? null : host.HoldReason) ?? pair.LastError ?? Text.Get(TextKey.PairNotSyncing,(TextArg.Pair,p.Id)));
+        } finally { host.Gate.Release(); }
+        var end = await waiting;
+        if (end is {} terminal) return new(terminal.SuccessfulRepairEnd ? ApiResult.Ok : ApiResult.Failed,terminal);
+        await host.Gate.WaitAsync(ct);
+        try {
+            return host.Store?.Pairs.Find(p.Id) is { LastError: {} error } pair
+                ? new(ApiResult.Refused,Reason:Render.Reason(pair,error)) : new(ApiResult.Failed,Reason:RepairPair.MemberEnded);
+        } finally { host.Gate.Release(); }
     }
     private Task<PairDef> Pair(string id,CancellationToken ct) { ct.ThrowIfCancellationRequested(); return Task.FromResult(host.Store?.Pairs.Find(id) ?? throw new KeyNotFoundException(Text.Get(TextKey.PairUnknown,(TextArg.Pair,id)))); }
     private async Task<ApiResult> Mutate(Func<Task<ApiResult>> apply,CancellationToken ct) {

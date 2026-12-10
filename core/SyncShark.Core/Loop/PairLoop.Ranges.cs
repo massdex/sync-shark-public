@@ -6,6 +6,16 @@ namespace SyncShark.Core.Loop;
 // Pending first-sync ranges and confirmed removals: scheduled between batches of the pair's ordered turn.
 public sealed partial class PairLoop
 {
+    private sealed record PendingRepair(string Range, bool Requested);
+    private PendingRepair? repair;
+    public void RequestRepair(string? rangeKey = null, bool requested = true)
+    {
+        // Without a journal two item requests merge to their shared folder; "" stays a whole-pair request (only items with no shared folder reach it).
+        PendingRepair? previous; static string Shared(string a, string b) { while (a.Length != 0 && !PathNames.IsSelfOrUnderKey(b, a)) a = PathNames.Parent(a); return a; }
+        do { previous = Volatile.Read(ref repair); }
+        while (!ReferenceEquals(Interlocked.CompareExchange(ref repair, new(previous == null ? rangeKey ?? "" : volume.WalksEveryStart ? Shared(previous.Range, rangeKey ?? "") : "", requested || previous?.Requested == true), previous), previous));
+        Signal();
+    }
     // Failed range Repairs waiting for their retry, and removals found at session start (finished item by item).
     private readonly Dictionary<FirstSyncRange, (int Failures, DateTimeOffset Due)> rangeRetry = [];
     private readonly HashSet<PendingRemoval> interrupted = [];
@@ -96,8 +106,12 @@ public sealed partial class PairLoop
         return (ran, next);
     }
     // Records the pair's local changes from start; a lost observation restarts the session (with a Repair where a journal can lose history).
-    private async Task AttachAsync(JournalPosition start, CancellationTokenSource session, bool owned, CancellationToken ct) =>
-        journalDiskFull = await volume.AttachAsync(current, () => scope, start, Signal, () => { if (!volume.WalksEveryStart) RequestRepair(requested:false); session.Cancel(); }, ct, owned: owned, reconcile: Reconcile(owned));
+    private async Task AttachAsync(JournalPosition start, CancellationTokenSource session, bool owned, CancellationToken ct)
+    {
+        SetObservationSession(null);
+        journalDiskFull = await volume.AttachAsync(current, () => scope, start, Signal, () => { if (!volume.WalksEveryStart) RequestRepair(requested:false); session.Cancel(); statusChanged?.Invoke(); }, ct, owned: owned, reconcile: Reconcile(owned));
+        SetObservationSession(session);
+    }
     // Settles each observed range with no owned dirty row and no pending range inside it.
     private async Task<bool> SettleRanges(CancellationToken ct)
     {

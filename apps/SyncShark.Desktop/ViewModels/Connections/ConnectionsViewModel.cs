@@ -11,7 +11,6 @@ public sealed class ConnectionsViewModel : ViewModelBase
     private readonly IStructuredHost host;
     private readonly Func<string> accountScope;
     private IReadOnlyDictionary<string,AccountInfo> facts = new Dictionary<string,AccountInfo>();
-    private string output = string.Empty;
     /// <summary>Binds connection commands to the supplied released host.</summary>
     public ConnectionsViewModel(IStructuredHost host, Services.IExternalActions external, Func<string>? accountScope = null)
     {
@@ -19,18 +18,15 @@ public sealed class ConnectionsViewModel : ViewModelBase
         CopyId = Command<string>(external.CopyText);
         Manage = Bind(target => { external.OpenDropboxFolder(Services.DropboxFolderLink.Account); return Task.CompletedTask; },
             target => target is string id && Names.ContainsKey(id));
-        RefreshAccount = Bind(target => LoadAccounts((string)target!), target => target is string id && Ids.Contains(id));
+        RefreshAccount = Bind(target => LoadAccounts(target as string), target => target == null || target is string id && Ids.Contains(id));
         this.host = host; Connect = Command(async () => {
-            var reply = await ConnectAccount(); Output = HostOutcomeText.Display(reply);
+            var reply = await ConnectAccount(); ErrorMessage = reply.IsOk() ? null : HostOutcomeText.Display(reply);
         });
         Disconnect = Bind(async target => {
             if (target is not string id) return;
             var reply = await host.Call(HostMethods.AccountDisconnect, new AccountId(id));
-            Output = HostOutcomeText.Display(reply);
-            if (reply.Status is ApiResult.Ok or ApiResult.Partial) {
-                await LoadAccounts();
-                if (reply.IsOk()) Output = DesktopText.Format("AccountDisconnected", id);
-            }
+            ErrorMessage = reply.IsOk() ? null : HostOutcomeText.Display(reply);
+            if (reply.Status is ApiResult.Ok or ApiResult.Partial) await LoadAccounts();
         }, target => target is string id && Names.ContainsKey(id));
         Refresh();
     }
@@ -44,7 +40,7 @@ public sealed class ConnectionsViewModel : ViewModelBase
         return reply;
     }
 
-    internal string? ReadFailure {get;private set;}
+    public string? ReadFailure {get;private set;}
     private int reads;
     public bool Reading => reads!=0;
     internal async Task LoadAccounts(string? id = null)
@@ -52,7 +48,7 @@ public sealed class ConnectionsViewModel : ViewModelBase
         ReadFailure=null; reads++; OnPropertyChanged(nameof(Reading));
         ApiResult reply;
         try { reply = await host.Call(HostMethods.For<AccountList>(),new AccountList(id)); }
-        catch (Exception e) when (e is IOException or TimeoutException or OperationCanceledException) { Output = ReadFailure = e.Message; OnPropertyChanged(nameof(ReadFailure)); return; }
+        catch (Exception e) when (e is IOException or TimeoutException or OperationCanceledException) { ReadFailure = e.Message; OnPropertyChanged(nameof(ReadFailure)); return; }
         finally { reads--; OnPropertyChanged(nameof(Reading)); }
         if (reply.IsOk()) {
             var rows = HostOutcomeText.Data<AccountInfo[]>(reply) ?? [];
@@ -60,7 +56,7 @@ public sealed class ConnectionsViewModel : ViewModelBase
             Names = facts.Values.ToDictionary(a => a.Id, AccountName.Readable);
             OnPropertyChanged(nameof(Names));
         }
-        else Output = ReadFailure = HostOutcomeText.Display(reply);
+        else ReadFailure = HostOutcomeText.Display(reply);
         OnPropertyChanged(nameof(ReadFailure));
         Refresh();
     }
@@ -104,8 +100,6 @@ public sealed class ConnectionsViewModel : ViewModelBase
     /// <summary>Cards in the global scope; commands receive the displayed card's ID.</summary>
     public IEnumerable<AccountRow> VisibleRows => accountScope() is { Length: > 0 } id ? Rows.Where(row => row.Id == id) : Rows;
     internal void ScopeChanged() => OnPropertyChanged(nameof(VisibleRows));
-    /// <summary>The returned command text displayed on this page.</summary>
-    public string Output { get => output; private set => SetProperty(ref output, value); }
     /// <summary>Reloads the same account facts requested when Connections opens.</summary>
     public AsyncRelayCommand RefreshAccount { get; }
     /// <summary>Requests a connection and refreshes the host account list.</summary>

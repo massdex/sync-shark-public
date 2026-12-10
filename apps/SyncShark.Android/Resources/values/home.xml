@@ -3,5 +3,9 @@
   <string name="home_count">{0}: {1}</string>
   <string name="home_status">Current status</string>
   <string name="home_pause">Pause for&#8230;</string>
+  <string name="waiting_for_wifi">Waiting for Wi-Fi</string>
+  <string name="pair_edit_action">Edit</string>
+  <string name="pair_overview">Pair overview</string>
+  <string name="home_last_sync">Last sync</string>
   <integer name="home_notice_preview">3</integer>
 </resources>

@@ -17,17 +17,23 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     private volatile PathScope scope = new(pair, new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType);
     private volatile PairStatus status = new(pair.Id, PairPhase.Observing, 0, 0, null);
     private PairStatus Published { set { if (value != status) { status = value; statusChanged?.Invoke(); } } }
-    private sealed record PendingRepair(string Range, bool Requested);
-    private PendingRepair? repair;
     private volatile Func<bool>? journalDiskFull;
+    private volatile CancellationTokenSource? observationSession;
+    private void SetObservationSession(CancellationTokenSource? session)
+    {
+        if (observationSession == session) return;
+        observationSession = session;
+        Published = status with { ObservationAttached = session is { IsCancellationRequested: false } };
+    }
     public PairStatus Status
     {
         get
         {
             var pending = Volatile.Read(ref repair) != null;
             var snapshot = status;
-            if (journalDiskFull?.Invoke() == true) return snapshot with { Phase = PairPhase.DiskFull };
-            return pending && snapshot.Phase == PairPhase.Idle ? snapshot with { Phase = PairPhase.Observing } : snapshot;
+            var phase = journalDiskFull?.Invoke() == true ? PairPhase.DiskFull : pending && snapshot.Phase == PairPhase.Idle ? PairPhase.Observing : snapshot.Phase;
+            var attached = snapshot.ObservationAttached && observationSession is { IsCancellationRequested: false };
+            return attached != snapshot.ObservationAttached || phase != snapshot.Phase ? snapshot with { Phase = phase, ObservationAttached = attached } : snapshot;
         }
     }
     private Actor ActorFor((IRemoteReader Reader, IRemoteWriter Writer) account, Action relist) =>
@@ -42,14 +48,6 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
 #endif
     public Task ForgetLocalCursorAsync(CancellationToken ct) => db.Observed.ForgetLocalCursorAsync(current.Id, ct);
     private void Signal() => wake.Writer.TryWrite(true);
-    public void RequestRepair(string? rangeKey = null, bool requested = true)
-    {
-        // Without a journal two item requests merge to their shared folder; "" stays a whole-pair request (only items with no shared folder reach it).
-        PendingRepair? previous; static string Shared(string a, string b) { while (a.Length != 0 && !PathNames.IsSelfOrUnderKey(b, a)) a = PathNames.Parent(a); return a; }
-        do { previous = Volatile.Read(ref repair); }
-        while (!ReferenceEquals(Interlocked.CompareExchange(ref repair, new(previous == null ? rangeKey ?? "" : volume.WalksEveryStart ? Shared(previous.Range, rangeKey ?? "") : "", requested || previous?.Requested == true), previous), previous));
-        Signal();
-    }
     /// <summary>A user creates a Dropbox folder before a pair exists; no pair runner is required.</summary>
     public static Task<WriteResult> CreateFolderAsync(IRemoteWriter writer,string path,CancellationToken ct) => Actor.CreateFolderAsync(writer,path,ct);
     // Host reports a containing foreign root as ineligible. setBound(true) ensures registration and connection;
@@ -97,7 +95,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             catch (Exception e) when (e is not RemoteReadStoppedException) { ct.ThrowIfCancellationRequested(); SessionFailed(e); failures++; failure=e; } // Stop wins over a failure the session would retry.
             finally
             {
-                journalDiskFull = null; volume.Detach(current.Id); session.Cancel(); EndRename();
+                SetObservationSession(null); journalDiskFull = null; volume.Detach(current.Id); session.Cancel(); EndRename();
                 if (feed != null) try { await feed; } catch (Exception) when (session.IsCancellationRequested) { }
             }
             if (failures != 0) await RetrySession(failures,failure,ct);

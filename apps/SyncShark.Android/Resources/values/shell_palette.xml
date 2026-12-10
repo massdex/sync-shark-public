@@ -4,9 +4,9 @@
   <color name="shell_raised">#FFFFFF</color>
   <color name="shell_ink">#1E1919</color>
   <color name="shell_muted">#5B5650</color>
-  <color name="shell_outline">#D3CEC9</color>
+  <color name="shell_outline">#EBE9E6</color>
   <color name="shell_selected">#B4C8E1</color>
-  <color name="shell_accent">#0061FF</color>
+  <color name="shell_accent">#0061FE</color>
   <color name="shell_on_accent">#FFFFFF</color>
   <color name="brand_fill">#0061FF</color>
   <!-- Desktop StatusColour: tint the mark only; its words stay in theme ink. -->

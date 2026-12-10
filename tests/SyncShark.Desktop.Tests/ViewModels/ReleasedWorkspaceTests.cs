@@ -220,7 +220,7 @@ public class ReleasedWorkspaceTests
     {
         var host = new ReleasedCommandHost(new[] {pair}); host.Items(pair.Definition.Id).Add(TestHost.Notice("visible","doc/a",null));
         var vm = new NoticesViewModel(host,dialogs) {Row=host.Items(pair.Definition.Id)[0].Item}; dialogs.ConfirmResult=false; var before=host.Sends; vm.Exclude.Execute(null);
-        Assert.Equal(before+1,host.Sends); Assert.Empty(vm.Output); Assert.Empty(host.Pairs.Single().Definition.Rules.Exclusions);
+        Assert.Equal(before+1,host.Sends); Assert.Null(vm.ErrorMessage); Assert.Empty(host.Pairs.Single().Definition.Rules.Exclusions);
     }
 
     [Fact]
@@ -240,10 +240,12 @@ public class ReleasedWorkspaceTests
     {
         var host=new ReleasedCommandHost([pair]); host.Items(pair.Definition.Id).Add(TestHost.Notice("notice","file",null));
         var vm=new NoticesViewModel(host,dialogs){Row=host.Items(pair.Definition.Id)[0].Item};
-        vm.Ignore.Execute(null); var action=vm.Output; Assert.NotEmpty(action);
+        vm.Ignore.Execute(null); Assert.Null(vm.ErrorMessage);
         vm.Ignored=true; await vm.Load; Assert.Single(vm.Rows);
-        host.Present=false; vm.Refresh(); await vm.Load; Assert.Equal("Could not refresh notices: Sync Shark isn't running. Try again.",vm.ReadError); Assert.Single(vm.Rows);
-        host.Present=true; vm.RefreshRead.Execute(null); await vm.Load; Assert.Single(vm.Rows); Assert.Null(vm.ReadError); Assert.Equal(action,vm.Output);
+        vm.Row=vm.Rows.Single(); host.Present=false; await vm.Restore.ExecuteAsync();
+        var action=vm.ErrorMessage; Assert.False(string.IsNullOrEmpty(action));
+        vm.Refresh(); await vm.Load; Assert.Equal("Could not refresh notices: Sync Shark isn't running. Try again.",vm.ReadError); Assert.Single(vm.Rows);
+        host.Present=true; vm.RefreshRead.Execute(null); await vm.Load; Assert.Single(vm.Rows); Assert.Null(vm.ReadError); Assert.Equal(action,vm.ErrorMessage);
     }
 
     [Fact]
@@ -270,7 +272,7 @@ public class ReleasedWorkspaceTests
     public void Lost_delete_is_sent_once_and_not_replayed_on_refresh()
     {
         var host = new ReleasedCommandHost(new[] {pair}); host.Items(pair.Definition.Id).Add(TestHost.Notice("refusal","file","v1")); var n = new NoticesViewModel(host,dialogs) { Row=host.Items(pair.Definition.Id)[0].Item };
-        host.LoseNextReply=true; var before=host.Sends; n.Delete.Execute(null); Assert.Equal(before+1,host.Sends); Assert.Empty(host.Items(pair.Definition.Id)); Assert.NotEmpty(n.Output);
+        host.LoseNextReply=true; var before=host.Sends; n.Delete.Execute(null); Assert.Equal(before+1,host.Sends); Assert.Empty(host.Items(pair.Definition.Id)); Assert.Contains("Result unknown",n.ErrorMessage);
     }
     [Theory]
     [InlineData("FileName", "File name")]
@@ -359,7 +361,7 @@ public class ReleasedWorkspaceTests
         var add = new PairsViewModel(host, dialogs, new RecordingExternalActions(), owner); await add.Add.ExecuteAsync(); add.ConnectAccount.Execute(null);
         var id = add.Account!; Assert.NotEqual(pair.Definition.ConnectionId, id); Assert.Single(host.Pairs);
         dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Discard; await add.Add.ExecuteAsync(); Assert.Contains(id, owner.Ids);
-        owner.Disconnect.Execute(id); Assert.Contains(id, owner.Output); Assert.DoesNotContain(id, owner.Ids);
+        owner.Disconnect.Execute(id); Assert.Null(owner.ErrorMessage); Assert.DoesNotContain(id, owner.Ids);
         await add.Add.ExecuteAsync(); Assert.DoesNotContain(id, owner.Ids); Assert.Contains(pair.Definition.ConnectionId, owner.Ids);
     }
 
@@ -377,5 +379,6 @@ public class ReleasedWorkspaceTests
         var refusing = pair with { Definition = pair.Definition with { LastError = "Refused" } };
         var host = new ReleasedCommandHost(new[]{refusing,second,off}); await host.Call("pair.setPaused",new SetPaused(true,off.Definition.Id));
         var before=host.Sends; var result=await SyncAllCoordinator.RepairSyncingPairs(host,host.Pairs); Assert.Equal(before+2,host.Sends); Assert.Contains(pair.Definition.Name,result); Assert.Contains(second.Definition.Name,result); Assert.DoesNotContain(off.Definition.Name,result);
+        var page=Editor(host); await page.SyncAll.ExecuteAsync(); Assert.Equal(pair.Definition.Name + ": Refused",page.ErrorMessage);
     }
 }
