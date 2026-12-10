@@ -6,6 +6,7 @@ using Google.Android.Material.AppBar;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
+using AndroidX.Core.View;
 using SyncShark.Android.Runtime;
 using SyncShark.Android.Storage;
 using SyncShark.Cli.Shared;
@@ -23,6 +24,7 @@ public sealed class Main : ScreenActivity
     private NavigationPager pager;
     private bool started;
     private int[] peers;
+    private FrameLayout[] bodies;
     private Bundle pairPosition;
     private PairsPage pairsPage;
     private HistoryPage history;
@@ -49,23 +51,53 @@ public sealed class Main : ScreenActivity
         var initial = state?.GetInt(nameof(peer), Resource.Id.tab_home) ?? Resource.Id.tab_home;
         if (Navigation.Menu.FindItem(initial) == null) initial = Resource.Id.tab_home;
         Navigation.Menu.FindItem(initial).SetChecked(true);
-        pager=new NavigationPager(FindViewById<FrameLayout>(Resource.Id.peer_frame),FindViewById(Resource.Id.screen_body),peers.Length,
-            Array.IndexOf(peers,initial),i=>{if(peer!=peers[i]) Navigation.SelectedItemId=peers[i];},()=>!history.HasDetail);
-        SelectPeer(initial);
+        bodies = peers.Select(_ => new FrameLayout(this)).ToArray();
+        pager = new NavigationPager(FindViewById<FrameLayout>(Resource.Id.peer_frame), bodies,
+            Array.IndexOf(peers,initial), i => { if (peer != peers[i]) Navigation.SelectedItemId = peers[i]; },
+            () => peer != Resource.Id.tab_activity || !history.HasDetail);
+        PreparePeers(initial);
         BatterySetup.ShowFirstRun(this);
     }
+    // Render the other destinations before the first gesture, then leave only the selected readers active.
+    private void PreparePeers(int initial)
+    {
+        foreach (var id in peers.Where(id => id != initial))
+        {
+            UseBody(bodies[Array.IndexOf(peers, id)]);
+            if (id == Resource.Id.tab_home) { StartPage(GetString(Resource.String.home_tab)); Label(GetString(Resource.String.loading_pairs)); }
+            else if (id == Resource.Id.tab_activity) history.Preview();
+            else if (id == Resource.Id.tab_settings) { StartPage(GetString(Resource.String.settings)); Label(GetString(Resource.String.dropbox_accounts)); }
+            else OpenPairs();
+        }
+        SelectPeer(initial);
+    }
+
+    private void OpenPairs()
+    {
+        if (pairsPage != null) return;
+        pairsPage = new PairsPage(this);
+        pairsPage.Open(pairPosition);
+    }
+
     internal override bool SelectPeer(int id)
     {
         if (peer == id) { if (id == Resource.Id.tab_activity && history.HasDetail) history.CloseDetail(); return true; }
-        if (pairsPage != null) { pairPosition = pairsPage.Store(); pairsPage = null; }
+        if (Page?.FindFocus() is {} outgoing) {
+            WindowCompat.GetInsetsController(Window, outgoing).Hide(WindowInsetsCompat.Type.Ime());
+            outgoing.ClearFocus();
+        }
+        Message(null);
         if (peer == Resource.Id.tab_activity) history.LeavePeer();
-        if (peer == Resource.Id.tab_settings && Page?.Parent is ScrollView scroll) settingsScroll = scroll.ScrollY;
+        if (peer == Resource.Id.tab_settings && Page?.Parent is ScrollView scroll) { settingsScroll = scroll.ScrollY; settings.Stop(); }
         if (peer == Resource.Id.tab_home) home.Stop();
         peer = id;
-        var pos=Array.IndexOf(peers,id); if(pos>=0 && pager.CurrentItem!=pos) pager.SetCurrentItem(pos,false);
+        var pos = Array.IndexOf(peers,id);
+        UseBody(bodies[pos]);
+        Title = Navigation.Menu.FindItem(id).TitleFormatted?.ToString();
+        if (pager.CurrentItem != pos) pager.SetCurrentItem(pos,false);
         FindViewById(Resource.Id.add_pair_fab).Visibility = id == Resource.Id.tab_pairs ? ViewStates.Visible : ViewStates.Gone;
         if (id == Resource.Id.tab_home) home.Open();
-        else if (id == Resource.Id.tab_pairs) { pairsPage = new PairsPage(this); pairsPage.Open(pairPosition); }
+        else if (id == Resource.Id.tab_pairs) OpenPairs();
         else if (id == Resource.Id.tab_activity) history.Open();
         else if (id == Resource.Id.tab_settings) { settings.Show(); RestoreSettingsPosition(); }
         UpdateNavigation();
@@ -93,7 +125,7 @@ public sealed class Main : ScreenActivity
     {
         started=false; if(peer==Resource.Id.tab_home) home.Stop();
         if (peer == Resource.Id.tab_activity) history.Stop();
-        if (peer == Resource.Id.tab_settings && Page.Parent is ScrollView s) { settingsScroll = s.ScrollY; settings.NeedsRefresh = true; }
+        if (peer == Resource.Id.tab_settings && Page.Parent is ScrollView s) { settingsScroll = s.ScrollY; settings.Stop(); }
         base.OnStop();
     }
     protected override void OnStart()

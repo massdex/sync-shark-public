@@ -12,6 +12,12 @@ actually landed.
 
 ## [Unreleased]
 
+### Changed
+
+- Android: swiping between Home, Pairs, Activity and Settings now drags the neighbouring page into view, and each page keeps its own place; a page loads its data only when it comes into view and stops when you leave it.
+- Android: switching tabs hides the keyboard, releases the old page's focus and clears its status message.
+- Android: one header layout, two button styles (text and icon-only with a long-press label), one list-row layout with a vertical three-dot menu, and lists that update in place without jumping.
+
 ## 0.4.68
 
 ### Added

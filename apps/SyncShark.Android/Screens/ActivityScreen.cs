@@ -32,7 +32,7 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
     private ActivityRows adapter; private ListView list; private Button more; private TextView status; private bool failed;
     private string Log => queryState.Run?.GetString(nameof(RunLines.Log));
     internal int Position => list?.FirstVisiblePosition ?? 0;
-    private void BuildView(int? searchCursor) {
+    internal void BuildView(int? searchCursor) {
         ui.StartPage(ui.GetString(Resource.String.activity),false);
         var search=EditorInput.Add(ui,ui.Page,ClientText.Get(ClientKey.ActivitySearch),queryState.Search);
         if(searchCursor is {} cursor){search.RequestFocus(); search.SetSelection(Math.Clamp(cursor,Index.Start.Value,search.Text.Length));}

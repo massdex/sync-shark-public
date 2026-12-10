@@ -69,6 +69,7 @@ internal sealed class HistoryPage
         visible?.Cancel(); visible?.Dispose(); visible = null; screen = null;
     }
     internal void HostChanged(long value) => screen?.HostChanged(value);
+    internal void Preview() => new ActivityScreen(ui,this,CancellationToken.None).BuildView(null);
     internal void Resume() { if (visible == null) Open(); }
     internal void Open(int? searchCursor=null)
     {

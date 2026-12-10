@@ -29,11 +29,36 @@ internal static class ShellNavigationTests
     }
     internal static async Task Run(Instrumentation runner,Main main)
     {
+        runner.RunOnMainSync(() => FoundationTests.Rows(main));
+        await FoundationTests.RemovedAnchor(runner,main);
+        LeavingActivityReleasesSearch(runner,main);
+        EnteringPairsClearsMessage(runner,main);
         await HomeChangesLink(runner,main);
         await ZeroNotices(runner,main);
         await DirtyEditor(runner,main);
         await RunBack(runner,main);
         await Theme(runner,main);
+    }
+    private static void LeavingActivityReleasesSearch(Instrumentation runner,Main main)
+    {
+        runner.SetInTouchMode(true);
+        runner.RunOnMainSync(()=>{
+            main.Navigation.SelectedItemId=Resource.Id.tab_activity;
+            var search=Tree(main.Page).OfType<EditText>().Single();
+            Check.Require(search.RequestFocus() && search.HasFocus,nameof(EditText.RequestFocus));
+            main.Navigation.SelectedItemId=Resource.Id.tab_home;
+            Check.Require(!search.HasFocus && main.CurrentFocus!=search,nameof(LeavingActivityReleasesSearch));
+        });
+    }
+    private static void EnteringPairsClearsMessage(Instrumentation runner,Main main)
+    {
+        runner.RunOnMainSync(()=>{
+            main.Message(nameof(EnteringPairsClearsMessage));
+            var strip=main.FindViewById<TextView>(Resource.Id.screen_message)!;
+            Check.Require(strip.Visibility==ViewStates.Visible,nameof(Resource.Id.screen_message));
+            main.Navigation.SelectedItemId=Resource.Id.tab_pairs;
+            Check.Require(strip.Visibility==ViewStates.Gone && string.IsNullOrEmpty(strip.Text),nameof(EnteringPairsClearsMessage));
+        });
     }
     private static async Task HomeChangesLink(Instrumentation runner, Main main)
     {
@@ -46,10 +71,10 @@ internal static class ShellNavigationTests
             Tree(main.Page).OfType<TextView>().Any(v=>v.Text==ClientText.Get(ClientKey.FilterUpload)),"upload filter");
         runner.RunOnMainSync(()=>Tree(main.Page).OfType<Google.Android.Material.Chip.Chip>().Single(v=>v.Text==ClientText.Get(ClientKey.FilterUpload)).PerformClick());
         runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_home);
-        Swipe(runner,main.FindViewById(Resource.Id.peer_frame)!);
+        Swipe(runner,main.FindViewById(Resource.Id.peer_frame)!, FoundationTests.Neighbours);
         await Rendered(runner,main,()=>main.Navigation.SelectedItemId==Resource.Id.tab_pairs,"Home to Pairs swipe");
     }
-    private static void Swipe(Instrumentation runner,View frame)
+    private static void Swipe(Instrumentation runner,View frame, Action<View>? duringDrag = null)
     {
         // Start and finish inside the content, outside system Back edges.
         const float start=.75f,finish=.25f,height=.60f;
@@ -59,7 +84,9 @@ internal static class ShellNavigationTests
             using var motion=MotionEvent.Obtain(down,global::Android.OS.SystemClock.UptimeMillis(),action,xy[0]+frame.Width*x,xy[1]+frame.Height*height,0)!;
             runner.SendPointerSync(motion);
         }
-        Send(MotionEventActions.Down,start); Send(MotionEventActions.Move,(start+finish)/2); Send(MotionEventActions.Move,finish); Send(MotionEventActions.Up,finish);
+        Send(MotionEventActions.Down,start); Send(MotionEventActions.Move,(start+finish)/2); Send(MotionEventActions.Move,finish);
+        if (duringDrag != null) runner.RunOnMainSync(() => duringDrag(frame));
+        Send(MotionEventActions.Up,finish);
     }
     private static async Task ZeroNotices(Instrumentation runner,Main main)
     {

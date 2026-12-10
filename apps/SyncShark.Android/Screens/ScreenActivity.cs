@@ -88,6 +88,7 @@ public abstract class ScreenActivity : AppCompatActivity
         var badge = bell.FindViewById<TextView>(Resource.Id.notice_count);
         badge.Visibility = count > 0 ? ViewStates.Visible : ViewStates.Gone;
         badge.Text = count?.ToString();
+        bell.TooltipText = GetString(Resource.String.notices);
         bell.ContentDescription = count > 0 ? string.Format(GetString(Resource.String.notices_count), count) : GetString(Resource.String.notices);
     }
 
@@ -105,6 +106,13 @@ public abstract class ScreenActivity : AppCompatActivity
         if (item.ItemId != global::Android.Resource.Id.Home) return base.OnOptionsItemSelected(item);
         LeaveTask();
         return true;
+    }
+
+    internal void UseBody(FrameLayout destination)
+    {
+        body = destination;
+        var content = body.GetChildAt(Index.Start.Value);
+        Page = (content is ScrollView scroll ? scroll.GetChildAt(Index.Start.Value) : content) as LinearLayout;
     }
 
     internal void StartPage(string title, bool scrollable = true)
@@ -130,7 +138,7 @@ public abstract class ScreenActivity : AppCompatActivity
     {
         var button = new Google.Android.Material.Button.MaterialButton(this) { Text = text };
         button.Click += (_, _) => tap();
-        Page.AddView(button);
+        Page.AddView(button, ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
         return button;
     }
 

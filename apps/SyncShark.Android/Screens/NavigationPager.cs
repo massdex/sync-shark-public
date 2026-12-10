@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Android.Views;
 using Android.Widget;
 using AndroidX.ViewPager.Widget;
@@ -10,15 +11,31 @@ internal sealed class NavigationPager : ViewPager
 {
     private readonly Func<bool> allowed;
     private bool reserved;
-    internal NavigationPager(FrameLayout frame, View content, int count, int initial, Action<int> selected, Func<bool> allowed)
+    internal NavigationPager(FrameLayout frame, View[] pages, int initial, Action<int> selected, Func<bool> allowed)
         : base(frame.Context)
     {
         this.allowed = allowed;
-        frame.RemoveView(content); frame.AddView(this);
-        var pages = new PeerPagerAdapter(content,count);
-        Adapter = pages; SetCurrentItem(initial,false); pages.Display(initial);
-        PageSelected += (_,e) => { selected(e.Position); pages.Display(e.Position); };
+        frame.RemoveAllViews(); frame.AddView(this);
+        OffscreenPageLimit = pages.Length;
+        Adapter = new PeerPagerAdapter(pages); SetCurrentItem(initial,false);
+        PageSelected += (_,e) => selected(e.Position);
     }
+    internal NavigationPager(FrameLayout frame, View form, int count, int initial, Action<int> selected, Func<bool> allowed)
+        : base(frame.Context)
+    {
+        this.allowed = allowed;
+        frame.RemoveView(form); frame.AddView(this);
+        var pages = Enumerable.Repeat(form.Context,count).Select(context => new FrameLayout(context)).ToArray();
+        Adapter = new PeerPagerAdapter(pages); SetCurrentItem(initial,false); Display(initial);
+        PageSelected += (_,e) => { selected(e.Position); Display(e.Position); };
+        void Display(int position)
+        {
+            if (form.Parent == pages[position]) return;
+            (form.Parent as ViewGroup)?.RemoveView(form);
+            pages[position].AddView(form);
+        }
+    }
+
     public override bool OnInterceptTouchEvent(MotionEvent e)
     {
         if (e.ActionMasked == MotionEventActions.Down) {
