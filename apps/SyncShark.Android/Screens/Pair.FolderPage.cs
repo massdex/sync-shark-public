@@ -1,0 +1,63 @@
+using System.Collections.Generic;
+using System.Linq;
+using Android.OS;
+using SyncShark.Android.Storage;
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+
+namespace SyncShark.Android.Screens;
+
+internal sealed partial class Pair
+{
+    private Bundle opening;
+    private PhoneFolderPicker phone;
+    private static readonly string[] FolderSides=[OptionKeys.LocalValue,SetExclusion.Remote];
+
+    private void BrowsePhone(string path,Bundle restored=null,string query="")
+    {
+        if (!FolderAccess.Allowed) { FolderAccess.OpenSettings(ui); return; }
+        BeginFolderPage(restored);
+        phone=new(ui,EndFolderPage,(address,child,refresh)=>FolderModel(OptionKeys.LocalValue,address,child,refresh),
+            address=>BrowseChildren(OptionKeys.LocalValue,address),InvalidateFolders,FolderPageChanged);
+        phone.Show(path,query);
+    }
+    private void BeginFolderPage(Bundle restored)
+    {
+        opening=restored ?? new Bundle();
+        if(restored==null) StoreFolderState(opening);
+    }
+    private void EndFolderPage(bool keep)
+    {
+        if(!keep) RestoreFolderState(opening);
+        opening=null; phone=null; Render();
+    }
+    private void StoreFolderState(Bundle state)
+    {
+        state.PutString("local",draft.LocalRoot); state.PutString("remote",draft.RemoteRoot);
+        state.PutBoolean("scopeChanged",projectUnchanged); StoreFolders(state);
+        foreach(var side in FolderSides) {
+            var picks=selection.Picks(side);
+            state.PutStringArray(side+".picks",picks.Where(p=>p.Value).Select(p=>p.Key).ToArray());
+            state.PutStringArray(side+".holes",picks.Where(p=>!p.Value).Select(p=>p.Key).ToArray());
+        }
+    }
+    private void RestoreFolderState(Bundle state)
+    {
+        draft=draft with {LocalRoot=state?.GetString("local")??saved.LocalRoot,RemoteRoot=state?.GetString("remote")??saved.RemoteRoot};
+        projectUnchanged=state?.GetBoolean("scopeChanged")==true;
+        folders.Clear(); options.Clear(); RestoreFolders(state); RestoreSelection(state);
+    }
+    private bool FolderPageChanged()
+    {
+        foreach(var side in FolderSides) {
+            if(Endpoint(draft,side)!=opening.GetString(side)) return true;
+            var picks=selection.Picks(side); var yes=opening.GetStringArray(side+".picks"); var no=opening.GetStringArray(side+".holes");
+            if(yes.Length+no.Length!=picks.Count || yes.Any(p=>!picks.TryGetValue(p,out var value)||!value) || no.Any(p=>!picks.TryGetValue(p,out var value)||value)) return true;
+        }
+        var paths=opening.GetStringArray("paths");
+        return paths.Length!=folders.Staged.Count || paths.Any(path=>{
+            var row=opening.GetBundle("folder:"+path); var o=options.GetValueOrDefault(path);
+            return !folders.Staged.TryGetValue(path,out var value) || value!=row.GetString("state") || o.Single!=row.GetString("single") || (int)o.Winner!=row.GetInt("winner") || o.Appeared!=row.GetBoolean("appeared");
+        }) || projectUnchanged!=opening.GetBoolean("scopeChanged");
+    }
+}
