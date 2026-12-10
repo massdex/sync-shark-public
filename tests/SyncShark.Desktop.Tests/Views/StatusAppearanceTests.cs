@@ -24,10 +24,19 @@ public sealed partial class ReviewRegressionTests
     [Fact]
     public void Every_file_group_and_status_has_drawable_geometry()
     {
+        using var catalog = CliCatalogResource.Load(typeof(CliCatalogResource).Assembly, "SyncShark.GlyphPaths.json");
         foreach (var group in Enum.GetValues<FileGroup>())
-            Assert.False(Geometry.Parse(GlyphPaths.For(group)).Bounds.IsEmpty, group.ToString());
+        {
+            var path = GlyphPaths.For(group);
+            Assert.Equal(catalog.RootElement.GetProperty(group.ToString()).GetString(), path);
+            Assert.False(Geometry.Parse(path).Bounds.IsEmpty, group.ToString());
+        }
         foreach (var state in Enum.GetValues<TrayState>())
-            Assert.False(Geometry.Parse(GlyphPaths.For(state)).Bounds.IsEmpty, state.ToString());
+        {
+            var path = GlyphPaths.For(state);
+            Assert.Equal(catalog.RootElement.GetProperty(PairStateMapper.Glyph(state)).GetString(), path);
+            Assert.False(Geometry.Parse(path).Bounds.IsEmpty, state.ToString());
+        }
     }
 
     [Theory, MemberData(nameof(StatusExamples))]
