@@ -24,14 +24,14 @@ foreach ($line in (Select-String -Path "$root/SyncShark.sln" -Pattern '= "([^"]+
         $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithPreprocessorSymbols($defines)
         $trees = @{}
         $sarif = Get-Content -Raw -LiteralPath $log | ConvertFrom-Json -AsHashtable
-        if ($sarif.version -ne '2.1.0' -or $sarif.runs.Count -ne 1 -or $null -eq $sarif.runs[0].results) { throw "Invalid compiler evidence: $log" }
+        if ($sarif.version -ne '2.1.0' -or $sarif.runs.Count -ne 1 -or $sarif.runs[0].results -isnot [array] -or !$sarif.runs[0].results.Count) { throw "Invalid compiler evidence: $log" }
         foreach ($warning in $sarif.runs[0].results) {
             if ($warning.ruleId -notin 'CS1591','CS1570','CS1573','CS1587') { continue }
             $location = $warning.locations[0].physicalLocation
             $uri = [uri]::new($location.artifactLocation.uri,[UriKind]::RelativeOrAbsolute)
             $file = if ($uri.IsAbsoluteUri) { $uri.LocalPath } else { [IO.Path]::GetFullPath([uri]::UnescapeDataString($uri.OriginalString), $root) }
             $relative = [IO.Path]::GetRelativePath($root,$file).Replace('\','/')
-            if (!$tracked.Contains($relative)) { continue } # SDK, WPF and Android binding generators are not authored API.
+            if (!$tracked.Contains($relative)) { throw "Unmatched $($warning.ruleId) source in ${log}: $file" }
             if (!$trees.ContainsKey($file)) { $trees[$file] = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($file), $options) }
             $symbol = [DocSymbol]::At($trees[$file],$location.region.startLine,$location.region.startColumn,$warning.ruleId,$warning.message.text)
             if ($null -ne $symbol -and $symbol.Length) {

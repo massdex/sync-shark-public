@@ -646,20 +646,27 @@ if (-not ($RunTests -or $StaticFence)) {
     }
 }
 
-# Use reports from this CI job only; local pre-review measures the current checkout.
-$onRunner = $env:GITHUB_ACTIONS -eq 'true' -and $env:GITHUB_SHA -ceq $headFull
-$evidence = if ($onRunner) { Join-Path $env:RUNNER_TEMP 'quality-ratchets' } else { Join-Path $ScratchRoot ([guid]::NewGuid().ToString('N')) }
-foreach ($kind in 'doc','clone') {
+if ($RunTests -or $StaticFence) {
+    # Use reports from this CI job only; local pre-review measures the current checkout.
+    $onRunner = $env:GITHUB_ACTIONS -eq 'true' -and $env:GITHUB_SHA -ceq $headFull
+    $evidence = if ($onRunner) { Join-Path $env:RUNNER_TEMP 'quality-ratchets' } else { Join-Path $ScratchRoot ([guid]::NewGuid().ToString('N')) }
+    $qualityBase = if ($onRunner) { $baseFull } else { (Invoke-Git -Root $Repo -ArgumentList @('merge-base', $headFull, 'origin/main')).Trim() }
     try {
-        if (!$onRunner -and $kind -eq 'doc') {
-            & pwsh -NoProfile -File "$Repo/tools/ci/build-projects.ps1" -SourceRevision $headFull -DocReports $evidence
-            if ($LASTEXITCODE) { throw 'Full documentation build unavailable.' }
+        foreach ($kind in 'doc','clone') {
+            try {
+                if (!$onRunner -and $kind -eq 'doc') {
+                    & pwsh -NoProfile -File "$Repo/tools/ci/build-projects.ps1" -SourceRevision $headFull -DocReports $evidence
+                    if ($LASTEXITCODE) { throw 'Full documentation build unavailable.' }
+                }
+                Invoke-MandatoryQualityRatchet -Kind $kind -Repo $Repo -Base $qualityBase -Evidence $evidence -CompareOnly:$onRunner
+                $script:CheckResults[$kind] = 'success'
+            } catch {
+                $script:Attention.Add($_.Exception.Message)
+                $script:CheckResults[$kind] = 'failure'
+            }
         }
-        Invoke-MandatoryQualityRatchet -Kind $kind -Repo $Repo -Base $baseFull -Evidence $evidence -CompareOnly:$onRunner
-        $script:CheckResults[$kind] = 'success'
-    } catch {
-        $script:Attention.Add($_.Exception.Message)
-        $script:CheckResults[$kind] = 'failure'
+    } finally {
+        if (!$onRunner -and (Test-Path -LiteralPath $evidence)) { Remove-Item -LiteralPath $evidence -Recurse -Force }
     }
 }
 

@@ -46,13 +46,15 @@ def clone_rows(report, cwd, root=ROOT):
     return rows
 
 
+def excess(left, right, label):
+    difference = left - right
+    for key, count in sorted(difference.items()):
+        print(label, *key, count)
+    return len(difference)
+
+
 def compare(measured, allowed, label):
-    new = measured - allowed
-    for key in sorted(new):
-        print('NEW', label, *key, '+', new[key])
-    for key, delta in sorted((allowed - measured).items()):
-        print('improved', label, *key, '-', delta)
-    return len(new)
+    return excess(measured, allowed, 'NEW ' + label) + excess(allowed, measured, 'MISSING ' + label)
 
 
 def main():
@@ -81,7 +83,7 @@ def main():
         with tempfile.TemporaryDirectory() as folder:
             prior = Path(folder) / baseline.name
             prior.write_bytes(subprocess.check_output(['git', '-C', str(ROOT), 'show', args.base + ':' + relative]))
-            failures += compare(allowed, Counter(dict(spec['baseline_rows'](prior))), 'baseline')
+            failures += excess(allowed, Counter(dict(spec['baseline_rows'](prior))), 'NEW baseline')
     print('FAIL' if failures else 'PASS', args.kind, 'findings=', current.total(), 'regressions=', failures)
     return int(bool(failures))
 

@@ -22,6 +22,9 @@ try {
         (New-Warning 8 Count 'Api.Count'),(New-Warning 9 Run 'Api.Run(int)'))
     function Write-Report($results) { @{version='2.1.0';runs=@(@{results=@($results)})} | ConvertTo-Json -Depth 12 | Set-Content $log }
     function Read-Sites { & "$PSScriptRoot/Get-DocDiagnostics.ps1" -Root $fixture -Reports $fixture -Output "$fixture/keys"; [IO.File]::ReadAllLines("$fixture/keys") }
+    try { Read-Sites; throw 'Missing SARIF was accepted.' } catch [Management.Automation.ItemNotFoundException] {
+        if ($_.Exception.Message -notlike "*Example.fixture.sarif*") { throw }
+    }
     Write-Report $warnings
     $sites = @(Read-Sites)
     if ($sites.Count -ne 5 -or ($sites -join '') -match 'Api.Limit|StaticField|Policy.First') { throw "Incorrect API scope: $sites" }
@@ -37,7 +40,18 @@ try {
     $warning.message.text = "Parameter 'input' has no matching param tag for 'Api.Run(string)'"
     Write-Report @($warning)
     if ((Read-Sites) -notmatch 'CS1573.*Run\(string\).*input') { throw 'Missing parameter not identified.' }
+    function Assert-DocFailure([string]$message) {
+        try { Read-Sites } catch { if ($_.Exception.Message.Contains($message)) { return }; throw }
+        throw "Expected documentation failure: $message"
+    }
+    Set-Content -LiteralPath $log '{"version":"2.1.0","runs":[{}]}'
+    Assert-DocFailure 'Invalid compiler evidence'
+    Write-Report @()
+    Assert-DocFailure 'Invalid compiler evidence'
+    $warning.locations[0].physicalLocation.artifactLocation.uri = 'Unknown.cs'
+    Write-Report @($warning)
+    Assert-DocFailure 'Unmatched CS1573 source'
     & python -I "$PSScriptRoot/test-quality-ratchet.py"
     if ($LASTEXITCODE) { throw 'Baseline comparison self-test failed.' }
-    Write-Host 'PASS public API scope, compiler diagnostics, and non-increasing clone/doc comparisons.'
+    Write-Host 'PASS public API scope, compiler diagnostics, and exact clone/doc comparisons.'
 } finally { [IO.Directory]::Delete($fixture,$true) }

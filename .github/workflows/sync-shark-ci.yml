@@ -116,22 +116,36 @@ jobs:
       - name: Test documentation and clone ratchet negative controls
         shell: pwsh
         run: ./tools/ci/Test-QualityRatchets.ps1
+      - name: Resolve the candidate's main merge base for quality checks
+        if: ${{ always() && steps.build_projects.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $candidate = git log -1 --format=%s HEAD
+          if ($env:GITHUB_REF -like 'refs/heads/ci/*' -and $candidate -cmatch '^[0-9a-f]{12}$') {
+            # Public snapshot history is synthetic. The exporter publishes the private merge base with -PublishBase.
+            $baseRef = 'refs/heads/base/' + ($env:GITHUB_REF -replace '^refs/heads/ci/', '') + "-$candidate"
+            git fetch --no-tags --depth=1 origin $baseRef
+            if ($LASTEXITCODE) { throw "Missing candidate base $baseRef; export the lane with -PublishBase." }
+            $base = git rev-parse FETCH_HEAD
+          } else {
+            git fetch --no-tags --unshallow origin $env:GITHUB_SHA '+refs/heads/main:refs/remotes/origin/main'
+            if ($LASTEXITCODE) { throw 'Cannot fetch candidate and main history.' }
+            $base = git merge-base $env:GITHUB_SHA origin/main
+          }
+          if ($LASTEXITCODE -or !$base) { throw 'No candidate merge base with main.' }
+          "QUALITY_RATCHET_BASE=$base" >> $env:GITHUB_ENV
       - name: Require public API documentation ratchet (including Android instrumentation)
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
-        env:
-          RATCHET_LIVE_COMMIT: ${{ vars.RATCHET_LIVE_COMMIT }}
         run: |
           . ./tools/ci/MandatoryChecks.ps1
-          Invoke-MandatoryQualityRatchet doc $env:GITHUB_WORKSPACE $env:RATCHET_LIVE_COMMIT "$env:RUNNER_TEMP/quality-ratchets"
+          Invoke-MandatoryQualityRatchet doc $env:GITHUB_WORKSPACE $env:QUALITY_RATCHET_BASE "$env:RUNNER_TEMP/quality-ratchets"
       - name: Require clone ratchet
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
-        env:
-          RATCHET_LIVE_COMMIT: ${{ vars.RATCHET_LIVE_COMMIT }}
         run: |
           . ./tools/ci/MandatoryChecks.ps1
-          Invoke-MandatoryQualityRatchet clone $env:GITHUB_WORKSPACE $env:RATCHET_LIVE_COMMIT "$env:RUNNER_TEMP/quality-ratchets"
+          Invoke-MandatoryQualityRatchet clone $env:GITHUB_WORKSPACE $env:QUALITY_RATCHET_BASE "$env:RUNNER_TEMP/quality-ratchets"
       - name: Retain full compiler baseline measurement for review
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         uses: actions/upload-artifact@v4
@@ -173,17 +187,7 @@ jobs:
           $env:RATCHET_LITERAL_SITES = Join-Path $env:RUNNER_TEMP 'literal-sites.jsonl'
           dotnet build core/SyncShark.Core.Tests/SyncShark.Core.Tests.csproj -c Debug --no-restore --nologo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # A candidate exported with -PublishBase has its merge-base at base/<lane>-<candidate>, where the
-          # exporter's commit subject names the candidate; only that exact candidate's base is used.
-          $candidate = git log -1 --format=%s HEAD
-          $baseRef = 'refs/heads/base/' + ($env:GITHUB_REF -replace '^refs/heads/ci/', '') + "-$candidate"
-          if ($env:GITHUB_REF -like 'refs/heads/ci/*' -and $candidate -cmatch '^[0-9a-f]{12}$' -and (git ls-remote origin $baseRef)) {
-            git fetch --no-tags --depth=1 origin $baseRef
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            ./tools/Test-PreReview.ps1 -Repo $env:GITHUB_WORKSPACE -Base (git rev-parse FETCH_HEAD) -Head $env:GITHUB_SHA -StaticFence
-          } else {
-          ./tools/Test-PreReview.ps1 -Repo $env:GITHUB_WORKSPACE -Base $env:RATCHET_LIVE_COMMIT -Head $env:GITHUB_SHA -StaticFence
-          }
+          ./tools/Test-PreReview.ps1 -Repo $env:GITHUB_WORKSPACE -Base $env:QUALITY_RATCHET_BASE -Head $env:GITHUB_SHA -StaticFence
       - name: Run the solution's test projects
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh

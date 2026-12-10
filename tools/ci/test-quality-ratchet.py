@@ -28,15 +28,19 @@ with tempfile.TemporaryDirectory() as folder:
             report.touch()
         with TestCase().assertRaisesRegex(ValueError, 'missing or empty clone report'):
             check['clone_rows'](report, root, root)
+    report.write_text(json.dumps({'statistics': {'formats': {'csharp': {'sources': {}}}}, 'duplicates': []}), encoding='utf-8')
+    with TestCase().assertRaisesRegex(ValueError, 'no C# files scanned'):
+        check['clone_rows'](report, root, root)
     assert not scan(copies=0)  # Scanned C# sources with no duplicates are valid.
     original = scan()
     assert compare(scan('tests/b.cs', 'core/a.cs'), original, 'clone') == 0
-    assert compare(scan(line=3), original, 'clone') == 1
+    assert compare(scan(line=3), original, 'clone') == 2
     assert compare(scan(copies=2), original, 'clone') == 1
-    assert compare(scan(fragment='return bar();'), original, 'clone') == 1
-    assert compare(scan(second='apps/c.cs'), original, 'clone') == 1
+    assert compare(scan(fragment='return bar();'), original, 'clone') == 2
+    assert compare(scan(second='apps/c.cs'), original, 'clone') == 2
     with redirect_stdout(io.StringIO()) as text:
-        assert compare(Counter(), original, 'doc') == 0
-    assert 'improved' in text.getvalue()
-    assert compare(original, Counter(), 'baseline') == 1
+        assert compare(Counter(), original, 'doc') == 1
+    assert 'MISSING doc' in text.getvalue()
+    assert check['excess'](original, Counter(), 'NEW baseline') == 1
+    assert check['excess'](Counter(), original, 'NEW baseline') == 0
 print('PASS baseline comparisons')
