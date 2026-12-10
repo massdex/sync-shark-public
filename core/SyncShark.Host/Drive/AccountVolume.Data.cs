@@ -21,8 +21,9 @@ internal sealed partial class AccountVolume
     {
         transferred=0; info=default; var n=(DriveNode)node; lock(n) {
             if(!MayWrite(n,desc)) return STATUS_ACCESS_DENIED;
-            using var stream=File.Open(n.Load(ops),FileMode.Open,FileAccess.Write,FileShare.Read);
-            long start=append ? stream.Length : checked((long)offset); int count=checked((int)(constrained ? Math.Min(length,(ulong)Math.Max(0,stream.Length-start)) : length));
+            using var stream=ops.Images.OpenWrite(n.Load(ops));
+            const ulong emptyLength=0; // Constrained writes past EOF transfer nothing.
+            long start=append ? stream.Length : checked((long)offset); int count=checked((int)(constrained ? Math.Min(length,start>=stream.Length ? emptyLength : (ulong)(stream.Length-start)) : length));
             if(count!=0) { var bytes=System.Buffers.ArrayPool<byte>.Shared.Rent(count);
                 try { Marshal.Copy(buffer,bytes,0,count); stream.Position=start; n.Dirty=true; stream.Write(bytes,0,count); stream.Flush(); transferred=(uint)count; }
                 finally { System.Buffers.ArrayPool<byte>.Shared.Return(bytes); }
@@ -35,7 +36,7 @@ internal sealed partial class AccountVolume
         info=default; var n=(DriveNode)node; lock(n) {
             if(!MayWrite(n,desc)) return STATUS_ACCESS_DENIED;
             if(!allocation || size<Describe(n).FileSize) {
-                using var stream=File.Open(n.Load(ops,size==0),FileMode.Open,FileAccess.Write,FileShare.Read);
+                using var stream=ops.Images.OpenWrite(n.Load(ops,size==0));
                 stream.SetLength(checked((long)size)); n.Dirty=true;
             }
             info=Describe(n); return STATUS_SUCCESS;
@@ -47,7 +48,7 @@ internal sealed partial class AccountVolume
             if ((attrs!=uint.MaxValue && attrs!=info.FileAttributes) || creation!=0 || access!=0 || change!=0) return STATUS_NOT_SUPPORTED;
             if(write!=0 && write!=info.LastWriteTime) {
                 if(!n.Dirty || !MayWrite(n,desc)) return STATUS_NOT_SUPPORTED;
-                File.SetLastWriteTimeUtc(n.Image!,DateTime.FromFileTimeUtc(checked((long)write))); info=Describe(n);
+                ops.Images.SetWriteTime(n.Image!,DateTime.FromFileTimeUtc(checked((long)write))); info=Describe(n);
             }
             return STATUS_SUCCESS;
         }
@@ -93,7 +94,7 @@ internal sealed partial class AccountVolume
                         if(target.Image!=null) {
                             // Its existing readers must see the committed bytes on their next read.
                             var stale=target.Image; target.Image=null;
-                            try { File.Delete(stale); } catch(IOException e) { new Host.DiagnosticLog().Line(e.Message); }
+                            try { ops.Images.Release(stale,null); } catch(IOException e) { new Host.DiagnosticLog().Line(e.Message); }
                         }
                         if(n.Published) { try { ops.Delete(n.Path,n.Facts); } catch(Exception e) when(e is not OutOfMemoryException) { n.Failure=e.Message; throw; } }
                         n.Deleted=true; Forget(n); return STATUS_SUCCESS;

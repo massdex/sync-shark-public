@@ -65,24 +65,22 @@ public static class PeerIdentity
         : name.Equals(InstallerNames.HostExecutable, StringComparison.OrdinalIgnoreCase);
 
     // Windows verifies the PE digest. Read the signer from that very trust state (not a separate certificate lookup).
-    internal static bool SignedProduct(string image, string? packagePublisher = null)
+    private static bool SignedProduct(string image)
     {
         var file = new TrustFile { Size = (uint)Marshal.SizeOf<TrustFile>(), Path = image };
         var ptr = Marshal.AllocHGlobal((int)file.Size);
         Marshal.StructureToPtr(file, ptr, false);
-        var trust = new TrustData { Size=(uint)Marshal.SizeOf<TrustData>(), Ui=WtdUiNone, Choice=WtdChoiceFile, File=ptr, Action=WtdStateActionVerify, Revocation=packagePublisher==null ? 0u : 1u, Flags=packagePublisher==null ? WtdOfflineUrlRetrieval : 0u };
+        var trust = new TrustData { Size=(uint)Marshal.SizeOf<TrustData>(), Ui=WtdUiNone, Choice=WtdChoiceFile, File=ptr, Action=WtdStateActionVerify, Flags=WtdOfflineUrlRetrieval };
         var action = new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
         try {
             var status = WinVerifyTrust(-1, ref action, ref trust);
             // winerror.h CERT_E_UNTRUSTEDROOT: only the independently pinned signer is eligible.
-            if ((packagePublisher == null ? status is not (0 or 0x800B0109) : status != 0) || trust.State == 0) return false;
+            if (status is not (0 or 0x800B0109) || trust.State == 0) return false;
             var provider = WTHelperProvDataFromStateData(trust.State);
             var signer = provider == 0 ? 0 : WTHelperGetProvSignerFromChain(provider, 0, false, 0);
             var leaf = signer == 0 ? 0 : WTHelperGetProvCertFromChain(signer, 0);
             if (leaf == 0) return false;
             using var cert = new X509Certificate2(Marshal.ReadIntPtr(leaf, IntPtr.Size));
-            if (packagePublisher != null) return cert.GetNameInfo(X509NameType.SimpleName,false)==packagePublisher &&
-                WTHelperGetProvSignerFromChain(provider,0,true,0)!=0;
             using var resource = typeof(PeerIdentity).Assembly.GetManifestResourceStream("SyncShark.SignerIdentity.json");
             if (resource == null) return false;
             using var pins = JsonDocument.Parse(resource);

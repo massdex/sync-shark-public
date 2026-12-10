@@ -17,7 +17,7 @@ public sealed class NoticesViewModel : ViewModelBase
     public FailedRow[] FailedSaves {get;private set;}=[];
     private async Task ReadFailedSaves(long read,CancellationToken ct) {
         try {
-            var result=await host.Call("notice.failedSaves",new Empty(),ct);
+            var result=await host.Call(HostMethods.FailedSaves,new Empty(),ct);
             if(read!=generation || !result.IsOk()) return;
             FailedSaves=(HostOutcomeText.Data<FailedSaveRow[]>(result) ?? []).Select(s=>new FailedRow(s,copyPath(s.LocalPath))).ToArray(); OnPropertyChanged(nameof(FailedSaves));
         } catch(OperationCanceledException) when(ct.IsCancellationRequested) { }

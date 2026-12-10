@@ -18,7 +18,7 @@ internal sealed class DriveFixture : IDisposable
     internal Action? Acknowledge;
     private int serial;
     internal DriveFixture() {
-        Ops=new("account",Call,Pages,()=>Root.CreateSubdirectory(Guid.NewGuid().ToString("N")).FullName,Notices.Add);
+        Ops=new("account",Call,Pages,()=>Root.CreateSubdirectory(Guid.NewGuid().ToString("N")).FullName,new SyncShark.Core.Act.LocalWrites(),Notices.Add);
         Volume=new(Ops,()=>new('X',"Example"),_=>{});
     }
     private static JsonElement Json(object value)=>JsonSerializer.SerializeToElement(value,JsonSerializerOptions.Web);

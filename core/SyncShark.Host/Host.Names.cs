@@ -10,8 +10,9 @@ public sealed partial class Host
     private const string DesktopFolder = "SyncSharkDesktop", DesktopFixNamesFile = "fix-windows-names.txt";
     private string? desktopFixNames;
     /// <summary>The app settings the store's settings file holds; the defaults while there is no store, none before the host has started.</summary>
-    internal AppSettings? AppSettings => started ? new(FixWindowsNames, Store?.Drives) : null;
+    internal AppSettings? AppSettings => started ? new(FixWindowsNames, DrivePreferences?.Drives) : null;
     /// <summary>The app setting: rename names Windows cannot use in Dropbox by itself.</summary>
+    private IDrivePreferences? DrivePreferences => Store;
     internal bool FixWindowsNames => Store?.FixWindowsNames == true;
     // The Desktop's old fix-names file, when present, holds the latest choice the Desktop made: it is taken once at start, as a save of its
     // value, then it goes. A file that cannot be read or removed is tried again at the next start.

@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 using SyncShark.Core.Contracts;
 
 namespace SyncShark.Core.Store;
-public sealed class Db : IAsyncDisposable
+public sealed class Db : IAsyncDisposable, IDrivePreferences
 {
     internal const string SchemaResource = "SyncShark.Store.schema.sql";
     private readonly SemaphoreSlim gate = new(1);

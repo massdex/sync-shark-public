@@ -16,8 +16,9 @@ internal sealed partial class AccountVolume(DriveOperations ops, Func<DrivePrefe
     private static byte[] Descriptor()
     {
         using var me = WindowsIdentity.GetCurrent(); var sid = me.User ?? throw new UnauthorizedAccessException();
-        var sd = new RawSecurityDescriptor($"O:{sid}G:{sid}D:P(A;;FA;;;{sid})");
-        var bytes = new byte[sd.BinaryLength]; sd.GetBinaryForm(bytes,0); return bytes;
+        var sd=new FileSecurity(); sd.SetOwner(sid); sd.SetGroup(sid); sd.SetAccessRuleProtection(true,false);
+        sd.AddAccessRule(new(sid,FileSystemRights.FullControl,AccessControlType.Allow));
+        return sd.GetSecurityDescriptorBinaryForm();
     }
     private static string Relative(string name) => name == "\\" ? "" : PathNames.NormalizeCommandPath(name);
     public override int ExceptionHandler(Exception ex) => ex switch {
@@ -58,13 +59,13 @@ internal sealed partial class AccountVolume(DriveOperations ops, Func<DrivePrefe
         var n = new DriveNode(path,new(false,"",null,null,0,0));
         try { n.Load(ops,true); n.Dirty = true;
             int status = Admit(n,options,access,true,out node,out desc,out info,out normalized);
-            if (status != STATUS_SUCCESS) n.Release(); return status;
-        } catch { n.Release(); throw; }
+            if (status != STATUS_SUCCESS) n.Release(ops.Images); return status;
+        } catch { n.Release(ops.Images); throw; }
     }
     private static Info Describe(DriveNode n)
     {
         var f = n.Facts; var file = n.Dirty && n.Image != null ? new System.IO.FileInfo(n.Image) : null;
-        ulong size = checked((ulong)Math.Max(0,file?.Length ?? f.Size));
+        ulong size=ulong.CreateSaturating(file?.Length ?? f.Size); // FILE_INFO has no negative unknown length.
         return new() { FileAttributes=(uint)(f.IsFolder?FileAttributes.Directory:FileAttributes.Normal), FileSize=size, AllocationSize=size,
             LastWriteTime= file != null ? (ulong)file.LastWriteTimeUtc.ToFileTimeUtc() : f.Modified == 0 ? 0 : (ulong)DateTimeOffset.FromUnixTimeSeconds(f.Modified).ToFileTime() };
     }
@@ -99,7 +100,7 @@ internal sealed partial class AccountVolume(DriveOperations ops, Func<DrivePrefe
         var n=(DriveNode)node; var handle=(DriveHandle)desc; lock(n) { handle.Dispose(); lock(names) {
             if(handle.Writable) n.Writer=false; if(--n.Opens!=0) return; Forget(n); }
             if(n.Dirty && !n.Deleted && !n.Detached && n.Image!=null) Detach(n,n.Path,Text.Get(TextKey.DriveSaveUnconfirmed));
-            n.Release(); }
+            n.Release(ops.Images); }
     }
     private static void MarkDelete(DriveNode n,DriveHandle h,bool on) {
         if(h.DeleteRequested==on) return;

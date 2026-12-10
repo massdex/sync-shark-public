@@ -33,12 +33,6 @@ public static class ContentDigest
         stage.Position = 0;
     }
 
-    /// <summary>Verify already staged bytes while holding the file against substitution through its consumer's completion.</summary>
-    public static async Task VerifyBody(string path,long size,string digest,FileStream held,IContentHash hash,CancellationToken ct)
-    {
-        Check(path,size,digest,held.Length,await Digest(held,hash,null,ct));
-    }
-
     private static void Check(string path,long size,string digest,long length,string actual)
     {
         if (length != size || !StringComparer.OrdinalIgnoreCase.Equals(digest, actual))

@@ -19,7 +19,7 @@ public sealed partial class FilesViewModel
         try{var reply=await host.Call(HostMethods.For<ItemRevisions>(),new ItemRevisions(account,row.Path),stop.Token);
             if(stop.IsCancellationRequested)return;
             if(HostOutcomeText.Data<RevisionList>(reply) is not {} versions){ErrorMessage=HostOutcomeText.Display(reply);return;}
-            Versions=versions.Items.Select(v=>new VersionRow($"{DateTimeOffset.FromUnixTimeSeconds(v.Modified).LocalDateTime:g} · {ClientText.FormatSize((ulong)v.Size)} · {v.Rev}",Command(()=>Download(v.Rev)),Command(()=>Restore(v.Rev)))).ToArray();MoreVersions=versions.More;MediaChanged();
+            Versions=versions.Items.Select(v=>new VersionRow(ClientText.Format(ClientKey.FilesVersion,DateTimeOffset.FromUnixTimeSeconds(v.Modified).LocalDateTime,ClientText.FormatSize((ulong)v.Size),v.Rev),Command(()=>Download(v.Rev)),Command(()=>Restore(v.Rev)))).ToArray();MoreVersions=versions.More;MediaChanged();
         }catch(OperationCanceledException) when(stop.IsCancellationRequested){}finally{if(media==stop)media=null;}}
     private async Task LoadPreview(){ClearMedia();using var stop=new CancellationTokenSource();media=stop;using var bytes=new MemoryStream();
         try{var reply=await host.StreamAsync(HostMethods.For<ItemPreview>(),new ItemPreview(Current.Account,Selected.Single().Path),frame=>{

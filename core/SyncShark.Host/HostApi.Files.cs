@@ -27,6 +27,7 @@ public sealed partial class HostApi
         Bind<ItemStat>(nameof(ItemStat), Stat);
     }
 
+    private const string RootPrefix="/"; // Provider absolute paths have one root separator.
     private static bool ItemId(string? id) => id is { Length: >3 } && id.StartsWith("id:",StringComparison.Ordinal)
         && !id.AsSpan(3).ContainsAny('/', '\\') && !id.Any(char.IsControl);
 
@@ -82,7 +83,7 @@ public sealed partial class HostApi
         var writer=AccountFiles(p.Account);
         if(p.Items.Length==0 || p.Items.Any(x=>x==null || !ItemId(x.Id) || !ValidRev(x.Rev)))return new(ApiResult.Invalid);
         var ops=p.Items.Select(x=>new DeleteItem(FilePath(x.Path),x.Rev,x.Id)).ToArray();
-        bool ok=true;foreach(var group in ops.Chunk(writer.Files.DeleteMaximum))ok &= (await Batch(group,x=>x.RemotePath[1..],writer.Delete,send,ct)).IsOk();
+        bool ok=true;foreach(var group in ops.Chunk(writer.Files.DeleteMaximum))ok &= (await Batch(group,x=>x.RemotePath[RootPrefix.Length..],writer.Delete,send,ct)).IsOk();
         return new(ok?ApiResult.Ok:ApiResult.Partial);
     }
     private async Task<ApiResult> MoveFiles(ItemMove p,Func<object?,Task> send,CancellationToken ct){
@@ -112,7 +113,7 @@ public sealed partial class HostApi
                 if(from==to || PathNames.RelativeUnderDropboxRoot(from,to)!=null)return new(ApiResult.Invalid);
                 group[i]=group[i] with { ToPath=to,DestinationNamespace=ns };
             }
-            ok &= (await Batch(group,x=>x.FromPath[1..],(moves,token)=>files.Relocate(moves,copy,token),send,ct)).IsOk();
+            ok &= (await Batch(group,x=>x.FromPath[RootPrefix.Length..],(moves,token)=>files.Relocate(moves,copy,token),send,ct)).IsOk();
         }
         return new(ok?ApiResult.Ok:ApiResult.Partial);
     }

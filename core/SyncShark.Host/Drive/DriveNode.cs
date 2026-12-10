@@ -17,11 +17,7 @@ internal sealed class DriveNode(string path, RemoteFacts facts)
         if (Image != null) return Image;
         Directory ??= ops.NewDirectory();
         if (Published && !empty) Image = ops.Download(Path,Facts.Rev ?? throw new IOException(Text.Get(TextKey.DriveRevisionMissing)),Directory);
-        else {
-            var file = System.IO.Path.Combine(Directory,"image");
-            using (new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.Read)) { }
-            Image = file;
-        }
+        else Image=ops.Images.CreateEmpty(Directory);
         return Image;
     }
 
@@ -35,11 +31,10 @@ internal sealed class DriveNode(string path, RemoteFacts facts)
         } catch (Exception e) when (e is not OutOfMemoryException) { Failure = e.Message; throw; }
     }
 
-    internal void Release()
+    internal void Release(IDriveImages images)
     {
         if (Detached) return; // A notice owns the exact file for the remainder of its on-disk lifetime.
-        if (Image != null) File.Delete(Image);
-        if (Directory != null) System.IO.Directory.Delete(Directory);
+        images.Release(Image,Directory);
     }
 }
 #endif

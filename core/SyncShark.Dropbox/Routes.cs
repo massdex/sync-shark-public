@@ -107,7 +107,7 @@ public static class Routes
         var style = item.GetProperty("style").GetString() switch
         {
             "rpc" => Style.Rpc,
-            "upload" => Style.Upload,
+            DropboxProtocol.UploadStyle => Style.Upload,
             DropboxProtocol.DownloadStyle => Style.Download,
             _ => throw new InvalidDataException(ResourceNames.Routes)
         };

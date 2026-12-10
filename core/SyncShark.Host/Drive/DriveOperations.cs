@@ -1,16 +1,16 @@
 #if WINDOWS
 using System.Text.Json;
-using SyncShark.Core.Act;
 using SyncShark.Cli.Shared.Api;
 
 namespace SyncShark.Host;
 
 /// <summary>One mounted account calls Files in the same host process. No credentials or provider API here.</summary>
 internal sealed class DriveOperations(string account,Func<string,object,Func<JsonElement,Task>?,Task<ApiResult>> call,
-    Func<string,IAsyncEnumerable<RemotePage>> children,Func<string> directory,Action<FailedSaveRow> keep)
+    Func<string,IAsyncEnumerable<RemotePage>> children,Func<string> directory,IDriveImages images,Action<FailedSaveRow> keep)
 {
-    internal DriveOperations(HostApi api,string account,DriveImages images,Action<FailedSaveRow> keep)
-        : this(account,(method,input,emit)=>api.Call(method,input,default,emit),path=>api.AccountChildren(account,path,false,default),images.NewDirectory,keep) { }
+    internal DriveOperations(HostApi api,string account,IDriveImages images,Func<IEnumerable<string>> roots,Action<FailedSaveRow> keep)
+        : this(account,(method,input,emit)=>api.Call(method,input,default,emit),path=>api.AccountChildren(account,path,false,default),()=>images.NewDirectory(roots()),images,keep) { }
+    internal IDriveImages Images=>images;
     internal string NewDirectory() => directory();
     internal void Keep(string path,string reason,string image) => keep(new(account,path,reason,image));
     internal IAsyncEnumerable<RemotePage> Children(string path) => children(path);

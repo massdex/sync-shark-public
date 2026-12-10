@@ -10,6 +10,8 @@ namespace SyncShark.Host;
 // Do not initialize winfsp-msil before installation: a failed CLR type initializer cannot be retried in this host.
 internal static class WinFspRuntime
 {
+    // Use the strong identity the compiler bound to the pinned winfsp.net reference, without loading it.
+    private static readonly AssemblyName ManagedReference = typeof(WinFspRuntime).Assembly.GetReferencedAssemblies().Single(a=>a.Name=="winfsp-msil");
     [UnmanagedFunctionPointer(CallingConvention.Winapi)] private delegate int GetVersion(out uint version);
     internal static bool Ready()
     {
@@ -22,7 +24,7 @@ internal static class WinFspRuntime
             if(!NativeLibrary.TryGetExport(module,"FspVersion",out var entry) || Marshal.GetDelegateForFunctionPointer<GetVersion>(entry)(out uint version)<0 || (version>>16)!=2 || (version & 0xffff)<2) return false;
             var managed=Path.Combine(root,"bin","winfsp-msil.dll");
             // Both official v2.2 reference assets have this strong name; the installed runtime supplies the implementation.
-            if(AssemblyName.GetAssemblyName(managed).FullName!="winfsp-msil, Version=2.0.0.0, Culture=neutral, PublicKeyToken=b099876d8fa9b1f3") return false;
+            if(AssemblyName.GetAssemblyName(managed).FullName!=ManagedReference.FullName) return false;
             AssemblyLoadContext.Default.LoadFromAssemblyPath(managed);
             return ManagedVersion()==new Version((int)(version>>16),(int)(version&0xffff));
         } catch(Exception e) when(e is IOException or BadImageFormatException or TypeLoadException or TypeInitializationException or EntryPointNotFoundException or DllNotFoundException) { return false; }

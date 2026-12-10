@@ -16,7 +16,7 @@
     </h:PageHeader>
     <Expander Header="{text:Text Key=FailedSaves}" DockPanel.Dock="Top" IsExpanded="True"><ItemsControl ItemsSource="{Binding FailedSaves}"><ItemsControl.ItemTemplate>
       <DataTemplate><StackPanel Margin="0,4"><TextBlock Text="{Binding Save.Account}"/><TextBlock Text="{Binding Save.Path}"/><TextBlock Text="{Binding Save.Reason}" TextWrapping="Wrap"/>
-        <DockPanel><Button DockPanel.Dock="Right" Content="{text:Text Key=CopyPath}" Command="{Binding Copy}"/><TextBox IsReadOnly="True" Text="{Binding Save.LocalPath, Mode=OneWay}" AutomationProperties.Name="{text:Text Key=PreservedLocalFile}"/></DockPanel>
+        <DockPanel><Button Style="{StaticResource LinkButton}" DockPanel.Dock="Right" Content="{text:Text Key=CopyPath}" Command="{Binding Copy}"/><TextBox IsReadOnly="True" Text="{Binding Save.LocalPath, Mode=OneWay}" AutomationProperties.Name="{text:Text Key=PreservedLocalFile}"/></DockPanel>
       </StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Expander>
     <ContentControl DockPanel.Dock="Top" Content="{Binding ReadError}" Tag="{Binding RefreshRead}" Style="{StaticResource ReadFailureHost}"/>
     <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

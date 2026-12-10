@@ -18,8 +18,8 @@ public sealed partial class FilesViewModel
         private CancellationTokenSource? active;
         private int done,failed,unknown,cancelled;
         private readonly List<(ItemOutcome Outcome,IFileSelection? Retry)> problems=[];
-        public string Title=>DesktopText.Format("FilesActionTotals",method,done,failed,unknown,cancelled);
-        public string Problems=>string.Join(Environment.NewLine,problems.Select(p=>p.Outcome.Path+": "+(p.Outcome.Reason??p.Outcome.Status)));
+        public string Title=>ClientText.Format(ClientKey.FilesActionTotals,method,done,failed,unknown,cancelled);
+        public string Problems=>string.Join(Environment.NewLine,problems.Select(p=>ClientText.Format(ClientKey.FilesProblem,p.Outcome.Path,p.Outcome.Reason??p.Outcome.Status)));
         public AsyncRelayCommand Cancel {get;} public AsyncRelayCommand Retry {get;} public AsyncRelayCommand Dismiss {get;}
         internal FileAction(FilesViewModel page,string method,IFileSelection request){
             this.page=page;this.method=method;this.request=request;
@@ -33,13 +33,14 @@ public sealed partial class FilesViewModel
             var remaining=Enumerable.Range(0,request.Count).GroupBy(request.PathAt,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>new Queue<int>(g),StringComparer.Ordinal);
             var links=new List<string>();
             void Accept(ItemOutcome outcome){
-                IFileSelection? retry=null;int index=-1;
+                const int notSelected=-1, singleItem=1; // Retry only the one matching selection entry.
+                IFileSelection? retry=null;int index=notSelected;
                 if(remaining.TryGetValue(outcome.Path,out var indexes) && indexes.Count>0)index=indexes.Dequeue();
                 switch(outcome.Status){
                     case ApiResult.Ok:done++;if(request is ItemLink && outcome.Value is JsonElement {ValueKind:JsonValueKind.String} url)links.Add(url.GetString()!);break;
                     case ApiResult.Failed: failed++;
-                        if(request is ItemUpload upload && outcome.Destination is {} to)retry=new ItemUpload(upload.Account,[new(outcome.Path,to,index<0?null:upload.Items[index].IfRev)]);
-                        else if(index>=0)retry=request.Slice(index,1);break;
+                        if(request is ItemUpload upload && outcome.Destination is {} to)retry=new ItemUpload(upload.Account,[new(outcome.Path,to,index==notSelected?null:upload.Items[index].IfRev)]);
+                        else if(index>=0)retry=request.Slice(index,singleItem);break;
                     case ApiResult.Cancelled:cancelled++;break;
                     default:unknown++;outcome=outcome with {Status=ApiResult.Unknown};break;
                 }

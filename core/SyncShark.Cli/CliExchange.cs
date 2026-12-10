@@ -38,12 +38,6 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
                 await (Key == Status ? output : error).WriteLineAsync(host.Reason ?? host.State);
                 return (Key == Status && host.Reason != null ? SuccessExitCode : TransientExitCode,true);
             }
-            if (Key == DrivesInstall) {
-                var roots=new List<string>();
-                await foreach(var pair in Pairs()) roots.Add(pair.Definition.LocalRoot);
-                await WinFspInstaller.Install(roots,ct);
-                return (SuccessExitCode,true);
-            }
             if (Key == HostStart) return (SuccessExitCode,true);
             if (IsRead(Key)) { await Read(); return (SuccessExitCode,true); }
             if (Key is NoticesRename or NoticesExclude && (notice = await FindNotice()) == null) return (UsageExitCode,true);

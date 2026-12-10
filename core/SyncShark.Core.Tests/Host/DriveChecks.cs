@@ -17,7 +17,7 @@ internal static class DriveChecks
             Check.Require(f.Calls.Count(c=>c.Method=="item.download")==1 && f.Calls.Count(c=>c.Method=="item.upload")==1,"Repeated transfer");
             var zero=f.Open("zero",true,true);f.Close(zero); Check.Require(f.Files["zero"].Body.Length==0,"Empty create was not published");
         }
-        Disposition(); DirectoryMarkers();
+        Disposition(); DirectoryMarkers(); ClosedDestinationConflict();
         foreach(var disposition in new[]{ApiResult.Ok,ApiResult.Conflict,ApiResult.Unknown,"delete failure"}) Replace(disposition);
         using(var f=new DriveFixture()) {
             f.Files["doc"]=("d","before",[1]);var old=f.Open("doc",true);var r=f.Open("doc"); Write(f,old,0,[7]);f.UploadError=ApiResult.Unknown;
@@ -27,6 +27,16 @@ internal static class DriveChecks
             f.Volume.Stop();f.Close(r); Check.Require(File.ReadAllBytes(keep).SequenceEqual(new byte[]{7}) && f.Files["doc"].Body.SequenceEqual(new byte[]{8}),"Later save or stop damaged a failed save");
         }
         return Task.CompletedTask;
+    }
+    private static void ClosedDestinationConflict() {
+        using var f=new DriveFixture(); f.Files["doc"]=("d","fresh",[1]); f.Files["temp"]=("t","source",[2]);
+        var source=f.Open("temp");
+        f.BeforeUpload=()=>{f.Files["doc"]=("d","concurrent",[3]);return Task.CompletedTask;};
+        try { f.Volume.Rename(source.Node,source.Descriptor,"\\temp","\\doc",true); throw new InvalidDataException("Replace did not report the conflict"); }
+        catch(IOException) { }
+        f.Close(source);
+        Check.Require(f.Calls.Single(c=>c.Method=="item.upload").Input.GetProperty("items")[0].GetProperty("ifRev").GetString()=="fresh","Closed destination revision was not used");
+        Check.Require(!f.Calls.Any(c=>c.Method=="item.delete") && f.Files["doc"].Rev=="concurrent" && File.ReadAllBytes(f.Notices.Single().LocalPath).SequenceEqual(new byte[]{2}),"Conflicted replacement lost a version");
     }
     private static void Disposition() {
         using var f=new DriveFixture(); var h=f.Open("unpublished",true,true);

@@ -7,8 +7,6 @@ namespace SyncShark.Core.Act;
 /// <summary>Windows file-picker targets: pin each physical directory through the operation, never follow a reparse-point substitution.</summary>
 public static class SelectedFiles
 {
-    public static IDisposable HoldDirectory(string directory) => new DirectoryChain(directory);
-
     private sealed class DirectoryChain : IDisposable
     {
         private readonly Stack<SafeFileHandle> held = new();
@@ -38,9 +36,11 @@ public static class SelectedFiles
         using var parent=new DirectoryChain(directory);
         using var stage=new DownloadStage(StageNames.ForExport(directory),FileAccess.Write);
         await fill(stage.File);ct.ThrowIfCancellationRequested();
+        // User-visible collision suffix; keep the selected extension last.
+        const string numberedLeaf="{0} ({1}){2}";
         var ext=Path.GetExtension(name);var stem=Path.GetFileNameWithoutExtension(name);
         for(int n=1;;n=checked(n+1)) {
-            var leaf=n==1?name:$"{stem} ({n}){ext}";
+            var leaf=n==1?name:string.Format(System.Globalization.CultureInfo.CurrentCulture,numberedLeaf,stem,n,ext);
             ct.ThrowIfCancellationRequested();
             try {stage.Publish(parent.Last,leaf);return Path.Combine(directory,leaf);}
             catch(IOException e) when((e.HResult & ushort.MaxValue) is 80 or 183) { } // Win32 FILE_EXISTS / ALREADY_EXISTS.

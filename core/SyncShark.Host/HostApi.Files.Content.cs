@@ -10,7 +10,9 @@ public sealed partial class HostApi
         if(kind=="video")return new(ApiResult.Ok,new PreviewResult(kind,await account.Files.VideoLink(path,ct)));
         await using var stream=await account.Preview(path,kind=="pdf",ct);
         int envelope=ApiWire.Frame(PipeFrame.Output,new PreviewChunk([])).Length;
-        var bytes=new byte[(PipeFrame.MaximumPayload-envelope)/4*3];
+        const int encodedBlock=4, rawBlock=3; // RFC 4648: four base64 characters encode three bytes.
+        var payload=(PipeFrame.MaximumPayload-envelope)/encodedBlock*rawBlock;
+        var bytes=new byte[payload];
         int read;while((read=await stream.ReadAsync(bytes,ct))>0)await send(new PreviewChunk(bytes[..read]));
         return new(ApiResult.Ok,new PreviewResult("pdf"));
     }

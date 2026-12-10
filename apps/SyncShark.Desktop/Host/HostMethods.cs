@@ -11,6 +11,8 @@ internal static class HostMethods
     internal static string HostGet {get;}=Catalog[nameof(HostGet)];
     internal static string HostWatch {get;}=Catalog[nameof(HostWatch)];
     internal static string HostSetSettings {get;}=Catalog[nameof(HostSetSettings)];
+    internal static string FailedSaves {get;}=Catalog[nameof(FailedSaves)];
+    internal static string DriveList {get;}=Catalog[nameof(DriveList)];
     internal static string PairGet {get;}=Catalog[nameof(PairGet)];
     internal static string PairList {get;}=Catalog[nameof(PairList)];
     internal static string AccountConnect {get;}=Catalog[nameof(AccountConnect)];

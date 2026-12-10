@@ -3,6 +3,7 @@ namespace SyncShark.Core.Act;
 /// <summary>Account operations use the existing provider without creating any pair or changing its local state.</summary>
 public sealed class AccountActions(IRemoteReader reader,IRemoteWriter writer)
 {
+    private const string FolderArchiveExtension=".zip"; // Dropbox files/download_zip returns a ZIP archive.
     public IAccountFiles Files=>(IAccountFiles)reader;
     public Task<RemoteSeen> Stat(string operand,CancellationToken ct)=>reader.ReadOneAsync(operand,ct);
     public Task<(string FolderId,string NamespaceId)> Root(CancellationToken ct)=>reader.RootIdAsync("",ct);
@@ -26,7 +27,7 @@ public sealed class AccountActions(IRemoteReader reader,IRemoteWriter writer)
             Stream body;long? size;
             try {(body,size)=await Files.Content(path,true,ct);}catch(HttpRequestException e){throw new ItemFailedException(path,TextKey.FilesZipRefused,e);}
             await using var zip=body;
-            return await SelectedFiles.Export(directory,name+".zip",async stage=>{
+            return await SelectedFiles.Export(directory,name+FolderArchiveExtension,async stage=>{
                 await zip.CopyToAsync(stage,ct);stage.Flush(true);
                 if(size!=null && stage.Length!=size)throw new EndOfStreamException();
             },ct);

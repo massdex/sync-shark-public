@@ -13,10 +13,10 @@
         <TextBlock Text="{text:Text Key=DriveConnectedAccount}"/><ComboBox ItemsSource="{Binding Accounts}" SelectedItem="{Binding Selected}" DisplayMemberPath="Account" AutomationProperties.Name="{text:Text Key=DriveConnectedAccount}"/>
         <TextBlock Text="{text:Text Key=DriveLetter}"/><ComboBox ItemsSource="{Binding Letters}" SelectedItem="{Binding Letter}" AutomationProperties.Name="{text:Text Key=DriveLetter}"/>
         <TextBlock Text="{text:Text Key=DriveTitle}"/><TextBox Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{text:Text Key=DriveTitle}"/>
-        <WrapPanel Margin="0,8"><Button Content="{text:Text Key=DriveEnable}" Command="{Binding Enable}"/><Button Content="{text:Text Key=DriveDisable}" Command="{Binding Disable}"/><Button Content="{text:Text Key=DriveRefresh}" Command="{Binding Refresh}"/>
-        <Button Content="{text:Text Key=DriveInstall}" Command="{Binding Install}" Visibility="{Binding NeedsInstall, Converter={StaticResource BooleanToVisibilityConverter}}"/></WrapPanel>
+        <WrapPanel Margin="0,8"><Button Style="{StaticResource LinkButton}" Content="{text:Text Key=DriveEnable}" Command="{Binding Enable}"/><Button Style="{StaticResource LinkButton}" Content="{text:Text Key=DriveDisable}" Command="{Binding Disable}"/><Button Style="{StaticResource LinkButton}" Content="{text:Text Key=DriveRefresh}" Command="{Binding Refresh}"/>
+        </WrapPanel>
         <TextBlock Text="{Binding Status}" AutomationProperties.LiveSetting="Polite"/><TextBlock Style="{StaticResource ErrorText}" Text="{Binding ErrorMessage}" TextWrapping="Wrap"/>
-        <Button HorizontalAlignment="Left" Content="{text:Text Key=WinFspCredit}" Command="{Binding WinFspProject}"/>
+        <Button Style="{StaticResource LinkButton}" HorizontalAlignment="Left" Content="{text:Text Key=WinFspCredit}" Command="{Binding WinFspProject}"/>
       </StackPanel></TabItem>
       <TabItem Header="{text:Text Key=AboutTab}"><Border Style="{StaticResource Card}"><StackPanel>
       <TextBlock Margin="0,8,0,0" Style="{StaticResource SubTitle}" Text="{text:Text Key=AppName}"/>
@@ -25,4 +25,4 @@
       <TextBlock Style="{StaticResource ErrorText}" Text="{Binding ErrorMessage}" Visibility="{Binding HasError,Converter={StaticResource BooleanToVisibilityConverter}}" AutomationProperties.LiveSetting="Polite"/><Border Style="{StaticResource DividerLine}"/>
     </StackPanel></Border></TabItem></TabControl>
   </Grid>
-</UserControl>
+</UserControl>

@@ -278,6 +278,12 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style TargetType="Slider"><Setter Property="IsMoveToPointEnabled" Value="True"/><Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="Slider"><Grid MinHeight="20" Background="Transparent">
+        <Border Height="3" Background="{DynamicResource Divider}" VerticalAlignment="Center"/>
+        <Track x:Name="PART_Track"><Track.Thumb><Thumb Width="12" Height="16"><Thumb.Template><ControlTemplate TargetType="Thumb"><Border CornerRadius="4" Background="{DynamicResource FocusBrush}"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track>
+      </Grid></ControlTemplate>
+    </Setter.Value></Setter></Style>
     <Style TargetType="ProgressBar"><Setter Property="Foreground" Value="{DynamicResource RunningBrush}" /><Setter Property="Background" Value="{DynamicResource Border}" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ProgressBar"><Grid x:Name="PART_Track" Background="{TemplateBinding Background}" ClipToBounds="True"><Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}"/></Grid><ControlTemplate.Triggers><Trigger Property="IsIndeterminate" Value="True"><Trigger.EnterActions><BeginStoryboard x:Name="Pulse"><Storyboard><DoubleAnimation Storyboard.TargetName="PART_Indicator" Storyboard.TargetProperty="Opacity" From="0.25" To="1" Duration="0:0:1" AutoReverse="True" RepeatBehavior="Forever"/></Storyboard></BeginStoryboard></Trigger.EnterActions><Trigger.ExitActions><RemoveStoryboard BeginStoryboardName="Pulse"/></Trigger.ExitActions></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
     <Style TargetType="ScrollBar">
       <Setter Property="Background" Value="{DynamicResource Surface}" />

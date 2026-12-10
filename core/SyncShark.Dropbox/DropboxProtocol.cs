@@ -113,6 +113,7 @@ public static class DropboxProtocol
 
     // Headers and values.
     public const string PathRootHeader = "Dropbox-API-Path-Root";
+    internal const string UploadStyle="upload";
     internal const string DownloadStyle = "download";
     internal const string ResultHeader = "Dropbox-API-Result";
     public const string ArgHeader = "Dropbox-API-Arg";

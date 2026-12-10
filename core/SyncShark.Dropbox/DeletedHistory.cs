@@ -23,7 +23,8 @@ public sealed class DeletedHistory
     }
     internal static async Task<RevisionList> List(DropboxApi api,string path,CancellationToken ct) {
         // files.stone ListRevisionsArg.limit: at most 100 retained revisions.
-        if(await Page(api,path,100,ct) is not {} page)return new(false,[],false);
+        const int retainedRevisions=100;
+        if(await Page(api,path,retainedRevisions,ct) is not {} page)return new(false,[],false);
         return new(page.GetProperty(IsDeleted).GetBoolean(),page.GetProperty(Entries).EnumerateArray().Select(m=>
             new RevisionEntry(DropboxEntries.Required(m,Rev),m.GetProperty("server_modified").GetDateTimeOffset().ToUnixTimeSeconds(),m.GetProperty(Size).GetInt64())).ToArray(),page.GetProperty(HasMore).GetBoolean());
     }

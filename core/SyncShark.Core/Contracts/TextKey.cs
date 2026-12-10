@@ -284,9 +284,5 @@ public enum TextKey
     DriveImagesInsidePair,
     DriveRevisionMissing,
     DriveExpectedRevisionMissing,
-    WinFspSize,
-    WinFspSignature,
-    WinFspStart,
-    WinFspRestart,
-    WinFspExit,
+    DriveInvalidLabel, DriveMountFailed,
 }

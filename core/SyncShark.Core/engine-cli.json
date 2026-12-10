@@ -43,17 +43,6 @@
     {"key": "HostSetSettings", "method": "host.setSettings", "kind": "act", "cli": ["SettingsFixNames"]}
   ],
   "commands": [
-    {"command":"drives list","usage":"drives list","key":"DrivesList","effect":"List account drive preferences, mount state and driver readiness.","options":[]},
-    {"command":"drives enable","usage":"drives enable --account <id> --letter <letter> --title <title>","key":"DrivesEnable","effect":"Enable the account drive at the selected letter.","options":["Account","Letter","Title"]},
-    {"command":"drives disable","usage":"drives disable --account <id> --confirm","key":"DrivesDisable","effect":"Disable the account drive.","options":["Account","Confirm"]},
-    {"command":"drives install","usage":"drives install","key":"DrivesInstall","effect":"Install the supported WinFsp runtime on this PC.","options":[]},
-    {"command":"notices failed-saves","usage":"notices failed-saves","key":"FailedSaveNotices","effect":"List retained failed drive saves and their local paths.","options":[]},
-    {"command":"files move","usage":"files move --account <id> --path <source> --id <item-id> --parent <folder> --parent-id <id> --name <leaf> [--copy]","effect":"Move or copy without overwriting.","key":"FilesMove","options":["Account","Path","ItemId","ParentPath","ParentId","Name","CopyFile"]},
-    {"command":"files delete","usage":"files delete --account <id> --path <path> --id <item-id> [--version <rev>] --confirm","effect":"Recoverably delete the selected Dropbox item.","key":"FilesDelete","options":["Account","Path","ItemId","Version","Confirm"]},
-    {"command":"files link","usage":"files link --account <id> --path <path>","effect":"Get or create the default shared link for the path.","key":"FilesLink","options":["Account","Path"]},
-    {"command":"files download","usage":"files download --account <id> --path <path> --local <directory> [--version <rev>]","effect":"Download a verified file, revision or folder ZIP without overwriting.","key":"FilesDownload","options":["Account","Path","Local","Version"]},
-    {"command":"files upload","usage":"files upload --account <id> --local <source> --path <destination> [--version <rev>]","effect":"Upload a file or folder; replacing a file requires its captured revision.","key":"FilesUpload","options":["Account","Local","Path","Version"]},
-    {"command":"files restore","usage":"files restore --account <id> --path <path> [--version <rev>] --confirm","effect":"Restore the newest retained deleted file or the selected revision.","key":"FilesRestore","options":["Account","Path","Version","Confirm"]},
     {
       "command": "pairs list",
       "usage": "pairs list",
@@ -419,7 +408,17 @@
       "key": "IgnoreAll",
       "options": ["Pair", "Search", "Confirm"]
     },
-    {"command":"folders create","usage":"folders create --account <id> --path <parent> --name <name>","effect":"Create one Dropbox folder under the parent (/ for the account root); an existing name is not renamed or replaced.","key":"FoldersCreate","options":["Account","Path","Name"]}
+    {"command":"folders create","usage":"folders create --account <id> --path <parent> --name <name>","effect":"Create one Dropbox folder under the parent (/ for the account root); an existing name is not renamed or replaced.","key":"FoldersCreate","options":["Account","Path","Name"]},
+    {"command":"drives list","usage":"drives list","key":"DrivesList","effect":"List account drive preferences, mount state and driver readiness.","options":[]},
+    {"command":"drives enable","usage":"drives enable --account <id> --letter <letter> --title <title>","key":"DrivesEnable","effect":"Enable the account drive at the selected letter.","options":["Account","Letter","Title"]},
+    {"command":"drives disable","usage":"drives disable --account <id> --confirm","key":"DrivesDisable","effect":"Disable the account drive.","options":["Account","Confirm"]},
+    {"command":"notices failed-saves","usage":"notices failed-saves","key":"FailedSaveNotices","effect":"List retained failed drive saves and their local paths.","options":[]},
+    {"command":"files move","usage":"files move --account <id> --path <source> --id <item-id> --parent <folder> --parent-id <id> --name <leaf> [--copy]","effect":"Move or copy without overwriting.","key":"FilesMove","options":["Account","Path","ItemId","ParentPath","ParentId","Name","CopyFile"]},
+    {"command":"files delete","usage":"files delete --account <id> --path <path> --id <item-id> [--version <rev>] --confirm","effect":"Recoverably delete the selected Dropbox item.","key":"FilesDelete","options":["Account","Path","ItemId","Version","Confirm"]},
+    {"command":"files link","usage":"files link --account <id> --path <path>","effect":"Get or create the default shared link for the path.","key":"FilesLink","options":["Account","Path"]},
+    {"command":"files download","usage":"files download --account <id> --path <path> --local <directory> [--version <rev>]","effect":"Download a verified file, revision or folder ZIP without overwriting.","key":"FilesDownload","options":["Account","Path","Local","Version"]},
+    {"command":"files upload","usage":"files upload --account <id> --local <source> --path <destination> [--version <rev>]","effect":"Upload a file or folder; replacing a file requires its captured revision.","key":"FilesUpload","options":["Account","Local","Path","Version"]},
+    {"command":"files restore","usage":"files restore --account <id> --path <path> [--version <rev>] --confirm","effect":"Restore the newest retained deleted file or the selected revision.","key":"FilesRestore","options":["Account","Path","Version","Confirm"]}
   ],
   "options": [
     {"key":"Letter","flag":"--letter","takesValue":true,"values":[]},

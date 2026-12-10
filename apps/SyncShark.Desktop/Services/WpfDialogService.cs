@@ -30,7 +30,7 @@ public sealed class WpfDialogService : IDialogService
 
     /// <inheritdoc />
     public string[] PickFiles(){var dialog=new OpenFileDialog{Multiselect=true,Title=ClientText.Get(ClientKey.ChooseFile)};return dialog.ShowDialog()==true?dialog.FileNames:[];}
-    public string? FileName(string current)=>Microsoft.VisualBasic.Interaction.InputBox(DesktopText.Get("Name"),DesktopText.Get("Rename"),current);
+    public string? FileName(string current)=>Microsoft.VisualBasic.Interaction.InputBox(ClientText.Get(ClientKey.Name),ClientText.Get(ClientKey.Rename),current);
     public string? PickFile(string? initialPath)
     {
         var dialog = new OpenFileDialog { InitialDirectory = initialPath, Title = ClientText.Get(ClientKey.ChooseFile) };
