@@ -228,12 +228,18 @@ internal static class ShellNavigationTests
     {
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
         var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var root=activity.Window!.DecorView;
-        void Layout(object? sender,EventArgs args){if(ready())done.TrySetResult();}
-        runner.RunOnMainSync(()=>{root.ViewTreeObserver!.GlobalLayout+=Layout;Layout(null,EventArgs.Empty);});
+        // Text and other view state can change without a global layout callback.
+        Java.Lang.Runnable probe = null!;
+        using var callback = probe = new(() => {
+            if (limit.IsCancellationRequested) return;
+            if (ready()) done.TrySetResult();
+            else root.PostOnAnimation(probe);
+        });
+        runner.RunOnMainSync(callback.Run);
         try { await done.Task.WaitAsync(limit.Token); }
         catch (OperationCanceledException) when (step != null && limit.IsCancellationRequested) {
             runner.RunOnMainSync(()=>global::Android.Util.Log.Info("SyncTests",step+": "+string.Join(" | ",Tree(root).OfType<TextView>().Where(v=>v.IsShown).Select(v=>v.Text))));
             throw new TimeoutException(step);
-        } finally {runner.RunOnMainSync(()=>root.ViewTreeObserver!.GlobalLayout-=Layout);}
+        } finally {runner.RunOnMainSync(()=>root.RemoveCallbacks(callback));}
     }
 }
