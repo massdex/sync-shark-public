@@ -820,7 +820,6 @@
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderChangeRow.ShowChoices:bool", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderNode.Expanded:bool", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderNode.FileName:string?", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderNode.Folders:IEnumerable<FolderNode?>", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderNode.Free:AsyncRelayCommand", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderNode.Included:bool?", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.FolderPairs:FolderNode.IsFile:bool", ""], "value": 1}
@@ -1321,7 +1320,6 @@
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs:PairsViewModelTests.Add_picks_a_~connected_ac~count_and_of~fers_only_co~nnected_ones():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs:PairsViewModelTests.An_account_s~cope_keeps_a~_hidden_card~s_unsaved_na~me():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs:PairsViewModelTests.An_unavailab~le_host_is_r~eported_when~_a_pair_is_a~dded():Task", ""], "value": 1}
-{"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs:PairsViewModelTests.An_unsaved_D~ropbox_tree_~lists_files_~while_the_pi~cker_lists_f~olders():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs:PairsViewModelTests.An_unsaved_p~air_lists_bo~th_trees_and~_marks_pair_~actions_unav~ailable():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs:PairsViewModelTests.Card_switch_~pauses_and_r~esumes_throu~gh_the_share~d_pause_stat~e():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs:PairsViewModelTests.Card_switch_~pauses_anoth~er_pair_with~out_resolvin~g_the_open_d~raft():Task", ""], "value": 1}

@@ -87,6 +87,7 @@ public sealed class SharedEditorTests
         Assert.Equal(["create"], ran);
     }
 
+    /// <summary>Checks restoring staged outcomes keeps a synced child under a one-side parent.</summary>
     [Fact]
     public void Restoring_staged_outcomes_keeps_a_synced_child_under_a_one_side_parent()
     {

@@ -33,6 +33,7 @@ public sealed class Main : ScreenActivity
     internal const int EditRequest = 1;
     internal const string PeerResult = nameof(peer);
     internal static int RetentionDays { get; set; }
+    /// <summary>Passes a permission answer to the page that asked for it.</summary>
     public override void OnRequestPermissionsResult(int requestCode,string[] permissions,global::Android.Content.PM.Permission[] grants)
     {
         base.OnRequestPermissionsResult(requestCode,permissions,grants);

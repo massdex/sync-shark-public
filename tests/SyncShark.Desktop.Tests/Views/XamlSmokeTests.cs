@@ -27,6 +27,7 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 [Collection(nameof(WpfCollection))]
 public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.ITestOutputHelper output)
 {
+    /// <summary>Checks the focused Dropbox tree keeps or restores the inline ticks.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -61,6 +62,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         Assert.Equal(sendsBeforeClose,host.Sends); Assert.False(page.SelectedRow!.IsSaved);
     });
 
+    /// <summary>Checks Enter in the focused browser searches or creates without cancelling.</summary>
     [Fact]
     public void Enter_in_the_focused_browser_searches_or_creates_without_cancelling() => wpf.Run(_ => {
         var host=ReleasedCommandHost.Sample(); var external=new RecordingExternalActions();

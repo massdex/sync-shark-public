@@ -212,6 +212,7 @@ public sealed class PairsViewModelTests
         Assert.NotEqual(gone, page.Account); Assert.Contains(page.Account!, page.Accounts.Names.Keys); Assert.DoesNotContain(page.AccountOptions, o => o.Key == gone);
     }
 
+    /// <summary>Checks an unsaved Dropbox tree lists files below a ticked folder.</summary>
     [Fact]
     public async Task An_unsaved_Dropbox_tree_lists_files_below_a_ticked_folder()
     {
@@ -502,6 +503,7 @@ public sealed class PairsViewModelTests
         browser.Search="";Assert.Same(root,browser.Roots.Single());Assert.True(root.Expanded);
     }
 
+    /// <summary>Checks search results toggle the inline ticks and create children at the account address.</summary>
     [Fact]
     public async Task Search_results_toggle_the_inline_ticks_and_create_children_at_the_account_address() {
         var pair=TestHost.Pair("p","Pair A",@"C:\Folder","/Documents","account");
@@ -513,6 +515,7 @@ public sealed class PairsViewModelTests
         Assert.False(root.Nodes.Single(n=>n!.Name==match.Name)!.Included);
     }
 
+    /// <summary>Checks creating a folder relists its expanded parent and shows the new child.</summary>
     [Fact]
     public async Task Creating_a_folder_relists_its_expanded_parent_and_displays_the_new_child() {
         var pair=TestHost.Pair("p","Pair A",@"C:\Folder","/","account").Definition;
@@ -524,6 +527,7 @@ public sealed class PairsViewModelTests
         Assert.Equal(reads+1,host.Reads.Count(r=>r.Side=="remote" && r.Path=="")); Assert.Contains(root.Nodes,n=>n?.Name=="Child");
     }
 
+    /// <summary>Checks focused Cancel restores a saved pair's existing staged ticks.</summary>
     [Fact]
     public async Task Focused_Cancel_restores_a_saved_pairs_preexisting_staged_ticks() {
         var pair=TestHost.Pair("p","Pair A",@"C:\Folder","/","account");
@@ -536,6 +540,7 @@ public sealed class PairsViewModelTests
         cancel(); Assert.False(first.Included); Assert.True(second.Included);
     }
 
+    /// <summary>Checks Cancel restores the selection error shown before the window opened.</summary>
     [Fact]
     public async Task Cancel_restores_the_selection_error_shown_before_the_window_opened() {
         var page=Page(ReleasedCommandHost.Sample(),new RecordingDialogService()); await page.Add.ExecuteAsync();

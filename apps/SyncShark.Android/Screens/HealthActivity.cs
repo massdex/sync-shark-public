@@ -18,12 +18,16 @@ public sealed class HealthActivity : ScreenActivity
 {
     internal static void Open(Main ui) => ui.StartActivityForResult(new Intent(ui,typeof(HealthActivity)),Main.EditRequest);
     private List<HealthChecks.Row> displayed;
+    /// <summary>Builds the health screen.</summary>
     protected override void OnCreate(Bundle state)
     {
         base.OnCreate(state); Navigation.Visibility=ViewStates.Gone; Back.Enabled=true;
     }
+    /// <summary>Starts listening for account changes.</summary>
     protected override void OnStart() { base.OnStart(); HealthChecks.AccountChanged+=Show; }
+    /// <summary>Stops listening for account changes.</summary>
     protected override void OnStop() { HealthChecks.AccountChanged-=Show; base.OnStop(); }
+    /// <summary>Refreshes the shown checks.</summary>
     protected override void OnResume() { base.OnResume(); Show(); }
     internal override void PairsChanged() { base.PairsChanged(); Show(); }
     internal override void LeaveTask() => Finish();
@@ -63,6 +67,7 @@ public sealed class HealthActivity : ScreenActivity
         else if(action==Resource.String.background_setup) StartActivity(new Intent(SystemSettings.ActionRequestIgnoreBatteryOptimizations,
             global::Android.Net.Uri.FromParts("package",PackageName,null)));
     }
+    /// <summary>Re-runs the checks after a permission answer.</summary>
     public override void OnRequestPermissionsResult(int code,string[] permissions,global::Android.Content.PM.Permission[] grants)
     {
         base.OnRequestPermissionsResult(code,permissions,grants); BatterySetup.PermissionResult(this,code,grants,false); Show();
