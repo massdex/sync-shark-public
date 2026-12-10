@@ -44,9 +44,9 @@ public sealed partial class Host
             if(slot.Mount!=null && previous?.Letter==preference?.Letter && preference!=null) return new(ApiResult.Ok,DriveState(account));
             var old=slot.Mount; slot.Mount=null; old?.Dispose();
             if(preference!=null) {
-                if(driveApi==null || !driveApi.Connected(account)) throw new IOException("Account is not connected.");
-                if(DriveInfo.GetDrives().Any(d=>char.ToUpperInvariant(d.Name[0])==preference.Letter)) throw new IOException("Drive letter is in use.");
-                if(!WinFspRuntime.Ready()) throw new IOException("Install the supported WinFsp runtime in Settings.");
+                if(driveApi==null || !driveApi.Connected(account)) throw new IOException(Text.Get(TextKey.DriveAccountDisconnected));
+                if(DriveInfo.GetDrives().Any(d=>char.ToUpperInvariant(d.Name[0])==preference.Letter)) throw new IOException(Text.Get(TextKey.DriveLetterUsed));
+                if(!WinFspRuntime.Ready()) throw new IOException(Text.Get(TextKey.DriveRuntimeRequired));
                 var ops=new DriveOperations(driveApi,account,new(()=>topology.Select(p=>p.LocalRoot)),KeepDriveSave);
                 DrivePreference Current()=>Store?.Drives?.GetValueOrDefault(account) ?? preference;
                 slot.Mount=OpenInstalled(account,ops,Current,title=>SaveDrive(account,(Current() with {Title=title}).Validate(),default).GetAwaiter().GetResult());

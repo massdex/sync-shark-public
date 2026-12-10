@@ -33,12 +33,12 @@ public static class ApiExchange
                 var result=await Exchange(pipe,input,frame,ct,Output,true);
                 at+=count;ok &= result.IsOk();
                 if(result.Status==ApiResult.Unknown){
-                    for(;at<selection.Count;at++)await Output(JsonSerializer.SerializeToElement(new ItemOutcome(selection.PathAt(at),"cancelled"),ApiWire.Json));
+                    for(;at<selection.Count;at++)await Output(JsonSerializer.SerializeToElement(new ItemOutcome(selection.PathAt(at),ApiResult.Cancelled),ApiWire.Json));
                     return result with {Value=values};
                 } // Unsent calls cannot have changed anything.
                 if(!result.IsOk() && result.Status!=ApiResult.Partial)return result;
             }
-            for(;at<selection.Count;at++){ok=false;await Output(JsonSerializer.SerializeToElement(new ItemOutcome(selection.PathAt(at),"cancelled"),ApiWire.Json));}
+            for(;at<selection.Count;at++){ok=false;await Output(JsonSerializer.SerializeToElement(new ItemOutcome(selection.PathAt(at),ApiResult.Cancelled),ApiWire.Json));}
             return new(ok?ApiResult.Ok:ApiResult.Partial,values);
         }
         return await Exchange(pipe,input,ApiWire.CallFrame(method,input,instance),ct,progress,false);

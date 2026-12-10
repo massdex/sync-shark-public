@@ -4,6 +4,10 @@ namespace SyncShark.Dropbox;
 
 public sealed partial class DropboxProvider
 {
+    public DropboxProvider ForFiles() {
+        var files=scope.ForFiles();
+        return new(files,new Dispatcher(files));
+    }
     public int DeleteMaximum=>Routes.MaxEntries(DeleteBatch);
     public int RelocateMaximum(bool copy)=>Routes.MaxEntries(copy?CopyBatch:MoveBatch);
     // The documented child address is ns:<namespace>/<leaf>, not id:<ordinary folder>/<leaf>.
@@ -13,8 +17,8 @@ public sealed partial class DropboxProvider
     public Task<WriteResult> Restore(string path,string? rev,CancellationToken ct) => DeletedHistory.RestoreFile(scope,path,rev,ct);
     public Task<(Stream Body,long? Size)> Content(string path,bool zip,CancellationToken ct) => scope.ContentAsync(zip ? DownloadZip : GetPreview,path,null,ct);
     public async Task<string> VideoLink(string path,CancellationToken ct) {
-        var (reply,error)=await scope.WriteAsync(TemporaryLink,JsonSerializer.Serialize(new {path}),null,ct);
-        return error==null ? HttpsLink(reply,"link") : throw new IOException(error.Error);
+        var reply=await scope.CallJsonAsync(TemporaryLink,JsonSerializer.Serialize(new {path}),ct);
+        return HttpsLink(reply,"link");
     }
 
     // Copy link is addressed by path; an item that takes this name can receive the link instead.

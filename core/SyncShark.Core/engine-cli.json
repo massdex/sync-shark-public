@@ -46,6 +46,7 @@
     {"command":"drives list","usage":"drives list","key":"DrivesList","effect":"List account drive preferences, mount state and driver readiness.","options":[]},
     {"command":"drives enable","usage":"drives enable --account <id> --letter <letter> --title <title>","key":"DrivesEnable","effect":"Enable the account drive at the selected letter.","options":["Account","Letter","Title"]},
     {"command":"drives disable","usage":"drives disable --account <id> --confirm","key":"DrivesDisable","effect":"Disable the account drive.","options":["Account","Confirm"]},
+    {"command":"drives install","usage":"drives install","key":"DrivesInstall","effect":"Install the supported WinFsp runtime on this PC.","options":[]},
     {"command":"notices failed-saves","usage":"notices failed-saves","key":"FailedSaveNotices","effect":"List retained failed drive saves and their local paths.","options":[]},
     {"command":"files move","usage":"files move --account <id> --path <source> --id <item-id> --parent <folder> --parent-id <id> --name <leaf> [--copy]","effect":"Move or copy without overwriting.","key":"FilesMove","options":["Account","Path","ItemId","ParentPath","ParentId","Name","CopyFile"]},
     {"command":"files delete","usage":"files delete --account <id> --path <path> --id <item-id> [--version <rev>] --confirm","effect":"Recoverably delete the selected Dropbox item.","key":"FilesDelete","options":["Account","Path","ItemId","Version","Confirm"]},

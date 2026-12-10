@@ -51,13 +51,13 @@ public sealed class UploadContent
                     offset += length;
                 } while (offset < item.Source.Size);
                 return new Stage(new { session_id = session, offset }, commit, hash.Finish());
-                } catch(OperationCanceledException) when(ct.IsCancellationRequested){results[i]=new(Outcome.Transient,null,"cancelled",null);return null;}
+                } catch(OperationCanceledException) when(api.FilesCaller && ct.IsCancellationRequested){results[i]=WriteResult.Cancelled;return null;}
             }));
             var pending = indexes.Zip(staged).Where(p => p.Second != null).ToArray();
             if (pending.Length == 0) continue;
             using var finishing=PairActivitySlot.Show(new(PairActivityKind.FinishUpload,WriteSide:Side.Remote,WritePath:items[pending[0].First].RemoteRelativePath,ItemCount:pending.Length));
             WriteResult[] finished;
-            try {finished=await Finish(api,items,pending,ct);} catch(OperationCanceledException) when(ct.IsCancellationRequested){finished=Enumerable.Repeat(new WriteResult(Outcome.Transient,null,"cancelled",null),pending.Length).ToArray();}
+            try {finished=await Finish(api,items,pending,ct);} catch(OperationCanceledException) when(api.FilesCaller && ct.IsCancellationRequested){finished=Enumerable.Repeat(WriteResult.Cancelled,pending.Length).ToArray();}
             for (int j = 0; j < pending.Length; j++) results[pending[j].First] = finished[j];
         }
         return results;

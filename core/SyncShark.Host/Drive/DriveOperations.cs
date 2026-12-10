@@ -20,7 +20,7 @@ internal sealed class DriveOperations(string account,Func<string,object,Func<Jso
         throw status switch {
             ApiResult.Absent or ApiResult.Missing => new FileNotFoundException(reason),
             ApiResult.Refused => new UnauthorizedAccessException(reason),
-            ApiResult.Conflict => new IOException(reason ?? "Item changed or name already in use."),
+            ApiResult.Conflict => new IOException(reason ?? Text.Get(TextKey.DriveItemConflict)),
             _ => new IOException(reason ?? status)
         };
     }
@@ -28,7 +28,7 @@ internal sealed class DriveOperations(string account,Func<string,object,Func<Jso
     {
         JsonElement? row = null;
         var reply = call(method,args,outcome ? element => {
-            if (row.HasValue) throw new InvalidDataException("Expected a single Files outcome.");
+            if (row.HasValue) throw new InvalidDataException(Text.Get(TextKey.DriveSingleOutcome));
             row = element.Clone(); return Task.CompletedTask;
         } : null).GetAwaiter().GetResult();
         if (row is {} item) {
@@ -37,11 +37,11 @@ internal sealed class DriveOperations(string account,Func<string,object,Func<Jso
             return item.TryGetProperty("value",out var value) ? value : default;
         }
         Require(reply.Status,reply.Reason);
-        if (outcome) throw new IOException("Files did not confirm the operation.");
+        if (outcome) throw new IOException(Text.Get(TextKey.DriveUnconfirmed));
         return reply.Value is JsonElement json ? json : default;
     }
     private static RemoteFacts Facts(JsonElement value) {
-        var m=value.Deserialize<ItemMetadata>(ApiWire.Json) ?? throw new InvalidDataException("Missing file metadata.");
+        var m=value.Deserialize<ItemMetadata>(ApiWire.Json) ?? throw new InvalidDataException(Text.Get(TextKey.DriveMetadataMissing));
         return new(m.IsFolder,m.Id,m.Rev,m.Hash,m.Size ?? -1,m.Modified ?? 0);
     }
     internal RemoteFacts Stat(string path) => Facts(One("item.stat",new ItemStat(account,Path:path),false));
@@ -49,20 +49,20 @@ internal sealed class DriveOperations(string account,Func<string,object,Func<Jso
     internal RemoteFacts Upload(string source,string to,string? ifRev)
     {
         var committed = Facts(One("item.upload",new ItemUpload(account,[new(source,to,ifRev)]),true));
-        if (string.IsNullOrEmpty(committed.Id) || string.IsNullOrEmpty(committed.Rev)) throw new IOException("Commit revision was not confirmed.");
+        if (string.IsNullOrEmpty(committed.Id) || string.IsNullOrEmpty(committed.Rev)) throw new IOException(Text.Get(TextKey.DriveRevisionUnconfirmed));
         return committed;
     }
     internal void CreateFolder(string path) => One("folder.create",new CreateFolder(account,PathNames.Parent(path),PathNames.Name(path)),false);
     private static LiveItem Live(DriveNode n) => new(n.Path,n.Facts.Id,n.Facts.Rev);
     internal void Delete(string path,RemoteFacts selected) {
-        if(selected.IsFolder || string.IsNullOrEmpty(selected.Id) || string.IsNullOrEmpty(selected.Rev)) throw new IOException("Missing checked file revision.");
+        if(selected.IsFolder || string.IsNullOrEmpty(selected.Id) || string.IsNullOrEmpty(selected.Rev)) throw new IOException(Text.Get(TextKey.DriveCheckedRevisionMissing));
         One("item.delete",new ItemDelete(account,[new(path,selected.Id,selected.Rev)]),true);
     }
     internal void Move(DriveNode n,string path, RemoteFacts parent) => One("item.move",new ItemMove(account,[new(Live(n),new(PathNames.Parent(path),parent.Id),PathNames.Name(path))]),true);
     internal (ulong Total,ulong Free) Quota()
     {
         var rows = One("account.list",new AccountList(account),false).Deserialize<AccountInfo[]>(ApiWire.Json);
-        if (rows is not [{TotalBytes:{} total, UsedBytes:{} used}]) throw new IOException("Account storage quota unavailable.");
+        if (rows is not [{TotalBytes:{} total, UsedBytes:{} used}]) throw new IOException(Text.Get(TextKey.DriveQuotaUnavailable));
         return (total,total > used ? total - used : 0);
     }
 }

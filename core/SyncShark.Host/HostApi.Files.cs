@@ -5,6 +5,10 @@ public sealed partial class HostApi
 {
     private SyncShark.Core.Act.AccountActions AccountFiles(string id) {
         var (reader,writer)=BrowseProvider(id);
+        if (reader is Dropbox.DropboxProvider provider && ReferenceEquals(reader,writer)) {
+            var files=provider.ForFiles();
+            (reader,writer)=(files,files);
+        }
         return SyncShark.Core.Loop.PairLoop.AccountFiles(reader,writer);
     }
     private void BindFiles()
@@ -43,7 +47,7 @@ public sealed partial class HostApi
     private static string FilePath(string path)=>"/"+PathNames.NormalizeInventoryPath(path);
     private static bool ValidRev(string? rev)=>rev==null || PathNames.IsSingleSegment(rev) && !rev.Any(char.IsControl);
     private static ItemOutcome Settled(string path,WriteResult w,object? value=null)=>w.Outcome switch {
-        Outcome.Transient when w.Error=="cancelled"=>new(path,"cancelled"),
+        Outcome.Transient when w==WriteResult.Cancelled=>new(path,ApiResult.Cancelled),
         Outcome.Done=>new(path,ApiResult.Ok,Value:value), Outcome.Lost=>new(path,ApiResult.Unknown,w.Error),
         Outcome.Changed=>new(path,ApiResult.Failed,Text.Get(TextKey.ClashNameTaken,(TextArg.Path,path))),
         _=>new(path,ApiResult.Failed,w.Error) };
@@ -54,7 +58,7 @@ public sealed partial class HostApi
         foreach(var item in items){
             ItemOutcome outcome;
             try {ct.ThrowIfCancellationRequested();outcome=await action(item,ct);}
-            catch(OperationCanceledException) when(ct.IsCancellationRequested){outcome=new(path(item),"cancelled");}
+            catch(OperationCanceledException) when(ct.IsCancellationRequested){outcome=new(path(item),ApiResult.Cancelled);}
             catch(Exception e) when(e is not OutOfMemoryException){outcome=new(path(item),ApiResult.Failed,e.Message);}
             await send(outcome);ok &= outcome.Status==ApiResult.Ok;
         }
@@ -82,29 +86,38 @@ public sealed partial class HostApi
         return new(ok?ApiResult.Ok:ApiResult.Partial);
     }
     private async Task<ApiResult> MoveFiles(ItemMove p,Func<object?,Task> send,CancellationToken ct){
-        var files=AccountFiles(p.Account).Files;
+        var account=AccountFiles(p.Account);var files=account.Files;
         if(p.Moves.Length==0)return new(ApiResult.Invalid);
         var ops=new MoveItem[p.Moves.Length];
         for(int i=0;i<ops.Length;i++){
             var move=p.Moves[i];
             if(move?.From==null || move.ToParent==null || string.IsNullOrEmpty(move.ToParent.Id) || !ValidRev(move.From.Rev) || !ItemId(move.From.Id) || !PathNames.IsSingleSegment(move.Name) || move.From.Id==move.ToParent.Id)return new(ApiResult.Invalid);
-            var from=FilePath(move.From.Path);var parent=BrowsePath(move.ToParent.Path);var to=FilePath(PathNames.Child(move.ToParent.Path,move.Name));
-            if(from==to || PathNames.RelativeUnderDropboxRoot(from,to)!=null)return new(ApiResult.Invalid);
-            ops[i]=new(from,to,move.From.Id,files.DestinationNamespace(parent,move.ToParent.Id));
+            ops[i]=new(FilePath(move.From.Path),FilePath(PathNames.Child(move.ToParent.Path,move.Name)),move.From.Id);
         }
-        // Refuse before hop one if the route cannot bind the selected destination parent.
-        bool ok=true;
+        bool ok=true,copy=p.Copy==true;int maximum=files.RelocateMaximum(copy);
         for(int start=0,end;start<ops.Length;start=end) {
-            bool bound=ops[start].DestinationNamespace!=null;
-            for(end=start+1; end<ops.Length && (ops[end].DestinationNamespace!=null)==bound; end++) { }
+            var parent=p.Moves[start].ToParent;
+            for(end=start+1;end<ops.Length && end-start<maximum && p.Moves[end].ToParent==parent;end++) { }
             var group=ops[start..end];
-            if(group[0].DestinationNamespace!=null)foreach(var chunk in group.Chunk(files.RelocateMaximum(p.Copy==true)))ok &= (await Batch(chunk,x=>x.FromPath[1..],(moves,token)=>files.Relocate(moves,p.Copy==true,token),send,ct)).IsOk();
-            else {ok=false;foreach(var x in group)await send(new ItemOutcome(x.FromPath[1..],ApiResult.Failed,Text.Get(TextKey.FilesDestinationUnbound)));}
+            var ns=files.DestinationNamespace(parent.Path,parent.Id);
+            string? path=ns!=null ? "" : null;
+            if(parent.Path.Length!=0 && ItemId(parent.Id)) {
+                var seen=await account.Stat(parent.Id,ct);
+                if(seen.Facts is { IsFolder:true })path=seen.Path;
+            }
+            if(path==null){ok=false;foreach(var x in group)await send(new ItemOutcome(x.FromPath[1..],ApiResult.Failed,Text.Get(TextKey.FilesDestinationUnbound)));continue;}
+            // A same-named folder can replace the resolved parent between this lookup and the move.
+            for(int i=0;i<group.Length;i++){
+                var from=group[i].FromPath;var to=PathNames.RootedDropboxPath(path,PathNames.Name(group[i].ToPath));
+                if(from==to || PathNames.RelativeUnderDropboxRoot(from,to)!=null)return new(ApiResult.Invalid);
+                group[i]=group[i] with { ToPath=to,DestinationNamespace=ns };
+            }
+            ok &= (await Batch(group,x=>x.FromPath[1..],(moves,token)=>files.Relocate(moves,copy,token),send,ct)).IsOk();
         }
         return new(ok?ApiResult.Ok:ApiResult.Partial);
     }
     private static async Task<ApiResult> Batch<T>(T[] ops,Func<T,string> path,Func<IReadOnlyList<T>,CancellationToken,Task<IReadOnlyList<WriteResult>>> submit,Func<object?,Task> send,CancellationToken ct){
-        if(ct.IsCancellationRequested){foreach(var x in ops)await send(new ItemOutcome(path(x),"cancelled"));return new(ApiResult.Partial);}
+        if(ct.IsCancellationRequested){foreach(var x in ops)await send(new ItemOutcome(path(x),ApiResult.Cancelled));return new(ApiResult.Partial);}
         IReadOnlyList<WriteResult> results;
         try {results=await submit(ops,ct);} catch(OperationCanceledException) when(ct.IsCancellationRequested){results=[];}
         bool ok=true;

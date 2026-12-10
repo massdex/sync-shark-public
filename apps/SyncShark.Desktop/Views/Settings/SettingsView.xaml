@@ -9,14 +9,14 @@
       <g:SettingRow Title="{text:Text Key=FixWindowsNames}" Hint="{text:Text Key=FixWindowsNamesHint}" Error="{Binding FixWindowsNames.ErrorMessage}"><CheckBox Style="{StaticResource PairToggle}" AutomationProperties.Name="{text:Text Key=FixWindowsNames}" IsChecked="{Binding FixWindowsNames.Value}"/></g:SettingRow>
       <g:SettingRow DataContext="{Binding DataContext.Tray, RelativeSource={RelativeSource AncestorType=Window}}" Title="{text:Text Key=AutomaticSync}"><g:SettingRow.Hint><MultiBinding StringFormat="{}{0}&#10;{1}"><Binding Source="{text:Text Key=AutomaticSyncHint}"/><Binding Path="MenuStateLine"/></MultiBinding></g:SettingRow.Hint><Button Style="{StaticResource IconButton}" ToolTip="{Binding PauseResumeText}" x:Name="PauseResume" Command="{Binding PauseResumeCommand}"><g:CommandGlyph IconName="{Binding PauseResumeGlyph}"/></Button></g:SettingRow>
     </StackPanel></ScrollViewer></Border></TabItem>
-      <TabItem Header="Account drives"><StackPanel DataContext="{Binding Drives}" Loaded="DriveSettingsLoaded" Margin="12">
-        <TextBlock Text="Connected account"/><ComboBox ItemsSource="{Binding Accounts}" SelectedItem="{Binding Selected}" DisplayMemberPath="Account" AutomationProperties.Name="Connected account"/>
-        <TextBlock Text="Drive letter"/><ComboBox ItemsSource="{Binding Letters}" SelectedItem="{Binding Letter}" AutomationProperties.Name="Drive letter"/>
-        <TextBlock Text="Drive title"/><TextBox Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Drive title"/>
-        <WrapPanel Margin="0,8"><Button Content="Enable" Command="{Binding Enable}"/><Button Content="Disable" Command="{Binding Disable}"/><Button Content="Refresh" Command="{Binding Refresh}"/>
-        <Button Content="Install WinFsp and enable" Command="{Binding Install}" Visibility="{Binding NeedsInstall, Converter={StaticResource BooleanToVisibilityConverter}}"/></WrapPanel>
+      <TabItem Header="{text:Text Key=AccountDrives}"><StackPanel DataContext="{Binding Drives}" Loaded="DriveSettingsLoaded" Margin="12">
+        <TextBlock Text="{text:Text Key=DriveConnectedAccount}"/><ComboBox ItemsSource="{Binding Accounts}" SelectedItem="{Binding Selected}" DisplayMemberPath="Account" AutomationProperties.Name="{text:Text Key=DriveConnectedAccount}"/>
+        <TextBlock Text="{text:Text Key=DriveLetter}"/><ComboBox ItemsSource="{Binding Letters}" SelectedItem="{Binding Letter}" AutomationProperties.Name="{text:Text Key=DriveLetter}"/>
+        <TextBlock Text="{text:Text Key=DriveTitle}"/><TextBox Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{text:Text Key=DriveTitle}"/>
+        <WrapPanel Margin="0,8"><Button Content="{text:Text Key=DriveEnable}" Command="{Binding Enable}"/><Button Content="{text:Text Key=DriveDisable}" Command="{Binding Disable}"/><Button Content="{text:Text Key=DriveRefresh}" Command="{Binding Refresh}"/>
+        <Button Content="{text:Text Key=DriveInstall}" Command="{Binding Install}" Visibility="{Binding NeedsInstall, Converter={StaticResource BooleanToVisibilityConverter}}"/></WrapPanel>
         <TextBlock Text="{Binding Status}" AutomationProperties.LiveSetting="Polite"/><TextBlock Style="{StaticResource ErrorText}" Text="{Binding ErrorMessage}" TextWrapping="Wrap"/>
-        <Button HorizontalAlignment="Left" Content="WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos" Command="{Binding WinFspProject}"/>
+        <Button HorizontalAlignment="Left" Content="{text:Text Key=WinFspCredit}" Command="{Binding WinFspProject}"/>
       </StackPanel></TabItem>
       <TabItem Header="{text:Text Key=AboutTab}"><Border Style="{StaticResource Card}"><StackPanel>
       <TextBlock Margin="0,8,0,0" Style="{StaticResource SubTitle}" Text="{text:Text Key=AppName}"/>

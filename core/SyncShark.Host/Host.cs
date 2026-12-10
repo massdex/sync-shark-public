@@ -153,7 +153,7 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
     }
     internal async Task<SyncShark.Cli.Shared.Api.Removal> Remove(string id, string? choice, CancellationToken ct)
     {
-        if (choice == OptionKeys.CancelValue) return new("cancelled");
+        if (choice == OptionKeys.CancelValue) return new(ApiResult.Cancelled);
         if (choice is not (null or OptionKeys.DownloadValue or OptionKeys.NowValue)) throw new ArgumentException(nameof(choice));
         var before = await List(ct);
         var pair = before.Single(p => p.Id == id);

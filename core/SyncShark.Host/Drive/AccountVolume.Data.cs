@@ -80,9 +80,9 @@ internal sealed partial class AccountVolume
             if(n.Detached || n.Deleted || n.Failure!=null) return STATUS_ACCESS_DENIED;
             if(replace && target!=n) {
                 if(target==null) {
-                    // A fresh stat can establish absence, never supply the expected revision for a replacement.
-                    try { ops.Stat(path); return STATUS_SHARING_VIOLATION; } catch(FileNotFoundException) { }
-                } else {
+                    try { target=Lookup(path); } catch(FileNotFoundException) { }
+                }
+                if(target!=null) {
                     if(!Monitor.TryEnter(target)) return STATUS_SHARING_VIOLATION;
                     try {
                         if(target.Writer || target.Dirty || target.Detached || target.Deleted || target.Facts.IsFolder || n.Facts.IsFolder || target.Facts.Rev is not {} rev) return STATUS_SHARING_VIOLATION;

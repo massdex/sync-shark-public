@@ -64,10 +64,10 @@ public sealed class Dispatcher(DropboxApi scope)
                         do { body = await scope.CallJsonAsync(check, arg, token); } while (DropboxErrors.Union(body) == TagInProgress);
                     }
                     return (Rows: DropboxReplyShapes.Batch(batch, body, rows.Length, (i, m) => success(rows[i], m)), Failure: (WriteResult?)null);
-                } catch (OperationCanceledException) when(token.IsCancellationRequested){return (Rows:(IReadOnlyList<WriteResult>?)null,Failure:DropboxErrors.Unknown);}
+                } catch (OperationCanceledException) when(scope.FilesCaller && token.IsCancellationRequested){return (Rows:(IReadOnlyList<WriteResult>?)null,Failure:DropboxErrors.Unknown);}
                 catch (Exception e) when (!token.IsCancellationRequested && e is IOException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException or HttpRequestException)
                 { return (Rows: (IReadOnlyList<WriteResult>?)null, Failure: DropboxErrors.Unknown); }
-            }, ct);}catch(OperationCanceledException) when(ct.IsCancellationRequested){result=(null,new(Outcome.Transient,null,"cancelled",null));}
+            }, ct);}catch(OperationCanceledException) when(scope.FilesCaller && ct.IsCancellationRequested){result=(null,WriteResult.Cancelled);}
             if (!solo && result.Failure?.Error == nameof(TextKey.FailDropboxTooManyFiles))
             {
                 var middle = rows.Length / 2;

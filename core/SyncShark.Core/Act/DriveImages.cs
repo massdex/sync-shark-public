@@ -11,7 +11,7 @@ public sealed class DriveImages(Func<IEnumerable<string>> pairRoots)
     public string NewDirectory()
     {
         if (pairRoots().Any(pair => PathNames.Same(pair,root) || PathNames.RelativeUnderLocalRoot(pair,root) != null))
-            throw new IOException("Drive image storage is inside a sync folder.");
+            throw new IOException(Text.Get(TextKey.DriveImagesInsidePair));
         using var identity = WindowsIdentity.GetCurrent();
         var sid = identity.User ?? throw new UnauthorizedAccessException();
         var acl = new DirectorySecurity(); acl.SetAccessRuleProtection(true,false); acl.SetOwner(sid);

@@ -70,7 +70,6 @@ try {
 
     # --- build-table: the policy rule (design §2.2) and the JSON layout.
     $deniedRoutes = @{ 'auth/token/revoke' = 'revokes the stored Sync Shark credential; use accounts disconnect' }
-    $writeOverrides = @{ 'files/get_temporary_link' = 'mints a bearer download URL' }
     function Special($r) {
         $n = $r.route
         if ($n -match '/longpoll$') { return 'longpoll' }
@@ -84,7 +83,6 @@ try {
     $routes = foreach ($r in $rows) {
         $special = Special $r
         $policy = if ($deniedRoutes.ContainsKey($r.route)) { 'denied' }
-                  elseif ($writeOverrides.ContainsKey($r.route)) { 'write' }
                   elseif ($r.scope -match '\.read$' -or $special -eq 'async-check') { 'read' }
                   else { 'write' }
         $o = [ordered]@{ name = $r.route; host = $r.host; style = $r.style; auth = $r.auth; scope = $r.scope; policy = $policy }

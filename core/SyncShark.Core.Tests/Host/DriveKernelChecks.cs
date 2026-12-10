@@ -31,7 +31,7 @@ internal static class DriveKernelChecks
             if(mode!="flush-error") Check.Require(f.Files[mode].Body.SequenceEqual(new byte[]{7}),"Close returned without committing the staged byte");
         }
         f.BeforeUpload=null; f.Acknowledge=null; f.UploadError=null;
-        foreach(string mode in new[]{"replace","move-replace"}) {
+        foreach(string mode in new[]{"replace","move-replace","move-replace-closed"}) {
             f.Files["destination"]=("d","old",[1]); f.Files["source"]=("s","temp",[9]);
             var client=new ProcessStartInfo("dotnet") {UseShellExecute=false}; client.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
             foreach(var arg in new[]{"--drive-kernel-client",mode,root,"unused"})client.ArgumentList.Add(arg);
@@ -44,9 +44,9 @@ internal static class DriveKernelChecks
     [DllImport("kernel32.dll", SetLastError=true)] private static extern bool DuplicateHandle(nint source,SafeFileHandle handle,nint target,out SafeFileHandle duplicate,uint access,bool inherit,uint options);
     internal static int Client(string mode,string path,string key)
     {
-        if(mode is "replace" or "move-replace") {
+        if(mode is "replace" or "move-replace" or "move-replace-closed") {
             var to=Path.Combine(path,"destination");var from=Path.Combine(path,"source");
-            using var captured=File.OpenHandle(to,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            using var captured=mode=="move-replace-closed" ? null : File.OpenHandle(to,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
             if(mode=="replace") File.Replace(from,to,null); // ReplaceFileW
             else if(!MoveReplacing(from,to,1)) throw new System.ComponentModel.Win32Exception(); // MOVEFILE_REPLACE_EXISTING
             return 0;

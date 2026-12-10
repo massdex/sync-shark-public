@@ -98,7 +98,7 @@ internal sealed partial class AccountVolume(DriveOperations ops, Func<DrivePrefe
     public override void Close(object node,object desc) {
         var n=(DriveNode)node; var handle=(DriveHandle)desc; lock(n) { handle.Dispose(); lock(names) {
             if(handle.Writable) n.Writer=false; if(--n.Opens!=0) return; Forget(n); }
-            if(n.Dirty && !n.Deleted && !n.Detached && n.Image!=null) Detach(n,n.Path,"The file closed without a confirmed save.");
+            if(n.Dirty && !n.Deleted && !n.Detached && n.Image!=null) Detach(n,n.Path,Text.Get(TextKey.DriveSaveUnconfirmed));
             n.Release(); }
     }
     private static void MarkDelete(DriveNode n,DriveHandle h,bool on) {

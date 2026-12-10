@@ -21,7 +21,7 @@ internal static class RateLimitChecks
         using(var stop=new CancellationTokenSource()) {
             var pending=new DropboxProvider(api,new Dispatcher(api)).CreateFoldersAsync(["/Pair/Waiting"],stop.Token);
             Check.Require(observed.Wait is {Kind:PairActivityKind.WaitForDropbox,RetryAtUtc:not null,ReadPath:"/Pair/Waiting"},"Actual limited wait was not reported");
-            stop.Cancel(); try { await pending; } catch(OperationCanceledException) { }
+            stop.Cancel(); try { await pending; throw new InvalidOperationException("Engine write swallowed cancellation before submission"); } catch(OperationCanceledException) { }
             Check.Require(observed.Wait==null,"Cancelled limiter wait persisted");
         }
         limiter.Pause("b", false, wait, 1); clock.Ticks += wait.Ticks / 2;

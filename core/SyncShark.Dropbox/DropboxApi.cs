@@ -13,6 +13,8 @@ public sealed class DropboxApi
     private readonly string ns;
     internal string RootId => "ns:"+ns;
     private readonly Func<CancellationToken, ValueTask<string?>>? source;
+    internal bool FilesCaller { get; private init; }
+    internal DropboxApi ForFiles() => new(http, clock, log, Limiter, source, ns) { FilesCaller = true };
     public RateLimit Limiter { get; }
     private readonly object clockLock = new();
     private long? lastReceipt;
@@ -47,7 +49,7 @@ public sealed class DropboxApi
             if (route == DropboxProtocol.Upload) Limiter.TransferFinished(true);
             return (body, null);
         }
-        catch (OperationCanceledException) when(ct.IsCancellationRequested){return (default,DropboxErrors.Unknown);}
+        catch (OperationCanceledException) when(FilesCaller && ct.IsCancellationRequested){return (default,DropboxErrors.Unknown);}
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is JsonException or IOException or HttpRequestException or OperationCanceledException)
         { return (default, DropboxErrors.Unknown); }
     }
@@ -151,7 +153,7 @@ public sealed class DropboxApi
             if (wait != null) refusal.Data[nameof(DropboxProtocol.RetryAfter)] = wait;
             throw refusal;
         }
-        catch (OperationCanceledException) when(write && sent && ct.IsCancellationRequested && route is not (DropboxProtocol.UploadSessionStart or DropboxProtocol.UploadSessionAppend))
+        catch (OperationCanceledException) when(FilesCaller && write && sent && ct.IsCancellationRequested && route is not (DropboxProtocol.UploadSessionStart or DropboxProtocol.UploadSessionAppend))
         { return (null,DropboxErrors.Unknown); }
         catch (Exception ex) when (write && !ct.IsCancellationRequested && ex is HttpRequestException or IOException or OperationCanceledException)
         { return (null, sent ? DropboxErrors.Unknown : DropboxErrors.Failure(Outcome.Transient, TextKey.DropboxRefused)); }

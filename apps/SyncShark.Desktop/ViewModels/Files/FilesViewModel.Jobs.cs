@@ -40,7 +40,7 @@ public sealed partial class FilesViewModel
                     case ApiResult.Failed: failed++;
                         if(request is ItemUpload upload && outcome.Destination is {} to)retry=new ItemUpload(upload.Account,[new(outcome.Path,to,index<0?null:upload.Items[index].IfRev)]);
                         else if(index>=0)retry=request.Slice(index,1);break;
-                    case "cancelled":cancelled++;break;
+                    case ApiResult.Cancelled:cancelled++;break;
                     default:unknown++;outcome=outcome with {Status=ApiResult.Unknown};break;
                 }
                 if(outcome.Status!=ApiResult.Ok)problems.Add((outcome with {Value=null},retry));

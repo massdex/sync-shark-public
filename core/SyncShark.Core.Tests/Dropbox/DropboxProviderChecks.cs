@@ -15,6 +15,11 @@ internal static class DropboxProviderChecks
     internal static Task<HttpResponseMessage> Json(string json) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
     public static async Task Run()
     {
+        using(var stop=new CancellationTokenSource())
+        using(var wire=new HttpClient(new ReplyWire((_,ct)=>{stop.Cancel();return Task.FromCanceled<HttpResponseMessage>(ct);}))) {
+            try { await Provider(wire).CreateFoldersAsync(["/Folder"],stop.Token); throw new InvalidOperationException("Engine write swallowed cancellation after submission"); }
+            catch(OperationCanceledException) when(stop.IsCancellationRequested) { }
+        }
         var browserCalls=new List<string>();
         using(var web=new HttpClient(new ReplyWire((request,_)=>{
             var route=Routes.NameOf(request.RequestUri)!;browserCalls.Add(route);

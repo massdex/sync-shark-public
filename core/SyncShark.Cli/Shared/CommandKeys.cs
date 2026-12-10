@@ -6,6 +6,7 @@ public static class CommandKeys
     public const string PairsList = nameof(PairsList);
     public const string PairsAdd = nameof(PairsAdd);
     public const string PairsRemove = nameof(PairsRemove);
+    public const string DrivesInstall = nameof(DrivesInstall);
     public const string DrivesList = nameof(DrivesList);
     public const string DrivesEnable = nameof(DrivesEnable);
     public const string DrivesDisable = nameof(DrivesDisable);

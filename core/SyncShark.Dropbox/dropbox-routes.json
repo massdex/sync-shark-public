@@ -15,7 +15,7 @@
     {"name":"files/restore","host":"api","style":"rpc","auth":"user","scope":"files.content.write","policy":"write"},
     {"name":"files/download_zip","host":"content","style":"download","auth":"user","scope":"files.content.read","policy":"read"},
     {"name":"files/get_preview","host":"content","style":"download","auth":"user","scope":"files.content.read","policy":"read"},
-    {"name":"files/get_temporary_link","host":"api","style":"rpc","auth":"user","scope":"files.content.read","policy":"write"},
+    {"name":"files/get_temporary_link","host":"api","style":"rpc","auth":"user","scope":"files.content.read","policy":"read"},
     {"name":"files/search_v2","host":"api","style":"rpc","auth":"user","scope":"files.metadata.read","policy":"read","maxEntries":1000},
     {"name":"files/search/continue_v2","host":"api","style":"rpc","auth":"user","scope":"files.metadata.read","policy":"read","special":"continue"},
     {"name":"files/get_thumbnail_batch","host":"content","style":"rpc","auth":"user","scope":"files.content.read","policy":"read"},

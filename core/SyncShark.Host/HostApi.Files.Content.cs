@@ -33,7 +33,7 @@ public sealed partial class HostApi
                 var f=write.Facts;var value=f==null?null:new ItemMetadata(to[1..],f.Id,f.Rev,f.IsFolder,f.Size,f.Modified,f.Hash);
                 var outcome=Settled(source,write,value) with {Destination=to[1..]};ok &= outcome.Status==ApiResult.Ok;await send(outcome);
             },ct);}
-            catch(OperationCanceledException) when(ct.IsCancellationRequested){ok=false;await send(new ItemOutcome(x.Source,"cancelled",Destination:x.To));}
+            catch(OperationCanceledException) when(ct.IsCancellationRequested){ok=false;await send(new ItemOutcome(x.Source,ApiResult.Cancelled,Destination:x.To));}
             catch(Exception e) when(e is not OutOfMemoryException){ok=false;await send(new ItemOutcome(x.Source,ApiResult.Failed,e.Message,Destination:x.To));}
         }
         return new(ok?ApiResult.Ok:ApiResult.Partial);

@@ -73,7 +73,7 @@ internal static class HostServerChecks
             if(i==1){var cancel=new byte[1];await server.ReadExactlyAsync(cancel);Check.Require(cancel[0]==PipeFrame.Cancel,"Explicit cancel closed the pipe");}
             await PipeFrame.WriteAsync(server,ApiWire.ResultFrame(new(ApiResult.Ok)),default);
         }
-        Check.Require((await sending).Status==ApiResult.Partial && statuses.SequenceEqual(new[]{ApiResult.Ok,ApiResult.Ok,"cancelled"}),"Confirmed outcomes were lost or unsent item was submitted");
+        Check.Require((await sending).Status==ApiResult.Partial && statuses.SequenceEqual(new[]{ApiResult.Ok,ApiResult.Ok,ApiResult.Cancelled}),"Confirmed outcomes were lost or unsent item was submitted");
     }
     private static async Task StartingHost() {
         await using var f = new HostContractChecks.Fixture();

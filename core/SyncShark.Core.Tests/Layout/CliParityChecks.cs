@@ -62,6 +62,7 @@ public static class CliParityChecks
         Check.Require(cli::SyncShark.Cli.Shared.CliSyntax.Parse([..create,"--name","Child"]) != null &&
             cli::SyncShark.Cli.Shared.CliSyntax.Parse(create) == null && new[]{"..","a/b",@"a\b"}.All(name =>
                 cli::SyncShark.Cli.Shared.CliSyntax.Parse([..create,"--name",name]) == null), "Folder creation needs one child name");
+        Check.Require(CliSyntax.Parse(["drives","install"])?.CommandKey==CommandKeys.DrivesInstall,"WinFsp installation is missing from the CLI");
         var help = cli::SyncShark.Cli.Shared.CliSyntax.Help().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         foreach (var row in rows) Check.Require(help.Contains(row.Usage, StringComparer.Ordinal), row.Usage);
     }

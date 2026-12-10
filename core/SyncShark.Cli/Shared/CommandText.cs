@@ -4,7 +4,7 @@ public sealed class CommandText
 {
     public static string Removed(string effect, string id) => effect switch {
         Api.Removal.NeedsChoice => Text.Get(TextKey.OnlineOnlyRemoveChoices),
-        "cancelled" => Text.Get(TextKey.ResultPairNotRemoved,(TextArg.Pair,id),(TextArg.Reason,OptionKeys.CancelValue)),
+        Api.ApiResult.Cancelled => Text.Get(TextKey.ResultPairNotRemoved,(TextArg.Pair,id),(TextArg.Reason,OptionKeys.CancelValue)),
         "removed" => Text.Get(TextKey.ResultPairRemoved,(TextArg.Pair,id)),
         "forgotten" => Text.Get(TextKey.HumanResultForgotten), _ => throw new System.Text.Json.JsonException() };
     public static string Pair(PairDef pair) => Text.Get(pair.Rules.Paused ? TextKey.ResultPairLinePaused : TextKey.ResultPairLine,
