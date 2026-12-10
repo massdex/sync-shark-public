@@ -35,12 +35,15 @@ function Invoke-MandatoryQualityRatchet {
             & "$ci/Get-DocDiagnostics.ps1" -Reports $instrumented -Output "$instrumented/keys.jsonl" -Project 'SyncShark.Android'
             [IO.File]::AppendAllLines($report,[IO.File]::ReadLines("$instrumented/keys.jsonl"))
         } else {
+            # A silent scan must not reuse a report left by an earlier run.
+            [IO.File]::WriteAllText($report, '')
             $tool = Join-Path $ci 'clone'
             & npm ci --prefix $tool --ignore-scripts --no-audit --no-fund
             if ($LASTEXITCODE) { throw 'Locked clone-detector installation failed.' }
             # Roslyn source offsets are Int32; do not let jscpd silently skip compiler-sized sources at its lower defaults.
             $sourceLimit = [int]::MaxValue
-            & node "$tool/node_modules/jscpd/bin/jscpd" --max-lines $sourceLimit --max-size "${sourceLimit}b" --config "$tool/.jscpd.json" --output $Evidence "$Repo/core" "$Repo/apps" "$Repo/tests"
+            $globRoot = $Repo.Replace([IO.Path]::DirectorySeparatorChar, '/')
+            & node "$tool/node_modules/jscpd/bin/jscpd" --max-lines $sourceLimit --max-size "${sourceLimit}b" --config "$tool/.jscpd.json" --output $Evidence "$globRoot/core" "$globRoot/apps" "$globRoot/tests"
             if ($LASTEXITCODE) { throw 'Clone scan failed.' }
         }
     }

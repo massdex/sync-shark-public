@@ -18,6 +18,8 @@ def clone_rows(report, cwd, root=ROOT):
     from functools import cache
     from itertools import accumulate
 
+    root = root.resolve()
+
     @cache
     def source_index(path):
         source = path.read_text(encoding='utf-8-sig')
@@ -31,6 +33,8 @@ def clone_rows(report, cwd, root=ROOT):
         member = spec['enclosing'](members, offsets[site['start'] - 1] + site['startLoc']['column'] - 1)
         return relative, spec['safe_key'](member.owner + '.' + member.key()) if member else '@file'
 
+    if not report.is_file() or not report.stat().st_size:
+        raise ValueError(f'missing or empty clone report: {report}')
     data = json.loads(report.read_bytes())
     if not data['statistics']['formats']['csharp']['sources']:
         raise ValueError('no C# files scanned')
