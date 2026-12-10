@@ -21,7 +21,7 @@ internal sealed partial class Pair
     }
     private void ShowExplorer() {
         Explorer(form.Fields,OptionKeys.LocalValue,FolderAccess.SharedRoot,Device);
-        if(draft.ConnectionId.Length!=0) Explorer(form.Fields,SetExclusion.Remote,"/",FolderPicker.Location(null));
+        if(draft.ConnectionId.Length!=0) Explorer(form.Fields,SetExclusion.Remote,FolderPicker.Location,FolderPicker.Location);
     }
     internal static string Displayed(FolderDraft draft,string path,bool appeared) =>
         appeared && draft.HasRule(path) && !draft.Staged.ContainsKey(path) ? FolderStateChange.NotSynced : draft.Outcome(path);

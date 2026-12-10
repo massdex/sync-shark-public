@@ -51,14 +51,11 @@ public sealed class FolderDraft
     /// <summary>The folder's effective outcome, including staged changes.</summary>
     public string Outcome(string path) => staged.TryGetValue(path, out var state) ? state : BeforeDraft(path);
 
-    /// <summary>Restores the exact staged outcomes, including changes to reappeared copies.</summary>
-    internal Action UndoPoint() {
-        var before=staged.ToArray();
-        return ()=>{ staged.Clear(); foreach(var (path,state) in before) staged.Add(path,state); };
-    }
-
     /// <summary>Drops every staged outcome.</summary>
     public void Clear() => staged.Clear();
+
+    /// <summary>Puts back an exact copy of <see cref="Staged"/> taken earlier; bypasses Stage so its normalising never rewrites a captured state.</summary>
+    public void RestoreStaged(IReadOnlyDictionary<string, string> snapshot) { staged.Clear(); foreach (var (path, state) in snapshot) staged[path] = state; }
 
     /// <summary>Drops one staged outcome, once Save has stored it.</summary>
     public void Unstage(string path) => staged.Remove(path);

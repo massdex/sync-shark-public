@@ -57,7 +57,7 @@ public sealed class SharedEditorTests
     [Fact]
     public void Picker_keeps_only_folders_inside_its_location_in_name_order()
     {
-        var location = FolderPicker.Location(null);
+        var location = FolderPicker.Location;
         Assert.Equal("/", location);
         FolderChild[] found = [new("b", true, Folder: "Work"), new("a.txt", false, Folder: "Work"), new("a", true, Folder: "Work"), new("x/y", true)];
         var kept = found.Select(c => (Child: c, Path: FolderPicker.Found(c, location))).Where(r => r.Path != null).ToArray();
@@ -85,6 +85,20 @@ public sealed class SharedEditorTests
         ran.Clear();
         Assert.True(await PairDraft.Save(true, false, Step("create", true), Step("move", true), Step("folders", false), Step("name", true)));
         Assert.Equal(["create"], ran);
+    }
+
+    [Fact]
+    public void Restoring_staged_outcomes_keeps_a_synced_child_under_a_one_side_parent()
+    {
+        var draft = new FolderDraft();
+        draft.Stage("Parent", FolderStateChange.DropboxOnly);
+        draft.Stage("Parent/Child", FolderStateChange.Synced);
+        var snapshot = new Dictionary<string, string>(draft.Staged);
+        draft.Clear(); draft.Stage("Other", FolderStateChange.NotSynced);
+        draft.RestoreStaged(snapshot);
+        Assert.Equal(snapshot.OrderBy(p => p.Key), draft.Staged.OrderBy(p => p.Key));
+        Assert.Equal(FolderStateChange.Synced, draft.Outcome("Parent/Child"));
+        Assert.Equal(FolderStateChange.DropboxOnly, draft.Outcome("Parent"));
     }
 
     [Fact]

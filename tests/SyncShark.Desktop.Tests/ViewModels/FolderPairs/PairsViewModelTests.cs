@@ -514,6 +514,17 @@ public sealed class PairsViewModelTests
     }
 
     [Fact]
+    public async Task Creating_a_folder_relists_its_expanded_parent_and_displays_the_new_child() {
+        var pair=TestHost.Pair("p","Pair A",@"C:\Folder","/","account").Definition;
+        var host=new SelectionHost(pair,ApiResult.Ok,ApiResult.Ok); var page=Page(host,new RecordingDialogService()); page.SelectPair(pair.Id);
+        var root=page.RemoteTree.Single(); root.Expanded=true;
+        var reads=host.Reads.Count(r=>r.Side=="remote" && r.Path==""); Assert.True(reads>0); Assert.DoesNotContain(root.Nodes,n=>n?.Name=="Child");
+        host.ChildReply=()=>Task.FromResult(new ApiResult(ApiResult.Ok,new FolderChild[]{new("Child",true)}));
+        var browser=page.Browser!; browser.ChildName="Child"; await browser.NewFolder.ExecuteAsync(root);
+        Assert.Equal(reads+1,host.Reads.Count(r=>r.Side=="remote" && r.Path=="")); Assert.Contains(root.Nodes,n=>n?.Name=="Child");
+    }
+
+    [Fact]
     public async Task Focused_Cancel_restores_a_saved_pairs_preexisting_staged_ticks() {
         var pair=TestHost.Pair("p","Pair A",@"C:\Folder","/","account");
         var page=Page(new ReleasedCommandHost([pair]),new RecordingDialogService()); page.SelectPair("p");
@@ -523,6 +534,14 @@ public sealed class PairsViewModelTests
         var cancel=page.UndoFocusedTicks(); await first.Toggle.ExecuteAsync(); await second.Toggle.ExecuteAsync();
         Assert.True(first.Included); Assert.False(second.Included);
         cancel(); Assert.False(first.Included); Assert.True(second.Included);
+    }
+
+    [Fact]
+    public async Task Cancel_restores_the_selection_error_shown_before_the_window_opened() {
+        var page=Page(ReleasedCommandHost.Sample(),new RecordingDialogService()); await page.Add.ExecuteAsync();
+        var before=page.ErrorMessage; var cancel=page.UndoFocusedTicks();
+        foreach(var path in new[]{@"C:\Folder",@"D:\Folder"}) await page.ExplorerToggle("local",path,false,false,()=>false);
+        Assert.NotEqual(before,page.ErrorMessage); cancel(); Assert.Equal(before,page.ErrorMessage);
     }
 
     // Forwards to the fake host and records every request; for a pair update, Reply replaces the host's answer and Hold delays it.
@@ -567,6 +586,7 @@ public sealed class PairsViewModelTests
         public event Action? Changed {add {} remove {}}
         public IReadOnlyCollection<PairInfo> Pairs {get;}=[new(pair,false,null,null,null)];
         public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) {
+            if(input is CreateFolder) return Task.FromResult(new ApiResult(ApiResult.Ok));
             if(input is SetExclusion batch) { Batches.Add(batch); if(!batch.Preview && SaveReply!=null) return Task.FromResult(SaveReply); return Task.FromResult(new ApiResult(ApiResult.Ok,new FolderStates(batch.Rows.Select(r=>new FolderStateOutcome(r.Path,"both","both",false,r.State!,"syncAgain",3,512,"lastKnown",["synced","both","pc","dropbox"],[])).ToArray(),pair.Rules))); }
             if(method=="pair.update" && input is PairUpdate update) { Updates.Add(update); return Task.FromResult(new ApiResult("ok")); }
             if(method=="folder.children" && input is FolderChildren read) {

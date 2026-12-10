@@ -149,7 +149,7 @@ internal sealed class PairBrowser(ScreenActivity ui, string account, string acco
         var token = request.Token; var here = path; var query = search.Text.Trim();
         loaded = false; destinations = []; list.Adapter = null;
         Navigation(); choose.Enabled = false; progress.Visibility=ViewStates.Visible;
-        var root = FolderPicker.Location(null);
+        var root = FolderPicker.Location;
         location.Text = root.TrimEnd('/') + "/" + here; status.Text = ClientText.Get("LoadingRows");
         var rows = new List<FolderChild>();
         Task Add(JsonElement frame) { var chunk = ScreenHost.Value<FolderChild[]>(frame); rows.AddRange(chunk); return Task.CompletedTask; }

@@ -20,16 +20,16 @@ public sealed partial class PairsViewModel
     private void BuildTrees(PairDef? def) {
         listings=new();
         LocalTree=def==null ? [] : DriveInfo.GetDrives().Select(d=>d.Name).Concat(def.LocalRoot.Length>0 && Path.GetPathRoot(def.LocalRoot) is {} volume ? [volume] : Array.Empty<string>()).Distinct(PathNames.Comparer).Select(volume=>new FolderNode(this,def,"local",volume,volume,true,explorer:true)).ToArray();
-        RemoteTree=def is { ConnectionId.Length:>0 } ? [new(this,def,SetExclusion.Remote,"/",FolderPicker.Location(null),true,explorer:true)] : [];
+        RemoteTree=def is { ConnectionId.Length:>0 } ? [new(this,def,SetExclusion.Remote,FolderPicker.Location,FolderPicker.Location,true,explorer:true)] : [];
         Browser?.Dispose(); Browser=RemoteTree.Length==0 ? null : new(this,host,def!); OnPropertyChanged(nameof(Browser));
         OnPropertyChanged(nameof(LocalTree)); OnPropertyChanged(nameof(RemoteTree));
     }
     internal Action UndoFocusedTicks() {
-        var wasSeeded=seeded; var owner=selection; var before=Editing!; var projected=projectUnchanged; var invalid=selectionError;
-        var undoChoices=selection.UndoPoint(); var undoStaged=folderDraft.UndoPoint();
+        var wasSeeded=seeded; var owner=selection; var before=Editing!; var projected=projectUnchanged; var invalid=selectionError; var error=ErrorMessage;
+        var undoChoices=selection.UndoPoint(); var staged=folderDraft.Staged.ToDictionary();
         return ()=>{
             if(!CurrentTree(owner) || CurrentAccount!=before.ConnectionId) return;
-            undoChoices(); undoStaged(); Define(before); seeded=wasSeeded; projectUnchanged=projected; selectionError=invalid; NotifyTicks();
+            undoChoices(); folderDraft.RestoreStaged(staged); Define(before); seeded=wasSeeded; projectUnchanged=projected; selectionError=invalid; ErrorMessage=error; NotifyTicks();
         };
     }
     private static string Endpoint(PairDef pair,string side) => side=="local" ? pair.LocalRoot : pair.RemoteRoot;

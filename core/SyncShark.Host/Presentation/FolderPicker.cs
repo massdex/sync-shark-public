@@ -9,8 +9,8 @@ namespace SyncShark.Host.Presentation;
 /// </summary>
 public static class FolderPicker
 {
-    /// <summary>The folder the picker browses and searches: the saved pair's Dropbox folder, or the account root when choosing one.</summary>
-    public static string Location(PairDef? pair) => pair?.RemoteRoot ?? "/";
+    /// <summary>The account root from which the picker browses and searches Dropbox.</summary>
+    public const string Location = "/";
 
     /// <summary>The Dropbox root a chosen folder gives the pair, from its path relative to the account root.</summary>
     public static string ChosenRoot(string relativePath) => "/" + relativePath;

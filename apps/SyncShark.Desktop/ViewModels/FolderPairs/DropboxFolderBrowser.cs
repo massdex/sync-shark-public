@@ -17,8 +17,11 @@ public sealed class DropboxFolderBrowser(PairsViewModel page,IStructuredHost hos
     internal IEnumerable<FolderNode> Matches=>matches??[];
     /// <summary>Display name of the account being browsed.</summary>
     public string Account=>AccountName.Label(page.Accounts.Names,pair.ConnectionId);
-    private static string Location=>FolderPicker.Location(null);
-    private AsyncRelayCommand? refresh;
+    private AsyncRelayCommand? submitSearch,refresh;
+    /// <summary>Searches immediately with the text on screen, without waiting for the typing delay.</summary>
+    public AsyncRelayCommand SubmitSearch=>submitSearch??=Bind(async value=>{
+        SetProperty(ref search,(string)value!,nameof(Search)); await Find();
+    },value=>value is string);
     /// <summary>Repeats the search or reloads the selected folder.</summary>
     public AsyncRelayCommand Refresh=>refresh??=Bind(async selected=>{
         if(Search.Trim().Length!=0) await Find();
@@ -48,11 +51,11 @@ public sealed class DropboxFolderBrowser(PairsViewModel page,IStructuredHost hos
         using var request=query.Length==0?null:new CancellationTokenSource(); searching=request; Changed();
         if(request==null){page.RemoteTree[0].Expanded=true;return;}
         try {
-            var rows=new List<(FolderChild Child,string Path)>(); var result=await host.Stream(FolderPicker.Search(pair.ConnectionId,Location,query),children=>{
-                foreach(var child in children) if(FolderPicker.Found(child,Location) is {} path) rows.Add((child,path));
+            var rows=new List<(FolderChild Child,string Path)>(); var result=await host.Stream(FolderPicker.Search(pair.ConnectionId,FolderPicker.Location,query),children=>{
+                foreach(var child in children) if(FolderPicker.Found(child,FolderPicker.Location) is {} path) rows.Add((child,path));
             },request.Token);
             if(request.IsCancellationRequested)return;
-            matches=FolderPicker.ResultOrder(rows,r=>r.Child.Name,r=>r.Path,ExplorerOrder.Names).Select(r=>new FolderNode(page,pair,SetExclusion.Remote,PathNames.RootedDropboxPath(Location,r.Path),r.Child.Name,true,r.Child.NotSynced==true,appeared:r.Child.Appeared,explorer:true)).ToArray();
+            matches=FolderPicker.ResultOrder(rows,r=>r.Child.Name,r=>r.Path,ExplorerOrder.Names).Select(r=>new FolderNode(page,pair,SetExclusion.Remote,PathNames.RootedDropboxPath(FolderPicker.Location,r.Path),r.Child.Name,true,r.Child.NotSynced==true,appeared:r.Child.Appeared,explorer:true)).ToArray();
             if(!result.IsOk())ErrorMessage=HostOutcomeText.Display(result);
         }catch(OperationCanceledException) when(request.IsCancellationRequested){}catch(Exception ex) when(ex is not OutOfMemoryException){if(!request.IsCancellationRequested)ErrorMessage=ex.Message;}
         finally{if(searching==request){searching=null;Changed();}}

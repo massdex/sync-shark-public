@@ -32,8 +32,9 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
     [InlineData(false)]
     public void Focused_Dropbox_tree_keeps_or_restores_the_inline_ticks(bool save) => wpf.Run(_ => {
         var host=ReleasedCommandHost.Sample(); var external=new RecordingExternalActions();
-        var page=new PairsViewModel(host,new RecordingDialogService(),external,new(host,external));
+        var page=new PairsViewModel(host,new RecordingDialogService {FolderToPick=AppContext.BaseDirectory,ConfirmResult=true},external,new(host,external));
         page.Add.ExecuteAsync().GetAwaiter().GetResult();
+        page.NameDraft="Pair A"; page.BrowseLocal.ExecuteAsync().GetAwaiter().GetResult();
         var editor=new PairEditor {DataContext=page}; Layout(editor);
         var inline=FindVisualChildren<TreeView>(editor).Single(t=>t.Name=="Folders");
         Assert.Contains(FindVisualChildren<TextBox>(editor),b=>b.Name=="SearchBox" && b.DataContext==page.Browser);
@@ -41,6 +42,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         var root=Assert.IsType<FolderNode>(inline.Items[0]); root.Load.ExecuteAsync().GetAwaiter().GetResult();
         var first=root.Nodes.First()!; var second=root.Nodes.Last()!; first.Toggle.ExecuteAsync().GetAwaiter().GetResult();
         var window=new DropboxFolderBrowserWindow(page) {ShowInTaskbar=false,ShowActivated=false};
+        var sendsBeforeClose=host.Sends;
         window.ContentRendered+=(_,_)=>{
             try {
                 var focused=Assert.Single(FindVisualChildren<TreeView>(window)); Assert.Same(inline.ItemsSource,focused.ItemsSource);
@@ -48,6 +50,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
                 Assert.True(boxes.Single(b=>b.DataContext==first).IsChecked);
                 var box=boxes.Single(b=>b.DataContext==second); Assert.False(box.IsChecked); box.Command.Execute(box.CommandParameter);
                 Assert.True(second.Included);
+                sendsBeforeClose=host.Sends;
                 var button=save?window.Footer.ConfirmButton:window.Footer.CancelButton;
                 var peer=new System.Windows.Automation.Peers.ButtonAutomationPeer(button);
                 ((System.Windows.Automation.Provider.IInvokeProvider)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke)!).Invoke();
@@ -55,6 +58,24 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         };
         Assert.Equal(save,window.ShowDialog()); Assert.True(first.Included); Assert.Equal(save,second.Included);
         Assert.Equal(save?root.Address:first.Address,page.Chosen!.RemoteRoot);
+        Assert.Equal(sendsBeforeClose,host.Sends); Assert.False(page.SelectedRow!.IsSaved);
+    });
+
+    [Fact]
+    public void Enter_in_the_focused_browser_searches_or_creates_without_cancelling() => wpf.Run(_ => {
+        var host=ReleasedCommandHost.Sample(); var external=new RecordingExternalActions();
+        var page=new PairsViewModel(host,new RecordingDialogService(),external,new(host,external)); page.Add.ExecuteAsync().GetAwaiter().GetResult();
+        var window=new DropboxFolderBrowserWindow(page) {ShowInTaskbar=false,ShowActivated=false};
+        try {
+            window.Show(); window.UpdateLayout(); Assert.False(window.Footer.CancelButton.IsDefault);
+            var search=FindVisualChildren<TextBox>(window).Single(b=>b.Name=="SearchBox"); search.Text="Documents"; Enter(search);
+            var match=Assert.Single(page.Browser!.Roots); Assert.Equal("Documents",match.Name); window.UpdateLayout();
+            var tree=Assert.Single(FindVisualChildren<TreeView>(window)); ((TreeViewItem)tree.ItemContainerGenerator.ContainerFromItem(match)).IsSelected=true;
+            var child=FindVisualChildren<TextBox>(window).Single(b=>b.Name=="ChildNameBox"); child.Text="Child";
+            var sends=host.Sends; Enter(child); Assert.Equal(sends+1,host.Sends); Assert.True(window.IsVisible);
+        } finally { window.Close(); }
+        static void Enter(TextBox box) => box.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(box),0,System.Windows.Input.Key.Enter) {RoutedEvent=System.Windows.Input.Keyboard.KeyDownEvent});
     });
 
     [Fact]
