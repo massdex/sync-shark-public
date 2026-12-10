@@ -123,7 +123,7 @@ jobs:
       - name: Activate the change journal on the pre-review TEMP volume
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
-        run: |
+        run: &enableJournal |
           # Test-PreReview puts its fixture roots under LOCALAPPDATA by default. RUNNER_TEMP need not be NTFS.
           $volume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:LOCALAPPDATA))
           if ($volume.DriveFormat -ne 'NTFS') { throw "Pre-review fixtures require NTFS: $($volume.Name) is $($volume.DriveFormat)." }
@@ -160,10 +160,10 @@ jobs:
           if (-not ($testResults -match 'Passed!.* Passed:\s+[1-9][0-9]*,.* - SyncShark\.Desktop\.Tests\.dll')) { throw 'No Desktop tests ran.' }
       - name: Run core checks with their own inventory
         # Twice the measured 205-second full run, rounded up. Tee streams the active case before cancellation.
-        timeout-minutes: 7
+        timeout-minutes: &coreTimeout 7
         if: ${{ always() && steps.build_projects.outcome == 'success' }}
         shell: pwsh
-        run: |
+        run: &coreChecks |
           $inventory = (Get-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'core/CLI-CAPABILITIES.md')).FullName
           # The Windows Shell uses the process manifest for long-path recycling; dotnet.exe opts in unlike the shipped host.
           & ./core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.exe $env:GITHUB_WORKSPACE $inventory --strict | Tee-Object -Variable coreResults
@@ -215,7 +215,10 @@ jobs:
       - name: Install pinned Zig cross-compiler
         shell: pwsh
         run: *installZig
-      - name: Build and run native core and Desktop checks
+      - name: Activate the change journal on the fixture volume
+        shell: pwsh
+        run: *enableJournal
+      - name: Build native core checks and run Desktop checks
         shell: pwsh
         run: |
           if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'Arm64' -or (dotnet --info | Out-String) -notmatch 'RID:\s+win-arm64') { throw 'ARM64 SDK required.' }
@@ -225,10 +228,10 @@ jobs:
           dotnet test tests/SyncShark.Desktop.Tests/SyncShark.Desktop.Tests.csproj @flags | Tee-Object -Variable desktop
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (!($desktop -match 'Passed!.* Passed:\s+[1-9][0-9]*,.* - SyncShark\.Desktop\.Tests\.dll')) { throw 'No Desktop tests ran.' }
-          & ./core/SyncShark.Core.Tests/bin/Release/net10.0-windows/SyncShark.Core.Tests.exe $env:GITHUB_WORKSPACE (Join-Path $env:GITHUB_WORKSPACE 'core/CLI-CAPABILITIES.md') --strict | Tee-Object -Variable core
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          . ./tools/ci/MandatoryChecks.ps1
-          Assert-MandatoryCoreLayout -Lines $core
+      - name: Run native core checks
+        timeout-minutes: *coreTimeout
+        shell: pwsh
+        run: *coreChecks
 
   release-fixtures:
     name: ${{ matrix.fixture }}

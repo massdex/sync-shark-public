@@ -8,6 +8,9 @@ using Massdex.SyncShark;
 // Embedded-resource setup shell adapted from LiminalInstaller; no UI or elevation.
 internal static class SyncSharkSetup
 {
+    private const ushort ImageFileMachineArm64 = 0xaa64;
+    private const ushort ImageFileMachineAmd64 = 0x8664;
+
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool IsWow64Process2(IntPtr process, out ushort processMachine, out ushort nativeMachine);
 
@@ -16,8 +19,8 @@ internal static class SyncSharkSetup
     {
         ushort processMachine, nativeMachine;
         if (!IsWow64Process2(new IntPtr(-1), out processMachine, out nativeMachine)) throw new System.ComponentModel.Win32Exception();
-        if (nativeMachine == 0xaa64) return "payload-arm64.zip";
-        if (nativeMachine == 0x8664) return "payload-x64.zip";
+        if (nativeMachine == ImageFileMachineArm64) return "payload-arm64.zip";
+        if (nativeMachine == ImageFileMachineAmd64) return "payload-x64.zip";
         throw new PlatformNotSupportedException();
     }
 

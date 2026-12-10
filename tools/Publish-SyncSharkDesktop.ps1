@@ -23,6 +23,7 @@ $relative = Join-Path $names.ProductFolder 'app' $names.DesktopExecutable
     "#define EXPLORER_DESKTOP L$(ConvertTo-Json $relative -Compress)",
     "#define EXPLORER_OPEN_FAILED L$(ConvertTo-Json $text.ExplorerOpenFailed -Compress)",
     "#define EXPLORER_TITLE L$(ConvertTo-Json $text.AppName -Compress)"))
-$cpu = if ($Architecture -eq 'arm64') { 'aarch64' } else { 'x86_64' }
+$cpu = & dotnet msbuild (Join-Path $Repository 'apps/SyncShark.Desktop/SyncShark.Desktop.csproj') "-p:RuntimeIdentifier=win-$Architecture" -getProperty:ExplorerCpu
+if ($LASTEXITCODE) { throw "Cannot read the Explorer CPU for win-$Architecture." }
 & $env:ZIG_EXE cc -target "$cpu-windows-gnu" -O2 -s -municode '-Wl,--subsystem,windows' "-I$native" -o (Join-Path $native ([SyncSharkIdentityPackage]::LauncherName)) (Join-Path $Repository 'ExplorerMenu/ExplorerTarget.c') -luser32 -lshell32 -lole32 -luuid -lapi-ms-win-core-path-l1-1-0
 if ($LASTEXITCODE) { throw "Explorer activation target build failed: $LASTEXITCODE" }
