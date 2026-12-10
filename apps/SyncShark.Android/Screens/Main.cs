@@ -1,9 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using Android.App;
+using Android.Content;
+using Google.Android.Material.AppBar;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
@@ -19,147 +18,139 @@ namespace SyncShark.Android.Screens;
 [Activity]
 public sealed class Main : ScreenActivity
 {
-    private ListView list;
-    private PairRows rows;
-    private ProgressBar loading;
-    private TextView empty, battery;
-    private Button retry;
-    private CancellationTokenSource visible;
-    private bool hasNotices;
-    private Bundle restore;
-    internal IReadOnlyList<PairInfo> Pairs => rows.Pairs;
+    private int peer;
+    private HomePage home;
+    private NavigationPager pager;
+    private bool started;
+    private int[] peers;
+    private Bundle pairPosition;
+    private PairsPage pairsPage;
+    private HistoryPage history;
+    private Settings settings;
+    private int settingsScroll;
+    internal const int EditRequest = 1;
+    internal const string PeerResult = nameof(peer);
+    internal static int RetentionDays { get; set; }
+    internal bool IsSettings => peer == Resource.Id.tab_settings;
     /// <summary>Application composition supplies the same bin used by the file writer.</summary>
     public static PrivateBin Bin { internal get; set; }
 
     protected override void OnCreate(Bundle state)
     {
         base.OnCreate(state);
-        StartPage(GetString(Resource.String.app_name), scrollable: false);
-        var toolbar = FindViewById<Toolbar>(Resource.Id.screen_bar);
-        toolbar.SetLogo(Resource.Drawable.shark_fin);
-        list = new ListView(this) { ItemsCanFocus = true };
-        var header = LayoutInflater.Inflate(Resource.Layout.main_header, list, false);
-        header.FindViewById<Button>(Resource.Id.go_activity).Click += (_, _) => StartActivity(typeof(HistoryActivity));
-        header.FindViewById<Button>(Resource.Id.go_settings).Click += (_, _) => StartActivity(typeof(SettingsActivity));
-        header.FindViewById<Button>(Resource.Id.go_add).Click += (_, _) => PairActivity.Open(this);
-        battery = header.FindViewById<TextView>(Resource.Id.battery_warning);
-        loading = header.FindViewById<ProgressBar>(Resource.Id.pairs_loading);
-        empty = header.FindViewById<TextView>(Resource.Id.empty_pairs);
-        retry = header.FindViewById<Button>(Resource.Id.retry_pairs);
-        retry.Click += (_, _) => Refresh();
-        list.AddHeaderView(header, null, false);
-        rows = new PairRows(this);
-        list.Adapter = rows;
-        Page.AddView(list);
-        restore = state;
+        home = new HomePage(this,state?.GetBundle(nameof(home)));
+        history = new HistoryPage(this, state?.GetBundle(nameof(history)));
+        settings = new Settings(this);
+        pairPosition = state?.GetBundle(nameof(pairPosition));
+        settingsScroll = state?.GetInt(nameof(settingsScroll)) ?? 0;
+        FindViewById(Resource.Id.add_pair_fab).Click += (_, _) => PairActivity.Open(this);
+        FindViewById<MaterialToolbar>(Resource.Id.screen_bar).SetLogo(Resource.Drawable.shark_fin);
+        peers=Enumerable.Range(0,Navigation.Menu.Size()).Select(i=>Navigation.Menu.GetItem(i).ItemId).ToArray();
+        var initial = state?.GetInt(nameof(peer), Resource.Id.tab_home) ?? Resource.Id.tab_home;
+        if (Navigation.Menu.FindItem(initial) == null) initial = Resource.Id.tab_home;
+        Navigation.Menu.FindItem(initial).SetChecked(true);
+        pager=new NavigationPager(FindViewById<FrameLayout>(Resource.Id.peer_frame),FindViewById(Resource.Id.screen_body),peers.Length,
+            Array.IndexOf(peers,initial),i=>{if(peer!=peers[i]) Navigation.SelectedItemId=peers[i];},()=>!history.HasDetail);
+        SelectPeer(initial);
         BatterySetup.ShowFirstRun(this);
     }
-
-    protected override void OnStart()
+    internal override bool SelectPeer(int id)
     {
-        base.OnStart();
-        battery.Visibility = BatterySetup.ShouldWarn(this) ? ViewStates.Visible : ViewStates.Gone;
-        Refresh();
+        if (peer == id) { if (id == Resource.Id.tab_activity && history.HasDetail) history.CloseDetail(); return true; }
+        if (pairsPage != null) { pairPosition = pairsPage.Store(); pairsPage = null; }
+        if (peer == Resource.Id.tab_activity) history.LeavePeer();
+        if (peer == Resource.Id.tab_settings && Page?.Parent is ScrollView scroll) settingsScroll = scroll.ScrollY;
+        if (peer == Resource.Id.tab_home) home.Stop();
+        peer = id;
+        var pos=Array.IndexOf(peers,id); if(pos>=0 && pager.CurrentItem!=pos) pager.SetCurrentItem(pos,false);
+        FindViewById(Resource.Id.add_pair_fab).Visibility = id == Resource.Id.tab_pairs ? ViewStates.Visible : ViewStates.Gone;
+        if (id == Resource.Id.tab_home) home.Open();
+        else if (id == Resource.Id.tab_pairs) { pairsPage = new PairsPage(this); pairsPage.Open(pairPosition); }
+        else if (id == Resource.Id.tab_activity) history.Open();
+        else if (id == Resource.Id.tab_settings) { settings.Show(); RestoreSettingsPosition(); }
+        UpdateNavigation();
+        return true;
     }
-
+    internal void UpdateNavigation()
+    {
+        bool detail = peer == Resource.Id.tab_activity && history.HasDetail;
+        SupportActionBar.SetDisplayHomeAsUpEnabled(detail);
+        Back.Enabled = peer != Resource.Id.tab_home;
+        InvalidateOptionsMenu();
+    }
+    internal override void LeaveTask()
+    {
+        if (peer == Resource.Id.tab_activity && history.HasDetail) history.CloseDetail();
+        else Navigation.SelectedItemId = Resource.Id.tab_home;
+    }
+    internal override void PairsChanged()
+    {
+        base.PairsChanged(); pairsPage?.Update();
+        if (started && peer==Resource.Id.tab_home) home.Update();
+        if (peer == Resource.Id.tab_activity && Snapshot.Generation is {} generation) history.HostChanged(generation);
+    }
     protected override void OnStop()
     {
-        visible?.Cancel();
-        visible?.Dispose();
-        visible = null;
+        started=false; if(peer==Resource.Id.tab_home) home.Stop();
+        if (peer == Resource.Id.tab_activity) history.Stop();
+        if (peer == Resource.Id.tab_settings && Page.Parent is ScrollView s) { settingsScroll = s.ScrollY; settings.NeedsRefresh = true; }
         base.OnStop();
     }
-
-    private void Refresh()
+    protected override void OnStart()
     {
-        if (IsFinishing || IsDestroyed) return;
-        visible?.Cancel();
-        visible?.Dispose();
-        visible = CancellationTokenSource.CreateLinkedTokenSource(Token);
-        var token = visible.Token;
-        loading.Visibility = ViewStates.Visible;
-        empty.Visibility = retry.Visibility = ViewStates.Gone;
-        Message(null);
-        Run(() => Observe(token), token);
+        started=true; base.OnStart();
+        if(peer==Resource.Id.tab_home) home.Update();
+        if (peer == Resource.Id.tab_activity) history.Resume();
     }
-
-    private async Task Observe(CancellationToken token)
+    protected override void OnResume()
     {
-        var host = new ScreenHost(token);
-        try {
-            // Take the generation before the snapshot; a change during the read then wakes the watch immediately.
-            var info = ScreenHost.Value<HostInfo>(await host.Call(ScreenHost.Method(CommandKeys.Status), new Empty()));
-            var generation = info.Generation;
-            while (true) {
-                var pairs = await host.Rows<PairInfo>(ScreenHost.Method(CommandKeys.PairsList), after => new PageFrom(after));
-                token.ThrowIfCancellationRequested();
-                rows.Update(pairs);
-                SetNotices(pairs.Any(p => p.Notices > 0));
-                empty.Visibility = pairs.Count == 0 ? ViewStates.Visible : ViewStates.Gone;
-                loading.Visibility = ViewStates.Gone;
-                if (restore != null) {
-                    RestorePosition(restore);
-                    restore = null;
-                }
-                var wake = ScreenHost.Value<Wake>(await host.Call(ScreenHost.Method(CommandKeys.HostWatch), new Watch(generation)));
-                generation = wake.Generation;
-            }
-        } finally {
-            if (!token.IsCancellationRequested) {
-                rows.Update([]);
-                SetNotices(false);
-                loading.Visibility = empty.Visibility = ViewStates.Gone;
-                retry.Visibility = ViewStates.Visible;
-            }
-        }
+        base.OnResume();
+        if (peer == Resource.Id.tab_settings && settings.NeedsRefresh) { settings.Show(); RestoreSettingsPosition(); }
     }
-
+    private void RestoreSettingsPosition()
+    {
+        if (Page.Parent is ScrollView s) s.Post(() => s.ScrollTo(0, settingsScroll));
+    }
     protected override void OnSaveInstanceState(Bundle state)
     {
         base.OnSaveInstanceState(state);
-        state.PutInt(nameof(list.FirstVisiblePosition), list.FirstVisiblePosition);
-        state.PutInt(nameof(View.Top), list.GetChildAt(0)?.Top ?? 0);
-        if (CurrentFocus is not {} focus) return;
-        var position = list.GetPositionForView(focus) - list.HeaderViewsCount;
-        if (position < 0 || position >= Pairs.Count) return;
-        state.PutString(nameof(PairId.Id), Pairs[position].Definition.Id);
-        state.PutInt(nameof(CurrentFocus), focus.Id);
+        state.PutInt(nameof(peer),peer); state.PutBundle(nameof(home),home.Store());
+        state.PutBundle(nameof(pairPosition),pairsPage?.Store() ?? pairPosition);
+        state.PutBundle(nameof(history), history.Store());
+        state.PutInt(nameof(settingsScroll), peer == Resource.Id.tab_settings && Page.Parent is ScrollView scroll ? scroll.ScrollY : settingsScroll);
     }
-
-    private void RestorePosition(Bundle saved)
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent data)
     {
-        list.SetSelectionFromTop(saved.GetInt(nameof(list.FirstVisiblePosition)), saved.GetInt(nameof(View.Top)));
-        if (saved.GetString(nameof(PairId.Id)) is not {} id) return;
-        list.Post(() => {
-            for (var i = 0; i < list.ChildCount; i++) {
-                var position = list.FirstVisiblePosition + i - list.HeaderViewsCount;
-                if (position >= 0 && position < Pairs.Count && Pairs[position].Definition.Id == id)
-                    list.GetChildAt(i)?.FindViewById(saved.GetInt(nameof(CurrentFocus)))?.RequestFocus();
-            }
-        });
+        base.OnActivityResult(requestCode, resultCode, data);
+        if (requestCode == EditRequest && resultCode == Result.Ok && data != null)
+        {
+            if(data.GetStringExtra(nameof(PairId.Id)) is {} pair) history.Target(pair,data.GetStringExtra(nameof(HistoryPath.Path)),data.GetBooleanExtra(nameof(HistoryPath.Folder),false));
+            Navigation.SelectedItemId = data.GetIntExtra(PeerResult, Resource.Id.tab_pairs);
+        }
     }
-
-    private void SetNotices(bool relevant)
+    internal void PairHistory(string pair)
     {
-        if (hasNotices == relevant) return;
-        hasNotices = relevant;
-        InvalidateOptionsMenu();
+        history.Target(pair,null,false); Navigation.SelectedItemId=Resource.Id.tab_activity;
     }
-
+    internal void ShowChanges(string pair,string period,int category)
+    {
+        history.Target(pair,null,false); history.Period=period;
+        history.Operations.Add(category switch {RunHistory.Upload=>nameof(ClientKey.FilterUpload),RunHistory.Download=>nameof(ClientKey.FilterDownload),
+            RunHistory.Deletion=>nameof(ClientKey.FilterDelete),RunHistory.Move=>nameof(ClientKey.FilterMove),_=>throw new ArgumentOutOfRangeException(nameof(category))});
+        if (category==RunHistory.Move) history.Operations.Add(nameof(ClientKey.Rename));
+        Navigation.SelectedItemId=Resource.Id.tab_activity;
+    }
     public override bool OnCreateOptionsMenu(IMenu menu)
     {
-        if (hasNotices) menu.Add(0, Resource.Id.notices_action, 0, Resource.String.notices)
-            .SetIcon(Resource.Drawable.ic_notice).SetShowAsAction(ShowAsAction.Always);
-        return base.OnCreateOptionsMenu(menu) || hasNotices;
-    }
-
-    public override bool OnOptionsItemSelected(IMenuItem item)
-    {
-        if (item.ItemId != Resource.Id.notices_action) return base.OnOptionsItemSelected(item);
-        Run(new Notices(this).Show);
+        base.OnCreateOptionsMenu(menu);
+        if (peer == Resource.Id.tab_activity && !history.HasDetail) history.AddFilterItem(menu);
         return true;
     }
-
+    public override bool OnOptionsItemSelected(IMenuItem item)
+    {
+        if (item.ItemId != Resource.Id.activity_filter) return base.OnOptionsItemSelected(item);
+        history.Filters(); return true;
+    }
     internal void Command(PairInfo pair, bool sync)
     {
         var pause = !pair.Definition.Rules.Paused;

@@ -5,16 +5,16 @@ namespace Massdex.SyncShark.Desktop.Host;
 /// <summary>Status, explicit start and structured run reads where supported by the host.</summary>
 public interface IHostClient
 {
-    /// <summary>The host reports that status or run data may have changed (M1/D5).</summary>
+    /// <summary>The host reports that status or run data may have changed.</summary>
     event EventHandler? HostChanged;
 
     /// <summary>Newly observed lines, identified by run and sequence.</summary>
     event EventHandler<LiveLinesEventArgs>? LiveLinesReceived;
 
-    /// <summary>M1: the host and every pair, and a change signal through <see cref="HostChanged"/>.</summary>
+    /// <summary>The host and every pair, and a change signal through <see cref="HostChanged"/>.</summary>
     Task<StatusRead> GetStatusAsync(CancellationToken cancellationToken);
 
-    /// <summary>M7: a pair's recent runs.</summary>
+    /// <summary>A pair's recent runs.</summary>
     Task<ApiResult> GetRecentRunsAsync(string pairId, CancellationToken cancellationToken);
 
     /// <summary>Discover one page of retained logs for a pair, starting after the host continuation.</summary>

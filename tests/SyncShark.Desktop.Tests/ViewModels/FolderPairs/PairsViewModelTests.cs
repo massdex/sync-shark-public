@@ -30,7 +30,7 @@ public sealed class PairsViewModelTests
     [Fact]
     public async Task Account_change_clears_the_Dropbox_folder_and_Save_moves_with_the_chosen_folder_and_choices()
     {
-        var host = ReleasedCommandHost.Sample(); var dialogs = new RecordingDialogService(); var page = Page(host,dialogs);
+        var host = ReleasedCommandHost.Sample(); var sent = new RecordingHost(host); var dialogs = new RecordingDialogService(); var page = Page(sent,dialogs);
         var pending = host.Pairs.First().Definition; Assert.False(pending.Rules.FirstSynced);
         page.SelectPair(pending.Id); Assert.True(page.AccountEditable); Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get("Account"), page.AccountTip);
         Assert.NotEmpty(page.LocalTree); Assert.NotEmpty(page.RemoteTree);
@@ -43,8 +43,9 @@ public sealed class PairsViewModelTests
         string folder;
         using (var browser = page.Browser()!) { Assert.Null(browser.Pair); Assert.Equal(other, browser.AccountId); var root = browser.Roots.Single(); await root.Load.ExecuteAsync(); var child = root.Folders.First()!; folder = "/" + child.RelativePath; page.ChooseRemote(browser, child); }
         Assert.Equal(folder, Assert.Single(page.RemoteTree).Name);
-        var choices = page.EditorChoices;
+        var choices = page.EditorChoices; choices.Differs = choices.DiffersOptions.Last(); choices.OneSide = choices.OneSideOptions.First(o => o != choices.OneSide);
         await page.Save.ExecuteAsync();
+        Assert.Equal(new AcceptRoots(pending.Id, "first-sync", choices.DiffersValue, choices.OneSide.Value, other, folder), Assert.Single(sent.Sent.OfType<AcceptRoots>()));
         var moved = host.Pairs.Single(p => p.Definition.Id == pending.Id).Definition;
         Assert.Equal((other, folder), (moved.ConnectionId, moved.RemoteRoot)); Assert.Same(choices, dialogs.Confirmations.Last().Choices); Assert.NotSame(choices, page.EditorChoices);
         Assert.Equal(other, page.Account); Assert.True(await page.ResolveDraft());
@@ -104,6 +105,17 @@ public sealed class PairsViewModelTests
         Assert.Equal("account", host.Pairs.Single(p => p.Definition.Id == "done").Definition.ConnectionId);
         await page.Add.ExecuteAsync(); Assert.True(page.AccountEditable);
         var last = page.Accounts.Ids.Last(); page.Account = last; Assert.Equal(last, page.SelectedRow!.Facts.Definition.ConnectionId);
+    }
+
+    [Fact]
+    public async Task Card_switch_pauses_another_pair_without_resolving_the_open_draft()
+    {
+        var host = new ReleasedCommandHost([TestHost.Pair("one","One",@"C:\one","/one","account"), TestHost.Pair("two","Two",@"C:\two","/two","account")]);
+        var page = Page(host,new RecordingDialogService());
+        page.SelectPair("one"); page.Draft = "FileName:pending.txt";
+        await page.TogglePause.ExecuteAsync(page.Pairs.Single(r => r.Facts.Definition.Id == "two").Facts);
+        Assert.True(host.Pairs.Single(p => p.Definition.Id == "two").Definition.Rules.Paused);
+        Assert.Equal("one", page.Selected!.Definition.Id); Assert.Equal("FileName:pending.txt", page.Draft);
     }
 
     [Fact]
@@ -247,6 +259,87 @@ public sealed class PairsViewModelTests
     }
 
     [Fact]
+    public async Task Renaming_another_card_keeps_the_open_cards_unsaved_name_for_its_own_Save()
+    {
+        var host = ReleasedCommandHost.Sample(); var page = Page(host,new RecordingDialogService { DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Save });
+        var open = host.Pairs.First().Definition; var other = host.Pairs.Last().Definition; page.SelectPair(open.Id);
+        await page.BeginRename.ExecuteAsync(page.Selected); page.NameDraft = "Open card name";
+        host.StartupRefusal = "The host is unavailable."; await page.Rename.ExecuteAsync(); host.StartupRefusal = null; // not renamed, so still typed
+        await page.BeginRename.ExecuteAsync(host.Pairs.Last()); Assert.Equal(other.Name, page.NameDraft);
+        page.NameDraft = "Other card name"; await page.Rename.ExecuteAsync();
+        Assert.Equal("Other card name", host.Pairs.Single(p => p.Definition.Id == other.Id).Definition.Name);
+        Assert.True(await page.ResolveDraft()); // the open card still has its typed name, and Save renames that card
+        Assert.Equal("Open card name", host.Pairs.Single(p => p.Definition.Id == open.Id).Definition.Name);
+    }
+
+    [Fact]
+    public async Task A_refused_reset_keeps_the_chosen_first_sync_choices_until_one_is_accepted()
+    {
+        var host = ReleasedCommandHost.Sample(); var sent = new RecordingHost(host); var dialogs = new RecordingDialogService(); var page = Page(sent,dialogs);
+        var id = host.Pairs.First().Definition.Id; page.SelectPair(id);
+        var choices = page.EditorChoices; choices.Differs = choices.DiffersOptions.Last(); choices.OneSide = choices.OneSideOptions.First(o => o != choices.OneSide);
+        var reset = new AcceptRoots(id, "first-sync", choices.DiffersValue, choices.OneSide.Value);
+        host.StartupRefusal = "The host is unavailable."; await page.ResetRoots.ExecuteAsync(page.Selected); host.StartupRefusal = null;
+        Assert.Same(choices, dialogs.Confirmations.Last().Choices); Assert.Same(choices, page.EditorChoices);
+        await page.ResetRoots.ExecuteAsync(page.Selected);
+        Assert.Same(choices, dialogs.Confirmations.Last().Choices); Assert.NotSame(choices, page.EditorChoices);
+        await page.KeepRoots.ExecuteAsync(page.Selected); Assert.Null(dialogs.Confirmations.Last().Choices);
+        Assert.Equal([reset, reset, new AcceptRoots(id, "keep")], sent.Sent.OfType<AcceptRoots>());
+    }
+
+    [Fact]
+    public void A_refused_storage_choice_shows_on_its_own_row_and_keeps_the_saved_value()
+    {
+        var host = ReleasedCommandHost.Sample(); var page = Page(host,new RecordingDialogService()); page.SelectPair(host.Pairs.First().Definition.Id);
+        Assert.False(page.NewFilesOnlineOnly.Value); var output = page.Output; host.StartupRefusal = "The host is unavailable.";
+        page.NewFilesOnlineOnly.Value = true;
+        Assert.False(page.NewFilesOnlineOnly.Value); Assert.Contains(host.StartupRefusal, page.NewFilesOnlineOnly.ErrorMessage); Assert.Equal(output, page.Output);
+        host.StartupRefusal = null; page.NewFilesOnlineOnly.Value = true;
+        Assert.True(page.NewFilesOnlineOnly.Value); Assert.False(page.NewFilesOnlineOnly.HasError);
+    }
+
+    [Theory, InlineData(ApiResult.Ok), InlineData(ApiResult.Refused), InlineData(ApiResult.Unknown)]
+    public async Task Save_during_a_focus_loss_rename_uses_its_reply_and_sends_the_name_once(string reply)
+    {
+        var pair = TestHost.Pair("a","Alpha",@"C:\Alpha","/Alpha","account"); var host = new ReleasedCommandHost([pair]); var sent = new RecordingHost(host);
+        var hold = new TaskCompletionSource(); Task? focusLoss = null;
+        // The rename's reply arrives while Save's folder confirmation is open.
+        var dialogs = new RecordingDialogService { EditFolders = _ => { hold.SetResult(); focusLoss!.GetAwaiter().GetResult(); return true; } };
+        var page = Page(sent,dialogs); page.SelectPair("a"); await page.SetIncluded(pair.Definition,"local","Docs",false);
+        await page.BeginRename.ExecuteAsync(page.Selected); page.NameDraft = "Typed name";
+        sent.Hold = hold.Task; if (reply != ApiResult.Ok) sent.Reply = new ApiResult(reply);
+        focusLoss = page.Rename.ExecuteAsync(); var save = page.Save.ExecuteAsync();
+        await save; await focusLoss;
+        Assert.Single(sent.Sent.OfType<PairUpdate>()); Assert.Contains(sent.Sent, input => input is SetExclusion { Preview: false });
+        Assert.Equal(reply == ApiResult.Ok ? "Typed name" : "Alpha", host.Pairs.Single().Definition.Name); Assert.Equal("Typed name", page.NameDraft);
+    }
+
+    [Fact]
+    public async Task An_account_scope_keeps_a_hidden_cards_unsaved_name()
+    {
+        var host = new ReleasedCommandHost([TestHost.Pair("a","Alpha",@"C:\Alpha","/Alpha","account"), TestHost.Pair("b","Beta",@"C:\Beta","/Beta","second")]);
+        using var shell = new Massdex.SyncShark.Desktop.ViewModels.ShellViewModel(TestHost.CreateHost(),new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host);
+        var page = shell.PairsPage; page.SelectPair("a"); var beta = host.Pairs.Single(p => p.Definition.Id == "b");
+        await page.BeginRename.ExecuteAsync(beta); page.NameDraft = "Typed name";
+        host.StartupRefusal = "The host is unavailable."; await page.Rename.ExecuteAsync(); host.StartupRefusal = null;
+        shell.SelectedAccountId = "account"; Assert.DoesNotContain(page.Pairs, r => r.Facts.Definition.Id == "b");
+        shell.SelectedAccountId = ""; Assert.Contains(page.Pairs, r => r.Facts.Definition.Id == "b");
+        await page.BeginRename.ExecuteAsync(beta); Assert.Equal("Typed name", page.NameDraft);
+    }
+
+    [Fact]
+    public async Task A_filtered_out_card_keeps_its_unsaved_name()
+    {
+        var host = new ReleasedCommandHost([TestHost.Pair("a","Alpha",@"C:\Alpha","/Alpha","account"), TestHost.Pair("b","Beta",@"C:\Beta","/Beta","account")]);
+        var page = Page(host,new RecordingDialogService()); page.SelectPair("a"); var beta = host.Pairs.Single(p => p.Definition.Id == "b");
+        await page.BeginRename.ExecuteAsync(beta); page.NameDraft = "Typed name";
+        host.StartupRefusal = "The host is unavailable."; await page.Rename.ExecuteAsync(); host.StartupRefusal = null;
+        page.Search = "Alpha"; Assert.DoesNotContain(page.Pairs, r => r.Facts.Definition.Id == "b"); Assert.False(page.Renaming);
+        page.Search = "";
+        await page.BeginRename.ExecuteAsync(beta); Assert.Equal("Typed name", page.NameDraft);
+    }
+
+    [Fact]
     public async Task A_new_pair_keeps_its_typed_header_name_until_Save_creates_it()
     {
         var host = new ReleasedCommandHost([]); var page = Page(host,new RecordingDialogService { FolderToPick = AppContext.BaseDirectory });
@@ -359,8 +452,8 @@ public sealed class PairsViewModelTests
         Assert.True(root.Expanded); Assert.True(root.HasError); Assert.Same(root,vm.RemoteTree.Single()); Assert.Equal(pair.Id,vm.Selected!.Definition.Id);
         pending=new(); var retry=root.Load.ExecuteAsync(); Assert.True(root.Load.IsExecuting); pending.SetResult(new(ApiResult.Ok,new FolderChild[]{new("x.txt",false)})); await retry;
         var file=Assert.Single(root.Nodes); Assert.Equal("x.txt",file!.FileName); Assert.False(root.HasError);
-        host.ChildReply=()=>Task.FromResult(new ApiResult(ApiResult.Ok,new FolderChild[]{new("bad/name",false)})); await root.Load.ExecuteAsync();
-        Assert.True(root.HasError); Assert.Same(file,Assert.Single(root.Nodes)); Assert.Equal(Enumerable.Repeat(new FolderChildren(pair.Id,"remote",""),3),host.Reads); Assert.Empty(host.Batches);
+        host.ChildReply=()=>Task.FromResult(new ApiResult(ApiResult.Ok,new FolderChild[]{new("x.txt",false),new("bad/name",false)})); await root.Load.ExecuteAsync();
+        Assert.False(root.HasError); Assert.Same(file,Assert.Single(root.Nodes)); Assert.Equal(Enumerable.Repeat(new FolderChildren(pair.Id,"remote",""),3),host.Reads); Assert.Empty(host.Batches);
     }
 
     [Fact]
@@ -401,6 +494,24 @@ public sealed class PairsViewModelTests
         Assert.Equal("Documents",Assert.Single(browser.Roots).RelativePath);
         browser.Search="missing";Assert.Empty(browser.Roots);Assert.NotNull(browser.Empty);
         browser.Search="";Assert.Same(root,browser.Roots.Single());Assert.True(root.Expanded);
+    }
+
+    // Forwards to the fake host and records every request; for a pair update, Reply replaces the host's answer and Hold delays it.
+    private sealed class RecordingHost(ReleasedCommandHost inner) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    {
+        public List<object?> Sent { get; } = [];
+        public Task? Hold { get; set; }
+        public ApiResult? Reply { get; set; }
+        public string? UnavailableReason => inner.UnavailableReason;
+        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
+        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
+        public Task<ApiResult> StreamAsync<T>(string method,T input,Func<System.Text.Json.JsonElement,Task> output,CancellationToken ct) => inner.StreamAsync(method,input,output,ct);
+        public async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) {
+            Sent.Add(input); if (input is not PairUpdate) return await inner.Call(method,input,ct);
+            var reply = Reply ?? await inner.Call(method,input,ct);
+            if (Hold != null) await Hold;
+            return reply;
+        }
     }
 
     private sealed class AccountFailureHost : global::Massdex.SyncShark.Desktop.Host.IStructuredHost

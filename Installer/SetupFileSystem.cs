@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -16,13 +17,22 @@ public sealed class SetupFileSystem : IDisposable
     private const uint GenericWrite = 0x40000000;
     private const uint OpenReparsePoint = 0x00200000;
     private const uint BackupSemantics = 0x02000000;
+    private const int MountPointPathOffset = 16; // REPARSE_DATA_BUFFER.MountPointReparseBuffer.PathBuffer
     private const uint MountPointTag = 0xA0000003;
     private const uint GetReparsePoint = 0x000900A8;
     private const int MaximumReparseBytes = 16 * 1024; // MAXIMUM_REPARSE_DATA_BUFFER_SIZE, Windows SDK.
+    // FILE_INFO_BY_HANDLE_CLASS and FILE_ATTRIBUTE_* values, Windows SDK (minwinbase.h, winnt.h).
+    private const int FileRenameInfo = 3;
+    private const int FileDispositionInfo = 4;
+    private const uint DirectoryAttribute = 0x10;
+    private const uint ReparsePointAttribute = 0x400;
+    private const uint OfflineAttribute = 0x1000;
     private readonly SafeFileHandle handle;
     private readonly bool isDirectory;
     private readonly bool junction;
+    /// <summary>The full path the handle was opened at, updated by Rename.</summary>
     public string Path { get; private set; }
+    /// <summary>Volume serial and file index of the held object, stable across renames.</summary>
     public string Identity { get; private set; }
 
     private SetupFileSystem(string path, bool isDirectory, bool writable, bool junction, bool mutable = false, bool claim = false)
@@ -47,31 +57,39 @@ public sealed class SetupFileSystem : IDisposable
         catch { handle.Dispose(); throw; }
     }
 
+    /// <summary>Opens a directory read-only without following reparse points; sharing blocks its deletion while held.</summary>
     public static SetupFileSystem OpenDirectory(string path) { return new SetupFileSystem(path, true, false, false); }
-    public static SetupFileSystem OpenMutableDirectory(string path) { return new SetupFileSystem(path, true, false, false, true); }
-    public static SetupFileSystem OpenFile(string path) { return new SetupFileSystem(path, false, false, false); }
-    public static SetupFileSystem OpenMutableFile(string path) { return new SetupFileSystem(path, false, false, false, true); }
-    public static SetupFileSystem OpenClaim(string path) { return new SetupFileSystem(path, false, true, false, false, true); }
-    // The total window uses the 50 ms initial delay for brief sharing holds from tools/SyncShark.Release.psm1 (Get-SyncSharkAtomicReplacePolicy).
-    private const int ClaimRetryWindowMilliseconds = 50;
-    public static SetupFileSystem OpenSetupClaim(string path)
+
+    /// <summary>Holds every directory from the volume root down to path, outermost first, optionally creating missing ones.</summary>
+    public static List<SetupFileSystem> OpenAncestry(string path, bool create)
     {
-        var elapsed = new System.Diagnostics.Stopwatch();
-        var spin = new System.Threading.SpinWait();
-        while (true)
+        var chain = new Stack<string>();
+        for (var entry = new DirectoryInfo(System.IO.Path.GetFullPath(path)); entry != null; entry = entry.Parent) chain.Push(entry.FullName);
+        var held = new List<SetupFileSystem>();
+        try
         {
-            try { return OpenClaim(path); }
-            catch (Win32Exception error)
+            while (chain.Count > 0)
             {
-                if (error.NativeErrorCode != 32 || elapsed.ElapsedMilliseconds >= ClaimRetryWindowMilliseconds) throw;
-                // Start the retry window on contention, so a slow first open cannot consume every retry.
-                elapsed.Start();
-                spin.SpinOnce();
+                string folder = chain.Pop();
+                if (create && !Exists(folder)) Directory.CreateDirectory(folder);
+                held.Add(OpenDirectory(folder));
             }
+            return held;
         }
+        catch { foreach (var item in held) item.Dispose(); throw; }
     }
+    /// <summary>Opens a directory with delete access so Delete can remove it once empty.</summary>
+    public static SetupFileSystem OpenMutableDirectory(string path) { return new SetupFileSystem(path, true, false, false, true); }
+    /// <summary>Opens a single-link ordinary file read-only without following reparse points.</summary>
+    public static SetupFileSystem OpenFile(string path) { return new SetupFileSystem(path, false, false, false); }
+    /// <summary>Opens a single-link ordinary file with delete access so Delete or Rename can act on exactly this file.</summary>
+    public static SetupFileSystem OpenMutableFile(string path) { return new SetupFileSystem(path, false, false, false, true); }
+    /// <summary>Creates or opens the file with no sharing; the handle is the exclusive claim while held.</summary>
+    public static SetupFileSystem OpenClaim(string path) { return new SetupFileSystem(path, false, true, false, false, true); }
+    /// <summary>Opens a mount-point junction itself, not its target, with write and delete access.</summary>
     public static SetupFileSystem OpenJunction(string path) { return new SetupFileSystem(path, true, true, true); }
 
+    /// <summary>True when any object exists at path; reads attributes only and follows nothing.</summary>
     public static bool Exists(string path)
     {
         try { File.GetAttributes(path); return true; }
@@ -79,10 +97,12 @@ public sealed class SetupFileSystem : IDisposable
         catch (DirectoryNotFoundException) { return false; }
     }
 
+    /// <summary>True when the process was started from exactly the held file.</summary>
     public bool IsProcessImage(SafeProcessHandle process)
     {
         const uint volumeNameNt = 2; // FILE_NAME_NORMALIZED | VOLUME_NAME_NT
-        int capacity = checked((int)GetFinalPathNameByHandle(handle, null, 0, volumeNameNt));
+        const int queryLengthOnly = 0;
+        int capacity = checked((int)GetFinalPathNameByHandle(handle, null, queryLengthOnly, volumeNameNt));
         if (capacity == 0) throw new Win32Exception();
         var file = new StringBuilder(capacity);
         if (GetFinalPathNameByHandle(handle, file, capacity, volumeNameNt) != capacity - 1) throw new Win32Exception();
@@ -98,6 +118,7 @@ public sealed class SetupFileSystem : IDisposable
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool QueryFullProcessImageName(SafeProcessHandle process, int flags, StringBuilder path, ref int size);
 
+    /// <summary>SHA-256 of the held file's bytes, read through the same handle.</summary>
     public string Hash()
     {
         using (var borrowed = new SafeFileHandle(handle.DangerousGetHandle(), false))
@@ -109,62 +130,68 @@ public sealed class SetupFileSystem : IDisposable
         }
     }
 
+    /// <summary>The held junction's raw mount-point reparse data.</summary>
     public byte[] ReadJunction()
     {
         byte[] buffer = new byte[MaximumReparseBytes];
         uint count;
         if (!DeviceIoControl(handle, GetReparsePoint, null, 0, buffer, buffer.Length, out count, IntPtr.Zero))
             throw new Win32Exception();
-        if (count < 16 || BitConverter.ToUInt32(buffer, 0) != MountPointTag ||
+        if (count < MountPointPathOffset || BitConverter.ToUInt32(buffer, 0) != MountPointTag ||
             BitConverter.ToUInt16(buffer, 4) + 8 != count) throw new InvalidDataException();
         Array.Resize(ref buffer, (int)count);
         return buffer;
     }
 
+    /// <summary>The full path the held junction points to.</summary>
     public string JunctionTarget()
     {
         byte[] data = ReadJunction();
         int offset = BitConverter.ToUInt16(data, 8), length = BitConverter.ToUInt16(data, 10);
-        if (16 + offset + length > data.Length || length % 2 != 0) throw new InvalidDataException();
-        string target = Encoding.Unicode.GetString(data, 16 + offset, length);
+        if (MountPointPathOffset + offset + length > data.Length || length % 2 != 0) throw new InvalidDataException();
+        string target = Encoding.Unicode.GetString(data, MountPointPathOffset + offset, length);
         if (!target.StartsWith(@"\??\", StringComparison.Ordinal)) throw new InvalidDataException();
         return System.IO.Path.GetFullPath(target.Substring(4));
     }
 
+    /// <summary>Moves the held object to target by handle (never replacing an existing object) and revalidates it.</summary>
     public void Rename(string target)
     {
         Verify();
         target = System.IO.Path.GetFullPath(target);
         byte[] name = Encoding.Unicode.GetBytes(target);
-        int nameOffset = IntPtr.Size == 8 ? 20 : 12;
+        int nameOffset = (int)Marshal.OffsetOf(typeof(RenameInfo), "FileName");
         int bufferSize = nameOffset + name.Length + sizeof(char);
         IntPtr buffer = Marshal.AllocHGlobal(bufferSize);
         try
         {
             Marshal.Copy(new byte[nameOffset], 0, buffer, nameOffset);
-            Marshal.WriteInt32(buffer, nameOffset - 4, name.Length);
+            Marshal.WriteInt32(buffer, (int)Marshal.OffsetOf(typeof(RenameInfo), "FileNameLength"), name.Length);
             Marshal.Copy(name, 0, IntPtr.Add(buffer, nameOffset), name.Length);
             // FILE_RENAME_INFO.FileName is NUL-terminated; FileNameLength excludes that WCHAR.
             Marshal.WriteInt16(buffer, nameOffset + name.Length, 0);
-            if (!SetFileInformationByHandle(handle, 3, buffer, (uint)bufferSize)) throw new Win32Exception();
+            if (!SetFileInformationByHandle(handle, FileRenameInfo, buffer, (uint)bufferSize)) throw new Win32Exception();
             Path = target;
             Verify();
         }
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
-    // Delete only the held object; a foreign child makes directory deletion fail, never recurse.
+    /// <summary>Marks exactly the held object for deletion and releases it; a non-empty directory fails, never recursing.</summary>
     public void Delete()
     {
-        IntPtr buffer = Marshal.AllocHGlobal(4);
+        IntPtr buffer = Marshal.AllocHGlobal(sizeof(int));
         try
         {
             Marshal.WriteInt32(buffer, 1);
-            if (!SetFileInformationByHandle(handle, 4, buffer, 4)) throw new Win32Exception();
+            if (!SetFileInformationByHandle(handle, FileDispositionInfo, buffer, sizeof(int))) throw new Win32Exception();
         }
         finally { Marshal.FreeHGlobal(buffer); }
         Dispose();
     }
+
+    /// <summary>True when the held file has no bytes.</summary>
+    public bool IsEmpty() { FileInformation info = Information(); return info.SizeHigh == 0 && info.SizeLow == 0; }
 
     /// <summary>Revalidates the original object kind through its held no-follow handle.</summary>
     public void Verify() { Information(); }
@@ -173,15 +200,19 @@ public sealed class SetupFileSystem : IDisposable
     {
         FileInformation result;
         if (!GetFileInformationByHandle(handle, out result)) throw new Win32Exception();
-        if (((result.Attributes & 0x10) != 0) != isDirectory ||
-            ((result.Attributes & 0x400) != 0) != junction ||
-            (!isDirectory && result.Links != 1) || (result.Attributes & 0x1000) != 0)
+        if (((result.Attributes & DirectoryAttribute) != 0) != isDirectory ||
+            ((result.Attributes & ReparsePointAttribute) != 0) != junction ||
+            (!isDirectory && result.Links != 1) || (result.Attributes & OfflineAttribute) != 0)
             throw new InvalidDataException(Massdex.SyncShark.SetupMessages.Text("object.invalid", Path));
         return result;
     }
 
+    /// <summary>Releases the handle and any claim it holds.</summary>
     public void Dispose() { handle.Dispose(); }
 
+    // FILE_RENAME_INFO (winbase.h); FileName is the first WCHAR of the name that follows the header.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RenameInfo { public uint Flags; public IntPtr RootDirectory; public uint FileNameLength; public char FileName; }
     [StructLayout(LayoutKind.Sequential)]
     private struct FileInformation
     {

@@ -30,7 +30,7 @@ public sealed class HomeSamplingTests(ITestOutputHelper output)
         var shown=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cleared=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<ApiResult>? session=null;
-        var home=new HomeViewModel(new ReleasedCommandHost([pair]),_=>{},_=>{},_=>{}) {
+        var home=new HomeViewModel(new ReleasedCommandHost([pair]),_ => Task.CompletedTask,_=>{},_=>{}) {
             SampleActivity=(instance,id,display,token)=>session=LiveHost.Sample(client,instance,id,row=> {
                 var keep=display(row);
                 if(row==null) cleared.TrySetResult(); else if(row.Activity==upload) shown.TrySetResult();

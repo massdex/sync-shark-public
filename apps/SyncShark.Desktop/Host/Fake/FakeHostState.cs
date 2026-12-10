@@ -7,7 +7,8 @@ internal sealed class FakeHostState
 {
     internal object Gate { get; } = new();
 
-    internal List<FakePairState> Pairs { get; } = [];
+    /// <summary>The configured pairs in the shape the host serves them; commands change them and run reads check them.</summary>
+    internal Dictionary<string, PairInfo> Pairs { get; } = new(StringComparer.Ordinal);
 
     internal Dictionary<string, FakeRunState> Runs { get; } = new(StringComparer.Ordinal);
 
@@ -26,42 +27,22 @@ internal sealed class FakeHostState
 
     internal bool SimulateLive { get; set; }
 
-    internal void LoadSample(FakeHostSample sample)
+    /// <summary>
+    /// The reply every fixture read and command gets while the simulated host is not serving, as the live adapter's
+    /// connection reports it; null when it serves.
+    /// </summary>
+    internal ApiResult? Unreachable() => Reachability switch
     {
-        Pairs.AddRange(sample.Pairs);
-        foreach (var run in sample.Runs.Values)
-        {
-            Runs[run.RunId] = run;
-        }
+        HostReachability.Ok => null,
+        HostReachability.NotRunning => new(ApiResult.NotRunning),
+        HostReachability.NotTrusted => new(ApiResult.NotTrusted),
+        HostReachability.VersionMismatch => new(ApiResult.Unsupported, Reason: CompatibilityMessage),
+        _ => new(ApiResult.Unavailable, Reason: FakeHostText.HostDidNotAnswer),
+    };
 
-    }
-
-    internal FakePairState? FindPair(string pairId)
-    {
-        return Pairs.Find(pair => string.Equals(pair.PairId, pairId, StringComparison.Ordinal));
-    }
-
-    internal bool TryGetUnavailable(out ChangeOutcome outcome, out string? text)
-    {
-        text = null;
-        switch (Reachability)
-        {
-            case HostReachability.NotRunning:
-                outcome = ChangeOutcome.HostNotRunning;
-                return true;
-            case HostReachability.NoAnswer:
-                outcome = ChangeOutcome.LostReply;
-                return true;
-            case HostReachability.NotTrusted:
-                outcome = ChangeOutcome.HostNotTrusted;
-                return true;
-            case HostReachability.VersionMismatch:
-                outcome = ChangeOutcome.Refused;
-                text = CompatibilityMessage ?? FakeHostText.HostCannotServe;
-                return true;
-            default:
-                outcome = ChangeOutcome.Done;
-                return false;
-        }
-    }
+    /// <summary>
+    /// The reply every fixture command, stream and history read gets when the host cannot serve it: the connection first, then a
+    /// startup refusal, as the live host answers each call except its status read; null when it serves.
+    /// </summary>
+    internal ApiResult? NotServing() => Unreachable() ?? (StartupRefused ? new(ApiResult.NotReady, Reason: StartupNotice) : null);
 }

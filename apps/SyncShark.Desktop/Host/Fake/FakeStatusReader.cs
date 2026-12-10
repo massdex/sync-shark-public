@@ -18,9 +18,9 @@ internal sealed class FakeStatusReader
         cancellationToken.ThrowIfCancellationRequested();
         lock (_state.Gate)
         {
-            var status=_state.Reachability switch {HostReachability.Ok=>ApiResult.Ok,HostReachability.NotRunning=>ApiResult.NotRunning,HostReachability.NotTrusted=>ApiResult.NotTrusted,HostReachability.VersionMismatch=>ApiResult.Unsupported,_=>ApiResult.Unknown};
-            HostInfo? host=status==ApiResult.Ok?new("fake-host",_state.Compatibility==HostCompatibility.Compatible?ApiWire.Version:0,[..HostMethods.Required],_state.StartupRefused?ApiResult.Refused:HostInfo.Ready,_state.CompatibilityMessage??_state.StartupNotice,0):null;
-            return Task.FromResult<StatusRead>(new(new(status,host),host,host?.State==HostInfo.Ready?_commands.Pairs.ToArray():[]));
+            var unreachable=_state.Unreachable();
+            HostInfo? host=unreachable==null?new("fake-host",_state.Compatibility==HostCompatibility.Compatible?ApiWire.Version:0,[..HostMethods.Required],_state.StartupRefused?ApiResult.Refused:HostInfo.Ready,_state.CompatibilityMessage??_state.StartupNotice,0):null;
+            return Task.FromResult<StatusRead>(new(unreachable??new(ApiResult.Ok,host),host,host?.State==HostInfo.Ready?_commands.Pairs.ToArray():[]));
         }
     }
 }

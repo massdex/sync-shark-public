@@ -77,8 +77,10 @@ public sealed partial class Host
     }
     private async Task<IReadOnlyList<string>> Children(PairDef pair, string folder, CancellationToken ct) {
         var names = new HashSet<string>(PathNames.Comparer);
-        var local = Path.Combine(SyncRoot.Physical(pair.LocalRoot), folder);
-        if (Directory.Exists(local)) foreach (var child in new DirectoryInfo(local).EnumerateFileSystemInfos()) names.Add(child.Name);
+        if (LocalName(folder) is {} name) {
+            var local = Path.Combine(SyncRoot.Physical(pair.LocalRoot), name);
+            if (Directory.Exists(local)) foreach (var child in new DirectoryInfo(local).EnumerateFileSystemInfos()) names.Add(child.Name);
+        }
         try {
             await foreach (var page in RootReader(pair).ChildrenAsync(PathNames.RootedDropboxPath(pair.RemoteRoot, folder), ct, retry: false)) {
                 foreach (var child in page.Entries) if (child.Facts != null) names.Add(PathNames.Name(child.Path));

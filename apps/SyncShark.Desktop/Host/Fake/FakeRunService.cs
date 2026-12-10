@@ -1,15 +1,12 @@
 using SyncShark.Cli.Shared;
 using Op = SyncShark.Core.Contracts.Op;
 using Side = SyncShark.Core.Contracts.Side;
-using Massdex.SyncShark.Desktop.Host.Contracts;
 
 namespace Massdex.SyncShark.Desktop.Host.Fake;
 
 /// <summary>Reads fixture history and publishes the current AutoSync fixture's live lines.</summary>
 internal sealed class FakeRunService
 {
-    private const int SampleLiveLineDelayMilliseconds = 400;
-
     private readonly FakeHostState _state;
     private readonly FakeHostSignals _signals;
     private readonly Func<Task> _liveDelay;
@@ -18,7 +15,8 @@ internal sealed class FakeRunService
     {
         _state = state;
         _signals = signals;
-        _liveDelay = liveDelay ?? (() => Task.Delay(SampleLiveLineDelayMilliseconds));
+        // Tests inject their pacing; otherwise each scripted line only yields, so it arrives after the caller subscribes.
+        _liveDelay = liveDelay ?? (async () => await Task.Yield());
     }
 
     internal Task<ApiResult> ListLogsAsync(RunList request, CancellationToken cancellationToken, bool autoSyncOnly = false)
@@ -26,20 +24,18 @@ internal sealed class FakeRunService
         cancellationToken.ThrowIfCancellationRequested();
         lock (_state.Gate)
         {
-            if (_state.TryGetUnavailable(out var outcome, out var text))
+            if (_state.NotServing() is { } refused)
             {
-                return Task.FromResult(new ApiResult(outcome==ChangeOutcome.HostNotRunning?ApiResult.NotRunning:ApiResult.Unavailable,Reason:text));
+                return Task.FromResult(refused);
             }
 
-            var pair = _state.FindPair(request.Pair);
-            if (pair is null)
+            if (!_state.Pairs.ContainsKey(request.Pair))
             {
-                return Task.FromResult(new ApiResult(ApiResult.Refused,Reason:
-                    FakeHostText.PairMissing));
+                return Task.FromResult(PairAbsent());
             }
 
-            var runs = pair.RunIds.Select(id => _state.Runs.GetValueOrDefault(id)).OfType<FakeRunState>().ToArray();
-            return Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>(runs.Where(run=>request.After == null && (!autoSyncOnly || run.Kind == RunKind.AutoSync)).OrderByDescending(run=>run.StartedAt).Select(run=>new RunInfo(run.RunId,run.StartedAt.UtcDateTime,run.IsLive)).ToArray(),null)));
+            var runs = _state.Runs.Values.Where(run => run.PairId == request.Pair);
+            return Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>(runs.Where(run=>request.After == null && (!autoSyncOnly || run.IsAutoSync)).OrderByDescending(run=>run.StartedAt).Select(run=>new RunInfo(run.RunId,run.StartedAt.UtcDateTime,run.IsLive)).ToArray(),null)));
         }
     }
 
@@ -58,9 +54,14 @@ internal sealed class FakeRunService
         cancellationToken.ThrowIfCancellationRequested();
         lock (_state.Gate)
         {
-            if (_state.TryGetUnavailable(out var outcome, out var text))
+            if (_state.NotServing() is { } refused)
             {
-                return Task.FromResult(new ApiResult(outcome==ChangeOutcome.HostNotRunning?ApiResult.NotRunning:ApiResult.Unavailable,Reason:text));
+                return Task.FromResult(refused);
+            }
+
+            if (target != null && !_state.Pairs.ContainsKey(target.Pair))
+            {
+                return Task.FromResult(PairAbsent());
             }
 
             if (target == null || !_state.Runs.TryGetValue(target.Log, out var run) || target.Pair != run.PairId)
@@ -85,6 +86,9 @@ internal sealed class FakeRunService
             return Task.FromResult(new ApiResult(ApiResult.Ok, new LinePage(lines.Where(l=>target.RunWindow && RunHistory.Read(l.Event) is {} marker ? marker.InWindow(l.At,target.Since,target.Until,run.IsLive && marker.Outcome==RunHistory.Running) : !(l.At<target.Since || l.At>=target.Until)).ToArray(), end, null,lines.Where(l=>l.At<target.Since).Max(l=>(DateTimeOffset?)l.At))));
         }
     }
+
+    // As the live host: both history reads name a configured pair, and an unknown pair is absent.
+    private static ApiResult PairAbsent() => new(ApiResult.Absent, Reason: FakeHostText.PairMissing);
 
     internal RunLine EmitLiveLine(string runId, string text, bool isPerFile = false, long? sequence = null)
     {
@@ -124,8 +128,7 @@ internal sealed class FakeRunService
                     return;
                 }
 
-                var pair = _state.FindPair(run.PairId);
-                if (pair is null)
+                if (!_state.Pairs.ContainsKey(run.PairId))
                 {
                     return;
                 }
@@ -148,13 +151,12 @@ internal sealed class FakeRunService
                 return;
             }
 
-            var pair = _state.FindPair(run.PairId);
-            if (pair is null)
+            if (!_state.Pairs.ContainsKey(run.PairId))
             {
                 return;
             }
 
-            finalLine = FinishLocked(run, pair, FakeHostSamples.Listing(LogLine.EndedOutcome));
+            finalLine = FinishLocked(run, FakeHostSamples.Listing(LogLine.EndedOutcome));
         }
 
         if (finalLine is not null)
@@ -166,24 +168,17 @@ internal sealed class FakeRunService
         await _liveDelay().ConfigureAwait(false);
         lock (_state.Gate)
         {
-            if (!repair.IsLive || _state.FindPair(repair.PairId) is not {} pair) return;
-            finalLine = FinishLocked(repair, pair, FakeHostSamples.RepairEnd);
+            if (!repair.IsLive || !_state.Pairs.ContainsKey(repair.PairId)) return;
+            finalLine = FinishLocked(repair, FakeHostSamples.RepairEnd);
         }
         _signals.RaiseLive(repair.RunId, new[] { finalLine });
         _signals.RaiseChanged();
     }
 
-    private RunLine FinishLocked(FakeRunState run, FakePairState pair, RunEvent message)
+    private static RunLine FinishLocked(FakeRunState run, RunEvent message)
     {
         run.Append(message);
-        var final = run.End(RunOutcome.Completed, DateTimeOffset.UtcNow);
-        if (!pair.RunIds.Any(runId =>
-                _state.Runs.TryGetValue(runId, out var other) && other.IsLive))
-        {
-            pair.State = SyncState.Watching;
-        }
-
-        return final;
+        return run.End(RunHistory.Completed, DateTimeOffset.UtcNow);
     }
 
 }

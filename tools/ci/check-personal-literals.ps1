@@ -1,3 +1,5 @@
+#requires -Version 7.0
+# Requires: PowerShell 7 and git with PCRE grep.
 # Fail when a tracked file carries the owner's personal data or a real fixture name.
 # Tracked mode excludes separately published documentation.
 #
@@ -85,6 +87,20 @@ try {
             Write-Host "check-personal-literals: git grep failed with exit code $code."
             exit 1
         }
+    }
+    # A file name can carry the literal on its own: every indexed path, documentation included, goes
+    # through the export's matcher.
+    $paths = @(& git -c core.quotepath=off ls-files)
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "check-personal-literals: git ls-files failed with exit code $LASTEXITCODE."
+        exit 1
+    }
+    $scanner = Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PersonalLiteralScan.cs'))) -PassThru
+    $matcher = $scanner::new([string[]]$patterns)
+    $named = @($paths | Where-Object { $matcher.Matches($_, '') }).Count
+    if ($named) {
+        $found = $true
+        Write-Host "Personal literal matched $named indexed path(s)."
     }
 
     if ($found) {

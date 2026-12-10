@@ -14,6 +14,17 @@ internal static class HostServerChecks
         Check.Require(PeerIdentity.ExpectedImage(InstallerNames.DesktopExecutable, true) &&
             !PeerIdentity.ExpectedImage(InstallerNames.DesktopExecutable, false) && !PeerIdentity.ExpectedImage(InstallerNames.HostExecutable, true),
             "signed image names must match their side of the pipe");
+        using (var peer = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /q") {
+            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, CreateNoWindow = true })) {
+            _ = peer!.SafeHandle;
+            peer.BeginOutputReadLine(); // Keep the shell prompt out of the runner's PASS records.
+            int checks = 0;
+            bool Verify() => ++checks > 1;
+            Check.Require(!PeerIdentity.SignedOnce(peer, Verify) && PeerIdentity.SignedOnce(peer, Verify) && PeerIdentity.SignedOnce(peer, Verify) && checks == 2,
+                "Only a successful verification of a live peer should be reused");
+            peer.StandardInput.Close(); await peer.WaitForExitAsync();
+            Check.Require(!PeerIdentity.SignedOnce(peer, Verify), "An exited peer retained a signature hit");
+        }
         string name = Guid.NewGuid().ToString("N");
         using (var owner = new HostServer(name)) {
             Check.Require(await owner.ClaimAsync(default), "first listener did not claim isolated pipe");
@@ -68,7 +79,8 @@ internal static class HostServerChecks
             Check.Require(result.Status == (method == "host.get" ? "ok" : "unsupported"),"Second exchange not validated");
         }
         Check.Require(await CliCall("status") == Text.Get(TextKey.NoPairsYet) + Environment.NewLine,"Typed status lost its empty presentation");
-        var pair = await f.Add("First");
+        var pair = await f.AddPaused("First");
+        await NoticeRenameChecks.Seed(f.Host.Store!, pair, [("Child", nameof(TextKey.FailLocalInUse), false)]);
         await CliCall("notices","exclude","--pair",pair.Id,"--rel","Child");
         var rule = f.Host.Store!.Pairs.Find(pair.Id)!.Rules.Exclusions.Single();
         Check.Require(rule.Kept == Kept.Both && await CliCall("pairs","exclusions","--pair",pair.Id) == CommandText.Excluded(rule) + Environment.NewLine,

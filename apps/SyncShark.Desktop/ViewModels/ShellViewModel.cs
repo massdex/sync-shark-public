@@ -83,29 +83,27 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
             OnPropertyChanged(nameof(AccountOptions));
             OnPropertyChanged(nameof(SelectedAccountId));
         };
-        var pairs = new PairsViewModel(scoped, dialogs, external, connections);
+        var pairs = new PairsViewModel(scoped, dialogs, external, connections, () => released.Pairs);
         PairsPage = pairs;
         Tray = new TrayViewModel(host, dispatcher, released, OpenMainWindow, OpenRuns, OpenPairFromTray,
             () => QuitRequested?.Invoke(), PairsPage.ResolveDraft,fixture) {External=external};
         Navigation = new() { runsItem, new(DesktopText.Get("Pairs"), "folder", pairs) };
-        var home = homePage = new Home.HomeViewModel(scoped, id => { SelectView(pairs); pairs.SelectPair(id); }, id => { SelectView(Runs, id); }, OpenNotices, (id, show, period, kind) => { Runs.SetHomeFilters(show, period, kind); SelectView(Runs, id); }, reader: host) {External=external};
+        Runs.OpenPair = id => OpenPair(id);
+        var home = homePage = new Home.HomeViewModel(scoped, id => OpenPair(id), id => { SelectView(Runs, id); }, OpenNotices, (id, show, period, kind) => { Runs.SetHomeFilters(show, period, kind); SelectView(Runs, id); }, reader: host) {External=external};
         Navigation.Insert(0, new(DesktopText.Get("HomePage"), NavGlyph.home.ToString(), home));
         Navigation.Add(new(DesktopText.Get("NoticesPage"), NavGlyph.attention.ToString(), notices));
         Navigation.Add(new(DesktopText.Get("ConnectionsPage"), NavGlyph.cloud.ToString(), connections));
-        if (themes != null) Navigation.Add(new(DesktopText.Get("SettingsPage"), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes, async () => { await RefreshAsync(); return lastStatus; })));
+        if (themes != null) Navigation.Add(new(DesktopText.Get("SettingsPage"), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes, released)));
         _selectedNavigation = Navigation[0]; _currentViewModel = home; home.Refresh();
         navigate = Bind(async item => {
             var (value,pairId)=item is ValueTuple<NavigationItem,string> request ? request : ((NavigationItem)item!,null);
             await Navigate(value,pairId,null);
         },item => item is NavigationItem or ValueTuple<NavigationItem,string>);
         HideWindow = Bind(async hide => { if (await PairsPage.ResolveDraft()) ((Action)hide!)(); },hide=>hide is Action);
+        Tray.Account = () => SelectedAccountId.Length == 0 ? null : AccountName.Label(Accounts.Names, SelectedAccountId);
         Tray.ConnectionsPage = Command(() => { SelectView(connections); ShowWindowRequested?.Invoke(); });
         Tray.PairNoticesPage = Command<TrayPairItem>(pair => { OpenNotices(pair.PairId); ShowWindowRequested?.Invoke(); });
-        if (themes != null)
-        {
-            var settings = Navigation.Single(n => n.ViewModel is Settings.SettingsViewModel).ViewModel;
-            Tray.SettingsPage = Command(() => { SelectView(settings); ShowWindowRequested?.Invoke(); });
-        }
+        if (Settings is {} settings) Tray.SettingsPage = Command(() => { SelectView(settings); ShowWindowRequested?.Invoke(); });
         StartHostCommand = Command(async () => await StartHostInternalAsync(),
             () => !IsStarting && ShowStartButton);
         CheckAgainCommand = Command(() => RefreshAsync(true), () => !IsStarting);
@@ -141,20 +139,28 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         get => selectedAccountId;
         set { if (value != null && value != selectedAccountId) _ = ChangeAccount(value); }
     }
-    // An account switch is a navigation: the editor's draft is resolved first, and Cancel keeps the old scope.
-    private async Task ChangeAccount(string value)
+    // An account switch is a navigation: the editor's draft is resolved first, and Cancel keeps the old scope (false).
+    private async Task<bool> ChangeAccount(string value)
     {
-        if (!await PairsPage.ResolveDraft()) { OnPropertyChanged(nameof(SelectedAccountId)); return; }
+        if (!await PairsPage.ResolveDraft()) { OnPropertyChanged(nameof(SelectedAccountId)); return false; }
+        ApplyAccount(value, readActivity: true);
+        return true;
+    }
+    // Applies a scope whose draft question is already answered; a caller that goes on to read Activity itself skips the read here.
+    private void ApplyAccount(string value, bool readActivity)
+    {
         if (!SetProperty(ref selectedAccountId, value, nameof(SelectedAccountId))) return;
         Accounts.ScopeChanged();
         filesPage.Scope(value);
-        Tray.ApplyStatus(lastStatus with { Pairs = StatusPairs }, IsStarting, _hostUsable, SelectedAccountId);
+        ApplyTrayStatus(lastStatus with { Pairs = StatusPairs }, _hostUsable);
         if (CurrentViewModel == homePage) homePage.Refresh();
         if (CurrentViewModel == noticesPage) noticesPage.Refresh();
         PairsPage.Refresh(false);
         Runs.OperationCategory = null;
-        if (CurrentViewModel == Runs) _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true);
+        if (readActivity && CurrentViewModel == Runs) _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true);
     }
+    // The tray shows the chosen account's pairs.
+    private void ApplyTrayStatus(StatusRead status, bool hostUsable) => Tray.ApplyStatus(status, IsStarting, hostUsable, ScopedPairs);
     /// <summary>Connected accounts keyed by ID, independent of the pair or account selected for an action.</summary>
     public IEnumerable<KeyValuePair<string,string>> AccountOptions => Accounts.Names.Prepend(new(string.Empty, DesktopText.Get("AllAccounts")));
     private IReadOnlyCollection<PairInfo> ScopedPairs => InAccount(StatusPairs, SelectedAccountId);
@@ -341,17 +347,23 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         ErrorMessage = exception.Message;
         SetHostUsable(false);
         _pendingStartResult = null;
-        BannerText = null;
         StatusRead unavailable=new(new(ApiResult.Unknown),null,[]);
         lastStatus = unavailable;
         if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting);
         Tray.ApplyStatus(unavailable, false, false);
         if(Runs.CanAct) _=Runs.ApplyPairsAsync([],false);
+        ShowConnectionProblem(ClientText.Get(ClientKey.ConnectionFailedTitle), exception.Message, start: false, checkAgain: true);
+    }
+
+    // The connection panel replaces the screens with one reachability problem and the buttons that apply to it; no banner shows.
+    private void ShowConnectionProblem(string title, string? detail, bool start, bool checkAgain)
+    {
         ShowConnectionPanel = true;
-        ConnectionTitle = DesktopText.Get("ConnectionFailedTitle");
-        ConnectionDetail = exception.Message;
-        ShowStartButton = false;
-        ShowCheckAgainButton = true;
+        ConnectionTitle = title;
+        ConnectionDetail = detail;
+        ShowStartButton = start;
+        ShowCheckAgainButton = checkAgain;
+        BannerText = null;
     }
 
     /// <summary>Stops host signals and releases the screens' subscriptions.</summary>
@@ -381,15 +393,13 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         var connection = HostConnectionStateMapper.Map(status);
         var hostUsable = HostConnectionStateMapper.IsUsable(connection);
         SetHostUsable(hostUsable);
-        StatusRead consumerStatus = !hostUsable
-            ? status with { Pairs = [] }
-            : status;
         lastStatus = status;
+        Settings?.ApplyStatus(status);
         bool filesAvailable=hostUsable && status.Host is {} hostInfo && HostMethods.Required.All(hostInfo.Methods.Contains);
         if(filesAvailable && !Navigation.Contains(filesItem))Navigation.Insert(Navigation.IndexOf(Navigation.Single(n=>n.ViewModel==PairsPage))+1,filesItem);
         else if(!filesAvailable && Navigation.Contains(filesItem)){if(CurrentViewModel==filesPage)SelectView(homePage);Navigation.Remove(filesItem);}
         if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting);
-        Tray.ApplyStatus(consumerStatus, IsStarting, hostUsable, SelectedAccountId);
+        ApplyTrayStatus(status with { Pairs = StatusPairs }, hostUsable);
         if(CurrentViewModel==Runs || Runs.CanAct && (!hostUsable || IsStarting)) _=Runs.ApplyPairsAsync(ScopedPairs,hostUsable && !IsStarting,refreshHistory);
         OnPropertyChanged(nameof(ActivityRetryVisible));
 
@@ -404,12 +414,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
 
         if (connection == HostConnectionState.Incompatible)
         {
-            ShowConnectionPanel = true;
-            ConnectionTitle = DesktopText.Get("ConnectionIncompatibleTitle");
-            ConnectionDetail = (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText");
-            ShowStartButton = false;
-            ShowCheckAgainButton = false;
-            BannerText = null;
+            ShowConnectionProblem(DesktopText.Get("ConnectionIncompatibleTitle"), (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText"), start: false, checkAgain: false);
             return;
         }
 
@@ -495,36 +500,16 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         switch (result.Status)
         {
             case HostStartStatus.Uncertain:
-                ShowConnectionPanel = true;
-                ConnectionTitle = DesktopText.Get("StartUncertainTitle");
-                ConnectionDetail = result.Message ?? DesktopText.Get("StartUncertainDetail");
-                ShowStartButton = false;
-                ShowCheckAgainButton = true;
-                BannerText = null;
+                ShowConnectionProblem(DesktopText.Get("StartUncertainTitle"), result.Message ?? DesktopText.Get("StartUncertainDetail"), start: false, checkAgain: true);
                 break;
             case HostStartStatus.Failed:
-                ShowConnectionPanel = true;
-                ConnectionTitle = DesktopText.Get("ConnectionFailedTitle");
-                ConnectionDetail = result.Message ?? DesktopText.Get("ConnectionFailedFallback");
-                ShowStartButton = true;
-                ShowCheckAgainButton = true;
-                BannerText = null;
+                ShowConnectionProblem(ClientText.Get(ClientKey.ConnectionFailedTitle), result.Message ?? DesktopText.Get("ConnectionFailedFallback"), start: true, checkAgain: true);
                 break;
             case HostStartStatus.NotTrusted:
-                ShowConnectionPanel = true;
-                ConnectionTitle = DesktopText.Get("ConnectionNotTrustedTitle");
-                ConnectionDetail = null;
-                ShowStartButton = false;
-                ShowCheckAgainButton = false;
-                BannerText = null;
+                ShowConnectionProblem(DesktopText.Get("ConnectionNotTrustedTitle"), null, start: false, checkAgain: false);
                 break;
             case HostStartStatus.Incompatible:
-                ShowConnectionPanel = true;
-                ConnectionTitle = DesktopText.Get("ConnectionIncompatibleTitle");
-                ConnectionDetail = result.Message;
-                ShowStartButton = false;
-                ShowCheckAgainButton = false;
-                BannerText = null;
+                ShowConnectionProblem(DesktopText.Get("ConnectionIncompatibleTitle"), result.Message, start: false, checkAgain: false);
                 break;
         }
     }
@@ -541,15 +526,27 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         ShowWindowRequested?.Invoke();
     }
 
-    private void OpenPairFromTray(string pairId)
+    private Task OpenPairFromTray(string pairId)
     {
-        SelectView(PairsPage); PairsPage.SelectPair(pairId);
         ShowWindowRequested?.Invoke();
+        return OpenPair(pairId);
     }
 
-    private async Task<bool> Navigate(NavigationItem? value,string? pairId,(string Path,bool Folder)? scope)
+    // The one route that opens a pair, or its history at a path, from Home, Activity, the tray or Explorer. The draft question is
+    // asked once, first (Cancel or a failed Save stops before anything changes); then a pair outside the chosen account widens the
+    // scope to all accounts, and the page opens on the final pair and path, so Activity is read once, already targeted.
+    private async Task OpenPair(string? pairId, (string Path,bool Folder)? scope = null)
     {
-        if (_currentViewModel == PairsPage && !await PairsPage.ResolveDraft()) { OnPropertyChanged(nameof(SelectedNavigation)); return false; }
+        if (!await PairsPage.ResolveDraft()) return;
+        if (SelectedAccountId.Length!=0 && !ScopedPairs.Any(p=>p.Definition.Id==pairId)) ApplyAccount(string.Empty, readActivity: false);
+        object target = scope == null ? PairsPage : Runs;
+        await Navigate(Navigation.Single(n=>n.ViewModel==target),pairId,scope,draftResolved: true);
+        if (target==PairsPage) PairsPage.SelectPair(pairId);
+    }
+
+    private async Task<bool> Navigate(NavigationItem? value,string? pairId,(string Path,bool Folder)? scope,bool draftResolved=false)
+    {
+        if (!draftResolved && _currentViewModel == PairsPage && !await PairsPage.ResolveDraft()) { OnPropertyChanged(nameof(SelectedNavigation)); return false; }
         if (value?.ViewModel == Runs && CurrentViewModel == Runs && (Runs.OperationCategory != null || scope != null))
         { Runs.OperationCategory = null; _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true, pairId,scope); }
         if (SetProperty(ref _selectedNavigation, value, nameof(SelectedNavigation)) && value is not null)
@@ -568,17 +565,14 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
     internal async Task<IReadOnlyList<PairInfo>> ReadCurrentPairsAsync()
     {
         await RefreshAsync();
-        if (!_hostUsable) throw new InvalidOperationException(ConnectionDetail ?? DesktopText.Get("ConnectionFailedTitle"));
+        if (!_hostUsable) throw new InvalidOperationException(ConnectionDetail ?? ClientText.Get(ClientKey.ConnectionFailedTitle));
         return lastStatus.Pairs;
     }
 
     public async Task ShowItemHistory(string pairId,string relativePath,bool isFolder)
     {
         ShowWindowRequested?.Invoke();
-        if (SelectedAccountId.Length!=0 && !ScopedPairs.Any(p=>p.Definition.Id==pairId)) SelectedAccountId=string.Empty;
-        object target=relativePath.Length==0 ? PairsPage : Runs;
-        var navigated = await Navigate(Navigation.Single(n=>n.ViewModel==target),pairId,relativePath.Length==0?null:(relativePath,isFolder));
-        if (navigated && target==PairsPage) PairsPage.SelectPair(pairId);
+        await OpenPair(pairId,relativePath.Length==0?null:(relativePath,isFolder));
     }
 
     private void SelectView(object viewModel,string? pairId=null)

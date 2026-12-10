@@ -5,6 +5,17 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels.Runs;
 /// <summary>The shared activity projection, order, filter meaning and run words as another client uses them, with its own row type.</summary>
 public sealed class SharedActivityTests
 {
+    [Theory]
+    [InlineData(ActivityFilter.FileChanges, false)]
+    [InlineData(ActivityFilter.Runs, true)]
+    [InlineData(ActivityFilter.AllActivity, true)]
+    public void A_period_read_asks_for_whole_overlapping_runs_whenever_runs_show(string show, bool runs)
+    {
+        var since = DateTime.Today; var until = since.AddDays(1);
+        var read = ActivityFilter.PeriodRead("p", "log", show, since, until);
+        Assert.Equal((since.ToUniversalTime(), until.ToUniversalTime(), runs, true), (read.Since!.Value.UtcDateTime, read.Until!.Value.UtcDateTime, read.RunWindow, read.ShowFiles));
+    }
+
     [Fact]
     public void A_run_end_replaces_its_start_across_pages_with_any_row_type()
     {

@@ -88,7 +88,17 @@ internal static class NoticeRenameChecks
         object Row(string path) => new { path, notice = Names };
 
         // Case 13: three notices under one unusable folder give one target line; new names that differ only in capitals clash both; a recorded item at a new name clashes.
+        Check.Require(db.Pairs.Lookup(a.Id, (find, visible, _) => {
+            var before = visible("x:");
+            db.Pairs.IgnoreAsync(a.Id, "x:", default).GetAwaiter().GetResult();
+            return before != null && visible("x:") == null && find(PathNames.Key("x:")) != null;
+        }), "The execution lookup reused a stale visible notice");
+        await db.Pairs.IgnoreAsync(a.Id, "x:", default, hidden:false);
+        var generation = f.Host.Generation;
+        var logs = new LogFiles().Retained(f.LogFolder, a.Id).Select(r => r.Id).ToHashSet();
         var lines = await Rename(new { pair = a.Id, rows = new[] { "bad:/1", "bad:/2", "bad:/3", "x:", "X?", "y:" }.Select(Row), preview = true });
+        Check.Require(logs.SetEquals(new LogFiles().Retained(f.LogFolder, a.Id).Select(r => r.Id)), "Preview created a run log for a paused pair");
+        Check.Require(f.Host.Generation == generation, "A preview announced a change");
         Check.Require(lines.Select(l => (l.Target, l.NewName, l.Outcome)).SequenceEqual([("bad:", "bad_", null), ("x:", "x_", "clash"), ("X?", "X_", "clash"), ("y:", "y_", "clash")]),
             "The preview lines were " + string.Join(", ", lines.Select(l => (l.Target, l.NewName, l.Outcome))));
         Check.Require(lines[0].Id == "id:bad:" && lines[0].Path == "bad:/1", "The folder line did not carry its recorded Dropbox id and its first notice");
@@ -140,6 +150,44 @@ internal static class NoticeRenameChecks
         Check.Require(refused.Status == ApiResult.Refused && db.Pairs.VisibleNotice(a.Id, "bad:/1") != null && db.Pairs.Find(a.Id, PathNames.Key("bad:"))?.Remote != null,
             "A Confirm on a stopped pair was not refused: " + refused.Status);
 
+        // notices rename finds the notice by its path, says why a previewed line is not admitted, and confirms an admitted one (here refused: the pair is stopped).
+        Check.Require((await f.Call(2, "notices", "rename", "--pair", a.Id, "--rel", "nothing")).TrimEnd() == Text.Get(TextKey.ItemNotFound, (TextArg.Path, "nothing")),
+            "A rename of a path with no notice was not refused");
+        Check.Require((await f.Call(1, "notices", "rename", "--pair", a.Id, "--rel", "Y:")).TrimEnd() ==
+            Text.Get(TextKey.NoticeNotRenamed, (TextArg.Path, "y:"), (TextArg.Reason, Text.Get(TextKey.OutcomeClash))), "A clashing rename was not refused at its preview with its wording");
+        Check.Require(Enum.GetValues<RenameOutcome>().Where(o => o != RenameOutcome.Done).Select(NoticeActionResult.Word).Append(NoticeActionResult.OnPc).All(w => CommandText.Outcome(w) != w),
+            "An outcome word has no wording");
+        var confirmed = await f.Call(2, "notices", "rename", "--pair", a.Id, "--rel", "y:", "--name", "y2");
+        Check.Require(!confirmed.Contains(ApiResult.Invalid, StringComparison.Ordinal) && db.Pairs.VisibleNotice(a.Id, "y:") != null,
+            "An admitted rename was not confirmed as previewed: " + confirmed);
+
+        // notices rename-all previews a whole group as the clients do and renames only with --confirm; --swap with --character replaces that character.
+        var swapped = await f.Call(0, "notices", "rename-all", "--pair", a.Id, "--character", "?", "--swap", "-");
+        Check.Require(swapped.TrimEnd().Split(Environment.NewLine).SequenceEqual([Text.Get(TextKey.NoticeRenameLine, (TextArg.Path, "a:b?"), (TextArg.Value, "a_b-")),
+            Text.Get(TextKey.NoticeRenameLine, (TextArg.Path, "X?"), (TextArg.Value, "X-")), Text.Get(TextKey.NoticeRenameConfirm, (TextArg.Count, "2"))]), "The Swap group preview was: " + swapped);
+        Check.Require(db.Pairs.VisibleNotice(a.Id, "X?") != null, "A group preview without --confirm renamed something");
+        var confirmedGroup = await f.Call(2, "notices", "rename-all", "--pair", a.Id, "--search", "bad", "--confirm");
+        Check.Require(confirmedGroup.StartsWith(Text.Get(TextKey.NoticeRenameLine, (TextArg.Path, "bad:"), (TextArg.Value, "bad_")), StringComparison.Ordinal) && !confirmedGroup.Contains(ApiResult.Invalid, StringComparison.Ordinal),
+            "A confirmed group was not previewed then confirmed (refused here: the pair is stopped): " + confirmedGroup);
+
+        // notices exclude keeps a notice's item in Dropbox by its stored path and reason, even a top-level name a command path refuses.
+        await f.Call(0, "notices", "exclude", "--pair", a.Id, "--rel", "y:", "--keep", "dropbox");
+        Check.Require(db.Pairs.Find(a.Id)!.Rules.Exclusions.Any(e => e.Path == "y:" && e.Kept == Kept.Remote), "notices exclude did not keep the item in Dropbox");
+
+        // notices rename swaps one notice's refused characters, or only --character, with --swap's text, as the clients' one-row Swap does.
+        Check.Require((await f.Call(2, "notices", "rename", "--pair", a.Id, "--rel", "a:b?", "--character", "?", "--swap", "-")).StartsWith(
+            Text.Get(TextKey.NoticeRenameLine, (TextArg.Path, "a:b?"), (TextArg.Value, "a_b-")), StringComparison.Ordinal), "One notice's Swap of one character was not previewed as asked");
+        // A --character that is not a part Windows refuses is refused, never read as the wider names group.
+        foreach (var verb in new[] { "rename-all", "keep-dropbox-all" })
+            Check.Require(!(await f.Call(2, "notices", verb, "--pair", a.Id, "--character", Names)).Contains(" -> ", StringComparison.Ordinal), $"notices {verb} took a reason as a character");
+
+        // notices keep-dropbox-all previews a names group kept only in Dropbox and saves it only with --confirm.
+        var keep = (await f.Call(0, "notices", "keep-dropbox-all", "--pair", a.Id, "--character", "?")).TrimEnd().Split(Environment.NewLine);
+        Check.Require(keep[^1] == Text.Get(TextKey.NoticeKeepDropboxAllConfirm, (TextArg.Count, (keep.Length - 1).ToString(System.Globalization.CultureInfo.InvariantCulture))) &&
+            keep.Contains("X?") && !db.Pairs.Find(a.Id)!.Rules.Exclusions.Any(e => e.Path == "X?"), "The keep-in-Dropbox group preview was: " + string.Join(" | ", keep));
+        Check.Require((await f.Call(0, "notices", "keep-dropbox-all", "--pair", a.Id, "--character", "?", "--confirm")).Contains(Text.Get(TextKey.NoticeGroupDone, (TextArg.Count, (keep.Length - 1).ToString(System.Globalization.CultureInfo.InvariantCulture))), StringComparison.Ordinal) &&
+            db.Pairs.Find(a.Id)!.Rules.Exclusions.Any(e => e.Path == "X?" && e.Kept == Kept.Remote), "notices keep-dropbox-all --confirm did not keep the group in Dropbox");
+
         // Case 16 (setting): turning the effective setting on makes the names notices due, a top-level one included, without a Repair;
         // "app" stores no choice; an unrelated update leaves the choice; host.setSettings turns it on for pairs that follow the app.
         var b = await f.AddPaused("B");
@@ -157,10 +205,15 @@ internal static class NoticeRenameChecks
         await Seed(db, b, [("A:", Names, false), ("z?", Names, false)]);
         Check.Require((await Send("host.setSettings", new { fixWindowsNames = true }, instance)).IsOk() && Due(b).SequenceEqual(["A:", "z?"]),
             "The app setting did not make the names notices of a pair that follows it due");
+        await f.Call(2, "settings", "fix-names", "--choice", "app");
+        await f.Call(0, "settings", "fix-names", "--choice", "off");
+        await Seed(db, b, [("A:", Names, false), ("z?", Names, false)]);
+        Check.Require((await f.Call(0, "settings", "fix-names", "--choice", "on")) is "" && Due(b).SequenceEqual(["A:", "z?"]),
+            "settings fix-names did not turn the app setting off and on again");
     }
 
     // Each row is observed in Dropbox, then given its note (if any) and left waiting for observation.
-    private static async Task Seed(Db db, PairDef pair, (string Path, string? Note, bool Folder)[] rows)
+    internal static async Task Seed(Db db, PairDef pair, (string Path, string? Note, bool Folder)[] rows)
     {
         await db.Observed.ApplyRemoteAsync(pair.Id, [.. rows.Select(r => new RemoteSeen(r.Path, new(r.Folder, "id:" + r.Path, r.Folder ? null : "rev", r.Folder ? null : "hash", 1, 1)))], null, default);
         var due = DueBatch.Read(db, pair.Id, long.MaxValue - 1, 100, default).Batch.Rows.Where(row => rows.Any(r => r.Path == row.Path && r.Note != null));

@@ -49,8 +49,9 @@ public sealed class NoticeFilter
     private static ItemInfo[] Keep(ItemInfo[] rows, string? chosen) =>
         chosen == null || rows.Any(r => r.Code == chosen) ? rows : [.. rows, new ItemInfo(null, chosen, Count: 0)];
 
-    /// <summary>A reason choice's words: its short label, else the host's text, with its count.</summary>
-    public static string ReasonLabel(ItemInfo row) => ClientText.Format(NoticeChoice, ClientText.Strings.GetValueOrDefault(NoticeShort + row.Code) ?? row.Text ?? row.Code!, row.Count);
+    /// <summary>A reason choice's words: its short label, given the client's device and bin words, else the host's text, with its count.</summary>
+    public static string ReasonLabel(ItemInfo row, string device, string bin) =>
+        ClientText.Format(NoticeChoice, ClientText.Find(NoticeShort + row.Code, device, bin) ?? row.Text ?? row.Code!, row.Count);
 
     /// <summary>A character choice's words with its count.</summary>
     public static string PartLabel(ItemInfo row) => ClientText.Format(NoticeChoice, RenameCheck.PartText(row.Code!), row.Count);

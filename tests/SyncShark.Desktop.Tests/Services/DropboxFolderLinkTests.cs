@@ -23,4 +23,11 @@ public sealed class DropboxFolderLinkTests
     {
         Assert.Equal(DropboxFolderLink.Home, DropboxFolderLink.Build(string.Empty));
     }
+
+    [Fact]
+    public void A_file_opens_its_parent_previewing_the_escaped_name()
+    {
+        Assert.Equal("https://www.dropbox.com/home/Parent%20Folder?preview=A%20%23%26.txt",
+            DropboxFolderLink.File("/Parent Folder", "A #&.txt"));
+    }
 }

@@ -28,6 +28,8 @@ public static class ResourceNames
     public const string EngineFolder = "engine";
     // A store file is named for its schema; an upgrade writes the next name and retires its source in place.
     public const string DatabaseFile = "core-v1.db";
+    /// <summary>The host's app-wide settings, beside the database.</summary>
+    public const string SettingsFile = "settings.json";
     public const string HostReadyArgument = "--notify-ready";
     /// <summary>Exclusive installer claim under the product root.</summary>
     public const string SetupLockFile = "setup.lock";

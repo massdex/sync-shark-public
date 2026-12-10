@@ -70,6 +70,11 @@ public static class CliSyntax
                 if (option.Key == OptionKeys.Rel) problem = Text.Get(TextKey.NoticePathRequired, (TextArg.Value, command.CommandText));
                 return null;
             }
+        if (command.Key == CommandKeys.NoticesExclude && values.GetValueOrDefault(OptionKeys.Keep) == OptionKeys.PcValue) return null;
+        if (command.Key == CommandKeys.FoldersCreate) {
+            try { new Api.CreateFolder(values[OptionKeys.Account],values[OptionKeys.Path],values[OptionKeys.Name]).DropboxPath(); }
+            catch (ArgumentException e) { problem = e.Message; return null; }
+        }
         return new CliInvocation(command.Key, values, flags);
     }
     internal static string Method(string key) => Catalog.Methods[key];

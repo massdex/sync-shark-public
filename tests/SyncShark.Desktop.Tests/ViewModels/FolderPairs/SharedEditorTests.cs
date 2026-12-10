@@ -50,6 +50,19 @@ public sealed class SharedEditorTests
     }
 
     [Fact]
+    public void Draft_outcome_matches_the_changes_queued_for_save()
+    {
+        var index = FolderDraft.Index([new Exclusion("Parent", Kept.Local), new Exclusion("Parent/Stored", Kept.Both)]);
+        var draft = new FolderDraft(); draft.Load(index.States, index.Below);
+        draft.Stage("Parent", FolderStateChange.DropboxOnly);
+        Assert.Equal(FolderStateChange.DropboxOnly, draft.Outcome("Parent"));
+        Assert.Equal(draft.Staged["Parent"], draft.Outcome("Parent/Child"));
+        Assert.Equal(FolderStateChange.NotSynced, draft.Outcome("Parent/Stored"));
+        foreach (var path in new[] { "Parent", "Parent/Child", "Parent/Stored" }) draft.Stage(path, draft.Outcome(path));
+        Assert.Equal(FolderStateChange.DropboxOnly, Assert.Single(draft.Staged).Value);
+    }
+
+    [Fact]
     public void Draft_indexes_stored_rules_and_stages_one_side_states()
     {
         var index = FolderDraft.Index([new Exclusion("Photos", Kept.Local), new Exclusion("Photos", Kept.Remote)]);

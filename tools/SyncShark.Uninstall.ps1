@@ -11,7 +11,7 @@ $script:UninstallSource = $MyInvocation.MyCommand.ScriptBlock.Ast.Extent.Text
 function Open-PackageMember([string]$Path, [string]$Hash, [switch]$ForStop) {
     $file = if ($ForStop) { [SetupFileSystem]::OpenFile($Path) } else { [SetupFileSystem]::OpenMutableFile($Path) }
     try {
-        if ($file.Hash() -cne $Hash) { throw "Installed member changed; nothing was removed: $Path" }
+        if ($file.Hash() -cne $Hash) { throw ([Massdex.SyncShark.SetupMessages]::Text('uninstall.changed',[object[]]@($Path))) }
         return $file
     } catch { $file.Dispose(); throw }
 }
@@ -32,7 +32,7 @@ function Stop-PackageDesktop($Desktop) {
 
 function Remove-SyncSharkPackage([string]$Root, [scriptblock]$Unregister, [scriptblock]$Stop) {
     $version = $script:PackageVersion
-    if ($version -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Uninstall must run from its built package.' }
+    if ($version -cnotmatch '^\d+\.\d+\.\d+$') { throw ([Massdex.SyncShark.SetupMessages]::Text('uninstall.unbuilt',[object[]]@())) }
     $members = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($script:PackageMembers)))
     $target = [IO.Path]::GetFullPath((Join-Path $Root 'app'))
     $held = [Collections.Generic.List[IDisposable]]::new(); $files = [Collections.Generic.List[object]]::new()
@@ -41,10 +41,9 @@ function Remove-SyncSharkPackage([string]$Root, [scriptblock]$Unregister, [scrip
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
         # Pin ordinary ancestors and share the setup claim through the last filesystem effect.
+        foreach ($handle in [SetupFileSystem]::OpenAncestry($Root, $false)) { $held.Add($handle) }
         $ancestry = [Collections.Generic.Stack[string]]::new()
-        for ($dir=[IO.DirectoryInfo]::new($Root); $dir; $dir=$dir.Parent) { $ancestry.Push($dir.FullName) }
-        while ($ancestry.Count) { $held.Add([SetupFileSystem]::OpenDirectory($ancestry.Pop())) }
-        $held.Add([SetupFileSystem]::OpenSetupClaim((Join-Path $Root '@SETUPLOCK@')))
+        $held.Add([SetupFileSystem]::OpenClaim((Join-Path $Root '@SETUPLOCK@')))
         $self = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($script:UninstallSource))).Replace('-','')
         if ($Stop) {
             $launch = [Collections.Generic.List[IDisposable]]::new()
@@ -63,7 +62,7 @@ function Remove-SyncSharkPackage([string]$Root, [scriptblock]$Unregister, [scrip
                 }
                 if ($desktop) { Stop-PackageDesktop $desktop }
                 if ($hostPresent) {
-                    if (-not $launcher) { throw 'Missing CLI in the built package.' }
+                    if (-not $launcher) { throw ([Massdex.SyncShark.SetupMessages]::Text('payload.missing',[object[]]@('@CLI@'))) }
                     & $Stop $launcher
                 }
             } finally { foreach ($handle in $launch) { $handle.Dispose() } }
@@ -71,7 +70,7 @@ function Remove-SyncSharkPackage([string]$Root, [scriptblock]$Unregister, [scrip
         $all = @($members) + @([pscustomobject]@{Path='@UNINSTALL@';Hash=$self})
         foreach ($member in $all) {
             $path = [IO.Path]::GetFullPath((Join-Path $target $member.Path))
-            if (-not $path.StartsWith(($target + [IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid package path.' }
+            if (-not $path.StartsWith(($target + [IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)) { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.invalid',[object[]]@())) }
             $ancestry.Clear()
             for ($dir=[IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($path)); $dir -and -not $dirs.ContainsKey($dir.FullName); $dir=$dir.Parent) {
                 $ancestry.Push($dir.FullName); if ($dir.FullName -ieq $target) { break }
@@ -87,14 +86,15 @@ function Remove-SyncSharkPackage([string]$Root, [scriptblock]$Unregister, [scrip
         }
         foreach ($file in $files) { $file.Delete() }
         # Refuse finalization while a declared runtime member or an unremovable support file remains.
-        foreach ($file in $files) { if ([SetupFileSystem]::Exists($file.Path)) { throw "Runtime member remains: $($file.Path)" } }
+        foreach ($file in $files) { if ([SetupFileSystem]::Exists($file.Path)) { throw ([Massdex.SyncShark.SetupMessages]::Text('uninstall.remains',[object[]]@($file.Path))) } }
         foreach ($file in $support) {
-            if ([IO.File]::GetAttributes($file.Path) -band [IO.FileAttributes]::ReadOnly) { throw "Uninstall support is read-only: $($file.Path)" }
+            if ([IO.File]::GetAttributes($file.Path) -band [IO.FileAttributes]::ReadOnly) { throw ([Massdex.SyncShark.SetupMessages]::Text('uninstall.readonly',[object[]]@($file.Path))) }
         }
         $restartPath = Join-Path $Root 'setup.restart'
         if ([SetupFileSystem]::Exists($restartPath)) {
+            # Only setup's own intent is removed: it is always empty. Any other file at that name stays.
             $intent = [SetupFileSystem]::OpenMutableFile($restartPath)
-            try { $intent.Delete() } finally { $intent.Dispose() }
+            try { if ($intent.IsEmpty()) { $intent.Delete() } } finally { $intent.Dispose() }
         }
         & $Unregister $version
         foreach ($file in $support) { $file.Delete() }
@@ -112,8 +112,8 @@ function Remove-SyncSharkPackage([string]$Root, [scriptblock]$Unregister, [scrip
 
 $script:StopPackageHost = {
     param($verifiedCli)
-    & $verifiedCli host stop
-    if ($LASTEXITCODE -ne 0) { throw 'The host did not confirm its safe stop.' }
+    & $verifiedCli ('@HOSTSTOP@'.Split(' '))
+    if ($LASTEXITCODE -ne 0) { throw ([Massdex.SyncShark.SetupMessages]::Text('host.stop',[object[]]@())) }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {

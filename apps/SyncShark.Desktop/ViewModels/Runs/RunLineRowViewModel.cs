@@ -19,9 +19,19 @@ public sealed class RunLineRowViewModel(RunLine line, PairOption pair, RunHistor
     public string IconName => RunLineText.Icon(line);
     public TrayState? MarkState => RunLineText.Mark(run);
     public string Title => RunLineText.Title(line, run);
+    public string RowToolTip => line.Event.Path.Length == 0 ? Title : line.Event.Path;
     public string? SizeText => RunLineText.Size(line);
-    public string Subtitle => RunLineText.Subtitle(line, run);
+    public string Subtitle => RunLineText.Subtitle(line, run, DesktopText.Device, DesktopText.Bin);
     public string DetailText => RunLineText.Detail(line, run);
+    /// <summary>
+    /// Whether the activity search finds this row: by its pair, its event kind and its recorded words (a run's recorded kind and
+    /// outcome), then by the shown words the recorded ones lack: a run's shown text read as one, so a phrase can span title and
+    /// outcome, and a line's action text and non-file title. Cheaper tests run first.
+    /// </summary>
+    internal bool Matches(string search) => search.Length == 0 || Has(PairName, search) || Has(line.Event.Kind.ToString(), search)
+        || (run == null ? Has(line.Text, search) || Has(Subtitle, search) || !line.IsPerFile && Has(Title, search)
+            : Has(run.Kind, search) || Has(run.Outcome, search) || Has(Title + " " + Subtitle + " " + DetailText, search));
+    private static bool Has(string words, string search) => words.Contains(search, StringComparison.CurrentCultureIgnoreCase);
     public DateTimeOffset? At => line.At;
     public DateTime? Day => line.At?.LocalDateTime.Date;
     public string? ExactTime => line.At?.LocalDateTime.ToString("G");

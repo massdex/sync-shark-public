@@ -1,9 +1,9 @@
-using System.Text.Json;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Presentation;
 using Massdex.SyncShark.Desktop.Text;
 using PathNames=SyncShark.Core.Contracts.PathNames;
+using OptionKeys=SyncShark.Cli.Shared.OptionKeys;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
 
@@ -29,15 +29,20 @@ public sealed partial class PairsViewModel
         if(!AccountEditable || Editing is not {} d || value==null || value==d.ConnectionId) return;
         Define(PairDraft.WithAccount(d,value));
     } }
-    // Moves a saved pair to the account and Dropbox folder chosen in the editor; its first sync starts afresh with the shown choices.
-    private async Task<bool> Move(PairInfo p) {
-        var d=moving!; var choices=restartChoices;
-        if(PairDraft.MissingFolder(d,DesktopText.Get("PairThisComputer")) is {} missing) { Output=missing; return false; }
-        if(!Confirm(p with {Definition=d},"ConfirmResetRoots",choices)) return false;
-        var reply=await host.Call("pair.acceptRoots",new AcceptRoots(d.Id,"first-sync",choices.DiffersValue,choices.OneSide.Value,d.ConnectionId,d.RemoteRoot));
+    // Accepts a pair's roots, kept or started afresh; with <paramref name="to"/>, a saved pair also moves to the account and Dropbox folder chosen in the editor.
+    // A fresh first sync of the open pair uses the editor's choices, which only an accepted request uses up.
+    private async Task<bool> AcceptRoots(PairInfo p,string choice,PairDef? to=null) {
+        var d=to ?? p.Definition;
+        if(to!=null && PairDraft.MissingFolder(to,DesktopText.Get("PairThisComputer")) is {} missing) { Output=missing; return false; }
+        var choices=choice==OptionKeys.KeepValue ? null : d.Id==Selected?.Definition.Id ? restartChoices : new SyncChoices();
+        if(!Confirm(p with {Definition=d},choice==OptionKeys.KeepValue ? "ConfirmKeepRoots" : "ConfirmResetRoots",choices)) return false;
+        var reply=await host.Call(HostMethods.PairAcceptRoots,new AcceptRoots(d.Id,choice,choices?.DiffersValue,choices?.OneSide.Value,to?.ConnectionId,to?.RemoteRoot));
         Output=HostOutcomeText.ForPair(d.Name,reply);
-        if(!reply.IsOk() || HostOutcomeText.Data<PairDef>(reply) is not {} moved || Selected?.Definition.Id!=d.Id) return false;
-        moving=null; selected=p with {Definition=moved}; LoadDraft(selected); LoadTrees(selected); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); NotifySelection(); return true;
+        if(!reply.IsOk()) return false;
+        if(ReferenceEquals(choices,restartChoices)) { restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); }
+        if(to==null) return true;
+        if(HostOutcomeText.Data<PairDef>(reply) is not {} moved || Selected?.Definition.Id!=d.Id) return false;
+        moving=null; selected=p with {Definition=moved}; LoadDraft(selected); LoadTrees(selected); NotifySelection(); return true;
     }
     // The ignore rules a Save stores: the list plus the typed rule; null, with the reason shown, when one does not parse.
     private IgnoreRule[]? StagedIgnores() {
@@ -55,7 +60,7 @@ public sealed partial class PairsViewModel
         OnPropertyChanged(nameof(Account)); OnPropertyChanged(nameof(AccountOptions)); OnPropertyChanged(nameof(EditsAllowed));
     }
     private async Task<bool> Create(PairInfo pair) {
-        var d=pair.Definition; var name=NameDraft; var choices=restartChoices;
+        var d=pair.Definition; var name=SelectedRow?.PendingName ?? d.Name; var choices=restartChoices;
         if(PairDraft.MissingFolder(d,DesktopText.Get("PairThisComputer")) is {} missing) { Output=missing; return false; }
         if(PairDraft.Invalid(d,name,root=>Path.IsPathFullyQualified(root) && Directory.Exists(root),DesktopText.Device) is {} invalid) { Output=invalid; return false; }
         if(StagedIgnores() is not {} rules) return false;
@@ -63,21 +68,23 @@ public sealed partial class PairsViewModel
         if(!dialogs.Confirm(new(DesktopText.Get("AddPair"),message,DesktopText.Get("CreatePair"),DesktopText.Get("Cancel"),false,Choices:choices))) return false;
         // The staged ignore rules are part of the new pair, so its first run already honours them.
         var request=new AddPair(name,d.LocalRoot,d.RemoteRoot,d.ConnectionId,choices.DiffersValue,choices.OneSide.Value,rules);
-        var reply=await host.Call("pair.add",request);
+        var reply=await host.Call(HostMethods.PairAdd,request);
         Output=HostOutcomeText.ForPair(name,reply);
         if(!reply.IsOk() || HostOutcomeText.Data<PairDef>(reply) is not {} created || selected is not {} open || !PairDraft.IsUnsaved(open.Definition)) return false;
         // The open card becomes the created pair; its staged folders are saved to it next. Its choices were used up by this action.
         selected=host.Pairs.FirstOrDefault(p=>p.Definition.Id==created.Id) ?? open with {Definition=created};
-        pendingName=null; RuleInput=""; LoadDraft(selected); LoadTrees(selected); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); Refresh(); NotifySelection(); return true;
+        RuleInput=""; LoadDraft(selected); LoadTrees(selected); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); Refresh(); NotifySelection(); return true;
     }
     // One Save: the shared order runs this editor's steps.
     private async Task<bool> SaveDraft() {
         if(Selected is not {} p) return false;
+        // A rename already sent for this card (focus loss) is this Save's rename: its reply, even a refusal, is used rather than sending again.
+        var sending=SelectedRow?.NameSend;
         return await PairDraft.Save(PairDraft.IsUnsaved(p.Definition),moving!=null,
             async () => { if (!await Create(p)) return false; p=Selected!; return true; },
-            () => Move(p),
+            () => AcceptRoots(p,OptionKeys.FirstSyncValue,moving),
             () => SaveFolders(p),
-            async () => { if (pendingName != null && pendingName != p.Definition.Name) { await Rename.ExecuteAsync(); if (pendingName != null || Selected?.Definition.Id != p.Definition.Id) return false; } return true; },
+            async () => (sending != null ? await sending : SelectedRow is not {PendingName: not null} row || await RenamePair(row)) && Selected?.Definition.Id == p.Definition.Id,
             async () => { if(!string.IsNullOrWhiteSpace(RuleInput)) { await AddRule.ExecuteAsync(); if(RuleInput.Length!=0) return false; } return true; },
             () => SaveIgnores(p));
     }
@@ -86,7 +93,7 @@ public sealed partial class PairsViewModel
         var submitted=Draft;
         try { var (rules,before,changes)=PairDraft.IgnoreChanges(baseline,submitted);
             foreach (var change in changes) {
-                var reply=await host.Call("pair.update",new PairUpdate(p.Definition.Id,IgnoreRuleDelta:change)); Output=HostOutcomeText.ForPair(p.Definition.Name,reply);
+                var reply=await host.Call(HostMethods.For<PairUpdate>(),new PairUpdate(p.Definition.Id,IgnoreRuleDelta:change)); Output=HostOutcomeText.ForPair(p.Definition.Name,reply);
                 if (!reply.IsOk() || Selected?.Definition.Id != p.Definition.Id) return false;
                 if(change.Added) before.Add(change.Rule); else before.Remove(change.Rule);
                 baseline=PairDraft.IgnoreText(before);
@@ -103,13 +110,10 @@ public sealed partial class PairsViewModel
         if(browser.Pair==null && Choosing(pair) && pair.ConnectionId==browser.AccountId) Define(pair with {RemoteRoot=FolderPicker.ChosenRoot(node.RelativePath)});
         else if(browser.Pair?.Id==pair.Id) ShowRemoteFolder(node);
     }
-    internal async Task<FolderChild[]> AccountChildren(string account,string path) {
+    internal async Task<IEnumerable<FolderChild>> AccountChildren(string account,string path) {
         var children=new List<FolderChild>();
-        var reply=await host.StreamAsync(HostMethods.For<FolderChildren>(),new FolderChildren(null,null,path,true,account),frame=>{
-            var rows=frame.Deserialize<FolderChild[]>(ApiWire.Json)??throw new InvalidDataException();
-            children.AddRange(FolderPicker.Listable(rows)); return Task.CompletedTask;
-        },default);
+        var reply=await host.Stream(new FolderChildren(null,null,path,true,account),rows=>children.AddRange(FolderPicker.Listable(rows)),default);
         if(!reply.IsOk()) throw new InvalidDataException(HostOutcomeText.Display(reply));
-        return children.ToArray();
+        return children;
     }
 }

@@ -50,12 +50,8 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         while (!ReferenceEquals(Interlocked.CompareExchange(ref repair, new(previous == null ? rangeKey ?? "" : volume.WalksEveryStart ? Shared(previous.Range, rangeKey ?? "") : "", requested || previous?.Requested == true), previous), previous));
         Signal();
     }
-    public async Task UpdateRulesAsync(PairRules rules, string range, CancellationToken ct)
-    {
-        await db.Pairs.SetRulesAsync(current.Id, rules, ct);
-        scope = new(current with { Rules = rules }, new DriveInfo(Path.GetPathRoot(current.LocalRoot)!).DriveType);
-        RequestRepair(range);
-    }
+    /// <summary>A user creates a Dropbox folder before a pair exists; no pair runner is required.</summary>
+    public static Task<WriteResult> CreateFolderAsync(IRemoteWriter writer,string path,CancellationToken ct) => Actor.CreateFolderAsync(writer,path,ct);
     // Host reports a containing foreign root as ineligible. setBound(true) ensures registration and connection;
     // setBound(false) disconnects, unregisters and confirms absence. Both can run after a restart.
     private async Task<bool> StartBindingAsync(bool eligible, bool? binding, CancellationToken ct)

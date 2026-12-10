@@ -37,54 +37,54 @@ public static class CheckRegistry
         Assert-True ($groups['store'] -contains 'Storage.StateStoreChecks') 'store group class'
         Assert-True ($groups['scenarios'] -contains 'Scenarios.ScenarioChecks') 'scenarios group class'
 
-        # P1-1: a src change selects the group that owns <rel>Checks.
+        # A src change selects the group that owns <rel>Checks.
         $srcOnly = @([pscustomobject]@{ Status = 'M'; Path = 'core/SyncShark.Core/Storage/StateStore.cs' })
         $srcMap = Get-GroupsForChangedFiles -ChangedFiles $srcOnly -Groups $groups @mappingInputs
-        Assert-True ($srcMap.Groups -contains 'store') 'P1-1 src change maps to its Checks group'
-        Assert-True ($srcMap.Groups.Count -gt 1) 'P1-1 red proof: src-only change selects more than dependencies'
-        Assert-True ($srcMap.Unmapped.Count -eq 0) 'P1-1 mapped src change is not unmapped'
-        # P1-1: an unmatched source path remains visible even when ownership supplies its groups.
+        Assert-True ($srcMap.Groups -contains 'store') 'src change maps to its Checks group'
+        Assert-True ($srcMap.Groups.Count -gt 1) 'red proof: src-only change selects more than dependencies'
+        Assert-True ($srcMap.Unmapped.Count -eq 0) 'mapped src change is not unmapped'
+        # An unmatched source path remains visible even when ownership supplies its groups.
         $srcUnknown = @([pscustomobject]@{ Status = 'M'; Path = 'core/SyncShark.Core/Cloud/Unknown.cs' })
         $srcUnknownMap = Get-GroupsForChangedFiles -ChangedFiles $srcUnknown -Groups $groups @mappingInputs
-        Assert-True ($srcUnknownMap.Unmapped.Count -eq 1) 'P1-1 unmapped src change is listed'
+        Assert-True ($srcUnknownMap.Unmapped.Count -eq 1) 'unmapped src change is listed'
 
-        # P2-3: a partial file maps by its class prefix; shared helpers are not unmapped.
+        # A partial file maps by its class prefix; shared helpers are not unmapped.
         $partial = @([pscustomobject]@{ Status = 'M'; Path = 'core/SyncShark.Core.Tests/Run/CallBudgetChecks.Speed.cs' })
         $partialMap = Get-GroupsForChangedFiles -ChangedFiles $partial -Groups $groups @mappingInputs
-        Assert-True ($partialMap.Groups -contains 'speed') 'P2-3 partial file maps to its group'
-        Assert-True ($partialMap.Unmapped.Count -eq 0) 'P2-3 partial file is not unmapped'
+        Assert-True ($partialMap.Groups -contains 'speed') 'partial file maps to its group'
+        Assert-True ($partialMap.Unmapped.Count -eq 0) 'partial file is not unmapped'
         $helper = @(
             [pscustomobject]@{ Status = 'M'; Path = 'core/SyncShark.Core.Tests/TestDoubles/FakeSide.cs' },
             [pscustomobject]@{ Status = 'M'; Path = 'core/SyncShark.Core.Tests/Check.cs' }
         )
         $helperMap = Get-GroupsForChangedFiles -ChangedFiles $helper -Groups $groups @mappingInputs
-        Assert-True ($helperMap.SharedHelpers.Count -eq 2) 'P2-3 shared helpers reported'
-        Assert-True ($helperMap.Unmapped.Count -eq 0) 'P2-3 shared helpers are not unmapped'
+        Assert-True ($helperMap.SharedHelpers.Count -eq 2) 'shared helpers reported'
+        Assert-True ($helperMap.Unmapped.Count -eq 0) 'shared helpers are not unmapped'
 
-        # N3: files outside the Engine registry are listed, not silently ignored.
+        # Files outside the Engine registry are listed, not silently ignored.
         $coreOnly = @([pscustomobject]@{ Status = 'M'; Path = 'core/SyncShark.Dropbox/PairSettings.cs' })
         $coreMap = Get-GroupsForChangedFiles -ChangedFiles $coreOnly -Groups $groups @mappingInputs
-        Assert-True ($coreMap.OutsideRegistry.Count -eq 1) 'N3 Core src file is outside the Engine registry'
+        Assert-True ($coreMap.OutsideRegistry.Count -eq 1) 'Core src file is outside the Engine registry'
         $appOnly = @([pscustomobject]@{ Status = 'M'; Path = 'core/SyncShark.Host/Main.cs' })
         $appMap = Get-GroupsForChangedFiles -ChangedFiles $appOnly -Groups $groups @mappingInputs
-        Assert-True ($appMap.OutsideRegistry.Count -eq 1) 'N3 app file is outside the Engine registry'
+        Assert-True ($appMap.OutsideRegistry.Count -eq 1) 'app file is outside the Engine registry'
 
-        # N2: missing selection is distinct from a committed selection that needs expansion.
+        # Missing selection is distinct from a committed selection that needs expansion.
         $noLane = Test-SelectionCovers -Selection $null -Required @{ engine = @('dependencies') } -Groups @($groups.Keys)
-        Assert-True (-not $noLane.Covers) 'N2 no lane file: helper must write selection'
+        Assert-True (-not $noLane.Covers) 'no lane file: helper must write selection'
         $laneCoverage = Test-SelectionCovers -Selection @{ engine = @('dependencies') } -Required @{ engine = @('dependencies', 'speed') } -Groups @($groups.Keys)
-        Assert-True (($laneCoverage.Missing -join ',') -ceq 'engine:speed') 'N2 lane file: missing derived group is named'
-        Assert-True ($srcUnknownMap.Unmapped -ccontains 'core/SyncShark.Core/Cloud/Unknown.cs') 'N2 unmapped source path is named'
-        Assert-True ($coreMap.OutsideRegistry -ccontains 'core/SyncShark.Dropbox/PairSettings.cs') 'N2 outside-registry source path is named'
+        Assert-True (($laneCoverage.Missing -join ',') -ceq 'engine:speed') 'lane file: missing derived group is named'
+        Assert-True ($srcUnknownMap.Unmapped -ccontains 'core/SyncShark.Core/Cloud/Unknown.cs') 'unmapped source path is named'
+        Assert-True ($coreMap.OutsideRegistry -ccontains 'core/SyncShark.Dropbox/PairSettings.cs') 'outside-registry source path is named'
 
-        # P2-6: type names and declaration parsing.
-        Assert-True (@(Get-TypeNames -Text 'public class Alpha') -contains 'Alpha') 'P2-6 type names extracted'
+        # Type names and declaration parsing.
+        Assert-True (@(Get-TypeNames -Text 'public class Alpha') -contains 'Alpha') 'type names extracted'
         $removedNames = Get-DeclarationNamesFromLines -Lines @('public void OldMethod(int value)', 'public class OldType', 'if (value)')
         Assert-True ($removedNames -contains 'OldMethod') 'removed method'
         Assert-True ($removedNames -contains 'OldType') 'removed type'
         Assert-True ($removedNames -notcontains 'if') 'control keyword excluded'
 
-        # P2-1 and N1: the real ratchet format has no pipe after NEW/GROWN; any
+        # The real ratchet format has no pipe after NEW/GROWN; any
         # current verdict settles its NEW/GROWN row.
         $ratchetText = @'
 NEW src/A.cs | file-size |  | 400
@@ -100,25 +100,25 @@ REGISTER review required: src/B.cs (update its section or record a content-bound
         Assert-True (@($parsed.Rows | Where-Object { $_.Path -eq 'src/A.cs' -and $_.Category -eq 'file-size' }).Count -eq 1) 'required row deduped'
         Assert-True (@($parsed.Rows | Where-Object { $_.Path -eq 'src/B.cs' }).Count -eq 0) 'current verdict and untouched path ignored'
         Assert-True ($parsed.Register.Count -eq 1) 'register row only for the touched path'
-        Assert-True (@($parsed.Rows | Where-Object { $_.Path -eq '@total' }).Count -eq 0) 'P2-2 repository total is not a lane row'
-        Assert-True (@($parsed.Totals | Where-Object { $_.Path -eq '@total' -and $_.Category -eq 'magic-tunables' }).Count -eq 1) 'P2-2 repository total row is parsed'
+        Assert-True (@($parsed.Rows | Where-Object { $_.Path -eq '@total' }).Count -eq 0) 'repository total is not a lane row'
+        Assert-True (@($parsed.Totals | Where-Object { $_.Path -eq '@total' -and $_.Category -eq 'magic-tunables' }).Count -eq 1) 'repository total row is parsed'
         $nonSize = @'
 NEW src/C.cs | top-level-types |  | 2
 '@
         $nonSizeParsed = Convert-RatchetOutput -Text $nonSize -TouchedPaths @('src/C.cs')
-        Assert-True ($nonSizeParsed.Rows.Count -eq 1) 'N1 a real non-size NEW row is parsed'
-        Assert-True ($nonSizeParsed.Rows[0].Category -eq 'top-level-types') 'N1 non-size row keeps its category'
+        Assert-True ($nonSizeParsed.Rows.Count -eq 1) 'a real non-size NEW row is parsed'
+        Assert-True ($nonSizeParsed.Rows[0].Category -eq 'top-level-types') 'non-size row keeps its category'
         $grown = @'
 GROWN src/C.cs | file-size |  | 100 -> 120
 REVIEW SPLIT-PENDING | src/C.cs | file-size |  |  | ~hash
 '@
         $grownParsed = Convert-RatchetOutput -Text $grown -TouchedPaths @('src/C.cs')
-        Assert-True ($grownParsed.Rows.Count -eq 0) 'P2-1 current verdict suppresses its GROWN row'
+        Assert-True ($grownParsed.Rows.Count -eq 0) 'current verdict suppresses its GROWN row'
 
-        # P3-1: a non-zero ratchet exit raises 'spec ratchet failed'; the gate
+        # A non-zero ratchet exit raises 'spec ratchet failed'; the gate
         # reads only the exit code, so total growth is not waived.
         $failedRatchet = [pscustomobject]@{ TimedOut = $false; ExitCode = 1 }
-        Assert-True ((Get-RatchetAttention -Ratchet $failedRatchet -TimeoutSeconds 900) -eq 'spec ratchet failed') 'P3-1 a non-zero ratchet exit raises spec ratchet failed'
+        Assert-True ((Get-RatchetAttention -Ratchet $failedRatchet -TimeoutSeconds 900) -eq 'spec ratchet failed') 'a non-zero ratchet exit raises spec ratchet failed'
 
         $incompleteRatchet = [pscustomobject]@{ TimedOut = $false; ExitCode = 2 }
         Assert-True ((Get-RatchetAttention -Ratchet $incompleteRatchet -TimeoutSeconds 900) -match 'incomplete') 'unavailable check or evidence is incomplete'
@@ -134,7 +134,7 @@ REVIEW SPLIT-PENDING | src/C.cs | file-size |  |  | ~hash
             Assert-True ((Test-RatchetCompleted -Ratchet $result) -eq $case.Completed) 'receipt/grown fallback runs unless the ratchet completed'
         }
 
-        # A throwaway two-commit repo for the git-backed fixtures (P2-2, P2-6).
+        # A throwaway two-commit repo for the git-backed fixtures.
         $repo = Join-Path $temp 'repo'
         New-Item -ItemType Directory -Path (Join-Path $repo 'core') -Force | Out-Null
         New-Item -ItemType Directory -Path (Join-Path $repo 'docs/design') -Force | Out-Null
@@ -142,7 +142,7 @@ REVIEW SPLIT-PENDING | src/C.cs | file-size |  |  | ~hash
         New-Item -ItemType Directory -Path (Join-Path $repo 'b') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $repo 'core/Old.cs') -Value @(
             'namespace N;', '', 'public class Vanishing', '{', '    public void Foo(int a) { }', '    public void Moved() { }', '}') -NoNewline:$false
-        # Unchanged across both commits: keeps Moved in head src for the N4 check.
+        # Unchanged across both commits: keeps Moved in head src for the documentation-drift check.
         Set-Content -LiteralPath (Join-Path $repo 'core/Source.cs') -Value @(
             'namespace N;', '', 'public class Anchor', '{', '    public void Moved() { }', '}') -NoNewline:$false
         Set-Content -LiteralPath (Join-Path $repo 'docs/design/engine.md') -Value @(
@@ -167,26 +167,26 @@ REVIEW SPLIT-PENDING | src/C.cs | file-size |  |  | ~hash
         Invoke-Git -Root $repo -ArgumentList @('commit', '-m', 'head', '--no-gpg-sign') | Out-Null
         $headCommit = (Invoke-Git -Root $repo -ArgumentList @('rev-parse', 'HEAD')).Trim()
 
-        # P2-6: --name-status parsing.
+        # --name-status parsing.
         $changedFiles = @(Get-ChangedFiles -Root $repo -BaseCommit $baseCommit -HeadCommit $headCommit)
-        Assert-True (@($changedFiles | Where-Object { $_.Path -eq 'core/Old.cs' -and $_.Status -eq 'M' }).Count -eq 1) 'P2-6 name-status modified'
-        Assert-True (@($changedFiles | Where-Object { $_.Path -eq 'core/New.cs' -and $_.Status -eq 'A' }).Count -eq 1) 'P2-6 name-status added'
+        Assert-True (@($changedFiles | Where-Object { $_.Path -eq 'core/Old.cs' -and $_.Status -eq 'M' }).Count -eq 1) 'name-status modified'
+        Assert-True (@($changedFiles | Where-Object { $_.Path -eq 'core/New.cs' -and $_.Status -eq 'A' }).Count -eq 1) 'name-status added'
 
-        # P2-2 and P2-6: doc drift finds a removed type, not an edited method.
+        # Doc drift finds a removed type, not an edited method.
         $drift = @(Get-DocDrift -Root $repo -BaseCommit $baseCommit -HeadCommit $headCommit -ChangedFiles $changedFiles)
         Assert-True (@($drift | Where-Object { $_.Kind -eq 'removed' -and $_.Name -eq 'Vanishing' }).Count -ge 1) 'P3-B -w: a removed name inside a longer name is still reported'
-        Assert-True (@($drift | Where-Object { $_.Kind -eq 'removed' -and $_.Name -eq 'Vanishing' }).Count -ge 1) 'P2-6 doc drift finds the removed type'
-        Assert-True (@($drift | Where-Object { $_.Name -eq 'Foo' }).Count -eq 0) 'P2-2 edited method is not reported removed'
-        Assert-True (@($drift | Where-Object { $_.Kind -eq 'removed' -and $_.Name -eq 'Moved' }).Count -eq 0) 'N4 a name still declared in head src is not reported removed'
+        Assert-True (@($drift | Where-Object { $_.Kind -eq 'removed' -and $_.Name -eq 'Vanishing' }).Count -ge 1) 'doc drift finds the removed type'
+        Assert-True (@($drift | Where-Object { $_.Name -eq 'Foo' }).Count -eq 0) 'edited method is not reported removed'
+        Assert-True (@($drift | Where-Object { $_.Kind -eq 'removed' -and $_.Name -eq 'Moved' }).Count -eq 0) 'a name still declared in head src is not reported removed'
 
-        # N2: the committed .ci-lane.json engine list is read from the head commit.
-        Assert-True ($null -eq (Get-HeadFileText -Root $repo -Commit $headCommit -Path '.ci-lane.json')) 'N2 no lane file reads as null'
+        # The committed .ci-lane.json engine list is read from the head commit.
+        Assert-True ($null -eq (Get-HeadFileText -Root $repo -Commit $headCommit -Path '.ci-lane.json')) 'no lane file reads as null'
         Set-Content -LiteralPath (Join-Path $repo '.ci-lane.json') -Value '{ "engine": ["dependencies", "store"] }' -NoNewline:$false
         Invoke-Git -Root $repo -ArgumentList @('add', '-A') | Out-Null
         Invoke-Git -Root $repo -ArgumentList @('commit', '-m', 'lane', '--no-gpg-sign') | Out-Null
         $laneCommit = (Invoke-Git -Root $repo -ArgumentList @('rev-parse', 'HEAD')).Trim()
         $laneRead = (Get-HeadFileText -Root $repo -Commit $laneCommit -Path '.ci-lane.json') | ConvertFrom-Json
-        Assert-True ((Test-SelectionCovers -Selection $laneRead -Required @{ engine = @('store') } -Groups @($groups.Keys)).Covers) 'N2 lane file covers its committed group'
+        Assert-True ((Test-SelectionCovers -Selection $laneRead -Required @{ engine = @('store') } -Groups @($groups.Keys)).Covers) 'lane file covers its committed group'
 
         # Run the actual coverage-report branch on public and private head inputs.
         $gateText = [IO.File]::ReadAllText((Join-Path $ToolsRoot 'Test-PreReview.ps1'))
@@ -202,14 +202,14 @@ REVIEW SPLIT-PENDING | src/C.cs | file-size |  |  | ~hash
                 $hostedSelected = @('store')
                 $output = (& $coverageBlock 6>&1) -join "`n"
                 if ($hasOwnership) {
-                    Assert-True ($script:Attention.Count -eq 1 -and $script:Attention[0] -ceq 'the helper will add engine:store; a mutant must carry engine:store') 'N4 private coverage still names omissions'
+                    Assert-True ($script:Attention.Count -eq 1 -and $script:Attention[0] -ceq 'the helper will add engine:store; a mutant must carry engine:store') 'private coverage still names omissions'
                 } else {
-                    Assert-True ($script:Attention.Count -eq 0 -and $output -ceq "derived selection is private; the committed .ci-lane.json is the helper's finalized selection") 'N4 public head trusts finalized selection without false omissions'
+                    Assert-True ($script:Attention.Count -eq 0 -and $output -ceq "derived selection is private; the committed .ci-lane.json is the helper's finalized selection") 'public head trusts finalized selection without false omissions'
                 }
             }
         } finally { $script:Attention = $savedAttention }
 
-        # P2-1: a lane file that selects no engine group (no engine key, or an
+        # A lane file that selects no engine group (no engine key, or an
         # empty engine list) must not read as "no lane file" (which means CI runs
         # every group). Mandatory groups are added by CI; other groups still need selection.
         foreach ($laneCase in @(
@@ -222,16 +222,16 @@ REVIEW SPLIT-PENDING | src/C.cs | file-size |  |  | ~hash
             Invoke-Git -Root $repo -ArgumentList @('commit', '-m', 'lane', '--no-gpg-sign') | Out-Null
             $emptyLaneCommit = (Invoke-Git -Root $repo -ArgumentList @('rev-parse', 'HEAD')).Trim()
             $laneText = Get-HeadFileText -Root $repo -Commit $emptyLaneCommit -Path '.ci-lane.json'
-            Assert-True ($null -ne $laneText) "P2-1 $($laneCase.Label): an existing lane file is not 'no lane file'"
+            Assert-True ($null -ne $laneText) "$($laneCase.Label): an existing lane file is not 'no lane file'"
             if ($laneCase.Label -eq 'invalid JSON') {
                 $rejected = $false
                 try { $laneText | ConvertFrom-Json | Out-Null } catch { $rejected = $true }
-                Assert-True $rejected 'P2-1 invalid JSON: selection is rejected'
+                Assert-True $rejected 'invalid JSON: selection is rejected'
                 continue
             }
             $emptyLane = $laneText | ConvertFrom-Json
             $coverage = Test-SelectionCovers -Selection $emptyLane -Required @{ engine = @('store') } -Groups @($groups.Keys)
-            Assert-True ($coverage.Missing -contains 'engine:store') "P2-1 $($laneCase.Label): a selected hosted group is flagged, not hidden"
+            Assert-True ($coverage.Missing -contains 'engine:store') "$($laneCase.Label): a selected hosted group is flagged, not hidden"
             $mandatoryCoverage = Test-SelectionCovers -Selection $emptyLane -Required @{ engine = @(Get-MandatoryCoreGroups) } -Groups @($groups.Keys)
             Assert-True $mandatoryCoverage.Covers 'Mandatory groups are selected by CI, not omitted'
 
@@ -246,44 +246,44 @@ REVIEW SPLIT-PENDING | src/C.cs | file-size |  |  | ~hash
         Assert-True ($citations.Count -eq 1) 'one stale citation'
         Assert-True ($citations[0].Citation -eq 'Sample.cs:2') 'stale citation is the second one'
 
-        # P2-5: markdown emphasis around the citation is not part of the file name.
+        # Markdown emphasis around the citation is not part of the file name.
         $bold = Join-Path $temp 'report-bold.md'
         Set-Content -LiteralPath $bold -Value '`Target` see **Sample.cs:4**' -NoNewline:$false
-        Assert-True (@(Get-StaleCitations -Root $repo -ReportPath $bold).Count -eq 0) 'P2-5 bold citation is not a false failure'
+        Assert-True (@(Get-StaleCitations -Root $repo -ReportPath $bold).Count -eq 0) 'bold citation is not a false failure'
 
-        # N5: the range is satisfied only by its last line (12-14, Beta on 14).
+        # The range is satisfied only by its last line (12-14, Beta on 14).
         $ranges = Join-Path $temp 'report-ranges.md'
         Set-Content -LiteralPath $ranges -Value @('`Beta` at `Sample.cs:12-14`', '`Beta` at `Sample.cs:10,14`') -NoNewline:$false
-        Assert-True (@(Get-StaleCitations -Root $repo -ReportPath $ranges).Count -eq 0) 'N5 range expansion and list citations resolve'
+        Assert-True (@(Get-StaleCitations -Root $repo -ReportPath $ranges).Count -eq 0) 'range expansion and list citations resolve'
 
-        # P2-6: out-of-range line.
+        # Out-of-range line.
         $outside = Join-Path $temp 'report-outside.md'
         Set-Content -LiteralPath $outside -Value '`Alpha` at `Sample.cs:99`' -NoNewline:$false
         $outsideFindings = @(Get-StaleCitations -Root $repo -ReportPath $outside)
-        Assert-True ($outsideFindings.Count -eq 1) 'P2-6 out-of-range citation reported'
+        Assert-True ($outsideFindings.Count -eq 1) 'out-of-range citation reported'
         Assert-True ($outsideFindings[0].Reason -like '*out of range*') 'out-of-range reason'
 
-        # P2-6: ambiguous file name.
+        # Ambiguous file name.
         $ambiguous = Join-Path $temp 'report-ambiguous.md'
         Set-Content -LiteralPath $ambiguous -Value '`Target` at `Dup.cs:1`' -NoNewline:$false
         $ambiguousFindings = @(Get-StaleCitations -Root $repo -ReportPath $ambiguous)
-        Assert-True ($ambiguousFindings.Count -eq 1) 'P2-6 ambiguous file reported'
+        Assert-True ($ambiguousFindings.Count -eq 1) 'ambiguous file reported'
         Assert-True ($ambiguousFindings[0].Reason -like '*ambiguous*') 'ambiguous reason'
 
-        # N5: an existing file outside the checkout is not read. Its basename
+        # An existing file outside the checkout is not read. Its basename
         # Sample.cs is tracked, so without confinement the fallback would resolve it.
         $outsideRoot = Join-Path $temp 'Sample.cs'
         Set-Content -LiteralPath $outsideRoot -Value $sampleLines -NoNewline:$false
         $data = Join-Path $temp 'report-data.md'
         Set-Content -LiteralPath $data -Value ('`Beta` at `' + $outsideRoot + ':14`') -NoNewline:$false
         $dataFindings = @(Get-StaleCitations -Root $repo -ReportPath $data)
-        Assert-True ($dataFindings.Count -eq 1) 'N5 a file outside the checkout is not read'
+        Assert-True ($dataFindings.Count -eq 1) 'a file outside the checkout is not read'
         Assert-True ($dataFindings[0].Reason -like '*not found*') 'outside path reported not found'
 
-        # P3-5 and N5: a base-side citation out of range without the skip is still skipped.
+        # A base-side citation out of range without the skip is still skipped.
         $baseSide = Join-Path $temp 'report-base.md'
         Set-Content -LiteralPath $baseSide -Value '18bf61719:core/Old.cs:99' -NoNewline:$false
-        Assert-True (@(Get-StaleCitations -Root $repo -ReportPath $baseSide).Count -eq 0) 'P3-5 base-side citation skipped'
+        Assert-True (@(Get-StaleCitations -Root $repo -ReportPath $baseSide).Count -eq 0) 'base-side citation skipped'
 
         # ---- new checks: ownership, repeated expressions, sha citations, and the Python checks ----
 
@@ -330,7 +330,7 @@ REVIEW SPLIT-PENDING | src/C.cs | file-size |  |  | ~hash
         try { Assert-OwnerArguments -Owners $ownersFile -Lane '' } catch { $threw = $true }
         Assert-True $threw 'ownership: -Owners without -Lane throws'
 
-        # P1-1: a registry entry inside a comment is not registered.
+        # A registry entry inside a comment is not registered.
         $commentRegistry = @'
 namespace T;
 public static class CheckRegistry
@@ -346,7 +346,7 @@ public static class CheckRegistry
         Assert-True (-not $commentIndex.Methods.ContainsKey('Bar.Run')) 'registry: a /* */ commented entry is not registered'
         Assert-True (-not $commentIndex.Methods.ContainsKey('Quux.Run')) 'registry: a // commented entry is not registered'
         Assert-True ($commentIndex.Methods.ContainsKey('Foo.Run') -and $commentIndex.Methods.ContainsKey('Baz.Run')) 'registry: live entries beside a comment are registered'
-        # P3-1: comment stripping keeps string literals.
+        # Comment stripping keeps string literals.
         $stringRegistry = @'
 namespace T;
 public static class CheckRegistry
@@ -362,7 +362,7 @@ public static class CheckRegistry
         Assert-True ($stringIndex.Methods.ContainsKey('Bar.Run')) 'registry: // inside a string does not start a comment'
         Assert-True ($stringIndex.Methods.ContainsKey('Baz.Run')) 'registry: /* inside a string does not start a comment'
 
-        # P1-2: an explicit -Controls runs the witness check even with no test change.
+        # An explicit -Controls runs the witness check even with no test change.
         Assert-True (-not (Test-ShouldRunTests -TestChanged $false -ControlsPath '')) 'gate: tests skipped when no test changed and no controls'
         Assert-True (Test-ShouldRunTests -TestChanged $false -ControlsPath 'controls.json') 'gate: -Controls runs tests on a src-only lane'
         Assert-True (Test-ShouldRunTests -TestChanged $true -ControlsPath '') 'gate: tests run when a test file changed'
@@ -469,7 +469,7 @@ public static class CheckRegistry
         $regAll = New-RegistryJson -RegistryText $registryAll -Path (Join-Path $temp 'registry-all.json')
         $testsBase = @($checkScript, '--check', 'tests', '--repo', $r5, '--base', $r5base, '--head', $r5head)
         Assert-True ((Invoke-Python -Root $r5 -Arguments ($testsBase + @('--registry', $regAll))).ExitCode -eq 0) 'tests: every check registered under its namespace, exemptions valid'
-        # P1-1: a deleted registry entry must fail.
+        # A deleted registry entry must fail.
         $regNoFooText = @'
 namespace T;
 public static class CheckRegistry
@@ -484,7 +484,7 @@ public static class CheckRegistry
         $regNoFoo = New-RegistryJson -RegistryText $regNoFooText -Path (Join-Path $temp 'registry-no-foo.json')
         $noFoo = Invoke-Python -Root $r5 -Arguments ($testsBase + @('--registry', $regNoFoo))
         Assert-True ($noFoo.ExitCode -eq 1 -and $noFoo.Output -like '*FooChecks.Run*') 'tests: a deleted registry entry fails'
-        # P1-1: a new Run() in the Run namespace must fail.
+        # A new Run() in the Run namespace must fail.
         $regNoNewText = @'
 namespace T;
 public static class CheckRegistry
@@ -498,7 +498,7 @@ public static class CheckRegistry
         $regNoNew = New-RegistryJson -RegistryText $regNoNewText -Path (Join-Path $temp 'registry-no-new.json')
         $noNew = Invoke-Python -Root $r5 -Arguments ($testsBase + @('--registry', $regNoNew))
         Assert-True ($noNew.ExitCode -eq 1 -and $noNew.Output -like '*NewThingChecks.Run*') 'tests: a new Run() in the Run namespace fails'
-        # P1-1: an unrelated x.Run() call in the file must not wire the method.
+        # An unrelated x.Run() call in the file must not wire the method.
         $regNoInlineText = @'
 namespace T;
 public static class CheckRegistry

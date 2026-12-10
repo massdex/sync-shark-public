@@ -75,6 +75,17 @@ public sealed partial class ReviewRegressionTests
         });vm.SetVisible(false);
     });
 
+    [Fact] public void Grid_range_anchor_follows_its_file_through_a_case_only_rename()=>wpf.Run(_=>{
+        var source=new FilesReadTests.Source {Children=[new("a",false),new("b",false),new("c",false),new("d",false)]};
+        var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
+        vm.Scope("account");vm.SetVisible(true);var view=new FilesView{DataContext=vm};WithView(view,_=>{
+            vm.ToggleView.Execute(null);view.UpdateLayout();view.TileSelect(vm.Rows[1],ModifierKeys.None);
+            source.Reads.Last().Page(FilesReadTests.Source.Frame(new FolderChild("B",false))).GetAwaiter().GetResult();view.UpdateLayout();
+            view.TileSelect(vm.Rows[3],ModifierKeys.Shift);
+            Assert.Equal(new[]{"B","c","d"},vm.Selected.Select(r=>r.Name));
+        });vm.SetVisible(false);
+    });
+
     [Fact] public void Live_delta_keeps_scroll_offset_and_selection_and_grid_keys_extend_the_click_anchor()=>wpf.Run(_=>{
         var source=new FilesReadTests.Source {Children=Enumerable.Range(0,200).Select(i=>new FolderChild(i.ToString("D3"),false)).ToArray()};
         var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});

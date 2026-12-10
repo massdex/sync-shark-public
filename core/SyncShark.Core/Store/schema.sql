@@ -4,6 +4,9 @@
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
+-- A pair's definition (name, roots, account and the user's rules) is in the settings file beside the store, keyed by this id.
+-- name through rules_json are kept only as the migration source: a pair's definition as it was before version 5, which the next start
+-- copies into the settings file again if that file is missing. Nothing writes them; a pair added since has '' and the default.
 CREATE TABLE pair (
   id                  TEXT    PRIMARY KEY,                      -- opaque, assigned at pair add
   name                TEXT    NOT NULL,
@@ -16,7 +19,8 @@ CREATE TABLE pair (
   local_root_file_id  TEXT,                                     -- decimal FileId, or '<high>:<low>' for a wide id
   remote_root_id      TEXT,                                     -- Dropbox folder id of remote_root
   remote_namespace_id TEXT,                                     -- Dropbox root namespace id
-  last_error          TEXT                                      -- pair-level notice (TextKey name [TAB argument])
+  last_error          TEXT,                                     -- pair-level notice (TextKey name [TAB argument])
+  state_json          TEXT    NOT NULL DEFAULT '{"exclusions":[],"ignores":[]}'  -- sync state: first syncs, removals, resume time, each Not synced exclusion's since
 );
 
 CREATE TABLE cursor (
@@ -90,6 +94,6 @@ CREATE VIEW notice AS
 --     PRIMARY KEY (pair_id, key)
 --   ) WITHOUT ROWID;
 -- and a settling range deletes the names it owns, then runs DROP TABLE first_sync_deleted
--- when no pair has a pending first sync (rules_json $.firstSyncs).
+-- when no pair has a pending first sync (state_json $.firstSyncs).
 
-PRAGMA user_version = 4;
+PRAGMA user_version = 5;

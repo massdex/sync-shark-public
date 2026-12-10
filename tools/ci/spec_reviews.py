@@ -7,8 +7,13 @@ import re
 SIZE_CATEGORIES = ('long-member', 'class-size', 'file-size')
 VERDICTS = ('SPLIT-PENDING', 'REASON-RECORDED', 'FALSE-POSITIVE')
 REGISTER = Path('tools/ci/structure-debt.md')
+# The measured product source roots. This module owns them because the exporter runs it standalone.
+SOURCE_ROOTS = ('core', 'apps/SyncShark.Android', 'apps/SyncShark.Desktop', 'Installer', 'ExplorerMenu')
+# 'src' is the pre-core layout, kept for older releases and the ratchet's own fixtures.
+ACCEPTED_ROOTS = ('src', *SOURCE_ROOTS)
+SECTION = re.compile(r'^ {0,3}##[ \t]+((?:' + '|'.join(map(re.escape, ACCEPTED_ROOTS)) + r')/[^\r\n]+)\s*$', re.M)
 LEDGER = Path('tools/ci/spec-verdicts.json')
-# Exact-site literal receipts (R124): key, site hash, occurrence and whole-member hash; every other row keeps key/hash.
+# Exact-site literal receipts: key, site hash, occurrence and whole-member hash; every other row keeps key/hash.
 RECEIPT_CATEGORIES = ('user-strings', 'magic-tunables')
 SINK = 'sql-sink'  # a reviewed helper parameter that is only SQL text, bound to its whole member's hash
 # One owner of the fields each public row may carry, by kind; the exporter projects through it.
@@ -116,7 +121,7 @@ def validate_ledger(data, private=False):
                 raise ValueError('invalid SQL sink receipt')
             identity += (row['parameter'],)
         if key[1] in ('user-strings', SINK) and not DIGEST.fullmatch(str(row.get('sinks', ''))):
-            raise ValueError('a user-strings receipt or SQL sink must bind the sink set')  # R127 (R7-2)
+            raise ValueError('a user-strings receipt or SQL sink must bind the sink set')
         if identity in seen:
             raise ValueError('duplicate structural verdict identity/hash')
         seen.add(identity)
@@ -163,15 +168,20 @@ def current_verdict(records, unit):
 
 
 def register_sections(text):
-    headings = list(re.finditer(r'^## (src/[^\r\n]+)\s*$', text, re.M))
+    # Every level-two heading ends the section before it; only source headings are sections.
+    headings = list(re.finditer(r'^ {0,3}##(?:[ \t][^\r\n]*)?$', text, re.M))
     for index, heading in enumerate(headings):
+        admitted = SECTION.match(heading[0])
+        if admitted is None:
+            continue
         end = headings[index + 1].start() if index + 1 < len(headings) else len(text)
-        yield heading[1].strip(), heading.start(), end, text[heading.start():end]
+        yield admitted[1].strip(), heading.start(), end, text[heading.start():end]
 
 
 def register_source(root, relative):
     path = root / relative
-    if not path.resolve().is_relative_to((root / 'src').resolve()) or path.is_symlink():
+    if (not any(path.resolve().is_relative_to((root / name).resolve()) for name in ACCEPTED_ROOTS)
+            or path.is_symlink()):
         raise ValueError('invalid structure register path: ' + relative)
     return path.read_text(encoding='utf-8-sig')
 
@@ -243,9 +253,22 @@ def refresh_register(root, paths, lex):
     path.write_text(text, encoding='utf-8', newline='\r\n')
 
 
+def public_register(text):
+    """Each section's heading and receipt; the review prose stays private."""
+    kept = ['# Structure debt register']
+    for relative, _start, _end, section in register_sections(text):
+        receipt = RECEIPT.search(section)
+        kept += ['', '## ' + relative] + ([receipt[0]] if receipt else [])
+    return '\n'.join(kept) + '\n'
+
+
 def _main(argv):
+    if len(argv) == 4 and argv[1] == '--register':
+        source, target = Path(argv[2]), Path(argv[3])
+        target.write_bytes(public_register(source.read_text(encoding='utf-8-sig')).encode('utf-8'))
+        return
     if len(argv) != 3:
-        raise SystemExit('usage: spec_reviews.py <private-ledger> <public-ledger>')
+        raise SystemExit('usage: spec_reviews.py <private-ledger> <public-ledger> | --register <private> <public>')
     source, target = (Path(argument) for argument in argv[1:])
     data = json.loads(source.read_text(encoding='utf-8-sig'))
     # Keep non-ASCII text literal: the final-byte literal guard reads decoded text, not JSON escapes.

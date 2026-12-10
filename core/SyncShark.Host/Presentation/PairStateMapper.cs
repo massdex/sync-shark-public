@@ -14,12 +14,15 @@ public static class PairStateMapper
         if (pairs.Any(p => p.Notices > 0 || p.ProblemText != null || p.Definition.LastError != null || p.Running && p.Phase == nameof(PairPhase.DiskFull)))
             return TrayState.NeedsAttention;
         if (pairs.Count == 0) return TrayState.Off;
-        if (pairs.All(p => p.Definition.Rules.Paused)) return TrayState.Paused;
+        if (AllPaused(pairs)) return TrayState.Paused;
         if (pairs.Any(p => p.Running && p.Activity != null && ActivityState(p.Activity.Kind) == TrayState.Waiting)) return TrayState.Waiting;
         if (pairs.Any(p => p.Running && (p.Activity is {} a ? ActivityState(a.Kind) == TrayState.Working : p.Phase is not (null or nameof(PairPhase.Idle))))) return TrayState.Working;
         if (pairs.Any(p => p.Running && p.Activity?.Kind == K.Starting)) return TrayState.Starting;
         return pairs.Any(p => p.Notices == null) ? TrayState.Unreachable : TrayState.Watching;
     }
+
+    /// <summary>Whether there is at least one pair and every one is paused.</summary>
+    public static bool AllPaused(IReadOnlyCollection<PairInfo> pairs) => pairs.Count != 0 && pairs.All(p => p.Definition.Rules.Paused);
 
     /// <summary>The status one observed operation shows.</summary>
     public static TrayState ActivityState(K kind) => kind switch {
@@ -29,7 +32,7 @@ public static class PairStateMapper
     };
 
     /// <summary>The scope's total is unknown unless the host supplied every count.</summary>
-    public static long? NoticeCount(IReadOnlyList<PairInfo> pairs) =>
+    public static long? NoticeCount(IReadOnlyCollection<PairInfo> pairs) =>
         pairs.Count == 0 || pairs.Any(p => p.Notices == null) ? null : pairs.Sum(p => p.Notices);
 
     /// <summary>Whether a pair's row shows its activity card: a paused, failed or disk-full pair shows its state word instead.</summary>
@@ -41,22 +44,22 @@ public static class PairStateMapper
     {
         return state switch
         {
-            TrayState.Updating => ClientText.Get("UpdateInProgress"),
-            TrayState.Waiting => ClientText.Get("ActivityWaitTitle"),
-            TrayState.Working => ClientText.Get("Working"),
-            TrayState.NeedsAttention => ClientText.Get("NeedsAttention"),
-            TrayState.Paused => ClientText.Get("PausedState"),
-            TrayState.Off => ClientText.Get("Off"),
-            TrayState.Starting => ClientText.Get("Starting"),
-            TrayState.Unreachable => ClientText.Get("Unavailable"),
-            TrayState.Refused => ClientText.Get("StartupRefused"),
-            _ => ClientText.Get("Watching"),
+            TrayState.Updating => ClientText.Get(ClientKey.UpdateInProgress),
+            TrayState.Waiting => ClientText.Get(ClientKey.ActivityWaitTitle),
+            TrayState.Working => ClientText.Get(ClientKey.Working),
+            TrayState.NeedsAttention => ClientText.Get(ClientKey.NeedsAttention),
+            TrayState.Paused => ClientText.Get(ClientKey.PausedState),
+            TrayState.Off => ClientText.Get(ClientKey.Off),
+            TrayState.Starting => ClientText.Get(ClientKey.Starting),
+            TrayState.Unreachable => ClientText.Get(ClientKey.Unavailable),
+            TrayState.Refused => ClientText.Get(ClientKey.StartupRefused),
+            _ => ClientText.Get(ClientKey.Watching),
         };
     }
 
     /// <summary>The state word for one pair: a pair needing attention because its disk is full says so.</summary>
     public static string StateText(TrayState state, PairInfo? pair) =>
-        state == TrayState.NeedsAttention && pair?.Phase == nameof(PairPhase.DiskFull) ? ClientText.Get("WaitingForDiskSpace") : StateText(state);
+        state == TrayState.NeedsAttention && pair?.Phase == nameof(PairPhase.DiskFull) ? ClientText.Get(ClientKey.WaitingForDiskSpace) : StateText(state);
 
     /// <summary>The glyph key of a status mark; each client draws the glyph itself.</summary>
     public static string Glyph(TrayState state) => Glyphs.GetValueOrDefault(state, "info");
@@ -67,7 +70,7 @@ public static class PairStateMapper
         TrayState.Watching => StatusTone.Good,
         TrayState.Working => StatusTone.Working,
         TrayState.Waiting => StatusTone.Waiting,
-        TrayState.NeedsAttention or TrayState.Refused => StatusTone.Attention, // Unavailable is grey (gui-0097).
+        TrayState.NeedsAttention or TrayState.Refused or TrayState.Unreachable => StatusTone.Attention,
         _ => StatusTone.Neutral,
     };
 

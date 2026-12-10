@@ -12,10 +12,10 @@ namespace SyncShark.Core.Tests.Convergence;
 /// <summary>Runs shared convergence cases against one platform's device fixture and the fake Dropbox, on one deterministic clock.</summary>
 public sealed partial class World(WorldKind kind, int seed, Func<FakeTimeProvider, IDeviceFixture> device)
 {
-    private sealed class Log(ExpectedPair? expected = null, bool trace = false) : ILog
+    private sealed class Log(ExpectedPair? expected = null, bool trace = false, bool walksEveryStart = false) : ILog
     {
-        internal BatchEvidence? Batch = expected == null ? null : new(expected);
-        internal void ResetBatch() { if (expected != null) Volatile.Write(ref Batch, new(expected)); }
+        internal BatchEvidence? Batch = expected == null ? null : new(expected, walksEveryStart);
+        internal void ResetBatch() { if (expected != null) Volatile.Write(ref Batch, new(expected, walksEveryStart)); }
         private long count;
         internal long Count => Interlocked.Read(ref count);
         private string? lastFailure;
@@ -33,20 +33,39 @@ public sealed partial class World(WorldKind kind, int seed, Func<FakeTimeProvide
     }
 
     // Keep only what the row asserts: the expected effects plus one excess, matched notices and a repair flag.
-    private sealed class BatchEvidence(ExpectedPair expected)
+    private sealed class BatchEvidence(ExpectedPair expected, bool walksEveryStart)
     {
         internal readonly List<(string, string, string, string)> Effects = [];
         internal readonly HashSet<ExpectedNotice> Notices = [];
-        internal bool Repaired;
+        internal string? RejectedStage;
+        internal bool DropboxListed;
+        private string? stage;
+        private bool refreshed, resuming;
         internal void Observe(string line)
         {
             var parts = line.Split(LogLine.FieldSeparator);
             lock (this) {
-                if (parts[0] == "Stage" && parts[1] == nameof(TextKey.StageRepair)) Repaired = true;
+                // Where every session start walks the PC, the one automatic whole-pair walk after the engine's own refresh resumes the session; any other walk is a Repair.
+                if (parts is ["Stage", nameof(Actor.Relist), ..]) refreshed = walksEveryStart;
+                if (parts is ["Stage", nameof(TextKey.StageRepair), var range, var trigger, LogLine.InProgressOutcome])
+                {
+                    resuming = refreshed && range.Length == 0 && trigger == LogLine.Automatic;
+                    stage = RejectedStage == null ? line : null;
+                    if (stage != null) DropboxListed = false;
+                    if (!resuming) RejectedStage ??= stage;
+                    refreshed = false;
+                }
+                // The resuming walk is local only: a whole-pair Dropbox listing (a page or its failure) makes it a full Repair.
+                if (stage != null && parts is [_, nameof(TextKey.StageDropboxPages) or nameof(TextKey.ReadDropboxFailed), var listedRange, ..]) {
+                    DropboxListed = true;
+                    if (resuming && listedRange.Length == 0) RejectedStage ??= stage;
+                }
                 if (parts[0] != "Effect") return;
                 if (expected.Effects.Count != 0 && Effects.Count <= expected.Effects.Count) Effects.Add((parts[1], parts[2], parts[4], MoveOperation.IsMove(parts[1]) ? parts[3] : ""));
+                // A note is its reason, then a tab and its argument; the log field escapes the tab (PairStore reads the same split).
+                var reason = LogLine.TryUnescape(parts[3], out var note) ? note.Split('\t', 2)[0] : null;
                 foreach (var notice in expected.Notices)
-                    if (notice.Path == parts[2] && parts[3] == notice.Cause.ToString()) Notices.Add(notice);
+                    if (notice.Path == parts[2] && reason == notice.Cause.ToString()) Notices.Add(notice);
             }
         }
     }

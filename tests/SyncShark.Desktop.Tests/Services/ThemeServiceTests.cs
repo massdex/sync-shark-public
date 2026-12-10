@@ -1,5 +1,6 @@
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.Services;
+using Massdex.SyncShark.Desktop.ViewModels.Settings;
 namespace Massdex.SyncShark.Desktop.Tests.Services;
 [Collection(nameof(WpfCollection))]
 public sealed class ThemeServiceTests(WpfTestApp wpf)
@@ -30,6 +31,39 @@ public sealed class ThemeServiceTests(WpfTestApp wpf)
                 using var restarted = new ThemeService(app,path);
                 Assert.Equal(style, restarted.IconStyle); Assert.Equal(ThemeMode.System, restarted.Preference);
             }
+        } finally { if (original == null) app.Resources.Remove(key); else app.Resources[key] = original; directory.Delete(true); }
+    });
+
+    [Fact]
+    public void Absent_preference_files_use_the_defaults() => wpf.Run(app =>
+    {
+        var directory = System.IO.Directory.CreateTempSubdirectory();
+        var key = nameof(StatusIconStyle); var original = app.Resources[key];
+        try {
+            var path = System.IO.Path.Combine(directory.FullName,"theme.txt");
+            using var themes = new ThemeService(app,path);
+            Assert.Equal(ThemeMode.System, themes.Preference);
+            Assert.Equal(StatusIconStyle.Combined, themes.IconStyle);
+        } finally { if (original == null) app.Resources.Remove(key); else app.Resources[key] = original; directory.Delete(true); }
+    });
+
+    [Fact]
+    public void An_unreadable_theme_file_starts_with_defaults_and_reports_on_the_settings_row() => wpf.Run(app =>
+    {
+        var directory = System.IO.Directory.CreateTempSubdirectory();
+        var key = nameof(StatusIconStyle); var original = app.Resources[key];
+        try {
+            var path = System.IO.Path.Combine(directory.FullName,"theme.txt");
+            using var held = new System.IO.FileStream(path,System.IO.FileMode.Create,System.IO.FileAccess.ReadWrite,System.IO.FileShare.None);
+            using var themes = new ThemeService(app,path);
+            Assert.Equal(ThemeMode.System, themes.Preference);
+            var row = new SettingsViewModel(themes).Choice;
+            Assert.False(row.HasError);
+            _ = row.Value;
+            Assert.True(row.HasError);
+            var prefix = ClientText.Format(ClientKey.PreferenceUnreadable, ClientText.Get(ClientKey.ThemeChoice), "").TrimEnd();
+            Assert.StartsWith(prefix, row.ErrorMessage!);
+            Assert.False(string.IsNullOrWhiteSpace(row.ErrorMessage![prefix.Length..]));
         } finally { if (original == null) app.Resources.Remove(key); else app.Resources[key] = original; directory.Delete(true); }
     });
 

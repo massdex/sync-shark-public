@@ -10,7 +10,7 @@ public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMat
         using var c = db.Connect();
         using var tx = c.Connection.BeginTransaction(deferred: true);
         c.Transaction = tx;
-        var pair = c.Rows(SqlKey.OnePair, PairStore.Pair, ("p", pairId)).Single();
+        var pair = PairStore.One(c, pairId);
         var scope = ObservedStore.Scope(c, pair);
         SetMoveReadiness(c, pair.Id, nowMs, ct, scope);
         var (selected, candidates) = ReadCandidates(c, pair, nowMs, limit);

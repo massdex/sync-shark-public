@@ -1,6 +1,19 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:s="clr-namespace:System;assembly=mscorlib" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text">
+                    xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text" xmlns:p="clr-namespace:SyncShark.Host.Presentation">
+  <!-- The Show and Period choices of every activity filter; unshared, because each list's items belong to one ComboBox. -->
+  <x:Array x:Key="ShowChoices" x:Shared="False" Type="ComboBoxItem">
+    <ComboBoxItem Tag="{x:Static p:ActivityFilter.FileChanges}" Content="{t:Text Key=ActivityFileChanges}"/>
+    <ComboBoxItem Tag="{x:Static p:ActivityFilter.Runs}" Content="{t:Text Key=ActivityRuns}"/>
+    <ComboBoxItem Tag="{x:Static p:ActivityFilter.AllActivity}" Content="{t:Text Key=ActivityAll}"/>
+  </x:Array>
+  <!-- Retention shows only while selected: Explorer's history scope selects it, and no other page can. -->
+  <x:Array x:Key="PeriodChoices" x:Shared="False" Type="ComboBoxItem">
+    <ComboBoxItem Tag="{x:Static p:ActivityFilter.Today}" Content="{t:Text Key=Today}"/>
+    <ComboBoxItem Tag="{x:Static p:ActivityFilter.SevenDays}" Content="{t:Text Key=ActivityWeek}"/>
+    <ComboBoxItem Style="{StaticResource RetentionPeriod}" Tag="{x:Static p:ActivityFilter.Retention}" Content="{Binding RetentionText}"/>
+    <ComboBoxItem Tag="{x:Static p:ActivityFilter.ThirtyDays}" Content="{t:Text Key=ActivityMonth}"/>
+  </x:Array>
   <DataTemplate x:Key="FilterChoice">
     <CheckBox Style="{StaticResource FilterChoiceButton}" IsChecked="{Binding Selected}" AutomationProperties.Name="{Binding Label}">
       <StackPanel Orientation="Horizontal">
@@ -11,29 +24,21 @@
     </CheckBox>
     <DataTemplate.Triggers><DataTrigger Binding="{Binding Selected}" Value="False"><Setter TargetName="Tick" Property="Visibility" Value="Hidden"/></DataTrigger></DataTemplate.Triggers>
   </DataTemplate>
+  <DataTemplate x:Key="PairFilter">
+    <StackPanel Margin="0,0,8,4"><Label Content="{t:Text Key=Pair}" Target="{Binding ElementName=Pair}"/>
+      <ComboBox x:Name="Pair" MinWidth="160" MaxWidth="200" ItemsSource="{Binding PairOptions}" DisplayMemberPath="Name" SelectedItem="{Binding SelectedPair}" AutomationProperties.Name="{t:Text Key=Pair}"/>
+    </StackPanel>
+  </DataTemplate>
   <DataTemplate x:Key="ActivityFilter">
     <StackPanel>
     <WrapPanel>
       <StackPanel Margin="0,0,8,4"><Label Content="{t:Text Key=ActivityShow}" Target="{Binding ElementName=Show}"/>
-        <ComboBox x:Name="Show" SelectedValuePath="Tag" SelectedValue="{Binding Show}" AutomationProperties.Name="{t:Text Key=ActivityShow}">
-          <ComboBoxItem Tag="FileChanges" Content="{t:Text Key=ActivityFileChanges}"/>
-          <ComboBoxItem Tag="Runs" Content="{t:Text Key=ActivityRuns}"/>
-          <ComboBoxItem Tag="AllActivity" Content="{t:Text Key=ActivityAll}"/>
-        </ComboBox>
+        <ComboBox x:Name="Show" ItemsSource="{StaticResource ShowChoices}" SelectedValuePath="Tag" SelectedValue="{Binding Show}" AutomationProperties.Name="{t:Text Key=ActivityShow}"/>
       </StackPanel>
       <StackPanel Margin="0,0,8,4"><Label Content="{t:Text Key=ActivityPeriod}" Target="{Binding ElementName=Period}"/>
-        <ComboBox x:Name="Period" SelectedValuePath="Tag" SelectedValue="{Binding Period}" AutomationProperties.Name="{t:Text Key=ActivityPeriod}">
-          <ComboBoxItem Tag="Today" Content="{t:Text Key=Today}"/>
-          <ComboBoxItem Tag="SevenDays" Content="{t:Text Key=ActivityWeek}"/>
-          <ComboBoxItem Style="{StaticResource RetentionPeriod}" Tag="Retention" Content="{Binding RetentionText}">
-
-          </ComboBoxItem>
-          <ComboBoxItem Tag="ThirtyDays" Content="{t:Text Key=ActivityMonth}"/>
-        </ComboBox>
+        <ComboBox x:Name="Period" ItemsSource="{StaticResource PeriodChoices}" SelectedValuePath="Tag" SelectedValue="{Binding Period}" AutomationProperties.Name="{t:Text Key=ActivityPeriod}"/>
       </StackPanel>
-      <StackPanel Margin="0,0,8,4"><Label Content="{t:Text Key=Pair}" Target="{Binding ElementName=Pair}"/>
-        <ComboBox x:Name="Pair" MinWidth="160" MaxWidth="200" ItemsSource="{Binding PairOptions}" DisplayMemberPath="Name" SelectedItem="{Binding SelectedPair}" AutomationProperties.Name="{t:Text Key=Pair}"/>
-      </StackPanel>
+      <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource PairFilter}"/>
 
     </WrapPanel>
     <Grid Margin="0,6,0,4"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>

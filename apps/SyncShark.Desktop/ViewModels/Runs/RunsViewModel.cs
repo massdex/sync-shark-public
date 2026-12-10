@@ -20,11 +20,12 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         get => operationCategory;
         set { if (operationCategory != value) { operationCategory = value; OnPropertyChanged(nameof(FilterActive)); } }
     }
-    internal void SetHomeFilters(string show, string period, string? kind)
+    /// <summary>Takes Home's filters all at once and stops the current read; the navigation that follows reads once with them.</summary>
+    internal void SetHomeFilters(string show, string period, int? category)
     {
-        if (Choices.Active) { Choices.Clear(); OnPropertyChanged(nameof(FilterActive)); }
-        Show = show; Period = period; Search = string.Empty;
-        OperationCategory = kind switch { "Upload" => 0, "Download" => 1, "Delete" => 2, "Move" => 3, _ => null };
+        StopHistory(); Choices.Clear();
+        this.show = show; this.period = period; search = ""; pathScope = null; marker = before = null; lastDay = null; operationCategory = category;
+        foreach (var name in new[] { nameof(Show), nameof(Period), nameof(Search), nameof(ScopeText), nameof(FilterActive) }) OnPropertyChanged(name);
     }
     private HistoryPath? pathScope;
     /// <summary>The current Explorer selection, as shown in the history filter.</summary>
@@ -33,21 +34,21 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     public string RetentionText => DesktopText.Format("ExplorerRetention",RetentionDays);
     private void SetPathScope(string path,bool folder)
     {
-        Choices.Clear();pathScope=new(path,folder);show=ActivityFilter.DefaultShow;period=RetentionDays==30?"ThirtyDays":"Retention";
-        search="";marker=before=detail=null;periodEnd=null;OperationCategory=null;
+        Choices.Clear();pathScope=new(path,folder);show=ActivityFilter.DefaultShow;period=RetentionDays==ActivityFilter.Days(ActivityFilter.ThirtyDays)?ActivityFilter.ThirtyDays:ActivityFilter.Retention;
+        search="";marker=before=detail=null;lastDay=null;OperationCategory=null;
         foreach(var name in new[]{nameof(Show),nameof(Period),nameof(Search),nameof(Detail),nameof(ScopeText),nameof(FilterActive)}) OnPropertyChanged(name);
     }
     private PairOption? selectedPair;
     private string show=ActivityFilter.DefaultShow, period=ActivityFilter.DefaultPeriod, search="";
     private RunLineRowViewModel? detail, before, marker;
-    private DateTime? periodEnd;
+    private DateTime? lastDay;
     private DateTime readEnd;
     private bool more;
     private DateTime? previousDay;
     private CancellationTokenSource? pending;
     public bool Reading => pending != null;
     private IReadOnlyCollection<PairInfo> facts=[];
-    internal Action<string>? OpenPair { get; set; }
+    internal Func<string,Task>? OpenPair { get; set; }
     internal IExternalActions External { get; set; } = new WpfExternalActions();
     public RunsViewModel(IHostClient host,IUiDispatcher dispatcher,IStructuredHost commands,bool fixture=false)
     {
@@ -60,8 +61,8 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
             foreach(var name in new[]{nameof(Search),nameof(Show),nameof(Period),nameof(SelectedPair)}) OnPropertyChanged(name);
             SyncNowCommand.RaiseCanExecuteChanged(); Changed();});
         Retry=Command(()=>Load(),()=>CanAct);
-        Older=Command(()=>{if(more) before=Runs.Last(); else {periodEnd=previousDay?.AddDays(1);before=null;} return Load();},()=>CanAct && (more || marker==null && HasOlder));
-        Reset=Command(()=>{OperationCategory=null;marker=null;before=null;periodEnd=null;return Load();},()=>CanAct);
+        Older=Command(()=>{if(more) before=Runs.Last(); else {lastDay=previousDay;before=null;} return Load();},()=>CanAct && (more || marker==null && HasOlder));
+        Reset=Command(()=>{OperationCategory=null;marker=null;before=null;lastDay=null;return Load();},()=>CanAct);
     }
     public AsyncRelayCommand SyncNowCommand {get;}
     public AsyncRelayCommand ClearFilters {get;}
@@ -91,28 +92,28 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     private void StopHistory(){gate.Advance();pending?.Cancel();pending=null;Follow(false);appendHandler=null;NotifyFollowing();}
     public string? ActionMessage {get;private set;}
     public string? RunsEmptyState {get;private set;}
-    public string PeriodText => marker!=null ? marker.PairName+": "+marker.Line.Log : (periodEnd??DateTime.Today.AddDays(1)).AddDays(-Days).ToShortDateString()+" – "+(periodEnd??DateTime.Today.AddDays(1)).AddDays(-1).ToShortDateString();
+    public string PeriodText => marker!=null ? marker.PairName+": "+marker.Line.Log : Bounds.Since.ToShortDateString()+" – "+(lastDay??DateTime.Today).ToShortDateString();
     public IReadOnlyList<PairOption> PairOptions {get;private set;}=[];
     public IReadOnlyList<RunLineRowViewModel> Runs {get;private set;}=[];
     public PairOption? SelectedPair {get=>selectedPair;set{if(SetProperty(ref selectedPair,value)){pathScope=null;marker=null;Changed();SyncNowCommand.RaiseCanExecuteChanged();}}}
     public string Show {get=>show;set{if(value!=null && SetProperty(ref show,value)){marker=null;Changed();}}}
     public string Period {get=>period;set{if(value!=null && SetProperty(ref period,value)){marker=null;Changed();}}}
     public string Search {get=>search;set{var scoped=pathScope!=null;pathScope=null;if(SetProperty(ref search,value??"") || scoped)Changed();}}
-    private int Days => Period == "Retention" ? RetentionDays : ActivityFilter.Days(Period);
+    private (DateTime Since, DateTime Until) Bounds => ActivityFilter.Bounds(lastDay??DateTime.Today, Period == ActivityFilter.Retention ? RetentionDays : ActivityFilter.Days(Period));
     public RunLineRowViewModel? Detail {get=>detail;set=>SetProperty(ref detail,value);}
-    private void Changed(){OnPropertyChanged(nameof(ScopeText));OperationCategory=null;OnPropertyChanged(nameof(FilterActive));before=null;periodEnd=null;_=Load();}
+    private void Changed(){OnPropertyChanged(nameof(ScopeText));OperationCategory=null;OnPropertyChanged(nameof(FilterActive));before=null;lastDay=null;_=Load();}
     public void SelectPair(string pairId){if(PairOptions.FirstOrDefault(p=>p.PairId==pairId) is {} p)SelectedPair=p;}
     internal Task ApplyPairsAsync(IReadOnlyCollection<PairInfo> pairs,bool usable,bool refresh=false,string? requestedPair=null, (string Path,bool Folder)? scope=null,bool keepRows=false)
     {
         if (!usable) OperationCategory=null;
         var options=usable ? pairs.Select(p=>new PairOption(p.Definition.Id,p.Definition.Name,fixture)).Prepend(all).ToArray() : [];
-        bool changed=CanAct!=usable || usable && readEnd!=(periodEnd??DateTime.Today.AddDays(1)) || !facts.Select(p=>(p.Definition.Id,p.CurrentLog)).SequenceEqual(pairs.Select(p=>(p.Definition.Id,p.CurrentLog)));
+        bool changed=CanAct!=usable || usable && readEnd!=Bounds.Until || !facts.Select(p=>(p.Definition.Id,p.CurrentLog)).SequenceEqual(pairs.Select(p=>(p.Definition.Id,p.CurrentLog)));
         facts=pairs;CanAct=usable;OnPropertyChanged(nameof(CanAct));OnPropertyChanged(nameof(Unavailable));
         if(!PairOptions.SequenceEqual(options)){PairOptions=options;OnPropertyChanged(nameof(PairOptions));}
         var pair=options.FirstOrDefault(p=>p.PairId==(requestedPair??selectedPair?.PairId))??options.FirstOrDefault();
         if(pair!=selectedPair){
             // Only another pair resets the scope; the same pair under a new name keeps the shown run's events.
-            if(pair?.PairId!=selectedPair?.PairId){pathScope=null;marker=null;before=null;periodEnd=null;}
+            if(pair?.PairId!=selectedPair?.PairId){pathScope=null;marker=null;before=null;lastDay=null;}
             selectedPair=pair;changed=true;
             foreach(var name in new[]{nameof(ScopeText),nameof(SelectedPair),nameof(FilterActive)}) OnPropertyChanged(name);
         }
@@ -124,9 +125,9 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     private async Task Load(bool keepRows=false)
     {
         StopHistory();var generation=gate.Generation;using var scope=new CancellationTokenSource();pending=scope;
-        var span=marker;var end=readEnd=periodEnd??DateTime.Today.AddDays(1);var start=end.AddDays(-Days);var cursor=before?.Line;
+        var span=marker;var (start,end)=Bounds;readEnd=end;var cursor=before?.Line;
         var pairs=PairOptions.Where(p=>p!=all && (span!=null?p.PairId==span.Line.Pair:selectedPair==all || p==selectedPair)).ToArray();
-        var current=span==null && cursor==null && periodEnd==null ? facts.FirstOrDefault(p=>p.CurrentLog!=null && pairs.Any(q=>q.PairId==p.Definition.Id))?.CurrentLog : null;
+        var current=span==null && cursor==null && lastDay==null ? facts.FirstOrDefault(p=>p.CurrentLog!=null && pairs.Any(q=>q.PairId==p.Definition.Id))?.CurrentLog : null;
         DateTime? previous=null;
         void Earlier(DateTime? day){if(day.HasValue && (previous==null || day>previous)) previous=day;}
         bool failed=false,overflow=false;var rows=new ObservableCollection<RunLineRowViewModel>();
@@ -136,46 +137,40 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
             foreach(var pair in pairs){
                 var definition=facts.FirstOrDefault(p=>p.Definition.Id==pair.PairId)?.Definition;
                 async Task Read(string log,bool isCurrent=false){
-                    var projection=new ActivityHistory<RunLineRowViewModel>(isCurrent,Choices.Matches);long ordinal=0;
+                    var projection=new ActivityHistory<RunLineRowViewModel>(isCurrent,Choices.Matches);
                     void Accept(IReadOnlyList<RunLine> items){foreach(var line in items){
-                            ordinal=line.Sequence;
-                            var local=line.At?.LocalDateTime;
-                            if(span==null && local<start) Earlier(local.Value.Date);
+                            if(span==null && line.At?.LocalDateTime is {} local && local<start) Earlier(local.Date);
                             if(span!=null && (line.At < span.Run!.Start || line.At > SpanEnd(span) || line.Event.Kind == global::SyncShark.Cli.Shared.RunEventKind.Stage))continue;
-                            var row=projection.Project(line,span!=null ? "AllActivity" : show,(shown,run)=>new(shown,pair,run),prior=>rows.Remove(prior));
-                            if(span==null && !(row?.Run?.InWindow(line.At,start,end,row.Run.Outcome==global::SyncShark.Cli.Shared.RunHistory.Running) ?? !(local<start || local>=end)))continue;
-                            if(row==null || cursor!=null && RunLine.Order(line,cursor)<=0)continue;
+                            var row=projection.Project(line,span!=null ? ActivityFilter.AllActivity : show,(shown,run)=>new(shown,pair,run),prior=>rows.Remove(prior));
+                            if(row==null || span==null && !ActivityFilter.InPeriod(line,row.Run,start,end) || cursor!=null && RunLine.Order(line,cursor)<=0)continue;
                             if(OperationCategory is int category && (line.At == null || global::SyncShark.Cli.Shared.RunHistory.Category(line.Event) != category))continue;
                             if(pathScope?.Matches(line.Event.Path)==false)continue;
-                            if(search.Length!=0 && !(row.Run == null ? line.Text : row.Title+" "+row.Subtitle+" "+row.DetailText).Contains(search,StringComparison.CurrentCultureIgnoreCase) && !pair.Name.Contains(search,StringComparison.CurrentCultureIgnoreCase) && !line.Event.Kind.ToString().Contains(search,StringComparison.CurrentCultureIgnoreCase))continue;
+                            if(!row.Matches(search))continue;
                             if(rows.Count==DisplayLimit && RunLine.Order(line,rows[^1].Line)>0){overflow=true;continue;}
                             line.InsertInto(rows,other=>RunLine.Order(other.Line,line),()=>{
-                                if(row.Run!=null) row.ShowEvents=Command(()=>ShowRunEvents(row));row.OpenPairCommand=Command(()=>OpenPair?.Invoke(row.Line.Pair!),()=>OpenPair!=null);row.WithPathActions(definition,External);return row;
+                                if(row.Run!=null) row.ShowEvents=Command(()=>ShowRunEvents(row));row.OpenPairCommand=Command(()=>OpenPair!(row.Line.Pair!),()=>OpenPair!=null);row.WithPathActions(definition,External);return row;
                             });
                             if(rows.Count>DisplayLimit){rows.RemoveAt(DisplayLimit);overflow=true;}
                         }
                         if(rows.Count!=0) ShowRows();
                     }
-                    await gate.ReadHistoryAsync(host,generation,new(pair.PairId,log,ShowFiles:span!=null || show!="Runs",Since:span?.Run?.Start ?? start.ToUniversalTime(),Until:span==null?end.ToUniversalTime():SpanEnd(span)?.AddTicks(1),RunWindow:span==null && show!="FileChanges",Scope:pathScope),(result,items)=>{
-                        failed|=!result.IsOk();var page=HostOutcomeText.Data<LinePage>(result);Earlier(page?.PreviousUtc?.LocalDateTime.Date);Accept(items);
-                        if(log!=current || !result.IsOk() || page is not {Next:null}) return;
+                    await gate.ReadHistoryAsync(host,generation,span==null ? ActivityFilter.PeriodRead(pair.PairId,log,show,start,end,pathScope) : new(pair.PairId,log,ShowFiles:true,Since:span.Run!.Start,Until:SpanEnd(span)?.AddTicks(1),Scope:pathScope),(result,items)=>{
+                        failed|=!result.IsOk();Earlier(HostOutcomeText.Data<LinePage>(result)?.PreviousUtc?.LocalDateTime.Date);Accept(items);
+                    },scope.Token,log!=current ? null : (position,ordinal)=>{
                         followingPair=pair.Name;
                         appendHandler=(_,e)=>{if(e.RunId==log)gate.Apply(generation,e,append=>{
                             failed|=append.Error!=null;Accept(append.Lines);more=overflow;Older.RaiseCanExecuteChanged();
                             if(failed || pending==null){RunsEmptyState=failed?DesktopText.Get("ActivityUnreadable"):Runs.Count==0?DesktopText.Get("ActivityNoMatch"):null;OnPropertyChanged(nameof(RunsEmptyState));OnPropertyChanged(nameof(HeaderStatus));OnPropertyChanged(nameof(ReadError));}
                         });};
-                        if(host is LiveHost live)live.History.Select(log,page.Position,ordinal);
+                        if(host is LiveHost live)live.History.Select(log,position,ordinal);
                         Follow(visible);
-                    },scope.Token);
+                    });
                 }
                 if(span!=null){await Read(span.Line.Log!);continue;}
-                string? after=null;
-                do {scope.Token.ThrowIfCancellationRequested();var result=await host.ListLogsAsync(new(pair.PairId,after,start.ToUniversalTime()),scope.Token);
-                    if(!result.IsOk() || HostOutcomeText.Data<Page<RunInfo>>(result) is not {} page){failed=true;break;}
-                    if(after==null && page.Items.Count==0 && !facts.Any(p=>p.Definition.Id==pair.PairId && p.HistoryReadable))failed=true;
-                    foreach(var log in page.Items){scope.Token.ThrowIfCancellationRequested();if(log.PreviousUtc is {} old)Earlier(old.LocalDateTime.Date);else await Read(log.Log,log.Current);}
-                    if(page.Next!=null && string.CompareOrdinal(page.Next,after)<=0){failed=true;break;}after=page.Next;
-                }while(after!=null);
+                int logs=0;
+                var stopped=await gate.ReadLogsAsync(host,generation,pair.PairId,start,log=>{logs++;return Read(log.Log,log.Current);},day=>{logs++;Earlier(day);},scope.Token);
+                scope.Token.ThrowIfCancellationRequested();
+                if(stopped!=null || logs==0 && !facts.Any(p=>p.Definition.Id==pair.PairId && p.HistoryReadable))failed=true;
             }
         }catch(OperationCanceledException) when(scope.IsCancellationRequested){return;}catch(Exception ex){if(gate.IsCurrent(generation))ErrorMessage=ex.Message;failed=true;}
         finally{if(pending==scope)pending=null;}
@@ -183,7 +178,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
             ShowRows(); if(span==null && detail!=null) detail=Runs.FirstOrDefault(r=>RunLine.Order(r.Line,detail.Line)==0);more=overflow;previousDay=previous;HasOlder=previous.HasValue;RunsEmptyState=failed?DesktopText.Get("ActivityUnreadable"):Runs.Count==0 && CanAct?DesktopText.Get("ActivityNoMatch"):null;Publish();});
     }
     private Task ShowRunEvents(RunLineRowViewModel row) {
-        Choices.Clear();pathScope=null;OnPropertyChanged(nameof(ScopeText));marker=row;before=null;search="";show="AllActivity";OperationCategory=null;
+        Choices.Clear();pathScope=null;OnPropertyChanged(nameof(ScopeText));marker=row;before=null;search="";show=ActivityFilter.AllActivity;OperationCategory=null;
         selectedPair=PairOptions.FirstOrDefault(p=>p.PairId==row.Line.Pair);
         OnPropertyChanged(nameof(FilterActive));OnPropertyChanged(nameof(Search));OnPropertyChanged(nameof(Show));OnPropertyChanged(nameof(SelectedPair));SyncNowCommand.RaiseCanExecuteChanged();
         return Load();

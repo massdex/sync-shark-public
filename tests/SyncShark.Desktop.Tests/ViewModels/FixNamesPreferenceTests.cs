@@ -1,6 +1,6 @@
 using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels.Settings;
+using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 
@@ -10,8 +10,8 @@ public class FixNamesPreferenceTests
     public void The_pair_choice_saves_as_in_settings_on_and_off()
     {
         var host = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);
-        var preference = new FixNamesPreference(host);
-        preference.Select(host.Pairs.Single());
+        var external = new RecordingExternalActions();
+        var preference = new PairsViewModel(host, new RecordingDialogService(), external, new(host, external)).FixNames;
         Assert.Equal(PairUpdate.AsApp, preference.Value);
         foreach (var choice in new[] { PairUpdate.On, PairUpdate.Off, PairUpdate.AsApp })
         {

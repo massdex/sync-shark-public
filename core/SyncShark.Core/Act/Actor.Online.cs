@@ -69,7 +69,7 @@ public sealed partial class Actor
     {
         var roots=pair.Roots ?? throw new ItemFailedException(pair.LocalRoot,TextKey.FailRootUnbound,null);
         // Under a folder, the same physical walk without any rules or name ignores: every file kept on the PC must hold its bytes.
-        var walk=under==null ? LocalWalk.WalkAsync(pair.LocalRoot,roots,ct) : Under(under,roots,ct);
+        var walk=under==null ? LocalWalk.WalkAsync(pair.LocalRoot,roots,ct) : Under(PathNames.NormalizeRelative(under),roots,ct);
         await foreach(var batch in walk)
         {
             if(batch.Item2.Count!=0) throw new ChangedUnderneathException(batch.Item2[0].Key);

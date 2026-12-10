@@ -28,7 +28,7 @@ public static class FirstSyncChoice
 
     /// <summary>The words for a "when files differ" choice.</summary>
     public static string DiffersText(FirstRunPolicy rule, string device) => rule switch {
-        FirstRunPolicy.LocalWins => ClientText.Format("FirstSyncThisPc", device), FirstRunPolicy.DropboxWins => ClientText.Get("FirstSyncDropbox"), _ => ClientText.Get("FirstSyncNewest") };
+        FirstRunPolicy.LocalWins => ClientText.Format(ClientKey.FirstSyncThisPc, device), FirstRunPolicy.DropboxWins => ClientText.Get(ClientKey.FirstSyncDropbox), _ => ClientText.Get(ClientKey.FirstSyncNewest) };
 
     /// <summary>The wire value of a "when files differ" choice.</summary>
     public static string DiffersValue(FirstRunPolicy rule) => rule switch {
@@ -36,7 +36,7 @@ public static class FirstSyncChoice
 
     /// <summary>The words for a "files on one side" choice.</summary>
     public static string OneSideText(string oneSide) => ClientText.Get(oneSide switch {
-        FolderStateChange.Keep => "KeepEverything", FolderStateChange.Match => "MatchExactly", _ => "RespectDeletes" });
+        FolderStateChange.Keep => ClientKey.KeepEverything, FolderStateChange.Match => ClientKey.MatchExactly, _ => ClientKey.RespectDeletes });
 
     /// <summary>The engine's reason these two choices cannot be used together, otherwise the effect of the "files on one side" choice.</summary>
     /// <summary>The engine's reason these choices cannot be used together, or null when they can.</summary>
@@ -44,8 +44,8 @@ public static class FirstSyncChoice
 
     public static string Effect(FirstRunPolicy differs, string oneSide, string device, string bin) =>
         Refusal(differs, oneSide) ?? (oneSide == FolderStateChange.Match
-            ? differs == FirstRunPolicy.LocalWins ? ClientText.Format("MatchPcEffect", device) : ClientText.Format("MatchDropboxEffect", device, bin)
-            : ClientText.Get(oneSide == FolderStateChange.Respect ? "RespectEffect" : "KeepEverythingEffect"));
+            ? differs == FirstRunPolicy.LocalWins ? ClientText.Format(ClientKey.MatchPcEffect, device) : ClientText.Format(ClientKey.MatchDropboxEffect, device, bin)
+            : ClientText.Get(oneSide == FolderStateChange.Respect ? ClientKey.RespectEffect : ClientKey.KeepEverythingEffect));
 
     private static OneSidePolicy Policy(string oneSide) =>
         oneSide == FolderStateChange.Match ? OneSidePolicy.MatchExactly : oneSide == FolderStateChange.Keep ? OneSidePolicy.KeepEverything : OneSidePolicy.RespectDeletes;

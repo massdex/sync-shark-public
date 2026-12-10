@@ -25,7 +25,7 @@ public sealed class ConnectionsViewModel : ViewModelBase
         });
         Disconnect = Bind(async target => {
             if (target is not string id) return;
-            var reply = await host.Call("account.disconnect", new AccountId(id));
+            var reply = await host.Call(HostMethods.AccountDisconnect, new AccountId(id));
             Output = HostOutcomeText.Display(reply);
             if (reply.Status is ApiResult.Ok or ApiResult.Partial) {
                 await LoadAccounts();
@@ -39,7 +39,7 @@ public sealed class ConnectionsViewModel : ViewModelBase
     public AsyncRelayCommand Manage { get; }
     internal async Task<ApiResult> ConnectAccount()
     {
-        var reply = await host.Call("account.connect",new Empty());
+        var reply = await host.Call(HostMethods.AccountConnect,new Empty());
         if (reply.IsOk()) await LoadAccounts();
         return reply;
     }
@@ -86,15 +86,15 @@ public sealed class ConnectionsViewModel : ViewModelBase
     public sealed record AccountRow(string Id, AccountInfo? Facts, int PairCount)
     {
         public string Title => Facts == null ? Id : AccountName.Readable(Facts);
-        public string Provider => Facts?.Provider switch { global::SyncShark.Dropbox.DropboxProtocol.ProviderId => DesktopText.Get("Dropbox"), {} other => other, null => DesktopText.Get("Unavailable") };
+        public string Provider => Facts?.Provider switch { global::SyncShark.Dropbox.DropboxProtocol.ProviderId => ClientText.Get(ClientKey.Dropbox), {} other => other, null => ClientText.Get(ClientKey.Unavailable) };
         public string Icon => Facts?.Provider == global::SyncShark.Dropbox.DropboxProtocol.ProviderId ? global::SyncShark.Dropbox.DropboxProtocol.ProviderId : "cloud";
         public string Space => FormatSpace("FilesSpaceFormat");
-        public string Status => DesktopText.Get(Facts == null ? "Unavailable" : "AccountConfigured");
+        public string Status => ClientText.Get(Facts == null ? ClientKey.Unavailable : ClientKey.AccountConfigured);
         public string Storage => FormatSpace("AccountStorageFormat");
-        private string FormatSpace(string format) => Facts?.UsedBytes == null && Facts?.TotalBytes == null ? DesktopText.Get("Unavailable") : DesktopText.Format(format, Bytes(Facts?.UsedBytes), Bytes(Facts?.TotalBytes));
-        public string Plan => Facts?.AccountType ?? DesktopText.Get("Unavailable");
+        private string FormatSpace(string format) => Facts?.UsedBytes == null && Facts?.TotalBytes == null ? ClientText.Get(ClientKey.Unavailable) : DesktopText.Format(format, Bytes(Facts?.UsedBytes), Bytes(Facts?.TotalBytes));
+        public string Plan => Facts?.AccountType ?? ClientText.Get(ClientKey.Unavailable);
         public string Pairs => DesktopText.Format("AccountPairsFormat", PairCount);
-        private static string Bytes(ulong? value) => value is {} bytes ? ClientText.FormatSize(bytes) : DesktopText.Get("Unavailable");
+        private static string Bytes(ulong? value) => value is {} bytes ? ClientText.FormatSize(bytes) : ClientText.Get(ClientKey.Unavailable);
     }
 
     /// <summary>Labels for connected accounts, keyed by stable connection ID.</summary>

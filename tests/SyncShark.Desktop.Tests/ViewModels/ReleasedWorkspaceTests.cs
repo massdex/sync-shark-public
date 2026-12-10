@@ -71,10 +71,10 @@ public class ReleasedWorkspaceTests
     public void Future_files_default_changes_without_applying_pending_ignore_rules()
     {
         var host = new ReleasedCommandHost([pair]); var vm = Editor(host);
-        vm.Draft = "FileName:pending"; vm.NewFilesOnlineOnly = true;
-        Assert.True(vm.NewFilesOnlineOnly); Assert.True(host.Pairs.Single().Definition.Rules.NewFilesOnlineOnly);
+        vm.Draft = "FileName:pending"; vm.NewFilesOnlineOnly.Value = true;
+        Assert.True(vm.NewFilesOnlineOnly.Value); Assert.True(host.Pairs.Single().Definition.Rules.NewFilesOnlineOnly);
         Assert.Empty(host.Pairs.Single().Definition.Rules.Ignores);
-        vm.NewFilesOnlineOnly = false; Assert.False(host.Pairs.Single().Definition.Rules.NewFilesOnlineOnly);
+        vm.NewFilesOnlineOnly.Value = false; Assert.False(host.Pairs.Single().Definition.Rules.NewFilesOnlineOnly);
     }
 
     [Fact]
@@ -108,15 +108,15 @@ public class ReleasedWorkspaceTests
     public async Task Pair_heading_and_status_follow_the_actual_target()
     {
         var host = new ReleasedCommandHost(new[] { pair with { Phase = "Idle" } });
-        var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host, _ => {}, _ => {}, _ => {});
+        var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host, _ => Task.CompletedTask, _ => {}, _ => {});
         home.ApplyStatus(await TestHost.CreateHost().GetStatusAsync(CancellationToken.None), false);
         Assert.Equal("Watching", home.PairState);
-        home.Pause.Execute(null);
+        home.TogglePause.Execute(null);
         Assert.Equal("Paused", home.PairState);
         var paused = new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayPairItem(home.Selected!, home.State);
         Assert.Equal("Paused", paused.StateText);
         Assert.Equal("Not available yet", paused.WaitingText);
-        home.Resume.Execute(null);
+        home.TogglePause.Execute(null);
         Assert.Equal("Watching", home.PairState);
         host.Items(pair.Definition.Id).Add(TestHost.Notice("A notice", "file.txt", null));
         home.Refresh();
@@ -189,7 +189,7 @@ public class ReleasedWorkspaceTests
     public async Task Home_notice_rows_are_read_again_when_the_pair_notice_count_changes()
     {
         var host = new ReleasedCommandHost(new[] { pair });
-        var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host, _ => {}, _ => {}, _ => {});
+        var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host, _ => Task.CompletedTask, _ => {}, _ => {});
         host.Items(pair.Definition.Id).Add(TestHost.Notice("visible", "a", null)); home.Refresh(); await home.Notices.Load;
         Assert.Equal("a", Assert.IsType<NoticeRow>(Assert.Single(home.Notices.ActivityRows)).Target.Item.Path);
     }
@@ -199,7 +199,7 @@ public class ReleasedWorkspaceTests
     {
         var host = new ReleasedCommandHost(new[] { pair });
         host.Items(pair.Definition.Id).Add(TestHost.Notice("visible", "a", null)); host.Items(pair.Definition.Id).Add(TestHost.Notice("hidden", "b", null, true));
-        var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host, _ => {}, _ => {}, _ => {});
+        var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host, _ => Task.CompletedTask, _ => {}, _ => {});
         Assert.Equal("1 open notice", home.NoticeCountText);
         var changes = new List<string?>(); home.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
         await host.Call("item.setIgnored",new SetIgnored(pair.Definition.Id,"a",true)); home.Refresh();
@@ -326,6 +326,33 @@ public class ReleasedWorkspaceTests
     }
 
     [Fact]
+    public async Task Opening_a_pair_outside_the_account_asks_once_and_opens_it_after_save()
+    {
+        var host = TestHost.CreateHost();
+        using var shell = new Massdex.SyncShark.Desktop.ViewModels.ShellViewModel(host, new SynchronousDispatcher(), dialogs, new RecordingExternalActions(), host.Commands);
+        await shell.LoadAsync();
+        var personal = host.Commands.Pairs.First(p => p.Definition.ConnectionId != TestHost.WorkAccountId);
+        var work = host.Commands.Pairs.First(p => p.Definition.ConnectionId == TestHost.WorkAccountId);
+        shell.SelectedAccountId = personal.Definition.ConnectionId;
+        shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.PairsPage);
+        shell.PairsPage.SelectPair(personal.Definition.Id);
+        shell.PairsPage.Draft = "FileName:pending.txt";
+
+        var asked = dialogs.DraftQuestions;
+        await shell.ShowItemHistory(work.Definition.Id, "", false);
+        Assert.Equal(asked + 1, dialogs.DraftQuestions);
+        Assert.Equal(personal.Definition.ConnectionId, shell.SelectedAccountId);
+        Assert.Equal(personal.Definition.Id, shell.PairsPage.Selected?.Definition.Id);
+
+        dialogs.DraftAnswer = Massdex.SyncShark.Desktop.Services.DraftChoice.Save;
+        await shell.ShowItemHistory(work.Definition.Id, "", false);
+        Assert.Equal(asked + 2, dialogs.DraftQuestions);
+        Assert.Empty(shell.SelectedAccountId);
+        Assert.Equal(work.Definition.Id, shell.PairsPage.Selected?.Definition.Id);
+        Assert.Contains(host.Commands.Pairs.Single(p => p.Definition.Id == personal.Definition.Id).Definition.Rules.Ignores, rule => rule.Value == "pending.txt");
+    }
+
+    [Fact]
     public async Task Add_retains_its_exact_connection_across_cancel_and_disconnect()
     {
         var host = new ReleasedCommandHost(new[] {pair}); var owner = new ConnectionsViewModel(host, new RecordingExternalActions());
@@ -340,7 +367,7 @@ public class ReleasedWorkspaceTests
     public async Task Sync_all_with_every_pair_paused_explains_why_nothing_ran()
     {
         var host = new ReleasedCommandHost([pair with { Definition = pair.Definition with { Rules = pair.Definition.Rules with { Paused = true } } }]);
-        Assert.Equal("No pairs are syncing",await SyncAllCoordinator.RepairSyncingPairs(host)); Assert.Equal(0,host.Sends);
+        Assert.Equal("No pairs are syncing",await SyncAllCoordinator.RepairSyncingPairs(host,host.Pairs)); Assert.Equal(0,host.Sends);
     }
 
     [Fact]
@@ -349,6 +376,6 @@ public class ReleasedWorkspaceTests
         var second = TestHost.Pair("p2","Two","C:/sample2","/two","account"); var off = TestHost.Pair("p3","Three","C:/sample3","/three","account");
         var refusing = pair with { Definition = pair.Definition with { LastError = "Refused" } };
         var host = new ReleasedCommandHost(new[]{refusing,second,off}); await host.Call("pair.setPaused",new SetPaused(true,off.Definition.Id));
-        var before=host.Sends; var result=await SyncAllCoordinator.RepairSyncingPairs(host); Assert.Equal(before+2,host.Sends); Assert.Contains(pair.Definition.Name,result); Assert.Contains(second.Definition.Name,result); Assert.DoesNotContain(off.Definition.Name,result);
+        var before=host.Sends; var result=await SyncAllCoordinator.RepairSyncingPairs(host,host.Pairs); Assert.Equal(before+2,host.Sends); Assert.Contains(pair.Definition.Name,result); Assert.Contains(second.Definition.Name,result); Assert.DoesNotContain(off.Definition.Name,result);
     }
 }

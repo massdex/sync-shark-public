@@ -48,7 +48,9 @@ public sealed class TestHostProxy : IHostClient
             target=target with {After=next};
         }
     }
-    public Task<ApiResult> ListLogsAsync(RunList request,CancellationToken ct) => Inner.ListLogsAsync(request,ct);
+    /// <summary>Optional log-listing hook.</summary>
+    public Func<RunList,CancellationToken,Task<ApiResult>>? ListLogsHook { get; set; }
+    public Task<ApiResult> ListLogsAsync(RunList request,CancellationToken ct) => ListLogsHook?.Invoke(request,ct) ?? Inner.ListLogsAsync(request,ct);
 
 
 

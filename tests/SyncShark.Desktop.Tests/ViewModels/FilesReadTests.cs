@@ -47,6 +47,13 @@ public sealed class FilesReadTests
         await vm.SubmitSearch.ExecuteAsync();await open.Page(Source.Frame(new("Late",false),new("Stale",false)));Assert.Empty(vm.Rows);Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Format("FilesPartialSearch","fixture"),vm.ErrorMessage);Assert.IsType<ItemSearch>(source.Reads.Last().Input);
         vm.SetVisible(false);
     }
+    [Fact] public void A_listed_row_whose_name_is_not_one_folder_level_is_not_shown(){
+        var source=new Source{Children=[new("Kept",false),new("Other/Nested",false)]};var actions=new RecordingExternalActions();
+        var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
+        vm.Scope("account");vm.SetVisible(true);
+        Assert.Equal("Kept",Assert.Single(vm.Rows).Name);
+        vm.SetVisible(false);
+    }
     [Theory, InlineData(ApiResult.Failed,1), InlineData(ApiResult.Stale,2)]
     public void A_failed_change_read_keeps_the_rows_and_only_a_reset_lists_again(string status,int listings){
         var source=new Source{Children=[new("Kept",false)],ChangesResult=new(status,Reason:"fixture")};var actions=new RecordingExternalActions();

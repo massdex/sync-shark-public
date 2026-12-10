@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Deterministic pre-review checks that reuse the spec-ratchet code.
 
+Requires: Python 3.10+ (standard library only) and git on PATH; any OS and shell.
+
 Read-only: never edits a tracked file. Imports the ratchet's own register,
 content-hash, type-declaration and unit-measurement code, and receives the
 CheckRegistry index from the gate's parser. Registration/witness analysis remains
@@ -88,7 +90,7 @@ def section_lines(repo):
 def check_receipt(repo, base, head):
     """Reuse the ratchet's check_register rule; report only changed register entries."""
     findings = []
-    ledger = reviews.read_ledger(repo, private=True)
+    ledger = reviews.read_ledger(repo)
     sink = []
     reviews.check_register(repo, ledger, lex, sink)
     if not sink:
@@ -149,7 +151,7 @@ def _declaration_line(text, name):
 
 def check_grown(repo, base, head):
     findings = []
-    ledger = reviews.read_ledger(repo, private=True)
+    ledger = reviews.read_ledger(repo)
     verdicts = collections.defaultdict(list)
     for row in ledger['verdicts']:
         verdicts[ratchet.canonical_key(row['key'])].append(row)

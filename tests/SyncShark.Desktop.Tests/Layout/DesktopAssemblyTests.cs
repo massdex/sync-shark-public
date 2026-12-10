@@ -3,7 +3,7 @@ using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
 
 namespace Massdex.SyncShark.Desktop.Tests.Layout;
 
-/// <summary>R16: the Desktop assembly has no dependency on the engine, host or CLI.</summary>
+/// <summary>The Desktop assembly has no dependency on the engine, host or CLI.</summary>
 public sealed class DesktopAssemblyTests
 {
     [Fact]

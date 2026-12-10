@@ -1,13 +1,25 @@
 using System.Globalization;
 using SyncShark.Cli.Shared.Api;
+using SyncShark.Core.Loop;
 
 namespace SyncShark.Host;
 
 public sealed partial class HostApi
 {
-    private IRemoteBrowser Browser(string id) {
+    private (IRemoteReader Reader, IRemoteWriter Writer) BrowseProvider(string id) {
         if(!commands.Connections.Read(commands.ProductRoot).Contains(id,StringComparer.Ordinal)) throw new KeyNotFoundException();
-        return (IRemoteBrowser)host.Provider(id).Reader;
+        return host.Provider(id);
+    }
+    private IRemoteBrowser Browser(string id) => (IRemoteBrowser)BrowseProvider(id).Reader;
+    private async Task<ApiResult> Create(CreateFolder p,CancellationToken ct) {
+        var path=p.DropboxPath();
+        var result=await PairLoop.CreateFolderAsync(BrowseProvider(p.Account).Writer,path,ct);
+        return result.Outcome switch {
+            Outcome.Done => new(ApiResult.Ok,path),
+            Outcome.Changed => new(ApiResult.Conflict,Reason:Text.Get(TextKey.ClashNameTaken,(TextArg.Path,path))),
+            Outcome.Lost => new(ApiResult.Unknown,Reason:result.Error,Refusal:TextKey.RequestFailed),
+            _ => new(ApiResult.Failed,Reason:result.Error,Refusal:TextKey.RequestFailed)
+        };
     }
     private static string BrowsePath(string path)=>path.Length==0?"":"/"+PathNames.NormalizeInventoryPath(path);
     private Task<ApiResult> Search(ItemSearch p,Func<object?,Task> send,CancellationToken ct) => string.IsNullOrWhiteSpace(p.Query)

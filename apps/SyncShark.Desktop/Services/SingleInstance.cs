@@ -43,7 +43,7 @@ public sealed class SingleInstance : IDisposable
             await PipeFrame.WriteAsync(client,message,attempt.Token);
             reply = await PipeFrame.ReadAsync(client,attempt.Token);
         } catch (OperationCanceledException) { reply = []; } // No acknowledgement: the same refusal as a wrong reply.
-        if (!reply.AsSpan().SequenceEqual(new byte[]{PipeFrame.Result,(byte)'1'})) throw new IOException(DesktopText.Get("InstanceUnavailable"));
+        if (!reply.AsSpan().SequenceEqual(new byte[]{PipeFrame.Result,(byte)'1'})) throw new IOException(ClientText.Get(ClientKey.InstanceUnavailable));
     }
 
     private async Task Listen(NamedPipeServerStream server,Action<ExplorerRequest?> accept)
@@ -66,8 +66,8 @@ public sealed class SingleInstance : IDisposable
             try {
                 var message = await PipeFrame.ReadAsync(server,stop.Token).ConfigureAwait(false);
                 if (message[0] != PipeFrame.Call) throw new InvalidDataException();
-                var payload = Encoding.UTF8.GetString(message,1,message.Length-1);
-                accept(payload == "null" ? null : ExplorerRequest.Deserialize(payload));
+                var request = Encoding.UTF8.GetString(message.AsSpan(sizeof(byte)));
+                accept(request == "null" ? null : ExplorerRequest.Deserialize(request));
                 await PipeFrame.WriteAsync(server,new byte[]{PipeFrame.Result,(byte)'1'},stop.Token).ConfigureAwait(false);
                 // Closing discards unread pipe data. Let the sender close after it reads the acknowledgment.
                 await server.ReadAtLeastAsync(new byte[1],1,throwOnEndOfStream:false,stop.Token).ConfigureAwait(false);

@@ -35,5 +35,8 @@ public static class FolderPicker
 
     /// <summary>A folder's children in display order: folders first, then by name.</summary>
     public static IEnumerable<FolderChild> ListOrder(IEnumerable<FolderChild> rows, IComparer<string> names) =>
-        rows.OrderByDescending(row => row.IsFolder).ThenBy(row => row.Name, names);
+        rows.Order(Comparer<FolderChild>.Create(FoldersFirst)).ThenBy(row => row.Name, names);
+
+    /// <summary>The first key of every folder listing's order: a folder sorts before a file; 0 when both are the same kind.</summary>
+    public static int FoldersFirst(FolderChild a, FolderChild b) => b.IsFolder.CompareTo(a.IsFolder);
 }

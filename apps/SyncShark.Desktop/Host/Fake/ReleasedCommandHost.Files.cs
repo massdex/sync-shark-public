@@ -9,7 +9,7 @@ public sealed partial class ReleasedCommandHost
         _ when path==FakeStrings.Get("SampleDocumentsFolder")=>[new(FakeStrings.Get("SampleNotesFile"),false)],
         _ when path==FakeStrings.Get("SamplePhotosFolder")=>[new(FakeStrings.Get("SampleImageFile"),false)], _=>[]};
     public async Task<ApiResult> StreamAsync<T>(string method,T input,Func<JsonElement,Task> output,CancellationToken ct){
-        ct.ThrowIfCancellationRequested();if(!Present)return new(ApiResult.NotRunning);
+        ct.ThrowIfCancellationRequested();if(state.NotServing() is {} refused)return refused;
         if(input is FolderChanges){await Task.Delay(Timeout.Infinite,ct);}
         FolderChild[] rows;
         if(input is FolderChildren {Account:{} id} folder && accounts.ContainsKey(id))rows=SampleChildren(folder.Path);

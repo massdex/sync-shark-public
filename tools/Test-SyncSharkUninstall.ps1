@@ -6,9 +6,12 @@ if (-not $rootPath.StartsWith([IO.Path]::GetTempPath(),[StringComparison]::Ordin
 $target=Join-Path $rootPath 'app'
 $drop=Join-Path $target 'tools/SyncShark.Uninstall.ps1'
 . $drop
+# Create-new: the sentinels never overwrite a file already in the caller's fixture tree.
+function New-Sentinel([string]$Path,[string]$Text) { $s=[IO.File]::Open($Path,[IO.FileMode]::CreateNew); try { $b=[Text.Encoding]::UTF8.GetBytes($Text); $s.Write($b,0,$b.Length) } finally { $s.Dispose() } }
 $state=Join-Path $rootPath 'state'; [void][IO.Directory]::CreateDirectory($state)
-[IO.File]::WriteAllText((Join-Path $state 'keep.txt'),'user state')
-[IO.File]::WriteAllText((Join-Path $target 'foreign.txt'),'not a package member')
+New-Sentinel (Join-Path $state 'keep.txt') 'user state'
+New-Sentinel (Join-Path $target 'foreign.txt') 'not a package member'
+New-Sentinel (Join-Path $rootPath 'setup.restart') 'not a restart intent'
 $unregistered=[Collections.Generic.List[string]]::new()
 Remove-SyncSharkPackage $rootPath {
     param($version)
@@ -25,4 +28,5 @@ try {
         if ([SetupFileSystem]::Exists((Join-Path $target $entry.FullName))) { throw "Uninstall left archive member: $($entry.FullName)" }
     }
 } finally { $zip.Dispose() }
-if ([IO.File]::ReadAllText((Join-Path $state 'keep.txt')) -cne 'user state' -or [IO.File]::ReadAllText((Join-Path $target 'foreign.txt')) -cne 'not a package member') { throw 'Uninstall damaged unowned files.' }
+if ([IO.File]::ReadAllText((Join-Path $state 'keep.txt')) -cne 'user state' -or [IO.File]::ReadAllText((Join-Path $target 'foreign.txt')) -cne 'not a package member' -or
+    [IO.File]::ReadAllText((Join-Path $rootPath 'setup.restart')) -cne 'not a restart intent') { throw 'Uninstall damaged unowned files.' }

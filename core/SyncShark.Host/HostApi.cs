@@ -20,8 +20,9 @@ public sealed partial class HostApi
         rows = Catalog();
         Bind<PageFrom>("PairList", (p,ct) => Page(Pairs(p,ct),ct));
         BindProgress<FolderChildren>("FolderChildren", Children);
+        Bind<CreateFolder>(nameof(CreateFolder), Create);
         BindReads();
-        Bind<Empty>("HostGet", (_,_) => { var generation = host.Generation; return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, routes.Keys.ToArray(), host.StartupState, host.Refusal,generation))); });
+        Bind<Empty>("HostGet", (_,_) => { var generation = host.Generation; return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, routes.Keys.ToArray(), host.StartupState, host.Refusal,generation,host.AppSettings))); });
         Bind<Empty>("HostStop", (_,_) => { host.StopIntake(); return Task.FromResult(new ApiResult(ApiResult.Ok)); });
         Bind<PairId>("PairGet", async (p,ct) => new(ApiResult.Ok, await Info(await Pair(p.Id,ct),p.DefinitionOnly,ct)));
         Bind<SetPaused>("PairSetPaused", (p,ct) => Mutate(async () => { await host.Pause(p.Id == null ? null : await Pair(p.Id,ct),p.Paused,ct,p.ResumeAt); return new(ApiResult.Ok); },ct));
@@ -33,7 +34,7 @@ public sealed partial class HostApi
         Bind<Pin>("ItemPin", (p,ct) => Mutate(async () => { host.Pin(await Pair(p.Pair,ct),PathNames.NormalizeCommandPath(p.Path),p.Pinned); return new(ApiResult.Ok); },ct));
         Bind<DeleteRefusedVersion>("ItemDeleteRefusedVersion", Delete);
         Bind<ItemRename>("ItemRename", RenameItems);
-        Bind<HostSettings>("HostSetSettings", (p,ct) => Mutate(async () => { await host.SetFixWindowsNames(p.FixWindowsNames,ct); return new(ApiResult.Ok); },ct));
+        Bind<HostSettings>("HostSetSettings", (p,ct) => Mutate(async () => { await host.SetAppSettings(p,ct); return new(ApiResult.Ok); },ct));
         Bind<AccountList>("AccountList",(p,ct) => commands.Accounts(ct,p.Id));
         Bind<Empty>("AccountConnect",(_,ct) => commands.Connect(host,ct));
         Bind<AccountId>("AccountDisconnect",async (p,ct) => await commands.Disconnect(host,p.Id,ct) is {} reason ? new(ApiResult.Partial,p,reason) : new(ApiResult.Ok,p));
@@ -61,7 +62,8 @@ public sealed partial class HostApi
         var act = row.GetProperty("kind").GetString() switch { "act" => true, "watch" or "read" => false, _ => throw new InvalidDataException(key) };
         routes.Add(row.GetProperty("method").GetString()!,async (body,progress,ct) => {
             var input = ApiWire.Input<T>(body); var result = await handler(input,progress,ct);
-            if (act && result.Status is ApiResult.Ok or ApiResult.Partial) host.Changed(); return result;
+            // A preview changes nothing, so it does not make watchers reload.
+            if (act && input is not (ItemRename { Preview: true } or SetExclusion { Preview: true }) && result.Status is ApiResult.Ok or ApiResult.Partial) host.Changed(); return result;
         });
     }
     private static Dictionary<string,JsonElement> Catalog() {

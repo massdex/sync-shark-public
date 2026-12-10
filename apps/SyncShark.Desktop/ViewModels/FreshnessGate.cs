@@ -23,9 +23,37 @@ public sealed class FreshnessGate
         _dispatcher = dispatcher;
     }
 
-    /// <summary>Stream a selected log or Repair span once, keeping only the current page. The caller retains its visible matches.</summary>
+    /// <summary>
+    /// List a pair's logs that can hold lines from <paramref name="since"/> on and read each in turn. A log that ended before the period
+    /// holds nothing to show: only its local day goes to <paramref name="earlier"/>. Returns the failed reply when the listing stopped
+    /// short, including a continuation that does not advance; null when it completed or this generation was replaced.
+    /// </summary>
+    public async Task<ApiResult?> ReadLogsAsync(IHostClient host, long generation, string pair, DateTime since,
+        Func<RunInfo,Task> read, Action<DateTime>? earlier = null, CancellationToken ct = default)
+    {
+        using var scope=CancellationTokenSource.CreateLinkedTokenSource(ct,_scope.Token);
+        string? after=null;
+        do {
+            if(!IsCurrent(generation)) return null;
+            var reply=await host.ListLogsAsync(new(pair,after,since.ToUniversalTime()),scope.Token);
+            if(!IsCurrent(generation)) return null;
+            if(!reply.IsOk() || HostOutcomeText.Data<Page<RunInfo>>(reply) is not {} page) return reply.IsOk() ? new(ApiResult.Malformed) : reply;
+            foreach(var log in page.Items) {
+                if(log.PreviousUtc is {} old) earlier?.Invoke(old.LocalDateTime.Date); else await read(log);
+                if(!IsCurrent(generation)) return null;
+            }
+            if(page.Next!=null && string.CompareOrdinal(page.Next,after)<=0) return new(ApiResult.Malformed);
+            after=page.Next;
+        } while(after!=null);
+        return null;
+    }
+
+    /// <summary>
+    /// Stream a selected log or Repair span once, keeping only the current page. The caller retains its visible matches. When a page
+    /// ends the log, <paramref name="atEnd"/> gets its position and last line number, so live lines continue from there.
+    /// </summary>
     public async Task ReadHistoryAsync(IHostClient host, long generation, RunLines target,
-        Action<ApiResult,IReadOnlyList<RunLine>> publish, CancellationToken ct = default)
+        Action<ApiResult,IReadOnlyList<RunLine>> publish, CancellationToken ct = default, Action<long,long>? atEnd = null)
     {
         using var scope=CancellationTokenSource.CreateLinkedTokenSource(ct,_scope.Token);
         long ordinal=0;
@@ -33,6 +61,7 @@ public sealed class FreshnessGate
             var page=result.IsOk() || result.Status==ApiResult.Malformed ? HostOutcomeText.Data<LinePage>(result) : null;
             var rows=page?.Items.Select(row=>new RunLine(++ordinal,target.Pair,target.Log,row.At,row.Event)).ToArray()??[];
             publish(result.IsOk() && page==null ? new(ApiResult.Malformed) : result,rows);
+            if(result.IsOk() && page is {Next:null}) atEnd?.Invoke(page.Position,ordinal);
         }
         if(!IsCurrent(generation)) return;
         await ApplyAsync(generation,token=>host.ReadLines(target,token,page=>DispatchAsync(generation,

@@ -192,12 +192,16 @@ public static class PathNames
     }
 
     /// <summary>Accept shell path separators without restricting names to Windows transfer names.</summary>
-    public static string NormalizeCommandPath(string value)
+    public static string NormalizeCommandPath(string value) => NormalizeCommandPath(value, allowDriveName: false);
+
+    /// <summary>A stored notice can have a bare drive name, such as A:, that is ambiguous in other commands.</summary>
+    public static string NormalizeCommandPath(string value, bool allowDriveName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
         var path = value.AsSpan().Trim("/\\");
         // check the untrimmed value too: trimming would turn a UNC path (\\server\share) into a relative one
-        if (path.IsEmpty || Path.IsPathFullyQualified(value) || Path.IsPathFullyQualified(path) || (Path.IsPathRooted(path) && Path.GetPathRoot(path).Length == path.Length)) throw new ArgumentException(Text.Get(TextKey.RelativePathRequired), nameof(value));
+        if (path.IsEmpty || Path.IsPathFullyQualified(value) || Path.IsPathFullyQualified(path) ||
+            (!allowDriveName && Path.IsPathRooted(path) && Path.GetPathRoot(path).Length == path.Length)) throw new ArgumentException(Text.Get(TextKey.RelativePathRequired), nameof(value));
         return NormalizeInventoryPath(RelativePaths.JoinSegments(path));
     }
 

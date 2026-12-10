@@ -19,17 +19,15 @@ internal sealed partial class Pair
     private string oneSide = FirstSyncChoice.DefaultOneSide;
     private void ChoiceFields(LinearLayout form, FirstRunPolicy initial, string single, Action<FirstRunPolicy,string> changed)
     {
-        var a = Spinner(form, ui.GetString(Resource.String.when_files_differ), FirstSyncChoice.Differs.Select(v => FirstSyncChoice.DiffersText(v, Device)).ToArray(), FirstSyncChoice.Differs.ToList().IndexOf(initial));
-        var b = Spinner(form, ui.GetString(Resource.String.files_on_one_side), FirstSyncChoice.OneSide.Select(FirstSyncChoice.OneSideText).ToArray(), FirstSyncChoice.OneSide.ToList().IndexOf(single));
-        void Update() { if (a.SelectedItemPosition >= 0 && b.SelectedItemPosition >= 0) changed(FirstSyncChoice.Differs[a.SelectedItemPosition], FirstSyncChoice.OneSide[b.SelectedItemPosition]); }
-        a.ItemSelected += (_,_) => Update(); b.ItemSelected += (_,_) => Update();
-    }
-    private Spinner Spinner(LinearLayout form, string label, string[] values, int selected)
-    {
-        ui.Label(label, form); var spinner = new Spinner(ui) { ContentDescription = label };
-        var adapter = new ArrayAdapter<string>(ui, global::Android.Resource.Layout.SimpleSpinnerItem, values);
-        adapter.SetDropDownViewResource(global::Android.Resource.Layout.SimpleSpinnerDropDownItem);
-        spinner.Adapter = adapter; if (selected >= 0) spinner.SetSelection(selected); form.AddView(spinner); return spinner;
+        var a = new EditorChoice(ui,form, ui.GetString(Resource.String.when_files_differ), FirstSyncChoice.Differs.Select(v => FirstSyncChoice.DiffersText(v, Device)).ToArray(), FirstSyncChoice.Differs.ToList().IndexOf(initial));
+        var b = new EditorChoice(ui,form, ui.GetString(Resource.String.files_on_one_side), FirstSyncChoice.OneSide.Select(FirstSyncChoice.OneSideText).ToArray(), FirstSyncChoice.OneSide.ToList().IndexOf(single));
+        var effect=ui.Label(string.Empty,form);
+        void Update() {
+            if (a.Index<0 || b.Index<0) return;
+            var left=FirstSyncChoice.Differs[a.Index]; var right=FirstSyncChoice.OneSide[b.Index];
+            effect.Text=FirstSyncChoice.Effect(left,right,Device,Bin); changed(left,right);
+        }
+        a.Changed += Update; b.Changed += Update; Update();
     }
     private string Effect(FirstRunPolicy winner, string single) =>
         FirstSyncChoice.Refusal(winner, single) is {} reason ? throw new WarningException(reason) : FirstSyncChoice.Effect(winner, single, Device, Bin);
@@ -37,29 +35,41 @@ internal sealed partial class Pair
     {
         if (!Alive) return 0;
         var answer = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var builder = new AlertDialog.Builder(ui).SetTitle(title).SetMessage(message).SetPositiveButton(positive, (_,_) => answer.TrySetResult(1)).SetNegativeButton(Resource.String.cancel, (_,_) => answer.TrySetResult(0));
+        var builder = new Google.Android.Material.Dialog.MaterialAlertDialogBuilder(ui).SetTitle(title).SetMessage(message).SetPositiveButton(positive, (_,_) => answer.TrySetResult(1)).SetNegativeButton(Resource.String.cancel, (_,_) => answer.TrySetResult(0));
         if (alternate != null) builder.SetNeutralButton(alternate, (_,_) => answer.TrySetResult(2));
         var dialog = builder.Create(); dialog.DismissEvent += (_,_) => answer.TrySetResult(0); dialog.Show();
         using var cancellation = ui.Token.Register(() => answer.TrySetCanceled()); return await answer.Task;
     }
     private string Roots => string.Join("\n", name, draft.LocalRoot, draft.RemoteRoot, AccountName.Label(accounts,draft.ConnectionId));
     private async Task SaveAndClose() { if (await Save() && Alive) ui.Finish(); }
-    private async Task<bool> Save()
+    internal async Task<bool> Save()
     {
         try { return await PairDraft.Save(Fresh, Moving, () => RootsSave(true), () => RootsSave(false), SaveFolders, SaveName, SaveIgnores); }
         catch (InvalidDataException e) { ui.Message(e.Message); return false; }
     }
     private async Task<bool> RootsSave(bool create)
     {
-        var title = create ? ClientText.Get("CreatePair") : ClientText.Get("ConfirmResetRoots");
-        if (PairDraft.MissingFolder(draft,Device) is {} missing) throw new WarningException(missing);
+        var title = create ? ui.GetString(Resource.String.editor_create_question) : ClientText.Get("ConfirmResetRoots");
+        if (PairDraft.MissingFolder(draft,Device) is {} missing) { ShowError(0,missing); return false; }
         bool Available(string path) { FolderAccess.RequireAvailable(path); return Directory.Exists(path); }
-        if (create && PairDraft.Invalid(draft,name,Available,Device) is {} invalid) throw new WarningException(invalid);
-        var rules = PairDraft.Ignores(ignores, ""); var a = FirstSyncChoice.DiffersValue(differs); var b = oneSide;
-        if (await Confirm(title,string.Join("\n", Roots,FirstSyncChoice.DiffersText(differs,Device),FirstSyncChoice.OneSideText(b),Effect(differs,b)),title) != 1) return false;
+        if (create && PairDraft.Invalid(draft,name,Available,Device) is {} invalid) { ShowError(0,invalid,invalidName:string.IsNullOrWhiteSpace(name)); return false; }
+        IgnoreRule[] rules;
+        try { rules=PairDraft.Ignores(ignores, ""); }
+        catch (InvalidDataException e) { ShowError(1,e.Message,ignore:true); return false; }
+        var a = FirstSyncChoice.DiffersValue(differs); var b = oneSide;
+        if (!create && !PairDraft.AccountEditable(saved,Edited)) { ShowError(0,PairDraft.AccountTip(saved,false)); return false; }
+        if (await Confirm(title,RootSummary(create),create ? ui.GetString(Resource.String.picker_create) : title) != 1) return false;
         var value = create ? await ui.Host.Call("pair.add",new AddPair(name,draft.LocalRoot,draft.RemoteRoot,draft.ConnectionId,a,b,rules)) : await ui.Host.Call("pair.acceptRoots",new AcceptRoots(saved.Id,OptionKeys.FirstSyncValue,a,b,draft.ConnectionId,draft.RemoteRoot));
         saved = draft = ScreenHost.Value<PairDef>(value); name = saved.Name; baseline = ignores = PairDraft.IgnoreText(saved.Rules.Ignores);
         return true;
+    }
+    private string RootSummary(bool create)
+    {
+        var remote = create ? draft.RemoteRoot : string.Format(ui.GetString(Resource.String.editor_move_path),saved.RemoteRoot,draft.RemoteRoot);
+        return string.Format(ui.GetString(Resource.String.editor_root_summary),ui.GetString(Resource.String.pair_name),name,
+            ui.GetString(Resource.String.editor_phone_folder),draft.LocalRoot,ui.GetString(Resource.String.editor_dropbox_folder),remote,
+            ClientText.Get(ClientKey.Account),AccountName.Label(accounts,draft.ConnectionId),ui.GetString(Resource.String.editor_first_sync),
+            FirstSyncChoice.DiffersText(differs,Device),FirstSyncChoice.OneSideText(oneSide),Effect(differs,oneSide));
     }
     private async Task AcceptExisting(bool keep)
     {
@@ -76,7 +86,10 @@ internal sealed partial class Pair
     }
     private async Task<bool> SaveIgnores()
     {
-        var (rules,before,changes) = PairDraft.IgnoreChanges(baseline,ignores);
+        (IgnoreRule[] rules,System.Collections.Generic.List<IgnoreRule> before,PairUpdate.RuleChange[] changes) delta;
+        try { delta=PairDraft.IgnoreChanges(baseline,ignores); }
+        catch (InvalidDataException e) { ShowError(1,e.Message,ignore:true); return false; }
+        var (rules,before,changes) = delta;
         foreach (var change in changes) { await ui.Host.Call("pair.update",new PairUpdate(saved.Id,IgnoreRuleDelta:change)); if (change.Added) before.Add(change.Rule); else before.Remove(change.Rule); baseline = PairDraft.IgnoreText(before); }
         baseline = ignores = PairDraft.IgnoreText(rules); return true;
     }

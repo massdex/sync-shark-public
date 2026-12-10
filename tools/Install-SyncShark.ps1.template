@@ -33,7 +33,7 @@ if (-not $installed -or (Get-SyncSharkTreeIdentity $installed) -cne (Get-SyncSha
     if ([Diagnostics.FileVersionInfo]::GetVersionInfo($previousHost).ProductVersion -cne $expectedPreviousVersion -or
         (Get-SyncSharkTreeIdentity $previous) -cne $expectedPreviousTreeIdentity) { throw 'Predecessor differs from the exact release pins.' }
 }
-$setup=Join-Path $PSScriptRoot "SyncShark-Setup-v$version.exe"
+$setup=Join-Path $PSScriptRoot (Get-SyncSharkSetupName $version $contract.architecture)
 $held=[IO.File]::Open($setup,'Open','Read','Read')
 try {
     if ((Get-SyncSharkSha256 $setup) -cne $contract.setupSha256) { throw 'House setup differs from its signed pin (__COMMIT_SHORT__).' }

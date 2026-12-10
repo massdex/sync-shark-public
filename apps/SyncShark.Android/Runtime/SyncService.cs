@@ -9,7 +9,7 @@ using Runner = SyncShark.Host.Host;
 
 namespace SyncShark.Android.Runtime;
 
-/// <summary>Keeps one shared sync runner in the app process while the selected network is available.</summary>
+/// <summary>Keeps the account endpoint available and holds only pair runners on restricted networks.</summary>
 [Service(Name = "io.massdex.syncshark.SyncService", Exported = false)]
 public sealed class SyncService : Service
 {
@@ -27,7 +27,7 @@ public sealed class SyncService : Service
     public static Func<Action, CancellationToken, Task<(Runner Host, HostApi Api)>> CreateHost { private get; set; }
     // The same endpoint is awaited before Android delivers OnCreate and while the runner starts.
     private static TaskCompletionSource<HostApi> endpoint = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    /// <summary>Completes with the running endpoint, or null once the service is stopped by policy.</summary>
+    /// <summary>Completes with the running endpoint, or null once the service is destroyed.</summary>
     public static Task<HostApi> Api => endpoint.Task;
 
     /// <summary>Start from the visible activity, not a receiver triggered by boot or connectivity.</summary>
@@ -68,20 +68,22 @@ public sealed class SyncService : Service
     private static async void Reconcile()
     {
         if (reconciling) {
-            if (lifetime != null && (current != hosting || !NetworkPolicy.CanSync(hosting))) lifetime.Cancel();
+            if (lifetime != null && current != hosting) lifetime.Cancel();
             return;
         }
         reconciling = true;
         try {
             while (true) {
-                var desired = current != null && NetworkPolicy.CanSync(current) ? current : null;
-                if (hosting == desired) {
-                    if (desired == null) endpoint.TrySetResult(null);
-                    return;
+                if (hosting != current) {
+                    if (Api.IsCompleted) endpoint = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    if (hosting != null) await StopHost();
+                    else await StartHost(current);
+                    continue;
                 }
-                if (Api.IsCompleted) endpoint = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                if (hosting != null) await StopHost();
-                else await StartHost(desired);
+                if (current == null) { endpoint.TrySetResult(null); return; }
+                bool held = !NetworkPolicy.CanSync(current);
+                await runner.SetRunnersHeldAsync(held, CancellationToken.None);
+                if (hosting == current && held == !NetworkPolicy.CanSync(current)) return;
             }
         } finally { reconciling = false; }
     }
@@ -95,6 +97,7 @@ public sealed class SyncService : Service
             var session = await Task.Run(() => CreateHost(service.StopSelf, token));
             runner = session.Host;
             token.ThrowIfCancellationRequested();
+            await runner.SetRunnersHeldAsync(!NetworkPolicy.CanSync(service), token);
             await Task.Run(() => runner.StartAsync(token));
             token.ThrowIfCancellationRequested();
             endpoint.SetResult(session.Api);

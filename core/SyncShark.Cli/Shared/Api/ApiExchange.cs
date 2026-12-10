@@ -2,10 +2,20 @@ using System.Text.Json;
 
 namespace SyncShark.Cli.Shared.Api;
 
-/// <summary>One sequential call on an already authenticated connection. Never retries an act.</summary>
+/// <summary>One sequential call on an already authenticated connection, and the typed decode of its reply. Never retries an act.</summary>
 public static class ApiExchange
 {
     internal static readonly JsonSerializerOptions Reply = new(ApiWire.Json) { UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip };
+
+    /// <summary>The reply value as <typeparamref name="T"/>, or default when there is none or it is another type; malformed JSON throws.</summary>
+    public static T? Optional<T>(ApiResult result) =>
+        result.Value is JsonElement json ? json.Deserialize<T>(Reply) : result.Value is T value ? value : default;
+
+    /// <summary>The reply value of a successful result as <typeparamref name="T"/>; throws when it cannot be decoded.</summary>
+    public static T Required<T>(ApiResult result) where T : class =>
+        result.IsOk() && result.Value is JsonElement json && json.Deserialize<T>(Reply) is {} value
+            ? value
+            : throw new InvalidDataException(result.ShownReason() ?? result.Status);
 
     public static async Task<ApiResult> Send<T>(Stream pipe,string method,T input,string? instance,CancellationToken ct,Func<JsonElement,Task>? progress = null) {
         var frame = ApiWire.CallFrame(method,input,instance);

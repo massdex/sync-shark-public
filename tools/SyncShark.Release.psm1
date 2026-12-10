@@ -49,16 +49,6 @@ function Assert-SyncSharkWithin([string]$Root, [string]$Path) {
     }
 }
 
-function Assert-SyncSharkTransactionTree([string]$Root, [string[]]$AllowedReparsePaths) {
-    if (-not (Test-Path -LiteralPath $Root)) { return }
-    Assert-SyncSharkOrdinaryTree $Root -RootOnly
-    $allowed = @($AllowedReparsePaths | ForEach-Object { Get-SyncSharkNormalizedPath $_ })
-    $unexpected = Get-ChildItem -LiteralPath $Root -Force -Recurse |
-        Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -and
-            (Get-SyncSharkNormalizedPath $_.FullName) -notin $allowed } | Select-Object -First 1
-    if ($unexpected) { throw "Transaction tree contains an unexpected reparse point: $($unexpected.FullName)" }
-}
-
 function Get-SyncSharkTreeManifest([string]$Root) {
     if (-not (Test-Path -LiteralPath $Root -PathType Container)) { return @() }
     @(Get-ChildItem -LiteralPath $Root -Force -File -Recurse | Sort-Object FullName | ForEach-Object {
@@ -108,54 +98,6 @@ function Resolve-SyncSharkDataRoot([string]$InstallationRoot, [switch]$AllowMiss
     $root
 }
 
-function Read-SyncSharkJournal([string]$Path, [string]$Operation, [string]$Version,
-    [string]$Commit, [string]$ProductRoot, [string[]]$AllowedSteps) {
-    $temporary = $Path + '.new'
-    if (Test-Path -LiteralPath $temporary) {
-        $temporaryItem = Get-Item -LiteralPath $temporary -Force
-        if ($temporaryItem.PSIsContainer -or
-            ($temporaryItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw 'The interrupted journal write is not an ordinary temporary file.'
-        }
-        # The committed journal remains the sole durable boundary. A surviving
-        # .new file is either partial or an uncommitted complete successor and
-        # can always be discarded before replaying the idempotent pending step.
-        Remove-Item -LiteralPath $temporary -Force
-    }
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
-    try { $journal = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -Depth 20 }
-    catch { throw 'The deployment journal is truncated or corrupt.' }
-    if ($journal.schema -ne 1 -or $journal.operation -cne $Operation -or
-        $journal.version -cne $Version -or $journal.commit -cne $Commit -or
-        (Get-SyncSharkNormalizedPath ([string]$journal.product_root)) -cne
-            (Get-SyncSharkNormalizedPath $ProductRoot)) {
-        throw 'The deployment journal identity or schema does not match this transaction.'
-    }
-    $completed = @($journal.completed)
-    if (@($completed | Where-Object { $_ -notin $AllowedSteps }).Count -ne 0 -or
-        ($journal.pending -and $journal.pending -notin $AllowedSteps) -or
-        ($journal.status -notin @('active', 'complete'))) {
-        throw 'The deployment journal contains an unknown phase or status.'
-    }
-    if ($completed.Count -ne @($completed | Select-Object -Unique).Count) {
-        throw 'The deployment journal repeats a completed phase.'
-    }
-    $highest = -1
-    foreach ($step in $completed) {
-        $index = [Array]::IndexOf($AllowedSteps, [string]$step)
-        if ($index -lt $highest) { throw 'The deployment journal phase order is contradictory.' }
-        $highest = $index
-    }
-    if ($journal.pending) {
-        $pendingIndex = [Array]::IndexOf($AllowedSteps, [string]$journal.pending)
-        if ($pendingIndex -ne ($highest + 1)) { throw 'The pending journal phase contradicts completed history.' }
-    }
-    if ($journal.status -ceq 'complete' -and $highest -ne ($AllowedSteps.Count - 1)) {
-        throw 'A complete journal is missing one or more required phases.'
-    }
-    $journal
-}
-
 # Resolve names from this build in isolation, even if the caller loaded another build.
 function Get-SyncSharkInstallerNames([string]$BuildRoot) {
     # Read the managed build output; the shipped CLI no longer has loose assemblies.
@@ -170,56 +112,17 @@ function Get-SyncSharkInstallerNames([string]$BuildRoot) {
         $type = $assembly.GetType('SyncShark.Cli.Shared.InstallerNames',$true)
         [pscustomobject]@{ InstalledFiles=[string[]]$type::InstalledFiles;
             DesktopExecutable=$type::DesktopExecutable; HostExecutable=$type::HostExecutable;
-            CliExecutable=$type::CliExecutable; ProductFolder=$type::ProductFolder; SetupLockFile=$type::SetupLockFile }
+            CliExecutable=$type::CliExecutable; ProductFolder=$type::ProductFolder; SetupLockFile=$type::SetupLockFile
+            HostAbsentExitCode=$assembly.GetType('SyncShark.Cli.Shared.CliSyntax',$true)::HostAbsentExitCode }
     } finally { $context.Unload() }
 }
 
-function Get-SyncSharkAtomicReplacePolicy {
-    # Setup owns its retry policy: it can run before any product file exists.
-    [pscustomobject]@{ Attempts = 5; InitialDelayMilliseconds = 50 }
-}
+# One name for the setup artifact, shared by the setup builder, the release preparer and the signed launcher.
+function Get-SyncSharkSetupName([string]$Version, [Parameter(Mandatory)][ValidateSet('x64','arm64')][string]$Architecture) { "SyncShark-Setup-v$Version-$Architecture.exe" }
 
-$ERROR_SHARING_VIOLATION = [int]0x80070020 # HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION)
-$E_ACCESSDENIED = [int]0x80070005
-function Write-SyncSharkJournal([string]$Path, [object]$Journal,
-    [string]$CrashAfter = '', [string]$CrashPrefix = 'journal') {
-    $parent = [IO.Path]::GetDirectoryName($Path)
-    if (-not (Test-Path -LiteralPath $parent -PathType Container)) {
-        New-Item -ItemType Directory -Path $parent | Out-Null
-    }
-    $temporary = $Path + '.new'
-    if (Test-Path -LiteralPath $temporary) { throw 'A prior atomic journal write was not reconciled.' }
-    $json = $Journal | ConvertTo-Json -Depth 20
-    $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json)
-    $stream = [IO.FileStream]::new($temporary, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write,
-        [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough)
-    try {
-        $firstLength = [Math]::Max(1, [int][Math]::Floor($bytes.Length / 2))
-        $stream.Write($bytes, 0, $firstLength)
-        $stream.Flush($true)
-        Invoke-SyncSharkCrashPoint "$CrashPrefix-mid-write" $CrashAfter
-        if ($firstLength -lt $bytes.Length) {
-            $stream.Write($bytes, $firstLength, $bytes.Length - $firstLength)
-        }
-        $stream.Flush($true)
-    } finally { $stream.Dispose() }
-    Invoke-SyncSharkCrashPoint "$CrashPrefix-after-temp-write" $CrashAfter
-    # A brief antivirus/indexer hold must not fail the journal: the product's short exponential backoff,
-    # then the original failure is rethrown to the existing notice path (#135).
-    $policy = Get-SyncSharkAtomicReplacePolicy
-    $delay = $policy.InitialDelayMilliseconds
-    for ($attempt = 1; ; $attempt++) {
-        try { [IO.File]::Move($temporary, $Path, $true); break }
-        catch {
-            $failure = $_.Exception
-            while ($null -ne $failure.InnerException) { $failure = $failure.InnerException }
-            $transient = $failure -is [UnauthorizedAccessException] -or
-                ($failure -is [IO.IOException] -and ($failure.HResult -eq $ERROR_SHARING_VIOLATION -or $failure.HResult -eq $E_ACCESSDENIED))
-            if (-not $transient -or $attempt -ge $policy.Attempts) { throw }
-            Start-Sleep -Milliseconds $delay
-            $delay *= 2
-        }
-    }
+# The built Explorer DLL; its file name is the package's CommandDll, owned by ExplorerMenu/contract.json.
+function Get-SyncSharkExplorerDll([string]$Repository, [string]$BuildRoot) {
+    Join-Path $BuildRoot ('desktop-build/native/' + (Get-Content -Raw -LiteralPath (Join-Path $Repository 'ExplorerMenu/contract.json') | ConvertFrom-Json).CommandDll)
 }
 
 function Copy-SyncSharkTreeToStaging([string]$Source, [string]$Destination,
@@ -260,86 +163,11 @@ function Copy-SyncSharkTreeToStaging([string]$Source, [string]$Destination,
     Assert-SyncSharkTreeMatch $Source $Destination
 }
 
-function Assert-SyncSharkRuntimeSystemReadAccess([string]$Root) {
-    Assert-SyncSharkOrdinaryTree $Root
-    if (-not (Test-Path -LiteralPath (Join-Path $Root 'SyncShark.exe') -PathType Leaf)) {
-        throw 'Windows icon access applies only to a verified app runtime, never product state.'
-    }
-    $required = [int][Security.AccessControl.FileSystemRights]::ReadAndExecute
-    foreach ($item in @((Get-Item -LiteralPath $Root)) + @(Get-ChildItem -LiteralPath $Root -Recurse -Force)) {
-        $allowed = 0
-        foreach ($rule in (Get-Acl -LiteralPath $item.FullName).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-            if ($rule.IdentityReference.Value -cne 'S-1-5-18') { continue }
-            if ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
-            $rights = [int]$rule.FileSystemRights
-            if ($rule.AccessControlType -eq 'Deny' -and ($rights -band $required)) {
-                throw 'An existing SYSTEM deny prevents Windows from reading the runtime icon.'
-            }
-            if ($rule.AccessControlType -eq 'Allow') { $allowed = $allowed -bor $rights }
-        }
-        if (($allowed -band $required) -ne $required) { throw 'Windows SYSTEM cannot read the installed runtime resources.' }
-    }
-}
-
-function Set-SyncSharkRuntimeSystemReadAccess([string]$Root) {
-    Assert-SyncSharkOrdinaryTree $Root
-    if (-not (Test-Path -LiteralPath (Join-Path $Root 'SyncShark.exe') -PathType Leaf)) {
-        throw 'Windows icon access applies only to a verified app runtime, never product state.'
-    }
-    # A same-volume move preserves private staging ACLs. Windows consent runs
-    # outside the user's token and must read the *published public binaries*.
-    # Add read/execute for SYSTEM only. Do not reset ACLs, grant other users or
-    # give SYSTEM new write rights; state/recovery/credential directories stay private.
-    $system = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
-    $directory = [IO.DirectoryInfo]::new($Root)
-    $security = [IO.FileSystemAclExtensions]::GetAccessControl($directory,
-        [Security.AccessControl.AccessControlSections]::Access)
-    $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($system,
-        [Security.AccessControl.FileSystemRights]::ReadAndExecute,
-        [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',
-        [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow))
-    [IO.FileSystemAclExtensions]::SetAccessControl($directory, $security)
-    Assert-SyncSharkRuntimeSystemReadAccess $Root
-}
-
 function Invoke-SyncSharkCrashPoint([string]$Name, [string]$CrashAfter) {
     if ($CrashAfter -ceq $Name) {
         [Diagnostics.Process]::GetCurrentProcess().Kill()
         [Threading.Thread]::Sleep([Threading.Timeout]::Infinite)
     }
-}
-
-function Invoke-SyncSharkJournalStep([object]$Journal, [string]$JournalPath, [string]$Step,
-    [string]$CrashAfter, [scriptblock]$Effect, [scriptblock]$Verify) {
-    if (@($Journal.completed) -contains $Step) {
-        # A later phase is allowed to consume or replace an earlier phase's
-        # intermediate artifact. Re-verify only the latest durable boundary;
-        # when a later phase is pending, that phase's idempotent effect and
-        # verifier perform reconciliation. A complete transaction reaches its
-        # aggregate final verifier through the last completed step.
-        $stepIndex = [Array]::IndexOf([string[]]$Journal.allowed_steps, $Step)
-        $highestCompleted = -1
-        foreach ($completedStep in @($Journal.completed)) {
-            $completedIndex = [Array]::IndexOf([string[]]$Journal.allowed_steps, [string]$completedStep)
-            if ($completedIndex -gt $highestCompleted) { $highestCompleted = $completedIndex }
-        }
-        if (-not $Journal.pending -and $stepIndex -eq $highestCompleted) { & $Verify }
-        return
-    }
-    if ($Journal.pending -and $Journal.pending -cne $Step) {
-        throw "Another deployment phase is pending: $($Journal.pending)"
-    }
-    $Journal.pending = $Step
-    Write-SyncSharkJournal $JournalPath $Journal $CrashAfter "$Step-pending-journal"
-    Invoke-SyncSharkCrashPoint "$Step-after-pending" $CrashAfter
-    & $Effect
-    Invoke-SyncSharkCrashPoint "$Step-after-effect" $CrashAfter
-    & $Verify
-    $Journal.completed = @($Journal.completed) + $Step
-    $Journal.pending = $null
-    if ($Step -ceq $Journal.allowed_steps[-1]) { $Journal.status = 'complete' }
-    Write-SyncSharkJournal $JournalPath $Journal $CrashAfter "$Step-complete-journal"
-    Invoke-SyncSharkCrashPoint "$Step-after-journal" $CrashAfter
 }
 
 # The application holds the state lock ReadWrite/ShareNone while it
@@ -375,17 +203,6 @@ function Get-SyncSharkLiveMaintenanceLease([string]$ProductRoot) {
         throw 'The held maintenance lease is bound to a different application state lock.'
     }
     $lease
-}
-
-function Open-SyncSharkInstanceExclusion([string]$ProductRoot) {
-    # Reuse ONLY the exact live maintenance lease for this same resolved product
-    # root. Otherwise take the current independent exclusive lock. A reused lease
-    # stays owned by its wrapper scope and is never disposed here.
-    $resolved = Resolve-SyncSharkMaintenanceLeaseRoot $ProductRoot
-    $lease = Get-SyncSharkLiveMaintenanceLease $ProductRoot
-    if ($null -ne $lease) { return [pscustomobject]@{ Stream = $lease.Stream; Owned = $false } }
-    [pscustomobject]@{ Owned = $true; Stream = [IO.File]::Open((Join-Path $resolved 'state\instance.lock'),
-        [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
 }
 
 function Enter-SyncSharkMaintenanceMutex([string]$ProductRoot) {
@@ -585,11 +402,10 @@ namespace SyncShark.Release {
     static byte[] ReadAuthenticode(string path) {
       var extension = Path.GetExtension(path);
       if (string.Equals(extension, ".msix", StringComparison.OrdinalIgnoreCase)) {
-        if (new FileInfo(path).Length > 4 * 1024 * 1024) throw new InvalidDataException();
         using var file=File.OpenRead(path); using var archive=new ZipArchive(file,ZipArchiveMode.Read);
         ZipArchiveEntry signature=null;
         foreach(var entry in archive.Entries) if (string.Equals(entry.FullName,"AppxSignature.p7x",StringComparison.OrdinalIgnoreCase)) {
-          if(signature!=null || entry.FullName!="AppxSignature.p7x" || entry.Length<5 || entry.Length>1024*1024) throw new InvalidDataException();
+          if(signature!=null || entry.FullName!="AppxSignature.p7x" || entry.Length<5) throw new InvalidDataException();
           signature=entry;
         }
         if(signature==null) throw new InvalidDataException();
@@ -765,12 +581,12 @@ function Assert-SyncSharkExactPackage([string]$Root, [string]$ManifestPath, [str
 }
 
 Export-ModuleMember -Function Get-SyncSharkSha256, Get-SyncSharkNormalizedPath,
-    Get-SyncSharkSignerIdentity, Get-SyncSharkInstallerNames,
-    Assert-SyncSharkWithin, Assert-SyncSharkOrdinaryTree, Assert-SyncSharkTransactionTree, Get-SyncSharkTreeManifest,
+    Get-SyncSharkSignerIdentity, Get-SyncSharkInstallerNames, Get-SyncSharkSetupName, Get-SyncSharkExplorerDll,
+    Assert-SyncSharkWithin, Assert-SyncSharkOrdinaryTree, Get-SyncSharkTreeManifest,
     Assert-SyncSharkTreeMatch, Get-SyncSharkTreeIdentity, Get-SyncSharkJunctionTarget,
-    Resolve-SyncSharkProductRoot, Read-SyncSharkJournal, Write-SyncSharkJournal,
-    Get-SyncSharkAtomicReplacePolicy, Copy-SyncSharkTreeToStaging,
-    Invoke-SyncSharkCrashPoint, Invoke-SyncSharkJournalStep, Get-SyncSharkSignatureObservation,
+    Resolve-SyncSharkProductRoot,
+    Copy-SyncSharkTreeToStaging,
+    Invoke-SyncSharkCrashPoint, Get-SyncSharkSignatureObservation,
     Assert-SyncSharkSignatureObservation, Get-SyncSharkSignedMemberHashes, Assert-SyncSharkExactPackage,
     Resolve-SyncSharkDataRoot, Invoke-SyncSharkAppRegistration,
     Invoke-SyncSharkWithInstanceMaintenanceLease, Enter-SyncSharkMaintenanceMutex

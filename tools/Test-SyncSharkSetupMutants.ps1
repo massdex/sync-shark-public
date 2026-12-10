@@ -12,13 +12,13 @@ $mutants = @(
     @('changed-member', 'setup.ps1', 'if ($file.Hash() -ceq $member.Hash) {', 'if ($true) {', 'Upgrade deleted a changed predecessor member.'),
     @('publication-proof', 'setup.ps1', '$published = Open-SetupTree $destination $expected', '$published = $null', 'Changed payload was published.'),
     @('invoker', 'setup.manifest', 'asInvoker', 'requireAdministrator', 'Setup elevation contract changed.'),
-    @('process-policy', 'SyncSharkSetup.cs', '-ExecutionPolicy Bypass', '-ExecutionPolicy RemoteSigned', 'Setup lost process-scoped policy.'),
+    @('process-policy', 'SyncSharkSetup.cs', 'ExecutionPolicySwitch, "Bypass"', 'ExecutionPolicySwitch, "RemoteSigned"', 'Setup lost process-scoped policy.'),
     @('ancestor-hold', 'SetupFileSystem.cs', 'uint access = ReadAttributes | GenericRead;', 'uint access = ReadAttributes | GenericRead; if (isDirectory && !mutable && !junction) access = ReadAttributes;', 'Held ancestry allowed a directory replacement.'),
     @('rename-termination', 'SetupFileSystem.cs', '            Marshal.WriteInt16(buffer, nameOffset + name.Length, 0);', '', 'Native rename did not publish the exact target name.'),
     @('rename-parent-sharing', 'SetupFileSystem.cs', 'uint share = isDirectory && !junction ? 3U : 1U;', 'uint share = 1U;', 'Held-parent cross-directory rename failed with 0x80070020.'),
     @('post-rename-conversion', 'SetupFileSystem.cs', '            Verify();', '', 'Post-rename conversion was not refused.'),
     @('held-directory-conversion', 'SetupFileSystem.cs', 'public void Verify() { Information(); }', 'public void Verify() { }', 'Held empty directory conversion was not refused.'),
-    @('no-follow', 'SetupFileSystem.cs', '((result.Attributes & 0x400) != 0) != junction ||', '', 'Payload inventory followed a junction.'),
+    @('no-follow', 'SetupFileSystem.cs', '((result.Attributes & ReparsePointAttribute) != 0) != junction ||', '', 'Payload inventory followed a junction.'),
     @('hardlink', 'SetupFileSystem.cs', '(!isDirectory && result.Links != 1) ||', '', 'A hardlinked setup claim was accepted.'),
     @('exclusive-claim', 'SetupFileSystem.cs', 'claim ? 0U : share', 'claim ? 7U : share', 'Concurrent setup claim was accepted.')
 )

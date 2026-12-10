@@ -6,8 +6,6 @@ namespace Massdex.SyncShark.Desktop.Services;
 /// <summary>Maps the host's v1 state and reachability to the one tray state (design R5).</summary>
 public static class TrayStateMapper
 {
-    internal static bool EveryPairPaused(StatusRead status) => status.Pairs.Count != 0 && status.Pairs.All(p => p.Definition.Rules.Paused);
-
     /// <summary>Derives status for all pairs, or just the pairs displayed in the supplied scope.</summary>
     public static TrayState Map(StatusRead status, bool starting, IReadOnlyList<PairInfo>? scope = null)
     {

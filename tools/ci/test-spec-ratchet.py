@@ -1,4 +1,7 @@
-"""Small isolated regression tests; python -I tools/ci/test-spec-ratchet.py."""
+"""Small isolated regression tests; python -I tools/ci/test-spec-ratchet.py.
+
+Requires: Python 3.10+ (standard library only; its sqlite3 must include the JSON functions) and git on PATH; any OS and shell.
+"""
 import contextlib
 import importlib.util
 import io
@@ -82,7 +85,7 @@ class RatchetChecks(unittest.TestCase):
                                                           Path('src/SyncShark.Engine/Storage/StateSchema.cs')))
 
     def test_listed_protocol_fact_is_bound_to_its_declaration(self):
-        # A fact names its file, owner type chain, member, attribute argument or method local, and exact tokens (B3).
+        # A fact names its file, owner type chain, member, attribute argument or method local, and exact tokens.
         journal = Path('src/SyncShark.Engine/Local/JournalDevice.cs')
         source = 'class JournalDevice { private const int JournalStateBytes = 56; }'
         self.assertEqual(0, ratchet.tunable_count(source, journal))
@@ -117,7 +120,7 @@ class RatchetChecks(unittest.TestCase):
         side = Path('src/SyncShark.Engine/Local/LocalSide.cs')
         digest = ('class LocalSide { internal static async Task<string> Digest(Stream input,Stream? output,CancellationToken ct)'
                   ' { const int readBufferBytes=128*1024; Use(readBufferBytes); } }')
-        # R123: a method local counts unless independently approved by an exact-site receipt.
+        # A method local counts unless independently approved by an exact-site receipt.
         nested = digest.replace('const int readBufferBytes=128*1024; Use(readBufferBytes);',
                                 'static (int Bytes, bool Allowed) RecoveryCap() { const int readBufferBytes = 128*1024; '
                                 'return (readBufferBytes, true); } Use(RecoveryCap());')
@@ -128,25 +131,25 @@ class RatchetChecks(unittest.TestCase):
                             for (path, name), (value, source) in ratchet.PROTOCOL_FACTS.items()))
 
     def test_numbers_count_without_inferred_roles(self):
-        # R124/R127: no index, bracket, accumulator-seed or one-holder role is inferred; a real mutex needs a receipt.
+        # No index, bracket, accumulator-seed or one-holder role is inferred; a real mutex needs a receipt.
         native = 'InitializeProcThread' 'AttributeList'  # the guard refuses the whole 33-character name in source
         probe = 'static extern bool ' + native + '(nint list, int count, int flags, ref nint size); '
         for source, count in (('_ = new SemaphoreSlim(1);', 1), ('_ = new SemaphoreSlim(1, 1);', 1),
-                              # R122: +/- adjacency proves nothing, so a terminator and a policy's extra slot both count.
+                              # +/- adjacency proves nothing, so a terminator and a policy's extra slot both count.
                               ('var bufferBytes = length + 1;', 1), ('var batchSize = available + 1; return batchSize;', 1),
                               ('items.Take(available - 1);', 1),
-                              # B2 round 4: a call's spelling or a slice bound proves no role here, so these count, a
+                              # A call's spelling or a slice bound proves no role here, so these count, a
                               # typed reader included (no receiver type in this checker), and so do same-spelled policies.
                               ('items.Skip(1);', 1), ('var size = header.AsSpan(1);', 1), ('var payload = message[1..];', 1),
                               ('var bufferBytes = buffer.AsMemory(0, chunk);', 1), ('var size = reader.GetInt64(1);', 1),
                               ('SqliteDataReader row = cmd.ExecuteReader(); var size = row.GetInt64(0);', 1),
                               ('var batchSize = policy.GetInt64(1);', 1), ('var size = rows.Skip(1);', 2),
                               ('var entries = Read(path.Length == 0 ? a : b);', 1),
-                              # R123: a comparison proves no role, arithmetic beside it included.
+                              # A comparison proves no role, arithmetic beside it included.
                               ('var batchSize = available - 1 >= requested ? requested : unavailable;', 1),
                               ('items.Take(available - 1 >= requested ? requested : unavailable);', 1),
                               ('items.Take(count - 1);', 1),
-                              # R124 (Sol r6 R6-3): the whole-index and zero-seed allowances are deleted, so an index, a
+                              # The whole-index and zero-seed allowances are deleted, so an index, a
                               # bracketed allocation size and an accumulator seed that is a real fallback all count.
                               ('var chunkBytes = buffer[0];', 1),
                               ('var batchSize = (new Dictionary<int,string>[1]).Length;', 1),
@@ -170,14 +173,14 @@ class RatchetChecks(unittest.TestCase):
         for source, count in (('void Read(out int bytesReturned) { bytesReturned = 0; }', 1),  # an out result's zero
                               ('void A() { long copyBytes = 0; } void B() { copyBytes += a; }', 1),
                               (probe + 'void Launch() { nint size = 0; ' + native + '(0, 1, 0, ref size); }', 1),
-                              # Sol r7 R7-6: a project type spelled SemaphoreSlim whose argument is a batch count.
+                              # A project type spelled SemaphoreSlim whose argument is a batch count.
                               ('class SemaphoreSlim { public SemaphoreSlim(int batch) { } } '
                                'void Run() { var limiter = new SemaphoreSlim(1); }', 1)):
             with self.subTest(source=source):
                 self.assertEqual(count, ratchet.tunable_count('class Example { ' + source + ' }', Path('Example.cs')))
 
     def test_reviewed_finding_receipt_is_bound_to_its_exact_site(self):
-        # R124: a FALSE-POSITIVE receipt keyed [path, category, owner, Member.key()] with the site hash, its occurrence
+        # A FALSE-POSITIVE receipt keyed [path, category, owner, Member.key()] with the site hash, its occurrence
         # among the same text in that member and the hash of the whole enclosing member clears exactly one site, in the
         # scan and in the trusted findings; a copy, any edit to that member, a renamed member or a blank reason counts.
         line = 'Console.WriteLine("Please retry this operation.");'
@@ -206,7 +209,7 @@ class RatchetChecks(unittest.TestCase):
         self.put(body(line))
         self.receipt(' ')
         self.assertEqual((1, 1), (scanned(), self.trusted_strings()))
-        # Sol r6 R6-1: the literal's statement is unchanged and only its use changes.
+        # The literal's statement is unchanged and only its use changes.
         declared, shown = 'var note = "Please retry this operation.";', 'Console.WriteLine(note);'
         self.put(body(declared, shown))
         self.receipt('Reviewed text.')
@@ -215,7 +218,7 @@ class RatchetChecks(unittest.TestCase):
         self.assertEqual((1, 1), (scanned(), self.trusted_strings()))
 
     def test_numeric_receipt_is_bound_to_its_exact_site(self):
-        # R138 (Sol r10 R10-2): the counted readBufferBytes assignment of LocalSide.Digest. A magic-tunables receipt
+        # The counted readBufferBytes assignment of LocalSide.Digest. A magic-tunables receipt
         # clears exactly that one site in the scan and in the trusted findings; the same assignment in another member
         # still counts, and a different use in Digest, its declaration unchanged, counts again.
         digest = ('    internal static async Task<string> Digest(Stream input, CancellationToken ct)'
@@ -279,7 +282,7 @@ class RatchetChecks(unittest.TestCase):
                     'size': 1, 'members': [], 'verdict': 'FALSE-POSITIVE', 'family': 'openai', 'reason': reason})
 
     def bound(self, *rows):
-        """The ledger with every user-strings receipt and sink row bound to the rows' sink set (R127, R7-2)."""
+        """The ledger with every user-strings receipt and sink row bound to the rows' sink set."""
         current = ratchet.sink_set(self.root, rows)
         self.ledger(*(dict(row, sinks=current) if row['key'][1] in ('user-strings', ratchet.reviews.SINK) else row
                       for row in rows))
@@ -311,12 +314,12 @@ class RatchetChecks(unittest.TestCase):
                 'verdict': 'FALSE-POSITIVE', 'family': 'anthropic+openai', 'reason': reason.format(parameter)}
 
     def test_sql_sink_receipt_is_bound_to_the_whole_helper(self):
-        # R124/R127: an argument the literals owner reports as bound to a method parameter, [path, identifier offset,
+        # An argument the literals owner reports as bound to a method parameter, [path, identifier offset,
         # documentation ID, parameter], is SQL only through a sink receipt naming that symbol and bound to that
         # method's whole member hash with the reason 'parameter <p> is used only as SQL text'.
         relative = self.storage_example()
         helper = '    static void Run(SqliteCommand cmd, string text)\n    {\n        cmd.CommandText = text;\n    }\n'
-        # Sol r6 R6-2: one parameter that is display text or SQL by mode.
+        # One parameter that is display text or SQL by mode.
         dual = ('    static void Run(SqliteCommand cmd, string text)\n    {\n'
                 '        if (inspect) present(text); else cmd.CommandText = text;\n    }\n')
         call = '    void M(SqliteCommand cmd) => Run(cmd, "Please inspect the saved item.");\n'
@@ -349,13 +352,13 @@ class RatchetChecks(unittest.TestCase):
         self.bound(reviewed)
         self.put(dual + call)  # the helper body changed to the dual-use form: the sink is void
         self.assertEqual(1, self.trusted_strings(reported()))
-        self.put(helper + call.replace('M(', 'N('))  # R134 (B2): the sink binds its whole file, a caller there included
+        self.put(helper + call.replace('M(', 'N('))  # The sink binds its whole file, a caller there included
         self.assertEqual(1, self.trusted_strings(reported()))
-        self.put(helper.replace('    {', '#if DEBUG\n    {\n#endif', 1) + call)  # R7-4: a directive in the sink
+        self.put(helper.replace('    {', '#if DEBUG\n    {\n#endif', 1) + call)  # A directive in the sink
         self.assertEqual(1, self.trusted_strings(reported()))
 
     def test_same_line_overload_does_not_share_the_reviewed_sink(self):
-        # Sol r7 R7-3: an unreviewed overload declared after the reviewed method's closing brace, on the same line, is
+        # An unreviewed overload declared after the reviewed method's closing brace, on the same line, is
         # another symbol at another offset; neither its symbol nor its identifier offset matches the reviewed row.
         relative = self.storage_example()
         reviewed_text = '    static void Run(SqliteCommand cmd, string text) { cmd.CommandText = text; }'
@@ -373,7 +376,7 @@ class RatchetChecks(unittest.TestCase):
         self.assertEqual(0, self.trusted_strings([relative, source.index('Run('), symbol, 'text']))
 
     def test_any_sink_edit_voids_every_sink_and_string_receipt(self):
-        # R127 (Sol r7 R7-2): Write delegates to Create; Create's body changes while Write, the direct Create call and
+        # Write delegates to Create; Create's body changes while Write, the direct Create call and
         # the receipted fragment stay unchanged. The sink set changes, so all of them count again.
         relative = self.storage_example()
         create = '    static void Create(SqliteCommand cmd, string sql) { cmd.CommandText = sql; }\n'
@@ -400,7 +403,7 @@ class RatchetChecks(unittest.TestCase):
             return [relative, self.source.read_text(encoding='utf-8').index('Write('), written[0], 'sql']
         self.assertEqual(1, self.trusted_strings())  # N's fragment is cleared by its receipt; M's reports no sink here
         self.assertEqual(0, self.trusted_strings(at_write()))  # and M's literal through the Write sink
-        # R138 (Sol r10 R10-1): only the downstream Create row becomes ineligible, its source and the upstream Write row
+        # Only the downstream Create row becomes ineligible, its source and the upstream Write row
         # unchanged: a reason that does not assert SQL-only use (the set digest is unchanged), or a valid but stale
         # sink-set digest. The whole set is rejected, so the fragment and the literal through Write both count.
         for ineligible in (dict(sinks[0], reason='Reviewed helper.'),
@@ -420,7 +423,7 @@ class RatchetChecks(unittest.TestCase):
         self.assertEqual((2, 2), (self.trusted_strings(), self.trusted_strings(at_write())))
 
     def test_overload_added_to_a_sink_file_voids_every_sink_and_string_receipt(self):
-        # R134 (Sol r8 B2), R135 (Sol r9 R9-3): the reviewed Create takes object; a more specific string overload is
+        # The reviewed Create takes object; a more specific string overload is
         # added to the sink's file. The callers and both reviewed bodies are unchanged, but both existing string calls
         # (Write's and N's) now bind the new overload, so the sink set changes and the receipted fragment and the
         # literal through Write count again.
@@ -454,7 +457,7 @@ class RatchetChecks(unittest.TestCase):
         self.assertEqual((2, 2), (self.trusted_strings(), self.trusted_strings(at_write())))
 
     def test_const_receipt_is_private_and_bound_to_the_whole_file(self):
-        # R127 (Sol r7 R7-1): a declaration-only receipt is allowed only for a private const and binds the whole
+        # A declaration-only receipt is allowed only for a private const and binds the whole
         # declaring file, so a new consumer in another member counts while the declaration is unchanged; a non-private
         # const, a field, a partial type and a file with a directive hold no receipt.
         const = '    private const string Note = "Please retry this operation.";\n'
@@ -466,7 +469,7 @@ class RatchetChecks(unittest.TestCase):
         self.put(const + use)
         self.receipt('Reviewed text.')
         self.assertEqual((0, 0), (scanned(), self.trusted_strings()))
-        self.put(const + use + '    void Show() { Console.WriteLine(Note); }\n')  # Sol's new consumer
+        self.put(const + use + '    void Show() { Console.WriteLine(Note); }\n')  # a new consumer
         self.assertEqual((1, 1), (scanned(), self.trusted_strings()))
         for members in (const.replace('private', 'internal') + use, const.replace('const', 'static readonly') + use,
                         const + use + '#if DEBUG\n    void Show() { }\n#endif\n'):
@@ -477,7 +480,7 @@ class RatchetChecks(unittest.TestCase):
         self.assertEqual([], self.identities())
 
     def test_const_receipt_binds_every_file_that_names_the_const(self):
-        # R134 (Sol r8 B1): a test reads the private const by name (GetField("Note")) and passes the value on. Adding
+        # A test reads the private const by name (GetField("Note")) and passes the value on. Adding
         # that reader, or editing it after a receipt that binds it, re-counts the const while its own file is unchanged.
         const = '    private const string Note = "Please retry this operation.";\n'
         use = '    void Run() { Execute(Note); }\n'
@@ -504,7 +507,7 @@ class RatchetChecks(unittest.TestCase):
         self.assertEqual((1, 1), (scanned(), self.trusted_strings()))
 
     def test_member_with_a_directive_holds_no_receipt(self):
-        # R127 (Sol r7 R7-4): flipping #if false to #if true swaps the use without changing the member's hash, so a
+        # Flipping #if false to #if true swaps the use without changing the member's hash, so a
         # member holding any directive has no receipt identity and its literal counts.
         guarded = ('    void Run() { var note = "Please retry this operation.";\n#if {}\n        cmd.CommandText = note;\n'
                    '#else\n        present(note);\n#endif\n    }\n')
@@ -529,7 +532,7 @@ class RatchetChecks(unittest.TestCase):
                                             ratchet.const_readers(self.root)))
 
     def test_receipt_identity_is_extended_only_for_literal_and_sink_rows(self):
-        # R124 (Sol r6 R6-4): literal receipts and sinks are unique by their full identity; every other row keeps the
+        # Literal receipts and sinks are unique by their full identity; every other row keeps the
         # base key/hash uniqueness, so a contradictory size verdict with another occurrence or use is a duplicate.
         digest = 'a' * 12 + ('~' + 'b' * 12) * 4 + '~cccc'
         other = 'd' * 12 + ('~' + 'e' * 12) * 4 + '~ffff'
@@ -555,7 +558,7 @@ class RatchetChecks(unittest.TestCase):
                             ([dict(literal, occurrence=-1)], False), ([dict(literal, use='x')], False),
                             ([dict(literal, reason=' ')], False), ([dict(literal, occurrence='0')], False),
                             ([dict(sinkrow, parameter='text')], False),
-                            # R127 (R7-2/R7-3): user-strings receipts and sinks bind the sink set; a sink names a symbol.
+                            # User-strings receipts and sinks bind the sink set; a sink names a symbol.
                             ([tunable], True), ([no_set], False), ([dict(sinkrow, sinks='x')], False),
                             ([no_symbol], False), ([dict(sinkrow, symbol='Run')], False)):
             with self.subTest(rows=rows):
@@ -567,7 +570,7 @@ class RatchetChecks(unittest.TestCase):
                         ratchet.reviews.read_ledger(self.root)
 
     def test_storage_text_counts_unless_the_literals_owner_permits_it(self):
-        # The literals owner's permission is the only way a counted Storage literal leaves the ratchet (B1).
+        # The literals owner's permission is the only way a counted Storage literal leaves the ratchet.
         source = 'class A { string Sql() => "SELECT id FROM item WHERE id=$id"; string Reason() => "Please inspect the saved item."; }'
         spans = []
         masked = ratchet.lex.mask(source, spans)
@@ -1038,6 +1041,36 @@ class RatchetChecks(unittest.TestCase):
         self.register.write_text('# Structure debt\n\n## src/Example.cs\n\nPending split.\n')
         ratchet.reviews.refresh_register(self.root, ['src/Example.cs'], ratchet.lex)
 
+    def test_register_sections_name_files_under_any_source_root(self):
+        text = '# Debt\n\n## core/SyncShark.Core/Example.cs\n\nPending split.\n\n## Tooling review reasons\n\nProse.\n'
+        self.assertEqual(['core/SyncShark.Core/Example.cs'], [s[0] for s in ratchet.reviews.register_sections(text)])
+
+    def test_current_root_split_receipt_survives_export_and_other_headings_supply_none(self):
+        relative = 'Installer/Example.cs'
+        (self.root / 'Installer').mkdir()
+        (self.root / relative).write_text(self.source.read_text(encoding='utf-8'), encoding='utf-8')
+        pending = {'key': [relative, 'long-member', 'Example', 'Run()'], 'verdict': 'SPLIT-PENDING'}
+        ledger = {'verdicts': [pending], 'register_reviews': []}
+        register = self.root / ratchet.reviews.REGISTER
+        register.parent.mkdir(parents=True, exist_ok=True)
+        register.write_text('# Debt\n\n## ' + relative + '\n\nPending split.\n', encoding='utf-8')
+        ratchet.reviews.refresh_register(self.root, [relative], ratchet.lex)
+        receipt = ratchet.reviews.RECEIPT.search(register.read_text(encoding='utf-8'))[0]
+        public = self.root / 'public.md'
+        with contextlib.redirect_stdout(io.StringIO()):
+            ratchet.reviews._main(['spec_reviews.py', '--register', str(register), str(public)])
+        self.assertEqual('# Structure debt register\n\n## ' + relative + '\n' + receipt + '\n',
+                         public.read_text(encoding='utf-8'))
+        register.write_bytes(public.read_bytes())
+        self.assertEqual(0, ratchet.reviews.check_register(self.root, ledger, ratchet.lex, []))
+        # The same receipt under a non-source heading belongs to that heading, not to the section above it.
+        for heading in ('## tests/Example.cs', '## Tooling notes', '##\tTooling notes', '  ## Tooling notes'):
+            with self.subTest(heading=heading):
+                register.write_text('# Debt\n\n## ' + relative + '\n\nPending split.\n\n' + heading + '\n\n'
+                                    + receipt + '\n', encoding='utf-8')
+                self.assertEqual(1, ratchet.reviews.check_register(self.root, ledger, ratchet.lex, []))
+                self.assertNotIn(receipt, ratchet.reviews.public_register(register.read_text(encoding='utf-8')))
+
     def test_register_requires_its_own_section_update_each_time(self):
         self.register_file()
         self.assertEqual(0, self.check()[0])
@@ -1395,7 +1428,7 @@ class TrustedRatchetChecks(unittest.TestCase):
         self.source = self.root / 'src' / 'Example.cs'
         self.source.parent.mkdir()
         self.put('Shipped message one.')
-        for relative in (*ratchet.trust.ENFORCEMENT, 'tests/SyncShark.Engine.Tests/Layout/LiteralsChecks.cs'):
+        for relative in (*ratchet.trust.ENFORCEMENT, ratchet.trust.LITERAL_PRODUCER):
             path = self.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('fixture\n', encoding='utf-8')
@@ -1470,13 +1503,13 @@ class TrustedRatchetChecks(unittest.TestCase):
         self.assertIn('NEW FINDING user-strings | SyncShark.Android:Example.Main |', output)
 
     def test_literal_producer_changes_require_policy_review(self):
-        for name in ('LiteralsChecks.cs', 'LiteralSites.cs'):
-            relative = 'tests/SyncShark.Engine.Tests/Layout/' + name
-            (self.root / relative).write_text('changed fixture\n', encoding='utf-8')
         code, output = self.check()
         self.assertEqual(0, code, output)
-        for name in ('LiteralsChecks.cs', 'LiteralSites.cs'):
-            self.assertIn('POLICY REVIEW changed tests/SyncShark.Engine.Tests/Layout/' + name, output)
+        self.assertNotIn(ratchet.trust.LITERAL_PRODUCER, output)  # the release archive holds the same producer
+        (self.root / ratchet.trust.LITERAL_PRODUCER).write_text('changed fixture\n', encoding='utf-8')
+        code, output = self.check()
+        self.assertEqual(0, code, output)
+        self.assertIn('POLICY REVIEW changed ' + ratchet.trust.LITERAL_PRODUCER, output)
 
     def test_optional_policy_archive_and_review(self):
         for relative in ratchet.trust.OPTIONAL_POLICY:

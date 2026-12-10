@@ -117,12 +117,15 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
     internal static bool FullVolume(Exception e) => e is ErrnoException native ? native.Errno == OsConstants.Enospc :
         e is IOException io && (io.HResult == OsConstants.Enospc || io.InnerException is Win32Exception cause && cause.NativeErrorCode == OsConstants.Enospc);
 
+    internal event Action<PairDef, string>? BeforeDirectoryMove;
+
     public LocalFacts Move(PairDef pair, string from, string to, LocalFacts? expected, bool caseOnly)
     {
         var source = Target(pair, from);
         var destination = Target(pair, to, parents: true);
         Check(pair, from, expected);
         if (expected == null) throw new ChangedUnderneathException(from);
+        if (expected.IsFolder) BeforeDirectoryMove?.Invoke(pair, PathNames.Parent(to));
         // On case-folded mounts the two spellings already name the same inode. A reserved stage hop
         // makes the final operation no-replace too; never rename over an unchecked arrival.
         if (caseOnly && Read(pair, to) == expected)

@@ -731,7 +731,7 @@ try {
             continue
         }
         # The ratchet already reports receipt staleness and grown units; running
-        # our copy as well is redundant work (P2-1/P2-3).
+        # our copy as well is redundant work.
         if ($item.Name -in @('receipt', 'grown') -and $ratchetCompleted) {
             Write-Host ("CHECK {0}  skipped: the spec ratchet already reports this" -f $item.Name)
             continue

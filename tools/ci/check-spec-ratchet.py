@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """Non-increasing engineering-spec debt; run with python -I.
 
-Threshold source: full-spec-audit.md checklist 9/10 and M3 (standards 1.3):
-functions >40 physical lines; files >300 physical lines. Class declarations
-also use 300, per declaration/file, NOT an invented aggregate partial limit.
-Attributes are excluded from function spans, as in the audit's scan_long.py.
-No automatic exemption from a comment: justifications still require review.
+Requires: Python 3.10+ (standard library only; its sqlite3 must include the JSON functions) and git on PATH; any OS and shell.
 
-M5/M6 (standards 2.1/2.2/2.4): repository-wide heuristic counts reuse the markers in
-swarm/scripts/classify.py and scan_tunables.py behind strings.csv/tunables.csv.
-They include exception text, CLI vocabulary, literal durations, tunable-named
-initializers/defaults, threshold/call literals and global settings reads.
-Strings, tunables and Microsoft.Data references retain repository totals. The
-trusted entry point also compares entity-owned content fingerprints, so removing
-unrelated debt cannot finance new findings. Literal values are never printed.
-Microsoft.Data.* is counted outside Storage. T1 owns edges.
+Size thresholds come from engineering standards 1.3: functions >40 physical
+lines; files >300 physical lines. Class declarations also use 300, per
+declaration/file, NOT an invented aggregate partial limit. Attributes are
+excluded from function spans. No automatic exemption from a comment:
+justifications still require review.
+
+Standards 2.1/2.2/2.4: repository-wide heuristic counts of user text and
+tunables. They include exception text, CLI vocabulary, literal durations,
+tunable-named initializers/defaults, threshold/call literals and global settings
+reads. Strings, tunables and Microsoft.Data references retain repository totals.
+The trusted entry point also compares entity-owned content fingerprints, so
+removing unrelated debt cannot finance new findings. Literal values are never
+printed. Microsoft.Data.* is counted outside Storage.
 
 The baseline was seeded once from 832e0009. There is deliberately no bootstrap
 CLI. Reviewed candidate lowering is checked against immutable release rows.
@@ -160,7 +161,7 @@ def tunable_name(name):
 # Sourced fixed facts (std 2.3/2.4), each bound to its repo-relative file and its declaration site, named by the
 # parsed owner type chain and member: 'Type.Member' for a field or const, 'Type.Member[Attribute].Argument' for an
 # attribute argument on that member (a nested type is a member of its outer type); a key naming more than one site in
-# the file clears nothing. A method local is never a fact (R123: an exact reviewed receipt binds one instead). The
+# the file clears nothing. A method local is never a fact (an exact reviewed receipt binds one instead). The
 # initializer must equal the entry
 # token for token (spec_reviews.CODE_TOKEN). An entry without a source clears nothing; the cross-family review checks
 # that the source states the fact. Another file, owner, member, attribute, site or value stays counted.
@@ -333,7 +334,7 @@ def enclosing(members, position):
     return next((m for m in members if m.start <= position < m.end), None)
 
 
-DIRECTIVE = re.compile(r'(?m)^[ \t]*#')  # any preprocessor line; content_hash skips directives (R127, R7-4)
+DIRECTIVE = re.compile(r'(?m)^[ \t]*#')  # any preprocessor line; content_hash skips directives
 
 
 def ledger_rows(root):
@@ -363,9 +364,9 @@ def split_digest(value):
 
 
 def sink_set(root, rows):
-    """R127 (R7-2): the hash of every reviewed sink row together, or None when any sink's body has changed. Every
-    user-strings receipt and every sink row binds it (field 'sinks'), so an edit to any sink voids them all. R134 (Sol
-    r8 B2): each entry also binds the content_hash of the sink's whole declaring file, so an overload added there (which
+    """The hash of every reviewed sink row together, or None when any sink's body has changed. Every
+    user-strings receipt and every sink row binds it (field 'sinks'), so an edit to any sink voids them all. Each
+    entry also binds the content_hash of the sink's whole declaring file, so an overload added there (which
     can rebind an unchanged call) or any other edit to that file voids every sink and receipt too."""
     sources, entries = {}, []
     for row in rows:
@@ -378,7 +379,7 @@ def sink_set(root, rows):
 
 
 def const_readers(root):
-    """R134 (Sol r8 B1): readers(name, declaring path) -> the sorted [path, content_hash] of every other repo .cs file
+    """readers(name, declaring path) -> the sorted [path, content_hash] of every other repo .cs file
     that names that identifier inside a string literal or a nameof, the way a reflection consumer (GetField("Name"))
     reads a private const from outside its file. A private const receipt binds these files too (site_identities)."""
     files = collections.defaultdict(list)
@@ -408,7 +409,7 @@ def const_readers(root):
 
 
 def reviewed_findings(root):
-    """Exact-site reviewed false positives for a counted literal category (R122-R127): a FALSE-POSITIVE row of the
+    """Exact-site reviewed false positives for a counted literal category: a FALSE-POSITIVE row of the
     verdict ledger keyed [path, category, owner type, Member.key()], with hash = the site's content_hash, occurrence =
     its ordinal among the same site text in that member, use = the content_hash of the whole enclosing member (of the
     whole file for a private const, site_identities), a written reason and, for user-strings, sinks = the current
@@ -423,9 +424,9 @@ def reviewed_findings(root):
 
 def site_identities(source, masked, relative, category, sites, readers=None):
     """Each site's receipt identity, in source order: (path, category, owner, Member.key(), hash, occurrence, use).
-    R127: a member holding a preprocessor directive has none (R7-4); a field has none and a const has one only when it
-    is private in a file with no partial type and no directive, its use being the whole file's hash (R7-1). R134 (B1):
-    when another repo file names the const (const_readers), its use binds those files' hashes as well; a caller with no
+    A member holding a preprocessor directive has none; a field has none and a const has one only when it
+    is private in a file with no partial type and no directive, its use being the whole file's hash. When another repo
+    file names the const (const_readers), its use binds those files' hashes as well; a caller with no
     readers (None) gets no const identity, so it clears no const receipt."""
     members, _ = member_index(masked, Path(relative))
     whole = None if re.search(r'\bpartial\b', masked) or DIRECTIVE.search(source) else reviews.content_hash(source, lex)
@@ -466,7 +467,7 @@ def reviewed_starts(receipts, source, masked, spans, relative, category, permitt
 
 
 def accepted_sinks(root, rows):
-    """R138 (Sol r10 R10-1): (sink set, [(row, member, parameter)]) when every sink row is an eligible reviewed SQL
+    """(sink set, [(row, member, parameter)]) when every sink row is an eligible reviewed SQL
     permission: FALSE-POSITIVE, unchanged (sink_set), naming a symbol and its own method's parameter, the reviewed
     reason 'parameter <p> is used only as SQL text' and sinks = the computed set. When any one is not, (None, []):
     no sink and no set-bound string receipt grants anything. sink_set stays the raw digest for authoring."""
@@ -488,9 +489,9 @@ def accepted_sinks(root, rows):
 
 
 def sql_sinks(root):
-    """Reviewed SQL sinks (R124, R127): the literals owner reports an argument bound to a parameter of a method declared
+    """Reviewed SQL sinks: the literals owner reports an argument bound to a parameter of a method declared
     in source as [path, offset, symbol, parameter], offset being the code-point offset of the method's identifier and
-    symbol its Roslyn documentation ID (R7-3). It is SQL only when its accepted sink row (accepted_sinks) names that
+    symbol its Roslyn documentation ID. It is SQL only when its accepted sink row (accepted_sinks) names that
     symbol and parameter and its member holds the offset. Any edit to any sink, or any ineligible sink row, voids every
     sink. Returns a predicate over the reported sink."""
     valid = collections.defaultdict(list)
@@ -510,7 +511,7 @@ def protocol_fact(path, sites, match, facts):
             reviews.CODE_TOKEN.findall(site[1]) == reviews.CODE_TOKEN.findall(entry[0]))
 
 
-# Every number in a call or a tunable-named assignment counts (R124, R127): no index, bracket, accumulator-seed or
+# Every number in a call or a tunable-named assignment counts: no index, bracket, accumulator-seed or
 # one-holder role is inferred. A genuine non-policy number is cleared only by an exact reviewed receipt.
 def tunable_count(masked, path, finding=None, facts=None, reviewed=()):
     """path is repo-relative: protocol facts are bound to their file."""

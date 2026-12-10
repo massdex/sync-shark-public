@@ -21,6 +21,7 @@ internal static class HostContractChecks
         public Commands Commands { get; set; } = new();
         public bool Stopping { get; private set; }
         public int Providers { get; private set; }
+        public string? DesktopFixNames { get; set; }
         public string PathToStore => Path.Combine(Folder.FullName, ResourceNames.DatabaseFile);
         public Fixture(Func<FakeDropbox, IRemoteReader>? reader = null, FakeDropbox? cloud = null, ILocalFiles? local = null) {
             Cloud = cloud ?? new(TimeProvider.System);
@@ -29,13 +30,14 @@ internal static class HostContractChecks
             Host = createHost();
         }
         public async Task Restart() { await Host.StopAsync(default); Host = createHost(); await Start(); }
+        public string LogFolder => Path.Combine(Folder.FullName, ResourceNames.LogsFolder);
         public async Task Start()
         {
             Db? db = null;
             string? refusal = null;
             try { if (File.Exists(PathToStore)) db = await Db.OpenAsync(PathToStore, default); }
             catch (InvalidDataException e) { refusal = e.Message; }
-            Host.Attach(db, refusal, PathToStore, Path.Combine(Folder.FullName, ResourceNames.LogsFolder), () => Stopping = true);
+            Host.Attach(db, refusal, PathToStore, LogFolder, () => Stopping = true, DesktopFixNames);
             if (refusal == null) await Host.StartAsync(default);
         }
         public async Task<string> Call(int expected, params string[] args)
@@ -190,6 +192,21 @@ internal static class HostContractChecks
             await fresh.Call(0, "pairs", "remove", "--pair", pair.Id, "--choice", "download");
             Check.Require(Directory.Exists(pair.LocalRoot) && (await fresh.Host.Store!.Pairs.ListAsync(default)).Count == 0, "Removal affected user files or retained the pair");
             await fresh.Call(0, "host", "stop"); Check.Require(fresh.Stopping, "Stop did not cancel intake");
+        }
+        await using (var held = new Fixture()) {
+            await held.Host.SetRunnersHeldAsync(true,default); await held.Start();
+            var commands=new Commands(held.Folder.FullName,held.Commands.Api,new(_ => null, (_,_) => { }, _ => { }));
+            var account = SyncShark.Dropbox.Connections.CreateConnectionId("fixture-account");
+            var root = commands.ProductRoot;
+            commands.Connections.SetConnected(commands.ProductRoot,ref root,account,true);
+            Check.Require((await new HostApi(held.Host,commands).Call("account.disconnect",new AccountId(account))).IsOk() &&
+                !commands.Connections.Read(commands.ProductRoot).Contains(account), "Held host did not disconnect the account");
+            var active=await held.Add("Active"); var paused=await held.AddPaused("Paused");
+            Check.Require(held.Host.CurrentLog(active.Id)==null && !active.Rules.Paused, "Policy hold started or paused the new pair");
+            await held.Host.SetRunnersHeldAsync(false,default);
+            Check.Require(held.Host.CurrentLog(active.Id)!=null && held.Host.CurrentLog(paused.Id)==null, "Release did not preserve user pause");
+            await held.Host.SetRunnersHeldAsync(true,default);
+            Check.Require(held.Host.CurrentLog(active.Id)==null && !held.Host.Store!.Pairs.Find(active.Id)!.Rules.Paused, "Holding a running pair changed its pause setting");
         }
         await using var refused = new Fixture();
         using (var source = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = refused.PathToStore, Pooling = false }.ToString())) {

@@ -16,7 +16,7 @@ public sealed partial class XamlSmokeTests
     [Fact]
     public void Left_double_click_opens_desktop_once_without_activating_the_flyout() => wpf.Run(app => {
         int opens = 0;
-        using var model = new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel(null, new SynchronousDispatcher(), null, () => opens++, () => {}, _ => {}, () => {});
+        using var model = new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel(null, new SynchronousDispatcher(), null, () => opens++, () => {}, _ => Task.CompletedTask, () => {});
         using var theme = RenderThemes(app);
         using var controller = new TrayController(model,theme);
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
@@ -29,8 +29,19 @@ public sealed partial class XamlSmokeTests
     });
 
     [Fact]
+    public void Tray_tooltip_keeps_text_up_to_the_platform_limit_and_truncates_longer_text() => wpf.Run(app => {
+        using var model = new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel(null,new SynchronousDispatcher(),null,()=>{},()=>{},_ => Task.CompletedTask,()=>{});
+        using var theme=RenderThemes(app); using var controller=new TrayController(model,theme);
+        var icon=(System.Windows.Forms.NotifyIcon)typeof(TrayController).GetField("_notifyIcon",System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(controller)!;
+        var tooltip=typeof(Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel).GetProperty(nameof(model.Tooltip))!;
+        foreach(var length in new[]{64,127}) { var text=new string('a',length); tooltip.SetValue(model,text); Assert.Equal(text,icon.Text); }
+        var longer=new string('b',127)+"c"; tooltip.SetValue(model,longer);
+        Assert.Equal(new string('b',127),icon.Text);
+    });
+
+    [Fact]
     public void Tray_click_closes_without_reloading_and_closed_window_can_reopen() => wpf.Run(app => {
-        using var model = new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel(null,new SynchronousDispatcher(),null,()=>{},()=>{},_=>{},()=>{});
+        using var model = new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel(null,new SynchronousDispatcher(),null,()=>{},()=>{},_ => Task.CompletedTask,()=>{});
         using var theme=RenderThemes(app); using var controller=new TrayController(model,theme);
         const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         var icon=(System.Windows.Forms.NotifyIcon)typeof(TrayController).GetField("_notifyIcon",flags)!.GetValue(controller)!;

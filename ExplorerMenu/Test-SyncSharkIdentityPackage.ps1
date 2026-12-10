@@ -8,7 +8,8 @@ $dll = Join-Path $BuildRoot 'desktop-build/native/SyncShark.Explorer.dll'
 $logo = Join-Path (Split-Path $PSScriptRoot) 'apps/SyncShark.Desktop/Assets/SyncShark-64.png'
 $roles = (Get-Content -Raw -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'tools/SyncShark.SignerIdentity.json') | ConvertFrom-Json).roles
 $appName = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../core/SyncShark.Host/Presentation/desktop-strings.json') | ConvertFrom-Json).AppName
-[SyncSharkIdentityPackage]::Create($Output,$logo,$dll,"$Version.0",$BuildRoot,$roles.package.subject,$appName)
+. (Join-Path $PSScriptRoot 'Invoke-SyncSharkIdentityPackage.ps1')
+Invoke-SyncSharkIdentityPackage { [SyncSharkIdentityPackage]::Create($Output,$logo,$dll,"$Version.0",$BuildRoot,$roles.package.subject,$appName,(Join-Path $PSScriptRoot 'contract.json'),$packageText,'x64') }
 $zip=[IO.Compression.ZipFile]::OpenRead($Output)
 try {
     $stream=$zip.GetEntry('SyncShark.Explorer.dll').Open()
@@ -45,8 +46,8 @@ foreach ($exe in 'Sync Shark Desktop.exe','Sync Shark.exe') {
     $identity=$manifest.Package.Identity
     $keys=@{}; $state=@{package=$null; packageSigner=$roles.package.subject; dllSigner=$roles.publisher.subject; wrongHash=$false; adds=0; removes=0; roots=$false}
     $key='HKCU:\Software\Classes\*\shell\Massdex.SyncShark'; $other='HKCU:\Software\Classes\Directory\shell\Unrelated'
-    $projectionKey=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'contract.json') | ConvertFrom-Json).ProjectionKey
-    $keys[$other]='foreign'; $expectedProjection="HKCU:\$projectionKey"
+    $contract=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'contract.json') | ConvertFrom-Json)
+    $keys[$other]='foreign'; $expectedProjection="HKCU:\$($contract.ProjectionKey)"
     function Get-SyncSharkCurrentFamily($Name,$Publisher) { if ($Name -cne $manifest.Package.Identity.Name -or $Publisher -cne $roles.package.subject) { throw 'Wrong family query.' }; if ($state.package) { $state.package } }
     function Get-AuthenticodeSignature($LiteralPath) {
         $subject = if ($LiteralPath -ieq $Output) { $state.packageSigner } elseif ($LiteralPath -ieq $dll) { $state.dllSigner } else { throw 'Unexpected signature target.' }
@@ -65,7 +66,7 @@ foreach ($exe in 'Sync Shark Desktop.exe','Sync Shark.exe') {
     function Remove-ItemProperty($LiteralPath,$Name,$ErrorAction) { if ($LiteralPath -ne $expectedProjection -or $Name -cne 'LocalRoots') { throw 'Unexpected projection removal.' };$state.roots=$false }
     function Remove-Item($LiteralPath,[switch]$Recurse,$ErrorAction) { if ($keys[$LiteralPath] -cne 'Massdex.SyncShark') { throw 'Foreign removal.' };$keys.Remove($LiteralPath) }
     function Get-FileHash($LiteralPath,$InputStream,$Algorithm) { if ($InputStream) { Microsoft.PowerShell.Utility\Get-FileHash -InputStream $InputStream } elseif ($state.wrongHash) { @{Hash='tampered'} } else { Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $LiteralPath } }
-    function Apply($op) { Invoke-ExplorerPackage $op $runtime $Version 'Sync Shark Desktop.exe' $roles.package.subject $roles.publisher.subject $projectionKey ([SyncSharkIdentityPackage]::LauncherName) }
+    function Apply($op) { Invoke-ExplorerPackage $op $runtime $Version 'Sync Shark Desktop.exe' $roles.package.subject $roles.publisher.subject $contract ([SyncSharkIdentityPackage]::LauncherName) }
     function Reject($op,$message) { try { Apply $op; throw 'Unexpected acceptance.' } catch { if ($_.Exception.Message -notlike $message) { throw } } }
     $state.packageSigner=$roles.publisher.subject;Reject Register '*signer mismatch*';if ($state.adds) { throw 'Registered before signer check.' };$state.packageSigner=$roles.package.subject
     Apply Register;Apply Verify;Apply Register

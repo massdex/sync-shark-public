@@ -13,14 +13,17 @@ import tempfile
 _spec = importlib.util.spec_from_file_location('spec_literal_sites', Path(__file__).with_name('spec_literal_sites.py'))
 literal_sites = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(literal_sites)
+_reviews_spec = importlib.util.spec_from_file_location('spec_reviews', Path(__file__).with_name('spec_reviews.py'))
+reviews = importlib.util.module_from_spec(_reviews_spec)
+_reviews_spec.loader.exec_module(reviews)
 
 BASELINE = 'tools/ci/spec-baseline.jsonl'
 MANIFEST = 'tools/ci/spec-baseline-files.jsonl'
 POLICY = ('tools/ci/spec-verdicts.json', 'tools/ci/structure-debt.md')
 OPTIONAL_POLICY = ('docs/OWNERSHIP.md', 'tools/Test-PreReview.ps1')
-SOURCE_ROOTS = ('core', 'apps/SyncShark.Android', 'apps/SyncShark.Desktop')
-# 'src' is the pre-core layout, kept for older releases and the ratchet's own fixtures.
-ACCEPTED_ROOTS = ('src', *SOURCE_ROOTS)
+# Archived with the core root; its edits are reported, never required.
+LITERAL_PRODUCER = 'core/SyncShark.Core.Tests/Layout/LiteralsChecks.cs'
+SOURCE_ROOTS, ACCEPTED_ROOTS = reviews.SOURCE_ROOTS, reviews.ACCEPTED_ROOTS
 ENFORCEMENT = ('tools/ci/check-spec-ratchet.py', 'tools/ci/spec_file_identity.py',
                'tools/ci/spec_cslex.py', 'tools/ci/spec_reviews.py',
                'tools/ci/test-spec-ratchet.py', '.github/workflows/sync-shark-ci.yml')
@@ -42,7 +45,7 @@ def snapshot(root, tag, commit, target):
     resolved = git(root, 'rev-parse', '--verify', 'refs/tags/' + tag + '^{commit}')
     if resolved != commit:
         raise ValueError('live tag does not match the owner-pinned commit')
-    optional = git(root, 'ls-tree', '-r', '--name-only', commit, '--', *OPTIONAL_POLICY, 'tests/SyncShark.Engine.Tests/Layout').splitlines()
+    optional = git(root, 'ls-tree', '-r', '--name-only', commit, '--', *OPTIONAL_POLICY).splitlines()
     roots = git(root, 'ls-tree', '--name-only', commit, '--', *ACCEPTED_ROOTS).splitlines()
     archive = target.parent / 'release.tar'
     with archive.open('wb') as stream:
@@ -74,8 +77,7 @@ def policy_findings(root, trusted):
     for folder in ('tools/ci', '.github/workflows'):
         paths.update(p.relative_to(trusted).as_posix() for p in (trusted / folder).glob('*') if p.is_file())
         paths.update(p.relative_to(root).as_posix() for p in (root / folder).glob('*') if p.is_file())
-    paths.update(('tests/SyncShark.Engine.Tests/Layout/LiteralsChecks.cs',
-                  'tests/SyncShark.Engine.Tests/Layout/LiteralSites.cs'))
+    paths.add(LITERAL_PRODUCER)
     for relative in sorted(paths):
         old, new = trusted / relative, root / relative
         if new.is_symlink():

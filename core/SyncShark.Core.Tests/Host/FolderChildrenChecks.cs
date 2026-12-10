@@ -19,7 +19,17 @@ internal static class FolderChildrenChecks
         File.WriteAllText(Path.Combine(folder.FullName, "LocalFile"), "");
         f.Cloud.User.Create("/Pair A/Parent/Nested/Grandchild", []);
         f.Cloud.User.Create("/Pair A/Parent/RemoteFile", []);
-        var api = new HostApi(f.Host, new Commands(f.Folder.FullName,f.Commands.Api,f.Commands.Credentials));
+        var productRoot=f.Folder.FullName;
+        var commands=new Commands(productRoot,f.Commands.Api,f.Commands.Credentials);
+        var account=SyncShark.Dropbox.Connections.CreateConnectionId("fixture-account");
+        commands.Connections.SetConnected(productRoot,ref productRoot,account,true);
+        var api = new HostApi(f.Host, commands);
+        f.Cloud.User.CreateFolder("/Elsewhere");
+        var created=await api.Call("folder.create",new CreateFolder(account,"/Elsewhere","Child"));
+        Check.Require(created.IsOk() && ((JsonElement)created.Value!).GetString()=="/Elsewhere/Child", "Created path was not returned");
+        f.Cloud.User.Create("/Elsewhere/Taken",[]);
+        Check.Require((await api.Call("folder.create",new CreateFolder(account,"/Elsewhere","Taken"))).Status==ApiResult.Conflict &&
+            (await api.Call("folder.create",new CreateFolder(account,"/Elsewhere","../Bad"))).Status==ApiResult.Invalid, "Occupied or invalid child name accepted");
         Task<ApiResult> Call(string method, object input, string? instance = null) => api.Call(ApiWire.Frame(PipeFrame.Call,
             new ApiCall(ApiWire.Version, method, JsonSerializer.SerializeToElement(input), instance)), default);
         var hello = (HostInfo)(await Call("host.get", new {})).Value!;

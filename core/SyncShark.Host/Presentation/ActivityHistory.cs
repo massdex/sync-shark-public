@@ -18,8 +18,8 @@ public sealed class ActivityHistory<TRow>(bool current, Func<RunEvent, bool>? ma
     {
         if (matches?.Invoke(line.Event) == false) return null;
         if (line.Event.Kind != RunEventKind.Stage)
-            return show == "Runs" || show == "FileChanges" && (!line.IsPerFile || RunEventText.IsExplorerStatusFailure(line.Event)) ? null : row(line,null);
-        if (show == "FileChanges" || RunHistory.Read(line.Event) is not {} run) return null;
+            return show == ActivityFilter.Runs || show == ActivityFilter.FileChanges && (!line.IsPerFile || RunEventText.IsExplorerStatusFailure(line.Event)) ? null : row(line,null);
+        if (show == ActivityFilter.FileChanges || RunHistory.Read(line.Event) is not {} run) return null;
         bool start = run.Outcome == RunHistory.Running;
         if (!start && starts.Remove(run.Kind,out var prior)) remove(prior);
         var shown = row(line,start && !current ? run with { Outcome=RunHistory.Unexpected } : run);

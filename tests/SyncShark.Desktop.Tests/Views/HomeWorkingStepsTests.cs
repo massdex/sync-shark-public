@@ -32,7 +32,7 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
 
         void Render(string step,PairActivityInfo activity,params string[] details) {
             var pair=TestHost.Pair("a","Pair A",@"C:\Pair","/Pair","account") with {CurrentLog="sample",Activity=activity};
-            var home=new HomeViewModel(new ReleasedCommandHost([pair]),_=>{},_=>{},_=>{});
+            var home=new HomeViewModel(new ReleasedCommandHost([pair]),_ => Task.CompletedTask,_=>{},_=>{});
             home.ApplyStatus(new(new(ApiResult.Ok),new("sample",ApiWire.Version,["pair.get"],HostInfo.Ready,null,1),[pair]),false);
             home.ShowActivity(true);
             var view=new HomeView {DataContext=home,Width=840,Height=600,Background=(Brush)app.FindResource("Canvas"),Foreground=(Brush)app.FindResource("Ink")};

@@ -6,9 +6,12 @@ public static class CommandKeys
     public const string PairsList = nameof(PairsList);
     public const string PairsAdd = nameof(PairsAdd);
     public const string PairsRemove = nameof(PairsRemove);
+    public const string FoldersCreate = nameof(FoldersCreate);
     public const string PairsRename = nameof(PairsRename);
     public const string PairsExplorerIcon = nameof(PairsExplorerIcon);
     public const string PairsNewFiles = nameof(PairsNewFiles);
+    public const string PairsFixNames = nameof(PairsFixNames);
+    public const string SettingsFixNames = nameof(SettingsFixNames);
     public const string MakeOnlineOnly = nameof(MakeOnlineOnly);
     public const string KeepOnThisPc = nameof(KeepOnThisPc);
     public const string OnlineOnlyList = nameof(OnlineOnlyList);
@@ -28,6 +31,10 @@ public static class CommandKeys
     public const string IgnoredNotices = nameof(IgnoredNotices);
     public const string RestoreNotice = nameof(RestoreNotice);
     public const string DeleteNotice = nameof(DeleteNotice);
+    public const string NoticesRename = nameof(NoticesRename);
+    public const string NoticesRenameAll = nameof(NoticesRenameAll);
+    public const string NoticesExclude = nameof(NoticesExclude);
+    public const string NoticesKeepDropboxAll = nameof(NoticesKeepDropboxAll);
     public const string Logs = nameof(Logs);
     public const string AccountsConnect = nameof(AccountsConnect);
     public const string AccountsDisconnect = nameof(AccountsDisconnect);
@@ -35,4 +42,7 @@ public static class CommandKeys
     public const string PairsRoot = nameof(PairsRoot);
     public const string Retry = nameof(Retry);
     public const string Ignore = nameof(Ignore);
+    public const string RetryAll = nameof(RetryAll);
+    public const string IgnoreAll = nameof(IgnoreAll);
+    public const string RestoreAll = nameof(RestoreAll);
 }

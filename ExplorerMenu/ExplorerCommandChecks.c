@@ -23,7 +23,7 @@ static int visible(IExplorerCommand *command, PCWSTR path, int count, EXPCMDSTAT
 }
 int wmain(int argc, wchar_t **argv) {
     CHECK(argc == 6); CHECK(SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED)));
-    GUID clsid = {0xb2251d9a,0x7803,0x4f1f,{0x8f,0xe8,0xcb,0xda,0x28,0x4b,0xd5,0xe9}};
+    GUID clsid = EXPLORER_CLASS;
     HMODULE module = LoadLibraryExW(argv[1], NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32); CHECK(module != NULL);
     ClassObject get = (ClassObject)(void*)GetProcAddress(module,"DllGetClassObject");
     CanUnload unload = (CanUnload)(void*)GetProcAddress(module,"DllCanUnloadNow"); CHECK(get && unload); CHECK(unload() == S_OK);
@@ -44,10 +44,10 @@ int wmain(int argc, wchar_t **argv) {
     CHECK(!visible(command,argv[2],1,ECS_HIDDEN));
     CHECK(RegCreateKeyExW(isolated,EXPLORER_KEY,0,NULL,REG_OPTION_VOLATILE,KEY_ALL_ACCESS,NULL,&projection,NULL)==ERROR_SUCCESS);
     WCHAR root[32768]={0}; CHECK(wcslen(argv[2])+2<ARRAYSIZE(root)); wcscpy(root,argv[2]);
-    CHECK(RegSetValueExW(projection,L"LocalRoots",0,REG_MULTI_SZ,(BYTE*)root,(DWORD)((wcslen(root)+2)*sizeof(WCHAR)))==ERROR_SUCCESS);
+    CHECK(RegSetValueExW(projection,EXPLORER_ROOTS,0,REG_MULTI_SZ,(BYTE*)root,(DWORD)((wcslen(root)+2)*sizeof(WCHAR)))==ERROR_SUCCESS);
     CHECK(!visible(command,argv[2],1,ECS_ENABLED) && !visible(command,argv[3],1,ECS_ENABLED) && !visible(command,argv[4],1,ECS_ENABLED));
     CHECK(!visible(command,argv[5],1,ECS_HIDDEN) && !visible(command,argv[4],2,ECS_HIDDEN) && !visible(command,NULL,1,ECS_HIDDEN));
-    CHECK(RegDeleteValueW(projection,L"LocalRoots")==ERROR_SUCCESS && !visible(command,argv[4],1,ECS_HIDDEN));
+    CHECK(RegDeleteValueW(projection,EXPLORER_ROOTS)==ERROR_SUCCESS && !visible(command,argv[4],1,ECS_HIDDEN));
     RegCloseKey(projection); CHECK(RegOverridePredefKey(HKEY_CURRENT_USER,NULL)==ERROR_SUCCESS); RegCloseKey(isolated);
     CHECK(RegDeleteTreeW(HKEY_CURRENT_USER,fixture)==ERROR_SUCCESS);
     IEnumExplorerCommand *items = NULL; CHECK(SUCCEEDED(IExplorerCommand_EnumSubCommands(command,&items)));

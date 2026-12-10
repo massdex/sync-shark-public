@@ -26,8 +26,8 @@ public interface IPairStore
     Task<IReadOnlyDictionary<string, long>> NoticeCountsAsync(string pairId, bool ignored, CancellationToken ct, string? search = null);
     Task<(bool Found, bool Unread)> RetryAsync(string pairId, string path, CancellationToken ct, string? notice = null);
     ItemRow? VisibleNotice(string pairId, string path);
-    /// <summary>Runs one read that finds rows by key and visible notices by path on one connection; the two lookups are valid only during the read.</summary>
-    T Lookup<T>(string pairId, Func<Func<string, ItemRow?>, Func<string, ItemRow?>, T> read);
+    /// <summary>Find rows and visible notices on one connection. Lookups read live until Load starts a preview snapshot, batching its keys and reading each further key once.</summary>
+    T Lookup<T>(string pairId, Func<Func<string, ItemRow?>, Func<string, ItemRow?>, Action<IEnumerable<string>>, T> read);
     Task<bool> WithVisibleNoticeAsync(string pairId, string path, Action<PairDef, ItemRow> action, CancellationToken ct);
     Task NameNoticesDueAsync(string pairId, CancellationToken ct);
     Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true, string? notice = null);

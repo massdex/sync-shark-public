@@ -1,92 +1,103 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
-using Android.App;
+using Android.Views;
 using Android.Widget;
+using Google.Android.Material.BottomSheet;
+using Google.Android.Material.Dialog;
+using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
 
-/// <summary>The Main overlay displays one pair's current filter, using the host's reason and part counts.</summary>
-internal sealed class Notices(Main ui)
+/// <summary>Shows the current, host-filtered notice page and its admitted actions.</summary>
+internal sealed class Notices(ScreenActivity ui)
 {
     internal readonly NoticeFilter filter = new();
     internal PairInfo pair;
-    internal bool hidden;
+    internal bool hidden, working;
     internal string search;
-    internal bool working;
-    internal AlertDialog overlay;
-    private LinearLayout body;
+    internal BottomSheetDialog overlay;
+    private View body;
+    private IReadOnlyList<PairInfo> availablePairs;
+    private string initialPair, next;
+    private NoticeActions actions;
     internal string Id => pair.Definition.Id;
-    internal static string T(string key) => ClientText.Get(key);
-    internal Task Show()
+    internal static string T(ClientKey key) => ClientText.Get(key);
+    internal async Task Show()
     {
-        pair = ui.Pairs.FirstOrDefault(p => p.Notices > 0);
-        if (pair == null) return Task.CompletedTask;
-        body = new LinearLayout(ui) { Orientation = Orientation.Vertical };
-        overlay = new AlertDialog.Builder(ui).SetTitle(Resource.String.notices).SetView(body)
-            .SetNegativeButton(Resource.String.close, (_, _) => { }).Show();
-        return Load();
+        body=ui.LayoutInflater.Inflate(Resource.Layout.notices_sheet,null);
+        overlay=new BottomSheetDialog(ui); overlay.SetContentView(body);
+        var sheet=(View)body.Parent;
+        var layout=sheet.LayoutParameters; layout.Height=ViewGroup.LayoutParams.MatchParent; sheet.LayoutParameters=layout;
+        actions=new NoticeActions(ui,this);
+        body.FindViewById(Resource.Id.notice_filter).Click+=(_,_)=>{if(!working)new NoticeFilters(ui,this,ui.Snapshot.Items ?? availablePairs).Show();};
+        body.FindViewById(Resource.Id.notice_bulk).Click+=(_,_)=>{if(!working)actions.Menu(body.FindViewById(Resource.Id.notice_bulk),null);};
+        body.FindViewById<Button>(Resource.Id.notice_next).Text=T(ClientKey.NoticeNextPage);
+        body.FindViewById(Resource.Id.notice_next).Click+=(_,_)=>{if(!working && next!=null)ui.Run(()=>Load(next));};
+        body.FindViewById(Resource.Id.notice_retry_read).Click+=(_,_)=>{if(!working)ui.Run(()=>Load());};
+        body.FindViewById(Resource.Id.notice_close).Click+=(_,_)=>overlay.Dismiss();
+        overlay.Show(); overlay.Behavior.State=BottomSheetBehavior.StateExpanded;
+        await Load();
     }
-
-    private void Button(string text, Action tap) {
-        var button = new Button(ui) { Text = text }; body.AddView(button); button.Click += (_, _) => { if (!working) tap(); };
-    }
-    internal void Choose(string title, string[] labels, Action<int> chosen) => new AlertDialog.Builder(ui).SetTitle(title)
-        .SetItems(labels, (_, e) => chosen(e.Which)).SetNegativeButton(Resource.String.cancel, (_, _) => { }).Show();
-    private void Refresh() => ui.Run(() => Load());
-    internal Task<List<ItemInfo>> All(ItemList query) => ui.Host.Rows<ItemInfo>("item.list", after => query with { After = after });
-
-    internal async Task Load(string after = null, string result = null)
+    internal void Choose(string title,string[] labels,Action<int> chosen) => new MaterialAlertDialogBuilder(ui).SetTitle(title)
+        .SetItems(labels,(_,e)=>chosen(e.Which)).SetNegativeButton(Resource.String.cancel,(_,_)=>{}).Show();
+    internal Task<List<ItemInfo>> All(ItemList input) => ui.Host.Rows<ItemInfo>(ScreenHost.Method(nameof(ItemList)),after=>input with { After=after });
+    internal async Task Load(string after=null,string result=null)
     {
-        try { await Read(after,result); }
-        catch (Exception e) when (e is System.ComponentModel.WarningException or System.Text.Json.JsonException or InvalidOperationException or System.IO.IOException) {
-            if (!overlay.IsShowing) return;
-            body.RemoveAllViews(); ui.Label(e is System.ComponentModel.WarningException ? e.Message : T("NoticeUnreadable"),body); Button(ui.GetString(Resource.String.refresh),Refresh);
+        if(!overlay.IsShowing)return;
+        ShowPending();
+        try {
+            if (pair==null) {
+                availablePairs=ui.Snapshot.Items ?? await ui.Host.Rows<PairInfo>(ScreenHost.Method(CommandKeys.PairsList),after=>new PageFrom(after));
+                if(!overlay.IsShowing)return;
+                pair=availablePairs.FirstOrDefault(p=>p.Notices>0) ?? availablePairs.FirstOrDefault();
+                if(pair==null){ShowMessage(T(ClientKey.EmptyNotices));return;}
+                initialPair=Id;
+            }
+            var reasons=await All(NoticeFilter.Summary(Id,hidden,search));
+            var parts=filter.ReadsCharacters ? await All(NoticeFilter.CharacterSummary(Id,hidden,search)) : [];
+            var rows=ScreenHost.Value<Page<ItemInfo>>(await ui.Host.Call(ScreenHost.Method(nameof(ItemList)),filter.Page(Id,hidden,after,search)));
+            if(!overlay.IsShowing)return;
+            filter.Show([..reasons],NoticeFilter.WindowsParts(parts)); Paint(rows,result);
+        } catch(Exception e) when(e is WarningException or JsonException or InvalidOperationException or IOException) {
+            if(!overlay.IsShowing)return;
+            ShowMessage(e is WarningException ? e.Message : T(ClientKey.NoticeUnreadable));
+            body.FindViewById(Resource.Id.notice_retry_read).Visibility=ViewStates.Visible;
         }
     }
-    private async Task Read(string after, string result)
+    private void ShowPending()
     {
-        if (!overlay.IsShowing) return;
-        body.RemoveAllViews(); body.AddView(new ProgressBar(ui));
-        var reasons = await All(NoticeFilter.Summary(Id, hidden, search));
-        var parts = filter.ReadsCharacters ? await All(NoticeFilter.CharacterSummary(Id, hidden, search)) : [];
-        var rows = ScreenHost.Value<Page<ItemInfo>>(await ui.Host.Call("item.list", filter.Page(Id, hidden, after, search)));
-        if (!overlay.IsShowing) return;
-        filter.Show([.. reasons], NoticeFilter.WindowsParts(parts));
-        body.RemoveAllViews();
-        if (result != null) ui.Label(result, body);
-        Button(pair.Definition.Name + " · " + T(hidden ? "IgnoredRows" : "NoticeShowCurrent"), () => {
-            var pairs = ui.Pairs.ToArray();
-            Choose(T("Notices"), [.. pairs.Select(p => p.Definition.Name), T(hidden ? "NoticeShowCurrent" : "IgnoredRows")], i => {
-                if (i == pairs.Length) hidden = !hidden; else pair = pairs[i]; filter.Clear(); Refresh();
-            });
-        });
-        Button(T("ActivityFilters"), Filters);
-        var menu = new NoticeActions(ui,this); var actions = menu.Offered(null);
-        if (actions.Length != 0) Button(string.Format(ui.GetString(Resource.String.bulk_actions), NoticeOffer.Count(filter.Scope)), () => menu.Menu(null, actions));
-        if (rows.Next is {} next) Button(T("NoticeNextPage"), () => ui.Run(() => Load(next)));
-        if (rows.Items.Count == 0) ui.Label(T("EmptyNotices"), body);
-        var list = new ListView(ui); body.AddView(list);
-        list.Adapter = new ArrayAdapter<string>(ui, global::Android.Resource.Layout.SimpleListItem1,
-            rows.Items.Select(n => string.Format(ui.GetString(Resource.String.notice_row), pair.Definition.Name, n.Path, n.Text)).ToArray());
-        list.ItemClick += (_, e) => { if (working) return; var item = rows.Items[e.Position]; menu.Menu(item, menu.Offered(item)); };
+        ShowMessage(T(ClientKey.LoadingRows));
+        body.FindViewById(Resource.Id.notice_progress).Visibility=ViewStates.Visible;
+        body.FindViewById(Resource.Id.notice_filter).Enabled=false;
+        body.FindViewById(Resource.Id.notice_bulk).Visibility=ViewStates.Gone;
+        body.FindViewById(Resource.Id.notice_next).Visibility=ViewStates.Gone;
+        body.FindViewById(Resource.Id.notice_retry_read).Visibility=ViewStates.Gone;
+        body.FindViewById<ListView>(Resource.Id.notice_items).Adapter=null;
     }
-
-    private void Filters() => Choose(T("ActivityFilters"), [T("NoticeReason"), .. filter.Characters.Count == 0 ? Array.Empty<string>() : new[]{T("NoticeCharacter")}, T("NoticeSearch"), T("ClearFilters")], i => {
-        var character = i == 1 && filter.Characters.Count != 0;
-        if (i == 0 || character) {
-            var options = character ? filter.Characters : filter.Reasons;
-            Choose(T(character ? "NoticeCharacter" : "NoticeReason"), [ui.GetString(Resource.String.all_choices), .. options.Select(r => character ? NoticeFilter.PartLabel(r) : NoticeFilter.ReasonLabel(r))], n => {
-                var code = n == 0 ? null : options[n-1].Code;
-                if (character) filter.ChoosePart(code); else filter.ChooseReason(code); Refresh();
-            });
-        } else if (i == (filter.Characters.Count == 0 ? 1 : 2)) {
-            var input = new EditText(ui) { Text = search, Hint = T("NoticeSearch") }; input.SetSingleLine(true);
-            new AlertDialog.Builder(ui).SetTitle(T("NoticeSearch")).SetView(input).SetNegativeButton(Resource.String.cancel, (_, _) => { })
-                .SetPositiveButton(T("NoticeSearch"), (_, _) => { search = input.Text; Refresh(); }).Show();
-        } else { search = null; hidden = false; filter.Clear(); Refresh(); }
-    });
+    private void ShowMessage(string text)
+    {
+        body.FindViewById(Resource.Id.notice_progress).Visibility=ViewStates.Gone;
+        body.FindViewById<TextView>(Resource.Id.notice_feedback).Text=text;
+    }
+    private void Paint(Page<ItemInfo> rows,string result)
+    {
+        ShowMessage(string.Join(Environment.NewLine,new[]{result,rows.Items.Count==0?T(ClientKey.EmptyNotices):null}.Where(s=>s!=null)));
+        body.FindViewById<TextView>(Resource.Id.notice_scope).Text=string.Join(ui.GetString(Resource.String.row_separator),pair.Definition.Name,T(hidden?ClientKey.IgnoredRows:ClientKey.NoticeShowCurrent));
+        var funnel=body.FindViewById<ImageButton>(Resource.Id.notice_filter); funnel.Enabled=true;
+        bool active=filter.Active || hidden || !string.IsNullOrEmpty(search) || Id!=initialPair;
+        funnel.SetImageResource(active?Resource.Drawable.ic_filter_active:Resource.Drawable.ic_filter);
+        funnel.ContentDescription=active?ui.GetString(Resource.String.filters_active):T(ClientKey.ActivityFilters);
+        var bulk=body.FindViewById(Resource.Id.notice_bulk);
+        bulk.ContentDescription=string.Format(ui.GetString(Resource.String.bulk_actions),NoticeOffer.Count(filter.Scope));
+        bulk.Visibility=actions.Offered(null).Length==0?ViewStates.Gone:ViewStates.Visible;
+        next=rows.Next; body.FindViewById(Resource.Id.notice_next).Visibility=next==null?ViewStates.Gone:ViewStates.Visible;
+        body.FindViewById<ListView>(Resource.Id.notice_items).Adapter=new NoticeRows(ui,this,actions,rows.Items);
+    }
 }

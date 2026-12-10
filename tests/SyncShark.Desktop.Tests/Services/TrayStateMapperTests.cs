@@ -6,6 +6,9 @@ namespace Massdex.SyncShark.Desktop.Tests.Services;
 /// <summary>The one tray state derivation and its words and colours.</summary>
 public sealed class TrayStateMapperTests
 {
+    // Shorthand for the pair facts each case seeds.
+    private enum SyncState { Working, Watching, Paused, NeedsAttention }
+
     [Theory]
     [InlineData(global::SyncShark.Core.Contracts.PairActivityKind.Upload, TrayState.Working)]
     [InlineData(global::SyncShark.Core.Contracts.PairActivityKind.WaitForObservations, TrayState.Working)]

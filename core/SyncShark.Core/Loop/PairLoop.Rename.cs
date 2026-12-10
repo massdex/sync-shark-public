@@ -33,14 +33,14 @@ public sealed partial class PairLoop
     private async Task FixNames(Actor actor, IReadOnlyCollection<ItemRow> named, CancellationToken ct)
     {
         if (named.Count == 0 || !current.Rules.FixesNames(fixNamesApp?.Invoke() ?? false)) return;
-        await Rename(actor, db.Pairs.Lookup(current.Id, (find, _) => named.Select(n => RenameChecks.Resolve(n.Path, n.LastError, find)).OfType<Rename>().DistinctBy(r => PathNames.Key(r.Target)).ToArray()), ct);
+        await Rename(actor, db.Pairs.Lookup(current.Id, (find, _, _) => named.Select(n => RenameChecks.Resolve(n.Path, n.LastError, find)).OfType<Rename>().DistinctBy(r => PathNames.Key(r.Target)).ToArray()), ct);
     }
     // A request the session did not take is answered as not done when the session ends.
     private void EndRename() => Interlocked.Exchange(ref rename, null)?.Done.TrySetResult(null);
     // The rename checks against the current records, then the Dropbox renames of the targets they keep.
     private async Task<IReadOnlyList<RenameOutcome>> Rename(Actor actor, IReadOnlyList<Rename> renames, CancellationToken ct)
     {
-        var checks = db.Pairs.Lookup(current.Id, (find, visible) => RenameChecks.Check(renames, visible, find));
+        var checks = db.Pairs.Lookup(current.Id, (find, visible, _) => RenameChecks.Check(renames, visible, find));
         var send = renames.Select((r, i) => (r, i)).Where(x => checks[x.i].Refusal == null).ToArray();
         var sent = await actor.RenameAsync([.. send.Select(x => new Step(Op.RenameRemote, checks[x.i].Target!, PathNames.Folder(x.r.Target) + x.r.NewName))], ct);
         var outcomes = checks.Select(c => c.Refusal ?? RenameOutcome.Unconfirmed).ToArray();

@@ -37,6 +37,6 @@ try {
 $wrong=$hashes.Clone(); $wrong[$contract.cliExecutable]='0'*64
 try { Assert-SyncSharkExactPackage $package $manifest $contract.manifestSha256 $expected $wrong $signer.thumbprints $signer.subject $signer.subject $signer.spki '' $false; throw 'Altered CLI pin was admitted.' }
 catch { if ($_.Exception.Message -notlike 'Package identity mismatch:*') { throw } }
-$setup=Join-Path $ReleaseRoot ('deploy-scripts/SyncShark-Setup-v'+$contract.version+'.exe')
+$setup=Join-Path (Split-Path $installer) (Get-SyncSharkSetupName $contract.version $contract.architecture)
 if ((Get-SyncSharkSha256 $setup) -cne $contract.setupSha256) { throw 'Incorrect setup hash.' }
 Assert-SyncSharkSignatureObservation (Get-SyncSharkSignatureObservation $setup) $signer.thumbprints $signer.subject $signer.subject $signer.spki

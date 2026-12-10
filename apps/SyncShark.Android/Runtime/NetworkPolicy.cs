@@ -42,12 +42,19 @@ public sealed class NetworkPolicy : BroadcastReceiver
     /// <summary>Connectivity broadcasts are invalidations, not authoritative snapshots.</summary>
     public override void OnReceive(Context context, Intent intent) => Changed();
 
-    internal static bool CanSync(Context context)
+    private static NetworkCapabilities InternetNetwork(Context context)
     {
         var connectivity = (ConnectivityManager)context.GetSystemService(Context.ConnectivityService);
         var active = connectivity.ActiveNetwork;
         var caps = active == null ? null : connectivity.GetNetworkCapabilities(active);
-        return caps != null && caps.HasCapability(NetCapability.Internet) &&
-            (caps.HasTransport(TransportType.Wifi) || (AllowsMobileData(context) && caps.HasTransport(TransportType.Cellular)));
+        return caps?.HasCapability(NetCapability.Internet) == true ? caps : null;
+    }
+
+    internal static bool HasInternet(Context context) => InternetNetwork(context) != null;
+
+    internal static bool CanSync(Context context)
+    {
+        var caps = InternetNetwork(context);
+        return caps != null && (caps.HasTransport(TransportType.Wifi) || (AllowsMobileData(context) && caps.HasTransport(TransportType.Cellular)));
     }
 }

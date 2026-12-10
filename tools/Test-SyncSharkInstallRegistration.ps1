@@ -1,9 +1,12 @@
 param()
 $ErrorActionPreference='Stop'
+# The shipped registration reads its errors from the setup catalogue, as setup and uninstall load it.
+if (-not ('Massdex.SyncShark.SetupMessages' -as [type])) { Add-Type -Path (Join-Path (Split-Path $PSScriptRoot) 'Installer/SetupMessages.cs') -ReferencedAssemblies ([System.Xml.XmlDocument].Assembly.Location) }
+[Massdex.SyncShark.SetupMessages]::Load((Join-Path (Split-Path $PSScriptRoot) 'Installer/setup-strings.xml'))
 Import-Module (Join-Path $PSScriptRoot 'SyncShark.Registration.psm1') -Force
 $module=Get-Module SyncShark.Registration
 & $module {
-    function script:Invoke-SyncSharkExplorerRegistration { param($Operation,$Runtime,$Version,$DesktopExecutable) }
+    function script:Invoke-SyncSharkExplorerRegistration { param($Operation,$Runtime,$Version,$DesktopExecutable,$Contract) }
     # In-memory Windows boundaries: run the shipped registration action without touching HKCU or Programs.
     $script:run=[pscustomobject]@{'Sync Shark'='"D:\Product\active\Sync Shark.exe" --notify-ready';'Sync Shark AutoSync'='"D:\Other\Tool.exe"'}
     if (-not (Get-PSDrive -Name D -ErrorAction SilentlyContinue)) { New-PSDrive -Name D -PSProvider FileSystem -Root $env:TEMP | Out-Null }

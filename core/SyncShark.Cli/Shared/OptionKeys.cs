@@ -29,14 +29,24 @@ public static class OptionKeys
     public const string Keep = nameof(Keep);
     public const string Differs = nameof(Differs);
     public const string OneSide = nameof(OneSide);
+    public const string For = nameof(For);
+    public const string Character = nameof(Character);
+    public const string Search = nameof(Search);
+    public const string Swap = nameof(Swap);
+    public const string Confirm = nameof(Confirm);
 
-    // A removal choice is not confirmation to reset a pair's baseline.
-    internal static bool AcceptsChoice(CliInvocation cmd) => cmd.Value(Choice) is not { } choice || cmd.CommandKey switch
+    // A removal choice is not confirmation to reset a pair's baseline. A pause length is one of the choices every client offers. A character
+    // names one part Windows refuses, so a wrong one is refused rather than read as a wider group.
+    internal static bool AcceptsChoice(CliInvocation cmd) => (cmd.Value(For) is not { } length || length is Api.PauseChoice.HalfHour or Api.PauseChoice.Tomorrow) &&
+        (cmd.Value(Character) is not { } part || SyncShark.Core.Contracts.PathNames.IsWindowsPart(part)) &&
+        (cmd.Value(Choice) is not { } choice || cmd.CommandKey switch
     {
         CommandKeys.PairsRoot => choice is KeepValue or FirstSyncValue,
         CommandKeys.PairsRemove => choice is CancelValue or DownloadValue or NowValue,
         CommandKeys.PairsExplorerIcon => choice is SyncSharkValue or DropboxValue,
         CommandKeys.PairsNewFiles => choice is OnlineOnlyValue or DownloadValue,
+        CommandKeys.PairsFixNames => choice is Api.PairUpdate.AsApp or Api.PairUpdate.On or Api.PairUpdate.Off,
+        CommandKeys.SettingsFixNames => choice is Api.PairUpdate.On or Api.PairUpdate.Off,
         _ => false
-    };
+    });
 }

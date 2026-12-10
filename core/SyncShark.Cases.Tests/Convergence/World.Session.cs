@@ -224,7 +224,7 @@ public sealed partial class World
                     var item = new ItemRow(PathNames.Key(path), path, null, null, null, null, null, 0, null);
                     await db.Base.RecordAsync(def.Id, [new(item, RecordKind.Synced, previousLocal, remoteFacts, null, null, 0)], ct);
                 }
-            var log = new Log(row.TurnSize == null ? null : row.Expected.SingleOrDefault(e => e.Pair == def.Id), row.Random?.Family == RandomFamily.OnlineOnly);
+            var log = new Log(row.TurnSize == null ? null : row.Expected.SingleOrDefault(e => e.Pair == def.Id), row.Random?.Family == RandomFamily.OnlineOnly, volume.WalksEveryStart);
             var loop = CreateLoop(def, account, log);
             var p = new Pair(def, root, account, loop, log, new());
             pairs.Add(def.Id, p);

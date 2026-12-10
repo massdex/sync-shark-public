@@ -12,7 +12,7 @@ namespace SyncShark.Android.Runtime;
 public static class BatterySetup
 {
     private const string Seen = "guidance-seen";
-    private const string Done = "Done";
+    private const int NotificationRequest = 1;
 
     /// <summary>Returns the battery warning for Main in the current locale.</summary>
     public static string Warning(Context context) => context.GetString(Resource.String.battery_warning);
@@ -21,21 +21,35 @@ public static class BatterySetup
     public static bool ShouldWarn(Context context) =>
         !((PowerManager)context.GetSystemService(Context.PowerService)).IsIgnoringBatteryOptimizations(context.PackageName);
 
-    /// <summary>Shows the setup until the user acknowledges it or opens settings.</summary>
+    /// <summary>Offers notification permission and battery setup once; Settings remains available.</summary>
     public static void ShowFirstRun(Activity activity)
     {
         var seen = Path.Combine(FolderAccess.DataRoot(activity), Seen);
         if (File.Exists(seen)) return;
+        File.Create(seen).Dispose();
+        if (!OperatingSystem.IsAndroidVersionAtLeast(33) || activity.CheckSelfPermission(global::Android.Manifest.Permission.PostNotifications)
+            == global::Android.Content.PM.Permission.Granted) { ShowGuidance(activity); return; }
+        new AlertDialog.Builder(activity).SetTitle(Resource.String.background_sync).SetMessage(Resource.String.notification_reason)
+            .SetPositiveButton(Resource.String.continue_setup, (_, _) => {
+                ShowGuidance(activity);
+                activity.RequestPermissions(new[] { global::Android.Manifest.Permission.PostNotifications }, NotificationRequest);
+            })
+            .SetNegativeButton(Resource.String.not_now, (_, _) => ShowGuidance(activity)).Show();
+    }
+
+    /// <summary>Opens the system's per-app notification controls, including after a denial.</summary>
+    internal static void OpenNotifications(Activity activity) => activity.StartActivity(
+        new Intent(Settings.ActionAppNotificationSettings).PutExtra(Settings.ExtraAppPackage, activity.PackageName));
+
+    internal static void ShowGuidance(Activity activity)
+    {
         bool manual = IsManualBrand(Build.Manufacturer) || IsManualBrand(Build.Brand);
         string guidance = activity.GetString(Resource.String.battery_guidance);
-        if (manual) guidance += activity.GetString(Resource.String.battery_manual_guidance);
+        if (manual) guidance += System.Environment.NewLine + System.Environment.NewLine + activity.GetString(Resource.String.manual_launch_steps);
         new AlertDialog.Builder(activity).SetTitle(Resource.String.background_sync).SetMessage(guidance)
-            .SetPositiveButton(Resource.String.open_app_settings, (_, _) => {
-                activity.StartActivity(new Intent(Settings.ActionApplicationDetailsSettings,
-                    global::Android.Net.Uri.FromParts("package", activity.PackageName, null)));
-                File.Create(seen).Dispose();
-            })
-            .SetNegativeButton(Done, (_, _) => File.Create(seen).Dispose()).Show();
+            .SetPositiveButton(Resource.String.open_app_settings, (_, _) => activity.StartActivity(new Intent(Settings.ActionApplicationDetailsSettings,
+                global::Android.Net.Uri.FromParts("package", activity.PackageName, null))))
+            .SetNegativeButton(Resource.String.close, (_, _) => { }).Show();
     }
 
     private static bool IsManualBrand(string brand) => string.Equals(brand, "HONOR", StringComparison.OrdinalIgnoreCase) ||
