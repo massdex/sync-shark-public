@@ -64,6 +64,7 @@ internal static class FolderSettingsTests
         using var create = new Bundle();
         const string name="draft pair",remote="/nested/root",account="fixture account";
         create.PutString("name",name); create.PutString("local",disk.Root); create.PutString("remote",remote); create.PutString("account",account);
+        create.PutStringArray("local.picks",[disk.Root]); create.PutStringArray("remote.picks",[remote]);
         try {
             await Open(runner,editor,create,null,ct);
             var summary=await CancelSave(runner,editor,ct);
@@ -73,6 +74,8 @@ internal static class FolderSettingsTests
                 Check.Require(summary.Contains(value,StringComparison.Ordinal),"Create summary missing " + value);
             using var after = new Bundle(); runner.RunOnMainSync(()=>editor.Store(after));
             foreach(var key in new[]{"name","local","remote","account"}) Check.Require(after.GetString(key)==create.GetString(key),"Cancel lost " + key);
+            var pairs=await main.Host.Rows<PairInfo>("pair.list",afterId=>new PageFrom(afterId,DefinitionOnly:true));
+            Check.Require(pairs.Select(p=>p.Definition.Id).SequenceEqual(["pair"]),"Cancel changed the saved pairs");
             await CancelExclusion(runner,main,editor,ct);
         } finally { runner.RunOnMainSync(()=>{main.Navigation.SelectedItemId=Resource.Id.tab_settings;main.Navigation.SelectedItemId=Resource.Id.tab_pairs;}); }
     }
