@@ -1,0 +1,37 @@
+<UserControl xmlns:n="clr-namespace:Massdex.SyncShark.Desktop.ViewModels.Notices" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:h="clr-namespace:Massdex.SyncShark.Desktop.Views.Shared" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:text="clr-namespace:Massdex.SyncShark.Desktop.Text" x:Class="Massdex.SyncShark.Desktop.Views.Notices.NoticesView">
+  <DockPanel Margin="20">
+    <h:PageHeader DockPanel.Dock="Top" Title="{text:Text Key=NoticesPage}" Margin="0,0,0,12" SearchLabel="{text:Text Key=NoticeSearch}" FilterTemplate="{StaticResource NoticeFilter}" FilterActive="{Binding FilterActive}" StatusText="{Binding HeaderStatus}">
+      <h:PageHeader.Actions>
+        <StackPanel Orientation="Horizontal">
+          <Button Style="{StaticResource NoticeSetAction}" ToolTip="{Binding RetryLabel}" AutomationProperties.Name="{Binding RetryLabel}" Command="{Binding Retry}"><g:CommandGlyph IconName="{Binding Icon,Source={x:Static n:NoticeActionDisplay.Retry}}"/></Button>
+          <Button Style="{StaticResource NoticeSetAction}" ToolTip="{Binding IgnoreLabel}" AutomationProperties.Name="{Binding IgnoreLabel}" Command="{Binding Ignore}"><g:CommandGlyph IconName="{Binding Icon,Source={x:Static n:NoticeActionDisplay.Ignore}}"/></Button>
+          <Button Style="{StaticResource NoticeSetAction}" ToolTip="{Binding RestoreLabel}" AutomationProperties.Name="{Binding RestoreLabel}" Command="{Binding Restore}"><g:CommandGlyph IconName="{Binding Icon,Source={x:Static n:NoticeActionDisplay.Restore}}"/></Button>
+          <Button Style="{StaticResource NoticeSetAction}" ToolTip="{Binding Label,Source={x:Static n:NoticeActionDisplay.Exclude}}" AutomationProperties.Name="{Binding Label,Source={x:Static n:NoticeActionDisplay.Exclude}}" Command="{Binding Exclude}"><g:CommandGlyph IconName="{Binding Icon,Source={x:Static n:NoticeActionDisplay.Exclude}}"/></Button>
+          <Button Style="{StaticResource NoticeSetAction}" ToolTip="{Binding Label,Source={x:Static n:NoticeActionDisplay.KeepDropboxOnly}}" AutomationProperties.Name="{Binding Label,Source={x:Static n:NoticeActionDisplay.KeepDropboxOnly}}" Command="{Binding KeepDropboxOnly}"><g:CommandGlyph IconName="{Binding Icon,Source={x:Static n:NoticeActionDisplay.KeepDropboxOnly}}"/></Button>
+          <Button Style="{StaticResource NoticeSetAction}" ToolTip="{Binding Label,Source={x:Static n:NoticeActionDisplay.Rename}}" AutomationProperties.Name="{Binding Label,Source={x:Static n:NoticeActionDisplay.Rename}}" Command="{Binding Rename}"><g:CommandGlyph IconName="{Binding Icon,Source={x:Static n:NoticeActionDisplay.Rename}}"/></Button>
+          <Button Style="{StaticResource NoticeSetAction}" ToolTip="{Binding Label,Source={x:Static n:NoticeActionDisplay.Swap}}" AutomationProperties.Name="{Binding Label,Source={x:Static n:NoticeActionDisplay.Swap}}" Command="{Binding Swap}"><g:CommandGlyph IconName="{Binding Icon,Source={x:Static n:NoticeActionDisplay.Swap}}"/></Button>
+          <Button Style="{StaticResource NoticeSetAction}" ToolTip="{Binding Label,Source={x:Static n:NoticeActionDisplay.KeepNotSynced}}" AutomationProperties.Name="{Binding Label,Source={x:Static n:NoticeActionDisplay.KeepNotSynced}}" Command="{Binding KeepNotSynced}"><g:CommandGlyph IconName="{Binding Icon,Source={x:Static n:NoticeActionDisplay.KeepNotSynced}}"/></Button>
+        </StackPanel>
+      </h:PageHeader.Actions>
+    </h:PageHeader>
+    <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding StoppedDrives}"><ItemsControl.ItemTemplate><DataTemplate><StackPanel>
+      <TextBlock Text="{Binding Account}"/><TextBlock Text="{Binding Error}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+    </StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+    <Expander Header="{text:Text Key=FailedSaves}" DockPanel.Dock="Top" IsExpanded="True"><ItemsControl ItemsSource="{Binding FailedSaves}"><ItemsControl.ItemTemplate>
+      <DataTemplate><StackPanel Margin="0,4"><TextBlock Text="{Binding Save.Account}"/><TextBlock Text="{Binding Save.Path}"/><TextBlock Text="{Binding Save.Reason}" TextWrapping="Wrap"/>
+        <DockPanel><Button Style="{StaticResource LinkButton}" DockPanel.Dock="Right" Content="{text:Text Key=OpenLocalFolder}" Command="{Binding Open}"/><Button Style="{StaticResource LinkButton}" DockPanel.Dock="Right" Content="{text:Text Key=CopyPath}" Command="{Binding Copy}"/><TextBox IsReadOnly="True" Text="{Binding Save.LocalPath, Mode=OneWay}" AutomationProperties.Name="{text:Text Key=PreservedLocalFile}"/></DockPanel>
+      </StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Expander>
+    <ContentControl DockPanel.Dock="Top" Content="{Binding ReadError}" Tag="{Binding RefreshRead}" Style="{StaticResource ReadFailureHost}"/>
+    <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Bottom">
+          <TextBlock Style="{StaticResource ErrorText}" Text="{Binding ErrorMessage}" Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+          <TextBlock TextWrapping="Wrap" Text="{Binding Output}" AutomationProperties.LiveSetting="Polite"/>
+          <Button Style="{StaticResource IconButton}" HorizontalAlignment="Left" Visibility="{Binding MorePages, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{text:Text Key=NoticeNextPage}" AutomationProperties.Name="{text:Text Key=NoticeNextPage}" Command="{Binding NextPage}"><g:CommandGlyph IconName="right"/></Button>
+        </StackPanel>
+        <ListBox x:Name="NoticeList" Style="{StaticResource ActivityRows}" ItemsSource="{Binding ActivityRows}" ItemTemplate="{StaticResource ActivityRow}" SelectedItem="{Binding SelectedRow}" IsSynchronizedWithCurrentItem="False" AutomationProperties.HelpText="{text:Text Key=EmptyNotices}" Tag="{Binding Reading}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"/>
+      </DockPanel>
+      <ContentControl x:Name="Panel" Grid.Column="1" Style="{StaticResource DetailHost}"/>
+    </Grid>
+  </DockPanel>
+</UserControl>

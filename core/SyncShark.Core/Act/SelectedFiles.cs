@@ -1,0 +1,92 @@
+#if WINDOWS
+using Microsoft.Win32.SafeHandles;
+using SyncShark.Core.LocalFeed;
+
+namespace SyncShark.Core.Act;
+
+/// <summary>Windows file-picker targets: pin each physical directory through the operation, never follow a reparse-point substitution.</summary>
+public static class SelectedFiles
+{
+    private sealed class DirectoryChain : IDisposable
+    {
+        private readonly Stack<SafeFileHandle> held = new();
+        internal SafeFileHandle Last => held.Peek();
+        internal DirectoryChain(string directory)
+        {
+            if (!Path.IsPathFullyQualified(directory)) throw new ArgumentException(nameof(directory));
+            string full=Path.GetFullPath(directory), current=Path.GetPathRoot(full)!;
+            try {
+                Hold(current);
+                foreach (var part in full[current.Length..].Split(Path.DirectorySeparatorChar,StringSplitOptions.RemoveEmptyEntries)) {
+                    current=Path.Combine(current,part); Hold(current);
+                }
+            } catch { Dispose(); throw; }
+        }
+        private void Hold(string path) {
+            var h=LocalNative.Open(path,LocalNative.ReadAttributes|LocalNative.Traverse,FileShare.ReadWrite);held.Push(h);
+            if (LocalNative.Facts(h) is not {IsFolder:true,Size:>=0}) throw new ChangedUnderneathException(path);
+        }
+        public void Dispose(){while(held.TryPop(out var h))h.Dispose();}
+    }
+
+    /// <summary>Publish only a completed fill, beside rather than over any existing file.</summary>
+    public static async Task<string> Export(string directory,string name,Func<FileStream,Task> fill,CancellationToken ct)
+    {
+        if(!PathNames.IsWindowsName(name) || StageNames.IsStage(name)) throw new ArgumentException(nameof(name));
+        using var parent=new DirectoryChain(directory);
+        using var stage=new DownloadStage(StageNames.ForExport(directory),FileAccess.Write);
+        await fill(stage.File);ct.ThrowIfCancellationRequested();
+        // User-visible collision suffix; keep the selected extension last.
+        const string numberedLeaf="{0} ({1}){2}";
+        var ext=Path.GetExtension(name);var stem=Path.GetFileNameWithoutExtension(name);
+        for(int n=1;;n=checked(n+1)) {
+            var leaf=n==1?name:string.Format(System.Globalization.CultureInfo.CurrentCulture,numberedLeaf,stem,n,ext);
+            ct.ThrowIfCancellationRequested();
+            try {stage.Publish(parent.Last,leaf);return Path.Combine(directory,leaf);}
+            catch(IOException e) when((e.HResult & ushort.MaxValue) is 80 or 183) { } // Win32 FILE_EXISTS / ALREADY_EXISTS.
+        }
+    }
+
+    /// <summary>Hold the directory while enumerating and the version while uploading. A failed parent never schedules children.</summary>
+    public static async Task Upload(string source,string to,string? rev,IRemoteWriter writer,
+        Func<string,string,WriteResult,Task> settled,CancellationToken ct)
+    {
+        if (!Path.IsPathFullyQualified(source)) throw new ArgumentException(nameof(source));
+        var full=Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
+        using var parents=new DirectoryChain(Path.GetDirectoryName(full) ?? throw new ArgumentException(nameof(source)));
+        var pending=new List<UploadItem>();
+        try {await Visit(full,to,rev);await Flush();}
+        finally {foreach(var item in pending)item.Content.Dispose();}
+        async Task Flush(){
+            if(pending.Count==0)return;
+            var group=pending.ToArray();pending.Clear();
+            try {
+                var result=await writer.UploadAsync(group,ct);
+                for(int i=0;i<group.Length;i++)await settled(group[i].LocalRelativePath!,group[i].RemotePath,result[i]);
+            }finally{foreach(var item in group)item.Content.Dispose();}
+        }
+        async Task Visit(string path,string destination,string? expectedRev) {
+            ct.ThrowIfCancellationRequested();
+            try {
+                var facts=LocalStat.Read(path) ?? throw new FileNotFoundException(null,path);
+                if(facts.Size<0)throw new ChangedUnderneathException(path);
+                if(!facts.IsFolder) {
+                    var read=LocalWrites.SourceFile(path,path,facts);
+                    pending.Add(new(read,destination,expectedRev,facts,path));
+                    if(pending.Count==writer.UploadBatchMaximum)await Flush();
+                    return;
+                }
+                await Flush();
+                if(expectedRev!=null)throw new ArgumentException(nameof(expectedRev));
+                using var folder=LocalWrites.Hold(path,LocalNative.ReadAttributes|LocalNative.Traverse,facts,FileShare.ReadWrite);
+                var created=await Actor.CreateFolderAsync(writer,destination,ct);
+                await settled(path,destination,created);
+                if(created.Outcome!=Outcome.Done)return;
+                foreach(var child in LocalChildren.In(path)) await Visit(child.FullName,PathNames.Child(destination,child.Name),null);
+            } catch(Exception e) when(LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException or ArgumentException) {
+                await settled(path,destination,new(Outcome.Permanent,null,e.Message,null));
+            }
+        }
+    }
+}
+#endif

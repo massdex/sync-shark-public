@@ -1,0 +1,72 @@
+#if WINDOWS
+using System.Text.Json;
+using SyncShark.Core.Act;
+using SyncShark.Cli.Shared.Api;
+
+namespace SyncShark.DriveHelper;
+
+/// <summary>One mounted account calls Files through the host pipe. No credentials or provider API here.</summary>
+internal sealed class DriveOperations(string account,Func<string,object,Func<JsonElement,Task>?,Task<ApiResult>> call,
+    Func<string,CancellationToken,IAsyncEnumerable<FolderChild>> children,Func<string> directory,Action<FailedSaveRow> keep)
+{
+    internal string NewDirectory() => directory();
+    internal void Keep(string path,string reason,string image) => keep(new(account,path,reason,image));
+    internal IAsyncEnumerable<FolderChild> Children(string path,CancellationToken ct) => children(path,ct);
+    internal static void Require(string status,string? reason)
+    {
+        if (status == ApiResult.Ok) return;
+        throw status switch {
+            ApiResult.Absent or ApiResult.Missing => new FileNotFoundException(reason),
+            ApiResult.Refused => new UnauthorizedAccessException(reason),
+            ApiResult.Conflict => new IOException(reason ?? Text.Get(TextKey.DriveItemConflict)),
+            _ => new IOException(reason ?? status)
+        };
+    }
+    private JsonElement One(string method,object args,string? expectedPath=null,string? destination=null)
+    {
+        JsonElement? row = null;
+        var reply = call(method,args,expectedPath!=null ? element => {
+            if (row.HasValue) throw new InvalidDataException(Text.Get(TextKey.DriveSingleOutcome));
+            row = element.Clone(); return Task.CompletedTask;
+        } : null).GetAwaiter().GetResult();
+        if (row is {} item) {
+            var outcome=item.Deserialize<ItemOutcome>(ApiWire.Json) ?? throw new InvalidDataException();
+            if(outcome.Path!=expectedPath || outcome.Destination!=destination) throw new IOException(Text.Get(TextKey.DriveUnconfirmed));
+            Require(outcome.Status,outcome.Reason ?? reply.Reason);
+            Require(reply.Status,reply.Reason);
+            return outcome.Value is JsonElement value ? value : default;
+        }
+        Require(reply.Status,reply.Reason);
+        if (expectedPath!=null) throw new IOException(Text.Get(TextKey.DriveUnconfirmed));
+        return reply.Value is JsonElement json ? json : default;
+    }
+    private static ItemMetadata Facts(JsonElement value) => value.Deserialize<ItemMetadata>(ApiWire.Json) ?? throw new InvalidDataException(Text.Get(TextKey.DriveMetadataMissing));
+    internal ItemMetadata Stat(string path) => Facts(One("item.stat",new ItemStat(account,Path:path)));
+    internal ItemMetadata StatId(string id) => Facts(One("item.stat",new ItemStat(account,Id:id)));
+    internal string Download(string path,string rev,string target) {
+        var file=One("item.download",new ItemDownload(account,[new(path,rev)],target),path).GetString() ?? throw new InvalidDataException();
+        if(!Path.IsPathFullyQualified(file) || !string.Equals(Path.GetDirectoryName(Path.GetFullPath(file)),target,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
+        using var parent=new StagePin(target); using var held=StagePin.OpenFile(file); return file;
+    }
+    internal ItemMetadata Upload(string source,string to,string? ifRev) {
+        var committed=Facts(One("item.upload",new ItemUpload(account,[new(source,to,ifRev)]),source,to));
+        if(committed.Path!=to || committed.IsFolder || string.IsNullOrEmpty(committed.Id) || string.IsNullOrEmpty(committed.Rev)) throw new IOException(Text.Get(TextKey.DriveRevisionUnconfirmed));
+        return committed;
+    }
+    internal void CreateFolder(string path) => One("folder.create",new CreateFolder(account,PathNames.Parent(path),PathNames.Name(path)));
+    internal void Delete(string path,ItemMetadata selected) {
+        if(selected.IsFolder || string.IsNullOrEmpty(selected.Id) || string.IsNullOrEmpty(selected.Rev)) throw new IOException(Text.Get(TextKey.DriveCheckedRevisionMissing));
+        One("item.delete",new ItemDelete(account,[new(path,selected.Id,selected.Rev)]),path);
+    }
+    internal void Move(DriveNode n,string path,ItemMetadata parent) {
+        var source=n.CurrentPath(this);
+        One("item.move",new ItemMove(account,[new(new(source,n.Facts.Id,n.Facts.Rev),new(PathNames.Parent(path),parent.Id),PathNames.Name(path))]),source);
+    }
+    internal (ulong Total,ulong Free) Quota()
+    {
+        var rows = One("account.list",new AccountList(account)).Deserialize<AccountInfo[]>(ApiWire.Json);
+        if (rows is not [{Id:var id, TotalBytes:{} total, UsedBytes:{} used}] || id!=account) throw new IOException(Text.Get(TextKey.DriveQuotaUnavailable));
+        return (total,total > used ? total - used : 0);
+    }
+}
+#endif

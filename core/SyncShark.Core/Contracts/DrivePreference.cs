@@ -1,0 +1,15 @@
+namespace SyncShark.Core.Contracts;
+
+/// <summary>A Windows volume letter and label for one account connection.</summary>
+public sealed record DrivePreference(char Letter, string Title)
+{
+    // Win32 SetVolumeLabelW: NTFS volume labels are limited to 32 characters.
+    private const int NtfsVolumeLabelLength = 32;
+    public DrivePreference Validate()
+    {
+        if (!char.IsAsciiLetter(Letter) || string.IsNullOrWhiteSpace(Title) || Title.Length > NtfsVolumeLabelLength ||
+            Title.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new ArgumentException(Text.Get(TextKey.DriveInvalidLabel,(TextArg.Count,NtfsVolumeLabelLength.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+        return this with { Letter = char.ToUpperInvariant(Letter) };
+    }
+}

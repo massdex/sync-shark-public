@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <RootNamespace>Massdex.SyncShark.Desktop</RootNamespace>
+    <AssemblyName>Sync Shark Desktop</AssemblyName>
+    <ApplicationIcon>Assets\SyncShark.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <IncludePackageReferencesDuringMarkupCompilation>false</IncludePackageReferencesDuringMarkupCompilation>
+    <!-- A redirected build must not reopen WPF's relative #line XAML paths or write a PDB into
+         the source tree. The normal in-tree build keeps its debug information. -->
+    <DebugType Condition="'$(ArtifactsPath)' != ''">none</DebugType>
+    <DebugSymbols Condition="'$(ArtifactsPath)' != ''">false</DebugSymbols>
+    <XamlDebuggingInformation Condition="'$(ArtifactsPath)' != ''">false</XamlDebuggingInformation>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>SyncShark.Desktop.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../core/SyncShark.Core/SyncShark.Core.csproj" />
+    <Compile Include="../../ExplorerMenu/ExplorerMenu.cs;../../ExplorerMenu/ExplorerRequest.cs;../../ExplorerMenu/ExplorerHandlers.cs" />
+    <Compile Include="$(IntermediateOutputPath)ExplorerCommands.g.cs" />
+    <Compile Include="../../core/SyncShark.Dropbox/DropboxProtocol.cs" LinkBase="Shared" />
+    <Compile Include="../../core/SyncShark.Cli/Shared/Api/*.cs;../../core/SyncShark.Cli/Shared/DriveProgram.cs;../../core/SyncShark.Cli/Shared/PipeFrame.cs;../../core/SyncShark.Cli/Shared/PipeName.cs;../../core/SyncShark.Cli/Shared/RunEvent*.cs;../../core/SyncShark.Cli/Shared/RunHistory.cs;../../core/SyncShark.Cli/Shared/PeerIdentity.cs;../../core/SyncShark.Cli/Shared/InstallerNames.Images.cs;../../core/SyncShark.Cli/Shared/OptionKeys.cs;../../core/SyncShark.Cli/Shared/CommandKeys.cs;../../core/SyncShark.Cli/Shared/CliInvocation.cs" LinkBase="Shared" />
+    <Compile Include="../../core/SyncShark.Host/Presentation/*.cs" LinkBase="Presentation" />
+    <EmbeddedResource Include="../../tools/SyncShark.SignerIdentity.json" LogicalName="SyncShark.SignerIdentity.json" />
+    <Resource Include="Assets\SyncShark.ico" />
+    <Resource Include="Assets\SyncShark-64.png" />
+    <EmbeddedResource Include="../../core/SyncShark.Host/Presentation/desktop-strings.json" LogicalName="SyncShark.DesktopStrings.json" />
+    <EmbeddedResource Include="Host\Fake\fake-strings.json" />
+  </ItemGroup>
+  <PropertyGroup>
+    <ExplorerRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</ExplorerRid>
+    <ExplorerRid Condition="'$(ExplorerRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</ExplorerRid>
+    <ExplorerCpu Condition="'$(ExplorerRid)' == 'win-arm64'">aarch64</ExplorerCpu>
+    <ExplorerCpu Condition="'$(ExplorerCpu)' == ''">x86_64</ExplorerCpu>
+    <MenuDir>$(MSBuildProjectDirectory)\..\..\ExplorerMenu</MenuDir>
+    <!-- The DLL file name is the package's CommandDll, owned by contract.json. -->
+    <ExplorerCommandDll>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MenuDir)\contract.json')), '"CommandDll"\s*:\s*"([^"]+)"').Groups[1].Value)</ExplorerCommandDll>
+    <SyncSharkExplorerBinary Condition="'$(SyncSharkExplorerBinary)' == ''">$(BaseIntermediateOutputPath)native\$(ExplorerCpu)\$(ExplorerCommandDll)</SyncSharkExplorerBinary>
+  </PropertyGroup>
+  <Target Name="GenerateExplorerCommands" BeforeTargets="PrepareForBuild;CoreCompile" Inputs="$(MenuDir)\contract.json;$(MSBuildProjectDirectory)\..\..\core\SyncShark.Host\Presentation\desktop-strings.json;$(MenuDir)\commands.tsv;$(MenuDir)\Generate-ExplorerMenu.ps1" Outputs="$(IntermediateOutputPath)ExplorerCommands.g.cs;$(IntermediateOutputPath)ExplorerCommands.g.h">
+    <Exec Command="pwsh -NoProfile -File &quot;$(MenuDir)\Generate-ExplorerMenu.ps1&quot; -OutputDirectory &quot;$(IntermediateOutputPath).&quot;" />
+  </Target>
+  <Target Name="BuildExplorerMenu" BeforeTargets="CoreCompile" DependsOnTargets="GenerateExplorerCommands" Condition="'$(DesignTimeBuild)' != 'true' and !$([System.String]::Copy('$(MSBuildProjectName)').EndsWith('_wpftmp'))" Inputs="$(MenuDir)\ExplorerIcon.rc;$(ApplicationIcon);$(MenuDir)\ExplorerCommand.c;$(MenuDir)\ExplorerFailure.h;$(MenuDir)\ExplorerCommand.def;$(IntermediateOutputPath)ExplorerCommands.g.h" Outputs="$(SyncSharkExplorerBinary)">
+    <Error Condition="!Exists('$(SyncSharkZigPath)')" Text="The pinned Zig toolchain is required for the native Explorer command." />
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(SyncSharkExplorerBinary)'))" />
+    <Exec Command="&quot;$(SyncSharkZigPath)&quot; cc -target $(ExplorerCpu)-windows-gnu -shared -O2 -s -Wall -Wextra -Werror -Wno-misleading-indentation -I&quot;$(IntermediateOutputPath).&quot; -o &quot;$(SyncSharkExplorerBinary)&quot; &quot;$(MenuDir)\ExplorerIcon.rc&quot; &quot;$(MenuDir)\ExplorerCommand.c&quot; &quot;$(MenuDir)\ExplorerCommand.def&quot; -lole32 -ladvapi32 -luser32 -luuid" />
+  </Target>
+</Project>

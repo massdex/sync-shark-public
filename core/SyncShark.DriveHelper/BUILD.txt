@@ -1,0 +1,7 @@
+Corresponding source for SyncShark.DriveHelper
+
+Extract the entire source archive without flattening paths. Use the SDK in global.json on Windows. From the extracted root, substitute the installed helper product version and its source revision for VERSION and COMMIT (the informational version is VERSION+COMMIT). Use win-arm64 instead of win-x64 for ARM64.
+
+dotnet publish core/SyncShark.DriveHelper/SyncShark.DriveHelper.csproj -c Release -f net10.0-windows -r win-x64 --self-contained true -p:Version=VERSION -p:SyncSharkSourceRevision=COMMIT -p:PublishSingleFile=true -p:EnableSingleFileAnalyzer=false -p:IncludeNativeLibrariesForSelfExtract=true -p:RestoreLockedMode=true
+
+The project lists its exact linked sources, resources and locked compile-only dependency. No Sync Shark binary is needed to build it. Publication signs the resulting executable separately; this archive contains no publisher signing keys.
