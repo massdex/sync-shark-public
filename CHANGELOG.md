@@ -10,17 +10,26 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
-## [Unreleased]
+## 0.4.74
+
+### Fixed
+
+- The app no longer re-reads every pair's full status on each file change while its window is open, which lowers CPU use during large syncs.
+
+## 0.4.73
 
 ### Changed
 
 - Enabling an account drive now sets up drive support automatically. Windows may ask for administrator approval the first time.
 - Home updates on operation changes. Choose All pairs to see activity, counts and notices across the selected accounts.
+- Folder trees in the pair editor load and scroll quickly in folders with many items.
 
 ### Fixed
 
 - Settings > Account drives: the Connected account list shows each account's name instead of its raw connection id.
 - Home keeps Recent Activity visible when a taller row arrives and retains available change counts during refresh.
+- New folder now works at the Dropbox root, and the new folder appears in the tree ready to name.
+- The filter box shows the text you type instead of clipping it.
 
 ### Removed
 
