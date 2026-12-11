@@ -347,7 +347,7 @@ public static class CheckRegistry
         Assert-True (-not $commentIndex.Methods.ContainsKey('Quux.Run')) 'registry: a // commented entry is not registered'
         Assert-True ($commentIndex.Methods.ContainsKey('Foo.Run') -and $commentIndex.Methods.ContainsKey('Baz.Run')) 'registry: live entries beside a comment are registered'
         $named = Get-CheckRegistryIndex -Text 'new(nameof(Act.FooChecks.Pin), Act.FooChecks.Pin), new(nameof(Act.FooChecks.Missing), Act.FooChecks.Other)'
-        Assert-True (($named.Methods['Act.FooChecks.Pin'] -join ',') -ceq 'Pin' -and !$named.Methods.ContainsKey('Act.FooChecks.Missing')) 'registry: a method-named entry identifies its exact callable'
+        Assert-True (($named.Methods['Act.FooChecks.Pin'] -join ',') -ceq 'Pin' -and !$named.Methods.ContainsKey('Act.FooChecks.Missing') -and !$named.Methods.ContainsKey('Act.FooChecks.Other')) 'registry: a method-named entry identifies its exact callable'
         # Comment stripping keeps string literals.
         $stringRegistry = @'
 namespace T;
