@@ -99,19 +99,19 @@ internal sealed partial class Pair(ScreenActivity ui)
             bool editable = PairDraft.AccountEditable(saved,Edited);
             if (account != null) { account.Enabled = editable && accounts.Count!=0; account.TooltipText = PairDraft.AccountTip(saved,editable); }
             if (local != null) local.Enabled = editable;
-            if (remote != null) remote.Enabled = editable && draft.ConnectionId.Length != 0;
+            if (remote != null) remote.Enabled = editable;
         }
         nameField = form.Field(ui.GetString(Resource.String.pair_name),name,true,!Moving,s=>{ name=s; Locks(); });
-        account = form.Row(ClientText.Get(ClientKey.Account),AccountName.Label(accounts,draft.ConnectionId),ChooseAccount,folder:false);
-        local = form.Row(ui.GetString(Resource.String.editor_phone_folder),draft.LocalRoot,()=>BrowsePhone(draft.LocalRoot));
+        account = form.Row(ClientText.Get(ClientKey.Account),AccountName.Label(accounts,draft.ConnectionId),ui.GetDrawable(Resource.Drawable.ic_settings),ChooseAccount);
+        form.Row(ui.GetString(Resource.String.editor_phone_folder),draft.LocalRoot,ui.GetDrawable(Resource.Drawable.ic_phone));
         if (accounts.Count == 0) ui.Label(ui.GetString(Resource.String.connect_a_dropbox_account_in_settings_first),form.Fields);
-        remote = form.Row(ui.GetString(RootAction(saved,draft)),draft.RemoteRoot,()=>Browse(draft.RemoteRoot));
+        form.Row(ui.GetString(Resource.String.editor_dropbox_folder),draft.RemoteRoot,ActivityIcon.Dropbox());
         if (!Fresh && Edited) ui.Label(ClientText.Get(ClientKey.SaveOrDiscardFirst),form.Fields);
-        ShowExplorer();
+        local=ExplorerRoot(OptionKeys.LocalValue,FolderAccess.SharedRoot,Device,ui.GetString(Resource.String.this_phone),ui.GetDrawable(Resource.Drawable.ic_phone),Resource.String.expand_phone,()=>BrowsePhone(draft.LocalRoot));
+        if(draft.ConnectionId.Length!=0)
+            remote=ExplorerRoot(SetExclusion.Remote,FolderPicker.Location,FolderPicker.Location,ClientText.Get(ClientKey.Dropbox),ActivityIcon.Dropbox(),Resource.String.expand_dropbox,()=>Browse(draft.RemoteRoot));
         Locks();
     }
-    internal static int RootAction(PairDef saved,PairDef draft) =>
-        draft.RemoteRoot.Length == 0 ? Resource.String.editor_choose_dropbox : Resource.String.editor_change_dropbox;
     private void ShowError(int section,string message,bool ignore=false,bool invalidName=false)
     {
         form.Section=section; Render();

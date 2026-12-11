@@ -3,6 +3,6 @@
     <TextView android:id="@+id/row_size" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textAppearance="@style/TextAppearance.Material3.LabelSmall"/>
     <TextView android:id="@+id/row_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textAppearance="@style/TextAppearance.Material3.LabelSmall"/>
   </LinearLayout>
-  <TextView android:id="@+id/row_completed" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/glyph_check" android:textColor="@color/mark_watching" android:importantForAccessibility="no"/>
+  <TextView android:id="@+id/row_completed" android:layout_marginStart="@dimen/shell_gap" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/glyph_check" android:textColor="@color/mark_watching" android:importantForAccessibility="no"/>
   <include android:id="@+id/activity_menu" layout="@layout/row_overflow"/>
 </LinearLayout>

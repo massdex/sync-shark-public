@@ -19,8 +19,8 @@ internal sealed record FolderRow(string Detail, bool? Tick, bool Broken, Action 
         check.Click+=(_,_)=>check.Toggle?.Invoke();
         return row;
     }
-    internal static void Bind(View row,string name,FolderRow model,bool folder=true) {
-        ListRow.Bind(row,folder?Resource.Drawable.ic_pairs:Resource.Drawable.ic_file,name,model?.Detail);
+    internal static void Bind(View row,string name,FolderRow model,global::Android.Graphics.Drawables.Drawable leading=null) {
+        ListRow.Bind(row,leading ?? row.Context.GetDrawable(Resource.Drawable.ic_pairs),name,model?.Detail);
         var detail=row.FindViewById<TextView>(Resource.Id.row_detail);
         var icon=model?.Broken==true ? row.Context.GetDrawable(Resource.Drawable.ic_broken_sync).Mutate() : null;
         icon?.SetBounds(0,0,detail.LineHeight,detail.LineHeight); icon?.SetTintList(detail.TextColors);

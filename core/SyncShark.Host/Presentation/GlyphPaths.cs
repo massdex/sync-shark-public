@@ -1,8 +1,9 @@
+using System.Text.Json;
 using SyncShark.Core.Contracts;
 
 namespace SyncShark.Host.Presentation;
 
-/// <summary>Stroke paths on a 24 by 24 canvas for file families and status badges.</summary>
+/// <summary>Stroke paths on a 24 by 24 canvas for file families and status badges, plus the Dropbox logo's own brand canvas.</summary>
 public static class GlyphPaths
 {
     /// <summary>The fallback when the platform has no associated file icon.</summary>
@@ -11,12 +12,32 @@ public static class GlyphPaths
     /// <summary>The badge drawn over the fin for this state.</summary>
     public static string For(TrayState state) => Named[PairStateMapper.Glyphs[state]];
 
-    internal static readonly IReadOnlyDictionary<string, string> Named = Load();
+    /// <summary>The filled Dropbox logo on its original brand canvas.</summary>
+    public static string Dropbox => Named["dropbox"];
 
-    private static IReadOnlyDictionary<string, string> Load()
+    /// <summary>The width of the Dropbox logo's original brand canvas.</summary>
+    public static double DropboxCanvasWidth => Catalog.Canvas.Width;
+
+    /// <summary>The height of the Dropbox logo's original brand canvas.</summary>
+    public static double DropboxCanvasHeight => Catalog.Canvas.Height;
+
+    /// <summary>The open-in-full-page command on the standard glyph canvas.</summary>
+    public static string External => Named["external"];
+
+    internal static IReadOnlyDictionary<string, string> Named => Catalog.Named;
+
+    private static readonly GlyphCatalog Catalog = Load();
+
+    private sealed record GlyphCatalog(IReadOnlyDictionary<string, string> Named, (double Width, double Height) Canvas);
+
+    private static GlyphCatalog Load()
     {
-        using var catalog = CliCatalogResource.Load(typeof(CliCatalogResource).Assembly, "SyncShark.GlyphPaths.json");
-        return catalog.RootElement.EnumerateObject().ToDictionary(p => p.Name,
-            p => p.Value.GetString() ?? throw new InvalidDataException(p.Name), StringComparer.Ordinal);
+        using var source = CliCatalogResource.Load(typeof(CliCatalogResource).Assembly, "SyncShark.GlyphPaths.json");
+        var named = source.RootElement.EnumerateObject().ToDictionary(p => p.Name,
+            p => p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() ?? throw new InvalidDataException(p.Name)
+                : p.Value.GetProperty("path").GetString() ?? throw new InvalidDataException(p.Name),
+            StringComparer.Ordinal);
+        var dropbox = source.RootElement.GetProperty("dropbox");
+        return new(named, (dropbox.GetProperty("width").GetDouble(), dropbox.GetProperty("height").GetDouble()));
     }
 }

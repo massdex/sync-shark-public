@@ -211,7 +211,7 @@ internal static class ShellNavigationTests
             });
         } finally { new Appearance(runner.TargetContext!).Select(before); if(replacement!=null)runner.RunOnMainSync(replacement.Finish); }
     }
-    private static IEnumerable<View> Tree(View view)
+    internal static IEnumerable<View> Tree(View view)
     {
         yield return view;
         if(view is ViewGroup group)for(int i=0;i<group.ChildCount;i++)foreach(var child in Tree(group.GetChildAt(i)!))yield return child;

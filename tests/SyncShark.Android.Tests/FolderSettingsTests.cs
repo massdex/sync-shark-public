@@ -29,7 +29,6 @@ internal static class FolderSettingsTests
         var pair = world.Definition(id);
         Check.Require(pair.Rules.FirstSynced && Pair.ShowFirstSyncChoices(pair, true) && !Pair.ShowFirstSyncChoices(pair, false),
             "Completed pairs need first-sync choices only when confirming roots");
-        Check.Require(Pair.RootAction(pair,pair) == Resource.String.editor_change_dropbox, "Completed pair cannot change roots");
         await world.Call("pair.setExclusion",new SetExclusion(id,[new(folder,FolderStateChange.DropboxOnly)],Preview:true));
         Check.Require(world.Definition(id).Rules.Exclusions.Count == 0 && File.Exists(Path.Combine(world.Parent,name)), "Preview applied a change without confirmation");
         await world.Save(id, folder, FolderStateChange.DropboxOnly);
@@ -108,6 +107,12 @@ internal static class FolderSettingsTests
     private static async Task DropboxPeerExit(Instrumentation runner,Main main,Pair editor,CancellationToken ct)
     {
         using var opening=new Bundle(); runner.RunOnMainSync(()=>editor.Store(opening));
+        runner.RunOnMainSync(()=>{
+            Expand(main,Resource.String.expand_dropbox,Resource.String.editor_dropbox_folder);
+            using var page=new Bundle(); editor.Store(page);
+            Check.Require(page.ContainsKey("browserPath"),"Dropbox expand did not open its folder page");
+            Check.Require(main.FindViewById(Resource.Id.folder_cancel)!.PerformClick(),"Cannot cancel Dropbox explorer");
+        });
         var root=opening.GetString("remote")!;
         using var live=new Bundle(opening); live.PutBundle("folderOpening",opening); live.PutString("browserPath",root);
         live.PutStringArray("remote.holes",[PathNames.Child(root,"unchecked")]);
@@ -129,9 +134,7 @@ internal static class FolderSettingsTests
         const string name="popout-child"; var child=Directory.CreateDirectory(Path.Combine(root,name)).FullName;
         foreach(var action in new[]{Resource.Id.folder_cancel,global::Android.Resource.Id.Button1,Resource.Id.folder_save}) {
             runner.RunOnMainSync(()=>{
-                var fields=main.FindViewById<LinearLayout>(Resource.Id.editor_fields)!;
-                var row=Enumerable.Range(0,fields.ChildCount).Select(i=>fields.GetChildAt(i)!).Single(v=>v.FindViewById<TextView>(Resource.Id.row_title)?.Text==main.GetString(Resource.String.editor_phone_folder));
-                Check.Require(row.PerformClick(),"Phone folder page did not open");
+                Expand(main,Resource.String.expand_phone,Resource.String.editor_phone_folder);
             });
             bool toggled=false;
             while(!toggled) {
@@ -155,6 +158,17 @@ internal static class FolderSettingsTests
             using var after=new Bundle(); runner.RunOnMainSync(()=>editor.Store(after));
             Check.Require(after.GetStringArray("local.holes")!.Contains(child)==(action==Resource.Id.folder_save),"Folder action kept the wrong selection");
         }
+    }
+
+    private static void Expand(Main main,int expand,int info)
+    {
+        var fields=main.FindViewById<LinearLayout>(Resource.Id.editor_fields)!;
+        var views=ShellNavigationTests.Tree(fields);
+        var title=views.OfType<TextView>().Single(v=>v.Id==Resource.Id.row_title && v.Text==main.GetString(info));
+        var information=(global::Android.Views.View)title.Parent!.Parent!;
+        Check.Require(!information.Clickable,"Folder information must not open the explorer");
+        var button=views.Single(v=>v.ContentDescription==main.GetString(expand));
+        Check.Require(button.PerformClick(),"Explorer expand action missing");
     }
 
     private static void CheckRow(Main main)

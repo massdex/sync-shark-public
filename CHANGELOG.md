@@ -19,10 +19,19 @@ actually landed.
 - In the pair editor, you can filter folders already listed on this computer and create and name a new folder on either side of the pair.
 - You can connect another account directly from the account switcher.
 
+### Changed
+
+- Android pair editor: the phone and Dropbox folder trees are labelled "This phone" and "Dropbox", each with its own icon and an expand button that opens the full-page explorer; the folder rows no longer open it.
+- Android Activity: more space between the tick and the time and size; the filter icon is visible in both states; more space between the title mark and the title.
+
 ### Fixed
 
 - The pair editor now shows the same inherited folder state that the sync engine will apply.
 - Home, Runs and Settings show a consistent indicator while loading.
+
+### Internal
+
+- The external-link and Dropbox glyph geometry, including the Dropbox viewport, has one home in the shared glyph catalog, read by Desktop and Android.
 
 ## 0.4.71
 

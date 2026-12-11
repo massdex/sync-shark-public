@@ -86,7 +86,6 @@ public sealed class CommandGlyph : ContentControl
             "minimize" => "M4,16 H20",
             "maximize" => "M4,4 H20 V20 H4 Z",
             "add" => "M12,3 V21 M3,12 H21",
-            "external" => "M14,3 H21 V10 M21,3 L10,14 M10,4 H4 V20 H20 V14",
             "FilterMove" or "right" => "M9,5 L16,12 9,19",
             "up" => "M5,15 L12,8 19,15",
             "down" => "M5,8 L12,15 19,8",

@@ -21,6 +21,9 @@ internal static class ActivityIcon
     private const int GlyphCanvas = 24;
     private const float GlyphStroke = 1.8f;
 
+    internal static ShapeDrawable Dropbox() => new(new global::Android.Graphics.Drawables.Shapes.PathShape(
+        PathParser.CreatePathFromPathData(GlyphPaths.Dropbox),(float)GlyphPaths.DropboxCanvasWidth,(float)GlyphPaths.DropboxCanvasHeight));
+
     internal static string ItemPath(RunLine line) => RunLineText.Icon(line) switch {
         "folder" => GlyphPaths.For(FileGroup.Folders),
         "file" => GlyphPaths.For(FileTypes.FromExtension(System.IO.Path.GetExtension(line.Event.Path))),

@@ -19,10 +19,6 @@ internal sealed partial class Pair
         if (ReferenceEquals(listedPair,current)) return;
         listedPair=current; InvalidateFolders();
     }
-    private void ShowExplorer() {
-        Explorer(form.Fields,OptionKeys.LocalValue,FolderAccess.SharedRoot,Device);
-        if(draft.ConnectionId.Length!=0) Explorer(form.Fields,SetExclusion.Remote,FolderPicker.Location,FolderPicker.Location);
-    }
     internal static string Displayed(FolderDraft draft,string path,bool appeared) =>
         appeared && draft.HasRule(path) && !draft.Staged.ContainsKey(path) ? FolderStateChange.NotSynced : draft.Outcome(path);
 
@@ -48,12 +44,20 @@ internal sealed partial class Pair
             refresh();
         }
     }
-    private void Explorer(LinearLayout parent,string side,string path,string title,FolderChild child=null) {
+    private global::Android.Views.View ExplorerRoot(string side,string path,string title,string label,global::Android.Graphics.Drawables.Drawable icon,int description,Action open) {
+        var heading=ui.Label(label,form.Fields); heading.SetTextAppearance(Resource.Style.SectionTitle); heading.AccessibilityHeading=true;
+        var root=(LinearLayout)Explorer(form.Fields,side,path,title,icon:icon);
+        var button=(ImageButton)ui.LayoutInflater.Inflate(Resource.Layout.explorer_expand,root,false);
+        button.SetImageDrawable(ActivityIcon.Draw(ui,null,default,GlyphPaths.External,Resource.Dimension.shell_icon_size));
+        button.ContentDescription=button.TooltipText=ui.GetString(description);
+        button.Click+=(_,_)=>open(); root.AddView(button); return button;
+    }
+    private global::Android.Views.View Explorer(LinearLayout parent,string side,string path,string title,FolderChild child=null,global::Android.Graphics.Drawables.Drawable icon=null) {
         child??=new(title,true);
         var open=expanded.TryGetValue((side,path),out var rows);
         global::Android.Views.View row=null;
         row=FolderRow.Create(parent,child.IsFolder?Expand:null);
-        FolderRow.Bind(row,title,FolderModel(side,path,child,RefreshTree),child.IsFolder);
+        FolderRow.Bind(row,title,FolderModel(side,path,child,RefreshTree),icon ?? ui.GetDrawable(child.IsFolder?Resource.Drawable.ic_pairs:Resource.Drawable.ic_file));
         parent.AddView(row);
         if(SavedPath(side,path) is {Length:>0} rel) row.LongClick+=(_,e)=>{e.Handled=true;HistoryMenu.Show(row,()=>((PairActivity)ui).History(saved.Id,rel,child.IsFolder));};
         void RefreshTree() { var position=form.Scroll.ScrollY; Render();form.RestorePosition(position); }
@@ -65,8 +69,9 @@ internal sealed partial class Pair
             }
             if(Alive)RefreshTree();
         });
-        if(!open)return;
+        if(!open)return row;
         var group=new LinearLayout(ui){Orientation=Orientation.Vertical}; group.SetPaddingRelative(ui.Resources.GetDimensionPixelSize(Resource.Dimension.shell_gap),0,0,0);parent.AddView(group);
         foreach(var entry in rows) Explorer(group,side,FolderSelection.Child(side,path,entry.Name),entry.Name,entry);
+        return row;
     }
 }

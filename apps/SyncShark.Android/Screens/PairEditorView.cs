@@ -74,11 +74,12 @@ internal sealed class PairEditorView(ScreenActivity ui)
         field.TextChanged+=(_,_)=>{field.Error=null;changed(field.Text);}; return field;
     }
 
-    internal View Row(string title,string detail,Action action,bool folder=true)
+    internal View Row(string title,string detail,global::Android.Graphics.Drawables.Drawable icon,Action action=null)
     {
         var row=ListRow.Create(Fields);
-        ListRow.Bind(row,folder?Resource.Drawable.ic_pairs:Resource.Drawable.ic_settings,title,detail);
-        row.Click+=(_,_)=>action(); Fields.AddView(row); return row;
+        ListRow.Bind(row,icon,title,detail);
+        if(action!=null) row.Click+=(_,_)=>action();
+        Fields.AddView(row); return row;
     }
 
     internal void Button(string label,Action action)
