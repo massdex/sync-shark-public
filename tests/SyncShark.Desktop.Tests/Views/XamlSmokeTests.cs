@@ -342,6 +342,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         var release=new TaskCompletionSource<ApiResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var reader=new TestHostProxy(host){ReadPageHook=(_,ct)=>release.Task.WaitAsync(ct)};
         var countingVm=new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{},reader:reader){PreviewCapacity=1};
+        countingVm.ShowActivity(true);
         var countingView=new Massdex.SyncShark.Desktop.Views.Home.HomeView { DataContext=countingVm };
         Layout(countingView);
         var countingCard=Card(countingView,countingVm);

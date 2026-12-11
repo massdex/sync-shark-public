@@ -15,6 +15,10 @@ internal sealed class StatusPairsHost(ReleasedCommandHost inner) : IStructuredHo
     internal Func<Watch,CancellationToken,Task<ApiResult>>? WatchLog {get;set;}
     internal Action<object>? Sent {get;set;}
     internal Func<ItemList,CancellationToken,Task>? BeforeItems {get;set;}
+    public Task<ApiResult> StreamAsync<T>(string method,T input,Func<JsonElement,Task> output,CancellationToken ct) {
+        Sent?.Invoke(input!);
+        return inner.StreamAsync(method,input,output,ct);
+    }
     public async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) {
         Sent?.Invoke(input!);
         if(input is Watch watch && WatchLog!=null) return await WatchLog(watch,ct);
