@@ -4,8 +4,11 @@ using SyncShark.Core.LocalFeed;
 namespace SyncShark.Core.Act;
 
 /// <summary>The Windows local files: held parent handles, the Windows Recycle Bin and exclusive download stages.</summary>
-public sealed partial class LocalWrites : ILocalFiles
+public sealed partial class LocalWrites : ILocalFiles, ISelectedFolders
 {
+    LocalFacts ISelectedFolders.CreateChild(string directory,string name) => SelectedFiles.CreateChild(directory,name);
+    void ISelectedFolders.RenameChild(string directory,string oldName,string name,LocalFacts expected) => SelectedFiles.RenameChild(directory,oldName,name,expected);
+
     /// <summary>Whether no other handle holds the stage: an exclusive open with delete access succeeds.</summary>
     bool ILocalFiles.MayMoveStage(PairDef pair, string path)
     {

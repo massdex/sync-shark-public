@@ -402,6 +402,7 @@
   "FilesDeleted": "Deleted",
   "SearchListedFolders": "Search listed folders",
   "NewFolder": "New folder",
+  "NumberedFolderName": "{0} ({1})",
   "FolderName": "Folder name",
   "FileNamePrefix": "File name prefix",
   "Notices": "Notices",

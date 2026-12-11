@@ -24,6 +24,12 @@ internal static class FolderChildrenChecks
         var account=SyncShark.Dropbox.Connections.CreateConnectionId("fixture-account");
         commands.Connections.SetConnected(productRoot,ref productRoot,account,true);
         var api = new HostApi(f.Host, commands);
+        var made=await api.Call("folder.create",new CreateLocalFolder(f.Folder.FullName,"Draft"));
+        var identity=ApiExchange.Required<CreatedLocalFolder>(made);
+        Check.Require(!(await api.Call("folder.create",new {account,localParent=f.Folder.FullName,name="Other"})).IsOk(),"Mixed account and PC targets must not create a folder");
+        Task<ApiResult> Rename(CreatedLocalFolder expected) => api.Call("item.move",new RenameLocalFolder(f.Folder.FullName,"Draft","Named",expected));
+        Check.Require(!(await Rename(identity with {FileId = ~identity.FileId})).IsOk() &&
+            (await Rename(identity)).IsOk() && Directory.Exists(Path.Combine(f.Folder.FullName,"Named")),"Rename must match the created PC folder");
         f.Cloud.User.CreateFolder("/Elsewhere");
         var created=await api.Call("folder.create",new CreateFolder(account,"/Elsewhere","Child"));
         Check.Require(created.IsOk() && ((JsonElement)created.Value!).GetString()=="/Elsewhere/Child", "Created path was not returned");

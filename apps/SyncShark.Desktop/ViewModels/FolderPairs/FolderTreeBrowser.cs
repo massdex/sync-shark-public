@@ -3,8 +3,6 @@ using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Presentation;
 using Massdex.SyncShark.Desktop.Text;
 using System.Text.Json;
-using SyncShark.Core.Act;
-using LocalFacts=SyncShark.Core.Contracts.LocalFacts;
 using PathNames=SyncShark.Core.Contracts.PathNames;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
@@ -42,9 +40,13 @@ public sealed class FolderTreeBrowser(PairsViewModel page,IStructuredHost host,P
         if(!parent.Expanded || parent.HasError) await parent.OpenChildren();
         var names=parent.Nodes.OfType<FolderNode>().Select(n=>n.Name).ToHashSet(PathNames.Comparer);
         var prefix=DesktopText.Get("NewFolder"); var name=prefix;
-        for(int n=2;names.Contains(name);n++) name=$"{prefix} ({n})";
-        LocalFacts? facts=null; ItemMetadata? source=null; var directory=parent.Address;
-        if(local) facts=await Task.Run(()=>SelectedFiles.CreateChild(directory,name));
+        for(int n=2;names.Contains(name);n++) name=DesktopText.Format("NumberedFolderName",prefix,n);
+        CreatedLocalFolder? facts=null; ItemMetadata? source=null; var directory=parent.Address;
+        if(local) {
+            var reply=await host.Call(HostMethods.For<CreateFolder>(),new CreateLocalFolder(directory,name));
+            if(!reply.IsOk()) throw new IOException(HostOutcomeText.Display(reply));
+            facts=HostOutcomeText.Data<CreatedLocalFolder>(reply) ?? throw new InvalidDataException();
+        }
         else {
             var request=new CreateFolder(pair.ConnectionId,directory,name);
             var reply=await host.Call(HostMethods.For<CreateFolder>(),request);
@@ -56,14 +58,17 @@ public sealed class FolderTreeBrowser(PairsViewModel page,IStructuredHost host,P
         var child=parent.Nodes.OfType<FolderNode>().Single(n=>!n.IsFile && PathNames.Same(n.Name,name));
         editing?.Edit=null; editing=child;
         child.Edit=new(child,async leaf=>{
-            if(local) await Task.Run(()=>SelectedFiles.RenameChild(directory,name,leaf,facts!));
+            if(local) {
+                var reply=await host.Call(HostMethods.For<ItemMove>(),new RenameLocalFolder(directory,name,leaf,facts!));
+                if(!reply.IsOk()) throw new IOException(HostOutcomeText.Display(reply));
+            }
             else {
                 if(!PathNames.IsSingleSegment(leaf)) throw new ArgumentException(global::SyncShark.Core.Contracts.Text.Get(TextKey.UnsafePathSegment));
                 var target=await Stat(directory.TrimStart('/')); var item=source!;
                 var move=new ItemMove(pair.ConnectionId,[new(new(item.Path,item.Id,item.Rev),new(target.Path,target.Id),leaf)]);
                 ItemOutcome? outcome=null;
                 var reply=await host.StreamAsync(HostMethods.For<ItemMove>(),move,json=>{outcome=json.Deserialize<ItemOutcome>(ApiExchange.Reply);return Task.CompletedTask;},CancellationToken.None);
-                if(!reply.IsOk() || outcome?.Status!=ApiResult.Ok)throw new IOException(outcome?.Reason??reply.ShownReason()??DesktopText.Get("ResultUnknown"));
+                if(!reply.IsOk() || outcome?.IsOk()!=true)throw new IOException(outcome?.Reason??reply.ShownReason()??DesktopText.Get("ResultUnknown"));
             }
             page.NewListingSnapshot(); await parent.OpenChildren();
         });

@@ -160,7 +160,7 @@ if ($Step -eq 'Stage') {
         }
     }
     $members = $runtimeFiles
-    $published = @(Get-ChildItem -LiteralPath $publish -File -Recurse -Force | Where-Object Extension -ine '.pdb' | ForEach-Object {
+    $published = @(Get-ChildItem -LiteralPath $publish -File -Recurse -Force | ForEach-Object {
         [IO.Path]::GetRelativePath($publish,$_.FullName).Replace([IO.Path]::DirectorySeparatorChar,'/')
     })
     if (Compare-Object $members $published -CaseSensitive) { throw 'Published runtime differs from InstallerNames.InstalledFiles.' }

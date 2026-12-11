@@ -53,7 +53,7 @@ public sealed partial class FilesViewModel
                     case ApiResult.Cancelled:cancelled++;break;
                     default:unknown++;outcome=outcome with {Status=ApiResult.Unknown};break;
                 }
-                if(outcome.Status!=ApiResult.Ok)problems.Add((outcome with {Value=null},retry));
+                if(!outcome.IsOk())problems.Add((outcome with {Value=null},retry));
                 OnPropertyChanged(nameof(Title));
             }
             try {

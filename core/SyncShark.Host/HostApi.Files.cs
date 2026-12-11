@@ -13,7 +13,7 @@ public sealed partial class HostApi
     }
     private void BindFiles()
     {
-        BindProgress<ItemMove>(nameof(ItemMove), MoveFiles);
+        BindProgress<ItemMove>(nameof(ItemMove), MoveFiles,body=>RenameLocal(ApiWire.Input<RenameLocalFolder>(body)));
         BindProgress<ItemDelete>(nameof(ItemDelete), DeleteFiles);
         BindProgress<ItemLink>(nameof(ItemLink), LinkFiles);
         BindProgress<ItemUpload>(nameof(ItemUpload), UploadFiles);

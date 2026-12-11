@@ -156,7 +156,7 @@ if ($OwnershipCheck) {
             if ($options.framework -or $options.frameworks -or $framework -notin $options.includedFrameworks.name) { throw "$exe must bundle $framework without shared framework dependencies." }
         }
         $runtime = @($names.InstalledFiles | Where-Object { !$_.StartsWith('tools/',[StringComparison]::Ordinal) })
-        $published = @(Get-ChildItem -LiteralPath $publish -Recurse -File -Force | Where-Object Extension -ine '.pdb' | ForEach-Object { $_.FullName.Substring($publish.Length + 1).Replace('\','/') })
+        $published = @(Get-ChildItem -LiteralPath $publish -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($publish.Length + 1).Replace('\','/') })
         if (Compare-Object $runtime $published -CaseSensitive) { throw 'Fixture publish differs from InstallerNames.InstalledFiles.' }
         [IO.File]::WriteAllText((Join-Path $publish 'unrelated.txt'),'must not ship')
         $built = Join-Path $case 'built'; & pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'Build-SyncSharkSetup.ps1') -PublishedApp $publish -BuildRoot $case -OutputDirectory $built

@@ -11,6 +11,12 @@ public sealed partial class HostApi
         return host.Provider(id);
     }
     private IRemoteBrowser Browser(string id) => (IRemoteBrowser)BrowseProvider(id).Reader;
+    private ApiResult CreateLocal(CreateLocalFolder p) => host.LocalFiles is ISelectedFolders folders
+        ? new(ApiResult.Ok,CreatedLocalFolder.From(folders.CreateChild(p.LocalParent,p.Name))) : new(ApiResult.Unsupported);
+    private ApiResult RenameLocal(RenameLocalFolder p) {
+        if(host.LocalFiles is not ISelectedFolders folders) return new(ApiResult.Unsupported);
+        folders.RenameChild(p.LocalParent,p.OldName,p.Name,p.Expected.Facts()); return new(ApiResult.Ok);
+    }
     private async Task<ApiResult> Create(CreateFolder p,CancellationToken ct) {
         var path=p.DropboxPath();
         var result=await PairLoop.CreateFolderAsync(BrowseProvider(p.Account).Writer,path,ct);

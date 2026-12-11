@@ -61,7 +61,7 @@ public enum ClientKey
     KeepEverythingEffect, MatchExactly, FolderRemovalCounts, FolderCounts, FolderLastKnown, FolderUnknown,
     FolderReplaced, Exclusions, Add, Remove, FileExtension, FileName,
     FilesUpload, FilesUploadFolder, FilesMove, FilesMoveHere, FilesCopyHere, FilesLink, FilesVersions, FilesRestore, FilesDownload, FilesDelete, FilesDeleteQuestion, FilesRestoreQuestion, FilesPending, FilesActionTotals, FilesVersion, FilesProblem, FilesNoMove, FilesPreview, FilesPageCount, FilesRetryFailed, FilesDismiss, FilesMoreVersions, FilesDeletedWebsite, FilesPlayPause, FilesSeek,
-    FilesShowDeleted, FilesDeleted, NewFolder, FolderName, FileNamePrefix, Notices, NoOpenNotices, NoRepairYet, ResultUnknown,
+    FilesShowDeleted, FilesDeleted, NewFolder, NumberedFolderName, FolderName, FileNamePrefix, Notices, NoOpenNotices, NoRepairYet, ResultUnknown,
     SyncSharkDidNotComplete, HostStartInProgress, RepairDirtiedCount,
     NoSyncingPairs, Retry, LogScope, SyncSharkTrayFormat, Watching,
     Working, NeedsAttention, PausedState, Off, Starting, NotAvailableYet,

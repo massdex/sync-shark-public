@@ -21,7 +21,7 @@ public sealed partial class HostApi
         rows = Catalog();
         Bind<PageFrom>("PairList", (p,ct) => Page(Pairs(p,ct),ct));
         BindProgress<FolderChildren>("FolderChildren", Children);
-        Bind<CreateFolder>(nameof(CreateFolder), Create);
+        BindProgress<CreateFolder>(nameof(CreateFolder),(p,_,ct)=>Create(p,ct),body=>CreateLocal(ApiWire.Input<CreateLocalFolder>(body)));
         BindReads();
         BindFiles();
         Bind<Empty>(HostGet, (_,_) => { var generation = host.Generation; return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, routes.Keys.ToArray(), host.StartupState, host.Refusal,generation,host.AppSettings))); });
@@ -59,10 +59,16 @@ public sealed partial class HostApi
     private void Bind<T>(string key, Func<T,CancellationToken,Task<ApiResult>> handler) where T : class {
         BindProgress<T>(key,(p,_,ct) => handler(p,ct));
     }
-    private void BindProgress<T>(string key,Func<T,Func<object?,Task>,CancellationToken,Task<ApiResult>> handler) where T : class {
+    private void BindProgress<T>(string key,Func<T,Func<object?,Task>,CancellationToken,Task<ApiResult>> handler, Func<JsonElement,ApiResult>? selectedFolder=null) where T : class {
         if (!rows.Remove(key, out var row)) throw new InvalidDataException(key);
         var act = row.GetProperty("kind").GetString() switch { "act" => true, "watch" or "read" => false, _ => throw new InvalidDataException(key) };
         routes.Add(row.GetProperty("method").GetString()!,(key,async (body,progress,ct) => {
+            // PC picker actions use an absolute parent, not an account. Decode the whole variant strictly;
+            // the picker refreshes its own listing, and no host account or pair setting has changed.
+            if(selectedFolder!=null && body.ValueKind==JsonValueKind.Object && body.TryGetProperty(CreateLocalFolder.ParentField,out _)) {
+                try { return selectedFolder(body); }
+                catch(Exception e) when(LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException) { return new ApiResult(ApiResult.Failed,Reason:e.Message); }
+            }
             var input = ApiWire.Input<T>(body); var result = await handler(input,progress,ct);
             // A preview changes nothing, so it does not make watchers reload.
             if (act && input is not (ItemRename { Preview: true } or SetExclusion { Preview: true }) && result.Status is ApiResult.Ok or ApiResult.Partial) host.Changed(); return result;
