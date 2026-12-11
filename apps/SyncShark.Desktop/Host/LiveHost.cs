@@ -133,7 +133,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
             if(log==target) readers.Add(display); else _=WatchLog(host,source,generation,log,[display],ct);
         return WatchLog(host,source,generation,target,[..readers],ct,()=>Changed?.Invoke(),RecoverActivity);
     }
-    // Shell status and scoped Home logs use the same positioned read; only the shell owns status refresh.
+    // One watch owns cancellation, page delivery and cursor advancement; advancing a cursor separately could skip a partially delivered page.
     internal static async Task<Action?> WatchLog(IStructuredHost host,IHostClient source,long generation,RunLines? target,Display[] readers,CancellationToken ct,Action? changed=null,Action? recover=null) {
         var key=readers.FirstOrDefault()?.Log;
         Action? Recover(string error) {

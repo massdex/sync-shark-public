@@ -287,6 +287,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.True(quit);
     }
 
+    /// <summary>Opening a tray notice targets the pair that owns the row.</summary>
     [Fact]
     public async Task A_tray_notice_row_opens_its_own_folder_pair()
     {

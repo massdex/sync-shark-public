@@ -51,7 +51,8 @@ public sealed class NewFolderTests(WpfTestApp wpf)
             Assert.Same(box,System.Windows.Input.FocusManager.GetFocusedElement(window));
             for(DependencyObject? parent=box; parent!=null; parent=System.Windows.Media.VisualTreeHelper.GetParent(parent))
                 if(parent is ScrollContentPresenter viewport)
-                    Assert.InRange(box.TranslatePoint(new Point(),viewport).Y,0,viewport.ActualHeight-box.ActualHeight);
+                    // WPF lays out in device-independent pixels; compare at subpixel precision.
+                    Assert.InRange(Math.Round(box.TranslatePoint(new Point(),viewport).Y,6),0,Math.Round(viewport.ActualHeight-box.ActualHeight,6));
         } finally { window.Close(); resources[0]=before; }
         void Drain(){window.Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);window.UpdateLayout();}
     });

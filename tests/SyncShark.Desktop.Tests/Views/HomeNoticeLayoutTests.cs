@@ -94,6 +94,7 @@ public sealed class HomeNoticeLayoutTests(WpfTestApp wpf)
         }
     }
 
+    /// <summary>Returning through the sidebar recreates the view without restarting history reads.</summary>
     [Fact]
     public void Sidebar_return_recreates_the_view_without_rereading_history() => wpf.Run(_ => {
         var fake=TestHost.CreateHost(); var reader=new TestHostProxy(fake); var row=fake.Pairs.First() with {CurrentLog="log"};

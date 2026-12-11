@@ -32,11 +32,17 @@ public sealed class DriveSettingsTests
 
     private static DriveStateRow Row(string account)=>new(account,null,false,null,null);
 
-    [Fact] public async Task A_delayed_name_reply_keeps_the_users_selection() {
+    private static (Source,ConnectionsViewModel) TwoAccounts() {
         var source=new Source();
         source.Facts["acct-a"]=new("acct-a","Alpha"); source.Facts["acct-b"]=new("acct-b","Beta");
         source.Drives=[Row("acct-a"),Row("acct-b")];
         var accounts=new ConnectionsViewModel(source,new RecordingExternalActions());
+        return (source,accounts);
+    }
+
+    /// <summary>Completing a name lookup must not replace a selection made during the lookup.</summary>
+    [Fact] public async Task A_delayed_name_reply_keeps_the_users_selection() {
+        var (source,accounts)=TwoAccounts();
         await accounts.LoadAccounts();
         var drives=new DriveSettings(source,accounts);
         await drives.Read();
@@ -53,11 +59,9 @@ public sealed class DriveSettingsTests
         Assert.Equal("acct-b",drives.Selected!.Account);
     }
 
+    /// <summary>Cached drive names avoid another account read.</summary>
     [Fact] public async Task One_missing_name_reads_only_that_connection() {
-        var source=new Source();
-        source.Facts["acct-a"]=new("acct-a","Alpha"); source.Facts["acct-b"]=new("acct-b","Beta");
-        source.Drives=[Row("acct-a"),Row("acct-b")];
-        var accounts=new ConnectionsViewModel(source,new RecordingExternalActions());
+        var (source,accounts)=TwoAccounts();
         await accounts.LoadAccounts("acct-a");
         source.AccountReads.Clear();
         var drives=new DriveSettings(source,accounts);

@@ -100,6 +100,7 @@ public sealed class HomeCardsTests
         Refresh(null); Assert.Null(home.Card);
     }
 
+    /// <summary>All pairs shows both operations while preserving command targets and suppressing unchanged notifications.</summary>
     [Fact]
     public async Task All_combines_both_pairs_without_retargeting_commands_or_announcing_unchanged_operations() {
         var a=TestSupport.TestHost.Pair("a","Pair A",@"C:\Pair A","/A","account") with {CurrentLog="first",Activity=new(PairActivityKind.ReadFile,ReadPath:"One.txt"),Notices=1};
@@ -149,6 +150,7 @@ public sealed class HomeCardsTests
         } finally { home.StopHistory(); }
     }
 
+    /// <summary>Counts include both histories even when only the newest row fits.</summary>
     [Fact]
     public void All_counts_both_histories_but_only_retains_the_newest_viewport_row() {
         var host=TestSupport.TestHost.CreateHost(); var now=DateTimeOffset.Now; var ids=host.Pairs.Select(p=>p.Definition.Id).ToArray();
@@ -162,6 +164,7 @@ public sealed class HomeCardsTests
         row.OpenPairCommand!.Execute(null); Assert.Equal(ids.Last(),opened); home.StopHistory();
     }
 
+    /// <summary>Returning to Home resumes each visible log at its last consumed position.</summary>
     [Theory, InlineData(1,true), InlineData(2,true), InlineData(2,false)]
     public async Task Visible_history_resumes_each_shown_log_from_its_consumed_cursor(int pairs,bool all) {
         var fake=TestSupport.TestHost.CreateHost(); var now=DateTimeOffset.Now;
@@ -190,6 +193,7 @@ public sealed class HomeCardsTests
         Assert.All(resumed,w=>Assert.True(w.Token.IsCancellationRequested)); Assert.Empty(home.Recent); home.StopHistory();
     }
 
+    /// <summary>Leaving Home cancels the current preview before another pair is queried.</summary>
     [Fact]
     public async Task Hiding_Home_cancels_the_pending_preview_before_the_next_pair() {
         var rows=TestSupport.TestHost.CreateHost().Pairs.Take(2).ToArray(); var host=new TestSupport.StatusPairsHost(new(rows)); host.Set(rows);
@@ -199,6 +203,7 @@ public sealed class HomeCardsTests
         reply.SetResult(); await home.Notices.Load; Assert.Single(reads);
     }
 
+    /// <summary>Readers at the same log position share one tail request.</summary>
     [Fact]
     public async Task Flyout_and_Home_at_the_same_cursor_receive_one_tail_read() {
         var fake=TestSupport.TestHost.CreateHost(); var host=new TestSupport.StatusPairsHost(new([])); using var stop=new CancellationTokenSource();

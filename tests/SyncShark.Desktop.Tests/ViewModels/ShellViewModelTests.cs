@@ -130,6 +130,7 @@ public sealed class ShellViewModelTests
         await shell.RefreshAsync(true); Assert.True(reader.Calls > activityReads);
     }
 
+    /// <summary>Home history is read only while Home is visible.</summary>
     [Fact]
     public async Task Tray_start_reads_no_Home_history_and_leaving_Home_cancels_a_pending_count()
     {

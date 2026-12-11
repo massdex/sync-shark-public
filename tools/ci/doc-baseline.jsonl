@@ -1382,7 +1382,6 @@
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Tray:TrayViewModelTests.A_start_in_p~rogress_is_t~he_black_sta~rting_state():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Tray:TrayViewModelTests.A_tray_left_~open_past_mi~dnight_shows~_the_new_day~s_live_chang~es():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Tray:TrayViewModelTests.A_tray_notic~e_read_that_~throws_shows~_the_Notices~_page_words():Task", ""], "value": 1}
-{"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Tray:TrayViewModelTests.A_tray_notic~e_row_opens_~the_Notices_~page_for_its~_pair():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Tray:TrayViewModelTests.Activity_rep~orts_log_los~s_only_for_m~issing(string, string):Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Tray:TrayViewModelTests.An_unreachab~le_host_is_r~ed_and_disab~les_the_acti~ons():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Tray:TrayViewModelTests.Bell_hides_o~nly_for_know~n_zero_and_r~eturns_to_ac~tivity():Task", ""], "value": 1}
@@ -1519,7 +1518,6 @@
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:ShellViewModelTests.Confirmed_ab~sence_sends_~nothing_befo~re_the_expli~cit_start():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:ShellViewModelTests.Explorer_his~tory_in_anot~her_account_~asks_once_an~d_reads_only~_the_request~ed_pair():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:ShellViewModelTests.Home_moves_l~ink_sets_the~_operation_f~ilter_until_~an_independe~nt_filter_ch~ange():Task", ""], "value": 1}
-{"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:ShellViewModelTests.Returning_to~_Home_keeps_~its_pending_~count():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:ShellViewModelTests.Starting_the~_host_return~s_the_screen~s():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:ShellViewModelTests.The_first_st~atus_read_fi~lls_both_scr~eens_and_lea~ves_connecti~ng():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:ShellViewModelTests.The_sidebar_~switches_bet~ween_the_two~_screens():Task", ""], "value": 1}

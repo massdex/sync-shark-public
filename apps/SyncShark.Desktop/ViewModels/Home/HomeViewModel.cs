@@ -138,6 +138,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         else Progress=string.Empty;
     }
 
+    // The snapshot and its resumed tail share one projection, generation and cursor per log so a resumed page cannot double-count rows.
     private async Task ReadHistory(IHostClient source,IReadOnlyList<PairInfo> pairs,long generation)
     {
         var rows=new SortedSet<Runs.RunLineRowViewModel>(Comparer<Runs.RunLineRowViewModel>.Create((a,b)=>RunLine.Order(a.Line,b.Line))); bool partial=false;

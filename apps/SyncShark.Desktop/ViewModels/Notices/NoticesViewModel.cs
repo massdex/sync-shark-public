@@ -260,8 +260,7 @@ public sealed partial class NoticesViewModel : ViewModelBase
         var result=new List<NoticeRow>(); string? error=null;
         try {
             foreach(var owner in owners) {
-                var query=Choices.Filter.Page(owner.Definition.Id,false,null,null);
-                var page=await Read(host,query,false,ct);
+                var page=await Read(host,Choices.Filter.Page(owner.Definition.Id,false,null,null),false,ct);
                 if(read!=generation) return;
                 result.AddRange(page.Rows.Select(i=>ToRow(owner,i,false))); error??=page.Error;
             }
