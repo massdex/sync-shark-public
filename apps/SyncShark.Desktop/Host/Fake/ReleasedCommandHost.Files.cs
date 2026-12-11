@@ -1,0 +1,22 @@
+using System.Text.Json;
+
+namespace Massdex.SyncShark.Desktop.Host.Fake;
+
+public sealed partial class ReleasedCommandHost
+{
+    private static FolderChild[] SampleChildren(string path)=>path switch {
+        "" => [new(FakeStrings.Get("SampleDocumentsFolder"),true),new(FakeStrings.Get("SamplePhotosFolder"),true)],
+        _ when path==FakeStrings.Get("SampleDocumentsFolder")=>[new(FakeStrings.Get("SampleNotesFile"),false)],
+        _ when path==FakeStrings.Get("SamplePhotosFolder")=>[new(FakeStrings.Get("SampleImageFile"),false)], _=>[]};
+    public async Task<ApiResult> StreamAsync<T>(string method,T input,Func<JsonElement,Task> output,CancellationToken ct){
+        ct.ThrowIfCancellationRequested();if(state.NotServing() is {} refused)return refused;
+        if(input is FolderChanges){await Task.Delay(Timeout.Infinite,ct);}
+        FolderChild[] rows;
+        if(input is FolderChildren {Account:{} id} folder && accounts.ContainsKey(id))rows=SampleChildren(folder.Path);
+        else if(input is ItemSearch search && accounts.ContainsKey(search.Account)) {
+            var folders=search.Path.Length==0?new[]{""}.Concat(SampleChildren("").Select(r=>r.Name)):[search.Path];
+            rows=folders.SelectMany(path=>SampleChildren(path).Where(r=>r.Name.Contains(search.Query,StringComparison.CurrentCultureIgnoreCase)).Select(r=>r with{Folder=path})).ToArray();
+        } else return new(ApiResult.Absent);
+        if(rows.Length!=0)await output(JsonSerializer.SerializeToElement(rows,ApiWire.Json));return new(ApiResult.Ok,new FolderCursor("fixture"));
+    }
+}
