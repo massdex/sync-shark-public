@@ -72,14 +72,17 @@ internal sealed partial class Pair
         }
         private void Paint(){
             if(body==null)return;
-            body.RemoveAllViews();if(matches==null)Row(body,root,new(title,true),icon);
+            body.RemoveAllViews();if(matches==null)Row(body,root,new(title,true),icon,true);
             else foreach(var match in matches)Row(body,match.Path,match.Child,null);
         }
-        private void Row(LinearLayout parent,string path,FolderChild child,Drawable leading){
+        private void Row(LinearLayout parent,string path,FolderChild child,Drawable leading,bool rootRow=false){
             if(editing!=null && path==editPath){RenameField(parent);return;}
             var group=new LinearLayout(Ui){Orientation=Orientation.Vertical};View row=null;
             row=FolderRow.Create(parent,child.IsFolder?()=>Ui.Run(()=>Expand(row,group,path)):null);
-            FolderRow.Bind(row,child.Name,pair.FolderModel(side,path,child,()=>{var y=pair.form.Scroll.ScrollY;pair.Render();pair.form.RestorePosition(y);}),leading??Ui.GetDrawable(child.IsFolder?Resource.Drawable.ic_pairs:Resource.Drawable.ic_file));
+            var model=pair.FolderModel(side,path,child,()=>{var y=pair.form.Scroll.ScrollY;pair.Render();pair.form.RestorePosition(y);});
+            if(rootRow)model=model with {Detail=Pair.Endpoint(pair.draft,side) is {Length:>0} chosen ? chosen : Ui.GetString(Resource.String.editor_no_folder_selected)};
+            FolderRow.Bind(row,child.Name,model,leading??Ui.GetDrawable(child.IsFolder?Resource.Drawable.ic_pairs:Resource.Drawable.ic_file));
+            if(rootRow)row.FindViewById<TextView>(Resource.Id.row_detail).Ellipsize=global::Android.Text.TextUtils.TruncateAt.Middle;
             parent.AddView(row);if(path==Selected){row.Activated=true;selectedRow=row;}
             if(pair.SavedPath(side,path) is {Length:>0} rel)row.LongClick+=(_,e)=>{e.Handled=true;HistoryMenu.Show(row,()=>((PairActivity)Ui).History(pair.saved.Id,rel,child.IsFolder));};
             if(!child.IsFolder || matches!=null)return;

@@ -425,6 +425,14 @@ jobs:
                 if [[ $profile == large ]]; then grep -Fx 'fontScale=1.5' "$meta"; else grep -Fx 'fontScale=1' "$meta"; fi
                 if [[ $profile == dark ]]; then grep -Fx 'night=NightYes' "$meta"; else grep -Fx 'night=NightNo' "$meta"; fi
                 for capture in $expected; do test -s "$root/$profile/$capture.png" || { echo "Missing $profile/$capture.png"; exit 1; }; done
+                # A scrolling screen adds <name>-2.png, <name>-3.png ...; every capture must belong to a required screen.
+                for image in "$root/$profile"/*.png; do
+                  name=$(basename "$image" .png); matched=0
+                  for capture in $expected; do
+                    if [[ $name == "$capture" || $name =~ ^"$capture"-[0-9]+$ ]]; then matched=1; break; fi
+                  done
+                  if [[ $matched == 0 ]]; then echo "Unexpected $profile/$name.png"; exit 1; fi
+                done
               )
               if (( $? != 0 )); then echo "Visual profile failed: $profile"; failed=1; fi
             done

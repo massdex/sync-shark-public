@@ -77,7 +77,7 @@
   <string name="pairs_heading">Folder pairs</string>
   <string name="empty_pairs">No folder pairs yet. Add a pair to start syncing.</string>
   <string name="loading_pairs">Loading folder pairs…</string>
-  <string name="this_phone">This phone</string>
+  <string name="this_phone">This Phone</string>
   <string name="glyph_check" translatable="false">✓</string>
   <string name="glyph_sync" translatable="false">↻</string>
   <string name="glyph_history" translatable="false">◷</string>

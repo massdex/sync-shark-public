@@ -34,13 +34,8 @@ internal static class ActivityIcon
 
     internal static string ItemPath(RunLine line) => RunLineText.Icon(line) switch {
         "folder" => GlyphPaths.For(FileGroup.Folders),
-        "file" => GlyphPaths.For(FileGlyph(System.IO.Path.GetExtension(line.Event.Path))),
+        "file" => GlyphPaths.For(FileTypes.FromExtension(System.IO.Path.GetExtension(line.Event.Path))),
         _ => GlyphPaths.For(TrayState.Off) // the shared info glyph
-    };
-
-    private static FileGroup FileGlyph(string extension) => extension.ToLowerInvariant() switch {
-        ".txt" or ".md" or ".log" or ".json" or ".xml" or ".yaml" or ".yml" or ".toml" or ".ini" => FileGroup.Documents,
-        _ => FileTypes.FromExtension(extension)
     };
 
     internal static BitmapDrawable Draw(Context ui, TrayState? state, Appearance.Mark style, string itemPath = null, int? extent = null)

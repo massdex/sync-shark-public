@@ -64,6 +64,9 @@ public sealed class ReleaseVisualTests : Instrumentation
     private sealed class VisualTour(Instrumentation runner, Main main, string profile)
     {
         internal const string Leaf = "notes.txt";
+        // Owner work order: cap a screen at 8 captures and repeat a tenth of each viewport so a row split at a page edge still appears whole.
+        private const int MaxPagesPerScreen = 8;
+        private const int PageOverlapDivisor = 10;
         private Activity page = main;
         private readonly string output = Path.Combine(main.GetExternalMediaDirs()![0]!.AbsolutePath, "release-visual", profile);
         // IsShown includes offscreen pager siblings. Use the foreground window and Main's selected body.
@@ -100,6 +103,50 @@ public sealed class ReleaseVisualTests : Instrumentation
         private async Task Capture(string name, Func<bool> ready)
         {
             await Ready(ready, name); runner.WaitForIdleSync();
+            var scroller = Scroller();
+            if (scroller == null) { Save(name); return; }
+            ScrollToTop(scroller); runner.WaitForIdleSync();
+            for (int page = 1; ; page++) {
+                Save(page == 1 ? name : $"{name}-{page}");
+                if (!CanScrollDown(scroller)) return;
+                if (page == MaxPagesPerScreen) throw new InvalidOperationException($"{name}: still scrollable after {MaxPagesPerScreen} captures");
+                ScrollPage(scroller, PageStep(scroller));
+                runner.WaitForIdleSync();
+            }
+        }
+        // The shell lists each body's page ScrollView as Main.Page's parent, so it is an ancestor rather than a Views descendant.
+        private View? Scroller()
+        {
+            View? found = null;
+            runner.RunOnMainSync(() => {
+                var root = WindowInspector.GlobalWindowViews.LastOrDefault(v => v.IsShown);
+                if (root == null) return;
+                var candidates = root == main.Window!.DecorView && main.Page.Parent is View parent ? Views.Concat([parent]) : Views;
+                found = candidates.FirstOrDefault(v => v.IsShown && (v.CanScrollVertically(1) || v.CanScrollVertically(-1)));
+            });
+            return found;
+        }
+        private void ScrollToTop(View scroller) => runner.RunOnMainSync(() => {
+            if (scroller is AbsListView list) list.SetSelectionFromTop(0, 0);
+            else scroller.ScrollTo(0, 0);
+        });
+        private void ScrollPage(View scroller, int distance) => runner.RunOnMainSync(() => {
+            if (scroller is AbsListView list) list.ScrollListBy(distance);
+            else scroller.ScrollBy(0, distance);
+        });
+        private int PageStep(View scroller)
+        {
+            int height = 0; runner.RunOnMainSync(() => height = scroller.Height);
+            if (height <= 0) throw new InvalidOperationException("scrollable view has no viewport");
+            return height - height / PageOverlapDivisor;
+        }
+        private bool CanScrollDown(View scroller)
+        {
+            bool more = false; runner.RunOnMainSync(() => more = scroller.CanScrollVertically(1));
+            return more;
+        }
+        private void Save(string name)
+        {
             using var bitmap = runner.UiAutomation!.TakeScreenshot() ?? throw new IOException(name);
             using var file = File.Create(Path.Combine(output, name + ".png"));
             Check.Require(bitmap.Compress(Bitmap.CompressFormat.Png!, 100, file) && file.Length > 0, name);

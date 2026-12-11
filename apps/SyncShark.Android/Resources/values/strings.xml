@@ -1,6 +1,6 @@
 <resources>
   <string name="app_name">Sync Shark</string>
-  <string name="background_sync">Background sync</string>
+  <string name="background_sync">Background Sync</string>
   <string name="sync_service_running">Sync service running</string>
   <string name="battery_warning">Battery optimisation is on. Set Sync Shark battery use to Unrestricted for background sync.</string>
   <string name="battery_guidance">Open app settings, select Battery and set battery use to Unrestricted.</string>
@@ -22,13 +22,13 @@
   <string name="disconnect">Disconnect</string>
   <string name="disconnect_account">Disconnect {0}</string>
   <string name="disconnect_question">Disconnect this Dropbox account?</string>
-  <string name="dropbox_accounts">Dropbox accounts</string>
+  <string name="dropbox_accounts">Dropbox Accounts</string>
   <string name="empty">Empty</string>
   <string name="empty_bin">Empty bin</string>
-  <string name="empty_question">Empty bin?</string>
+  <string name="empty_question">Empty Bin?</string>
   <string name="empty_warning">All versions in the app-private bin will be permanently removed.</string>
-  <string name="files_on_one_side">Files on one side</string>
-  <string name="folder_settings">Folder settings</string>
+  <string name="files_on_one_side">Files on One Side</string>
+  <string name="folder_settings">Folder Settings</string>
   <string name="folder_state">Folder state</string>
   <string name="host_unavailable">Sync host unavailable. Refresh when a permitted network is connected.</string>
   <string name="more">More</string>
@@ -40,12 +40,12 @@
   <string name="request_not_completed">Sync Shark could not confirm that the request completed.</string>
   <string name="resume">Resume</string>
   <string name="save">Save</string>
-  <string name="save_question">Save folder settings?</string>
+  <string name="save_question">Save Folder Settings?</string>
   <string name="settings">Settings</string>
   <string name="storage_operation_failed">Storage operation failed</string>
   <string name="sync_now">Sync now</string>
   <string name="unreadable_sync_response">Unreadable sync response</string>
-  <string name="when_files_differ">When files differ</string>
+  <string name="when_files_differ">When Files Differ</string>
   <string name="network_heading">Network</string>
   <string name="no_accounts">No Dropbox accounts connected.</string>
   <string name="connected_account">{0} · Connected</string>
@@ -65,5 +65,4 @@
   <string name="filters_active">Filters active</string>
   <string name="show_history">Show history</string>
   <string name="retained_history">Retained history</string>
-  <string name="bin_heading">App-private bin</string>
 </resources>

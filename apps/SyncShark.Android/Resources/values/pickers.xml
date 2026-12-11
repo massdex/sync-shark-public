@@ -1,7 +1,7 @@
 <resources>
   <item type="id" name="picker_child_name"/>
   <string name="picker_search">Search folders</string>
-  <string name="picker_new">New folder</string>
+  <string name="picker_new">New Folder</string>
   <string name="picker_system">Open system picker ↗</string>
   <string name="picker_discard">Discard changes to the folder selection?</string>
   <string name="picker_confirm_discard">Discard</string>

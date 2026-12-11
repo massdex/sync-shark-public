@@ -79,15 +79,6 @@ internal sealed class PairEditorView(ScreenActivity ui)
         field.TextChanged+=(_,_)=>{field.Error=null;changed(field.Text);}; return field;
     }
 
-    internal View Row(string title,string detail,global::Android.Graphics.Drawables.Drawable icon,Action action=null)
-    {
-        var row=ListRow.Create(Fields);
-        ListRow.Bind(row,icon,title,detail);
-        row.FindViewById<TextView>(Resource.Id.row_detail).Ellipsize=global::Android.Text.TextUtils.TruncateAt.Middle;
-        if(action!=null) row.Click+=(_,_)=>action();
-        Fields.AddView(row); return row;
-    }
-
     internal void Button(string label,Action action)
     {
         var button=new MaterialButton(ui){Text=label}; Fields.AddView(button); button.Click+=(_,_)=>action();

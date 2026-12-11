@@ -115,7 +115,7 @@ internal static class FolderSettingsTests
     {
         using var opening=new Bundle(); runner.RunOnMainSync(()=>editor.Store(opening));
         runner.RunOnMainSync(()=>{
-            Expand(main,Resource.String.expand_dropbox,Resource.String.editor_dropbox_folder);
+            Expand(main,Resource.String.expand_dropbox);
             using var page=new Bundle(); editor.Store(page);
             Check.Require(page.ContainsKey("browserPath"),"Dropbox expand did not open its folder page");
             Check.Require(main.FindViewById(Resource.Id.folder_cancel)!.PerformClick(),"Cannot cancel Dropbox explorer");
@@ -141,7 +141,7 @@ internal static class FolderSettingsTests
         const string name="popout-child"; var child=Directory.CreateDirectory(Path.Combine(root,name)).FullName;
         foreach(var action in new[]{Resource.Id.folder_cancel,global::Android.Resource.Id.Button1,Resource.Id.folder_save}) {
             runner.RunOnMainSync(()=>{
-                Expand(main,Resource.String.expand_phone,Resource.String.editor_phone_folder);
+                Expand(main,Resource.String.expand_phone);
             });
             bool toggled=false;
             while(!toggled) {
@@ -167,13 +167,10 @@ internal static class FolderSettingsTests
         }
     }
 
-    private static void Expand(Main main,int expand,int info)
+    private static void Expand(Main main,int expand)
     {
         var fields=main.FindViewById<LinearLayout>(Resource.Id.editor_fields)!;
         var views=ShellNavigationTests.Tree(fields);
-        var title=views.OfType<TextView>().Single(v=>v.Id==Resource.Id.row_title && v.Text==main.GetString(info));
-        var information=(global::Android.Views.View)title.Parent!.Parent!;
-        Check.Require(!information.Clickable,"Folder information must not open the explorer");
         var button=views.Single(v=>v.ContentDescription==main.GetString(expand));
         Check.Require(button.PerformClick(),"Explorer expand action missing");
     }
