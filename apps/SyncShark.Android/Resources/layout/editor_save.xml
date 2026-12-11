@@ -1,0 +1,4 @@
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+  <ImageButton android:id="@+id/save_pair" style="@style/ShellIconAction" android:contentDescription="@string/save" android:tooltipText="@string/save" />
+  <ImageButton android:id="@+id/discard_pair" style="@style/ShellIconAction" android:tint="?attr/colorError" />
+</merge>
