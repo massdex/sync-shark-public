@@ -46,6 +46,7 @@ internal sealed partial class Pair
         }
         return rows;
     }
+    private Task<FolderChild[]> List(string side,string address)=>List(listings,side,address);
     private Task<FolderChild[]> List(FolderListings snapshot,string side,string address)=>snapshot.Get(side,address,async()=> {
         var rel=SavedPath(side,address); if(side==OptionKeys.LocalValue) FolderAccess.RequireAvailable(address);
         var result=new List<FolderChild>(); bool account=side==SetExclusion.Remote && rel==null;

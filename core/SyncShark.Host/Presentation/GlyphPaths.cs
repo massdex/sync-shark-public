@@ -25,7 +25,7 @@ public static class GlyphPaths
     public static string Save => Named["save"];
 
     /// <summary>The editor discard command.</summary>
-    public static string Discard => Named["close"];
+    public static string Discard => Named["delete"];
 
     /// <summary>The open-in-full-page command on the standard glyph canvas.</summary>
     public static string External => Named["external"];

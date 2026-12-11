@@ -184,6 +184,10 @@ public static class CasesB
     private static IEnumerable<CaseRow> Overlap()
     {
         var root = Dir("Child"); var nested = Old with { Path = "Child/item" }; TreeEntry[] outer = [root, nested];
+        TreeEntry[] renamed = [Old with { Path = "renamed" }];
+        yield return Two("A50SharedFileRename", WorldKind.IdenticalRoots, [Old], Pair(A, [Old]), Pair(B, [Old]),
+            [S(Remote, Move, I, renamed[0].Path, settle: true, pair: B)], End(renamed, [R(MoveRemote, I, renamed[0].Path)]),
+            End(renamed, [L(MoveLocal, I, renamed[0].Path)], pair: B)) with { TurnSize = 1 };
         // Planned case: A50IdenticalRootsPreserveSoleCopy.
         yield return Two("A50SoleCopy", WorldKind.IdenticalRoots, [Old], Pair(A, [Old]), Pair(B, [Old]), [S(Remote, Delete, I, settle: true)],
             End([], [L(DeleteLocal, I)]), End([], [R(DeleteRemote, I)], pair: B));

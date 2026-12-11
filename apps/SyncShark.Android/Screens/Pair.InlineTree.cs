@@ -17,14 +17,13 @@ internal sealed partial class Pair
     private readonly Dictionary<string,string> treeFocus=new();
     private readonly Dictionary<string,InlineTree> inlineTrees=new();
     internal View ExplorerRoot(string side,string path,string title,string label,Drawable icon,int description,Action open,out View account) {
-        var tree=inlineTrees[side]=new InlineTree(this,side,path,title,icon);
+        var tree=inlineTrees[side]=new InlineTree(this,ui,side,path,title,icon);
         return tree.Show(label,description,open,out account);
     }
 
     /// <summary>One inline explorer; filters, pending reads and its rename field belong only to this view.</summary>
-    private sealed partial class InlineTree(Pair pair,string side,string root,string title,Drawable icon)
+    private sealed partial class InlineTree(Pair pair,ScreenActivity Ui,string side,string root,string title,Drawable icon)
     {
-        private ScreenActivity Ui=>pair.ui;
         private bool Local=>side==OptionKeys.LocalValue;
         private LinearLayout body;
         private View selectedRow;
