@@ -77,7 +77,6 @@ public sealed class CommandGlyph : ContentControl
             "home" => "M3,10 L12,3 21,10 M5,9 V21 H10 V14 H14 V21 H19 V9",
             "activity" => "M2,12 H6 L9,4 14,20 17,12 H22",
             "folder" => GlyphPaths.For(FileGroup.Folders),
-            "newFolder" => "M12,19 H2 V4 H9 L12,7 H21 V11 M18,12 V22 M13,17 H23",
             "cloud" => "M6,19 H18 C24,19 24,10 18,10 C18,2 6,2 6,10 C0,10 0,19 6,19 Z",
             BrokenSync => "M4,4 L20,20 M3,10 A9,9 0 0 1 5,6 M10,3 A9,9 0 0 1 19,5 L21,8 M21,2 V8 H15 M21,14 A9,9 0 0 1 19,18 M14,21 A9,9 0 0 1 5,19 L3,16 M3,22 V16 H9",
             "play" => "M7,3 L21,12 7,21 Z",

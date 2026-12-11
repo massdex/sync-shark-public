@@ -68,7 +68,7 @@ public sealed class FolderTreeBrowser(PairsViewModel page,IStructuredHost host,P
                 var move=new ItemMove(pair.ConnectionId,[new(new(item.Path,item.Id,item.Rev),new(target.Path,target.Id),leaf)]);
                 ItemOutcome? outcome=null;
                 var reply=await host.StreamAsync(HostMethods.For<ItemMove>(),move,json=>{outcome=json.Deserialize<ItemOutcome>(ApiExchange.Reply);return Task.CompletedTask;},CancellationToken.None);
-                if(!reply.IsOk() || outcome?.IsOk()!=true)throw new IOException(outcome?.Reason??reply.ShownReason()??DesktopText.Get("ResultUnknown"));
+                if(!reply.IsOk() || outcome?.IsOk()!=true)throw new IOException(outcome?.Reason??reply.ShownReason()??ClientText.Get(ClientKey.ResultUnknown));
             }
             page.NewListingSnapshot(); await parent.OpenChildren();
         });

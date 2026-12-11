@@ -205,9 +205,13 @@ function Get-RegistryEntries {
         if ($match.Value[0] -eq '"') { $match.Value } else { ' ' }
     })
     $entries = [System.Collections.Generic.List[object]]::new()
-    foreach ($match in [regex]::Matches($clean, 'new\(nameof\((?<class>[\w.]+)\),\s*(?:\(\) => )?\k<class>\.(?<method>\w+)')) {
+    foreach ($match in [regex]::Matches($clean, 'new\(nameof\((?<label>[\w.]+)\),\s*(?:\(\) => )?(?<class>[\w.]+)\.(?<method>\w+)')) {
+        $label = $match.Groups['label'].Value
         $class = $match.Groups['class'].Value
-        $entries.Add([pscustomobject]@{ Group = $class.Split('.')[-1]; Token = "$class.$($match.Groups['method'].Value)" })
+        $token = "$class.$($match.Groups['method'].Value)"
+        if ($label -ceq $class -or $label -ceq $token) {
+            $entries.Add([pscustomobject]@{ Group = $label.Split('.')[-1]; Token = $token })
+        }
     }
     $catalog = [regex]::Match($clean, '\bBudgetCatalog\s*=\s*\[(?<entries>[\s\S]*?)\];')
     $budget = [regex]::Matches($catalog.Groups['entries'].Value, '\(\s*(?<token>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)\s*,\s*(?<shard>\d+)\s*\)')
