@@ -61,7 +61,7 @@ public sealed partial class HostApi
             try {ct.ThrowIfCancellationRequested();outcome=await action(item,ct);}
             catch(OperationCanceledException) when(ct.IsCancellationRequested){outcome=new(path(item),ApiResult.Cancelled);}
             catch(Exception e) when(e is not OutOfMemoryException){outcome=new(path(item),ApiResult.Failed,e.Message);}
-            await send(outcome);ok &= outcome.Status==ApiResult.Ok;
+            await send(outcome);ok &= outcome.IsOk();
         }
         return new(ok?ApiResult.Ok:ApiResult.Partial);
     }
@@ -124,7 +124,7 @@ public sealed partial class HostApi
         bool ok=true;
         for(int i=0;i<ops.Length;i++){
             var result=results.Count==ops.Length?Settled(path(ops[i]),results[i]):new ItemOutcome(path(ops[i]),ApiResult.Unknown);
-            await send(result);ok &= result.Status==ApiResult.Ok;
+            await send(result);ok &= result.IsOk();
         }
         return new(ok?ApiResult.Ok:ApiResult.Partial);
     }

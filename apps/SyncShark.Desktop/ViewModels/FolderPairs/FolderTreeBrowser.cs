@@ -44,8 +44,8 @@ public sealed class FolderTreeBrowser(PairsViewModel page,IStructuredHost host,P
         CreatedLocalFolder? facts=null; ItemMetadata? source=null; var directory=parent.Address;
         if(local) {
             var reply=await host.Call(HostMethods.For<CreateFolder>(),new CreateLocalFolder(directory,name));
-            if(!reply.IsOk()) throw new IOException(HostOutcomeText.Display(reply));
-            facts=HostOutcomeText.Data<CreatedLocalFolder>(reply) ?? throw new InvalidDataException();
+            if(!reply.IsOk() || HostOutcomeText.Data<CreatedLocalFolder>(reply) is not {} made) throw new IOException(HostOutcomeText.Display(reply));
+            facts=made;
         }
         else {
             var request=new CreateFolder(pair.ConnectionId,directory,name);
