@@ -1,0 +1,81 @@
+using System;
+using Android.App;
+using Android.Content;
+using Android.OS;
+using Android.Views;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Host.Presentation;
+
+namespace SyncShark.Android.Screens;
+
+/// <summary>Hosts one pair draft; Up and Back resolve the same pending edits.</summary>
+[Activity]
+public sealed class PairActivity : ScreenActivity
+{
+    private Pair editor;
+    private Bundle pending;
+    internal static void Open(Context context, string id = null, string appeared = null)
+    {
+        using var intent = new Intent(context, typeof(PairActivity));
+        if (id != null) intent.PutExtra(nameof(PairId.Id), id);
+        if (appeared != null) intent.PutExtra(nameof(FolderStateChange.Path), appeared);
+        if (context is Main main) main.StartActivityForResult(intent, Main.EditRequest);
+        else context.StartActivity(intent);
+    }
+
+    private const int SystemFolderRequest = 1; // Only activity-result request owned by this editor.
+    private Action<global::Android.Net.Uri> systemResult;
+    internal bool OpenSystemPicker(Action<global::Android.Net.Uri> result)
+    {
+        using var intent = new Intent(Intent.ActionOpenDocumentTree);
+        systemResult = result;
+        try { StartActivityForResult(intent,SystemFolderRequest); return true; }
+        catch (ActivityNotFoundException) { ForgetSystemPicker(); return false; }
+    }
+    internal void ForgetSystemPicker() => systemResult = null;
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent data)
+    {
+        base.OnActivityResult(requestCode,resultCode,data);
+        if (requestCode != SystemFolderRequest) return;
+        var complete = systemResult; systemResult = null;
+        if (resultCode == Result.Ok) complete?.Invoke(data?.Data);
+    }
+
+    protected override void OnCreate(Bundle state)
+    {
+        base.OnCreate(state);
+        editor = new Pair(this); pending = state;
+        Back.Enabled = true;
+        StartPage(GetString(Resource.String.folder_settings));
+        if (state?.GetBoolean("saving") == true) { Message(GetString(Resource.String.editor_interrupted)); return; }
+        Run(async () => { await editor.Open(state, Intent.GetStringExtra(nameof(PairId.Id)), state == null ? Intent.GetStringExtra(nameof(FolderStateChange.Path)) : null); pending = null; });
+    }
+
+    internal override void PairsChanged() { base.PairsChanged(); editor?.ObserveRules(); }
+
+    protected override void OnSaveInstanceState(Bundle state) { base.OnSaveInstanceState(state); if (pending != null) state.PutAll(pending); editor.Store(state); }
+    internal override void LeaveTask() => editor.Leave();
+    internal override bool SelectPeer(int id)
+    {
+        editor?.Leave(() => {
+            using var result = new Intent(); result.PutExtra(Main.PeerResult,id);
+            SetResult(Result.Ok,result); Finish();
+        });
+        return false;
+    }
+    internal void History(string pair,string path,bool folder) => editor.Leave(()=>{
+        using var data=new Intent(); data.PutExtra(Main.PeerResult,Resource.Id.tab_activity); data.PutExtra(nameof(PairId.Id),pair);
+        data.PutExtra(nameof(HistoryPath.Path),path); data.PutExtra(nameof(HistoryPath.Folder),folder); SetResult(Result.Ok,data); Finish();
+    });
+    public override bool OnOptionsItemSelected(IMenuItem item)
+    {
+        if (item.ItemId == global::Android.Resource.Id.Home) { editor.Leave(); return true; }
+        if (item.ItemId == 1) { editor.Remove(); return true; }
+        return base.OnOptionsItemSelected(item);
+    }
+    public override bool OnCreateOptionsMenu(IMenu menu)
+    {
+        if (editor?.CanRemove == true) menu.Add(0, 1, 0, ClientText.Get("Remove"));
+        return base.OnCreateOptionsMenu(menu) || menu.Size() != 0;
+    }
+}
