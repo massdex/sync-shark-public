@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <IsPackable>false</IsPackable>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <RootNamespace>Massdex.SyncShark.Desktop.Tests</RootNamespace>
+    <AssemblyName>SyncShark.Desktop.Tests</AssemblyName>
+    <IncludePackageReferencesDuringMarkupCompilation>false</IncludePackageReferencesDuringMarkupCompilation>
+    <DebugType Condition="'$(ArtifactsPath)' != ''">none</DebugType>
+    <DebugSymbols Condition="'$(ArtifactsPath)' != ''">false</DebugSymbols>
+    <DesktopSourceDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\apps\SyncShark.Desktop'))</DesktopSourceDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>DesktopSourceDir</_Parameter1>
+      <_Parameter2>$(DesktopSourceDir)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../core/SyncShark.Cases.Tests/TestDoubles/FakeTimeProvider.cs" Link="TestSupport/FakeTimeProvider.cs" />
+    <ProjectReference Include="..\..\apps\SyncShark.Desktop\SyncShark.Desktop.csproj" />
+  </ItemGroup>
+</Project>

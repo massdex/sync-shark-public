@@ -1,0 +1,66 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework><OutputType>Exe</OutputType>
+    <AssemblyName>SyncShark.DriveMount</AssemblyName><RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="winfsp-release.json" />
+    <Using Include="SyncShark.Core.Contracts" />
+    <PackageReference Include="winfsp.net" Version="[2.2.26323]" IncludeAssets="compile" PrivateAssets="all" />
+    <InternalsVisibleTo Include="SyncShark.DriveMount.Tests" />
+    <Compile Include="../SyncShark.Core/Contracts/ResourceNames.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/Text.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/TextArg.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/TextKey.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/EnumNames.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/Side.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/CliCatalogResource.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/DrivePreference.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/PathNames.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/PathCaseTable.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/RelativePaths.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/FrozenPathComparer.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/DriveAdmission.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/ApiCall.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/ApiExchange.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/ApiResult.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/ApiWire.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/IFileSelection.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/ListingPages.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/Empty.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/AccountList.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/AccountInfo.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/FolderChild.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/FolderChildren.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/FolderCursor.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/ItemOutcome.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/ItemStat.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/ItemMetadata.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/CreateFolder.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/ItemDownload.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/ItemUpload.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/ItemMove.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/ItemDelete.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/MoveEntry.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/UploadEntry.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/VersionItem.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/LiveItem.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/DriveStateRow.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/DriveSet.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Act/DriveImages.FailedSaves.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/FailedSaveRow.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/PipeFrame.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/PipeName.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/InstallerNames.Images.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/PeerIdentity.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Act/SelectedFiles.DirectoryChain.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Act/DriveImages.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/LocalFeed/DriveIdentity.Path.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/LocalFeed/LocalNative.Open.cs" LinkBase="Shared" />
+    <EmbeddedResource Include="../../tools/SyncShark.SignerIdentity.json" LogicalName="SyncShark.SignerIdentity.json" />
+    <EmbeddedResource Include="../SyncShark.Core/engine-strings.json" LogicalName="SyncShark.EngineStrings.json" />
+    <EmbeddedResource Include="../SyncShark.Core/engine-path-case.json" LogicalName="SyncShark.EnginePathCase.json" />
+  </ItemGroup>
+</Project>
