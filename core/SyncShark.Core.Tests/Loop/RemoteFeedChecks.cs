@@ -34,9 +34,8 @@ internal static class RemoteFeedChecks
     public static async Task CursorRecheck()
     {
         using var pc = new Convergence.PcUser();
-        var root = Directory.CreateDirectory(pc.At("pair")).FullName;
-        var cloud = new FakeDropbox(TimeProvider.System);
-        var pair = await RepairChecks.Bound(root, cloud);
+        var (pair, cloud) = await PairLoopChecks.BoundPair(pc);
+        var root = pair.LocalRoot;
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds)); var ct = stop.Token;
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), ct); await db.Pairs.AddAsync(pair, ct);
         var log = new RepairChecks.Log(); await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log);

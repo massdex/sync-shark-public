@@ -130,7 +130,7 @@ internal static class ShellNavigationTests
             Check.Require(main.Navigation.SelectedItemId==Resource.Id.tab_activity && saved.GetBundle("history")!.GetString(nameof(HistoryPage.PairId))==pair.Id,"recent history keeps pair scope");
         });
     }
-    private static void Swipe(Instrumentation runner,View frame, Action<View>? duringDrag = null)
+    private static void Swipe(Instrumentation runner,View frame, Func<View,bool>? duringDrag = null)
     {
         // A non-fling must scroll past ViewPager's forward settle threshold (60% of a page).
         // Drag the available content width, excluding the system Back edges and the pager's edge slop.
@@ -148,9 +148,14 @@ internal static class ShellNavigationTests
             using var motion=MotionEvent.Obtain(down,global::Android.OS.SystemClock.UptimeMillis(),action,x,y,0)!;
             runner.SendPointerSync(motion);
         }
-        Send(MotionEventActions.Down,start); Send(MotionEventActions.Move,(start+finish)/2); Send(MotionEventActions.Move,finish);
-        if (duringDrag != null) runner.RunOnMainSync(() => duringDrag(frame));
-        Send(MotionEventActions.Up,finish);
+        var middle=(start+finish)/2;
+        Send(MotionEventActions.Down,start);
+        Send(MotionEventActions.Move,(start+middle)/2); // Let the pager intercept before measuring its scroll.
+        Send(MotionEventActions.Move,middle);
+        bool neighbours=true;
+        if (duringDrag != null) runner.RunOnMainSync(() => neighbours=duringDrag(frame));
+        Send(MotionEventActions.Move,finish); Send(MotionEventActions.Up,finish);
+        Check.Require(neighbours,nameof(FoundationTests.Neighbours));
     }
     private static async Task ZeroNotices(Instrumentation runner,Main main)
     {
