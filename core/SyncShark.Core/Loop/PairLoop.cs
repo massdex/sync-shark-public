@@ -178,10 +178,9 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             var now = clock.GetUtcNow();
             var caught = volume.CaughtUp(current.Id, head);
             var (batch, nextDueMs) = DueBatch.Read(db, current.Id, now.ToUnixTimeMilliseconds(), writer.UploadBatchMaximum, ct);
-            // The feed can commit a tombstone page during the snapshot and finish its rename before we return.
-            if (cursor != remote.CompletedCursor) continue;
             current = batch.Pair; scope = batch.Scope;
-            if (await RunRemoval(ActorFor((reader, writer), session.Cancel), sessionToken) || await RunRename(ActorFor((reader, writer), session.Cancel), sessionToken)) continue;
+            // The feed can commit a tombstone page during the snapshot and finish its rename before we return.
+            if (cursor != remote.CompletedCursor || await RunRemoval(ActorFor((reader, writer), session.Cancel), sessionToken) || await RunRename(ActorFor((reader, writer), session.Cancel), sessionToken)) continue;
             var (ranRanges, rangeDueMs) = await ObserveRanges(reader, owned, session);
             if (ranRanges) continue;
             if (batch.Rows.Count != 0)

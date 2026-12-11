@@ -66,17 +66,25 @@ public sealed class ReleaseVisualTests : Instrumentation
         internal const string Leaf = "notes.txt";
         private Activity page = main;
         private readonly string output = Path.Combine(main.GetExternalMediaDirs()![0]!.AbsolutePath, "release-visual", profile);
-        private static IEnumerable<View> Views => WindowInspector.GlobalWindowViews.Reverse().Where(v => v.IsShown)
-            .SelectMany(ShellNavigationTests.Tree).Where(v => v.IsShown);
-        private static View? Text(string label) => Views.OfType<TextView>().FirstOrDefault(v => v.Text == label);
-        private static View? Id(int id) => Views.FirstOrDefault(v => v.Id == id);
-        private static View? Named(string label) => Views.FirstOrDefault(v => v.ContentDescription?.Contains(label, StringComparison.OrdinalIgnoreCase) == true || v.TooltipText?.Contains(label, StringComparison.OrdinalIgnoreCase) == true);
+        // IsShown includes offscreen pager siblings. Use the foreground window and Main's selected body.
+        private IEnumerable<View> Views {
+            get {
+                var root = WindowInspector.GlobalWindowViews.LastOrDefault(v => v.IsShown);
+                if (root == null) return [];
+                View[] roots = root == main.Window!.DecorView
+                    ? [main.Page, main.Navigation, main.FindViewById(Resource.Id.screen_bar)!] : [root];
+                return roots.SelectMany(ShellNavigationTests.Tree).Where(v => v.IsShown);
+            }
+        }
+        private View? Text(string label) => Views.OfType<TextView>().FirstOrDefault(v => v.Text == label);
+        private View? Id(int id) => Views.FirstOrDefault(v => v.Id == id);
+        private View? Named(string label) => Views.FirstOrDefault(v => v.ContentDescription?.Contains(label, StringComparison.OrdinalIgnoreCase) == true || v.TooltipText?.Contains(label, StringComparison.OrdinalIgnoreCase) == true);
         private Task Ready(Func<bool> test, string step) => ShellNavigationTests.Rendered(runner, page, test, step);
         private void Back() => runner.SendKeyDownUpSync(Keycode.Back);
         private async Task Tap(Func<View?> target, string step)
         {
             await Ready(() => target() != null, step);
-            var rect = new Rect();
+            using var rect = new Rect();
             runner.RunOnMainSync(() => { var v = target()!; v.GetDrawingRect(rect); v.RequestRectangleOnScreen(rect, true); });
             runner.WaitForIdleSync();
             runner.RunOnMainSync(() => {
@@ -107,17 +115,16 @@ public sealed class ReleaseVisualTests : Instrumentation
         {
             RecordFixture();
             await Ready(() => main.Pairs.Count == 2, "two synthetic pairs");
-            if (profile == "light") await Home();
-            if (profile != "large") await Pairs();
-            await Tap(() => Id(Resource.Id.tab_activity), "Activity tab");
-            await Capture("activity", () => Text(ClientText.Get("EffectDeleteRemote")) != null);
-            if (profile == "large") return;
+            await Home();
+            await Pairs();
+            await Capture("activity", () => main.HasWindowFocus && main.Navigation.SelectedItemId == Resource.Id.tab_activity &&
+                Id(Resource.Id.activity_filter) != null && Text(ClientText.Get(ClientKey.EffectDeleteRemote)) != null);
             await Tap(() => Id(Resource.Id.activity_filter), "Activity filter");
             await Capture("activity-filter", () => Text(ClientText.Get(ClientKey.ActivityShow)) != null); Back();
             await Tap(() => Text(Leaf), "Activity event");
             await Capture("activity-details", () => Text(ClientText.Get(ClientKey.RelativePath)) != null); Back();
             await Tap(() => Id(Resource.Id.tab_settings), "Settings tab");
-            await Capture("settings", () => Text(main.GetString(Resource.String.dropbox_accounts)) != null);
+            await Capture("settings", () => main.IsSettings && Text(main.GetString(Resource.String.dropbox_accounts)) != null);
             await Tap(() => Named(main.GetString(Resource.String.notices)), "Notices bell");
             await Capture("notices", () => Id(Resource.Id.notice_filter)?.Enabled == true);
         }
@@ -128,15 +135,17 @@ public sealed class ReleaseVisualTests : Instrumentation
             await Capture("pair-selector", () => Text("samples") != null);
             await Tap(() => Text("pair"), "choose pair");
             await Capture("home-selected", () => Id(Resource.Id.home_pair_picker)?.ContentDescription == "pair" && Text(Leaf) != null);
-            await Tap(() => Named(ClientText.Get(ClientKey.ActivityPeriod)) ?? Named(ClientText.Get(ClientKey.Today)), "period selector");
+            await Tap(() => Id(Resource.Id.home_period_picker), "period selector");
             await Capture("period-selector", () => Text(ClientText.Get(ClientKey.ActivityWeek)) != null); Back();
         }
         private async Task Pairs()
         {
-            runner.RunOnMainSync(() => Check.Require(main.Navigation.FindViewById(Resource.Id.tab_pairs)!.PerformClick(), "Pairs tab"));
+            await Tap(() => Id(Resource.Id.tab_pairs), "Pairs tab");
+            View? PairMenu() => Named(string.Format(main.GetString(Resource.String.pair_action), "pair", main.GetString(Resource.String.row_options)));
+            using var bounds = new Rect();
             await Capture("pairs", () => main.Navigation.SelectedItemId == Resource.Id.tab_pairs &&
-                main.Page.FindViewById(Resource.Id.pair_menu)?.IsShown == true && Text("samples") != null);
-            await Tap(() => Named(string.Format(main.GetString(Resource.String.pair_action), "pair", main.GetString(Resource.String.row_options))), "pair options");
+                PairMenu() is {} menu && menu.GetGlobalVisibleRect(bounds));
+            await Tap(PairMenu, "pair options");
             var edit = main.GetString(Resource.String.pair_edit_action);
             await Capture("pair-overflow", () => Text(edit) != null);
             var monitor = runner.AddMonitor(Java.Lang.Class.FromType(typeof(PairActivity)).Name!, null, false)!;
