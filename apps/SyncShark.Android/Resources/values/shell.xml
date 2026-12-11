@@ -1,0 +1,52 @@
+<resources>
+  <style name="ShellTheme" parent="Theme.Material3.DayNight.NoActionBar">
+    <item name="materialButtonStyle">@style/ShellTextAction</item>
+    <item name="android:windowBackground">@color/shell_canvas</item>
+    <item name="android:colorAccent">@color/shell_accent</item>
+    <item name="colorPrimary">@color/shell_accent</item>
+    <item name="colorOnPrimary">@color/shell_on_accent</item>
+    <item name="colorPrimaryContainer">@color/brand_fill</item>
+    <item name="colorOnPrimaryContainer">@android:color/white</item>
+    <item name="colorSecondaryContainer">@color/shell_selected</item>
+    <item name="colorOnSecondaryContainer">@color/shell_ink</item>
+    <item name="colorSurface">@color/shell_canvas</item>
+    <item name="colorSurfaceContainer">@color/shell_surface</item>
+    <item name="colorSurfaceContainerHigh">@color/shell_raised</item>
+    <item name="colorOnSurface">@color/shell_ink</item>
+    <item name="colorOnSurfaceVariant">@color/shell_muted</item>
+    <item name="colorOutlineVariant">@color/shell_outline</item>
+    <item name="android:textColorPrimary">?attr/colorOnSurface</item>
+  </style>
+  <style name="ShellAmoled" parent="ShellTheme">
+    <item name="colorSurface">@android:color/black</item>
+    <item name="android:windowBackground">@android:color/black</item>
+    <item name="colorSurfaceContainer">#101113</item><item name="colorSurfaceContainerHigh">#15171A</item>
+  </style>
+  <style name="ShellContrast" parent="ShellAmoled">
+    <item name="colorSurfaceContainer">@android:color/black</item><item name="colorSurfaceContainerHigh">@android:color/black</item>
+    <item name="colorOnSurface">@android:color/white</item><item name="colorOnSurfaceVariant">@android:color/white</item>
+    <item name="colorOutlineVariant">@android:color/white</item><item name="colorSecondaryContainer">@android:color/white</item>
+    <item name="colorOnSecondaryContainer">@android:color/black</item>
+  </style>
+  <!-- Material spacing and the Android minimum touch target. -->
+  <dimen name="activity_icon_size">24dp</dimen>
+  <dimen name="shell_gutter">16dp</dimen>
+  <dimen name="shell_gap">8dp</dimen>
+  <dimen name="touch_target">48dp</dimen>
+  <item type="id" name="notices_action" />
+  <string name="pairs_heading">Folder pairs</string>
+  <string name="empty_pairs">No folder pairs yet. Add a pair to start syncing.</string>
+  <string name="loading_pairs">Loading folder pairs…</string>
+  <string name="this_phone">This phone</string>
+  <string name="glyph_check" translatable="false">✓</string>
+  <string name="glyph_sync" translatable="false">↻</string>
+  <string name="glyph_history" translatable="false">◷</string>
+  <string name="glyph_attention" translatable="false">!</string>
+  <string name="glyph_pause" translatable="false">Ⅱ</string>
+  <string name="glyph_info" translatable="false">ⓘ</string>
+  <string name="pair_action">{0}: {1}</string>
+  <string name="pair_command_done">{0}: {1} completed.</string>
+  <string name="pair_command_unknown">{0}: Sync Shark could not confirm that {1} completed.</string>
+  <item type="id" name="activity_filter"/>
+  <style name="SectionTitle" parent="TextAppearance.Material3.TitleMedium"/>
+</resources>
