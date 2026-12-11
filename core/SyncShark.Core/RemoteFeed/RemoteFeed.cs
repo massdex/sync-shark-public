@@ -4,8 +4,9 @@ namespace SyncShark.Core.RemoteFeed;
 
 public sealed class RemoteFeed(PairDef pair, Func<PathScope> scope, IRemoteReader reader, IObservedStore store)
 {
-    public bool CaughtUp => caughtUp;
-    private volatile bool caughtUp;
+    public bool CaughtUp => CompletedCursor != null;
+    internal string? CompletedCursor => completedCursor;
+    private volatile string? completedCursor;
 
     public async Task RunAsync(string cursor, Action changed, CancellationToken ct)
     {
@@ -13,7 +14,6 @@ public sealed class RemoteFeed(PairDef pair, Func<PathScope> scope, IRemoteReade
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            caughtUp = false;
             var slot=PairActivitySlot.Current.Value; if(slot!=null) lock(slot) slot.RemoteReadToken++;
             try {
                 do {
@@ -27,13 +27,13 @@ public sealed class RemoteFeed(PairDef pair, Func<PathScope> scope, IRemoteReade
                         .Select(x => x.Entry with { Path = PathNames.NormalizeInventoryPath(x.Path!) }).ToArray();
                     await store.ApplyRemoteAsync(pair.Id, rows, page.Cursor, ct);
                     cursor = page.Cursor;
-                    caughtUp = !page.HasMore;
-                    if (rows.Length != 0 || caughtUp) changed();
-                    if (!caughtUp && slot!=null) lock(slot) slot.ListingOrdinal++;
-                } while(!caughtUp);
+                    completedCursor = page.HasMore ? null : cursor;
+                    if (rows.Length != 0 || !page.HasMore) changed();
+                    if (page.HasMore && slot!=null) lock(slot) slot.ListingOrdinal++;
+                } while(!CaughtUp);
             } finally { if(slot!=null) lock(slot) slot.RemoteReadToken--; }
             try { while (!await reader.WaitForChangeAsync(cursor, ct)) ct.ThrowIfCancellationRequested(); }
-            finally { caughtUp = false; }
+            finally { completedCursor = null; }
         }
     }
 }

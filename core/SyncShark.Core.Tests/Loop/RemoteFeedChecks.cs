@@ -28,14 +28,18 @@ internal static class RemoteFeedChecks
             account.User.CreateFolder("/Parent/first"); account.User.CreateFolder("/Parent/second");
             using var stop = new CancellationTokenSource();
             var slot=PairActivitySlot.Current.Value=new(); bool sawScan=false;
-            var run = feed.RunAsync(cursor, () => { lock(slot) sawScan|=slot.RemoteReadToken!=0 && slot.ListingOrdinal>0; }, stop.Token);
+            var terminal = account.Snapshot(pair.RemoteRoot).Cursor;
+            var run = feed.RunAsync(cursor, () => {
+                lock(slot) sawScan|=slot.RemoteReadToken!=0 && slot.ListingOrdinal>0;
+                if (feed.CompletedCursor is { } published) Check.Require(published == terminal, "Published a partial Dropbox listing");
+            }, stop.Token);
             try
             {
                 while (!feed.CaughtUp) { if (run.IsCompleted) await run; await Task.Yield(); }
                 using var wait=new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 while(true) { lock(slot) if(slot.RemoteReadToken==0) break; wait.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
                 lock(slot) Check.Require(sawScan,"The drain had no active scan");
-                Check.Require(await db.Observed.RemoteCursorAsync(pair.Id, default) == account.Snapshot(pair.RemoteRoot).Cursor, "Terminal page cursor missing");
+                Check.Require(feed.CompletedCursor == terminal && await db.Observed.RemoteCursorAsync(pair.Id, default) == terminal, "Terminal page cursor missing");
                 var due = DueBatch.Read(db, pair.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch;
                 Check.Require(due.Rows.Any(r => r.Path == folder && r.Local == local && r.Remote == null && r.Base?.IsFolder == true) && due.Rows.All(r => r.Path != file), "A kind-less tombstone must clear a tracked folder, not schedule an ignored file");
                 Check.Require(due.Rows.Where(r => r.Path != folder).Select(r => r.Path).Order().SequenceEqual(new[]{"first", "second"}), "Paged feed lost a relative path");

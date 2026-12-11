@@ -168,7 +168,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             sessionToken.ThrowIfCancellationRequested();
             if (feed.IsCompleted) await feed;
             // Never decide from a tombstone page while its continuation is still being observed.
-            if (!remote.CaughtUp || journalDiskFull?.Invoke() == true)
+            if (remote.CompletedCursor is not { } cursor || journalDiskFull?.Invoke() == true)
             {
                 activity.SetPhase(PairActivityKind.WaitForObservations,read:Side.Remote);
                 using var wait = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
@@ -178,6 +178,8 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             var now = clock.GetUtcNow();
             var caught = volume.CaughtUp(current.Id, head);
             var (batch, nextDueMs) = DueBatch.Read(db, current.Id, now.ToUnixTimeMilliseconds(), writer.UploadBatchMaximum, ct);
+            // The feed can commit a tombstone page during the snapshot and finish its rename before we return.
+            if (cursor != remote.CompletedCursor) continue;
             current = batch.Pair; scope = batch.Scope;
             if (await RunRemoval(ActorFor((reader, writer), session.Cancel), sessionToken) || await RunRename(ActorFor((reader, writer), session.Cancel), sessionToken)) continue;
             var (ranRanges, rangeDueMs) = await ObserveRanges(reader, owned, session);
