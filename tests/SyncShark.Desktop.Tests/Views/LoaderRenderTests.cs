@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -61,7 +60,7 @@ public sealed class LoaderRenderTests(WpfTestApp wpf)
                     if (view is Control control) { control.Background = (Brush)app.FindResource("Canvas"); control.Foreground = (Brush)app.FindResource("Ink"); }
                     view.Width = width; view.Height = height;
                     view.Measure(new Size(width, height)); view.Arrange(new Rect(0, 0, width, height)); view.UpdateLayout();
-                    if (about) { var tabs = FindVisualChildren<TabControl>(view).Single(); tabs.SelectedIndex = 2; view.UpdateLayout(); }
+                    if (about) { var tabs = XamlSmokeTests.FindVisualChildren<TabControl>(view).Single(); tabs.SelectedIndex = 2; view.UpdateLayout(); }
                     Assert.True(view.ActualWidth > 0 && view.ActualHeight > 0);
                     if (Environment.GetEnvironmentVariable("SYNC_SHARK_LOADER_SCREENSHOTS") is not { } destination) return;
                     Directory.CreateDirectory(destination);
@@ -76,16 +75,6 @@ public sealed class LoaderRenderTests(WpfTestApp wpf)
             release.SetResult(new(ApiResult.Ok, new LinePage([], 0, null)));
             about.SetResult(new HttpResponseMessage());
             temp.Delete(true);
-        }
-    }
-
-    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
-    {
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
-        {
-            var child = VisualTreeHelper.GetChild(parent, index);
-            if (child is T match) yield return match;
-            foreach (var descendant in FindVisualChildren<T>(child)) yield return descendant;
         }
     }
 
