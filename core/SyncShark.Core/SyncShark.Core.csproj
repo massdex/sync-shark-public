@@ -22,6 +22,7 @@
     <EmbeddedResource Include="engine-cli.json" LogicalName="SyncShark.EngineCli.json" />
     <EmbeddedResource Include="engine-settings.json" LogicalName="SyncShark.EngineSettings.json" />
     <EmbeddedResource Include="engine-path-case.json" LogicalName="SyncShark.EnginePathCase.json" />
+    <EmbeddedResource Include="device-words.json" LogicalName="SyncShark.DeviceWords.json" />
     <EmbeddedResource Include="engine-strings.json" LogicalName="SyncShark.EngineStrings.json" />
     <EmbeddedResource Include="Store/engine-sql.json" LogicalName="SyncShark.EngineSql.json" />
     <EmbeddedResource Include="Store/schema.sql" LogicalName="SyncShark.Store.schema.sql" />

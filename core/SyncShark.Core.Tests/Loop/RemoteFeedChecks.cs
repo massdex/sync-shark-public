@@ -1,3 +1,6 @@
+using SyncShark.Core.Act;
+using SyncShark.Core.LocalFeed;
+using SyncShark.Core.Loop;
 using SyncShark.Core.Store;
 using SyncShark.Core.Tests.Fakes;
 
@@ -5,6 +8,67 @@ namespace SyncShark.Core.Tests.Loop;
 
 internal static class RemoteFeedChecks
 {
+    // The loop asks for the batch cutoff after sampling the completed feed cursor.
+    private sealed class SnapshotClock : TimeProvider
+    {
+        internal Action? BeforeSnapshot;
+        public override DateTimeOffset GetUtcNow()
+        {
+            Interlocked.Exchange(ref BeforeSnapshot, null)?.Invoke();
+            return DateTimeOffset.UtcNow;
+        }
+    }
+
+    private static async Task<string> SeedSyncedFile(PairDef pair, FakeDropbox cloud, Db db, VolumeFeed volume, CancellationToken ct)
+    {
+        var path = Path.Combine(pair.LocalRoot, "old"); File.WriteAllBytes(path, [42]);
+        var local = LocalStat.Read(path)!; var remote = cloud.User.Create(pair.RemoteRoot + "/old", [42]);
+        var cursor = cloud.Snapshot(pair.RemoteRoot).Cursor;
+        await db.Observed.ApplyLocalAsync(pair.Id, [new("old", local)], volume.Head(), ct);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [new("old", remote)], cursor, ct);
+        var row = db.Pairs.Find(pair.Id, PathNames.Key("old"))!;
+        await db.Base.RecordAsync(pair.Id, [new(row, RecordKind.Synced, local, remote, null, null, 0)], ct);
+        return cursor;
+    }
+
+    public static async Task CursorRecheck()
+    {
+        using var pc = new Convergence.PcUser();
+        var root = Directory.CreateDirectory(pc.At("pair")).FullName;
+        var cloud = new FakeDropbox(TimeProvider.System);
+        var pair = await RepairChecks.Bound(root, cloud);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds)); var ct = stop.Token;
+        await using var db = await Db.OpenAsync(pc.At("fixture.db"), ct); await db.Pairs.AddAsync(pair, ct);
+        var log = new RepairChecks.Log(); await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log);
+        var cursor = await SeedSyncedFile(pair, cloud, db, volume, ct);
+        var tombstone = new TaskCompletionSource<PairActivitySlot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new PairLoopChecks.Reader(cloud, async (at, token) => {
+            if (at != cursor) {
+                tombstone.SetResult(PairActivitySlot.Current.Value!); // The old name committed; hold the arrival page.
+                await Task.Delay(Timeout.Infinite, token);
+            }
+            return await cloud.ContinueAsync(at, token);
+        });
+        var clock = new SnapshotClock();
+        var loop = new PairLoop(pair, db, volume, new LocalWrites(), () => (reader, cloud), SettingsParser.Load(), log, clock);
+        var running = Task.Run(() => loop.RunAsync(ct));
+        try {
+            while (loop.Status.Phase != PairPhase.Idle) { ct.ThrowIfCancellationRequested(); if (running.IsCompleted) await running; await Task.Yield(); }
+            Interlocked.Exchange(ref clock.BeforeSnapshot, () => {
+                cloud.User.Move(pair.RemoteRoot + "/old", pair.RemoteRoot + "/new");
+                tombstone.Task.Wait(ct); // Let the actual batch read the committed tombstone, not the old clean row.
+            });
+            loop.Wake();
+            var slot = await tombstone.Task.WaitAsync(ct);
+            while (true) {
+                ct.ThrowIfCancellationRequested(); if (running.IsCompleted) await running;
+                lock (slot) if (slot.Phase?.Kind == PairActivityKind.WaitForObservations) break;
+                await Task.Yield();
+            }
+            Check.Require(reader.Calls[nameof(reader.Clock)] == 0 && File.Exists(Path.Combine(root, "old")), "Partial rename reached the planner as a local deletion");
+        } finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (ct.IsCancellationRequested) { } }
+    }
+
     public static async Task Run()
     {
         var dir = Directory.CreateTempSubdirectory();

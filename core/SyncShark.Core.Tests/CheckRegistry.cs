@@ -70,6 +70,7 @@ internal static class CheckRegistry
         new(nameof(Host.AppSettingsChecks), Host.AppSettingsChecks.Run),
         new(nameof(Loop.ExclusionLoopChecks), Loop.ExclusionLoopChecks.Run),
         new(nameof(Loop.RepairChecks), Loop.RepairChecks.Run),
+        new(nameof(Loop.RemoteFeedChecks.CursorRecheck), Loop.RemoteFeedChecks.CursorRecheck),
         new(nameof(Loop.RemoteFeedChecks), Loop.RemoteFeedChecks.Run),
         new(nameof(Host.CliChecks), Host.CliChecks.Run),
         new(nameof(Host.HostClientChecks), Host.HostClientChecks.Run),

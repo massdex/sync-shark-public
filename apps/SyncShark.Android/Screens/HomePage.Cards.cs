@@ -5,6 +5,7 @@ using Android.Widget;
 using SyncShark.Cli.Shared;
 using Android.Content;
 using SyncShark.Host.Presentation;
+using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 
 namespace SyncShark.Android.Screens;
 
@@ -67,7 +68,7 @@ internal sealed partial class HomePage
         recent=new(column,e=>e.Key,_=>{var row=HomeRow(column);var info=(ViewGroup)row.FindViewById(Resource.Id.row_title).Parent;
             ui.LayoutInflater.Inflate(Resource.Layout.activity_pair,info,true);ListRow.Trailing(row).AddView(new TextView(ui));return row;},(row,e)=>{
             var title=RunLineText.Title(e.Line,e.Run);
-            var detail=RunLineText.Subtitle(e.Line,e.Run,ui.GetString(Resource.String.editor_phone),ui.GetString(Resource.String.editor_bin));
+            var detail=RunLineText.Subtitle(e.Line,e.Run,DeviceWords.Device,DeviceWords.Bin);
             var icon=ActivityIcon.Draw(ui,null,ui.Appearance.Badges,ActivityIcon.ItemPath(e.Line));
             ListRow.Bind(row,icon,title,detail);row.FindViewById<TextView>(Resource.Id.row_detail).SetSingleLine(false);
             row.FindViewById<TextView>(Resource.Id.activity_pair).Text=e.Pair;((TextView)ListRow.Trailing(row).GetChildAt(0)).Text=e.Line.At?.LocalDateTime.ToShortTimeString();

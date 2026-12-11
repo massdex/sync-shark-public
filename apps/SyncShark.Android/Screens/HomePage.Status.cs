@@ -5,6 +5,7 @@ using Android.Views;
 using Android.Widget;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Host.Presentation;
+using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 
 namespace SyncShark.Android.Screens;
 
@@ -32,7 +33,7 @@ internal sealed partial class HomePage
     private void PaintStatus()
     {
         var pair=Pair;var state=PairStateMapper.Map(pair==null?shown:[pair]);
-        var card=pair!=null && PairStateMapper.ShowsActivity(pair) && pair.Activity is {} a?HomeActivityCard.From(a,pair,DateTimeOffset.UtcNow,ui.GetString(Resource.String.this_phone),ui.GetString(Resource.String.editor_phone)):null;
+        var card=pair!=null && PairStateMapper.ShowsActivity(pair) && pair.Activity is {} a?HomeActivityCard.From(a,pair,DateTimeOffset.UtcNow,ui.GetString(Resource.String.this_phone),DeviceWords.Device):null;
         var visual=(card?.Mark??state,ui.Appearance.Badges);
         if(paintedMark!=visual){mark.SetImageDrawable(ActivityIcon.Draw(ui,visual.Item1,visual.Item2));paintedMark=visual;}
         status.Text=card?.Headline??PairStateMapper.StateText(state,pair);

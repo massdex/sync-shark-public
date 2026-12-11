@@ -10,6 +10,7 @@ using Android.Widget;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Host.Presentation;
+using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 
 namespace SyncShark.Android.Screens;
 
@@ -26,7 +27,7 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
     }
     private readonly ScreenHost host = new(token);
     private readonly string separator = ui.GetString(Resource.String.row_separator);
-    private readonly string device = ui.GetString(Resource.String.editor_phone), bin = ui.GetString(Resource.String.editor_bin);
+    private readonly string device = DeviceWords.Device, bin = DeviceWords.Bin;
     private readonly List<Feed> feeds = []; private readonly List<ActivityEntry> rows = [];
     private long generation; private bool following, usesShellWatch;
     private ActivityRows adapter; private ListView list; private Button more; private TextView status; private bool failed;

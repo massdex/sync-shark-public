@@ -10,6 +10,8 @@ public static class ResourceNames
     public const string Settings = "SyncShark.EngineSettings.json";
     /// <summary>Embedded resource name of the user-visible text templates.</summary>
     public const string Strings = "SyncShark.EngineStrings.json";
+    /// <summary>Embedded resource name of the platform device and bin nouns.</summary>
+    public const string DeviceWords = "SyncShark.DeviceWords.json";
     /// <summary>Embedded resource name of the SQL statements and shared fragments.</summary>
     public const string Sql = "SyncShark.EngineSql.json";
     // The csproj LogicalName for the frozen case mapping matches this value.

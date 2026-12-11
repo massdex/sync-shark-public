@@ -7,6 +7,7 @@ using Google.Android.Material.Button;
 using Google.Android.Material.Chip;
 using Google.Android.Material.TextField;
 using SyncShark.Cli.Shared.Api;
+using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 using SyncShark.Host.Presentation;
 using static SyncShark.Android.Screens.Notices;
 
@@ -26,7 +27,7 @@ internal sealed class NoticeFilters(ScreenActivity ui,Notices notices,IReadOnlyL
         Group(form,T(ClientKey.Notices),new[]{(false,T(ClientKey.NoticeShowCurrent)),(true,T(ClientKey.IgnoredRows))},v=>v==hidden,v=>{hidden=v;ScopeChanged();});
         search.TextChanged+=(_,_)=>ScopeChanged();form.AddView(counts);
         var all=ui.GetString(Resource.String.all_choices);
-        Group(counts,T(ClientKey.NoticeReason),new[]{((string)null,all)}.Concat(notices.filter.Reasons.Select(v=>(v.Code,NoticeFilter.ReasonLabel(v,ui.GetString(Resource.String.editor_phone),ui.GetString(Resource.String.editor_bin))))),
+        Group(counts,T(ClientKey.NoticeReason),new[]{((string)null,all)}.Concat(notices.filter.Reasons.Select(v=>(v.Code,NoticeFilter.ReasonLabel(v,DeviceWords.Device,DeviceWords.Bin)))),
             v=>v==reason,v=>{if(reason!=v)part=null;reason=v;characters.Visibility=v==notices.filter.Reason?ViewStates.Visible:ViewStates.Gone;});
         counts.AddView(characters);
         if(notices.filter.Characters.Count!=0)Group(characters,T(ClientKey.NoticeCharacter),new[]{((string)null,all)}.Concat(notices.filter.Characters.Select(v=>(v.Code,NoticeFilter.PartLabel(v)))),v=>v==part,v=>part=v);

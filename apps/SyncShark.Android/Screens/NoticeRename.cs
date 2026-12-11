@@ -6,6 +6,7 @@ using Android.App;
 using static SyncShark.Android.Screens.Notices;
 using Android.Widget;
 using SyncShark.Cli.Shared.Api;
+using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
@@ -33,7 +34,7 @@ internal sealed class NoticeRename(ScreenActivity ui, Notices notices, NoticeAct
         var form = new LinearLayout(ui) { Orientation = Orientation.Vertical }; var scroll = new ScrollView(ui); scroll.AddView(form);
         var fields = new Dictionary<string,EditText>(); var edited = new HashSet<string>();
         var replacement = swap ? EditorInput.Add(ui,form,RenameCheck.SwapLabel(true,asked.Part),string.Empty) : null;
-        if (RenameCheck.Explanation(lines,ui.GetString(Resource.String.editor_phone)) is {} explanation) ui.Label(explanation,form);
+        if (RenameCheck.Explanation(lines,DeviceWords.Device) is {} explanation) ui.Label(explanation,form);
         foreach (var line in lines) {
             fields.Add(line.Path,EditorInput.Add(ui,form,line.Target,line.NewName));
         }

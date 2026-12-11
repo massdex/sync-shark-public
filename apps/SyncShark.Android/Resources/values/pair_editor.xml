@@ -1,8 +1,6 @@
 <resources>
   <!-- gui-0125 inline row fin. -->
   <dimen name="inline_fin">16dp</dimen>
-  <string name="editor_phone">phone</string>
-  <string name="editor_bin">app-private bin</string>
   <string name="editor_parent">Up one folder</string>
   <string name="editor_empty">No folders found.</string>
   <string name="editor_interrupted">A save was interrupted. Check the pair list before making another change.</string>

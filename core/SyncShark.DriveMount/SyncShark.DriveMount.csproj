@@ -11,6 +11,7 @@
     <PackageReference Include="winfsp.net" Version="[2.2.26323]" IncludeAssets="compile" PrivateAssets="all" />
     <InternalsVisibleTo Include="SyncShark.DriveMount.Tests" />
     <Compile Include="../SyncShark.Core/Contracts/ResourceNames.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/DeviceWords.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/Text.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/TextArg.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/TextKey.cs" LinkBase="Shared" />
@@ -61,6 +62,7 @@
     <Compile Include="../SyncShark.Core/LocalFeed/DriveIdentity.Path.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/LocalFeed/LocalNative.Open.cs" LinkBase="Shared" />
     <EmbeddedResource Include="../../tools/SyncShark.SignerIdentity.json" LogicalName="SyncShark.SignerIdentity.json" />
+    <EmbeddedResource Include="../SyncShark.Core/device-words.json" LogicalName="SyncShark.DeviceWords.json" />
     <EmbeddedResource Include="../SyncShark.Core/engine-strings.json" LogicalName="SyncShark.EngineStrings.json" />
     <EmbeddedResource Include="../SyncShark.Core/engine-path-case.json" LogicalName="SyncShark.EnginePathCase.json" />
   </ItemGroup>

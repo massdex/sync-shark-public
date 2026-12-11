@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Android.Views;
 using Android.Widget;
 using SyncShark.Cli.Shared.Api;
+using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
@@ -76,7 +77,7 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
             name.Text = pair.Definition.Name;
             var state = PairStateMapper.Map([pair]);
             var card = PairStateMapper.ShowsActivity(pair) && pair.Activity is {} activity
-                ? HomeActivityCard.From(activity, pair, DateTimeOffset.UtcNow, ui.GetString(Resource.String.this_phone), ui.GetString(Resource.String.editor_phone)) : null;
+                ? HomeActivityCard.From(activity, pair, DateTimeOffset.UtcNow, ui.GetString(Resource.String.this_phone), DeviceWords.Device) : null;
             var words = card?.Headline ?? PairStateMapper.StateText(state, pair);
             status.Text = words;
             fin.SetImageDrawable(ActivityIcon.Draw(ui,state,ui.Appearance.Badges,extent:Resource.Dimension.shell_icon_size));

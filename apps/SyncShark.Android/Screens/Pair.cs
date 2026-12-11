@@ -22,8 +22,8 @@ internal sealed partial class Pair(ScreenActivity ui)
     private bool busy;
     private readonly PairEditorView form = new(ui);
     private EditText nameField, ignoreField;
-    private string Device => ui.GetString(Resource.String.editor_phone);
-    private string Bin => ui.GetString(Resource.String.editor_bin);
+    private string Device => DeviceWords.Device;
+    private string Bin => DeviceWords.Bin;
     private bool Fresh => PairDraft.IsUnsaved(saved);
     private bool Moving => !Fresh && PairDraft.Move(saved, draft) != null;
     private bool NeedsRoots => saved.LastError == nameof(TextKey.FailRootChanged);

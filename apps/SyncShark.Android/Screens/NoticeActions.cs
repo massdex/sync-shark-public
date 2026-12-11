@@ -8,6 +8,7 @@ using Android.App;
 using static SyncShark.Android.Screens.Notices;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Host.Presentation;
+using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 
 namespace SyncShark.Android.Screens;
 
@@ -41,7 +42,7 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
             await notices.Load(result:e is WarningException ? e.Message : ui.GetString(Resource.String.request_not_completed));
         } finally { notices.working = false; }
     }
-    private string Device => ui.GetString(Resource.String.editor_phone);
+    private string Device => DeviceWords.Device;
     private void Confirm(string title, string message, Func<Task> send) => DetailSheet.Confirmation(ui).SetTitle(title).SetMessage(message)
         .SetNegativeButton(Resource.String.cancel, (_, _) => { }).SetPositiveButton(title, (_, _) => ui.Run(() => Busy(send))).Show();
     internal async Task<Page<TItem>> Preview<TItem,TInput>(string method, TInput input) {
@@ -65,7 +66,7 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
                     notices.Choose(ui.GetString(Resource.String.files_on_one_side),FirstSyncChoice.OneSide.Select(FirstSyncChoice.OneSideText).ToArray(), o => {
                         var winner=FirstSyncChoice.Differs[d]; var single=FirstSyncChoice.OneSide[o];
                         ui.Run(()=>Busy(()=> FirstSyncChoice.Refusal(winner,single) is {} refused ? notices.Load(result:refused) :
-                            State(item,c,FirstSyncChoice.DiffersValue(winner),single,FirstSyncChoice.Effect(winner,single,Device,ui.GetString(Resource.String.editor_bin)))));
+                            State(item,c,FirstSyncChoice.DiffersValue(winner),single,FirstSyncChoice.Effect(winner,single,Device,DeviceWords.Bin))));
                     }));
             } else await State(item,c);
         } else if (c.Word == NoticeOffer.DeleteRefusedVersion) {

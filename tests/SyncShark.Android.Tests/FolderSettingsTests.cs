@@ -3,6 +3,7 @@ using Android.OS;
 using Android.Views.Inspectors;
 using Android.Widget;
 using SyncShark.Cli.Shared.Api;
+using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 using SyncShark.Host.Presentation;
 using SyncShark.Android.Screens;
 
@@ -92,7 +93,7 @@ internal static class FolderSettingsTests
             var summary=await CancelSave(runner,editor,ct);
             foreach (var value in new[]{main.GetString(Resource.String.pair_name),name,main.GetString(Resource.String.editor_phone_folder),disk.Root,
                 main.GetString(Resource.String.editor_dropbox_folder),remote,ClientText.Get(ClientKey.Account),account,main.GetString(Resource.String.editor_first_sync),
-                FirstSyncChoice.DiffersText(FirstSyncChoice.DefaultDiffers,main.GetString(Resource.String.editor_phone)),FirstSyncChoice.OneSideText(FirstSyncChoice.DefaultOneSide)})
+                FirstSyncChoice.DiffersText(FirstSyncChoice.DefaultDiffers,DeviceWords.Device),FirstSyncChoice.OneSideText(FirstSyncChoice.DefaultOneSide)})
                 Check.Require(summary.Contains(value,StringComparison.Ordinal),"Create summary missing " + value);
             using var after = new Bundle(); runner.RunOnMainSync(()=>editor.Store(after));
             foreach(var key in new[]{"name","local","remote","account"}) Check.Require(after.GetString(key)==create.GetString(key),"Cancel lost " + key);
@@ -244,7 +245,7 @@ internal static class FolderSettingsTests
         row.PutString("state",FolderStateChange.NotSynced); staged.PutStringArray("paths",[path]); staged.PutBundle("folder:"+path,row);
         await Open(runner,editor,staged,id,ct);
         var preview=await CancelSave(runner,editor,ct);
-        Check.Require(preview.Contains(path) && preview.Contains(FolderChangeText.StateName(FolderStateChange.NotSynced,main.GetString(Resource.String.editor_phone))),"Wrong exclusion preview");
+        Check.Require(preview.Contains(path) && preview.Contains(FolderChangeText.StateName(FolderStateChange.NotSynced,DeviceWords.Device)),"Wrong exclusion preview");
         var pair=ScreenHost.Value<PairInfo>(await main.Host.Call("pair.get",new PairId(id))).Definition;
         Check.Require(pair.Rules.Exclusions.All(r=>r.Path!=path),"Cancel saved the proposed exclusion");
         using var after=new Bundle(); runner.RunOnMainSync(()=>editor.Store(after));

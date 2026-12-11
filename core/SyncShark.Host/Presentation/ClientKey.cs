@@ -1,6 +1,6 @@
 namespace SyncShark.Host.Presentation;
 
-/// <summary>Keys of the user-visible templates in desktop-strings.json, the one wording table every client renders.</summary>
+/// <summary>Keys of the shared client wording table, including aliases for the engine’s device words.</summary>
 public enum ClientKey
 {
     UnknownCount, FilesTab, FilesGrid, FilesList, FilesFile, FilesFolder,

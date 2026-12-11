@@ -4,6 +4,7 @@ using System.Linq;
 using Android.Content;
 using Android.Views;
 using Android.Widget;
+using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
@@ -60,7 +61,7 @@ internal sealed class ActivityRows(Main ui, HistoryPage history, Action<Activity
     {
         row.Tag=new Bound(entry); var (line,run,pair)=entry;
         var mark=RunLineText.Mark(run);
-        ListRow.Bind(row,0,RunLineText.Title(line,run),RunLineText.Subtitle(line,run,ui.GetString(Resource.String.editor_phone),ui.GetString(Resource.String.editor_bin)));
+        ListRow.Bind(row,0,RunLineText.Title(line,run),RunLineText.Subtitle(line,run,DeviceWords.Device,DeviceWords.Bin));
         row.FindViewById<TextView>(Resource.Id.activity_pair).Text=pair;
         row.FindViewById<TextView>(Resource.Id.row_time).Text=line.At?.LocalDateTime.ToShortTimeString();
         row.FindViewById<TextView>(Resource.Id.row_size).Text=RunLineText.Size(line);

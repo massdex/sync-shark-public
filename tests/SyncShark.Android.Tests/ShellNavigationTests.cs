@@ -132,12 +132,20 @@ internal static class ShellNavigationTests
     }
     private static void Swipe(Instrumentation runner,View frame, Action<View>? duringDrag = null)
     {
-        // Start and finish inside the content, outside system Back edges.
-        const float start=.75f,finish=.25f,height=.60f;
-        int[] xy=new int[2]; runner.RunOnMainSync(()=>frame.GetLocationOnScreen(xy));
+        // A non-fling must scroll past ViewPager's forward settle threshold (60% of a page).
+        // Drag the available content width, excluding the system Back edges and the pager's edge slop.
+        int[] xy=new int[2]; float start=0,finish=0,y=0;
+        runner.RunOnMainSync(()=>{
+            frame.GetLocationOnScreen(xy);
+            var edges=frame.RootWindowInsets?.SystemGestureInsets;
+            var slop=ViewConfiguration.Get(frame.Context)!.ScaledEdgeSlop;
+            start=xy[0]+frame.Width-Math.Max(slop,edges?.Right ?? 0)-1;
+            finish=xy[0]+Math.Max(slop,edges?.Left ?? 0)+1;
+            y=xy[1]+frame.Height*.60f;
+        });
         var down=global::Android.OS.SystemClock.UptimeMillis();
         void Send(MotionEventActions action,float x) {
-            using var motion=MotionEvent.Obtain(down,global::Android.OS.SystemClock.UptimeMillis(),action,xy[0]+frame.Width*x,xy[1]+frame.Height*height,0)!;
+            using var motion=MotionEvent.Obtain(down,global::Android.OS.SystemClock.UptimeMillis(),action,x,y,0)!;
             runner.SendPointerSync(motion);
         }
         Send(MotionEventActions.Down,start); Send(MotionEventActions.Move,(start+finish)/2); Send(MotionEventActions.Move,finish);

@@ -5,7 +5,7 @@ using SyncShark.Core.Contracts;
 namespace SyncShark.Host.Presentation;
 
 /// <summary>
-/// The one wording table every client renders. Text lives in desktop-strings.json; code and views ask by key,
+/// The one wording table every client renders. It combines desktop-strings.json with the engine’s device words; callers ask by key,
 /// so a wording change never needs a code or view edit.
 /// </summary>
 public static class ClientText
@@ -47,13 +47,17 @@ public static class ClientText
     private static IReadOnlyDictionary<string, string> Load()
     {
         using var document = CliCatalogResource.Load(Assembly.GetExecutingAssembly(), ResourceName);
-        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        var values = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [nameof(ClientKey.PcNoun)] = DeviceWords.Device,
+            [nameof(ClientKey.RecycleBin)] = DeviceWords.Bin,
+        };
         foreach (var property in document.RootElement.EnumerateObject())
         {
             // Exact declared names only, as the engine's Text.Load does: a catalog entry without a ClientKey is an error.
             if (!Enum.TryParse<ClientKey>(property.Name, ignoreCase: false, out var key) || !Enum.IsDefined(key) || key.ToString() != property.Name)
                 throw new InvalidDataException(property.Name);
-            values[property.Name] = property.Value.GetString() ?? string.Empty;
+            values.Add(property.Name, property.Value.GetString() ?? string.Empty);
         }
         // Every ClientKey must have a catalog entry, so a typed key can never read another key's wording.
         foreach (var key in Enum.GetValues<ClientKey>())

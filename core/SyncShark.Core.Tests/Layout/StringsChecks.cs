@@ -15,6 +15,14 @@ public static class StringsChecks
         Check.Require(Sql.All.Count == Enum.GetValues<SqlKey>().Length, "Incomplete SQL registry");
         Check.Require(Text.Get(TextKey.InfoMoveDeleted, (TextArg.Path, "new")) ==
             "The moved item was kept at new. It was no longer at its old path on the other side.", "A split move must not be reported as a deletion");
+        var android = OperatingSystem.IsAndroid();
+        Check.Require(ClientText.Get(ClientKey.PcNoun) == (android ? "phone" : "PC") &&
+            ClientText.Get(ClientKey.RecycleBin) == (android ? "app-private bin" : "Recycle Bin"), "Incorrect device words");
+        Check.Require(Text.All[TextKey.InfoNewestRemoteWon] == (android
+            ? "The newer Dropbox version was used. The previous phone version is in the app-private bin."
+            : "The newer Dropbox version was used. The previous PC version is in the Recycle Bin."), "Incorrect platform template");
+        Check.Require(Text.Get(TextKey.ReadLocalFailed, (TextArg.Path, "{0}"), (TextArg.Message, "{1}")) ==
+            $"Could not read {{0}} on this {DeviceWords.Device}. {{1}}", "Argument braces were reinterpreted");
         return StringsChecks.ProviderLimitsAsync();
     }
     /// <summary>Wire limits belong to the provider data, not the transport or its callers.</summary>

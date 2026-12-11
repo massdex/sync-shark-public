@@ -10,6 +10,7 @@ using Google.Android.Material.MaterialSwitch;
 using SyncShark.Android.Runtime;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
+using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
@@ -62,7 +63,7 @@ internal sealed class Settings(Main ui)
     }
     private void ShowBin(CancellationToken token)
     {
-        Section(ui.GetString(Resource.String.editor_bin));
+        Section(DeviceWords.Bin);
         var page = ui.Page;
         var size = ui.Label(ui.GetString(Resource.String.bin_unavailable));
         if (Main.Bin is {} bin) {
