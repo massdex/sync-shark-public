@@ -106,7 +106,7 @@ internal sealed partial class Pair(ScreenActivity ui)
         form.Row(ui.GetString(Resource.String.editor_phone_folder),draft.LocalRoot,ui.GetDrawable(Resource.Drawable.ic_phone));
         form.Row(ui.GetString(Resource.String.editor_dropbox_folder),draft.RemoteRoot,ActivityIcon.Dropbox());
         if (!Fresh && Edited) ui.Label(ClientText.Get(ClientKey.SaveOrDiscardFirst),form.Fields);
-        local=ExplorerRoot(OptionKeys.LocalValue,FolderAccess.SharedRoot,Device,ui.GetString(Resource.String.this_phone),ui.GetDrawable(Resource.Drawable.ic_phone),Resource.String.expand_phone,()=>BrowsePhone(draft.LocalRoot),out _);
+        local=ExplorerRoot(OptionKeys.LocalValue,FolderAccess.SharedRoot,FolderPicker.Location,ui.GetString(Resource.String.this_phone),ui.GetDrawable(Resource.Drawable.ic_phone),Resource.String.expand_phone,()=>BrowsePhone(draft.LocalRoot),out _);
         remote=ExplorerRoot(SetExclusion.Remote,FolderPicker.Location,FolderPicker.Location,ClientText.Get(ClientKey.Dropbox),ActivityIcon.Dropbox(),Resource.String.expand_dropbox,()=>Browse(draft.RemoteRoot),out account);
         Locks();
     }

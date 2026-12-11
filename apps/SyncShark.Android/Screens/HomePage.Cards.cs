@@ -62,7 +62,7 @@ internal sealed partial class HomePage
     }
     private void BuildRecent()
     {
-        var body=Card(T(ClientKey.RecentActivityHeading),Resource.Id.home_open_recent,Resource.Drawable.ic_chevron,out var open);
+        var body=Card(ui.GetString(Resource.String.home_recent_activity),Resource.Id.home_open_recent,Resource.Drawable.ic_chevron,out var open);
         Name(open,T(ClientKey.ViewAllActivity));open.Click+=(_,_)=>ui.PairHistory(selected);
         recentState=ui.Label(string.Empty,body);var column=Column(body);
         recent=new(column,e=>e.Key,_=>{var row=HomeRow(column);var info=(ViewGroup)row.FindViewById(Resource.Id.row_title).Parent;

@@ -65,4 +65,5 @@
   <string name="filters_active">Filters active</string>
   <string name="show_history">Show history</string>
   <string name="retained_history">Retained history</string>
+  <string name="bin_heading">App-private bin</string>
 </resources>

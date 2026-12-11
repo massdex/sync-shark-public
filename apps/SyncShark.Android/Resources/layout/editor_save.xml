@@ -1,4 +1,4 @@
-<merge xmlns:android="http://schemas.android.com/apk/res/android">
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/editor_actions" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="end|center_vertical">
   <ImageButton android:id="@+id/save_pair" style="@style/ShellIconAction" android:contentDescription="@string/save" android:tooltipText="@string/save" />
   <ImageButton android:id="@+id/discard_pair" style="@style/ShellIconAction" android:tint="?attr/colorError" />
-</merge>
+</LinearLayout>

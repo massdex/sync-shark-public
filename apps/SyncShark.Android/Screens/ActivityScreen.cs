@@ -143,8 +143,8 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
         void Field(ClientKey key,string value) {
             if(string.IsNullOrEmpty(value))return;
             var label=ui.Label(ClientText.Get(key),body); label.SetPadding(0,gap,0,0);
-            label.SetTextAppearance(global::Android.Resource.Style.TextAppearanceSmall);
-            ui.Label(value,body).SetTextIsSelectable(true);
+            label.SetTextAppearance(Resource.Style.ActivityMetadata);
+            var primary=ui.Label(value,body); primary.SetTextAppearance(Resource.Style.HomeRowLabel); primary.SetTextIsSelectable(true);
         }
         if (run != null) { var events = new Google.Android.Material.Button.MaterialButton(ui) {Text=ui.GetString(Resource.String.run_events)};
             actions.AddView(events); events.Click+=(_,_)=>{dialog.Dismiss();queryState.DrillDown(line,run);}; }

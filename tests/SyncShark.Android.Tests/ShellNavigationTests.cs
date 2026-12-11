@@ -99,7 +99,7 @@ internal static class ShellNavigationTests
             Tree(main.Page).OfType<TextView>().Any(v=>v.Text==EventFile),"all-pairs upload count");
         runner.RunOnMainSync(()=>{
             var headings=Tree(main.Page).OfType<TextView>().Where(v=>v.Id==Resource.Id.home_heading).Select(v=>v.Text);
-            Check.Require(headings.SequenceEqual([main.GetString(Resource.String.home_sync_status),ClientText.Get(ClientKey.RecentActivityHeading),ClientText.Get(ClientKey.HomeChanges)]),"Home card order");
+            Check.Require(headings.SequenceEqual([main.GetString(Resource.String.home_sync_status),main.GetString(Resource.String.home_recent_activity),ClientText.Get(ClientKey.HomeChanges)]),"Home card order");
             Check.Require(Uploads()!.PerformClick(),"upload row click");
         });
         runner.RunOnMainSync(()=>{

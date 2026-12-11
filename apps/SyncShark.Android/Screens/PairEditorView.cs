@@ -15,6 +15,8 @@ internal sealed class PairEditorView(ScreenActivity ui)
     internal int Section { get; set; }
 
     internal void CloseHeader() {
+        var bar=ui.FindViewById<ViewGroup>(Resource.Id.screen_bar);
+        if(bar.FindViewById(Resource.Id.editor_actions) is {} actions) bar.RemoveView(actions);
         ui.SupportActionBar.SetHomeAsUpIndicator(0);
         ui.SupportActionBar.SetHomeActionContentDescription(0);
     }
@@ -36,8 +38,8 @@ internal sealed class PairEditorView(ScreenActivity ui)
             CloseHeader();
             ui.SupportActionBar.SetHomeAsUpIndicator(Resource.Drawable.ic_folder_close);
             ui.SupportActionBar.SetHomeActionContentDescription(Resource.String.close);
-            var actions=root.FindViewById<LinearLayout>(Resource.Id.editor_tab_row);
-            ui.LayoutInflater.Inflate(Resource.Layout.editor_save,actions,true);
+            var bar=ui.FindViewById<ViewGroup>(Resource.Id.screen_bar);
+            var actions=ui.LayoutInflater.Inflate(Resource.Layout.editor_save,bar,false); bar.AddView(actions);
             var saveButton=actions.FindViewById<ImageButton>(Resource.Id.save_pair);
             saveButton.SetImageDrawable(ActivityIcon.Draw(ui,null,default,GlyphPaths.Save,Resource.Dimension.shell_icon_size));
             saveButton.Click+=(_,_)=>save();
@@ -81,6 +83,7 @@ internal sealed class PairEditorView(ScreenActivity ui)
     {
         var row=ListRow.Create(Fields);
         ListRow.Bind(row,icon,title,detail);
+        row.FindViewById<TextView>(Resource.Id.row_detail).Ellipsize=global::Android.Text.TextUtils.TruncateAt.Middle;
         if(action!=null) row.Click+=(_,_)=>action();
         Fields.AddView(row); return row;
     }

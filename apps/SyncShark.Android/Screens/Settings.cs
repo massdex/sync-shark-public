@@ -10,7 +10,6 @@ using Google.Android.Material.MaterialSwitch;
 using SyncShark.Android.Runtime;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
-using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
@@ -63,7 +62,7 @@ internal sealed class Settings(Main ui)
     }
     private void ShowBin(CancellationToken token)
     {
-        Section(DeviceWords.Bin);
+        Section(ui.GetString(Resource.String.bin_heading));
         var page = ui.Page;
         var size = ui.Label(ui.GetString(Resource.String.bin_unavailable));
         if (Main.Bin is {} bin) {
@@ -98,7 +97,8 @@ internal sealed class Settings(Main ui)
     }
     private void ActionRow(int label,Action action)
     {
-        var row=ListRow.Create(ui.Page); ListRow.Bind(row,Resource.Drawable.ic_chevron,ui.GetString(label),null);
+        var row=ui.LayoutInflater.Inflate(Resource.Layout.choice_row,ui.Page,false);
+        row.FindViewById<TextView>(Resource.Id.row_title).SetText(label);
         row.FindViewById(Resource.Id.row_detail).Visibility=ViewStates.Gone;
         row.Focusable=true; row.Click+=(_,_)=>action(); ui.Page.AddView(row);
     }

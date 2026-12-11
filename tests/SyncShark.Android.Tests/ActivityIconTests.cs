@@ -34,7 +34,7 @@ internal static class ActivityIconTests
         (FileGroup Group,string Name)[] cases=[(FileGroup.Documents,"notes.docx"),(FileGroup.Spreadsheets,"cost.csv"),
             (FileGroup.Presentations,"deck.pptx"),(FileGroup.Pdf,"paper.pdf"),(FileGroup.Images,"photo.png"),
             (FileGroup.Video,"film.mp4"),(FileGroup.Audio,"song.mp3"),(FileGroup.Archives,"bundle.zip"),
-            (FileGroup.CodeText,"readme.txt"),(FileGroup.Other,"unknown"),(FileGroup.Folders,"folder.pdf")];
+            (FileGroup.Documents,"readme.TXT"),(FileGroup.CodeText,"main.cs"),(FileGroup.Other,"unknown"),(FileGroup.Folders,"folder.pdf")];
         foreach(var (group,name) in cases) {
             var op=group==FileGroup.Folders?Op.CreateLocalFolder:Op.Upload;
             var line=new RunLine(0,null,null,null,new(RunEventKind.Effect,op.ToString(),name,"",""));

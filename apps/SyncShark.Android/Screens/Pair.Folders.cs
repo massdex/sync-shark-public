@@ -19,7 +19,6 @@ internal sealed partial class Pair
     private PairBrowser browser;
     private void Browse(string path, string query = "", int? editorScroll = null, Bundle restored = null)
     {
-        if(ui is PairActivity) form.CloseHeader();
         var returnTo = editorScroll ?? form.Scroll.ScrollY;
         var label = AccountName.Label(accounts,draft.ConnectionId);
         browser = PairBrowser.AccountRoot(ui,draft.ConnectionId,label);

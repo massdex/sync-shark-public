@@ -23,6 +23,7 @@ internal sealed partial class Pair
     }
     private void BeginFolderPage(Bundle restored)
     {
+        if(ui is PairActivity) form.CloseHeader();
         opening=restored ?? new Bundle();
         if(restored==null) StoreFolderState(opening);
     }

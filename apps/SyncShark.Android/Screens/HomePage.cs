@@ -17,7 +17,8 @@ internal sealed partial class HomePage(Main ui,Bundle state)
     private readonly Dictionary<string,PairHistory> histories=new();
     private IReadOnlyList<PairInfo> shown;
     private TextView status, recentState;
-    private ImageButton picker, periodPicker, pause;
+    private ImageButton picker, periodPicker;
+    private Google.Android.Material.Button.MaterialButton pause;
     private ImageView mark;
     private StableRows<string,(string Key,string Value)> facts;
     private StableRows<(string,string,long),ActivityEntry> recent;

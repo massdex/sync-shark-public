@@ -65,7 +65,7 @@ internal sealed class ActivityRows(Main ui, HistoryPage history, Action<Activity
         row.FindViewById<TextView>(Resource.Id.activity_pair).Text=pair;
         row.FindViewById<TextView>(Resource.Id.row_time).Text=line.At?.LocalDateTime.ToShortTimeString();
         row.FindViewById<TextView>(Resource.Id.row_size).Text=RunLineText.Size(line);
-        row.FindViewById(Resource.Id.row_completed).Visibility=RunEventText.IsCompletedEffect(line.Event)?ViewStates.Visible:ViewStates.Gone;
+        row.FindViewById(Resource.Id.row_completed).Visibility=RunEventText.IsCompletedEffect(line.Event)?ViewStates.Visible:ViewStates.Invisible;
         var image=row.FindViewById<ImageView>(Resource.Id.row_icon);
         image.ImageTintList=null;
         image.SetImageDrawable(ActivityIcon.Draw(ui,mark,ui.Appearance.Badges,mark==null?ActivityIcon.ItemPath(line):null));

@@ -18,17 +18,19 @@ internal sealed partial class HomePage
         picker.Click+=(_,_)=>Choose(picker,shown.Select(p=>(p.Definition.Id,p.Definition.Name)).Prepend(((string)null,T(ClientKey.TrayAllPairs))).ToArray(),selected,Select);
         var line=new LinearLayout(ui);line.SetGravity(GravityFlags.CenterVertical);body.AddView(line);
         mark=new ImageView(ui);int size=Px(Resource.Dimension.activity_icon_size);
-        line.AddView(mark,new LinearLayout.LayoutParams(size,size){MarginEnd=Px(Resource.Dimension.shell_gutter)});status=ui.Label(string.Empty,line);
+        status=ui.Label(string.Empty,line);
+        status.LayoutParameters=new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WrapContent,1);
+        line.AddView(mark,new LinearLayout.LayoutParams(size,size));
         var column=Column(body);facts=new(column,x=>x.Key,_=>ui.LayoutInflater.Inflate(Resource.Layout.home_fact,column,false),(v,x)=>{
             v.FindViewById<TextView>(Resource.Id.home_fact_label).Text=x.Key;v.FindViewById<TextView>(Resource.Id.home_fact_value).Text=x.Value;
         });
         actions=new LinearLayout(ui);body.AddView(actions);
         PairAction(Resource.Drawable.ic_sync,Resource.String.sync_now,true);pause=PairAction(Resource.Drawable.ic_pause,Resource.String.home_pause,false);
     }
-    private ImageButton PairAction(int icon,int label,bool sync)
+    private Google.Android.Material.Button.MaterialButton PairAction(int icon,int label,bool sync)
     {
-        var button=(ImageButton)ui.LayoutInflater.Inflate(Resource.Layout.row_overflow,actions,false);actions.AddView(button);
-        button.SetImageResource(icon);Name(button,ui.GetString(label));button.Click+=(_,_)=>{if(Pair is {} p)ui.Command(p,sync);};return button;
+        var button=(Google.Android.Material.Button.MaterialButton)ui.LayoutInflater.Inflate(Resource.Layout.home_action,actions,false);actions.AddView(button);
+        button.SetIconResource(icon);Name(button,ui.GetString(label));button.Click+=(_,_)=>{if(Pair is {} p)ui.Command(p,sync);};return button;
     }
     private void PaintStatus()
     {
@@ -43,7 +45,7 @@ internal sealed partial class HomePage
         var rows=new List<(string,string)>{(T(ClientKey.SelectedPairLabel),scope)};
         if(pair==null){rows.AddRange(shown.GroupBy(p=>PairStateMapper.StateText(PairStateMapper.Map([p]),p)).Select(g=>(g.Key,g.Count().ToString())));
             if(shown.Count==0)rows.Add((ui.GetString(Resource.String.empty_pairs),string.Empty));}
-        else { AddPairFacts(rows,pair,card);pause.SetImageResource(pair.Definition.Rules.Paused?Resource.Drawable.ic_resume:Resource.Drawable.ic_pause);
+        else { AddPairFacts(rows,pair,card);pause.SetIconResource(pair.Definition.Rules.Paused?Resource.Drawable.ic_resume:Resource.Drawable.ic_pause);
             Name(pause,ui.GetString(pair.Definition.Rules.Paused?Resource.String.resume:Resource.String.home_pause)); }
         facts.Update(rows);
     }

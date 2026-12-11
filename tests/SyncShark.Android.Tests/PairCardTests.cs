@@ -36,7 +36,7 @@ internal static class PairCardTests
         var editor=(PairActivity)runner.StartActivitySync(intent)!;
         await ShellNavigationTests.Rendered(runner,editor,()=>editor.FindViewById(Resource.Id.editor_input)?.IsShown==true);
         runner.RunOnMainSync(()=>{
-            var row=editor.FindViewById(Resource.Id.editor_tab_row)!;
+            var row=editor.FindViewById(Resource.Id.screen_bar)!;
             var save=row.FindViewById<ImageButton>(Resource.Id.save_pair)!;
             Check.Require(save.ContentDescription==editor.GetString(Resource.String.save) && save.Drawable!=null,nameof(Resource.Id.save_pair));
             editor.FindViewById<EditText>(Resource.Id.editor_input)!.Text=nameof(Discard);
