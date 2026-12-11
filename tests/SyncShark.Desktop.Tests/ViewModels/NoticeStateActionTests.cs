@@ -1,0 +1,137 @@
+using Massdex.SyncShark.Desktop.Host;
+using Massdex.SyncShark.Desktop.Host.Contracts;
+using Massdex.SyncShark.Desktop.Host.Fake;
+using Massdex.SyncShark.Desktop.Tests.TestSupport;
+using Massdex.SyncShark.Desktop.ViewModels.Notices;
+
+namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
+
+public class NoticeStateActionTests
+{
+    private const string InUse = "FailLocalInUse";
+
+    [Fact]
+    public async Task A_filtered_set_that_fits_gets_one_preview_and_one_confirm_of_exactly_the_previewed_rows()
+    {
+        var (vm, host, dialogs) = await Open();
+        await Choose(vm,"Open in another app");
+        host.Preview = input => Reply(new Page<FolderStateOutcome>([Outcome("a/1","stopSync"),Outcome("a/2","changed")],null));
+        await vm.Exclude.ExecuteAsync(vm.Choices);
+        var preview = Assert.Single(host.Saves,s => s.Preview);
+        Assert.Equal(("reason",InUse,"both"),(preview.GroupBy,preview.Group,preview.State)); Assert.Empty(preview.Rows);
+        var request = Assert.Single(dialogs.Confirmations);
+        Assert.Equal("Exclude 1 items",request.ConfirmText); Assert.Contains("Changed since the preview",request.Message);
+        var confirm = Assert.Single(host.Saves,s => !s.Preview);
+        Assert.Equal([("a/1","both",InUse,"stopSync")],confirm.Rows.Select(r => (r.Path,r.State,r.Notice,r.Outcome)));
+        Assert.Null(vm.ErrorMessage);
+
+        // A refusal on this PC is shown and never confirmed.
+        host.Saves.Clear(); dialogs.Confirmations.Clear();
+        await Choose(vm,"Invalid name");
+        host.Preview = input => Reply(new Page<FolderStateOutcome>([Outcome("m","onPc"),Outcome("n","removePc")],null));
+        await vm.KeepDropboxOnly.ExecuteAsync(vm.Choices);
+        Assert.Equal(("reason","FailNameForbidden"),(host.Saves.First().GroupBy,host.Saves.First().Group));
+        Assert.Equal("Keep 1 items in Dropbox only",Assert.Single(dialogs.Confirmations).ConfirmText);
+        Assert.Equal([("n","FailNameForbidden")],host.Saves.Last().Rows.Select(r => (r.Path,r.Notice)));
+    }
+
+    [Fact]
+    public async Task A_set_too_large_for_one_step_shows_select_fewer_and_writes_nothing()
+    {
+        var (vm, host, dialogs) = await Open();
+        await Choose(vm,"Open in another app");
+        foreach (Func<SetExclusion,ApiResult> preview in new Func<SetExclusion,ApiResult>[] {
+            _ => Reply(new Page<FolderStateOutcome>([Outcome("a/1","stopSync")],"a/1")),
+            _ => new(ApiResult.Unrepresentable),
+            _ => throw new System.IO.InvalidDataException("message") })
+        {
+            host.Preview = preview; host.Saves.Clear();
+            await vm.Exclude.ExecuteAsync(vm.Choices);
+            Assert.Equal("Too many items for one step. Select fewer.",vm.ErrorMessage);
+            Assert.DoesNotContain(host.Saves,s => !s.Preview); Assert.Empty(dialogs.Confirmations);
+        }
+    }
+
+    [Fact]
+    public async Task State_actions_are_offered_only_from_the_host_table()
+    {
+        var (vm, host, _) = await Open();
+        NoticeTarget Row(string code,params string[] actions) => new("p","Pair A",new("x",code,"Text.",Actions:actions),false);
+        Assert.False(vm.SyncAgain.CanExecute(Row("InfoAppearedOnPc"))); Assert.False(vm.KeepNotSynced.CanExecute(Row("InfoAppearedOnPc")));
+        Assert.True(vm.SyncAgain.CanExecute(Row("InfoAppearedOnPc","syncAgain"))); Assert.True(vm.KeepNotSynced.CanExecute(Row("InfoAppearedOnPc","keepNotSynced")));
+        Assert.False(vm.Exclude.CanExecute(Row(InUse,"retry","ignore"))); Assert.True(vm.Exclude.CanExecute(Row(InUse,"exclude")));
+        Assert.False(vm.KeepDropboxOnly.CanExecute(Row("FailNameForbidden","ignore"))); Assert.True(vm.KeepDropboxOnly.CanExecute(Row("FailNameForbidden","keepDropboxOnly")));
+        // Unfiltered, the set spans two reasons, so only an action both offer is offered; a filtered subset adds its own.
+        Assert.False(vm.Exclude.CanExecute(vm.Choices)); Assert.False(vm.KeepDropboxOnly.CanExecute(vm.Choices)); Assert.True(vm.Ignore.CanExecute(vm.Choices)); Assert.False(vm.Retry.CanExecute(vm.Choices));
+        await Choose(vm,"Open in another app");
+        Assert.True(vm.Exclude.CanExecute(vm.Choices)); Assert.False(vm.KeepDropboxOnly.CanExecute(vm.Choices)); Assert.True(vm.Retry.CanExecute(vm.Choices));
+        await Choose(vm,"Invalid name");
+        Assert.False(vm.Exclude.CanExecute(vm.Choices)); Assert.True(vm.KeepDropboxOnly.CanExecute(vm.Choices));
+        Assert.Empty(host.Saves);
+    }
+
+    [Fact]
+    public async Task Row_saves_carry_the_notice_so_a_notice_cleared_while_the_box_is_open_changes_nothing()
+    {
+        var (vm, host, dialogs) = await Open();
+        bool cleared = false, written = false;
+        host.Preview = input => Reply(new Page<FolderStateOutcome>([.. input.Rows.Select(r => new FolderStateOutcome(r.Path,"synced","synced",false,"both","stopSync",null,null,"notKnown",["synced","both","pc","dropbox"],[]))],null));
+        // The host's admission: a Confirm with the notice and its previewed outcome is refused once the notice is gone; one without them is an ordinary Save.
+        host.Confirm = input => input.Rows.All(r => r.Notice == InUse && r.Outcome == "stopSync") && cleared
+            ? Reply(new NoticeActionResult(new Dictionary<string,long> { ["changed"] = 1 },"changed")) : Done(written = true, input);
+        dialogs.EditFolders = _ => cleared = true;
+        await vm.Exclude.ExecuteAsync(new NoticeTarget("p","Pair A",new("a/1",InUse,"In use.",Actions:["retry","exclude","ignore"]),false));
+        Assert.False(written); Assert.Contains("Changed since the preview",vm.ErrorMessage);
+        Assert.All(host.Saves,s => Assert.Equal(InUse,Assert.Single(s.Rows).Notice));
+
+        // Row Keep not synced is previewed first; cancelling its box sends no Confirm.
+        host.Saves.Clear(); dialogs.ConfirmResult = false;
+        await vm.KeepNotSynced.ExecuteAsync(new NoticeTarget("p","Pair A",new("d","InfoAppearedOnPc","Appeared.",Actions:["syncAgain","keepNotSynced"]),false));
+        Assert.True(Assert.Single(host.Saves).Preview);
+    }
+
+    [Fact]
+    public async Task A_search_narrows_the_set_preview_like_the_list()
+    {
+        var (vm, host, dialogs) = await Open();
+        // Only the in-use rows match, so the set is that one reason without choosing it, and its preview names the search.
+        vm.Search = "a/"; await vm.Load;
+        Assert.True(vm.Exclude.CanExecute(vm.Choices));
+        host.Preview = _ => Reply(new Page<FolderStateOutcome>([Outcome("a/1","stopSync")],null)); dialogs.ConfirmResult = false;
+        await vm.Exclude.ExecuteAsync(vm.Choices);
+        var preview = Assert.Single(host.Saves);
+        Assert.Equal(("reason",InUse,"a/"),(preview.GroupBy,preview.Group,preview.Search));
+    }
+
+    private static async Task<(NoticesViewModel, SavingHost, RecordingDialogService)> Open()
+    {
+        var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);
+        foreach (var name in new[] { "a/1", "a/2" }) inner.Items("p").Add((new(name,InUse,"In use.",Actions:["retry","exclude","ignore"]),false));
+        foreach (var name in new[] { "m", "n" }) inner.Items("p").Add((new(name,"FailNameForbidden","Name.",Actions:["keepDropboxOnly","ignore"]),false));
+        var host = new SavingHost(inner); var dialogs = new RecordingDialogService();
+        var vm = new NoticesViewModel(host,dialogs);
+        vm.Refresh(); await vm.Load;
+        return (vm, host, dialogs);
+    }
+    private static async Task Choose(NoticesViewModel vm,string label) { vm.Choices.Reasons.Single(c => c.Label.StartsWith(label,StringComparison.Ordinal)).Selected = true; await vm.Load; }
+    private static FolderStateOutcome Outcome(string path,string outcome) => new(path,"synced","synced",false,"both",outcome,null,null,"notKnown",[],[]);
+    private static ApiResult Reply(object value) => new(ApiResult.Ok,value);
+    private static ApiResult Done(bool _,SetExclusion input) => Reply(new NoticeActionResult(new Dictionary<string,long> { ["done"] = input.Rows.Count },null));
+
+    // Answers pair.setExclusion: the scripted preview, and a Confirm that counts every sent row done; records every Save.
+    private sealed class SavingHost(ReleasedCommandHost inner) : IStructuredHost
+    {
+        public List<SetExclusion> Saves { get; } = [];
+        public Func<SetExclusion,ApiResult> Preview { get; set; } = _ => new(ApiResult.Failed);
+        public Func<SetExclusion,ApiResult> Confirm { get; set; } = input => Done(true,input);
+        public string? UnavailableReason => inner.UnavailableReason;
+        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
+        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
+        public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default)
+        {
+            if (input is not SetExclusion save) return inner.Call(method,input,ct);
+            lock (Saves) Saves.Add(save);
+            return Task.FromResult(save.Preview ? Preview(save) : Confirm(save));
+        }
+    }
+}
