@@ -114,4 +114,28 @@ public sealed class FakeHostContractTests
         Assert.Equal(HostStartStatus.Uncertain, result.Status);
         Assert.NotEqual(HostStartStatus.Failed, result.Status);
     }
+
+    /// <summary>A read reply notifies no watcher; a state-changing act notifies exactly one.</summary>
+    [Fact]
+    public async Task A_drive_list_read_changes_nothing_but_a_state_act_notifies()
+    {
+        var host = TestHost.CreateHost();
+        var signals = 0;
+        host.Commands.Changed += () => signals++;
+
+        var read = await host.Commands.Call(HostMethods.DriveList, new Empty());
+
+        Assert.True(read.IsOk());
+        Assert.Equal(0, signals);
+        var act = await host.Commands.Call(HostMethods.PairSetPaused, new SetPaused(true, TestHost.DesignPairId));
+        Assert.True(act.IsOk());
+        Assert.Equal(1, signals);
+    }
+
+    /// <summary>An unknown catalog operation kind is refused, never silently treated as a read.</summary>
+    [Fact]
+    public void An_unknown_operation_kind_is_refused()
+    {
+        Assert.Throws<System.IO.InvalidDataException>(() => global::SyncShark.Core.Contracts.CliCatalogResource.ChangesState("bogus"));
+    }
 }

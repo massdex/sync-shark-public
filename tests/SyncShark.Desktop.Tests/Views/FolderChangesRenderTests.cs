@@ -36,6 +36,7 @@ public sealed class FolderChangesRenderTests(WpfTestApp wpf)
             try {
                 var pairs=new PairsView {DataContext=vm}; Layout(pairs,860,620); var tabs=Tree(pairs).OfType<TabControl>().First(tab=>tab.ActualWidth>0); tabs.SelectedIndex=2; pairs.UpdateLayout();
                 Picture(pairs,"Exclusions","Photos");
+                Assert.Equal(ExpandedFolders(80),ExpandedFolders(815));
                 var window=new FolderSaveWindow {DataContext=form}; var content=(FrameworkElement)window.Content; window.Content=null; content.DataContext=form;
                 Layout(content,540,560); Picture(content,"Save","Confirm folder changes");
                 Assert.True(form.Rows[0].ShowChoices); XamlSmokeTests.FirstSyncRendered(content,content.FindResource("StackedSettingRow")); // the Synced row offers both first-sync choices
@@ -68,6 +69,31 @@ public sealed class FolderChangesRenderTests(WpfTestApp wpf)
                 shell.Accounts.LoadAccounts().GetAwaiter().GetResult();
                 var header=Tree(pairs).OfType<Massdex.SyncShark.Desktop.Views.Shared.PageHeader>().First(); header.Account.DataContext=shell;
                 AccountMenu(header.Account,"Pairs-page-account-switcher",shell.ConnectAccount);
+                int[] ExpandedFolders(int count) {
+                    var files=Enumerable.Range(1,count).Select(i=>new FolderChild($"File {i}.txt",false)).ToArray();
+                    var listing=new ViewModels.FolderPairs.PairsViewModelTests.SelectionHost(pair.Definition with {RemoteRoot="/"},ApiResult.Ok,ApiResult.Ok) {
+                        ChildReply=()=>Task.FromResult(new ApiResult(ApiResult.Ok,files))
+                    };
+                    var page=new PairsViewModel(listing,dialogs,external,new(listing,external));
+                    var expanded=new PairsView {DataContext=page}; Layout(expanded,860,620);
+                    var trees=Tree(expanded).OfType<TreeView>().ToArray(); Assert.Equal(2,trees.Length);
+                    return trees.Select(tree=>{
+                        var root=Assert.IsType<FolderNode>(tree.Items[0]); root.OpenChildren().GetAwaiter().GetResult(); expanded.UpdateLayout();
+                        Assert.Equal(count,root.Nodes.Length); Picture(expanded,$"Expanded-{tree.Name}",files[0].Name);
+                        var branch=Assert.IsType<TreeViewItem>(tree.ItemContainerGenerator.ContainerFromItem(root));
+                        var realized=XamlSmokeTests.FindVisualChildren<TreeViewItem>(branch).Count();
+                        Assert.InRange(realized,1,count-1);
+                        var scroll=Tree(tree).OfType<ScrollViewer>().First();
+                        var wheel=new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice,Environment.TickCount,-120) {RoutedEvent=UIElement.PreviewMouseWheelEvent};
+                        branch.RaiseEvent(wheel); Assert.False(wheel.Handled); wheel.RoutedEvent=UIElement.MouseWheelEvent; branch.RaiseEvent(wheel);
+                        expanded.UpdateLayout(); Assert.True(scroll.VerticalOffset>0);
+                        scroll.ScrollToBottom(); expanded.UpdateLayout();
+                        var last=Assert.IsType<TreeViewItem>(branch.ItemContainerGenerator.ContainerFromItem(root.Nodes[^1]));
+                        Assert.InRange(last.TranslatePoint(new Point(),tree).Y,0,tree.ActualHeight);
+                        Console.WriteLine($"{tree.Name}: {realized}/{count} initially realized; last row reached");
+                        root.Expanded=false; expanded.UpdateLayout(); return realized;
+                    }).ToArray();
+                }
                 void AccountMenu(ComboBox box,string name,System.Windows.Input.ICommand command) {
                     box.IsDropDownOpen=true; box.UpdateLayout();
                     try {
@@ -95,11 +121,14 @@ public sealed class FolderChangesRenderTests(WpfTestApp wpf)
             }
             void Picture(FrameworkElement view,string name,string expected) {
                 Assert.Contains(Tree(view).OfType<TextBlock>(),text=>text.Visibility==Visibility.Visible && text.Text.Contains(expected));
-                if(Environment.GetEnvironmentVariable("SYNC_SHARK_FOLDER_SCREENSHOTS") is not {} destination) return;
-                var bitmap=new RenderTargetBitmap((int)view.Width,(int)view.Height,96,96,PixelFormats.Pbgra32); bitmap.Render(view);
-                var png=new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap)); using var stream=File.Create(Path.Combine(destination,$"{name}-{theme}.png")); png.Save(stream);
+                PictureFile(view,name,theme);
             }
         });
+    }
+    internal static void PictureFile(FrameworkElement view,string name,string theme) {
+        if(Environment.GetEnvironmentVariable("SYNC_SHARK_FOLDER_SCREENSHOTS") is not {} destination) return;
+        var bitmap=new RenderTargetBitmap((int)view.ActualWidth,(int)view.ActualHeight,96,96,PixelFormats.Pbgra32); bitmap.Render(view);
+        var png=new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap)); using var stream=File.Create(Path.Combine(destination,$"{name}-{theme}.png")); png.Save(stream);
     }
     private static IEnumerable<DependencyObject> Tree(DependencyObject parent) {
         yield return parent;

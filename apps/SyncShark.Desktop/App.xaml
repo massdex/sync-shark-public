@@ -32,7 +32,6 @@
       <DataTemplate DataType="{x:Type SettingsVm:SettingsViewModel}"><SettingsView:SettingsView /></DataTemplate>
       <DataTemplate DataType="{x:Type ConnectionsVm:ConnectionsViewModel}"><ConnectionsView:ConnectionsView /></DataTemplate>
       <DataTemplate DataType="{x:Type NoticesVm:NoticesViewModel}"><NoticesView:NoticesView /></DataTemplate>
-      <conv:AccountLabelConverter x:Key="AccountLabel" />
       <conv:InverseBooleanToVisibilityConverter x:Key="InverseBoolToVisibility" />
       <conv:StringNotEmptyToVisibilityConverter x:Key="StringNotEmptyToVisibility" />
 

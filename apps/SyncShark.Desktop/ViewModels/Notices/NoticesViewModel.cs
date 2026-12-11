@@ -16,7 +16,7 @@ public sealed partial class NoticesViewModel : ViewModelBase
     private readonly IStructuredHost host;
     private readonly IDialogService dialogs;
     private PairInfo? pair;
-    private bool rebinding;
+    private readonly bool hasPicker;
     private NoticeRow? detail;
     private readonly Func<string, AsyncRelayCommand> copyPath;
     private (string? Id,bool Hidden) scope;
@@ -37,15 +37,15 @@ public sealed partial class NoticesViewModel : ViewModelBase
     public bool Reading { get => reading; private set { if (SetProperty(ref reading,value)) RaiseActions(); } }
 
     /// <summary>Bind commands to an explicit row, the page's selected notice, or the filtered set.</summary>
-    public NoticesViewModel(IStructuredHost host, IDialogService dialogs, IExternalActions? external = null)
+    public NoticesViewModel(IStructuredHost host, IDialogService dialogs, IExternalActions? external = null,bool hasPicker=true)
     {
         this.host = host; this.dialogs = dialogs;
         this.external=external ??= new WpfExternalActions();
         copyPath = path => Command(() => external.CopyText(path));
-        Pairs = host.Pairs;
-        pair = Pairs.FirstOrDefault();
+        this.hasPicker=hasPicker; var pairs=host.Pairs;
+        pair=pairs.FirstOrDefault(); if(hasPicker) PairOptions=Runs.PairOption.For(PairOptions,pairs,SelectedPairId);
         Choices = new(() => { page = default; OnPropertyChanged(nameof(FilterActive)); Refresh(); });
-        ClearFilters = Command(() => { ShowVisible(Pairs.FirstOrDefault()); page = default; Refresh(); });
+        ClearFilters = Command(() => { ShowVisible(host.Pairs.FirstOrDefault()); page = default; Refresh(); });
         RefreshRead = Command(Refresh);
         // The page after keeps its start until its read succeeds, so a failed read can be tried again.
         NextPage = Bind(_ => { page = (page.Next,page.Next); Refresh(); return Load; }, _ => MorePages);
@@ -169,13 +169,18 @@ public sealed partial class NoticesViewModel : ViewModelBase
     }, parameter => parameter is NoticeChoices ? OneGroupAllows(word) : row?.CanExecute(parameter) ?? RowAllows(parameter,word));
 
     /// <summary>Pairs available for filtering.</summary>
-    public IReadOnlyCollection<PairInfo> Pairs { get; private set; }
+    public IReadOnlyList<Runs.PairOption> PairOptions { get; private set; }=[];
+    /// <summary>Setting a null, unknown or unchanged pair ID leaves the selection unchanged.</summary>
+    public string? SelectedPairId {
+        get=>pair?.Definition.Id;
+        set { if(value!=null && value!=SelectedPairId && host.Pairs.FirstOrDefault(p=>p.Definition.Id==value) is {} next) ReadPair(next); }
+    }
     /// <summary>The filter's reason and character choices; as a command parameter, the filtered set.</summary>
     public NoticeChoices Choices { get; }
     public AsyncRelayCommand ClearFilters { get; }
     public AsyncRelayCommand RefreshRead { get; }
     /// <summary>Pair whose current notices are displayed.</summary>
-    public PairInfo? Pair { get => pair; set { if (!rebinding && SetProperty(ref pair,value)) Refresh(); } }
+    public PairInfo? Pair { get => pair; set { if (SetProperty(ref pair,value)) Refresh(); } }
     /// <summary>Show ignored notices instead of visible notices.</summary>
     public bool Ignored { get => ignored; set { if (SetProperty(ref ignored,value)) Refresh(); } }
     /// <summary>Filter by path; the host searches the whole filtered set.</summary>
@@ -185,7 +190,7 @@ public sealed partial class NoticesViewModel : ViewModelBase
     /// <summary>The shown notices: the page's rows, the pair notice first on the unfiltered list's first page.</summary>
     public IReadOnlyList<ItemInfo> Rows => [.. roots.Select(r => r.Target.Item)];
     public string? ReadError { get; private set; }
-    public bool FilterActive => Search.Length!=0 || Ignored || Pair != Pairs.FirstOrDefault() || Choices.Filter.Active;
+    public bool FilterActive => Search.Length!=0 || Ignored || SelectedPairId != PairOptions.FirstOrDefault()?.PairId || Choices.Filter.Active;
     public string HeaderStatus => ReadError ?? progress ?? ItemCountLabel;
     private string? Done { set { progress = value; OnPropertyChanged(nameof(HeaderStatus)); } }
     private long SetCount => NoticeOffer.Count(Choices.Filter.Scope);
@@ -241,18 +246,42 @@ public sealed partial class NoticesViewModel : ViewModelBase
     }
 
     /// <summary>Read current notices for this pair, discarding superseded responses.</summary>
-    public void Refresh()
-    {
-        Pairs = host.Pairs;
-        var nextPair = Pairs.FirstOrDefault(p => p.Definition.Id == pair?.Definition.Id) ?? Pairs.FirstOrDefault();
+    public void Refresh() {
+        if(PreviewPairs==null) { ApplyPairs(true,true); return; }
+        var owners=PreviewPairs(); StopPreview(); var read=generation; reads=new();
+        pair=owners.Count==1 ? owners[0] : null;
+        Load=ReadPreview(owners,read,reads.Token);
+    }
+    internal void StopPreview() { ++generation; reads.Cancel(); }
+    internal Func<IReadOnlyList<PairInfo>>? PreviewPairs { get; init; }
+    private async Task ReadPreview(IReadOnlyList<PairInfo> owners,long read,CancellationToken ct) {
+        Reading=true;
+        roots=[]; ShowRows(); Detail=null; ShowReadError(null);
+        var result=new List<NoticeRow>(); string? error=null;
+        try {
+            foreach(var owner in owners) {
+                var page=await Read(host,Choices.Filter.Page(owner.Definition.Id,false,null,null),false,ct);
+                if(read!=generation) return;
+                result.AddRange(page.Rows.Select(i=>ToRow(owner,i,false))); error??=page.Error;
+            }
+        } catch(Exception) when(!ct.IsCancellationRequested) {error=ClientText.Get(ClientKey.NoticeUnreadable);}
+          catch(OperationCanceledException) when(ct.IsCancellationRequested) {return;}
+        if(read!=generation) return;
+        roots=[..result]; ShowRows(); ShowReadError(error); Reading=false;
+    }
+    internal void ApplyPairs(bool shown,bool force=false) {
+        var pairs=host.Pairs;
+        var next=pairs.FirstOrDefault(p=>p.Definition.Id==SelectedPairId) ?? pairs.FirstOrDefault();
+        var options=hasPicker ? Runs.PairOption.For(PairOptions,pairs,next?.Definition.Id) : PairOptions;
+        if(!ReferenceEquals(options,PairOptions)) {
+            PairOptions=options; OnPropertyChanged(nameof(PairOptions)); OnPropertyChanged(nameof(SelectedPairId)); OnPropertyChanged(nameof(FilterActive));
+        }
+        if(shown && (force || !PairDef.SameValues(pair?.Definition,next?.Definition) || pair?.Notices!=next?.Notices)) ReadPair(next);
+    }
+    private void ReadPair(PairInfo? nextPair) {
         if (applying && scope == (nextPair?.Definition.Id,Ignored)) return;
         var read = Interlocked.Increment(ref generation);
-        rebinding=true;
-        try {
-            pair=null; OnPropertyChanged(nameof(Pair));
-            OnPropertyChanged(nameof(Pairs));
-            pair=nextPair; OnPropertyChanged(nameof(Pair));
-        } finally { rebinding=false; }
+        pair=nextPair; OnPropertyChanged(nameof(Pair)); OnPropertyChanged(nameof(SelectedPairId));
         var next=(pair?.Definition.Id,Ignored);
         if(scope!=next) { scope=next; Row=null; page=default; Choices.Clear(); roots=[]; ReadError=null; OnPropertyChanged(nameof(ReadError)); OnPropertyChanged(nameof(Rows)); ShowRows(); }
         OnPropertyChanged(nameof(FilterActive));

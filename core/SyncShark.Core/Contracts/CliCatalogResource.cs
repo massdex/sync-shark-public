@@ -28,6 +28,20 @@ public static class CliCatalogResource
             .ToDictionary(pair => pair.key, pair => pair.method);
     }
 
+    /// <summary>Whether a catalog operation kind changes state: act does, read and watch do not; an unknown kind is refused.</summary>
+    public static bool ChangesState(string? kind) => kind switch {
+        "act" => true,
+        "watch" or "read" => false,
+        _ => throw new InvalidDataException(kind ?? ResourceNames.Cli)
+    };
+
+    /// <summary>The method names the catalog marks as state changes (kind act); a read never changes state.</summary>
+    public static HashSet<string> ChangingMethods(JsonElement root) =>
+        root.GetProperty("operations").EnumerateArray()
+            .Where(row => ChangesState(row.GetProperty("kind").GetString()))
+            .Select(row => row.GetProperty("method").GetString() ?? throw new InvalidDataException(ResourceNames.Cli))
+            .ToHashSet(StringComparer.Ordinal);
+
     /// <summary>Fills each {name} placeholder (ordinal) in one pass over the original template, so text inserted for
     /// one placeholder is never read as another.</summary>
     public static string Fill(string template, IReadOnlyList<(string Name, string Value)> values)

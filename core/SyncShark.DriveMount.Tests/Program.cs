@@ -4,7 +4,7 @@ internal static class Program
     internal static async Task<int> Main(string[] args) {
         if(args is ["--drive-kernel"]) return await DriveKernelChecks.Run();
         if(args is ["--drive-kernel-client",var mode,var path,var key]) return DriveKernelChecks.Client(mode,path,key);
-        await AdmissionChecks.Run(); await DriveChecks.Run(); return 0;
+        InstallerStageChecks.Run(); await AdmissionChecks.Run(); await DriveChecks.Run(); return 0;
     }
 }
 internal static class Check

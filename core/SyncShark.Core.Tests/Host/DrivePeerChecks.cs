@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Text.Json;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
+using SyncShark.Core.Tests.Dropbox;
+using SyncShark.Dropbox;
 using SyncShark.Host;
 using Server = SyncShark.Host.Host;
 
@@ -9,9 +11,43 @@ namespace SyncShark.Core.Tests.Host;
 
 internal static class DrivePeerChecks
 {
+    private static async Task CheckRuntimeSetup(Server host) {
+        bool installed=false, fail=true;
+        var verbs=new List<string>();
+        var proceed=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<int> Run(string verb) {
+            verbs.Add(verb);
+            if(verb==InstallerNames.DriveProbe) return installed ? 0 : 1;
+            Check.Require(verb==InstallerNames.DriveInstall,"Unexpected setup verb");
+            if(fail) return 1;
+            await proceed.Task; installed=true; return 0;
+        }
+        try {await host.EnsureDriveSupport(Run,default); throw new InvalidDataException("Failed setup enabled a drive");}
+        catch(IOException e) when(e.Message==Text.Get(TextKey.DriveRuntimeRequired)) { }
+        fail=false; var first=host.EnsureDriveSupport(Run,default);
+        var second=host.EnsureDriveSupport(Run,default); proceed.SetResult(); await Task.WhenAll(first,second);
+        Check.Require(verbs.SequenceEqual(new[]{InstallerNames.DriveProbe,InstallerNames.DriveInstall,InstallerNames.DriveProbe,InstallerNames.DriveInstall,InstallerNames.DriveProbe}),"Concurrent enables did not share installation");
+    }
+    // The occupied-letter check must run before drive setup, so an in-use letter never probes or installs; reaching setup would fail with the missing image instead of DriveLetterUsed.
+    private static async Task CheckOccupiedLetterBeforeSetup() {
+        var run=Directory.CreateTempSubdirectory();
+        try {
+            var root=run.FullName; var account=Connections.CreateConnectionId("fixture-account");
+            using var http=new HttpClient(new DropboxProviderChecks.ReplyWire((_,_)=>throw new InvalidOperationException("Occupied drive letter reached the provider")));
+            var commands=new Commands(root,DropboxProviderChecks.BoundApi(http,TimeProvider.System),new CredentialStoreChecks.Vault().Store());
+            commands.Connections.SetConnected(root,ref root,account,true);
+            var host=new Server(_=>throw new InvalidOperationException()); host.AttachDrives(new HostApi(host,commands));
+            var letter=DriveInfo.GetDrives().Select(d=>char.ToUpperInvariant(d.Name[0])).First();
+            var result=await host.ConfigureDrive(account,new DrivePreference(letter,"Test"),true,default);
+            Check.Require(result.Status==ApiResult.Failed && result.Reason==Text.Get(TextKey.DriveLetterUsed),"Occupied letter did not fail before drive setup: "+result.Reason);
+            Check.Require(host.DriveSlot(account).Child==null,"Occupied letter claimed a child");
+        } finally {run.Delete(true);}
+    }
     public static async Task Run()
     {
         var host = new Server(_ => throw new InvalidOperationException());
+        await CheckRuntimeSetup(host);
+        await CheckOccupiedLetterBeforeSetup();
         var api = new HostApi(host,new Commands());
         using var current = Process.GetCurrentProcess();
         using var lifetime = new MemoryStream();

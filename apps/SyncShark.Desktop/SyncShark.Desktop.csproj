@@ -33,7 +33,7 @@
     <Compile Include="../../ExplorerMenu/ExplorerMenu.cs;../../ExplorerMenu/ExplorerRequest.cs;../../ExplorerMenu/ExplorerHandlers.cs" />
     <Compile Include="$(IntermediateOutputPath)ExplorerCommands.g.cs" />
     <Compile Include="../../core/SyncShark.Dropbox/DropboxProtocol.cs" LinkBase="Shared" />
-    <Compile Include="../../core/SyncShark.Cli/Shared/Api/*.cs;../../core/SyncShark.Cli/Shared/DriveProgram.cs;../../core/SyncShark.Cli/Shared/PipeFrame.cs;../../core/SyncShark.Cli/Shared/PipeName.cs;../../core/SyncShark.Cli/Shared/RunEvent*.cs;../../core/SyncShark.Cli/Shared/RunHistory.cs;../../core/SyncShark.Cli/Shared/PeerIdentity.cs;../../core/SyncShark.Cli/Shared/InstallerNames.Images.cs;../../core/SyncShark.Cli/Shared/OptionKeys.cs;../../core/SyncShark.Cli/Shared/CommandKeys.cs;../../core/SyncShark.Cli/Shared/CliInvocation.cs" LinkBase="Shared" />
+    <Compile Include="../../core/SyncShark.Cli/Shared/Api/*.cs;../../core/SyncShark.Cli/Shared/PipeFrame.cs;../../core/SyncShark.Cli/Shared/PipeName.cs;../../core/SyncShark.Cli/Shared/RunEvent*.cs;../../core/SyncShark.Cli/Shared/RunHistory.cs;../../core/SyncShark.Cli/Shared/PeerIdentity.cs;../../core/SyncShark.Cli/Shared/InstallerNames.Images.cs;../../core/SyncShark.Cli/Shared/OptionKeys.cs;../../core/SyncShark.Cli/Shared/CommandKeys.cs;../../core/SyncShark.Cli/Shared/CliInvocation.cs" LinkBase="Shared" />
     <Compile Include="../../core/SyncShark.Host/Presentation/*.cs" LinkBase="Presentation" />
     <EmbeddedResource Include="../../tools/SyncShark.SignerIdentity.json" LogicalName="SyncShark.SignerIdentity.json" />
     <Resource Include="Assets\SyncShark.ico" />

@@ -20,25 +20,28 @@ public sealed record HomeActivityCard(
     /// Builds the card for one observed operation of the pair at the given time. <paramref name="localName"/> is the
     /// client's word for its own side (Desktop "This PC") and <paramref name="device"/> its device noun (Desktop "PC").
     /// </summary>
-    public static HomeActivityCard From(PairActivityInfo a,PairInfo pair,DateTimeOffset now,string localName,string device) {
+    public static HomeActivityCard From(PairActivityInfo a,PairInfo pair,DateTimeOffset now,string localName,string device) => From(a,pair,now,localName,device,out _);
+
+    /// <summary>Also returns the observed operation before it is grouped under an Apply heading.</summary>
+    public static HomeActivityCard From(PairActivityInfo a,PairInfo pair,DateTimeOffset now,string localName,string device,out string operation) {
         string? path=a.ReadPath??a.WritePath; var name=path==null?null:PathNames.Name(path);
         bool scan=a.Kind is K.CheckRemote or K.ReadLocal or K.ReadBoth;
         bool wait=a.Kind is K.WaitForDropbox or K.WaitForRetry or K.WaitForObservations;
         var named=name is {Length:>0};
-        var title=Title(a,pair,name,localName,device);
+        var title=operation=Title(a,pair,name,localName,device);
         string? read=scan?ClientText.Format(ClientKey.HomeMetadata,a.Kind==K.ReadBoth?ClientText.Format(ClientKey.HomeBothSides,localName):ClientText.SideName(a.Kind==K.ReadLocal?Side.Local:Side.Remote,localName)):
             !wait?Endpoint(ClientKey.HomeReading,a.ReadSide,a.ReadPath,localName):null;
         string? note=wait?Wait(a,now):named?ClientText.Get(ClientKey.HomeOneActive):null;
         if(a.Kind==K.ReadBoth && a.ItemCount!=null && a.DropboxPage>0) read=ClientText.Format(ClientKey.HomeDetailPair,ClientText.Format(ClientKey.HomeLocalCount,a.ItemCount,device),ClientText.Format(ClientKey.HomeRemotePage,a.DropboxPage));
         if(a.RepairFolder!=null) { var folder=ClientText.Format(ClientKey.HomeRepairFolder,a.RepairFolder); read=read==null?folder:ClientText.Format(ClientKey.HomeDetailPair,folder,read); }
-        if(a.PlannedChanges!=null && a.Kind is not (K.Record or K.Apply)) { note=title; title=ClientText.Format(ClientKey.HomeApplyCount,a.PlannedChanges); }
+        if(a.PlannedChanges!=null && a.Kind is not (K.Record or K.Apply or K.FinishUpload)) { note=title; title=ClientText.Format(ClientKey.HomeApplyCount,a.PlannedChanges); }
         if(a.Kind==K.Download && a.FileSize is >=0) note=ClientText.Format(ClientKey.HomeDetailPair,note,ClientText.Format(ClientKey.HomeFileSize,ClientText.FormatSize((ulong)a.FileSize)));
         if(path is {Length:>0} && (scan || wait || a.Kind is K.Compare or K.Record)) {
             var item=ClientText.Format(ClientKey.HomeCurrentItem,path);
             note=wait && note!=null?ClientText.Format(ClientKey.HomeDetailPair,item,note):item;
         }
         var card=new HomeActivityCard(title,pair.Notices>0?TrayState.NeedsAttention:PairStateMapper.ActivityState(a.Kind),read,Endpoint(ClientKey.HomeWriting,a.WriteSide,a.WritePath,localName),note,Progress(a));
-        if(a.Kind!=K.Upload || a.BytesDone is not long done || a.BytesTotal is not long total || total<=0 || done<0 || done>total) return card;
+        if((a.Kind!=K.Upload && !(a.Kind==K.FinishUpload && named)) || a.BytesDone is not long done || a.BytesTotal is not long total || total<=0 || done<0 || done>total) return card;
         var fraction=(double)done/total;
         return card with {Percent=100*fraction,Bytes=ClientText.Format(ClientKey.HomeBytes,fraction,ClientText.FormatSize((ulong)done),ClientText.FormatSize((ulong)total)),ProgressName=ClientText.Format(ClientKey.HomeTransferProgress,name)};
     }

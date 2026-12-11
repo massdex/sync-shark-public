@@ -3,6 +3,36 @@
   "verdicts": [
     {
       "key": [
+        "apps/SyncShark.Desktop/Host/LiveHost.cs",
+        "long-member",
+        "SyncShark.Desktop:Massdex.SyncShark.Desktop.Host.LiveHost",
+        "static WatchLog(IStructuredHost,IHostClient,long,RunLines?,Display[],CancellationToken,Action?,Action?)"
+      ],
+      "hash": "c53f0bf7a43b~2a982e2b8e49~0a676a1eb0c4~76864435d12a~f691116b11cd~fd61",
+      "size": 44,
+      "members": [
+        "Deliver(LinePage)",
+        "Recover(string)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/ViewModels/Home/HomeViewModel.cs",
+        "long-member",
+        "SyncShark.Desktop:Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel",
+        "ReadHistory(IHostClient,IReadOnlyList<PairInfo>,long)"
+      ],
+      "hash": "686918a685f0~689949b66273~9bfe3f75bcf6~3362438db8fd~881b4f57c530~af39",
+      "size": 52,
+      "members": [
+        "Accept(IReadOnlyList<RunLine>,ActivityHistory<Runs.RunLineRowViewModel>)",
+        "Follow()"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
         "core/SyncShark.Core/LocalFeed/JournalDevice.cs",
         "long-member",
         "SyncShark.Core:SyncShark.Core.LocalFeed.JournalDevice",

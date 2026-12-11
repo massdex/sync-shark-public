@@ -9,8 +9,8 @@
     </DockPanel></Border>
     <DockPanel Margin="16">
       <shared:ConfirmFooter x:Name="Footer" DockPanel.Dock="Bottom" Margin="0,8" CancelText="{t:Text Key=Cancel}" ConfirmText="{t:Text Key=SaveFolderChoices}"/>
-      <DockPanel DockPanel.Dock="Top"><ContentControl DockPanel.Dock="Right" Content="{Binding Browser}" ContentTemplate="{StaticResource FolderActions}" Tag="{Binding SelectedItem,ElementName=Folders}"/><Border/></DockPanel>
-      <ContentControl DockPanel.Dock="Bottom" Content="{Binding Browser}" ContentTemplate="{StaticResource TreeFeedback}"/><TreeView x:Name="Folders" ItemsSource="{Binding Browser.Roots}" ItemTemplate="{StaticResource PairFolderNode}" AutomationProperties.Name="{t:Text Key=DropboxFolderBrowser}"/>
+      <DockPanel DockPanel.Dock="Top"><ContentControl DockPanel.Dock="Right" Content="{Binding Browser}" ContentTemplate="{StaticResource FolderActions}" Tag="{Binding ElementName=Folders}"/><Border/></DockPanel>
+      <ContentControl DockPanel.Dock="Bottom" Content="{Binding Browser}" ContentTemplate="{StaticResource TreeFeedback}"/><TreeView Style="{StaticResource FolderExplorer}" x:Name="Folders" ItemsSource="{Binding Browser.Roots}" ItemTemplate="{StaticResource PairFolderNode}" AutomationProperties.Name="{t:Text Key=DropboxFolderBrowser}"/>
     </DockPanel>
   </DockPanel>
 </Window>

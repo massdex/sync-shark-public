@@ -12,10 +12,16 @@ internal static class DriveProgram
         using var ancestors=new SelectedFiles.DirectoryChain(dir);
         var path=Path.Combine(dir,InstallerNames.DriveExecutable); using var held=SelectedFiles.OpenFile(path);
         if(!PeerIdentity.SignedProduct(path)) throw new UnauthorizedAccessException();
-        var start=new ProcessStartInfo(path){UseShellExecute=false,WorkingDirectory=dir,CreateNoWindow=true};
+        var start=new ProcessStartInfo(path){UseShellExecute=false,WorkingDirectory=dir,CreateNoWindow=true,RedirectStandardError=args is [InstallerNames.DriveInstall]};
         foreach(var arg in args) start.ArgumentList.Add(arg);
         return Process.Start(start) ?? throw new IOException(Text.Get(TextKey.WinFspStart));
     }
-    internal static async Task<int> Run(string verb) { using var child=Start(verb); await child.WaitForExitAsync(); return child.ExitCode; }
+    internal static async Task<int> Run(string verb) {
+        using var child=Start(verb);
+        var reason=child.StartInfo.RedirectStandardError ? (await child.StandardError.ReadToEndAsync()).Trim() : null;
+        await child.WaitForExitAsync();
+        if(child.ExitCode!=0 && !string.IsNullOrEmpty(reason)) throw new IOException(reason);
+        return child.ExitCode;
+    }
 }
 #endif

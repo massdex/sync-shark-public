@@ -16,6 +16,14 @@ public sealed partial class Host
     }
     private readonly ConcurrentDictionary<string,Slot> drives=new(StringComparer.Ordinal);
     internal Slot DriveSlot(string account) => drives.GetOrAdd(account,_=>new());
+    private readonly SemaphoreSlim runtimeSetup=new(1); // All accounts share the Windows runtime.
+    internal async Task EnsureDriveSupport(Func<string,Task<int>> run,CancellationToken ct) {
+        await runtimeSetup.WaitAsync(ct);
+        try {
+            if(await run(InstallerNames.DriveProbe)!=0 && await run(InstallerNames.DriveInstall)!=0)
+                throw new IOException(Text.Get(TextKey.DriveRuntimeRequired));
+        } finally {runtimeSetup.Release();}
+    }
     private readonly object children=new();
     private volatile bool endingDrives;
     private HostApi? driveApi;
@@ -47,6 +55,10 @@ public sealed partial class Host
                 if(endingDrives && preference!=null) return new(ApiResult.NotReady);
                 preference=preference?.Validate();
                 if(preference!=null && driveApi?.Connected(account)!=true) return new(ApiResult.Absent);
+                if(persist && preference!=null && slot.Child is not {Mounted:true,Draining:false}) {
+                    lock(children) RequireFreeLetter(slot,preference.Letter); // Reject an occupied letter before the system install.
+                    await EnsureDriveSupport(DriveProgram.Run,ct);
+                }
                 if(persist) await SaveDrive(account,preference,ct);
                 slot.Error=null;
                 if(slot.Child is {} live && !live.Draining && preference?.Letter==live.Letter) launched=live;
@@ -59,14 +71,18 @@ public sealed partial class Host
             return new(ApiResult.Failed,DriveState(account),e.GetBaseException().Message);
         }
     }
+    // A letter is free when no other account's child claims it and the OS has no such drive; this account's own child is excluded because it is stopped or reused.
+    private void RequireFreeLetter(Slot slot,char letter) {
+        if(drives.Values.Any(s=>s!=slot && s.Child?.Letter==letter)) throw new IOException(Text.Get(TextKey.DriveLetterUsed));
+        if(DriveInfo.GetDrives().Any(d=>char.ToUpperInvariant(d.Name[0])==letter)) throw new IOException(Text.Get(TextKey.DriveLetterUsed));
+    }
     private Child LaunchChild(Slot slot,string account,DrivePreference pref) {
         var child=new Child(account,pref,SyncShark.Core.Act.DriveImages.NewRun());
         try {
             lock(children) {
-                if(drives.Values.Any(s=>s.Child?.Letter==pref.Letter)) throw new IOException(Text.Get(TextKey.DriveLetterUsed));
+                RequireFreeLetter(slot,pref.Letter);
                 slot.Child=child;
             }
-            if(DriveInfo.GetDrives().Any(d=>char.ToUpperInvariant(d.Name[0])==pref.Letter)) throw new IOException(Text.Get(TextKey.DriveLetterUsed));
             var process=DriveProgram.Start(InstallerNames.MountVerb,driveApi!.instance,account,pref.Letter.ToString(),pref.Title,child.Directory);
             lock(children) child.Process=process;
             _=Reap(process); return child;

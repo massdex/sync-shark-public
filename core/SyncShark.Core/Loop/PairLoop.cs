@@ -11,7 +11,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     Func<bool, CancellationToken, Task>? setBound = null, Action? statusChanged = null, Func<bool>? fixNamesApp = null)
 {
     private volatile PairActivitySlot activity = new() { Phase = new(PairActivityKind.Starting) };
-    public PairActivityInfo? Activity => PairActivitySnapshot.Read(activity);
+    public PairActivityInfo? Activity => activity.Read();
     private readonly Channel<bool> wake = Channel.CreateBounded<bool>(1);
     private PairDef current = pair;
     private volatile PathScope scope = new(pair, new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!).DriveType);
@@ -77,7 +77,8 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         {
             ct.ThrowIfCancellationRequested();
             using var session = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            PairActivitySlot.Current.Value = activity = new(statusChanged) { Phase = new(PairActivityKind.Starting) };
+            PairActivitySlot.Current.Value = activity = new(statusChanged);
+            activity.SetPhase(PairActivityKind.Starting);
             Task? feed = null; Exception? failure=null;
             try
             {
@@ -276,8 +277,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         if (needs.Length != 0)
         {
             steps.RemoveAll(s => s.Op is Op.NeedHash or Op.NeedDeletion);
-            var ready = await actor.PrepareAsync(needs, ct);
-            foreach (var p in ready) { using var planning=activity.At(PairActivityKind.Compare,p.Row.Path); steps.Add(Decider.For(inputs[p.Row.Key] with {LocalHash = p.LocalHash, Deletion = p.Deletion})); }
+            foreach (var p in await actor.PrepareAsync(needs, ct)) { using var planning=activity.At(PairActivityKind.Compare,p.Row.Path); steps.Add(Decider.For(inputs[p.Row.Key] with {LocalHash = p.LocalHash, Deletion = p.Deletion})); }
         }
         for (int i = 0; i < steps.Count; i++)
             if (steps[i].Note == null && notes.TryGetValue(steps[i].Row.Key, out var note)) steps[i] = steps[i] with {Note = note};

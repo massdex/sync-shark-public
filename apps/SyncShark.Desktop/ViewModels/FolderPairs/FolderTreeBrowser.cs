@@ -36,19 +36,21 @@ public sealed class FolderTreeBrowser(PairsViewModel page,IStructuredHost host,P
     },_=>!local);
     /// <summary>Creates a non-replacing child and opens its inline rename editor.</summary>
     public AsyncRelayCommand NewFolder=>create??=Bind(async selected=>{
-        var parent=(FolderNode)selected!; ClearError();
+        var parent=(FolderNode)selected!; var reveal=RevealCreated; RevealCreated=null; ClearError();
         if(!parent.Expanded || parent.HasError) await parent.OpenChildren();
         var made=await NewFolderEdit.Create(local,pair.ConnectionId,parent.Address,parent.Nodes.OfType<FolderNode>().Select(n=>n.Name),
             (key,input,output)=>output==null?host.Call(HostMethods.Named(key),input):host.StreamAsync(HostMethods.Named(key),input,output,CancellationToken.None),HostOutcomeText.Display);
         if((local?page.PcBrowser:page.Browser)!=this)return;
         page.NewListingSnapshot(); await parent.OpenChildren();
         var child=parent.Nodes.OfType<FolderNode>().Single(n=>!n.IsFile && PathNames.Same(n.Name,made.Name));
-        editing?.Edit=null; editing=child;
+        editing?.Edit=null; editing=child; reveal?.Invoke(child);
         child.Edit=new(child,async leaf=>{
             await made.Rename(leaf);
             page.NewListingSnapshot(); await parent.OpenChildren();
         });
     },selected=>selected is FolderNode { IsFile:false,Loading:false });
+    internal Action<FolderNode>? RevealCreated {private get;set;}
+    internal void ListingChanged()=>create?.RaiseCanExecuteChanged();
     private FolderNode? editing;
     /// <summary>Whether Dropbox is answering the current search.</summary>
     public bool Loading=>searching!=null;

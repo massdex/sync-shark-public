@@ -13,12 +13,12 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Settings;
 public sealed class SettingsViewModel : ViewModelBase
 {
     /// <summary>Connect the preference editors to their saved values.</summary>
-    public SettingsViewModel(ThemeService themes, IStructuredHost? host = null) : this(themes, WpfExternalActions.RunKey, host) { }
+    public SettingsViewModel(ThemeService themes, IStructuredHost? host = null, Connections.ConnectionsViewModel? accounts = null) : this(themes, WpfExternalActions.RunKey, host, accounts: accounts) { }
 
-    internal SettingsViewModel(ThemeService themes, string runKey, IStructuredHost? host = null, ReleaseUpdates? updates = null)
+    internal SettingsViewModel(ThemeService themes, string runKey, IStructuredHost? host = null, ReleaseUpdates? updates = null, Connections.ConnectionsViewModel? accounts = null)
     {
         // The host saves the app setting: the row shows the value of the last status read and saves through host.setSettings; a refusal stays on the row.
-        Drives = new(host);
+        Drives = new(host, accounts);
         FixWindowsNames = new(() => fixWindowsNames, async value => {
             if (host == null) return;
             var reply = await host.Call(HostMethods.HostSetSettings, new HostSettings(FixWindowsNames: value));

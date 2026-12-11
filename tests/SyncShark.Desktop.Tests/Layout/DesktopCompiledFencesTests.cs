@@ -30,7 +30,7 @@ public sealed class DesktopCompiledFencesTests
         ["Massdex.SyncShark.Desktop.Host.Fake.FakeHostScenarios"] = ["--scenario", "--scenario="],
         ["Massdex.SyncShark.Desktop.Host.Fake.FakeRunService"] = [":0", "Ended", "InProgress", "absent", "invalid", "missing", "ok", "refused"],
         ["Massdex.SyncShark.Desktop.Host.Fake.FakeStatusReader"] = ["fake-host", "ok", "refused"],
-        ["Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost"] = ["Acting", "Idle", "N", "absent", "both", "copyToDropbox", "copyToPc", "dropbox", "invalid", "local", "match", "none", "notKnown", "notRunning", "off", "ok", "on", "pc", "refused", "remote", "removeDropbox", "removePc", "stopSync", "syncAgain", "synced", "unknown", "unsupported", "character", "keep"],
+        ["Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost"] = ["Acting", "Idle", "N", "absent", "both", "copyToDropbox", "copyToPc", "dropbox", "invalid", "local", "match", "none", "notKnown", "notRunning", "off", "ok", "on", "pc", "refused", "remote", "removeDropbox", "removePc", "stopSync", "syncAgain", "synced", "unknown", "unsupported", "character", "keep", "stale"],
         ["Massdex.SyncShark.Desktop.Host.IHostClient"] = ["unsupported"],
         ["Massdex.SyncShark.Desktop.Host.IStructuredHost"] = ["unsupported"],
         ["Massdex.SyncShark.Desktop.Host.LiveHost"] = ["--notify-ready", ".", "1", ":", "Sync Shark.exe", "invalid", "malformed", "missing", "notReady", "notRunning", "notTrusted", "ok", "unavailable", "unsupported"],
@@ -53,11 +53,12 @@ public sealed class DesktopCompiledFencesTests
         ["Massdex.SyncShark.Desktop.Services.WpfExternalActions"] = [" --tray", "\"", "Sync Shark Desktop.exe", "explorer.exe", "/select,"],
         ["Massdex.SyncShark.Desktop.ViewModels.Connections.ConnectionsViewModel"] = [" { ", "dropbox", "ok"],
         ["Massdex.SyncShark.Desktop.ViewModels.Files.FilesRow"] = ["file", "folder", "g", "delete"],
-        ["Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel"] = [" { ", "absent", "copy", "edit", "delete", "file", "pdf", "video", "ok", "invalid", "notReady", "unsupported"],
+        ["Massdex.SyncShark.Desktop.ViewModels.Files.FilesViewModel"] = [" { ", "absent", "copy", "edit", "delete", "file", "pdf", "video", "ok", "invalid", "notReady", "unsupported", "stale"],
         ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.DropboxFolderBrowser"] = ["remote"],
         ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FirstSyncOption"] = [" { "],
         ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FolderChangeRow"] = [" { ", "both", "dropbox", "pc", "synced"],
-        ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.PairsViewModel"] = [" { ", ".", "..", "app", "delete", "download", "first-sync", "keep", "local", "malformed", "now", "off", "on", "remote", "sync"],
+        ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.FolderSave"] = ["stale"],
+        ["Massdex.SyncShark.Desktop.ViewModels.FolderPairs.PairsViewModel"] = [" { ", ".", "..", "app", "delete", "download", "first-sync", "keep", "local", "malformed", "now", "off", "on", "remote", "sync", "stale"],
         ["Massdex.SyncShark.Desktop.ViewModels.FreshnessGate"] = ["malformed", "ok", "unavailable"],
         ["Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel"] = ["FileChanges", "unavailable"],
         ["Massdex.SyncShark.Desktop.ViewModels.HostConnectionStateMapper"] = ["notRunning", "notTrusted", "refused", "unsupported"],
@@ -74,6 +75,7 @@ public sealed class DesktopCompiledFencesTests
         ["Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel"] = ["FileChanges", "Idle", "malformed", "pause", "play"],
         ["Massdex.SyncShark.Desktop.Views.Dialogs.ConfirmWindow"] = ["DangerIconButton"],
         ["Massdex.SyncShark.Desktop.Views.Files.FilesView"] = ["folder"],
+        ["Massdex.SyncShark.Desktop.Views.FolderPairs.FolderTree"] = ["ItemsHost", "PART_Header", "EditName"],
         ["Massdex.SyncShark.Desktop.Views.FolderPairs.PairHeaderConverter"] = ["computer", "dropbox"],
         ["Massdex.SyncShark.Desktop.Views.FolderPairs.PairsView"] = ["duplicate"],
         ["Massdex.SyncShark.Desktop.Views.Home.HomeView"] = ["RoomyActivityRowHeight"],
@@ -83,12 +85,13 @@ public sealed class DesktopCompiledFencesTests
         ["SyncShark.Host.Presentation.ActivityMatch"] = ["computer", "delete", "download", "edit", "folder"],
         ["SyncShark.Host.Presentation.ClientText"] = ["0.#"],
         ["SyncShark.Host.Presentation.FirstSyncChoice"] = ["dropbox", "keep", "match", "newest", "pc", "respect"],
-        ["SyncShark.Host.Presentation.FolderChangeBatch"] = ["both", "malformed", "synced"],
+        ["SyncShark.Host.Presentation.FolderChangeBatch"] = ["both", "malformed", "synced", "stale"],
         ["SyncShark.Host.Presentation.FolderChangeText"] = ["both", "copyToDropbox", "copyToPc", "dropbox", "lastKnown", "malformed", "none", "notKnown", "pc", "refused", "removeDropbox", "removePc", "stopSync", "syncAgain", "synced"],
         ["SyncShark.Host.Presentation.FolderDraft"] = ["both", "dropbox", "local", "pc", "synced"],
         ["SyncShark.Host.Presentation.FolderListings"] = [":", "local:", "remote:", "synced"],
         ["SyncShark.Host.Presentation.FolderSelection"] = ["both", "synced"],
         ["SyncShark.Host.Presentation.HomeActivityCard"] = [" { "],
+        ["SyncShark.Host.Presentation.NewFolderEdit"] = [" { "],
         ["SyncShark.Host.Presentation.NoticeFilter"] = ["FailNameForbidden", "NoticeShort", "character"],
         ["SyncShark.Host.Presentation.NoticePreview"] = ["unrepresentable"],
         ["SyncShark.Host.Presentation.PairStateMapper"] = ["DiskFull", "Idle", "check", "pause", "sync"],
@@ -248,7 +251,7 @@ public sealed class DesktopCompiledFencesTests
             foreach (var dependency in Dependencies(type))
             {
                 var target = NamespaceOf(dependency);
-                if (!IsAllowedDependency(source,target) && !IsVerifiedLaunchDependency(type,dependency))
+                if (!IsAllowedDependency(source,target))
                 {
                     violations.Add(source + " -> " + target + " (" + type.FullName + ")");
                 }
@@ -272,9 +275,6 @@ public sealed class DesktopCompiledFencesTests
         Assert.True(IsAllowedDependency("Massdex.SyncShark.Desktop.ViewModels", "SyncShark.Core.Contracts"));
         Assert.False(IsAllowedDependency("Massdex.SyncShark.Desktop.ViewModels", "SyncShark.Core.Store"));
         Assert.False(IsAllowedDependency("Massdex.SyncShark.Desktop.Host", "SyncShark.Core.Loop"));
-        Assert.True(IsVerifiedLaunchDependency(typeof(global::SyncShark.Cli.Shared.DriveProgram),typeof(global::SyncShark.Core.Act.SelectedFiles)));
-        Assert.False(IsVerifiedLaunchDependency(typeof(PairsViewModel),typeof(global::SyncShark.Core.Act.SelectedFiles)));
-        Assert.False(IsVerifiedLaunchDependency(typeof(global::SyncShark.Cli.Shared.DriveProgram),typeof(global::SyncShark.Core.Act.DriveImages)));
     }
 
     [Fact]
@@ -381,12 +381,6 @@ public sealed class DesktopCompiledFencesTests
 
         return names;
     }
-
-    // The common signed launcher holds the executable and its ancestors through launch. CoreLayoutChecks
-    // also fences the individual OpenFile and DirectoryChain constructor calls in this exact source.
-    private static bool IsVerifiedLaunchDependency(Type source,Type target) =>
-        source==typeof(global::SyncShark.Cli.Shared.DriveProgram) &&
-        (target==typeof(global::SyncShark.Core.Act.SelectedFiles) || target==typeof(global::SyncShark.Core.Act.SelectedFiles.DirectoryChain));
 
     private static bool IsAllowedDependency(string source, string target)
     {

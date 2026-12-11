@@ -7,7 +7,8 @@ namespace Massdex.SyncShark.Desktop.Views.Shared;
 public sealed class InlineNameBox : TextBox
 {
     /// <summary>Select the editable name when the row enters rename mode.</summary>
-    public InlineNameBox() { IsVisibleChanged+=(_,e)=>{ if(e.NewValue is true){ Focus(); SelectAll(); } }; }
+    public InlineNameBox() { IsVisibleChanged+=(_,e)=>{ if(e.NewValue is true) FocusName(); }; }
+    internal void FocusName() { Focus(); SelectAll(); }
     /// <summary>Identifies the commit binding.</summary>
     public static readonly DependencyProperty CommitProperty=DependencyProperty.Register(nameof(Commit),typeof(ICommand),typeof(InlineNameBox));
     /// <summary>Accepts the edited name.</summary>

@@ -410,9 +410,8 @@
       "options": ["Pair", "Search", "Confirm"]
     },
     {"command":"folders create","usage":"folders create --account <id> --path <parent> --name <name>","effect":"Create one Dropbox folder under the parent (/ for the account root); an existing name is not renamed or replaced.","key":"FoldersCreate","options":["Account","Path","Name"]},
-    {"command":"drives install","usage":"drives install","key":"DrivesInstall","effect":"Install the supported WinFsp runtime on this PC.","options":[]},
     {"command":"drives list","usage":"drives list","key":"DrivesList","effect":"List account drive preferences, mount state and driver readiness.","options":[]},
-    {"command":"drives enable","usage":"drives enable --account <id> --letter <letter> --title <title>","key":"DrivesEnable","effect":"Enable the account drive at the selected letter.","options":["Account","Letter","Title"]},
+    {"command":"drives enable","usage":"drives enable --account <id> --letter <letter> --title <title>","key":"DrivesEnable","effect":"Set up drive support if needed and enable the account drive at the selected letter.","options":["Account","Letter","Title"]},
     {"command":"drives disable","usage":"drives disable --account <id> --confirm","key":"DrivesDisable","effect":"Disable the account drive.","options":["Account","Confirm"]},
     {"command":"notices failed-saves","usage":"notices failed-saves","key":"FailedSaveNotices","effect":"List retained failed drive saves and their local paths.","options":[]},
     {"command":"files move","usage":"files move --account <id> --path <source> --id <item-id> --parent <folder> --parent-id <id> --name <leaf> [--copy]","effect":"Move or copy without overwriting.","key":"FilesMove","options":["Account","Path","ItemId","ParentPath","ParentId","Name","CopyFile"]},

@@ -138,7 +138,7 @@ public sealed class RunsViewModelTests
         var home=new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{},reader:proxy);
         var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         home.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(home.Progress) && home.Progress==string.Empty)done.TrySetResult();};
-        if(period==home.Period)home.Reload();else home.Period=period;
+        home.Period=period; home.ShowActivity(true);
         await done.Task;Assert.NotEmpty(seen);Assert.All(seen,q=>{Assert.Equal(since,q.Since);Assert.Equal(until,q.Until);});
         Assert.Equal(string.Empty,home.Progress);Assert.Empty(home.Recent);Assert.Equal(101L*seen.Count,home.Counts[0].Count);
     }
@@ -164,7 +164,7 @@ public sealed class RunsViewModelTests
         var home=new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host,_ => Task.CompletedTask,_=>{},_=>{},reader:proxy);
         var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         home.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(home.Progress) && home.Progress!=DesktopText.Get("HomeCounting"))done.TrySetResult();};
-        home.Reload();await done.Task;
+        home.ShowActivity(true);await done.Task;
         Assert.Equal(DesktopText.Get("HomePartial"),home.Progress);Assert.Equal(2,lists);
     }
 

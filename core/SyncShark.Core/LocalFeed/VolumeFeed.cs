@@ -95,10 +95,8 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
                 var next=start with {NextUsn=page.ConsumedNextUsn};
                 foreach(var m in valid.Where(m=>m.Cursor.NextUsn<next.NextUsn))
                 {
-                    var slot=m.Activity; if(slot!=null) lock(slot) { slot.JournalItems=page.Records.Count; slot.LocalReadToken++; }
                     try { await Apply(m,page.Records,next,interrupt.Token); }
                     catch (InsufficientSpaceException) { m.DiskFull=true; throw; }
-                    finally { if(slot!=null) lock(slot) slot.LocalReadToken--; }
                 }
                 failures=0; stalled=false;
             }
@@ -121,50 +119,56 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         PairActivitySlot.Current.Value=m.Activity; // The volume pump serves more than one pair.
         var pair=m.Pair; var scope=m.Scope(); var expected=LocalWalk.Expected(pair.Roots!);
         var names=await PlaceRecords(m,records,expected,scope,ct);
-        List<LocalSeen> seen=[], folders=[];
-        foreach(var (path,entry) in names)
+        var slot=names.Count==0 ? null : m.Activity;
+        if(slot!=null) lock(slot) { slot.JournalItems=names.Count; slot.LocalReadToken++; }
+        try
         {
-            using var reading=m.Activity?.At(PairActivityKind.ReadLocal,path);
-            ct.ThrowIfCancellationRequested(); LocalFacts? facts;
-            try {
-                facts=LocalStat.Read(Path.Combine(pair.LocalRoot,path));
-            }
-            catch(Exception e) when(LocalErrors.IsFileFailure(e)) { facts=LocalFacts.Unread(entry.Folder); }
-            if(entry.Folder && (facts==null || entry.Arrival && facts is {IsFolder:true, Size:>=0})) folders.Add(new(path,facts));
-            else seen.Add(new(path,facts));
-        }
-        if (m.Owned && (seen.Any(p=>p.Facts==null) || folders.Any(p=>p.Facts==null)))
-        {
-            bool ours;
-            try { ours = CloudFiles.Binding(pair.LocalRoot,pair.Id) == true; }
-            catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is System.Runtime.InteropServices.COMException or InvalidDataException) { ours = false; }
-            if (!ours) { Retry(m); return; }
-        }
-        if(folders.Any(p=>p.Facts!=null))
-        {
-            // Carry the old folder's exclusions before publishing anything observed beneath its new name.
-            await store.ApplyLocalAsync(pair.Id,folders,null,ct);
-            foreach(var parent in folders.Where(p=>p.Facts!=null))
+            List<LocalSeen> seen=[], folders=[];
+            foreach(var (path,entry) in names)
             {
-                await using var walk=LocalWalk.WalkAsync(pair.LocalRoot,pair.Roots!,scope,parent.Path,ct,reconcile:m.Reconcile).GetAsyncEnumerator();
-                while(true)
+                using var reading=m.Activity?.At(PairActivityKind.ReadLocal,path);
+                ct.ThrowIfCancellationRequested(); LocalFacts? facts;
+                try {
+                    facts=LocalStat.Read(Path.Combine(pair.LocalRoot,path));
+                }
+                catch(Exception e) when(LocalErrors.IsFileFailure(e)) { facts=LocalFacts.Unread(entry.Folder); }
+                if(entry.Folder && (facts==null || entry.Arrival && facts is {IsFolder:true, Size:>=0})) folders.Add(new(path,facts));
+                else seen.Add(new(path,facts));
+            }
+            if (m.Owned && (seen.Any(p=>p.Facts==null) || folders.Any(p=>p.Facts==null)))
+            {
+                bool ours;
+                try { ours = CloudFiles.Binding(pair.LocalRoot,pair.Id) == true; }
+                catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is System.Runtime.InteropServices.COMException or InvalidDataException) { ours = false; }
+                if (!ours) { Retry(m); return; }
+            }
+            if(folders.Any(p=>p.Facts!=null))
+            {
+                // Carry the old folder's exclusions before publishing anything observed beneath its new name.
+                await store.ApplyLocalAsync(pair.Id,folders,null,ct);
+                foreach(var parent in folders.Where(p=>p.Facts!=null))
                 {
-                    try { if(!await walk.MoveNextAsync()) break; }
-                    // Missing or replaced folders replay the page; only a failed read marks the folder unreadable.
-                    catch(Exception e) when(LocalErrors.IsFileFailure(e) || e is InventoryIncompleteException || e is ChangedUnderneathException changed && !PathNames.Comparer.Equals(changed.Path,parent.Path) && changed.Path!=pair.LocalRoot)
-                    { seen.Add(new(parent.Path,LocalFacts.Unread(true))); break; }
-                    var batch=walk.Current;
-                    var rows=batch.Seen.Concat(batch.Unread.Select(row=>new LocalSeen(row.Key,LocalFacts.Unread(row.IsFolder)))).ToArray();
-                    await store.ApplyLocalAsync(pair.Id,rows,null,ct); m.Changed();
+                    await using var walk=LocalWalk.WalkAsync(pair.LocalRoot,pair.Roots!,scope,parent.Path,ct,reconcile:m.Reconcile).GetAsyncEnumerator();
+                    while(true)
+                    {
+                        try { if(!await walk.MoveNextAsync()) break; }
+                        // Missing or replaced folders replay the page; only a failed read marks the folder unreadable.
+                        catch(Exception e) when(LocalErrors.IsFileFailure(e) || e is InventoryIncompleteException || e is ChangedUnderneathException changed && !PathNames.Comparer.Equals(changed.Path,parent.Path) && changed.Path!=pair.LocalRoot)
+                        { seen.Add(new(parent.Path,LocalFacts.Unread(true))); break; }
+                        var batch=walk.Current;
+                        var rows=batch.Seen.Concat(batch.Unread.Select(row=>new LocalSeen(row.Key,LocalFacts.Unread(row.IsFolder)))).ToArray();
+                        await store.ApplyLocalAsync(pair.Id,rows,null,ct); m.Changed();
+                    }
                 }
             }
+            else seen.AddRange(folders);
+            // Advance only after all chunks; cursor-only acknowledgements of unrelated activity would feed the journal.
+            if(names.Count!=0) await store.ApplyLocalAsync(pair.Id,seen,next,ct);
+            bool resumed;
+            lock(pairs) { resumed=m.DiskFull; m.DiskFull=false; m.Cursor=next; Release(m,head=>next.JournalId==head.JournalId && next.NextUsn>=head.NextUsn); }
+            if(names.Count!=0 || resumed) m.Changed();
         }
-        else seen.AddRange(folders);
-        // Advance only after all chunks; cursor-only acknowledgements of unrelated activity would feed the journal.
-        if(names.Count!=0) await store.ApplyLocalAsync(pair.Id,seen,next,ct);
-        bool resumed;
-        lock(pairs) { resumed=m.DiskFull; m.DiskFull=false; m.Cursor=next; Release(m,head=>next.JournalId==head.JournalId && next.NextUsn>=head.NextUsn); }
-        if(names.Count!=0 || resumed) m.Changed();
+        finally { if(slot!=null) lock(slot) slot.LocalReadToken--; }
     }
     private async Task<Dictionary<string,(bool Folder,bool Arrival)>> PlaceRecords(Member m,IReadOnlyList<UsnRecord> records,DirectoryIdentity expected,PathScope scope,CancellationToken ct)
     {

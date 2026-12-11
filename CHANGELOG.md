@@ -12,6 +12,20 @@ actually landed.
 
 ## [Unreleased]
 
+### Changed
+
+- Enabling an account drive now sets up drive support automatically. Windows may ask for administrator approval the first time.
+- Home updates on operation changes. Choose All pairs to see activity, counts and notices across the selected accounts.
+
+### Fixed
+
+- Settings > Account drives: the Connected account list shows each account's name instead of its raw connection id.
+- Home keeps Recent Activity visible when a taller row arrives and retains available change counts during refresh.
+
+### Removed
+
+- Settings > Account drives: the install button and the copyright credit line are gone; Enable, Disable and Refresh remain.
+
 ## 0.4.72
 
 ### Added

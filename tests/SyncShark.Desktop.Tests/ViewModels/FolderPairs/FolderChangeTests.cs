@@ -10,6 +10,26 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs;
 
 public sealed class FolderChangeTests
 {
+    /// <summary>Only a definition change should invalidate the cached folder rules and listings.</summary>
+    [Fact]
+    public async Task Activity_updates_the_card_without_reloading_folder_rules_or_listings() {
+        var a=TestHost.Pair("a","Pair A",@"C:\A","/A","account");
+        a=a with {Definition=a.Definition with {Rules=a.Definition.Rules with {Exclusions=[new("Child")]}}};
+        var host=new StatusPairsHost(new([a])); host.Set(a); int listings=0; host.Sent=o=>{if(o is FolderChildren) listings++;};
+        var external=new RecordingExternalActions(); var page=new PairsViewModel(host,new RecordingDialogService(),external,new(host,external));
+        await page.LoadExclusions(); await page.Listing("local",a.Definition.LocalRoot); var prior=listings; Assert.NotEqual(0,prior);
+        var updates=new List<string?>(); page.PropertyChanged+=(_,e)=>updates.Add(e.PropertyName);
+        var activity=new global::SyncShark.Core.Contracts.PairActivityInfo(global::SyncShark.Core.Contracts.PairActivityKind.Compare);
+        host.Set(a with {Activity=activity}); page.Refresh(); Assert.False(page.Tick(a.Definition,"Child","local"));
+        Assert.DoesNotContain(nameof(page.LoadingExclusions),updates); Assert.DoesNotContain(nameof(page.ExcludedPaths),updates);
+        Assert.Equal(activity,Assert.Single(page.Pairs).Facts.Activity);
+        await page.Listing("local",a.Definition.LocalRoot); Assert.Equal(prior,listings);
+        a=a with {Definition=a.Definition with {Name="Updated"}}; host.Set(a); page.Refresh(); await page.LoadExclusions();
+        Assert.Equal("Updated",page.Selected!.Definition.Name); Assert.Contains(nameof(page.ExcludedPaths),updates); updates.Clear();
+        a=a with {Definition=a.Definition with {Rules=a.Definition.Rules with {Exclusions=[new("Other")]}}};
+        host.Set(a); page.Refresh(); await page.LoadExclusions(); Assert.Contains(nameof(page.LoadingExclusions),updates);
+        Assert.Equal("Other",Assert.Single(page.ExcludedPaths).Title); Assert.True(page.Tick(a.Definition,"Child","local")); Assert.False(page.Tick(a.Definition,"Other","local"));
+    }
     public static IEnumerable<object[]> ReachableTicks() {
         foreach(var start in new[]{Synced,Both,Pc,Dropbox}) foreach(var pc in new[]{false,true}) foreach(var db in new[]{false,true}) {
             var target=pc ? db ? Synced : Dropbox : db ? Pc : Both;

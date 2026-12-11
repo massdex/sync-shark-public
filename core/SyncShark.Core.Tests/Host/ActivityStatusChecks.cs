@@ -24,9 +24,29 @@ internal static class ActivityStatusChecks
             var hello=(HostInfo)(await Call("host.get",new Empty())).Value!;
             Task<ApiResult> Get(bool light)=>Call("pair.get",new PairId(pair.Id,light),hello.Instance);
             var fact=new PairActivityInfo(PairActivityKind.Upload,Side.Local,Side.Remote,"Dir/Item","Dir/Item");
+            Task<ApiResult> WatchFrom(long generation)=>Call("host.watch",new Watch(generation),hello.Instance);
+            async Task<long> Generation() => ((HostInfo)(await Call("host.get",new Empty())).Value!).Generation;
+            var held=WatchFrom(hello.Generation); Check.Require(!held.IsCompleted,"A current no-log watch must wait");
             using var upload=slot.Enter(fact);
+            Check.Require((await held).Value is Wake started && started.Generation>hello.Generation,"Operation start did not wake the held watch");
             await CheckLight(db,pair,host,logs,Get,fact);
+            var cursor=await Generation();
+            var list=(Page<PairInfo>)(await Call("pair.list",new PageFrom(),hello.Instance)).Value!;
+            Check.Require(list.Items.Single().Activity==fact,"Pair list did not read the current operation");
+            using var next=slot.Enter(new(PairActivityKind.Download,ReadPath:"Dir/Next"));
             upload.Dispose();
+            Check.Require((await WatchFrom(cursor)).Value is Wake revealed && revealed.Generation>cursor &&
+                ((PairInfo)(await Get(true)).Value!).Activity?.ReadPath=="Dir/Next","Transition between read and re-arm was lost");
+            next.Dispose();
+            var due=DateTimeOffset.UnixEpoch; slot.SetPhase(PairActivityKind.WaitForRetry,due:due);
+            cursor=await Generation(); held=WatchFrom(cursor); slot.SetPhase(PairActivityKind.WaitForRetry,due:due);
+            Check.Require(!held.IsCompleted && await Generation()==cursor,"Identical deadline woke the watch");
+            slot.SetPhase(PairActivityKind.WaitForRetry,due:due.AddSeconds(1));
+            Check.Require((await held).Value is Wake retry && retry.Generation>cursor &&
+                ((PairInfo)(await Get(true)).Value!).Activity?.RetryAtUtc==due.AddSeconds(1),"Changed deadline was not reported");
+            cursor=await Generation(); slot.SetPhase(PairActivityKind.Compare); slot.SetPhase(PairActivityKind.Apply); slot.SetPhase(PairActivityKind.Idle);
+            Check.Require((await WatchFrom(cursor)).Value is Wake idle && idle.Generation>cursor &&
+                ((PairInfo)(await Get(true)).Value!).Activity?.Kind==PairActivityKind.Idle,"Unwatched burst lost terminal idle");
             await CheckBudget(db,pair,slot,Get);
         } finally { var stopping=host.StopAsync(default); release.Set(); await stopping; }
     }

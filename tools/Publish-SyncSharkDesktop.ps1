@@ -26,7 +26,7 @@ $mountDir=Split-Path $mountProject
 $inputs=@('core/SyncShark.DriveMount','Directory.Build.props','global.json') + @(foreach($item in $definition.SelectNodes('//Compile[@Include] | //EmbeddedResource[@Include]')) {
     [IO.Path]::GetRelativePath($Repository,[IO.Path]::GetFullPath((Join-Path $mountDir $item.Include))).Replace([IO.Path]::DirectorySeparatorChar,'/')
 })
-& git -C $Repository archive --format=zip "--output=$(Join-Path $destination $names.DriveSource)" $SourceCommit -- @inputs
+& git -C $Repository -c core.autocrlf=input archive --format=zip "--output=$(Join-Path $destination $names.DriveSource)" $SourceCommit -- @inputs
 if ($LASTEXITCODE) { throw 'Cannot archive the exact corresponding source.' }
 foreach($notice in 'LICENSE','NOTICE') {Copy-Item -LiteralPath (Join-Path $mountDir $notice) -Destination $destination}
 

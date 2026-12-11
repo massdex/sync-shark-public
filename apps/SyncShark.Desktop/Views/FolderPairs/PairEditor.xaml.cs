@@ -8,7 +8,10 @@ public partial class PairEditor : UserControl
 {
     public PairEditor() => InitializeComponent();
     private void ScrollPairList(object sender,System.Windows.Input.MouseWheelEventArgs e) {
-        // Start the bubbling event above both inline TreeViews; let the list apply system wheel settings.
+        // Leave the wheel with the tree while it can scroll in this direction; otherwise scroll the pair list.
+        for(var node=e.OriginalSource as DependencyObject; node!=null && node!=sender;
+            node=node is FrameworkContentElement content ? content.Parent : System.Windows.Media.VisualTreeHelper.GetParent(node))
+            if(node is ScrollViewer scroll && (e.Delta<0 ? scroll.VerticalOffset<scroll.ScrollableHeight : scroll.VerticalOffset>0)) return;
         e.Handled=true;
         ((UIElement)sender).RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(e.MouseDevice,e.Timestamp,e.Delta) { RoutedEvent=MouseWheelEvent });
     }

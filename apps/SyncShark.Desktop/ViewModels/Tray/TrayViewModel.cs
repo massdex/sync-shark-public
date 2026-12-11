@@ -36,7 +36,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     {
         HasFixtureData=fixture;
         feedReads = new(dispatcher);
-        NoticeActions = released == null ? null : new NoticesViewModel(released, new WpfDialogService());
+        NoticeActions = released == null ? null : new NoticesViewModel(released, new WpfDialogService(),hasPicker:false);
         openPairById = openPair;
         ToggleNotices = Command(() => { ShowingNotices = !ShowingNotices; RefreshFeed(); });
         Choices = new(() => { OnPropertyChanged(nameof(FilterActive)); ApplyFilter(); });
@@ -118,7 +118,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     // The flyout hides when a dialog opens, so its rows offer only the one-click actions; the rest are on the Notices page.
     private static readonly string[] OneClick = [NoticeOffer.Retry, NoticeOffer.Ignore];
 
-    // Each chosen pair's first page of notices, searched by the host as the Notices page searches; its row link opens that pair's Notices page for the rest.
+    // Each chosen pair's first page of notices, searched by the host as the Notices page searches.
     private async Task ReadNotices(long generation)
     {
         try
@@ -129,7 +129,7 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
                 var (rows,_,error) = await NoticesViewModel.Read(_released!,new NoticeFilter().Page(pair.PairId,false,null,search),whole:false,token);
                 if (!feedReads.IsCurrent(generation)) return;
                 if (error != null) { FeedError = error; continue; }
-                var open = Command(() => PairNoticesPage?.ExecuteAsync(pair) ?? Task.CompletedTask);
+                var open = Command(() => openPairById(pair.PairId));
                 foreach (var item in rows) notices.Add(new(new(pair.PairId,pair.Name,item with { Actions = [.. item.Actions?.Where(OneClick.Contains) ?? []] },false),open,NoticeActions));
             }
         }
@@ -299,9 +299,6 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
 
     /// <summary>Quits the Desktop; the host keeps syncing.</summary>
     public AsyncRelayCommand QuitCommand { get; }
-
-    /// <summary>Opens the Desktop Notices page for one pair; the flyout hides when a confirmation opens, so it cannot host that page.</summary>
-    public AsyncRelayCommand? PairNoticesPage { get; internal set; }
 
     /// <summary>Shows the black starting state while the Desktop waits for the host's ready signal.</summary>
     public void SetStarting()

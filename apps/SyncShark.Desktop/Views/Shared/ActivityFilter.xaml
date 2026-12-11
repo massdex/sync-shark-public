@@ -51,7 +51,7 @@
     <StackPanel>
     <WrapPanel>
       <StackPanel Margin="0,0,8,4"><Label Content="{t:Text Key=Pair}" Target="{Binding ElementName=NoticePair}"/>
-        <ComboBox x:Name="NoticePair" MinWidth="160" MaxWidth="200" ItemsSource="{Binding Pairs}" SelectedItem="{Binding Pair}" DisplayMemberPath="Definition.Name" AutomationProperties.Name="{t:Text Key=Pair}"/>
+        <ComboBox IsSynchronizedWithCurrentItem="True" x:Name="NoticePair" MinWidth="160" MaxWidth="200" ItemsSource="{Binding PairOptions}" DisplayMemberPath="Name" SelectedValuePath="PairId" SelectedValue="{Binding SelectedPairId,Mode=TwoWay}" AutomationProperties.Name="{t:Text Key=Pair}"/>
       </StackPanel>
       <StackPanel Margin="0,0,8,4"><Label Content="{t:Text Key=ActivityShow}" Target="{Binding ElementName=NoticeShow}"/>
         <ComboBox x:Name="NoticeShow" SelectedValuePath="Tag" SelectedValue="{Binding Ignored}" AutomationProperties.Name="{t:Text Key=ActivityShow}">

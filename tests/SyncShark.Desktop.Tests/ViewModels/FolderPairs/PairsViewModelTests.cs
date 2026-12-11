@@ -591,7 +591,7 @@ public sealed class PairsViewModelTests
         });
     }
 
-    private sealed class SelectionHost(global::SyncShark.Core.Contracts.PairDef pair,string local,string remote) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    internal sealed class SelectionHost(global::SyncShark.Core.Contracts.PairDef pair,string local,string remote) : Massdex.SyncShark.Desktop.Host.IStructuredHost
     {
         /// <summary>Splits a synthetic listing between a progress page and its terminal rows.</summary>
         public async Task<ApiResult> StreamAsync<T>(string method,T input,Func<System.Text.Json.JsonElement,Task> output,CancellationToken ct) {
@@ -602,6 +602,7 @@ public sealed class PairsViewModelTests
         }
         public ApiResult? SaveReply { get; init; }
         public string? Created;
+        public int CreateCount {get;private set;}
         public Func<Task<ApiResult>>? ChildReply;
         public List<PairUpdate> Updates {get;}=[];
         public List<FolderChildren> Reads {get;}=[];
@@ -610,7 +611,8 @@ public sealed class PairsViewModelTests
         public event Action? Changed {add {} remove {}}
         public IReadOnlyCollection<PairInfo> Pairs {get;}=[new(pair,false,null,null,null)];
         public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) {
-            if(input is CreateFolder create) { Created=create.ChildName; return Task.FromResult(new ApiResult(ApiResult.Ok)); }
+            if(input is CreateLocalFolder pc) { CreateCount++; Created=pc.Name; return Task.FromResult(new ApiResult(ApiResult.Ok,new CreatedLocalFolder(1,0,0,0))); }
+            if(input is CreateFolder create) { CreateCount++; Created=create.ChildName; return Task.FromResult(new ApiResult(ApiResult.Ok)); }
             if(input is ItemStat stat) return Task.FromResult(new ApiResult(ApiResult.Ok,new ItemMetadata(stat.Path!,"id:fixture",null,true,null,null,null)));
             if(input is SetExclusion batch) { Batches.Add(batch); if(!batch.Preview && SaveReply!=null) return Task.FromResult(SaveReply); return Task.FromResult(new ApiResult(ApiResult.Ok,new FolderStates(batch.Rows.Select(r=>new FolderStateOutcome(r.Path,"both","both",false,r.State!,"syncAgain",3,512,"lastKnown",["synced","both","pc","dropbox"],[])).ToArray(),pair.Rules))); }
             if(method=="pair.update" && input is PairUpdate update) { Updates.Add(update); return Task.FromResult(new ApiResult("ok")); }

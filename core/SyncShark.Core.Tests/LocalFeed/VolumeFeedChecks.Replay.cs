@@ -19,6 +19,28 @@ internal static partial class VolumeFeedChecks
         }
     }
 
+    internal static async Task MatchedActivity(CancellationToken ct)
+    {
+        JournalPosition start=new(7,128), head=start with {NextUsn=256};
+        var leaf=Guid.NewGuid().ToString("N");
+        foreach(var matches in new[]{false,true})
+        {
+            PairDef pair=new("pair","Pair",Environment.CurrentDirectory,"","provider","connection",new([],[]),new(1,"1","",""),null);
+            var journal=new ReplayJournal(head,new(NtfsUsnPageStatus.Complete,head.NextUsn,null,[new(2,matches ? 1UL : 3UL,start.NextUsn,0x200,0,leaf)]));
+            var store=new Recorder(); await using var feed=new VolumeFeed(pair.LocalRoot,store,store,journal);
+            List<long> tokens=[]; PairActivitySlot slot=null!;
+            PairActivitySlot.Current.Value=slot=new(()=>tokens.Add(slot.LocalReadToken));
+            await feed.AttachAsync(pair,()=>new(pair,DriveType.Fixed),start,()=>{},()=>throw new InvalidDataException(),ct);
+            using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var running=feed.RunAsync(stop.Token);
+            try { await journal.NextRead.Task.WaitAsync(ct); }
+            finally { stop.Cancel(); try { await running; } catch(OperationCanceledException) when(stop.IsCancellationRequested) { } }
+            Check.Require(feed.CaughtUp(pair.Id,head),"The reader must advance past the page");
+            Check.Require(matches ? tokens.Count>=2 && tokens[0]>0 && tokens[^1]==0 : tokens.Count==0,
+                $"Unexpected journal activity (matching: {matches}): [{string.Join(',',tokens)}]");
+        }
+    }
+
     internal static async Task ReplayOutcomes(CancellationToken ct)
     {
         JournalPosition start=new(7,128), head=start with {NextUsn=256};

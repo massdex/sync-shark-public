@@ -121,7 +121,8 @@ public class ReleasedWorkspaceTests
         host.Items(pair.Definition.Id).Add(TestHost.Notice("A notice", "file.txt", null));
         home.Refresh();
         Assert.Equal("Needs attention", home.PairState);
-        home.Selected = pair with { Notices=null }; Assert.Null(home.NoticeCountText);
+        var snapshot=new StatusPairsHost(host); snapshot.Set(pair with {Notices=null});
+        Assert.Null(new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(snapshot,_=>Task.CompletedTask,_=>{},_=>{}).NoticeCountText);
         var editor = Editor(host);
         Assert.Equal("Documents", editor.NameDraft);
         await editor.SelectAsync(null);
@@ -190,7 +191,7 @@ public class ReleasedWorkspaceTests
     {
         var host = new ReleasedCommandHost(new[] { pair });
         var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host, _ => Task.CompletedTask, _ => {}, _ => {});
-        host.Items(pair.Definition.Id).Add(TestHost.Notice("visible", "a", null)); home.Refresh(); await home.Notices.Load;
+        home.ShowActivity(true); host.Items(pair.Definition.Id).Add(TestHost.Notice("visible", "a", null)); home.Refresh(); await home.Notices.Load;
         Assert.Equal("a", Assert.IsType<NoticeRow>(Assert.Single(home.Notices.ActivityRows)).Target.Item.Path);
     }
 

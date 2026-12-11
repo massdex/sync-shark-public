@@ -250,7 +250,7 @@ public sealed partial class PairsViewModel : ViewModelBase
         var next = rows.Find(p => p.Definition.Id == selected?.Definition.Id);
         if (keepSelection && next == null && selected != null) rows.Add(next = selected);
 
-        bool changed = (selected == null || next == null) ? selected != next : !SamePair(selected,next);
+        bool changed = !PairDef.SameValues(selected?.Definition,next?.Definition);
         if (changed) {
             if (Draft == baseline && !Save.IsExecuting) LoadDraft(next);
             if (selected?.Definition.Id != next?.Definition.Id) { moving=null; RuleInput=""; PathText=""; LoadTrees(next); }
@@ -275,10 +275,6 @@ public sealed partial class PairsViewModel : ViewModelBase
     }
     private void NotifySelection() { ExplorerIcon.Select(selected); FixNames.Select(selected); NewFilesOnlineOnly.Select(selected); _=LoadExclusions(); OnPropertyChanged(nameof(SelectedRow)); OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(CanPause)); OnPropertyChanged(nameof(NameDraft)); OnPropertyChanged(nameof(ExcludedPaths)); OnPropertyChanged(nameof(Account)); OnPropertyChanged(nameof(AccountEditable)); OnPropertyChanged(nameof(AccountTip)); OnPropertyChanged(nameof(AccountOptions)); OnPropertyChanged(nameof(EditsAllowed)); }
     private static bool Matches(PairInfo pair,string text) => pair.Definition.Name.Contains(text,StringComparison.CurrentCultureIgnoreCase);
-    private static bool SamePair(PairInfo a,PairInfo b) {
-        if (a == b) return true;
-        var x=a.Definition.Rules; var y=b.Definition.Rules;
-        return x.Exclusions.SequenceEqual(y.Exclusions) && x.Ignores.SequenceEqual(y.Ignores) && x.FirstSyncs.SequenceEqual(y.FirstSyncs) && x.Removals.SequenceEqual(y.Removals) &&
-            a with { Definition=a.Definition with { Rules=x with { Exclusions=y.Exclusions, Ignores=y.Ignores, FirstSyncs=y.FirstSyncs, Removals=y.Removals } } } == b;
-    }
+    private static bool SamePair(PairInfo a,PairInfo b) => a==b ||
+        PairDef.SameValues(a.Definition,b.Definition) && a with {Definition=b.Definition}==b;
 }

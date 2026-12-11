@@ -12,13 +12,13 @@ internal static class UploadContentChecks
         using var http = new HttpClient(new ReplyWire(async (r, ct) => {
             var route = Routes.NameOf(r.RequestUri); lock(routes) routes.Add(route);
             if (route == DropboxProtocol.UploadSessionFinishBatch) {
-                Check.Require(slot.Operation is {Kind:PairActivityKind.FinishUpload,WritePath:"Target",ItemCount:2},"Batch finish did not name an in-flight item");
+                Check.Require(slot.Operation is {Kind:PairActivityKind.FinishUpload,WritePath:"Target",ItemCount:2,BytesTotal:null} && slot.BytesDone==null,"Batch finish did not name an in-flight item");
                 using var args = JsonDocument.Parse(await r.Content!.ReadAsStringAsync(ct));
                 return await Json(JsonSerializer.Serialize(new { entries = args.RootElement.GetProperty("entries").EnumerateArray().Select(a => Metadata(a.GetProperty("commit"),"success")) })); }
             if(route==DropboxProtocol.Upload) Check.Require(slot.Operation is {Kind:PairActivityKind.Upload,ReadPath:"Source",WritePath:"Target",BytesTotal:3} && slot.BytesDone==0,"Direct upload must report its endpoints before the first byte");
             var payload = await r.Content!.ReadAsByteArrayAsync(ct); Check.Require(payload.SequenceEqual(bytes), "source bytes");
             if (route == DropboxProtocol.UploadSessionStart) return await Json("""{"session_id":"s"}""");
-            Check.Require(slot.Operation is {Kind:PairActivityKind.FinishUpload,WritePath:"Target"} && slot.BytesDone==null,"Sending the request body is not verified completion");
+            Check.Require(slot.Operation is {Kind:PairActivityKind.FinishUpload,ReadPath:"Source",WritePath:"Target",BytesTotal:3} && slot.BytesDone==3,"Sending the request body is not verified completion");
             var arg = JsonSerializer.Deserialize<JsonElement>(r.Headers.GetValues(DropboxProtocol.ArgHeader).Single());
             Check.Require(arg.GetProperty("mode").GetProperty("update").GetString() == "seen" && arg.GetProperty("client_modified").GetString() == "1970-01-01T00:00:00Z", "observed revision/mtime");
             return await Json(JsonSerializer.Serialize(Metadata(arg,"file"))); }));

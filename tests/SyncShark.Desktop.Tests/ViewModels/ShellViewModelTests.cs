@@ -12,6 +12,25 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 /// <summary>The shell: first read, navigation, reachability, start and the startup banner.</summary>
 public sealed class ShellViewModelTests
 {
+    /// <summary>Notifications received during a status read must coalesce without losing the final idle state.</summary>
+    [Fact]
+    public async Task Status_burst_during_a_read_needs_only_one_followup_to_show_idle() {
+        var a=TestHost.Pair("a","Pair A",@"C:\A","/A","account") with {CurrentLog="log",Activity=new(global::SyncShark.Core.Contracts.PairActivityKind.Compare)};
+        var commands=new StatusPairsHost(new([a])); commands.Set(a);
+        var client=TestHost.CreateHost(); var proxy=new TestHostProxy(client); var status=await client.GetStatusAsync(default);
+        using var shell=new ShellViewModel(proxy,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),commands);
+        await shell.LoadAsync(); shell.WindowShown(true);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); int reads=0,active=0,peak=0,light=0;
+        commands.Sent=o=>{if(o is PairId) Interlocked.Increment(ref light);};
+        proxy.StatusHook=async _=>{var rows=commands.Pairs.ToArray(); var n=++reads; peak=Math.Max(peak,++active); if(n==1) await release.Task; active--; return status with {Pairs=rows};};
+        var first=shell.RefreshAsync(); foreach(var kind in new[]{global::SyncShark.Core.Contracts.PairActivityKind.Apply,global::SyncShark.Core.Contracts.PairActivityKind.Idle}) {
+            commands.Set(a with {Activity=new(kind)}); commands.Signal();
+        }
+        Assert.Equal(1,reads); release.SetResult(); await first; Assert.Equal(2,reads); Assert.Equal(1,peak); Assert.Equal(0,light);
+        var home=Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel>(shell.CurrentViewModel);
+        Assert.Equal(global::SyncShark.Core.Contracts.PairActivityKind.Idle,home.Selected!.Activity?.Kind); Assert.NotNull(home.Card);
+    }
+
     private sealed class LogCounter(FakeHostClient host) : Massdex.SyncShark.Desktop.Host.IHostClient
     {
         public int Calls { get; private set; }
@@ -111,8 +130,9 @@ public sealed class ShellViewModelTests
         await shell.RefreshAsync(true); Assert.True(reader.Calls > activityReads);
     }
 
+    /// <summary>Home history is read only while Home is visible.</summary>
     [Fact]
-    public async Task Returning_to_Home_keeps_its_pending_count()
+    public async Task Tray_start_reads_no_Home_history_and_leaving_Home_cancels_a_pending_count()
     {
         var host=TestHost.CreateHost(); var reader=new TestHostProxy(host);
         using var shell=new ShellViewModel(reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
@@ -123,10 +143,12 @@ public sealed class ShellViewModelTests
         var finished=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         home.PropertyChanged+=(_,e)=>{ if(e.PropertyName==nameof(home.Progress) && home.Progress.Length==0) finished.TrySetResult(); };
         reader.ReadPageHook=(_,ct)=>{started.Add(ct);return page.Task.WaitAsync(ct);};
-        home.PreviewCapacity=1;
-        shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel);
+        home.PreviewCapacity=1; Assert.Empty(started); Assert.Equal(0,reader.HistoryReads); shell.WindowShown(true);
+        var leaving=Assert.Single(started); var solo=new List<bool>(); reader.ListLogsHook=(q,ct)=>{solo.Add(leaving.IsCancellationRequested);return host.ListLogsAsync(q,ct);};
+        shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel==shell.Runs);
+        Assert.NotEmpty(solo); Assert.All(solo,Assert.True); reader.ListLogsHook=null;
         await shell.RefreshAsync(); shell.SelectedNavigation=entry;
-        Assert.False(Assert.Single(started).IsCancellationRequested);
+        Assert.False(started[^1].IsCancellationRequested);
         page.SetResult(new(ApiResult.Ok,new LinePage([new(DateTimeOffset.Now,new(global::SyncShark.Cli.Shared.RunEventKind.Effect,"Upload","entry","","Remote"))],1,null)));
         await finished.Task; Assert.True(home.Counts[0].Count>0);
     }

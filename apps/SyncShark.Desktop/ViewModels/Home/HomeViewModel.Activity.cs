@@ -7,60 +7,46 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Home;
 
 public sealed partial class HomeViewModel
 {
-    private (string Instance,string Pair,string Log)? target;
-    private CancellationTokenSource? session;
-    private string? legacy;
-    internal Func<string,string,Func<PairInfo?,bool>,CancellationToken,Task<ApiResult>>? SampleActivity { get; init; }
-    private bool shownHome, requestedRecovery;
-    private PairActivityKind? displayedKind;
-    private (string? Pair,PairActivityKind? Kind,TrayState Coarse,string? Error) announcement;
-    internal object Announcement=>announcement;
-    private void Announce(PairActivityKind? kind) {
-        var next=(Selected?.Definition.Id,kind,Coarse,Selected?.ProblemText);
-        if(next!=announcement) { announcement=next; OnPropertyChanged(nameof(Announcement)); }
-    }
+    private bool shownHome;
+    private Dictionary<string,string> headlines = [];
+    internal string Announcement { get; private set; } = string.Empty;
+    /// <summary>The observed operations in picker order. In All pairs, each operation carries its pair label.</summary>
+    public IReadOnlyList<KeyValuePair<string,HomeActivityCard>> Operations { get; private set; } = [];
     private HomeActivityCard? card;
     public HomeActivityCard? Card { get=>card; private set {
         var old=card; if(!SetProperty(ref card,value)) return;
         if(old?.Headline!=value?.Headline) OnPropertyChanged(nameof(PairState));
         if(old?.Mark!=value?.Mark) OnPropertyChanged(nameof(State));
     } }
-    internal void ShowActivity(bool shown) { shownHome=shown; UpdateActivity(); }
-    private void UpdateActivity() {
-        var instance=status.Host?.Instance;
-        if(legacy!=instance) legacy=null;
-        (string Instance,string Pair,string Log)? next=shownHome && !starting && HostConnectionStateMapper.IsUsable(HostConnectionStateMapper.Map(status))
-            && Selected is {Running:true,CurrentLog:{} log} p && PairStateMapper.ShowsActivity(p)
-            && instance!=null ? (instance,p.Definition.Id,log) : null;
-        if(next!=target) { target=next; requestedRecovery=false; session?.Cancel(); Card=null; displayedKind=null;
-            if(next!=null && Selected?.Activity is {} seed) {
-                Card=HomeActivityCard.From(seed,Selected,DateTimeOffset.UtcNow,DesktopText.Get("ThisPc"),DesktopText.Device); displayedKind=seed.Kind;
-            } }
-        Announce(next==null?null:displayedKind);
-        if(next==null || legacy==instance || session!=null || SampleActivity==null) return;
-        session=new(); _=RunActivity(next.Value,session);
+    internal void ShowActivity(bool visible) {
+        if(shownHome==visible) return;
+        shownHome=visible; UpdateActivity();
+        if(!visible) PauseHistory();
+        else if(resume==null || shown.Day!=DateTime.Today) Reload();
+        else { Notices.Refresh(); resume(); }
     }
-    private async Task RunActivity((string Instance,string Pair,string Log) key,CancellationTokenSource owner) {
-        bool failed=false,stale=false;
-        bool Display(PairInfo? row) {
-            if(owner.IsCancellationRequested || target!=key || Selected is not {} selected) return false;
-            if(row==null) { Card=null; return true; }
-            if(row.Definition.Id!=key.Pair || !row.Running || (row.CurrentLog!=key.Log && !(row.CurrentLog==null && row.Activity==null)) || !PairStateMapper.ShowsActivity(row)) {
-                Card=null; stale=true; return false;
+    private readonly System.Windows.Threading.DispatcherTimer countdown=new() {Interval=TimeSpan.FromTicks(TimeSpan.TicksPerSecond)};
+    internal bool CountdownEnabled => countdown.IsEnabled;
+    private void UpdateActivity() => UpdateActivity(DateTimeOffset.UtcNow);
+    internal void UpdateActivity(DateTimeOffset now) {
+        var visible=shownHome && !starting && HostConnectionStateMapper.IsUsable(HostConnectionStateMapper.Map(status));
+        var cards=new List<KeyValuePair<string,HomeActivityCard>>();
+        var next=new Dictionary<string,string>(); var changed=new List<string>(); bool ticking=false;
+        if(visible) foreach(var pair in displayed) {
+            string? headline=null;
+            if(pair is { Running:true, CurrentLog:not null, Activity:{} activity } && PairStateMapper.ShowsActivity(pair)) {
+                var operation=HomeActivityCard.From(activity,pair,now,DesktopText.Get("ThisPc"),DesktopText.Device,out headline);
+                cards.Add(new(SinglePair ? string.Empty : pair.Definition.Name,operation));
+                ticking |= activity is { Kind:PairActivityKind.WaitForRetry or PairActivityKind.WaitForDropbox,RetryAtUtc:{} due } && due>now;
             }
-            if(row.Activity==null) { legacy=key.Instance; Card=null; return false; }
-            requestedRecovery=false; Card=HomeActivityCard.From(row.Activity,selected with {Definition=row.Definition},DateTimeOffset.UtcNow,DesktopText.Get("ThisPc"),DesktopText.Device); displayedKind=row.Activity.Kind; Announce(displayedKind); return true;
+            headline ??= PairStateMapper.StateText(TrayStateMapper.Map(status,starting,[pair]),pair);
+            var label=HostOutcomeText.ForPair(pair.Definition.Name,headline);
+            next.Add(pair.Definition.Id,label);
+            if(headlines.GetValueOrDefault(pair.Definition.Id)!=label) changed.Add(label);
         }
-        try { var result=await SampleActivity!(key.Instance,key.Pair,Display,owner.Token); failed=!result.IsOk(); }
-        catch(Exception e) when(e is OperationCanceledException or IOException or TimeoutException or InvalidDataException or System.Text.Json.JsonException) { failed=true; }
-        finally {
-            var cancelled=owner.IsCancellationRequested; session=null; owner.Dispose();
-            if(cancelled) UpdateActivity();
-            else if(failed || stale) {
-                if(failed) Card=new(DesktopText.Get("HomeLiveUnavailable"),Coarse);
-                // Refresh once per outage; a successful host refresh can restart sampling even on an unchanged generation.
-                if(!requestedRecovery) { requestedRecovery=true; (reader as LiveHost)?.RecoverActivity(); }
-            }
-        }
+        Card=SinglePair && cards.Count!=0 ? cards[0].Value : null;
+        if(!Operations.SequenceEqual(cards)) { Operations=cards; OnPropertyChanged(nameof(Operations)); }
+        countdown.IsEnabled=ticking; headlines=next;
+        if(changed.Count!=0) {Announcement=string.Join(Environment.NewLine,changed); OnPropertyChanged(nameof(Announcement));}
     }
 }

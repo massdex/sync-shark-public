@@ -58,13 +58,19 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
     public ReleasedCommandHost(IEnumerable<PairInfo> seed):this(seed,new FakeHostState()) {}
     private ReleasedCommandHost(IEnumerable<PairInfo> seed,FakeHostState state) { this.state=state; pairs=state.Pairs; accounts=new(); foreach(var p in seed) Put(p); }
     private void Put(PairInfo p,string? displayName=null) {pairs[p.Definition.Id]=p; accounts.TryAdd(p.Definition.ConnectionId,new(p.Definition.ConnectionId,displayName,Provider:p.Definition.Provider));items.TryAdd(p.Definition.Id,[]);}
+    // The engine catalog's own read/act kind decides which successful replies make watchers reload.
+    private static readonly HashSet<string> ChangingMethods = ChangingCatalog();
+    private static HashSet<string> ChangingCatalog() {
+        using var doc=CliCatalogResource.Load(typeof(ResourceNames).Assembly,ResourceNames.Cli);
+        return CliCatalogResource.ChangingMethods(doc.RootElement);
+    }
     public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) {
         ct.ThrowIfCancellationRequested(); var refused=state.NotServing(); if(refused?.Status==ApiResult.NotRunning) return Task.FromResult(refused); Sends++;
         if(refused!=null) return Task.FromResult(refused);
         ApiResult reply;
         try { lock(state.Gate) reply=Apply(method,input); } catch(Exception e) when(e is InvalidDataException or ArgumentException or KeyNotFoundException) { reply=new(ApiResult.Invalid,Reason:e.Message); }
         if(LoseNextReply) { LoseNextReply=false; return Task.FromResult(new ApiResult(ApiResult.Unknown)); }
-        if(reply.IsOk() && method != HostMethods.For<AccountList>() && input is not (ItemList or RepairPair or FolderChildren or ItemThumbnails or SetExclusion { Preview:true } or AcceptRoots { Preview:true } or AddPair { Preview:true })) Changed?.Invoke();
+        if(reply.IsOk() && ChangingMethods.Contains(method) && input is not (RepairPair or SetExclusion { Preview:true } or AcceptRoots { Preview:true } or AddPair { Preview:true })) Changed?.Invoke();
         return HoldReplies is {} hold ? hold.ContinueWith(_=>reply,TaskScheduler.Default) : Task.FromResult(reply);
     }
     private ApiResult Apply<T>(string method,T input) {
@@ -96,6 +102,7 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         case AccountId a: accounts.Remove(a.Id); return new(ApiResult.Ok,a);
         case AccountList query when method==HostMethods.For<AccountList>(): return new(ApiResult.Ok,accounts.Values.Where(a => query.Id == null || a.Id == query.Id).ToArray());
         case Empty when method==HostMethods.For<AccountList>(): return new(ApiResult.Ok,accounts.Values.ToArray());
+        case Empty when method==HostMethods.DriveList: return new(ApiResult.Ok,accounts.Values.Select(a=>new DriveStateRow(a.Id,null,false,null,null)).ToArray());
         case Empty when method==HostMethods.AccountConnect: var id=Guid.NewGuid().ToString("N"); accounts.Add(id,new(id,Provider:global::SyncShark.Dropbox.DropboxProtocol.ProviderId)); return new(ApiResult.Ok,new AccountId(id));
         case SetExclusion b: return FolderBatch(b);
         case AddPair a: if(!accounts.ContainsKey(a.Account)) return new(ApiResult.Refused,Reason:FakeHostText.AccountNotConnected); var def=new PairDef(Guid.NewGuid().ToString("N"),a.Name,a.Local,a.Remote,global::SyncShark.Dropbox.DropboxProtocol.ProviderId,a.Account,new([],IgnoreRule.Normalize(a.Ignores ?? []),FirstSyncs:[new("",a.FirstSync switch {"pc"=>global::SyncShark.Core.Contracts.FirstRunPolicy.LocalWins,"dropbox"=>global::SyncShark.Core.Contracts.FirstRunPolicy.DropboxWins,_=>global::SyncShark.Core.Contracts.FirstRunPolicy.NewestWins},a.OneSide switch {FolderStateChange.Match=>OneSidePolicy.MatchExactly,FolderStateChange.Keep=>OneSidePolicy.KeepEverything,_=>OneSidePolicy.RespectDeletes})]),null,null); var addScope=Scope(def.Rules,a.Rows); if(a.Preview) return new(ApiResult.Ok,addScope); def=def with {Rules=addScope.Rules}; Put(new(def,true,null,0,null,HistoryReadable:true));return new(ApiResult.Ok,def);

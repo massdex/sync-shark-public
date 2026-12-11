@@ -61,7 +61,7 @@ public sealed partial class HostApi
     }
     private void BindProgress<T>(string key,Func<T,Func<object?,Task>,CancellationToken,Task<ApiResult>> handler, Func<JsonElement,ApiResult>? selectedFolder=null) where T : class {
         if (!rows.Remove(key, out var row)) throw new InvalidDataException(key);
-        var act = row.GetProperty("kind").GetString() switch { "act" => true, "watch" or "read" => false, _ => throw new InvalidDataException(key) };
+        var act = CliCatalogResource.ChangesState(row.GetProperty("kind").GetString());
         routes.Add(row.GetProperty("method").GetString()!,(key,async (body,progress,ct) => {
             // PC picker actions use an absolute parent, not an account. Decode the whole variant strictly;
             // the picker refreshes its own listing, and no host account or pair setting has changed.

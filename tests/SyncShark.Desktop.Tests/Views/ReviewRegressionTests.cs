@@ -110,7 +110,7 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
         vm.ApplyStatus(new(new(ApiResult.Ok),new("peer",1,["pair.get"],HostInfo.Ready,null,1),[p]),false); vm.ShowActivity(true);
         WithView(new HomeView {DataContext=vm}, view=> {
             Window.GetWindow(view).Width=440; view.UpdateLayout();
-            var bar=Assert.IsType<ProgressBar>(view.FindName("TransferProgress")); Assert.True(bar.IsVisible);
+            var bar=Assert.Single(XamlSmokeTests.FindVisualChildren<ProgressBar>(view)); Assert.True(bar.IsVisible);
             var peer=System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(bar);
             Assert.Equal("Transfer progress: Report.txt",peer.GetName());
             Assert.Equal(25,Assert.IsAssignableFrom<System.Windows.Automation.Provider.IRangeValueProvider>(peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.RangeValue)).Value);

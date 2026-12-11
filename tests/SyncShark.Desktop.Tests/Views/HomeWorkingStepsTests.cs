@@ -28,12 +28,16 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
             Render("save",new(K.Record,WritePath:"Notes/Plan.txt",ItemCount:7),"Saving 7 results","Item: Notes/Plan.txt");
             Render("wait",new(K.WaitForDropbox,ReadPath:"Contracts/Offer.pdf",RetryAtUtc:DateTimeOffset.UtcNow.AddMinutes(1)),"Waiting: Dropbox rate limit","Retry in","Contracts/Offer.pdf");
             Render("repair",new(K.ReadBoth,ReadPath:"Documents/Archive",ItemCount:64,DropboxPage:4,RepairFolder:"Documents"),"Repairing Documents","64 items","page 4","Item: Documents/Archive");
+            Render("all",new(K.ReadFile,ReadPath:"Notes/Plan.txt"),"Pair A","Reading Plan.txt","Pair B","Reading Archive.txt");
         } finally { resources[0]=previous; }
 
         void Render(string step,PairActivityInfo activity,params string[] details) {
             var pair=TestHost.Pair("a","Pair A",@"C:\Pair","/Pair","account") with {CurrentLog="sample",Activity=activity};
-            var home=new HomeViewModel(new ReleasedCommandHost([pair]),_ => Task.CompletedTask,_=>{},_=>{});
-            home.ApplyStatus(new(new(ApiResult.Ok),new("sample",ApiWire.Version,["pair.get"],HostInfo.Ready,null,1),[pair]),false);
+            var second=pair with {Definition=pair.Definition with {Id="b",Name="Pair B"},Activity=new(K.ReadFile,ReadPath:"Archive.txt")};
+            PairInfo[] pairs=step=="all" ? [pair,second] : [pair];
+            var home=new HomeViewModel(new ReleasedCommandHost(pairs),_ => Task.CompletedTask,_=>{},_=>{});
+            home.ApplyStatus(new(new(ApiResult.Ok),new("sample",ApiWire.Version,["pair.get"],HostInfo.Ready,null,1),pairs),false);
+            if(step=="all") home.SelectedPairId=string.Empty;
             home.ShowActivity(true);
             var view=new HomeView {DataContext=home,Width=840,Height=600,Background=(Brush)app.FindResource("Canvas"),Foreground=(Brush)app.FindResource("Ink")};
             view.Measure(new Size(view.Width,view.Height)); view.Arrange(new Rect(0,0,view.Width,view.Height)); view.UpdateLayout();

@@ -92,7 +92,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
 
         var team = viewModel.Pairs.Single(pair => pair.PairId == TestHost.TeamPairId);
         Assert.Null(team.Status.LastSuccessfulFullEnd);
-        home.Selected = team.Status;
+        home.SelectedPairId = team.PairId;
         Assert.Equal(home.LastRepair, team.LastRepairLine);
         Assert.Contains(DesktopText.Get("RunOutcomeFailed"), team.LastRepairLine);
         Assert.Equal(DesktopText.Get("NoRepairYet"),new TrayPairItem(team.Status with {LastEndedFull=null, HistoryReadable=true}, TrayState.Watching).LastRepairLine);
@@ -287,8 +287,9 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.True(quit);
     }
 
+    /// <summary>Opening a tray notice targets the pair that owns the row.</summary>
     [Fact]
-    public async Task A_tray_notice_row_opens_the_Notices_page_for_its_pair()
+    public async Task A_tray_notice_row_opens_its_own_folder_pair()
     {
         var host = TestHost.CreateHost();
         using var shell = new ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
@@ -296,21 +297,13 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         var pair = shell.Tray.Pairs.Last();
         host.Commands.Items(pair.PairId).Add((new("a/1", "FailLocalInUse", "In use.", Actions: ["retry", "ignore"]), false));
         var shown = false; shell.ShowWindowRequested += () => shown = true;
-        // The page was last left on Show ignored with a search.
-        var page = shell.Navigation.Select(n => n.ViewModel).OfType<NoticesViewModel>().Single();
-        page.Ignored = true; page.Search = "zzz"; await page.Load;
-        var reads = 0; page.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(page.Pairs)) reads++; };
+        shell.Tray.SetFeedOpen(true); shell.Tray.ToggleNotices.Execute(null);
+        var row = Assert.Single(shell.Tray.CurrentNotices.Cast<NoticeRow>(), r => r.Target.Item.Path == "a/1");
+        await row.OpenPairCommand!.ExecuteAsync(null);
 
-        await shell.Tray.PairNoticesPage!.ExecuteAsync(pair);
-
-        var notices = Assert.IsType<NoticesViewModel>(shell.CurrentViewModel);
-        await notices.Load;
         Assert.True(shown);
-        Assert.Equal(pair.PairId, notices.Pair?.Definition.Id);
-        Assert.False(notices.Ignored); Assert.Equal("", notices.Search); Assert.Equal(1, reads);
-        // The same page as the sidebar's: one row per notice, nothing chosen in the filter.
-        Assert.Contains(notices.ActivityRows, r => r.Target.Item.Path == "a/1");
-        Assert.DoesNotContain(notices.Choices.Reasons, c => c.Selected);
+        Assert.Same(shell.PairsPage, shell.CurrentViewModel);
+        Assert.Equal(pair.PairId, shell.PairsPage.Selected?.Definition.Id);
     }
 
     [Fact]
@@ -338,7 +331,8 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         var host = TestHost.CreateHost();
         var reads = new List<ItemList>();
         var paged = new FirstPageHost(host.Commands, reads, size: 1);
-        using var tray = new TrayViewModel(host, new SynchronousDispatcher(), paged, () => {}, () => {}, _ => Task.CompletedTask, () => {});
+        string? opened=null;
+        using var tray = new TrayViewModel(host, new SynchronousDispatcher(), paged, () => {}, () => {}, id => {opened=id; return Task.CompletedTask;}, () => {});
         tray.ApplyStatus(await TestHost.ReadStatusAsync(host), false, true);
         var pair = tray.Pairs.Last();
         host.Commands.Items(pair.PairId).Add((new("a/1", "FailLocalInUse", "In use.", Actions: ["retry"]), false));
@@ -351,7 +345,8 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         // The notice is past the pair's first page, so only the host's search finds it.
         tray.Search = "deep";
         Assert.Equal("deep", reads[^1].Search);
-        Assert.Equal("deep/2", Assert.Single(tray.CurrentNotices.Cast<NoticeRow>()).Target.Item.Path);
+        var row=Assert.Single(tray.CurrentNotices.Cast<NoticeRow>()); Assert.Equal("deep/2",row.Target.Item.Path);
+        await row.OpenPairCommand!.ExecuteAsync(null); Assert.Equal(pair.PairId,opened);
     }
 
     [Fact]

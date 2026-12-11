@@ -93,7 +93,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         Navigation.Insert(0, new(DesktopText.Get("HomePage"), NavGlyph.home.ToString(), home));
         Navigation.Add(new(DesktopText.Get("NoticesPage"), NavGlyph.attention.ToString(), notices));
         Navigation.Add(new(DesktopText.Get("ConnectionsPage"), NavGlyph.cloud.ToString(), connections));
-        if (themes != null) Navigation.Add(new(DesktopText.Get("SettingsPage"), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes, released)));
+        if (themes != null) Navigation.Add(new(DesktopText.Get("SettingsPage"), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes, released, connections)));
         _selectedNavigation = Navigation[0]; _currentViewModel = home; home.Refresh();
         navigate = Bind(async item => {
             var (value,pairId)=item is ValueTuple<NavigationItem,string> request ? request : ((NavigationItem)item!,null);
@@ -102,7 +102,6 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         HideWindow = Bind(async hide => { if (await PairsPage.ResolveDraft()) ((Action)hide!)(); },hide=>hide is Action);
         Tray.Account = () => SelectedAccountId.Length == 0 ? null : AccountName.Label(Accounts.Names, SelectedAccountId);
         Tray.ConnectionsPage = Command(() => { SelectView(connections); ShowWindowRequested?.Invoke(); });
-        Tray.PairNoticesPage = Command<TrayPairItem>(pair => { OpenNotices(pair.PairId); ShowWindowRequested?.Invoke(); });
         if (Settings is {} settings) Tray.SettingsPage = Command(() => { SelectView(settings); ShowWindowRequested?.Invoke(); });
         StartHostCommand = Command(async () => await StartHostInternalAsync(),
             () => !IsStarting && ShowStartButton);
@@ -391,7 +390,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
     {
         IsConnecting = false;
         PairsPage.Refresh();
-        if(CurrentViewModel is Notices.NoticesViewModel notices) notices.Refresh();
+        noticesPage.ApplyPairs(CurrentViewModel==noticesPage);
         Accounts.Refresh();
         var connection = HostConnectionStateMapper.Map(status);
         var hostUsable = HostConnectionStateMapper.IsUsable(connection);
@@ -401,7 +400,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         bool filesAvailable=hostUsable && status.Host is {} hostInfo && HostMethods.Required.All(hostInfo.Methods.Contains);
         if(filesAvailable && !Navigation.Contains(filesItem))Navigation.Insert(Navigation.IndexOf(Navigation.Single(n=>n.ViewModel==PairsPage))+1,filesItem);
         else if(!filesAvailable && Navigation.Contains(filesItem)){if(CurrentViewModel==filesPage)SelectView(homePage);Navigation.Remove(filesItem);}
-        if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting);
+        if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting, refreshHistory);
         ApplyTrayStatus(status with { Pairs = StatusPairs }, hostUsable);
         if(CurrentViewModel==Runs || Runs.CanAct && (!hostUsable || IsStarting)) _=Runs.ApplyPairsAsync(ScopedPairs,hostUsable && !IsStarting,refreshHistory);
         OnPropertyChanged(nameof(ActivityRetryVisible));
@@ -554,13 +553,16 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         { Runs.OperationCategory = null; _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true, pairId,scope); }
         if (SetProperty(ref _selectedNavigation, value, nameof(SelectedNavigation)) && value is not null)
         {
-            Runs.SetVisible(value.ViewModel==Runs);
+            if(CurrentViewModel==Runs) Runs.SetVisible(false);
             CurrentViewModel = value.ViewModel;
             OnPropertyChanged(nameof(ActivityRetryVisible));
             if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting,refreshNotices:true);
             WindowShown(windowShown);
             if (CurrentViewModel is Notices.NoticesViewModel notices) notices.Refresh();
-            if (CurrentViewModel == Runs) _=Runs.ApplyPairsAsync(ScopedPairs,_hostUsable && !IsStarting,pairId!=null || scope!=null || !Runs.Reading,pairId,scope,keepRows:pairId==null && scope==null);
+            if (CurrentViewModel == Runs) {
+                _=Runs.ApplyPairsAsync(ScopedPairs,_hostUsable && !IsStarting,pairId!=null || scope!=null || !Runs.Reading,pairId,scope,keepRows:pairId==null && scope==null);
+                Runs.SetVisible(true);
+            }
             if (CurrentViewModel == Accounts) await Accounts.LoadAccounts();
         }
         return true;

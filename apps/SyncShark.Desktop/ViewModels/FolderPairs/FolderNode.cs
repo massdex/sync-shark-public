@@ -30,7 +30,7 @@ public sealed class FolderNode : ViewModelBase
             }).ToArray(); OnPropertyChanged(nameof(Nodes));
             if(Nodes.Any(n=>n?.IsFile==false)) await page.Counterpart(side,path);
         });
-        Load.CanExecuteChanged+=(_,_)=>OnPropertyChanged(nameof(Loading));
+        Load.CanExecuteChanged+=(_,_)=>{ OnPropertyChanged(nameof(Loading)); (side==SetExclusion.Remote?page.Browser:page.PcBrowser)?.ListingChanged(); };
         Toggle=Command(async ()=>{ await page.ExplorerToggle(side,path,IsFile,Included,()=>Appeared); NotifyState(); },()=>page.CurrentTree(owner) && (side!=SetExclusion.Remote || page.CurrentAccount==pair.ConnectionId) && (!IsFile || InPair is {Length:>0}));
         Keep=Command(()=>page.PinPath(pair,InPair!,true),()=>InPair is {Length:>0}); Free=Command(()=>page.PinPath(pair,InPair!,false),()=>InPair is {Length:>0});
     }

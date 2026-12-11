@@ -13,7 +13,6 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     private readonly IHostClient host;
     private readonly FreshnessGate gate;
     private readonly bool fixture;
-    private readonly PairOption all = new("",DesktopText.Get("ActivityAllPairs"),false);
     private int? operationCategory;
     internal int? OperationCategory
     {
@@ -55,7 +54,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ErrorMessage)) OnPropertyChanged(nameof(HeaderStatus)); };
         this.host=host; gate=new(dispatcher); this.fixture=fixture;
         if(host is LiveHost live) live.FollowChanged+=NotifyFollowing;
-        SyncNowCommand=Command(async()=>{if(SelectedPair is {} p && p!=all){ActionMessage=await SyncAll.SyncAllCoordinator.Repair(commands,p.PairId,p.Name); OnPropertyChanged(nameof(ActionMessage));}},()=>CanAct && SelectedPair!=null && SelectedPair!=all);
+        SyncNowCommand=Command(async()=>{if(SelectedPair is {} p && p!=PairOption.All){ActionMessage=await SyncAll.SyncAllCoordinator.Repair(commands,p.PairId,p.Name); OnPropertyChanged(nameof(ActionMessage));}},()=>CanAct && SelectedPair!=null && SelectedPair!=PairOption.All);
         Choices = new(Changed);
         ClearFilters=Command(()=>{Choices.Clear(); search=""; show=ActivityFilter.DefaultShow; period=ActivityFilter.DefaultPeriod; selectedPair=PairOptions.FirstOrDefault(); pathScope=null;marker=null;
             foreach(var name in new[]{nameof(Search),nameof(Show),nameof(Period),nameof(SelectedPair)}) OnPropertyChanged(name);
@@ -106,7 +105,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     internal Task ApplyPairsAsync(IReadOnlyCollection<PairInfo> pairs,bool usable,bool refresh=false,string? requestedPair=null, (string Path,bool Folder)? scope=null,bool keepRows=false)
     {
         if (!usable) OperationCategory=null;
-        var options=usable ? pairs.Select(p=>new PairOption(p.Definition.Id,p.Definition.Name,fixture)).Prepend(all).ToArray() : [];
+        var options=usable ? pairs.Select(p=>new PairOption(p.Definition.Id,p.Definition.Name,fixture)).Prepend(PairOption.All).ToArray() : [];
         bool changed=CanAct!=usable || usable && readEnd!=Bounds.Until || !facts.Select(p=>(p.Definition.Id,p.CurrentLog)).SequenceEqual(pairs.Select(p=>(p.Definition.Id,p.CurrentLog)));
         facts=pairs;CanAct=usable;OnPropertyChanged(nameof(CanAct));OnPropertyChanged(nameof(Unavailable));
         if(!PairOptions.SequenceEqual(options)){PairOptions=options;OnPropertyChanged(nameof(PairOptions));}
@@ -126,7 +125,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     {
         StopHistory();var generation=gate.Generation;using var scope=new CancellationTokenSource();pending=scope;
         var span=marker;var (start,end)=Bounds;readEnd=end;var cursor=before?.Line;
-        var pairs=PairOptions.Where(p=>p!=all && (span!=null?p.PairId==span.Line.Pair:selectedPair==all || p==selectedPair)).ToArray();
+        var pairs=PairOptions.Where(p=>p!=PairOption.All && (span!=null?p.PairId==span.Line.Pair:selectedPair==PairOption.All || p==selectedPair)).ToArray();
         var current=span==null && cursor==null && lastDay==null ? facts.FirstOrDefault(p=>p.CurrentLog!=null && pairs.Any(q=>q.PairId==p.Definition.Id))?.CurrentLog : null;
         DateTime? previous=null;
         void Earlier(DateTime? day){if(day.HasValue && (previous==null || day>previous)) previous=day;}
