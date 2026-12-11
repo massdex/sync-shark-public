@@ -28,7 +28,7 @@
     <Compile Include="../SyncShark.Cli/Shared/Api/ApiResult.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/Api/ApiWire.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/Api/IFileSelection.cs" LinkBase="Shared" />
-    <Compile Include="../SyncShark.Cli/Shared/Api/IFileSelectionT.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/IFileSelection.Generic.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/Api/ListingPages.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/Api/Empty.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/Api/AccountList.cs" LinkBase="Shared" />
