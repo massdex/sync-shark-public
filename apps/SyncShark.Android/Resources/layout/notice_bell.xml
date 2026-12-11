@@ -1,0 +1,4 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="wrap_content" android:minWidth="@dimen/touch_target" android:layout_height="@dimen/touch_target" android:clickable="true" android:focusable="true" android:background="?attr/selectableItemBackgroundBorderless" android:contentDescription="@string/notices">
+  <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_gravity="center" android:src="@drawable/ic_notice" android:tint="?attr/colorOnSurface" android:importantForAccessibility="no" />
+  <TextView android:id="@+id/notice_count" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|end" android:background="@drawable/count_badge" android:textAppearance="@style/TextAppearance.Material3.LabelSmall" android:textColor="?attr/colorOnError" android:gravity="center" android:importantForAccessibility="no" android:visibility="gone" />
+</FrameLayout>
