@@ -52,8 +52,13 @@ internal sealed partial class HomePage
         detail.SetPadding(0,Px(Resource.Dimension.home_detail_gap),0,0);return row;
     }
     // Reserve one third of the available window height for the history preview, with at least one row.
-    private const int PreviewShare=3;
-    private int PreviewCapacity=>Math.Max(1,(ui.Page.RootView.Height>0?ui.Page.RootView.Height:ui.Resources.DisplayMetrics.HeightPixels)/PreviewShare/Px(Resource.Dimension.touch_target));
+    private int PreviewCapacity {
+        get {
+            int height=ui.Page.RootView.Height;
+            if(height==0)height=ui.Resources.DisplayMetrics.HeightPixels;
+            return Math.Max(ui.Resources.GetInteger(Resource.Integer.home_preview_min_rows),height/ui.Resources.GetInteger(Resource.Integer.home_preview_height_divisor)/Px(Resource.Dimension.touch_target));
+        }
+    }
     private void BuildRecent()
     {
         var body=Card(T(ClientKey.RecentActivityHeading),Resource.Id.home_open_recent,Resource.Drawable.ic_chevron,out var open);

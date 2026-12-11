@@ -415,7 +415,7 @@ jobs:
                 status=0
                 adb -e shell am instrument -w -r -e profile "$profile" "$TEST_PACKAGE/runner.ReleaseVisual" | tee "$result" || status=$?
                 # Pull before checking the verdict so an interrupted tour still leaves diagnostic PNGs.
-                adb -e pull "/sdcard/Android/data/$TEST_PACKAGE/files/release-visual/$profile" "$root/" || true
+                adb -e pull "/sdcard/Android/media/$TEST_PACKAGE/release-visual/$profile" "$root/" || true
                 test "$status" -eq 0
                 tail -n 1 "$result" | grep -Fx 'INSTRUMENTATION_CODE: -1'
                 expected='activity'

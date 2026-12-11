@@ -31,10 +31,12 @@ public static class GlyphPaths
     public static string External => Named["external"];
 
     /// <summary>The Desktop command glyph for a completed Home change category.</summary>
-    public static string ForChange(int category) => Named[category switch {
-        Cli.Shared.RunHistory.Upload => "FilterUpload", Cli.Shared.RunHistory.Download => "download",
-        Cli.Shared.RunHistory.Deletion => "delete", Cli.Shared.RunHistory.Move => "FilterMove",
-        _ => throw new ArgumentOutOfRangeException(nameof(category)) }];
+    public static string ForChange(int category) => category switch {
+        Cli.Shared.RunHistory.Upload => Named[nameof(ClientKey.FilterUpload)], Cli.Shared.RunHistory.Download => Download,
+        Cli.Shared.RunHistory.Deletion => Discard, Cli.Shared.RunHistory.Move => Named[nameof(ClientKey.FilterMove)],
+        _ => throw new ArgumentOutOfRangeException(nameof(category)) };
+
+    private static string Download => Named["download"];
 
     internal static IReadOnlyDictionary<string, string> Named => Catalog.Named;
 

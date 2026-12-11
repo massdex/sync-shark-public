@@ -13,7 +13,8 @@
   <string name="pair_edit_action">Edit</string>
   <string name="pair_overview">Pair overview</string>
   <string name="home_last_sync">Last sync</string>
-  <integer name="home_notice_preview">3</integer>
+  <integer name="home_preview_height_divisor">3</integer>
+  <integer name="home_preview_min_rows">1</integer>
   <style name="HomeRowLabel" parent="TextAppearance.Material3.BodyMedium"/>
   <style name="HomeRowDetail" parent="TextAppearance.Material3.BodySmall"><item name="android:textColor">?attr/colorOnSurfaceVariant</item></style>
 </resources>

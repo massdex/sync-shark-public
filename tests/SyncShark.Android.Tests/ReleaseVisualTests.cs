@@ -65,7 +65,7 @@ public sealed class ReleaseVisualTests : Instrumentation
     {
         internal const string Leaf = "notes.txt";
         private Activity page = main;
-        private readonly string output = Path.Combine(main.GetExternalFilesDir(null)!.AbsolutePath, "release-visual", profile);
+        private readonly string output = Path.Combine(main.GetExternalMediaDirs()![0]!.AbsolutePath, "release-visual", profile);
         private static IEnumerable<View> Views => WindowInspector.GlobalWindowViews.Reverse().Where(v => v.IsShown)
             .SelectMany(ShellNavigationTests.Tree).Where(v => v.IsShown);
         private static View? Text(string label) => Views.OfType<TextView>().FirstOrDefault(v => v.Text == label);
@@ -133,8 +133,9 @@ public sealed class ReleaseVisualTests : Instrumentation
         }
         private async Task Pairs()
         {
-            await Tap(() => Id(Resource.Id.tab_pairs), "Pairs tab");
-            await Capture("pairs", () => Id(Resource.Id.pair_menu) != null && Text("samples") != null);
+            runner.RunOnMainSync(() => Check.Require(main.Navigation.FindViewById(Resource.Id.tab_pairs)!.PerformClick(), "Pairs tab"));
+            await Capture("pairs", () => main.Navigation.SelectedItemId == Resource.Id.tab_pairs &&
+                main.Page.FindViewById(Resource.Id.pair_menu)?.IsShown == true && Text("samples") != null);
             await Tap(() => Named(string.Format(main.GetString(Resource.String.pair_action), "pair", main.GetString(Resource.String.row_options))), "pair options");
             var edit = main.GetString(Resource.String.pair_edit_action);
             await Capture("pair-overflow", () => Text(edit) != null);
