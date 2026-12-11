@@ -396,6 +396,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         } finally { main.Hide(); main.DataContext = null; main.Close(); }
     });
 
+    /// <summary>An open picker keeps its choices stable while the card and commands use the latest pair facts.</summary>
     [Fact]
     public void Open_home_picker_keeps_its_items_but_commands_and_card_follow_fresh_rows() => wpf.Run(_=>{
         var a=TestHost.Pair("a","Pair A",@"C:\A","/A","account") with {CurrentLog="first",Activity=new(global::SyncShark.Core.Contracts.PairActivityKind.ReadFile,ReadPath:"First.txt")};
@@ -422,6 +423,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         } finally { home.ShowActivity(false); win.Close(); }
     });
 
+    /// <summary>A dispatcher tick must repaint the remaining wait without asking the host for status.</summary>
     [Fact]
     public async Task Visible_wait_repaints_on_a_dispatcher_tick_without_another_status_read() {
         Task observation=Task.CompletedTask;
@@ -446,6 +448,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         }
     }
 
+    /// <summary>Refreshing other picker choices must not restart the pending notice read for the selected pair.</summary>
     [Fact]
     public async Task Notices_picker_updates_other_choices_without_cancelling_the_selected_read() {
         Task run=Task.CompletedTask; wpf.Run(_=>run=Exercise()); await run;

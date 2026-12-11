@@ -21,7 +21,7 @@ public sealed partial class HomeViewModel
         if(old?.Mark!=value?.Mark) OnPropertyChanged(nameof(State));
     } }
     internal void ShowActivity(bool shown) { shownHome=shown; UpdateActivity(); }
-    private readonly System.Windows.Threading.DispatcherTimer countdown=new() {Interval=TimeSpan.FromSeconds(1)};
+    private readonly System.Windows.Threading.DispatcherTimer countdown=new() {Interval=TimeSpan.FromTicks(TimeSpan.TicksPerSecond)};
     internal bool CountdownEnabled => countdown.IsEnabled;
     private void UpdateActivity() => UpdateActivity(DateTimeOffset.UtcNow);
     internal void UpdateActivity(DateTimeOffset now) {

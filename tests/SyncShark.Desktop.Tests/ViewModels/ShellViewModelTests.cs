@@ -12,6 +12,7 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 /// <summary>The shell: first read, navigation, reachability, start and the startup banner.</summary>
 public sealed class ShellViewModelTests
 {
+    /// <summary>Notifications received during a status read must coalesce without losing the final idle state.</summary>
     [Fact]
     public async Task Status_burst_during_a_read_needs_only_one_followup_to_show_idle() {
         var a=TestHost.Pair("a","Pair A",@"C:\A","/A","account") with {CurrentLog="log",Activity=new(global::SyncShark.Core.Contracts.PairActivityKind.Compare)};

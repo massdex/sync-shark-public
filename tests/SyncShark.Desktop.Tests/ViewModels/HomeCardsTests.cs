@@ -99,6 +99,7 @@ public sealed class HomeCardsTests
         Refresh(null); Assert.Null(home.Card);
     }
 
+    /// <summary>The notice preview must not issue requests for the previously selected pair.</summary>
     [Fact]
     public async Task Picking_a_new_pair_reads_that_pairs_notice_preview() {
         var a=TestSupport.TestHost.Pair("a","Pair A",@"C:\A","/A","account"); var b=a with {Definition=a.Definition with {Id="b",Name="Pair B"}};

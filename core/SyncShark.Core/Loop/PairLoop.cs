@@ -287,8 +287,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         if (needs.Length != 0)
         {
             steps.RemoveAll(s => s.Op is Op.NeedHash or Op.NeedDeletion);
-            var ready = await actor.PrepareAsync(needs, ct);
-            foreach (var p in ready) { using var planning=activity.At(PairActivityKind.Compare,p.Row.Path); steps.Add(Decider.For(inputs[p.Row.Key] with {LocalHash = p.LocalHash, Deletion = p.Deletion})); }
+            foreach (var p in await actor.PrepareAsync(needs, ct)) { using var planning=activity.At(PairActivityKind.Compare,p.Row.Path); steps.Add(Decider.For(inputs[p.Row.Key] with {LocalHash = p.LocalHash, Deletion = p.Deletion})); }
         }
         for (int i = 0; i < steps.Count; i++)
             if (steps[i].Note == null && notes.TryGetValue(steps[i].Row.Key, out var note)) steps[i] = steps[i] with {Note = note};

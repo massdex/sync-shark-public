@@ -10,6 +10,7 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs;
 
 public sealed class FolderChangeTests
 {
+    /// <summary>Only a definition change should invalidate the cached folder rules and listings.</summary>
     [Fact]
     public async Task Activity_updates_the_card_without_reloading_folder_rules_or_listings() {
         var a=TestHost.Pair("a","Pair A",@"C:\A","/A","account");
