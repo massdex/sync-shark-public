@@ -184,12 +184,18 @@ internal static class PairLoopChecks
                 "Repair retry cleared disk-full at entry or after an incomplete scan");
         } finally { stop.Cancel(); try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
     }
+    internal static async Task<(PairDef Pair, FakeDropbox Cloud)> BoundPair(Convergence.PcUser pc)
+    {
+        var root = Directory.CreateDirectory(pc.At("pair")).FullName;
+        var cloud = new FakeDropbox(TimeProvider.System);
+        return (await RepairChecks.Bound(root, cloud), cloud);
+    }
+
     internal static async Task BindingMatrix()
     {
         using var pc = new Convergence.PcUser();
-        var root = Directory.CreateDirectory(pc.At("pair")).FullName;
-        var cloud = new FakeDropbox(TimeProvider.System);
-        var pair = await RepairChecks.Bound(root, cloud);
+        var (pair, cloud) = await BoundPair(pc);
+        var root = pair.LocalRoot;
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), default);
         await db.Pairs.AddAsync(pair, default);
         var log = new RepairChecks.Log();

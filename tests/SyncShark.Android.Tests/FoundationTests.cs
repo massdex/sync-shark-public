@@ -9,12 +9,12 @@ namespace SyncShark.Android.Tests;
 /// <summary>Checks the visible neighbour before finger-up and the identity of a rebound list row.</summary>
 internal static class FoundationTests
 {
-    internal static void Neighbours(View frame)
+    internal static bool Neighbours(View frame)
     {
-        var pager = (NavigationPager)((ViewGroup)frame).GetChildAt(0)!;
-        var visible = Enumerable.Range(0,pager.ChildCount).Select(i => (ViewGroup)pager.GetChildAt(i)!)
+        if (frame is not ViewGroup group || group.GetChildAt(0) is not NavigationPager pager) return false;
+        var visible = Enumerable.Range(0,pager.ChildCount).Select(pager.GetChildAt).OfType<ViewGroup>()
             .Where(page => page.ChildCount > 0 && page.GetChildAt(0)!.GetGlobalVisibleRect(new Rect())).ToArray();
-        Check.Require(visible.Length == 2 && pager.ScrollX > 0 && pager.ScrollX < pager.Width, nameof(Neighbours));
+        return visible.Length == 2 && pager.ScrollX > 0 && pager.ScrollX < pager.Width;
     }
 
     internal static void Rows(Main main)
