@@ -1,0 +1,586 @@
+{
+  "operations": [
+    {"key":"DriveList","method":"drive.list","kind":"read","cli":["DrivesList"]},
+    {"key":"DriveSet","method":"drive.set","kind":"act","cli":["DrivesEnable","DrivesDisable"]},
+    {"key":"FailedSaves","method":"notice.failedSaves","kind":"read","cli":["FailedSaveNotices"]},
+    {"key":"ItemMove","method":"item.move","kind":"act","cli":["FilesMove"]},
+    {"key":"ItemDelete","method":"item.delete","kind":"act","cli":["FilesDelete"]},
+    {"key":"ItemLink","method":"item.link","kind":"act","cli":["FilesLink"]},
+    {"key":"ItemDownload","method":"item.download","kind":"act","cli":["FilesDownload"]},
+    {"key":"ItemUpload","method":"item.upload","kind":"act","cli":["FilesUpload"]},
+    {"key":"ItemRestore","method":"item.restore","kind":"act","cli":["FilesRestore"]},
+    {"key":"ItemRevisions","method":"item.revisions","kind":"read","cli":[]},
+    {"key":"ItemPreview","method":"item.preview","kind":"read","cli":[]},
+    {"key":"HostWatch","method":"host.watch","kind":"watch","cli":[]},
+    {"key":"ItemStat","method":"item.stat","kind":"read","cli":[]},
+    {"key":"ItemSearch","method":"item.search","kind":"read","cli":[]},
+    {"key":"ItemThumbnails","method":"item.thumbnails","kind":"read","cli":[]},
+    {"key":"FolderChanges","method":"folder.changes","kind":"read","cli":[]},
+    {"key":"CreateFolder","method":"folder.create","kind":"act","cli":["FoldersCreate"]},
+    {"key":"FolderChildren","method":"folder.children","kind":"read","cli":[]},
+    {"key":"RunList","method":"run.list","kind":"read","cli":[]},
+    {"key":"RunLines","method":"run.lines","kind":"read","cli":[]},
+    {"key":"AccountList","method":"account.list","kind":"read","cli":[]},
+    {"key": "AccountConnect", "method": "account.connect", "kind": "act", "cli": ["AccountsConnect"]},
+    {"key": "AccountDisconnect", "method": "account.disconnect", "kind": "act", "cli": ["AccountsDisconnect"]},
+    {"key": "PairAdd", "method": "pair.add", "kind": "act", "cli": ["PairsAdd"]},
+    {"key": "PairRemove", "method": "pair.remove", "kind": "act", "cli": ["PairsRemove"]},
+    {"key": "PairList", "method": "pair.list", "kind": "read", "cli": ["PairsList"]},
+    {"key": "ItemList", "method": "item.list", "kind": "read", "cli": ["Notices", "IgnoredNotices", "OnlineOnlyList"]},
+    {"key": "PairRepair", "method": "pair.repair", "kind": "act", "cli": ["Repair"]},
+    {"key": "HostGet", "method": "host.get", "kind": "read", "cli": ["Status"]},
+    {"key": "HostStop", "method": "host.stop", "kind": "act", "cli": ["HostStop"]},
+    {"key": "PairGet", "method": "pair.get", "kind": "read", "cli": ["PairsExclusions", "IgnoresList"]},
+    {"key": "PairSetPaused", "method": "pair.setPaused", "kind": "act", "cli": ["Pause", "Resume"]},
+    {"key": "PairUpdate", "method": "pair.update", "kind": "act", "cli": ["IgnoresSet", "PairsNewFiles", "PairsExplorerIcon", "PairsRename", "PairsFixNames"]},
+    {"key": "PairSetExclusion", "method": "pair.setExclusion", "kind": "act", "cli": ["PairsInclude", "PairsExclude", "NoticesExclude", "NoticesKeepDropboxAll"]},
+    {"key": "PairAcceptRoots", "method": "pair.acceptRoots", "kind": "act", "cli": ["PairsRoot", "PairsAccount"]},
+    {"key": "ItemRetry", "method": "item.retry", "kind": "act", "cli": ["Retry", "RetryAll"]},
+    {"key": "ItemSetIgnored", "method": "item.setIgnored", "kind": "act", "cli": ["Ignore", "RestoreNotice", "IgnoreAll", "RestoreAll"]},
+    {"key": "ItemPin", "method": "item.pin", "kind": "act", "cli": ["MakeOnlineOnly", "KeepOnThisPc"]},
+    {"key": "ItemDeleteRefusedVersion", "method": "item.deleteRefusedVersion", "kind": "act", "cli": ["DeleteNotice"]},
+    {"key": "ItemRename", "method": "item.rename", "kind": "act", "cli": ["NoticesRename", "NoticesRenameAll"]},
+    {"key": "HostSetSettings", "method": "host.setSettings", "kind": "act", "cli": ["SettingsFixNames"]}
+  ],
+  "commands": [
+    {
+      "command": "pairs list",
+      "usage": "pairs list",
+      "effect": "List the configured pairs.",
+      "key": "PairsList",
+      "options": []
+    },
+    {
+      "command": "pairs add",
+      "usage": "pairs add --name <name> --local <folder> --path <folder> --account <id> [--first-sync newest|pc|dropbox] [--one-side keep|respect|match]",
+      "effect": "Add a pair and choose how its first sync treats differing files and items on one side only.",
+      "key": "PairsAdd",
+      "options": [
+        "Account",
+        "FirstSync",
+        "Local",
+        "Name",
+        "OneSide",
+        "Path"
+      ]
+    },
+    {
+      "command": "pairs remove",
+      "usage": "pairs remove --pair <id> [--choice cancel|download|now]",
+      "effect": "Remove the pair without changing Dropbox. With online-only files, omit --choice to see the choices, cancel to keep the pair, download to keep local copies, or now to remove without downloading.",
+      "key": "PairsRemove",
+      "options": [
+        "Pair",
+        "Choice"
+      ]
+    },
+    {
+      "command": "pairs rename",
+      "usage": "pairs rename --pair <id> --name <name>",
+      "effect": "Rename a pair without starting a sync.",
+      "key": "PairsRename",
+      "options": ["Pair", "Name"]
+    },
+    {
+      "command": "pairs explorer-icon",
+      "usage": "pairs explorer-icon --pair <id> --choice sync-shark|dropbox",
+      "effect": "Choose the Explorer icon for this pair.",
+      "key": "PairsExplorerIcon",
+      "options": ["Pair", "Choice"]
+    },
+    {
+      "command": "pairs new-files",
+      "usage": "pairs new-files --pair <id> --choice online-only|download",
+      "effect": "Choose how new Dropbox files arrive in this pair.",
+      "key": "PairsNewFiles",
+      "options": [
+        "Pair",
+        "Choice"
+      ]
+    },
+    {
+      "command": "pairs fix-names",
+      "usage": "pairs fix-names --pair <id> --choice app|on|off",
+      "effect": "Choose whether this pair renames in Dropbox by itself the names Windows cannot use; app follows the app-wide choice.",
+      "key": "PairsFixNames",
+      "options": ["Pair", "Choice"]
+    },
+    {
+      "command": "settings fix-names",
+      "usage": "settings fix-names --choice on|off",
+      "effect": "Set the app-wide choice to rename in Dropbox by itself the names Windows cannot use.",
+      "key": "SettingsFixNames",
+      "options": ["Choice"]
+    },
+    {
+      "command": "make online-only",
+      "usage": "make online-only --pair <id> --rel <path>",
+      "effect": "Mark a file or folder as online-only. Check progress with online-only list.",
+      "key": "MakeOnlineOnly",
+      "options": [
+        "Pair",
+        "Rel"
+      ]
+    },
+    {
+      "command": "keep on this pc",
+      "usage": "keep on this pc --pair <id> --rel <path>",
+      "effect": "Mark a file or folder to keep on this PC. Check progress with online-only list.",
+      "key": "KeepOnThisPc",
+      "options": [
+        "Pair",
+        "Rel"
+      ]
+    },
+    {
+      "command": "online-only list",
+      "usage": "online-only list [--pair <id>]",
+      "effect": "Show online-only files and folder pin states without starting the host.",
+      "key": "OnlineOnlyList",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "pairs exclude",
+      "usage": "pairs exclude --pair <id> --rel <path> [--keep both|pc|dropbox]",
+      "effect": "Stop syncing the folder; with pc or dropbox, recoverably remove the other side's copy.",
+      "key": "PairsExclude",
+      "options": [
+        "Pair",
+        "Rel",
+        "Keep"
+      ]
+    },
+    {
+      "command": "pairs include",
+      "usage": "pairs include --pair <id> --rel <path> [--differs newest|pc|dropbox] [--one-side keep|respect|match]",
+      "effect": "Sync the folder again: a one-side folder copies its kept side; a Not synced folder uses the chosen first-sync rules.",
+      "key": "PairsInclude",
+      "options": [
+        "Pair",
+        "Rel",
+        "Differs",
+        "OneSide"
+      ]
+    },
+    {
+      "command": "pairs exclusions",
+      "usage": "pairs exclusions --pair <id>",
+      "effect": "List the configured exclusions.",
+      "key": "PairsExclusions",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "ignores list",
+      "usage": "ignores list --pair <id>",
+      "effect": "List the ignore rules.",
+      "key": "IgnoresList",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "ignores set",
+      "usage": "ignores set --pair <id> --rules <rules>",
+      "effect": "Replace this pair’s ignore rules.",
+      "key": "IgnoresSet",
+      "options": [
+        "Pair",
+        "Rules"
+      ]
+    },
+    {
+      "command": "host start",
+      "usage": "host start",
+      "effect": "Start the background host or attach to the one already running.",
+      "key": "HostStart",
+      "options": []
+    },
+    {
+      "command": "host stop",
+      "usage": "host stop",
+      "effect": "Stop the background host.",
+      "key": "HostStop",
+      "options": []
+    },
+    {
+      "command": "status",
+      "usage": "status [--pair <id>]",
+      "effect": "Read current status without starting the host.",
+      "key": "Status",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "pause",
+      "usage": "pause [--pair <id>] [--for half-hour|tomorrow]",
+      "effect": "Pause one or all current pairs across restarts and upgrades; with --for, resume by itself after half an hour or at the start of tomorrow.",
+      "key": "Pause",
+      "options": [
+        "Pair",
+        "For"
+      ]
+    },
+    {
+      "command": "resume",
+      "usage": "resume [--pair <id>]",
+      "effect": "Resume one pair or every paused pair.",
+      "key": "Resume",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "repair",
+      "usage": "repair --pair <id> [--show-files]",
+      "effect": "Compare both sides against the saved records, optionally showing individual file operations as they happen.",
+      "key": "Repair",
+      "options": [
+        "Pair",
+        "ShowFiles"
+      ]
+    },
+    {
+      "command": "notices",
+      "usage": "notices --pair <id>",
+      "effect": "List current notices for a pair.",
+      "key": "Notices",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "notices ignored",
+      "usage": "notices ignored --pair <id>",
+      "effect": "List hidden item notices for a pair.",
+      "key": "IgnoredNotices",
+      "options": [
+        "Pair"
+      ]
+    },
+    {
+      "command": "notices exclude",
+      "usage": "notices exclude --pair <id> --rel <path> [--keep both|dropbox]",
+      "effect": "Stop syncing the item of this notice, while it still holds the notice; with dropbox, recoverably remove the PC copy.",
+      "key": "NoticesExclude",
+      "options": [
+        "Pair",
+        "Rel",
+        "Keep"
+      ]
+    },
+    {
+      "command": "notices restore",
+      "usage": "notices restore --pair <id> --rel <path>",
+      "effect": "Show a hidden notice again.",
+      "key": "RestoreNotice",
+      "options": [
+        "Pair",
+        "Rel"
+      ]
+    },
+    {
+      "command": "notices delete",
+      "usage": "notices delete --pair <id> --rel <path> --version <version>",
+      "effect": "Permanently delete only the PC file named by this recycle refusal.",
+      "key": "DeleteNotice",
+      "options": [
+        "Pair",
+        "Rel",
+        "Version"
+      ]
+    },
+    {
+      "command": "notices rename",
+      "usage": "notices rename --pair <id> --rel <path> [--name <new name>] [--character <character>] [--swap <replacement>]",
+      "effect": "Rename the item in Dropbox so Windows can use its name, with the suggested name unless --name gives one; --swap replaces the refused characters, or only --character, with your own text. Says why when it cannot.",
+      "key": "NoticesRename",
+      "options": ["Pair", "Rel", "Name", "Character", "Swap"]
+    },
+    {
+      "command": "notices rename-all",
+      "usage": "notices rename-all --pair <id> [--character <character>] [--search <text>] [--swap <replacement>] [--confirm]",
+      "effect": "Preview renaming in Dropbox every notice of a name Windows cannot use, or those of one character, matching the search; --swap replaces with your own text. With --confirm, rename them as previewed.",
+      "key": "NoticesRenameAll",
+      "options": ["Pair", "Character", "Search", "Swap", "Confirm"]
+    },
+    {
+      "command": "notices restore-all",
+      "usage": "notices restore-all --pair <id> [--search <text>] [--confirm]",
+      "effect": "Preview showing again every hidden notice matching the search. With --confirm, show them again.",
+      "key": "RestoreAll",
+      "options": ["Pair", "Search", "Confirm"]
+    },
+    {
+      "command": "notices keep-dropbox-all",
+      "usage": "notices keep-dropbox-all --pair <id> [--character <character>] [--search <text>] [--confirm]",
+      "effect": "Preview keeping only in Dropbox every notice of a name Windows cannot use, or those of one character, matching the search. With --confirm, keep them only in Dropbox and recoverably remove their PC copies.",
+      "key": "NoticesKeepDropboxAll",
+      "options": ["Pair", "Character", "Search", "Confirm"]
+    },
+    {
+      "command": "logs",
+      "usage": "logs --pair <id> --run <id> [--show-files]",
+      "effect": "Read run logs, optionally including individual file operations.",
+      "key": "Logs",
+      "options": [
+        "Pair",
+        "Run",
+        "ShowFiles"
+      ]
+    },
+    {
+      "command": "accounts connect",
+      "usage": "accounts connect",
+      "effect": "Connect a Dropbox account through browser sign-in.",
+      "key": "AccountsConnect",
+      "options": []
+    },
+    {
+      "command": "accounts disconnect",
+      "usage": "accounts disconnect --account <id>",
+      "effect": "Disconnect the account and pause affected pairs without deleting files.",
+      "key": "AccountsDisconnect",
+      "options": [
+        "Account"
+      ]
+    },
+    {
+      "command": "pairs account",
+      "usage": "pairs account --pair <id> --account <id> --path <folder> [--local <folder>] [--differs newest|pc|dropbox] [--one-side keep|respect|match]",
+      "effect": "Change the pair endpoints and start a new first sync with these choices; the move starts with no folder states.",
+      "key": "PairsAccount",
+      "options": [
+        "Local",
+        "Pair",
+        "Account",
+        "Path",
+        "Differs",
+        "OneSide"
+      ]
+    },
+    {
+      "command": "pairs root",
+      "usage": "pairs root --pair <id> --choice keep|first-sync [--differs newest|pc|dropbox] [--one-side keep|respect|match]",
+      "effect": "Accept the observed roots and choose how to resume.",
+      "key": "PairsRoot",
+      "options": [
+        "Pair",
+        "Choice",
+        "Differs",
+        "OneSide"
+      ]
+    },
+    {
+      "command": "retry",
+      "usage": "retry --pair <id> --rel <path>",
+      "effect": "Retry the path.",
+      "key": "Retry",
+      "options": [
+        "Pair",
+        "Rel"
+      ]
+    },
+    {
+      "command": "ignore",
+      "usage": "ignore --pair <id> --rel <path>",
+      "effect": "Hide the notice for the path.",
+      "key": "Ignore",
+      "options": [
+        "Pair",
+        "Rel"
+      ]
+    },
+    {
+      "command": "retry-all",
+      "usage": "retry-all --pair <id> [--search <text>] [--confirm]",
+      "effect": "Preview retrying every notice that offers Retry, matching the search. With --confirm, retry them.",
+      "key": "RetryAll",
+      "options": ["Pair", "Search", "Confirm"]
+    },
+    {
+      "command": "ignore-all",
+      "usage": "ignore-all --pair <id> [--search <text>] [--confirm]",
+      "effect": "Preview hiding every notice that offers Ignore, matching the search. With --confirm, hide them.",
+      "key": "IgnoreAll",
+      "options": ["Pair", "Search", "Confirm"]
+    },
+    {"command":"folders create","usage":"folders create --account <id> --path <parent> --name <name>","effect":"Create one Dropbox folder under the parent (/ for the account root); an existing name is not renamed or replaced.","key":"FoldersCreate","options":["Account","Path","Name"]},
+    {"command":"drives install","usage":"drives install","key":"DrivesInstall","effect":"Install the supported WinFsp runtime on this PC.","options":[]},
+    {"command":"drives list","usage":"drives list","key":"DrivesList","effect":"List account drive preferences, mount state and driver readiness.","options":[]},
+    {"command":"drives enable","usage":"drives enable --account <id> --letter <letter> --title <title>","key":"DrivesEnable","effect":"Enable the account drive at the selected letter.","options":["Account","Letter","Title"]},
+    {"command":"drives disable","usage":"drives disable --account <id> --confirm","key":"DrivesDisable","effect":"Disable the account drive.","options":["Account","Confirm"]},
+    {"command":"notices failed-saves","usage":"notices failed-saves","key":"FailedSaveNotices","effect":"List retained failed drive saves and their local paths.","options":[]},
+    {"command":"files move","usage":"files move --account <id> --path <source> --id <item-id> --parent <folder> --parent-id <id> --name <leaf> [--copy]","effect":"Move or copy without overwriting.","key":"FilesMove","options":["Account","Path","ItemId","ParentPath","ParentId","Name","CopyFile"]},
+    {"command":"files delete","usage":"files delete --account <id> --path <path> --id <item-id> [--version <rev>] --confirm","effect":"Recoverably delete the selected Dropbox item.","key":"FilesDelete","options":["Account","Path","ItemId","Version","Confirm"]},
+    {"command":"files link","usage":"files link --account <id> --path <path>","effect":"Get or create the default shared link for the path.","key":"FilesLink","options":["Account","Path"]},
+    {"command":"files download","usage":"files download --account <id> --path <path> --local <directory> [--version <rev>]","effect":"Download a verified file, revision or folder ZIP without overwriting.","key":"FilesDownload","options":["Account","Path","Local","Version"]},
+    {"command":"files upload","usage":"files upload --account <id> --local <source> --path <destination> [--version <rev>]","effect":"Upload a file or folder; replacing a file requires its captured revision.","key":"FilesUpload","options":["Account","Local","Path","Version"]},
+    {"command":"files restore","usage":"files restore --account <id> --path <path> [--version <rev>] --confirm","effect":"Restore the newest retained deleted file or the selected revision.","key":"FilesRestore","options":["Account","Path","Version","Confirm"]}
+  ],
+  "options": [
+    {"key":"Letter","flag":"--letter","takesValue":true,"values":[]},
+    {"key":"Title","flag":"--title","takesValue":true,"values":[]},
+    {"key":"ItemId","flag":"--id","takesValue":true,"values":[]},
+    {"key":"ParentId","flag":"--parent-id","takesValue":true,"values":[]},
+    {"key":"ParentPath","flag":"--parent","takesValue":true,"values":[]},
+    {"key":"CopyFile","flag":"--copy","takesValue":false,"values":[]},
+    {
+      "key": "Account",
+      "flag": "--account",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Choice",
+      "flag": "--choice",
+      "takesValue": true,
+      "values": [
+        "keep",
+        "first-sync",
+        "cancel",
+        "download",
+        "now",
+        "online-only",
+        "sync-shark",
+        "dropbox",
+        "app",
+        "on",
+        "off"
+      ]
+    },
+    {
+      "key": "FirstSync",
+      "flag": "--first-sync",
+      "takesValue": true,
+      "values": [
+        "newest",
+        "pc",
+        "dropbox"
+      ]
+    },
+    {
+      "key": "Local",
+      "flag": "--local",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Name",
+      "flag": "--name",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Pair",
+      "flag": "--pair",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Path",
+      "flag": "--path",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Rel",
+      "flag": "--rel",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Rules",
+      "flag": "--rules",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Run",
+      "flag": "--run",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "ShowFiles",
+      "flag": "--show-files",
+      "takesValue": false,
+      "values": []
+    },
+    {
+      "key": "Keep",
+      "flag": "--keep",
+      "takesValue": true,
+      "values": [
+        "both",
+        "pc",
+        "dropbox"
+      ]
+    },
+    {
+      "key": "Differs",
+      "flag": "--differs",
+      "takesValue": true,
+      "values": [
+        "newest",
+        "pc",
+        "dropbox"
+      ]
+    },
+    {
+      "key": "OneSide",
+      "flag": "--one-side",
+      "takesValue": true,
+      "values": [
+        "keep",
+        "respect",
+        "match"
+      ]
+    },
+    {
+      "key": "For",
+      "flag": "--for",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Character",
+      "flag": "--character",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Search",
+      "flag": "--search",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Swap",
+      "flag": "--swap",
+      "takesValue": true,
+      "values": []
+    },
+    {
+      "key": "Confirm",
+      "flag": "--confirm",
+      "takesValue": false,
+      "values": []
+    },
+    {
+      "key": "Version",
+      "flag": "--version",
+      "takesValue": true,
+      "values": []
+    }
+  ],
+  "firstRunPolicies": {
+    "NewestWins": "newest",
+    "LocalWins": "pc",
+    "DropboxWins": "dropbox"
+  }
+}
