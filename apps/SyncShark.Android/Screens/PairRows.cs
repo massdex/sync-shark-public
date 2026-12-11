@@ -1,0 +1,99 @@
+using System;
+using System.Collections.Generic;
+using Android.Views;
+using Android.Widget;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Host.Presentation;
+
+namespace SyncShark.Android.Screens;
+
+/// <summary>Binds the visible native list rows to the host's latest pair facts.</summary>
+internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
+{
+    internal IReadOnlyList<PairInfo> Pairs { get; private set; } = [];
+    public override int Count => Pairs.Count;
+    public override PairInfo this[int position] => Pairs[position];
+    public override long GetItemId(int position) => position;
+
+    internal void Update(IReadOnlyList<PairInfo> pairs)
+    {
+        Pairs = pairs;
+        NotifyDataSetChanged();
+    }
+
+    public override View GetView(int position, View convertView, ViewGroup parent)
+    {
+        var view = convertView ?? ui.LayoutInflater.Inflate(Resource.Layout.pair_row, parent, false);
+        if (view.Tag is not Row row) view.Tag = row = new Row(ui, view);
+        row.Bind(this[position]);
+        return view;
+    }
+
+    // Handlers use the facts actually displayed by this recycled row, never a captured list position.
+    private sealed class Row : Java.Lang.Object
+    {
+        private readonly Main ui;
+        private readonly View menu;
+        private readonly TextView name, glyph, status, roots;
+        private readonly ImageView fin;
+        private PairInfo pair;
+
+        internal Row(Main ui, View view)
+        {
+            this.ui = ui;
+            menu = view.FindViewById(Resource.Id.pair_menu);
+            name = view.FindViewById<TextView>(Resource.Id.pair_name_text);
+            glyph = view.FindViewById<TextView>(Resource.Id.pair_glyph);
+            status = view.FindViewById<TextView>(Resource.Id.pair_state);
+            roots = view.FindViewById<TextView>(Resource.Id.pair_roots);
+            fin = view.FindViewById<ImageView>(Resource.Id.pair_fin);
+            menu.Click += (_,_)=>OpenMenu();
+        }
+        private void OpenMenu()
+        {
+            var popup=new PopupMenu(ui,menu); var target=pair;
+            foreach(int action in new[]{Resource.String.pair_edit_action,Resource.String.sync_now,
+                target.Definition.Rules.Paused?Resource.String.resume:Resource.String.home_pause,Resource.String.show_history})
+                popup.Menu.Add(0,action,0,action);
+            popup.MenuItemClick+=(_,e)=>{
+                e.Handled=true; int action=e.Item.ItemId;
+                if(action==Resource.String.pair_edit_action) PairActivity.Open(ui,target.Definition.Id);
+                else if(action==Resource.String.show_history) ui.PairHistory(target.Definition.Id);
+                else ui.Command(target,action==Resource.String.sync_now);
+            }; popup.Show();
+        }
+
+        private void BindMark(TrayState state)
+        {
+            glyph.SetText(PairStateMapper.Glyph(state) switch {
+                "check" => Resource.String.glyph_check, "sync" => Resource.String.glyph_sync,
+                "history" => Resource.String.glyph_history, "attention" => Resource.String.glyph_attention,
+                "pause" => Resource.String.glyph_pause, _ => Resource.String.glyph_info
+            });
+            var tone = ui.GetColorStateList(PairStateMapper.Tone(state) switch {
+                StatusTone.Good => Resource.Color.mark_watching, StatusTone.Working => Resource.Color.mark_working,
+                StatusTone.Waiting => Resource.Color.mark_waiting,
+                StatusTone.Attention => Resource.Color.mark_attention,
+                _ => Resource.Color.mark_neutral
+            });
+            var mark = ui.Appearance.Badges;
+            fin.ImageTintList = mark == Appearance.Mark.Symbol ? status.TextColors : tone;
+            glyph.Visibility = mark == Appearance.Mark.Colour ? ViewStates.Gone : ViewStates.Visible;
+            glyph.SetTextColor(status.TextColors);
+        }
+
+        internal void Bind(PairInfo value)
+        {
+            pair = value;
+            name.Text = pair.Definition.Name;
+            var state = PairStateMapper.Map([pair]);
+            var card = PairStateMapper.ShowsActivity(pair) && pair.Activity is {} activity
+                ? HomeActivityCard.From(activity, pair, DateTimeOffset.UtcNow, ui.GetString(Resource.String.this_phone), ui.GetString(Resource.String.editor_phone)) : null;
+            var words = card?.Headline ?? PairStateMapper.StateText(state, pair);
+            status.Text = words;
+            BindMark(state);
+            roots.Text=string.Join(System.Environment.NewLine,pair.Definition.LocalRoot,pair.Definition.RemoteRoot);
+            menu.ContentDescription=string.Format(ui.GetString(Resource.String.pair_action),name.Text,ui.GetString(Resource.String.row_options));
+        }
+    }
+}
