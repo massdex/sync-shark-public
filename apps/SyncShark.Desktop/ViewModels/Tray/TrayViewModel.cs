@@ -16,7 +16,7 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Tray;
 /// The tray's one state derivation, its pair rows and its actions. It reads the same host status and run
 /// values the window uses, and never watches a timer: the host signal drives every re-read (design 2.2 R1-R5).
 /// </summary>
-public sealed class TrayViewModel : ViewModelBase, IDisposable
+public sealed partial class TrayViewModel : ViewModelBase, IDisposable
 {
     private readonly IHostClient? _host;
     private readonly IUiDispatcher _dispatcher;
@@ -380,22 +380,6 @@ public sealed class TrayViewModel : ViewModelBase, IDisposable
     {
         if (string.IsNullOrEmpty(message)) return;
         LastOutcome = message;
-    }
-
-    private void ApplyState(TrayState state, IReadOnlyList<PairInfo>? pairs = null)
-    {
-        State = state;
-        var text = PairStateMapper.StateText(state);
-        StateText = text;
-        Tooltip = DesktopText.Format("SyncSharkTrayFormat", TooltipText(state, text, pairs));
-    }
-
-    private static string TooltipText(TrayState state, string fallback, IReadOnlyList<PairInfo>? pairs)
-    {
-        if (state is not (TrayState.Working or TrayState.Waiting)) return fallback;
-        var pair = pairs?.FirstOrDefault(p => p.Running && p.Activity is {} a && PairStateMapper.ActivityState(a.Kind) == state);
-        return pair?.Activity is {} activity ? HomeActivityCard.From(activity, pair, DateTimeOffset.Now, DesktopText.Get("ThisPc"), DesktopText.Device).Headline
-            : state == TrayState.Working ? DesktopText.Get("HomeLiveUnavailable") : fallback;
     }
 
     private void UpdateCanAct()

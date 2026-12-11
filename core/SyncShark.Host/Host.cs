@@ -115,7 +115,7 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
         }
         if (!roots.TryGetValue(pair.Id, out var binding)) roots.Add(pair.Id, binding = new(pair, new DiagnosticLog()));
         return binding.Entry = new PairLoop(pair, Store!, feed, local, () => Provider(pair.ConnectionId), Settings, log, Settings.Clock,
-            () => binding.State(SyncRoot.Eligible(pair.Id, SyncRoot.Paths(topology))), binding.SetBound,() => Changed(), () => FixWindowsNames);
+            () => binding.State(SyncRoot.Eligible(pair.Id, SyncRoot.Paths(topology))), binding.SetBound,() => Changed(), () => FixWindowsNames) { ActivityChanged=() => Publish(true,false) };
     }
     private SyncRoot BindingFor(PairDef pair)
     {

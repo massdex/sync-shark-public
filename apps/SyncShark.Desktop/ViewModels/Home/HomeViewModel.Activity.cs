@@ -18,6 +18,10 @@ public sealed partial class HomeViewModel
         if(old?.Headline!=value?.Headline) OnPropertyChanged(nameof(PairState));
         if(old?.Mark!=value?.Mark) OnPropertyChanged(nameof(State));
     } }
+    internal void RefreshActivity() {
+        displayed=host.Pairs.Where(p=>selectedId==string.Empty || p.Definition.Id==selectedId).ToArray();
+        UpdateActivity(); OnPropertyChanged(nameof(PairState)); OnPropertyChanged(nameof(State));
+    }
     internal void ShowActivity(bool visible) {
         if(shownHome==visible) return;
         shownHome=visible; UpdateActivity();

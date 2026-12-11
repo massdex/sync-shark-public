@@ -1,3 +1,4 @@
+using Massdex.SyncShark.Desktop.ViewModels;
 using Massdex.SyncShark.Desktop.ViewModels.Home;
 using SyncShark.Cli.Shared;
 using SyncShark.Core.Contracts;
@@ -95,7 +96,8 @@ public sealed class HomeCardsTests
         Assert.Equal("Retry in 2 s",home.Card?.Note);
         Assert.True(home.CountdownEnabled);
         home.ShowActivity(false); Assert.Null(home.Card); Assert.False(home.CountdownEnabled);
-        home.ShowActivity(true); Assert.NotNull(home.Card); Assert.True(home.CountdownEnabled);
+        state.Pairs[id]=pair with {Activity=new(PairActivityKind.ReadFile,ReadPath:"Hidden.txt")}; home.RefreshActivity();
+        Assert.Null(home.Card); home.ShowActivity(true); Assert.Equal("Reading Hidden.txt",home.PairState); Assert.False(home.CountdownEnabled);
         home.ApplyStatus(new(new(ApiResult.Unavailable),null,[]),false); Assert.Null(home.Card); Assert.False(home.CountdownEnabled);
         Refresh(null); Assert.Null(home.Card);
     }
@@ -201,6 +203,107 @@ public sealed class HomeCardsTests
         var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{}){SelectedPairId=string.Empty};
         home.ShowActivity(true); home.ShowActivity(false); Assert.True(Assert.Single(reads).IsCancellationRequested);
         reply.SetResult(); await home.Notices.Load; Assert.Single(reads);
+    }
+
+    /// <summary>A burst between two authoritative snapshots costs only definition pages, even with partial history.</summary>
+    [Theory, InlineData(4,false), InlineData(8,false), InlineData(4,true), InlineData(8,true)]
+    public async Task Activity_burst_preserves_history_selection_and_full_facts(int count,bool legacy) {
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var a=TestSupport.TestHost.Pair("a","Pair A",@"C:\A","/A","account") with {CurrentLog="log",Notices=2,HistoryReadable=true};
+        var b=a with {Definition=a.Definition with {Id="b",Name="Pair B"}};
+        using var live=new LiveHost(); var wire=new TestSupport.StatusPairsHost(new([a,b]));
+        var reader=new TestSupport.TestHostProxy(TestSupport.TestHost.CreateHost());
+        int full=0,cheap=0,histories=0; bool partial=true;
+        reader.StatusHook=_=>{
+            var rows=live.ReadPairs([a with {Notices=++full},b]);
+            return Task.FromResult(new StatusRead(new(ApiResult.Ok),new("peer",ApiWire.Version,[],HostInfo.Ready,null,full),rows));
+        };
+        reader.ListLogsHook=(_,_)=>{histories++;return Task.FromResult(partial ? new ApiResult(ApiResult.Unreadable) : new(ApiResult.Ok,new Page<RunInfo>([],null)));};
+        using var shell=new ShellViewModel(reader,new TestSupport.SynchronousDispatcher(),new TestSupport.RecordingDialogService(),new TestSupport.RecordingExternalActions(),live);
+        await shell.RefreshAsync(); shell.WindowShown(true); var home=Assert.IsType<HomeViewModel>(shell.CurrentViewModel);
+        Assert.NotNull(home.PartialStatus); var before=histories; var picker=home.PairOptions;
+        long cursor=1;
+        wire.WatchLog=(q,_)=>{Assert.Equal(cursor,q.Generation);cursor++;return Task.FromResult(new ApiResult(ApiResult.Ok,
+            new Wake(cursor,null,false) {LastStatusChange=legacy ? null : cursor>count+1 ? cursor-1 : 1}));};
+        wire.PairPage=(q,_)=>{
+            Assert.True(q.DefinitionOnly);cheap++;
+            var row=q.After==null ? b : a;
+            var light=row with {Notices=null,HistoryReadable=false,Activity=new(PairActivityKind.ReadFile,ReadPath:row.Definition.Id+cursor)};
+            return Task.FromResult(new ApiResult(ApiResult.Ok,System.Text.Json.JsonSerializer.SerializeToElement(new Page<PairInfo>([light],q.After==null ? "next" : null),ApiWire.Json)));
+        };
+        Action? changed;
+        do {
+            changed=await live.WatchDisplays(wire,reader,cursor,null,limit.Token).WaitAsync(limit.Token);
+            if(cursor<=count+1) changed!();
+        } while(cursor<=count+1);
+        if(legacy) { Assert.Equal(count+1,full); Assert.Equal(0,cheap); return; }
+        Assert.Equal(1,full); Assert.Equal(count*2,cheap); Assert.Equal(before,histories); Assert.Same(picker,home.PairOptions);
+        Assert.Equal("Reading a"+(count+1),home.PairState); Assert.True(home.Selected!.HistoryReadable); Assert.Equal(1L,home.Selected.Notices);
+        home.SelectedPairId="b"; Assert.Equal("Reading b"+(count+1),home.PairState);
+        home.SelectedPairId=string.Empty; Assert.Equal(new[]{"Reading a"+(count+1),"Reading b"+(count+1)},home.Operations.Select(p=>p.Value.Headline));
+        partial=false; Assert.NotNull(changed); changed(); Assert.Equal(2,full); Assert.Null(home.PartialStatus); Assert.Equal(2L,live.Pairs.First().Notices);
+    }
+
+    /// <summary>A new run seen first by an activity read still loads its history on the full status wake.</summary>
+    [Fact]
+    public async Task All_pairs_counts_and_shows_the_second_run_after_an_activity_read() {
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(10)); var now=DateTimeOffset.Now;
+        var a=TestSupport.TestHost.Pair("a","Pair A",@"C:\A","/A","account") with {CurrentLog="first"};
+        var b=a with {Definition=a.Definition with {Id="b",Name="Pair B"},Running=false,CurrentLog=null};
+        var wire=new TestSupport.StatusPairsHost(new([a,b])); using var live=new LiveHost();
+        var reader=new TestSupport.TestHostProxy(TestSupport.TestHost.CreateHost()) {
+            ListLogsHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>((q.Pair=="a" ? a : b).CurrentLog is {} log ? [new(log,now.UtcDateTime,true)] : [],null))),
+            ReadPageHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([new(now,new(RunEventKind.Effect,"Upload",q.Pair,"","ok"))],1,null))) };
+        var home=new HomeViewModel(wire,_=>Task.CompletedTask,_=>{},_=>{},reader:reader){PreviewCapacity=2};
+        void FullStatus() { wire.Set(live.ReadPairs([a,b]).ToArray()); home.ApplyStatus(new(new(ApiResult.Ok),new("peer",ApiWire.Version,[],HostInfo.Ready,null,1),[a,b]),false); }
+        FullStatus(); home.SelectedPairId=string.Empty; home.ShowActivity(true); Assert.Equal(1,home.Counts[0].Count);
+        live.ActivityChanged+=(rows,error,_)=>{ Assert.Null(error); wire.Set(rows.ToArray()); home.RefreshActivity(); };
+        live.Changed+=FullStatus;
+        wire.PairPage=(page,_)=>{
+            Assert.True(page.DefinitionOnly); b=b with {Running=true,CurrentLog="second"};
+            return Task.FromResult(new ApiResult(ApiResult.Ok,System.Text.Json.JsonSerializer.SerializeToElement(new Page<PairInfo>([a,b],null),ApiWire.Json)));
+        };
+        wire.WatchLog=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(q.Generation+1,null,false){LastStatusChange=q.Generation==1 ? 1 : 3}));
+        var changed=await live.WatchDisplays(wire,reader,1,null,limit.Token).WaitAsync(limit.Token);
+        Assert.NotNull(changed); changed(); Assert.Equal(2,home.Counts[0].Count);
+        Assert.Contains(home.Recent.OfType<Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel>(),r=>r.Line.Pair=="b" && r.Line.Log=="second");
+        home.StopHistory();
+    }
+
+    /// <summary>Both log offsets and the current picker survive a failed page and a later successful page.</summary>
+    [Fact]
+    public async Task Pending_page_uses_current_picker_and_keeps_the_log_tail() {
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var fake=TestSupport.TestHost.CreateHost(); var a=TestSupport.TestHost.Pair("a","Pair A",@"C:\A","/A","account") with {CurrentLog="log"};
+        var b=a with {Definition=a.Definition with {Id="b",Name="Pair B"}}; var wire=new TestSupport.StatusPairsHost(new([a,b]));
+        using var live=new LiveHost(); live.ReadPairs([a,b]); var home=new HomeViewModel(live,_=>Task.CompletedTask,_=>{},_=>{},reader:new TestSupport.TestHostProxy(fake){ListLogsHook=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>([],null)))});
+        home.ApplyStatus(new(new(ApiResult.Ok),new("peer",ApiWire.Version,[],HostInfo.Ready,null,1),[a,b]),false); home.ShowActivity(true);
+        var replies=new List<string?>();live.ActivityChanged+=(_,error,_)=>{replies.Add(error);if(error==null)home.RefreshActivity();};
+        var reader=new TestSupport.TestHostProxy(fake){ReadPageHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([],q.End!.Value,null)))};
+        var page=new TaskCompletionSource<ApiResult>(); var target=new RunLines("a","log");live.Activity.Select(target.Log,0,0);live.Activity.Deliver=_=>{};
+        wire.WatchLog=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(q.Generation+1,q.Position+1,true) {LastStatusChange=q.Generation<3 ? 1 : 4}));
+        int calls=0; wire.PairPage=(_,_)=>++calls==1 ? Task.FromResult(new ApiResult(ApiResult.Failed,Reason:"unreadable")) : page.Task;
+        var watching=live.WatchDisplays(wire,reader,1,target,limit.Token); Assert.False(watching.IsCompleted); Assert.Equal("unreadable",Assert.Single(replies));
+        home.SelectedPairId="b"; var latest=b with {Activity=new(PairActivityKind.ReadFile,ReadPath:"Newest.txt")};
+        page.SetResult(new(ApiResult.Ok,System.Text.Json.JsonSerializer.SerializeToElement(new Page<PairInfo>([latest,a],null),ApiWire.Json)));
+        Assert.NotNull(await watching.WaitAsync(limit.Token)); Assert.Equal("Reading Newest.txt",home.PairState); Assert.Null(replies.Last());
+        Assert.Equal(3,reader.HistoryReads); Assert.Equal(3,live.Activity.Position); home.StopHistory();
+    }
+
+    /// <summary>A cancelled peer's late page cannot replace a reconnect's rows; old peers still request full status.</summary>
+    [Fact]
+    public async Task Pending_activity_is_discarded_on_reconnect_and_old_reply_invalidates_status() {
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(10)); using var old=CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+        var fake=TestSupport.TestHost.CreateHost(); var row=fake.Pairs.First(); var wire=new TestSupport.StatusPairsHost(new([row]));
+        using var live=new LiveHost(); live.ReadPairs([row]); int delivered=0;live.ActivityChanged+=(_,_,_)=>delivered++;
+        wire.WatchLog=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(2,null,false) {LastStatusChange=1}));
+        var reply=new TaskCompletionSource<ApiResult>();wire.PairPage=(_,_)=>reply.Task;
+        var watching=live.WatchState(wire,fake,1,old); Assert.False(watching.IsCompleted);
+        var current=live.ReadPairs([row with {Notices=12}]); Assert.True(old.IsCancellationRequested);
+        reply.SetResult(new(ApiResult.Ok,System.Text.Json.JsonSerializer.SerializeToElement(new Page<PairInfo>([row],null),ApiWire.Json)));
+        await watching.WaitAsync(limit.Token); Assert.Same(current,live.Pairs); Assert.Equal(0,delivered);
+        wire.WatchLog=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,System.Text.Json.JsonSerializer.SerializeToElement(new {generation=2,position=(long?)null,available=false})));
+        Assert.NotNull(await live.WatchDisplays(wire,fake,1,null,limit.Token).WaitAsync(limit.Token));Assert.Equal(0,delivered);
     }
 
     /// <summary>Readers at the same log position share one tail request.</summary>

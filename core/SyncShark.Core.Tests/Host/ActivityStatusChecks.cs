@@ -28,7 +28,7 @@ internal static class ActivityStatusChecks
             async Task<long> Generation() => ((HostInfo)(await Call("host.get",new Empty())).Value!).Generation;
             var held=WatchFrom(hello.Generation); Check.Require(!held.IsCompleted,"A current no-log watch must wait");
             using var upload=slot.Enter(fact);
-            Check.Require((await held).Value is Wake started && started.Generation>hello.Generation,"Operation start did not wake the held watch");
+            Check.Require((await held).Value is Wake started && started.Generation>hello.Generation && started.LastStatusChange<=hello.Generation,"Operation start did not wake the held watch");
             await CheckLight(db,pair,host,logs,Get,fact);
             var cursor=await Generation();
             var list=(Page<PairInfo>)(await Call("pair.list",new PageFrom(),hello.Instance)).Value!;
@@ -47,6 +47,9 @@ internal static class ActivityStatusChecks
             cursor=await Generation(); slot.SetPhase(PairActivityKind.Compare); slot.SetPhase(PairActivityKind.Apply); slot.SetPhase(PairActivityKind.Idle);
             Check.Require((await WatchFrom(cursor)).Value is Wake idle && idle.Generation>cursor &&
                 ((PairInfo)(await Get(true)).Value!).Activity?.Kind==PairActivityKind.Idle,"Unwatched burst lost terminal idle");
+            cursor=await Generation(); host.Changed(); var coarse=await Generation(); slot.SetPhase(PairActivityKind.Compare);
+            Check.Require((await WatchFrom(cursor)).Value is Wake mixed && mixed.LastStatusChange==coarse && mixed.Generation>coarse,
+                "Activity after a status change hid the mixed wake");
             await CheckBudget(db,pair,slot,Get);
         } finally { var stopping=host.StopAsync(default); release.Set(); await stopping; }
     }

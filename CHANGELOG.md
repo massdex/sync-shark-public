@@ -10,21 +10,37 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
-## [Unreleased]
+## 0.4.74
+
+### Changed
+
+- To install this Windows update from Sync Shark, go to Settings > About, select Check for updates, then choose Update now.
+
+### Fixed
+
+- Home and the system tray now show sync activity changes without reloading every pair's full status when only the current activity changes.
+
+## 0.4.73
 
 ### Changed
 
 - Enabling an account drive now sets up drive support automatically. Windows may ask for administrator approval the first time.
-- Home updates on operation changes. Choose All pairs to see activity, counts and notices across the selected accounts.
+- Home shows sync progress as operations change, including a live retry countdown. Choose All pairs to see activity, counts and notices for every pair in the current account view.
+- Large folder trees in the pair editor draw only the rows needed on screen, and you can scroll inside each tree.
 
 ### Fixed
 
-- Settings > Account drives: the Connected account list shows each account's name instead of its raw connection id.
+- Settings > Account drives: the Connected account list now shows account names when available.
 - Home keeps Recent Activity visible when a taller row arrives and retains available change counts during refresh.
+- Home and Notices keep your selected pair when the list refreshes. Opening a folder pair from a tray notice goes to that notice's pair, even with a search active.
+- Unrelated disk activity no longer appears as work on a sync pair. On Home, screen readers can announce sync operation changes.
+- New folder now works at the Dropbox root, and the new folder appears in the tree ready to name.
+- The folder filter's search box no longer cuts off the text you type.
 
 ### Removed
 
 - Settings > Account drives: the install button and the copyright credit line are gone; Enable, Disable and Refresh remain.
+- The `drives install` command has been removed. Use `drives enable` to set up drive support and enable the drive in one step.
 
 ## 0.4.72
 

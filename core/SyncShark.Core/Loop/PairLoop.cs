@@ -10,6 +10,8 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     EngineSettings settings, ILog log, TimeProvider clock, Func<(bool Eligible, bool? Binding)>? rootState = null,
     Func<bool, CancellationToken, Task>? setBound = null, Action? statusChanged = null, Func<bool>? fixNamesApp = null)
 {
+    /// <summary>Signals a change to the visible operation without invalidating full pair status.</summary>
+    public Action? ActivityChanged { private get; init; }
     private volatile PairActivitySlot activity = new() { Phase = new(PairActivityKind.Starting) };
     public PairActivityInfo? Activity => activity.Read();
     private readonly Channel<bool> wake = Channel.CreateBounded<bool>(1);
@@ -77,7 +79,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         {
             ct.ThrowIfCancellationRequested();
             using var session = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            PairActivitySlot.Current.Value = activity = new(statusChanged);
+            PairActivitySlot.Current.Value = activity = new(ActivityChanged);
             activity.SetPhase(PairActivityKind.Starting);
             Task? feed = null; Exception? failure=null;
             try

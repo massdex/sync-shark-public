@@ -14,7 +14,7 @@ namespace Massdex.SyncShark.Desktop.ViewModels;
 /// The window shell: the workspace pages, the shared connection state, the startup banner and the
 /// host-change refresh loop. It owns no product state; everything shown comes from one status read.
 /// </summary>
-public sealed class ShellViewModel : ViewModelBase, IWorkspace
+public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
 {
     private StatusRead lastStatus = new(new(ApiResult.Unavailable), null, []);
     private readonly NavigationItem filesItem;
@@ -67,7 +67,6 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         _statusFreshness = new FreshnessGate(dispatcher);
         Runs = new RunsViewModel(host, dispatcher, released,fixture) { External = external };
         var runsItem = new NavigationItem(DesktopText.Get("ActivityTab"), "activity", Runs);
-        released.Changed += OnReleasedChanged;
         var scoped = new AccountHost(released, () => SelectedAccountId);
         var notices = noticesPage = new Notices.NoticesViewModel(scoped, dialogs, external);
         // One read: navigating to the page refreshes it; when it is already shown, refresh it here.
@@ -106,7 +105,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         StartHostCommand = Command(async () => await StartHostInternalAsync(),
             () => !IsStarting && ShowStartButton);
         CheckAgainCommand = Command(() => RefreshAsync(true), () => !IsStarting);
-        host.HostChanged += OnHostChanged;
+        ListenToHost();
     }
 
     /// <summary>Raised when the tray asks for the window to come forward.</summary>
@@ -377,8 +376,7 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         }
 
         _disposed = true;
-        _host.HostChanged -= OnHostChanged;
-        releaseHost.Changed -= OnReleasedChanged;
+        StopListeningToHost();
         WindowShown(false);
         homePage.StopHistory();
         (_host as IDisposable)?.Dispose();
@@ -589,10 +587,4 @@ public sealed class ShellViewModel : ViewModelBase, IWorkspace
         }
     }
 
-    private void OnReleasedChanged() => _dispatcher.Invoke(() => _ = RefreshAsync());
-
-    private void OnHostChanged(object? sender, EventArgs e)
-    {
-        OnReleasedChanged();
-    }
 }

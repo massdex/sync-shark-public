@@ -13,6 +13,7 @@ internal sealed class StatusPairsHost(ReleasedCommandHost inner) : IStructuredHo
     internal void Set(params PairInfo[] rows) => Pairs=JsonSerializer.Deserialize<PairInfo[]>(JsonSerializer.SerializeToUtf8Bytes(rows,ApiWire.Json),ApiWire.Json)!;
     internal void Signal()=>Changed?.Invoke();
     internal Func<Watch,CancellationToken,Task<ApiResult>>? WatchLog {get;set;}
+    internal Func<PageFrom,CancellationToken,Task<ApiResult>>? PairPage {get;set;}
     internal Action<object>? Sent {get;set;}
     internal Func<ItemList,CancellationToken,Task>? BeforeItems {get;set;}
     public Task<ApiResult> StreamAsync<T>(string method,T input,Func<JsonElement,Task> output,CancellationToken ct) {
@@ -21,6 +22,7 @@ internal sealed class StatusPairsHost(ReleasedCommandHost inner) : IStructuredHo
     }
     public async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) {
         Sent?.Invoke(input!);
+        if(input is PageFrom page && PairPage!=null) return await PairPage(page,ct);
         if(input is Watch watch && WatchLog!=null) return await WatchLog(watch,ct);
         if(input is ItemList items && BeforeItems!=null) await BeforeItems(items,ct);
         return await inner.Call(method,input,ct);

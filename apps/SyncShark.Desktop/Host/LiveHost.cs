@@ -15,7 +15,8 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
     private readonly string pipeName = hostPipe ?? PipeName.Name;
     private Task? setupWait;
     private int? reconnectAttempt;
-    private HostInfo? info;
+    private HostInfo? info, fullInfo;
+    private long consumed;
     private CancellationTokenSource? watch;
     internal sealed class Display {
         internal string? Log; internal long Position,Ordinal; internal Action<LiveLinesEventArgs>? Deliver;
@@ -32,7 +33,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
     internal event Action? FollowChanged;
     private void StopWatch() { watch?.Cancel(); watch=null; }
     internal void Follow(Display display,Action<LiveLinesEventArgs>? deliver) { if(display.Deliver==null && deliver==null) return; StopWatch(); display.Deliver=deliver; RestartWatch(); FollowChanged?.Invoke(); }
-    private void RestartWatch() { if(info?.State!=HostInfo.Ready || watch!=null || lifetime.IsCancellationRequested) return; watch=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); _=WatchState(info.Generation,watch); }
+    private void RestartWatch() { if(info?.State!=HostInfo.Ready || !ReferenceEquals(info,fullInfo) || watch!=null || lifetime.IsCancellationRequested) return; _=WatchState(this,this,info.Generation,CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)); }
 
     private readonly EngineSettings settings = SettingsParser.Load();
     private int timeout => settings.HostPipeConnectTimeoutMilliseconds;
@@ -40,6 +41,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
     public string? UnavailableReason => info?.State==HostInfo.Ready?null:info?.Reason??ApiResult.Unavailable;
     public event EventHandler? HostChanged;
     public event Action? Changed;
+    internal event Action<IReadOnlyList<PairInfo>,string?,CancellationToken>? ActivityChanged;
     public event EventHandler<LiveLinesEventArgs>? LiveLinesReceived { add {} remove {} }
     public void Dispose() => lifetime.Cancel();
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
@@ -70,10 +72,10 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         using (peer) return peer == null ? new(ApiResult.NotTrusted) : await exchange(pipe,method == HostMethods.HostGet ? null : current?.Instance,cancel.Token);
     }
     private void RecoverActivity() => HostChanged?.Invoke(this,EventArgs.Empty);
-    private async Task<List<T>> Pages<T,U>(string method,Func<string?,U> request,CancellationToken ct)
+    private async Task<List<T>> Pages<T,U>(string method,Func<string?,U> request,CancellationToken ct,IStructuredHost? source=null)
     {
         List<T> items=[]; string? after=null;
-        do { var page=ApiExchange.Required<Page<T>>(await Call(method,request(after),ct)); items.AddRange(page.Items); after=page.Next; } while(after!=null);
+        do { var page=ApiExchange.Required<Page<T>>(await (source??this).Call(method,request(after),ct)); items.AddRange(page.Items); after=page.Next; } while(after!=null);
         return items;
     }
     public async Task<StatusRead> GetStatusAsync(CancellationToken ct)
@@ -115,15 +117,17 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         if (reconnectAttempt.HasValue) HostChanged?.Invoke(this, EventArgs.Empty);
     }
     internal IReadOnlyList<PairInfo> ReadPairs(IReadOnlyList<PairInfo>? page) {
+        StopWatch(); fullInfo=info; consumed=info?.Generation ?? 0;
         if(page!=null) Pairs=page;
         return page ?? [];
     }
     internal static string SpanKey(RepairSpan span)=>span.Log+":"+span.Start;
-    private async Task WatchState(long generation,CancellationTokenSource owner) {
+    internal async Task WatchState(IStructuredHost host,IHostClient source,long generation,CancellationTokenSource owner) {
+        watch=owner;
         var ct=owner.Token; Action? notify=null; // Told only after this watch leaves its slot, so a restart it asks for is not refused.
         try {
             var display=Active; var key=display?.Log; var target=key!=null && runTargets.TryGetValue(key,out var t)?t:null;
-            notify=await WatchDisplays(this,this,generation,target,ct);
+            notify=await WatchDisplays(host,source,generation,target,ct);
         } finally { if(ReferenceEquals(owner,watch)) watch=null; if(ct.IsCancellationRequested) notify=null; owner.Cancel(); owner.Dispose(); notify?.Invoke(); }
     }
     internal Task<Action?> WatchDisplays(IStructuredHost host,IHostClient source,long generation,RunLines? target,CancellationToken ct) {
@@ -131,10 +135,27 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         var readers=new[]{Activity,History}.Where(d=>d.Deliver!=null && d.Log==key).ToList();
         foreach(var (log,display) in home)
             if(log==target) readers.Add(display); else _=WatchLog(host,source,generation,log,[display],ct);
-        return WatchLog(host,source,generation,target,[..readers],ct,()=>Changed?.Invoke(),RecoverActivity);
+        async Task<Action?> OnWake(Wake wake) {
+            if(wake.LastStatusChange is not {} status || status>generation) return ()=>Changed?.Invoke();
+            string? error=null; IReadOnlyList<PairInfo> rows=[];
+            try {
+                var page=await Pages<PairInfo,PageFrom>(HostMethods.PairList,a=>new(a,DefinitionOnly:true),ct,host);
+                ct.ThrowIfCancellationRequested();
+                if(!ReferenceEquals(info,fullInfo)) return null;
+                var byId=page.ToDictionary(p=>p.Definition.Id);
+                rows=Pairs.Select(p=>byId.TryGetValue(p.Definition.Id,out var live) ? p with {
+                    Activity=live.Activity, Phase=live.Phase, Running=live.Running,
+                    HoldReason=live.HoldReason, ObservationAttached=live.ObservationAttached } : p).ToArray();
+                Pairs=rows;
+            } catch(Exception e) when(e is IOException or TimeoutException or InvalidDataException or JsonException) { error=e.Message; }
+            ct.ThrowIfCancellationRequested(); consumed=wake.Generation;
+            ActivityChanged?.Invoke(rows,error,ct);
+            return null;
+        }
+        return WatchLog(host,source,Math.Max(generation,consumed),target,[..readers],ct,OnWake,RecoverActivity);
     }
     // One watch owns cancellation, page delivery and cursor advancement; advancing a cursor separately could skip a partially delivered page.
-    internal static async Task<Action?> WatchLog(IStructuredHost host,IHostClient source,long generation,RunLines? target,Display[] readers,CancellationToken ct,Action? changed=null,Action? recover=null) {
+    internal static async Task<Action?> WatchLog(IStructuredHost host,IHostClient source,long generation,RunLines? target,Display[] readers,CancellationToken ct,Func<Wake,Task<Action?>>? onWake=null,Action? recover=null) {
         var key=readers.FirstOrDefault()?.Log;
         Action? Recover(string error) {
             if(recover==null) foreach(var reader in readers) reader.Deliver?.Invoke(new(key!,[],error));
@@ -150,15 +171,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
                 if(target!=null && w.Position!=published && w.Available) {
                     try {
                         foreach(var group in readers.GroupBy(d=>d.Position).Where(g=>g.Key!=w.Position)) {
-                            bool Deliver(LinePage page) {
-                                if(ct.IsCancellationRequested) return false;
-                                foreach(var reader in group) {
-                                    var lines=page.Items.Select(row=>new RunLine(++reader.Ordinal,target!.Pair,target.Log,row.At,row.Event)).ToArray();
-                                    reader.Position=page.Position;
-                                    if(lines.Length!=0) reader.Deliver?.Invoke(new(key!,lines));
-                                }
-                                return true;
-                            }
+                            bool Deliver(LinePage page) => DeliverLines(target,group,page,key,ct);
                             var response=await source.ReadLines(target with {After=group.Key,End=w.Position},ct,page=>Task.FromResult(Deliver(page)));
                             if(ct.IsCancellationRequested) return null;
                             if(response.IsOk()) Deliver((LinePage)response.Value!);
@@ -169,14 +182,24 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
                         target=null; foreach(var reader in readers) reader.Deliver?.Invoke(new(key!,[],e.Message));
                     }
                 }
-                if(target==null && changed==null) return null;
+                if(target==null && onWake==null) return null;
                 if(target!=null && !w.Available && published!=null) foreach(var reader in readers) reader.Deliver?.Invoke(new(key!,[],ApiResult.Unavailable));
                 published=target!=null && w.Available?readers.Min(d=>d.Position):null;
-                if(w.Generation!=generation && changed!=null) return changed;
+                if(w.Generation!=generation && onWake!=null && await onWake(w) is {} notify) return notify;
                 generation=w.Generation;
             }
         } catch(Exception e) when(e is IOException or OperationCanceledException or TimeoutException or InvalidDataException or JsonException) { if(!ct.IsCancellationRequested) return Recover(e.Message); }
         return null;
+    }
+
+    private static bool DeliverLines(RunLines target,IEnumerable<Display> readers,LinePage page,string? key,CancellationToken ct) {
+        if(ct.IsCancellationRequested) return false;
+        foreach(var reader in readers) {
+            var lines=page.Items.Select(row=>new RunLine(++reader.Ordinal,target.Pair,target.Log,row.At,row.Event)).ToArray();
+            reader.Position=page.Position;
+            if(lines.Length!=0) reader.Deliver?.Invoke(new(key!,lines));
+        }
+        return true;
     }
 
     public Task<ApiResult> ListLogsAsync(RunList request,CancellationToken ct) => Call(HostMethods.For<RunList>(),request,ct);

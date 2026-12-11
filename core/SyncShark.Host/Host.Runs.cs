@@ -10,11 +10,12 @@ namespace SyncShark.Host;
 public sealed partial class Host
 {
     private readonly object changes = new();
-    private long generation;
+    private long generation, lastStatusChange;
     private TaskCompletionSource? wake;
     internal long Generation { get { lock(changes) return generation; } }
-    internal void Changed(bool state = true) {
-        lock(changes) { if (state) generation++; wake?.TrySetResult(); wake = null; }
+    internal void Changed(bool state = true) => Publish(state,state);
+    private void Publish(bool advance,bool status) {
+        lock(changes) { if (advance) generation++; if (status) lastStatusChange=generation; wake?.TrySetResult(); wake = null; }
     }
     private async Task LaunchNow(PairDef pair,CancellationToken ct,bool repair=false,bool requested=false,Action<RunLog,PairLoop>? onRunner=null)
     {
@@ -86,13 +87,13 @@ public sealed partial class Host
     internal async Task<Wake> Watch(Watch input,CancellationToken ct) {
         if (input.Generation < 0 || (input.Pair == null) != (input.Log == null) || input.Pair == null && input.Position != null || input.Position < 0) throw new ArgumentException(nameof(input));
         while (true) {
-            Task wait; long now;
-            lock(changes) { now = generation; wait = (wake ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task; }
+            Task wait; long now,status;
+            lock(changes) { now = generation; status = lastStatusChange; wait = (wake ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task; }
             var log = input.Pair == null ? null : CurrentLog(input.Pair);
             var tail = log?.Id == input.Log ? log?.Snapshot : null;
             // The client keeps its consumed read cursor separately while the writer is unavailable.
             long? position = tail?.Available == true ? tail.Value.Position : null;
-            if (now != input.Generation || position != input.Position) return new(now,position,position.HasValue);
+            if (now != input.Generation || position != input.Position) return new(now,position,position.HasValue) {LastStatusChange=status};
             await wait.WaitAsync(ct);
         }
     }
