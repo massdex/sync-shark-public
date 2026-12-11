@@ -1,0 +1,19 @@
+<resources>
+  <color name="shell_canvas">#F7F5F2</color>
+  <color name="shell_surface">#FFFFFF</color>
+  <color name="shell_raised">#FFFFFF</color>
+  <color name="shell_ink">#1E1919</color>
+  <color name="shell_muted">#5B5650</color>
+  <color name="shell_outline">#EBE9E6</color>
+  <color name="shell_selected">#B4C8E1</color>
+  <color name="shell_accent">#0061FE</color>
+  <color name="shell_on_accent">#FFFFFF</color>
+  <color name="brand_fill">#0061FF</color>
+  <color name="mark_wave">#B4C8E1</color>
+  <!-- Desktop StatusColour: tint the mark only; its words stay in theme ink. -->
+  <color name="mark_watching">#2E8B57</color>
+  <color name="mark_working">#E8BC74</color>
+  <color name="mark_waiting">#FF4500</color>
+  <color name="mark_attention">#B22222</color>
+  <color name="mark_neutral">#808080</color>
+</resources>
