@@ -12,8 +12,13 @@ actually landed.
 
 ## [Unreleased]
 
+## 0.4.70
+
 ### Changed
 
+- The Dropbox folder pop-up shows the same tree as the pair editor in a focused window. Save applies its ticks to the editor, Cancel restores the ticks from when it opened, and Search and New folder work in that tree. Enter no longer discards ticks.
+- Both clients start the Dropbox folder browser at the account root.
+- Picking a parent folder keeps the choices already made inside it.
 - Android pair folders show the proposed sync result beside a separate tick box. Both folder browsers use breadcrumbs and inline search; accounts connect in Settings.
 - Android: Home opens on all pairs, with change totals that open Activity. Pair cards put commands in a menu, and Settings includes health checks, permission fixes and repair. Wi-Fi-only holds now identify the reason.
 - Android Activity separates the action, pair, size and time, moves search into Filters, and offers path copying from the row menu. Notices use the same compact row layout.
@@ -22,6 +27,12 @@ actually landed.
 
 - Account drives run in the separate GPLv3 SyncShark.DriveMount process. Failed saves stay on disk and can be located from Notices after a restart. Windows rejects sync roots overlapping drive-image storage.
 - Settings and `drives install` use the same verified WinFsp installer.
+
+### Fixed
+
+- Online-only releases run in parallel in the transfer pool instead of one at a time.
+- Updating closes the running Explorer menu extension first, so a held menu file no longer fails the install.
+- The current Dropbox account is read through one shared call.
 
 ## 0.4.69
 

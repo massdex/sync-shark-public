@@ -4,7 +4,7 @@
     <!-- XML documentation is a build artifact, not an installed application file. -->
     <PublishDocumentationFiles>false</PublishDocumentationFiles>
     <WarningsNotAsErrors>$(WarningsNotAsErrors);CS1591;CS1570;CS1573;CS1587</WarningsNotAsErrors>
-    <Version Condition="'$(Version)' == ''">0.4.69</Version>
+    <Version Condition="'$(Version)' == ''">0.4.70</Version>
     <SyncSharkSourceRevision Condition="'$(SyncSharkSourceRevision)' == ''">UNBOUND</SyncSharkSourceRevision>
     <SyncSharkExpectedPreviousVersion Condition="'$(SyncSharkExpectedPreviousVersion)' == '' and '$(Configuration)' != 'Release'">0.3.47+19fb262ff6a943d5bf37b4ca003f07235e72515d</SyncSharkExpectedPreviousVersion>
     <InformationalVersion>$(Version)+$(SyncSharkSourceRevision)</InformationalVersion>
