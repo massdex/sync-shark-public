@@ -1,0 +1,20 @@
+<resources>
+  <item type="id" name="home_pair_picker"/>
+  <item type="id" name="home_uploads_row"/>
+  <item type="id" name="home_period_picker"/>
+  <item type="id" name="home_open_recent"/>
+  <dimen name="home_detail_gap">3dp</dimen>
+  <string name="home_sync_status">Sync status</string>
+  <string name="home_tab">Home</string>
+  <string name="home_count">{0}: {1}</string>
+  <string name="home_status">Current status</string>
+  <string name="home_pause">Pause for&#8230;</string>
+  <string name="waiting_for_wifi">Waiting for Wi-Fi</string>
+  <string name="pair_edit_action">Edit</string>
+  <string name="pair_overview">Pair overview</string>
+  <string name="home_last_sync">Last sync</string>
+  <integer name="home_preview_height_divisor">3</integer>
+  <integer name="home_preview_min_rows">1</integer>
+  <style name="HomeRowLabel" parent="TextAppearance.Material3.BodyMedium"/>
+  <style name="HomeRowDetail" parent="TextAppearance.Material3.BodySmall"><item name="android:textColor">?attr/colorOnSurfaceVariant</item></style>
+</resources>

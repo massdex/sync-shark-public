@@ -1,0 +1,8 @@
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="@dimen/shell_gap">
+  <LinearLayout android:id="@+id/home_card_body" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="@dimen/shell_gutter">
+    <LinearLayout android:id="@+id/home_header" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:layout_marginBottom="@dimen/shell_gap">
+      <TextView android:id="@+id/home_heading" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textAppearance="@style/SectionTitle"/>
+      <ImageButton android:id="@+id/home_header_action" style="@style/ShellIconAction"/>
+    </LinearLayout>
+  </LinearLayout>
+</com.google.android.material.card.MaterialCardView>

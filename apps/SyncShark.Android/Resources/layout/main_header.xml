@@ -1,0 +1,8 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content">
+<LinearLayout android:id="@+id/pair_list_message" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="@dimen/shell_gutter" android:orientation="vertical">
+  <TextView android:id="@+id/battery_warning" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/battery_warning" android:visibility="gone" />
+  <ProgressBar android:id="@+id/pairs_loading" style="?android:attr/progressBarStyleSmall" android:layout_gravity="center_horizontal" android:layout_width="wrap_content" android:layout_height="wrap_content" android:contentDescription="@string/loading_pairs" />
+  <TextView android:id="@+id/empty_pairs" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/empty_pairs" android:visibility="gone" />
+  <Button android:id="@+id/retry_pairs" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/refresh" android:visibility="gone" />
+</LinearLayout>
+</FrameLayout>
