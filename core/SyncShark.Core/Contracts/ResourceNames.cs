@@ -1,0 +1,54 @@
+using System.Runtime.CompilerServices;
+
+namespace SyncShark.Core.Contracts;
+
+/// <summary>Names of the engine's data: embedded resources, and the files under the product folder
+/// (&lt;ProductRoot&gt;/engine/core-v1.db, logs/).</summary>
+public static class ResourceNames
+{
+    /// <summary>Embedded resource name of the complete engine settings defaults.</summary>
+    public const string Settings = "SyncShark.EngineSettings.json";
+    /// <summary>Embedded resource name of the user-visible text templates.</summary>
+    public const string Strings = "SyncShark.EngineStrings.json";
+    /// <summary>Embedded resource name of the SQL statements and shared fragments.</summary>
+    public const string Sql = "SyncShark.EngineSql.json";
+    // The csproj LogicalName for the frozen case mapping matches this value.
+    public const string PathCase = "SyncShark.EnginePathCase.json";
+
+    /// <summary>Product directory below the user’s local application data.</summary>
+    public static readonly string ProductFolder=Path.Combine("Massdex","SyncShark");
+    /// <summary>Absolute engine database path under this installation’s local application data.</summary>
+    public static string DatabasePath(string localAppData) => Path.Combine(localAppData,ProductFolder,EngineFolder,DatabaseFile);
+    /// <summary>Absolute log directory under the same product root.</summary>
+    public static string LogDirectory(string localAppData) => Path.Combine(localAppData,ProductFolder,LogsFolder);
+    public const string RootBinFolder = "Recycle Bin";
+    public const string WindowsBinFolder = "$Recycle.Bin";
+    public const string Cli = "SyncShark.EngineCli.json";
+    public const string Routes = "SyncShark.DropboxRoutes.json";
+    public const string EngineFolder = "engine";
+    // A store file is named for its schema; an upgrade writes the next name and retires its source in place.
+    public const string DatabaseFile = "core-v1.db";
+    /// <summary>The host's app-wide settings, beside the database.</summary>
+    public const string SettingsFile = "settings.json";
+    public const string HostReadyArgument = "--notify-ready";
+    /// <summary>Exclusive installer claim under the product root.</summary>
+    public const string SetupLockFile = "setup.lock";
+    /// <summary>Returns the setup lock path under the product's local application data.</summary>
+    public static string SetupLockPath(string localAppData) => Path.Combine(localAppData,ProductFolder,SetupLockFile);
+    public const string LogsFolder = "logs";
+    public const string LogExtension = ".log";
+    public const string LogPattern = "*" + LogExtension;
+    /// <summary>Separates the pair id from the run id in a run-log file name.</summary>
+    public const string LogNameSeparator = "-";
+    /// <summary>The environment variable that turns console colour off when present and not empty (no-color.org).</summary>
+    public const string NoColorVariable = "NO_COLOR";
+    /// <summary>Guid format of pair and run ids: 32 hex digits (the same form as stage names).</summary>
+    public const string IdFormat = "N";
+
+    /// <summary>Length of an id in <see cref="IdFormat"/>; stage grammar reuses it.</summary>
+    public const int IdLength = 32;
+
+    /// <summary>A fresh pair, run or stage id in <see cref="IdFormat"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static string NewId() => Guid.NewGuid().ToString(IdFormat);
+}
