@@ -31,8 +31,19 @@ public sealed class PersonalLiteralScan
         return false;
     }
 
-    public static bool WithinProvenSpan(List<(int Start, int End)> spans, int start, int endInclusive) =>
-        spans != null && spans.Exists(span => span.Start <= start && endInclusive < span.End);
+    // Both proof producers emit disjoint spans in source order.
+    public static bool WithinProvenSpan(List<(int Start, int End)> spans, int start, int endInclusive)
+    {
+        int low = 0, high = spans?.Count ?? 0;
+        while (low < high) {
+            int mid = low + (high - low) / 2;
+            var span = spans[mid];
+            if (start < span.Start) high = mid;
+            else if (start >= span.End) low = mid + 1;
+            else return endInclusive < span.End;
+        }
+        return false;
+    }
 
     /// <summary>Maps normalized matches back to their complete source interval, including removed quotes.</summary>
     public bool OnlyMatchesWithin(string candidate, List<(int Start, int End)> spans, string[] alwaysRefuse)
