@@ -1,0 +1,86 @@
+<resources>
+  <style name="ShellTheme" parent="Theme.Material3.DayNight.NoActionBar">
+    <item name="materialAlertDialogTheme">@style/ThemeOverlay.SyncShark.Dialog</item>
+    <item name="bottomSheetDialogTheme">@style/ThemeOverlay.SyncShark.Sheet</item>
+    <item name="android:popupMenuStyle">@style/ShellPopupMenu</item>
+    <item name="materialButtonStyle">@style/ShellTextAction</item>
+    <item name="android:windowBackground">@color/shell_canvas</item>
+    <item name="android:colorAccent">@color/shell_accent</item>
+    <item name="colorPrimary">@color/shell_accent</item>
+    <item name="colorOnPrimary">@color/shell_on_accent</item>
+    <item name="colorPrimaryContainer">@color/brand_fill</item>
+    <item name="colorOnPrimaryContainer">@android:color/white</item>
+    <item name="colorSecondaryContainer">@color/shell_selected</item>
+    <item name="colorOnSecondaryContainer">@color/shell_ink</item>
+    <item name="colorSurface">@color/shell_canvas</item>
+    <item name="colorSurfaceContainer">@color/shell_surface</item>
+    <item name="colorSurfaceContainerHigh">@color/shell_raised</item>
+    <item name="colorOnSurface">@color/shell_ink</item>
+    <item name="colorOnSurfaceVariant">@color/shell_muted</item>
+    <item name="colorOutlineVariant">@color/shell_outline</item>
+    <item name="android:textColorPrimary">?attr/colorOnSurface</item>
+  </style>
+  <style name="ThemeOverlay.SyncShark.Popup" parent="ThemeOverlay.Material3">
+    <item name="android:popupMenuStyle">@style/ShellPopupMenu</item>
+    <item name="android:spinnerStyle">@style/ShellSpinner</item>
+    <item name="android:listPopupWindowStyle">@style/ShellListPopup</item>
+    <item name="android:textColorPrimary">?attr/colorOnSurface</item>
+    <item name="android:textColorSecondary">?attr/colorOnSurfaceVariant</item>
+    <item name="android:colorControlActivated">?attr/colorPrimary</item>
+  </style>
+  <style name="ShellSpinner" parent="@android:style/Widget.Material.Spinner">
+    <item name="android:popupBackground">@drawable/popup_surface</item>
+  </style>
+  <style name="ShellListPopup" parent="@android:style/Widget.Material.ListPopupWindow">
+    <item name="android:popupBackground">@drawable/popup_surface</item>
+  </style>
+  <style name="ShellPopupMenu" parent="@android:style/Widget.Material.PopupMenu">
+    <item name="android:popupBackground">@drawable/popup_surface</item>
+  </style>
+  <style name="ThemeOverlay.SyncShark.Sheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+    <item name="bottomSheetStyle">@style/ShellSheetPanel</item>
+    <item name="android:windowSoftInputMode">adjustResize</item>
+    <item name="android:textColorPrimary">?attr/colorOnSurface</item>
+    <item name="android:textColorSecondary">?attr/colorOnSurfaceVariant</item>
+  </style>
+  <style name="ShellSheetPanel" parent="Widget.Material3.BottomSheet.Modal">
+    <item name="backgroundTint">?attr/colorSurfaceContainerHigh</item>
+    <item name="paddingBottomSystemWindowInsets">true</item>
+  </style>
+  <style name="ThemeOverlay.SyncShark.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+    <item name="alertDialogStyle">@style/ShellDialogPanel</item>
+    <item name="android:textColorPrimary">?attr/colorOnSurface</item>
+    <item name="android:textColorSecondary">?attr/colorOnSurfaceVariant</item>
+  </style>
+  <style name="ShellDialogPanel" parent="MaterialAlertDialog.Material3">
+    <item name="backgroundTint">?attr/colorSurfaceContainerHigh</item>
+  </style>
+  <dimen name="shell_outline_width">1dp</dimen>
+  <style name="ShellAmoled" parent="ShellTheme">
+    <item name="colorSurface">@android:color/black</item>
+    <item name="android:windowBackground">@android:color/black</item>
+    <item name="colorSurfaceContainer">#101113</item><item name="colorSurfaceContainerHigh">#15171A</item>
+  </style>
+  <style name="ShellContrast" parent="ShellAmoled">
+    <item name="colorSurfaceContainer">@android:color/black</item><item name="colorSurfaceContainerHigh">@android:color/black</item>
+    <item name="colorOnSurface">@android:color/white</item><item name="colorOnSurfaceVariant">@android:color/white</item>
+    <item name="colorOutlineVariant">@android:color/white</item><item name="colorSecondaryContainer">@android:color/white</item>
+    <item name="colorOnSecondaryContainer">@android:color/black</item>
+  </style>
+  <!-- Material spacing and the Android minimum touch target. -->
+  <dimen name="shell_icon_size">24dp</dimen>
+  <dimen name="activity_icon_size">28dp</dimen>
+  <dimen name="shell_gutter">16dp</dimen>
+  <dimen name="shell_gap">8dp</dimen>
+  <dimen name="touch_target">48dp</dimen>
+  <item type="id" name="notices_action" />
+  <string name="empty_pairs">No folder pairs yet. Add a pair to start syncing.</string>
+  <string name="loading_pairs">Loading folder pairs…</string>
+  <string name="this_phone">This Phone</string>
+  <string name="glyph_check" translatable="false">✓</string>
+  <string name="pair_action">{0}: {1}</string>
+  <string name="pair_command_done">{0}: {1} completed.</string>
+  <string name="pair_command_unknown">{0}: Sync Shark could not confirm that {1} completed.</string>
+  <item type="id" name="activity_filter"/>
+  <style name="SectionTitle" parent="TextAppearance.Material3.TitleMedium"/>
+</resources>
