@@ -152,14 +152,14 @@ internal static class FolderPickerTests
         });
     }
 
-    internal static async Task SavedPhone(Instrumentation runner,Main main,TestHost fixture,PairDef saved,CancellationToken ct)
+    internal static async Task SavedPhone(Instrumentation runner,Main main,TestHost fixture,PairDef saved)
     {
         const string both="ruled-both",only="ruled-phone",leaf="chosen-child";
         var target=Directory.CreateDirectory(Path.Combine(saved.LocalRoot,both)).FullName;
         Directory.CreateDirectory(Path.Combine(target,leaf));Directory.CreateDirectory(Path.Combine(saved.LocalRoot,only));
         var cloud=fixture.Accounts[saved.ConnectionId];cloud.User.CreateFolder(PathNames.RootedDropboxPath(saved.RemoteRoot,both));
-        await fixture.Store.Observed.ApplyLocalAsync(saved.Id,[new(both,fixture.Disk.Files.Read(saved,both))],null,ct);
-        await fixture.Store.Pairs.SetRulesAsync(saved.Id,saved.Rules with {FirstSynced=true,Exclusions=[new(both,Kept.Remote),new(only,Kept.Both)]},ct);
+        await fixture.Store.Observed.ApplyLocalAsync(saved.Id,[new(both,fixture.Disk.Files.Read(saved,both))],null,default);
+        await fixture.Store.Pairs.SetRulesAsync(saved.Id,saved.Rules with {FirstSynced=true,Exclusions=[new(both,Kept.Remote),new(only,Kept.Both)]},default);
         PairActivity? activity=null;
         try {
             activity=await ShellNavigationTests.Opened<PairActivity>(runner,()=>PairActivity.Open(main,saved.Id));
@@ -203,17 +203,17 @@ internal static class FolderPickerTests
                     !((CompoundButton)ListRow.Trailing(Row(only)!).GetChildAt(0)!).Checked,"System result changed the staged draft");
                 ScreensTests.ClickDialog(Resource.Id.folder_cancel);
             });
-            await fixture.Store.Pairs.SetPairErrorAsync(saved.Id,nameof(TextKey.FailRootChanged),ct);
+            await fixture.Store.Pairs.SetPairErrorAsync(saved.Id,nameof(TextKey.FailRootChanged),default);
             activity=await ShellNavigationTests.Opened<PairActivity>(runner,activity.Recreate);
             await ShellNavigationTests.Rendered(runner,activity,()=>activity.FindViewById(Resource.Id.editor_fields)?.IsShown==true);
             runner.RunOnMainSync(()=>FolderSettingsTests.FirstSync(activity,true));
         } finally {
             if(activity!=null)runner.RunOnMainSync(activity.Finish);
-            await fixture.Store.Pairs.SetPairErrorAsync(saved.Id,saved.LastError,ct);
-            await fixture.Store.Pairs.SetRulesAsync(saved.Id,saved.Rules,ct);
+            await fixture.Store.Pairs.SetPairErrorAsync(saved.Id,saved.LastError,default);
+            await fixture.Store.Pairs.SetRulesAsync(saved.Id,saved.Rules,default);
             cloud.User.Delete(PathNames.RootedDropboxPath(saved.RemoteRoot,both));
             Directory.Delete(target,true);Directory.Delete(Path.Combine(saved.LocalRoot,only));
-            await fixture.Store.Observed.ApplyLocalAsync(saved.Id,[new(both,null)],null,ct);
+            await fixture.Store.Observed.ApplyLocalAsync(saved.Id,[new(both,null)],null,default);
         }
     }
 

@@ -10,7 +10,7 @@ namespace SyncShark.Android.Tests;
 /// <summary>Leaves Settings while the real exporter is reading a log that has not reached EOF.</summary>
 internal static class ExportScreenTests
 {
-    internal static async Task Cancel(Instrumentation runner,Main main,CancellationToken ct)
+    internal static async Task Cancel(Instrumentation runner,Main main)
     {
         var cache=main.CacheDir!.AbsolutePath;
         var exports=Directory.CreateDirectory(DiagnosticsProvider.ExportDirectory(main,cache));
@@ -27,11 +27,13 @@ internal static class ExportScreenTests
                 Check.Require(row.PerformClick(),nameof(Resource.String.export_diagnostics));
             });
             // Nonblocking open succeeds only once the exporter opens this FIFO for reading.
-            while(writer==null) {
-                ct.ThrowIfCancellationRequested();
-                try { writer=Os.Open(fifo,OsConstants.OWronly|OsConstants.ONonblock,0); }
-                catch(ErrnoException e) when(e.Errno==OsConstants.Enxio) { await Task.Yield(); }
-            }
+            await StageLimit.Run("exporter opens the unfinished log",async token=>{
+                while(writer==null) {
+                    token.ThrowIfCancellationRequested();
+                    try { writer=Os.Open(fifo,OsConstants.OWronly|OsConstants.ONonblock,0); }
+                    catch(ErrnoException e) when(e.Errno==OsConstants.Enxio) { await Task.Yield(); }
+                }
+            });
             var zip=exports.GetFiles().Single(f=>!saved.Contains(f.Name));
             using var uri=AndroidX.Core.Content.FileProvider.GetUriForFile(main,main.PackageName+DiagnosticsProvider.AuthoritySuffix,new Java.IO.File(zip.FullName));
             Check.Require(uri.Scheme==ContentResolver.SchemeContent,nameof(DiagnosticsProvider));

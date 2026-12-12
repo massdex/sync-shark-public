@@ -267,22 +267,28 @@ internal static class ShellNavigationTests
             return next as T ?? throw new InvalidDataException(nameof(Opened)+": "+typeof(T).Name);
         } finally { runner.RemoveMonitor(monitor); }
     }
-    internal static async Task Rendered(Instrumentation runner,Activity activity,Func<bool> ready,string? step=null)
+    internal static async Task Rendered(Instrumentation runner,Activity activity,Func<bool> ready,[System.Runtime.CompilerServices.CallerArgumentExpression(nameof(ready))] string step="")
     {
-        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
-        var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var root=activity.Window!.DecorView;
-        // Text and other view state can change without a global layout callback.
-        Java.Lang.Runnable probe = null!;
-        using var callback = probe = new(() => {
-            if (limit.IsCancellationRequested) return;
-            if (ready()) done.TrySetResult();
-            else root.PostOnAnimation(probe);
-        });
-        runner.RunOnMainSync(callback.Run);
-        try { await done.Task.WaitAsync(limit.Token); }
-        catch (OperationCanceledException) when (step != null && limit.IsCancellationRequested) {
+        var root=activity.Window!.DecorView;
+        Java.Lang.Runnable? callback=null;
+        try {
+            await StageLimit.Run(step,token=>{
+                var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                // Text and other view state can change without a global layout callback.
+                Java.Lang.Runnable probe=null!;
+                callback=probe=new(()=>{
+                    if (token.IsCancellationRequested) return;
+                    if (ready()) done.TrySetResult();
+                    else root.PostOnAnimation(probe);
+                });
+                runner.RunOnMainSync(callback.Run);
+                return done.Task.WaitAsync(token);
+            });
+        } catch (TimeoutException) {
             runner.RunOnMainSync(()=>global::Android.Util.Log.Info("SyncTests",step+": "+string.Join(" | ",Tree(root).OfType<TextView>().Where(v=>v.IsShown).Select(v=>v.Text))));
-            throw new TimeoutException(step);
-        } finally {runner.RunOnMainSync(()=>root.RemoveCallbacks(callback));}
+            throw;
+        } finally {
+            if (callback!=null) { runner.RunOnMainSync(()=>root.RemoveCallbacks(callback)); callback.Dispose(); }
+        }
     }
 }

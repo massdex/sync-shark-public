@@ -154,7 +154,7 @@ internal static class ScreensTests
         await ShellNavigationTests.Rendered(runner,main,()=>ReferenceEquals(initial,Rows()) &&
             Enumerable.Range(0,initial!.Count).Any(i=>initial[i].Line.Pair==second && initial[i].Line.Event.Path==leaf));
     }
-    internal static async Task Overlay(Instrumentation runner, TestHost fixture, CancellationToken ct)
+    internal static async Task Overlay(Instrumentation runner, TestHost fixture)
     {
         using var intent = new Intent(runner.TargetContext, typeof(Main)).AddFlags(ActivityFlags.NewTask)!;
         var main = (Main)runner.StartActivitySync(intent)!;
@@ -167,7 +167,7 @@ internal static class ScreensTests
                 if (main.Pairs.Any(p => p.Notices > 0)) rendered.TrySetResult();
             }
             runner.RunOnMainSync(() => { root.ViewTreeObserver!.GlobalLayout += Layout; Layout(null, EventArgs.Empty); });
-            try { await rendered.Task.WaitAsync(ct); }
+            try { await StageLimit.Run("Main shows the seeded notice", token => rendered.Task.WaitAsync(token)); }
             finally { runner.RunOnMainSync(() => root.ViewTreeObserver!.GlobalLayout -= Layout); }
             // A fresh Main may also have its own first-run setup dialog in front of the toolbar.
             runner.RunOnMainSync(() => {
@@ -179,7 +179,7 @@ internal static class ScreensTests
             var notices = new Notices(main);
             Task load = Task.CompletedTask;
             runner.RunOnMainSync(() => load = notices.Show());
-            await load.WaitAsync(ct);
+            await StageLimit.Run("notice overlay loaded", token => load.WaitAsync(token));
             runner.RunOnMainSync(() => {
                 Check.Require(notices.overlay.IsShowing && notices.filter.Reasons.Single().Count == 1, nameof(Notices));
                 LargeHomeFact(main);
@@ -187,9 +187,9 @@ internal static class ScreensTests
             await RestoreIgnored(runner,main,notices); runner.RunOnMainSync(notices.overlay.Dismiss);
             await FolderPickerTests.Account(runner, main);
 #if SYNC_SHARK_DIAGNOSTICS
-            await ExportScreenTests.Cancel(runner,main,ct);
+            await ExportScreenTests.Cancel(runner,main);
 #endif
-            await FolderSettingsTests.Editor(runner,main,fixture,ct);
+            await FolderSettingsTests.Editor(runner,main,fixture);
             await ShellNavigationTests.Run(runner,main);
             var cards=(Main)runner.StartActivitySync(intent)!;
             try { await PairCardTests.Run(runner,cards,fixture); await HealthScreenTests.Run(runner,fixture); await AllPairsActivity(runner,cards,fixture); } finally { runner.RunOnMainSync(cards.Finish); }
