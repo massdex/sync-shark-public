@@ -1,0 +1,16 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="@dimen/shell_gutter" android:paddingVertical="@dimen/shell_gap">
+<com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content" app:cardCornerRadius="8dp" app:cardElevation="0dp" app:cardBackgroundColor="?attr/colorSurfaceContainer" app:strokeColor="?attr/colorOutlineVariant" app:strokeWidth="1dp">
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="@dimen/shell_gutter" android:paddingVertical="@dimen/shell_gap">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+    <ImageView android:id="@+id/pair_fin" android:layout_width="@dimen/shell_icon_size" android:layout_height="@dimen/shell_icon_size" android:layout_marginEnd="@dimen/shell_gap" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical">
+      <TextView android:id="@+id/pair_name_text" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="@style/ActivityTitle" />
+      <TextView android:id="@+id/pair_state" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="@dimen/row_text_gap" android:textAppearance="@style/ActivityOperation" />
+    </LinearLayout>
+    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/pair_switch" android:layout_width="wrap_content" android:layout_height="wrap_content" android:minWidth="@dimen/touch_target" android:minHeight="@dimen/touch_target" android:saveEnabled="false" />
+    <include android:id="@+id/pair_menu" layout="@layout/row_overflow" />
+  </LinearLayout>
+  <TextView android:id="@+id/pair_local_root" style="@style/PairPath" android:drawableStart="@drawable/ic_phone" />
+  <TextView android:id="@+id/pair_remote_root" style="@style/PairPath" />
+</LinearLayout>
+</com.google.android.material.card.MaterialCardView></FrameLayout>
