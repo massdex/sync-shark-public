@@ -1,0 +1,91 @@
+using Android.App;
+using Android.OS;
+using Android.Runtime;
+using SyncShark.Core.Tests.Convergence;
+namespace SyncShark.Android.Tests;
+
+/// <summary>Emulator instrumentation entry point; reports all independent failures and each excluded case.</summary>
+[Instrumentation(Name = "runner.AndroidChecks", TargetPackage = "${applicationId}")]
+public sealed class ConvergenceTests : Instrumentation
+{
+    public ConvergenceTests() { }
+    public ConvergenceTests(IntPtr handle, JniHandleOwnership ownership) : base(handle, ownership) { }
+
+    private string? visualProfile;
+    private bool liveSignIn;
+    public override void OnCreate(Bundle? arguments) {
+        base.OnCreate(arguments);
+        visualProfile = arguments?.GetString("profile");
+        liveSignIn = arguments?.GetString(nameof(SignInTests.SameAppReturn)) == "true";
+        Start();
+    }
+    public override async void OnStart()
+    {
+        try {
+            if (liveSignIn) {
+                await SignInTests.SameAppReturn(TargetContext!);
+                Finish(Result.Ok,new Bundle());
+            } else if (visualProfile is {} profile) {
+                await Task.Run(() => ReleaseVisualTests.Tour(this, profile));
+                Finish(Result.Ok,new Bundle());
+            } else await Task.Run(RunSuite);
+        }
+        catch (Exception e) { var error = new Bundle(); error.PutString("stream", liveSignIn ? nameof(SignInTests.SameAppReturn) : e.ToString()); Finish(Result.Canceled, error); }
+    }
+
+    private async Task RunSuite()
+    {
+        var result = new Bundle();
+        var failures = new List<string>();
+        var skipped = new List<string>();
+        async Task Run(string id, Func<Task> test)
+        {
+            try { await test().ConfigureAwait(false); }
+            catch (Exception e) { failures.Add(id + ": " + e); }
+        }
+        var rows = Cases.Rows.Concat(CasesB.Rows).Concat(new[] { 2, 3, 4 }.SelectMany(cap => Cases.FolderOperations().Select(row => row with { TurnSize = cap }))).ToArray();
+        foreach (var row in rows)
+        {
+            if ((row.DroppedReason ?? WindowsOnly.Reason(row)) is { } reason) { skipped.Add(row.Id + ": " + reason); continue; }
+            var caseId = $"{row.Id} cap={row.TurnSize?.ToString() ?? "default"}";
+            await Run(caseId, () =>
+                new World(row.World, 0, clock => new AndroidFixture(TargetContext!, clock, caseId)).RunAsync(row, CancellationToken.None));
+        }
+        int ran = rows.Length - skipped.Count;
+        string summary = $"Shared rows: run={ran} passed={ran - failures.Count} skipped={skipped.Count} failed={failures.Count}";
+        if (ran == 0) failures.Add("No shared rows ran");
+        await Run("observer move within watched root", () => { ObserverMoveTests.Run(TargetContext!, outside: false); return Task.CompletedTask; });
+        await Run("observer move into fresh parent", () => ObserverMoveTests.MoveIntoNewOrRenamedParent(TargetContext!, renamed: false));
+        await Run("observer move into renamed parent", () => ObserverMoveTests.MoveIntoNewOrRenamedParent(TargetContext!, renamed: true));
+        await Run(nameof(ObserverMoveTests.AttachedReader), () => ObserverMoveTests.AttachedReader(TargetContext!));
+        await Run("observer restart during head", () => ObserverMoveTests.RestartDuringHead(TargetContext!));
+        await Run("observer move outside watched root", () => { ObserverMoveTests.Run(TargetContext!, outside: true); return Task.CompletedTask; });
+        foreach (var change in Enum.GetValues<OverlapObserverTests.Change>())
+            await Run("overlapping pairs: " + change, () => OverlapObserverTests.Run(TargetContext!, change));
+        foreach (var scenario in new[] { "occupied target", "failed bin copy", "full bin", "changed upload", "replaced stage", "component bytes", "stage custody", "range spelling", "unreadable range item", "unreadable range parent" })
+            await Run(scenario, async () => { using var disk = new TestStorage(TargetContext!); await LocalSafetyTests.Run(disk, TargetContext!, scenario); });
+        await Run("interrupted Save and Sync again", async () => { await using var world = new TestHost(TargetContext!); await FolderSettingsTests.InterruptedSave(world); });
+        await Run("local delete observer trace", async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.Delete(world); });
+        await Run("file arrival without departure", async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.ArrivalOnly(world); });
+        await Run("local rename observer trace", async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.Rename(world); });
+        foreach (var boundary in Enum.GetValues<MovedFileDeleteTests.Boundary>())
+            await Run("delete after cross-folder move: " + boundary, async () => {
+                await using var world = new TestHost(TargetContext!); await MovedFileDeleteTests.Run(world, boundary);
+            });
+        foreach (var interruption in new[] { "cursor", "root", "permission", "volume" })
+            await Run("walk interrupted: " + interruption, async () => { await using var world = new TestHost(TargetContext!); await StartupCursorTests.Run(world, interruption); });
+        foreach (var boundary in new[] { "walk", "download", "download-visible", "recycle", "record" })
+            await Run("kill " + boundary, () => CrashProbe.Restart(TargetContext!, boundary));
+        await Run(nameof(ScreensTests.Backend), () => ScreensTests.Backend(TargetContext!));
+        await Run(nameof(ServiceTests.Network), () => { ServiceTests.Network(TargetContext!); return Task.CompletedTask; });
+        await Run(nameof(SignInTests.AttemptCorrelation), () => SignInTests.AttemptCorrelation(TargetContext!));
+        await Run(nameof(SignInTests), () => SignInTests.Run(this));
+        await Run(nameof(UpdateTests.Reopen), () => UpdateTests.Reopen(TargetContext!));
+        await Run(nameof(ServiceTests.Lifecycle), () => ServiceTests.Lifecycle(this));
+        await Run(nameof(ServiceRestartTests), () => ServiceRestartTests.Run(this));
+        foreach (var entry in skipped) global::Android.Util.Log.Info("SyncTests", "SKIP " + entry);
+        foreach (var entry in failures) global::Android.Util.Log.Error("SyncTests", entry);
+        result.PutString("stream", string.Join("\n", skipped.Select(s => "SKIP " + s).Concat(failures.Select(s => "FAIL " + s)).Prepend(summary)));
+        Finish(failures.Count == 0 ? Result.Ok : Result.Canceled, result);
+    }
+}
