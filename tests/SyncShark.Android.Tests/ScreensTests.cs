@@ -92,7 +92,11 @@ internal static class ScreensTests
         IEnumerable<View> Visible()=>WindowInspector.GlobalWindowViews.SelectMany(ShellNavigationTests.Tree).Where(v=>v.IsShown);
         void Click(string text)=>Check.Require(Visible().OfType<TextView>().Last(v=>v.Text==text).PerformClick(),text);
         runner.RunOnMainSync(()=>notices.overlay.FindViewById(Resource.Id.notice_filter)!.PerformClick()); runner.WaitForIdleSync();
-        runner.RunOnMainSync(()=>{Click(Notices.T(ClientKey.IgnoredRows)); Click(main.GetString(Resource.String.apply_filters));});
+        runner.RunOnMainSync(()=>{
+            // A filter chip selects through its checked change, so its PerformClick reports no click listener.
+            var ignored=Visible().OfType<CompoundButton>().Last(v=>v.Text==Notices.T(ClientKey.IgnoredRows)); ignored.PerformClick();
+            Check.Require(ignored.Checked,nameof(ClientKey.IgnoredRows)); Click(main.GetString(Resource.String.apply_filters));
+        });
         await ShellNavigationTests.Rendered(runner,main,()=>notices.RowsReady && notices.hidden && Visible().OfType<TextView>().Any(v=>v.Text==leaf));
         runner.RunOnMainSync(()=>notices.overlay.FindViewById<LinearLayout>(Resource.Id.notice_items)!.GetChildAt(0)!.FindViewById<ViewGroup>(Resource.Id.row_trailing)!.GetChildAt(0)!.PerformClick());
         runner.WaitForIdleSync(); runner.RunOnMainSync(()=>{

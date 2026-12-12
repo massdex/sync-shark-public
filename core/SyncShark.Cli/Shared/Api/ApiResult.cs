@@ -11,6 +11,8 @@ public sealed record ApiResult(string Status, object? Value = null, string? Reas
     public const string NotReady = "notReady", NotBound = "notBound", Missing = "missing", Unreadable = "unreadable", Malformed = "malformed", Unrepresentable = "unrepresentable";
     public const string Conflict = "conflict", Cancelled = "cancelled";
     public const string NotRunning = "notRunning", NotTrusted = "notTrusted", Unavailable = "unavailable";
+    /// <summary>Fault statuses as fields: a caller outside this namespace reads the words here instead of compiling in a copy.</summary>
+    public static class Faults { public static readonly string Missing = ApiResult.Missing, Invalid = ApiResult.Invalid, Unreadable = ApiResult.Unreadable, Malformed = ApiResult.Malformed, Unavailable = ApiResult.Unavailable; }
     /// <summary>Whether the host returned a successful result.</summary>
     public bool IsOk() => Status == Ok;
     /// <summary>The refusal's text when the host set one, else the diagnostic reason.</summary>

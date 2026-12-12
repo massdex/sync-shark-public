@@ -55,10 +55,10 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
             if(detailLog!=null){logs.Add((p,new(detailLog,default,false)));continue;}
             string? after=null;do{
                 var result=await list(new(id,after),ct);ct.ThrowIfCancellationRequested();
-                if(!result.IsOk() || ApiExchange.Optional<SyncShark.Cli.Shared.Api.Page<RunInfo>>(result) is not {} page){listFaults[id]=result.IsOk()?ApiResult.Malformed:result.Status;break;}
+                if(!result.IsOk() || ApiExchange.Optional<SyncShark.Cli.Shared.Api.Page<RunInfo>>(result) is not {} page){listFaults[id]=result.IsOk()?ApiResult.Faults.Malformed:result.Status;break;}
                 foreach(var log in page.Items)logs.Add((p,log));
-                if(page.Next!=null && string.CompareOrdinal(page.Next,after)<=0){listFaults[id]=ApiResult.Malformed;break;}
-                if(page.Items.Count==0 && after==null && !p.HistoryReadable)listFaults[id]=ApiResult.Unreadable;
+                if(page.Next!=null && string.CompareOrdinal(page.Next,after)<=0){listFaults[id]=ApiResult.Faults.Malformed;break;}
+                if(page.Items.Count==0 && after==null && !p.HistoryReadable)listFaults[id]=ApiResult.Faults.Unreadable;
                 after=page.Next;
             }while(after!=null);
         }
@@ -139,20 +139,20 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
             ct.ThrowIfCancellationRequested();
             if(s.Displaced.First is {} displaced && (s.LiveBefore==null || displaced.Value.Line.RecordEnd>s.LiveBefore) && (!s.Raw.TryPeek(out var nextRaw) || displaced.Value.Line.RecordEnd>nextRaw.RecordEnd)){s.Head=displaced.Value;s.Displaced.RemoveFirst();continue;}
             if((s.LiveBefore==null || s.Raw.TryPeek(out var first) && first.RecordEnd>s.End) && s.Raw.TryDequeue(out var item)) {
-                if(item.RecordEnd is not {} end){s.Error=ApiResult.Malformed;return;}
+                if(item.RecordEnd is not {} end){s.Error=ApiResult.Faults.Malformed;return;}
                 var day=PreviousDay;s.Head=Project(s,new(end,s.Pair,s.Log,item.At,item.Event){RecordEnd=end,RecordStart=item.RecordStart},item.Open,true);
                 if(day!=PreviousDay)progress?.Invoke();continue;
             }
             if(s.Error!=null || s.Done && s.LiveBefore==null)return;
             if(s.LiveBefore is {} live){
-                var reply=await read(new(s.Pair,s.Log,ShowFiles:true,End:s.Forward,Older:new(live,query.Search.Length!=0)),ct);ct.ThrowIfCancellationRequested();
-                if(!reply.IsOk() || ApiExchange.Optional<LinePage>(reply) is not {Older:{} cursor} tail){s.Error=reply.IsOk()?ApiResult.Malformed:reply.Status;return;}
+                var reply=await read(new(s.Pair,s.Log,ShowFiles:true,End:s.Forward,Scope:query.Path,Older:new(live,query.Search.Length!=0)),ct);ct.ThrowIfCancellationRequested();
+                if(!reply.IsOk() || ApiExchange.Optional<LinePage>(reply) is not {Older:{} cursor} tail){s.Error=reply.IsOk()?ApiResult.Faults.Malformed:reply.Status;return;}
                 s.Raw=new(tail.Items.Where(i=>i.RecordEnd>s.End));s.LiveBefore=cursor.Before>s.End?cursor.Before:null;continue;
             }
-            var result=await read(new(s.Pair,s.Log,ShowFiles:true,End:s.End??query.SpanEnd,Older:new(s.Before,query.Search.Length!=0)),ct);
+            var result=await read(new(s.Pair,s.Log,ShowFiles:true,End:s.End??query.SpanEnd,Scope:query.Path,Older:new(s.Before,query.Search.Length!=0)),ct);
             ct.ThrowIfCancellationRequested();var page=ApiExchange.Optional<LinePage>(result);
             bool wasRetry=s.ReadingFailedRange;s.ReadingFailedRange=!result.IsOk();if(!result.IsOk()){s.Error=result.Status;s.RetryBefore=s.Before;}
-            if(page?.Older==null || page.End==null || s.Before is {} old && page.Older.Before>=old){s.Error??=ApiResult.Malformed;return;}
+            if(page?.Older==null || page.End==null || s.Before is {} old && page.Older.Before>=old){s.Error??=ApiResult.Faults.Malformed;return;}
             if(s.End==null)s.Forward=page.End.Value;
             s.End=page.End;s.Raw=new(page.Items);
             if(wasRetry)s.Raw=new(s.Raw.Where(i=>!rows.Any(r=>r.Line.Pair==s.Pair && r.Line.Log==s.Log && r.Line.RecordEnd==i.RecordEnd)));
@@ -164,11 +164,11 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
         var s=sources[(pair,log)];
         while(!ct.IsCancellationRequested){
             var wake=await watch(new(generation,pair,log,s.Forward),ct);ct.ThrowIfCancellationRequested();
-            if(!wake.Available || wake.Position is not {} end){s.Error=wake.Fault??ApiResult.Unavailable;changed();return;}
+            if(!wake.Available || wake.Position is not {} end){s.Error=wake.Fault??ApiResult.Faults.Unavailable;changed();return;}
             while(s.Forward<end){
-                var reply=await read(new(pair,log,s.Forward,true,end),ct);ct.ThrowIfCancellationRequested();var page=ApiExchange.Optional<LinePage>(reply);
+                var reply=await read(new(pair,log,s.Forward,true,end,Scope:query.Path),ct);ct.ThrowIfCancellationRequested();var page=ApiExchange.Optional<LinePage>(reply);
                 if(page!=null && page.Position>s.Forward){Append(pair,log,page.Items.Select(i=>new RunLine(i.RecordEnd!.Value,pair,log,i.At,i.Event){RecordEnd=i.RecordEnd,RecordStart=i.RecordStart}).ToArray(),page.Position);changed();}
-                else if(reply.IsOk()){s.Error=ApiResult.Malformed;changed();return;}
+                else if(reply.IsOk()){s.Error=ApiResult.Faults.Malformed;changed();return;}
                 if(!reply.IsOk()){s.Error=reply.Status;changed();return;}
             }
             if(rows.Count<capacity && OlderAvailable && !Searching){await Page(false,ct);changed();}
@@ -182,7 +182,7 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
         while(true){
             var sourcesAtStart=sources.Count;
             foreach(var s in sources.Values.ToArray())await Prime(s,ct,progress);
-            if(restored && sources.Values.Any(s=>s.Error is ApiResult.Missing or ApiResult.Invalid or ApiResult.Unreadable)){
+            if(restored && sources.Values.Any(s=>s.Error==ApiResult.Faults.Missing || s.Error==ApiResult.Faults.Invalid || s.Error==ApiResult.Faults.Unreadable)){
                 restored=false;rows.Clear();PreviousDay=null;
                 foreach(var old in sources.Values.ToArray())sources[(old.Pair,old.Log)]=new(old.Pair,old.Log,old.Name,old.Current,null);
                 continue;
