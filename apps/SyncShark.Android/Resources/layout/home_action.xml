@@ -1,0 +1,1 @@
+<com.google.android.material.button.MaterialButton xmlns:android="http://schemas.android.com/apk/res/android" style="@style/Widget.Material3.Button.IconButton.Filled.Tonal" android:layout_width="@dimen/touch_target" android:layout_height="@dimen/touch_target" android:layout_marginEnd="@dimen/shell_gap" />
