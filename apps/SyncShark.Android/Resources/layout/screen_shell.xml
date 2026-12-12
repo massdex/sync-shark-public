@@ -1,0 +1,13 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/screen_shell" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent" android:background="?attr/colorSurface">
+  <com.google.android.material.appbar.MaterialToolbar android:id="@+id/screen_bar" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="?attr/actionBarSize" app:titleMarginStart="@dimen/shell_gutter" app:titleTextAppearance="@style/TextAppearance.Material3.TitleLarge">
+    <ImageButton android:id="@+id/add_pair_fab" style="@style/ShellIconAction" android:layout_gravity="end" android:src="@drawable/ic_plus" android:contentDescription="@string/add_pair" android:tooltipText="@string/add_pair" android:visibility="gone" />
+  </com.google.android.material.appbar.MaterialToolbar>
+  <TextView android:id="@+id/screen_message" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="@dimen/shell_gap" android:accessibilityLiveRegion="polite" android:visibility="gone" />
+  <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+    <FrameLayout android:id="@+id/peer_frame" android:layout_width="match_parent" android:layout_height="match_parent">
+    <FrameLayout android:id="@+id/screen_body" android:layout_width="match_parent" android:layout_height="match_parent" />
+    </FrameLayout>
+
+  </FrameLayout>
+  <com.google.android.material.bottomnavigation.BottomNavigationView android:id="@+id/peer_navigation" android:layout_width="match_parent" android:layout_height="wrap_content" app:menu="@menu/peer_navigation" app:labelVisibilityMode="labeled" android:background="?attr/colorSurfaceContainer" />
+</LinearLayout>
