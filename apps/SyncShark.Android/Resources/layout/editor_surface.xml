@@ -1,0 +1,12 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+    <com.google.android.material.tabs.TabLayout android:id="@+id/editor_tabs" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" app:tabMode="scrollable"/>
+    <ImageButton android:id="@id/save_pair" style="@style/ShellIconAction" android:contentDescription="@string/save" android:tooltipText="@string/save"/>
+    <ImageButton android:id="@id/discard_pair" style="@style/ShellIconAction"/>
+  </LinearLayout>
+  <FrameLayout android:id="@+id/editor_frame" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+  <ScrollView android:id="@+id/editor_scroll" android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true">
+    <LinearLayout android:id="@+id/editor_fields" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="@dimen/shell_gutter"/>
+  </ScrollView>
+  </FrameLayout>
+</LinearLayout>
