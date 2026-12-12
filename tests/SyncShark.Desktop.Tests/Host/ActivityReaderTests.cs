@@ -110,7 +110,7 @@ public sealed class ActivityReaderTests
         var saved=reader.AfterAnchor(1).Single();var committed=reader.Saved.Single();var entered=new TaskCompletionSource();var release=new TaskCompletionSource();
         w.Before=_=>{entered.SetResult();return release.Task;};using var stop=new CancellationTokenSource();var older=reader.Page(true,stop.Token);await entered.Task;
         Assert.Equal(committed.Before,reader.Saved.Single().Before);stop.Cancel();release.SetResult();await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>older);
-        await using var reopened=new Wire(1);reopened.Logs["A"]=w.Logs["A"];var restored=reopened.Reader(Query(),2);restored.Select("p","A","one",false,saved);await restored.Page(false,default);Assert.Equal(new[]{"A/3","A/2"},Keys(restored));
+        await using var reopened=new Wire(1);reopened.Logs["A"]=w.Logs["A"];var restored=reopened.Reader(Query(),2);restored.Select("p","A","one",false,saved);await restored.Page(false,default);Assert.Equal(new[]{"A/4","A/3"},Keys(restored));
     }
     /// <summary>Resuming from a live anchor keeps the history rows on screen.</summary>
     [Fact] public async Task T13_Resume_from_a_live_anchor_keeps_the_history_rows_on_screen(){
@@ -118,7 +118,14 @@ public sealed class ActivityReaderTests
         w.Logs["A"].AddRange([File(6),File(7)]);reader.Append("p","A",[..new[]{6,7}.Select(n=>new RunLine(n,"p","A",Today.AddHours(n),File(n).Event){RecordEnd=n,RecordStart=n-1})],7);
         Assert.Equal(new[]{"A/7","A/6","A/5"},Keys(reader));var saved=reader.AfterAnchor(0).Single();
         await using var reopened=new Wire(1);reopened.Logs["A"]=w.Logs["A"];var restored=reopened.Reader(Query(),3);restored.Select("p","A","one",false,saved);await restored.Page(false,default);
-        Assert.Equal(new[]{"A/6","A/5","A/4"},Keys(restored));
+        Assert.Equal(new[]{"A/7","A/6","A/5"},Keys(restored));
+    }
+    /// <summary>Restoring at the top visible row shows that row again, as after Back from a run detail.</summary>
+    [Fact] public async Task T13_Restore_at_the_top_row_keeps_that_row_on_screen(){
+        await using var w=new Wire(1);w.Logs["A"]=[File(1)];var reader=w.Reader(Query(),2);reader.Select("p","A","one",true);await reader.Page(false,default);
+        var saved=reader.AfterAnchor(0).Single();
+        await using var reopened=new Wire(1);reopened.Logs["A"]=w.Logs["A"];var restored=reopened.Reader(Query(),2);restored.Select("p","A","one",false,saved);await restored.Page(false,default);
+        Assert.Equal(new[]{"A/1"},Keys(restored));
     }
     /// <summary>Restoring after a burst larger than the page reopens without skipping rows.</summary>
     [Fact] public async Task T13_Restore_after_a_live_burst_larger_than_the_page_reopens_without_skipping(){

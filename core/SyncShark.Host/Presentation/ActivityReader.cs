@@ -85,11 +85,11 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
     public HistoryPosition[] AfterAnchor(int index) {
         if(index<0 || index>=rows.Count)return committed;
         var resumed=committed.Select(p=>{
-            var after=rows.Take(index+1).LastOrDefault(r=>r.Line.Pair==p.Pair && r.Line.Log==p.Log)?.Line.RecordStart;
-            var next=rows.Skip(index+1).FirstOrDefault(r=>r.Line.Pair==p.Pair && r.Line.Log==p.Log)?.Line.RecordEnd;
+            var after=rows.Take(index).LastOrDefault(r=>r.Line.Pair==p.Pair && r.Line.Log==p.Log)?.Line.RecordStart;
+            var next=rows.Skip(index).FirstOrDefault(r=>r.Line.Pair==p.Pair && r.Line.Log==p.Log)?.Line.RecordEnd;
             var anchor=after??next??p.Before;if(anchor<=p.End)return p with {Before=anchor};
             // Every historical row of this log on screen lies below a live anchor; resume them from the first one.
-            var history=rows.Skip(index+1).FirstOrDefault(r=>r.Line.Pair==p.Pair && r.Line.Log==p.Log && r.Line.RecordEnd<=p.End)?.Line.RecordEnd;
+            var history=rows.Skip(index).FirstOrDefault(r=>r.Line.Pair==p.Pair && r.Line.Log==p.Log && r.Line.RecordEnd<=p.End)?.Line.RecordEnd;
             // None on screen while history remains: live rows pushed it off the page, so the committed Before may lie below unshown rows.
             return history==null && p.Before<p.End ? null : p with {LiveBefore=anchor,Before=history??p.Before};
         }).ToArray();

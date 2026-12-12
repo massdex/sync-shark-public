@@ -48,7 +48,7 @@ internal sealed class FakeRunService
         }
     }
 
-    // The double mirrors the host's RunLines validation and both paging directions under one lock, so tests read the same contract.
+    // One locked read of a fake run's recorded lines as one page, forward or backward, filtered by time window only (no Scope or ShowFiles filter, End clamped); a split would pass the locked run state between helpers.
     internal Task<ApiResult> ReadPageAsync(RunLines? target,
         CancellationToken cancellationToken)
     {

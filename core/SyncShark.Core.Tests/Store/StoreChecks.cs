@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 using SyncShark.Core.Store;
-using static SyncShark.Core.Tests.Loop.FolderMoveBoundaryCheck;
+using static SyncShark.Core.Tests.Harness.SqlTrace;
 
 namespace SyncShark.Core.Tests.Store;
 internal static class StoreChecks

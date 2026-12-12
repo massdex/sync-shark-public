@@ -3362,7 +3362,7 @@
       "verdict": "FALSE-POSITIVE",
       "occurrence": 0,
       "use": "c325c3fb9d02~50e6df3b1e77~d791cf3b4e5b~2acea4a30f45~294ee929e2f8~abf1",
-      "reason": "One byte for the line separator each serialized row adds to the reply frame; a format width, not a tunable."
+      "reason": "One byte for the comma that separates each serialized row in the reply's JSON array (conservative on the first row); a format width, not a tunable."
     },
     {
       "key": [

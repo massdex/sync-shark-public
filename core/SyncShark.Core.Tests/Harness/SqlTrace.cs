@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.Data.Sqlite;
 
 namespace SyncShark.Core.Tests.Harness;
@@ -10,6 +11,13 @@ internal sealed class SqlTrace
     private int _closedRows;
     private int _statements;
     private bool _detached;
+
+    // Native hooks reach the private connections SQLite opens inside the store, which no managed handle above exposes.
+    internal delegate int OpenHook(nint db, nint error, nint api);
+    internal delegate void Statement(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql);
+    [DllImport("e_sqlite3")] internal static extern int sqlite3_auto_extension(OpenHook hook);
+    [DllImport("e_sqlite3")] internal static extern int sqlite3_cancel_auto_extension(OpenHook hook);
+    [DllImport("e_sqlite3")] internal static extern nint sqlite3_trace(nint db, Statement trace, nint context);
 
     private SqlTrace() => _trace = (_, text) =>
     {
