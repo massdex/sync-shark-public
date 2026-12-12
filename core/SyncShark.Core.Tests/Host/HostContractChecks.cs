@@ -1,0 +1,332 @@
+using System.Text.Json;
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Core.LocalFeed;
+using SyncShark.Core.Store;
+using SyncShark.Core.Tests.Fakes;
+using SyncShark.Core.Tests.TestDoubles;
+using SyncShark.Host;
+using Server = SyncShark.Host.Host;
+
+namespace SyncShark.Core.Tests.Host;
+
+internal static class HostContractChecks
+{
+    // No installed store, pipe or credentials. Conditional open precedes serving, then startup.
+    internal sealed class Fixture : IAsyncDisposable
+    {
+        public readonly DirectoryInfo Folder = Directory.CreateTempSubdirectory();
+        public readonly FakeDropbox Cloud;
+        public Server Host { get; private set; }
+        private readonly Func<Server> createHost;
+        public Commands Commands { get; set; } = new();
+        public bool Stopping { get; private set; }
+        public int Providers { get; private set; }
+        public string? DesktopFixNames { get; set; }
+        private readonly string databaseName;
+        public string PathToStore => Path.Combine(Folder.FullName, databaseName);
+        public readonly string DriveImageRoot;
+        public Fixture(Func<FakeDropbox, IRemoteReader>? reader = null, FakeDropbox? cloud = null, Func<ILocalFiles,ILocalFiles>? wrapLocal = null, bool registerShellRoots = false, string? databaseName=null) {
+            this.databaseName=databaseName??ResourceNames.DatabaseFile;
+            Cloud = cloud ?? new(TimeProvider.System);
+            (IRemoteReader, IRemoteWriter) Provider(string _) { Providers++; return (reader?.Invoke(Cloud) ?? Cloud, Cloud); }
+            DriveImageRoot = Folder.CreateSubdirectory("Drive images").FullName;
+            var windows = new SyncShark.Core.Act.LocalWrites { DriveImageRoot = DriveImageRoot };
+            var files = wrapLocal?.Invoke(windows) ?? windows;
+            createHost = () => new Server(Provider, files, (root, store) => new VolumeFeed(root, store, new Server.DiagnosticLog())) {
+                PublishTopology = _ => { }, EligibleRoot = registerShellRoots ? SyncRoot.Eligible : (_,_) => false
+            };
+            Host = createHost();
+        }
+        public async Task Restart() { await Host.StopAsync(default); Host = createHost(); await Start(); }
+        public string LogFolder => Path.Combine(Folder.FullName, ResourceNames.LogsFolder);
+        public async Task Start()
+        {
+            Db? db = null;
+            string? refusal = null;
+            try { if (File.Exists(PathToStore)) db = await Db.OpenAsync(PathToStore, Host.LocalFiles, default); }
+            catch (InvalidDataException e) { refusal = e.Message; }
+            Host.Attach(db, refusal, PathToStore, LogFolder, () => Stopping = true, DesktopFixNames);
+            if (refusal == null) await Host.StartAsync(default);
+        }
+        public async Task<string> Call(int expected, params string[] args)
+        {
+            using var output = new StringWriter(); using var error = new StringWriter();
+            var result = await FixtureCommand.Run(args, new HostApi(Host,Commands), output, error, default);
+            if (error.ToString().Trim() == "NOT IMPLEMENTED") throw new NotImplementedException(string.Join(' ', args));
+            Check.Require(result == expected, $"{string.Join(' ', args)} returned {result}: {error}");
+            return output.ToString() + error.ToString();
+        }
+        public async Task<PairDef> AddPaused(string name, string account = "account") {
+            var pc = Folder.CreateSubdirectory(name).FullName; Cloud.User.CreateFolder("/" + name);
+            var pair = new PairDef(ResourceNames.NewId(),name,pc,"/" + name,Cloud.Provider,account,new([],[],Paused:true,FirstSyncs:[new("",FirstRunPolicy.LocalWins,OneSidePolicy.RespectDeletes,Scanned:true)]),null,null);
+            await Host.Add(pair,default); return Host.Store!.Pairs.Find(pair.Id)!;
+        }
+        public async Task<PairDef> Add(string name)
+        {
+            var pc = Folder.CreateSubdirectory(name).FullName; Cloud.User.CreateFolder("/" + name);
+            await Call(0, "pairs", "add", "--name", name, "--path", "/" + name, "--local", pc, "--account", "account", "--first-sync", "pc");
+            return (await Host.Store!.Pairs.ListAsync(default)).Single(p => p.Name == name);
+        }
+        public async ValueTask DisposeAsync()
+        {
+            IReadOnlyList<PairDef> pairs;
+            try { pairs = await Host.List(default); }
+            finally { await Host.StopAsync(default); }
+            var folder = SyncRoot.Physical(Folder.FullName);
+            foreach (var pair in pairs)
+                if (PathNames.RelativeUnderLocalRoot(folder, SyncRoot.Physical(pair.LocalRoot)) != null && SyncRoot.Binding(pair) == true)
+                    CloudFiles.Unregister(pair.Id);
+            Folder.Delete(true);
+        }
+    }
+
+    /// <summary>A pair moves to a folder in another account, with its own first-sync choices, even after its old first sync.</summary>
+    public static async Task AccountChange()
+    {
+        await using var f = new Fixture(); await f.Start(); f.Cloud.User.CreateFolder("/Elsewhere");
+        var pending = await f.AddPaused("Pending");
+        await f.Call(0, "pairs", "account", "--pair", pending.Id, "--account", "other", "--path", "/Elsewhere", "--differs", "dropbox");
+        var moved = f.Host.Store!.Pairs.Find(pending.Id)!;
+        Check.Require(moved is { ConnectionId: "other", RemoteRoot: "/Elsewhere" } && moved.Rules.FirstSyncs.Single() is { Path: "", Differs: FirstRunPolicy.DropboxWins, Scanned: false },
+            "Account change before the first sync did not move the pair to the chosen folder or did not start afresh with the given choices");
+        // Repeating the move once it completed (e.g. retrying an unconfirmed result) is no move: no root read, no Start over, the cursor stays.
+        await f.Host.Store.Pairs.SetRulesAsync(pending.Id, moved.Rules with { FirstSyncs = [], FirstSynced = true }, default);
+        await f.Host.Store.Observed.ApplyRemoteAsync(pending.Id, [], "cursor", default); f.Cloud.User.Delete("/Elsewhere");
+        await f.Call(0, "pairs", "account", "--pair", pending.Id, "--account", "other", "--path", "/elsewhere");
+        Check.Require(f.Host.Store.Pairs.Find(pending.Id)!.Rules.FirstSyncs.Count == 0 && await f.Host.Store.Observed.RemoteCursorAsync(pending.Id, default) == "cursor",
+            "Repeating a completed move started the pair over");
+        var done = await f.AddPaused("Done");
+        await f.Host.Store.Pairs.SetRulesAsync(done.Id, done.Rules with { FirstSyncs = [], FirstSynced = true }, default);
+        await f.Call(0, "pairs", "root", "--pair", done.Id, "--choice", "first-sync");
+        f.Cloud.User.CreateFolder("/NewAccount");
+        await f.Call(0,"pairs","account","--pair",done.Id,"--account","other","--path","/NewAccount");
+        Check.Require(f.Host.Store.Pairs.Find(done.Id) is { ConnectionId:"other", FirstSyncDone:false },"Changing the account must start its own first sync");
+        // An unpaused pair whose account was disconnected has no loop; moving it to a connected account starts one.
+        // It is unpaused only after the disconnect, so no run completes (and locks) its first sync before the move.
+        var running = await f.AddPaused("Running"); f.Cloud.User.CreateFolder("/Moved");
+        await f.Host.DetachAccount(await f.Host.List(default), "account"); await f.Host.Store.Pairs.SetPausedAsync([running.Id], false, default);
+        Check.Require(f.Host.Progress(running.Id) == null && !f.Host.Store.Pairs.Find(running.Id)!.Rules.FirstSynced, "A disconnected account's pair kept its loop or completed its first sync");
+        await f.Call(0, "pairs", "account", "--pair", running.Id, "--account", "other", "--path", "/Moved");
+        Check.Require(f.Host.Progress(running.Id) != null, "A moved unpaused pair was left with no loop");
+    }
+    /// <summary>A pair not created yet lists its chosen PC folder, and folders below it, by absolute path, as a saved pair's PC tree does.</summary>
+    public static async Task PcFolderWithoutPair()
+    {
+        await using var f = new Fixture(); await f.Start();
+        var chosen = f.Folder.CreateSubdirectory("Chosen"); File.WriteAllText(Path.Combine(chosen.CreateSubdirectory("Inner").FullName, "a.txt"), "a");
+        var api = new HostApi(f.Host,f.Commands);
+        var instance = ((HostInfo)(await api.Call(ApiWire.Frame(PipeFrame.Call,new ApiCall(ApiWire.Version,"host.get",JsonSerializer.SerializeToElement(new {}),null)),default)).Value!).Instance;
+        async Task<ApiResult> List(string path) => await api.Call(ApiWire.Frame(PipeFrame.Call,new ApiCall(ApiWire.Version,"folder.children",JsonSerializer.SerializeToElement(new FolderChildren(null,OptionKeys.LocalValue,path),ApiWire.Json),instance)),default);
+        var top = await List(chosen.FullName); var inner = await List(Path.Join(chosen.FullName,"Inner"));
+        static FolderChild[] Rows(ApiResult r) => r.Value is IEnumerable<FolderChild> rows ? rows.ToArray() : [];
+        Check.Require(top.Status == ApiResult.Ok && Rows(top) is [{ Name: "Inner", IsFolder: true }] && Rows(inner) is [{ Name: "a.txt", IsFolder: false }],
+            "A chosen PC folder was not listed without a pair");
+        Check.Require((await List("Chosen")).Status == ApiResult.Invalid, "A relative PC folder was listed without a pair");
+    }
+    /// <summary>A new pair is stored with its ignore rules, so the run that starts with it already honours them.</summary>
+    public static async Task AddKeepsIgnores()
+    {
+        await using var f = new Fixture(); await f.Start();
+        var pc = f.Folder.CreateSubdirectory("Ignored").FullName; f.Cloud.User.CreateFolder("/Ignored");
+        var rule = new IgnoreRule(IgnoreRule.KindName.FileName, "local.txt");
+        var request=new AddPair("Ignored",pc,"/Ignored","account","pc",FolderStateChange.Match,[rule],[new("Local",FolderStateChange.PcOnly),new("Outside",FolderStateChange.NotSynced)]);
+        var preview=(FolderStates)await f.Commands.Add(f.Host,request with {Preview=true},default);
+        Check.Require(preview.Rows[0] is { Outcome: FolderStateOutcome.None, Counts: FolderStateOutcome.NotKnown } && preview.Rules.Removals.Count==0 && (await f.Host.List(default)).Count==0,"Draft preview wrote a pair or proposed removal");
+        var created=(PairDef)await f.Commands.Add(f.Host,request,default);
+        Check.Require(created.Rules.Ignores.SequenceEqual([rule]) && created.Rules.Exclusions.Count==2 && created.Rules.Removals.Count==0,"The first definition omitted the proposed scope");
+        await f.Host.Store!.Pairs.SetPausedAsync([created.Id],true,default);
+        var other=f.Folder.CreateSubdirectory("Replacement").FullName;var keep=Path.Combine(pc,"Held.txt");File.WriteAllText(keep,"keep");
+        var change=new AcceptRoots(created.Id,"first-sync",Local:other,Rows:[new("Held.txt",FolderStateChange.DropboxOnly)]);
+        var api=new HostApi(f.Host,f.Commands); var proposed=ApiExchange.Optional<FolderStates>(await api.Call("pair.acceptRoots",change with {Preview=true}));
+        Check.Require(proposed?.Rows.Single() is { Outcome: FolderStateOutcome.None, Counts: FolderStateOutcome.NotKnown } && f.Host.Store.Pairs.Find(created.Id)!.LocalRoot==pc,"Preview consulted the old mapping or changed its root");
+        var changed=ApiExchange.Optional<PairDef>(await api.Call("pair.acceptRoots",change));
+        Check.Require(changed is {FirstSyncDone:false} && changed.LocalRoot==other && changed.Rules.Removals.Count==0 && changed.Rules.Exclusions.Single().Path=="Held.txt" && File.ReadAllText(keep)=="keep","Local-only move did not replace the whole scope, or disturbed the old file");
+
+    }
+    /// <summary>A refusal reaches a client as a display-safe text key: the host's own (an unnamed pair) or a generic one for an unexpected exception,
+    /// whose text stays in the diagnostic Reason only. A result without one keeps its old wire shape.</summary>
+    public static async Task DisplaySafeRefusals()
+    {
+        await using var f = new Fixture(); await f.Start();
+        var api = new HostApi(f.Host,f.Commands); var pc = f.Folder.CreateSubdirectory("Unnamed"); f.Cloud.User.CreateFolder("/Unnamed");
+        var unnamed = await api.Call("pair.add",new AddPair(" ",pc.FullName,"/Unnamed","account"));
+        Check.Require(unnamed is { Status: ApiResult.Invalid, Refusal: TextKey.PairNameRequired } && unnamed.ShownReason() == Text.Get(TextKey.PairNameRequired)
+            && (f.Host.Store == null || (await f.Host.Store.Pairs.ListAsync(default)).Count == 0), "An unnamed pair was not refused with its text key");
+        // The fake Dropbox throws a plain DirectoryNotFoundException for a missing folder: no refusal of the host's own; its tag stays in Reason.
+        var failed = await api.Call("pair.add",new AddPair("Named",pc.FullName,"/Nowhere","account"));
+        Check.Require(failed is { Status: ApiResult.Failed, Refusal: TextKey.RequestFailed, Reason: not null }
+            && failed.ShownReason() == Text.Get(TextKey.RequestFailed), "An unexpected exception did not reply the generic text key");
+        Check.Require(!JsonSerializer.Serialize(new ApiResult(ApiResult.Ok),ApiWire.Json).Contains("refusal"), "A result without a refusal changed its wire shape");
+    }
+    public static async Task FixtureIsolation()
+    {
+        await using var f = new Fixture(); await f.Start();
+        try { f.Host.LocalFiles.RootIdentity(f.DriveImageRoot); throw new InvalidOperationException("Fixture admitted its reserved drive-image directory"); }
+        catch (ItemFailedException e) when (e.Cause == TextKey.DriveImagesInsidePair) { }
+        var pair = await f.Add("Ordinary");
+        await f.Call(0, "repair", "--pair", pair.Id);
+        Check.Require(SyncRoot.Binding(pair) == null, "Fixture registered a shell root");
+    }
+
+    public static async Task CancelHeldRelease()
+    {
+        using var pc = new Convergence.PcUser();
+        using var stop = new CancellationTokenSource();
+        var path = pc.At("fixture.db");
+        var db = await Db.OpenAsync(path, default);
+        var host = new Server(_ => throw new InvalidOperationException());
+        host.Attach(db, null, path, pc.At("logs"), () => { });
+        try {
+            var pair = new PairDef(ResourceNames.NewId(), "Pair A", pc.At("Missing"), "/Pair", "fixture", "account", new([], []), null, null);
+            await db.Pairs.AddAsync(pair, default);
+            await host.SetRunnersHeldAsync(true, default);
+            await host.Launch(pair, default);
+            // The missing root makes launch wait for the store writer after the release has listed its pairs.
+            var unblock = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var writer = db.Write<int>(async _ => { await unblock.Task; return 0; }, default);
+            Task release;
+            try { release = host.SetRunnersHeldAsync(false, stop.Token); stop.Cancel(); }
+            finally { unblock.SetResult(); await writer; }
+            try { await release; throw new InvalidOperationException("A revoked release admitted the held pair"); }
+            catch (OperationCanceledException e) when (e.CancellationToken == stop.Token) { }
+            Check.Require(host.CurrentLog(pair.Id) == null, "The held pair started after release cancellation");
+        } finally { await host.StopAsync(default); }
+    }
+
+    private static async Task InterruptedBin(bool withStore)
+    {
+        using var stop = new CancellationTokenSource();
+        var retained = new Queue<string>(["first", "second", "third"]);
+        var files = new PortableNames { EmptyBin = ct => {
+            retained.Dequeue();
+            if (withStore) throw new IOException();
+            stop.Cancel();
+            ct.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        } };
+        await using var f = new Fixture(wrapLocal: _ => files);
+        if (withStore) await using (await Db.OpenAsync(f.PathToStore,default)) { }
+        await f.Start();
+        var api = new HostApi(f.Host,f.Commands);
+        try {
+            await api.Call("bin.empty",new EmptyBin(false),new CancellationToken(true));
+            throw new InvalidOperationException("Pre-dispatch cancellation was not propagated");
+        } catch (OperationCanceledException) { }
+        // Make a pair lookup fail in the attached fixture; clearing the device bin must not depend on it.
+        using var connection = f.Host.Store?.Connect();
+        using var rename = connection?.Connection.CreateCommand();
+        if (rename != null) { rename.CommandText = "ALTER TABLE pair RENAME TO unavailable_pair"; rename.ExecuteNonQuery(); }
+        try {
+            var reply = await api.Call("bin.empty",new EmptyBin(false),stop.Token);
+            Check.Require(reply.Status == ApiResult.Unknown && retained.SequenceEqual(["second", "third"]),
+                "An interrupted empty must report uncertainty without replaying the clear or reading pairs");
+        } finally {
+            if (rename != null) { rename.CommandText = "ALTER TABLE unavailable_pair RENAME TO pair"; rename.ExecuteNonQuery(); }
+        }
+    }
+
+    public static async Task Run()
+    {
+        await using (var failing = new Fixture(wrapLocal: _ => new PortableNames { EmptyBin = ct => throw new NotSupportedException() })) {
+            await failing.Start();
+            var api = new HostApi(failing.Host,failing.Commands);
+            Check.Require((await api.Call("bin.empty",new EmptyBin(true))).Status == ApiResult.Ok &&
+                (await api.Call("bin.empty",new EmptyBin(false))).Status == ApiResult.Failed,
+                "A failing supported bin action is not an absent capability");
+        }
+        await InterruptedBin(withStore:false);
+        await InterruptedBin(withStore:true);
+        await using (var fresh = new Fixture()) {
+            await fresh.Start();
+            var api = new HostApi(fresh.Host,fresh.Commands);
+            Task<ApiResult> Call(string method,object input,string? instance = null,Func<object?,Task>? progress = null) => api.Call(ApiWire.Frame(PipeFrame.Call,
+                new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input),instance)),default,progress);
+            var hello = (HostInfo)(await Call("host.get",new {})).Value!;
+            Check.Require(hello.State == "ready" && hello.Methods.Contains("run.lines"),"Missing authenticated discovery facts");
+            Check.Require(!(await fresh.Call(1,"bin","empty")).Contains("--confirm",StringComparison.Ordinal), "Bin preview offered a confirmation this platform refuses");
+            Check.Require((await Call("bin.empty",new {preview=true},hello.Instance)).Status == ApiResult.Unsupported, "Bin preview succeeded where emptying is unsupported");
+            Check.Require((await Call("bin.empty",new {},hello.Instance)).Status == ApiResult.Invalid &&
+                (await Call("bin.empty",new {preview=false},hello.Instance)).Status == ApiResult.Unsupported &&
+                fresh.Host.Generation == hello.Generation, "An unsupported or unconfirmed bin action changed state");
+            var ended = await fresh.Host.Watch(new(hello.Generation,"pair","old-log",0),default);
+            Check.Require(!ended.Available && ended.Position == null,"Ended log still supplied a position");
+            var watching = fresh.Host.Watch(new(ended.Generation,"pair","old-log",ended.Position),default);
+            Check.Require(!watching.IsCompleted,"Unchanged unavailable tail woke immediately");
+            fresh.Host.Changed(); Check.Require((await watching).Generation != ended.Generation,"Ended selection lost state watches");
+            await fresh.Host.Gate.WaitAsync();
+            try { Check.Require((await Call("pair.list",new {},hello.Instance)).Status == "ok","Read required mutation gate"); }
+            finally { fresh.Host.Gate.Release(); }
+            Check.Require((await Call("pair.setPaused",new {paused=true},"old")).Status == "stale","Stale act took effect");
+            Check.Require((await Call("pair.setPaused",new {},hello.Instance)).Status == "invalid" &&
+                (await Call("pair.setPaused",new {paused=true,other=true},hello.Instance)).Status == "invalid","Invalid act took effect");
+            Check.Require((await Call("host.unknown",new {},hello.Instance)).Status == "unsupported","Unknown operation accepted");
+            foreach (var args in new[] {new[] {"status"}, new[] {"pairs", "list"}})
+                Check.Require((await fresh.Call(0, args)).Contains(Text.Get(TextKey.NoPairsYet)) && !File.Exists(fresh.PathToStore), "Fresh read created a store");
+            await fresh.Call(0, "host", "start");
+            var pair = await fresh.Add("First"); Check.Require(File.Exists(fresh.PathToStore) && pair.Roots != null && pair.Rules.FirstSyncs is [] or [{ Differs: FirstRunPolicy.LocalWins }], "First add did not create and bind the pair");
+            var id = pair.Id;
+            async Task<PairInfo> Facts() => (PairInfo)(await Call("pair.get",new {id},hello.Instance)).Value!;
+            var live = await Facts();
+            Check.Require(live.ProblemText == null && live.CurrentLog is {} log && log == fresh.Host.CurrentLog(id)?.Id,"Pair status did not identify its active log");
+            Check.Require((await Call("pair.setPaused",new {id,paused=true},"old")).Status == "stale" &&
+                (await Call("pair.setPaused",new {id,paused=true,other=true},hello.Instance)).Status == "invalid" &&
+                !fresh.Host.Store!.Pairs.Find(id)!.Rules.Paused,"Invalid or stale pause changed the pair");
+            await fresh.Call(0,"pause");
+            await fresh.Host.Store!.Pairs.SetPairErrorAsync(id,nameof(TextKey.FailLocalNoSpace),default);
+            var paused = await Facts();
+            Check.Require(paused.CurrentLog == null && paused.ProblemText?.Contains("not enough disk space") == true,"Paused pair did not report its readable problem");
+            await fresh.Host.Store.Pairs.SetPairErrorAsync(id,null,default);
+            Check.Require((await Call("pair.update",new {id,dropboxIcon=true,ignores=Array.Empty<IgnoreRule>()},hello.Instance)).Status == "invalid" && !fresh.Host.Store!.Pairs.Find(id)!.Rules.DropboxIcon,"Mixed icon and ignore patch accepted");
+            Check.Require((await Call("pair.update",new {id,newFilesOnlineOnly=true},hello.Instance)).Status == "ok" && fresh.Host.Store!.Pairs.Find(id)!.Rules.NewFilesOnlineOnly,"Update did not commit");
+            Check.Require((await Call("pair.setExclusion",new {id,rows=new[]{new{path="Folder",state="both"}}},hello.Instance)).Status == "ok" && fresh.Host.Store!.Pairs.Find(id)!.Rules.Exclusions.Count == 1,"Typed exclusion missing");
+            Check.Require((await Call("item.list",new {pair=id,view="notices"},hello.Instance)).Value is Page<ItemInfo> { Items.Count:0, Next:null },"Empty notice page changed meaning");
+            Check.Require((await Call("item.deleteRefusedVersion",new {pair=id,path="missing",version="old"},hello.Instance)).Status == "stale","Missing refusal was accepted");
+            Check.Require((await Call("pair.repair",new {id},hello.Instance)).Status == "refused","Paused repair reported completion");
+            Check.Require((await Call("run.list",new {pair=id},hello.Instance)).Value is Page<RunInfo> { Items.Count:1 },"Pausing lost the first run history");
+            Check.Require((await Call("run.lines",new {pair=id,log=ResourceNames.NewId()},hello.Instance)).Status == "missing","Missing log was treated as readable");
+            await fresh.Call(2, "repair", "--pair", "unknown"); await fresh.Call(2, "repair", "--pair", pair.Id);
+            await fresh.Call(0, "pause", "--pair", pair.Id);
+            Check.Require((await fresh.Call(2, "repair", "--pair", pair.Id)).Contains(Text.Get(TextKey.PairNotSyncing, (TextArg.Pair, pair.Id))), "Paused pair repair not refused");
+            Check.Require(fresh.Host.CurrentLog(id) == null, "Repair launched a paused pair");
+            await fresh.Call(0, "resume", "--pair", id);
+            await fresh.Host.DetachAccount([pair],pair.ConnectionId);
+            Check.Require(fresh.Host.CurrentLog(id) == null, "Fixture runner did not stop");
+            bool requested = false;
+            var repaired = await Call("pair.repair",new {id},hello.Instance,e => {
+                requested |= e is RunEvent { FullRepair: true, Detail: LogLine.Requested, Outcome: LogLine.InProgressOutcome };
+                return Task.CompletedTask;
+            });
+            Check.Require(requested && repaired is { Status: ApiResult.Ok, Value: RunEvent { FullRepair: true, SuccessfulRepairEnd: true } } && fresh.Host.CurrentLog(id) != null,
+                "Repair did not restart the stopped pair and return its completed full scan");
+            await fresh.Call(0, "pairs", "remove", "--pair", pair.Id, "--choice", "download");
+            Check.Require(Directory.Exists(pair.LocalRoot) && (await fresh.Host.Store!.Pairs.ListAsync(default)).Count == 0, "Removal affected user files or retained the pair");
+            await fresh.Call(0, "host", "stop"); Check.Require(fresh.Stopping, "Stop did not cancel intake");
+        }
+        await using (var held = new Fixture()) {
+            await held.Host.SetRunnersHeldAsync(true,default); await held.Start();
+            var commands=new Commands(held.Folder.FullName,held.Commands.Api,new(_ => null, (_,_) => { }, _ => { }));
+            var account = SyncShark.Dropbox.Connections.CreateConnectionId("fixture-account");
+            var root = commands.ProductRoot;
+            commands.Connections.SetConnected(commands.ProductRoot,ref root,account,true);
+            Check.Require((await new HostApi(held.Host,commands).Call("account.disconnect",new AccountId(account))).IsOk() &&
+                !commands.Connections.Read(commands.ProductRoot).Contains(account), "Held host did not disconnect the account");
+            var active=await held.Add("Active"); var paused=await held.AddPaused("Paused");
+            Check.Require(held.Host.CurrentLog(active.Id)==null && !active.Rules.Paused, "Policy hold started or paused the new pair");
+            await held.Host.SetRunnersHeldAsync(false,default);
+            Check.Require(held.Host.CurrentLog(active.Id)!=null && held.Host.CurrentLog(paused.Id)==null, "Release did not preserve user pause");
+            await held.Host.SetRunnersHeldAsync(true,default);
+            Check.Require(held.Host.CurrentLog(active.Id)==null && !held.Host.Store!.Pairs.Find(active.Id)!.Rules.Paused, "Holding a running pair changed its pause setting");
+        }
+        await using var refused = new Fixture();
+        using (var source = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = refused.PathToStore, Pooling = false }.ToString())) {
+            source.Open(); using var command = source.CreateCommand();
+            command.CommandText = "PRAGMA user_version=99"; command.ExecuteNonQuery();
+        }
+        await refused.Start();
+        var status = await refused.Call(0, "status");
+        Check.Require(status.Contains(Text.Get(TextKey.UnsupportedStoreVersion, (TextArg.Value, "99"))) && await refused.Call(1, "pairs", "list") == status, "Failed store open must serve only the refusal");
+        await refused.Call(0, "host", "stop"); Check.Require(refused.Stopping, "Failed store open must allow stop");
+        await HostContractChecks.AccountChange(); await HostContractChecks.PcFolderWithoutPair(); await HostContractChecks.AddKeepsIgnores(); await HostContractChecks.DisplaySafeRefusals();
+    }
+}
