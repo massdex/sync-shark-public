@@ -176,7 +176,12 @@ internal static class ShellNavigationTests
     }
     private static async Task DirtyEditor(Instrumentation runner,Main main)
     {
-        var editor=await UiWait.Opened<PairActivity>(runner,()=>main.FindViewById(Resource.Id.add_pair_fab)!.PerformClick());
+        // A user reaches Add pair only from the Pairs tab; PerformClick alone would also fire a hidden button.
+        var editor=await UiWait.Opened<PairActivity>(runner,()=>{
+            main.Navigation.SelectedItemId=Resource.Id.tab_pairs;
+            var add=main.FindViewById(Resource.Id.add_pair_fab)!;
+            Check.Require(add.IsShown && add.PerformClick(),nameof(Resource.Id.add_pair_fab));
+        });
         try {
             await UiWait.Rendered(runner,editor,()=>editor.FindViewById(Resource.Id.editor_input)?.IsShown==true);
             await FolderPickerTests.RefusedSystemTree(runner,editor);

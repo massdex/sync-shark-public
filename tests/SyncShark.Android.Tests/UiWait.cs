@@ -17,8 +17,18 @@ internal static class UiWait
         var monitor=runner.AddMonitor(Java.Lang.Class.FromType(typeof(T)).Name!,null,false)!;
         try {
             runner.RunOnMainSync(open);
-            var next=await Task.Run(()=>runner.WaitForMonitorWithTimeout(monitor,(long)TimeSpan.FromSeconds(EngineSettings.QuietSeconds).TotalMilliseconds));
-            return next as T ?? throw new InvalidDataException(nameof(Opened)+": "+typeof(T).Name);
+            return await Task.Run(()=>{
+                // Java's Object.wait may return early without a notify (spurious wake-up), and the monitor
+                // reports that as null, the same as a timeout; only the spent budget means "not opened".
+                var limit=TimeSpan.FromSeconds(EngineSettings.QuietSeconds); var spent=System.Diagnostics.Stopwatch.StartNew();
+                while(true) {
+                    var remaining=limit-spent.Elapsed;
+                    if(remaining<=TimeSpan.Zero) break;
+                    if(monitor.WaitForActivityWithTimeout((long)Math.Ceiling(remaining.TotalMilliseconds)) is T next) return next;
+                    global::Android.Util.Log.Info("SyncTests",$"{nameof(Opened)}: {typeof(T).Name} wait returned empty after {spent.ElapsedMilliseconds} ms; starts seen={monitor.Hits}");
+                }
+                throw new InvalidDataException(nameof(Opened)+": "+typeof(T).Name+"; starts seen="+monitor.Hits);
+            });
         } finally { runner.RemoveMonitor(monitor); }
     }
     internal static async Task Rendered(Instrumentation runner,Activity activity,Func<bool> ready,[System.Runtime.CompilerServices.CallerArgumentExpression(nameof(ready))] string step="")
