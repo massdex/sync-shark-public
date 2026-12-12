@@ -330,8 +330,18 @@ jobs:
         shell: powershell
         run: ./tools/Test-SyncSharkSetupMutants.ps1
 
+  android-route:
+    runs-on: ubuntu-latest
+    outputs:
+      approved: ${{ steps.route.outputs.approved }}
+    steps:
+      - id: route
+        run: echo "approved=${{ github.event_name == 'workflow_dispatch' && inputs.visual_pass && inputs.reviewed_artifact != '' }}" >> "$GITHUB_OUTPUT"
+
   android-apk:
-    name: Package native Android APK
+    needs: android-route
+    if: &captureRun needs.android-route.outputs.approved == 'false'
+    name: &apkJob Package native Android APK
     runs-on: ubuntu-latest
     steps:
       - &androidCheckout
@@ -354,10 +364,10 @@ jobs:
           ls "$RUNNER_TEMP"/apk/*.apk
 
   android-emulator:
-    name: Run Android instrumentation on an emulator
+    needs: android-route
+    if: *captureRun
+    name: &emulatorJob Run Android instrumentation on an emulator
     runs-on: ubuntu-latest
-    env:
-      TEST_PACKAGE: io.massdex.syncshark.tests
     steps:
       - uses: actions/checkout@v4
         with:
@@ -376,7 +386,12 @@ jobs:
       - name: Publish x86-64 test APK
         env:
           MavenCacheDirectory: *androidMavenPath
-        run: dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj --no-restore -p:SyncSharkInstrumented=true -p:DropboxAppKey=ci-build-only -c Release -r android-x64 -o "$RUNNER_TEMP/test-apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true
+        run: |
+          dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj --no-restore -p:SyncSharkInstrumented=true -p:DropboxAppKey=ci-build-only -c Release -r android-x64 -o "$RUNNER_TEMP/test-apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true
+          apk=("$RUNNER_TEMP"/test-apk/*-Signed.apk)
+          test "${#apk[@]}" -eq 1
+          package=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "${apk[0]}")
+          echo "TEST_PACKAGE=$package" >> "$GITHUB_ENV"
       - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
       - name: Run adapter checks on a fresh AOSP emulator
@@ -388,7 +403,7 @@ jobs:
             logger=$!
             trap 'kill "$logger" 2>/dev/null || true' EXIT
             status=0
-            adb -e shell am instrument -w -r "$TEST_PACKAGE/runner.AndroidChecks" > "$RUNNER_TEMP/instrumentation.txt" || status=$?
+            adb -e shell am instrument -w -r "$TEST_PACKAGE" > "$RUNNER_TEMP/instrumentation.txt" || status=$?
             cat "$RUNNER_TEMP/instrumentation.txt"
             if [ "$status" -ne 0 ] || ! tail -n 1 "$RUNNER_TEMP/instrumentation.txt" | grep -Fx 'INSTRUMENTATION_CODE: -1'; then
               cat "$RUNNER_TEMP/provider-crash.txt"
@@ -413,26 +428,18 @@ jobs:
                 adb -e shell settings put global animator_duration_scale 0
                 result="$root/$profile-run.txt"
                 status=0
-                adb -e shell am instrument -w -r -e profile "$profile" "$TEST_PACKAGE/runner.ReleaseVisual" | tee "$result" || status=$?
+                adb -e shell am instrument -w -r -e profile "$profile" "$TEST_PACKAGE" | tee "$result" || status=$?
                 # Pull before checking the verdict so an interrupted tour still leaves diagnostic PNGs.
-                adb -e pull "/sdcard/Android/media/$TEST_PACKAGE/release-visual/$profile" "$root/" || true
+                adb -e pull "/sdcard/Android/media/$TEST_PACKAGE/release-visual/$profile" "$root/"
                 test "$status" -eq 0
                 tail -n 1 "$result" | grep -Fx 'INSTRUMENTATION_CODE: -1'
-                expected='home-all pair-selector home-selected period-selector pairs pair-overflow edit-folders account-selector confirmation activity activity-filter activity-details settings notices'
                 meta="$root/$profile/fixture.txt"
                 grep -Fx "revision=$GITHUB_SHA" "$meta"
                 grep -Fx 'widthDp=360' "$meta"
                 if [[ $profile == large ]]; then grep -Fx 'fontScale=1.5' "$meta"; else grep -Fx 'fontScale=1' "$meta"; fi
                 if [[ $profile == dark ]]; then grep -Fx 'night=NightYes' "$meta"; else grep -Fx 'night=NightNo' "$meta"; fi
-                for capture in $expected; do test -s "$root/$profile/$capture.png" || { echo "Missing $profile/$capture.png"; exit 1; }; done
-                # A scrolling screen adds <name>-2.png, <name>-3.png ...; every capture must belong to a required screen.
-                for image in "$root/$profile"/*.png; do
-                  name=$(basename "$image" .png); matched=0
-                  for capture in $expected; do
-                    if [[ $name == "$capture" || $name =~ ^"$capture"-[0-9]+$ ]]; then matched=1; break; fi
-                  done
-                  if [[ $matched == 0 ]]; then echo "Unexpected $profile/$name.png"; exit 1; fi
-                done
+                # The tour checks each PNG as it writes it; verify every one arrived intact.
+                adb -e shell "cd /sdcard/Android/media/$TEST_PACKAGE/release-visual/$profile && sha256sum *.png" | (cd "$root/$profile" && sha256sum -c -)
               )
               if (( $? != 0 )); then echo "Visual profile failed: $profile"; failed=1; fi
             done
@@ -459,7 +466,7 @@ jobs:
           arch: x86_64
           profile: pixel_2
           script: |
-            adb -e install "$RUNNER_TEMP/test-apk/$TEST_PACKAGE-Signed.apk"
+            adb -e install "$RUNNER_TEMP"/test-apk/*-Signed.apk
             adb -e shell appops set --uid "$TEST_PACKAGE" MANAGE_EXTERNAL_STORAGE allow
             printf '%s' "$FULL_BIN_SETUP" | adb -e shell -T "su 0 nsenter -t 1 -m -- sh -es -- $TEST_PACKAGE"
             bash -c "$RUN_INSTRUMENTATION"
@@ -478,8 +485,8 @@ jobs:
 
   signed-android-apk:
     name: Package test-key-signed Android APK
-    if: github.event_name == 'workflow_dispatch' && inputs.visual_pass && inputs.reviewed_artifact != ''
-    needs: [android-apk, android-emulator]
+    needs: android-route
+    if: needs.android-route.outputs.approved == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -489,6 +496,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ inputs.reviewed_artifact }}
+          EMULATOR_JOB: *emulatorJob
+          APK_JOB: *apkJob
         run: |
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
           api="repos/$GITHUB_REPOSITORY/actions"
@@ -498,7 +507,11 @@ jobs:
             (.name | capture("^android-visual-" + $sha + "-(?<attempt>[1-9][0-9]*)$")) as $n |
             "\(.workflow_run.id) \($n.attempt)"' <<< "$evidence")
           test "$(gh api "$api/runs/$run" --jq .path)" = '.github/workflows/sync-shark-ci.yml'
-          gh api --paginate "$api/runs/$run/attempts/$attempt/jobs" --jq '.jobs[] | select(.name == "Run Android instrumentation on an emulator") | .conclusion' | grep -Fx success
+          # Failed-job reruns can retain the successful phone build from an earlier attempt.
+          gh api --paginate --slurp "$api/runs/$run/jobs?filter=all" | jq -e --argjson attempt "$attempt" --arg emulator "$EMULATOR_JOB" --arg apk "$APK_JOB" '
+            [.[].jobs[] | select(.run_attempt <= $attempt)] as $jobs |
+            any($jobs[]; .name == $emulator and .run_attempt == $attempt and .conclusion == "success") and
+            ([$jobs[] | select(.name == $apk)] | max_by(.run_attempt).conclusion == "success")'
           echo "H1-H7 visual pass: $GITHUB_ACTOR reviewed artifact $ARTIFACT_ID from $run/$attempt for $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
       - *androidCheckout
       - *androidDotnet

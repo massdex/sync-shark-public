@@ -100,7 +100,7 @@ internal static class FolderPickerTests
     private static void PartialSearch(Instrumentation runner,Main main,string start,string name) => runner.RunOnMainSync(()=>{
         async Task<ApiResult> Search(string method,object args,CancellationToken token,Func<JsonElement,Task> page) {
             Check.Require(args is ItemSearch,nameof(ItemSearch));
-            await page(JsonSerializer.SerializeToElement(new[]{new FolderChild(name,true,Folder:start),new FolderChild(name,true,Folder:name)}));
+            await page(JsonSerializer.SerializeToElement(new[]{new FolderChild(name,true,Folder:start),new FolderChild(name,true,Folder:name)},JsonSerializerOptions.Web));
             return new ApiResult(ApiResult.Partial);
         }
         var picker=PairBrowser.AccountRoot(main,name,name,Search);

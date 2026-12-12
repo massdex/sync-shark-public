@@ -5,15 +5,17 @@ using SyncShark.Core.Tests.Convergence;
 namespace SyncShark.Android.Tests;
 
 /// <summary>Emulator instrumentation entry point; reports all independent failures and each excluded case.</summary>
-[Instrumentation(Name = "runner.AndroidChecks", TargetPackage = "io.massdex.syncshark.tests")]
+[Instrumentation(Name = "runner.AndroidChecks", TargetPackage = "${applicationId}")]
 public sealed class ConvergenceTests : Instrumentation
 {
     public ConvergenceTests() { }
     public ConvergenceTests(IntPtr handle, JniHandleOwnership ownership) : base(handle, ownership) { }
 
+    private string? visualProfile;
     private bool liveSignIn;
     public override void OnCreate(Bundle? arguments) {
         base.OnCreate(arguments);
+        visualProfile = arguments?.GetString("profile");
         liveSignIn = arguments?.GetString(nameof(SignInTests.SameAppReturn)) == "true";
         Start();
     }
@@ -22,6 +24,9 @@ public sealed class ConvergenceTests : Instrumentation
         try {
             if (liveSignIn) {
                 await SignInTests.SameAppReturn(TargetContext!);
+                Finish(Result.Ok,new Bundle());
+            } else if (visualProfile is {} profile) {
+                await Task.Run(() => ReleaseVisualTests.Tour(this, profile));
                 Finish(Result.Ok,new Bundle());
             } else await Task.Run(RunSuite);
         }

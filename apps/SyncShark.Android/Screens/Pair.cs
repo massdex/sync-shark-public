@@ -28,7 +28,8 @@ internal sealed partial class Pair(ScreenActivity ui)
     private bool Moving => !Fresh && PairDraft.Move(saved, draft) != null;
     private bool NeedsRoots => saved.LastError == nameof(TextKey.FailRootChanged);
     private bool Edited => PairDraft.HasEdits(folders.Staged.Count, "", ignores, baseline, name, saved.Name);
-    internal bool CanRemove => saved != null && !Fresh && browser == null;
+    internal bool Editing => saved != null && opening == null;
+    internal bool CanRemove => Editing && !Fresh;
     private bool Alive => !ui.IsDestroyed && !ui.IsFinishing && !ui.Token.IsCancellationRequested;
     private async Task<Dictionary<string,string>> Accounts() => ScreenHost.Value<AccountInfo[]>(await ui.Host.Call(ScreenHost.Method(nameof(AccountList)), new AccountList())).ToDictionary(a => a.Id, AccountName.Readable);
     internal async Task Open(Bundle state, string id, string appeared)

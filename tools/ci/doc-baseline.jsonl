@@ -45,7 +45,6 @@
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.RootIdentity(string):(long Volume, string FileId)", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Source(PairDef, string, LocalFacts?):LocalReadStream", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.TrimBinAsync(IEnumerable<string>, TimeProvider, CancellationToken):Task", ""], "value": 1}
-{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:PrivateBin.EmptyAsync(CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:PrivateBin.SizeAsync(CancellationToken):Task<long>", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ConvergenceTests.ConvergenceTests()", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ConvergenceTests.ConvergenceTests(nint, JniHandleOwnership)", ""], "value": 1}

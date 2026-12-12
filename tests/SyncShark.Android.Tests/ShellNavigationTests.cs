@@ -111,7 +111,8 @@ internal static class ShellNavigationTests
         });
         runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_home);
         Swipe(runner,main.FindViewById(Resource.Id.peer_frame)!, FoundationTests.Neighbours);
-        await Rendered(runner,main,()=>main.Navigation.SelectedItemId==Resource.Id.tab_pairs,"Home to Pairs swipe");
+        await Rendered(runner,main,()=>main.Navigation.SelectedItemId==Resource.Id.tab_pairs &&
+            main.FindViewById<FrameLayout>(Resource.Id.peer_frame)!.GetChildAt(0) is NavigationPager pager && pager.ScrollX==pager.Width,"Home to Pairs swipe");
     }
     private static async Task HomeScopeLink(Instrumentation runner,Main main)
     {
@@ -134,28 +135,27 @@ internal static class ShellNavigationTests
     {
         // A non-fling must scroll past ViewPager's forward settle threshold (60% of a page).
         // Drag the available content width, excluding the system Back edges and the pager's edge slop.
-        int[] xy=new int[2]; float start=0,finish=0,y=0;
+        // Deliver each sample through the real view hierarchy before the next one: batched MOVE
+        // events can otherwise leave the pager short of the settle threshold when UP arrives.
         runner.RunOnMainSync(()=>{
-            frame.GetLocationOnScreen(xy);
+            int[] origin=new int[2]; frame.GetLocationInWindow(origin);
             var edges=frame.RootWindowInsets?.SystemGestureInsets;
             var slop=ViewConfiguration.Get(frame.Context)!.ScaledEdgeSlop;
-            start=xy[0]+frame.Width-Math.Max(slop,edges?.Right ?? 0)-1;
-            finish=xy[0]+Math.Max(slop,edges?.Left ?? 0)+1;
-            y=xy[1]+frame.Height*.60f;
+            float start=origin[0]+frame.Width-Math.Max(slop,edges?.Right ?? 0)-1;
+            float finish=origin[0]+Math.Max(slop,edges?.Left ?? 0)+1;
+            float middle=(start+finish)/2, y=origin[1]+frame.Height*.60f;
+            var down=global::Android.OS.SystemClock.UptimeMillis();
+            void Send(MotionEventActions action,float x) {
+                using var motion=MotionEvent.Obtain(down,global::Android.OS.SystemClock.UptimeMillis(),action,x,y,0)!;
+                frame.RootView!.DispatchTouchEvent(motion);
+            }
+            Send(MotionEventActions.Down,start);
+            Send(MotionEventActions.Move,(start+middle)/2);
+            Send(MotionEventActions.Move,middle);
+            bool neighbours=duringDrag?.Invoke(frame) ?? true;
+            Send(MotionEventActions.Move,finish); Send(MotionEventActions.Up,finish);
+            Check.Require(neighbours,nameof(FoundationTests.Neighbours));
         });
-        var down=global::Android.OS.SystemClock.UptimeMillis();
-        void Send(MotionEventActions action,float x) {
-            using var motion=MotionEvent.Obtain(down,global::Android.OS.SystemClock.UptimeMillis(),action,x,y,0)!;
-            runner.SendPointerSync(motion);
-        }
-        var middle=(start+finish)/2;
-        Send(MotionEventActions.Down,start);
-        Send(MotionEventActions.Move,(start+middle)/2); // Let the pager intercept before measuring its scroll.
-        Send(MotionEventActions.Move,middle);
-        bool neighbours=true;
-        if (duringDrag != null) runner.RunOnMainSync(() => neighbours=duringDrag(frame));
-        Send(MotionEventActions.Move,finish); Send(MotionEventActions.Up,finish);
-        Check.Require(neighbours,nameof(FoundationTests.Neighbours));
     }
     private static async Task ZeroNotices(Instrumentation runner,Main main)
     {

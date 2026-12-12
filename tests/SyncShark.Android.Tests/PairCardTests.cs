@@ -35,12 +35,25 @@ internal static class PairCardTests
         if (id!=null) intent.PutExtra(nameof(PairId.Id),id);
         var editor=(PairActivity)runner.StartActivitySync(intent)!;
         await ShellNavigationTests.Rendered(runner,editor,()=>editor.FindViewById(Resource.Id.editor_input)?.IsShown==true);
-        await ShellNavigationTests.Rendered(runner,editor,()=>editor.SaveItem!=null && editor.DiscardItem!=null);
+        IMenu Menu()=>editor.FindViewById<Google.Android.Material.AppBar.MaterialToolbar>(Resource.Id.screen_bar)!.Menu;
+        bool ActionsVisible()=>Menu().FindItem(Resource.Id.save_pair)?.IsVisible==true && Menu().FindItem(Resource.Id.discard_pair)?.IsVisible==true;
+        await ShellNavigationTests.Rendered(runner,editor,ActionsVisible);
+        runner.RunOnMainSync(()=>FolderSettingsTests.Expand(editor,Resource.String.expand_dropbox));
         runner.RunOnMainSync(()=>{
-            var save=editor.SaveItem;
+            var cancel=editor.FindViewById(Resource.Id.folder_cancel)!;
+            Check.Require(cancel.IsShown,"Dropbox browser did not open");
+            using var popup=new PopupMenu(editor,cancel);
+            var rebuilt=popup.Menu!; editor.OnCreateOptionsMenu(rebuilt);
+            Check.Require(rebuilt.FindItem(Resource.Id.save_pair)?.IsVisible!=true && rebuilt.FindItem(Resource.Id.discard_pair)?.IsVisible!=true,
+                "Rebuilt folder browser menu exposed pair actions");
+            cancel.PerformClick();
+        });
+        await ShellNavigationTests.Rendered(runner,editor,ActionsVisible);
+        runner.RunOnMainSync(()=>{
+            var save=Menu().FindItem(Resource.Id.save_pair);
             Check.Require(save?.IsVisible==true && save.Icon!=null && save.TitleFormatted?.ToString()==editor.GetString(Resource.String.save),nameof(Resource.Id.save_pair));
             editor.FindViewById<EditText>(Resource.Id.editor_input)!.Text=nameof(Discard);
-            var discard=editor.DiscardItem;
+            var discard=Menu().FindItem(Resource.Id.discard_pair);
             Check.Require(discard!=null && discard.TitleFormatted?.ToString()==ClientText.Get("DiscardRules") && editor.OnOptionsItemSelected(discard),nameof(Discard));
         });
         runner.WaitForIdleSync();

@@ -47,7 +47,7 @@ public interface ILocalFiles
     Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct);
 
     /// <summary>Permanently empties the platform's private bin. Platforms without this capability refuse the request.</summary>
-    Task EmptyBinAsync(IEnumerable<string> pairRoots, CancellationToken ct) => throw new NotSupportedException();
+    Task EmptyBinAsync(CancellationToken ct) => throw new NotSupportedException();
 
     /// <summary>Whether <see cref="EmptyBinAsync"/> can empty a bin on this platform, so a preview never offers an action its confirmation refuses.</summary>
     bool CanEmptyBin => false;

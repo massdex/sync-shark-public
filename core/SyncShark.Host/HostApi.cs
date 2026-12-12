@@ -153,8 +153,10 @@ public sealed partial class HostApi
     }
     private Task<ApiResult> EmptyPrivateBin(EmptyBin request,CancellationToken ct) => Mutate(async () => {
         if (request.Preview) return new(host.LocalFiles.CanEmptyBin ? ApiResult.Ok : ApiResult.Unsupported);
-        try { await host.LocalFiles.EmptyBinAsync((await host.List(ct)).Select(pair => pair.LocalRoot),ct); }
+        try { await host.LocalFiles.EmptyBinAsync(ct); }
         catch (NotSupportedException) { return new(ApiResult.Unsupported); }
+        // The port may have removed entries before it observed cancellation or a file error.
+        catch (Exception e) when (e is OperationCanceledException || LocalErrors.IsFileFailure(e)) { return new(ApiResult.Unknown); }
         return new(ApiResult.Ok);
     },ct);
     private Task<PairDef> Pair(string id,CancellationToken ct) { ct.ThrowIfCancellationRequested(); return Task.FromResult(host.Store?.Pairs.Find(id) ?? throw new KeyNotFoundException(Text.Get(TextKey.PairUnknown,(TextArg.Pair,id)))); }

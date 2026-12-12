@@ -15,7 +15,6 @@ internal sealed class PairEditorView(ScreenActivity ui)
     internal int Section { get; set; }
 
     internal void CloseHeader() {
-        (ui as PairActivity)?.ShowEditorActions(false);
         ui.SupportActionBar.SetHomeAsUpIndicator(0);
         ui.SupportActionBar.SetHomeActionContentDescription(0);
     }
@@ -33,11 +32,9 @@ internal sealed class PairEditorView(ScreenActivity ui)
         var selected = tabs.GetTabAt(Section) ?? tabs.GetTabAt(0);
         Section=selected.Position; selected.Select();
         ConnectPager(root,tabs,render);
-        if(ui is PairActivity editor) {
-            CloseHeader();
+        if(ui is PairActivity) {
             ui.SupportActionBar.SetHomeAsUpIndicator(Resource.Drawable.ic_folder_close);
             ui.SupportActionBar.SetHomeActionContentDescription(Resource.String.close);
-            editor.ShowEditorActions(true);
         }
         render();
     }

@@ -28,7 +28,6 @@ internal sealed partial class Pair
         browser.Created=InvalidateFolders;
         BeginFolderPage(restored);
         browser.Show(path,query,keep => { EndFolderPage(keep); form.RestorePosition(returnTo); }, FolderPageChanged);
-        ui.InvalidateOptionsMenu();
     }
     internal async Task<FolderStates> Preview(string id, params FolderStateChange[] changes) => ScreenHost.Value<FolderStates>(await ui.Host.Call(ScreenHost.Method(CommandKeys.PairsExclude),new SetExclusion(id,changes,Preview:true)));
     private LinearLayout pending;

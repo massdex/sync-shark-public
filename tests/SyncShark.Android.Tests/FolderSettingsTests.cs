@@ -167,7 +167,7 @@ internal static class FolderSettingsTests
         }
     }
 
-    private static void Expand(Main main,int expand)
+    internal static void Expand(ScreenActivity main,int expand)
     {
         var fields=main.FindViewById<LinearLayout>(Resource.Id.editor_fields)!;
         var views=ShellNavigationTests.Tree(fields);

@@ -26,6 +26,7 @@ internal sealed partial class Pair
         if(ui is PairActivity) form.CloseHeader();
         opening=restored ?? new Bundle();
         if(restored==null) StoreFolderState(opening);
+        ui.InvalidateOptionsMenu();
     }
     private void EndFolderPage(bool keep)
     {

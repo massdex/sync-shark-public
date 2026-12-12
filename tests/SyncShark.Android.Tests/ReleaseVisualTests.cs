@@ -1,7 +1,6 @@
 using Android.App;
 using Android.Graphics;
 using Android.OS;
-using Android.Runtime;
 using Android.Views;
 using Android.Views.Inspectors;
 using Android.Widget;
@@ -16,26 +15,11 @@ using Path = System.IO.Path;
 namespace SyncShark.Android.Tests;
 
 /// <summary>Fresh-process emulator visual tour; the test host never connects to a real account.</summary>
-[Instrumentation(Name = "runner.ReleaseVisual", TargetPackage = "io.massdex.syncshark.tests")]
-public sealed class ReleaseVisualTests : Instrumentation
+internal static class ReleaseVisualTests
 {
-    /// <summary>Creates the Android instrumentation entry point.</summary>
-    public ReleaseVisualTests() { }
-    /// <summary>Attaches the managed wrapper to its Android peer.</summary>
-    public ReleaseVisualTests(IntPtr handle, JniHandleOwnership ownership) : base(handle, ownership) { }
-    private string profile = "";
-    /// <inheritdoc/>
-    public override void OnCreate(Bundle? arguments) { base.OnCreate(arguments); profile = arguments!.GetString("profile")!; Start(); }
-    /// <inheritdoc/>
-    public override async void OnStart()
+    internal static async Task Tour(Instrumentation runner, string profile)
     {
-        var report = new Bundle();
-        try { await Task.Run(Tour); Finish(Result.Ok, report); }
-        catch (Exception e) { report.PutString("stream", e.ToString()); Finish(Result.Canceled, report); }
-    }
-    private async Task Tour()
-    {
-        var ctx = TargetContext!;
+        var ctx = runner.TargetContext!;
         await using var host = new TestHost(ctx, "visual-fixture");
         await host.Open(); await ScreensTests.SeedNotice(host); await host.Add("samples", "/Samples");
         await host.Store.Pairs.SetPausedAsync(["samples"], true, default);
@@ -47,10 +31,10 @@ public sealed class ReleaseVisualTests : Instrumentation
         new Appearance(ctx).Select(profile == "dark" ? Appearance.Palette.Dark : Appearance.Palette.Light);
         File.WriteAllText(BatterySetup.Marker(ctx), "");
         using var launch = new Intent(ctx, typeof(Main)).AddFlags(ActivityFlags.NewTask)!;
-        var main = (Main)StartActivitySync(launch)!;
-        try { await new VisualTour(this, main, profile).Run(); }
+        var main = (Main)runner.StartActivitySync(launch)!;
+        try { await new VisualTour(runner, main, profile).Run(); }
         finally {
-            RunOnMainSync(main.Finish);
+            runner.RunOnMainSync(main.Finish);
             using var service = new Intent(ctx, typeof(SyncService));
             if (ctx.StopService(service)) {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));

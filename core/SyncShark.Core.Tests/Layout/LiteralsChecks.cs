@@ -47,6 +47,13 @@ public static class LiteralsChecks
             !SqlOwner("ObservedStore", "INSERT INTO cursor(pair_id) VALUES(@p) ON CONFLICT DO UPDATE SET base_size=0") &&
             !SqlOwner("ObservedStore", "DELETE FROM item WHERE key=@key") && SqlOwner("PairStore", "DELETE FROM item WHERE pair_id=@pair"))) faults.Add("SQL column ownership probe");
         if (!Offends("class A { void M() => Console.WriteLine(\"Please retry now\"); }", "A.cs")) faults.Add("Missing message probe");
+        const string dispatch = "bool Match(string word) => word == \"bin\";";
+        if (!Offends("class Parser { " + dispatch + " }", "core/SyncShark.Cli/Shared/Probe.cs", words) ||
+            !Offends("partial class HostApi { " + dispatch + " }", "core/SyncShark.Host/Probe.cs", words)) faults.Add("Missing command dispatch literal probe");
+        const string jsonKey = "class P { string Read(JsonElement json) => json.GetProperty(\"bin\").GetString() ?? string.Empty; }";
+        const string pathSegment = "class P { bool Ready(string root) => root != null && File.Exists(Path.Combine(root, \"bin\")); }";
+        if (Offends(jsonKey, "core/SyncShark.Core/Contracts/Probe.cs", words) || Offends(pathSegment, "core/SyncShark.DriveMount/Probe.cs", words) ||
+            Offends(pathSegment, "core/SyncShark.Host/Probe.cs", words)) faults.Add("Non-dispatch command literal probe");
         const string transaction = "class P { void M(SyncShark.Core.Store.Db db) => db.Write(c => ";
         if (Offends(transaction + "\"transaction payload\", default); }", "Probe.cs", context: compilation) ||
             !Offends(transaction + "{ Console.WriteLine(\"Please retry now\"); return 0; }, default); }", "Probe.cs", context: compilation))
@@ -118,12 +125,16 @@ public static class LiteralsChecks
             }
             if(target?.Split('.').Last()=="RunEvent" && obj.ArgumentList?.Arguments.Any(a=>Message(a.Expression))==true) return true;
         }
+        bool cliProject = file.StartsWith("core/SyncShark.Cli/", StringComparison.Ordinal);
+        bool hostProject = file.StartsWith("core/SyncShark.Host/", StringComparison.Ordinal);
         foreach (var literal in root.DescendantNodes().OfType<LiteralExpressionSyntax>())
         {
             if (literal.Token.Value is string text && (text.StartsWith("https://", StringComparison.Ordinal) ||
                 literal.Ancestors().OfType<ObjectCreationExpressionSyntax>().Any(creation=>creation.Type.ToString().EndsWith("Exception",StringComparison.Ordinal) && creation.Type.ToString().Split('.').Last() is not ("ArgumentNullException" or "ArgumentOutOfRangeException" or "ObjectDisposedException") &&
                     (text.Any(char.IsWhiteSpace) || text.Any(char.IsLetter) && literal.Parent is ArgumentSyntax arg && creation.ArgumentList?.Arguments.FirstOrDefault()==arg)))) return true;
-            if(literal.Token.Value is string word && words?.Contains(word)==true && (literal.Ancestors().Any(n=>n is CaseSwitchLabelSyntax or ConstantPatternSyntax or BinaryExpressionSyntax or SwitchExpressionArmSyntax) ||
+            if(literal.Token.Value is string word && words?.Contains(word)==true &&
+                (cliProject || hostProject && literal.FirstAncestorOrSelf<TypeDeclarationSyntax>()?.Identifier.ValueText == nameof(SyncShark.Host.HostApi)) &&
+                (literal.Ancestors().Any(n=>n is CaseSwitchLabelSyntax or ConstantPatternSyntax or BinaryExpressionSyntax or SwitchExpressionArmSyntax) ||
                 literal.Parent is ArgumentSyntax && literal.FirstAncestorOrSelf<InvocationExpressionSyntax>()?.Expression is MemberAccessExpressionSyntax lookup && lookup.Name.Identifier.ValueText is "Contains" or "IndexOf" or "TryGetValue" or "ContainsKey")) return true;
             if(literal.Token.Value is int or long or float or double or decimal)
             {

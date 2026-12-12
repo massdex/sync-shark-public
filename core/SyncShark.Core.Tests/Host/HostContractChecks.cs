@@ -4,6 +4,7 @@ using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Store;
 using SyncShark.Core.Tests.Fakes;
+using SyncShark.Core.Tests.TestDoubles;
 using SyncShark.Host;
 using Server = SyncShark.Host.Host;
 
@@ -150,8 +151,42 @@ internal static class HostContractChecks
             && failed.ShownReason() == Text.Get(TextKey.RequestFailed), "An unexpected exception did not reply the generic text key");
         Check.Require(!JsonSerializer.Serialize(new ApiResult(ApiResult.Ok),ApiWire.Json).Contains("refusal"), "A result without a refusal changed its wire shape");
     }
+    private static async Task InterruptedBin(bool withStore)
+    {
+        using var stop = new CancellationTokenSource();
+        var retained = new Queue<string>(["first", "second", "third"]);
+        var files = new PortableNames { EmptyBin = ct => {
+            retained.Dequeue();
+            if (withStore) throw new IOException();
+            stop.Cancel();
+            ct.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        } };
+        await using var f = new Fixture(local: files);
+        if (withStore) await using (await Db.OpenAsync(f.PathToStore,default)) { }
+        await f.Start();
+        var api = new HostApi(f.Host,f.Commands);
+        try {
+            await api.Call("bin.empty",new EmptyBin(false),new CancellationToken(true));
+            throw new InvalidOperationException("Pre-dispatch cancellation was not propagated");
+        } catch (OperationCanceledException) { }
+        // Make a pair lookup fail in the attached fixture; clearing the device bin must not depend on it.
+        using var connection = f.Host.Store?.Connect();
+        using var rename = connection?.Connection.CreateCommand();
+        if (rename != null) { rename.CommandText = "ALTER TABLE pair RENAME TO unavailable_pair"; rename.ExecuteNonQuery(); }
+        try {
+            var reply = await api.Call("bin.empty",new EmptyBin(false),stop.Token);
+            Check.Require(reply.Status == ApiResult.Unknown && retained.SequenceEqual(["second", "third"]),
+                "An interrupted empty must report uncertainty without replaying the clear or reading pairs");
+        } finally {
+            if (rename != null) { rename.CommandText = "ALTER TABLE unavailable_pair RENAME TO pair"; rename.ExecuteNonQuery(); }
+        }
+    }
+
     public static async Task Run()
     {
+        await InterruptedBin(withStore:false);
+        await InterruptedBin(withStore:true);
         await using (var fresh = new Fixture()) {
             await fresh.Start();
             var api = new HostApi(fresh.Host,fresh.Commands);
@@ -159,7 +194,7 @@ internal static class HostContractChecks
                 new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input),instance)),default,progress);
             var hello = (HostInfo)(await Call("host.get",new {})).Value!;
             Check.Require(hello.State == "ready" && hello.Methods.Contains("run.lines"),"Missing authenticated discovery facts");
-            Check.Require(!(await fresh.Call(0,"bin","empty")).Contains("--confirm",StringComparison.Ordinal), "Bin preview offered a confirmation this platform refuses");
+            Check.Require(!(await fresh.Call(1,"bin","empty")).Contains("--confirm",StringComparison.Ordinal), "Bin preview offered a confirmation this platform refuses");
             Check.Require((await Call("bin.empty",new {preview=true},hello.Instance)).Status == ApiResult.Unsupported, "Bin preview succeeded where emptying is unsupported");
             Check.Require((await Call("bin.empty",new {},hello.Instance)).Status == ApiResult.Invalid &&
                 (await Call("bin.empty",new {preview=false},hello.Instance)).Status == ApiResult.Unsupported &&
