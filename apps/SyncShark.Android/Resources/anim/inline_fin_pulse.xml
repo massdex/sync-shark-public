@@ -1,0 +1,2 @@
+<!-- Opacity and cadence match the gui-0115 desktop inline fin. -->
+<alpha xmlns:android="http://schemas.android.com/apk/res/android" android:fromAlpha="0.55" android:toAlpha="1" android:duration="1000" android:repeatMode="reverse" android:repeatCount="infinite" />
