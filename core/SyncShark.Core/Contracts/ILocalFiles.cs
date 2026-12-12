@@ -1,0 +1,58 @@
+namespace SyncShark.Core.Contracts;
+
+/// <summary>The device's local files as the engine reads and changes them. Paths are relative to the pair root.
+/// Every effect holds only while the facts its decision read still hold; otherwise it throws
+/// <see cref="ChangedUnderneathException"/> and changes nothing. A full volume surfaces as <see cref="InsufficientSpaceException"/>.</summary>
+public interface ILocalFiles
+{
+    /// <summary>Refuses a name this device cannot store with <see cref="ItemFailedException"/> (FailNameForbidden).</summary>
+    void CheckName(string path);
+
+    /// <summary>The stored form of a relative path this device reports, by this device's name rules; throws <see cref="ArgumentException"/>
+    /// for a name they refuse. Every rule refuses an empty path, "." and ".." segments, and characters U+0000 to U+001F; Windows keeps
+    /// <see cref="PathNames.NormalizeRelative"/>, which reads a backslash as a separator, and other devices refuse it with
+    /// <see cref="PathNames.NormalizeInventoryPath"/>.</summary>
+    string LocalPath(string path);
+
+    /// <summary>The current facts of the item, or null when it is absent.</summary>
+    LocalFacts? Read(PairDef pair, string path);
+
+    /// <summary>Whether a complete read of the folder finds any entry. When <paramref name="unchanged"/> is given, the folder must still have those facts.</summary>
+    bool HasEntries(PairDef pair, string path, LocalFacts? unchanged = null);
+
+    /// <summary>Opens the file for upload or hashing while it matches <paramref name="expected"/>; the stream's end check refuses a later change.</summary>
+    LocalReadStream Source(PairDef pair, string path, LocalFacts? expected);
+
+    /// <summary>Returns the folder that matches <paramref name="expected"/>, or creates it, with its parents, when <paramref name="expected"/> is null and the name is free.</summary>
+    LocalFacts Folder(PairDef pair, string path, LocalFacts? expected);
+
+    /// <summary>Renames the item that matches <paramref name="expected"/> to a free name, or changes only its letter case.</summary>
+    LocalFacts Move(PairDef pair, string from, string to, LocalFacts? expected, bool caseOnly);
+
+    /// <summary>Moves the item that matches <paramref name="expected"/> into the bin. Throws <see cref="ItemFailedException"/> (RecycleFailed) and keeps
+    /// the item when its bytes cannot be kept there; <paramref name="newHash"/> lets a refusal name the refused content.</summary>
+    Task Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null);
+
+    /// <summary>Writes the verified body to a download stage, then installs it at the path: over the file that still matches
+    /// <paramref name="expected"/> after recycling it, over a folder only when <paramref name="replacing"/> removed it, or into a free name.
+    /// <paramref name="replacing"/> runs once the body is staged and the existing target is checked, just before it is removed; for a folder, false keeps it.
+    /// An occupied or changed target keeps the target and discards the stage.</summary>
+    Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body,
+        IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null);
+
+    /// <summary>The local root's identity as stored in <see cref="RootIds"/>: its volume and the folder's file id.</summary>
+    (long Volume, string FileId) RootIdentity(string path);
+
+    /// <summary>Removes bin entries older than the retention for the volumes holding these pair roots.</summary>
+    Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct);
+
+    /// <summary>Permanently empties the platform's private bin. Platforms without this capability refuse the request.</summary>
+    Task EmptyBinAsync(CancellationToken ct) => throw new NotSupportedException();
+
+    /// <summary>Whether <see cref="EmptyBinAsync"/> can empty a bin on this platform, so a preview never offers an action its confirmation refuses.</summary>
+    bool CanEmptyBin => false;
+
+    /// <summary>Whether this pair's download stage may be moved to the bin now because no writer can still be using it.
+    /// The default answers no and leaves every stage in place.</summary>
+    bool MayMoveStage(PairDef pair, string path) => false;
+}
