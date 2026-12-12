@@ -1,0 +1,95 @@
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+
+namespace SyncShark.Core.Tests.Host;
+
+internal static class ActionStageChecks
+{
+    public static async Task ResumeAfterRootRefusal()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var pair = await ConnectedPair(f, "First"); var other = await ConnectedPair(f, "Other");
+        f.Cloud.User.Delete(pair.RemoteRoot); f.Cloud.User.CreateFolder(pair.RemoteRoot);
+        await f.Call(0, "resume", "--pair", pair.Id);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (true) {
+            var generation = f.Host.Generation;
+            if (f.Host.CurrentLog(pair.Id) == null) break;
+            await f.Host.Watch(new(generation), deadline.Token);
+        }
+        Check.Require(f.Host.Store!.Pairs.Find(pair.Id)!.LastError == nameof(TextKey.FailRootChanged), "Expected a stopped runner after remote root replacement");
+        var files = new LogFiles(); var runs = files.Retained(f.LogFolder, pair.Id).Count();
+        await f.Call(0, "resume", "--pair", pair.Id); await f.Call(0, "resume");
+        Check.Require(files.Retained(f.LogFolder, pair.Id).Count() == runs && f.Host.CurrentLog(other.Id) != null,
+            "Resume started another run for the refused root or skipped the user-paused pair");
+    }
+
+    public static async Task ResumeAllAfterDisconnect()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var first = await ConnectedPair(f, "First"); var other = await ConnectedPair(f, "Other");
+        await f.Call(0, "resume", "--pair", first.Id);
+        Check.Require(f.Host.CurrentLog(first.Id) != null, "Pair never started before disconnect");
+        await f.Call(0, "accounts", "disconnect", "--account", first.ConnectionId);
+        Check.Require(f.Host.CurrentLog(first.Id) == null && !f.Host.Store!.Pairs.Find(first.Id)!.Rules.Paused, "Disconnect did not leave the resumed pair stopped");
+        await f.Call(0, "resume");
+        Check.Require(f.Host.CurrentLog(first.Id) == null && f.Host.CurrentLog(other.Id) != null, "Resume all restarted the disconnected pair or skipped the connected pair");
+    }
+
+    private static Task<PairDef> ConnectedPair(HostContractChecks.Fixture f, string name)
+    {
+        var root = f.Folder.FullName;
+        if (f.Commands.ProductRoot != root) f.Commands = new(root, f.Commands.Api, new(_ => null, (_,_) => { }, _ => { }));
+        var id = SyncShark.Dropbox.Connections.CreateConnectionId(name);
+        f.Commands.Connections.SetConnected(root, ref root, id, true);
+        return f.AddPaused(name, id);
+    }
+
+    public static async Task FinishCommittedResume()
+    {
+        await using var f = new HostContractChecks.Fixture(); using var stop = new CancellationTokenSource();
+        var db = await SyncShark.Core.Store.Db.OpenAsync(f.PathToStore, f.Host.LocalFiles, default, new Loop.RepairChecks.Log(_ => stop.Cancel()));
+        f.Host.Attach(db, null, f.PathToStore, f.LogFolder, () => { }); await f.Host.StartAsync(default);
+        var pair = await f.AddPaused("Pair A");
+        // A denied settings-file replacement logs after the store commits but before the runner launches.
+        using (File.OpenRead(Path.Combine(f.Folder.FullName, ResourceNames.SettingsFile))) await f.Host.Pause(pair, false, stop.Token);
+        Check.Require(stop.IsCancellationRequested && !db.Pairs.Find(pair.Id)!.Rules.Paused && f.Host.CurrentLog(pair.Id) != null,
+            "Caller cancellation stranded a committed Resume");
+    }
+
+    public static async Task NotifyCommittedResume()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var pair = await f.AddPaused("Pair A"); var generation = f.Host.Generation;
+        // The invalid log path fails runner admission after persistence, before any runner can notify clients.
+        f.Host.Attach(f.Host.Store, null, f.PathToStore, "\0", () => { });
+        try { await f.Host.Pause(pair, false, default); throw new InvalidOperationException("Invalid log path was accepted"); }
+        catch (ArgumentException) { }
+        Check.Require(!f.Host.Store!.Pairs.Find(pair.Id)!.Rules.Paused && f.Host.CurrentLog(pair.Id) == null && f.Host.Generation > generation,
+            "Clients were not notified of the committed Resume after launch failed");
+    }
+
+    public static async Task Run()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var pair = await f.Add("A");
+        try { await f.Host.Pause(null, true, new CancellationToken(true)); throw new InvalidDataException("Cancelled pause succeeded"); }
+        catch (OperationCanceledException) { }
+        await f.Call(0, "pause"); await f.Call(0, "pause");
+        await f.Call(0, "resume"); await f.Call(0, "resume");
+        var stages = new List<string>();
+        await foreach (var (_,run) in f.Host.Runs(new(pair.Id), default)) {
+            long position = 0;
+            do {
+                var result = await f.Host.Lines(new(pair.Id, run.Log, position), default);
+                Check.Require(result.Status == ApiResult.Ok, "Action history could not be read");
+                var page = (LinePage)result.Value!;
+                stages.AddRange(page.Items.Where(x => x.Event.Kind == RunEventKind.Stage).Select(x => x.Event.What));
+                if (page.Next == null) break;
+                position = page.Next.Value;
+            } while (true);
+        }
+        foreach (var key in new[] { TextKey.StagePairAdded, TextKey.StagePaused, TextKey.StageResumed })
+            Check.Require(stages.Count(s => s == key.ToString()) == 1, $"Expected one action in history: {key}");
+    }
+}
