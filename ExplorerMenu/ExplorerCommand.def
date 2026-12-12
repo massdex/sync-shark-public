@@ -1,0 +1,4 @@
+LIBRARY SyncShark.Explorer
+EXPORTS
+    DllGetClassObject
+    DllCanUnloadNow
