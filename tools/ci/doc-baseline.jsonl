@@ -194,10 +194,6 @@
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:AccountId", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:AccountId.AccountId(string)", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:AccountId.Id", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:FolderChanges", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:FolderChanges.Account", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:FolderChanges.Cursor", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:FolderChanges.FolderChanges(string, string)", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Actions", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Attempts", ""], "value": 1}
@@ -1031,10 +1027,6 @@
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:AccountId", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:AccountId.AccountId(string)", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:AccountId.Id", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:FolderChanges", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:FolderChanges.Account", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:FolderChanges.Cursor", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:FolderChanges.FolderChanges(string, string)", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Actions", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Attempts", ""], "value": 1}
@@ -1658,10 +1650,6 @@
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:AccountId", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:AccountId.AccountId(string)", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:AccountId.Id", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:FolderChanges", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:FolderChanges.Account", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:FolderChanges.Cursor", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:FolderChanges.FolderChanges(string, string)", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Actions", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Attempts", ""], "value": 1}

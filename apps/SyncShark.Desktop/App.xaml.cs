@@ -55,9 +55,7 @@ public partial class App : Application
         }
         else
         {
-            string? log=null;
-            var live = new LiveHost(writeDiagnostic:(text,settings,ct)=>WriteDiagnostic(log ??= Path.Combine(System.Windows.Forms.Application.LocalUserAppDataPath,
-                ResourceNames.LogFileName(Path.GetFileNameWithoutExtension(System.Windows.Forms.Application.ExecutablePath))),text,settings,ct));
+            var live = new LiveHost(writeDiagnostic:WriteLocalDiagnostic);
             _shell = new ShellViewModel(live, dispatcher, dialogs, new WpfExternalActions(), live, _themeService);
         }
         _mainWindow = new MainWindow { DataContext = _shell };
@@ -73,6 +71,14 @@ public partial class App : Application
             try { if (request == null) ShowMainWindow(); else await ExplorerMenu.Dispatch(request,_shell); }
             catch (Exception error) { ShowMainWindow(); MessageBox.Show(error.Message,request?.Label ?? DesktopText.Get("AppTitle"),MessageBoxButton.OK,MessageBoxImage.Error); }
         }
+    }
+
+    private string? diagnosticPath;
+    private Task WriteLocalDiagnostic(string text,EngineSettings settings,CancellationToken ct)
+    {
+        diagnosticPath ??= Path.Combine(System.Windows.Forms.Application.LocalUserAppDataPath,
+            ResourceNames.LogFileName(Path.GetFileNameWithoutExtension(System.Windows.Forms.Application.ExecutablePath)));
+        return WriteDiagnostic(diagnosticPath,text,settings,ct);
     }
 
     internal static async Task WriteDiagnostic(string path,string text,EngineSettings settings,CancellationToken ct)
