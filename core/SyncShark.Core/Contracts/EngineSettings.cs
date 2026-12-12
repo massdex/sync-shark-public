@@ -60,6 +60,10 @@ public sealed record EngineSettings(string CaseRenameSuffix,
     }
     /// <summary>Not a tunable: the clock that receipt remainders and refusal waits read; System in production, a test's fake in checks.</summary>
     public TimeProvider Clock { get; init; } = TimeProvider.System;
+    /// <summary>Desktop diagnostic file cap, from FileLogTraceListener.MaxFileSize.</summary>
+    public int DiagnosticLogMaxBytes { get; init; }
+    /// <summary>Free space retained by Desktop diagnostics, from FileLogTraceListener.ReserveDiskSpace.</summary>
+    public int DiagnosticDiskReserveBytes { get; init; }
     /// <summary>Chunk size for log readers.</summary>
     public int LogReadBufferBytes { get; init; }
     /// <summary>Byte capacity for one journal read.</summary>

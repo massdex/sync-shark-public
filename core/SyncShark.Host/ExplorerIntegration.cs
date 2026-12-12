@@ -12,6 +12,14 @@ internal static class ExplorerIntegration
         return (contract.RootElement.GetProperty("ProjectionKey").GetString()!, contract.RootElement.GetProperty("RootsValue").GetString()!);
     }
 
+    internal static void DriveTitle(string account,DrivePreference preference)
+    {
+        // Explorer names a network drive from its UNC mount point, not its volume label.
+        var point="#"+DrivePreference.NetworkPrefix(account).Replace('\\','#');
+        using var key=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2\"+point);
+        key.SetValue("_LabelFromReg",preference.Title,RegistryValueKind.String);
+    }
+
     internal static void Publish(IReadOnlyList<PairDef> pairs)
     {
         var roots = pairs.Select(p => PathNames.NormalizeLocalPath(p.LocalRoot)).Distinct(StringComparer.OrdinalIgnoreCase)

@@ -7,11 +7,13 @@ namespace SyncShark.DriveMount;
 
 /// <summary>One mounted account calls Files through the host pipe. No credentials or provider API here.</summary>
 internal sealed class DriveOperations(string account,Func<string,object,Func<JsonElement,Task>?,Task<ApiResult>> call,
-    Func<string,CancellationToken,IAsyncEnumerable<FolderChild>> children,Func<string> directory,Action<FailedSaveRow> keep)
+    Func<string,Action<string?>,CancellationToken,IAsyncEnumerable<(FolderChild Child,bool PageStart)>> children,Func<string,CancellationToken,Task> waitForChange,Func<string> directory,Action<FailedSaveRow> keep)
 {
+    internal event Action? Changed;
     internal string NewDirectory() => directory();
     internal void Keep(string path,string reason,string image) => keep(new(account,path,reason,image));
-    internal IAsyncEnumerable<FolderChild> Children(string path,CancellationToken ct) => children(path,ct);
+    internal IAsyncEnumerable<(FolderChild Child,bool PageStart)> Children(string path,Action<string?> cursor,CancellationToken ct) => children(path,cursor,ct);
+    internal Task WaitForChange(string cursor,CancellationToken ct) => waitForChange(cursor,ct);
     internal static void Require(string status,string? reason)
     {
         if (status == ApiResult.Ok) return;
@@ -29,6 +31,7 @@ internal sealed class DriveOperations(string account,Func<string,object,Func<Jso
             if (row.HasValue) throw new InvalidDataException(Text.Get(TextKey.DriveSingleOutcome));
             row = element.Clone(); return Task.CompletedTask;
         } : null).GetAwaiter().GetResult();
+        if(method is "item.upload" or "item.delete" or "item.move" or "folder.create") Changed?.Invoke();
         if (row is {} item) {
             var outcome=item.Deserialize<ItemOutcome>(ApiWire.Json) ?? throw new InvalidDataException();
             if(outcome.Path!=expectedPath || outcome.Destination!=destination) throw new IOException(Text.Get(TextKey.DriveUnconfirmed));

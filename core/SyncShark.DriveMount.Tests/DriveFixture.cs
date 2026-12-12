@@ -18,9 +18,13 @@ internal sealed class DriveFixture : IDisposable
     internal Action? Acknowledge;
     internal Func<ItemOutcome,ItemOutcome>? Report;
     internal string? AfterCommit;
+    internal TaskCompletionSource Change=new();
+    internal int ListCalls, WatchCalls;
+    internal bool FailListing;
+    internal bool SingleRowPages;
     private int serial;
     internal DriveFixture() {
-        Ops=new("account",Call,Pages,()=>SyncShark.Core.Act.DriveImages.NewBody(Root.FullName),Notices.Add);
+        Ops=new("account",Call,Pages,(_,ct)=>{WatchCalls++;return Change.Task.WaitAsync(ct); },()=>SyncShark.Core.Act.DriveImages.NewBody(Root.FullName),Notices.Add);
         Volume=new(Ops,()=>new('X',"Example"),_=>{});
     }
     private static JsonElement Json(object value)=>JsonSerializer.SerializeToElement(value,JsonSerializerOptions.Web);
@@ -53,9 +57,11 @@ internal sealed class DriveFixture : IDisposable
         var outcome=new ItemOutcome(method=="item.upload" ? item.GetProperty("source").GetString()! : path,status,Value:value,Destination:method=="item.upload"?path:null);
         await emit!(Json(Report?.Invoke(outcome) ?? outcome)); return new(method=="item.upload" && AfterCommit!=null ? AfterCommit : status==ApiResult.Ok ? status : ApiResult.Partial);
     }
-    private async IAsyncEnumerable<FolderChild> Pages(string path,[System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) {
-        await Task.CompletedTask;
-        foreach(var f in Files) { ct.ThrowIfCancellationRequested(); yield return new(f.Key,false,f.Value.Body.Length,Id:f.Value.Id,Rev:f.Value.Rev); }
+    private async IAsyncEnumerable<(FolderChild Child,bool PageStart)> Pages(string path,Action<string?> cursor,[System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) {
+        await Task.CompletedTask; ListCalls++;bool first=true;
+        foreach(var f in Files) { ct.ThrowIfCancellationRequested(); yield return (new(f.Key,false,f.Value.Body.Length,Id:f.Value.Id,Rev:f.Value.Rev),first || SingleRowPages);first=false; }
+        if(FailListing) throw new IOException("incomplete listing");
+        cursor("fixture-cursor");
     }
     internal (object Node,object Descriptor) Open(string path,bool writer=false,bool create=false) {
         object n,d; int rc=create ? Volume.Create("\\"+path,0,2,0,[],0,out n,out d,out _,out _) : Volume.Open("\\"+path,0,writer?2u:1u,out n,out d,out _,out _);

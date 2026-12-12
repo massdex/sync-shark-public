@@ -1,3 +1,4 @@
+# Requires: Windows, PowerShell 5.1+ (Stage: 7.6+), CIM, .NET Framework 4.x csc and NTFS for the Shell fixture.
 # Verify the actual standalone launcher payload, not the retired in-app download helper.
 [CmdletBinding(DefaultParameterSetName='Payload')]
 param([Parameter(Mandatory,ParameterSetName='Payload')][string]$Setup,
@@ -12,7 +13,24 @@ if ($OwnershipCheck) {
         $case = Join-Path ([IO.Path]::GetTempPath()) ('setup-shell-' + [guid]::NewGuid().ToString('N'))
         [void][IO.Directory]::CreateDirectory($case)
         $probe = Join-Path $case 'setup.ps1'; $record = Join-Path $case 'extracted.txt'
-        [IO.File]::WriteAllText($probe, 'param($Payload) if ([IO.File]::ReadAllText($Payload) -cne "fixture") {exit 3}; foreach ($name in "payload.zip","setup.ps1","HostPipeAdmission.cs","SetupFileSystem.cs","SetupMessages.cs","setup-strings.xml") {try {$file=[IO.File]::OpenWrite((Join-Path $PSScriptRoot $name)); $file.Dispose(); exit 4} catch [IO.IOException] {}}; try {[IO.Directory]::Move($PSScriptRoot,$PSScriptRoot+"-moved"); exit 5} catch [IO.IOException] {}; [IO.File]::WriteAllText((Join-Path $PSScriptRoot "foreign.txt"),"preserved"); [IO.File]::WriteAllText($env:SETUP_FIXTURE_RECORD,$PSScriptRoot); exit 23')
+        [IO.File]::WriteAllText($probe, @'
+param($Payload)
+$ErrorActionPreference = 'Stop'
+if ([IO.File]::ReadAllText($Payload) -cne 'fixture') { exit 3 }
+foreach ($name in 'payload.zip','setup.ps1','HostPipeAdmission.cs','SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml') {
+    try { $file = [IO.File]::OpenWrite((Join-Path $PSScriptRoot $name)); $file.Dispose(); exit 4 } catch [IO.IOException] {}
+}
+try { [IO.File]::Move($Payload,$Payload+'-moved'); exit 7 } catch [IO.IOException] {}
+try { [IO.Directory]::Move($PSScriptRoot,$PSScriptRoot+'-moved'); exit 5 } catch [IO.IOException] {}
+$repeat = [IO.File]::Exists($env:SETUP_FIXTURE_RECORD)
+[IO.File]::WriteAllText($env:SETUP_FIXTURE_RECORD,$PSScriptRoot)
+Set-Content -LiteralPath $Payload -Stream foreign -Value 'file stream' -NoNewline
+& $env:ComSpec /d /c ('echo directory stream>"' + $PSScriptRoot + ':foreign"')
+if ($LASTEXITCODE -ne 0) { exit 6 }
+if ($repeat) { exit 0 }
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'foreign.txt'),'preserved')
+exit 23
+'@)
         $archive = Join-Path $case 'payload.zip'; [IO.File]::WriteAllText($archive,'fixture')
         $exe = Join-Path $case 'setup.exe'; $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
         $native = switch ((Get-CimInstance Win32_Processor | Select-Object -First 1).Architecture) { 9 { 'x64' }; 12 { 'arm64' }; default { throw 'Unsupported fixture processor.' } }
@@ -21,9 +39,21 @@ if ($OwnershipCheck) {
         & $compiler /nologo /target:exe /reference:System.Xml.dll ("/out:" + $exe) @resources (Join-Path $installer 'SyncSharkSetup.cs') (Join-Path $installer 'SetupMessages.cs') (Join-Path $installer 'SetupFileSystem.cs')
         if ($LASTEXITCODE -ne 0) { throw 'Fixture shell compilation failed.' }
         $saved = $env:SETUP_FIXTURE_RECORD
-        try { $env:SETUP_FIXTURE_RECORD = $record; $child = Start-Process $exe -PassThru -Wait; try { $code = $child.ExitCode } finally { $child.Dispose() } }
-        finally { $env:SETUP_FIXTURE_RECORD = $saved }
-        if ($code -ne 23 -or [IO.File]::ReadAllText((Join-Path ([IO.File]::ReadAllText($record)) 'foreign.txt')) -cne 'preserved') { throw 'Shell did not run its extracted setup and retain unowned content.' }
+        try {
+            $env:SETUP_FIXTURE_RECORD = $record
+            foreach ($expectedExit in 23,0) {
+                $child = Start-Process $exe -PassThru -Wait
+                try { if ($child.ExitCode -ne $expectedExit) { throw "Expected child exit $expectedExit, got $($child.ExitCode)." } } finally { $child.Dispose() }
+                $root = [IO.File]::ReadAllText($record)
+                $payload = Join-Path $root 'payload.zip'
+                if ((Get-Content -LiteralPath $payload -Stream foreign -Raw) -cne 'file stream' -or
+                    (& $env:ComSpec /d /c ('more <"' + $root + ':foreign"')) -cne 'directory stream') { throw 'Cleanup lost a named stream.' }
+                foreach ($name in 'payload.zip','setup.ps1','HostPipeAdmission.cs','SetupFileSystem.cs','SetupMessages.cs','setup-strings.xml') {
+                    if ((Get-Item -LiteralPath (Join-Path $root $name)).Length -ne 0) { throw "Cleanup retained extracted bytes in $name." }
+                }
+                if ($expectedExit -eq 23 -and [IO.File]::ReadAllText((Join-Path $root 'foreign.txt')) -cne 'preserved') { throw 'Cleanup changed a foreign file.' }
+            }
+        } finally { $env:SETUP_FIXTURE_RECORD = $saved }
         $wrong = if ($native -eq 'arm64') { 'x64' } else { 'arm64' }
         $resources[0] = "/resource:$archive,payload-$wrong.zip"
         & $compiler /nologo /target:exe /reference:System.Xml.dll ("/out:" + $exe) @resources (Join-Path $installer 'SyncSharkSetup.cs') (Join-Path $installer 'SetupMessages.cs') (Join-Path $installer 'SetupFileSystem.cs')

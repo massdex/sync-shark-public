@@ -29,13 +29,13 @@ public sealed class WpfDialogService : IDialogService
     /// <summary>Displays the Add dialog; its view model retains the creation result.</summary>
 
     /// <inheritdoc />
-    public string[] PickFiles(){var dialog=new OpenFileDialog{Multiselect=true,Title=ClientText.Get(ClientKey.ChooseFile)};return dialog.ShowDialog()==true?dialog.FileNames:[];}
+    public string[] PickFiles(){var dialog=new OpenFileDialog{Multiselect=true,Title=ClientText.Get(ClientKey.ChooseFileTitle)};return dialog.ShowDialog()==true?dialog.FileNames:[];}
     /// <summary>Prompts for a replacement name using the current name as the default.</summary>
     public string? FileName(string current)=>Microsoft.VisualBasic.Interaction.InputBox(ClientText.Get(ClientKey.Name),ClientText.Get(ClientKey.Rename),current);
     /// <summary>Opens the local file picker with the supplied initial path.</summary>
     public string? PickFile(string? initialPath)
     {
-        var dialog = new OpenFileDialog { InitialDirectory = initialPath, Title = ClientText.Get(ClientKey.ChooseFile) };
+        var dialog = new OpenFileDialog { InitialDirectory = initialPath, Title = ClientText.Get(ClientKey.ChooseFileTitle) };
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
@@ -44,7 +44,7 @@ public sealed class WpfDialogService : IDialogService
     {
         var dialog = new OpenFolderDialog
         {
-            Title = ClientText.Get(ClientKey.ChooseFolderTitle),
+            Title = ClientText.Get(ClientKey.ChoosePcFolderTitle),
             Multiselect = false,
         };
         if (!string.IsNullOrEmpty(initialPath) && Directory.Exists(initialPath))

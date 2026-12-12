@@ -38,7 +38,7 @@ public sealed class SetupFileSystem : IDisposable
     /// <summary>Volume serial and file index of the held object, stable across renames.</summary>
     public string Identity { get; private set; }
 
-    private SetupFileSystem(string path, bool isDirectory, bool writable, bool junction, bool mutable = false, bool claim = false)
+    private SetupFileSystem(string path, bool isDirectory, bool writable, bool junction, bool mutable = false, bool claim = false, FileStream created = null)
     {
         Path = System.IO.Path.GetFullPath(path);
         this.isDirectory = isDirectory;
@@ -48,8 +48,9 @@ public sealed class SetupFileSystem : IDisposable
         if (writable) access |= GenericWrite;
         // Windows opens a cross-directory rename target for write; never share delete.
         uint share = isDirectory && !junction ? 3U : 1U;
-        handle = CreateFile(Path, access, claim ? 0U : share,
-            IntPtr.Zero, claim ? 4U : 3U, OpenReparsePoint | BackupSemantics, IntPtr.Zero);
+        handle = created == null
+            ? CreateFile(Path, access, claim ? 0U : share, IntPtr.Zero, claim ? 4U : 3U, OpenReparsePoint | BackupSemantics, IntPtr.Zero)
+            : ReOpenFile(created.SafeFileHandle, access, (uint)(FileShare.Read | FileShare.Write), OpenReparsePoint);
         if (handle.IsInvalid) { var error = new Win32Exception(); handle.Dispose(); throw error; }
         try
         {
@@ -87,6 +88,17 @@ public sealed class SetupFileSystem : IDisposable
     public static SetupFileSystem OpenFile(string path) { return new SetupFileSystem(path, false, false, false); }
     /// <summary>Opens a single-link ordinary file with delete access so Delete or Rename can act on exactly this file.</summary>
     public static SetupFileSystem OpenMutableFile(string path) { return new SetupFileSystem(path, false, false, false, true); }
+    // A read-only hold on the created object lets ordinary readers open it after the writer closes.
+    internal static SetupFileSystem HoldResource(FileStream created) { return new SetupFileSystem(created.Name, false, false, false, created: created); }
+
+    internal FileStream OpenResourceWriter()
+    {
+        var writer = ReOpenFile(handle, GenericWrite, (uint)FileShare.Read, OpenReparsePoint);
+        if (writer.IsInvalid) { var error = new Win32Exception(); writer.Dispose(); throw error; }
+        try { Verify(); return new FileStream(writer, FileAccess.Write); }
+        catch { writer.Dispose(); throw; }
+    }
+
     /// <summary>Creates or opens the file with no sharing; the handle is the exclusive claim while held.</summary>
     public static SetupFileSystem OpenClaim(string path) { return new SetupFileSystem(path, false, true, false, false, true); }
     /// <summary>Opens a mount-point junction itself, not its target, with write and delete access.</summary>
@@ -234,6 +246,8 @@ public sealed class SetupFileSystem : IDisposable
     }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern SafeFileHandle ReOpenFile(SafeFileHandle file, uint access, uint share, uint flags);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
     [DllImport("kernel32.dll", SetLastError = true)]

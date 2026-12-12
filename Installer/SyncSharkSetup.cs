@@ -50,7 +50,7 @@ internal static class SyncSharkSetup
             "-File", "\"" + Path.Combine(root, "setup.ps1") + "\"", "-Payload", "\"" + Path.Combine(root, "payload.zip") + "\"");
     }
 
-    private static void ExtractVerifiedResources(string root, string payload, List<SetupFileSystem> held)
+    private static void ExtractVerifiedResources(string root, string payload, List<SetupFileSystem> held, Dictionary<SetupFileSystem, string> resources)
     {
         foreach (string name in new[] { "payload.zip", "setup.ps1", "HostPipeAdmission.cs", "SetupFileSystem.cs", "SetupMessages.cs", "setup-strings.xml" })
         {
@@ -58,14 +58,37 @@ internal static class SyncSharkSetup
             {
                 if (input == null) throw new InvalidDataException(SetupMessages.Text("shell.payload"));
                 string path = Path.Combine(root, name);
-                using (Stream output = new FileStream(path, FileMode.CreateNew)) input.CopyTo(output);
-                var member = SetupFileSystem.OpenFile(path);
-                held.Add(member);
+                SetupFileSystem member;
+                using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+                {
+                    input.CopyTo(output);
+                    member = SetupFileSystem.HoldResource(output);
+                    held.Add(member);
+                }
+                var guard = SetupFileSystem.OpenFile(path);
+                held.Add(guard);
                 input.Position = 0;
                 using (var sha = SHA256.Create())
-                    if (member.Hash() != BitConverter.ToString(sha.ComputeHash(input)).Replace("-", ""))
-                        throw new InvalidDataException(SetupMessages.Text("recovery.changed", path));
+                {
+                    string hash = BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "");
+                    if (guard.Identity != member.Identity || guard.Hash() != hash) throw new InvalidDataException(SetupMessages.Text("recovery.changed", path));
+                    resources.Add(member, hash);
+                }
             }
+        }
+    }
+
+    // Whole-object deletion would erase foreign NTFS streams, even on the original file or empty directory.
+    private static void ReleaseResourceBytes(Dictionary<SetupFileSystem, string> resources)
+    {
+        foreach (var entry in resources)
+        {
+            try
+            {
+                using (var writer = entry.Key.OpenResourceWriter())
+                    if (entry.Key.Hash() == entry.Value) writer.SetLength(0);
+            }
+            catch (Exception error) { Console.Error.WriteLine(error.Message); }
         }
     }
 
@@ -74,6 +97,7 @@ internal static class SyncSharkSetup
     private static int Main(string[] args)
     {
         var held = new List<SetupFileSystem>();
+        var resources = new Dictionary<SetupFileSystem, string>();
         try
         {
             if (args.Length != 0) throw new ArgumentException(SetupMessages.Text("shell.arguments"));
@@ -81,10 +105,9 @@ internal static class SyncSharkSetup
             string root = Path.Combine(Path.GetTempPath(), "SyncShark-Setup-" + Guid.NewGuid().ToString("N"));
             held.AddRange(SetupFileSystem.OpenAncestry(Path.GetDirectoryName(root), false));
             if (!CreateDirectory(root, IntPtr.Zero)) throw new System.ComponentModel.Win32Exception();
-            held.Add(SetupFileSystem.OpenDirectory(root));
-            // A temporary pathname is not proof that the shell owns every child at exit.
             Console.Error.WriteLine(SetupMessages.Text("preparation.retained", root));
-            ExtractVerifiedResources(root, payload, held);
+            held.Add(SetupFileSystem.OpenDirectory(root));
+            ExtractVerifiedResources(root, payload, held, resources);
             var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"));
             start.UseShellExecute = false;
             // A PowerShell 7 parent would leak its module path into Windows PowerShell and load the wrong Archive module.
@@ -94,6 +117,9 @@ internal static class SyncSharkSetup
             using (Process process = Process.Start(start))
             {
                 process.WaitForExit();
+                foreach (var item in held)
+                    if (!resources.ContainsKey(item)) item.Dispose();
+                ReleaseResourceBytes(resources);
                 return process.ExitCode;
             }
         }
@@ -102,6 +128,9 @@ internal static class SyncSharkSetup
             Console.Error.WriteLine(error.Message);
             return 1;
         }
-        finally { foreach (var item in held) item.Dispose(); }
+        finally
+        {
+            foreach (var item in held) item.Dispose();
+        }
     }
 }

@@ -132,7 +132,7 @@ public sealed class ShellConnectionGateTests
 
         await shell.StartHostCommand.ExecuteAsync();
 
-        Assert.Equal(DesktopText.Get("ConnectionNotTrustedTitle"), shell.ConnectionTitle);
+        Assert.Equal(DesktopText.Get("HostNotTrustedHeading"), shell.ConnectionTitle);
         Assert.NotEqual(DesktopText.Get("StartUncertainTitle"), shell.ConnectionTitle);
         Assert.False(shell.ShowCheckAgainButton);
     }
@@ -182,7 +182,7 @@ public sealed class ShellConnectionGateTests
         await shell.StartHostCommand.ExecuteAsync();
 
         Assert.True(shell.ShowConnectionPanel);
-        Assert.Equal(DesktopText.Get("ConnectionIncompatibleTitle"), shell.ConnectionTitle);
+        Assert.Equal(DesktopText.Get("HostIncompatibleHeading"), shell.ConnectionTitle);
         Assert.Contains("Version mismatch", shell.ConnectionDetail);
     }
 
@@ -223,7 +223,7 @@ public sealed class ShellConnectionGateTests
 
         await shell.StartHostCommand.ExecuteAsync();
 
-        Assert.Equal(DesktopText.Get("ConnectionFailedTitle"), shell.ConnectionTitle);
+        Assert.Equal(DesktopText.Get("HostUnavailableHeading"), shell.ConnectionTitle);
         Assert.Contains("specific reason", shell.ConnectionDetail);
     }
 

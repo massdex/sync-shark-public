@@ -32,7 +32,7 @@ public static class RunLineText
     /// <summary>The run kind, the changed item's name, or the event's own title.</summary>
     public static string Title(RunLine line, RunHistory? run) => run != null ? ClientText.Get(run.Kind == RunHistory.AutoSync ? ClientKey.RunKindAutoSync : ClientKey.RunKindRepair) :
         (line.IsPerFile || line.Event.Kind == RunEventKind.Failed) && line.Event.Path.Length != 0 ? Path.GetFileName(line.Event.Path) :
-        line.Event.Kind switch { RunEventKind.Wait => ClientText.Get(ClientKey.ActivityWaitTitle), RunEventKind.Failed => ClientText.Get(ClientKey.ActivityFailureTitle), _ => line.Event.What };
+        line.Event.Kind switch { RunEventKind.Wait => ClientText.Get(ClientKey.SyncWaitingTitle), RunEventKind.Failed => ClientText.Get(ClientKey.ActivityFailureTitle), _ => line.Event.What };
 
     /// <summary>The recorded file size; none for a folder or an unrecorded size.</summary>
     public static string? Size(RunLine line) => !ActivityMatch.IsFolder(line.Event) && line.Event.Size is long bytes && bytes >= 0 ? ClientText.FormatSize((ulong)bytes) : null;

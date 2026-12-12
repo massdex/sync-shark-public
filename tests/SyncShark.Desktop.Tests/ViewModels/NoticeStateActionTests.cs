@@ -31,7 +31,8 @@ public class NoticeStateActionTests
         host.Preview = input => Reply(new Page<FolderStateOutcome>([Outcome("m","onPc"),Outcome("n","removePc")],null));
         await vm.KeepDropboxOnly.ExecuteAsync(vm.Choices);
         Assert.Equal(("reason","FailNameForbidden"),(host.Saves.First().GroupBy,host.Saves.First().Group));
-        Assert.Equal("Keep 1 items in Dropbox only",Assert.Single(dialogs.Confirmations).ConfirmText);
+        var keep=Assert.Single(dialogs.Confirmations); Assert.Equal("Keep in Dropbox Only",keep.Title);
+        Assert.Equal("Keep 1 items in Dropbox only",keep.ConfirmText);
         Assert.Equal([("n","FailNameForbidden")],host.Saves.Last().Rows.Select(r => (r.Path,r.Notice)));
     }
 
@@ -88,6 +89,7 @@ public class NoticeStateActionTests
         host.Saves.Clear(); dialogs.ConfirmResult = false;
         await vm.KeepNotSynced.ExecuteAsync(new NoticeTarget("p","Pair A",new("d","InfoAppearedOnPc","Appeared.",Actions:["syncAgain","keepNotSynced"]),false));
         Assert.True(Assert.Single(host.Saves).Preview);
+        Assert.Equal("Keep Not Synced",Assert.Single(dialogs.Confirmations).Title);
     }
 
     [Fact]

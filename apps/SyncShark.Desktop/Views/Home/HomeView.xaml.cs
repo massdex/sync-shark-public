@@ -7,15 +7,24 @@ namespace Massdex.SyncShark.Desktop.Views.Home;
 /// <summary>Displays the workspace overview and pair navigation.</summary>
 public partial class HomeView : UserControl {
     /// <summary>Loads the XAML layout and bindings for this view.</summary>
-    public HomeView() {
-        InitializeComponent(); DataContextChanged+=(_,e)=>{
-            if(e.OldValue is HomeViewModel old) old.PropertyChanged-=Announce;
-            if(e.NewValue is HomeViewModel current) current.PropertyChanged+=Announce;
-        };
+    public HomeView() : this(null) {}
+    internal HomeView(Action<string>? notify) {
+        this.notify=notify ?? Notify;
+        InitializeComponent();
+        DataContextChanged+=(_,_)=>Listen(); IsVisibleChanged+=(_,_)=>Listen();
     }
-    private void Announce(object? sender,System.ComponentModel.PropertyChangedEventArgs e) {
-        if(sender is HomeViewModel home && IsVisible && e.PropertyName==nameof(HomeViewModel.Announcement) && AutomationPeer.ListenerExists(AutomationEvents.Notification))
-            UIElementAutomationPeer.CreatePeerForElement(LiveHeadline)?.RaiseNotificationEvent(AutomationNotificationKind.Other,AutomationNotificationProcessing.MostRecent,home.Announcement,nameof(LiveHeadline));
+    private readonly Action<string> notify;
+    private HomeViewModel? listening;
+    private void Listen() {
+        var home=IsVisible ? DataContext as HomeViewModel : null;
+        if(listening==home) return;
+        if(listening!=null) listening.Announce-=notify;
+        listening=home;
+        if(home!=null) { home.Announce+=notify; home.UpdateActivity(); }
+    }
+    private void Notify(string message) {
+        if(AutomationPeer.ListenerExists(AutomationEvents.Notification))
+            UIElementAutomationPeer.CreatePeerForElement(LiveHeadline)?.RaiseNotificationEvent(AutomationNotificationKind.Other,AutomationNotificationProcessing.MostRecent,message,nameof(LiveHeadline));
     }
     private void MeasurePreview(object sender, SizeChangedEventArgs e) => Fit((ListBox)sender);
     private void PreviewChanged(object sender, DependencyPropertyChangedEventArgs e) => Fit((ListBox)sender);

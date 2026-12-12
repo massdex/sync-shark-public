@@ -40,7 +40,7 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
             Assert.Equal(6, fields.Count);
             Assert.Equal(item.Text, fields["Reason"].Value); Assert.Equal("3", fields["Attempts"].Value);
             Assert.Equal("Documents", fields["Pair"].Value); Assert.Equal("v1", fields["Version"].Value);
-            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(retry).ToLocalTime().ToString("G"), fields["Next retry"].Value);
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(retry).ToLocalTime().ToString("G"), fields["Next Retry"].Value);
             fields.Values.Single(f => f.Value == item.Path).Command!.Execute(null);
             Assert.Equal(item.Path, Assert.Single(external.CopiedTexts));
             list.SelectedIndex = 0; view.UpdateLayout();

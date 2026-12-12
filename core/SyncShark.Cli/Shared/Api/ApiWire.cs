@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace SyncShark.Cli.Shared.Api;
 
 /// <summary>Encodes JSON frames and checks the exact fields of actionable input records.</summary>
-public static class ApiWire
+public static partial class ApiWire
 {
     public const int Version = 1;
     internal static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -21,10 +21,5 @@ public static class ApiWire
         return input;
     }
     internal static byte[] Frame<T>(byte kind, T value) => [kind, ..JsonSerializer.SerializeToUtf8Bytes(value, Json)];
-    /// <summary>The result frame of a call; a reply too large for one frame becomes Unrepresentable.</summary>
-    internal static byte[] ResultFrame(ApiResult result) {
-        var reply = Frame(PipeFrame.Result, result);
-        return reply.Length - 1 > PipeFrame.MaximumPayload ? Frame(PipeFrame.Result, new ApiResult(ApiResult.Unrepresentable)) : reply;
-    }
     internal static byte[] CallFrame<T>(string method, T input, string? instance) => Frame(PipeFrame.Call, new ApiCall(Version, method, JsonSerializer.SerializeToElement(input, Json), instance));
 }

@@ -190,7 +190,7 @@ public sealed class ShellViewModelTests
         await shell.LoadAsync();
 
         Assert.True(shell.ShowConnectionPanel);
-        Assert.Equal("Sync Shark isn't running", shell.ConnectionTitle);
+        Assert.Equal("Sync Shark Isn't Running", shell.ConnectionTitle);
         Assert.True(shell.ShowStartButton);
         Assert.False(shell.ShowCheckAgainButton);
         Assert.Empty(shell.Runs.PairOptions);
@@ -234,7 +234,7 @@ public sealed class ShellViewModelTests
         await shell.LoadAsync();
 
         Assert.True(shell.ShowConnectionPanel);
-        Assert.Equal("Sync Shark can't be used by this Desktop", shell.ConnectionTitle);
+        Assert.Equal("Sync Shark Can't Be Used by This Desktop", shell.ConnectionTitle);
         Assert.Equal("Version mismatch.", shell.ConnectionDetail);
         Assert.False(shell.IsInteractionEnabled);
     }

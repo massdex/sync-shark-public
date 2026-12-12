@@ -13,7 +13,7 @@ internal sealed partial class AccountVolume
         return new(callbacks);
     }
     internal void Stop() {
-        stopping=true;listings.Cancel();
+        stopping=true;listings.Cancel();directory.Invalidate();
         callbacks.EnterWriteLock(); callbacks.ExitWriteLock(); // All pre-cutoff callbacks have returned; later ones cannot touch a node.
         foreach(var n in Snapshot()) lock(n) {
             if(n.Dirty && n.DeleteRequests!=0 && !n.Detached && n.Image!=null) Detach(n,n.Path,Text.Get(TextKey.DriveSaveUnconfirmed));

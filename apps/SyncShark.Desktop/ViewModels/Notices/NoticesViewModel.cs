@@ -59,9 +59,9 @@ public sealed partial class NoticesViewModel : ViewModelBase
             ErrorMessage=Result(t.PairName,reply,rename:false); if(reply.IsOk()) Refresh();
         },parameter=>RowAllows(parameter,word));
         SyncAgain=Folder(NoticeOffer.SyncAgain,FolderChangeRow.Both,FolderChangeRow.Synced);
-        KeepNotSynced=StateAction(NoticeOffer.KeepNotSynced,FolderStateChange.NotSynced,NoticeActionDisplay.KeepNotSynced,ClientKey.NoticeKeepNotSyncedCount,ClientKey.FolderKeepBoth,null);
-        Exclude=StateAction(NoticeOffer.Exclude,FolderStateChange.NotSynced,NoticeActionDisplay.Exclude,ClientKey.NoticeExcludeCount,ClientKey.FolderKeepBoth,Folder(NoticeOffer.Exclude,FolderChangeRow.Synced,FolderChangeRow.Both));
-        KeepDropboxOnly=StateAction(NoticeOffer.KeepDropboxOnly,FolderStateChange.DropboxOnly,NoticeActionDisplay.KeepDropboxOnly,ClientKey.NoticeKeepDropboxOnlyCount,ClientKey.NoticeKeptDropboxOnly,null);
+        KeepNotSynced=StateAction(NoticeOffer.KeepNotSynced,FolderStateChange.NotSynced,ClientKey.KeepNotSyncedTitle,ClientKey.NoticeKeepNotSyncedCount,ClientKey.FolderKeepBoth,null);
+        Exclude=StateAction(NoticeOffer.Exclude,FolderStateChange.NotSynced,ClientKey.NoticeExclude,ClientKey.NoticeExcludeCount,ClientKey.FolderKeepBoth,Folder(NoticeOffer.Exclude,FolderChangeRow.Synced,FolderChangeRow.Both));
+        KeepDropboxOnly=StateAction(NoticeOffer.KeepDropboxOnly,FolderStateChange.DropboxOnly,ClientKey.KeepDropboxOnlyTitle,ClientKey.NoticeKeepDropboxOnlyCount,ClientKey.NoticeKeptDropboxOnly,null);
         Rename = RenameAction(NoticeOffer.Rename,swap:false);
         Swap = RenameAction(NoticeOffer.Swap,swap:true);
         Delete = Action(NoticeOffer.DeleteRefusedVersion, t =>
@@ -146,7 +146,7 @@ public sealed partial class NoticesViewModel : ViewModelBase
     }
 
     // A Save on notices: the filtered set, or one row without its own command; one Preview, then one Confirm of the previewed rows.
-    private AsyncRelayCommand StateAction(string word, string state, NoticeActionDisplay shown, ClientKey confirmKey, ClientKey resultKey, AsyncRelayCommand? row) => Bind(async parameter =>
+    private AsyncRelayCommand StateAction(string word, string state, ClientKey titleKey, ClientKey confirmKey, ClientKey resultKey, AsyncRelayCommand? row) => Bind(async parameter =>
     {
         if (parameter is not NoticeChoices && row != null) { await row.ExecuteAsync(parameter); return; }
         var (set,found) = Targets(parameter);
@@ -161,7 +161,7 @@ public sealed partial class NoticesViewModel : ViewModelBase
         var lines = NoticePreview.Lines(preview.Items,resultKey.ToString(),Text.DesktopText.Device);
         var admitted = NoticePreview.Admitted(preview.Items,Text.DesktopText.Device);
         if (admitted.Length == 0) { ErrorMessage = lines; return; }
-        if (!dialogs.Confirm(new(shown.Label,lines,ClientText.Format(confirmKey,admitted.Length),ClientText.Get(ClientKey.CancelSafe),false))) return;
+        if (!dialogs.Confirm(new(ClientText.Get(titleKey),lines,ClientText.Format(confirmKey,admitted.Length),ClientText.Get(ClientKey.CancelSafe),false))) return;
         reply = await Send(FolderChangeBatch.Batch(owner.PairId,admitted.Select(o => (o.Path,state,(string?)null,(string?)null)),notice,FolderChangeBatch.Outcomes(admitted)));
         if (reply == null) { ErrorMessage = fewer; return; }
         ErrorMessage = Result(owner.PairName,reply,rename:false);

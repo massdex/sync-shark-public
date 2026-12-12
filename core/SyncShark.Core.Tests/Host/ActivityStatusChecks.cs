@@ -24,11 +24,21 @@ internal static class ActivityStatusChecks
             var hello=(HostInfo)(await Call("host.get",new Empty())).Value!;
             Task<ApiResult> Get(bool light)=>Call("pair.get",new PairId(pair.Id,light),hello.Instance);
             var fact=new PairActivityInfo(PairActivityKind.Upload,Side.Local,Side.Remote,"Dir/Item","Dir/Item");
-            Task<ApiResult> WatchFrom(long generation)=>Call("host.watch",new Watch(generation),hello.Instance);
+            Check.Require(hello.SupportsActivityWatch,"Host did not advertise the optional watch fields");
+            Task<ApiResult> WatchFrom(long generation)=>Call("host.watch",new Watch(generation){FollowActivity=true},hello.Instance);
             async Task<long> Generation() => ((HostInfo)(await Call("host.get",new Empty())).Value!).Generation;
             var held=WatchFrom(hello.Generation); Check.Require(!held.IsCompleted,"A current no-log watch must wait");
             using var upload=slot.Enter(fact);
-            Check.Require((await held).Value is Wake started && started.Generation>hello.Generation && started.LastStatusChange<=hello.Generation,"Operation start did not wake the held watch");
+            Check.Require((await held).Value is Wake started && started.Generation>hello.Generation && started.LastStatusChange<=hello.Generation && started.LivePairs?[pair.Id] is {} live && live.Activity==fact && live.Phase==host.Progress(pair.Id)!.Phase.ToString(),"Operation start did not wake the held watch");
+            var log=host.CurrentLog(pair.Id)!; var position=log.Snapshot.Position;
+            var cursorOnly=new Watch(hello.Generation,pair.Id,log.Id,position){FollowActivity=false};
+            var tail=host.Watch(cursorOnly,deadline.Token);
+            Check.Require(!tail.IsCompleted,"Log watch reconnected on an activity-only change with no cursor movement");
+            host.Changed();
+            var coarseTail=host.Watch(cursorOnly,deadline.Token);
+            Check.Require(!coarseTail.IsCompleted,"Log watch completed on a stale status generation");
+            log.Line(LogLine.Of(nameof(RunEventKind.Stage),nameof(TextKey.StageRepair),"","",LogLine.EndedOutcome));
+            Check.Require((await tail).Position>position && (await coarseTail).Position==log.Snapshot.Position,"Log watch missed cursor advancement");
             await CheckLight(db,pair,host,logs,Get,fact);
             var cursor=await Generation();
             var list=(Page<PairInfo>)(await Call("pair.list",new PageFrom(),hello.Instance)).Value!;
@@ -48,9 +58,15 @@ internal static class ActivityStatusChecks
             Check.Require((await WatchFrom(cursor)).Value is Wake idle && idle.Generation>cursor &&
                 ((PairInfo)(await Get(true)).Value!).Activity?.Kind==PairActivityKind.Idle,"Unwatched burst lost terminal idle");
             cursor=await Generation(); host.Changed(); var coarse=await Generation(); slot.SetPhase(PairActivityKind.Compare);
-            Check.Require((await WatchFrom(cursor)).Value is Wake mixed && mixed.LastStatusChange==coarse && mixed.Generation>coarse,
+            Check.Require((await WatchFrom(cursor)).Value is Wake mixed && mixed.LastStatusChange==coarse && mixed.Generation>coarse && mixed.LivePairs==null,
                 "Activity after a status change hid the mixed wake");
+            cursor=await Generation();
             await CheckBudget(db,pair,slot,Get);
+            using var giant=slot.Enter(new(PairActivityKind.Upload,ReadPath:new string('a',PipeFrame.MaximumPayload)));
+            var large=await WatchFrom(cursor);
+            var framed=JsonSerializer.Deserialize<ApiResult>(ApiWire.ResultFrame(large).AsSpan(1),ApiExchange.Reply)!;
+            Check.Require(large.Value is Wake {LivePairs:not null} original && ApiExchange.Optional<Wake>(framed) is {LivePairs:null} bounded &&
+                bounded.Generation==original.Generation && bounded.LastStatusChange==original.LastStatusChange,"Oversize wake lost its paging fallback");
         } finally { var stopping=host.StopAsync(default); release.Set(); await stopping; }
     }
 

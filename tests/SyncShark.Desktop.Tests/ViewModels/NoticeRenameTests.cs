@@ -78,6 +78,7 @@ public class NoticeRenameTests
         host.Preview = input => Reply(new Page<RenameLine>([.. (input.Rows.Count == 0 ? [new RenameLine("a:",Names)] : input.Rows).Select(r => Line(r.Path,r.NewName ?? "a" + (input.Replacement ?? "_"),null))],null));
         var form = new RenameForm(host,new("p",[new("a:",Names)],true,Part:":"),swap:true);
         await form.Preview();
+        Assert.Equal("Swap Character",form.Title); Assert.Equal("Swap character",NoticeActionDisplay.Swap.Label);
         Assert.Equal("a_",Assert.Single(form.Lines).NewName); Assert.True(form.Ready);
         Assert.Equal("Replace \u201C:\u201D with:",form.SwapLabel);
         var sent = host.Renames.Count;

@@ -18,7 +18,7 @@ internal static class DriveChecks
             Check.Require(f.Calls.Count(c=>c.Method=="item.download")==1 && f.Calls.Count(c=>c.Method=="item.upload")==1,"Repeated transfer");
             var zero=f.Open("zero",true,true);f.Close(zero); Check.Require(f.Files["zero"].Body.Length==0,"Empty create was not published");
         }
-        UnconfirmedOutcomes(); DrainCutoff(); RetainedRows(); Disposition(); DirectoryMarkers(); ClosedDestinationConflict();
+        UnconfirmedOutcomes(); DrainCutoff(); RetainedRows(); Disposition(); Browse(); DirectoryMarkers(); ClosedDestinationConflict();
         foreach(var disposition in new[]{ApiResult.Ok,ApiResult.Conflict,ApiResult.Unknown,"delete failure"}) Replace(disposition);
         using(var f=new DriveFixture()) {
             f.Files["doc"]=("d","before",[1]);var old=f.Open("doc",true);var r=f.Open("doc"); Write(f,old,0,[7]);f.UploadError=ApiResult.Unknown;
@@ -83,6 +83,67 @@ internal static class DriveChecks
         f.Volume.SetDelete(h.Node,h.Descriptor,"",false);f.Close(h);
         Check.Require(f.Files["doc"].Body.SequenceEqual(new byte[]{2}),"Cancelling delete lost the pending write");
         var root=f.Open("");Check.Require(f.Volume.CanDelete(root.Node,root.Descriptor,"\\")<0,"Directory deletion could recurse");f.Close(root);
+    }
+    private static void BrowseContinuation(bool replay,bool deleteMarker,bool prefix=true) {
+        using var f=new DriveFixture();
+        if(prefix) f.Files.Add("prefix",("prefix","rev",[]));
+        foreach(var name in new[]{"a","b","c"}) f.Files.Add(name,(name,"rev",[]));
+        var root=f.Open("");object context=null!;
+        bool Next(string? marker,out string name)=>f.Volume.ReadDirectoryEntry(root.Node,root.Descriptor,null!,marker!,ref context,out name,out _);
+        while(Next(null,out _)) { }
+        context=null!;if(prefix) Check.Require(Next(null,out var prior) && prior=="prefix","Missing prefix");
+        Check.Require(Next(null,out var row) && row=="a" && f.ListCalls==1,"Continuation was not warm");
+        if(replay) { Check.Require(Next(null,out row) && row=="b","Missing overflow row");context=null!; }
+        f.Files.Remove(deleteMarker ? "a" : "b");var change=f.Change;f.Change=new();change.SetResult();
+        var marker=replay ? "a" : null;
+        if(deleteMarker) {
+            Check.Require(Next(marker,out row) && row=="b","Deleted marker hid or replayed a directory entry");
+            if(replay) { context=null!;Check.Require(Next(marker,out row) && row=="b","Tiny buffer lost its row after marker deletion"); }
+        }
+        Check.Require(Next(marker,out row) && row=="c" && !Next(null,out _),"Invalidation returned a deleted row or lost its successor");
+        f.Close(root);f.Volume.Stop();
+    }
+    private static void BrowseAcrossPages() {
+        using var f=new DriveFixture {SingleRowPages=true};f.Files.Add("a",("a","rev",[]));f.Files.Add("b",("b","rev",[]));
+        var root=f.Open("");object context=null!;
+        bool Next(out string name)=>f.Volume.ReadDirectoryEntry(root.Node,root.Descriptor,null!,null!,ref context,out name,out _);
+        Check.Require(Next(out var row) && row=="a" && Next(out row) && row=="b","Page boundary lost a child");
+        var calls=f.Calls.Count;f.Close(f.Open("b"));Check.Require(f.Calls.Count==calls,"Current page not available to child lookups");
+        f.Close(f.Open("a"));Check.Require(f.Calls.Count==calls+1,"Earlier page still retained");
+        Check.Require(!Next(out _) && f.WatchCalls==0,"A partial cache was published as a complete view");
+        context=null!;Check.Require(Next(out row) && row=="a" && f.ListCalls==2,"Large folder did not stream anew");
+        f.Close(root);f.Volume.Stop();
+    }
+    internal static void Browse() {
+        foreach(bool replay in new[]{false,true}) foreach(bool deleteMarker in new[]{false,true}) BrowseContinuation(replay,deleteMarker);
+        BrowseContinuation(true,true,prefix:false);BrowseAcrossPages();
+        foreach(var count in new[]{2,29}) {
+            using var f=new DriveFixture();
+            for(int i=0;i<count;i++) f.Files.Add($"file{i}",($"id{i}","rev",[1]));
+            int List() {
+                var root=f.Open("");object context=null!;int seen=0;
+                try { while(f.Volume.ReadDirectoryEntry(root.Node,root.Descriptor,null!,null!,ref context,out var name,out _)) {
+                    byte[] security=null!;Check.Require(f.Volume.GetSecurityByName("\\"+name,out _,ref security)==0,"Listed child name missing");
+                    var child=f.Open(name);f.Close(child);seen++;
+                }
+                } finally { f.Close(root); } return seen;
+            }
+            Check.Require(List()==count && f.ListCalls==1 && f.Calls.Count==1 && f.Calls[0].Method=="item.stat","Cold browse must only stat the root and list once");
+            Check.Require(List()==count && f.ListCalls==1 && f.Calls.Count==1 && f.WatchCalls==1,"Reopen made remote calls");
+            f.Files.Add("new",("new","rev",[]));var change=f.Change;f.Change=new();change.SetResult();
+            Check.Require(List()==count+1 && f.ListCalls==2 && f.WatchCalls==2,"Change did not invalidate the listing");
+            Console.WriteLine($"{count} children: cold 1 list, 0 child stats; warm 0 calls; after change 1 list");
+            var created=f.Open("local",true,true);f.Close(created);
+            Check.Require(List()==count+2 && f.ListCalls==3,"Local upload did not invalidate the listing");
+            var failed=f.Change;f.Change=new();failed.SetResult();f.FailListing=true;
+            try { List();throw new InvalidDataException("Partial listing succeeded"); } catch(IOException) { }
+            f.FailListing=false;
+            Check.Require(List()==count+2 && f.ListCalls==5,"Failed listing was cached");
+            var selected=new DriveNode("folder",new("folder","id:folder",null,true,null,null,null));
+            using var handle=new DriveHandle(false);
+            Check.Require(f.Volume.SetDelete(selected,handle,"\\folder",true)<0 && !f.Calls.Any(c=>c.Method=="item.delete"),"Folder disposition must not invoke recursive trash");
+            f.Volume.Stop();
+        }
     }
     private static void DirectoryMarkers() {
         using var f=new DriveFixture(); f.Files["a"]=("a","1",[1]); f.Files["b"]=("b","1",[2]);

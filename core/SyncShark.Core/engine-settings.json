@@ -2,6 +2,8 @@
   "CaseRenameSuffix": ".syncshark-case",
   "LogRetentionDays": 30,
   "LogBufferCharacters": 262144,
+  "DiagnosticLogMaxBytes": 5000000,
+  "DiagnosticDiskReserveBytes": 10000000,
   "LogReadBufferBytes": 4096,
   "JournalPageBufferBytes": 1048576,
   "DefaultFirstRunPolicy": "NewestWins",

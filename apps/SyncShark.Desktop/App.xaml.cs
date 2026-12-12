@@ -1,4 +1,5 @@
 using System.Windows;
+using SyncShark.Core.Contracts;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.Services;
@@ -54,7 +55,7 @@ public partial class App : Application
         }
         else
         {
-            var live = new LiveHost();
+            var live = new LiveHost(writeDiagnostic:WriteLocalDiagnostic);
             _shell = new ShellViewModel(live, dispatcher, dialogs, new WpfExternalActions(), live, _themeService);
         }
         _mainWindow = new MainWindow { DataContext = _shell };
@@ -70,6 +71,22 @@ public partial class App : Application
             try { if (request == null) ShowMainWindow(); else await ExplorerMenu.Dispatch(request,_shell); }
             catch (Exception error) { ShowMainWindow(); MessageBox.Show(error.Message,request?.Label ?? DesktopText.Get("AppTitle"),MessageBoxButton.OK,MessageBoxImage.Error); }
         }
+    }
+
+    private string? diagnosticPath;
+    private Task WriteLocalDiagnostic(string text,EngineSettings settings,CancellationToken ct)
+    {
+        diagnosticPath ??= Path.Combine(System.Windows.Forms.Application.LocalUserAppDataPath,
+            ResourceNames.LogFileName(Path.GetFileNameWithoutExtension(System.Windows.Forms.Application.ExecutablePath)));
+        return WriteDiagnostic(diagnosticPath,text,settings,ct);
+    }
+
+    internal static async Task WriteDiagnostic(string path,string text,EngineSettings settings,CancellationToken ct)
+    {
+        var bytes=System.Text.Encoding.UTF8.GetBytes(text+Environment.NewLine);
+        await using var file=new FileStream(path,new FileStreamOptions {Mode=FileMode.Append,Access=FileAccess.Write,Share=FileShare.Read,Options=FileOptions.Asynchronous});
+        if(file.Length+bytes.Length<=settings.DiagnosticLogMaxBytes && new DriveInfo(path).AvailableFreeSpace-bytes.Length>=settings.DiagnosticDiskReserveBytes)
+            await file.WriteAsync(bytes,ct);
     }
 
     /// <summary>Shows and focuses the window, restoring it if minimized.</summary>

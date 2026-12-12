@@ -34,7 +34,7 @@ public sealed class RunsViewModelTests
         await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
         Assert.NotEmpty(vm.Runs); Assert.All(vm.Runs,row=>{
             Assert.Equal(action,RunEventText.ActionText(row.Line.Event,DesktopText.Device,DesktopText.Bin)); Assert.Equal(action,row.Subtitle);
-            if(oldPath.Length!=0) Assert.Contains(row.DetailFields,f=>f.Label=="Previous path" && f.Value==oldPath);
+            if(oldPath.Length!=0) Assert.Contains(row.DetailFields,f=>f.Label=="Previous Path" && f.Value==oldPath);
         });
     }
 

@@ -10,6 +10,28 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.75
+
+### Changed
+
+- Desktop headings and confirmation buttons use more consistent capitalization.
+- Settings > Account Drives shows progress while turning a drive on or off. For the selected account, only the action that applies to its current settings is available.
+- Windows File Explorer shows the drive title you set in Settings.
+- On Home, All pairs now appears first in the list, matching Activity. Home still opens with an individual pair selected.
+
+### Fixed
+
+- In the pair editor and Dropbox folder browser, newly created folders scroll into view and are ready to name.
+- Folder listings on Dropbox drives refresh when files or folders change. Browsing can continue if the last item shown is deleted.
+- Home updates sync activity and the current sync phase without requesting the pair list again in most cases.
+- Home shows a clear message if it can't refresh live activity. Screen readers can announce activity changes again when you return to Home.
+- After the setup script exits, Setup frees the space used by the contents of its unchanged temporary files without deleting the files themselves.
+
+### Internal
+
+- The release privacy check verifies MSIX block hashes against the packaged files before treating a match as harmless.
+- Release publishing scans nested archives without keeping extra copies of them in memory.
+
 ## 0.4.74
 
 ### Changed

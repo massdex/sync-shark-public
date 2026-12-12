@@ -11,7 +11,7 @@ public sealed record PairOption(string PairId, string Name, bool HasFixtureData)
         var real=current.Where(o=>o!=All);
         if(current.Contains(All)==(includeAll && pairs.Count!=0) && real.Select(o=>(o.PairId,o.Name)).SequenceEqual(pairs.Select(p=>(p.Definition.Id,p.Definition.Name)))) return current;
         var choices=pairs.Select(p=>new PairOption(p.Definition.Id,p.Definition.Name,false));
-        var options=(includeAll && pairs.Count!=0 ? choices.Append(All) : choices).ToArray();
+        var options=(includeAll && pairs.Count!=0 ? choices.Prepend(All) : choices).ToArray();
         // A status refresh replaces the rows, so carry the selection into the new WPF view by id.
         System.Windows.Data.CollectionViewSource.GetDefaultView(options).MoveCurrentToPosition(Array.FindIndex(options,p=>p.PairId==selectedId));
         return options;

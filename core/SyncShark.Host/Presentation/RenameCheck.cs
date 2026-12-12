@@ -19,7 +19,7 @@ public static class RenameCheck
         Enum.GetValues<RenameOutcome>().Where(o => NoticeActionResult.Word(o) == word).Select(o => ClientText.Get("Rename" + o)).FirstOrDefault() ?? word;
 
     /// <summary>The box's title.</summary>
-    public static string Title(bool swap) => ClientText.Get(swap ? ClientKey.SwapCharacter : ClientKey.RenameTitle);
+    public static string Title(bool swap) => ClientText.Get(swap ? ClientKey.SwapCharacterTitle : ClientKey.RenameTitle);
 
     /// <summary>What Swap replaces: the chosen part, or every refused part; none for Rename.</summary>
     public static string? SwapLabel(bool swap, string? part) => !swap ? null : part is { } chosen ? ClientText.Format(ClientKey.SwapReplace, PartText(chosen)) : ClientText.Get(ClientKey.SwapReplaceAll);

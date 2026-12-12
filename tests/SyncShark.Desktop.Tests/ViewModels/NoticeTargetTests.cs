@@ -259,7 +259,8 @@ public class NoticeTargetTests
         await vm.Delete.ExecuteAsync(target);
         Assert.Equal("old",Assert.Single(host.Items("a")).Item.Version);
         Assert.Equal("new",Assert.Single(host.Items("b")).Item.Version);
-        Assert.Contains("Pair B",Assert.Single(dialogs.Confirmations).Message);
+        var request=Assert.Single(dialogs.Confirmations); Assert.Contains("Pair B",request.Message);
+        Assert.Equal("Delete Permanently",request.Title); Assert.Equal("Delete permanently",request.ConfirmText);
         host.Items("b")[0] = refused;
         await vm.Delete.ExecuteAsync(target);
         Assert.Empty(host.Items("b"));

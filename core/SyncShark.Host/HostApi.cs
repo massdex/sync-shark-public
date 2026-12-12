@@ -24,7 +24,7 @@ public sealed partial class HostApi
         BindProgress<CreateFolder>(nameof(CreateFolder),(p,_,ct)=>Create(p,ct),body=>CreateLocal(ApiWire.Input<CreateLocalFolder>(body)));
         BindReads();
         BindFiles();
-        Bind<Empty>(HostGet, (_,_) => { var generation = host.Generation; return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, routes.Keys.ToArray(), host.StartupState, host.Refusal,generation,host.AppSettings))); });
+        Bind<Empty>(HostGet, (_,_) => { var generation = host.Generation; return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, routes.Keys.ToArray(), host.StartupState, host.Refusal,generation,host.AppSettings) {SupportsActivityWatch=true})); });
         Bind<EmptyBin>(CommandKeys.BinEmpty, EmptyPrivateBin);
         Bind<Empty>("HostStop", (_,_) => { host.StopIntake(); return Task.FromResult(new ApiResult(ApiResult.Ok)); });
         Bind<PairId>("PairGet", async (p,ct) => new(ApiResult.Ok, await Info(await Pair(p.Id,ct),p.DefinitionOnly,ct)));

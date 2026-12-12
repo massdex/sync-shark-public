@@ -24,6 +24,7 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(SyncSharkInstrumented)' == 'true'">
     <Compile Include="../../tests/SyncShark.Android.Tests/*.cs" LinkBase="Tests" />
+    <Compile Include="../../core/SyncShark.Core.Tests/TestDoubles/PortableNames.cs" LinkBase="Tests" />
     <ProjectReference Include="../../core/SyncShark.Cases.Tests/SyncShark.Cases.Tests.csproj" />
     <Using Include="SyncShark.Core.Contracts;SyncShark.Core.Tests;SyncShark.Core.Tests.Fakes;Android.Content" />
   </ItemGroup>

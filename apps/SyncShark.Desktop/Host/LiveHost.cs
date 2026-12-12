@@ -8,7 +8,7 @@ using Massdex.SyncShark.Desktop.Host.Contracts;
 
 namespace Massdex.SyncShark.Desktop.Host;
 
-internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe = null) : IHostClient, IStructuredHost, IDisposable
+internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe = null, Func<string,EngineSettings,CancellationToken,Task>? writeDiagnostic = null) : IHostClient, IStructuredHost, IDisposable
 {
     private readonly CancellationTokenSource lifetime = new();
     private readonly string setupClaim = setupClaimPath ?? ResourceNames.SetupLockPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
@@ -127,35 +127,48 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         var ct=owner.Token; Action? notify=null; // Told only after this watch leaves its slot, so a restart it asks for is not refused.
         try {
             var display=Active; var key=display?.Log; var target=key!=null && runTargets.TryGetValue(key,out var t)?t:null;
-            notify=await WatchDisplays(host,source,generation,target,ct);
+            notify=await WatchDisplays(host,source,generation,target,ct,fullInfo?.SupportsActivityWatch == true);
         } finally { if(ReferenceEquals(owner,watch)) watch=null; if(ct.IsCancellationRequested) notify=null; owner.Cancel(); owner.Dispose(); notify?.Invoke(); }
     }
-    internal Task<Action?> WatchDisplays(IStructuredHost host,IHostClient source,long generation,RunLines? target,CancellationToken ct) {
+    internal Task<Action?> WatchDisplays(IStructuredHost host,IHostClient source,long generation,RunLines? target,CancellationToken ct,bool supportsActivityWatch=false) {
         var key=Active?.Log;
         var readers=new[]{Activity,History}.Where(d=>d.Deliver!=null && d.Log==key).ToList();
         foreach(var (log,display) in home)
-            if(log==target) readers.Add(display); else _=WatchLog(host,source,generation,log,[display],ct);
+            if(log==target) readers.Add(display); else _=WatchLog(host,source,generation,log,[display],ct,followActivity:supportsActivityWatch ? false : null);
         async Task<Action?> OnWake(Wake wake) {
             if(wake.LastStatusChange is not {} status || status>generation) return ()=>Changed?.Invoke();
-            string? error=null; IReadOnlyList<PairInfo> rows=[];
+            Exception? error=null; IReadOnlyList<PairInfo> rows=[];
             try {
-                var page=await Pages<PairInfo,PageFrom>(HostMethods.PairList,a=>new(a,DefinitionOnly:true),ct,host);
+                if(wake.LivePairs is {} livePairs) {
+                    rows=Pairs.Select(p=>{ var live=livePairs.GetValueOrDefault(p.Definition.Id);
+                        return p with {Activity=live?.Activity,Phase=live?.Phase,Running=live!=null,ObservationAttached=live?.ObservationAttached ?? false};
+                    }).ToArray();
+                } else {
+                    var page=await Pages<PairInfo,PageFrom>(HostMethods.PairList,a=>new(a,DefinitionOnly:true),ct,host);
+                    var byId=page.ToDictionary(p=>p.Definition.Id);
+                    rows=Pairs.Select(p=>byId.TryGetValue(p.Definition.Id,out var live) ? p with {
+                        Activity=live.Activity, Phase=live.Phase, Running=live.Running,
+                        HoldReason=live.HoldReason, ObservationAttached=live.ObservationAttached } : p).ToArray();
+                }
                 ct.ThrowIfCancellationRequested();
                 if(!ReferenceEquals(info,fullInfo)) return null;
-                var byId=page.ToDictionary(p=>p.Definition.Id);
-                rows=Pairs.Select(p=>byId.TryGetValue(p.Definition.Id,out var live) ? p with {
-                    Activity=live.Activity, Phase=live.Phase, Running=live.Running,
-                    HoldReason=live.HoldReason, ObservationAttached=live.ObservationAttached } : p).ToArray();
                 Pairs=rows;
-            } catch(Exception e) when(e is IOException or TimeoutException or InvalidDataException or JsonException) { error=e.Message; }
+            } catch(Exception e) when(e is IOException or TimeoutException or InvalidDataException or JsonException) {
+                error=e;
+            }
             ct.ThrowIfCancellationRequested(); consumed=wake.Generation;
-            ActivityChanged?.Invoke(rows,error,ct);
+            ActivityChanged?.Invoke(rows,error==null ? null : ClientText.Get(ClientKey.HomeLiveUnavailable),ct);
+            if(error!=null && writeDiagnostic!=null) {
+                // Opening the file and checking disk space are synchronous even with an asynchronous stream.
+                try { await Task.Run(()=>writeDiagnostic(error.ToString(),settings,ct),ct); }
+                catch(Exception failure) when(failure is IOException or UnauthorizedAccessException) { Trace.TraceWarning(failure.ToString()); }
+            }
             return null;
         }
-        return WatchLog(host,source,Math.Max(generation,consumed),target,[..readers],ct,OnWake,RecoverActivity);
+        return WatchLog(host,source,Math.Max(generation,consumed),target,[..readers],ct,OnWake,RecoverActivity,supportsActivityWatch ? true : null);
     }
     // One watch owns cancellation, page delivery and cursor advancement; advancing a cursor separately could skip a partially delivered page.
-    internal static async Task<Action?> WatchLog(IStructuredHost host,IHostClient source,long generation,RunLines? target,Display[] readers,CancellationToken ct,Func<Wake,Task<Action?>>? onWake=null,Action? recover=null) {
+    internal static async Task<Action?> WatchLog(IStructuredHost host,IHostClient source,long generation,RunLines? target,Display[] readers,CancellationToken ct,Func<Wake,Task<Action?>>? onWake=null,Action? recover=null,bool? followActivity=null) {
         var key=readers.FirstOrDefault()?.Log;
         Action? Recover(string error) {
             if(recover==null) foreach(var reader in readers) reader.Deliver?.Invoke(new(key!,[],error));
@@ -164,7 +177,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         try {
             long? published=target==null?null:readers.Min(d=>d.Position);
             while(!ct.IsCancellationRequested) {
-                var r=await host.Call(HostMethods.HostWatch,new Watch(generation,target?.Pair,target?.Log,published),ct);
+                var r=await host.Call(HostMethods.HostWatch,new Watch(generation,target?.Pair,target?.Log,published) {FollowActivity=followActivity},ct);
                 if(ct.IsCancellationRequested) return null;
                 if(!r.IsOk()) { if(recover==null || r.Status is not (ApiResult.Unsupported or ApiResult.NotReady)) return Recover(r.ShownReason()??r.Status); return null; }
                 var w=ApiExchange.Optional<Wake>(r) ?? throw new InvalidDataException(ApiResult.Malformed);

@@ -67,12 +67,17 @@ internal sealed partial class AccountVolume
         using var op=Enter();var folder=(DriveNode)node; var desc=(DriveHandle)descriptor;
         async IAsyncEnumerable<ItemMetadata> Entries() {
             var pending=Snapshot().Where(n=>!n.Published && n.Path.Length!=0 && PathNames.Same(PathNames.Parent(n.Path),folder.Path)).ToDictionary(n=>PathNames.Name(n.Path),PathNames.Comparer);
-            await foreach(var entry in ops.Children(folder.CurrentPath(ops),listings.Token)) {
-                pending.Remove(entry.Name); yield return new(PathNames.Child(folder.Path,entry.Name),entry.Id ?? throw new InvalidDataException(),entry.Rev,entry.IsFolder,entry.Size,entry.Modified,null);
+            await foreach(var entry in directory.Read(folder.CurrentPath(ops),folder.Facts,desc,listings.Token)) {
+                pending.Remove(PathNames.Name(entry.Path)); yield return entry;
             }
             foreach(var n in pending.Values) yield return n.Facts with {Path=n.Path,Size=checked((long)Describe(n).FileSize)};
         }
-        lock(desc) { var entry=desc.Next(marker,context==null,Entries); context=desc; name=null!; info=default;
+        bool Exists(string name) {
+            var path=PathNames.Child(folder.CurrentPath(ops),name);
+            lock(names) if(names.GetValueOrDefault(path) is {Published:false}) return true;
+            try { _=directory.Lookup(path) ?? ops.Stat(path);return true; } catch(FileNotFoundException) { return false; }
+        }
+        lock(desc) { var entry=desc.Next(marker,context==null,Entries,Exists); context=desc; name=null!; info=default;
             if(entry==null) return false; name=PathNames.Name(entry.Path); info=Describe(new(entry.Path,entry)); return true; }
     }
     public override int Rename(object node,object desc,string name,string newName,bool replace) {

@@ -20,30 +20,78 @@ public sealed class PersonalLiteralScan
         Encoding.UTF8.GetString(bytes), Encoding.Unicode.GetString(bytes), Encoding.BigEndianUnicode.GetString(bytes)
     };
 
+    // Preserve BOMs as data, just like Encoding.GetString. A private regex may cross any read or view boundary.
+    public static char[] Decode(Stream stream, string path, out Range[] views)
+    {
+        var size = checked((int)stream.Length);
+        // UTF-8 produces at most one char per byte, UTF-16 one per pair including an odd final byte.
+        var chars = new char[checked(path.Length + 3 + size + size + (size & 1))];
+        path.AsSpan().CopyTo(chars);
+        int end = path.Length;
+        var encodings = new Encoding[] { new UTF8Encoding(false), new UnicodeEncoding(false, false), new UnicodeEncoding(true, false) };
+        views = new Range[encodings.Length];
+        for (int i = 0; i < encodings.Length; i++) {
+            chars[end++] = '\n';
+            stream.Position = 0;
+            using var reader = new StreamReader(stream, encodings[i], detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+            int count = reader.ReadBlock(chars, end, chars.Length - end);
+            views[i] = end..(end + count);
+            end += count;
+        }
+        return chars;
+    }
+
     /// <summary>Includes the relative path even when the file contains no text.</summary>
     public bool Matches(string relative, string text)
     {
-        var candidate = relative + "\n" + text;
-        // shortcut: normalize quoted addition and adjacency; extend if another assembly form is observed.
-        var joined = quotedJoin.Replace(candidate, "");
-        foreach (var pattern in patterns)
-            if (pattern.IsMatch(candidate) || pattern.IsMatch(joined)) return true;
+        var candidate = new char[checked(relative.Length + 1 + text.Length)];
+        relative.AsSpan().CopyTo(candidate);
+        candidate[relative.Length] = '\n';
+        text.AsSpan().CopyTo(candidate.AsSpan(relative.Length + 1));
+        return MatchesInPlace(candidate);
+    }
+
+    private static int Join(Span<char> candidate, List<(int At, int Total)> removed = null)
+    {
+        int src = 0, dst = 0;
+        foreach (var match in quotedJoin.EnumerateMatches(candidate)) {
+            candidate[src..match.Index].CopyTo(candidate[dst..]);
+            dst += match.Index - src;
+            src = match.Index + match.Length;
+            removed?.Add((dst, src - dst));
+        }
+        if (src != 0) candidate[src..].CopyTo(candidate[dst..]);
+        return dst + candidate.Length - src;
+    }
+
+    public bool MatchesInPlace(Span<char> candidate)
+    {
+        foreach (var pattern in patterns) if (pattern.IsMatch(candidate)) return true;
+        int length = Join(candidate);
+        if (length < candidate.Length)
+            foreach (var pattern in patterns) if (pattern.IsMatch(candidate[..length])) return true;
+        return false;
+    }
+
+    // Both proof producers emit disjoint spans in source order.
+    public static bool WithinProvenSpan(List<(int Start, int End)> spans, int start, int endInclusive)
+    {
+        int low = 0, high = spans?.Count ?? 0;
+        while (low < high) {
+            int mid = low + (high - low) / 2;
+            var span = spans[mid];
+            if (start < span.Start) high = mid;
+            else if (start >= span.End) low = mid + 1;
+            else return endInclusive < span.End;
+        }
         return false;
     }
 
     /// <summary>Maps normalized matches back to their complete source interval, including removed quotes.</summary>
-    public bool OnlyMatchesWithin(string candidate, List<(int Start, int End)> spans, string[] alwaysRefuse)
+    public bool OnlyMatchesWithin(Span<char> candidate, List<(int Start, int End)> spans, string[] alwaysRefuse)
     {
         var removed = new List<(int At, int Total)>();
-        int total = 0;
-        string joined = quotedJoin.Replace(candidate, match => {
-            int at = match.Index - total;
-            total += match.Length;
-            removed.Add((at, total));
-            return "";
-        });
-        foreach (var pattern in new PersonalLiteralScan(alwaysRefuse).patterns)
-            if (pattern.IsMatch(joined) || pattern.IsMatch(candidate)) return false;
+        var builtIn = new PersonalLiteralScan(alwaysRefuse).patterns;
         int Original(int position) {
             int low = 0, high = removed.Count;
             while (low < high) {
@@ -53,16 +101,20 @@ public sealed class PersonalLiteralScan
             return position + (low == 0 ? 0 : removed[low - 1].Total);
         }
         bool approved = false;
-        foreach (var text in removed.Count == 0 ? new[] { candidate } : new[] { candidate, joined }) {
-            foreach (var pattern in patterns) foreach (Match match in pattern.Matches(text)) {
+        bool Check(ReadOnlySpan<char> text, bool joined) {
+            foreach (var pattern in builtIn) if (pattern.IsMatch(text)) return false;
+            foreach (var pattern in patterns) foreach (var match in pattern.EnumerateMatches(text)) {
                 int start = match.Index, end = start + match.Length - 1;
                 if (match.Length == 0) return false;
-                if (!ReferenceEquals(text, candidate)) { start = Original(start); end = Original(end); }
-                if (!spans.Exists(span => span.Start <= start && end < span.End)) return false;
+                if (joined) { start = Original(start); end = Original(end); }
+                if (!WithinProvenSpan(spans, start, end)) return false;
                 approved = true;
             }
+            return true;
         }
-        return approved;
+        if (!Check(candidate, false)) return false;
+        int length = Join(candidate, removed);
+        return (removed.Count == 0 || Check(candidate[..length], true)) && approved;
     }
 
     /// <summary>Standalone checks use the same decoding and matcher as an in-memory export.</summary>

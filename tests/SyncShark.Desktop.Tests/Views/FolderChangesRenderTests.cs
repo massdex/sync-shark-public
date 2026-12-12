@@ -38,7 +38,7 @@ public sealed class FolderChangesRenderTests(WpfTestApp wpf)
                 Picture(pairs,"Exclusions","Photos");
                 Assert.Equal(ExpandedFolders(80),ExpandedFolders(815));
                 var window=new FolderSaveWindow {DataContext=form}; var content=(FrameworkElement)window.Content; window.Content=null; content.DataContext=form;
-                Layout(content,540,560); Picture(content,"Save","Confirm folder changes");
+                Layout(content,540,560); Picture(content,"Save","Confirm Folder Changes");
                 Assert.True(form.Rows[0].ShowChoices); XamlSmokeTests.FirstSyncRendered(content,content.FindResource("StackedSettingRow")); // the Synced row offers both first-sync choices
                 form.Rows[0].Outcome=Pc; content.UpdateLayout(); Picture(content,"Save-PC-only","Remove from Dropbox"); window.Close();
                 var editor=new PairEditor {DataContext=vm}; Layout(editor,760,540); Picture(editor,"Edit-pair","Dropbox"); Assert.Equal(vm.AccountEditable,AccountBox().IsEnabled);

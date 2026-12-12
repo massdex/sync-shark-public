@@ -79,6 +79,7 @@ public sealed class HomeCardsTests
             state.Pairs[id]=pair with {Activity=activity};
             home.ApplyStatus(new(new(ApiResult.Ok),new("peer",ApiWire.Version,[],HostInfo.Ready,null,1),host.Pairs.ToArray()),false);
         }
+        int announcements=0; home.Announce+=_=>announcements++;
         Refresh(new(PairActivityKind.ReadFile,Side.Local,ReadPath:"First.txt"));
         Assert.Null(home.Card); home.ShowActivity(true); Assert.Equal("Reading First.txt",home.PairState);
         Refresh(new(PairActivityKind.ReadFile,Side.Local,ReadPath:"Next.txt"));
@@ -86,8 +87,7 @@ public sealed class HomeCardsTests
         var now=DateTimeOffset.UtcNow; var due=now.AddMinutes(1);
         Refresh(new(PairActivityKind.WaitForRetry,RetryAtUtc:due));
         Assert.True(home.CountdownEnabled);
-        await home.Notices.Load; var sends=host.Sends; int announcements=0;
-        home.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(home.Announcement)) announcements++;};
+        await home.Notices.Load; var sends=host.Sends; announcements=0;
         home.UpdateActivity(due.AddSeconds(-2)); Assert.Equal("Retry in 2 s",home.Card?.Note);
         home.UpdateActivity(due.AddSeconds(-1)); Assert.Equal("Retry in 1 s",home.Card?.Note);
         var headline=home.PairState; home.UpdateActivity(due); Assert.Null(home.Card?.Note); Assert.Equal(headline,home.PairState); Assert.False(home.CountdownEnabled);
@@ -110,14 +110,15 @@ public sealed class HomeCardsTests
         var commands=new ReleasedCommandHost([a,b]); commands.Items("a").Add(TestSupport.TestHost.Notice("visible","one",null)); commands.Items("b").Add(TestSupport.TestHost.Notice("visible","two",null));
         var host=new TestSupport.StatusPairsHost(commands); host.Set(a,b); string? target=null;
         var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{},(pair,_,_,_)=>target=pair);
+        string? heard=null; home.Announce+=message=>heard=message;
         home.ApplyStatus(new(new(ApiResult.Ok),new("peer",ApiWire.Version,[],HostInfo.Ready,null,1),[a,b]),false); home.ShowActivity(true);
         Assert.Equal("a",home.SelectedPairId); home.SelectedPairId=string.Empty; await home.Notices.Load;
         Assert.Equal(new[]{"Pair A","Pair B"},home.Operations.Select(o=>o.Key)); Assert.False(home.Sync.CanExecute(null)); Assert.False(home.NoticesPage.CanExecute(null));
         Assert.Equal(new[]{("a","one"),("b","two")},home.Notices.ActivityRows.Select(r=>(r.Target.PairId,r.Target.Item.Path!)));
         Assert.All(home.Notices.ActivityRows,r=>Assert.Null(r.OpenPairCommand)); Assert.Contains("2",home.NoticeCountText); home.RunsPage.Execute(null); Assert.Equal(string.Empty,target);
-        host.Set(a,b with {Activity=new(PairActivityKind.Upload,ReadPath:"Two.txt",PlannedChanges:2)}); home.Refresh(); Assert.Equal("Pair B: Uploading Two.txt",home.Announcement);
-        host.Set(a,b with {Activity=new(PairActivityKind.Download,WritePath:"Three.txt",PlannedChanges:2)}); home.Refresh(); Assert.Equal("Pair B: Downloading Three.txt",home.Announcement);
-        host.Set(a,b with {Activity=null,CurrentLog=null,Running=false}); home.Refresh(); Assert.Contains("Pair B:",home.Announcement); Assert.Single(home.Operations);
+        host.Set(a,b with {Activity=new(PairActivityKind.Upload,ReadPath:"Two.txt",PlannedChanges:2)}); home.Refresh(); Assert.Equal("Pair B: Uploading Two.txt",heard);
+        host.Set(a,b with {Activity=new(PairActivityKind.Download,WritePath:"Three.txt",PlannedChanges:2)}); home.Refresh(); Assert.Equal("Pair B: Downloading Three.txt",heard);
+        host.Set(a,b with {Activity=null,CurrentLog=null,Running=false}); home.Refresh(); Assert.Contains("Pair B:",heard); Assert.Single(home.Operations);
         home.SelectedPairId="a"; Assert.True(home.Sync.CanExecute(null)); Assert.Equal("Reading One.txt",home.PairState); home.ShowActivity(false);
     }
 
@@ -205,9 +206,9 @@ public sealed class HomeCardsTests
         reply.SetResult(); await home.Notices.Load; Assert.Single(reads);
     }
 
-    /// <summary>A burst between two authoritative snapshots costs only definition pages, even with partial history.</summary>
-    [Theory, InlineData(4,false), InlineData(8,false), InlineData(4,true), InlineData(8,true)]
-    public async Task Activity_burst_preserves_history_selection_and_full_facts(int count,bool legacy) {
+    /// <summary>An activity-capable peer needs no pair pages, even with partial history; older peers keep their fallback.</summary>
+    [Theory, InlineData(4,true,false), InlineData(8,true,false), InlineData(4,false,false), InlineData(8,false,false), InlineData(4,false,true), InlineData(8,false,true)]
+    public async Task Activity_burst_preserves_history_selection_and_full_facts(int count,bool inline,bool legacy) {
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var a=TestSupport.TestHost.Pair("a","Pair A",@"C:\A","/A","account") with {CurrentLog="log",Notices=2,HistoryReadable=true};
         var b=a with {Definition=a.Definition with {Id="b",Name="Pair B"}};
@@ -223,21 +224,36 @@ public sealed class HomeCardsTests
         await shell.RefreshAsync(); shell.WindowShown(true); var home=Assert.IsType<HomeViewModel>(shell.CurrentViewModel);
         Assert.NotNull(home.PartialStatus); var before=histories; var picker=home.PairOptions;
         long cursor=1;
-        wire.WatchLog=(q,_)=>{Assert.Equal(cursor,q.Generation);cursor++;return Task.FromResult(new ApiResult(ApiResult.Ok,
-            new Wake(cursor,null,false) {LastStatusChange=legacy ? null : cursor>count+1 ? cursor-1 : 1}));};
+        wire.WatchLog=(q,_)=>{
+            if(inline && cursor is 2 or 3) Assert.Equal(cursor==2 ? "Waiting for disk space" : "Reading a3",home.PairState);
+            Assert.Equal(inline ? true : (bool?)null,q.FollowActivity); Assert.Equal(cursor,q.Generation);cursor++;return Task.FromResult(new ApiResult(ApiResult.Ok,
+            new Wake(cursor,null,false) {LastStatusChange=legacy ? null : cursor>count+1 ? cursor-1 : 1,
+                LivePairs=inline ? new(){["b"]=new("Acting",true,new(PairActivityKind.ReadFile,ReadPath:"b"+cursor)),
+                    ["a"]=new(cursor==2 ? "DiskFull" : "Acting",true,new(PairActivityKind.ReadFile,ReadPath:"a"+cursor))} : null}));};
         wire.PairPage=(q,_)=>{
             Assert.True(q.DefinitionOnly);cheap++;
             var row=q.After==null ? b : a;
             var light=row with {Notices=null,HistoryReadable=false,Activity=new(PairActivityKind.ReadFile,ReadPath:row.Definition.Id+cursor)};
             return Task.FromResult(new ApiResult(ApiResult.Ok,System.Text.Json.JsonSerializer.SerializeToElement(new Page<PairInfo>([light],q.After==null ? "next" : null),ApiWire.Json)));
         };
+        int logWatches=0;
+        if(inline) {
+            var mainWatch=wire.WatchLog;
+            var tail=new LiveHost.Display(); tail.Select("log",0,0);
+            live.FollowHome([(new RunLines("a","log"),tail)]);
+            wire.WatchLog=async (q,ct)=>{
+                if(q.Log==null) return await mainWatch(q,ct);
+                Assert.False(q.FollowActivity); logWatches++; await Task.Delay(Timeout.Infinite,ct); throw new InvalidOperationException();
+            };
+        }
         Action? changed;
         do {
-            changed=await live.WatchDisplays(wire,reader,cursor,null,limit.Token).WaitAsync(limit.Token);
+            changed=await live.WatchDisplays(wire,reader,cursor,null,limit.Token,inline).WaitAsync(limit.Token);
             if(cursor<=count+1) changed!();
         } while(cursor<=count+1);
+        Assert.Equal(inline ? 1 : 0,logWatches); limit.Cancel();
         if(legacy) { Assert.Equal(count+1,full); Assert.Equal(0,cheap); return; }
-        Assert.Equal(1,full); Assert.Equal(count*2,cheap); Assert.Equal(before,histories); Assert.Same(picker,home.PairOptions);
+        Assert.Equal(1,full); Assert.Equal(inline ? 0 : count*2,cheap); Assert.Equal(before,histories); Assert.Same(picker,home.PairOptions);
         Assert.Equal("Reading a"+(count+1),home.PairState); Assert.True(home.Selected!.HistoryReadable); Assert.Equal(1L,home.Selected.Notices);
         home.SelectedPairId="b"; Assert.Equal("Reading b"+(count+1),home.PairState);
         home.SelectedPairId=string.Empty; Assert.Equal(new[]{"Reading a"+(count+1),"Reading b"+(count+1)},home.Operations.Select(p=>p.Value.Headline));
@@ -283,7 +299,7 @@ public sealed class HomeCardsTests
         var page=new TaskCompletionSource<ApiResult>(); var target=new RunLines("a","log");live.Activity.Select(target.Log,0,0);live.Activity.Deliver=_=>{};
         wire.WatchLog=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(q.Generation+1,q.Position+1,true) {LastStatusChange=q.Generation<3 ? 1 : 4}));
         int calls=0; wire.PairPage=(_,_)=>++calls==1 ? Task.FromResult(new ApiResult(ApiResult.Failed,Reason:"unreadable")) : page.Task;
-        var watching=live.WatchDisplays(wire,reader,1,target,limit.Token); Assert.False(watching.IsCompleted); Assert.Equal("unreadable",Assert.Single(replies));
+        var watching=live.WatchDisplays(wire,reader,1,target,limit.Token); Assert.False(watching.IsCompleted); Assert.Equal(ClientText.Get(ClientKey.HomeLiveUnavailable),Assert.Single(replies));
         home.SelectedPairId="b"; var latest=b with {Activity=new(PairActivityKind.ReadFile,ReadPath:"Newest.txt")};
         page.SetResult(new(ApiResult.Ok,System.Text.Json.JsonSerializer.SerializeToElement(new Page<PairInfo>([latest,a],null),ApiWire.Json)));
         Assert.NotNull(await watching.WaitAsync(limit.Token)); Assert.Equal("Reading Newest.txt",home.PairState); Assert.Null(replies.Last());

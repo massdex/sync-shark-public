@@ -37,8 +37,13 @@ public sealed partial class Host
     internal async Task<ApiResult> ChildTitle(Child c,DriveSet set,CancellationToken ct) {
         if(set.Account!=c.Account || set.Preference?.Validate() is not {} pref || pref.Letter!=c.Letter) return new(ApiResult.Refused);
         // A draining child must not queue behind the account gate its shutdown is waiting on.
-        var slot=drives[c.Account]; if(!await slot.Gate.WaitAsync(0,ct))return new(ApiResult.Refused);
-        try {if(!Live(c) || c.Draining || !c.Mounted) return new(ApiResult.Refused); await SaveDrive(c.Account,pref,ct);return new(ApiResult.Ok);}
+        var slot=drives[c.Account];
+        if(!slot.Gate.Wait(TimeSpan.Zero,ct))return new(ApiResult.Refused);
+        try {
+            if(!Live(c) || c.Draining || !c.Mounted) return new(ApiResult.Refused);
+            await SaveDrive(c.Account,pref,ct);
+            return new(ApiResult.Ok);
+        }
         finally { slot.Gate.Release(); }
     }
 }

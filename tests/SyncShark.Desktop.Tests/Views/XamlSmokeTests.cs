@@ -183,27 +183,20 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
     }
 
     [Fact]
-    public void Home_selector_and_folder_cards_show_the_account_label() => wpf.Run(_ =>
+    public void Home_selector_and_folder_cards_show_the_account_label() => wpf.Run(_ => WithHomeWindow((host,shell,main) =>
     {
-        var host=TestHost.CreateHost();
-        using var shell=new ShellViewModel(host,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
-        shell.LoadAsync().GetAwaiter().GetResult();
-        var main=new MainWindow { DataContext=shell, ShowActivated=false, ShowInTaskbar=false };
-        try {
-            main.Show(); main.UpdateLayout();
-            var accounts = Assert.Single(FindVisualChildren<ComboBox>(main), box => box.DataContext == shell && box.SelectedValuePath == "Key");
-            Assert.Equal("Value", TextSearch.GetTextPath(accounts));
-            Assert.Equal(string.Empty, accounts.SelectedValue);
-            Assert.Contains(shell.AccountOptions, option => option.Key == TestHost.WorkAccountId && option.Value == "Work account");
-            var selector=Assert.Single(FindVisualChildren<ComboBox>(main), box => box.DataContext == shell.CurrentViewModel && box.SelectedItem is PairOption);
-            var pair=Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel>(shell.CurrentViewModel).Selected!.Definition;
-            Assert.Equal(pair.Id,Assert.IsType<PairOption>(selector.SelectedItem).PairId);
-            Assert.Equal(TestHost.DesignPairId,pair.Id);
-            Assert.Contains("Work account", selector.ToolTip?.ToString());
-            shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel==shell.PairsPage); main.UpdateLayout();
-            Assert.Contains(FindVisualChildren<TextBlock>(main),line=>line.Text==$"{pair.LocalRoot}{Environment.NewLine}Work account: {pair.RemoteRoot}");
-        } finally { main.Hide(); main.DataContext=null; main.Close(); }
-    });
+        var accounts = Assert.Single(FindVisualChildren<ComboBox>(main), box => box.DataContext == shell && box.SelectedValuePath == "Key");
+        Assert.Equal("Value", TextSearch.GetTextPath(accounts));
+        Assert.Equal(string.Empty, accounts.SelectedValue);
+        Assert.Contains(shell.AccountOptions, option => option.Key == TestHost.WorkAccountId && option.Value == "Work account");
+        var selector=Assert.Single(FindVisualChildren<ComboBox>(main), box => box.DataContext == shell.CurrentViewModel && box.SelectedItem is PairOption);
+        var pair=Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel>(shell.CurrentViewModel).Selected!.Definition;
+        Assert.Equal(pair.Id,Assert.IsType<PairOption>(selector.SelectedItem).PairId);
+        Assert.Equal(TestHost.DesignPairId,pair.Id);
+        Assert.Contains("Work account", selector.ToolTip?.ToString());
+        shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel==shell.PairsPage); main.UpdateLayout();
+        Assert.Contains(FindVisualChildren<TextBlock>(main),line=>line.Text==$"{pair.LocalRoot}{Environment.NewLine}Work account: {pair.RemoteRoot}");
+    }));
 
     [Fact]
     public async Task Activity_keeps_a_slow_paged_read_through_status_and_navigation()
@@ -366,36 +359,29 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Closed_pair_picker_renders_selected_pair_name(bool notices) => wpf.Run(_ =>
+    public void Closed_pair_picker_renders_selected_pair_name(bool notices) => wpf.Run(_ => WithHomeWindow((host,shell,main) =>
     {
-        var host=TestHost.CreateHost();
-        using var shell=new ShellViewModel(host,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
-        shell.LoadAsync().GetAwaiter().GetResult();
-        var main=new MainWindow { DataContext=shell, ShowActivated=false, ShowInTaskbar=false };
-        try {
-            main.Show(); main.UpdateLayout();
-            if (notices) shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel);
-            main.UpdateLayout();
-            var picker=notices ? OpenPairFilter(main) : FindVisualChildren<ComboBox>(main).Single(box=>box.SelectedItem is PairOption);
-            picker.SelectedIndex=1;
-            var pair=Assert.IsType<PairOption>(picker.SelectedItem);
-            host.Commands.Call("pair.update",new PairUpdate(pair.PairId,Name:"Updated pair")).GetAwaiter().GetResult();
-            main.Dispatcher.Invoke(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            main.UpdateLayout();
-            Assert.Equal(pair.PairId,picker.SelectedValue);
-            Assert.Equal("Updated pair",Assert.IsType<PairOption>(picker.SelectedItem).Name);
-            if (!notices) {
-                Assert.Contains("Updated pair", picker.ToolTip.ToString());
-                picker.IsDropDownOpen = true; main.UpdateLayout();
-                var item = (ComboBoxItem)picker.ItemContainerGenerator.ContainerFromItem(picker.SelectedItem);
-                Assert.Contains(FindVisualChildren<TextBlock>(item), text => text.Text == "Updated pair");
-                return;
-            }
-            var presenter=(ContentPresenter)picker.Template.FindName("SelectedContent",picker);
-            var label=Assert.Single(FindVisualChildren<TextBlock>(presenter));
-            Assert.Equal("Updated pair",label.Text); Assert.True(label.IsVisible && label.ActualWidth>0);
-        } finally { main.Hide(); main.DataContext=null; main.Close(); }
-    });
+        if (notices) shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel);
+        main.UpdateLayout();
+        var picker=notices ? OpenPairFilter(main) : FindVisualChildren<ComboBox>(main).Single(box=>box.SelectedItem is PairOption);
+        picker.SelectedValue=TestHost.ArchivePairId;
+        var pair=Assert.IsType<PairOption>(picker.SelectedItem);
+        host.Commands.Call("pair.update",new PairUpdate(pair.PairId,Name:"Updated pair")).GetAwaiter().GetResult();
+        main.Dispatcher.Invoke(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        main.UpdateLayout();
+        Assert.Equal(pair.PairId,picker.SelectedValue);
+        Assert.Equal("Updated pair",Assert.IsType<PairOption>(picker.SelectedItem).Name);
+        if (!notices) {
+            Assert.Contains("Updated pair", picker.ToolTip.ToString());
+            picker.IsDropDownOpen = true; main.UpdateLayout();
+            var item = (ComboBoxItem)picker.ItemContainerGenerator.ContainerFromItem(picker.SelectedItem);
+            Assert.Contains(FindVisualChildren<TextBlock>(item), text => text.Text == "Updated pair");
+            return;
+        }
+        var presenter=(ContentPresenter)picker.Template.FindName("SelectedContent",picker);
+        var label=Assert.Single(FindVisualChildren<TextBlock>(presenter));
+        Assert.Equal("Updated pair",label.Text); Assert.True(label.IsVisible && label.ActualWidth>0);
+    }));
 
     [Fact]
     public void Home_selector_keeps_the_non_first_pair_when_status_replaces_it() => wpf.Run(_ =>
@@ -407,7 +393,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         try {
             main.Show(); main.UpdateLayout();
             var selector = Assert.Single(FindVisualChildren<ComboBox>(main), box => box.DataContext == shell.CurrentViewModel && box.SelectedItem is PairOption);
-            selector.SelectedIndex = 1;
+            selector.SelectedValue = TestHost.ArchivePairId;
             var choice = Assert.IsType<PairOption>(selector.SelectedItem);
             Assert.Equal(choice.PairId,Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel>(shell.CurrentViewModel).SelectedPairId);
             const string renamed = "Renamed pair";
@@ -419,6 +405,85 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             Assert.Equal(renamed, selected.Name);
             Assert.Equal(DesktopText.Format("PairAccountFormat",renamed,"Work account"), selector.ToolTip);
         } finally { main.Hide(); main.DataContext = null; main.Close(); }
+    });
+
+    /// <summary>Tray and page restoration deliver only unseen changes to the attached Home view.</summary>
+    [Fact]
+    public void Restoring_home_delivers_only_changed_headlines_to_the_visible_view() => wpf.Run(_=>{
+        var a=TestHost.Pair("a","Pair A",@"C:\A","/A","account") with {CurrentLog="log",Activity=new(global::SyncShark.Core.Contracts.PairActivityKind.ReadFile,ReadPath:"One.txt")};
+        var b=a with {Definition=a.Definition with {Id="b",Name="Pair B"}};
+        var host=new StatusPairsHost(new([a,b])); host.Set(a,b);
+        var home=new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{});
+        home.ApplyStatus(new(new(ApiResult.Ok),new("peer",1,[],HostInfo.Ready,null,1),[a,b]),false); home.SelectedPairId=string.Empty;
+        var heard=new List<string>(); var view=new Massdex.SyncShark.Desktop.Views.Home.HomeView(heard.Add) {DataContext=home};
+        var window=new Window {Content=view,ShowActivated=false,ShowInTaskbar=false};
+        window.IsVisibleChanged+=(_,_)=>home.ShowActivity(window.IsVisible);
+        try {
+            window.Show(); Assert.Contains("Pair A:",Assert.Single(heard)); heard.Clear();
+            window.Hide(); window.Show(); Assert.Empty(heard);
+            window.Hide(); host.Set(a,b with {Activity=b.Activity! with {ReadPath="Two.txt"}}); home.RefreshActivity(); Assert.Empty(heard);
+            window.Show(); Assert.Equal("Pair B: Reading Two.txt",Assert.Single(heard)); heard.Clear();
+            window.Content=null; window.UpdateLayout(); host.Set(a,b); home.RefreshActivity(); Assert.Empty(heard);
+            window.Content=new Massdex.SyncShark.Desktop.Views.Home.HomeView(heard.Add) {DataContext=home}; window.UpdateLayout();
+            Assert.Equal("Pair B: Reading One.txt",Assert.Single(heard));
+        } finally { window.Hide(); window.Close(); }
+    });
+
+    /// <summary>A failed activity read publishes friendly text without losing its diagnostic.</summary>
+    [Theory, InlineData("Light"), InlineData("Dark")]
+    public Task Failed_activity_read_shows_plain_banner_and_logs_the_reason(string theme) {
+        Task run=Task.CompletedTask; wpf.Run(_=>run=Check()); return run;
+        async Task Check() {
+            using var stop=new CancellationTokenSource();
+            var directory=System.IO.Directory.CreateTempSubdirectory();
+            var gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var uiThread=Environment.CurrentManagedThreadId;
+            var fake=TestHost.CreateHost(); using var live=new LiveHost(hostPipe:Guid.NewGuid().ToString(),writeDiagnostic:async (text,settings,ct)=>{
+                Assert.NotEqual(uiThread,Environment.CurrentManagedThreadId); Assert.Equal(stop.Token,ct);
+                await gate.Task.WaitAsync(ct); await App.WriteDiagnostic(System.IO.Path.Combine(directory.FullName,"fixture.log"),text,settings,ct);
+            });
+            using var shell=new ShellViewModel(fake,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),live);
+            shell.LoadAsync().GetAwaiter().GetResult();
+            const string detail="Fixture pipe read failed";
+            var wire=new StatusPairsHost(fake.Commands) {
+                WatchLog=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(q.Generation+1,null,false){LastStatusChange=q.Generation==1?1:q.Generation+1})),
+                PairPage=(_,_)=>throw new System.IO.IOException(detail)
+            };
+            var main=new MainWindow {DataContext=shell,ShowActivated=false,ShowInTaskbar=false};
+            var resources=Application.Current.Resources.MergedDictionaries; var previous=resources[0];
+            try {
+                resources[0]=new ResourceDictionary {Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
+                main.Show(); main.UpdateLayout();
+                var watch=live.WatchDisplays(wire,fake,1,null,stop.Token);
+                main.UpdateLayout(); Assert.False(watch.IsCompleted);
+                var banner=FindVisualChildren<TextBlock>(main).Single(b=>b.IsVisible && b.Text==shell.BannerText);
+                FolderChangesRenderTests.PictureFile((FrameworkElement)banner.Parent,"Activity-read-banner",theme);
+                Assert.Equal("Live activity unavailable",banner.Text); Assert.Empty(directory.GetFiles());
+                gate.SetResult(); await watch;
+                Assert.Contains(detail,System.IO.File.ReadAllText(Assert.Single(directory.GetFiles()).FullName));
+            } finally { stop.Cancel(); main.Hide(); main.DataContext=null; main.Close(); directory.Delete(true); resources[0]=previous; }
+        }
+    }
+
+    /// <summary>Both pickers offer the same ordered choices while Home keeps its default pair.</summary>
+    [Theory, InlineData("Light"), InlineData("Dark")]
+    public void Home_and_activity_put_all_pairs_first_without_changing_the_home_selection(string theme) => wpf.Run(app=>{
+        var resources=app.Resources.MergedDictionaries; var previous=resources[0];
+        try {
+            resources[0]=new ResourceDictionary {Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
+            WithHomeWindow((host,shell,main) =>
+            {
+                var picker=FindVisualChildren<ComboBox>(main).Single(c=>c.SelectedItem is PairOption);
+                picker.IsDropDownOpen=true; main.UpdateLayout();
+                var popup=(Popup)picker.Template.FindName("PART_Popup",picker);
+                popup.Child.UpdateLayout(); FolderChangesRenderTests.PictureFile((FrameworkElement)popup.Child,"Home-pair-picker",theme);
+                var ids=picker.Items.Cast<PairOption>().Select(p=>p.PairId).ToArray();
+                Assert.Equal(host.Pairs.First().Definition.Id,picker.SelectedValue);
+                Assert.Equal(string.Empty,ids[0]);
+                picker.IsDropDownOpen=false; shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel==shell.Runs);
+                Assert.Equal(shell.Runs.PairOptions.Select(p=>p.PairId),ids);
+            });
+        } finally { resources[0]=previous; }
     });
 
     /// <summary>An open picker keeps its choices stable while the card and commands use the latest pair facts.</summary>
@@ -438,10 +503,10 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             void Apply(params PairInfo[] rows) { host.Set(rows); home.ApplyStatus(status,false); win.UpdateLayout(); }
             Apply(a,b); a=a with {Activity=a.Activity! with {ReadPath="Latest.txt"}}; Apply(a,b);
             Assert.Same(first,picker.SelectedItem); Assert.Same(options,picker.ItemsSource); Assert.Same(host.Pairs.First(),home.Selected);
-            Assert.Equal("Reading Latest.txt",home.PairState); picker.SelectedIndex=1; Assert.Equal("b",home.SelectedPairId);
+            Assert.Equal("Reading Latest.txt",home.PairState); picker.SelectedValue="b"; Assert.Equal("b",home.SelectedPairId);
             home.NoticesPage.Execute(null); Assert.Equal("b",noticeTarget);
             Assert.Equal("Reading Other.txt",home.PairState); Assert.NotNull(home.NoticeCountText); Assert.Equal("b",Assert.IsType<PairOption>(picker.SelectedItem).PairId);
-            picker.SelectedIndex=0; Assert.Equal("Reading Latest.txt",home.PairState); Assert.Null(home.NoticeCountText); Assert.Same(first,picker.SelectedItem);
+            picker.SelectedValue="a"; Assert.Equal("Reading Latest.txt",home.PairState); Assert.Null(home.NoticeCountText); Assert.Same(first,picker.SelectedItem);
             a=a with {ProblemText="Check connection"}; Apply(a,b); Assert.Equal(a.ProblemText,home.Selected!.ProblemText); Assert.Equal(0,publishes); Assert.Same(options,picker.ItemsSource);
             a=a with {Definition=a.Definition with {Name="Updated pair"}}; Apply(a,b); Assert.Equal(1,publishes); Assert.Equal("a",picker.SelectedValue); Assert.Equal("Updated pair",Assert.IsType<PairOption>(picker.SelectedItem).Name);
             picker.SelectedValue=string.Empty; win.UpdateLayout(); Assert.Equal(DesktopText.Get("ActivityAllPairs"),picker.ToolTip);
@@ -797,9 +862,22 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         finally { main.DataContext = null; main.Close(); }
     });
 
+    private static void WithHomeWindow(Action<FakeHostClient,ShellViewModel,MainWindow> check)
+    {
+        var host=TestHost.CreateHost();
+        using var shell=RenderShell(host);
+        shell.LoadAsync().GetAwaiter().GetResult();
+        var main=new MainWindow { DataContext=shell, ShowActivated=false, ShowInTaskbar=false };
+        try {
+            main.Show();
+            main.UpdateLayout();
+            check(host,shell,main);
+        } finally { main.Hide(); main.DataContext=null; main.Close(); }
+    }
+
     private static ThemeService RenderThemes(App app) => new(app, System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString(), "theme.txt"));
 
-    private static ShellViewModel RenderShell(FakeHostClient host, ThemeService themes) =>
+    private static ShellViewModel RenderShell(FakeHostClient host, ThemeService? themes = null) =>
         new(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands, themes);
 
     private static BaseValueSource TemplateSource(Control control) => DependencyPropertyHelper.GetValueSource(control, Control.TemplateProperty).BaseValueSource;

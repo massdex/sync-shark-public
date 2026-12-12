@@ -68,7 +68,7 @@ public sealed partial class PairsViewModel : ViewModelBase
         await SelectAsync(PairDraft.New(source as PairDef,Accounts.Names));
     }
     // Removes the target (or selected) pair after confirmation; a host that offers to keep or drop its cloud copies asks once more.
-    private async Task RemovePairAsync(object? target) { if ((target as PairInfo ?? Selected) is {} p && await ResolveDraft() && Confirm(p,"RemoveConfig")) {
+    private async Task RemovePairAsync(object? target) { if ((target as PairInfo ?? Selected) is {} p && await ResolveDraft() && Confirm(p,"RemoveConfig",title:"RemoveConfigTitle")) {
         var result=await host.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id));
         if(result.Status==ApiResult.Choice && HostOutcomeText.Data<Removal>(result) is {Choices:{} choices}) {
             if (!choices.Contains("download") || !choices.Contains("now")) { ErrorMessage=HostOutcomeText.Failure(p.Definition.Name,result); return; }

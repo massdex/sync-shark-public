@@ -3,9 +3,11 @@ using SyncShark.Core.Act;
 namespace SyncShark.Core.Tests.TestDoubles;
 
 /// <summary>This machine's local files under the shared safe-path name rule, the rule of a device that is not Windows.</summary>
-internal sealed class PortableNames(ILocalFiles files) : ILocalFiles
+internal class PortableNames(ILocalFiles files) : ILocalFiles
 {
+#if WINDOWS
     public PortableNames() : this(new LocalWrites()) { }
+#endif
     public Func<CancellationToken,Task>? EmptyBin { get; init; }
     public string LocalPath(string path) => PathNames.NormalizeInventoryPath(path);
     public void CheckName(string path) => files.CheckName(path);

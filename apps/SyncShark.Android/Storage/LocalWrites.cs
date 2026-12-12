@@ -33,8 +33,8 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
 
     public void CheckName(string path)
     {
-        // Linux UAPI limits.h: NAME_MAX counts encoded bytes per component, excluding NUL.
-        const int nameMaxBytes = 255;
+        // Linux UAPI limits.h: NAME_MAX = 255 encoded bytes per component, excluding NUL (byte.MaxValue).
+        const int nameMaxBytes = byte.MaxValue;
         if (path.Contains('\0') || path.Split('/').Any(p => p is "" or "." or ".." || Encoding.UTF8.GetByteCount(p) > nameMaxBytes))
             throw new ItemFailedException(path, TextKey.FailNameForbidden, null);
     }

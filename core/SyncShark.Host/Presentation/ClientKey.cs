@@ -75,6 +75,12 @@ public enum ClientKey
     NoticeVersion, FolderTab, StatusTab, WorkspaceMenu, NoticeRetry, NoticeIgnore,
     NoticeExclude, NoticeDelete, DeleteConfirmation, CancelSafe, SelectedPairLabel, InvalidPairFields,
     RemoveCloudCopies, RemoveDownload, RemoveNow, RemoveConfig, ConfirmKeepRoots, ConfirmResetRoots,
+    StatusIconStyleTitle, RelativePathTitle, RulesTitle, DropboxFolderBrowserTitle,
+    ThisComputerTitle, ChooseFileTitle, ChoosePcFolderTitle, SwapCharacterTitle,
+    NoticeDeleteTitle, KeepNotSyncedTitle, KeepDropboxOnlyTitle, RemoveConfigTitle,
+    SyncWaitingTitle, HostNotRunningHeading, HostUnavailableHeading, HostNotTrustedHeading,
+    HostIncompatibleHeading,
+    ConfirmKeepRootsTitle, ConfirmResetRootsTitle,
     UnsavedRules, SaveRulesPrompt, DiscardRules, SaveRules, ConfirmChange, PairSearch,
     PairSyncingTip, PairPausedTip, Rename, DropboxFolderBrowser, RefreshFolders, SaveFolderChoices,
     ExplorerIcon, RulesLabel, RelativePath, Cut, Copy, Paste,
@@ -99,6 +105,10 @@ public enum ClientKey
     DriveNoAccount,
     DriveMounted,
     DriveNotMounted,
+    /// <summary>Status while enabling an account drive.</summary>
+    DriveSettingUp,
+    /// <summary>Status while disabling an account drive.</summary>
+    DriveTurningOff,
     DriveChooseUnused,
     AccountDrives,
     DriveConnectedAccount,

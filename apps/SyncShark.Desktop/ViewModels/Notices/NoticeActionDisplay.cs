@@ -3,7 +3,7 @@ using Massdex.SyncShark.Desktop.Text;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Notices;
 
-/// <summary>How one notice action is shown wherever it is offered, its buttons and its confirmations' titles: its words and its glyph.
+/// <summary>The action label and glyph for a notice button or menu item.
 /// A label that carries a count keeps its own words and takes only the glyph.</summary>
 public sealed record NoticeActionDisplay(string LabelKey, string Icon)
 {

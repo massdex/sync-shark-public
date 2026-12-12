@@ -9,7 +9,7 @@ public sealed partial class HomeViewModel
 {
     private bool shownHome;
     private Dictionary<string,string> headlines = [];
-    internal string Announcement { get; private set; } = string.Empty;
+    internal event Action<string>? Announce;
     /// <summary>The observed operations in picker order. In All pairs, each operation carries its pair label.</summary>
     public IReadOnlyList<KeyValuePair<string,HomeActivityCard>> Operations { get; private set; } = [];
     private HomeActivityCard? card;
@@ -31,7 +31,7 @@ public sealed partial class HomeViewModel
     }
     private readonly System.Windows.Threading.DispatcherTimer countdown=new() {Interval=TimeSpan.FromTicks(TimeSpan.TicksPerSecond)};
     internal bool CountdownEnabled => countdown.IsEnabled;
-    private void UpdateActivity() => UpdateActivity(DateTimeOffset.UtcNow);
+    internal void UpdateActivity() => UpdateActivity(DateTimeOffset.UtcNow);
     internal void UpdateActivity(DateTimeOffset now) {
         var visible=shownHome && !starting && HostConnectionStateMapper.IsUsable(HostConnectionStateMapper.Map(status));
         var cards=new List<KeyValuePair<string,HomeActivityCard>>();
@@ -50,7 +50,10 @@ public sealed partial class HomeViewModel
         }
         Card=SinglePair && cards.Count!=0 ? cards[0].Value : null;
         if(!Operations.SequenceEqual(cards)) { Operations=cards; OnPropertyChanged(nameof(Operations)); }
-        countdown.IsEnabled=ticking; headlines=next;
-        if(changed.Count!=0) {Announcement=string.Join(Environment.NewLine,changed); OnPropertyChanged(nameof(Announcement));}
+        countdown.IsEnabled=ticking;
+        if(visible && Announce is {} announce) {
+            headlines=next;
+            if(changed.Count!=0) announce(string.Join(Environment.NewLine,changed));
+        }
     }
 }

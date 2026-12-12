@@ -94,7 +94,8 @@ internal static class DrivePeerChecks
         await Denied(()=>Work("drive.list","other-instance"),"Admitted work pipe accepted a foreign instance");
         Task<ApiResult> Scoped(string method,object input) => work.Call(Frame(method,input),default,_=>Task.CompletedTask);
         Check.Require((await Scoped("item.stat",new ItemStat(child.Account,Path:"doc"))).Status==ApiResult.NotReady,"Assigned stat did not reach the starting host");
-        foreach(var (method,input) in new (string,object)[]{("item.stat",new ItemStat("other",Path:"doc")),("account.list",new AccountList()),("folder.children",new FolderChildren("pair","local","")),("notice.failedSaves",new Empty()),("item.restore",new ItemRestore(child.Account,[new("doc","rev")])),("host.stop",new Empty()),("unknown",new Empty()),("ITEM.STAT",new ItemStat(child.Account,Path:"doc"))})
+        Check.Require((await Scoped("folder.changes",new FolderChanges(child.Account,"cursor"))).Status==ApiResult.NotReady,"Assigned change watch did not reach host");
+        foreach(var (method,input) in new (string,object)[]{("item.stat",new ItemStat("other",Path:"doc")),("account.list",new AccountList()),("folder.children",new FolderChildren("pair","local","")),("folder.changes",new FolderChanges("other","cursor")),("notice.failedSaves",new Empty()),("item.restore",new ItemRestore(child.Account,[new("doc","rev")])),("host.stop",new Empty()),("unknown",new Empty()),("ITEM.STAT",new ItemStat(child.Account,Path:"doc"))})
             await Denied(()=>Scoped(method,input),"Foreign or user-only command reached dispatch");
         slot.Child=null;
         await Denied(()=>Work("drive.list",api.instance),"Removed child reached the work handler");

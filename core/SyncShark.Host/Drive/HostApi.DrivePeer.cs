@@ -42,6 +42,7 @@ public sealed partial class HostApi
                 case nameof(ItemStat) when Input<ItemStat>() is {} p && (p.Path==null)!=(p.Id==null): account=p.Account;break;
                 case nameof(CreateFolder): account=Input<CreateFolder>().Account;break;
                 case nameof(FolderChildren) when Input<FolderChildren>() is {Pair:null,Side:null,IncludeDeleted:not true,Paged:true,StrictMissing:true} p: account=p.Account;break;
+                case nameof(FolderChanges): account=Input<FolderChanges>().Account;break;
                 case nameof(ItemDelete) when Input<ItemDelete>() is { Items:[{Rev.Length:>0}] } p: account=p.Account;break;
                 case nameof(ItemMove) when Input<ItemMove>() is { Moves:[{}],Copy:not true } p: account=p.Account;break;
                 case nameof(ItemDownload) when Input<ItemDownload>() is { Items:[{Rev.Length:>0}] } p: account=p.Account;path=p.Target;break;

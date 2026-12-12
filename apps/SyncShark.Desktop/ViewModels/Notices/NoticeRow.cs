@@ -21,7 +21,7 @@ public sealed record NoticeRow(NoticeTarget Target,AsyncRelayCommand? OpenPairCo
         {
             var item = Target.Item;
             yield return new(ClientText.Get(ClientKey.Pair), PairName);
-            if (!string.IsNullOrEmpty(item.Path)) yield return new(ClientText.Get(ClientKey.RelativePath), item.Path, CopyPath?.Invoke(item.Path));
+            if (!string.IsNullOrEmpty(item.Path)) yield return new(ClientText.Get(ClientKey.RelativePathTitle), item.Path, CopyPath?.Invoke(item.Path));
             if (!string.IsNullOrEmpty(item.Text)) yield return new(ClientText.Get(ClientKey.NoticeReason), item.Text);
             if (item.Attempts is int attempts) yield return new(ClientText.Get(ClientKey.NoticeAttempts), attempts.ToString());
             if (item.NextRetryMs is long ms && ms > 0 && ms <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds())

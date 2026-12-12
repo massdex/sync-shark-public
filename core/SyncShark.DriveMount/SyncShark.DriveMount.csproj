@@ -36,6 +36,7 @@
     <Compile Include="../SyncShark.Cli/Shared/Api/AccountInfo.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/Api/FolderChild.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/Api/FolderChildren.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/FolderChanges.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/Api/FolderCursor.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/Api/ItemOutcome.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/Api/ItemStat.cs" LinkBase="Shared" />

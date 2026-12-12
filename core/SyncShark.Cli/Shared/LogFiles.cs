@@ -21,7 +21,7 @@ public sealed class LogFiles : ILogFiles
         if (pairId.Length == 0 || runId.Length == 0) return null;
         var invalid = Path.GetInvalidFileNameChars();
         if (pairId.IndexOfAny(invalid) >= 0 || runId.IndexOfAny(invalid) >= 0) return null;
-        var name = pairId + ResourceNames.LogNameSeparator + runId + ResourceNames.LogExtension;
+        var name = ResourceNames.LogFileName(pairId + ResourceNames.LogNameSeparator + runId);
         var directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         var full = Path.GetFullPath(Path.Combine(directory, name));
         return string.Equals(Path.GetDirectoryName(full), directory, StringComparison.Ordinal) &&

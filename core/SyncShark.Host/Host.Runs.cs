@@ -85,7 +85,7 @@ public sealed partial class Host
         throw new InvalidDataException(pair.LastError ?? Text.Get(TextKey.PairNotSyncing,(TextArg.Pair,pair.Id)));
     internal RunLog? CurrentLog(string id) => members.TryGetValue(id,out var m) && !m.Running.IsCompleted ? m.Log : null;
     internal async Task<Wake> Watch(Watch input,CancellationToken ct) {
-        if (input.Generation < 0 || (input.Pair == null) != (input.Log == null) || input.Pair == null && input.Position != null || input.Position < 0) throw new ArgumentException(nameof(input));
+        if (input.Generation < 0 || (input.Pair == null) != (input.Log == null) || input.Pair == null && (input.Position != null || input.FollowActivity == false) || input.Position < 0) throw new ArgumentException(nameof(input));
         while (true) {
             Task wait; long now,status;
             lock(changes) { now = generation; status = lastStatusChange; wait = (wake ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task; }
@@ -93,7 +93,16 @@ public sealed partial class Host
             var tail = log?.Id == input.Log ? log?.Snapshot : null;
             // The client keeps its consumed read cursor separately while the writer is unavailable.
             long? position = tail?.Available == true ? tail.Value.Position : null;
-            if (now != input.Generation || position != input.Position) return new(now,position,position.HasValue) {LastStatusChange=status};
+            if (position != input.Position || input.FollowActivity != false && now != input.Generation) {
+                var reply = new Wake(now,position,position.HasValue) {LastStatusChange=status};
+                if (input.FollowActivity != true || now == input.Generation || status > input.Generation) return reply;
+                var live = new Dictionary<string,PairLiveStatus>();
+                foreach (var member in members) {
+                    var (state,_,activity)=LivePair(member.Key);
+                    if (state!=null) live.Add(member.Key,new(state.Phase.ToString(),state.ObservationAttached,activity));
+                }
+                return reply with {LivePairs=live};
+            }
             await wait.WaitAsync(ct);
         }
     }

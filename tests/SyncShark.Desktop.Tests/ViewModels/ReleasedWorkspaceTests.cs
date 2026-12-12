@@ -292,6 +292,10 @@ public class ReleasedWorkspaceTests
     {
         var host = new ReleasedCommandHost(new[] {pair}); var vm = Editor(host); vm.Search = "missing"; Assert.Empty(vm.Pairs); vm.ClearFilters.Execute(null); Assert.Single(vm.Pairs);
         dialogs.ConfirmResult=false; var before=host.Sends; vm.Remove.Execute(null); vm.ResetRoots.Execute(null); Assert.Equal(before,host.Sends); Assert.Single(host.Pairs); Assert.Contains(pair.Definition.LocalRoot,dialogs.Confirmations.Last().Message); Assert.Equal("Newest wins",dialogs.Confirmations.Last().Choices!.Differs.Text); Assert.Equal(FolderStateChange.Respect,dialogs.Confirmations.Last().Choices!.OneSide.Value);
+        Assert.Equal("Accept the Configured Roots and Reset History for First Sync.",dialogs.Confirmations.Last().Title);
+        Assert.StartsWith("Accept the configured roots and reset history for first sync.",dialogs.Confirmations.Last().Message);
+        vm.KeepRoots.Execute(null); Assert.Equal("Accept the Configured Roots and Keep History.",dialogs.Confirmations.Last().Title);
+        Assert.StartsWith("Accept the configured roots and keep history.",dialogs.Confirmations.Last().Message);
         vm.EditorChoices.Differs=vm.EditorChoices.DiffersOptions.Last(); vm.ResetRoots.Execute(null); Assert.Same(vm.EditorChoices,dialogs.Confirmations.Last().Choices);
         dialogs.ConfirmResult=true; vm.Remove.Execute(null); Assert.Empty(host.Pairs);
     }

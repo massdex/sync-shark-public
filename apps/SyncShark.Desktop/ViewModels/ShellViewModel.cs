@@ -353,7 +353,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting);
         Tray.ApplyStatus(unavailable, false, false);
         if(Runs.CanAct) _=Runs.ApplyPairsAsync([],false);
-        ShowConnectionProblem(ClientText.Get(ClientKey.ConnectionFailedTitle), exception.Message, start: false, checkAgain: true);
+        ShowConnectionProblem(ClientText.Get(ClientKey.HostUnavailableHeading), exception.Message, start: false, checkAgain: true);
     }
 
     // The connection panel replaces the screens with one reachability problem and the buttons that apply to it; no banner shows.
@@ -414,7 +414,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
 
         if (connection == HostConnectionState.Incompatible)
         {
-            ShowConnectionProblem(DesktopText.Get("ConnectionIncompatibleTitle"), (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText"), start: false, checkAgain: false);
+            ShowConnectionProblem(DesktopText.Get("HostIncompatibleHeading"), (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText"), start: false, checkAgain: false);
             return;
         }
 
@@ -435,10 +435,10 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
             ConnectionTitle = connection switch
             {
                 HostConnectionState.Updating => DesktopText.Get("UpdateInProgress"),
-                HostConnectionState.NotRunning => DesktopText.Get("ConnectionNotRunningTitle"),
-                HostConnectionState.NoAnswer => DesktopText.Get("ConnectionNoAnswerTitle"),
-                HostConnectionState.NotTrusted => DesktopText.Get("ConnectionNotTrustedTitle"),
-                _ => DesktopText.Get("ConnectionNoAnswerTitle"),
+                HostConnectionState.NotRunning => DesktopText.Get("HostNotRunningHeading"),
+                HostConnectionState.NoAnswer => DesktopText.Get("HostUnavailableHeading"),
+                HostConnectionState.NotTrusted => DesktopText.Get("HostNotTrustedHeading"),
+                _ => DesktopText.Get("HostUnavailableHeading"),
             };
             ConnectionDetail = connection switch
             {
@@ -503,13 +503,13 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
                 ShowConnectionProblem(DesktopText.Get("StartUncertainTitle"), result.Message ?? DesktopText.Get("StartUncertainDetail"), start: false, checkAgain: true);
                 break;
             case HostStartStatus.Failed:
-                ShowConnectionProblem(ClientText.Get(ClientKey.ConnectionFailedTitle), result.Message ?? DesktopText.Get("ConnectionFailedFallback"), start: true, checkAgain: true);
+                ShowConnectionProblem(ClientText.Get(ClientKey.HostUnavailableHeading), result.Message ?? DesktopText.Get("ConnectionFailedFallback"), start: true, checkAgain: true);
                 break;
             case HostStartStatus.NotTrusted:
-                ShowConnectionProblem(DesktopText.Get("ConnectionNotTrustedTitle"), null, start: false, checkAgain: false);
+                ShowConnectionProblem(DesktopText.Get("HostNotTrustedHeading"), null, start: false, checkAgain: false);
                 break;
             case HostStartStatus.Incompatible:
-                ShowConnectionProblem(DesktopText.Get("ConnectionIncompatibleTitle"), result.Message, start: false, checkAgain: false);
+                ShowConnectionProblem(DesktopText.Get("HostIncompatibleHeading"), result.Message, start: false, checkAgain: false);
                 break;
         }
     }

@@ -9,6 +9,7 @@ namespace SyncShark.DriveMount;
 
 internal sealed partial class AccountVolume(DriveOperations ops, Func<DrivePreference> preference,Action<string> label) : FileSystemBase
 {
+    private readonly DriveDirectory directory = new(ops);
     private readonly Dictionary<string,DriveNode> names = new(PathNames.Comparer);
     private readonly Dictionary<string,DriveNode> ids = new(StringComparer.Ordinal);
     private volatile bool stopping;
@@ -29,10 +30,10 @@ internal sealed partial class AccountVolume(DriveOperations ops, Func<DrivePrefe
         UnauthorizedAccessException => STATUS_ACCESS_DENIED, NotSupportedException => STATUS_NOT_SUPPORTED,
         ArgumentException or OverflowException => STATUS_INVALID_PARAMETER, _ => STATUS_UNEXPECTED_IO_ERROR };
 
-    private DriveNode Lookup(string path)
+    private DriveNode Lookup(string path,bool browse=false)
     {
         lock(names) if (names.TryGetValue(path,out var held)) return held;
-        return new(path,ops.Stat(path));
+        return new(path,(browse ? directory.Lookup(path) : null) ?? ops.Stat(path));
     }
     private int Admit(DriveNode input,uint options,uint access,bool create,out object node,out object desc,out Info info,out string normalized)
     {
@@ -51,7 +52,7 @@ internal sealed partial class AccountVolume(DriveOperations ops, Func<DrivePrefe
             info = Describe(n); return STATUS_SUCCESS;
         }
     }
-    public override int Open(string name,uint options,uint access,out object node,out object desc,out Info info,out string normalized) { using var op=Enter(); return Admit(Lookup(Relative(name)),options,access,false,out node,out desc,out info,out normalized); }
+    public override int Open(string name,uint options,uint access,out object node,out object desc,out Info info,out string normalized) { using var op=Enter(); return Admit(Lookup(Relative(name),(options & FILE_DELETE_ON_CLOSE)==0 && (access & (uint)(FileSystemRights.Write | FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles))==0),options,access,false,out node,out desc,out info,out normalized); }
     public override int Create(string name,uint options,uint access,uint attributes,byte[] descriptor,ulong allocation,out object node,out object desc,out Info info,out string normalized)
     {
         using var op=Enter();
@@ -74,7 +75,7 @@ internal sealed partial class AccountVolume(DriveOperations ops, Func<DrivePrefe
     }
     public override int GetFileInfo(object node,object desc,out Info info) { using var op=Enter();lock(node) info = Describe((DriveNode)node); return STATUS_SUCCESS; }
     public override int GetSecurityByName(string name,out uint attributes,ref byte[] descriptor) {
-        using var op=Enter();var n=Lookup(Relative(name)); attributes=(uint)(n.Facts.IsFolder ? FileAttributes.Directory : FileAttributes.Normal); if(descriptor!=null) descriptor=security; return STATUS_SUCCESS; }
+        using var op=Enter();var n=Lookup(Relative(name),true); attributes=(uint)(n.Facts.IsFolder ? FileAttributes.Directory : FileAttributes.Normal); if(descriptor!=null) descriptor=security; return STATUS_SUCCESS; }
     public override int GetSecurity(object node,object desc,ref byte[] descriptor) { using var op=Enter();descriptor=security; return STATUS_SUCCESS; }
     public override int SetSecurity(object node,object desc,AccessControlSections sections,byte[] descriptor) { using var op=Enter();return descriptor.AsSpan().SequenceEqual(security) ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED; }
     public override int GetVolumeInfo(out VolumeInfo info) { using var op=Enter();info=default; (info.TotalSize,info.FreeSize)=ops.Quota(); info.SetVolumeLabel(preference().Title); return STATUS_SUCCESS; }

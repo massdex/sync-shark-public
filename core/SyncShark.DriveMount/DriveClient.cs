@@ -31,24 +31,37 @@ internal sealed class DriveClient(DriveAdmission expected)
     internal async Task<ApiResult> Call(string method,object input,Func<JsonElement,Task>? emit) {
         using var pipe=await Connect(default); return await ApiExchange.Send(pipe,method,input,expected.Instance,default,emit);
     }
-    internal async IAsyncEnumerable<FolderChild> Children(string path,[EnumeratorCancellation] CancellationToken ct=default) {
+    internal async IAsyncEnumerable<(FolderChild Child,bool PageStart)> Children(string path,Action<string?> cursor,[EnumeratorCancellation] CancellationToken ct=default) {
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var pipe=await Connect(stop.Token);
         const int pendingRow=1; // The producer already holds the current page.
-        var channel=Channel.CreateBounded<FolderChild>(new BoundedChannelOptions(pendingRow){SingleReader=true,SingleWriter=true});
+        var channel=Channel.CreateBounded<(FolderChild,bool)>(new BoundedChannelOptions(pendingRow){SingleReader=true,SingleWriter=true});
         var producer=Produce();
         try {await foreach(var row in channel.Reader.ReadAllAsync(stop.Token)) yield return row;}
         finally {stop.Cancel();pipe.Dispose();await producer;}
         async Task Produce() {
             try {
                 var result=await ApiExchange.Send(pipe,"folder.children",new FolderChildren(null,null,path,true,expected.Account,StrictMissing:true),expected.Instance,stop.Token,async page=>{
+                    bool first=true;
                     foreach(var row in page.Deserialize<FolderChild[]>(ApiWire.Json) ?? throw new InvalidDataException()) {
                         if(row.Deleted==true || !PathNames.IsSingleSegment(row.Name) || string.IsNullOrEmpty(row.Id)) throw new InvalidDataException();
-                        await channel.Writer.WriteAsync(row,stop.Token);
+                        await channel.Writer.WriteAsync((row,first),stop.Token); first=false;
                     }
                 });
-                DriveOperations.Require(result.Status,result.Reason);channel.Writer.TryComplete();
+                DriveOperations.Require(result.Status,result.Reason);cursor(ApiExchange.Optional<FolderCursor>(result)?.Cursor);channel.Writer.TryComplete();
             } catch(Exception e) when(e is not OutOfMemoryException) {channel.Writer.TryComplete(e);}
+        }
+    }
+    private async Task WaitForChange(string cursor,CancellationToken ct) {
+        using var pipe=await Connect(ct);
+        while(!ct.IsCancellationRequested) {
+            bool rows=false;
+            var reply=await ApiExchange.Send(pipe,"folder.changes",new FolderChanges(expected.Account,cursor),expected.Instance,ct,_=>{rows=true;return Task.CompletedTask;});
+            if(rows || !reply.IsOk() || ApiExchange.Optional<FolderCursor>(reply) is not {} next || next.Cursor!=cursor) return;
+            if(next.Backoff is {} seconds) {
+                var delay=TimeSpan.FromSeconds(seconds);
+                if(delay > TimeSpan.Zero) await Task.Delay(delay,ct);
+            }
         }
     }
     internal async Task Mount(DrivePreference preference) {
@@ -67,7 +80,7 @@ internal sealed class DriveClient(DriveAdmission expected)
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
     private MountedVolume OpenMount(DrivePreference pref) {
-        var ops=new DriveOperations(expected.Account,Call,Children,()=>DriveImages.NewBody(expected.RunDirectory),DriveImages.KeepFailedSave);
+        var ops=new DriveOperations(expected.Account,Call,Children,WaitForChange,()=>DriveImages.NewBody(expected.RunDirectory),DriveImages.KeepFailedSave);
         bool launching=true;
         DrivePreference Current() {
             if(launching)return pref;

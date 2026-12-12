@@ -149,7 +149,7 @@ public sealed partial class HomeViewModel : ViewModelBase
             if(status.Host is not {} peer || !peer.Methods.Contains(HostMethods.HostWatch)) return;
             generation=history.Generation;
             if(reader is LiveHost live) live.FollowHome(logs);
-            else foreach(var (target,display) in logs) _=LiveHost.WatchLog(host,source,peer.Generation,target,[display],history.Token);
+            else foreach(var (target,display) in logs) _=LiveHost.WatchLog(host,source,peer.Generation,target,[display],history.Token,followActivity:peer.SupportsActivityWatch ? false : null);
         }
         foreach(var pair in pairs) {
             if(!history.IsCurrent(generation)) return;

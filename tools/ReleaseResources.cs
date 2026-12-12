@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Runtime.InteropServices;
 
 // Read CLR manifest resources as PE data, never by loading the signed assembly.
 public static class ReleaseResources
@@ -23,9 +24,17 @@ public static class ReleaseResources
 
     public static IEnumerable<KeyValuePair<string,byte[]>> Read(byte[] image)
     {
-        using var stream = new MemoryStream(image,false);
-        using var pe = new PEReader(stream);
-        var metadata = pe.GetMetadataReader(); var resources = pe.PEHeaders.CorHeader.ResourcesDirectory;
+        foreach (var pair in ReadSlices(image)) yield return new(pair.Key, pair.Value.AsSpan().ToArray());
+    }
+
+    // Borrow the held setup image instead of copying its entire payload to recurse into it.
+    public static IEnumerable<KeyValuePair<string,ArraySegment<byte>>> ReadSlices(byte[] image)
+    {
+        using var pe = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image));
+        var metadata = pe.GetMetadataReader();
+        if (metadata.ManifestResources.Count == 0) yield break;
+        var resources = pe.PEHeaders.CorHeader.ResourcesDirectory;
+        if (!pe.PEHeaders.TryGetDirectoryOffset(resources, out int offset)) throw new BadImageFormatException();
         var block = pe.GetSectionData(resources.RelativeVirtualAddress);
         foreach (var handle in metadata.ManifestResources) {
             var resource = metadata.GetManifestResource(handle);
@@ -33,7 +42,8 @@ public static class ReleaseResources
             int start = checked((int)resource.Offset);
             var reader = block.GetReader(start,checked(resources.Size-start));
             var size = reader.ReadInt32();
-            yield return new(metadata.GetString(resource.Name),reader.ReadBytes(size));
+            if (size < 0 || size > reader.RemainingBytes) throw new BadImageFormatException();
+            yield return new(metadata.GetString(resource.Name), new(image, checked(offset + start + sizeof(int)), size));
         }
     }
 }

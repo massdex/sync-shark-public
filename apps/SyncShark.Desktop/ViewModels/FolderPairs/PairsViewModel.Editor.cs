@@ -33,7 +33,8 @@ public sealed partial class PairsViewModel
         var d=to ?? p.Definition;
         if(to!=null && PairDraft.MissingFolder(to,DesktopText.Get("PairThisComputer")) is {} missing) { ErrorMessage=missing; return false; }
         var choices=choice==OptionKeys.KeepValue ? null : d.Id==Selected?.Definition.Id ? restartChoices : new SyncChoices();
-        if(!Confirm(p with {Definition=d},choice==OptionKeys.KeepValue ? "ConfirmKeepRoots" : "ConfirmResetRoots",choices)) return false;
+        var (label,title)=choice==OptionKeys.KeepValue ? ("ConfirmKeepRoots","ConfirmKeepRootsTitle") : ("ConfirmResetRoots","ConfirmResetRootsTitle");
+        if(!Confirm(p with {Definition=d},label,choices,title)) return false;
         var request=new AcceptRoots(d.Id,choice,choices?.DiffersValue,choices?.OneSide.Value,to?.ConnectionId,to?.RemoteRoot,to?.LocalRoot,ExpectedRoots:to==null?null:p.Definition.Roots);
         var reply=to==null ? await host.Call(HostMethods.PairAcceptRoots,request) : await SaveScope(d,(rows,preview)=>host.Call(HostMethods.PairAcceptRoots,request with {Rows=rows,Preview=preview}));
         if(reply==null) return false;
@@ -122,7 +123,7 @@ public sealed partial class PairsViewModel
     }
     private async Task<bool> Saving() { try { return await SaveDraft(); } finally { saving = null; OnPropertyChanged(nameof(Editable)); OnPropertyChanged(nameof(EditsAllowed)); } }
     private void LoadDraft(PairInfo? target) => Draft=baseline=target==null?"":PairDraft.IgnoreText(target.Definition.Rules.Ignores);
-    private bool Confirm(PairInfo p,string label,SyncChoices? choices=null)=>dialogs.Confirm(new(DesktopText.Get(label),string.Join(Environment.NewLine,DesktopText.Get(label),p.Definition.Id,p.Definition.Name,p.Definition.LocalRoot,p.Definition.RemoteRoot),DesktopText.Get("ConfirmChange"),DesktopText.Get("Cancel"),true,Choices:choices));
+    private bool Confirm(PairInfo p,string label,SyncChoices? choices=null,string? title=null)=>dialogs.Confirm(new(DesktopText.Get(title??label),string.Join(Environment.NewLine,DesktopText.Get(label),p.Definition.Id,p.Definition.Name,p.Definition.LocalRoot,p.Definition.RemoteRoot),DesktopText.Get("ConfirmChange"),DesktopText.Get("Cancel"),true,Choices:choices));
     // One Save: the shared order runs this editor's steps.
     private async Task<bool> SaveDraft() {
         if(selectionError || Selected is not {} p) return false;
