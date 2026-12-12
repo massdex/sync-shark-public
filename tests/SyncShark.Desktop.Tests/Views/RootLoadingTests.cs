@@ -1,0 +1,94 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Massdex.SyncShark.Desktop.ViewModels.Tray;
+using Massdex.SyncShark.Desktop.Views.Tray;
+using Massdex.SyncShark.Desktop.Host;
+using Massdex.SyncShark.Desktop.Tests.TestSupport;
+using Massdex.SyncShark.Desktop.ViewModels.Connections;
+using Massdex.SyncShark.Desktop.Views.Connections;
+
+namespace Massdex.SyncShark.Desktop.Tests.Views;
+
+/// <summary>Checks first reads on real Connections and tray surfaces.</summary>
+[Collection(nameof(WpfCollection))]
+public sealed class RootLoadingTests(WpfTestApp wpf)
+{
+    private sealed class PendingRead<TRequest> : IStructuredHost
+    {
+        public TaskCompletionSource<ApiResult> Reply { get; } = new();
+        public IReadOnlyCollection<PairInfo> Pairs => [];
+        public string? UnavailableReason => null;
+        public event Action? Changed { add {} remove {} }
+        public Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default) =>
+            input is TRequest ? Reply.Task : throw new InvalidOperationException(method);
+    }
+
+    /// <summary>The first tray read fills the feed body with the page loader until settlement.</summary>
+    [Theory, InlineData("Light", false), InlineData("Dark", false), InlineData("HighContrast", false),
+     InlineData("Light", true), InlineData("Dark", true), InlineData("HighContrast", true)]
+    public void First_tray_read_centers_the_page_loader_then_shows_the_empty_state(string theme, bool notices) => wpf.Run(app =>
+    {
+        var host = TestHost.CreateHost();
+        var held = new PendingRead<ItemList>();
+        var reply = held.Reply;
+        var reader = new TestHostProxy(host) { ListLogsHook = (_, _) => reply.Task };
+        using var tray = new TrayViewModel(reader, new SynchronousDispatcher(), held, () => {}, () => {}, _ => Task.CompletedTask, () => {});
+        tray.ApplyStatus(TestHost.ReadStatusAsync(host).GetAwaiter().GetResult(), false, true);
+        var window = new TrayFlyoutWindow { DataContext = tray, ShowActivated = false, ShowInTaskbar = false };
+        var resources = app.Resources.MergedDictionaries; var prior = resources[0];
+        try
+        {
+            resources[0] = new ResourceDictionary { Source = new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
+            if (notices) tray.ToggleNotices.Execute(null);
+            window.Show(); window.UpdateLayout(); Assert.True(tray.Reading);
+            FolderChangesRenderTests.PictureFile((FrameworkElement)window.Content, notices ? "Tray-Notices-loading" : "Tray-Activity-loading", theme);
+            var list = Assert.Single(XamlSmokeTests.FindVisualChildren<ListBox>(window), l => l.IsVisible);
+            AssertCentered(list, list);
+            reply.SetResult(new(ApiResult.Ok, notices ? new Page<ItemInfo>([], null) : new Page<RunInfo>([], null)));
+            window.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            window.UpdateLayout(); Assert.False(tray.Reading);
+            Assert.DoesNotContain(XamlSmokeTests.FindVisualChildren<ProgressBar>(list), p => p.IsVisible);
+            Assert.Null(tray.FeedError);
+            Assert.Contains(XamlSmokeTests.FindVisualChildren<TextBlock>(list), t => t.IsVisible && t.Text == global::Massdex.SyncShark.Desktop.Text.DesktopText.Get(notices ? "EmptyNotices" : "ActivityNoMatch"));
+            FolderChangesRenderTests.PictureFile((FrameworkElement)window.Content, notices ? "Tray-Notices-empty" : "Tray-Activity-empty", theme);
+        }
+        finally { reply.TrySetCanceled(); window.Close(); resources[0] = prior; }
+    });
+
+    private static void AssertCentered(FrameworkElement view, FrameworkElement body)
+    {
+        var loader = Assert.Single(XamlSmokeTests.FindVisualChildren<ProgressBar>(view), p => p.IsVisible && p.IsIndeterminate);
+        var panel = Assert.IsType<StackPanel>(loader.Parent);
+        var center = panel.TranslatePoint(new Point(panel.ActualWidth / 2, panel.ActualHeight / 2), body);
+        Assert.InRange(Math.Abs(body.ActualWidth / 2 - center.X), 0, 1);
+        Assert.InRange(Math.Abs(body.ActualHeight / 2 - center.Y), 0, 1);
+    }
+
+    /// <summary>An empty account read has a centered loader, not a child row or an empty message.</summary>
+    [Theory, InlineData("Light"), InlineData("Dark"), InlineData("HighContrast")]
+    public void First_account_read_centers_the_page_loader_then_shows_the_empty_state(string theme) => wpf.Run(app =>
+    {
+        var resources = app.Resources.MergedDictionaries; var prior = resources[0];
+        var host = new PendingRead<AccountList>();
+        var accounts = new ConnectionsViewModel(host, new RecordingExternalActions());
+        var view = new ConnectionsView { DataContext = accounts };
+        var window = new Window { Content = view, Width = 900, Height = 520, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            resources[0] = new ResourceDictionary { Source = new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
+            view.Background = (Brush)app.FindResource("Canvas");
+            var read = accounts.LoadAccounts();
+            window.Show(); window.UpdateLayout();
+            FolderChangesRenderTests.PictureFile(view, "Connections-loading", theme);
+            AssertCentered(view, Assert.IsType<ScrollViewer>(((DockPanel)view.Content).Children.Cast<UIElement>().Last()));
+            host.Reply.SetResult(new(ApiResult.Ok, Array.Empty<AccountInfo>()));
+            window.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.True(read.IsCompletedSuccessfully);
+            window.UpdateLayout();
+            Assert.DoesNotContain(XamlSmokeTests.FindVisualChildren<ProgressBar>(view), p => p.IsVisible);
+            Assert.Contains(XamlSmokeTests.FindVisualChildren<TextBlock>(view), t => t.IsVisible && t.Text == global::Massdex.SyncShark.Desktop.Text.DesktopText.Get("EmptyAccounts"));
+        }
+        finally { host.Reply.TrySetCanceled(); window.Close(); resources[0] = prior; }
+    });
+}
