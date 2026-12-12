@@ -32,6 +32,8 @@ public static class CommandKeys
     public const string IgnoresSet = nameof(IgnoresSet);
     public const string HostWatch = nameof(HostWatch);
     public const string HostStart = nameof(HostStart);
+    /// <summary>Preview or confirm emptying the private bin.</summary>
+    public const string BinEmpty = nameof(BinEmpty);
     public const string HostStop = nameof(HostStop);
     public const string Status = nameof(Status);
     public const string Pause = nameof(Pause);

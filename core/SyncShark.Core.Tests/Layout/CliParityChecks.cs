@@ -17,6 +17,9 @@ public static class CliParityChecks
         using var catalog = JsonDocument.Parse(stream);
         var rows = catalog.RootElement.GetProperty("commands").EnumerateArray().Select(x =>
             (Name: x.GetProperty("command").GetString()!, Usage: x.GetProperty("usage").GetString()!)).ToArray();
+        Check.Require(CliSyntax.Parse(["bin","empty"]) is {} preview && !preview.Flag(OptionKeys.Confirm) &&
+            CliSyntax.Parse(["bin","empty","--confirm"]) is {} confirm && confirm.Flag(OptionKeys.Confirm) &&
+            CliSyntax.Method(confirm.CommandKey) == "bin.empty", "Bin confirmation must be explicit");
         Check.Require(CliSyntax.Parse(["drives","install"])==null,"Drive support must not require a separate install command");
         Check.Require(rows.Length > 0 && rows.Select(x => x.Name).Distinct().Count() == rows.Length, "Empty or duplicate command registry");
         // Every action has a CLI command: no client-only exception exists for a method that changes state.

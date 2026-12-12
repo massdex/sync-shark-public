@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using SyncShark.Android.Runtime;
@@ -15,9 +14,6 @@ namespace SyncShark.Android.Screens;
 /// <summary>Exposes the in-process reply, streamed outputs and cancellation to native screens.</summary>
 internal sealed class ScreenHost(CancellationToken token)
 {
-    private static readonly JsonSerializerOptions Reply = new(JsonSerializerDefaults.Web) {
-        Converters = { new JsonStringEnumConverter() }
-    };
     private static readonly Dictionary<string, string> Methods;
 
     static ScreenHost()
@@ -50,8 +46,7 @@ internal sealed class ScreenHost(CancellationToken token)
         return result.Value;
     }
 
-    internal static T Value<T>(object value) where T : class => value as T ??
-        (value is JsonElement json ? json.Deserialize<T>(Reply) : null) ?? throw new JsonException();
+    internal static T Value<T>(object value) where T : class => ApiExchange.Optional<T>(new ApiResult(ApiResult.Ok, value)) ?? throw new JsonException();
 
     internal async Task<List<T>> Rows<T>(string method, Func<string, object> request)
     {

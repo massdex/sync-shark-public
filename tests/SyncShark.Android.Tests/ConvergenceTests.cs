@@ -11,11 +11,21 @@ public sealed class ConvergenceTests : Instrumentation
     public ConvergenceTests() { }
     public ConvergenceTests(IntPtr handle, JniHandleOwnership ownership) : base(handle, ownership) { }
 
-    public override void OnCreate(Bundle? arguments) { base.OnCreate(arguments); Start(); }
+    private bool liveSignIn;
+    public override void OnCreate(Bundle? arguments) {
+        base.OnCreate(arguments);
+        liveSignIn = arguments?.GetString(nameof(SignInTests.SameAppReturn)) == "true";
+        Start();
+    }
     public override async void OnStart()
     {
-        try { await Task.Run(RunSuite); }
-        catch (Exception e) { var error = new Bundle(); error.PutString("stream", e.ToString()); Finish(Result.Canceled, error); }
+        try {
+            if (liveSignIn) {
+                await SignInTests.SameAppReturn(TargetContext!);
+                Finish(Result.Ok,new Bundle());
+            } else await Task.Run(RunSuite);
+        }
+        catch (Exception e) { var error = new Bundle(); error.PutString("stream", liveSignIn ? nameof(SignInTests.SameAppReturn) : e.ToString()); Finish(Result.Canceled, error); }
     }
 
     private async Task RunSuite()
@@ -58,7 +68,7 @@ public sealed class ConvergenceTests : Instrumentation
             await Run("kill " + boundary, () => CrashProbe.Restart(TargetContext!, boundary));
         await Run(nameof(ScreensTests.Backend), () => ScreensTests.Backend(TargetContext!));
         await Run(nameof(ServiceTests.Network), () => { ServiceTests.Network(TargetContext!); return Task.CompletedTask; });
-        await Run(nameof(SignInTests.Return), () => SignInTests.Return(TargetContext!));
+        await Run(nameof(SignInTests.AttemptCorrelation), () => SignInTests.AttemptCorrelation(TargetContext!));
         await Run(nameof(SignInTests), () => SignInTests.Run(this));
         await Run(nameof(UpdateTests.Reopen), () => UpdateTests.Reopen(TargetContext!));
         await Run(nameof(ServiceTests.Lifecycle), () => ServiceTests.Lifecycle(this));

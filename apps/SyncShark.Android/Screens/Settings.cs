@@ -10,12 +10,12 @@ using Google.Android.Material.MaterialSwitch;
 using SyncShark.Android.Runtime;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
-using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 using SyncShark.Host.Presentation;
+using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 
 namespace SyncShark.Android.Screens;
 
-/// <summary>Device preferences, provider connections and bin actions for the Settings destination.</summary>
+/// <summary>Device preferences and provider connections for the Settings destination.</summary>
 internal sealed class Settings(Main ui)
 {
     private string pendingAccountFailure;
@@ -64,18 +64,26 @@ internal sealed class Settings(Main ui)
     private void ShowBin(CancellationToken token)
     {
         Section(TitleCase(DeviceWords.Bin));
-        var page = ui.Page;
         var size = ui.Label(ui.GetString(Resource.String.bin_unavailable));
-        if (Main.Bin is {} bin) {
-            async Task ReadSize() {
-                var bytes = await Task.Run(()=>bin.SizeAsync(token),token);
-                if (!token.IsCancellationRequested && ui.Page==page) size.Text=string.Format(ui.GetString(Resource.String.bin_bytes),bytes);
-            }
-            ui.Run(ReadSize,token);
-            ActionRow(Resource.String.empty_bin,()=>DetailSheet.Confirmation(ui).SetTitle(Resource.String.empty_question)
-                .SetMessage(Resource.String.empty_warning).SetNegativeButton(Resource.String.cancel,(_,_)=>{})
-                .SetPositiveButton(Resource.String.empty,(_,_)=>ui.Run(async()=>{await Task.Run(()=>bin.EmptyAsync(ui.Token)); if (!token.IsCancellationRequested) await ReadSize();},token)).Show());
+        if (Main.BinSize is not {} measure) return;
+        async Task ReadSize() {
+            var bytes = await Task.Run(() => measure(token), token);
+            if (!token.IsCancellationRequested) size.Text = string.Format(ui.GetString(Resource.String.bin_bytes), bytes);
         }
+        ui.Run(ReadSize, token);
+        var host = new ScreenHost(token);
+        var method = ScreenHost.Method(CommandKeys.BinEmpty);
+        ActionRow(Resource.String.empty_bin, () => ui.Run(async () => {
+            await host.Call(method, new EmptyBin(Preview: true));
+            if (token.IsCancellationRequested) return;
+            DetailSheet.Confirmation(ui).SetTitle(Resource.String.empty_question).SetMessage(Resource.String.empty_warning)
+                .SetNegativeButton(Resource.String.cancel, (_,_) => {})
+                .SetPositiveButton(Resource.String.empty, (_,_) => ui.Run(async () => {
+                    token.ThrowIfCancellationRequested();
+                    await host.Call(method, new EmptyBin(Preview: false));
+                    await ReadSize();
+                }, token)).Show();
+        }, token));
     }
     private static string TitleCase(string words) => string.Join(' ',words.Split(' ').Select(word=>string.Join('-',word.Split('-').Select(part=>part.Length==0?part:char.ToUpperInvariant(part[0])+part[1..]))));
     internal static Task<ApiResult> Connect(ScreenActivity ui)

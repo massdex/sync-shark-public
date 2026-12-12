@@ -78,6 +78,7 @@ public static class CliSyntax
         }
         return new CliInvocation(command.Key, values, flags);
     }
+    internal static string Effect(string key) => Catalog.Commands.First(c => c.Key == key).Effect;
     internal static string Method(string key) => Catalog.Methods[key];
 
     public static bool IsRead(string key) =>

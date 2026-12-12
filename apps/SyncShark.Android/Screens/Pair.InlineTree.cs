@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Android.Views;
 using Android.Widget;
@@ -28,6 +29,7 @@ internal sealed partial class Pair
         private LinearLayout body;
         private View selectedRow;
         private EditText query;
+        private readonly FolderQuery search = new(Ui);
         private string Selected=>pair.treeFocus.GetValueOrDefault(side,root);
         private NewFolderEdit editing;
         private string editPath,editParent;
@@ -45,21 +47,22 @@ internal sealed partial class Pair
             var expand=Button(header,ActivityIcon.Draw(Ui,null,default,GlyphPaths.External,Resource.Dimension.shell_icon_size),Ui.GetString(description),open);
             Ui.LayoutInflater.Inflate(Resource.Layout.folder_query_box,outer,true);
             body=new LinearLayout(Ui){Orientation=Orientation.Vertical};outer.AddView(body);
-            query=FolderNavigation.Search(outer,"",()=>Ui.Run(Filter));Paint();return expand;
+            body.ViewDetachedFromWindow+=(_,_)=>search.Cancel();
+            query=FolderNavigation.Search(outer,"",()=>search.Start(Filter));Paint();return expand;
         }
         private ImageButton Button(LinearLayout parent,Drawable image,string label,Action click){
             var button=(ImageButton)Ui.LayoutInflater.Inflate(Resource.Layout.explorer_expand,parent,false);
             button.SetImageDrawable(image);button.ContentDescription=button.TooltipText=label;
             if(click!=null)button.Click+=(_,_)=>click();parent.AddView(button);return button;
         }
-        private async Task Filter(){
+        private async Task Filter(CancellationToken token){
             var text=query.Text.Trim(); matches=null;
             if(text.Length!=0 && Local){
                 matches=Listed(root,new(title,true)).Where(r=>r.Child.Name.Contains(text,StringComparison.CurrentCultureIgnoreCase)).ToArray();
             }else if(text.Length!=0){
                 matches=[];Paint();var rows=new List<FolderChild>();
-                var result=await Ui.Host.Request("item.search",FolderPicker.Search(pair.draft.ConnectionId,root,text),page=>{rows.AddRange(ScreenHost.Value<FolderChild[]>(page));return Task.CompletedTask;});
-                if(!body.IsAttachedToWindow || query.Text.Trim()!=text)return;
+                var result=await new ScreenHost(token).Request(ScreenHost.Method(nameof(ItemSearch)),FolderPicker.Search(pair.draft.ConnectionId,root,text),page=>{token.ThrowIfCancellationRequested();rows.AddRange(ScreenHost.Value<FolderChild[]>(page));return Task.CompletedTask;});
+                token.ThrowIfCancellationRequested();
                 matches=PairBrowser.Results(rows,"",text).Select(r=>(r.Child,FolderPicker.ChosenRoot(r.Path))).ToArray();
                 if(!result.IsOk())Ui.Message(ScreenHost.Failure(result));
             }

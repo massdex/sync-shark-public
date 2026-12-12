@@ -19,4 +19,6 @@
   <string name="editor_rule_row">{0}: {1} — {2}</string>
   <string name="editor_move_path">{0} → {1}</string>
   <string name="editor_root_summary">{0}:\n{1}\n\n{2}:\n{3}\n\n{4}:\n{5}\n\n{6}:\n{7}\n\n{8}:\n{9}\n{10}\n\n{11}</string>
+  <string name="editor_roots_reloaded">The roots of this pair changed. Its current settings have been reloaded. Review them before saving.</string>
+  <string name="editor_preview_changed">The folder contents no longer match the preview. Review your selections and save again for a new preview.</string>
 </resources>

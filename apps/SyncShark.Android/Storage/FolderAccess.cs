@@ -37,6 +37,12 @@ public static class FolderAccess
             throw new UnauthorizedAccessException(Text.Get(TextKey.RootLocalAccessDenied));
     }
 
+    internal static bool Exists(string path)
+    {
+        RequireAvailable(path);
+        return Directory.Exists(path);
+    }
+
     internal static string DirectoryPath(string path)
     {
         RequireAvailable(path);

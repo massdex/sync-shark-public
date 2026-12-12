@@ -8,7 +8,6 @@ using Android.Views;
 using Android.Widget;
 using AndroidX.Core.View;
 using SyncShark.Android.Runtime;
-using SyncShark.Android.Storage;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Host.Presentation;
@@ -32,6 +31,7 @@ public sealed class Main : ScreenActivity
     private int settingsScroll;
     internal const int EditRequest = 1;
     internal const string PeerResult = nameof(peer);
+    internal static Func<System.Threading.CancellationToken,System.Threading.Tasks.Task<long>> BinSize { get; set; }
     internal static int RetentionDays { get; set; }
     /// <summary>Passes a permission answer to the page that asked for it.</summary>
     public override void OnRequestPermissionsResult(int requestCode,string[] permissions,global::Android.Content.PM.Permission[] grants)
@@ -41,8 +41,6 @@ public sealed class Main : ScreenActivity
         if (peer==Resource.Id.tab_home) home.Update();
     }
     internal bool IsSettings => peer == Resource.Id.tab_settings;
-    /// <summary>Application composition supplies the same bin used by the file writer.</summary>
-    public static PrivateBin Bin { internal get; set; }
 
     protected override void OnCreate(Bundle state)
     {

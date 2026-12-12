@@ -67,6 +67,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
     private object Input() {
         string V(string option) => cmd.Value(option)!;
         return Key switch {
+            BinEmpty => new EmptyBin(Preview: !cmd.Flag(OptionKeys.Confirm)),
             HostStop or AccountsConnect => new Empty(), AccountsDisconnect => new AccountId(V(OptionKeys.Account)),
             PairsAdd => new AddPair(V(OptionKeys.Name),V(OptionKeys.Local),V(OptionKeys.Path),V(OptionKeys.Account),cmd.Value(OptionKeys.FirstSync),cmd.Value(OptionKeys.OneSide)),
             PairsRemove => new RemovePair(Id,cmd.Value(OptionKeys.Choice)), PairsRoot => new AcceptRoots(Id,V(OptionKeys.Choice),cmd.Value(OptionKeys.Differs),cmd.Value(OptionKeys.OneSide)),
@@ -178,6 +179,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
     }
     private async Task RenderResult(ApiResult r) {
         switch (Key) {
+            case BinEmpty when !cmd.Flag(OptionKeys.Confirm): await output.WriteLineAsync(CliSyntax.Effect(Key)); break;
             case FoldersCreate: await output.WriteLineAsync(Value<string>(r)); break;
             case AccountsConnect: await output.WriteLineAsync(Value<AccountId>(r).Id); break;
             case PairsAdd: await output.WriteLineAsync(CommandText.Pair(Value<PairDef>(r))); break;

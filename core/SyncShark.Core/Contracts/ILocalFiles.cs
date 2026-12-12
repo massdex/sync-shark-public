@@ -46,6 +46,9 @@ public interface ILocalFiles
     /// <summary>Removes bin entries older than the retention for the volumes holding these pair roots.</summary>
     Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct);
 
+    /// <summary>Permanently empties the platform's private bin. Platforms without this capability refuse the request.</summary>
+    Task EmptyBinAsync(IEnumerable<string> pairRoots, CancellationToken ct) => throw new NotSupportedException();
+
     /// <summary>Whether this pair's download stage may be moved to the bin now because no writer can still be using it.
     /// The default answers no and leaves every stage in place.</summary>
     bool MayMoveStage(PairDef pair, string path) => false;

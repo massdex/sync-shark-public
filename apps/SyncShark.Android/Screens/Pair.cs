@@ -30,12 +30,12 @@ internal sealed partial class Pair(ScreenActivity ui)
     private bool Edited => PairDraft.HasEdits(folders.Staged.Count, "", ignores, baseline, name, saved.Name);
     internal bool CanRemove => saved != null && !Fresh && browser == null;
     private bool Alive => !ui.IsDestroyed && !ui.IsFinishing && !ui.Token.IsCancellationRequested;
-    private async Task<Dictionary<string,string>> Accounts() => ScreenHost.Value<AccountInfo[]>(await ui.Host.Call("account.list", new AccountList())).ToDictionary(a => a.Id, AccountName.Readable);
+    private async Task<Dictionary<string,string>> Accounts() => ScreenHost.Value<AccountInfo[]>(await ui.Host.Call(ScreenHost.Method(nameof(AccountList)), new AccountList())).ToDictionary(a => a.Id, AccountName.Readable);
     internal async Task Open(Bundle state, string id, string appeared)
     {
         accounts = await Accounts();
         id = state?.GetString("pair") ?? id;
-        var pair = string.IsNullOrEmpty(id) ? PairDraft.New(null, accounts) : ScreenHost.Value<PairInfo>(await ui.Host.Call("pair.get", new PairId(id)));
+        var pair = string.IsNullOrEmpty(id) ? PairDraft.New(null, accounts) : ScreenHost.Value<PairInfo>(await ui.Host.Call(ScreenHost.Method(CommandKeys.PairsExclusions), new PairId(id)));
         if (!Alive) return;
         saved = pair.Definition;
         ObserveRules();

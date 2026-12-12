@@ -159,6 +159,10 @@ internal static class HostContractChecks
                 new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input),instance)),default,progress);
             var hello = (HostInfo)(await Call("host.get",new {})).Value!;
             Check.Require(hello.State == "ready" && hello.Methods.Contains("run.lines"),"Missing authenticated discovery facts");
+            Check.Require((await fresh.Call(0,"bin","empty")).Contains("--confirm",StringComparison.Ordinal), "Bin preview omitted its confirmation");
+            Check.Require((await Call("bin.empty",new {},hello.Instance)).Status == ApiResult.Invalid &&
+                (await Call("bin.empty",new {preview=false},hello.Instance)).Status == ApiResult.Unsupported &&
+                fresh.Host.Generation == hello.Generation, "An unsupported or unconfirmed bin action changed state");
             var ended = await fresh.Host.Watch(new(hello.Generation,"pair","old-log",0),default);
             Check.Require(!ended.Available && ended.Position == null,"Ended log still supplied a position");
             var watching = fresh.Host.Watch(new(ended.Generation,"pair","old-log",ended.Position),default);

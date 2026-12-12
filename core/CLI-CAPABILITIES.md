@@ -30,6 +30,7 @@
 | `ignores list` | `ignores list --pair <id>` | List the ignore rules. |
 | `ignores set` | `ignores set --pair <id> --rules <rules>` | Replace this pair’s ignore rules. |
 | `host start` | `host start` | Start the background host or attach to the one already running. |
+| `bin empty` | `bin empty [--confirm]` | Preview emptying this device's private bin. Run again with --confirm to permanently remove all entries. |
 | `host stop` | `host stop` | Stop the background host. |
 | `status` | `status [--pair <id>]` | Read current status without starting the host. |
 | `pause` | `pause [--pair <id>] [--for half-hour\|tomorrow]` | Pause one or all current pairs across restarts and upgrades; with --for, resume by itself after half an hour or at the start of tomorrow. |

@@ -23,7 +23,7 @@ public sealed class AndroidApplication(IntPtr handle, JniHandleOwnership ownersh
         base.OnCreate();
         var settings = SettingsParser.Load();
         var local = new LocalWrites(this, settings);
-        Main.Bin = local.Bin;
+        Main.BinSize = local.Bin.SizeAsync;
         Main.RetentionDays = settings.LogRetentionDays;
         var root = FolderAccess.DataRoot(this);
         var api = new DropboxApi(DropboxHttp.CreateClient(settings), settings.Clock, settings, this);

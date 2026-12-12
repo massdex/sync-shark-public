@@ -11,7 +11,7 @@ internal sealed class SignInTests(Context context) : ContextWrapper(context)
     private Intent? launched;
     public override void StartActivity(Intent? intent) => launched = new Intent(intent!);
 
-    internal static async Task Return(Context context)
+    internal static async Task AttemptCorrelation(Context context)
     {
         using var capture = new SignInTests(context);
         var browser = new SignInBrowser(capture);
@@ -27,6 +27,21 @@ internal sealed class SignInTests(Context context) : ContextWrapper(context)
         Check.Require(completion.TrySetResult(grant), nameof(SignInBrowser.ForAttempt));
         var result = await pending;
         Check.Require(result.AccessToken == grant.Item1 && result.RefreshToken == grant.Item2 && SignInBrowser.ForAttempt(id) == null, nameof(SignInBrowser.AuthorizeAsync));
+    }
+
+    // Opt-in on an instrumented install built with the registered app key. A tester completes consent.
+    internal static async Task SameAppReturn(Context context)
+    {
+        using var uri = global::Android.Net.Uri.Parse($"db-{SignIn.ClientId}://1/connect");
+        using var callback = new Intent(Intent.ActionView,uri);
+        callback.AddCategory(Intent.CategoryBrowsable);
+        callback.SetPackage(context.PackageName);
+        using var target = callback.ResolveActivity(context.PackageManager!);
+        Check.Require(target?.PackageName == context.PackageName && target?.ClassName == "com.dropbox.core.android.AuthActivity",nameof(SameAppReturn));
+        var grant = await SignIn.RunAuthorizationAttemptAsync(CancellationToken.None,TimeSpan.FromSeconds(EngineSettings.QuietSeconds),
+            token=>new SignInBrowser(context).AuthorizeAsync(null!,token));
+        Check.Require(!string.IsNullOrEmpty(grant.AccessToken) && !string.IsNullOrEmpty(grant.RefreshToken) &&
+            grant.ExpiresUtc > DateTime.UtcNow && SignIn.GrantAccepted(grant.Scopes),nameof(SameAppReturn));
     }
 
     internal static Task Run(Instrumentation runner)

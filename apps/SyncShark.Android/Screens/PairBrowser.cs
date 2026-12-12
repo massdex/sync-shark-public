@@ -34,7 +34,7 @@ internal sealed class PairBrowser(ScreenActivity ui, string account, string acco
 
     private string path;
     private (FolderChild Child,string Path)[] destinations = [];
-    private CancellationTokenSource current;
+    private readonly FolderQuery current = new(ui);
     private bool loaded;
     /// <summary>Creates a browser scoped to a single account.</summary>
     internal static PairBrowser AccountRoot(ScreenActivity ui,string account,string label,
@@ -113,17 +113,16 @@ internal sealed class PairBrowser(ScreenActivity ui, string account, string acco
     {
         var callback=finish; Detach(); callback?.Invoke(keep);
     }
-    internal void Detach() { finish=null; current?.Cancel(); }
+    internal void Detach() { finish=null; current.Cancel(); }
     internal void Back() => FolderNavigation.Back(ui,changed,()=>Close(false));
     private void Navigate(string next) { path = next; if (search.Text.Length != 0) search.Text = ""; else Refresh(); }
     private void Refresh()
     {
-        current?.Cancel(); var request = CancellationTokenSource.CreateLinkedTokenSource(ui.Token); current = request;
-        ui.Run(async () => { try { await Read(request); } finally { if (current == request) current = null; request.Dispose(); } }, request.Token);
+        current.Start(Read);
     }
-    private async Task Read(CancellationTokenSource request)
+    private async Task Read(CancellationToken token)
     {
-        var token = request.Token; var here = path; var query = search.Text.Trim();
+        var here = path; var query = search.Text.Trim();
         loaded = false; destinations = []; Paint();
         Navigation(); progress.Visibility=ViewStates.Visible;
         status.Text = ClientText.Get("LoadingRows");
@@ -134,7 +133,7 @@ internal sealed class PairBrowser(ScreenActivity ui, string account, string acco
             if(query.Length==0 && Children!=null) {
                 rows.AddRange(await Children(here)); result=new ApiResult(ApiResult.Ok);
             } else {
-                result=query.Length!=0 ? await Call("item.search",FolderPicker.Search(account,FolderPicker.ChosenRoot(here),query),token,Add) :
+                result=query.Length!=0 ? await Call(ScreenHost.Method(nameof(ItemSearch)),FolderPicker.Search(account,FolderPicker.ChosenRoot(here),query),token,Add) :
                     await Call(ScreenHost.Method(nameof(FolderChildren)),new FolderChildren(null,null,here,Paged:true,Account:account),token,Add);
                 if(result.IsOk()) ScreenHost.Value<FolderCursor>(result.Value);
             }

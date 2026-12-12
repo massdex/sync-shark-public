@@ -29,6 +29,7 @@
     {"key": "ItemList", "method": "item.list", "kind": "read", "cli": ["Notices", "IgnoredNotices", "OnlineOnlyList"]},
     {"key": "PairRepair", "method": "pair.repair", "kind": "act", "cli": ["Repair"]},
     {"key": "HostGet", "method": "host.get", "kind": "read", "cli": ["Status"]},
+    {"key": "BinEmpty", "method": "bin.empty", "kind": "act", "cli": ["BinEmpty"]},
     {"key": "HostStop", "method": "host.stop", "kind": "act", "cli": ["HostStop"]},
     {"key": "PairGet", "method": "pair.get", "kind": "read", "cli": ["PairsExclusions", "IgnoresList"]},
     {"key": "PairSetPaused", "method": "pair.setPaused", "kind": "act", "cli": ["Pause", "Resume"]},
@@ -198,6 +199,13 @@
       "effect": "Start the background host or attach to the one already running.",
       "key": "HostStart",
       "options": []
+    },
+    {
+      "command": "bin empty",
+      "usage": "bin empty [--confirm]",
+      "effect": "Preview emptying this device's private bin. Run again with --confirm to permanently remove all entries.",
+      "key": "BinEmpty",
+      "options": ["Confirm"]
     },
     {
       "command": "host stop",

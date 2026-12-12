@@ -34,7 +34,7 @@ public static class Cli
     {
         if (result.ExitCode is { } code) return code;
         if (invocation.CommandKey == CommandKeys.HostStop) return SuccessExitCode;
-        if (IsRead(invocation.CommandKey)) return RenderHostAbsent(output);
+        if (IsRead(invocation.CommandKey) || invocation.CommandKey == CommandKeys.BinEmpty && !invocation.Flag(OptionKeys.Confirm)) return RenderHostAbsent(output);
         var started = await startHost(ct).ConfigureAwait(false);
         if (started != SuccessExitCode) { RenderHostAbsent(output); return started; }
         var second = await sendAgain(ct).ConfigureAwait(false);

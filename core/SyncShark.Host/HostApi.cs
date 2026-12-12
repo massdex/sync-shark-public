@@ -25,6 +25,7 @@ public sealed partial class HostApi
         BindReads();
         BindFiles();
         Bind<Empty>(HostGet, (_,_) => { var generation = host.Generation; return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, routes.Keys.ToArray(), host.StartupState, host.Refusal,generation,host.AppSettings))); });
+        Bind<EmptyBin>(CommandKeys.BinEmpty, EmptyPrivateBin);
         Bind<Empty>("HostStop", (_,_) => { host.StopIntake(); return Task.FromResult(new ApiResult(ApiResult.Ok)); });
         Bind<PairId>("PairGet", async (p,ct) => new(ApiResult.Ok, await Info(await Pair(p.Id,ct),p.DefinitionOnly,ct)));
         Bind<SetPaused>("PairSetPaused", (p,ct) => Mutate(async () => { await host.Pause(p.Id == null ? null : await Pair(p.Id,ct),p.Paused,ct,p.ResumeAt); return new(ApiResult.Ok); },ct));
@@ -71,7 +72,7 @@ public sealed partial class HostApi
             }
             var input = ApiWire.Input<T>(body); var result = await handler(input,progress,ct);
             // A preview changes nothing, so it does not make watchers reload.
-            if (act && input is not (ItemRename { Preview: true } or SetExclusion { Preview: true }) && result.Status is ApiResult.Ok or ApiResult.Partial) host.Changed(); return result;
+            if (act && input is not (EmptyBin { Preview: true } or ItemRename { Preview: true } or SetExclusion { Preview: true }) && result.Status is ApiResult.Ok or ApiResult.Partial) host.Changed(); return result;
         }));
     }
     private static Dictionary<string,JsonElement> Catalog() {
@@ -150,6 +151,12 @@ public sealed partial class HostApi
                 ? new(ApiResult.Refused,Reason:Render.Reason(pair,error)) : new(ApiResult.Failed,Reason:RepairPair.MemberEnded);
         } finally { host.Gate.Release(); }
     }
+    private Task<ApiResult> EmptyPrivateBin(EmptyBin request,CancellationToken ct) => Mutate(async () => {
+        if (request.Preview) return new(ApiResult.Ok);
+        try { await host.LocalFiles.EmptyBinAsync((await host.List(ct)).Select(pair => pair.LocalRoot),ct); }
+        catch (NotSupportedException) { return new(ApiResult.Unsupported); }
+        return new(ApiResult.Ok);
+    },ct);
     private Task<PairDef> Pair(string id,CancellationToken ct) { ct.ThrowIfCancellationRequested(); return Task.FromResult(host.Store?.Pairs.Find(id) ?? throw new KeyNotFoundException(Text.Get(TextKey.PairUnknown,(TextArg.Pair,id)))); }
     private async Task<ApiResult> Mutate(Func<Task<ApiResult>> apply,CancellationToken ct) {
         await host.Gate.WaitAsync(ct);

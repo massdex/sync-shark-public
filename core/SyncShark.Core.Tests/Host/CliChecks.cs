@@ -51,11 +51,11 @@ public static class CliChecks
         Check.Require(!absent.ToString().Contains(Text.Get(TextKey.StatusUnavailable), StringComparison.Ordinal),
             "absent read rendered the generic unavailable status");
 
-        foreach (var args in new[] { new[] {"online-only", "list"}, new[] {"online-only", "list", "--pair", "p"} }) {
+        foreach (var args in new[] { new[] {"bin", "empty"}, new[] {"online-only", "list"}, new[] {"online-only", "list", "--pair", "p"} }) {
             using var list = new StringWriter();
             var code = await Client.ResolveSend(CliSyntax.Parse(args)!, (null, false), list, NeverSend, NeverStart, default);
             Check.Require(code == CliSyntax.HostAbsentExitCode && list.ToString().TrimEnd() == Text.Get(TextKey.HostNotRunning),
-                "Online-only list did not report host absence");
+                "Read-only invocation did not report host absence");
         }
         Check.Require(await Client.ResolveSend(CliSyntax.Parse(["host","stop"])!, (null,false), absent, NeverSend, NeverStart, default) == 0, "absent host stop must already be complete");
 

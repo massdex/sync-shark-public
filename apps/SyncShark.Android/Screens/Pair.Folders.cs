@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Android.App;
 using Android.OS;
 using Android.Widget;
+using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Contracts;
 using SyncShark.Host.Presentation;
@@ -29,7 +30,7 @@ internal sealed partial class Pair
         browser.Show(path,query,keep => { EndFolderPage(keep); form.RestorePosition(returnTo); }, FolderPageChanged);
         ui.InvalidateOptionsMenu();
     }
-    internal async Task<FolderStates> Preview(string id, params FolderStateChange[] changes) => ScreenHost.Value<FolderStates>(await ui.Host.Call("pair.setExclusion",new SetExclusion(id,changes,Preview:true)));
+    internal async Task<FolderStates> Preview(string id, params FolderStateChange[] changes) => ScreenHost.Value<FolderStates>(await ui.Host.Call(ScreenHost.Method(CommandKeys.PairsExclude),new SetExclusion(id,changes,Preview:true)));
     private LinearLayout pending;
     private void RenderExclusions()
     {
@@ -81,15 +82,32 @@ internal sealed partial class Pair
         var rows = folders.Staged.Select(r => { var o = options.GetValueOrDefault(r.Key); return (Path:r.Key,State:r.Value,Differs:o.Single == null ? null : FirstSyncChoice.DiffersValue(o.Winner),OneSide:o.Single); }).ToArray();
         var request=FolderChangeBatch.Batch(saved.Id,rows,null,null);
         var preview=request with {Siblings=listings.Siblings(saved,request.Rows),ExpectedRoots=saved.Roots};
-        var data = ScreenHost.Value<FolderStates>(await ui.Host.Call("pair.setExclusion",preview));
+        var planned = await ui.Host.Request(ScreenHost.Method(CommandKeys.PairsExclude),preview);
+        if (!await CheckFolderReply(planned,preview)) return false;
+        var data = ScreenHost.Value<FolderStates>(planned.Value);
         var matched = FolderChangeBatch.Match(data.Rows,preview.Rows,Device).ToArray();
         var text = matched.Select((r,i) => string.Join("\n",r.Path,FolderChangeText.StateName(r.Displayed,Device) + " → " + FolderChangeText.StateName(r.State,Device),FolderChangeText.Explanation(r.Outcome,Device,Bin),FolderChangeText.Counts(r),FolderChangeText.Nested(r), rows[i].OneSide == null ? "" : Effect(options[r.Path].Winner,rows[i].OneSide)).TrimEnd());
         if (await Confirm(ui.GetString(Resource.String.save_question),string.Join("\n\n",text),ui.GetString(Resource.String.save)) != 1) return false;
         var batch = FolderChangeBatch.Batch(saved.Id,rows,null,FolderChangeBatch.Outcomes(matched)) with {Siblings=data.Siblings,ExpectedRoots=saved.Roots};
-        var result = await ui.Host.Request("pair.setExclusion",batch);
-        if(result.Reason==ApiResult.Stale) { listings=new(); return await SaveFolders(); }
-        if (!result.IsOk()) { var reason = ScreenHost.DisplayRefusal(result) ?? ui.GetString(Resource.String.request_not_completed); throw new WarningException(FolderChangeText.LocalOnlyFailure(result,batch,reason,Device) ?? reason); }
+        var result = await ui.Host.Request(ScreenHost.Method(CommandKeys.PairsExclude),batch);
+        if (!await CheckFolderReply(result,batch)) return false;
         var stored = ScreenHost.Value<FolderStates>(result.Value); var index = FolderDraft.Index(stored.Rules.Exclusions); folders.Clear(); folders.Load(index.States,index.Below); saved = saved with { Rules = stored.Rules }; return true;
+    }
+    private async Task<bool> CheckFolderReply(ApiResult result,SetExclusion request)
+    {
+        if (result.IsOk()) return true;
+        if (result.Status == ApiResult.Stale) {
+            InvalidateFolders(); treeFocus.Clear();
+            await Open(null,saved.Id,null);
+            ui.Message(ui.GetString(Resource.String.editor_roots_reloaded));
+        } else if (result.Status == ApiResult.Refused && result.Reason == ApiResult.Stale) {
+            InvalidateFolders(); Render();
+            ui.Message(ui.GetString(Resource.String.editor_preview_changed));
+        } else {
+            var reason = ScreenHost.Failure(result);
+            throw new WarningException(FolderChangeText.LocalOnlyFailure(result,request,reason,Device) ?? reason);
+        }
+        return false;
     }
     private void StoreFolders(Bundle state)
     {

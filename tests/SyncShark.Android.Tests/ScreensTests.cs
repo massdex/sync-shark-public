@@ -78,6 +78,22 @@ internal static class ScreensTests
         }
     }
 
+    private static async Task AllPairsActivity(Instrumentation runner,Main main,TestHost fixture)
+    {
+        const string first="pair", second="second", leaf="activity-second.txt";
+        await fixture.Call(ScreenHost.Method(CommandKeys.Pause),new SetPaused(false,first));
+        await fixture.Settle();
+        await ShellNavigationTests.Rendered(runner,main,()=>main.Pairs.Count(p=>p.CurrentLog!=null)==2);
+        runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_activity);
+        ActivityRows? Rows()=>ShellNavigationTests.Tree(main.Page).OfType<ListView>().Select(list=>list.Adapter)
+            .OfType<HeaderViewListAdapter>().Select(adapter=>adapter.WrappedAdapter).OfType<ActivityRows>().FirstOrDefault();
+        ActivityRows? initial=null;
+        await ShellNavigationTests.Rendered(runner,main,()=> (initial=Rows()) is { Count: >0 });
+        // Append only after the initial snapshot was painted. A reopened view must not satisfy the test.
+        fixture.Accounts[second].User.Create(fixture.Definition(second).RemoteRoot+"/"+leaf,[1]);
+        await ShellNavigationTests.Rendered(runner,main,()=>ReferenceEquals(initial,Rows()) &&
+            Enumerable.Range(0,initial!.Count).Any(i=>initial[i].Line.Pair==second && initial[i].Line.Event.Path==leaf));
+    }
     internal static async Task Overlay(Instrumentation runner, TestHost fixture, CancellationToken ct)
     {
         using var intent = new Intent(runner.TargetContext, typeof(Main)).AddFlags(ActivityFlags.NewTask)!;
@@ -112,7 +128,7 @@ internal static class ScreensTests
             await FolderSettingsTests.Editor(runner,main,ct);
             await ShellNavigationTests.Run(runner,main);
             var cards=(Main)runner.StartActivitySync(intent)!;
-            try { await PairCardTests.Run(runner,cards,fixture); } finally { runner.RunOnMainSync(cards.Finish); }
+            try { await PairCardTests.Run(runner,cards,fixture); await AllPairsActivity(runner,cards,fixture); } finally { runner.RunOnMainSync(cards.Finish); }
         }
         finally { runner.RunOnMainSync(main.Finish); }
     }

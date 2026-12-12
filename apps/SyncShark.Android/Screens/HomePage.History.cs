@@ -48,38 +48,10 @@ internal sealed partial class HomePage
     }
     private async Task ReadCounts(PairInfo p,PairHistory read,CancellationToken token)
     {
-        var host=new ScreenHost(token);var (since,until)=ActivityFilter.Bounds(day,ActivityFilter.Days(period));var counts=new HomeChanges(since,until);
-        var preview=new List<ActivityEntry>();var capacity=PreviewCapacity;var generation=ui.Snapshot.Generation;var pair=p.Definition.Id;
-        (RunLines Query,long Cursor,Action<RunLine> Accept)? live=null;
         try {
-            var logs=await host.Rows<RunInfo>(ScreenHost.Method(nameof(RunList)),after=>new RunList(pair,after,since));
-            foreach(var log in logs.Where(l=>l.PreviousUtc==null)){
-                var q=ActivityFilter.PeriodRead(pair,log.Log,ActivityFilter.FileChanges,since,until);
-                var projection=new ActivityHistory<ActivityEntry>(log.Current);
-                void Accept(RunLine line){counts.Add(line);
-                    var entry=projection.Project(line,ActivityFilter.FileChanges,(l,r)=>new(l,r,p.Definition.Name),e=>preview.Remove(e));
-                    if(entry==null || !ActivityFilter.InPeriod(line,entry.Run,since,until))return;
-                    line.InsertInto(preview,e=>RunLine.Order(e.Line,line),()=>entry);
-                    if(preview.Count>capacity)preview.RemoveAt(capacity);
-                }
-                long end=await Accumulate(host,q,Accept,token);if(log.Current)live=(q,end,Accept);
-            }
-            token.ThrowIfCancellationRequested();read.Counts=counts;read.Preview=preview;Publish();
-            if(generation is not {} g || live is not {} follow)return;
-            var (query,cursor,accept)=follow;
-            while(true){
-                var wake=ScreenHost.Value<Wake>(await host.Call(ScreenHost.Method(SyncShark.Cli.Shared.CommandKeys.HostWatch),new Watch(g,pair,query.Log,cursor)));token.ThrowIfCancellationRequested();
-                if(!wake.Available)return;
-                if(wake.Position is {} end && end>cursor){cursor=await Accumulate(host,query with {After=cursor,End=end},accept,token);Publish();}g=wake.Generation;
-            }
+            await HomeHistoryReader.Read(p,day,period,PreviewCapacity,ui.Snapshot.Generation,(counts,preview)=>{
+                read.Counts=counts; read.Preview=preview; Publish();
+            },token);
         } catch when(!token.IsCancellationRequested){read.Failed=true;Publish();throw;}
-    }
-    private static async Task<long> Accumulate(ScreenHost host,RunLines query,Action<RunLine> accept,CancellationToken token)
-    {
-        long ordinal=query.After;
-        while(true){var page=ScreenHost.Value<LinePage>(await host.Call(ScreenHost.Method(nameof(RunLines)),query));token.ThrowIfCancellationRequested();
-            foreach(var line in page.Items)accept(new RunLine(++ordinal,query.Pair,query.Log,line.At,line.Event));
-            if(page.Next is not {} next)return page.Position;query=query with {After=next,End=page.End??query.End};
-        }
     }
 }
