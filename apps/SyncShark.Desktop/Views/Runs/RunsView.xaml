@@ -1,0 +1,22 @@
+<UserControl x:Class="Massdex.SyncShark.Desktop.Views.Runs.RunsView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:h="clr-namespace:Massdex.SyncShark.Desktop.Views.Shared" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text" PreviewKeyDown="FocusDetails">
+  <DockPanel Margin="20">
+    <StackPanel DockPanel.Dock="Top">
+      <h:PageHeader Title="{t:Text Key=ActivityTab}" SearchLabel="{t:Text Key=ActivitySearch}" FilterTemplate="{StaticResource HistoryFilter}" FilterActive="{Binding FilterActive}" StatusText="{Binding HeaderStatus}"><h:PageHeader.Actions><StackPanel Orientation="Horizontal"><Button Style="{StaticResource IconButton}" ToolTip="{t:Text Key=RunKindRepair}" Command="{Binding SyncNowCommand}" ><g:CommandGlyph IconName="sync"/></Button></StackPanel></h:PageHeader.Actions></h:PageHeader>
+      <Button Style="{StaticResource LinkButton}" HorizontalAlignment="Left" Content="{t:Text Key=CheckAgain}" AutomationProperties.Name="{t:Text Key=CheckAgain}" Command="{Binding DataContext.CheckAgainCommand,RelativeSource={RelativeSource AncestorType=Window}}" Visibility="{Binding DataContext.ActivityRetryVisible,RelativeSource={RelativeSource AncestorType=Window},Converter={StaticResource BooleanToVisibilityConverter}}"/>
+      <ContentControl Content="{Binding ReadError}" Tag="{Binding Retry}" Style="{StaticResource ReadFailureHost}"/>
+      <TextBlock Visibility="{Binding ActionMessage,Converter={StaticResource StringNotEmptyToVisibility}}" Text="{Binding ActionMessage}"/>
+    </StackPanel>
+    <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <Grid>
+        <DockPanel>
+          <ListBox Style="{StaticResource ActivityHistoryRows}" AutomationProperties.HelpText="{t:Text Key=ActivityNoMatch}" x:Name="HistoryList" Grid.IsSharedSizeScope="True" ScrollViewer.ScrollChanged="TrackViewport" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemsSource="{Binding Runs}" SelectedItem="{Binding Detail}" ItemTemplate="{StaticResource ActivityRow}" HorizontalContentAlignment="Stretch" IsSynchronizedWithCurrentItem="False">
+            <!-- Rows are in physical order, not grouped by day: each day heading sits above its first row, outside the row's selection and hover, with the 5 px group indent of a grouped list. -->
+            <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource ActivityListItem}"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><StackPanel><TextBlock x:Name="Day" IsHitTestVisible="False" Margin="0,8,0,4" FontWeight="SemiBold" Text="{Binding Heading,StringFormat=d}"/><Border x:Name="Item" Margin="5,0,0,0" Background="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/></Border></StackPanel><ControlTemplate.Triggers><DataTrigger Binding="{Binding Heading}" Value="{x:Null}"><Setter TargetName="Day" Property="Visibility" Value="Collapsed"/></DataTrigger><Trigger SourceName="Item" Property="IsMouseOver" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource HoverSurface}"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource SelectedSurface}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style></ListBox.ItemContainerStyle>
+          </ListBox>
+        </DockPanel>
+        <ContentControl Template="{StaticResource PageLoading}" AutomationProperties.Name="{t:Text Key=ActivityTab}"><ContentControl.Style><Style TargetType="ContentControl"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding Reading}" Value="True"/><Condition Binding="{Binding HasItems, ElementName=HistoryList}" Value="False"/></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible"/></MultiDataTrigger></Style.Triggers></Style></ContentControl.Style></ContentControl>
+      </Grid>
+      <ContentControl x:Name="Panel" Grid.Column="1" Style="{StaticResource DetailHost}"/>
+    </Grid>
+  </DockPanel>
+</UserControl>
