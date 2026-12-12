@@ -1,0 +1,17 @@
+namespace sharing
+
+route list_shared_links (Arg, Res, Err)
+    attrs
+        auth = "user"
+        host = "api"
+        style = "rpc"
+        scope = "sharing.read"
+        is_preview = false
+
+route create_shared_link_with_settings (Arg, Res, Err)
+    attrs
+        auth = "user"
+        host = "api"
+        style = "rpc"
+        scope = "sharing.write"
+        is_preview = false
