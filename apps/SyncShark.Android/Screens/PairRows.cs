@@ -84,7 +84,7 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
             toggle.Checked=!pair.Definition.Rules.Paused;
             toggle.Enabled=!PairDraft.IsUnsaved(pair.Definition);
             toggle.ContentDescription=string.Format(ui.GetString(Resource.String.pair_action),name.Text,ui.GetString(toggle.Checked?Resource.String.pause:Resource.String.resume));
-            local.Text=pair.Definition.LocalRoot; remote.Text=pair.Definition.RemoteRoot;
+            PathLabel.Show(local,pair.Definition.LocalRoot); PathLabel.Show(remote,pair.Definition.RemoteRoot);
             menu.ContentDescription=string.Format(ui.GetString(Resource.String.pair_action),name.Text,ui.GetString(Resource.String.row_options));
         }
     }

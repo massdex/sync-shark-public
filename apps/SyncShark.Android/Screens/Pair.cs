@@ -70,7 +70,7 @@ internal sealed partial class Pair(ScreenActivity ui)
     {
         browser?.Detach(); browser = null;
         form.Show(Fresh ? ClientText.Get(ClientKey.AddPair) : ui.GetString(Resource.String.editor_edit_pair), ShowFirstSyncChoices(saved, Moving || NeedsRoots),
-            RenderSection, () => Start(SaveAndClose));
+            RenderSection);
         ui.InvalidateOptionsMenu();
     }
     private void RenderSection()

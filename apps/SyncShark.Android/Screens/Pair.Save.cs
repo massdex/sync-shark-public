@@ -42,6 +42,7 @@ internal sealed partial class Pair
     }
     private string Roots => string.Join("\n", name, draft.LocalRoot, draft.RemoteRoot, AccountName.Label(accounts,draft.ConnectionId));
     private async Task SaveAndClose() { if (await Save() && Alive) ui.Finish(); }
+    internal void SaveFromMenu() => Start(SaveAndClose);
     internal async Task<bool> Save()
     {
         try { if(projectUnchanged) { await selection.StageUnchanged(saved,folders,List); projectUnchanged=false; } return await PairDraft.Save(Fresh, Moving, () => RootsSave(true), () => RootsSave(false), SaveFolders, SaveName, SaveIgnores); }

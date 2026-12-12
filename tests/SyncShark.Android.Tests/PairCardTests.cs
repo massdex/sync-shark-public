@@ -35,13 +35,13 @@ internal static class PairCardTests
         if (id!=null) intent.PutExtra(nameof(PairId.Id),id);
         var editor=(PairActivity)runner.StartActivitySync(intent)!;
         await ShellNavigationTests.Rendered(runner,editor,()=>editor.FindViewById(Resource.Id.editor_input)?.IsShown==true);
+        await ShellNavigationTests.Rendered(runner,editor,()=>editor.SaveItem!=null && editor.DiscardItem!=null);
         runner.RunOnMainSync(()=>{
-            var row=editor.FindViewById(Resource.Id.screen_bar)!;
-            var save=row.FindViewById<ImageButton>(Resource.Id.save_pair)!;
-            Check.Require(save.ContentDescription==editor.GetString(Resource.String.save) && save.Drawable!=null,nameof(Resource.Id.save_pair));
+            var save=editor.SaveItem;
+            Check.Require(save?.IsVisible==true && save.Icon!=null && save.TitleFormatted?.ToString()==editor.GetString(Resource.String.save),nameof(Resource.Id.save_pair));
             editor.FindViewById<EditText>(Resource.Id.editor_input)!.Text=nameof(Discard);
-            var discard=row.FindViewById<ImageButton>(Resource.Id.discard_pair)!;
-            Check.Require(discard.ContentDescription==ClientText.Get("DiscardRules") && discard.PerformClick(),nameof(Discard));
+            var discard=editor.DiscardItem;
+            Check.Require(discard!=null && discard.TitleFormatted?.ToString()==ClientText.Get("DiscardRules") && editor.OnOptionsItemSelected(discard),nameof(Discard));
         });
         runner.WaitForIdleSync();
         var pairs=await main.Host.Rows<PairInfo>("pair.list",after=>new PageFrom(after));

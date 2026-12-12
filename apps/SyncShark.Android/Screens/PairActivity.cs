@@ -14,6 +14,7 @@ public sealed class PairActivity : ScreenActivity
 {
     private Pair editor;
     private Bundle pending;
+    private IMenuItem saveItem, discardItem;
     internal static void Open(Context context, string id = null, string appeared = null)
     {
         using var intent = new Intent(context, typeof(PairActivity));
@@ -69,13 +70,24 @@ public sealed class PairActivity : ScreenActivity
     });
     public override bool OnOptionsItemSelected(IMenuItem item)
     {
+        if (item.ItemId == Resource.Id.save_pair) { editor?.SaveFromMenu(); return true; }
+        if (item.ItemId == Resource.Id.discard_pair) { Finish(); return true; }
         if (item.ItemId == global::Android.Resource.Id.Home) { editor.Leave(); return true; }
         if (item.ItemId == 1) { editor.Remove(); return true; }
         return base.OnOptionsItemSelected(item);
     }
     public override bool OnCreateOptionsMenu(IMenu menu)
     {
-        if (editor?.CanRemove == true) menu.Add(0, 1, 0, ClientText.Get("Remove"));
+        saveItem = menu.Add(0, Resource.Id.save_pair, 0, Resource.String.save);
+        saveItem.SetShowAsAction(ShowAsAction.Always);
+        saveItem.SetIcon(ActivityIcon.Draw(this, null, default, GlyphPaths.Save, Resource.Dimension.shell_icon_size));
+        discardItem = menu.Add(0, Resource.Id.discard_pair, 1, ClientText.Get("DiscardRules"));
+        discardItem.SetShowAsAction(ShowAsAction.IfRoom);
+        discardItem.SetIcon(ActivityIcon.Draw(this, null, default, GlyphPaths.Discard, Resource.Dimension.shell_icon_size));
+        if (editor?.CanRemove == true) menu.Add(0, 1, 2, ClientText.Get("Remove"));
         return base.OnCreateOptionsMenu(menu) || menu.Size() != 0;
     }
+    internal IMenuItem SaveItem => saveItem;
+    internal IMenuItem DiscardItem => discardItem;
+    internal void ShowEditorActions(bool show) { saveItem?.SetVisible(show); discardItem?.SetVisible(show); }
 }

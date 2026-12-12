@@ -82,7 +82,7 @@ internal sealed partial class Pair
             var model=pair.FolderModel(side,path,child,()=>{var y=pair.form.Scroll.ScrollY;pair.Render();pair.form.RestorePosition(y);});
             if(rootRow)model=model with {Detail=Pair.Endpoint(pair.draft,side) is {Length:>0} chosen ? chosen : Ui.GetString(Resource.String.editor_no_folder_selected)};
             FolderRow.Bind(row,child.Name,model,leading??Ui.GetDrawable(child.IsFolder?Resource.Drawable.ic_pairs:Resource.Drawable.ic_file));
-            if(rootRow)row.FindViewById<TextView>(Resource.Id.row_detail).Ellipsize=global::Android.Text.TextUtils.TruncateAt.Middle;
+            if(rootRow)PathLabel.Show(row.FindViewById<TextView>(Resource.Id.row_detail),model.Detail);
             parent.AddView(row);if(path==Selected){row.Activated=true;selectedRow=row;}
             if(pair.SavedPath(side,path) is {Length:>0} rel)row.LongClick+=(_,e)=>{e.Handled=true;HistoryMenu.Show(row,()=>((PairActivity)Ui).History(pair.saved.Id,rel,child.IsFolder));};
             if(!child.IsFolder || matches!=null)return;

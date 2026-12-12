@@ -15,12 +15,11 @@ internal sealed class PairEditorView(ScreenActivity ui)
     internal int Section { get; set; }
 
     internal void CloseHeader() {
-        var bar=ui.FindViewById<ViewGroup>(Resource.Id.screen_bar);
-        if(bar.FindViewById(Resource.Id.editor_actions) is {} actions) bar.RemoveView(actions);
+        (ui as PairActivity)?.ShowEditorActions(false);
         ui.SupportActionBar.SetHomeAsUpIndicator(0);
         ui.SupportActionBar.SetHomeActionContentDescription(0);
     }
-    internal void Show(string title, bool settings, Action render, Action save)
+    internal void Show(string title, bool settings, Action render)
     {
         ui.StartPage(title,false);
         var root = ui.LayoutInflater.Inflate(Resource.Layout.editor_surface,ui.Page,false);
@@ -34,19 +33,11 @@ internal sealed class PairEditorView(ScreenActivity ui)
         var selected = tabs.GetTabAt(Section) ?? tabs.GetTabAt(0);
         Section=selected.Position; selected.Select();
         ConnectPager(root,tabs,render);
-        if(ui is PairActivity) {
+        if(ui is PairActivity editor) {
             CloseHeader();
             ui.SupportActionBar.SetHomeAsUpIndicator(Resource.Drawable.ic_folder_close);
             ui.SupportActionBar.SetHomeActionContentDescription(Resource.String.close);
-            var bar=ui.FindViewById<ViewGroup>(Resource.Id.screen_bar);
-            var actions=ui.LayoutInflater.Inflate(Resource.Layout.editor_save,bar,false); bar.AddView(actions);
-            var saveButton=actions.FindViewById<ImageButton>(Resource.Id.save_pair);
-            saveButton.SetImageDrawable(ActivityIcon.Draw(ui,null,default,GlyphPaths.Save,Resource.Dimension.shell_icon_size));
-            saveButton.Click+=(_,_)=>save();
-            var discard=actions.FindViewById<ImageButton>(Resource.Id.discard_pair);
-            discard.SetImageDrawable(ActivityIcon.Draw(ui,null,default,GlyphPaths.Discard,Resource.Dimension.shell_icon_size));
-            discard.ContentDescription=discard.TooltipText=ClientText.Get("DiscardRules");
-            discard.Click+=(_,_)=>ui.Finish();
+            editor.ShowEditorActions(true);
         }
         render();
     }

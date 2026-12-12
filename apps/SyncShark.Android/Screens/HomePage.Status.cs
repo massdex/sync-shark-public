@@ -22,7 +22,9 @@ internal sealed partial class HomePage
         status.LayoutParameters=new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WrapContent,1);
         line.AddView(mark,new LinearLayout.LayoutParams(size,size));
         var column=Column(body);facts=new(column,x=>x.Key,_=>ui.LayoutInflater.Inflate(Resource.Layout.home_fact,column,false),(v,x)=>{
-            v.FindViewById<TextView>(Resource.Id.home_fact_label).Text=x.Key;v.FindViewById<TextView>(Resource.Id.home_fact_value).Text=x.Value;
+            v.FindViewById<TextView>(Resource.Id.home_fact_label).Text=x.Key;
+            var value=v.FindViewById<TextView>(Resource.Id.home_fact_value);
+            if(x.Key==ui.GetString(Resource.String.editor_phone_folder)) PathLabel.Show(value,x.Value); else value.Text=x.Value;
         });
         actions=new LinearLayout(ui);body.AddView(actions);
         PairAction(Resource.Drawable.ic_sync,Resource.String.sync_now,true);pause=PairAction(Resource.Drawable.ic_pause,Resource.String.home_pause,false);
