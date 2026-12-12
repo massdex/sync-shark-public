@@ -23,7 +23,7 @@ internal static class ExportScreenTests
         try {
             runner.RunOnMainSync(()=>{
                 main.Navigation.SelectedItemId=Resource.Id.tab_settings;
-                var row=ShellNavigationTests.Tree(main.Page).First(v=>v.Clickable && v.FindViewById<TextView>(Resource.Id.row_title)?.Text==main.GetString(Resource.String.export_diagnostics));
+                var row=UiWait.Tree(main.Page).First(v=>v.Clickable && v.FindViewById<TextView>(Resource.Id.row_title)?.Text==main.GetString(Resource.String.export_diagnostics));
                 Check.Require(row.PerformClick(),nameof(Resource.String.export_diagnostics));
             });
             // Nonblocking open succeeds only once the exporter opens this FIFO for reading.
@@ -40,7 +40,7 @@ internal static class ExportScreenTests
             runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_pairs);
             // Wake an already pending read, but withhold EOF. An entry-only guard cannot finish.
             try { Os.Write(writer,[1],0,1); } catch(ErrnoException e) when(e.Errno==OsConstants.Epipe) { }
-            await ShellNavigationTests.Rendered(runner,main,()=>!File.Exists(zip.FullName),nameof(Cancel));
+            await UiWait.Rendered(runner,main,()=>!File.Exists(zip.FullName),nameof(Cancel));
             Check.Require(chooser.Hits==0 && !File.Exists(Path.Combine(cache,Path.ChangeExtension(zip.Name,".db"))) &&
                 saved.SetEquals(exports.GetFiles().Select(f=>f.Name)),nameof(Cancel));
         } finally {

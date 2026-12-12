@@ -12,7 +12,7 @@ using SyncShark.Host.Presentation;
 namespace SyncShark.Android.Screens;
 
 /// <summary>Exposes the in-process reply, streamed outputs and cancellation to native screens.</summary>
-internal sealed class ScreenHost(CancellationToken token)
+internal sealed class ScreenHost(CancellationToken token, Func<string, object, CancellationToken, Func<JsonElement, Task>, Task<ApiResult>> reply = null)
 {
     private static readonly Dictionary<string, string> Methods;
 
@@ -26,6 +26,7 @@ internal sealed class ScreenHost(CancellationToken token)
 
     internal async Task<ApiResult> Request<T>(string method, T input, Func<JsonElement, Task> progress = null)
     {
+        if (reply != null) return await reply(method, input, token, progress);
         var api = await SyncService.Api.WaitAsync(token) ?? throw new WarningException(global::Android.App.Application.Context.GetString(Resource.String.host_unavailable));
         return await api.Call(method, input, token, progress);
     }

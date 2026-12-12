@@ -89,7 +89,7 @@ internal static class ScreensTests
         const string leaf="blocked";
         await main.Host.Call(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored(notices.Id,leaf,true));
         Task refresh=Task.CompletedTask; runner.RunOnMainSync(()=>refresh=notices.Load()); await refresh;
-        IEnumerable<View> Visible()=>WindowInspector.GlobalWindowViews.SelectMany(ShellNavigationTests.Tree).Where(v=>v.IsShown);
+        IEnumerable<View> Visible()=>WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).Where(v=>v.IsShown);
         void Click(string text)=>Check.Require(Visible().OfType<TextView>().Last(v=>v.Text==text).PerformClick(),text);
         runner.RunOnMainSync(()=>notices.overlay.FindViewById(Resource.Id.notice_filter)!.PerformClick()); runner.WaitForIdleSync();
         runner.RunOnMainSync(()=>{
@@ -97,14 +97,14 @@ internal static class ScreensTests
             var ignored=Visible().OfType<CompoundButton>().Last(v=>v.Text==Notices.T(ClientKey.IgnoredRows)); ignored.PerformClick();
             Check.Require(ignored.Checked,nameof(ClientKey.IgnoredRows)); Click(main.GetString(Resource.String.apply_filters));
         });
-        await ShellNavigationTests.Rendered(runner,main,()=>notices.RowsReady && notices.hidden && Visible().OfType<TextView>().Any(v=>v.Text==leaf));
+        await UiWait.Rendered(runner,main,()=>notices.RowsReady && notices.hidden && Visible().OfType<TextView>().Any(v=>v.Text==leaf));
         runner.RunOnMainSync(()=>notices.overlay.FindViewById<LinearLayout>(Resource.Id.notice_items)!.GetChildAt(0)!.FindViewById<ViewGroup>(Resource.Id.row_trailing)!.GetChildAt(0)!.PerformClick());
         runner.WaitForIdleSync(); runner.RunOnMainSync(()=>{
             var text=Visible().OfType<TextView>().Last(v=>v.Text==Notices.T(ClientKey.NoticeUnhide));
-            var list=Visible().OfType<ListView>().Last(l=>ShellNavigationTests.Tree(l).Contains(text)); int position=list.GetPositionForView(text);
+            var list=Visible().OfType<ListView>().Last(l=>UiWait.Tree(l).Contains(text)); int position=list.GetPositionForView(text);
             Check.Require(list.PerformItemClick(list.GetChildAt(position-list.FirstVisiblePosition),position,list.GetItemIdAtPosition(position)),nameof(ClientKey.NoticeUnhide));
         });
-        await ShellNavigationTests.Rendered(runner,main,()=>notices.RowsReady && notices.overlay.FindViewById<LinearLayout>(Resource.Id.notice_items)!.ChildCount==0);
+        await UiWait.Rendered(runner,main,()=>notices.RowsReady && notices.overlay.FindViewById<LinearLayout>(Resource.Id.notice_items)!.ChildCount==0);
         var restored=ScreenHost.Value<Page<ItemInfo>>(await main.Host.Call(ScreenHost.Method(nameof(ItemList)),new NoticeFilter().Page(notices.Id,false,null,null)));
         Check.Require(restored.Items.Single().Path==leaf,nameof(RestoreIgnored));
     }
@@ -143,15 +143,15 @@ internal static class ScreensTests
         const string first="pair", second="second", leaf="activity-second.txt";
         await fixture.Call(ScreenHost.Method(CommandKeys.Pause),new SetPaused(false,first));
         await fixture.Settle();
-        await ShellNavigationTests.Rendered(runner,main,()=>main.Pairs.Count(p=>p.CurrentLog!=null)==2);
+        await UiWait.Rendered(runner,main,()=>main.Pairs.Count(p=>p.CurrentLog!=null)==2);
         runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_activity);
-        ActivityRows? Rows()=>ShellNavigationTests.Tree(main.Page).OfType<ListView>().Select(list=>list.Adapter)
+        ActivityRows? Rows()=>UiWait.Tree(main.Page).OfType<ListView>().Select(list=>list.Adapter)
             .OfType<HeaderViewListAdapter>().Select(adapter=>adapter.WrappedAdapter).OfType<ActivityRows>().FirstOrDefault();
         ActivityRows? initial=null;
-        await ShellNavigationTests.Rendered(runner,main,()=> (initial=Rows()) is { Count: >0 });
+        await UiWait.Rendered(runner,main,()=> (initial=Rows()) is { Count: >0 });
         // Append only after the initial snapshot was painted. A reopened view must not satisfy the test.
         fixture.Accounts[second].User.Create(fixture.Definition(second).RemoteRoot+"/"+leaf,[1]);
-        await ShellNavigationTests.Rendered(runner,main,()=>ReferenceEquals(initial,Rows()) &&
+        await UiWait.Rendered(runner,main,()=>ReferenceEquals(initial,Rows()) &&
             Enumerable.Range(0,initial!.Count).Any(i=>initial[i].Line.Pair==second && initial[i].Line.Event.Path==leaf));
     }
     internal static async Task Overlay(Instrumentation runner, TestHost fixture)

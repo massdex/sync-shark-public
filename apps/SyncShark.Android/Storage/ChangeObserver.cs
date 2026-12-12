@@ -15,7 +15,7 @@ namespace SyncShark.Android.Storage;
 /// <summary>Observes primary-storage pairs independently using the kernel facility behind Android FileObserver.</summary>
 public sealed class ChangeObserver(IObservedStore store, EngineSettings settings, LocalWrites writes) : ILocalObserver, ITracedObserver
 {
-    private readonly Dictionary<string, Member> pairs = [];
+    private readonly Dictionary<string, PairObservation> pairs = [];
     private readonly ulong generation = BitConverter.ToUInt64(Guid.NewGuid().ToByteArray());
     private ulong position;
     // Head also serves idle/caught-up probes; retain no per-probe history.
@@ -24,27 +24,6 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
     private readonly CancellationTokenSource lifetime = new();
     private bool closed;
 
-    private sealed class Member(PairDef pair, int bufferSize)
-    {
-        internal readonly PairDef Pair = pair;
-        internal readonly InotifyQueue Queue = new(pair.LocalRoot, bufferSize);
-        // Only paths touched since the last successful attach. When the store batch bound is reached,
-        // observation is explicitly lost instead of discarding a path or allocating an unbounded queue.
-        internal readonly Dictionary<string, (ulong First, bool Arrival)> Pending = new(StringComparer.Ordinal);
-        internal ulong? Recording, LastApplied;
-        internal bool Walking;
-        internal bool CanRecord => !Walking && !Queue.AwaitingDestination;
-        internal readonly SemaphoreSlim Writer = new(1);
-        internal readonly CancellationTokenSource Stop = new();
-        internal TaskCompletionSource Progress = NewSignal();
-        internal Action? Repair, Changed;
-        internal Func<PathScope>? Scope;
-        internal ObservationTrace? Trace;
-        internal bool Lost;
-        internal Task? Pump;
-    }
-
-    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     public bool WalksEveryStart => true;
 
     public JournalPosition Head()
@@ -90,7 +69,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         catch { lock (pairs) Lose(m); throw; }
     }
 
-    private void BeginWalk(Member m)
+    private void BeginWalk(PairObservation m)
     {
         var start = boundary.Value ?? position;
         if (m.LastApplied > start || m.Recording != null) Lose(m);
@@ -120,13 +99,13 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
     /// <summary>Gives the pair's member the current run's trace sink; observation continues when the allowance is spent.</summary>
     public void SetTrace(PairDef pair, ObservationTrace trace) { lock (pairs) MemberFor(pair).Trace = trace; }
 
-    private Member MemberFor(PairDef pair)
+    private PairObservation MemberFor(PairDef pair)
     {
         lock (pairs)
         {
             ObjectDisposedException.ThrowIf(closed, this);
             if (pairs.TryGetValue(pair.Id, out var existing)) return existing;
-            var m = new Member(pair, settings.JournalPageBufferBytes);
+            var m = new PairObservation(pair, settings.JournalPageBufferBytes);
             if (pairs.Count == 0) writes.BeforeDirectoryMove += WatchDestination;
             pairs.Add(pair.Id, m);
             return m;
@@ -145,7 +124,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         }
     }
 
-    private void Watch(Member m, string folder)
+    private void Watch(PairObservation m, string folder)
     {
         lock (pairs)
         {
@@ -155,25 +134,19 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         }
     }
 
-    private static void Pulse(Member m)
-    {
-        m.Progress.TrySetResult();
-        m.Progress = NewSignal();
-    }
-
     internal event Action<string, string, bool>? ObservationLost;
 
-    private void Lose(Member m, [System.Runtime.CompilerServices.CallerMemberName] string reason = "", Exception? failure = null)
+    private void Lose(PairObservation m, [System.Runtime.CompilerServices.CallerMemberName] string reason = "", Exception? failure = null)
     {
         if (m.Lost) return;
         m.Lost = true;
         m.Trace?.Line(nameof(ObservationLost), "", "watcher", failure?.GetType().Name ?? reason);
         ObservationLost?.Invoke(m.Pair.Id, failure?.Message ?? reason, m.Queue.AwaitingDestination);
-        Pulse(m);
+        m.Pulse();
         m.Repair?.Invoke();
     }
 
-    private void Drain(Member m)
+    private void Drain(PairObservation m)
     {
         while (!m.Lost)
         {
@@ -188,7 +161,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
                 ++position;
                 m.Pending[path] = m.Pending.TryGetValue(path, out var prior)
                     ? (prior.First, prior.Arrival || arrival) : (position, arrival);
-                if (m.Pending.Count >= settings.StoreBatchRows) { Lose(m, nameof(Member.Pending)); return; }
+                if (m.Pending.Count >= settings.StoreBatchRows) { Lose(m, nameof(PairObservation.Pending)); return; }
             }
         }
     }
@@ -216,7 +189,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         finally { m.Writer.Release(); }
     }
 
-    private async Task Record(Member m, CancellationToken ct, JournalPosition? start = null)
+    private async Task Record(PairObservation m, CancellationToken ct, JournalPosition? start = null)
     {
         (string Path, bool Arrival)[] paths; JournalPosition end;
         lock (pairs)
@@ -235,12 +208,12 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         {
             m.Recording = null;
             if (paths.Length != 0) m.LastApplied = end.NextUsn;
-            Pulse(m);
+            m.Pulse();
         }
         m.Changed!();
     }
 
-    private Task PollThread(Member m)
+    private Task PollThread(PairObservation m)
     {
         try
         {
@@ -259,7 +232,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         }
     }
 
-    private async Task Pump(Member m, Looper looper)
+    private async Task Pump(PairObservation m, Looper looper)
     {
         var ct = m.Stop.Token;
         try
@@ -294,12 +267,12 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
             if (pairs.Count == 0) writes.BeforeDirectoryMove -= WatchDestination;
             m.Lost = true;
             m.Stop.Cancel();
-            Pulse(m);
+            m.Pulse();
             _ = CloseAsync(m);
         }
     }
 
-    private static async Task CloseAsync(Member m)
+    private static async Task CloseAsync(PairObservation m)
     {
         try { if (m.Pump != null) await m.Pump.ConfigureAwait(false); }
         finally { m.Queue.Dispose(); m.Stop.Dispose(); }

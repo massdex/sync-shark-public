@@ -40,10 +40,12 @@ internal sealed class HistoryFeed(ScreenHost host,RunLines query,bool current,Ac
     internal async Task Follow(long generation,Action publish)
     {
         following=true;
+        bool available=true;
         while(!token.IsCancellationRequested) {
-            var wake=ScreenHost.Value<Wake>(await host.Call(ScreenHost.Method(CommandKeys.HostWatch),new Watch(generation,query.Pair,query.Log,query.After)));
-            token.ThrowIfCancellationRequested(); generation=wake.Generation;
-            if(!wake.Available || wake.Position is not {} end || end<query.After){Failed=true;publish();return;}
+            var wake=ScreenHost.Value<Wake>(await host.Call(ScreenHost.Method(CommandKeys.HostWatch),new Watch(generation,query.Pair,query.Log,available?query.After:null)));
+            token.ThrowIfCancellationRequested(); generation=wake.Generation; available=wake.Available;
+            if(!available) continue; // a pause, save or restart can leave this log without a writer; keep watching with no position and resume from the read cursor when the writer returns
+            if(wake.Position is not {} end || end<query.After){Failed=true;publish();return;}
             if(end>query.After){query=query with {End=end}; await Drain(); publish(); if(Failed) return;}
             // A closed log has no later appends: its final position was read above.
             if(wake.Closed) return;

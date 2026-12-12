@@ -77,6 +77,8 @@ public sealed class ConvergenceTests : Instrumentation
         foreach (var boundary in new[] { "walk", "download", "download-visible", "recycle", "record" })
             await Run("kill " + boundary, () => CrashProbe.Restart(TargetContext!, boundary));
         await Run(nameof(ScreensTests.Backend), () => ScreensTests.Backend(TargetContext!));
+        foreach (var outage in Enum.GetValues<HistoryFeedTests.Outage>())
+            await Run("history follow: " + outage, () => HistoryFeedTests.Run(outage));
         await Run(nameof(ServiceTests.Network), () => { ServiceTests.Network(TargetContext!); return Task.CompletedTask; });
         await Run(nameof(SignInTests.AttemptCorrelation), () => SignInTests.AttemptCorrelation(TargetContext!));
         await Run(nameof(SignInTests), () => SignInTests.Run(this));

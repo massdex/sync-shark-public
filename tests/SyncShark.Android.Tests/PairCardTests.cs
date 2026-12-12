@@ -18,13 +18,13 @@ internal static class PairCardTests
         await Discard(runner,main,first); await Discard(runner,main,null);
         await fixture.Add(other,"/Second");
         runner.RunOnMainSync(()=>{main.Navigation.SelectedItemId=Resource.Id.tab_pairs;main.Snapshot.Refresh();});
-        await ShellNavigationTests.Rendered(runner,main,()=>main.Pairs.Count==2);
-        CompoundButton? Toggle(string name)=>ShellNavigationTests.Tree(main.Page).OfType<CompoundButton>().FirstOrDefault(v=>v.IsShown &&
+        await UiWait.Rendered(runner,main,()=>main.Pairs.Count==2);
+        CompoundButton? Toggle(string name)=>UiWait.Tree(main.Page).OfType<CompoundButton>().FirstOrDefault(v=>v.IsShown &&
             v.Id==Resource.Id.pair_switch && ((ViewGroup)v.Parent!).FindViewById<TextView>(Resource.Id.pair_name_text)?.Text==name);
         foreach(bool enabled in new[]{false,true}) {
-            await ShellNavigationTests.Rendered(runner,main,()=>Toggle(other)?.Checked==!enabled);
+            await UiWait.Rendered(runner,main,()=>Toggle(other)?.Checked==!enabled);
             runner.RunOnMainSync(()=>Check.Require(Toggle(other)!.PerformClick(),other));
-            await ShellNavigationTests.Rendered(runner,main,()=>Toggle(other)?.Checked==enabled);
+            await UiWait.Rendered(runner,main,()=>Toggle(other)?.Checked==enabled);
             Check.Require(fixture.Definition(first).Rules.Paused && fixture.Definition(other).Rules is {} rules && rules.Paused!=enabled && rules.ResumeAt==null,"Only the targeted saved pair changes");
         }
         await Refused(runner,main,fixture,other);
@@ -35,10 +35,10 @@ internal static class PairCardTests
         using var intent=new Intent(runner.TargetContext,typeof(PairActivity)).AddFlags(ActivityFlags.NewTask)!;
         if (id!=null) intent.PutExtra(nameof(PairId.Id),id);
         var editor=(PairActivity)runner.StartActivitySync(intent)!;
-        await ShellNavigationTests.Rendered(runner,editor,()=>editor.FindViewById(Resource.Id.editor_input)?.IsShown==true);
+        await UiWait.Rendered(runner,editor,()=>editor.FindViewById(Resource.Id.editor_input)?.IsShown==true);
         IMenu Menu()=>editor.FindViewById<Google.Android.Material.AppBar.MaterialToolbar>(Resource.Id.screen_bar)!.Menu;
         bool ActionsVisible()=>Menu().FindItem(Resource.Id.save_pair)?.IsVisible==true && Menu().FindItem(Resource.Id.discard_pair)?.IsVisible==true;
-        await ShellNavigationTests.Rendered(runner,editor,ActionsVisible);
+        await UiWait.Rendered(runner,editor,ActionsVisible);
         runner.RunOnMainSync(()=>FolderSettingsTests.Expand(editor,id==null ? Resource.String.expand_phone : Resource.String.expand_dropbox));
         runner.RunOnMainSync(()=>{
             var cancel=WindowInspector.GlobalWindowViews.Select(v=>v.FindViewById(Resource.Id.folder_cancel)).Single(v=>v?.IsShown==true)!;
@@ -48,7 +48,7 @@ internal static class PairCardTests
                 "Rebuilt folder browser menu exposed pair actions");
             Check.Require(cancel.PerformClick(),nameof(Resource.Id.folder_cancel));
         });
-        await ShellNavigationTests.Rendered(runner,editor,ActionsVisible);
+        await UiWait.Rendered(runner,editor,ActionsVisible);
         runner.RunOnMainSync(()=>{
             var save=Menu().FindItem(Resource.Id.save_pair);
             Check.Require(save?.IsVisible==true && save.Icon!=null && save.TitleFormatted?.ToString()==editor.GetString(Resource.String.save),nameof(Resource.Id.save_pair));
@@ -71,7 +71,7 @@ internal static class PairCardTests
             rows.Update([live with {Definition=live.Definition with {Id=nameof(Refused)}}]);rows.GetView(0,row,parent);
             main.Message(""); Check.Require(toggle.PerformClick() && toggle.Checked,"Unconfirmed pause shown as applied");
         });
-        await ShellNavigationTests.Rendered(runner,main,()=>main.FindViewById(Resource.Id.screen_message)?.IsShown==true);
+        await UiWait.Rendered(runner,main,()=>main.FindViewById(Resource.Id.screen_message)?.IsShown==true);
         Check.Require(!fixture.Definition(other).Rules.Paused && fixture.Definition("pair").Rules.Paused,"A refused request changed another pair");
     }
     private static void ActivityType(Main main)

@@ -10,6 +10,34 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## [Unreleased]
+
+### Added
+
+- Android pair editor: create and name a folder in place on either side, with the result shown on the row.
+
+### Changed
+
+- Android pair editor: the Folders tab shows both sides as inline trees. Each tree's root names the chosen parent folder, and the separate Phone folder and Dropbox folder rows are gone.
+- Android long paths shorten in the middle so both ends stay visible. The pair editor keeps its title visible and shows Save and Discard Changes in the toolbar, with Discard Changes appearing when there is room.
+- Android page, card, section and dialog titles use Title Case.
+- Android screens call the local side the phone and its recovery folder the app-private bin.
+- The Android message shown when the sync host is unavailable is shorter.
+
+### Fixed
+
+- Android's Empty bin action previews the clear, asks for confirmation, reports when the clear cannot be confirmed, and refreshes the size afterward.
+- Android sync plans only from a completed Dropbox change feed, so a rename split across two pages is no longer mistaken for a deletion.
+- Android checks the previous name when a known file arrives under a new name, even if the removal notification was missed.
+- Android Activity follows every active pair's log while the page is open, so a change on another pair appears without reopening it.
+- Android Activity keeps waiting if a log it is already following becomes unavailable, instead of immediately reporting that history could not be read.
+- Android Health keeps its rows in place while refreshing.
+- Android test builds write the diagnostics archive to the app's cache folder and remove it if you leave before the share sheet opens.
+- Android keeps a failed setup save on screen instead of opening the next screen.
+- Android reports service and settings failures and refreshes a pause switch that failed to change.
+- Android folder browser stays open and shows why a folder chosen with the system picker cannot be used.
+- Android test runs wait for visible app state instead of fixed delays, and reuse shared test setup, so the checks are less likely to fail spuriously.
+
 ## 0.4.77
 
 ### Added

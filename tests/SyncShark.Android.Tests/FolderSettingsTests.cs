@@ -171,7 +171,7 @@ internal static class FolderSettingsTests
     internal static void Expand(ScreenActivity main,int expand)
     {
         var fields=main.FindViewById<LinearLayout>(Resource.Id.editor_fields)!;
-        var views=ShellNavigationTests.Tree(fields);
+        var views=UiWait.Tree(fields);
         var button=views.Single(v=>v.ContentDescription==main.GetString(expand));
         Check.Require(button.PerformClick(),"Explorer expand action missing");
     }
@@ -182,7 +182,7 @@ internal static class FolderSettingsTests
         Check.Require((tab!=null)==visible,"Wrong first-sync tab visibility");
         if(tab==null)return;
         tab.Select();
-        Check.Require(ShellNavigationTests.Tree(ui.Page).OfType<TextView>().Any(v=>v.IsShown && v.Text==ui.GetString(Resource.String.editor_first_sync)),"First-sync fields not rendered");
+        Check.Require(UiWait.Tree(ui.Page).OfType<TextView>().Any(v=>v.IsShown && v.Text==ui.GetString(Resource.String.editor_first_sync)),"First-sync fields not rendered");
         tabs.GetTabAt(0)!.Select();
     }
 
@@ -197,10 +197,10 @@ internal static class FolderSettingsTests
         bool left=false;
         runner.RunOnMainSync(()=>{ editor.Leave(()=>left=true); ScreensTests.ClickDialog(global::Android.Resource.Id.Button1); });
         TextView? Summary()=>WindowInspector.GlobalWindowViews.Select(v=>v.FindViewById<TextView>(global::Android.Resource.Id.Message)).LastOrDefault(t=>t?.IsShown==true && t.Text!=ClientText.Get("SaveRulesPrompt"));
-        await ShellNavigationTests.Rendered(runner,main,()=>Summary()!=null);
+        await UiWait.Rendered(runner,main,()=>Summary()!=null);
         string message=null!;
         runner.RunOnMainSync(()=>{ message=Summary()!.Text!; ScreensTests.ClickDialog(global::Android.Resource.Id.Button2); });
-        await ShellNavigationTests.Rendered(runner,main,()=>!main.Window!.Attributes!.Flags.HasFlag(WindowManagerFlags.NotTouchable));
+        await UiWait.Rendered(runner,main,()=>!main.Window!.Attributes!.Flags.HasFlag(WindowManagerFlags.NotTouchable));
         Check.Require(!left,"Cancelled Save left the editor");return message;
     }
 

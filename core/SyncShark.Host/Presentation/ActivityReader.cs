@@ -171,10 +171,12 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
     }
     /// <summary>Follow one selected log from its consumed cursor independently of historical paging.</summary>
     public async Task Follow(string pair,string log,long generation,Func<Watch,CancellationToken,Task<Wake>> watch,Action changed,CancellationToken ct){
-        var s=sources[(pair,log)];
+        var s=sources[(pair,log)];bool available=true;
         while(!ct.IsCancellationRequested){
-            var wake=await watch(new(generation,pair,log,s.Forward),ct);ct.ThrowIfCancellationRequested();
-            if(!wake.Available || wake.Position is not {} end){s.Error=wake.Fault??ApiResult.Faults.Unavailable;changed();return;}
+            var wake=await watch(new(generation,pair,log,available?s.Forward:null),ct);ct.ThrowIfCancellationRequested();
+            generation=wake.Generation;available=wake.Available;
+            if(!available)continue; // a pause, save or restart can leave this log without a writer; keep watching with no position and resume from the read cursor when the writer returns
+            if(wake.Position is not {} end){s.Error=wake.Fault??ApiResult.Faults.Unavailable;changed();return;}
             while(s.Forward<end){
                 var reply=await read(new(pair,log,s.Forward,true,end,Scope:query.Path),ct);ct.ThrowIfCancellationRequested();var page=ApiExchange.Optional<LinePage>(reply);
                 if(page!=null && page.Position>s.Forward){Append(pair,log,page.Items.Select(i=>new RunLine(i.RecordEnd!.Value,pair,log,i.At,i.Event){RecordEnd=i.RecordEnd,RecordStart=i.RecordStart}).ToArray(),page.Position);changed();}
@@ -182,7 +184,7 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
                 if(!reply.IsOk()){s.Error=reply.Status;changed();return;}
             }
             if(rows.Count<capacity && OlderAvailable && !Searching){await Page(false,ct);changed();}
-            if(wake.Closed || s.Closed){Close(pair,log);changed();return;}generation=wake.Generation;
+            if(wake.Closed || s.Closed){Close(pair,log);changed();return;}
         }
     }
     private static IOrderedEnumerable<HistoryRow> Heads(IEnumerable<HistoryRow> heads)=>heads.OrderByDescending(r=>r.Line.At).ThenBy(r=>r.Line.Pair,StringComparer.Ordinal).ThenBy(r=>r.Line.Log,StringComparer.Ordinal);

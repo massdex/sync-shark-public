@@ -3381,51 +3381,6 @@
     },
     {
       "key": [
-        "core/SyncShark.Host/Presentation/ActivityReader.cs",
-        "magic-tunables",
-        "ActivityReader",
-        "AfterAnchor(int)"
-      ],
-      "hash": "4d0fbf22663e~567cb915a1e2~a6cf92ea3e94~3cc289886e0a~7d78b299ca4b~7968",
-      "size": 1,
-      "members": [],
-      "verdict": "FALSE-POSITIVE",
-      "occurrence": 0,
-      "use": "a3590a98ce15~1d5139b42621~1f6a25bf6db3~5e0d8b3bc4a0~910b8dfe687a~b31a",
-      "reason": "index+1 is the count of rows up to and including the anchor row; list arithmetic, not a tunable."
-    },
-    {
-      "key": [
-        "core/SyncShark.Host/Presentation/ActivityReader.cs",
-        "magic-tunables",
-        "ActivityReader",
-        "AfterAnchor(int)"
-      ],
-      "hash": "54f2ff921c73~d66a41e15583~b19c805756c0~3619d322cb8d~35db041ee6b9~61fe",
-      "size": 1,
-      "members": [],
-      "verdict": "FALSE-POSITIVE",
-      "occurrence": 0,
-      "use": "a3590a98ce15~1d5139b42621~1f6a25bf6db3~5e0d8b3bc4a0~910b8dfe687a~b31a",
-      "reason": "index+1 skips the anchor row and those above it; list arithmetic, not a tunable."
-    },
-    {
-      "key": [
-        "core/SyncShark.Host/Presentation/ActivityReader.cs",
-        "magic-tunables",
-        "ActivityReader",
-        "AfterAnchor(int)"
-      ],
-      "hash": "54f2ff921c73~d66a41e15583~b19c805756c0~3619d322cb8d~35db041ee6b9~61fe",
-      "size": 1,
-      "members": [],
-      "verdict": "FALSE-POSITIVE",
-      "occurrence": 1,
-      "use": "a3590a98ce15~1d5139b42621~1f6a25bf6db3~5e0d8b3bc4a0~910b8dfe687a~b31a",
-      "reason": "index+1 skips the anchor row and those above it; list arithmetic, not a tunable."
-    },
-    {
-      "key": [
         "apps/SyncShark.Desktop/ViewModels/Runs/RunsViewModel.cs",
         "user-strings",
         "RunsViewModel",
