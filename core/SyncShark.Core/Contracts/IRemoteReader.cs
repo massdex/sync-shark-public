@@ -1,0 +1,30 @@
+namespace SyncShark.Core.Contracts;
+
+/// <summary>Reads remote observations, retained deletion history and revision content for a pair.</summary>
+public interface IRemoteReader
+{
+    /// <summary>The identifier of the remote provider.</summary>
+    string Provider { get; }
+    /// <summary>The sampled remote clock offset and its uncertainty, or null before a sample is available.</summary>
+    (TimeSpan Offset, TimeSpan Uncertainty)? Clock { get; }
+    /// <summary>Resolves the configured root to its folder and namespace identities.</summary>
+    Task<(string FolderId, string NamespaceId)> RootIdAsync(string remoteRoot, CancellationToken ct);
+    /// <summary>Reads one observation; a missing item has no facts, while a failed read may throw.</summary>
+    Task<RemoteSeen> ReadOneAsync(string remotePath, CancellationToken ct);
+    /// <summary>Lists a subtree in pages, optionally including deleted entries.</summary>
+    IAsyncEnumerable<RemotePage> ListAsync(string remotePath, bool includeDeleted, CancellationToken ct);
+    /// <summary>One folder's children; retry false fails at once instead of waiting out transport errors, for one-shot checks.</summary>
+    IAsyncEnumerable<RemotePage> ChildrenAsync(string remotePath, CancellationToken ct, bool retry = true);
+    /// <summary>The next page after cursor; retry false fails at once instead of waiting out transport errors, for one-shot checks.</summary>
+    Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true);
+    /// <summary>Waits for the provider to report whether the listing cursor has changes.</summary>
+    Task<bool> WaitForChangeAsync(string cursor, CancellationToken ct);
+    /// <summary>Reads retained deletion evidence, or null when none is available.</summary>
+    Task<DeletionRecord?> LastDeletionAsync(string remotePath, CancellationToken ct);
+    /// <summary>Opens the requested file revision for reading.</summary>
+    Task<Stream> DownloadAsync(string remotePath, string rev, CancellationToken ct);
+    /// <summary>Run file work in the same admission pool as a download, when the provider has one.</summary>
+    Task<T> WithTransferAsync<T>(Func<Task<T>> work, CancellationToken ct) => work();
+    /// <summary>Creates a digest compatible with this provider’s file hashes.</summary>
+    IContentHash NewHash();
+}
