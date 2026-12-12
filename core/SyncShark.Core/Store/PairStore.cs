@@ -4,6 +4,7 @@ using SyncShark.Core.Contracts;
 
 namespace SyncShark.Core.Store;
 
+// One IPairStore implementation: each member is a short transaction over the pair's rows, so a split would divide one store contract.
 internal sealed class PairStore(Db db) : IPairStore
 {
     // Column positions in the folder-counts result.

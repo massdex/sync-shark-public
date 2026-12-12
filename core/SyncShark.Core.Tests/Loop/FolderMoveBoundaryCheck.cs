@@ -34,11 +34,11 @@ internal static class FolderMoveBoundaryCheck
     }
 
     // SQLite opens a private connection for each read. Trace the real loop, not a repeat of its SQL.
-    private delegate int OpenHook(nint db, nint error, nint api);
-    private delegate void Statement(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql);
-    [DllImport("e_sqlite3")] private static extern int sqlite3_auto_extension(OpenHook hook);
-    [DllImport("e_sqlite3")] private static extern int sqlite3_cancel_auto_extension(OpenHook hook);
-    [DllImport("e_sqlite3")] private static extern nint sqlite3_trace(nint db, Statement trace, nint context);
+    internal delegate int OpenHook(nint db, nint error, nint api);
+    internal delegate void Statement(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql);
+    [DllImport("e_sqlite3")] internal static extern int sqlite3_auto_extension(OpenHook hook);
+    [DllImport("e_sqlite3")] internal static extern int sqlite3_cancel_auto_extension(OpenHook hook);
+    [DllImport("e_sqlite3")] internal static extern nint sqlite3_trace(nint db, Statement trace, nint context);
     private static readonly System.Collections.Concurrent.ConcurrentQueue<string> Deadlines = new();
     private static readonly Statement Capture = (_, sql) => {
         if (sql.StartsWith("SELECT min(next_try)", StringComparison.OrdinalIgnoreCase)) Deadlines.Enqueue(sql);

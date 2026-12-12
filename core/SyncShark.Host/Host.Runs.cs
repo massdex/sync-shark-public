@@ -144,6 +144,7 @@ public sealed partial class Host
             if(string.CompareOrdinal(key,input.After)>0) yield return (key,row);
         }
     }
+    // One read owns validation, the snapshot end fence, the cursor direction and the reply byte budget; every early return reports the same page position.
     internal async Task<ApiResult> Lines(RunLines input,CancellationToken ct) {
         if (!Guid.TryParseExact(input.Log,ResourceNames.IdFormat,out _) || input.After < 0 || input.End < input.After || input.Until < input.Since ||
             input.Older != null && (input.After != 0 || input.Older.Before < 0)) return new(ApiResult.Invalid);
@@ -188,7 +189,7 @@ public sealed partial class Host
                     }
                 }
                 position = next;
-                if ((older || input.Scope!=null) && ++scanned==Settings.StoragePageSize || older && input.Older!.Search && from-position>=Settings.LogReadBufferBytes) break;
+                if (older && (++scanned==Settings.StoragePageSize || input.Older!.Search && from-position>=Settings.LogReadBufferBytes)) break;
             }
             return new(status,Page(older ? position>0 : position<end && position>from));
         } catch (Exception e) when (e is JsonException or FormatException) { return new(ApiResult.Malformed); }

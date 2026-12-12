@@ -11,6 +11,7 @@ public sealed record RunLine(long Sequence, string? Pair, string? Log, DateTimeO
     /// <summary>Stable physical identity when supplied by a positioned log read; not a displayed line number.</summary>
     public long? RecordEnd { get; init; }
 
+    /// <summary>Stable physical start byte when supplied by a positioned log read; absent otherwise.</summary>
     public long? RecordStart { get; init; }
 
     public bool IsPerFile => Event.Kind == RunEventKind.Effect;

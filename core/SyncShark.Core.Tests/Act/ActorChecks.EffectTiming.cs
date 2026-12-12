@@ -7,7 +7,8 @@ namespace SyncShark.Core.Tests.Act;
 
 internal static partial class ActorChecks
 {
-    internal static async Task EffectTiming()
+    // One temporary pair with an open store and a one-byte content digest, shared by the actor timing checks.
+    private static async Task WithPair(Func<PairDef,PathScope,Db,Provider,byte[],string,Task> body)
     {
         var root=Directory.CreateTempSubdirectory();
         try
@@ -16,7 +17,14 @@ internal static partial class ActorChecks
             await using var db=await Db.OpenAsync(Path.Combine(root.FullName,"fixture.db"),default);
             await db.Pairs.AddAsync(pair,default);
             var provider=new Provider(); byte[] bytes=[7]; using var hash=provider.NewHash(); hash.Append(bytes);
-            var version=new RemoteFacts(false,"id","rev",hash.Finish(),bytes.Length,1);
+            await body(pair,scope,db,provider,bytes,hash.Finish());
+        }
+        finally {root.Delete(true);}
+    }
+
+    internal static Task EffectTiming() => WithPair(async (pair,scope,db,provider,bytes,digest) =>
+        {
+            var version=new RemoteFacts(false,"id","rev",digest,bytes.Length,1);
             string[] paths=["first","second"]; var seen=paths.Select(p=>new RemoteSeen(p,version with {Id=p})).ToArray();
             await db.Observed.ApplyRemoteAsync(pair.Id,seen,null,default);
             var rows=new ConcurrentQueue<string>(); var firstDone=Signal();
@@ -38,7 +46,5 @@ internal static partial class ActorChecks
             try {await pending.Task.WaitAsync(watch); Check.Require(rows.IsEmpty,"Uncommitted upload produced an effect");}
             finally {commit.TrySetResult(); await run;}
             Check.Require(rows.SequenceEqual(paths.Select(p=>Line(Op.Upload,p))),"Expected one effect per confirmed upload");
-        }
-        finally {root.Delete(true);}
-    }
+        });
 }

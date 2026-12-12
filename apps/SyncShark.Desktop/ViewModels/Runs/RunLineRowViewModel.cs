@@ -30,6 +30,7 @@ public sealed class RunLineRowViewModel(RunLine line, PairOption pair, RunHistor
     internal bool Matches(string search) => ActivityReader.Matches(line,run,PairName,search,DesktopText.Device,DesktopText.Bin);
     public DateTimeOffset? At => line.At;
     private DateTime? heading;
+    /// <summary>The day heading shown when this row begins a new day in the activity list.</summary>
     public DateTime? Heading {get=>heading;internal set=>SetProperty(ref heading,value);}
     public DateTime? Day => line.At?.LocalDateTime.Date;
     public string? ExactTime => line.At?.LocalDateTime.ToString("G");

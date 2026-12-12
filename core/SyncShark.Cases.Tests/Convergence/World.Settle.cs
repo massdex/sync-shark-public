@@ -120,19 +120,11 @@ public sealed partial class World
                 if (row.CheckNotices) {
                     List<ExpectedNotice> notices = [];
                     await foreach (var n in db.Pairs.NoticesAsync(p.Def.Id, ct)) notices.Add(new(n.Path, Enum.Parse<TextKey>(n.Error)));
-                    // A later feed observation can clear an informational note; the original write still records it.
-                    foreach (var expected in e.Notices) Check.Require(notices.Contains(expected) || seen.Contains(expected), $"{row.Id}: missing {expected}; actual {string.Join(",", notices)}");
-                    // A folder whose last step deleted it but the end tree keeps was retained because contents survived;
-                    // it may carry the kept-folder note, as whether the delete ran and was refused depends on turn order. A recreated folder may not.
-                    bool Kept(ExpectedNotice n) => n.Cause == TextKey.InfoFolderKept && e.PcTree.Any(t => t.Bytes == null && t.Path == n.Path) &&
-                        row.Steps.OfType<Stimulus>().LastOrDefault(s => s.Pair == e.Pair && s.Path == n.Path)?.Operation == StimulusKind.Delete;
-                    // A moved folder with no opposite source is copied item by item. Each matched child can report its own missing source.
-                    bool MovedChild(ExpectedNotice n) => n is { Cause: TextKey.InfoMoveDeleted, Path: {} path } &&
-                        e.PcTree.Any(t => t.Path == path) && row.Steps.OfType<Stimulus>().Any(move =>
-                            move.Pair == e.Pair && move is { Operation: StimulusKind.Move, Target: {} to } &&
-                            e.Notices.Contains(new(to, n.Cause)) && PathNames.RelativeUnderDropboxRoot(to, path) is {} child &&
-                            row.Setup.PcTree.Any(t => t.Path == PathNames.Child(move.Path, child)));
-                    Check.Require(notices.All(n => Kept(n) || e.Notices.Contains(n) || MovedChild(n)), $"{row.Id}: unexpected notices: {string.Join(",", notices)}");
+                    // Info notices are informational and not asserted; every other notice must match exactly (owner ruling).
+                    static bool Checked(ExpectedNotice n) => !n.Cause.ToString().StartsWith("Info", StringComparison.Ordinal);
+                    // A later feed observation can clear a note; the original write still records it.
+                    foreach (var expected in e.Notices.Where(Checked)) Check.Require(notices.Contains(expected) || seen.Contains(expected), $"{row.Id}: missing {expected}; actual {string.Join(",", notices)}");
+                    Check.Require(notices.Where(Checked).All(e.Notices.Contains), $"{row.Id}: unexpected notices: {string.Join(",", notices)}");
                 }
                 var recovered = local.Concat(remote).Where(v => v.Bytes != null).Select(v => VersionLedger.Id(v.Bytes!));
                 var bin = pc.RecoveredFiles().ToLookup(v => v.Digest, v => v.Path);

@@ -8,12 +8,6 @@ using SyncShark.Cli.Shared.Api;
 
 namespace SyncShark.Host.Presentation;
 
-/// <summary>The selected history, independent of either client's controls and row templates.</summary>
-public sealed record ActivityQuery(DateTime Since, DateTime Until, string Show, string Search, IReadOnlySet<string> Operations,
-    IReadOnlySet<FileGroup> Types, HistoryPath? Path=null, int? Category=null, RunHistory? Span=null, long? SpanEnd=null);
-public sealed record HistoryRow(RunLine Line, RunHistory? Run, string PairName);
-public sealed record HistoryPosition(string Pair,string Log,long End,long Before,long Forward,Dictionary<string,DateTimeOffset>? Ended=null,Dictionary<string,DateTimeOffset>? LiveEnded=null,long? LiveBefore=null);
-
 /// <summary>Merge only the next eligible head of each physical log. Within one log the byte cursor, never its clock, advances.</summary>
 public sealed class ActivityReader(ActivityQuery query,int capacity,string device,string bin,Func<RunLines,CancellationToken,Task<ApiResult>> read)
 {
@@ -37,15 +31,24 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
     private readonly Dictionary<(string,string),Source> sources=[];
     private readonly List<HistoryRow> rows=[];
     private bool restored;
+    /// <summary>The visible activity rows in merge order.</summary>
     public IReadOnlyList<HistoryRow> Rows=>rows;
+    /// <summary>Whether any source still holds older rows to page in.</summary>
     public bool OlderAvailable=>sources.Values.Any(s=>s.Head!=null);
+    /// <summary>Whether the given log was closed and will deliver no more lines.</summary>
     public bool Closed(string pair,string log)=>sources[(pair,log)].Closed;
+    /// <summary>Marks the given log closed so following stops at its final lines.</summary>
     public void Close(string pair,string log){var s=sources[(pair,log)];s.Closed=true;s.Current=false;}
+    /// <summary>Whether a page is being assembled.</summary>
     public bool Searching {get;private set;}
+    /// <summary>Whether the current query found no rows and can find no more.</summary>
     public bool NoMatch=>!Searching && rows.Count==0 && Fault==null && !OlderAvailable;
     private readonly Dictionary<string,string> listFaults=[];
+    /// <summary>Whether discovering the available logs failed.</summary>
     public bool ListingFailed=>listFaults.Count!=0;
+    /// <summary>The first error recorded for any source or log listing.</summary>
     public string? Fault=>listFaults.Values.FirstOrDefault()??sources.Values.Select(s=>s.Error).FirstOrDefault(e=>e!=null);
+    /// <summary>The day the next older page can reach, when known.</summary>
     public DateTime? PreviousDay {get;private set;}
     /// <summary>Discover the retained logs once; a fixed detail never lists logs. A missing saved log invalidates the restore, not the new query.</summary>
     public async Task Discover(IEnumerable<PairInfo> pairs,string? detailLog,Func<RunList,CancellationToken,Task<ApiResult>> list,
@@ -67,6 +70,7 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
         restored=byKey is {Count:>0};
         foreach(var (p,l) in logs)Select(p.Definition.Id,l.Log,p.Definition.Name,l.Current,byKey?.GetValueOrDefault((p.Definition.Id,l.Log)));
     }
+    /// <summary>Adds or refreshes one log as a paging source, keeping any supplied resume point.</summary>
     public void Select(string pair,string log,string name,bool current,HistoryPosition? resume=null) {
         if(sources.TryGetValue((pair,log),out var existing)) {
             existing.Current=current;
@@ -77,6 +81,7 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
         else sources.Add((pair,log),new(pair,log,name,current,resume){NewSource=rows.Count!=0});
     }
     private HistoryPosition[] committed=[];
+    /// <summary>Computes resume points for the logs at and after the given visible row.</summary>
     public HistoryPosition[] AfterAnchor(int index) {
         if(index<0 || index>=rows.Count)return committed;
         var resumed=committed.Select(p=>{
@@ -91,12 +96,16 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
         // An empty continuation reopens the newest view: the scroll position is lost, never a row.
         return resumed.Contains(null)?[]:[..resumed.OfType<HistoryPosition>()];
     }
+    /// <summary>The resume points committed by the last completed page.</summary>
     public IReadOnlyList<HistoryPosition> Saved=>committed;
+    /// <summary>The current resume point of every source that has read a page.</summary>
     public IEnumerable<HistoryPosition> Positions => sources.Values.Where(s=>s.End!=null).Select(s=>{
         var before=s.Head?.Line.RecordEnd??(s.Raw.TryPeek(out var raw)?raw.RecordEnd:null)??s.Before??0;
         return new HistoryPosition(s.Pair,s.Log,s.End!.Value,before>s.End?s.Before??0:before,s.Forward,new(s.Ends),new(s.LiveEnds),before>s.End?before:s.LiveBefore);
     });
+    /// <summary>Records the reason one log failed to read.</summary>
     public void Failed(string pair,string log,string reason)=>sources[(pair,log)].Error=reason;
+    /// <summary>Clears recorded errors so a failed source reads again from its retry point.</summary>
     public void Retry() { foreach(var s in sources.Values.Where(s=>s.Error!=null)){
         if(s.ReadingFailedRange){s.Raw.Clear();s.Head=null;s.Before=s.RetryBefore;s.Done=false;}
         s.Error=null;
@@ -128,6 +137,7 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
         if(!ActivityFilter.InPeriod(line,run,query.Since,query.Until) || query.Path?.Matches(evt.Path)==false || query.Category is {} category && RunHistory.Category(evt)!=category || !ActivityMatch.Matches(evt,query.Operations,query.Types))return null;
         return Matches(line,run,s.Name,query.Search,device,bin)?new(line,run,s.Name):null;
     }
+    /// <summary>Whether the given line matches the search text through its recorded and shown words.</summary>
     public static bool Matches(RunLine line,RunHistory? run,string pair,string search,string device,string bin) {
         bool Has(string text)=>text.Contains(search,StringComparison.CurrentCultureIgnoreCase);
         return search.Length==0 || Has(pair) || Has(line.Event.Kind.ToString()) || (run==null
@@ -176,6 +186,7 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
         }
     }
     private static IOrderedEnumerable<HistoryRow> Heads(IEnumerable<HistoryRow> heads)=>heads.OrderByDescending(r=>r.Line.At).ThenBy(r=>r.Line.Pair,StringComparer.Ordinal).ThenBy(r=>r.Line.Log,StringComparer.Ordinal);
+    /// <summary>Assembles the next page of rows, forward or older.</summary>
     public async Task Page(bool older,CancellationToken ct,Action? progress=null) {
         Searching=true;
         try {if(older)rows.Clear();
@@ -203,6 +214,7 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
         } }
         finally {Searching=false;}
     }
+    /// <summary>Merges newly delivered live lines into the visible rows.</summary>
     public void Append(string pair,string log,IReadOnlyList<RunLine> lines,long position) {
         var s=sources[(pair,log)];
         foreach(var line in lines){

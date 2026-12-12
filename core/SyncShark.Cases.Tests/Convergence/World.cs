@@ -105,6 +105,7 @@ public sealed partial class World(WorldKind kind, int seed, Func<FakeTimeProvide
         }
     }
 
+    /// <summary>Runs one convergence case to its terminal state and reports whether it settled as expected.</summary>
     public async Task<bool> RunAsync(CaseRow row, CancellationToken ct)
     {
         Console.WriteLine($"case {row.Id}, seed {seed}");

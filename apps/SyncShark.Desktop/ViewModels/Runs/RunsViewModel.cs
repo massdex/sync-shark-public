@@ -68,7 +68,9 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     public AsyncRelayCommand ClearFilters {get;}
     public AsyncRelayCommand Retry {get;}
     public AsyncRelayCommand Older {get;}
+    /// <summary>Steps back to the previous day of activity when older history is available.</summary>
     public AsyncRelayCommand Previous {get;}
+    /// <summary>The day the reader can step back to before the current view.</summary>
     public DateTime? PreviousDay=>previousDay;
     public AsyncRelayCommand Reset {get;}
     public bool HasOlder {get;private set;}

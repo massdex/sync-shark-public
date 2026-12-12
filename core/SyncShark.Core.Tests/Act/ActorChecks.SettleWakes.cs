@@ -16,13 +16,9 @@ internal static partial class ActorChecks
 
     private static async Task<int> SettleWakes(int count)
     {
-        var root=Directory.CreateTempSubdirectory();
-        try
+        int woke=0;
+        await WithPair(async (pair,scope,db,provider,bytes,digest) =>
         {
-            var pair=LocalWalkChecks.Pair(root.FullName); var scope=new PathScope(pair,DriveType.Fixed);
-            await using var db=await Db.OpenAsync(Path.Combine(root.FullName,"fixture.db"),default);
-            await db.Pairs.AddAsync(pair,default);
-            var provider=new Provider(); byte[] bytes=[7]; using var hash=provider.NewHash(); hash.Append(bytes); var digest=hash.Finish();
             var paths=Enumerable.Range(0,count).Select(i=>"file"+i).ToArray();
             foreach(var p in paths) File.WriteAllBytes(Path.Combine(pair.LocalRoot,p),bytes);
             await db.Observed.ApplyLocalAsync(pair.Id,paths.Select(p=>new LocalSeen(p,LocalStat.Read(Path.Combine(pair.LocalRoot,p)))).ToArray(),null,default);
@@ -32,8 +28,8 @@ internal static partial class ActorChecks
             var start=Volatile.Read(ref wakes);
             await actor.RunAsync(paths.Select(p=>new Step(Op.Record,db.Pairs.Find(pair.Id,PathNames.Key(p))!)).ToArray(),true,default,ownedRoot:true);
             PairActivitySlot.Current.Value=null;
-            return Volatile.Read(ref wakes)-start;
-        }
-        finally {root.Delete(true);}
+            woke=Volatile.Read(ref wakes)-start;
+        });
+        return woke;
     }
 }

@@ -68,6 +68,7 @@ public sealed class LogFiles : ILogFiles
         return TryDecode(bytes,first && IsByteOrderMark(bytes) ? Utf8Preamble.Length : 0,out var text) ? (text,true) : (null,false);
     }
 
+    // One backward scan owns block reads, reversed record reassembly and tear/oversize marking over one buffer; helpers would pass that state in and out.
     internal async IAsyncEnumerable<Record> Backward(string path,long before,int bufferBytes,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) {
         using var stream = new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite | FileShare.Delete,1,true);

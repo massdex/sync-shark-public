@@ -48,6 +48,7 @@ internal sealed class FakeRunService
         }
     }
 
+    // The double mirrors the host's RunLines validation and both paging directions under one lock, so tests read the same contract.
     internal Task<ApiResult> ReadPageAsync(RunLines? target,
         CancellationToken cancellationToken)
     {

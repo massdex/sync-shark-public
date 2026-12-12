@@ -70,6 +70,7 @@ public sealed class RunsViewModelTests
         Assert.Equal(expected, row.DetailFields.SingleOrDefault(f => f.Label == "Size")?.Value);
     }
 
+    /// <summary>A search reports no match only after the live head settles, not while rows may still arrive.</summary>
     [Fact]
     public async Task Search_waits_for_a_settled_head_before_publishing_no_match()
     {

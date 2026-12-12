@@ -196,6 +196,7 @@ public sealed class HomeCardsTests
         Assert.All(resumed,w=>Assert.True(w.Token.IsCancellationRequested)); Assert.Empty(home.Recent); home.StopHistory();
     }
 
+    /// <summary>A closed log delivers its final effect to Home exactly once, without a reload.</summary>
     [Fact] public void T8_Closed_log_delivers_its_final_effect_once_without_reloading_home(){
         var fake=TestSupport.TestHost.CreateHost();var rows=fake.Pairs.Take(2).Select(p=>p with {CurrentLog=p.Definition.Id}).ToArray();
         var host=new TestSupport.StatusPairsHost(new(rows));host.Set(rows);int lists=0,finals=0;

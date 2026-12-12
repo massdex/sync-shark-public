@@ -19,7 +19,9 @@ public sealed class LiveLinesEventArgs : EventArgs
     /// <summary>The reason the live read stopped, if any.</summary>
     public string? Error { get; }
 
+    /// <summary>Whether the live read observed the log close with its final lines.</summary>
     public bool Closed {get;}
+    /// <summary>The last delivered record position, when the delivery carries one.</summary>
     public long? Position {get;}
 
     /// <summary>The delivered rows with their sequence identities.</summary>

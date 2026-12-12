@@ -1,6 +1,6 @@
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using SyncShark.Core.Store;
+using static SyncShark.Core.Tests.Loop.FolderMoveBoundaryCheck;
 
 namespace SyncShark.Core.Tests.Store;
 internal static class StoreChecks
@@ -188,11 +188,6 @@ internal static class StoreChecks
     }
 
     // The recorder opens its own connection for each write: trace the public path, as FolderMoveBoundaryCheck traces the loop's reads.
-    private delegate int OpenHook(nint db, nint error, nint api);
-    private delegate void Statement(nint context, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql);
-    [DllImport("e_sqlite3")] private static extern int sqlite3_auto_extension(OpenHook hook);
-    [DllImport("e_sqlite3")] private static extern int sqlite3_cancel_auto_extension(OpenHook hook);
-    [DllImport("e_sqlite3")] private static extern nint sqlite3_trace(nint db, Statement trace, nint context);
     private static readonly System.Collections.Concurrent.ConcurrentQueue<string> Traced = new();
     private static readonly Statement Capture = (_, sql) => Traced.Enqueue(sql);
     private static readonly OpenHook TraceOpen = (db, _, _) => { sqlite3_trace(db, Capture, 0); return 0; };
