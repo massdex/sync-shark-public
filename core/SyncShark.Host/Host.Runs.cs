@@ -188,7 +188,7 @@ public sealed partial class Host
                     }
                 }
                 position = next;
-                if (++scanned==Settings.StoragePageSize || older && input.Older!.Search && from-position>=Settings.LogReadBufferBytes) break;
+                if ((older || input.Scope!=null) && ++scanned==Settings.StoragePageSize || older && input.Older!.Search && from-position>=Settings.LogReadBufferBytes) break;
             }
             return new(status,Page(older ? position>0 : position<end && position>from));
         } catch (Exception e) when (e is JsonException or FormatException) { return new(ApiResult.Malformed); }

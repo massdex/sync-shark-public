@@ -34,7 +34,6 @@ actually landed.
 - A delete made right after a move is applied after the move.
 - On Android, a failed pause change refreshes its switch, a failed setup save stays visible, and the System folder picker keeps its request when the screen is recreated and shows folders it refused.
 - On Android, Health keeps its rows when refreshed, and an abandoned diagnostics export is cancelled.
-- The Ignored notices filter on Android selects reliably.
 
 ### Internal
 
@@ -43,29 +42,26 @@ actually landed.
 
 ## 0.4.76
 
-This version was installed but not published separately. Its changes are also part of 0.4.77.
-
 ### Added
 
 - Emptying the private bin can be previewed and confirmed from the app and the command line, on platforms that can confirm it.
-- The Files page shows PDF previews.
 
 ### Changed
 
 - Resume restarts only pairs you paused. Resume All leaves disconnected pairs stopped.
 - A paused Dropbox account no longer holds up other accounts, and a Dropbox rate limit only slows the account that hit it.
-- Rename detection compares only files that share content, type or another feature, and files already known to match are not downloaded again to compare them.
+- Files already known to match are not downloaded again to compare them.
+- PDF previews on the Files page render with less memory.
 - Highlighted controls stay legible, and buttons for destructive actions keep their colors on hover.
 
 ### Fixed
 
 - The Files page shows preview failures, lets you retry thumbnails and videos, and clears errors once a thumbnail recovers.
 - Cancelling stops any remaining retries.
-- A partial download stays visible after a restart and can be recovered.
 - File Explorer reports the original error when a command fails, and handles paths consistently between launches.
 - If File Explorer cleanup fails during uninstall, the uninstall entry is kept so you can try again.
-- Updates keep their time limit while downloading, and an update with a truncated checksum is refused.
-- Setup keeps checking after a long-path failure, and reports drive support setup failures without showing internal package paths.
+- Updates keep their time limit while downloading.
+- Setup reports drive support setup failures without showing internal package paths.
 - Removing a pair no longer clears the status page.
 
 ### Internal
