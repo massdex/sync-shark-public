@@ -1,0 +1,36 @@
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Host;
+
+namespace SyncShark.Core.Tests.Host;
+
+/// <summary>T8: the last byte of the retired log is proved after the command, not at member removal.</summary>
+internal static class HistoryCloseChecks
+{
+    internal static async Task Run(){
+        await using var fixture=new HostContractChecks.Fixture(databaseName:"history-fixture.db");await fixture.Start();
+        var pair=await fixture.Add("Pair");var host=fixture.Host;var api=new HostApi(host,fixture.Commands);
+        async Task<ApiResult> Call<T>(string method,T input){var result=await api.Call(method,input);Check.Require(result.IsOk(),method+": "+result.Status);return result;}
+        var original=host.CurrentLog(pair.Id)!;
+        await Call("pair.update",new PairUpdate(pair.Id,Name:"New name"));
+        Check.Require(ReferenceEquals(original,host.CurrentLog(pair.Id)),"An ordinary Save replaced the writer");
+        async Task Close(Func<Task> change,bool pause){
+            var log=host.CurrentLog(pair.Id)!;var cursor=log.Snapshot.Position;var label=pause?"before-pause":"before-save";
+            log.Line(LogLine.Effect("Upload",label,"","Remote",1));
+            await change();var wake=ApiExchange.Optional<Wake>(await Call("host.watch",new Watch(host.Generation,pair.Id,log.Id,cursor)))!;
+            Check.Require(wake.Closed && wake.Available && wake.Position>cursor && wake.Fault==null,"missing proved final boundary");
+            var request=new RunLines(pair.Id,log.Id,cursor,ShowFiles:true,End:wake.Position);
+            var page=ApiExchange.Optional<LinePage>(await Call("run.lines",request))!;
+            Check.Require(page.Items.Count(i=>i.Event.Path==label)==1 && (!pause || page.Items.Last().Event.What==nameof(TextKey.StagePaused)),"lost or repeated final item/stage");
+            var drained=ApiExchange.Optional<LinePage>(await Call("run.lines",request with {After=page.Position}))!;
+            Check.Require(drained.Items.Count==0,"final range delivered twice");
+        }
+        await Close(()=>Call("pair.setPaused",new SetPaused(true,pair.Id)),true);
+        await Call("pair.setPaused",new SetPaused(false,pair.Id));
+        // A network hold ends the session with an AutoSync Paused record and no Pause stage.
+        await Close(()=>host.SetRunnersHeldAsync(true,CancellationToken.None),false);
+        await host.SetRunnersHeldAsync(false,CancellationToken.None);
+        var replacement=fixture.Folder.CreateSubdirectory("Replacement").FullName;
+        await Close(()=>Call("pair.acceptRoots",new AcceptRoots(pair.Id,OptionKeys.FirstSyncValue,Local:replacement)),false);
+    }
+}
