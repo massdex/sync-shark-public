@@ -28,7 +28,7 @@ internal sealed class TestHost(Context context, string? key = null) : IAsyncDisp
         var settings = SettingsParser.Load();
         var dbPath = Path.Combine(Disk.State, "fixture.db");
         Store = await Db.OpenAsync(dbPath, files, default);
-        host = new(provider ?? (id => (Accounts[id], Accounts[id])), local ?? files, (_, store) => { Observer = new(store, wrap == null ? settings : settings with { StoreBatchRows = 1 }, files); return wrap?.Invoke(Observer) ?? Observer; });
+        host = new(provider ?? (id => (Accounts[id], Accounts[id])), local ?? files, (_, store) => { Observer = new(store, settings, files); return wrap?.Invoke(Observer) ?? Observer; });
         host.Attach(Store, null, dbPath, Disk.State, () => { });
         var credentials = new CredentialStore(_ => null, (_, _) => throw new NotSupportedException(), _ => throw new NotSupportedException());
         api = new(host, new Commands(Disk.State, new DropboxApi(http, TimeProvider.System, settings, this), credentials, this));
@@ -55,6 +55,10 @@ internal sealed class TestHost(Context context, string? key = null) : IAsyncDisp
         var rules = new PairRules([], []) { FirstSyncs = [new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes)] };
         await Store.Pairs.AddAsync(Disk.Pair(id, Parent, remote, rules, ids.FolderId, ids.NamespaceId), default);
     }
+    internal int RepairCount(string outcome) => Directory.EnumerateFiles(Disk.State, ResourceNames.LogPattern)
+        .SelectMany(File.ReadLines).Count(line => line.Contains(nameof(TextKey.StageRepair), StringComparison.Ordinal) &&
+            line.EndsWith(LogLine.FieldSeparator + outcome, StringComparison.Ordinal));
+
     internal async Task Settle()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));

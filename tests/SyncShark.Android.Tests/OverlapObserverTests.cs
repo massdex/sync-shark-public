@@ -21,7 +21,7 @@ internal static class OverlapObserverTests
         var right = world.Accounts[second];
         var old = (await right.ReadOneAsync("/right/before", default)).Facts;
         Check.Require(old != null && (await left.ReadOneAsync("/left/before", default)).Facts != null, "Both pairs must have the source before the change");
-        int walks = RepairStarts(world);
+        int walks = world.RepairCount(LogLine.InProgressOutcome);
         if (change == Change.MoveFile) left.User.Move("/left/before", "/left/after");
         else left.User.Delete("/left/before");
         await WaitForRemote(right, change);
@@ -35,7 +35,7 @@ internal static class OverlapObserverTests
             Check.Require(Directory.EnumerateFiles(Path.Combine(world.Disk.State, ResourceNames.RootBinFolder), source, SearchOption.AllDirectories)
                 .Any(file => File.ReadAllText(file) == source), "Deleted phone version missing from the private bin");
         Check.Require((await right.ReadOneAsync("/right/before", default)).Facts == null, "Second pair retained the old remote path");
-        Check.Require(RepairStarts(world) == walks, "A repair walk ran after the change");
+        Check.Require(world.RepairCount(LogLine.InProgressOutcome) == walks, "A repair walk ran after the change");
     }
 
     // Wait only on Dropbox. A snapshot and its cursor describe the same instant, so a wake cannot be missed.
@@ -50,8 +50,4 @@ internal static class OverlapObserverTests
             await right.WaitForChangeAsync(cursor, timeout.Token);
         }
     }
-
-    private static int RepairStarts(TestHost world) => Directory.EnumerateFiles(world.Disk.State, ResourceNames.LogPattern)
-        .SelectMany(File.ReadAllLines).Count(line => line.Contains(nameof(TextKey.StageRepair), StringComparison.Ordinal) &&
-            line.EndsWith(LogLine.FieldSeparator + LogLine.InProgressOutcome, StringComparison.Ordinal));
 }

@@ -29,8 +29,7 @@ internal static class StartupCursorTests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
             var observed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             cloud.Faults.Add(new(nameof(IRemoteWriter.DeleteAsync), 0, 1, FaultKind.LostBeforeWrite));
-            int ends() => Directory.EnumerateFiles(world.Disk.State, ResourceNames.LogPattern).SelectMany(File.ReadAllLines)
-                .Count(line => line.Contains(nameof(TextKey.StageRepair)) && line.EndsWith(LogLine.FieldSeparator + LogLine.EndedOutcome, StringComparison.Ordinal));
+            int ends() => world.RepairCount(LogLine.EndedOutcome);
             int baseline = ends();
             await world.Open(observer => new InterruptedWalk(observer, (batch, _) => {
                 var seen = batch.Seen.Single().Path;
@@ -74,8 +73,13 @@ internal static class StartupCursorTests
         {
             await foreach (var batch in inner.WalkAsync(p, s, range, ct, owned, reconcile))
             {
-                yield return batch;
-                await interrupt(batch, ct);
+                // Interrupt after one observed row without changing the production queue's event limit.
+                if (batch.Seen.Count == 0) { yield return batch; continue; }
+                var first = new WalkBatch([batch.Seen[0]], []);
+                yield return first;
+                await interrupt(first, ct);
+                if (batch.Seen.Count > 1 || batch.Unread.Count != 0)
+                    yield return new(batch.Seen.Skip(1).ToArray(), batch.Unread);
             }
         }
         public async ValueTask DisposeAsync() { await inner.DisposeAsync(); if (afterDispose != null) await afterDispose(); }

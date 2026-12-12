@@ -28,8 +28,13 @@
     <Using Include="SyncShark.Core.Contracts;SyncShark.Core.Tests;SyncShark.Core.Tests.Fakes;Android.Content" />
   </ItemGroup>
   <Target Name="CheckReleaseExcludesInstrumentation" BeforeTargets="CoreCompile" Condition="'$(Configuration)' == 'Release' and '$(SyncSharkInstrumented)' != 'true'">
+    <PropertyGroup>
+      <_TestRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '../../tests/SyncShark.Android.Tests'))</_TestRoot>
+      <_PathComparison>Ordinal</_PathComparison>
+      <_PathComparison Condition="$([MSBuild]::IsOSPlatform('Windows'))">OrdinalIgnoreCase</_PathComparison>
+    </PropertyGroup>
     <ItemGroup>
-      <_TestSource Include="@(Compile)" Condition="$([System.String]::Copy('%(Compile.FullPath)').Contains('SyncShark.Android.Tests'))" />
+      <_TestSource Include="@(Compile)" Condition="$([System.String]::Copy('%(Compile.FullPath)').StartsWith('$(_TestRoot)', System.StringComparison.$(_PathComparison)))" />
     </ItemGroup>
     <Error Condition="'$(ApplicationId)' != 'io.massdex.syncshark' or '@(_TestSource)' != '' or @(ProjectReference->AnyHaveMetadataValue('Filename','SyncShark.Cases.Tests'))" Text="Instrumentation must not ship in the product APK." />
   </Target>

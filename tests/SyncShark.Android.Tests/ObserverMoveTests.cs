@@ -31,8 +31,52 @@ internal static class ObserverMoveTests
         Interleaved(queue, root, target, source, child);
     }
 
+    internal static async Task AttachedReader(Context context)
+    {
+        await using var world = new TestHost(context);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+        await world.Open().WaitAsync(deadline.Token);
+        const string id = "pair", leaf = "observed";
+        await world.Add(id).WaitAsync(deadline.Token);
+        var pair = world.Definition(id);
+        await using ILocalObserver observer = new ChangeObserver(world.Store.Observed, SettingsParser.Load(), world.Disk.Files);
+        var scope = new PathScope(pair, DriveType.Fixed);
+        var start = observer.Head();
+        await foreach (var _ in observer.WalkAsync(pair, scope, null, deadline.Token)) { }
+        var recorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var idle = new TaskCompletionSource<Thread>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new TaskCompletionSource<Thread>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var poll = LogLine.Of("Stage", "Poll", "", id + " watcher", "Idle");
+        ((ITracedObserver)observer).SetTrace(pair, new(id, new PollLog(line => {
+            if (line != poll) return;
+            first.TrySetResult(Thread.CurrentThread);
+            if (recorded.Task.IsCompletedSuccessfully) idle.TrySetResult(Thread.CurrentThread);
+        }), SettingsParser.Load().StoreBatchRows));
+        bool attached = false;
+        await observer.AttachAsync(pair, () => scope, start, () => { if (Volatile.Read(ref attached)) recorded.TrySetResult(); },
+            () => recorded.TrySetException(new IOException("Lost observation")), deadline.Token).WaitAsync(deadline.Token);
+        var original = await first.Task.WaitAsync(deadline.Token);
+        Volatile.Write(ref attached, true);
+        var source = Path.Combine(world.Disk.Root, leaf);
+        File.WriteAllText(source, leaf);
+        File.Move(source, Path.Combine(pair.LocalRoot, leaf));
+        await recorded.Task.WaitAsync(deadline.Token);
+        Check.Require(world.Store.Pairs.Find(id, PathNames.Key(leaf))?.Local != null, leaf);
+        // The poll has committed to the native wait: there is no token check after the trace.
+        var reader = await idle.Task.WaitAsync(deadline.Token);
+        Check.Require(!reader.IsThreadPoolThread, "Native poll borrowed a pool worker");
+        Check.Require(reader == original, "Native poll changed threads between batches");
+        observer.Detach(id);
+        Check.Require(reader.Join(TimeSpan.FromSeconds(EngineSettings.QuietSeconds)), "Detached reader did not exit");
+    }
+
+    private sealed class PollLog(Action<string> receive) : ILog
+    {
+        public void Line(string text) => receive(text);
+    }
+
     // No pump runs before attach: the parent creation or rename stays queued until the dependent move.
-    internal static async Task FreshParent(Context context, bool renamed)
+    internal static async Task MoveIntoNewOrRenamedParent(Context context, bool renamed)
     {
         using var disk = new TestStorage(context);
         const string source = "old/sub", target = "new/sub";

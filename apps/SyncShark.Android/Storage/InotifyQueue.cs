@@ -163,16 +163,14 @@ internal sealed class InotifyQueue : IDisposable
 
     internal PollFd[] PollDescriptors() => [new(fd), new(wake)];
 
-    internal bool Ready(PollFd[] fds, bool pending)
+    internal void Wait(PollFd[] fds)
     {
-        if (!pending && poll(fds, (nuint)fds.Length, -1) < 0)
+        while (poll(fds, (nuint)fds.Length, -1) < 0)
         {
             var error = Marshal.GetLastPInvokeError();
-            if (error == Interrupted) return false;
-            throw new Win32Exception(error);
+            if (error != Interrupted) throw new Win32Exception(error);
         }
         if (fds[1].Revents != 0) _ = eventfd_read(wake, out _);
-        return true;
     }
 
     public void Dispose() { fd.Dispose(); wake.Dispose(); }

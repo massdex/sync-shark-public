@@ -55,13 +55,14 @@ public sealed class ConvergenceTests : Instrumentation
         string summary = $"Shared rows: run={ran} passed={ran - failures.Count} skipped={skipped.Count} failed={failures.Count}";
         if (ran == 0) failures.Add("No shared rows ran");
         await Run("observer move within watched root", () => { ObserverMoveTests.Run(TargetContext!, outside: false); return Task.CompletedTask; });
-        await Run("observer move into fresh parent", () => ObserverMoveTests.FreshParent(TargetContext!, renamed: false));
-        await Run("observer move into renamed parent", () => ObserverMoveTests.FreshParent(TargetContext!, renamed: true));
+        await Run("observer move into fresh parent", () => ObserverMoveTests.MoveIntoNewOrRenamedParent(TargetContext!, renamed: false));
+        await Run("observer move into renamed parent", () => ObserverMoveTests.MoveIntoNewOrRenamedParent(TargetContext!, renamed: true));
+        await Run(nameof(ObserverMoveTests.AttachedReader), () => ObserverMoveTests.AttachedReader(TargetContext!));
         await Run("observer restart during head", () => ObserverMoveTests.RestartDuringHead(TargetContext!));
         await Run("observer move outside watched root", () => { ObserverMoveTests.Run(TargetContext!, outside: true); return Task.CompletedTask; });
         foreach (var change in Enum.GetValues<OverlapObserverTests.Change>())
             await Run("overlapping pairs: " + change, () => OverlapObserverTests.Run(TargetContext!, change));
-        foreach (var scenario in new[] { "occupied target", "failed bin copy", "full bin", "changed upload" })
+        foreach (var scenario in new[] { "occupied target", "failed bin copy", "full bin", "changed upload", "replaced stage", "component bytes", "stage custody", "range spelling", "unreadable range item", "unreadable range parent" })
             await Run(scenario, async () => { using var disk = new TestStorage(TargetContext!); await LocalSafetyTests.Run(disk, TargetContext!, scenario); });
         await Run("interrupted Save and Sync again", async () => { await using var world = new TestHost(TargetContext!); await FolderSettingsTests.InterruptedSave(world); });
         await Run("local delete observer trace", async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.Delete(world); });

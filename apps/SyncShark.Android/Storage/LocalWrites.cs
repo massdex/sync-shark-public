@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Android.Content;
@@ -32,7 +33,9 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
 
     public void CheckName(string path)
     {
-        if (path.Contains('\0') || path.Split('/').Any(p => p is "" or "." or ".."))
+        // Linux UAPI limits.h: NAME_MAX counts encoded bytes per component, excluding NUL.
+        const int nameMaxBytes = 255;
+        if (path.Contains('\0') || path.Split('/').Any(p => p is "" or "." or ".." || Encoding.UTF8.GetByteCount(p) > nameMaxBytes))
             throw new ItemFailedException(path, TextKey.FailNameForbidden, null);
     }
 
@@ -82,6 +85,8 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
         catch (ErrnoException e) when (e.Errno == OsConstants.Eexist)
         { if (!allowExisting) throw new ChangedUnderneathException(full, e); }
         catch (Exception e) when (FullVolume(e)) { throw new InsufficientSpaceException(e); }
+        catch (ErrnoException e) when (e.Errno == OsConstants.Eacces || e.Errno == OsConstants.Eperm)
+        { throw new ItemFailedException(full, TextKey.FailLocalInUseOrAccessDenied, e); }
     }
 
     public LocalFacts Folder(PairDef pair, string path, LocalFacts? expected)

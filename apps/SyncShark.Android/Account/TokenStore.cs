@@ -21,8 +21,8 @@ public sealed class TokenStore(Context context)
     private const string StagingSuffix = ".writing";
     private const string Alias = "dropbox-refresh";
     private const string Transformation = "AES/GCM/NoPadding";
-    // Android Keystore GCM uses the same 96-bit nonce as .NET AesGcm and a full-length tag (NIST SP 800-38D).
-    private static readonly int IvBytes = AesGcm.NonceByteSizes.MaxSize;
+    // Stored format: 96-bit Android Keystore nonce followed by ciphertext and the authentication tag.
+    private const int IvBytes = 12;
     private const int TagBits = 128;
 
     /// <summary>Creates a shared credential store backed by the application's no-backup directory.</summary>
@@ -68,9 +68,11 @@ public sealed class TokenStore(Context context)
         cipher.UpdateAAD(Encoding.UTF8.GetBytes(target));
         var ciphertext = cipher.DoFinal(value)!;
         string destination = FileName(target), staging = destination + StagingSuffix;
+        var iv = cipher.GetIV()!;
+        if (iv.Length != IvBytes) throw new CryptographicException();
         using (var stream = File.Create(staging))
         {
-            stream.Write(cipher.GetIV()!);
+            stream.Write(iv);
             stream.Write(ciphertext);
             stream.Flush(flushToDisk: true);
         }

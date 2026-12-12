@@ -53,28 +53,28 @@ public static class LocalInventory
     internal static LocalSeen? RangeRoot(PairDef pair, string key, PathScope scope)
     {
         CheckRoot(pair);
-        string? path = key;
+        var path = ResolveRange(pair, key, out bool folder);
         LocalFacts? facts;
         try
         {
-            path = ResolveRange(pair, key);
             facts = path == null ? null : Read(pair, path);
         }
-        catch (Exception e) when (e is ErrnoException || LocalErrors.IsManagedIoFailure(e))
-        { facts = new(true, 0, -1, 0); }
+        catch (ErrnoException) { facts = new(folder, 0, -1, 0); }
         CheckRoot(pair);
         return path == null || facts == null || scope.Hides(path, null, facts.IsFolder) ? null : new(path, facts);
     }
 
     // Range keys are folded, not the spelling that must be recorded and uploaded.
-    private static string? ResolveRange(PairDef pair, string key)
+    private static string? ResolveRange(PairDef pair, string key, out bool folder)
     {
+        folder = true;
         var parent = string.Empty;
         foreach (var segment in key.Split('/'))
         {
+            if (!folder) return null;
             string? name = null;
-            foreach (var entry in Directory.EnumerateFileSystemEntries(Path.Combine(pair.LocalRoot, parent)))
-                if (PathNames.Same(Path.GetFileName(entry), segment)) { name = Path.GetFileName(entry); break; }
+            foreach (var entry in new DirectoryInfo(Path.Combine(pair.LocalRoot, parent)).EnumerateFileSystemInfos())
+                if (PathNames.Same(entry.Name, segment)) { name = entry.Name; folder = entry is DirectoryInfo; break; }
             if (name == null) return null;
             parent = PathNames.Child(parent, name);
         }
@@ -86,7 +86,7 @@ public static class LocalInventory
     {
         await Task.CompletedTask;
         CheckRoot(pair);
-        var start = string.IsNullOrEmpty(range) ? string.Empty : exact ? range : ResolveRange(pair, range) ?? throw new ChangedUnderneathException(range);
+        var start = string.IsNullOrEmpty(range) ? string.Empty : exact ? range : ResolveRange(pair, range, out _) ?? throw new ChangedUnderneathException(range);
         var rows = new List<LocalSeen>();
         foreach (var row in Entries(pair, scope, start, start, exact, watch, ct))
         {

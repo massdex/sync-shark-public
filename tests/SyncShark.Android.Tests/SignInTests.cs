@@ -70,6 +70,10 @@ internal sealed class SignInTests(Context context) : ContextWrapper(context)
             foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
                 Check.Require(File.ReadAllBytes(file).AsSpan().IndexOf(plain) < 0, nameof(CredentialStore));
             var ciphertext = File.ReadAllBytes(record);
+            // Original on-disk format: 12-byte nonce, plaintext-sized ciphertext, 16-byte tag.
+            Check.Require(ciphertext.Length == 12 + plain.Length + 16, nameof(TokenStore));
+            WriteLegacyRecord(record, CredentialStore.AccountTarget(id), plain);
+            Check.Require(store.ReadOwn(id) == marker, "Original Android token encoding no longer opens");
             ciphertext[^1] ^= 1; File.WriteAllBytes(record, ciphertext);
             try { store.ReadOwn(id); throw new InvalidDataException(nameof(CredentialStore.ReadOwn)); }
             catch (Javax.Crypto.AEADBadTagException) { }
@@ -78,6 +82,20 @@ internal sealed class SignInTests(Context context) : ContextWrapper(context)
         finally { store.Remove(id); CryptographicOperations.ZeroMemory(plain); }
         Check.Require(store.ReadOwn(id) == null, nameof(CredentialStore.Remove));
         return Task.CompletedTask;
+    }
+
+    // Use the old writer independently: Android's generated IV, then DoFinal, with no length prefix.
+    private static void WriteLegacyRecord(string path, string target, byte[] plain)
+    {
+        using var keys = Java.Security.KeyStore.GetInstance("AndroidKeyStore")!;
+        keys.Load(null);
+        using var key = keys.GetKey("dropbox-refresh", null)!;
+        using var cipher = Javax.Crypto.Cipher.GetInstance("AES/GCM/NoPadding")!;
+        cipher.Init(Javax.Crypto.CipherMode.EncryptMode, key);
+        cipher.UpdateAAD(Encoding.UTF8.GetBytes(target));
+        using var file = File.Create(path);
+        file.Write(cipher.GetIV()!);
+        file.Write(cipher.DoFinal(plain)!);
     }
 
     private static void CheckLog(string marker)

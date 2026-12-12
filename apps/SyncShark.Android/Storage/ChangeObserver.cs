@@ -5,6 +5,8 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Handler = Android.OS.Handler;
+using Looper = Android.OS.Looper;
 using SyncShark.Core.Contracts;
 using SyncShark.Core.Store;
 
@@ -207,7 +209,8 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
             }
             try { await Record(m, ct, start).ConfigureAwait(false); }
             catch { lock (pairs) Lose(m); throw; }
-            lock (pairs) m.Pump ??= Task.Run(() => Pump(m));
+            lock (pairs) m.Pump ??= Task.Factory.StartNew(() => PollThread(m), CancellationToken.None,
+                TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
             return () => false;
         }
         finally { m.Writer.Release(); }
@@ -237,26 +240,50 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         m.Changed!();
     }
 
-    private async Task Pump(Member m)
+    private Task PollThread(Member m)
+    {
+        try
+        {
+            Looper.Prepare();
+            using var looper = Looper.MyLooper()!;
+            using var handler = new Handler(looper);
+            SynchronizationContext.SetSynchronizationContext(new PollContext(handler));
+            var pump = Pump(m, looper);
+            Looper.Loop();
+            return pump;
+        }
+        catch (Exception e) when (!m.Stop.IsCancellationRequested)
+        {
+            lock (pairs) Lose(m, failure: e);
+            return Task.CompletedTask;
+        }
+    }
+
+    private async Task Pump(Member m, Looper looper)
     {
         var ct = m.Stop.Token;
         try
         {
-            // poll sleeps in the kernel until this queue is readable; it never scans files or uses a timer.
             using var stop = ct.Register(m.Queue.Wake);
             var fds = m.Queue.PollDescriptors();
             while (!ct.IsCancellationRequested)
             {
                 bool pending;
                 lock (pairs) { if (m.Lost) return; pending = m.CanRecord && m.Pending.Count != 0; }
-                if (!m.Queue.Ready(fds, pending)) continue;
-                await m.Writer.WaitAsync(ct).ConfigureAwait(false);
-                try { ct.ThrowIfCancellationRequested(); await Record(m, ct).ConfigureAwait(false); }
+                if (!pending)
+                {
+                    m.Trace?.Line("Poll", "", "watcher", "Idle");
+                    m.Queue.Wait(fds);
+                }
+                // Resume on this attachment's looper before entering the next native wait.
+                await m.Writer.WaitAsync(ct);
+                try { ct.ThrowIfCancellationRequested(); await Record(m, ct); }
                 finally { m.Writer.Release(); }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception e) when (!ct.IsCancellationRequested) { lock (pairs) Lose(m, failure: e); }
+        finally { looper.Quit(); }
     }
 
     public void Detach(string pairId)
