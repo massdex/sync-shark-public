@@ -1,0 +1,20 @@
+<Project>
+  <!-- Set at evaluation: csc takes the path from DocFileItem, which a property set inside a target does not change. -->
+  <PropertyGroup Condition="'$(DocReports)' != ''">
+    <DocumentationFile>$(DocReports)/$(MSBuildProjectName).$(TargetFramework).xml</DocumentationFile>
+  </PropertyGroup>
+  <!-- Capture each real compiler invocation separately; inner builds own TargetFramework and defines. -->
+  <Target Name="CaptureDocumentationDiagnostics" BeforeTargets="CoreCompile" Condition="'$(DocReports)' != ''">
+    <MakeDir Directories="$(DocReports)" />
+    <!-- Xamarin.Android.Bindings.Core.targets suppresses CS1573 and CS1591 for the entire project, including authored C#. -->
+    <ItemGroup>
+      <_DocCaptureNoWarn Include="$(NoWarn)" />
+      <_DocCaptureNoWarn Remove="CS1573;CS1591;1573;1591" />
+    </ItemGroup>
+    <PropertyGroup>
+      <NoWarn>@(_DocCaptureNoWarn)</NoWarn>
+      <ErrorLog>$(DocReports)/$(MSBuildProjectName).$(TargetFramework).sarif,version=2.1</ErrorLog>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(DocReports)/$(MSBuildProjectName).$(TargetFramework).sarif.defines" Lines="$(DefineConstants)" Overwrite="true" />
+  </Target>
+</Project>
