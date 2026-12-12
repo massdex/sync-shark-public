@@ -152,7 +152,7 @@ public sealed partial class HostApi
         } finally { host.Gate.Release(); }
     }
     private Task<ApiResult> EmptyPrivateBin(EmptyBin request,CancellationToken ct) => Mutate(async () => {
-        if (request.Preview) return new(ApiResult.Ok);
+        if (request.Preview) return new(host.LocalFiles.CanEmptyBin ? ApiResult.Ok : ApiResult.Unsupported);
         try { await host.LocalFiles.EmptyBinAsync((await host.List(ct)).Select(pair => pair.LocalRoot),ct); }
         catch (NotSupportedException) { return new(ApiResult.Unsupported); }
         return new(ApiResult.Ok);

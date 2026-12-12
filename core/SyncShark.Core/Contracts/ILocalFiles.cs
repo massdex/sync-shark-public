@@ -49,6 +49,9 @@ public interface ILocalFiles
     /// <summary>Permanently empties the platform's private bin. Platforms without this capability refuse the request.</summary>
     Task EmptyBinAsync(IEnumerable<string> pairRoots, CancellationToken ct) => throw new NotSupportedException();
 
+    /// <summary>Whether <see cref="EmptyBinAsync"/> can empty a bin on this platform, so a preview never offers an action its confirmation refuses.</summary>
+    bool CanEmptyBin => false;
+
     /// <summary>Whether this pair's download stage may be moved to the bin now because no writer can still be using it.
     /// The default answers no and leaves every stage in place.</summary>
     bool MayMoveStage(PairDef pair, string path) => false;
