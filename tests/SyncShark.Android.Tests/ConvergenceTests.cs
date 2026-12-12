@@ -67,6 +67,10 @@ public sealed class ConvergenceTests : Instrumentation
         await Run("local delete observer trace", async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.Delete(world); });
         await Run("file arrival without departure", async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.ArrivalOnly(world); });
         await Run("local rename observer trace", async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.Rename(world); });
+        foreach (var boundary in Enum.GetValues<MovedFileDeleteTests.Boundary>())
+            await Run("delete after cross-folder move: " + boundary, async () => {
+                await using var world = new TestHost(TargetContext!); await MovedFileDeleteTests.Run(world, boundary);
+            });
         foreach (var interruption in new[] { "cursor", "root", "permission", "volume" })
             await Run("walk interrupted: " + interruption, async () => { await using var world = new TestHost(TargetContext!); await StartupCursorTests.Run(world, interruption); });
         foreach (var boundary in new[] { "walk", "download", "recycle", "record" })

@@ -22,13 +22,13 @@ internal sealed class TestHost(Context context, string? key = null) : IAsyncDisp
     internal PairDef Definition(string id) => Store.Pairs.Find(id) ?? throw new InvalidDataException(id);
     public void Line(string text) => global::Android.Util.Log.Info("SyncTests", text);
     public Task<(string AccessToken, string? RefreshToken, DateTime ExpiresUtc, string? AccountId, IReadOnlyList<string> Scopes)> AuthorizeAsync(DropboxApi api, CancellationToken ct) => throw new NotSupportedException();
-    internal async Task Open(Func<ILocalObserver, ILocalObserver>? wrap = null)
+    internal async Task Open(Func<ILocalObserver, ILocalObserver>? wrap = null, Func<string, (IRemoteReader, IRemoteWriter)>? provider = null)
     {
         var files = Disk.Files;
         var settings = SettingsParser.Load();
         var dbPath = Path.Combine(Disk.State, "fixture.db");
         Store = await Db.OpenAsync(dbPath, files, default);
-        host = new(id => (Accounts[id], Accounts[id]), files, (_, store) => { Observer = new(store, wrap == null ? settings : settings with { StoreBatchRows = 1 }, files); return wrap?.Invoke(Observer) ?? Observer; });
+        host = new(provider ?? (id => (Accounts[id], Accounts[id])), files, (_, store) => { Observer = new(store, wrap == null ? settings : settings with { StoreBatchRows = 1 }, files); return wrap?.Invoke(Observer) ?? Observer; });
         host.Attach(Store, null, dbPath, Disk.State, () => { });
         var credentials = new CredentialStore(_ => null, (_, _) => throw new NotSupportedException(), _ => throw new NotSupportedException());
         api = new(host, new Commands(Disk.State, new DropboxApi(http, TimeProvider.System, settings, this), credentials, this));

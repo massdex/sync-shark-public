@@ -65,7 +65,7 @@ internal static class ObserverTraceTests
             world.Store.Pairs.Find(id, PathNames.Key(next))?.Local == original, "Arrival did not place both file names");
     }
 
-    private static void RequireSequence(TestHost world, string[] expected)
+    internal static void RequireSequence(TestHost world, string[] expected)
     {
         var matched = 0;
         foreach (var path in Directory.EnumerateFiles(world.Disk.State, ResourceNames.LogPattern))

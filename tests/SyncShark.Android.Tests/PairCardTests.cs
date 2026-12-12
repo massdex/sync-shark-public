@@ -1,5 +1,6 @@
 using Android.App;
 using Android.Views;
+using Android.Views.Inspectors;
 using Android.Widget;
 using SyncShark.Android.Screens;
 using SyncShark.Cli.Shared;
@@ -38,15 +39,14 @@ internal static class PairCardTests
         IMenu Menu()=>editor.FindViewById<Google.Android.Material.AppBar.MaterialToolbar>(Resource.Id.screen_bar)!.Menu;
         bool ActionsVisible()=>Menu().FindItem(Resource.Id.save_pair)?.IsVisible==true && Menu().FindItem(Resource.Id.discard_pair)?.IsVisible==true;
         await ShellNavigationTests.Rendered(runner,editor,ActionsVisible);
-        runner.RunOnMainSync(()=>FolderSettingsTests.Expand(editor,Resource.String.expand_dropbox));
+        runner.RunOnMainSync(()=>FolderSettingsTests.Expand(editor,id==null ? Resource.String.expand_phone : Resource.String.expand_dropbox));
         runner.RunOnMainSync(()=>{
-            var cancel=editor.FindViewById(Resource.Id.folder_cancel)!;
-            Check.Require(cancel.IsShown,"Dropbox browser did not open");
+            var cancel=WindowInspector.GlobalWindowViews.Select(v=>v.FindViewById(Resource.Id.folder_cancel)).Single(v=>v?.IsShown==true)!;
             using var popup=new PopupMenu(editor,cancel);
             var rebuilt=popup.Menu!; editor.OnCreateOptionsMenu(rebuilt);
             Check.Require(rebuilt.FindItem(Resource.Id.save_pair)?.IsVisible!=true && rebuilt.FindItem(Resource.Id.discard_pair)?.IsVisible!=true,
                 "Rebuilt folder browser menu exposed pair actions");
-            cancel.PerformClick();
+            Check.Require(cancel.PerformClick(),nameof(Resource.Id.folder_cancel));
         });
         await ShellNavigationTests.Rendered(runner,editor,ActionsVisible);
         runner.RunOnMainSync(()=>{

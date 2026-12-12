@@ -50,6 +50,8 @@ public static class LiteralsChecks
         const string dispatch = "bool Match(string word) => word == \"bin\";";
         if (!Offends("class Parser { " + dispatch + " }", "core/SyncShark.Cli/Shared/Probe.cs", words) ||
             !Offends("partial class HostApi { " + dispatch + " }", "core/SyncShark.Host/Probe.cs", words)) faults.Add("Missing command dispatch literal probe");
+        const string nestedDispatch = "partial class HostApi { class DrivePeer { void Scope(string key) { switch (key) { case \"bin\": break; } } } }";
+        if (!Offends(nestedDispatch, "core/SyncShark.Host/Drive/Probe.cs", words)) faults.Add("Missing nested Host dispatch literal probe");
         const string jsonKey = "class P { string Read(JsonElement json) => json.GetProperty(\"bin\").GetString() ?? string.Empty; }";
         const string pathSegment = "class P { bool Ready(string root) => root != null && File.Exists(Path.Combine(root, \"bin\")); }";
         if (Offends(jsonKey, "core/SyncShark.Core/Contracts/Probe.cs", words) || Offends(pathSegment, "core/SyncShark.DriveMount/Probe.cs", words) ||
@@ -133,7 +135,7 @@ public static class LiteralsChecks
                 literal.Ancestors().OfType<ObjectCreationExpressionSyntax>().Any(creation=>creation.Type.ToString().EndsWith("Exception",StringComparison.Ordinal) && creation.Type.ToString().Split('.').Last() is not ("ArgumentNullException" or "ArgumentOutOfRangeException" or "ObjectDisposedException") &&
                     (text.Any(char.IsWhiteSpace) || text.Any(char.IsLetter) && literal.Parent is ArgumentSyntax arg && creation.ArgumentList?.Arguments.FirstOrDefault()==arg)))) return true;
             if(literal.Token.Value is string word && words?.Contains(word)==true &&
-                (cliProject || hostProject && literal.FirstAncestorOrSelf<TypeDeclarationSyntax>()?.Identifier.ValueText == nameof(SyncShark.Host.HostApi)) &&
+                (cliProject || hostProject && literal.Ancestors().OfType<TypeDeclarationSyntax>().Any(type => type.Identifier.ValueText == nameof(SyncShark.Host.HostApi))) &&
                 (literal.Ancestors().Any(n=>n is CaseSwitchLabelSyntax or ConstantPatternSyntax or BinaryExpressionSyntax or SwitchExpressionArmSyntax) ||
                 literal.Parent is ArgumentSyntax && literal.FirstAncestorOrSelf<InvocationExpressionSyntax>()?.Expression is MemberAccessExpressionSyntax lookup && lookup.Name.Identifier.ValueText is "Contains" or "IndexOf" or "TryGetValue" or "ContainsKey")) return true;
             if(literal.Token.Value is int or long or float or double or decimal)
