@@ -1,0 +1,3048 @@
+{
+  "version": 2,
+  "verdicts": [
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/LiveHost.cs",
+        "long-member",
+        "SyncShark.Desktop:Massdex.SyncShark.Desktop.Host.LiveHost",
+        "static WatchLog(IStructuredHost,IHostClient,long,RunLines?,Display[],CancellationToken,Action?,Action?)"
+      ],
+      "hash": "c53f0bf7a43b~2a982e2b8e49~0a676a1eb0c4~76864435d12a~f691116b11cd~fd61",
+      "size": 44,
+      "members": [
+        "Deliver(LinePage)",
+        "Recover(string)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/ViewModels/Home/HomeViewModel.cs",
+        "long-member",
+        "SyncShark.Desktop:Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel",
+        "ReadHistory(IHostClient,IReadOnlyList<PairInfo>,long)"
+      ],
+      "hash": "686918a685f0~689949b66273~9bfe3f75bcf6~3362438db8fd~881b4f57c530~af39",
+      "size": 52,
+      "members": [
+        "Accept(IReadOnlyList<RunLine>,ActivityHistory<Runs.RunLineRowViewModel>)",
+        "Follow()"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/LocalFeed/JournalDevice.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.LocalFeed.JournalDevice",
+        "static TryDeviceIoControlPage(SafeFileHandle,uint,byte[],byte[],out int,out int,CancellationToken)"
+      ],
+      "hash": "185c9ae92f25~4c91b7c9770b~35f643304f5b~884ebdf470c2~47757069390d~310b",
+      "size": 46,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/ProviderActivityStream.cs",
+        "class-size",
+        "SyncShark.Dropbox:SyncShark.Dropbox.ProviderActivityStream",
+        ""
+      ],
+      "hash": "b7deb39d61e4~6bd7ad3b87c9~ab3999da8907~1173ed5eb7fd~85f3bfffad77~00eb",
+      "size": 388,
+      "members": [
+        "ProviderActivityStream.PendingOperation:field:Active",
+        "ProviderActivityStream.PendingOperation:field:Allowance",
+        "ProviderActivityStream.PendingOperation:field:Cancellation",
+        "ProviderActivityStream.PendingOperation:field:Expired",
+        "ProviderActivityStream.PendingOperation:field:Reading",
+        "ProviderActivityStream.PendingOperation:field:Started",
+        "ProviderActivityStream.PendingOperation:field:Timer",
+        "ProviderActivityStream:BeginOperation(bool,CancellationToken)",
+        "ProviderActivityStream:CanRead",
+        "ProviderActivityStream:CanSeek",
+        "ProviderActivityStream:CanWrite",
+        "ProviderActivityStream:CheckAvailable(CancellationToken)",
+        "ProviderActivityStream:CompleteOperation(PendingOperation,CancellationToken,bool)",
+        "ProviderActivityStream:Dispose(bool)",
+        "ProviderActivityStream:DisposeAsync()",
+        "ProviderActivityStream:Expire(PendingOperation)",
+        "ProviderActivityStream:FailOperation(PendingOperation,CancellationToken)",
+        "ProviderActivityStream:Flush()",
+        "ProviderActivityStream:FlushAsync(CancellationToken)",
+        "ProviderActivityStream:Length",
+        "ProviderActivityStream:OnTimer(PendingOperation)",
+        "ProviderActivityStream:PendingOperation",
+        "ProviderActivityStream:Position",
+        "ProviderActivityStream:ProviderActivityStream(Stream,TimeSpan,TimeSpan,TimeProvider)",
+        "ProviderActivityStream:Read(Span<byte>)",
+        "ProviderActivityStream:Read(byte[],int,int)",
+        "ProviderActivityStream:ReadAsync(Memory<byte>,CancellationToken)",
+        "ProviderActivityStream:ReadAsync(byte[],int,int,CancellationToken)",
+        "ProviderActivityStream:Refused(CancellationToken)",
+        "ProviderActivityStream:RetireOperation(PendingOperation)",
+        "ProviderActivityStream:RetireStream()",
+        "ProviderActivityStream:Seek(long,SeekOrigin)",
+        "ProviderActivityStream:SetLength(long)",
+        "ProviderActivityStream:Write(ReadOnlySpan<byte>)",
+        "ProviderActivityStream:Write(byte[],int,int)",
+        "ProviderActivityStream:WriteAsync(ReadOnlyMemory<byte>,CancellationToken)",
+        "ProviderActivityStream:WriteAsync(byte[],int,int,CancellationToken)",
+        "ProviderActivityStream:field:disposed",
+        "ProviderActivityStream:field:faulted",
+        "ProviderActivityStream:field:gate",
+        "ProviderActivityStream:field:inner",
+        "ProviderActivityStream:field:read",
+        "ProviderActivityStream:field:readAllowance",
+        "ProviderActivityStream:field:time",
+        "ProviderActivityStream:field:write",
+        "ProviderActivityStream:field:writeAllowance",
+        "ProviderActivityStream:static Faulted()",
+        "type:ProviderActivityStream.PendingOperation"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/ProviderActivityStream.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "36d4616d76a1~7e76b39771c9~9e00825a64ef~f7cca8729a79~e7ea465215d9~36b5",
+      "size": 393,
+      "members": [
+        "ProviderActivityStream.PendingOperation:field:Active",
+        "ProviderActivityStream.PendingOperation:field:Allowance",
+        "ProviderActivityStream.PendingOperation:field:Cancellation",
+        "ProviderActivityStream.PendingOperation:field:Expired",
+        "ProviderActivityStream.PendingOperation:field:Reading",
+        "ProviderActivityStream.PendingOperation:field:Started",
+        "ProviderActivityStream.PendingOperation:field:Timer",
+        "ProviderActivityStream:BeginOperation(bool,CancellationToken)",
+        "ProviderActivityStream:CanRead",
+        "ProviderActivityStream:CanSeek",
+        "ProviderActivityStream:CanWrite",
+        "ProviderActivityStream:CheckAvailable(CancellationToken)",
+        "ProviderActivityStream:CompleteOperation(PendingOperation,CancellationToken,bool)",
+        "ProviderActivityStream:Dispose(bool)",
+        "ProviderActivityStream:DisposeAsync()",
+        "ProviderActivityStream:Expire(PendingOperation)",
+        "ProviderActivityStream:FailOperation(PendingOperation,CancellationToken)",
+        "ProviderActivityStream:Flush()",
+        "ProviderActivityStream:FlushAsync(CancellationToken)",
+        "ProviderActivityStream:Length",
+        "ProviderActivityStream:OnTimer(PendingOperation)",
+        "ProviderActivityStream:PendingOperation",
+        "ProviderActivityStream:Position",
+        "ProviderActivityStream:ProviderActivityStream(Stream,TimeSpan,TimeSpan,TimeProvider)",
+        "ProviderActivityStream:Read(Span<byte>)",
+        "ProviderActivityStream:Read(byte[],int,int)",
+        "ProviderActivityStream:ReadAsync(Memory<byte>,CancellationToken)",
+        "ProviderActivityStream:ReadAsync(byte[],int,int,CancellationToken)",
+        "ProviderActivityStream:Refused(CancellationToken)",
+        "ProviderActivityStream:RetireOperation(PendingOperation)",
+        "ProviderActivityStream:RetireStream()",
+        "ProviderActivityStream:Seek(long,SeekOrigin)",
+        "ProviderActivityStream:SetLength(long)",
+        "ProviderActivityStream:Write(ReadOnlySpan<byte>)",
+        "ProviderActivityStream:Write(byte[],int,int)",
+        "ProviderActivityStream:WriteAsync(ReadOnlyMemory<byte>,CancellationToken)",
+        "ProviderActivityStream:WriteAsync(byte[],int,int,CancellationToken)",
+        "ProviderActivityStream:field:disposed",
+        "ProviderActivityStream:field:faulted",
+        "ProviderActivityStream:field:gate",
+        "ProviderActivityStream:field:inner",
+        "ProviderActivityStream:field:read",
+        "ProviderActivityStream:field:readAllowance",
+        "ProviderActivityStream:field:time",
+        "ProviderActivityStream:field:write",
+        "ProviderActivityStream:field:writeAllowance",
+        "ProviderActivityStream:static Faulted()",
+        "type:ProviderActivityStream",
+        "type:ProviderActivityStream.PendingOperation"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Cli/HostClient.cs",
+        "magic-tunables",
+        "HostClient",
+        "static Launch(string,string,SafePipeHandle)"
+      ],
+      "hash": "c8a0ab6ceb50~e36643133c61~9f6638125a5e~75b5d4fd2b98~ba18c436f833~7122",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "73479a3e166c~35a68ec7c907~7ad217cab7f1~d4542f414e85~a112d7818a59~169b",
+      "reason": "Seed of the out size that the first call to initialize the process thread attribute list (processthreadsapi.h) fills with the required size; not a policy value."
+    },
+    {
+      "key": [
+        "core/SyncShark.Cli/Shared/PeerIdentity.cs",
+        "magic-tunables",
+        "PeerIdentity",
+        "static Image(Process)"
+      ],
+      "hash": "a4a3b79eaa72~ee64699ee61b~cb2c9bf0d966~cc462e030ef3~08cc351bb0b4~ff80",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "88c9bc535885~285c440406df~37177186c0a7~159967b70023~bb1c2d5ace8e~7978",
+      "reason": "UNICODE_STRING.Length is a ushort byte count, so the longest image path is ushort.MaxValue / sizeof(char) UTF-16 units, plus the terminator QueryFullProcessImageNameW needs."
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Contracts/IgnoreRule.cs",
+        "magic-tunables",
+        "IgnoreRule",
+        "static IsIgnored(string,bool,IReadOnlyList<IgnoreRule>)"
+      ],
+      "hash": "5c99ae233f64~95bffdf4989b~bc1a62ec9a3f~1e50fea15f20~1fa4a9ec6c02~7d64",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "d2de0604ab39~e6fb3eabca1d~8953a9a57138~2a2a7a33f213~8180f96e5994~576d",
+      "reason": "components.Length - 1 drops the leaf name so a folder-name rule matches only the ancestors of a file; not a limit."
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/LocalFeed/JournalDevice.cs",
+        "magic-tunables",
+        "JournalDevice",
+        "static TryQueryJournalState(string,out(ulong JournalId, ulong FirstUsn, ulong NextUsn, ulong LowestValidUsn, ulong MaximumSize, ulong AllocationDelta),out int,out int,out bool)"
+      ],
+      "hash": "4f2a6dd4e73c~05873e5dd5d6~b46f7dbf5268~3213fd2d8e25~f035fa0231cf~8207",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "844f37f9e9d8~fdbfe0c41f90~55d00d1f7671~f97870416c24~98fe8a02c172~f681",
+      "reason": "bytesReturned = 0 seeds the DeviceIoControl out parameter; the kernel supplies the count, so it is not a policy limit."
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/LocalFeed/LocalWalk.cs",
+        "magic-tunables",
+        "LocalWalk",
+        "static OpenListed(SafeFileHandle,string,long,string,out DriveIdentity.ByHandleFileInformation,bool)"
+      ],
+      "hash": "86d659053f1f~3427b9e56f50~6dd3ef637c14~0fd47843ba5f~c2b959a051c7~b24f",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8863b75b4e7a~11de783da7ee~9d6518d31053~b064cf2a5c5f~0045dec8aa98~9cff",
+      "reason": "UNICODE_STRING Length and MaximumLength are byte counts (ntdef.h): sizeof(char) converts UTF-16 units and + 1 reserves the terminator; not a limit."
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/LocalFeed/LocalWalk.cs",
+        "magic-tunables",
+        "LocalWalk",
+        "static Enumerate(SafeFileHandle,string?)"
+      ],
+      "hash": "6c415b830a47~ad0b58daf59c~44630349a32a~5e017c3c02aa~508f2925b67b~5a67",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "cd2ee0736dee~44ce76eb86ae~dd7c86dea229~5116b0050bfc~6dac24e93ac8~1fed",
+      "reason": ".NET FileSystemEnumerator.StandardBufferSize is 4096 bytes (dotnet/runtime System.IO.Enumeration); EnumerationOptions.BufferSize documents typical 4K. The comment at the site cites both."
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/LocalFeed/LocalWalk.cs",
+        "magic-tunables",
+        "LocalWalk",
+        "static Named(SafeFileHandle,string,string?)"
+      ],
+      "hash": "34adbfc39fed~513d1e0e8853~7b8d3c5c88a8~988e6d8bd6d5~f80f0f52a199~bfcd",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "7408ed5006da~79d1667b18a0~f7c784167014~339b5fdeee34~1400993603de~04aa",
+      "reason": "UNICODE_STRING Length and MaximumLength are byte counts (ntdef.h): sizeof(char) converts UTF-16 units and + 1 reserves the terminator; not a limit."
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/Repair.cs",
+        "magic-tunables",
+        "Repair",
+        "static RunAsync(PairDef,PathScope,VolumeFeed,IObservedStore,IRemoteReader,bool,string?,ILog,CancellationToken)"
+      ],
+      "hash": "85e6b3ccd5aa~a7648c8ad9d1~8eb4789291bc~2aa0e8639b5a~ea011448810e~52c5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "a95fce77d368~11da414b99f7~2868a8ee734b~e168ddcc9533~b6d68a74e941~ac15",
+      "reason": "Observation counters begin at zero."
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Store/ObservedStore.cs",
+        "magic-tunables",
+        "ObservedStore",
+        "ObserveRenames(StoreConnection,string,PathScope,Side,Func<object, bool>?)"
+      ],
+      "hash": "7df9f48e9dbd~a29786cc4d18~c58375fce473~5b47a21e78fc~f410fbde4f80~8291",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "83018e1e27e3~c04b8e305e8a~97546c56360d~7e01997aa1d9~554f5ee2b62d~68e6",
+      "reason": "The numeric arguments select result columns in the corresponding SQL projection."
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Store/ObservedStore.cs",
+        "magic-tunables",
+        "ObservedStore",
+        "PathsByLocalIdAsync(string,long,CancellationToken)"
+      ],
+      "hash": "aa47a8e6fceb~df2c80c0ecba~8627cd6d7ee4~d4e61c6d33bc~30e5473f5c35~9bd9",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "b770257145f8~13e2179c5113~1c85e0d8b4b8~9da8f4493d11~de7f7db86dc4~ebbd",
+      "reason": "The numeric arguments select result columns in the corresponding SQL projection."
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Store/ObservedStore.cs",
+        "magic-tunables",
+        "ObservedStore",
+        "LocalCursorAsync(string,CancellationToken)"
+      ],
+      "hash": "4b19311cb3b5~1dc351b4b88a~ea32bc05d4f4~63b688279e60~052e5203de89~5c6e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "239874c32b93~da32082b737c~c532e76b8fa7~57664a180d5c~f5728845dcb1~61a7",
+      "reason": "The numeric arguments select result columns in the corresponding SQL projection."
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/DropboxEntries.cs",
+        "magic-tunables",
+        "DropboxEntries",
+        "static Parse(JsonElement,string?)"
+      ],
+      "hash": "5f7d2a393ecb~42f194173684~e19202283e6c~bca6b95b2694~daa14fa79a60~476f",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "5b358e39f64b~1f468294ead3~7ecf03651ff4~d5848ffe122a~fa7f69684522~0bba",
+      "reason": "A negative size represents unavailable metadata; nonnegative sizes include empty files."
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/RefreshingAccessTokenSource.cs",
+        "magic-tunables",
+        "RefreshingAccessTokenSource",
+        "GetAccessTokenAsync(CancellationToken)"
+      ],
+      "hash": "4eaf0c17260c~054b8c5778e6~96f57c07d401~f14abf5ec1bb~5e4572363cd2~16a5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "3b0a527880f3~7db373a80f6b~92aededca103~35206d8b35cf~66dbf07f397d~ee7b",
+      "reason": "Refresh margin of 5 minutes before expiry: the documented policy of the official Dropbox SDKs (dropbox-sdk-java DbxCredential, dropbox-sdk-python dropbox_client); the same value as EngineSettings.TokenRefreshMarginMinutes."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/LiveOutput.cs",
+        "magic-tunables",
+        "LiveOutput",
+        "FollowAsync(RunLog,Action,bool,Func<RunEvent?, Task>,EngineSettings,CancellationToken,CancellationToken)"
+      ],
+      "hash": "2d86f38246a9~926acf578567~beeb88795a0f~97a681d43df1~112f6e4db355~62cb",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "c108906602cd~a2ab28581716~bbdf1450729d~e8423c7965d5~0326036f6701~0e70",
+      "reason": "A binary wake signal starts empty and coalesces events."
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/Routes.cs",
+        "user-strings",
+        "Routes",
+        "static Load()"
+      ],
+      "hash": "acd7ec8c238b~b325c5a5a247~78d456fa3923~302b4eedcc2e~e1f0b8834187~2596",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "7bbf754c0121~7ad0327654b4~f1b36da381e0~3ccd842646f8~2335a5cf0b66~bbf1",
+      "reason": "Placeholder token of the routes catalogue responseHead template, replaced with the RFC 9110 200 status code; never shown to a user.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/SignInCallback.cs",
+        "user-strings",
+        "SignInCallback",
+        "static ReadCallbackTargetAsync(Stream,CancellationToken)"
+      ],
+      "hash": "9b62a3fa0dc8~d51b600d7d29~61502f7d523b~eb5357178db7~f366bbde3b35~a841",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "27d955b35df1~446754aab9d8~dc23771040d7~6a1dd510ed80~ead195d70435~4929",
+      "reason": "RFC 9112 request-line framing (method, target, version, CRLF), used only for its length when sizing the read buffer; never shown to a user.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/Actor.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Act.Actor",
+        "RunAsync(IReadOnlyList<Step>,bool,CancellationToken)"
+      ],
+      "hash": "cd7fe9a366d7~2d6fec0d389a~c666de705b29~59a21df5fb62~f7ce6738e460~0233",
+      "size": 61,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/Actor.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Act.Actor",
+        "RemoteBatch(List<Step>,List<Result>,CancellationToken)"
+      ],
+      "hash": "03bb334dd166~5ed0a8497d9c~7faeafa456f7~e1536f7af5e9~eb4e70b70218~b4da",
+      "size": 54,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/Actor.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Act.Actor",
+        "FolderDelete(Step,Side,bool,Dictionary<string, ActOutcome>,CancellationToken)"
+      ],
+      "hash": "747c77aa503a~7aabdecc0cb4~4bf9e1766f52~fe21454dc6f9~35b4d34530dd~1142",
+      "size": 42,
+      "members": [
+        "Whole()"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/Actor.cs",
+        "class-size",
+        "SyncShark.Core:SyncShark.Core.Act.Actor",
+        ""
+      ],
+      "hash": "8e5a33b799a6~2fd85b6cbeb6~49e3c78157b7~76a1ac905f76~b5ab02230ced~2388",
+      "size": 309,
+      "members": [
+        "Actor:Error(Step,Exception,Side)",
+        "Actor:FolderDelete(Step,Side,bool,Dictionary<string, ActOutcome>,CancellationToken)",
+        "Actor:One(Step,bool,Dictionary<string, ActOutcome>,CancellationToken)",
+        "Actor:PrepareAsync(IReadOnlyList<Step>,CancellationToken)",
+        "Actor:Record(List<Result>,Dictionary<string, ActOutcome>,CancellationToken)",
+        "Actor:Remote(string)",
+        "Actor:RemoteBatch(List<Step>,List<Result>,CancellationToken)",
+        "Actor:RemoteError(Step,WriteResult)",
+        "Actor:Result",
+        "Actor:RunAsync(IReadOnlyList<Step>,bool,CancellationToken)",
+        "Actor:SafeFolder(ItemRow,Side,bool,CancellationToken,List<Result>?)",
+        "Actor:Status(Step,RecordKind,string?,Side?,TimeSpan?)",
+        "Actor:field:firstSyncProof",
+        "Actor:static Deleted(Step,Side)",
+        "Actor:static Destination(Op)",
+        "Actor:static Done(Step,LocalFacts?,RemoteFacts?,string?,RecordKind)",
+        "Actor:static Eligible(ItemRow,Side)",
+        "Actor:static On(ItemRow,Side)",
+        "Actor:static Phase(Op)",
+        "type:Actor.Result"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Act/Actor.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "85f5779299f4~892eccba494c~591997304121~2f2a33dcc5be~7ace98414da0~813c",
+      "size": 317,
+      "members": [
+        "Actor:Error(Step,Exception,Side)",
+        "Actor:FolderDelete(Step,Side,bool,Dictionary<string, ActOutcome>,CancellationToken)",
+        "Actor:One(Step,bool,Dictionary<string, ActOutcome>,CancellationToken)",
+        "Actor:PrepareAsync(IReadOnlyList<Step>,CancellationToken)",
+        "Actor:Record(List<Result>,Dictionary<string, ActOutcome>,CancellationToken)",
+        "Actor:Remote(string)",
+        "Actor:RemoteBatch(List<Step>,List<Result>,CancellationToken)",
+        "Actor:RemoteError(Step,WriteResult)",
+        "Actor:Result",
+        "Actor:RunAsync(IReadOnlyList<Step>,bool,CancellationToken)",
+        "Actor:SafeFolder(ItemRow,Side,bool,CancellationToken,List<Result>?)",
+        "Actor:Status(Step,RecordKind,string?,Side?,TimeSpan?)",
+        "Actor:field:firstSyncProof",
+        "Actor:static Deleted(Step,Side)",
+        "Actor:static Destination(Op)",
+        "Actor:static Done(Step,LocalFacts?,RemoteFacts?,string?,RecordKind)",
+        "Actor:static Eligible(ItemRow,Side)",
+        "Actor:static On(ItemRow,Side)",
+        "Actor:static Phase(Op)",
+        "type:Actor",
+        "type:Actor.Result"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/LocalFeed/LocalWalk.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.LocalFeed.LocalWalk",
+        "static WalkAsync(string,RootIds,PathScope,string?,CancellationToken)"
+      ],
+      "hash": "9d75704789ac~bdb5aea20447~a0c2839a54d0~c22182c1e7d0~e4cc5e17c4f8~d321",
+      "size": 56,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/LocalFeed/VolumeFeed.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.LocalFeed.VolumeFeed",
+        "Pump(CancellationToken)"
+      ],
+      "hash": "a096a7dad81d~73c4eec05217~92d3d88ac84a~2b0708d91a10~7438b9464ec7~54a1",
+      "size": 62,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/LocalFeed/VolumeFeed.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.LocalFeed.VolumeFeed",
+        "Apply(Member,IReadOnlyList<UsnRecord>,JournalPosition,CancellationToken)"
+      ],
+      "hash": "5f526936db11~e395842053b0~88c097ea4a8b~ac394085650e~3832cfb51930~e170",
+      "size": 60,
+      "members": [
+        "Add(string,UsnRecord)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/PairLoop.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
+        "RunAsync(CancellationToken)"
+      ],
+      "hash": "acd90e5a7fe7~cfdf0308a0c8~8e7fecf78e4f~391770db90ea~3af7229628f2~d8bf",
+      "size": 99,
+      "members": [
+        "Gap()",
+        "Stop(string)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/PairLoop.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
+        "Turns(RemoteFeed.RemoteFeed,List<TaskCompletionSource>,CancellationToken)"
+      ],
+      "hash": "2117c0913cfb~56a8383cef3d~92a5d654360f~13520fd139a8~9c0adba09b6e~4385",
+      "size": 74,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/PairLoop.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
+        "Turn(Actor,DueBatch,RemoteFeed.RemoteFeed,DateTimeOffset,CancellationToken)"
+      ],
+      "hash": "1d5c25bdbe2a~cc1ac370b437~56cf26fb649c~ba8a25de8d0e~3064a2c6440d~53d3",
+      "size": 70,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/PairLoop.cs",
+        "class-size",
+        "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
+        ""
+      ],
+      "hash": "fc4d51a1f0ca~80f837d4dbee~1d8610c988ec~342e120c3e60~60b6645d1676~5d8d",
+      "size": 311,
+      "members": [
+        "PairLoop:ApplyUpdates(List<TaskCompletionSource>,CancellationToken)",
+        "PairLoop:Phase(PairPhase)",
+        "PairLoop:RequestRepair(string?)",
+        "PairLoop:RunAsync(CancellationToken)",
+        "PairLoop:SetError(string?,CancellationToken)",
+        "PairLoop:SetScope(PairRules)",
+        "PairLoop:Signal()",
+        "PairLoop:Status",
+        "PairLoop:Turn(Actor,DueBatch,RemoteFeed.RemoteFeed,DateTimeOffset,CancellationToken)",
+        "PairLoop:Turns(RemoteFeed.RemoteFeed,List<TaskCompletionSource>,CancellationToken)",
+        "PairLoop:UpdateRulesAsync(PairRules,string,CancellationToken)",
+        "PairLoop:Wait(TimeSpan?,CancellationToken,IEnumerable<Task>?)",
+        "PairLoop:field:current",
+        "PairLoop:field:dual",
+        "PairLoop:field:ended",
+        "PairLoop:field:error",
+        "PairLoop:field:failed",
+        "PairLoop:field:gate",
+        "PairLoop:field:observed",
+        "PairLoop:field:repairs",
+        "PairLoop:field:scope",
+        "PairLoop:field:settled",
+        "PairLoop:field:status",
+        "PairLoop:field:updates",
+        "PairLoop:field:wake"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/PairLoop.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "91107c2681a5~ec0a0f9902ea~d758056cb4d2~6e99ffc04b6e~70529a908601~f336",
+      "size": 321,
+      "members": [
+        "PairLoop:ApplyUpdates(List<TaskCompletionSource>,CancellationToken)",
+        "PairLoop:Phase(PairPhase)",
+        "PairLoop:RequestRepair(string?)",
+        "PairLoop:RunAsync(CancellationToken)",
+        "PairLoop:SetError(string?,CancellationToken)",
+        "PairLoop:SetScope(PairRules)",
+        "PairLoop:Signal()",
+        "PairLoop:Status",
+        "PairLoop:Turn(Actor,DueBatch,RemoteFeed.RemoteFeed,DateTimeOffset,CancellationToken)",
+        "PairLoop:Turns(RemoteFeed.RemoteFeed,List<TaskCompletionSource>,CancellationToken)",
+        "PairLoop:UpdateRulesAsync(PairRules,string,CancellationToken)",
+        "PairLoop:Wait(TimeSpan?,CancellationToken,IEnumerable<Task>?)",
+        "PairLoop:field:current",
+        "PairLoop:field:dual",
+        "PairLoop:field:ended",
+        "PairLoop:field:error",
+        "PairLoop:field:failed",
+        "PairLoop:field:gate",
+        "PairLoop:field:observed",
+        "PairLoop:field:repairs",
+        "PairLoop:field:scope",
+        "PairLoop:field:settled",
+        "PairLoop:field:status",
+        "PairLoop:field:updates",
+        "PairLoop:field:wake",
+        "type:PairLoop"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/Repair.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Loop.Repair",
+        "static RunAsync(PairDef,PathScope,VolumeFeed,IObservedStore,IRemoteReader,bool,string?,ILog,CancellationToken)"
+      ],
+      "hash": "a95fce77d368~11da414b99f7~2868a8ee734b~e168ddcc9533~b6d68a74e941~ac15",
+      "size": 101,
+      "members": [
+        "List()",
+        "Stage(IReadOnlyList<RemoteSeen>)",
+        "Walk()"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/Repair.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Loop.Repair",
+        "static RunAsync(PairDef,PathScope,VolumeFeed,IObservedStore,IRemoteReader,bool,string?,ILog,CancellationToken)::List()"
+      ],
+      "hash": "dac9c84cea8d~73a34ad226c0~d00addcd94b2~5047e8aa5f5f~a43ecfe7d1c2~58b4",
+      "size": 50,
+      "members": [
+        "Stage(IReadOnlyList<RemoteSeen>)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/RemoteFeed/RemoteFeed.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.RemoteFeed.RemoteFeed",
+        "RunAsync(string,Action,Action<string>,Action,CancellationToken)"
+      ],
+      "hash": "000ab9dd407a~c700dc8baa77~a3fb9387ed6f~9141756b0208~552803b3bf45~60ce",
+      "size": 61,
+      "members": [
+        "RootChanged()"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Store/BaseStore.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Store.BaseStore",
+        "static Record(StoreConnection,string,Recorded,CancellationToken)"
+      ],
+      "hash": "e8bead0c32ce~00d9a4b9a9ba~6b7c5246df3f~486fe3aae34a~9f454f1c6f4f~379c",
+      "size": 59,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Store/ObservedStore.cs",
+        "class-size",
+        "SyncShark.Core:SyncShark.Core.Store.ObservedStore",
+        ""
+      ],
+      "hash": "7b58326136f8~4f69157052d7~6e4e6810245b~8f9153385a9e~c41d262fc877~ee5c",
+      "size": 315,
+      "members": [
+        "ObservedStore.RepairSession:AddDeletedNamesAsync(IReadOnlyList<string>,CancellationToken)",
+        "ObservedStore.RepairSession:AddLocalAsync(IReadOnlyList<LocalSeen>,CancellationToken)",
+        "ObservedStore.RepairSession:AddRemoteAsync(IReadOnlyList<RemoteSeen>,CancellationToken)",
+        "ObservedStore.RepairSession:AddUnreadAsync(string,bool,bool,CancellationToken)",
+        "ObservedStore.RepairSession:DisposeAsync()",
+        "ObservedStore.RepairSession:MergeAsync(bool,bool,CancellationToken)",
+        "ObservedStore.RepairSession:Stage(Action,CancellationToken)",
+        "ObservedStore.RepairSession:field:gate",
+        "ObservedStore:Apply(StoreConnection,string,PathScope,string,LocalFacts?,RemoteFacts?,Side,bool,bool)",
+        "ObservedStore:ApplyLocalAsync(string,IReadOnlyList<LocalSeen>,JournalPosition?,CancellationToken,IReadOnlyList<(string Key, bool IsFolder)>?)",
+        "ObservedStore:ApplyRemoteAsync(string,IReadOnlyList<RemoteSeen>,string?,CancellationToken)",
+        "ObservedStore:DirtyInside(string,string)",
+        "ObservedStore:DirtyKeysAsync(string,CancellationToken)",
+        "ObservedStore:Dispose()",
+        "ObservedStore:IsDeletedNameAsync(string,string,CancellationToken)",
+        "ObservedStore:LocalCursorAsync(string,CancellationToken)",
+        "ObservedStore:NextDueAsync(string,CancellationToken)",
+        "ObservedStore:ObserveRenames(StoreConnection,string,PathScope,Side,Func<object, bool>?)",
+        "ObservedStore:OpenRepairAsync(string,bool,string?,CancellationToken)",
+        "ObservedStore:PathsByLocalIdAsync(string,long[],CancellationToken)",
+        "ObservedStore:RemoteCursorAsync(string,CancellationToken)",
+        "ObservedStore:RepairSession",
+        "ObservedStore:SubtreeAsync(string,string,CancellationToken)",
+        "ObservedStore:TakeDueAsync(string,long,int,CancellationToken)",
+        "ObservedStore:field:Ambiguous",
+        "ObservedStore:field:InUse",
+        "ObservedStore:field:LocalUnread",
+        "ObservedStore:field:RemoteUnread",
+        "ObservedStore:field:Skipped",
+        "ObservedStore:field:disposed",
+        "ObservedStore:field:lookup",
+        "ObservedStore:field:lookupLock",
+        "ObservedStore:field:suffix",
+        "ObservedStore:static BindUnreadKeys(Microsoft.Data.Sqlite.SqliteCommand)",
+        "ObservedStore:static MarkAbsent(StoreConnection,string,string,Side)",
+        "ObservedStore:static Scope(StoreConnection,PairDef)",
+        "ObservedStore:static Scope(StoreConnection,string)",
+        "type:ObservedStore.RepairSession"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Store/ObservedStore.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "9cf2ec051184~0dc694c98198~eb1a672467cc~d964039d1598~e464999567b6~7a16",
+      "size": 320,
+      "members": [
+        "ObservedStore.RepairSession:AddDeletedNamesAsync(IReadOnlyList<string>,CancellationToken)",
+        "ObservedStore.RepairSession:AddLocalAsync(IReadOnlyList<LocalSeen>,CancellationToken)",
+        "ObservedStore.RepairSession:AddRemoteAsync(IReadOnlyList<RemoteSeen>,CancellationToken)",
+        "ObservedStore.RepairSession:AddUnreadAsync(string,bool,bool,CancellationToken)",
+        "ObservedStore.RepairSession:DisposeAsync()",
+        "ObservedStore.RepairSession:MergeAsync(bool,bool,CancellationToken)",
+        "ObservedStore.RepairSession:Stage(Action,CancellationToken)",
+        "ObservedStore.RepairSession:field:gate",
+        "ObservedStore:Apply(StoreConnection,string,PathScope,string,LocalFacts?,RemoteFacts?,Side,bool,bool)",
+        "ObservedStore:ApplyLocalAsync(string,IReadOnlyList<LocalSeen>,JournalPosition?,CancellationToken,IReadOnlyList<(string Key, bool IsFolder)>?)",
+        "ObservedStore:ApplyRemoteAsync(string,IReadOnlyList<RemoteSeen>,string?,CancellationToken)",
+        "ObservedStore:DirtyInside(string,string)",
+        "ObservedStore:DirtyKeysAsync(string,CancellationToken)",
+        "ObservedStore:Dispose()",
+        "ObservedStore:IsDeletedNameAsync(string,string,CancellationToken)",
+        "ObservedStore:LocalCursorAsync(string,CancellationToken)",
+        "ObservedStore:NextDueAsync(string,CancellationToken)",
+        "ObservedStore:ObserveRenames(StoreConnection,string,PathScope,Side,Func<object, bool>?)",
+        "ObservedStore:OpenRepairAsync(string,bool,string?,CancellationToken)",
+        "ObservedStore:PathsByLocalIdAsync(string,long[],CancellationToken)",
+        "ObservedStore:RemoteCursorAsync(string,CancellationToken)",
+        "ObservedStore:RepairSession",
+        "ObservedStore:SubtreeAsync(string,string,CancellationToken)",
+        "ObservedStore:TakeDueAsync(string,long,int,CancellationToken)",
+        "ObservedStore:field:Ambiguous",
+        "ObservedStore:field:InUse",
+        "ObservedStore:field:LocalUnread",
+        "ObservedStore:field:RemoteUnread",
+        "ObservedStore:field:Skipped",
+        "ObservedStore:field:disposed",
+        "ObservedStore:field:lookup",
+        "ObservedStore:field:lookupLock",
+        "ObservedStore:field:suffix",
+        "ObservedStore:static BindUnreadKeys(Microsoft.Data.Sqlite.SqliteCommand)",
+        "ObservedStore:static MarkAbsent(StoreConnection,string,string,Side)",
+        "ObservedStore:static Scope(StoreConnection,PairDef)",
+        "ObservedStore:static Scope(StoreConnection,string)",
+        "type:ObservedStore",
+        "type:ObservedStore.RepairSession"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/Connections.cs",
+        "class-size",
+        "SyncShark.Dropbox:SyncShark.Dropbox.Connections",
+        ""
+      ],
+      "hash": "67e641839cfd~78481b08a3a5~611e48bc4753~6809aaadd9c1~40d7d7fe11e2~4b08",
+      "size": 392,
+      "members": [
+        "Connections.ConnectionListFormat.ListShape:enum:Append",
+        "Connections.ConnectionListFormat.ListShape:enum:Canonical",
+        "Connections.ConnectionListFormat:AppendRecord",
+        "Connections.ConnectionListFormat:DropboxConnectionBinding",
+        "Connections.ConnectionListFormat:ListShape",
+        "Connections.ConnectionListFormat:MutableJsonValue",
+        "Connections.ConnectionListFormat:ProviderCapabilityFlags",
+        "Connections.ConnectionListFormat:ProviderConnectionRecord",
+        "Connections.ConnectionListFormat:RecoveryState",
+        "Connections.ConnectionListFormat:SlotRecord",
+        "Connections.ConnectionListFormat:field:AppendSchemaVersion",
+        "Connections.ConnectionListFormat:field:DeleteOperation",
+        "Connections.ConnectionListFormat:field:JsonOptions",
+        "Connections.ConnectionListFormat:field:MaximumAppendRecords",
+        "Connections.ConnectionListFormat:field:RecoveryOperation",
+        "Connections.ConnectionListFormat:field:SetOperation",
+        "Connections.ConnectionListFormat:static AddBindingId(DropboxConnectionBinding,List<string>)",
+        "Connections.ConnectionListFormat:static AppendSet(byte[])",
+        "Connections.ConnectionListFormat:static CanonicalIds(byte[])",
+        "Connections.ConnectionListFormat:static HashMatches(string,byte[])",
+        "Connections.ConnectionListFormat:static InvalidList()",
+        "Connections.ConnectionListFormat:static ListForm(byte[])",
+        "Connections.ConnectionListFormat:static ProjectBinding(DropboxConnectionBinding)",
+        "Connections.ConnectionListFormat:static SortedDistinct(List<string>)",
+        "Connections.ConnectionListFormat:static TerminatedLines(byte[])",
+        "Connections.ConnectionListFormat:static TrimRecord(ReadOnlyMemory<byte>)",
+        "Connections.ConnectionListFormat:static TryApplyLegacy(ReadOnlySpan<byte>,JsonElement,ref DropboxConnectionBinding?)",
+        "Connections.ConnectionListFormat:static ValidatedConnectionId(string)",
+        "Connections:Read(string)",
+        "Connections:Save(string,IReadOnlyList<string>)",
+        "Connections:SetConnected(string,ref string,string,bool)",
+        "Connections:Slot",
+        "Connections:field:ConnectionHashLength",
+        "Connections:field:ConnectionPrefix",
+        "Connections:field:FileName",
+        "Connections:field:LegacyMaximumBytes",
+        "Connections:field:SlotA",
+        "Connections:field:SlotB",
+        "Connections:field:SlotSchemaVersion",
+        "Connections:field:StateFolder",
+        "Connections:field:membership",
+        "Connections:static ConnectionListFormat",
+        "Connections:static CreateConnectionId(string)",
+        "Connections:static FilePath(string)",
+        "Connections:static Publish(string,IReadOnlyList<string>)",
+        "Connections:static ReadSlot(string)",
+        "Connections:static Resolve(string)",
+        "Connections:static SelectSlot(Slot,Slot)",
+        "Connections:static SlotSet(string)",
+        "Connections:static SlotsExist(string)",
+        "Connections:static StagePath(string)",
+        "Connections:static TryDelete(string)",
+        "type:Connections.ConnectionListFormat",
+        "type:Connections.ConnectionListFormat.AppendRecord",
+        "type:Connections.ConnectionListFormat.DropboxConnectionBinding",
+        "type:Connections.ConnectionListFormat.ListShape",
+        "type:Connections.ConnectionListFormat.MutableJsonValue",
+        "type:Connections.ConnectionListFormat.ProviderCapabilityFlags",
+        "type:Connections.ConnectionListFormat.ProviderConnectionRecord",
+        "type:Connections.ConnectionListFormat.RecoveryState",
+        "type:Connections.ConnectionListFormat.SlotRecord",
+        "type:Connections.Slot"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/Connections.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "6188e19f8246~1cf085571034~f5b018259c2a~a0a4af2d5a8f~e1b3e489ab3c~4bc8",
+      "size": 404,
+      "members": [
+        "Connections.ConnectionListFormat.ListShape:enum:Append",
+        "Connections.ConnectionListFormat.ListShape:enum:Canonical",
+        "Connections.ConnectionListFormat:AppendRecord",
+        "Connections.ConnectionListFormat:DropboxConnectionBinding",
+        "Connections.ConnectionListFormat:ListShape",
+        "Connections.ConnectionListFormat:MutableJsonValue",
+        "Connections.ConnectionListFormat:ProviderCapabilityFlags",
+        "Connections.ConnectionListFormat:ProviderConnectionRecord",
+        "Connections.ConnectionListFormat:RecoveryState",
+        "Connections.ConnectionListFormat:SlotRecord",
+        "Connections.ConnectionListFormat:field:AppendSchemaVersion",
+        "Connections.ConnectionListFormat:field:DeleteOperation",
+        "Connections.ConnectionListFormat:field:JsonOptions",
+        "Connections.ConnectionListFormat:field:MaximumAppendRecords",
+        "Connections.ConnectionListFormat:field:RecoveryOperation",
+        "Connections.ConnectionListFormat:field:SetOperation",
+        "Connections.ConnectionListFormat:static AddBindingId(DropboxConnectionBinding,List<string>)",
+        "Connections.ConnectionListFormat:static AppendSet(byte[])",
+        "Connections.ConnectionListFormat:static CanonicalIds(byte[])",
+        "Connections.ConnectionListFormat:static HashMatches(string,byte[])",
+        "Connections.ConnectionListFormat:static InvalidList()",
+        "Connections.ConnectionListFormat:static ListForm(byte[])",
+        "Connections.ConnectionListFormat:static ProjectBinding(DropboxConnectionBinding)",
+        "Connections.ConnectionListFormat:static SortedDistinct(List<string>)",
+        "Connections.ConnectionListFormat:static TerminatedLines(byte[])",
+        "Connections.ConnectionListFormat:static TrimRecord(ReadOnlyMemory<byte>)",
+        "Connections.ConnectionListFormat:static TryApplyLegacy(ReadOnlySpan<byte>,JsonElement,ref DropboxConnectionBinding?)",
+        "Connections.ConnectionListFormat:static ValidatedConnectionId(string)",
+        "Connections:Read(string)",
+        "Connections:Save(string,IReadOnlyList<string>)",
+        "Connections:SetConnected(string,ref string,string,bool)",
+        "Connections:Slot",
+        "Connections:field:ConnectionHashLength",
+        "Connections:field:ConnectionPrefix",
+        "Connections:field:FileName",
+        "Connections:field:LegacyMaximumBytes",
+        "Connections:field:SlotA",
+        "Connections:field:SlotB",
+        "Connections:field:SlotSchemaVersion",
+        "Connections:field:StateFolder",
+        "Connections:field:membership",
+        "Connections:static ConnectionListFormat",
+        "Connections:static CreateConnectionId(string)",
+        "Connections:static FilePath(string)",
+        "Connections:static Publish(string,IReadOnlyList<string>)",
+        "Connections:static ReadSlot(string)",
+        "Connections:static Resolve(string)",
+        "Connections:static SelectSlot(Slot,Slot)",
+        "Connections:static SlotSet(string)",
+        "Connections:static SlotsExist(string)",
+        "Connections:static StagePath(string)",
+        "Connections:static TryDelete(string)",
+        "type:Connections",
+        "type:Connections.ConnectionListFormat",
+        "type:Connections.ConnectionListFormat.AppendRecord",
+        "type:Connections.ConnectionListFormat.DropboxConnectionBinding",
+        "type:Connections.ConnectionListFormat.ListShape",
+        "type:Connections.ConnectionListFormat.MutableJsonValue",
+        "type:Connections.ConnectionListFormat.ProviderCapabilityFlags",
+        "type:Connections.ConnectionListFormat.ProviderConnectionRecord",
+        "type:Connections.ConnectionListFormat.RecoveryState",
+        "type:Connections.ConnectionListFormat.SlotRecord",
+        "type:Connections.Slot"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/UploadContent.cs",
+        "long-member",
+        "SyncShark.Dropbox:SyncShark.Dropbox.UploadContent",
+        "static Send(DropboxApi,IReadOnlyList<UploadItem>,CancellationToken)"
+      ],
+      "hash": "66731911438c~ab04d6b71d54~7efeaf44f4c9~ee23a46d9f77~0bc064b61e41~209a",
+      "size": 52,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/LiveOutput.cs",
+        "long-member",
+        "SyncShark.Host:SyncShark.Host.LiveOutput",
+        "WaitAsync(RunLog,Action,bool,TextWriter,EngineSettings,CancellationToken,CancellationToken)"
+      ],
+      "hash": "85d6eaecb6fc~892f7f07e285~23be00f8869f~e3075a3dae71~14bfd42579f2~c116",
+      "size": 64,
+      "members": [
+        "ReadPrefix(long,long)",
+        "Seen(RunEvent,long)",
+        "Wake()"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/PairLoop.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
+        "RunAsync(CancellationToken)"
+      ],
+      "hash": "2e02899398b9~62e089a9e706~4a30e6e64d53~79c6aaa07865~6c88f2b60d3a~592b",
+      "size": 44,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/LocalFeed/VolumeFeed.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.LocalFeed.VolumeFeed",
+        "Apply(Member,IReadOnlyList<UsnRecord>,JournalPosition,CancellationToken)"
+      ],
+      "hash": "c455b1d01804~c8e2f9d752ac~240035b2ca5c~09edcd540d70~93c96ca3d7bb~aa59",
+      "size": 62,
+      "members": [
+        "Add(string,UsnRecord)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/Repair.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Loop.Repair",
+        "static RunAsync(PairDef,PathScope,VolumeFeed,IObservedStore,IRemoteReader,bool,string?,ILog,CancellationToken)"
+      ],
+      "hash": "6363e930127f~0b984abe7348~84bec5872e59~fdfd378a9a38~1402a710d276~b1b0",
+      "size": 100,
+      "members": [
+        "List()",
+        "Stage(IReadOnlyList<RemoteSeen>)",
+        "Walk()"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Store/BaseStore.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Store.BaseStore",
+        "static Record(StoreConnection,string,Recorded,CancellationToken)"
+      ],
+      "hash": "13498311dc5c~72cd869172ae~6c0a8f37e485~d1e83d0dde5b~8899cb10a06d~ef41",
+      "size": 57,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/DropboxApi.cs",
+        "long-member",
+        "SyncShark.Dropbox:SyncShark.Dropbox.DropboxApi",
+        "SendAsync(string,string,HttpContent?,int,CancellationToken)"
+      ],
+      "hash": "1a218df7a1f3~bfc40833b6db~8557310c102c~da6991f0a584~f50f01218c2f~e3d3",
+      "size": 41,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/LocalFeed/LocalWalk.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.LocalFeed.LocalWalk",
+        "static WalkAsync(string,RootIds,PathScope?,string?,CancellationToken)"
+      ],
+      "hash": "f1c805de0d1b~f2aefc512bd1~95862bd959e4~b60a19795af5~d7e38d1e5d88~392a",
+      "size": 86,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/Repair.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Loop.Repair",
+        "static RunAsync(PairDef,PathScope,VolumeFeed,IObservedStore,IRemoteReader,bool,string?,ILog,CancellationToken,bool)"
+      ],
+      "hash": "d0a613ac0bc9~4aaefcd7b91c~6a50d4a13be3~66b9fb70641f~a0e3c61e4d9e~ccd8",
+      "size": 107,
+      "members": [
+        "List()",
+        "Stage(IReadOnlyList<RemoteSeen>)",
+        "Walk()"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/Repair.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Loop.Repair",
+        "static RunAsync(PairDef,PathScope,VolumeFeed,IObservedStore,IRemoteReader,bool,string?,ILog,CancellationToken,bool)::List()"
+      ],
+      "hash": "eb2afdd9b396~3bf854e46529~10ffe7c7cdec~5e13c0db6983~850ffd5ffe6a~1a4c",
+      "size": 50,
+      "members": [
+        "Stage(IReadOnlyList<RemoteSeen>)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Commands.cs",
+        "long-member",
+        "SyncShark.Host:SyncShark.Host.Commands",
+        "ExecuteAsync(string[],Host,TextWriter,TextWriter,CancellationToken)"
+      ],
+      "hash": "d4878f44e23b~619326c456ba~bf35330b59b0~a99bcce44fc6~162fdbc29264~4671",
+      "size": 88,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/LocalFeed/LocalWalk.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "198a62820dc7~93fdbb034090~431807dbc777~411047806e7d~88b7ca2e339e~7cee",
+      "size": 303,
+      "members": [
+        "LocalWalk.IoStatusBlock:field:Information",
+        "LocalWalk.IoStatusBlock:field:Status",
+        "LocalWalk.ObjectAttributes:field:Flags",
+        "LocalWalk.ObjectAttributes:field:Length",
+        "LocalWalk.ObjectAttributes:field:Name",
+        "LocalWalk.ObjectAttributes:field:Root",
+        "LocalWalk.ObjectAttributes:field:SecurityDescriptor",
+        "LocalWalk.ObjectAttributes:field:SecurityQos",
+        "LocalWalk.UnicodeString:UnicodeString(string)",
+        "LocalWalk.UnicodeString:field:Buffer",
+        "LocalWalk.UnicodeString:field:Length",
+        "LocalWalk.UnicodeString:field:MaximumLength",
+        "LocalWalk:DirectoryEntryInfo",
+        "LocalWalk:IoStatusBlock",
+        "LocalWalk:ObjectAttributes",
+        "LocalWalk:UnicodeString",
+        "LocalWalk:field:EaSizeOffset",
+        "LocalWalk:field:EndOfFileOffset",
+        "LocalWalk:field:ErrorNoMoreFiles",
+        "LocalWalk:field:FileAttributesOffset",
+        "LocalWalk:field:FileIdBothDirectoryInfo",
+        "LocalWalk:field:FileIdBothDirectoryInformation",
+        "LocalWalk:field:FileIdOffset",
+        "LocalWalk:field:FileNameLengthOffset",
+        "LocalWalk:field:FileNameOffset",
+        "LocalWalk:field:FileOpenForBackupIntent",
+        "LocalWalk:field:LastWriteTimeOffset",
+        "LocalWalk:field:MaxNameCharacters",
+        "LocalWalk:field:NamedBufferSize",
+        "LocalWalk:field:NativeLibrary",
+        "LocalWalk:field:NextEntryOffsetOffset",
+        "LocalWalk:static Advance(IEnumerator<DirectoryEntryInfo>,out Exception?)",
+        "LocalWalk:static Decode(IntPtr)",
+        "LocalWalk:static Enumerate(SafeFileHandle,string?)",
+        "LocalWalk:static Expected(RootIds)",
+        "LocalWalk:static GetFileInformationByHandleEx(SafeFileHandle,int,IntPtr,uint)",
+        "LocalWalk:static KnownSpecial(DirectoryEntryInfo)",
+        "LocalWalk:static Named(SafeFileHandle,string,string?)",
+        "LocalWalk:static NtOpenFile(out SafeFileHandle,uint,ref ObjectAttributes,out IoStatusBlock,FileShare,uint)",
+        "LocalWalk:static NtQueryDirectoryFile(SafeFileHandle,IntPtr,IntPtr,IntPtr,out IoStatusBlock,IntPtr,uint,int,bool,ref UnicodeString,bool)",
+        "LocalWalk:static OpenListed(SafeFileHandle,string,long,string,out DriveIdentity.ByHandleFileInformation,out TextKey?,out bool,bool)",
+        "LocalWalk:static ReadRangeRoot(string,RootIds,string)",
+        "LocalWalk:static RtlNtStatusToDosError(int)",
+        "LocalWalk:static WalkAsync(string,RootIds,CancellationToken)",
+        "LocalWalk:static WalkAsync(string,RootIds,PathScope?,string?,CancellationToken)",
+        "type:LocalWalk",
+        "type:LocalWalk.DirectoryEntryInfo",
+        "type:LocalWalk.IoStatusBlock",
+        "type:LocalWalk.ObjectAttributes",
+        "type:LocalWalk.UnicodeString"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/Repair.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Loop.Repair",
+        "static RunAsync(PairDef,PathScope,VolumeFeed,IObservedStore,IRemoteReader,bool,string?,ILog,CancellationToken,bool,Action<string, long, bool>?)"
+      ],
+      "hash": "863b4e2b7fcf~f65ab2c39523~d2b638f7945c~617c1c9d6311~05926c52eb33~cdfc",
+      "size": 111,
+      "members": [
+        "List()",
+        "Stage(IReadOnlyList<RemoteSeen>)",
+        "Walk()"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/Loop/Repair.cs",
+        "long-member",
+        "SyncShark.Core:SyncShark.Core.Loop.Repair",
+        "static RunAsync(PairDef,PathScope,VolumeFeed,IObservedStore,IRemoteReader,bool,string?,ILog,CancellationToken,bool,Action<string, long, bool>?)::List()"
+      ],
+      "hash": "7abd0bbcd699~c046ac5beb3e~3ec43c194707~36e86e12a1a4~350001d4e6d8~4666",
+      "size": 51,
+      "members": [
+        "Stage(IReadOnlyList<RemoteSeen>)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Cases.Tests/Convergence/CaseGenerator.cs",
+        "long-member",
+        "SyncShark.Cases.Tests:SyncShark.Core.Tests.Convergence.CaseGenerator",
+        "static Generate(CaseRow,RandomFamily,int)"
+      ],
+      "hash": "88c5cda29fad~31919cc99f51~8ecb957c18db~3c793b64bce1~b9148ee488e9~ea9f",
+      "size": 75,
+      "members": [
+        "End(string,byte[]?,string)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/Notices.cs",
+        "user-strings",
+        "Notices",
+        "Appeared(LinearLayout,PairInfo,ItemInfo)"
+      ],
+      "hash": "8805e09c738b~e7a8b4d9d03f~d255ad8e2bb5~e837d78bb800~c13dbdbb24f3~f1e4",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "a90e95337f2e~af4a196d90e4~d50d9b938514~ec3833a94b53~60ab2e3d14b1~e042",
+      "reason": "Engine API method from engine-cli.json (pair.setExclusion); this call dispatches the protocol name, not user text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/Notices.cs",
+        "user-strings",
+        "Notices",
+        "ConfirmDelete(LinearLayout,PairInfo,ItemInfo)"
+      ],
+      "hash": "948e4ae3a8a6~dd29095c4fbc~8974bb4c70fe~4dd623d5111a~6dac9fded165~0505",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "620c29837bed~e40016419c23~cdbbe8ad14ba~d99f956a842a~c6e7f7b82e17~8693",
+      "reason": "Engine API method from engine-cli.json (item.deleteRefusedVersion); this call dispatches the protocol name, not user text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostClient.cs",
+        "magic-tunables",
+        "FakeHostClient",
+        "StartLiveAutoSyncAndRepair()"
+      ],
+      "hash": "71fc7d021a78~55aadb0ba546~7624aac54706~35cd732707f7~bb70fe56102e~b037",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "83c381320d05~02c14edb9d6b~84b36d29af5d~8efda6e4c743~215783ab79c4~ab9e",
+      "reason": "Design-time fake-host sample: the sample repair is registered at once with a synthetic start time one second after the live sample run, so it lists after it."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "ec59773040a3~748911ee1efa~ae6566301651~5b043f1a852f~4d6f5b5e88f1~5363",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "12909f19d68b~f3296020d758~7aed97ce05a6~8ab86ab5a3f0~716a35094bdb~88b4",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "d13039c60503~ccd4fe0a943a~62fc16e20ed1~d0386e6d48f5~e75542e2c5d2~ed66",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "85df31fbabed~3d9ca25955b0~61f28192ea30~fd58de5c94d3~937b94394cf1~d2a4",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "cac45307207b~2d9bc1cfc117~e34d11ac6ce5~d54f5356d4c5~c1813990a8bb~38c6",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "30eea5aac847~f637d7334e6e~abc4cbbe5934~e4e59ab55957~18923b9f1948~7c84",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "18d0cb0f7e9a~2ac020173a61~2e99a7bfe834~f89d628485fe~fa1d0c511a42~8822",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "5204eb26e6e7~6fe71e6c4b67~ed2c18523e43~3d1808c0c674~a57c133675c7~9075",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "372cec28d6d6~814748f79ffd~67b161d9d5dd~9dfa61c79dc0~4cd812b058c6~5d8d",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "ee96c1f0539f~3acbcdb7ae6d~333337d34c16~275f35859530~dd5b02b68dad~d9a5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "f13dc34aa2d1~9e66f6c5fc65~52dc5a0006cf~77f14e9b34e7~fd6f785ae34d~2047",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "ae594165f5fa~7a070142e84c~d3d976beb96a~8da85ef87104~4cc9e76e28ff~8042",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "68ddfc8da15a~5d6dde92ece7~81307491d4cf~b27addd11488~cf8cb5a15481~eb17",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "210968889da2~1d1ff2c18514~4ce3e4384702~73ddbd4ec966~96210da2c5e3~0cbb",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "2c1ed992c7ec~55c6724eb97f~21f807130165~32668cbca504~5cac1e21de26~25bc",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "4ac2f8fb8da0~769f778b8b37~63dddddb16f7~78111bed5e74~f7c7d6fd3a3a~fbce",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static Create()"
+      ],
+      "hash": "7e596ed45250~ebe697bc6575~2cf0d3b91160~288f8b207004~9756060aff11~fa13",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0a0561974da0~413699be2ecc~47c25cda97d7~e4d30cd75df1~8da160616477~7da2",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static CreateArchiveAutoSync()"
+      ],
+      "hash": "30eea5aac847~f637d7334e6e~abc4cbbe5934~e4e59ab55957~18923b9f1948~7c84",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "f74c980dfcd3~ab022488f5ca~ce6368d759c1~71eed52b9884~f63414b59d3b~bb0e",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static CreateDesignAutoSync()"
+      ],
+      "hash": "30eea5aac847~f637d7334e6e~abc4cbbe5934~e4e59ab55957~18923b9f1948~7c84",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "81749980c3cb~2206f41b2202~caac3f7151b4~52b19222c948~e6950de3b43a~96ff",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static CreateDesignAutoSync()"
+      ],
+      "hash": "0c77bc664218~fcceb10d31ff~25551bd11e34~aa9aba22f3db~75f8b0da027d~e11b",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "81749980c3cb~2206f41b2202~caac3f7151b4~52b19222c948~e6950de3b43a~96ff",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static CreatePhotosRepair()"
+      ],
+      "hash": "7537efc410b4~52e152022d71~02c3164a7342~d0d2f8495f71~45342db29892~852b",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "b30f1285cacf~fe475cc68056~bc975d528204~30756ff2c53f~10f82b1a753e~0d64",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "user-strings",
+        "FakeHostSamples",
+        "static RepairEnd"
+      ],
+      "hash": "fbde2212bd53~d9b2a857669b~7a4506fbde23~f5093dfe2206~2388c2da7cc4~a4bd",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "786b08fe43a4~2ef83d70435a~4a01a1060828~aa1612a11cf9~3da2f85fdce4~2551",
+      "reason": "Design-time fake-host sample data; fixture text shown only by the fake host, not product wording.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/Fake/FakeHostSamples.cs",
+        "magic-tunables",
+        "FakeHostSamples",
+        "static At(int,int,int)"
+      ],
+      "hash": "fde9f9efaf8b~49781424ee9a~be5f7d86714a~55ef76d190ae~04175ff8a4f4~fcf2",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "4b87d6bcf8aa~44d3bed8ed10~b3c35e3c20c9~2280dbdbcf5c~12ce486e65fd~4de9",
+      "reason": "Design-time fake-host sample date anchor: day 27 maps to today and day 26 to yesterday; demonstration dates only, not a tunable."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/LiveHost.cs",
+        "magic-tunables",
+        "LiveHost",
+        "GetStatusAsync(CancellationToken)"
+      ],
+      "hash": "9b1db2d5226b~1ba18826e998~12df5e904451~23f4b211e64e~68c5f5c4e1a2~8e89",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0f91bd4ee64d~10afa47d6111~7a42c5afd751~fe8e4c86f336~6de93084df1a~62b7",
+      "reason": "Reconnection attempt counter: zero is its initial count and each failed reconnect increments it; not a retry policy or tunable."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/LiveHost.cs",
+        "magic-tunables",
+        "LiveHost",
+        "GetStatusAsync(CancellationToken)"
+      ],
+      "hash": "340d4bc702c1~44fb31c1a567~1667e5139fc5~615bb342d820~03eb1c2fb535~ec13",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "0f91bd4ee64d~10afa47d6111~7a42c5afd751~fe8e4c86f336~6de93084df1a~62b7",
+      "reason": "Reconnection attempt counter: zero is its initial count and each failed reconnect increments it; not a retry policy or tunable."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "a185432e1560~7e76fcac132c~ea0ef239dc16~539051892659~a44650b53452~5911",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "fcd58e590f0b~59b9569e1e57~60a48d4f641c~dc3448d20374~b9c082f49b27~ba10",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "c7914bfcecb7~c6e00a798ef4~66132320759f~bb2448aa4146~d2b1ffd1f55e~651d",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "325743ce95f5~815f2d92a15b~1ff967059582~774d9adb0a3d~d3db1b3d788a~eccc",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "8b12e0ee24cd~4a46458ddef2~03727062a08e~c6b75ebe13a8~10c480530404~93d7",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "96fe56289e0f~4582446edf5e~d61691d826c3~cb441926d60f~d630714f3d78~68ce",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "5aa88e480ddc~1f019d39524a~2f4b0411ea94~58e4fbfcc9cc~ee67e6ea3e14~6966",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "f86dcb3d07e0~95726c5e7a93~aeeb7e98b68b~b09b10096f7c~a6eaede262b2~30fa",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "880480f0cfdf~0db281b68042~366754005a4a~8a972f128908~7994d04255a7~2748",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "3e77da3d2006~661f2d02ced3~93f89c7652f2~85fbf185d678~e08450ae4c28~67db",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "bb41adc8834f~1f037f08434f~4e86917876e6~2096f875bb31~a77918055eb5~e87b",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "bdff06fd3017~895bc4daf487~7d92689065cb~a32894965f8a~62e092463646~6c76",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "7f1a93e0be72~8889d1d57788~afbe57810099~89415a62b73a~227bf1f7be0d~6231",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "01f0a85bd825~98b44e03f7e3~65eadb843d4f~f7b5405a0b83~f63c76f3296f~dfc5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "2c6e2dee298f~84df3730e9a1~974c69b05b97~865a3e5082ee~146f5f371f21~044f",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "cc75f2548a69~42a5dc2dd5e7~b335aa1aa05a~cfc84cac45b0~ff1e0431f66c~6aa9",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "d52806eebe25~84e8888277a9~9544f08383c7~b4d416db37c3~ddfe9fd230df~a086",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "7820e62f2099~ba5dc1568cb5~fad977ff852b~a9bd6deff4c0~a792210647f8~c210",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "7574349cc897~37003be4fe6c~40ee3a093125~0322fbd43fc7~412a154a8cf1~6f18",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "471a51a89ca0~693967a532c5~ee99599d38f8~25f5b5a6d457~fbc232cfc10c~3d13",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "7634eb9429b6~4d6385db1ad2~000bba3cb048~3681df246b63~1e041b1a0baf~d0bb",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "5ebfa457de0e~2d033b226402~8769fa4e357b~02b1d84f68ae~1a5b3b6d2d5a~0904",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "f3973976e02a~de9253f183ab~5364b7f1c598~e06c9ad394cf~9886aab27ede~ce43",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "262e1ec566f9~97fe6a80f13c~246f8959c202~b27151b13661~97f81af4bea4~6765",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "11cfe3386ea9~3eb76c5f1156~8776c2d2751a~04856a7f7b53~fe57de9a472b~a829",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "408ea44211e3~6bf6cfb77ea1~783ea1ca7b22~a421171b1fb3~32fa4120168a~b481",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "c4ae1600de70~5cb2726fbeb9~9bc54499566d~b9257d33d9bd~fc4d8d45ad21~bf99",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "a74d825ccd70~5b760fcfffb3~3f1d7a4ef1bf~932fc40fd542~9bbe8cc18539~2ea6",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "ecfcac076d63~6d884e401364~337277431998~3ddf440d058e~014e25d30a43~739c",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "7135a3589a05~74f17688a66b~0004253f7f75~11a03ccfce87~32f011b052b4~15f0",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "afa73782ce9b~a315939fbbd2~4b758c844c48~60f78c4f37ce~2942fefe7851~b7c5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "ba3a9f045624~a0a5e7bcedab~10a9a3780ce1~d4ab9fd075a4~eef82d151b0f~3471",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "16d24cccdf70~39d429ee92d1~abd230640b11~e6649c611003~a87bd9d5341c~3ae5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "160437d8fcc9~67699c9f89f5~9f7e233daba6~9d2ec63e0a7b~b92c47996c57~5040",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "30abe5183e41~f2eff64fe763~c03160156f0e~192f76531ca3~b680388a9c0b~34ee",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "3cc7ade6c084~4b653a1f86ff~c11aeb7975fb~bdf364634f64~9708ec31f82d~15bf",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "43e3419cb098~c0be64bbea31~f6d90b35be2e~73462d381f24~28df2abcf9aa~6385",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "0366791b0cfb~57b81efde8d2~f432984f8211~d6052a985bbb~f402dc4e11ce~3cdf",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "d2fec35974b4~6143381acbd7~d431df3efd4e~27db69986480~f65bfbb070b2~ba2f",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "55c2171a660b~bc0e8ab46781~c90b3a5ca4cb~97d3cb78fc2e~853ab66813e9~875f",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "aaaaacd6400c~2cbe4025ff91~b2d2520e8251~4bf7f599c8b1~f5eeb26f1603~4bb1",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "d6aaf880d3e7~f5dfebdceb83~09f4cf8baff6~e12f37423dee~8d6d3255cbe5~e0f5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "03f3614d3124~a7bf2f12af01~aaad36cc3aa3~6c0e3c33e1ed~78b0014835e2~dbab",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "928955adb08a~6eacfd56c77e~694f22e4578e~36a3677fe6da~c1b252ca9587~18eb",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "d73c6acbfa66~77e506e578b9~d837bbc88dfa~c780db409a7f~ab00f0d7ff1c~e3b1",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "1669ff71d8db~b989062a5948~d7007e87a76b~58e2d2f2f63a~e35d2e7c5fb5~a3df",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "317685350e0c~0135e7c2146c~8abfd596d446~287135c1bcac~dbe95abde98e~599a",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "8717ffe22739~45d882e892c4~0ca2e5a8170d~b8eaf3e46142~796e2e16dfeb~659e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Presentation/CommandGlyph.cs",
+        "user-strings",
+        "CommandGlyph",
+        "static GeometryFor(string)"
+      ],
+      "hash": "985c71a8f6c5~8edb40f728e6~92c8fb77a21b~ca921c98b83a~4b22bb9d4c0a~4109",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8f5f0fba2ce2~7c0aff3b29f8~ff6c4db54ed1~d8d9d6976222~72522d3f6d57~1240",
+      "reason": "Vector path commands and coordinates consumed by the glyph geometry parser; not display text.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/TrayController.cs",
+        "magic-tunables",
+        "TrayController",
+        "static MaxTooltipLength"
+      ],
+      "hash": "d41c97155a3f~8555080fb3d6~6fe4360855f2~9a1299f10034~7cd550e11384~831e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "f21ad80427d3~aee761eac6d6~7ee673392351~41deefb1e211~9ecb426cbc4a~280f",
+      "reason": "The .NET 10 System.Windows.Forms.NotifyIcon.Text setter rejects a tooltip longer than 127 characters; the tray truncates to that platform limit."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/TrayPlacement.cs",
+        "magic-tunables",
+        "TrayPlacement",
+        "static SwpNoSize"
+      ],
+      "hash": "3ad8302cbc24~f89bb5b1d578~845533b200f7~3473352f9c79~9aa771ee8251~d70a",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "ef3060c3476f~29ef4d8e9d59~e75b371d2c80~82bfe6efde6e~e0277e040bcc~cbac",
+      "reason": "winuser.h SWP_NOSIZE = 0x0001: move the flyout window without resizing it."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Views/Files/FilesView.xaml.cs",
+        "magic-tunables",
+        "FilesView",
+        "Columns()"
+      ],
+      "hash": "ea96ce5486cb~3f097deece44~bcfec5b778d2~aac4f754bed5~bdc234dc594e~5b89",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "ad6982f1d0a4~d788b70a2087~7416e74a2bba~0a13cf1f16f5~62421ab77acf~a045",
+      "reason": "At least one file column is shown even when the pane is narrower than one tile; a positional invariant of the column layout, not a spacing preference."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Views/Files/FilesView.xaml.cs",
+        "magic-tunables",
+        "FilesView",
+        "FitPath()"
+      ],
+      "hash": "0fe29d3bd616~c33bcf8b46f4~745e5ac1b3d4~ac8268434468~64ef4b31e952~ea60",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "eeb84b0eb5a8~2f6ef0b78f18~de269cc788a2~ccb197e71495~816ef2a39bba~bb6b",
+      "reason": "Fewer than three breadcrumb rows (first, overflow, last) need no overflow row; a positional invariant, not a threshold."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Views/Files/FilesView.xaml.cs",
+        "magic-tunables",
+        "FilesView",
+        "FitPath()"
+      ],
+      "hash": "b195e49f460f~da7af25bc8f9~0d6f9670c6a6~13e41b766c46~9942b3906382~1ba6",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "eeb84b0eb5a8~2f6ef0b78f18~de269cc788a2~ccb197e71495~816ef2a39bba~bb6b",
+      "reason": "The hide loop starts after the first two breadcrumb rows, so the leading crumb and the row hosting the overflow button both stay visible; a positional invariant."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Views/Files/FilesView.xaml.cs",
+        "magic-tunables",
+        "FilesView",
+        "FitPath()"
+      ],
+      "hash": "480b3abffa83~9f88b2007c56~6c1ea3bbc22c~475a2e5c6dd2~7f4e77fc54ec~ab9d",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "eeb84b0eb5a8~2f6ef0b78f18~de269cc788a2~ccb197e71495~816ef2a39bba~bb6b",
+      "reason": "Skip the leading breadcrumb before listing the middle crumbs; a positional invariant."
+    },
+    {
+      "key": [
+        "Installer/SyncSharkSetup.cs",
+        "user-strings",
+        "SyncSharkSetup",
+        "static Main(string[])"
+      ],
+      "hash": "6110bc0382b0~2aade572216f~f19d26a7e92b~dd09378925ce~31b4d24f2852~66a4",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "828e77abc9ae~aea9fda9cf5d~f301b616d269~c1a01f999307~45202055717c~dee2",
+      "reason": "Temporary directory name prefix.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "Installer/SyncSharkSetup.cs",
+        "user-strings",
+        "SyncSharkSetup",
+        "static Main(string[])"
+      ],
+      "hash": "1a1bb21a9397~edb300265669~0e02822f9b88~586ee47490ce~91f456857bf9~b216",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "828e77abc9ae~aea9fda9cf5d~f301b616d269~c1a01f999307~45202055717c~dee2",
+      "reason": "Embedded resource filename.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "Installer/SyncSharkSetup.cs",
+        "user-strings",
+        "SyncSharkSetup",
+        "static Main(string[])"
+      ],
+      "hash": "162ee25f9f32~5752f30e90e4~9e0bfb6a1861~7f5b29ab72ee~d032af83fd99~5736",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "828e77abc9ae~aea9fda9cf5d~f301b616d269~c1a01f999307~45202055717c~dee2",
+      "reason": "Embedded resource filename.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "Installer/SyncSharkSetup.cs",
+        "user-strings",
+        "SyncSharkSetup",
+        "static Main(string[])"
+      ],
+      "hash": "941d4c898679~103363494614~db5bdc6e6fb1~4a50657a24f5~d09cdaae31c3~16d3",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "828e77abc9ae~aea9fda9cf5d~f301b616d269~c1a01f999307~45202055717c~dee2",
+      "reason": "PowerShell process arguments, not a displayed message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/ExplorerMenu.cs",
+        "user-strings",
+        "ExplorerMenu",
+        "static Dispatch(ExplorerRequest,ShellViewModel)"
+      ],
+      "hash": "1234c090f4be~e6c03ab97413~b80282fda4c9~3bc8a53ecabc~15b598c80358~2762",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "a060010a59e1~149028ae2ab0~f75acb7a2e45~0cd55fabe263~2a97aa547083~c849",
+      "reason": "Key passed to DesktopText.Get; the visible message is already catalogued.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/ExplorerRequest.cs",
+        "user-strings",
+        "ExplorerRequest",
+        "static Parse(string[])"
+      ],
+      "hash": "f5de9c16f327~1dd244692013~b27cb5026b7d~dc829d407396~3833c3e78bd7~b900",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "af09fbb2ccbd~0475e57cb322~0d40277235a9~a8c79f3d8d2f~fca4c009d639~ca7e",
+      "reason": "Key passed to DesktopText.Get; the visible message is already catalogued.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/ExplorerRequest.cs",
+        "user-strings",
+        "ExplorerRequest",
+        "static Validate(ExplorerRequest)"
+      ],
+      "hash": "f5de9c16f327~1dd244692013~b27cb5026b7d~dc829d407396~3833c3e78bd7~b900",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "5bd829a4248b~5921973213be~868df20be524~acae2f56d78d~c6523268eaeb~c640",
+      "reason": "Key passed to DesktopText.Get; the visible message is already catalogued.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/ExplorerRequest.cs",
+        "user-strings",
+        "ExplorerRequest",
+        "static Deserialize(string)"
+      ],
+      "hash": "f5de9c16f327~1dd244692013~b27cb5026b7d~dc829d407396~3833c3e78bd7~b900",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "c770f3d5e3ac~cee324dca929~491a6f21fd65~37204fbb291a~06982e2c90b6~b373",
+      "reason": "Key passed to DesktopText.Get; the visible message is already catalogued.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "Installer/SetupFileSystem.cs",
+        "magic-tunables",
+        "SetupFileSystem",
+        "static MaximumReparseBytes"
+      ],
+      "hash": "7b9f7d6b5f67~879b9b05e0e6~53829d9a7740~f4b93138f4b0~f73fe6a2927e~db1e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "3feab9cc0ac8~b9bf074ae5ca~7cfdece0aa75~22049eddaa35~f8b325831218~ca7d",
+      "reason": "MAXIMUM_REPARSE_DATA_BUFFER_SIZE is fixed by the Windows SDK, not an application setting."
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "fd2a1faaf582~895fe2ccce43~a5718fbc109b~347176cc102b~e5dfcd37f836~5b52",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "5148186e8e0c~b9d28034c3ea~1f90b949b4cc~6770a4480c3e~057e8da51e09~be68",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "cdf2ab54b18d~494865d5cbec~3644966a4765~cd312341a021~791dc6799d4e~b8b3",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "ea38423a37bb~4dd97c090f0b~e7f3b8dc385a~6fe78a84d9db~e5c4f4c5d1f5~69a3",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "79f2a287c52e~4ff77d7b6abe~f72b2064fd83~62afbd1561b7~31a181590875~cb7e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "b2efc4841b9e~a6c023655665~bd5a0d847d9d~972ba46a5bb8~24cc6b42f432~4bbc",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "ff902a1ab698~64dcf38b71a6~fc3819bf8274~80c386d32582~9af31b37bee8~8944",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "8df7531eeabb~0dfad4eaac8b~0593ef678bd2~59ad528242a5~d30f97cd9da2~c4b6",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "4110dd28dfe5~bc8a903c43c2~bad4e466a332~8f2b08f60766~d4f884a40eac~426e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "c366d1abcce2~a16b3cc43797~d9fdd24b7777~27083241563d~55856e2526fb~b701",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "b158dbecbc49~eddfbe8cff02~914ab4fa1058~46b9c649d19c~523fdb49b4fa~70fc",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "c7edea9eb31f~af13fd93faf9~ad779e2f2025~cfda54682ae3~e1f39712d232~62e9",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "a4a68cacc93f~6209e534dd73~01c7cebb4966~e4863e2836f4~582a1d8c3218~e6a5",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "ExplorerMenu/SyncShark.IdentityPackage.cs",
+        "user-strings",
+        "SyncSharkIdentityPackage",
+        "static Manifest(string,string,string,Dictionary<string, string>,Func<string, object[], string>)"
+      ],
+      "hash": "4961c0174541~2b2d0c7c4a13~06858f138ded~28293098f2c7~9feac0dc94aa~8c28",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "fa48425bb985~70bec8579524~9d93cf45ad72~48839ef8b8e4~c5dc491e2ab4~c92c",
+      "reason": "Appx manifest XML markup consumed by the Windows package reader; not a message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/ReleaseUpdates.cs",
+        "user-strings",
+        "ReleaseUpdates",
+        "static SetupName(Version,Architecture)"
+      ],
+      "hash": "73ea03acc86a~7eab61d48dc5~a55f24a2ba8c~f22ab9e6d5f1~b2e85bceee96~4558",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "23354525100c~e475f515c43e~5969558655a9~84712a41f1d6~6953d09a7a18~ae17",
+      "reason": "Exact release asset filename from Get-SyncSharkSetupName, not a displayed message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/ReleaseUpdates.cs",
+        "user-strings",
+        "ReleaseUpdates",
+        "static SetupName(Version,Architecture)"
+      ],
+      "hash": "7787451009a4~8bac5e9a9289~649718f4fb19~cb932ef4f811~4559a199f9d8~512e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "23354525100c~e475f515c43e~5969558655a9~84712a41f1d6~6953d09a7a18~ae17",
+      "reason": "DesktopText.Get resolves this key to the catalogued unsupported-architecture message.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/ReleaseUpdates.cs",
+        "user-strings",
+        "ReleaseUpdates",
+        "static Launch(string,SetupFileSystem,List<SetupFileSystem>)"
+      ],
+      "hash": "bd1caf29a313~44a6d6009a80~e61a7e821412~b0de9c9260c4~3c0eb69a9382~f505",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "7d0648d8fe85~b19897c4d1fe~ec52205398b1~20d63465572e~292672737296~871b",
+      "reason": "DesktopText.Get resolves this key to the catalogued setup handoff error.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/ReleaseUpdates.cs",
+        "user-strings",
+        "ReleaseUpdates",
+        "static Launch(string,SetupFileSystem,List<SetupFileSystem>)"
+      ],
+      "hash": "bd1caf29a313~44a6d6009a80~e61a7e821412~b0de9c9260c4~3c0eb69a9382~f505",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 1,
+      "use": "7d0648d8fe85~b19897c4d1fe~ec52205398b1~20d63465572e~292672737296~871b",
+      "reason": "DesktopText.Get resolves this key to the catalogued setup handoff error.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/ReleaseUpdates.cs",
+        "user-strings",
+        "ReleaseUpdates",
+        "static Launch(string,SetupFileSystem,List<SetupFileSystem>)"
+      ],
+      "hash": "bd1caf29a313~44a6d6009a80~e61a7e821412~b0de9c9260c4~3c0eb69a9382~f505",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 2,
+      "use": "7d0648d8fe85~b19897c4d1fe~ec52205398b1~20d63465572e~292672737296~871b",
+      "reason": "DesktopText.Get resolves this key to the catalogued setup handoff error.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/ReleaseUpdates.cs",
+        "user-strings",
+        "ReleaseUpdates",
+        "static Launch(string,SetupFileSystem,List<SetupFileSystem>)"
+      ],
+      "hash": "bd1caf29a313~44a6d6009a80~e61a7e821412~b0de9c9260c4~3c0eb69a9382~f505",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 3,
+      "use": "7d0648d8fe85~b19897c4d1fe~ec52205398b1~20d63465572e~292672737296~871b",
+      "reason": "DesktopText.Get resolves this key to the catalogued setup handoff error.",
+      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
+    },
+    {
+      "key": [
+        "core/SyncShark.DriveMount/AccountVolume.cs",
+        "magic-tunables",
+        "AccountVolume",
+        "static Describe(DriveNode)"
+      ],
+      "hash": "f672cb526b7c~699dd8229e75~59435bf8a21e~14176ebd5e85~a8defdf33907~ba1f",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "7cd13599de91~c45e6c2d6eb9~070e5914c542~88653d4c1323~075a9fd6db11~d234",
+      "reason": "FILE_INFO size fallback: 0 is the structural unknown length (the field is unsigned and has no negative unknown), not a tunable; the line comment states it."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Drive/Host.DrivePeer.cs",
+        "magic-tunables",
+        "Host",
+        "ChildTitle(Child,DriveSet,CancellationToken)"
+      ],
+      "hash": "6a7748f344b8~f5c1d25ceb33~10b55035b92c~707e00446323~694eb63b0a5c~4291",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "6fb5b4d52592~d0db296a3df7~4272d3301216~e19f4b5c89ee~9d70329c2049~4ecc",
+      "reason": "SemaphoreSlim.WaitAsync(0, ct) is the documented try-acquire (a zero timeout tests the gate and returns at once); not a tunable wait. The preceding comment states why a draining child must not queue."
+    }
+  ],
+  "register_reviews": []
+}
