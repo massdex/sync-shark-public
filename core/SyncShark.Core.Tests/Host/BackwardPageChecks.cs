@@ -60,5 +60,11 @@ internal static class BackwardPageChecks
             }
             Console.WriteLine($"reverse records={count} raw={2*n} pageBytes={n*width} firstRows={n} sparseRows=0");
         }
+        // A narrow forward scope replies after n raw records, so a burst of other paths cannot hold back an early match.
+        using(var writer=File.CreateText(path)){writer.Write(Line(9,"match")+"\n");for(int i=0;i<3*n;i++)writer.Write(text);}
+        var live=request with {Older=null,Scope=new("match",false)};var first=await Read(live);
+        Check.Require(first.Items is [{Event.Path:"match"}] && first.Next==first.Position && first.Position<new FileInfo(path).Length,"scoped forward read scanned past its raw page");
+        var empty=await Read(live with {After=first.Next!.Value});
+        Check.Require(empty.Items.Count==0 && empty.Next>first.Next,"an empty scoped forward page did not advance");
     }
 }

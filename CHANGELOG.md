@@ -10,6 +10,68 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.77
+
+### Added
+
+- On Android, the pair editor offers actions for each folder tree and shows feedback on the row it applies to. Creating and renaming a pair use the same steps.
+- Android Home groups the pair's status, recent activity and recent changes, and shows the file being scanned.
+- Android Activity loads older history page by page and keeps following new activity for each pair.
+
+### Changed
+
+- Activity on Windows and Android reads history the same way, in the order it was written, and keeps your place when new activity arrives.
+- Activity day headings are no longer part of the selectable rows.
+- The pair editor no longer lists folder rows; the folder browser shows the chosen parent folder at its top.
+- Android titles use Title Case, and long paths are shortened in the middle.
+- Home updates the scanned file once per batch, and activity views are woken less often during large syncs, so Sync Shark uses less CPU.
+
+### Fixed
+
+- History opened from Windows File Explorer again shows only the chosen file or folder.
+- A sync turn is planned only after the full list of Dropbox changes has been read.
+- Files and folders moved or renamed on the PC, including changes of letter case only, keep their sync history and are not treated as new.
+- A delete made right after a move is applied after the move.
+- On Android, a failed pause change refreshes its switch, a failed setup save stays visible, and the System folder picker keeps its request when the screen is recreated and shows folders it refused.
+- On Android, Health keeps its rows when refreshed, and an abandoned diagnostics export is cancelled.
+- The Ignored notices filter on Android selects reliably.
+
+### Internal
+
+- Faster local database work for folder moves and notice lookups.
+- Signed Android builds require reviewed emulator screenshots.
+
+## 0.4.76
+
+This version was installed but not published separately. Its changes are also part of 0.4.77.
+
+### Added
+
+- Emptying the private bin can be previewed and confirmed from the app and the command line, on platforms that can confirm it.
+- The Files page shows PDF previews.
+
+### Changed
+
+- Resume restarts only pairs you paused. Resume All leaves disconnected pairs stopped.
+- A paused Dropbox account no longer holds up other accounts, and a Dropbox rate limit only slows the account that hit it.
+- Rename detection compares only files that share content, type or another feature, and files already known to match are not downloaded again to compare them.
+- Highlighted controls stay legible, and buttons for destructive actions keep their colors on hover.
+
+### Fixed
+
+- The Files page shows preview failures, lets you retry thumbnails and videos, and clears errors once a thumbnail recovers.
+- Cancelling stops any remaining retries.
+- A partial download stays visible after a restart and can be recovered.
+- File Explorer reports the original error when a command fails, and handles paths consistently between launches.
+- If File Explorer cleanup fails during uninstall, the uninstall entry is kept so you can try again.
+- Updates keep their time limit while downloading, and an update with a truncated checksum is refused.
+- Setup keeps checking after a long-path failure, and reports drive support setup failures without showing internal package paths.
+- Removing a pair no longer clears the status page.
+
+### Internal
+
+- Release and CI checks were tightened.
+
 ## 0.4.75
 
 ### Changed

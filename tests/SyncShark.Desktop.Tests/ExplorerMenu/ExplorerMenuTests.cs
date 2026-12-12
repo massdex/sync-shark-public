@@ -49,9 +49,11 @@ public sealed class ExplorerMenuTests
         var host=TestHost.CreateHost();var date=DateTimeOffset.Now.AddDays(-age);
         LogLineInfo Move(string path,string from)=>new(date,new(RunEventKind.Effect,"Move",path,from,"ok"));
         var older=new LogLineInfo(date.AddDays(-retention),new(RunEventKind.Effect,"Move","dir/file","","ok"));
-        var lines=new[]{older,Move("dir/file","other/file"),Move("dir2/file","dir/file"),Move("other/file","dir/file")};
+        var lines=new[]{older,Move("dir/file","other/file"),Move("dir2/file","dir/file"),Move("other/file","dir/file")}.Select((l,n)=>l with {RecordStart=n,RecordEnd=n+1}).ToArray();
         HistoryPath? requested=null;
-        var proxy=new TestHostProxy(host){ReadPageHook=(q,_)=>{requested=q.Scope;return Task.FromResult(new ApiResult(ApiResult.Ok,q.After==0?new LinePage([],1,1):new LinePage(lines,lines.Length+1,null)));}};
+        // Backward pages of two records, newest first, each cursor below the last.
+        LinePage Older(long before){var from=Math.Max(0,before-2);return new(Enumerable.Reverse(lines[(int)from..(int)before]).ToArray(),lines.Length,null,End:lines.Length,Older:new(from==0?null:from));}
+        var proxy=new TestHostProxy(host){ReadPageHook=(q,_)=>{requested=q.Scope;return Task.FromResult(new ApiResult(ApiResult.Ok,Older(q.Older!.Before??lines.Length)));}};
         using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){RetentionDays=retention};
         await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,true,TestHost.DesignPairId,(folder?"dir":"dir/file",folder));
         Assert.Equal(new HistoryPath(folder?"dir":"dir/file",folder),requested);Assert.Contains(folder?"dir":"dir/file",vm.ScopeText);Assert.NotEmpty(vm.Runs);Assert.All(vm.Runs,r=>Assert.Equal("dir/file",r.Line.Event.Path));
