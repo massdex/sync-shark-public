@@ -1,0 +1,4 @@
+{
+  "windows": { "device": "PC", "bin": "Recycle Bin" },
+  "android": { "device": "phone", "bin": "app-private bin" }
+}
