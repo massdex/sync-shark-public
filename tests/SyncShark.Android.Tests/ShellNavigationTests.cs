@@ -68,7 +68,7 @@ internal static class ShellNavigationTests
         runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_activity);
         runner.WaitForIdleSync();
         runner.RunOnMainSync(()=>{
-            Check.Require(!Tree(main.Page).OfType<EditText>().Any(),nameof(ClientKey.ActivitySearch));
+            Check.Require(!UiWait.Tree(main.Page).OfType<EditText>().Any(),nameof(ClientKey.ActivitySearch));
             main.FindViewById(Resource.Id.activity_filter)!.PerformClick();
         });
         runner.WaitForIdleSync();
@@ -80,7 +80,7 @@ internal static class ShellNavigationTests
             Check.Require(main.CurrentFocus!=search,nameof(LeavingActivityReleasesSearch));
         });
     }
-    private static IEnumerable<View> FilterViews()=>WindowInspector.GlobalWindowViews.Where(root=>root.IsShown).Select(Tree)
+    private static IEnumerable<View> FilterViews()=>WindowInspector.GlobalWindowViews.Where(root=>root.IsShown).Select(UiWait.Tree)
         .Single(views=>Row(views,ClientText.Get(ClientKey.ActivityShow))!=null);
     private static void EnteringPairsClearsMessage(Instrumentation runner,Main main)
     {
@@ -96,12 +96,12 @@ internal static class ShellNavigationTests
     {
         await StartAt(runner,main,Resource.Id.tab_home);
         View? Uploads()=>main.Page.FindViewById(Resource.Id.home_uploads_row);
-        await Rendered(runner,main,()=>Uploads() is {} row && ListRow.Trailing(row).GetChildAt(0) is TextView { Text: "1" } &&
+        await UiWait.Rendered(runner,main,()=>Uploads() is {} row && ListRow.Trailing(row).GetChildAt(0) is TextView { Text: "1" } &&
             main.Page.FindViewById<ImageButton>(Resource.Id.home_pair_picker)?.ContentDescription==string.Format(main.GetString(Resource.String.pair_action),ClientText.Get(ClientKey.SelectedPairLabel),ClientText.Get(ClientKey.TrayAllPairs)) &&
             main.Page.FindViewById<ImageButton>(Resource.Id.home_period_picker)?.TooltipText==ClientText.Get(ClientKey.Today) &&
-            Tree(main.Page).OfType<TextView>().Any(v=>v.Text==EventFile),"all-pairs upload count");
+            UiWait.Tree(main.Page).OfType<TextView>().Any(v=>v.Text==EventFile),"all-pairs upload count");
         runner.RunOnMainSync(()=>{
-            var headings=Tree(main.Page).OfType<TextView>().Where(v=>v.Id==Resource.Id.home_heading).Select(v=>v.Text);
+            var headings=UiWait.Tree(main.Page).OfType<TextView>().Where(v=>v.Id==Resource.Id.home_heading).Select(v=>v.Text);
             Check.Require(headings.SequenceEqual([main.GetString(Resource.String.home_sync_status),ClientText.Get(ClientKey.RecentActivityHeading),ClientText.Get(ClientKey.HomeChanges)]),"Home card order");
             Check.Require(Uploads()!.PerformClick(),"upload row click");
         });
@@ -114,16 +114,16 @@ internal static class ShellNavigationTests
         });
         runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_home);
         Swipe(runner,main.FindViewById(Resource.Id.peer_frame)!, FoundationTests.Neighbours);
-        await Rendered(runner,main,()=>main.Navigation.SelectedItemId==Resource.Id.tab_pairs &&
+        await UiWait.Rendered(runner,main,()=>main.Navigation.SelectedItemId==Resource.Id.tab_pairs &&
             main.FindViewById<FrameLayout>(Resource.Id.peer_frame)!.GetChildAt(0) is NavigationPager pager && pager.ScrollX==pager.Width,"Home to Pairs swipe");
     }
     private static async Task HomeScopeLink(Instrumentation runner,Main main)
     {
         await StartAt(runner,main,Resource.Id.tab_home);
-        await Rendered(runner,main,()=>main.Pairs.Count>0 && main.Page.FindViewById(Resource.Id.home_pair_picker)!=null);
+        await UiWait.Rendered(runner,main,()=>main.Pairs.Count>0 && main.Page.FindViewById(Resource.Id.home_pair_picker)!=null);
         var pair=main.Pairs[0].Definition;
         void Choose(int id,int position){runner.RunOnMainSync(()=>main.Page.FindViewById(id)!.PerformClick());runner.WaitForIdleSync();
-            runner.RunOnMainSync(()=>{var list=WindowInspector.GlobalWindowViews.SelectMany(Tree).OfType<ListView>().Last(v=>v.IsShown);
+            runner.RunOnMainSync(()=>{var list=WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).OfType<ListView>().Last(v=>v.IsShown);
                 Check.Require(list.PerformItemClick(list.GetChildAt(position-list.FirstVisiblePosition),position,list.GetItemIdAtPosition(position)),"Home menu selection");});}
         Choose(Resource.Id.home_pair_picker,1);Choose(Resource.Id.home_period_picker,1);
         runner.RunOnMainSync(()=>{
@@ -164,7 +164,7 @@ internal static class ShellNavigationTests
     private static async Task ZeroNotices(Instrumentation runner,Main main)
     {
         await main.Host.Call(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored("pair","blocked",true));
-        await Rendered(runner,main,()=>main.Pairs.Count!=0 && main.Pairs.All(p=>p.Notices==0));
+        await UiWait.Rendered(runner,main,()=>main.Pairs.Count!=0 && main.Pairs.All(p=>p.Notices==0));
         runner.RunOnMainSync(()=>{
             var bell=main.FindViewById<Google.Android.Material.AppBar.MaterialToolbar>(Resource.Id.screen_bar)!.Menu.FindItem(Resource.Id.notices_action)!.ActionView!;
             Check.Require(bell.IsShown && bell.FindViewById(Resource.Id.notice_count)!.Visibility==ViewStates.Gone && bell.PerformClick(),nameof(Resource.Id.notice_count));
@@ -176,14 +176,14 @@ internal static class ShellNavigationTests
     }
     private static async Task DirtyEditor(Instrumentation runner,Main main)
     {
-        var editor=await Opened<PairActivity>(runner,()=>main.FindViewById(Resource.Id.add_pair_fab)!.PerformClick());
+        var editor=await UiWait.Opened<PairActivity>(runner,()=>main.FindViewById(Resource.Id.add_pair_fab)!.PerformClick());
         try {
-            await Rendered(runner,editor,()=>editor.FindViewById(Resource.Id.editor_input)?.IsShown==true);
+            await UiWait.Rendered(runner,editor,()=>editor.FindViewById(Resource.Id.editor_input)?.IsShown==true);
             await FolderPickerTests.RefusedSystemTree(runner,editor);
             runner.RunOnMainSync(()=>editor.FindViewById<EditText>(Resource.Id.editor_input)!.Text=nameof(DirtyEditor));
             var tabs=editor.FindViewById<Google.Android.Material.Tabs.TabLayout>(Resource.Id.editor_tabs)!;
             Swipe(runner,editor.FindViewById(Resource.Id.editor_frame)!);
-            await Rendered(runner,editor,()=>tabs.SelectedTabPosition==1,"editor swipe to Exclusions");
+            await UiWait.Rendered(runner,editor,()=>tabs.SelectedTabPosition==1,"editor swipe to Exclusions");
             runner.RunOnMainSync(()=>tabs.GetTabAt(0)!.Select());
             runner.RunOnMainSync(()=>{
                 Check.Require(editor.FindViewById<EditText>(Resource.Id.editor_input)!.Text==nameof(DirtyEditor),nameof(DirtyEditor));
@@ -195,7 +195,7 @@ internal static class ShellNavigationTests
                 editor.Navigation.FindViewById(Resource.Id.tab_settings)!.PerformClick();
             });
             runner.WaitForIdleSync();runner.RunOnMainSync(()=>ScreensTests.ClickDialog(global::Android.Resource.Id.Button2));
-            await Rendered(runner,main,()=>main.IsSettings);
+            await UiWait.Rendered(runner,main,()=>main.IsSettings);
             var found=ScreenHost.Value<Page<PairInfo>>(await main.Host.Call(ScreenHost.Method(CommandKeys.PairsList),new PageFrom()));
             Check.Require(found.Items.Single().Definition.Id=="pair",nameof(PairDef.Id));
         } finally { runner.RunOnMainSync(()=>{if(!editor.IsFinishing && !editor.IsDestroyed)editor.Finish();}); }
@@ -203,10 +203,10 @@ internal static class ShellNavigationTests
     private static async Task StartAt(Instrumentation runner,Main main,int tab)
     {
         runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_activity);
-        await Rendered(runner,main,()=>main.FindViewById(Resource.Id.activity_filter)?.IsShown==true);
+        await UiWait.Rendered(runner,main,()=>main.FindViewById(Resource.Id.activity_filter)?.IsShown==true);
         runner.RunOnMainSync(()=>main.FindViewById(Resource.Id.activity_filter)!.PerformClick());runner.WaitForIdleSync();
         runner.RunOnMainSync(()=>FilterViews().OfType<Button>().Single(b=>b.Text==ClientText.Get(ClientKey.ClearFilters)).PerformClick());
-        await Rendered(runner,main,()=>main.FindViewById(Resource.Id.activity_filter)?.ContentDescription==ClientText.Get(ClientKey.ActivityFilters));
+        await UiWait.Rendered(runner,main,()=>main.FindViewById(Resource.Id.activity_filter)?.ContentDescription==ClientText.Get(ClientKey.ActivityFilters));
         runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=tab);
     }
     private static View? Row(IEnumerable<View> views,string label)=>views.FirstOrDefault(v=>v.IsShown && v.Clickable &&
@@ -220,15 +220,15 @@ internal static class ShellNavigationTests
             modes.SetSelection(Enumerable.Range(0,modes.Count).Single(i=>modes.GetItemAtPosition(i)?.ToString()==ClientText.Get(ClientKey.ActivityRuns)));
             FilterViews().OfType<Button>().Single(b=>b.Text==main.GetString(Resource.String.apply_filters)).PerformClick();
         });
-        View? Repair()=>Row(Tree(main.Page),ClientText.Get(ClientKey.RunKindRepair));
-        await Rendered(runner,main,()=>Repair()!=null,"initial Runs list");
+        View? Repair()=>Row(UiWait.Tree(main.Page),ClientText.Get(ClientKey.RunKindRepair));
+        await UiWait.Rendered(runner,main,()=>Repair()!=null,"initial Runs list");
         runner.RunOnMainSync(()=>Check.Require(Repair()!.PerformClick(),nameof(RunBack)));
         runner.WaitForIdleSync();
-        runner.RunOnMainSync(()=>Check.Require(WindowInspector.GlobalWindowViews.SelectMany(Tree).OfType<Button>()
+        runner.RunOnMainSync(()=>Check.Require(WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).OfType<Button>()
             .Single(b=>b.IsShown && b.Text==main.GetString(Resource.String.run_events)).PerformClick(),nameof(Resource.String.run_events)));
-        await Rendered(runner,main,()=>Row(Tree(main.Page),EventFile)!=null && main.FindViewById(Resource.Id.activity_filter)==null,"selected run events");
+        await UiWait.Rendered(runner,main,()=>Row(UiWait.Tree(main.Page),EventFile)!=null && main.FindViewById(Resource.Id.activity_filter)==null,"selected run events");
         runner.RunOnMainSync(main.OnBackPressedDispatcher.OnBackPressed);
-        await Rendered(runner,main,()=>Repair()!=null && main.Navigation.SelectedItemId==Resource.Id.tab_activity && main.FindViewById(Resource.Id.activity_filter)?.ContentDescription==main.GetString(Resource.String.filters_active),"Runs list after Back");
+        await UiWait.Rendered(runner,main,()=>Repair()!=null && main.Navigation.SelectedItemId==Resource.Id.tab_activity && main.FindViewById(Resource.Id.activity_filter)?.ContentDescription==main.GetString(Resource.String.filters_active),"Runs list after Back");
     }
     private static async Task Theme(Instrumentation runner,Main main)
     {
@@ -238,51 +238,35 @@ internal static class ShellNavigationTests
         try {
             runner.RunOnMainSync(()=>{
                 main.Navigation.SelectedItemId=Resource.Id.tab_settings;
-                var title=Tree(main.Page).OfType<TextView>().Single(t=>t.Id==Resource.Id.row_title && t.Text==ClientText.Get(ClientKey.ThemeChoice));
+                var title=UiWait.Tree(main.Page).OfType<TextView>().Single(t=>t.Id==Resource.Id.row_title && t.Text==ClientText.Get(ClientKey.ThemeChoice));
                 var row=(View)title.Parent!; while(!row.Clickable)row=(View)row.Parent!; row.PerformClick();
             });
             runner.WaitForIdleSync();
-            replacement=await Opened<Main>(runner,()=>{
-                var list=WindowInspector.GlobalWindowViews.SelectMany(Tree).OfType<ListView>().Last(v=>v.IsShown);
+            runner.RunOnMainSync(()=>{
+                var list=WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).OfType<ListView>().Last(v=>v.IsShown);
                 int pos=Array.IndexOf(Enum.GetValues<Appearance.Palette>(),after);
                 Check.Require(list.PerformItemClick(list.GetChildAt(pos-list.FirstVisiblePosition),pos,list.GetItemIdAtPosition(pos)),nameof(Appearance.Theme));
             });
-            runner.RunOnMainSync(()=>{
-                var night=replacement.Resources!.Configuration!.UiMode & UiMode.NightMask;
-                Check.Require(replacement!=main && replacement.IsSettings && replacement.Appearance.Theme==after && night==(after==Appearance.Palette.Dark?UiMode.NightYes:UiMode.NightNo),nameof(Theme));
-            });
+            var expectedNight = after == Appearance.Palette.Dark ? UiMode.NightYes : UiMode.NightNo;
+            await UiWait.Rendered(runner,main,()=>{
+                foreach (var root in WindowInspector.GlobalWindowViews) {
+                    var shell = root.FindViewById(Resource.Id.screen_shell);
+                    if (shell?.IsShown != true || OwningMain(shell) is not { } current || current == main ||
+                        !current.Lifecycle.CurrentState.IsAtLeast(AndroidX.Lifecycle.Lifecycle.State.Resumed)) continue;
+                    replacement = current;
+                    var night = current.Resources!.Configuration!.UiMode & UiMode.NightMask;
+                    if (current.IsSettings && current.Page?.IsShown == true && current.Appearance.Theme == after && night == expectedNight)
+                        return true;
+                }
+                return false;
+            },nameof(Theme));
         } finally { new Appearance(runner.TargetContext!).Select(before); if(replacement!=null)runner.RunOnMainSync(replacement.Finish); }
     }
-    internal static IEnumerable<View> Tree(View view)
+    private static Main? OwningMain(View view)
     {
-        yield return view;
-        if(view is ViewGroup group)for(int i=0;i<group.ChildCount;i++)foreach(var child in Tree(group.GetChildAt(i)!))yield return child;
-    }
-    internal static async Task<T> Opened<T>(Instrumentation runner,Action open) where T:Activity
-    {
-        var monitor=runner.AddMonitor(Java.Lang.Class.FromType(typeof(T)).Name!,null,false)!;
-        try {
-            runner.RunOnMainSync(open);
-            var next=await Task.Run(()=>runner.WaitForMonitorWithTimeout(monitor,(long)TimeSpan.FromSeconds(EngineSettings.QuietSeconds).TotalMilliseconds));
-            return next as T ?? throw new InvalidDataException(nameof(Opened)+": "+typeof(T).Name);
-        } finally { runner.RemoveMonitor(monitor); }
-    }
-    internal static async Task Rendered(Instrumentation runner,Activity activity,Func<bool> ready,string? step=null)
-    {
-        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
-        var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var root=activity.Window!.DecorView;
-        // Text and other view state can change without a global layout callback.
-        Java.Lang.Runnable probe = null!;
-        using var callback = probe = new(() => {
-            if (limit.IsCancellationRequested) return;
-            if (ready()) done.TrySetResult();
-            else root.PostOnAnimation(probe);
-        });
-        runner.RunOnMainSync(callback.Run);
-        try { await done.Task.WaitAsync(limit.Token); }
-        catch (OperationCanceledException) when (step != null && limit.IsCancellationRequested) {
-            runner.RunOnMainSync(()=>global::Android.Util.Log.Info("SyncTests",step+": "+string.Join(" | ",Tree(root).OfType<TextView>().Where(v=>v.IsShown).Select(v=>v.Text))));
-            throw new TimeoutException(step);
-        } finally {runner.RunOnMainSync(()=>root.RemoveCallbacks(callback));}
+        // The inflated app view has the activity context, possibly wrapped by AppCompat.
+        var context = view.Context;
+        while (context is ContextWrapper wrapper && context is not Activity) context = wrapper.BaseContext;
+        return context as Main;
     }
 }

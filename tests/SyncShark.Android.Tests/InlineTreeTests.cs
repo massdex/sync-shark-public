@@ -18,13 +18,13 @@ internal static class InlineTreeTests
 {
     internal static async Task Run(Instrumentation runner,Main main,Pair editor,string root){
         runner.RunOnMainSync(()=>{
-            var cells=ShellNavigationTests.Tree(main.Page).ToArray();var queries=cells.OfType<EditText>().Where(t=>t.Id==Resource.Id.folder_query).ToArray();
+            var cells=UiWait.Tree(main.Page).ToArray();var queries=cells.OfType<EditText>().Where(t=>t.Id==Resource.Id.folder_query).ToArray();
             Check.Require(queries.Length==2 && queries.All(q=>!q.IsShown),"An inline search opened by default");
             var filter=cells.First(v=>v.Id==Resource.Id.folder_search);filter.PerformClick();
             Check.Require(queries[0].IsShown && !queries[1].IsShown,"Filter crossed tree headers");filter.PerformClick();
             var header=(ViewGroup)cells.Single(v=>v.ContentDescription==main.GetString(Resource.String.expand_dropbox)).Parent!;
-            ShellNavigationTests.Tree(header).OfType<ImageButton>().First().PerformClick();
-            var choices=WindowInspector.GlobalWindowViews.SelectMany(ShellNavigationTests.Tree).OfType<ListView>().Last(v=>v.IsShown);
+            UiWait.Tree(header).OfType<ImageButton>().First().PerformClick();
+            var choices=WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).OfType<ListView>().Last(v=>v.IsShown);
             Check.Require(choices.Adapter!.GetItem(choices.Count-1)!.ToString()==main.GetString(Resource.String.editor_add_account),"Account footer missing");
             ScreensTests.ClickDialog(global::Android.Resource.Id.Button2);
         });
@@ -38,28 +38,28 @@ internal static class InlineTreeTests
     private static async Task Edit(Instrumentation runner,Main main,Pair editor,string root){
         ViewGroup tree=null!;string parent=Directory.CreateDirectory(Path.Combine(root,"parent")).FullName;
         Directory.CreateDirectory(Path.Combine(parent,"parent-child"));Directory.CreateDirectory(Path.Combine(parent,"other"));
-        IEnumerable<View> Views()=>ShellNavigationTests.Tree(tree);
+        IEnumerable<View> Views()=>UiWait.Tree(tree);
         runner.RunOnMainSync(()=>{
             var open=editor.ExplorerRoot(OptionKeys.LocalValue,root,root,root,main.GetDrawable(Resource.Drawable.ic_phone),Resource.String.expand_phone,()=>{},out _);
             tree=(ViewGroup)open.Parent!.Parent!;var rootTitle=Views().OfType<TextView>().Single(v=>v.Id==Resource.Id.row_title && v.Text==root);
             ((View)rootTitle.Parent!.Parent!).PerformClick();
         });
-        await ShellNavigationTests.Rendered(runner,main,()=>Views().OfType<TextView>().Any(t=>t.Id==Resource.Id.row_title && t.Text=="parent"));
+        await UiWait.Rendered(runner,main,()=>Views().OfType<TextView>().Any(t=>t.Id==Resource.Id.row_title && t.Text=="parent"));
         runner.RunOnMainSync(()=>{
             var title=Views().OfType<TextView>().Single(t=>t.Id==Resource.Id.row_title && t.Text=="parent");((View)title.Parent!.Parent!).PerformClick();
         });
-        await ShellNavigationTests.Rendered(runner,main,()=>Views().Where(v=>v.Clickable).All(v=>v.Enabled || v is CompoundButton));
+        await UiWait.Rendered(runner,main,()=>Views().Where(v=>v.Clickable).All(v=>v.Enabled || v is CompoundButton));
         runner.RunOnMainSync(()=>{
             Views().Single(v=>v.Id==Resource.Id.folder_search).PerformClick();var query=Views().OfType<EditText>().Single(v=>v.Id==Resource.Id.folder_query);
             query.Text="parent";Check.Require(Views().OfType<TextView>().Where(v=>v.Id==Resource.Id.row_title).Select(v=>v.Text).SequenceEqual(["parent","parent-child"]),"Filter leaked or duplicated nested rows");query.Text="";
         });
         runner.RunOnMainSync(()=>Views().Single(v=>v.ContentDescription==main.GetString(Resource.String.picker_new)).PerformClick());
-        await ShellNavigationTests.Rendered(runner,main,()=>Views().Any(v=>v.Id==Resource.Id.editor_input));
+        await UiWait.Rendered(runner,main,()=>Views().Any(v=>v.Id==Resource.Id.editor_input));
         runner.RunOnMainSync(()=>{
             var input=Views().OfType<EditText>().Single(v=>v.Id==Resource.Id.editor_input);
             Check.Require(Directory.Exists(Path.Combine(parent,input.Text!)),"Inline field did not edit the newly created child");input.Text="renamed";input.OnEditorAction(ImeAction.Done);
         });
-        await ShellNavigationTests.Rendered(runner,main,()=>Views().OfType<TextView>().Any(v=>v.Id==Resource.Id.row_title && v.Text=="renamed"));
+        await UiWait.Rendered(runner,main,()=>Views().OfType<TextView>().Any(v=>v.Id==Resource.Id.row_title && v.Text=="renamed"));
         Check.Require(Directory.Exists(Path.Combine(parent,"renamed")),"Rename escaped parent");
         runner.RunOnMainSync(()=>((ViewGroup)tree.Parent!).RemoveView(tree));
     }
@@ -71,16 +71,16 @@ internal static class InlineTreeTests
                 ViewGroup Tree(string side,string path,int label)=>(ViewGroup)editor.ExplorerRoot(side,path,folder,folder,main.GetDrawable(Resource.Drawable.ic_pairs),label,()=>{},out _).Parent!.Parent!;
                 local=Tree(OptionKeys.LocalValue,shared,Resource.String.expand_phone);
                 remote=Tree(SetExclusion.Remote,FolderSelection.Child(SetExclusion.Remote,saved.RemoteRoot,folder),Resource.String.expand_dropbox);
-                ShellNavigationTests.Tree(local).Single(v=>v.ContentDescription==main.GetString(Resource.String.picker_new)).PerformClick();
+                UiWait.Tree(local).Single(v=>v.ContentDescription==main.GetString(Resource.String.picker_new)).PerformClick();
             });
-            await ShellNavigationTests.Rendered(runner,main,()=>local.FindViewById(Resource.Id.editor_input)!=null);
+            await UiWait.Rendered(runner,main,()=>local.FindViewById(Resource.Id.editor_input)!=null);
             if(rename){
                 runner.RunOnMainSync(()=>{var field=local.FindViewById<EditText>(Resource.Id.editor_input)!;field.Text=folder;field.OnEditorAction(ImeAction.Done);});
-                await ShellNavigationTests.Rendered(runner,main,()=>local.FindViewById(Resource.Id.editor_input)==null);
+                await UiWait.Rendered(runner,main,()=>local.FindViewById(Resource.Id.editor_input)==null);
                 Check.Require(Directory.Exists(Path.Combine(shared,folder)),"Shared-volume rename did not finish");
             }
             runner.RunOnMainSync(()=>{
-                ShellNavigationTests.Tree(remote).OfType<CompoundButton>().Single().PerformClick();using var state=new Bundle();editor.Store(state);
+                UiWait.Tree(remote).OfType<CompoundButton>().Single().PerformClick();using var state=new Bundle();editor.Store(state);
                 Check.Require(state.GetStringArray("paths")!.Contains(folder),"First opposite tick did not enter the saved pair draft");
             });
         } finally {Directory.Delete(shared,true);}
@@ -91,11 +91,11 @@ internal static class InlineTreeTests
             group=new(main);row=new(main);main.Page.AddView(row);main.Page.AddView(group);
             void Retry()=>load=InlineFolderLoad.Show(row,group,()=>Task.FromResult(Array.Empty<FolderChild>()),items=>Check.Require(items.Length==0,"Expected empty folder"),()=>{});
             load=InlineFolderLoad.Show(row,group,()=>pending.Task,_=>throw new InvalidOperationException(),Retry);
-            Check.Require(ShellNavigationTests.Tree(group).OfType<TextView>().Single().Text==ClientText.Get("LoadingRows") && ShellNavigationTests.Tree(group).OfType<ImageView>().Single().Animation!=null,"Pending row has no loader");pending.SetException(new IOException(nameof(FolderChild)));
+            Check.Require(UiWait.Tree(group).OfType<TextView>().Single().Text==ClientText.Get("LoadingRows") && UiWait.Tree(group).OfType<ImageView>().Single().Animation!=null,"Pending row has no loader");pending.SetException(new IOException(nameof(FolderChild)));
         });
         await load;
         runner.RunOnMainSync(()=>{
-            var retry=ShellNavigationTests.Tree(group).OfType<Button>().Single();Check.Require(retry.Text==ClientText.Get("Retry"),"Row cannot retry");retry.PerformClick();
+            var retry=UiWait.Tree(group).OfType<Button>().Single();Check.Require(retry.Text==ClientText.Get("Retry"),"Row cannot retry");retry.PerformClick();
             Check.Require(group.ChildCount==0 && row.Enabled,"Empty result left feedback or a loader");main.Page.RemoveView(row);main.Page.RemoveView(group);
         });
     }

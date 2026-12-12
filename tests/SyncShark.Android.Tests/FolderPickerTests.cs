@@ -58,7 +58,7 @@ internal static class FolderPickerTests
         var monitor=runner.AddMonitor(filter,new Instrumentation.ActivityResult(Result.Ok,data),true)!;
         try {
             runner.RunOnMainSync(()=>ScreensTests.ClickDialog(Resource.Id.folder_system));
-            await ShellNavigationTests.Rendered(runner,editor,()=>Find<TextView>(Resource.Id.folder_message).Text==editor.GetString(Resource.String.picker_primary),"Phone dialog explains the refused System tree");
+            await UiWait.Rendered(runner,editor,()=>Find<TextView>(Resource.Id.folder_message).Text==editor.GetString(Resource.String.picker_primary),"Phone dialog explains the refused System tree");
         } finally { runner.RemoveMonitor(monitor); runner.RunOnMainSync(()=>ScreensTests.ClickDialog(Resource.Id.folder_cancel)); }
     }
 
@@ -88,7 +88,7 @@ internal static class FolderPickerTests
         }
         void Create() { Tap(Resource.Id.folder_new); runner.RunOnMainSync(()=>Find<EditText>(Resource.Id.picker_child_name).Text=name); Tap(global::Android.Resource.Id.Button1); }
         try {
-            Open(); await ShellNavigationTests.Rendered(runner,main,()=>Find<View>(Resource.Id.folder_new).Enabled); Navigation(runner,main,reads,start);
+            Open(); await UiWait.Rendered(runner,main,()=>Find<View>(Resource.Id.folder_new).Enabled); Navigation(runner,main,reads,start);
             await PartialSearch(runner,main,start,name);
             Open(); runner.RunOnMainSync(picker.Back);
             Check.Require(exits==1 && result==false,"Back committed or failed to return");
@@ -105,7 +105,7 @@ internal static class FolderPickerTests
                 reply=status; hold=new(); var count=reads.Count; var sent=writes.Count; Create();
                 Check.Require(reads.Count==count+1 && reads.Last()==start && writes.Count==sent+1,"Uncertain create was retried or not reconciled in the original parent");
                 runner.RunOnMainSync(()=>Check.Require(!Find<View>(Resource.Id.folder_new).Enabled,"Create enabled before refresh"));
-                runner.RunOnMainSync(()=>hold.SetResult(new ApiResult(ApiResult.Ok,new FolderCursor(null)))); await ShellNavigationTests.Rendered(runner,main,()=>Find<View>(Resource.Id.folder_new).Enabled); hold=null;
+                runner.RunOnMainSync(()=>hold.SetResult(new ApiResult(ApiResult.Ok,new FolderCursor(null)))); await UiWait.Rendered(runner,main,()=>Find<View>(Resource.Id.folder_new).Enabled); hold=null;
                 runner.RunOnMainSync(()=>Check.Require(Find<View>(Resource.Id.folder_new).Enabled && writes.Count==sent+1,"Refresh did not allow explicit retry, or submitted another create"));
             }
         } finally { runner.RunOnMainSync(()=>{ picker.Detach(); main.Navigation.SelectedItemId=Resource.Id.tab_settings; main.Navigation.SelectedItemId=Resource.Id.tab_pairs; }); }
@@ -120,7 +120,7 @@ internal static class FolderPickerTests
         var picker=PairBrowser.AccountRoot(main,name,name,Search);
         runner.RunOnMainSync(()=>picker.Show(start,name,_=>{},()=>false));
         try {
-            await ShellNavigationTests.Rendered(runner,main,()=>Find<TextView>(Resource.Id.folder_message).Text==main.GetString(Resource.String.editor_partial));
+            await UiWait.Rendered(runner,main,()=>Find<TextView>(Resource.Id.folder_message).Text==main.GetString(Resource.String.editor_partial));
             runner.RunOnMainSync(()=>Check.Require(Find<LinearLayout>(Resource.Id.folder_children).ChildCount==2,nameof(ItemSearch)));
         } finally { runner.RunOnMainSync(picker.Detach); }
     }
@@ -152,28 +152,28 @@ internal static class FolderPickerTests
         });
     }
 
-    internal static async Task SavedPhone(Instrumentation runner,Main main,TestHost fixture,PairDef saved,CancellationToken ct)
+    internal static async Task SavedPhone(Instrumentation runner,Main main,TestHost fixture,PairDef saved)
     {
         const string both="ruled-both",only="ruled-phone",leaf="chosen-child";
         var target=Directory.CreateDirectory(Path.Combine(saved.LocalRoot,both)).FullName;
         Directory.CreateDirectory(Path.Combine(target,leaf));Directory.CreateDirectory(Path.Combine(saved.LocalRoot,only));
         var cloud=fixture.Accounts[saved.ConnectionId];cloud.User.CreateFolder(PathNames.RootedDropboxPath(saved.RemoteRoot,both));
-        await fixture.Store.Observed.ApplyLocalAsync(saved.Id,[new(both,fixture.Disk.Files.Read(saved,both))],null,ct);
-        await fixture.Store.Pairs.SetRulesAsync(saved.Id,saved.Rules with {FirstSynced=true,Exclusions=[new(both,Kept.Remote),new(only,Kept.Both)]},ct);
+        await StageLimit.Run("store seeds the saved Phone folder",token=>fixture.Store.Observed.ApplyLocalAsync(saved.Id,[new(both,fixture.Disk.Files.Read(saved,both))],null,token));
+        await StageLimit.Run("store seeds the saved rules",token=>fixture.Store.Pairs.SetRulesAsync(saved.Id,saved.Rules with {FirstSynced=true,Exclusions=[new(both,Kept.Remote),new(only,Kept.Both)]},token));
         PairActivity? activity=null;
         try {
-            activity=await ShellNavigationTests.Opened<PairActivity>(runner,()=>PairActivity.Open(main,saved.Id));
-            await ShellNavigationTests.Rendered(runner,activity,()=>activity.FindViewById(Resource.Id.editor_fields)?.IsShown==true && activity.Pairs.Any(p=>p.Definition.Rules.Exclusions.Any(e=>e.Path==both)));
+            activity=await UiWait.Opened<PairActivity>(runner,()=>PairActivity.Open(main,saved.Id));
+            await UiWait.Rendered(runner,activity,()=>activity.FindViewById(Resource.Id.editor_fields)?.IsShown==true && activity.Pairs.Any(p=>p.Definition.Rules.Exclusions.Any(e=>e.Path==both)));
             await CheckSavedListing(runner,activity,main,saved,cloud,both,only);
-            activity=await ShellNavigationTests.Opened<PairActivity>(runner,activity.Recreate);
-            await ShellNavigationTests.Rendered(runner,activity,()=>Row(both)!=null);
+            activity=await UiWait.Opened<PairActivity>(runner,activity.Recreate);
+            await UiWait.Rendered(runner,activity,()=>Row(both)!=null);
             runner.RunOnMainSync(()=>Check.Require(Row(only)==null && ((CompoundButton)ListRow.Trailing(Row(both)!).GetChildAt(0)!).Checked,"Recreation lost staged Phone tick"));
             runner.SendKeyDownUpSync(Keycode.Back);
-            await ShellNavigationTests.Rendered(runner,activity,()=>WindowInspector.GlobalWindowViews.Any(v=>v.FindViewById<TextView>(global::Android.Resource.Id.Message)?.Text==activity.GetString(Resource.String.picker_discard)));
+            await UiWait.Rendered(runner,activity,()=>WindowInspector.GlobalWindowViews.Any(v=>v.FindViewById<TextView>(global::Android.Resource.Id.Message)?.Text==activity.GetString(Resource.String.picker_discard)));
             runner.RunOnMainSync(()=>ScreensTests.ClickDialog(global::Android.Resource.Id.Button1));
-            await ShellNavigationTests.Rendered(runner,activity,()=>Row(both)==null && activity.FindViewById(Resource.Id.editor_fields)?.IsShown==true);
+            await UiWait.Rendered(runner,activity,()=>Row(both)==null && activity.FindViewById(Resource.Id.editor_fields)?.IsShown==true);
             runner.RunOnMainSync(()=>FolderSettingsTests.Expand(activity,Resource.String.expand_phone));
-            await ShellNavigationTests.Rendered(runner,activity,()=>Row(both)!=null);
+            await UiWait.Rendered(runner,activity,()=>Row(both)!=null);
             runner.RunOnMainSync(()=>Check.Require(!((CompoundButton)ListRow.Trailing(Row(both)!).GetChildAt(0)!).Checked,"Discard did not restore the opening rule"));
             runner.RunOnMainSync(()=>Check.Require(((CompoundButton)ListRow.Trailing(Row(both)!).GetChildAt(0)!).PerformClick(),"Cannot stage the Phone tick"));
             var stagedText="";
@@ -186,41 +186,41 @@ internal static class FolderPickerTests
             var picker=await OpenSystemPicker(runner);
             try {
                 var original=activity;
-                activity=await ShellNavigationTests.Opened<PairActivity>(runner,original.Recreate);
+                activity=await UiWait.Opened<PairActivity>(runner,original.Recreate);
                 Check.Require(original.IsDestroyed && !ReferenceEquals(original,activity),"Expected a replacement editor");
                 ReturnFolder(runner,picker,path);
-                await ShellNavigationTests.Rendered(runner,activity,()=>Row(leaf)!=null);
+                await UiWait.Rendered(runner,activity,()=>Row(leaf)!=null);
             } finally { runner.RunOnMainSync(()=>{if(!picker.IsFinishing)picker.Finish();}); }
             runner.RunOnMainSync(()=>{
                 var crumbs=Find<LinearLayout>(Resource.Id.folder_crumbs);
                 Check.Require(Enumerable.Range(1,crumbs.ChildCount-1).Select(i=>((Button)crumbs.GetChildAt(i)!).Text).SequenceEqual(path.Split('/')),"System result opened the wrong logical path");
                 Check.Require(((Button)crumbs.GetChildAt(crumbs.ChildCount-2)!).PerformClick(),"Cannot return to the pair root");
             });
-            await ShellNavigationTests.Rendered(runner,activity,()=>Row(both)!=null);
+            await UiWait.Rendered(runner,activity,()=>Row(both)!=null);
             runner.RunOnMainSync(()=>{
                 var row=Row(both)!;
                 Check.Require(((CompoundButton)ListRow.Trailing(row).GetChildAt(0)!).Checked && row.FindViewById<TextView>(Resource.Id.row_detail)!.Text==stagedText &&
                     !((CompoundButton)ListRow.Trailing(Row(only)!).GetChildAt(0)!).Checked,"System result changed the staged draft");
                 ScreensTests.ClickDialog(Resource.Id.folder_cancel);
             });
-            await fixture.Store.Pairs.SetPairErrorAsync(saved.Id,nameof(TextKey.FailRootChanged),ct);
-            activity=await ShellNavigationTests.Opened<PairActivity>(runner,activity.Recreate);
-            await ShellNavigationTests.Rendered(runner,activity,()=>activity.FindViewById(Resource.Id.editor_fields)?.IsShown==true);
+            await StageLimit.Run("store records the root-changed error",token=>fixture.Store.Pairs.SetPairErrorAsync(saved.Id,nameof(TextKey.FailRootChanged),token));
+            activity=await UiWait.Opened<PairActivity>(runner,activity.Recreate);
+            await UiWait.Rendered(runner,activity,()=>activity.FindViewById(Resource.Id.editor_fields)?.IsShown==true);
             runner.RunOnMainSync(()=>FolderSettingsTests.FirstSync(activity,true));
         } finally {
             if(activity!=null)runner.RunOnMainSync(activity.Finish);
-            await fixture.Store.Pairs.SetPairErrorAsync(saved.Id,saved.LastError,ct);
-            await fixture.Store.Pairs.SetRulesAsync(saved.Id,saved.Rules,ct);
+            await StageLimit.Run("store restores the saved error",token=>fixture.Store.Pairs.SetPairErrorAsync(saved.Id,saved.LastError,token));
+            await StageLimit.Run("store restores the saved rules",token=>fixture.Store.Pairs.SetRulesAsync(saved.Id,saved.Rules,token));
             cloud.User.Delete(PathNames.RootedDropboxPath(saved.RemoteRoot,both));
             Directory.Delete(target,true);Directory.Delete(Path.Combine(saved.LocalRoot,only));
-            await fixture.Store.Observed.ApplyLocalAsync(saved.Id,[new(both,null)],null,ct);
+            await StageLimit.Run("store clears the saved Phone folder",token=>fixture.Store.Observed.ApplyLocalAsync(saved.Id,[new(both,null)],null,token));
         }
     }
 
     private static async Task CheckSavedListing(Instrumentation runner,PairActivity activity,Main main,PairDef saved,FakeDropbox cloud,string both,string only) {
         cloud.Faults.Add(new(nameof(IRemoteReader.ChildrenAsync),0,2,FaultKind.ListingFailed));
         runner.RunOnMainSync(()=>{FolderSettingsTests.FirstSync(activity,false);FolderSettingsTests.Expand(activity,Resource.String.expand_phone);});
-        await ShellNavigationTests.Rendered(runner,activity,()=>Row(only)!=null);
+        await UiWait.Rendered(runner,activity,()=>Row(only)!=null);
         runner.RunOnMainSync(()=>{
             var row=Row(both)!;var detail=row.FindViewById<TextView>(Resource.Id.row_detail)!;
             var tick=(CompoundButton)ListRow.Trailing(row).GetChildAt(0)!;
@@ -245,7 +245,7 @@ internal static class FolderPickerTests
         using var redirect=new SystemPickerStandIn.Redirect();
         runner.AddMonitor(redirect);
         try {
-            return await ShellNavigationTests.Opened<SystemPickerStandIn>(runner,()=>Check.Require(
+            return await UiWait.Opened<SystemPickerStandIn>(runner,()=>Check.Require(
                 Find<View>(Resource.Id.folder_system).PerformClick(),nameof(Intent.ActionOpenDocumentTree)));
         } finally { runner.RemoveMonitor(redirect); }
     }

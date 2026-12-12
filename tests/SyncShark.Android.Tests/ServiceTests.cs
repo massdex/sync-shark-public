@@ -63,7 +63,6 @@ public sealed class ServiceTests : Activity
     internal static async Task Lifecycle(Instrumentation runner)
     {
         var context = runner.TargetContext!;
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
         await using var fixture = new TestHost(context);
         await fixture.Open();
         await ScreensTests.SeedNotice(fixture);
@@ -72,22 +71,22 @@ public sealed class ServiceTests : Activity
         var activity = (ServiceTests)runner.StartActivitySync(intent)!;
         try
         {
-            await InterruptedStart(runner, activity, limit.Token);
+            await InterruptedStart(runner, activity);
             SyncService.CreateHost = (_, token) => { token.Register(() => stopped.TrySetResult()); return Task.FromResult(fixture.ServiceEndpoint); };
             Setup(runner, activity);
             ScreensTests.Picker(runner, activity);
             runner.RunOnMainSync(() => SyncService.Open(activity));
-            var api = await SyncService.Api.WaitAsync(limit.Token);
+            var api = await StageLimit.Run("service endpoint published", token => SyncService.Api.WaitAsync(token));
             Check.Require(api != null, nameof(SyncService.Api));
-            var accounts = await api!.Call(ScreenHost.Method(nameof(AccountList)), new AccountList(), limit.Token);
+            var accounts = await StageLimit.Run("account list through service", token => api!.Call(ScreenHost.Method(nameof(AccountList)), new AccountList(), token));
             Check.Require(accounts.IsOk(), nameof(AccountList));
             var notifications = (NotificationManager)context.GetSystemService(NotificationService)!;
             Check.Require(notifications.GetActiveNotifications().Any(n => n.Notification!.Flags.HasFlag(NotificationFlags.ForegroundService)), nameof(NotificationFlags.ForegroundService));
             runner.RunOnMainSync(activity.Finish);
-            await activity.closed.Task.WaitAsync(limit.Token);
-            var info = await api!.Call("host.get", new Empty(), limit.Token);
+            await StageLimit.Run("opening activity destroyed", token => activity.closed.Task.WaitAsync(token));
+            var info = await StageLimit.Run("host state after activity close", token => api!.Call("host.get", new Empty(), token));
             Check.Require(info.IsOk() && ScreenHost.Value<HostInfo>(info.Value).State == HostInfo.Ready && !stopped.Task.IsCompleted, nameof(HostInfo.Ready));
-            await ScreensTests.Overlay(runner, fixture, limit.Token);
+            await ScreensTests.Overlay(runner, fixture);
         }
         finally
         {
@@ -95,16 +94,16 @@ public sealed class ServiceTests : Activity
             using var service = new Intent(context, typeof(SyncService));
             if (context.StopService(service))
             {
-                await stopped.Task.WaitAsync(limit.Token);
-                Check.Require(await SyncService.Api.WaitAsync(limit.Token) == null, nameof(SyncService.Api));
+                await StageLimit.Run("host stopped by service destroy", token => stopped.Task.WaitAsync(token));
+                Check.Require(await StageLimit.Run("endpoint cleared after stop", token => SyncService.Api.WaitAsync(token)) == null, nameof(SyncService.Api));
             }
         }
         Check.Require(stopped.Task.IsCompletedSuccessfully, nameof(SyncService.OnDestroy));
 
-        await FailedStart(runner, context, limit.Token);
+        await FailedStart(runner, context);
     }
 
-    private static async Task InterruptedStart(Instrumentation instrumentation, Activity activity, CancellationToken deadline)
+    private static async Task InterruptedStart(Instrumentation instrumentation, Activity activity)
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var factory = new TaskCompletionSource<(global::SyncShark.Host.Host, global::SyncShark.Host.HostApi)>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -114,13 +113,13 @@ public sealed class ServiceTests : Activity
         };
         instrumentation.RunOnMainSync(() => SyncService.Open(activity));
         var pending = SyncService.Api;
-        await entered.Task.WaitAsync(deadline);
+        await StageLimit.Run("factory entered", token => entered.Task.WaitAsync(token));
         using var intent = new Intent(activity, typeof(SyncService));
         Check.Require(activity.StopService(intent), "stop during factory startup");
-        Check.Require(await pending.WaitAsync(deadline) == null, "interrupted startup did not publish a host");
+        Check.Require(await StageLimit.Run("interrupted start settled", token => pending.WaitAsync(token)) == null, "interrupted startup did not publish a host");
     }
 
-    private static async Task FailedStart(Instrumentation instrumentation, Context context, CancellationToken deadline)
+    private static async Task FailedStart(Instrumentation instrumentation, Context context)
     {
         var refused = new IOException(nameof(FailedStart));
         var destroyed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -129,9 +128,9 @@ public sealed class ServiceTests : Activity
         var activity = (ServiceTests)instrumentation.StartActivitySync(intent)!;
         try {
             instrumentation.RunOnMainSync(() => SyncService.Open(activity));
-            try { await SyncService.Api.WaitAsync(deadline); throw new InvalidDataException("factory failure reported success"); }
+            try { await StageLimit.Run("failed start reported", token => SyncService.Api.WaitAsync(token)); throw new InvalidDataException("factory failure reported success"); }
             catch (System.ComponentModel.WarningException error) when (error.InnerException == refused) { }
-            await destroyed.Task.WaitAsync(deadline);
+            await StageLimit.Run("failed start released factory", token => destroyed.Task.WaitAsync(token));
         } finally { instrumentation.RunOnMainSync(activity.Finish); }
     }
 

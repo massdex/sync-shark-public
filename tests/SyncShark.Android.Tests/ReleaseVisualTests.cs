@@ -60,13 +60,13 @@ internal static class ReleaseVisualTests
                 if (root == null) return [];
                 View[] roots = root == main.Window!.DecorView
                     ? [main.Page, main.Navigation, main.FindViewById(Resource.Id.screen_bar)!] : [root];
-                return roots.SelectMany(ShellNavigationTests.Tree).Where(v => v.IsShown);
+                return roots.SelectMany(UiWait.Tree).Where(v => v.IsShown);
             }
         }
         private View? Text(string label) => Views.OfType<TextView>().FirstOrDefault(v => v.Text == label);
         private View? Id(int id) => Views.FirstOrDefault(v => v.Id == id);
         private View? Named(string label) => Views.FirstOrDefault(v => v.ContentDescription?.Contains(label, StringComparison.OrdinalIgnoreCase) == true || v.TooltipText?.Contains(label, StringComparison.OrdinalIgnoreCase) == true);
-        private Task Ready(Func<bool> test, string step) => ShellNavigationTests.Rendered(runner, page, test, step);
+        private Task Ready(Func<bool> test, string step) => UiWait.Rendered(runner, page, test, step);
         private void Back() => runner.SendKeyDownUpSync(Keycode.Back);
         private async Task Tap(Func<View?> target, string step)
         {

@@ -24,7 +24,7 @@ internal static class HealthScreenTests
         using var intent=new Intent(runner.TargetContext,typeof(HealthActivity)).AddFlags(ActivityFlags.NewTask)!;
         var health=(HealthActivity)runner.StartActivitySync(intent)!;
         try {
-            await ShellNavigationTests.Rendered(runner,health,()=>health.Pairs.Count==2 && !health.Page.IsLayoutRequested && health.Page.Height>0);
+            await UiWait.Rendered(runner,health,()=>health.Pairs.Count==2 && !health.Page.IsLayoutRequested && health.Page.Height>0);
             await Anchor(runner,health,fixture);
             runner.RunOnMainSync(()=>{
                 var checks=HealthChecks.Read(health).Select(c=>c.PairId!=null?c with {CanFix=true,Detail=Resource.String.health_stopped}:
@@ -40,7 +40,7 @@ internal static class HealthScreenTests
                 } finally { runner.RemoveMonitor(monitor); }
                 Check.Require(Fix(checks.Single(c=>c.PairId=="second")).PerformClick(),nameof(HealthActivity));
             });
-            await ShellNavigationTests.Rendered(runner,health,()=>health.FindViewById<TextView>(Resource.Id.screen_message)?.Text==string.Format(health.GetString(Resource.String.health_repair_result),1,1));
+            await UiWait.Rendered(runner,health,()=>health.FindViewById<TextView>(Resource.Id.screen_message)?.Text==string.Format(health.GetString(Resource.String.health_repair_result),1,1));
         } finally { runner.RunOnMainSync(health.Finish); }
     }
 
@@ -51,7 +51,7 @@ internal static class HealthScreenTests
         runner.RunOnMainSync(()=>{
             var checks=HealthChecks.Read(health);
             string text=checks.Single(c=>c.PairId=="second").Text(health);
-            detail=ShellNavigationTests.Tree(health.Page).OfType<TextView>().Single(v=>v.Id==Resource.Id.row_detail && v.Text==text);
+            detail=UiWait.Tree(health.Page).OfType<TextView>().Single(v=>v.Id==Resource.Id.row_detail && v.Text==text);
             row=detail;
             while(row.FindViewById(Resource.Id.row_trailing)==null) row=(View)row.Parent!;
             scroll=(ScrollView)health.Page.Parent!;
@@ -68,7 +68,7 @@ internal static class HealthScreenTests
         await fixture.Add("before","/Before");
         try {
             runner.RunOnMainSync(health.Snapshot.Refresh);
-            await ShellNavigationTests.Rendered(runner,health,()=>health.Pairs.Count==3 && row.Top>oldTop && !health.Page.IsLayoutRequested &&
+            await UiWait.Rendered(runner,health,()=>health.Pairs.Count==3 && row.Top>oldTop && !health.Page.IsLayoutRequested &&
                 detail.Text==HealthChecks.Read(health).Single(c=>c.PairId=="second").Text(health) && detail.HasFocus && row.Top-scroll.ScrollY==inset,nameof(Anchor));
         } finally { await fixture.Store.Pairs.RemoveAsync("before",default); fixture.Accounts.Remove("before"); }
     }
