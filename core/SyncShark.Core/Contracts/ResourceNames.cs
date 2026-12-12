@@ -37,6 +37,8 @@ public static class ResourceNames
     public static string SetupLockPath(string localAppData) => Path.Combine(localAppData,ProductFolder,SetupLockFile);
     public const string LogsFolder = "logs";
     public const string LogExtension = ".log";
+    /// <summary>Names a log from its extensionless basename.</summary>
+    public static string LogFileName(string basename) => basename + LogExtension;
     public const string LogPattern = "*" + LogExtension;
     /// <summary>Separates the pair id from the run id in a run-log file name.</summary>
     public const string LogNameSeparator = "-";

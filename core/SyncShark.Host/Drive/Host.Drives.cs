@@ -39,6 +39,7 @@ public sealed partial class Host
         try { if(preference!=null || DrivePreferences?.Drives?.ContainsKey(account)==true) { IDrivePreferences settings=await OpenStore(ct); await settings.SetDriveAsync(account,preference,ct); } }
         finally { Gate.Release(); }
         Changed();
+        if(preference!=null) ExplorerIntegration.DriveTitle(account,preference);
     }
     // Keep this account's mount gate through credential removal, so a simultaneous Enable cannot reattach it.
     internal async Task<string?> DisconnectDrive(string account,Func<Task<string?>> revoke,CancellationToken ct) {
@@ -60,7 +61,7 @@ public sealed partial class Host
                     await EnsureDriveSupport(DriveProgram.Run,ct);
                 }
                 if(persist) await SaveDrive(account,preference,ct);
-                if(preference!=null) ExplorerIntegration.DriveTitle(account,preference);
+                else if(preference!=null) ExplorerIntegration.DriveTitle(account,preference);
                 slot.Error=null;
                 if(slot.Child is {} live && !live.Draining && preference?.Letter==live.Letter) launched=live;
                 else { await StopChild(slot); if(preference!=null) launched=LaunchChild(slot,account,preference); }

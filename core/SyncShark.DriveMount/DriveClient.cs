@@ -58,7 +58,10 @@ internal sealed class DriveClient(DriveAdmission expected)
             bool rows=false;
             var reply=await ApiExchange.Send(pipe,"folder.changes",new FolderChanges(expected.Account,cursor),expected.Instance,ct,_=>{rows=true;return Task.CompletedTask;});
             if(rows || !reply.IsOk() || ApiExchange.Optional<FolderCursor>(reply) is not {} next || next.Cursor!=cursor) return;
-            if(next.Backoff is >0) await Task.Delay(TimeSpan.FromSeconds(next.Backoff.Value),ct); // Provider-directed backoff, not a cache lifetime.
+            if(next.Backoff is {} seconds) {
+                var delay=TimeSpan.FromSeconds(seconds);
+                if(delay > TimeSpan.Zero) await Task.Delay(delay,ct);
+            }
         }
     }
     internal async Task Mount(DrivePreference preference) {

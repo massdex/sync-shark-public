@@ -8,7 +8,7 @@ using Massdex.SyncShark.Desktop.Host.Contracts;
 
 namespace Massdex.SyncShark.Desktop.Host;
 
-internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe = null, Func<string,CancellationToken,Task>? writeDiagnostic = null) : IHostClient, IStructuredHost, IDisposable
+internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe = null, Func<string,EngineSettings,CancellationToken,Task>? writeDiagnostic = null) : IHostClient, IStructuredHost, IDisposable
 {
     private readonly CancellationTokenSource lifetime = new();
     private readonly string setupClaim = setupClaimPath ?? ResourceNames.SetupLockPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
@@ -160,7 +160,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
             ActivityChanged?.Invoke(rows,error==null ? null : ClientText.Get(ClientKey.HomeLiveUnavailable),ct);
             if(error!=null && writeDiagnostic!=null) {
                 // Opening the file and checking disk space are synchronous even with an asynchronous stream.
-                try { await Task.Run(()=>writeDiagnostic(error.ToString(),ct),ct); }
+                try { await Task.Run(()=>writeDiagnostic(error.ToString(),settings,ct),ct); }
                 catch(Exception failure) when(failure is IOException or UnauthorizedAccessException) { Trace.TraceWarning(failure.ToString()); }
             }
             return null;

@@ -52,6 +52,8 @@ public static class SettingsParser
             Backoff = backoff,
             DefaultOneSidePolicy = ReadEnum<OneSidePolicy>(root,nameof(EngineSettings.DefaultOneSidePolicy)),
             StoragePageSize = ReadInt(root,nameof(EngineSettings.StoragePageSize)),
+            DiagnosticLogMaxBytes = ReadInt(root,nameof(EngineSettings.DiagnosticLogMaxBytes)),
+            DiagnosticDiskReserveBytes = ReadInt(root,nameof(EngineSettings.DiagnosticDiskReserveBytes)),
             LogReadBufferBytes = ReadInt(root,nameof(EngineSettings.LogReadBufferBytes)),
             JournalPageBufferBytes = ReadInt(root,nameof(EngineSettings.JournalPageBufferBytes)),
             DropboxConnectAllowanceSeconds = ReadInt(root,nameof(EngineSettings.DropboxConnectAllowanceSeconds)),

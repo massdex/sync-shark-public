@@ -1,4 +1,5 @@
 using System.Windows;
+using SyncShark.Core.Contracts;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.Services;
@@ -55,8 +56,8 @@ public partial class App : Application
         else
         {
             string? log=null;
-            var live = new LiveHost(writeDiagnostic:(text,ct)=>WriteDiagnostic(log ??= Path.Combine(System.Windows.Forms.Application.LocalUserAppDataPath,
-                Path.GetFileNameWithoutExtension(System.Windows.Forms.Application.ExecutablePath)+".log"),text,ct));
+            var live = new LiveHost(writeDiagnostic:(text,settings,ct)=>WriteDiagnostic(log ??= Path.Combine(System.Windows.Forms.Application.LocalUserAppDataPath,
+                ResourceNames.LogFileName(Path.GetFileNameWithoutExtension(System.Windows.Forms.Application.ExecutablePath))),text,settings,ct));
             _shell = new ShellViewModel(live, dispatcher, dialogs, new WpfExternalActions(), live, _themeService);
         }
         _mainWindow = new MainWindow { DataContext = _shell };
@@ -74,13 +75,11 @@ public partial class App : Application
         }
     }
 
-    internal static async Task WriteDiagnostic(string path,string text,CancellationToken ct)
+    internal static async Task WriteDiagnostic(string path,string text,EngineSettings settings,CancellationToken ct)
     {
-        // FileLogTraceListener's documented byte limits, without its roaming-profile initialization.
-        const long maxFileSize=5_000_000, reserveDiskSpace=10_000_000;
         var bytes=System.Text.Encoding.UTF8.GetBytes(text+Environment.NewLine);
         await using var file=new FileStream(path,new FileStreamOptions {Mode=FileMode.Append,Access=FileAccess.Write,Share=FileShare.Read,Options=FileOptions.Asynchronous});
-        if(file.Length+bytes.Length<=maxFileSize && new DriveInfo(path).AvailableFreeSpace-bytes.Length>=reserveDiskSpace)
+        if(file.Length+bytes.Length<=settings.DiagnosticLogMaxBytes && new DriveInfo(path).AvailableFreeSpace-bytes.Length>=settings.DiagnosticDiskReserveBytes)
             await file.WriteAsync(bytes,ct);
     }
 
