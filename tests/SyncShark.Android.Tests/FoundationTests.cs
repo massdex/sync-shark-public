@@ -59,6 +59,6 @@ internal static class FoundationTests
         } finally { runner.RunOnMainSync(() => host.RemoveView(scroll)); }
     }
 
-    private static void AfterLayout(View view, TaskCompletionSource done) =>
+    internal static void AfterLayout(View view, TaskCompletionSource done) =>
         AndroidX.Core.View.OneShotPreDrawListener.Add(view,new Java.Lang.Runnable(()=>done.TrySetResult()));
 }

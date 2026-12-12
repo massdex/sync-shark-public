@@ -1,4 +1,5 @@
 <resources>
+  <string name="editor_add_account">Add account...</string>
   <string name="editor_first_sync">First Sync Only</string>
   <string name="editor_first_help">These choices are used when this pair starts or you explicitly start it over. They do not change normal syncing.</string>
   <string name="editor_create_question">Create Pair?</string>
@@ -12,7 +13,6 @@
   <string name="editor_ignore_help">Ignore rules match names or patterns. They do not choose which side keeps a folder.</string>
   <string name="editor_pending">Pending change</string>
   <string name="editor_saved_rule">Saved folder rule</string>
-  <string name="editor_caption">{0}: {1}</string>
   <string name="editor_description">{0}, {1}</string>
   <string name="editor_mixed_folders">Some subfolders differ</string>
   <string name="editor_edit_pair">Edit Pair</string>

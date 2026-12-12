@@ -215,13 +215,13 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
 
     private async Task Record(Member m, CancellationToken ct, JournalPosition? start = null)
     {
-        KeyValuePair<string, (ulong First, bool Arrival)>[] paths; JournalPosition end;
+        (string Path, bool Arrival)[] paths; JournalPosition end;
         lock (pairs)
         {
             Drain(m);
             if (m.Lost) return;
             if (!m.CanRecord || m.Pending.Count == 0 && start == null) return;
-            paths = m.Pending.ToArray();
+            paths = m.Pending.Select(p => (p.Key, p.Value.Arrival)).ToArray();
             m.Recording = paths.Length == 0 ? null : m.Pending.Values.Min(p => p.First);
             m.Pending.Clear();
             end = new(generation, position);

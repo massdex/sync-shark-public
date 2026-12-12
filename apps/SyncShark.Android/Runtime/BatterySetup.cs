@@ -12,10 +12,8 @@ namespace SyncShark.Android.Runtime;
 public static class BatterySetup
 {
     private const string Seen = "guidance-seen";
+    // Correlates the activity's single notification permission request with its Android result.
     private const int NotificationRequest = 1;
-
-    /// <summary>Returns the battery warning for Main in the current locale.</summary>
-    public static string Warning(Context context) => context.GetString(Resource.String.battery_warning);
 
     /// <summary>Reads Android's exemption, never the unreadable manufacturer launch switches.</summary>
     public static bool ShouldWarn(Context context) =>
@@ -28,12 +26,20 @@ public static class BatterySetup
         if (!NeedsPermission(activity)) { ShowGuidance(activity, () => Answer(activity)); return; }
         new AlertDialog.Builder(activity).SetTitle(Resource.String.background_sync).SetMessage(Resource.String.notification_reason)
             .SetPositiveButton(Resource.String.continue_setup, (_, _) => Request(activity))
-            .SetNegativeButton(Resource.String.not_now, (_, _) => { Answer(activity); ShowGuidance(activity); }).Show();
+            .SetNegativeButton(Resource.String.not_now, (_, _) => { if (Answer(activity)) ShowGuidance(activity); }).Show();
     }
 
     internal static string Marker(Context context) => Path.Combine(FolderAccess.DataRoot(context), Seen);
     private const string Denied = "denied";
-    private static void Answer(Context context, string value = "") => File.WriteAllText(Marker(context), value);
+    private static bool Answer(Activity activity, string value = "")
+    {
+        try { File.WriteAllText(Marker(activity), value); return true; }
+        catch (Exception e) when (SyncShark.Core.Contracts.LocalErrors.IsManagedIoFailure(e)) {
+            new AlertDialog.Builder(activity).SetMessage(Resource.String.storage_operation_failed)
+                .SetPositiveButton(Resource.String.close, (_, _) => { }).Show();
+            return false;
+        }
+    }
     private static bool NeedsPermission(Activity activity) => OperatingSystem.IsAndroidVersionAtLeast(33) &&
         activity.CheckSelfPermission(global::Android.Manifest.Permission.PostNotifications) != global::Android.Content.PM.Permission.Granted;
     private static void Request(Activity activity) => activity.RequestPermissions([global::Android.Manifest.Permission.PostNotifications], NotificationRequest);
@@ -51,21 +57,19 @@ public static class BatterySetup
     internal static void PermissionResult(Activity activity, int code, global::Android.Content.PM.Permission[] grants, bool guidance)
     {
         if (code != NotificationRequest || grants.Length == 0) return;
-        Answer(activity, grants[0] == global::Android.Content.PM.Permission.Granted ? "" : Denied);
-        if (guidance) ShowGuidance(activity);
+        if (Answer(activity, grants[0] == global::Android.Content.PM.Permission.Granted ? "" : Denied) && guidance) ShowGuidance(activity);
     }
 
     /// <summary>Opens the system's per-app notification controls, including after a denial.</summary>
     internal static void OpenNotifications(Activity activity) => activity.StartActivity(
         new Intent(Settings.ActionAppNotificationSettings).PutExtra(Settings.ExtraAppPackage, activity.PackageName));
 
-    internal static void ShowGuidance(Activity activity, Action answered = null)
+    internal static void ShowGuidance(Activity activity, Func<bool> answered = null)
     {
-        bool manual = ManualLaunch;
         string guidance = activity.GetString(Resource.String.battery_guidance);
-        if (manual) guidance += System.Environment.NewLine + System.Environment.NewLine + activity.GetString(Resource.String.manual_launch_steps);
+        if (ManualLaunch) guidance = string.Format(activity.GetString(Resource.String.guidance_paragraphs), guidance, activity.GetString(Resource.String.manual_launch_steps));
         new AlertDialog.Builder(activity).SetTitle(Resource.String.background_sync).SetMessage(guidance)
-            .SetPositiveButton(Resource.String.open_app_settings, (_, _) => { answered?.Invoke(); activity.StartActivity(new Intent(Settings.ActionApplicationDetailsSettings,
+            .SetPositiveButton(Resource.String.open_app_settings, (_, _) => { if (answered?.Invoke() == false) return; activity.StartActivity(new Intent(Settings.ActionApplicationDetailsSettings,
                 global::Android.Net.Uri.FromParts("package", activity.PackageName, null))); })
             .SetNegativeButton(Resource.String.close, (_, _) => answered?.Invoke()).Show();
     }

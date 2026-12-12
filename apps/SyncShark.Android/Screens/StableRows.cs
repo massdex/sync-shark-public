@@ -5,7 +5,7 @@ using Android.Widget;
 
 namespace SyncShark.Android.Screens;
 
-/// <summary>Updates a row-only column by stable key; unchanged models keep their bound view and focus.</summary>
+/// <summary>Updates the leading rows of a column by stable key; unchanged models keep their bound view and focus.</summary>
 internal sealed class StableRows<TKey, T>(LinearLayout column, Func<T,TKey> key, Func<T,View> create, Action<View,T> bind)
 {
     private Dictionary<TKey,(View View,T Model)> rows = new();

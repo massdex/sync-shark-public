@@ -15,7 +15,7 @@ internal sealed class PhoneFolderPicker(Activity activity, Action<bool> closed,F
 {
     private AndroidX.Activity.ComponentDialog window;
     private View panel;
-    private string path;
+    private string path, refusal;
     private EditText search;
     private FolderItems items;
     private FolderChild[] entries=[];
@@ -36,7 +36,7 @@ internal sealed class PhoneFolderPicker(Activity activity, Action<bool> closed,F
         panel = activity.LayoutInflater.Inflate(Resource.Layout.folder_task,null);
         window.SetContentView(panel);
         items=new(panel,Browse);
-        search=FolderNavigation.Search(panel,"",Paint);
+        search=FolderNavigation.Search(panel,"",()=>{ refusal=null; Paint(); });
         Field<View>(Resource.Id.folder_progress).Visibility = ViewStates.Gone;
         FolderNavigation.Actions(panel,Finish);
         Field<View>(Resource.Id.folder_new).Click += (_,_) => NewFolder();
@@ -53,16 +53,17 @@ internal sealed class PhoneFolderPicker(Activity activity, Action<bool> closed,F
         var button = Field<Button>(Resource.Id.folder_system);
         button.Visibility = ViewStates.Visible;
         button.Click += (_,_) => {
-            if (!host.OpenSystemPicker(uri => Attempt(() => Browse(FolderAccess.FromTree(uri)))))
-                Field<TextView>(Resource.Id.folder_message).SetText(Resource.String.request_not_completed);
+            if (!host.OpenSystemPicker())
+                ShowRefusal(activity.GetString(Resource.String.request_not_completed));
         };
-        window.DismissEvent += (_,_) => host.ForgetSystemPicker();
     }
 
-    private async void Browse(string next)
+    internal void ShowRefusal(string message) => Field<TextView>(Resource.Id.folder_message).Text=refusal=message;
+
+    internal async void Browse(string next)
     {
         try {
-            var resolved=FolderAccess.DirectoryPath(next); path=resolved;
+            var resolved=FolderAccess.DirectoryPath(next); path=resolved; refusal=null;
             entries=[]; search.Text=""; Paint();
             var relative=Path.GetRelativePath(FolderAccess.SharedRoot,resolved);
             FolderNavigation.Crumbs(panel,activity.GetString(Resource.String.editor_phone_folder),FolderAccess.SharedRoot,
@@ -71,7 +72,7 @@ internal sealed class PhoneFolderPicker(Activity activity, Action<bool> closed,F
             if(!window.IsShowing || path!=resolved)return;
             entries=rows.Where(r=>r.IsFolder).ToArray(); Paint();
         } catch(Exception e) when(StorageError(e) || e is System.ComponentModel.WarningException or InvalidOperationException or OperationCanceledException or System.Text.Json.JsonException) {
-            if(window.IsShowing && (path==next || path==null)) Field<TextView>(Resource.Id.folder_message).Text=e.Message;
+            if(window.IsShowing && (path==next || path==null) && refusal==null) Field<TextView>(Resource.Id.folder_message).Text=e.Message;
         }
     }
     private void Paint() {
@@ -79,7 +80,7 @@ internal sealed class PhoneFolderPicker(Activity activity, Action<bool> closed,F
             .Select(c=>(Child:c,Path:Path.Combine(path,c.Name))).ToArray();
         items.Update(rows,false,model,Paint);
         Field<View>(Resource.Id.folder_new).Enabled=path!=null && query.Length==0;
-        Field<TextView>(Resource.Id.folder_message).Text=rows.Length==0?activity.GetString(Resource.String.editor_empty):"";
+        Field<TextView>(Resource.Id.folder_message).Text=refusal ?? (rows.Length==0?activity.GetString(Resource.String.editor_empty):"");
     }
     private void NewFolder()
     {
@@ -93,11 +94,6 @@ internal sealed class PhoneFolderPicker(Activity activity, Action<bool> closed,F
         });
     }
 
-    private static bool StorageError(Exception e) => e is IOException or UnauthorizedAccessException or Java.IO.IOException or Java.Lang.SecurityException;
-    private void Attempt(Action operation)
-    {
-        try { operation(); }
-        catch (Exception e) when (StorageError(e)) { Field<TextView>(Resource.Id.folder_message).Text = e.Message; }
-    }
+    internal static bool StorageError(Exception e) => e is IOException or UnauthorizedAccessException or Java.IO.IOException or Java.Lang.SecurityException;
     private void Finish(bool keep) { window.Dismiss(); closed(keep); }
 }

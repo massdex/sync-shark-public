@@ -210,12 +210,15 @@ public sealed class Main : ScreenActivity
         } else Submit(null);
 
         void Submit(DateTimeOffset? resumeAt) => Run(async () => {
+            ApiResult result = null;
             try {
-                var result = sync ? await Host.Request(ScreenHost.Method(CommandKeys.Repair), new RepairPair(pair.Definition.Id))
+                result = sync ? await Host.Request(ScreenHost.Method(CommandKeys.Repair), new RepairPair(pair.Definition.Id))
                     : await Host.Request(ScreenHost.Method(CommandKeys.Pause), new SetPaused(pause, pair.Definition.Id, resumeAt));
-                if (IsFinishing || IsDestroyed) return;
-                Message(ScreenHost.DisplayRefusal(result) ?? string.Format(GetString(result.IsOk() ? Resource.String.pair_command_done : Resource.String.pair_command_unknown), pair.Definition.Name, action));
-            } finally { if (!chooseDuration && started && !IsFinishing && !IsDestroyed) Snapshot.Refresh(); }
+            } finally {
+                if (!chooseDuration && result?.IsOk() != true && started && !IsFinishing && !IsDestroyed) Snapshot.Refresh();
+            }
+            if (IsFinishing || IsDestroyed) return;
+            Message(ScreenHost.DisplayRefusal(result) ?? string.Format(GetString(result.IsOk() ? Resource.String.pair_command_done : Resource.String.pair_command_unknown), pair.Definition.Name, action));
         });
     }
 }

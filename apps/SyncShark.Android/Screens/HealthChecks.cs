@@ -11,7 +11,8 @@ namespace SyncShark.Android.Screens;
 /// <summary>Builds the same identifier-free observations for the screen, Home badge and exported report.</summary>
 internal static class HealthChecks
 {
-    internal sealed record Row(int Level,int Detail,int Fix=0,int PairNumber=0,DateTimeOffset? LastSync=null,string PairId=null)
+    internal enum Check { Notifications, Battery, ManualLaunch, Storage, Account, Network, Pairs }
+    internal sealed record Row(Check Kind,int Level,int Detail,bool CanFix=false,int PairNumber=0,DateTimeOffset? LastSync=null,string PairId=null)
     {
         internal string Text(Context context) => PairNumber==0?context.GetString(Detail):string.Format(context.GetString(Resource.String.health_pair),
             PairNumber,context.GetString(Detail),LastSync?.ToLocalTime().ToString("g") ?? context.GetString(Resource.String.health_no_sync));
@@ -32,17 +33,17 @@ internal static class HealthChecks
     {
         var account=LastAccount;
         var rows=new List<Row>();
-        void Add(bool ok,int yes,int no,int fix) => rows.Add(new(ok?Resource.String.health_ok:Resource.String.health_problem,ok?yes:no,ok?0:fix));
-        Add(SyncService.NotificationsAllowed(ui),Resource.String.health_notif_ok,Resource.String.health_notif_off,Resource.String.notification_settings);
-        Add(!BatterySetup.ShouldWarn(ui),Resource.String.health_battery_ok,Resource.String.health_battery_off,Resource.String.background_setup);
-        if(BatterySetup.ManualLaunch) rows.Add(new(Resource.String.health_warning,Resource.String.manual_launch_steps,Resource.String.manual_launch_steps));
-        Add(FolderAccess.Allowed,Resource.String.health_storage_ok,Resource.String.health_storage_off,Resource.String.health_storage_off);
-        rows.Add(new(account==Resource.String.health_account_ok?Resource.String.health_ok:account==Resource.String.health_account_unknown?Resource.String.health_warning:Resource.String.health_problem,
-            account,account==Resource.String.health_account_ok?0:Resource.String.dropbox_accounts));
+        void Add(Check kind,bool ok,int yes,int no) => rows.Add(new(kind,ok?Resource.String.health_ok:Resource.String.health_problem,ok?yes:no,!ok));
+        Add(Check.Notifications,SyncService.NotificationsAllowed(ui),Resource.String.health_notif_ok,Resource.String.health_notif_off);
+        Add(Check.Battery,!BatterySetup.ShouldWarn(ui),Resource.String.health_battery_ok,Resource.String.health_battery_off);
+        if(BatterySetup.ManualLaunch) rows.Add(new(Check.ManualLaunch,Resource.String.health_warning,Resource.String.manual_launch_steps,true));
+        Add(Check.Storage,FolderAccess.Allowed,Resource.String.health_storage_ok,Resource.String.health_storage_off);
+        rows.Add(new(Check.Account,account==Resource.String.health_account_ok?Resource.String.health_ok:account==Resource.String.health_account_unknown?Resource.String.health_warning:Resource.String.health_problem,
+            account,account!=Resource.String.health_account_ok));
         var network=NetworkPolicy.Evaluate(ui);
         var held=network==NetworkPolicy.Decision.WaitingForWifi;
-        rows.Add(new(held?Resource.String.health_warning:Resource.String.health_ok,held?Resource.String.health_wifi_wait:Resource.String.health_wifi_ok,held?Resource.String.network_heading:0));
-        if(ui.Snapshot.Items==null) rows.Add(new(ui.Snapshot.Failed?Resource.String.health_problem:Resource.String.health_warning,Resource.String.health_pairs_unknown));
+        rows.Add(new(Check.Network,held?Resource.String.health_warning:Resource.String.health_ok,held?Resource.String.health_wifi_wait:Resource.String.health_wifi_ok,held));
+        if(ui.Snapshot.Items==null) rows.Add(new(Check.Pairs,ui.Snapshot.Failed?Resource.String.health_problem:Resource.String.health_warning,Resource.String.health_pairs_unknown));
         else { int index=0; var allowed=network==NetworkPolicy.Decision.Allowed; foreach(var pair in ui.Pairs) AddPair(rows,pair,++index,allowed); }
         return rows;
     }
@@ -57,7 +58,7 @@ internal static class HealthChecks
             state=pair.ObservationAttached==false?Resource.String.health_watcher_missing:Resource.String.health_watcher_unknown;
         bool repair=state==Resource.String.health_stopped || state==Resource.String.health_watcher_missing;
         var level=repair?Resource.String.health_problem:state==Resource.String.health_network_hold || state==Resource.String.health_watcher_unknown?Resource.String.health_warning:Resource.String.health_ok;
-        rows.Add(new(level,state,repair?Resource.String.health_repair:0,index,pair.LastSuccessfulFullEnd,pair.Definition.Id));
+        rows.Add(new(Check.Pairs,level,state,repair,index,pair.LastSuccessfulFullEnd,pair.Definition.Id));
     }
 
     internal static string Report(Context context,IEnumerable<Row> checks) => string.Join(Environment.NewLine,

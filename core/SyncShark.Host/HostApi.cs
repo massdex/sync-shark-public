@@ -152,9 +152,9 @@ public sealed partial class HostApi
         } finally { host.Gate.Release(); }
     }
     private Task<ApiResult> EmptyPrivateBin(EmptyBin request,CancellationToken ct) => Mutate(async () => {
-        if (request.Preview) return new(host.LocalFiles.CanEmptyBin ? ApiResult.Ok : ApiResult.Unsupported);
-        try { await host.LocalFiles.EmptyBinAsync(ct); }
-        catch (NotSupportedException) { return new(ApiResult.Unsupported); }
+        if (host.LocalFiles.EmptyBin is not {} empty) return new(ApiResult.Unsupported);
+        if (request.Preview) return new(ApiResult.Ok);
+        try { await empty(ct); }
         // The port may have removed entries before it observed cancellation or a file error.
         catch (Exception e) when (e is OperationCanceledException || LocalErrors.IsFileFailure(e)) { return new(ApiResult.Unknown); }
         return new(ApiResult.Ok);

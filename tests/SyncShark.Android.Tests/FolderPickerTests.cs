@@ -6,6 +6,7 @@ using System.Text.Json;
 using Android.Views.Inspectors;
 using Android.Widget;
 using SyncShark.Android.Storage;
+using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Tests;
 
@@ -38,9 +39,9 @@ internal static class FolderPickerTests
         catch(IOException e) when(e.Message==activity.GetString(Resource.String.picker_conflict)) { }
         try { FolderAccess.Create(disk.Root,"../outside"); throw new InvalidDataException("Path accepted as child"); }
         catch(ArgumentException) { }
-        var primary=global::Android.OS.Environment.ExternalStorageDirectory!.CanonicalPath;
-        var tree=global::Android.Provider.DocumentsContract.BuildTreeDocumentUri(FolderAccess.TreeAuthority,FolderAccess.PrimaryVolume+Path.GetRelativePath(primary,target));
-        Check.Require(FolderAccess.FromTree(tree)==target,"Primary selection did not map to its directory");
+        var primary=FolderAccess.SharedRoot;
+        var tree=global::Android.Provider.DocumentsContract.BuildTreeDocumentUri(FolderAccess.TreeAuthority,FolderAccess.PrimaryVolume+Path.GetRelativePath(primary,new Java.IO.File(target).CanonicalPath));
+        Check.Require(FolderAccess.FromTree(tree)==new Java.IO.File(target).CanonicalPath,"Primary selection did not map to its directory");
         var other=global::Android.Provider.DocumentsContract.BuildTreeDocumentUri(FolderAccess.TreeAuthority,"removable:child");
         try { FolderAccess.FromTree(other); throw new InvalidDataException("Removable tree accepted"); }
         catch(UnauthorizedAccessException) { }
@@ -48,7 +49,20 @@ internal static class FolderPickerTests
         catch(UnauthorizedAccessException) { }
     }
 
-    internal static void Account(Instrumentation runner,Main main)
+    internal static async Task RefusedSystemTree(Instrumentation runner,PairActivity editor)
+    {
+        runner.RunOnMainSync(()=>FolderSettingsTests.Expand(editor,Resource.String.expand_phone));
+        using var data=new Intent();
+        data.SetData(global::Android.Provider.DocumentsContract.BuildTreeDocumentUri(FolderAccess.TreeAuthority,"removable:child"));
+        using var filter=new IntentFilter(Intent.ActionOpenDocumentTree);
+        var monitor=runner.AddMonitor(filter,new Instrumentation.ActivityResult(Result.Ok,data),true)!;
+        try {
+            runner.RunOnMainSync(()=>ScreensTests.ClickDialog(Resource.Id.folder_system));
+            await ShellNavigationTests.Rendered(runner,editor,()=>Find<TextView>(Resource.Id.folder_message).Text==editor.GetString(Resource.String.picker_primary),"Phone dialog explains the refused System tree");
+        } finally { runner.RemoveMonitor(monitor); runner.RunOnMainSync(()=>ScreensTests.ClickDialog(Resource.Id.folder_cancel)); }
+    }
+
+    internal static async Task Account(Instrumentation runner,Main main)
     {
         const string account="picker-account", start="parent/current", name="created";
         var reads=new List<string>(); var writes=new List<CreateFolder>();
@@ -74,8 +88,8 @@ internal static class FolderPickerTests
         }
         void Create() { Tap(Resource.Id.folder_new); runner.RunOnMainSync(()=>Find<EditText>(Resource.Id.picker_child_name).Text=name); Tap(global::Android.Resource.Id.Button1); }
         try {
-            Open(); Navigation(runner,main,reads,start,Tap);
-            PartialSearch(runner,main,start,name);
+            Open(); await ShellNavigationTests.Rendered(runner,main,()=>Find<View>(Resource.Id.folder_new).Enabled); Navigation(runner,main,reads,start);
+            await PartialSearch(runner,main,start,name);
             Open(); runner.RunOnMainSync(picker.Back);
             Check.Require(exits==1 && result==false,"Back committed or failed to return");
             Open(); Tap(Resource.Id.folder_cancel); Check.Require(exits==2 && result==false,"Cancel committed or failed to return");
@@ -91,24 +105,25 @@ internal static class FolderPickerTests
                 reply=status; hold=new(); var count=reads.Count; var sent=writes.Count; Create();
                 Check.Require(reads.Count==count+1 && reads.Last()==start && writes.Count==sent+1,"Uncertain create was retried or not reconciled in the original parent");
                 runner.RunOnMainSync(()=>Check.Require(!Find<View>(Resource.Id.folder_new).Enabled,"Create enabled before refresh"));
-                runner.RunOnMainSync(()=>hold.SetResult(new ApiResult(ApiResult.Ok,new FolderCursor(null)))); runner.WaitForIdleSync(); hold=null;
+                runner.RunOnMainSync(()=>hold.SetResult(new ApiResult(ApiResult.Ok,new FolderCursor(null)))); await ShellNavigationTests.Rendered(runner,main,()=>Find<View>(Resource.Id.folder_new).Enabled); hold=null;
                 runner.RunOnMainSync(()=>Check.Require(Find<View>(Resource.Id.folder_new).Enabled && writes.Count==sent+1,"Refresh did not allow explicit retry, or submitted another create"));
             }
         } finally { runner.RunOnMainSync(()=>{ picker.Detach(); main.Navigation.SelectedItemId=Resource.Id.tab_settings; main.Navigation.SelectedItemId=Resource.Id.tab_pairs; }); }
     }
 
-    private static void PartialSearch(Instrumentation runner,Main main,string start,string name) => runner.RunOnMainSync(()=>{
+    private static async Task PartialSearch(Instrumentation runner,Main main,string start,string name) {
         async Task<ApiResult> Search(string method,object args,CancellationToken token,Func<JsonElement,Task> page) {
             Check.Require(args is ItemSearch,nameof(ItemSearch));
             await page(JsonSerializer.SerializeToElement(new[]{new FolderChild(name,true,Folder:start),new FolderChild(name,true,Folder:name)},JsonSerializerOptions.Web));
             return new ApiResult(ApiResult.Partial);
         }
         var picker=PairBrowser.AccountRoot(main,name,name,Search);
-        picker.Children=_=>throw new IOException(nameof(FolderChildren));
-        picker.Show(start,name,_=>{},()=>false);
-        Check.Require(Find<LinearLayout>(Resource.Id.folder_children).ChildCount==2 && Find<TextView>(Resource.Id.folder_message).Text==main.GetString(Resource.String.editor_partial),nameof(ApiResult.Partial));
-        picker.Detach();
-    });
+        runner.RunOnMainSync(()=>picker.Show(start,name,_=>{},()=>false));
+        try {
+            await ShellNavigationTests.Rendered(runner,main,()=>Find<TextView>(Resource.Id.folder_message).Text==main.GetString(Resource.String.editor_partial));
+            runner.RunOnMainSync(()=>Check.Require(Find<LinearLayout>(Resource.Id.folder_children).ChildCount==2,nameof(ItemSearch)));
+        } finally { runner.RunOnMainSync(picker.Detach); }
+    }
 
     private static T Find<T>(int id) where T:View => WindowInspector.GlobalWindowViews.Select(v=>v.FindViewById<T>(id)).Last(v=>v?.IsShown==true)!;
 
@@ -120,7 +135,7 @@ internal static class FolderPickerTests
         Check.Require(input.Text==name && field?.Error==main.GetString(Resource.String.picker_conflict),"Conflict lost the name or its explanation");
     });
 
-    private static void Navigation(Instrumentation runner,Main main,List<string> reads,string start,Action<int> tap)
+    private static void Navigation(Instrumentation runner,Main main,List<string> reads,string start)
     {
         Check.Require(reads.SequenceEqual(new[]{start}),"Browser did not open at the current path");
         runner.RunOnMainSync(()=>{
@@ -135,5 +150,109 @@ internal static class FolderPickerTests
             main.FindViewById(Resource.Id.folder_search)!.PerformClick();
             Check.Require(search.IsShown,nameof(Resource.Id.folder_search));
         });
+    }
+
+    internal static async Task SavedPhone(Instrumentation runner,Main main,TestHost fixture,PairDef saved,CancellationToken ct)
+    {
+        const string both="ruled-both",only="ruled-phone",leaf="chosen-child";
+        var target=Directory.CreateDirectory(Path.Combine(saved.LocalRoot,both)).FullName;
+        Directory.CreateDirectory(Path.Combine(target,leaf));Directory.CreateDirectory(Path.Combine(saved.LocalRoot,only));
+        var cloud=fixture.Accounts[saved.ConnectionId];cloud.User.CreateFolder(PathNames.RootedDropboxPath(saved.RemoteRoot,both));
+        await fixture.Store.Observed.ApplyLocalAsync(saved.Id,[new(both,fixture.Disk.Files.Read(saved,both))],null,ct);
+        await fixture.Store.Pairs.SetRulesAsync(saved.Id,saved.Rules with {FirstSynced=true,Exclusions=[new(both,Kept.Remote),new(only,Kept.Both)]},ct);
+        PairActivity? activity=null;
+        try {
+            activity=await ShellNavigationTests.Opened<PairActivity>(runner,()=>PairActivity.Open(main,saved.Id));
+            await ShellNavigationTests.Rendered(runner,activity,()=>activity.FindViewById(Resource.Id.editor_fields)?.IsShown==true && activity.Pairs.Any(p=>p.Definition.Rules.Exclusions.Any(e=>e.Path==both)));
+            await CheckSavedListing(runner,activity,main,saved,cloud,both,only);
+            activity=await ShellNavigationTests.Opened<PairActivity>(runner,activity.Recreate);
+            await ShellNavigationTests.Rendered(runner,activity,()=>Row(both)!=null);
+            runner.RunOnMainSync(()=>Check.Require(Row(only)==null && ((CompoundButton)ListRow.Trailing(Row(both)!).GetChildAt(0)!).Checked,"Recreation lost staged Phone tick"));
+            runner.SendKeyDownUpSync(Keycode.Back);
+            await ShellNavigationTests.Rendered(runner,activity,()=>WindowInspector.GlobalWindowViews.Any(v=>v.FindViewById<TextView>(global::Android.Resource.Id.Message)?.Text==activity.GetString(Resource.String.picker_discard)));
+            runner.RunOnMainSync(()=>ScreensTests.ClickDialog(global::Android.Resource.Id.Button1));
+            await ShellNavigationTests.Rendered(runner,activity,()=>Row(both)==null && activity.FindViewById(Resource.Id.editor_fields)?.IsShown==true);
+            runner.RunOnMainSync(()=>FolderSettingsTests.Expand(activity,Resource.String.expand_phone));
+            await ShellNavigationTests.Rendered(runner,activity,()=>Row(both)!=null);
+            runner.RunOnMainSync(()=>Check.Require(!((CompoundButton)ListRow.Trailing(Row(both)!).GetChildAt(0)!).Checked,"Discard did not restore the opening rule"));
+            runner.RunOnMainSync(()=>Check.Require(((CompoundButton)ListRow.Trailing(Row(both)!).GetChildAt(0)!).PerformClick(),"Cannot stage the Phone tick"));
+            var stagedText="";
+            runner.RunOnMainSync(()=>{
+                var row=Row(both)!;
+                Check.Require(((CompoundButton)ListRow.Trailing(row).GetChildAt(0)!).Checked,"Draft did not stage the Phone tick");
+                stagedText=row.FindViewById<TextView>(Resource.Id.row_detail)!.Text!;
+            });
+            var path=Path.GetRelativePath(FolderAccess.SharedRoot,new Java.IO.File(target).CanonicalPath);
+            var picker=await OpenSystemPicker(runner);
+            try {
+                var original=activity;
+                activity=await ShellNavigationTests.Opened<PairActivity>(runner,original.Recreate);
+                Check.Require(original.IsDestroyed && !ReferenceEquals(original,activity),"Expected a replacement editor");
+                ReturnFolder(runner,picker,path);
+                await ShellNavigationTests.Rendered(runner,activity,()=>Row(leaf)!=null);
+            } finally { runner.RunOnMainSync(()=>{if(!picker.IsFinishing)picker.Finish();}); }
+            runner.RunOnMainSync(()=>{
+                var crumbs=Find<LinearLayout>(Resource.Id.folder_crumbs);
+                Check.Require(Enumerable.Range(1,crumbs.ChildCount-1).Select(i=>((Button)crumbs.GetChildAt(i)!).Text).SequenceEqual(path.Split('/')),"System result opened the wrong logical path");
+                Check.Require(((Button)crumbs.GetChildAt(crumbs.ChildCount-2)!).PerformClick(),"Cannot return to the pair root");
+            });
+            await ShellNavigationTests.Rendered(runner,activity,()=>Row(both)!=null);
+            runner.RunOnMainSync(()=>{
+                var row=Row(both)!;
+                Check.Require(((CompoundButton)ListRow.Trailing(row).GetChildAt(0)!).Checked && row.FindViewById<TextView>(Resource.Id.row_detail)!.Text==stagedText &&
+                    !((CompoundButton)ListRow.Trailing(Row(only)!).GetChildAt(0)!).Checked,"System result changed the staged draft");
+                ScreensTests.ClickDialog(Resource.Id.folder_cancel);
+            });
+            await fixture.Store.Pairs.SetPairErrorAsync(saved.Id,nameof(TextKey.FailRootChanged),ct);
+            activity=await ShellNavigationTests.Opened<PairActivity>(runner,activity.Recreate);
+            await ShellNavigationTests.Rendered(runner,activity,()=>activity.FindViewById(Resource.Id.editor_fields)?.IsShown==true);
+            runner.RunOnMainSync(()=>FolderSettingsTests.FirstSync(activity,true));
+        } finally {
+            if(activity!=null)runner.RunOnMainSync(activity.Finish);
+            await fixture.Store.Pairs.SetPairErrorAsync(saved.Id,saved.LastError,ct);
+            await fixture.Store.Pairs.SetRulesAsync(saved.Id,saved.Rules,ct);
+            cloud.User.Delete(PathNames.RootedDropboxPath(saved.RemoteRoot,both));
+            Directory.Delete(target,true);Directory.Delete(Path.Combine(saved.LocalRoot,only));
+            await fixture.Store.Observed.ApplyLocalAsync(saved.Id,[new(both,null)],null,ct);
+        }
+    }
+
+    private static async Task CheckSavedListing(Instrumentation runner,PairActivity activity,Main main,PairDef saved,FakeDropbox cloud,string both,string only) {
+        cloud.Faults.Add(new(nameof(IRemoteReader.ChildrenAsync),0,2,FaultKind.ListingFailed));
+        runner.RunOnMainSync(()=>{FolderSettingsTests.FirstSync(activity,false);FolderSettingsTests.Expand(activity,Resource.String.expand_phone);});
+        await ShellNavigationTests.Rendered(runner,activity,()=>Row(only)!=null);
+        runner.RunOnMainSync(()=>{
+            var row=Row(both)!;var detail=row.FindViewById<TextView>(Resource.Id.row_detail)!;
+            var tick=(CompoundButton)ListRow.Trailing(row).GetChildAt(0)!;
+            Check.Require(!tick.Checked && detail.Text==FolderChangeText.StateName(FolderStateChange.NotSynced,DeviceWords.Device) && detail.GetCompoundDrawablesRelative()[0]!=null &&
+                Row(only)!.FindViewById<TextView>(Resource.Id.row_detail)!.GetCompoundDrawablesRelative()[0]==null,"Wrong reappeared state or broken-folder marker");
+            var panel=row.RootView!;
+            panel.FindViewById(Resource.Id.folder_search)!.PerformClick();
+            panel.FindViewById<EditText>(Resource.Id.folder_query)!.Text=both;
+            Check.Require(Row(only)==null && ((CompoundButton)ListRow.Trailing(Row(both)!).GetChildAt(0)!).PerformClick(),"Filtered tick did not reach the saved folder");
+        });
+        // Exactly one opposite parent enumeration: the next host call must hit occurrence two.
+        var next=await main.Host.Request(ScreenHost.Method(nameof(FolderChildren)),new FolderChildren(saved.Id,SetExclusion.Remote,"",SingleSide:true));
+        Check.Require(next.Status==ApiResult.Partial,"Saved Phone listing skipped or repeated the opposite parent");
+    }
+
+    private static View? Row(string title) {
+        var list=WindowInspector.GlobalWindowViews.Select(v=>v.FindViewById<LinearLayout>(Resource.Id.folder_children)).LastOrDefault(v=>v?.IsShown==true);
+        return list==null?null:Enumerable.Range(0,list.ChildCount).Select(i=>list.GetChildAt(i)!).SingleOrDefault(v=>v.FindViewById<TextView>(Resource.Id.row_title)?.Text==title);
+    }
+
+    private static async Task<SystemPickerStandIn> OpenSystemPicker(Instrumentation runner) {
+        using var redirect=new SystemPickerStandIn.Redirect();
+        runner.AddMonitor(redirect);
+        try {
+            return await ShellNavigationTests.Opened<SystemPickerStandIn>(runner,()=>Check.Require(
+                Find<View>(Resource.Id.folder_system).PerformClick(),nameof(Intent.ActionOpenDocumentTree)));
+        } finally { runner.RemoveMonitor(redirect); }
+    }
+
+    private static void ReturnFolder(Instrumentation runner,SystemPickerStandIn picker,string path) {
+        var uri=global::Android.Provider.DocumentsContract.BuildTreeDocumentUri(FolderAccess.TreeAuthority,FolderAccess.PrimaryVolume+path);
+        using var data=new Intent();data.SetData(uri);
+        runner.RunOnMainSync(()=>{ picker.SetResult(Result.Ok,data);picker.Finish(); });
     }
 }

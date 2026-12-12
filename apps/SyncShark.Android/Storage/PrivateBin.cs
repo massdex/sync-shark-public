@@ -37,8 +37,9 @@ public sealed class PrivateBin(string dataRoot, int retentionDays)
         if (facts.IsFolder)
         {
             Directory.CreateDirectory(copy);
-            foreach (var child in Directory.EnumerateFileSystemEntries(full))
+            foreach (var child in Directory.GetFileSystemEntries(full))
             {
+                // Child reads validate ancestor types, not their inodes. Stop if a replacement folder now owns this name.
                 files.Check(pair, path, facts);
                 var name = Path.GetFileName(child);
                 var relative = PathNames.Child(path, name);
@@ -105,7 +106,7 @@ public sealed class PrivateBin(string dataRoot, int retentionDays)
         try
         {
             if (!Directory.Exists(root)) return;
-            foreach (var entry in Directory.EnumerateDirectories(root))
+            foreach (var entry in Directory.GetDirectories(root))
             {
                 ct.ThrowIfCancellationRequested();
                 if (cutoff == null || Directory.GetLastWriteTimeUtc(entry) < cutoff) Directory.Delete(entry, recursive: true);

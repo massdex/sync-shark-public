@@ -30,7 +30,7 @@ internal sealed partial class Pair
         var tick=rule?folders.Tick(rel,side,child.Appeared):selection.Tick(side,path);
         var opposite=Endpoint(draft,other);
         var state=rule?Displayed(folders,rel,child.Appeared):selection.Outcome(within,draft);
-        var detail=tick==null || state==null && within!=null && opposite.Length!=0 ? ui.GetString(Resource.String.editor_mixed_folders) : state==null?null:FolderChangeText.StateName(state,Device);
+        var detail=tick==null || state==null && within!=null && opposite.Length!=0 ? ui.GetString(Resource.String.editor_mixed_folders) : state==null?null:FolderChangeText.StateName(state,DeviceWords.Device);
         bool both=child.NotSynced==true || within is {Length:>0} && opposite.Length!=0 && listings.ContainsFolder(other,FolderSelection.Child(other,opposite,PathNames.Parent(within)),PathNames.Name(within));
         bool broken=child.IsFolder && within is {Length:>0} && (rule?folders.Broken(rel,both):selection.Broken(within,draft,both));
         var listed=listedPair; var snapshot=listings;

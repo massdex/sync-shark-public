@@ -24,21 +24,24 @@ public sealed class PairActivity : ScreenActivity
     }
 
     private const int SystemFolderRequest = 1; // Only activity-result request owned by this editor.
-    private Action<global::Android.Net.Uri> systemResult;
-    internal bool OpenSystemPicker(Action<global::Android.Net.Uri> result)
+    internal bool OpenSystemPicker()
     {
         using var intent = new Intent(Intent.ActionOpenDocumentTree);
-        systemResult = result;
         try { StartActivityForResult(intent,SystemFolderRequest); return true; }
-        catch (ActivityNotFoundException) { ForgetSystemPicker(); return false; }
+        catch (ActivityNotFoundException) { return false; }
     }
-    internal void ForgetSystemPicker() => systemResult = null;
     protected override void OnActivityResult(int requestCode, Result resultCode, Intent data)
     {
         base.OnActivityResult(requestCode,resultCode,data);
-        if (requestCode != SystemFolderRequest) return;
-        var complete = systemResult; systemResult = null;
-        if (resultCode == Result.Ok) complete?.Invoke(data?.Data);
+        if (requestCode != SystemFolderRequest || resultCode != Result.Ok) return;
+        try {
+            var path=Storage.FolderAccess.FromTree(data?.Data);
+            if(pending?.GetString("phonePath")!=null) { pending.PutString("phonePath",path); pending.Remove("phoneQuery"); }
+            else editor?.BrowseSystemFolder(path);
+        } catch(Exception e) when(PhoneFolderPicker.StorageError(e)) {
+            if(pending?.GetString("phonePath")!=null) pending.PutString("phoneRefusal",e.Message);
+            else editor?.ShowPhoneRefusal(e.Message);
+        }
     }
 
     protected override void OnCreate(Bundle state)

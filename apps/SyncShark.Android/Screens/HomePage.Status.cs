@@ -21,10 +21,10 @@ internal sealed partial class HomePage
         status=ui.Label(string.Empty,line);
         status.LayoutParameters=new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WrapContent,1);
         line.AddView(mark,new LinearLayout.LayoutParams(size,size));
-        var column=Column(body);facts=new(column,x=>x.Key,_=>ui.LayoutInflater.Inflate(Resource.Layout.home_fact,column,false),(v,x)=>{
+        var column=Column(body);facts=new(column,x=>(x.Kind,x.Key),_=>ui.LayoutInflater.Inflate(Resource.Layout.home_fact,column,false),(v,x)=>{
             v.FindViewById<TextView>(Resource.Id.home_fact_label).Text=x.Key;
             var value=v.FindViewById<TextView>(Resource.Id.home_fact_value);
-            if(x.Key==ui.GetString(Resource.String.editor_phone_folder)) PathLabel.Show(value,x.Value); else value.Text=x.Value;
+            if(x.Kind==HomeFactKind.Path) PathLabel.Show(value,x.Value); else value.Text=x.Value;
         });
         actions=new LinearLayout(ui);body.AddView(actions);
         PairAction(Resource.Drawable.ic_sync,Resource.String.sync_now,true);pause=PairAction(Resource.Drawable.ic_pause,Resource.String.home_pause,false);
@@ -41,21 +41,25 @@ internal sealed partial class HomePage
         var visual=(card?.Mark??state,ui.Appearance.Badges);
         if(paintedMark!=visual){mark.SetImageDrawable(ActivityIcon.Draw(ui,visual.Item1,visual.Item2));paintedMark=visual;}
         status.Text=card?.Headline??PairStateMapper.StateText(state,pair);
-        var scope=pair?.Definition.Name??T(ClientKey.TrayAllPairs);Name(picker,scope);
-        Name(periodPicker,T(Periods.First(p=>p.Value==period).Label));
+        var scope=pair?.Definition.Name??T(ClientKey.TrayAllPairs);NamePicker(picker,ClientKey.SelectedPairLabel,scope);
+        NamePeriod();
         actions.Visibility=pair==null?ViewStates.Gone:ViewStates.Visible;
-        var rows=new List<(string,string)>{(T(ClientKey.SelectedPairLabel),scope)};
-        if(pair==null){rows.AddRange(shown.GroupBy(p=>PairStateMapper.StateText(PairStateMapper.Map([p]),p)).Select(g=>(g.Key,g.Count().ToString())));
-            if(shown.Count==0)rows.Add((ui.GetString(Resource.String.empty_pairs),string.Empty));}
+        var rows=new List<HomeFact>{new(HomeFactKind.Text,T(ClientKey.SelectedPairLabel),scope)};
+        if(pair==null){rows.AddRange(shown.GroupBy(p=>PairStateMapper.StateText(PairStateMapper.Map([p]),p)).Select(g=>new HomeFact(HomeFactKind.Text,g.Key,g.Count().ToString())));
+            if(shown.Count==0)rows.Add(new HomeFact(HomeFactKind.Text,ui.GetString(Resource.String.empty_pairs),string.Empty));}
         else { AddPairFacts(rows,pair,card);pause.SetIconResource(pair.Definition.Rules.Paused?Resource.Drawable.ic_resume:Resource.Drawable.ic_pause);
             Name(pause,ui.GetString(pair.Definition.Rules.Paused?Resource.String.resume:Resource.String.home_pause)); }
         facts.Update(rows);
     }
-    private void AddPairFacts(List<(string,string)> rows,PairInfo pair,HomeActivityCard card)
+    private void AddPairFacts(List<HomeFact> rows,PairInfo pair,HomeActivityCard card)
     {
-        foreach(var text in new[]{card?.Read,card?.Write,card?.Note,card?.Batch,card?.Bytes}.Where(t=>!string.IsNullOrEmpty(t)).Distinct())rows.Add((text,string.Empty));
-        rows.Add((ui.GetString(Resource.String.editor_phone_folder),pair.Definition.LocalRoot));
-        rows.Add((ui.GetString(Resource.String.editor_dropbox_folder),pair.Definition.RemoteRoot));
-        rows.Add((ui.GetString(Resource.String.home_last_sync),pair.LastSuccessfulFullEnd?.ToLocalTime().ToString("g")??ui.GetString(Resource.String.health_no_sync)));
+        foreach(var text in new[]{card?.Read,card?.Write,card?.Note,card?.Batch,card?.Bytes}.Where(t=>!string.IsNullOrEmpty(t)).Distinct())rows.Add(new HomeFact(HomeFactKind.Text,text,string.Empty));
+        rows.Add(new HomeFact(HomeFactKind.Path,ui.GetString(Resource.String.editor_phone_folder),pair.Definition.LocalRoot));
+        rows.Add(new HomeFact(HomeFactKind.Text,ui.GetString(Resource.String.editor_dropbox_folder),pair.Definition.RemoteRoot));
+        rows.Add(new HomeFact(HomeFactKind.Text,ui.GetString(Resource.String.home_last_sync),pair.LastSuccessfulFullEnd?.ToLocalTime().ToString("g")??ui.GetString(Resource.String.health_no_sync)));
     }
+
+    // The kind decides how the fact is drawn; its label is display text and never a decision input.
+    private enum HomeFactKind { Text, Path }
+    private readonly record struct HomeFact(HomeFactKind Kind,string Key,string Value);
 }

@@ -11,11 +11,29 @@ function Invoke-Device([string[]]$Argv) {
     } finally { $p.Dispose() }
 }
 function Sh([string]$cmd) { Invoke-Device @('shell',$cmd) }
+function Get-PhoneCurrentUser { Sh 'am get-current-user' }
+function Test-PhonePathExists([string]$Path) { (Sh "if test -e '$Path'; then echo exists; fi") -eq 'exists' }
+function Assert-PhoneNotLinked([string[]]$Paths) { $null=Sh (($Paths | ForEach-Object { "test ! -L '$_'" }) -join ' && ') }
+function Read-PhoneFile([string]$Path) { Sh "cat '$Path'" }
+function Get-PhoneEntries([string]$Root) { (Sh "cd '$Root' && find . -mindepth 1 -print") -split '\r?\n' | Where-Object { $_ } }
+function Get-PhoneEntry([string]$Path) {
+    $line=Sh "if test -d '$Path'; then echo dir; elif test -f '$Path'; then sha256sum '$Path'; else exit 1; fi"
+    if ($line -ceq 'dir') { return [pscustomobject]@{Kind='dir';Hash=$null} }
+    if ($line -cmatch '^([a-f0-9]{64})  ') { return [pscustomobject]@{Kind='file';Hash=$Matches[1]} }
+    throw 'invalid phone entry'
+}
+function New-PhoneDirectory([string]$Path) { $null=Sh "mkdir '$Path'" }
+function Write-PhoneMarker([string]$Path,[string]$Token) { $null=Sh "set -C; printf '%s' '$Token' > '$Path'" }
+function Push-PhoneFile([string]$Local,[string]$Remote) { $null=Invoke-Device @('push',$Local,$Remote) }
+function Move-PhonePath([string]$From,[string]$To) { $null=Sh "test ! -e '$To' && mv '$From' '$To'" }
+function Remove-PhoneFile([string]$Path) { $null=Sh "rm '$Path'" }
+function Remove-PhoneDirectory([string]$Path) { $null=Sh "rmdir '$Path'" }
+function Wake-Phone { $null=Sh 'input keyevent KEYCODE_WAKEUP'; $null=Sh 'wm dismiss-keyguard' }
 function Get-Top { Sh 'dumpsys activity activities' | Select-String -Pattern '(?m)^.*(?:topResumedActivity|mResumedActivity):?\s*=?.*?\bu\d+ ([^/ ]+)/' -AllMatches | ForEach-Object { $_.Matches } | ForEach-Object { $_.Groups[1].Value } }
 function Open-App {
     $launcher=(Sh "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $pkg")
     $component=($launcher -split '\r?\n')[-1]; if ($component -cnotmatch '^io\.massdex\.syncshark/[A-Za-z0-9_.$]+$') { throw 'launcher unresolved' }
-    $null=Sh "am start -W -n $component"
+    $null=Sh "am start -W -n '$component'"
 }
 function Get-AppTasks {
     $lines=(Sh 'dumpsys activity recents') -split '\r?\n'
@@ -55,7 +73,10 @@ function Set-AppState($s) {
 }
 function Assert-AppState($s) {
     switch ($s) {
-        Foreground { if ($pkg -notin @(Get-Top) -or (Sh 'dumpsys power') -notmatch '(?m)^\s*mStayOn=true\s*$') {throw 'app not foreground'} }
+        Foreground {
+            if ($pkg -notin @(Get-Top)) { throw 'app not foreground' }
+            if ((Sh 'dumpsys power') -notmatch '(?m)^\s*mStayOn=true\s*$') { throw 'phone not staying awake' }
+        }
         Background { $top=@(Get-Top); if (!$top -or $pkg -in $top -or !@(Get-AppTasks).Count) {throw 'background state not observed'} }
         SwipedAway { if (@(Get-AppTasks).Count -or (Sh "dumpsys package $pkg") -notmatch '(?m)User 0:.*\bstopped=false\b') { throw 'task removal not observed' } }
         ScreenOff { if ((Sh 'dumpsys power') -notmatch '(?m)^\s*mWakefulness=(?:Asleep|Dozing)\s*$') {throw 'sleep not observed'} }
@@ -64,14 +85,18 @@ function Assert-AppState($s) {
     }
 }
 
-function Invoke-AwakeArm($arm) {
+# Split from Invoke-AwakeArm so the caller reports a failed preflight read as its own phase.
+function Read-StayAwakeSetting {
     $key='stay_on_while_plugged_in'; $prior=Sh "settings get global $key"
     if ($prior -cnotmatch '^(?:null|[0-9]+)$') { throw 'cannot read stay-awake setting' }
+    [pscustomobject]@{ Key=$key; Prior=$prior }
+}
+function Invoke-AwakeArm($arm,$setting) {
     try {
         $null=Sh 'svc power stayon true'; Invoke-Arm $arm
     } finally {
-        if ($prior -ceq 'null') { $null=Sh "settings delete global $key" }
-        else { $null=Sh "settings put global $key $prior" }
-        if ((Sh "settings get global $key") -cne $prior) { throw 'stay-awake setting not restored' }
+        if ($setting.Prior -ceq 'null') { $null=Sh "settings delete global $($setting.Key)" }
+        else { $null=Sh "settings put global $($setting.Key) $($setting.Prior)" }
+        if ((Sh "settings get global $($setting.Key)") -cne $setting.Prior) { throw 'stay-awake setting not restored' }
     }
 }

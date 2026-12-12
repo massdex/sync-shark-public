@@ -59,7 +59,7 @@ internal static class StartupCursorTests
             (await cloud.ReadOneAsync(pair.RemoteRoot + "/offline", default)).Facts != null, "Startup failed to reconcile offline changes");
     }
     // Stop at an actual Android walk batch; inject permission/volume failures at the public observer boundary.
-    internal sealed class InterruptedWalk(ILocalObserver inner, Func<WalkBatch, CancellationToken, Task> interrupt) : ILocalObserver
+    internal sealed class InterruptedWalk(ILocalObserver inner, Func<WalkBatch, CancellationToken, Task> interrupt, Func<Task>? afterDispose = null) : ILocalObserver
     {
         public bool WalksEveryStart => inner.WalksEveryStart;
         public JournalPosition Head() => inner.Head();
@@ -78,6 +78,6 @@ internal static class StartupCursorTests
                 await interrupt(batch, ct);
             }
         }
-        public ValueTask DisposeAsync() => inner.DisposeAsync();
+        public async ValueTask DisposeAsync() { await inner.DisposeAsync(); if (afterDispose != null) await afterDispose(); }
     }
 }

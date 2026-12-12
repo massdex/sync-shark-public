@@ -6,9 +6,7 @@ namespace SyncShark.Core.Tests.TestDoubles;
 internal sealed class PortableNames(ILocalFiles files) : ILocalFiles
 {
     public PortableNames() : this(new LocalWrites()) { }
-    internal Func<CancellationToken,Task>? EmptyBin { get; init; }
-    public bool CanEmptyBin => EmptyBin != null;
-    public Task EmptyBinAsync(CancellationToken ct) => EmptyBin?.Invoke(ct) ?? throw new NotSupportedException();
+    public Func<CancellationToken,Task>? EmptyBin { get; init; }
     public string LocalPath(string path) => PathNames.NormalizeInventoryPath(path);
     public void CheckName(string path) => files.CheckName(path);
     public LocalFacts? Read(PairDef pair, string path) => files.Read(pair, path);

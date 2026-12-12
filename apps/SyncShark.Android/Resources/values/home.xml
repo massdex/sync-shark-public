@@ -11,7 +11,6 @@
   <string name="home_pause">Pause for&#8230;</string>
   <string name="waiting_for_wifi">Waiting for Wi-Fi</string>
   <string name="pair_edit_action">Edit</string>
-  <string name="pair_overview">Pair overview</string>
   <string name="home_last_sync">Last sync</string>
   <integer name="home_preview_height_divisor">3</integer>
   <integer name="home_preview_min_rows">1</integer>

@@ -41,7 +41,7 @@ internal sealed class Settings(Main ui)
         var accounts = new LinearLayout(ui) { Orientation=Orientation.Vertical }; page.AddView(accounts);
         ActionRow(Resource.String.connect_dropbox_account,()=>ui.Run(()=>Change(Connect(ui))));
         Section(ui.GetString(Resource.String.network_heading));
-        ui.Page.AddView(MobileSwitch(ui));
+        ui.Page.AddView(MobileSwitch(ui, ui.Message));
         Section(ClientText.Get(ClientKey.AppearanceRow));
         Choice(ClientText.Get(ClientKey.ThemeChoice), ui.Appearance.Theme, ui.Appearance.Label, v=>{ui.Appearance.Select(v); ui.Recreate();});
         Choice(ClientText.Get(ClientKey.StatusIconStyle), ui.Appearance.Badges, v=>ClientText.Get(v.ToString()), v=>{ui.Appearance.Select(v); ui.Recreate();});
@@ -50,7 +50,7 @@ internal sealed class Settings(Main ui)
         Section(ui.GetString(Resource.String.diagnostics));
         ActionRow(Resource.String.health_title,()=>HealthActivity.Open(ui));
 #if SYNC_SHARK_DIAGNOSTICS
-        ActionRow(Resource.String.export_diagnostics,()=>ui.Run(()=>Diagnostics.Share(ui)));
+        ActionRow(Resource.String.export_diagnostics,()=>ui.Run(()=>Diagnostics.Share(ui,token),token));
 #endif
         ui.Run(async()=>{
             AccountInfo[] rows=null;
@@ -97,12 +97,19 @@ internal sealed class Settings(Main ui)
         ActionRow(Resource.String.notification_settings, () => BatterySetup.OpenNotifications(ui));
         ActionRow(Resource.String.background_setup, () => BatterySetup.ShowGuidance(ui));
     }
-    internal static MaterialSwitch MobileSwitch(global::Android.Content.Context context)
+    internal static MaterialSwitch MobileSwitch(global::Android.Content.Context context, Action<string> message)
     {
         var mobile = new MaterialSwitch(context) { Text=context.GetString(Resource.String.allow_sync_on_mobile_data) };
         mobile.Checked = NetworkPolicy.AllowsMobileData(context);
         mobile.JumpDrawablesToCurrentState();
-        mobile.CheckedChange += (_,e) => NetworkPolicy.SetMobileData(context,e.IsChecked);
+        mobile.CheckedChange += (_,e) => {
+            try { NetworkPolicy.SetMobileData(context,e.IsChecked); }
+            catch (Exception error) when (SyncShark.Core.Contracts.LocalErrors.IsManagedIoFailure(error)) {
+                // CompoundButton suppresses recursive CheckedChange during this callback.
+                mobile.Checked = NetworkPolicy.AllowsMobileData(context);
+                message(context.GetString(Resource.String.storage_operation_failed));
+            }
+        };
         return mobile;
     }
     private void ActionRow(int label,Action action)

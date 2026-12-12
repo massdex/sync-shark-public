@@ -185,6 +185,13 @@ internal static class HostContractChecks
 
     public static async Task Run()
     {
+        await using (var failing = new Fixture(local: new PortableNames { EmptyBin = _ => throw new NotSupportedException() })) {
+            await failing.Start();
+            var api = new HostApi(failing.Host,failing.Commands);
+            Check.Require((await api.Call("bin.empty",new EmptyBin(true))).Status == ApiResult.Ok &&
+                (await api.Call("bin.empty",new EmptyBin(false))).Status == ApiResult.Failed,
+                "A failing supported bin action is not an absent capability");
+        }
         await InterruptedBin(withStore:false);
         await InterruptedBin(withStore:true);
         await using (var fresh = new Fixture()) {

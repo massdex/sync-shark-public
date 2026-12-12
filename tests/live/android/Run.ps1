@@ -18,9 +18,9 @@ function Invoke-Arm($arm) {
     $name='run-'+[guid]::NewGuid().ToString('N'); $pr="$PhoneRoot/$name"; $dr=Join-Path $DropboxRoot $name
     $swipe=@{Method=$null}; $old=[hashtable]::new([StringComparer]::Ordinal); $reason=$null; $steps=@(Get-Steps)
     try {
-        Initialize-Roots; $null=Sh 'input keyevent KEYCODE_WAKEUP'; $null=Sh 'wm dismiss-keyguard'; Open-App
+        Initialize-Roots; Wake-Phone; Open-App
         # Establish this arm once through the real pair; two locally created roots cannot prove pairing.
-        $null=Sh "mkdir '$pr'"; $wait=[Diagnostics.Stopwatch]::StartNew()
+        New-PhoneDirectory $pr; $wait=[Diagnostics.Stopwatch]::StartNew()
         while (![IO.Directory]::Exists($dr)) { if ($wait.Elapsed.TotalSeconds -ge $TimeoutSec) { throw 'run folder did not replicate' }; Start-Sleep -Milliseconds $PollMs }
         Wait-Trees Phone $old $old; Set-AppState $arm.State
     } catch { $reason='arm setup or state transition failed: '+(Get-SafeReason $_) }
@@ -35,13 +35,32 @@ function Invoke-Arm($arm) {
             Wait-Trees $arm.Side $new $new; $elapsed=$clock.ElapsedMilliseconds
             if ($arm.State -eq 'ForceStopped') { Set-AppState ForceStopped } else { Assert-AppState $arm.State }
             $old=$new; $status='PASS'
-        } catch { $detail=Get-SafeReason $_; $reason='prerequisite step failed' } }
+        } catch { $detail=Get-SafeReason $_; $reason="prerequisite $($step.Case) $($step.Op) $($step.Path) failed" } }
         $rows.Add([pscustomobject]@{Case=$step.Case; Operation=$step.Op; Path=$step.Path; Side=$arm.Side; State=$arm.State; Bytes=$arm.Size; Status=$status; ConvergeMs=$elapsed; HoldMs=$holdMs; Detail=$detail; Run=$name; SwipeMethod=$swipe.Method})
     }
 }
 function Get-SafeReason($record) {
     # Only script-owned constant messages are publishable, never adb output or local exceptions.
     if ($record.Exception -is [Management.Automation.RuntimeException] -and $record.Exception.Message -cmatch '^[a-z][a-z -]{1,80}$') {return $record.Exception.Message}; 'fixture or device operation failed'
+}
+function Add-CleanupRow($arm,$status,$detail) {
+    $rows.Add([pscustomobject]@{Case='-'; Operation='-'; Path='-'; Side=$arm.Side; State=$arm.State; Bytes=$arm.Size; Status=$status; ConvergeMs=$null; HoldMs=$null; Detail=$detail; Run='-'; SwipeMethod='-'})
+}
+function Invoke-Matrix([object[]]$Matrix) {
+    $cleanupFailure=$null
+    foreach ($arm in $Matrix) {
+        if ($arm.State -eq 'Foreground') {
+            if ($cleanupFailure) { Add-CleanupRow $arm 'SKIP' ('foreground arm skipped after earlier failure: '+(Get-SafeReason $cleanupFailure)) }
+            else {
+                $setting=$null
+                try { $setting=Read-StayAwakeSetting }
+                catch { $cleanupFailure=$_; Add-CleanupRow $arm 'FAIL' ('foreground preflight read failed: '+(Get-SafeReason $cleanupFailure)) }
+                if (!$cleanupFailure) { try { Invoke-AwakeArm $arm $setting } catch { $cleanupFailure=$_; Add-CleanupRow $arm 'FAIL' ('foreground cleanup failed: '+(Get-SafeReason $cleanupFailure)) } }
+            }
+        } else { Invoke-Arm $arm }
+        Write-Reports
+    }
+    if ($cleanupFailure) { throw $cleanupFailure }
 }
 function Write-Reports {
     $rows | ConvertTo-Json -AsArray | Set-Content -LiteralPath (Join-Path $OutputFolder 'results.json')

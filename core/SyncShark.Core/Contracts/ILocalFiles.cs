@@ -46,11 +46,8 @@ public interface ILocalFiles
     /// <summary>Removes bin entries older than the retention for the volumes holding these pair roots.</summary>
     Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct);
 
-    /// <summary>Permanently empties the platform's private bin. Platforms without this capability refuse the request.</summary>
-    Task EmptyBinAsync(CancellationToken ct) => throw new NotSupportedException();
-
-    /// <summary>Whether <see cref="EmptyBinAsync"/> can empty a bin on this platform, so a preview never offers an action its confirmation refuses.</summary>
-    bool CanEmptyBin => false;
+    /// <summary>The operation that permanently empties this platform's private bin, or null if it has none.</summary>
+    Func<CancellationToken, Task>? EmptyBin => null;
 
     /// <summary>Whether this pair's download stage may be moved to the bin now because no writer can still be using it.
     /// The default answers no and leaves every stage in place.</summary>

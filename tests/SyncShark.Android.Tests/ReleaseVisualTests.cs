@@ -161,11 +161,11 @@ internal static class ReleaseVisualTests
         }
         private async Task Home()
         {
-            await Capture("home-all", () => Id(Resource.Id.home_pair_picker)?.ContentDescription == ClientText.Get(ClientKey.TrayAllPairs) && Text(Leaf) != null);
+            await Capture("home-all", () => Id(Resource.Id.home_pair_picker)?.TooltipText == ClientText.Get(ClientKey.TrayAllPairs) && Text(Leaf) != null);
             await Tap(() => Id(Resource.Id.home_pair_picker), "pair selector");
             await Capture("pair-selector", () => Text("samples") != null);
             await Tap(() => Text("pair"), "choose pair");
-            await Capture("home-selected", () => Id(Resource.Id.home_pair_picker)?.ContentDescription == "pair" && Text(Leaf) != null);
+            await Capture("home-selected", () => Id(Resource.Id.home_pair_picker)?.TooltipText == "pair" && Text(Leaf) != null);
             await Tap(() => Id(Resource.Id.home_period_picker), "period selector");
             await Capture("period-selector", () => Text(ClientText.Get(ClientKey.ActivityWeek)) != null); Back();
         }
@@ -186,7 +186,7 @@ internal static class ReleaseVisualTests
             } finally { runner.RemoveMonitor(monitor); }
             await Capture("edit-folders", () => Id(Resource.Id.editor_input) != null && Named(main.GetString(Resource.String.expand_dropbox)) != null);
             await Tap(() => Views.OfType<ImageButton>().FirstOrDefault(v => v.TooltipText == ClientText.Get(ClientKey.Account) || v.ContentDescription == "pair"), "account selector");
-            await Capture("account-selector", () => Views.OfType<TextView>().Any(v => v.Text?.StartsWith(ClientText.Get("AddAccount"), StringComparison.Ordinal) == true)); Back();
+            await Capture("account-selector", () => Text(main.GetString(Resource.String.editor_add_account)) != null); Back();
             runner.RunOnMainSync(() => ((EditText)Id(Resource.Id.editor_input)!).Text = "Updated pair");
             await Tap(() => Id(Resource.Id.tab_activity), "leave edited draft");
             await Capture("confirmation", () => Text(ClientText.Get("DiscardRules")) != null);

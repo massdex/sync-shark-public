@@ -81,6 +81,7 @@ public sealed class ConvergenceTests : Instrumentation
         await Run(nameof(SignInTests), () => SignInTests.Run(this));
         await Run(nameof(UpdateTests.Reopen), () => UpdateTests.Reopen(TargetContext!));
         await Run(nameof(ServiceTests.Lifecycle), () => ServiceTests.Lifecycle(this));
+        await Run(nameof(ServiceRestartTests), () => ServiceRestartTests.Run(this));
         foreach (var entry in skipped) global::Android.Util.Log.Info("SyncTests", "SKIP " + entry);
         foreach (var entry in failures) global::Android.Util.Log.Error("SyncTests", entry);
         result.PutString("stream", string.Join("\n", skipped.Select(s => "SKIP " + s).Concat(failures.Select(s => "FAIL " + s)).Prepend(summary)));

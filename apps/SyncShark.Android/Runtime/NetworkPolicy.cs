@@ -53,6 +53,10 @@ public sealed class NetworkPolicy : BroadcastReceiver
     internal static bool HasInternet(Context context) => InternetNetwork(context) != null;
 
     internal enum Decision { Allowed, WaitingForWifi, Offline }
+    internal static System.Threading.Tasks.Task Apply(Context context, SyncShark.Host.Host host, Decision policy, System.Threading.CancellationToken token) =>
+        host.SetRunnersHeldAsync(policy != Decision.Allowed, token,
+            reason: policy == Decision.WaitingForWifi ? context.GetString(Resource.String.waiting_for_wifi) : null);
+
     internal static Decision Evaluate(bool wifi,bool cellular,bool mobileAllowed) => wifi ? Decision.Allowed :
         cellular ? (mobileAllowed ? Decision.Allowed : Decision.WaitingForWifi) : Decision.Offline;
     internal static Decision Evaluate(Context context)

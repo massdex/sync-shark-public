@@ -28,6 +28,9 @@ internal static class ShellNavigationTests
     }
     internal static async Task Run(Instrumentation runner,Main main)
     {
+        Check.Require(ClientText.Get(ClientKey.PcNoun)=="phone" && ClientText.Get(ClientKey.RecycleBin)=="app-private bin", "Incorrect Android device words");
+        Check.Require(Text.All[TextKey.InfoNewestRemoteWon]=="The newer Dropbox version was used. The previous phone version is in the app-private bin.", "Incorrect Android platform template");
+        Check.Require(Text.Get(TextKey.ReadLocalFailed,(TextArg.Path,"{0}"),(TextArg.Message,"{1}"))=="Could not read {0} on this phone. {1}", "Argument braces were reinterpreted");
         runner.RunOnMainSync(() => FoundationTests.Rows(main));
         runner.RunOnMainSync(() => ActivityIconTests.Run(main));
         await FoundationTests.RemovedAnchor(runner,main);
@@ -94,7 +97,7 @@ internal static class ShellNavigationTests
         await StartAt(runner,main,Resource.Id.tab_home);
         View? Uploads()=>main.Page.FindViewById(Resource.Id.home_uploads_row);
         await Rendered(runner,main,()=>Uploads() is {} row && ListRow.Trailing(row).GetChildAt(0) is TextView { Text: "1" } &&
-            main.Page.FindViewById<ImageButton>(Resource.Id.home_pair_picker)?.ContentDescription==ClientText.Get(ClientKey.TrayAllPairs) &&
+            main.Page.FindViewById<ImageButton>(Resource.Id.home_pair_picker)?.ContentDescription==string.Format(main.GetString(Resource.String.pair_action),ClientText.Get(ClientKey.SelectedPairLabel),ClientText.Get(ClientKey.TrayAllPairs)) &&
             main.Page.FindViewById<ImageButton>(Resource.Id.home_period_picker)?.TooltipText==ClientText.Get(ClientKey.Today) &&
             Tree(main.Page).OfType<TextView>().Any(v=>v.Text==EventFile),"all-pairs upload count");
         runner.RunOnMainSync(()=>{
@@ -125,7 +128,8 @@ internal static class ShellNavigationTests
         Choose(Resource.Id.home_pair_picker,1);Choose(Resource.Id.home_period_picker,1);
         runner.RunOnMainSync(()=>{
             Check.Require(main.Page.FindViewById(Resource.Id.home_pair_picker)!.TooltipText==pair.Name &&
-                main.Page.FindViewById(Resource.Id.home_period_picker)!.TooltipText==ClientText.Get(ClientKey.ActivityWeek),"selected Home filters");
+                main.Page.FindViewById(Resource.Id.home_period_picker)!.TooltipText==ClientText.Get(ClientKey.ActivityWeek) &&
+                main.Page.FindViewById(Resource.Id.home_period_picker)!.ContentDescription==string.Format(main.GetString(Resource.String.pair_action),ClientText.Get(ClientKey.ActivityPeriod),ClientText.Get(ClientKey.ActivityWeek)),"selected Home filters");
             main.Page.FindViewById(Resource.Id.home_open_recent)!.PerformClick();
             using var saved=new global::Android.OS.Bundle();runner.CallActivityOnSaveInstanceState(main,saved);
             Check.Require(main.Navigation.SelectedItemId==Resource.Id.tab_activity && saved.GetBundle("history")!.GetString(nameof(HistoryPage.PairId))==pair.Id,"recent history keeps pair scope");
@@ -175,6 +179,7 @@ internal static class ShellNavigationTests
         var editor=await Opened<PairActivity>(runner,()=>main.FindViewById(Resource.Id.add_pair_fab)!.PerformClick());
         try {
             await Rendered(runner,editor,()=>editor.FindViewById(Resource.Id.editor_input)?.IsShown==true);
+            await FolderPickerTests.RefusedSystemTree(runner,editor);
             runner.RunOnMainSync(()=>editor.FindViewById<EditText>(Resource.Id.editor_input)!.Text=nameof(DirtyEditor));
             var tabs=editor.FindViewById<Google.Android.Material.Tabs.TabLayout>(Resource.Id.editor_tabs)!;
             Swipe(runner,editor.FindViewById(Resource.Id.editor_frame)!);
@@ -253,7 +258,7 @@ internal static class ShellNavigationTests
         yield return view;
         if(view is ViewGroup group)for(int i=0;i<group.ChildCount;i++)foreach(var child in Tree(group.GetChildAt(i)!))yield return child;
     }
-    private static async Task<T> Opened<T>(Instrumentation runner,Action open) where T:Activity
+    internal static async Task<T> Opened<T>(Instrumentation runner,Action open) where T:Activity
     {
         var monitor=runner.AddMonitor(Java.Lang.Class.FromType(typeof(T)).Name!,null,false)!;
         try {

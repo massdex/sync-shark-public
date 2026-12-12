@@ -1,14 +1,14 @@
 using Android.App;
 using Android.OS;
+using Android.Views.Inspectors;
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Android.Storage;
 using Android.Views;
 using Android.Views.InputMethods;
 using View=global::Android.Views.View;
-using Android.Views.Inspectors;
 using Android.Widget;
 using SyncShark.Android.Screens;
 using SyncShark.Cli.Shared;
-using SyncShark.Cli.Shared.Api;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Tests;
@@ -25,7 +25,7 @@ internal static class InlineTreeTests
             var header=(ViewGroup)cells.Single(v=>v.ContentDescription==main.GetString(Resource.String.expand_dropbox)).Parent!;
             ShellNavigationTests.Tree(header).OfType<ImageButton>().First().PerformClick();
             var choices=WindowInspector.GlobalWindowViews.SelectMany(ShellNavigationTests.Tree).OfType<ListView>().Last(v=>v.IsShown);
-            Check.Require(choices.Adapter!.GetItem(choices.Count-1)!.ToString()==ClientText.Get("AddAccount")+"...","Account footer missing");
+            Check.Require(choices.Adapter!.GetItem(choices.Count-1)!.ToString()==main.GetString(Resource.String.editor_add_account),"Account footer missing");
             ScreensTests.ClickDialog(global::Android.Resource.Id.Button2);
         });
         runner.WaitForIdleSync();

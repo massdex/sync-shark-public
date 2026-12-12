@@ -19,18 +19,18 @@ internal sealed partial class Pair
     private string oneSide = FirstSyncChoice.DefaultOneSide;
     private void ChoiceFields(LinearLayout form, FirstRunPolicy initial, string single, Action<FirstRunPolicy,string> changed)
     {
-        var a = new EditorChoice(ui,form, ui.GetString(Resource.String.when_files_differ), FirstSyncChoice.Differs.Select(v => FirstSyncChoice.DiffersText(v, Device)).ToArray(), FirstSyncChoice.Differs.ToList().IndexOf(initial));
+        var a = new EditorChoice(ui,form, ui.GetString(Resource.String.when_files_differ), FirstSyncChoice.Differs.Select(v => FirstSyncChoice.DiffersText(v, DeviceWords.Device)).ToArray(), FirstSyncChoice.Differs.ToList().IndexOf(initial));
         var b = new EditorChoice(ui,form, ui.GetString(Resource.String.files_on_one_side), FirstSyncChoice.OneSide.Select(FirstSyncChoice.OneSideText).ToArray(), FirstSyncChoice.OneSide.ToList().IndexOf(single));
         var effect=ui.Label(string.Empty,form);
         void Update() {
             if (a.Index<0 || b.Index<0) return;
             var left=FirstSyncChoice.Differs[a.Index]; var right=FirstSyncChoice.OneSide[b.Index];
-            effect.Text=FirstSyncChoice.Effect(left,right,Device,Bin); changed(left,right);
+            effect.Text=FirstSyncChoice.Effect(left,right,DeviceWords.Device,DeviceWords.Bin); changed(left,right);
         }
         a.Changed += Update; b.Changed += Update; Update();
     }
     private string Effect(FirstRunPolicy winner, string single) =>
-        FirstSyncChoice.Refusal(winner, single) is {} reason ? throw new WarningException(reason) : FirstSyncChoice.Effect(winner, single, Device, Bin);
+        FirstSyncChoice.Refusal(winner, single) is {} reason ? throw new WarningException(reason) : FirstSyncChoice.Effect(winner, single, DeviceWords.Device, DeviceWords.Bin);
     private async Task<int> Confirm(string title, string message, string positive, string alternate = null)
     {
         if (!Alive) return 0;
@@ -51,8 +51,8 @@ internal sealed partial class Pair
     private async Task<bool> RootsSave(bool create)
     {
         var title = create ? ui.GetString(Resource.String.editor_create_question) : ClientText.Get("ConfirmResetRoots");
-        if (PairDraft.MissingFolder(draft,Device) is {} missing) { ShowError(0,missing); return false; }
-        if (create && PairDraft.Invalid(draft,name,FolderAccess.Exists,Device) is {} invalid) { ShowError(0,invalid,invalidName:string.IsNullOrWhiteSpace(name)); return false; }
+        if (PairDraft.MissingFolder(draft,DeviceWords.Device) is {} missing) { ShowError(0,missing); return false; }
+        if (create && PairDraft.Invalid(draft,name,FolderAccess.Exists,DeviceWords.Device) is {} invalid) { ShowError(0,invalid,invalidName:string.IsNullOrWhiteSpace(name)); return false; }
         IgnoreRule[] rules;
         try { rules=PairDraft.Ignores(ignores, ""); }
         catch (InvalidDataException e) { ShowError(1,e.Message,ignore:true); return false; }
@@ -64,7 +64,7 @@ internal sealed partial class Pair
             var snapshot=listings;var summary=RootSummary(create)+Environment.NewLine+ClientText.Get(ClientKey.ScopeNoRemoval);
             if(rows.Length!=0) {
                 var planned=ScreenHost.Value<FolderStates>(await Send(rows,true));
-                summary+="\n\n"+string.Join("\n",FolderChangeBatch.Match(planned.Rows,rows,Device).Select(o=>string.Join("\n",o.Path,FolderChangeText.StateName(o.State,Device),FolderChangeText.Explanation(o.Outcome,Device,Bin),FolderChangeText.Counts(o))));
+                summary+="\n\n"+string.Join("\n",FolderChangeBatch.Match(planned.Rows,rows,DeviceWords.Device).Select(o=>string.Join("\n",o.Path,FolderChangeText.StateName(o.State,DeviceWords.Device),FolderChangeText.Explanation(o.Outcome,DeviceWords.Device,DeviceWords.Bin),FolderChangeText.Counts(o))));
             }
             if(await Confirm(title,summary,create ? ui.GetString(Resource.String.picker_create) : title)!=1) return false;
             if(snapshot!=listings) { var fresh=await selection.Project(List); if(!rows.ToHashSet().SetEquals(fresh)) {rows=fresh;continue;} }
@@ -79,7 +79,7 @@ internal sealed partial class Pair
         return string.Format(ui.GetString(Resource.String.editor_root_summary),ui.GetString(Resource.String.pair_name),name,
             ui.GetString(Resource.String.editor_phone_folder),draft.LocalRoot,ui.GetString(Resource.String.editor_dropbox_folder),remote,
             ClientText.Get(ClientKey.Account),AccountName.Label(accounts,draft.ConnectionId),ui.GetString(Resource.String.editor_first_sync),
-            FirstSyncChoice.DiffersText(differs,Device),FirstSyncChoice.OneSideText(oneSide),Effect(differs,oneSide));
+            FirstSyncChoice.DiffersText(differs,DeviceWords.Device),FirstSyncChoice.OneSideText(oneSide),Effect(differs,oneSide));
     }
     private async Task AcceptExisting(bool keep)
     {

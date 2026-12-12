@@ -22,8 +22,6 @@ internal sealed partial class Pair(ScreenActivity ui)
     private bool busy;
     private readonly PairEditorView form = new(ui);
     private EditText nameField, ignoreField;
-    private string Device => DeviceWords.Device;
-    private string Bin => DeviceWords.Bin;
     private bool Fresh => PairDraft.IsUnsaved(saved);
     private bool Moving => !Fresh && PairDraft.Move(saved, draft) != null;
     private bool NeedsRoots => saved.LastError == nameof(TextKey.FailRootChanged);
@@ -52,7 +50,10 @@ internal sealed partial class Pair(ScreenActivity ui)
         if ((focus == "name" ? nameField : focus == "ignores" ? ignoreField : null) is {} field) { field.RequestFocus(); field.SetSelection(Math.Min(state.GetInt("cursor"), field.Text.Length)); }
         if (state != null) form.RestorePosition(state.GetInt("scroll"));
         if (appeared != null) await EditFolder(appeared, true);
-        else if (state?.GetString("phonePath") is {} phonePath) BrowsePhone(phonePath,state.GetBundle("folderOpening"),state.GetString("phoneQuery"));
+        else if (state?.GetString("phonePath") is {} phonePath) {
+            BrowsePhone(phonePath,state.GetBundle("folderOpening"),state.GetString("phoneQuery"));
+            if (state.GetString("phoneRefusal") is {} message) ShowPhoneRefusal(message);
+        }
         else if (state?.GetString("browserPath") is {} path) Browse(path, state.GetString("browserQuery"), state.GetInt("scroll"),state.GetBundle("folderOpening"));
     }
     internal void Store(Bundle state)
@@ -70,7 +71,7 @@ internal sealed partial class Pair(ScreenActivity ui)
     private void Render()
     {
         browser?.Detach(); browser = null;
-        form.Show(Fresh ? ClientText.Get(ClientKey.AddPair) : ui.GetString(Resource.String.editor_edit_pair), ShowFirstSyncChoices(saved, Moving || NeedsRoots),
+        form.Show(Fresh ? ClientText.Get(ClientKey.AddPair) : ui.GetString(Resource.String.editor_edit_pair), OffersFirstSync,
             RenderSection);
         ui.InvalidateOptionsMenu();
     }
@@ -80,13 +81,14 @@ internal sealed partial class Pair(ScreenActivity ui)
         if (form.Section == 0) RenderFolders();
         else if (form.Section == 1) RenderExclusions();
         else {
-            if (ShowFirstSyncChoices(saved, NeedsRoots || Moving)) FirstSyncFields();
+            if (OffersFirstSync) FirstSyncFields();
             if (!Fresh && !Moving && NeedsRoots) {
                 form.Button(ClientText.Get(ClientKey.ConfirmKeepRoots), () => Start(() => AcceptExisting(true)));
                 form.Button(ClientText.Get(ClientKey.ConfirmResetRoots), () => Start(() => AcceptExisting(false)));
             }
         }
     }
+    private bool OffersFirstSync => ShowFirstSyncChoices(saved, Moving || NeedsRoots);
     internal static bool ShowFirstSyncChoices(PairDef pair, bool needsRoots) => !pair.Rules.FirstSynced || needsRoots;
     private void FirstSyncFields()
     {
@@ -118,7 +120,7 @@ internal sealed partial class Pair(ScreenActivity ui)
     private void ChooseAccount()
     {
         var options = PairDraft.AccountOptions(accounts.Keys, accounts, draft.ConnectionId).ToArray();
-        DetailSheet.Confirmation(ui).SetTitle(ClientText.Get("Account")).SetItems(options.Select(x => x.Value).Append(ClientText.Get("AddAccount")+"...").ToArray(), (_,e) => {
+        DetailSheet.Confirmation(ui).SetTitle(ClientText.Get("Account")).SetItems(options.Select(x => x.Value).Append(ui.GetString(Resource.String.editor_add_account)).ToArray(), (_,e) => {
             if(e.Which==options.Length) { Start(()=>Connected(Settings.Connect(ui))); return; }
             var id = options[e.Which].Key; if (id == draft.ConnectionId) return; ChangeAccount(id); Render();
         }).SetNegativeButton(Resource.String.cancel, (_,_) => {}).Show();

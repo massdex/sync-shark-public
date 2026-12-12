@@ -1,6 +1,8 @@
 using Android.App;
 using Android.OS;
+using Android.Views;
 using Android.Views.Inspectors;
+using Google.Android.Material.Tabs;
 using Android.Widget;
 using SyncShark.Cli.Shared.Api;
 using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
@@ -20,7 +22,6 @@ internal static class FolderSettingsTests
         await world.Add(id);
         CheckDraft(folder);
         CheckMapping(world.Definition(id));
-        await CheckSecondCopy(world.Definition(id));
         await world.Start();
         await world.Settle();
         var cloud = world.Accounts[id];
@@ -55,17 +56,6 @@ internal static class FolderSettingsTests
         Check.Require(choices.Outcome("",mapped with {RemoteRoot=""})==null,nameof(mapped.RemoteRoot));
         Check.Require(choices.Outcome("",mapped)==FolderStateChange.Synced,nameof(FolderStateChange.Synced));
     }
-    private static async Task CheckSecondCopy(PairDef pair) {
-        const string local=SyncShark.Cli.Shared.OptionKeys.LocalValue,remote=SetExclusion.Remote;
-        var parent=nameof(CheckSecondCopy);var parentFolder=nameof(CheckDraft);
-        var pc=FolderSelection.Child(local,pair.LocalRoot,parent);var dbx=FolderSelection.Child(remote,pair.RemoteRoot,parent);
-        var draft=new FolderDraft();draft.Stage(parent,FolderStateChange.NotSynced);
-        foreach(bool present in new[]{true,false}) {
-            var cache=new FolderListings();
-            await Pair.BrowseChildren(pair,local,pc,(side,path)=>cache.Get(side,path,()=>Task.FromResult<FolderChild[]>(side==local || present?[new(parentFolder,true)]:[])));
-            Check.Require(draft.Broken(PathNames.Child(parent,parentFolder),cache.ContainsFolder(remote,dbx,parentFolder))==present,nameof(CheckSecondCopy));
-        }
-    }
     private static void CheckDraft(string path)
     {
         var draft = new FolderDraft(); var index=FolderDraft.Index([new Exclusion(path,Kept.Remote)]); draft.Load(index.States,index.Below);
@@ -78,7 +68,7 @@ internal static class FolderSettingsTests
         Check.Require(Pair.Displayed(draft,path,true)==FolderStateChange.Synced && Pair.Displayed(draft,child,false)==FolderStateChange.Synced,"Staging did not override the stored outcome");
     }
 
-    internal static async Task Editor(Instrumentation runner,Main main,CancellationToken ct)
+    internal static async Task Editor(Instrumentation runner,Main main,TestHost fixture,CancellationToken ct)
     {
         var editor = new Pair(main);
         using var disk = new TestStorage(main);
@@ -89,8 +79,16 @@ internal static class FolderSettingsTests
         try {
             await Open(runner,editor,create,null,ct);
             await InlineTreeTests.Run(runner,main,editor,disk.Root);
-            runner.RunOnMainSync(()=>CheckRow(main));
-            var summary=await CancelSave(runner,editor,ct);
+            runner.RunOnMainSync(()=>FirstSync(main,true));
+            var probe=new FakeDropbox(TimeProvider.System);
+            fixture.Accounts.Add(account,probe);
+            string summary;
+            try {
+                probe.User.CreateFolder(remote);
+                probe.Faults.Add(new(nameof(IRemoteReader.RootIdAsync),0,1,FaultKind.CursorReset));
+                summary=await CancelSave(runner,main,editor,ct);
+                Check.Require(probe.Faults.PendingCount==1,"Cancel sent the create request to the host");
+            } finally { fixture.Accounts.Remove(account); }
             foreach (var value in new[]{main.GetString(Resource.String.pair_name),name,main.GetString(Resource.String.editor_phone_folder),disk.Root,
                 main.GetString(Resource.String.editor_dropbox_folder),remote,ClientText.Get(ClientKey.Account),account,main.GetString(Resource.String.editor_first_sync),
                 FirstSyncChoice.DiffersText(FirstSyncChoice.DefaultDiffers,DeviceWords.Device),FirstSyncChoice.OneSideText(FirstSyncChoice.DefaultOneSide)})
@@ -108,6 +106,7 @@ internal static class FolderSettingsTests
             }
             await CancelExclusion(runner,main,editor,ct);
             await RecreateFolderPage(runner,main,ct);
+            await FolderPickerTests.SavedPhone(runner,main,fixture,saved,ct);
         } finally { runner.RunOnMainSync(()=>{main.Navigation.SelectedItemId=Resource.Id.tab_settings;main.Navigation.SelectedItemId=Resource.Id.tab_pairs;}); }
     }
 
@@ -175,15 +174,14 @@ internal static class FolderSettingsTests
         Check.Require(button.PerformClick(),"Explorer expand action missing");
     }
 
-    private static void CheckRow(Main main)
-    {
-        int opened=0,toggled=0;
-        var parent=new LinearLayout(main);var row=FolderRow.Create(parent,()=>opened++);
-        FolderRow.Bind(row,nameof(CheckRow),new FolderRow(main.GetString(Resource.String.editor_mixed_folders),null,false,()=>toggled++));
-        var tick=(Google.Android.Material.CheckBox.MaterialCheckBox)ListRow.Trailing(row).GetChildAt(0)!;
-        Check.Require(tick.CheckedState==Google.Android.Material.CheckBox.MaterialCheckBox.StateIndeterminate,nameof(tick.CheckedState));
-        row.PerformClick();Check.Require(opened==1 && toggled==0,nameof(opened));
-        tick.PerformClick();Check.Require(opened==1 && toggled==1,nameof(toggled));
+    internal static void FirstSync(ScreenActivity ui,bool visible) {
+        var tabs=ui.FindViewById<TabLayout>(Resource.Id.editor_tabs)!;
+        var tab=Enumerable.Range(0,tabs.TabCount).Select(tabs.GetTabAt).SingleOrDefault(t=>t?.Text==ClientText.Get(ClientKey.SettingsPage));
+        Check.Require((tab!=null)==visible,"Wrong first-sync tab visibility");
+        if(tab==null)return;
+        tab.Select();
+        Check.Require(ShellNavigationTests.Tree(ui.Page).OfType<TextView>().Any(v=>v.IsShown && v.Text==ui.GetString(Resource.String.editor_first_sync)),"First-sync fields not rendered");
+        tabs.GetTabAt(0)!.Select();
     }
 
     private static Task Open(Instrumentation runner,Pair editor,Bundle state,string? id,CancellationToken ct)
@@ -191,21 +189,16 @@ internal static class FolderSettingsTests
         Task work=Task.CompletedTask; runner.RunOnMainSync(()=>work=editor.Open(state,id,null)); return work.WaitAsync(ct);
     }
 
-    private static async Task<string> CancelSave(Instrumentation runner,Pair editor,CancellationToken ct)
+    private static async Task<string> CancelSave(Instrumentation runner,Main main,Pair editor,CancellationToken ct)
     {
-        Task<bool>? save=null; string? message=null;
-        runner.RunOnMainSync(()=>save=editor.Save());
-        while(message==null) {
-            ct.ThrowIfCancellationRequested();
-            runner.WaitForIdleSync();
-            runner.RunOnMainSync(()=>{
-                var text=WindowInspector.GlobalWindowViews.Select(v=>v.FindViewById<TextView>(global::Android.Resource.Id.Message)).LastOrDefault(t=>t?.IsShown==true);
-                if(text!=null) { message=text.Text; ScreensTests.ClickDialog(global::Android.Resource.Id.Button2); }
-            });
-            if(message==null && save!.IsCompleted) throw new InvalidOperationException("Save finished before confirmation: " + await save);
-            await Task.Yield();
-        }
-        Check.Require(!await save!.WaitAsync(ct),"Cancel reported Save completed"); return message;
+        bool left=false;
+        runner.RunOnMainSync(()=>{ editor.Leave(()=>left=true); ScreensTests.ClickDialog(global::Android.Resource.Id.Button1); });
+        TextView? Summary()=>WindowInspector.GlobalWindowViews.Select(v=>v.FindViewById<TextView>(global::Android.Resource.Id.Message)).LastOrDefault(t=>t?.IsShown==true && t.Text!=ClientText.Get("SaveRulesPrompt"));
+        await ShellNavigationTests.Rendered(runner,main,()=>Summary()!=null);
+        string message=null!;
+        runner.RunOnMainSync(()=>{ message=Summary()!.Text!; ScreensTests.ClickDialog(global::Android.Resource.Id.Button2); });
+        await ShellNavigationTests.Rendered(runner,main,()=>!main.Window!.Attributes!.Flags.HasFlag(WindowManagerFlags.NotTouchable));
+        ct.ThrowIfCancellationRequested();Check.Require(!left,"Cancelled Save left the editor");return message;
     }
 
     private static async Task RecreateFolderPage(Instrumentation runner,Main main,CancellationToken ct)
@@ -241,7 +234,7 @@ internal static class FolderSettingsTests
         using var staged=new Bundle(); using var row=new Bundle();
         row.PutString("state",FolderStateChange.NotSynced); staged.PutStringArray("paths",[path]); staged.PutBundle("folder:"+path,row);
         await Open(runner,editor,staged,id,ct);
-        var preview=await CancelSave(runner,editor,ct);
+        var preview=await CancelSave(runner,main,editor,ct);
         Check.Require(preview.Contains(path) && preview.Contains(FolderChangeText.StateName(FolderStateChange.NotSynced,DeviceWords.Device)),"Wrong exclusion preview");
         var pair=ScreenHost.Value<PairInfo>(await main.Host.Call("pair.get",new PairId(id))).Definition;
         Check.Require(pair.Rules.Exclusions.All(r=>r.Path!=path),"Cancel saved the proposed exclusion");

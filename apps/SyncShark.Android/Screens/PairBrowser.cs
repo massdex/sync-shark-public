@@ -77,7 +77,7 @@ internal sealed class PairBrowser(ScreenActivity ui, string account, string acco
             return null;
         }
         if(finish==null || ui.IsDestroyed || parent!=path) return null;
-        if(result.Status==ApiResult.Conflict) return ui.GetString(Resource.String.picker_conflict);
+        if(result.Status==ApiResult.Conflict) return ScreenHost.DisplayRefusal(result) ?? ui.GetString(Resource.String.picker_conflict);
         if(result.IsOk()) { Created?.Invoke(); Navigate(ScreenHost.Value<string>(result.Value).Trim('/')); return null; }
         if(result.Status!=ApiResult.Unknown) return ScreenHost.Failure(result);
         // Re-list this exact parent rather than resubmitting an operation with an uncertain outcome.
@@ -85,6 +85,7 @@ internal sealed class PairBrowser(ScreenActivity ui, string account, string acco
     }
     private void Recheck() { Created?.Invoke(); notice=ui.GetString(Resource.String.picker_uncertain); Refresh(); }
 
+    internal static bool ValidName(string name) => !string.IsNullOrWhiteSpace(name) && PathNames.IsSingleSegment(name);
     internal static void AskName(Activity activity,string destination,Func<string,Task<string>> createChild)
     {
         var field=new Google.Android.Material.TextField.TextInputLayout(activity);
@@ -96,7 +97,7 @@ internal sealed class PairBrowser(ScreenActivity ui, string account, string acco
         dialog.Show(); var button=dialog.GetButton((int)global::Android.Content.DialogButtonType.Positive);
         button.Click+=async (_,_)=>{
             var name=input.Text;
-            if(string.IsNullOrWhiteSpace(name) || !PathNames.IsSingleSegment(name)) { field.Error=activity.GetString(Resource.String.picker_invalid); return; }
+            if(!ValidName(name)) { field.Error=activity.GetString(Resource.String.picker_invalid); return; }
             button.Enabled=false; dialog.SetCancelable(false); dialog.GetButton((int)global::Android.Content.DialogButtonType.Negative).Enabled=false;
             try {
                 var error=await createChild(name);

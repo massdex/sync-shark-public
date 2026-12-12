@@ -20,7 +20,7 @@ internal sealed partial class HomePage(Main ui,Bundle state)
     private ImageButton picker, periodPicker;
     private Google.Android.Material.Button.MaterialButton pause;
     private ImageView mark;
-    private StableRows<string,(string Key,string Value)> facts;
+    private StableRows<(HomeFactKind Kind,string Key),HomeFact> facts;
     private StableRows<(string,string,long),ActivityEntry> recent;
     private LinearLayout actions;
     private View banner;
@@ -60,5 +60,6 @@ internal sealed partial class HomePage(Main ui,Bundle state)
         Reload();if(ui.Page.Parent is ScrollView scroll)scroll.Post(()=>scroll.ScrollTo(0,top));
     }
     private void Select(string id){if(selected==id)return;selected=id;Reload();PaintStatus();}
-    private void SelectPeriod(string value){if(period==value)return;period=value;Name(periodPicker,T(Periods.First(p=>p.Value==period).Label));Reload();}
+    private void NamePeriod()=>NamePicker(periodPicker,ClientKey.ActivityPeriod,T(Periods.First(p=>p.Value==period).Label));
+    private void SelectPeriod(string value){if(period==value)return;period=value;NamePeriod();Reload();}
 }

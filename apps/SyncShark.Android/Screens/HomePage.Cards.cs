@@ -3,7 +3,6 @@ using System.Linq;
 using Android.Views;
 using Android.Widget;
 using SyncShark.Cli.Shared;
-using Android.Content;
 using SyncShark.Host.Presentation;
 using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 
@@ -21,12 +20,14 @@ internal sealed partial class HomePage
     }
     private LinearLayout Column(LinearLayout parent){var column=new LinearLayout(ui){Orientation=Orientation.Vertical};parent.AddView(column);return column;}
     private static void Name(View action,string name){action.TooltipText=name;action.ContentDescription=name;}
+    private void NamePicker(View picker,ClientKey purpose,string value)
+    {
+        picker.TooltipText=value;
+        picker.ContentDescription=string.Format(ui.GetString(Resource.String.pair_action),T(purpose),value);
+    }
     private void Choose<T>(View anchor,(T Value,string Label)[] options,T current,Action<T> choose)
     {
-        // Use the shared overlay when integrated with the shell lane; the standalone base uses its Material theme.
-        var theme=ui.Resources.GetIdentifier("ThemeOverlay.SyncShark.Popup","style",ui.PackageName);
-        Context context=theme==0?ui:new ContextThemeWrapper(ui,theme);
-        var menu=new PopupMenu(context,anchor);
+        var menu=new PopupMenu(new ContextThemeWrapper(ui,Resource.Style.ThemeOverlay_SyncShark_Popup),anchor);
         for(int i=0;i<options.Length;i++)menu.Menu.Add(0,i,i,options[i].Label);
         menu.Menu.SetGroupCheckable(0,true,true);
         int index=Array.FindIndex(options,o=>Equals(o.Value,current));if(index>=0)menu.Menu.GetItem(index).SetChecked(true);

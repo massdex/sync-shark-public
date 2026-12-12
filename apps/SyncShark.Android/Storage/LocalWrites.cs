@@ -194,9 +194,7 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
 
     public (long Volume, string FileId) RootIdentity(string path) => LocalInventory.RootIdentity(path);
     /// <inheritdoc/>
-    public Task EmptyBinAsync(CancellationToken ct) => Bin.EmptyAsync(ct);
-    /// <inheritdoc/>
-    public bool CanEmptyBin => true;
+    public Func<CancellationToken, Task> EmptyBin => Bin.EmptyAsync;
 
     public Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => Bin.TrimAsync(clock, ct);
     // The host has drained this pair's transfers; Android cannot check other apps' open handles.

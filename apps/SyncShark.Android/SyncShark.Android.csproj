@@ -5,6 +5,7 @@
     <OutputType>Exe</OutputType>
     <ApplicationId>io.massdex.syncshark</ApplicationId>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
+    <SyncSharkDiagnostics Condition="'$(SyncSharkInstrumented)' == 'true'">true</SyncSharkDiagnostics>
   </PropertyGroup>
   <PropertyGroup Condition="'$(SyncSharkDiagnostics)' == 'true'">
     <DefineConstants>$(DefineConstants);SYNC_SHARK_DIAGNOSTICS</DefineConstants>

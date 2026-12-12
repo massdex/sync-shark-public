@@ -8,6 +8,9 @@ namespace SyncShark.Android.Tests;
 
 internal sealed class SignInTests(Context context) : ContextWrapper(context)
 {
+    // Consent is completed by a person, so this opt-in test allows the same five minutes as one
+    // production authorization attempt (SignIn's AuthorizationBound); it is not a settle window.
+    private static readonly TimeSpan ConsentBound = TimeSpan.FromMinutes(5);
     private Intent? launched;
     public override void StartActivity(Intent? intent) => launched = new Intent(intent!);
 
@@ -38,7 +41,7 @@ internal sealed class SignInTests(Context context) : ContextWrapper(context)
         callback.SetPackage(context.PackageName);
         using var target = callback.ResolveActivity(context.PackageManager!);
         Check.Require(target?.PackageName == context.PackageName && target?.ClassName == "com.dropbox.core.android.AuthActivity",nameof(SameAppReturn));
-        var grant = await SignIn.RunAuthorizationAttemptAsync(CancellationToken.None,TimeSpan.FromSeconds(EngineSettings.QuietSeconds),
+        var grant = await SignIn.RunAuthorizationAttemptAsync(CancellationToken.None,ConsentBound,
             token=>new SignInBrowser(context).AuthorizeAsync(null!,token));
         Check.Require(!string.IsNullOrEmpty(grant.AccessToken) && !string.IsNullOrEmpty(grant.RefreshToken) &&
             grant.ExpiresUtc > DateTime.UtcNow && SignIn.GrantAccepted(grant.Scopes),nameof(SameAppReturn));

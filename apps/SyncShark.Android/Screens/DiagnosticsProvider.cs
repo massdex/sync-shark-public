@@ -5,7 +5,17 @@ using AndroidX.Core.Content;
 
 namespace SyncShark.Android.Screens;
 
-[ContentProvider(new[]{"${applicationId}.diagnostics"}, Exported=false, GrantUriPermissions=true)]
+/// <summary>Grants read access to individual diagnostics exports.</summary>
+[ContentProvider(new[]{"${applicationId}"+DiagnosticsProvider.AuthoritySuffix}, Exported=false, GrantUriPermissions=true)]
 [MetaData("android.support.FILE_PROVIDER_PATHS", Resource="@xml/diagnostics_paths")]
-public sealed class DiagnosticsProvider : FileProvider { }
+public sealed class DiagnosticsProvider : FileProvider
+{
+    internal static string ExportDirectory(Context context,string cache)
+    {
+        using var paths=context.Resources.GetXml(Resource.Xml.diagnostics_paths);
+        if (!paths.ReadToFollowing("cache-path")) throw new System.IO.InvalidDataException(nameof(Resource.Xml.diagnostics_paths));
+        return System.IO.Path.Combine(cache,paths.GetAttribute("path"));
+    }
+    internal const string AuthoritySuffix=".diagnostics";
+}
 #endif

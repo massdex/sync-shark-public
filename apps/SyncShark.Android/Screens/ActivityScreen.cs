@@ -19,11 +19,10 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
 {
     private string Label(ActivityEntry row) {
         var (line,run,pair) = row;
-        return string.Join(separator,new[]{RunLineText.Title(line,run),RunLineText.Subtitle(line,run,device,bin),pair,RunLineText.Size(line),RunLineText.LocalTime(line.At)}.Where(s=>!string.IsNullOrEmpty(s)));
+        return string.Join(separator,new[]{RunLineText.Title(line,run),RunLineText.Subtitle(line,run,DeviceWords.Device,DeviceWords.Bin),pair,RunLineText.Size(line),RunLineText.LocalTime(line.At)}.Where(s=>!string.IsNullOrEmpty(s)));
     }
     private readonly ScreenHost host = new(token);
     private readonly string separator = ui.GetString(Resource.String.row_separator);
-    private readonly string device = DeviceWords.Device, bin = DeviceWords.Bin;
     private readonly List<HistoryFeed> feeds = []; private readonly List<ActivityEntry> rows = [];
     private long generation; private bool loaded;
     private ActivityRows adapter; private ListView list; private Button more; private TextView status;
@@ -101,7 +100,7 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
         var line=row.Line; var run=row.Run;
         var dialog=DetailSheet.Create(ui,RunLineText.Title(line,run),out var body,out var actions);
         int gap=ui.Resources.GetDimensionPixelSize(Resource.Dimension.shell_gutter);
-        Field(ClientKey.ActivityOutcome,RunLineText.Subtitle(line,run,device,bin));
+        Field(ClientKey.ActivityOutcome,RunLineText.Subtitle(line,run,DeviceWords.Device,DeviceWords.Bin));
         Field(ClientKey.Pair,row.Pair);
         if(run!=null) Field(ClientKey.RunStarted,RunLineText.LocalTime(run.Start));
         Field(ClientKey.ActivityTime,RunLineText.LocalTime(line.At)); Field(ClientKey.ActivitySize,RunLineText.Size(line));
@@ -110,7 +109,7 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
             if(string.IsNullOrEmpty(value))return;
             var label=ui.Label(ClientText.Get(key),body); label.SetPadding(0,gap,0,0);
             label.SetTextAppearance(Resource.Style.ActivityMetadata);
-            var primary=ui.Label(value,body); primary.SetTextAppearance(Resource.Style.HomeRowLabel); primary.SetTextIsSelectable(true);
+            var primary=ui.Label(value,body); primary.SetTextAppearance(Resource.Style.TextAppearance_Material3_BodyMedium); primary.SetTextIsSelectable(true);
         }
         if (run != null) { var events = new Google.Android.Material.Button.MaterialButton(ui) {Text=ui.GetString(Resource.String.run_events)};
             actions.AddView(events); events.Click+=(_,_)=>{dialog.Dismiss();queryState.DrillDown(line,run);}; }

@@ -14,7 +14,7 @@ if ([TimeSpan]::FromSeconds($TimeoutSec).TotalMilliseconds -gt [int]::MaxValue) 
 if (!$Adb -or !$Serial -or !$PhoneRoot -or !$DropboxRoot -or (!$Setup -and !$OutputFolder)) {throw 'explicit adb, serial, both roots and run output required'}
 . "$PSScriptRoot/Device.ps1"; . "$PSScriptRoot/Fixture.ps1"; . "$PSScriptRoot/Run.ps1"
 $pkg='io.massdex.syncshark'; $Adb=(Get-Command $Adb -CommandType Application).Source
-if ((Sh 'am get-current-user') -ne '0') {throw 'requires primary Android user'}
+if ((Get-PhoneCurrentUser) -ne '0') {throw 'requires primary Android user'}
 Initialize-Roots; if ($Setup) {return}
 $DropboxRoot=[IO.Path]::GetFullPath($DropboxRoot); $OutputFolder=[IO.Path]::GetFullPath($OutputFolder)
 if ($OutputFolder -eq $DropboxRoot -or $OutputFolder.StartsWith($DropboxRoot+[IO.Path]::DirectorySeparatorChar,'OrdinalIgnoreCase') -or [IO.Path]::Exists($OutputFolder)) { throw 'use a new output folder outside the synced root' }
@@ -23,5 +23,5 @@ $rows=[Collections.Generic.List[object]]::new(); $payloads=@{}
 foreach ($n in $Size | Select-Object -Unique) { foreach ($op in 'add','edit') {
     $file=Join-Path $OutputFolder "$op-$n.bin"; $payloads["$op-$n"]=@($file,(New-Payload $file $n ([int]($op -eq 'edit'))))
 } }
-foreach ($arm in Get-Matrix) { if ($arm.State -eq 'Foreground') { Invoke-AwakeArm $arm } else { Invoke-Arm $arm }; Write-Reports }
+Invoke-Matrix (Get-Matrix)
 if ($rows.Status -contains 'FAIL') { throw 'one or more endpoint checks failed; see report' }

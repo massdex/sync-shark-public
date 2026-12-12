@@ -42,7 +42,6 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
             await notices.Load(result:e is WarningException ? e.Message : ui.GetString(Resource.String.request_not_completed));
         } finally { notices.working = false; }
     }
-    private string Device => DeviceWords.Device;
     private void Confirm(string title, string message, Func<Task> send) => DetailSheet.Confirmation(ui).SetTitle(title).SetMessage(message)
         .SetNegativeButton(Resource.String.cancel, (_, _) => { }).SetPositiveButton(title, (_, _) => ui.Run(() => Busy(send))).Show();
     internal async Task<Page<TItem>> Preview<TItem,TInput>(string method, TInput input) {
@@ -53,7 +52,7 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
     }
     internal async Task Finished<TInput>(string method, TInput input, bool rename) {
         var reply = await ui.Host.Request(method,input);
-        await notices.Load(result: reply.IsOk() ? NoticePreview.Result(ScreenHost.Value<NoticeActionResult>(reply.Value),rename,Device) : ScreenHost.Failure(reply));
+        await notices.Load(result: reply.IsOk() ? NoticePreview.Result(ScreenHost.Value<NoticeActionResult>(reply.Value),rename,DeviceWords.Device) : ScreenHost.Failure(reply));
     }
     private async Task Action(ItemInfo item, Choice c) {
         var id = notices.Id; var title = T(c.Label);
@@ -62,11 +61,11 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
             await new NoticeRename(ui,notices,this).Show(item == null ? notices.filter.SetRename(id,notices.filter.Scope.Single(),swap,notices.search) : new ItemRename(id,[new(item.Path,item.Code)],true,Part:swap ? notices.filter.Part : null),swap);
         } else if (c.State != null) {
             if (c.Word == NoticeOffer.SyncAgain) {
-                notices.Choose(ui.GetString(Resource.String.when_files_differ),FirstSyncChoice.Differs.Select(d=>FirstSyncChoice.DiffersText(d,Device)).ToArray(), d =>
+                notices.Choose(ui.GetString(Resource.String.when_files_differ),FirstSyncChoice.Differs.Select(d=>FirstSyncChoice.DiffersText(d,DeviceWords.Device)).ToArray(), d =>
                     notices.Choose(ui.GetString(Resource.String.files_on_one_side),FirstSyncChoice.OneSide.Select(FirstSyncChoice.OneSideText).ToArray(), o => {
                         var winner=FirstSyncChoice.Differs[d]; var single=FirstSyncChoice.OneSide[o];
                         ui.Run(()=>Busy(()=> FirstSyncChoice.Refusal(winner,single) is {} refused ? notices.Load(result:refused) :
-                            State(item,c,FirstSyncChoice.DiffersValue(winner),single,FirstSyncChoice.Effect(winner,single,Device,DeviceWords.Bin))));
+                            State(item,c,FirstSyncChoice.DiffersValue(winner),single,FirstSyncChoice.Effect(winner,single,DeviceWords.Device,DeviceWords.Bin))));
                     }));
             } else await State(item,c);
         } else if (c.Word == NoticeOffer.DeleteRefusedVersion) {
@@ -105,8 +104,8 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
         var method=ScreenHost.Method(CommandKeys.PairsExclude);
         var page=await Preview<FolderStateOutcome,SetExclusion>(method,request);
         if (!notices.overlay.IsShowing) return;
-        var admitted=NoticePreview.Admitted(page.Items,Device);
-        var message=NoticePreview.Lines(page.Items,c.Effect.Value.ToString(),Device);
+        var admitted=NoticePreview.Admitted(page.Items,DeviceWords.Device);
+        var message=NoticePreview.Lines(page.Items,c.Effect.Value.ToString(),DeviceWords.Device);
         if (admitted.Length==0) { await notices.Load(result:message); return; }
         var confirmed=FolderChangeBatch.Batch(id,admitted.Select(o=>(o.Path,c.State,single!=null ? differs : null,single)),code,FolderChangeBatch.Outcomes(admitted));
         Confirm(T(c.Label),string.Join(Environment.NewLine,new[]{item?.Path??notices.pair.Definition.Name,message,effect}.Where(s=>s!=null)),()=>Finished(method,confirmed,false));

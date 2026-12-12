@@ -63,16 +63,17 @@ public sealed class ServiceTests : Activity
     internal static async Task Lifecycle(Instrumentation runner)
     {
         var context = runner.TargetContext!;
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
         await using var fixture = new TestHost(context);
         await fixture.Open();
         await ScreensTests.SeedNotice(fixture);
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        SyncService.CreateHost = (_, token) => { token.Register(() => stopped.TrySetResult()); return Task.FromResult(fixture.ServiceEndpoint); };
         using var intent = new Intent(context, typeof(ServiceTests)).AddFlags(ActivityFlags.NewTask)!;
         var activity = (ServiceTests)runner.StartActivitySync(intent)!;
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
         try
         {
+            await InterruptedStart(runner, activity, limit.Token);
+            SyncService.CreateHost = (_, token) => { token.Register(() => stopped.TrySetResult()); return Task.FromResult(fixture.ServiceEndpoint); };
             Setup(runner, activity);
             ScreensTests.Picker(runner, activity);
             runner.RunOnMainSync(() => SyncService.Open(activity));
@@ -94,12 +95,44 @@ public sealed class ServiceTests : Activity
             using var service = new Intent(context, typeof(SyncService));
             if (context.StopService(service))
             {
-                using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
-                await stopped.Task.WaitAsync(shutdown.Token);
-                Check.Require(await SyncService.Api.WaitAsync(shutdown.Token) == null, nameof(SyncService.Api));
+                await stopped.Task.WaitAsync(limit.Token);
+                Check.Require(await SyncService.Api.WaitAsync(limit.Token) == null, nameof(SyncService.Api));
             }
         }
         Check.Require(stopped.Task.IsCompletedSuccessfully, nameof(SyncService.OnDestroy));
+
+        await FailedStart(runner, context, limit.Token);
+    }
+
+    private static async Task InterruptedStart(Instrumentation instrumentation, Activity activity, CancellationToken deadline)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var factory = new TaskCompletionSource<(global::SyncShark.Host.Host, global::SyncShark.Host.HostApi)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        SyncService.CreateHost = async (_, token) => {
+            entered.SetResult();
+            return await factory.Task.WaitAsync(token);
+        };
+        instrumentation.RunOnMainSync(() => SyncService.Open(activity));
+        var pending = SyncService.Api;
+        await entered.Task.WaitAsync(deadline);
+        using var intent = new Intent(activity, typeof(SyncService));
+        Check.Require(activity.StopService(intent), "stop during factory startup");
+        Check.Require(await pending.WaitAsync(deadline) == null, "interrupted startup did not publish a host");
+    }
+
+    private static async Task FailedStart(Instrumentation instrumentation, Context context, CancellationToken deadline)
+    {
+        var refused = new IOException(nameof(FailedStart));
+        var destroyed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SyncService.CreateHost = (_, token) => { token.Register(() => destroyed.TrySetResult()); throw refused; };
+        using var intent = new Intent(context, typeof(ServiceTests)).AddFlags(ActivityFlags.NewTask)!;
+        var activity = (ServiceTests)instrumentation.StartActivitySync(intent)!;
+        try {
+            instrumentation.RunOnMainSync(() => SyncService.Open(activity));
+            try { await SyncService.Api.WaitAsync(deadline); throw new InvalidDataException("factory failure reported success"); }
+            catch (System.ComponentModel.WarningException error) when (error.InnerException == refused) { }
+            await destroyed.Task.WaitAsync(deadline);
+        } finally { instrumentation.RunOnMainSync(activity.Finish); }
     }
 
     private static void Setup(Instrumentation runner, ServiceTests activity)
@@ -126,11 +159,17 @@ public sealed class ServiceTests : Activity
             Check.Require(File.Exists(BatterySetup.Marker(activity)), "setup answer persisted");
             BatterySetup.ShowFirstRun(activity);
             Check.Require(!WindowInspector.GlobalWindowViews.Any(v => v.FindViewById<Button>(global::Android.Resource.Id.Button2)?.IsShown == true), nameof(BatterySetup.ShowFirstRun));
-            using var mobile = Settings.MobileSwitch(activity);
+            string? failure = null;
+            using var mobile = Settings.MobileSwitch(activity, text => failure = text);
             Check.Require(mobile.Checked && NetworkPolicy.AllowsMobileData(activity), "fresh mobile switch");
             mobile.Checked = false;
-            using var reopened = Settings.MobileSwitch(activity);
+            using var reopened = Settings.MobileSwitch(activity, text => failure = text);
             Check.Require(!reopened.Checked, "saved mobile switch");
+            reopened.Checked = true;
+            using var blocked = new TestStorage.BinContext(activity, BatterySetup.Marker(activity));
+            using var unsaved = Settings.MobileSwitch(blocked, text => failure = text);
+            unsaved.Checked = false;
+            Check.Require(unsaved.Checked && failure == activity.GetString(Resource.String.storage_operation_failed), "failed write restored the saved choice");
             var power = (PowerManager)activity.GetSystemService(PowerService)!;
             Check.Require(BatterySetup.ShouldWarn(activity) != power.IsIgnoringBatteryOptimizations(activity.PackageName), nameof(BatterySetup.ShouldWarn));
         });

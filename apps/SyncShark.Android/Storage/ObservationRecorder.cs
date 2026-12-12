@@ -11,17 +11,17 @@ namespace SyncShark.Android.Storage;
 
 internal static class ObservationRecorder
 {
-    internal static async Task ApplyAsync(IObservedStore store, int batchRows, PairDef pair, PathScope scope, KeyValuePair<string, (ulong First, bool Arrival)>[] paths,
+    internal static async Task ApplyAsync(IObservedStore store, int batchRows, PairDef pair, PathScope scope, (string Path, bool Arrival)[] paths,
         JournalPosition end, Action<string> watch, CancellationToken ct, ObservationTrace? trace = null)
     {
         var rows = new List<LocalSeen>(paths.Length);
-        foreach (var (path, change) in paths)
+        foreach (var (path, arrival) in paths)
         {
             ct.ThrowIfCancellationRequested();
             var facts = LocalInventory.Read(pair, path);
             if (scope.Hides(path, null, facts?.IsFolder)) continue;
             rows.Add(new(path, facts));
-            if (change.Arrival && facts is { IsFolder: true, Size: >= 0 } && !scope.IsRuleRoot(PathNames.Key(path)))
+            if (arrival && facts is { IsFolder: true, Size: >= 0 } && !scope.IsRuleRoot(PathNames.Key(path)))
                 await RecordArrival(store, batchRows, pair, scope, path, rows, watch, ct, trace).ConfigureAwait(false);
         }
         await CommitChanges(store, pair, scope, rows, end, trace, ct).ConfigureAwait(false);
@@ -39,8 +39,9 @@ internal static class ObservationRecorder
             foreach (var path in known.SelectMany(group => group))
             {
                 ct.ThrowIfCancellationRequested();
-                if (named.Add(path) && !scope.Hides(path, null, false) && LocalInventory.Read(pair, path) == null)
-                    rows.Add(new(path, null));
+                if (!named.Add(path) || scope.Hides(path, null, false)) continue;
+                try { if (LocalInventory.Read(pair, path) == null) rows.Add(new(path, null)); }
+                catch (global::Android.Systems.ErrnoException) { /* An unreadable old name is not evidence of absence. */ }
             }
         }
         LocalInventory.CheckRoot(pair);

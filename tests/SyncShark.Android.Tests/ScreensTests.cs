@@ -3,6 +3,7 @@ using Android.Views;
 using Android.Views.Inspectors;
 using Android.Widget;
 using SyncShark.Android.Screens;
+using SyncShark.Android.Runtime;
 using SyncShark.Android.Storage;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
@@ -26,6 +27,9 @@ internal static class ScreensTests
         const string id = "pair", leaf = "blocked";
         await using var host = new TestHost(context);
         await host.Open(); await host.Add(id);
+#if SYNC_SHARK_DIAGNOSTICS
+        await Archive(context,host);
+#endif
         await host.Store.Pairs.SetPausedAsync([id], true, default);
         await host.Start();
         var status = ScreenHost.Value<HostInfo>(await host.Call(ScreenHost.Method(CommandKeys.Status), new Empty()));
@@ -45,6 +49,24 @@ internal static class ScreensTests
         var hidden = ScreenHost.Value<Page<ItemInfo>>(await host.Call(method, new NoticeFilter().Page(id, true, null, null)));
         Check.Require(hidden.Items.Single().Path == leaf && ScreenHost.Value<PairInfo>(await host.Call("pair.get", new PairId(id))).Notices == 0, nameof(ItemList.Ignored));
     }
+#if SYNC_SHARK_DIAGNOSTICS
+    private static async Task Archive(Context context,TestHost host)
+    {
+        var root=host.Disk.Root; var cache=host.Disk.State;
+        var log=Directory.CreateDirectory(ResourceNames.LogDirectory(root));
+        var database=ResourceNames.DatabasePath(root); Directory.CreateDirectory(Path.GetDirectoryName(database)!);
+        StoreBackup.CopyTo(Path.Combine(cache,"fixture.db"),database);
+        const string logName="fixture.log";
+        File.WriteAllText(Path.Combine(log.FullName,logName),logName);
+        File.WriteAllText(Path.Combine(log.FullName,"credentials.json"),nameof(Archive));
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(database)!,ResourceNames.SettingsFile),nameof(Archive));
+        var path=await DiagnosticArchive.Build(root,cache,DiagnosticsProvider.ExportDirectory(context,cache),nameof(Archive),nameof(HealthChecks),default);
+        using var zip=System.IO.Compression.ZipFile.OpenRead(path);
+        var expected=new HashSet<string>{"version.txt","health-check.txt",ResourceNames.LogsFolder+"/"+logName,ResourceNames.EngineFolder+"/"+ResourceNames.DatabaseFile};
+        Check.Require(zip.Entries.Count==expected.Count && expected.SetEquals(zip.Entries.Select(e=>e.FullName)),nameof(DiagnosticArchive));
+
+    }
+#endif
     internal static async Task SeedNotice(TestHost host)
     {
         const string id = "pair";
@@ -60,6 +82,40 @@ internal static class ScreensTests
         await host.Store.Observed.ApplyLocalAsync(id, [new(leaf, facts)], null, default);
         var row = host.Store.Pairs.Find(id, PathNames.Key(leaf))!;
         await host.Store.Base.RecordAsync(id, [new(row, RecordKind.Failed, facts, null, null, nameof(TextKey.FailLocalInUse), long.MaxValue)], default);
+    }
+
+    private static async Task RestoreIgnored(Instrumentation runner,Main main,Notices notices)
+    {
+        const string leaf="blocked";
+        await main.Host.Call(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored(notices.Id,leaf,true));
+        Task refresh=Task.CompletedTask; runner.RunOnMainSync(()=>refresh=notices.Load()); await refresh;
+        IEnumerable<View> Visible()=>WindowInspector.GlobalWindowViews.SelectMany(ShellNavigationTests.Tree).Where(v=>v.IsShown);
+        void Click(string text)=>Check.Require(Visible().OfType<TextView>().Last(v=>v.Text==text).PerformClick(),text);
+        runner.RunOnMainSync(()=>notices.overlay.FindViewById(Resource.Id.notice_filter)!.PerformClick()); runner.WaitForIdleSync();
+        runner.RunOnMainSync(()=>{Click(Notices.T(ClientKey.IgnoredRows)); Click(main.GetString(Resource.String.apply_filters));});
+        await ShellNavigationTests.Rendered(runner,main,()=>notices.RowsReady && notices.hidden && Visible().OfType<TextView>().Any(v=>v.Text==leaf));
+        runner.RunOnMainSync(()=>notices.overlay.FindViewById<LinearLayout>(Resource.Id.notice_items)!.GetChildAt(0)!.FindViewById<ViewGroup>(Resource.Id.row_trailing)!.GetChildAt(0)!.PerformClick());
+        runner.WaitForIdleSync(); runner.RunOnMainSync(()=>{
+            var text=Visible().OfType<TextView>().Last(v=>v.Text==Notices.T(ClientKey.NoticeUnhide));
+            var list=Visible().OfType<ListView>().Last(l=>ShellNavigationTests.Tree(l).Contains(text)); int position=list.GetPositionForView(text);
+            Check.Require(list.PerformItemClick(list.GetChildAt(position-list.FirstVisiblePosition),position,list.GetItemIdAtPosition(position)),nameof(ClientKey.NoticeUnhide));
+        });
+        await ShellNavigationTests.Rendered(runner,main,()=>notices.RowsReady && notices.overlay.FindViewById<LinearLayout>(Resource.Id.notice_items)!.ChildCount==0);
+        var restored=ScreenHost.Value<Page<ItemInfo>>(await main.Host.Call(ScreenHost.Method(nameof(ItemList)),new NoticeFilter().Page(notices.Id,false,null,null)));
+        Check.Require(restored.Items.Single().Path==leaf,nameof(RestoreIgnored));
+    }
+
+    private static void LargeHomeFact(Main main)
+    {
+        var config=new global::Android.Content.Res.Configuration(main.Resources!.Configuration){FontScale=2f};
+        using var context=new global::Android.Views.ContextThemeWrapper(main.CreateConfigurationContext(config),Resource.Style.ShellTheme);
+        var row=LayoutInflater.From(context)!.Inflate(Resource.Layout.home_fact,null)!;
+        var label=row.FindViewById<TextView>(Resource.Id.home_fact_label)!; var value=row.FindViewById<TextView>(Resource.Id.home_fact_value)!;
+        label.Text=main.GetString(Resource.String.editor_dropbox_folder); value.Text=main.Pairs.First().Definition.RemoteRoot;
+        int width=(int)label.Paint!.MeasureText(label.Text!);
+        row.Measure(View.MeasureSpec.MakeMeasureSpec(width,MeasureSpecMode.Exactly),View.MeasureSpec.MakeMeasureSpec(0,MeasureSpecMode.Unspecified));
+        row.Layout(0,0,width,row.MeasuredHeight);
+        Check.Require(label.Layout!.LineCount>0 && value.Width>=value.Paint!.MeasureText(value.Text!) && value.Right<=width,nameof(LargeHomeFact));
     }
 
     private static void Peers(Main main)
@@ -122,13 +178,17 @@ internal static class ScreensTests
             await load.WaitAsync(ct);
             runner.RunOnMainSync(() => {
                 Check.Require(notices.overlay.IsShowing && notices.filter.Reasons.Single().Count == 1, nameof(Notices));
-                notices.overlay.Dismiss();
+                LargeHomeFact(main);
             });
-            FolderPickerTests.Account(runner, main);
-            await FolderSettingsTests.Editor(runner,main,ct);
+            await RestoreIgnored(runner,main,notices); runner.RunOnMainSync(notices.overlay.Dismiss);
+            await FolderPickerTests.Account(runner, main);
+#if SYNC_SHARK_DIAGNOSTICS
+            await ExportScreenTests.Cancel(runner,main,ct);
+#endif
+            await FolderSettingsTests.Editor(runner,main,fixture,ct);
             await ShellNavigationTests.Run(runner,main);
             var cards=(Main)runner.StartActivitySync(intent)!;
-            try { await PairCardTests.Run(runner,cards,fixture); await AllPairsActivity(runner,cards,fixture); } finally { runner.RunOnMainSync(cards.Finish); }
+            try { await PairCardTests.Run(runner,cards,fixture); await HealthScreenTests.Run(runner,fixture); await AllPairsActivity(runner,cards,fixture); } finally { runner.RunOnMainSync(cards.Finish); }
         }
         finally { runner.RunOnMainSync(main.Finish); }
     }

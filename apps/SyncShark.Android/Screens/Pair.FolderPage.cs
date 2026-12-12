@@ -13,6 +13,8 @@ internal sealed partial class Pair
     private PhoneFolderPicker phone;
     private static readonly string[] FolderSides=[OptionKeys.LocalValue,SetExclusion.Remote];
 
+    internal void BrowseSystemFolder(string path) => phone?.Browse(path);
+    internal void ShowPhoneRefusal(string message) => phone?.ShowRefusal(message);
     private void BrowsePhone(string path,Bundle restored=null,string query="")
     {
         if (!FolderAccess.Allowed) { FolderAccess.OpenSettings(ui); return; }
@@ -58,8 +60,8 @@ internal sealed partial class Pair
         }
         var paths=opening.GetStringArray("paths");
         return paths.Length!=folders.Staged.Count || paths.Any(path=>{
-            var row=opening.GetBundle("folder:"+path); var o=options.GetValueOrDefault(path);
-            return !folders.Staged.TryGetValue(path,out var value) || value!=row.GetString("state") || o.Single!=row.GetString("single") || (int)o.Winner!=row.GetInt("winner") || o.Appeared!=row.GetBoolean("appeared");
+            var row=opening.GetBundle("folder:"+path);
+            return !folders.Staged.TryGetValue(path,out var value) || value!=row.GetString("state") || options.GetValueOrDefault(path)!=FolderOptions(row);
         }) || projectUnchanged!=opening.GetBoolean("scopeChanged");
     }
 }
