@@ -1,0 +1,50 @@
+extern alias cli;
+using cli::SyncShark.Cli.Shared;
+using cli::SyncShark.Cli.Shared.Api;
+using System.Text.Json;
+using SyncShark.Core.Act;
+using SyncShark.Core.Store;
+
+namespace SyncShark.Core.Tests.Host;
+
+internal static class LogTextChecks
+{
+    public static Task Run()
+    {
+        var row = new ItemRow("old", "Old", "Old", "old", null, null, null, 0, null);
+        var recorded = new Recorded(row, RecordKind.Synced, null, null, "new", null, 0);
+        var line = Actor.EffectLine(Op.MoveRemote, Side.Remote, recorded);
+        Check.Require(RunEvent.TryParseStored(DateTimeOffset.UnixEpoch.ToString(LogLine.TimestampFormat) + LogLine.FieldSeparator + line, out var at, out var parsed), "host rejected move");
+        var move = JsonSerializer.Deserialize<LogLineInfo>(JsonSerializer.Serialize(new LogLineInfo(at, parsed), ApiWire.Json), ApiWire.Json)!.Event;
+        Check.Require(move.Path == "new" && move.Detail == "old", "remote move lost side spelling");
+        var rename = RunEvent.Parse(Actor.EffectLine(Op.RenameCaseLocal, Side.Local, recorded with { NewPath = "OLD" }));
+        Check.Require(rename.Path == "OLD" && rename.Detail == "Old", "case rename lost side spelling");
+        foreach (var side in new[] { Side.Local, Side.Remote }) {
+            var deleted = recorded with { Read = row with { Local = new(true, 1, 0, 0), Remote = new(true, "id", null, null, 0, 0) }, NewPath = null };
+            var effect = Actor.EffectLine(side == Side.Local ? Op.DeleteLocal : Op.DeleteRemote, side, deleted);
+            Check.Require(effect.EndsWith("\tFolder", StringComparison.Ordinal), "Deletion lost the removed folder kind on " + side);
+            var observed = JsonSerializer.SerializeToElement(RunEvent.Parse(effect), ApiWire.Json);
+            Check.Require(observed.GetProperty("isFolder").GetBoolean() && !observed.TryGetProperty("size", out _), "Folder kind lost on the wire");
+        }
+        var card = LogText.Format(move, DateTimeOffset.UnixEpoch);
+        Check.Require(card.Contains(Text.Get(TextKey.HumanCardFrom, (TextArg.Path, "old"))) &&
+            card.Contains(Text.Get(TextKey.HumanCardTo, (TextArg.Path, "new"))), "move lost its endpoints");
+        Check.Require(!LogText.Format(move with { Outcome = "Pending" }).Contains(Text.Get(TextKey.HumanOkLabel)), "uncommitted move rendered as success");
+        foreach (var path in new[] { "", "folder" })
+        foreach (var local in new[] { 0, 1 })
+        foreach (var remote in new[] { 0, 1 })
+        {
+            var stage = new RunEvent(RunEventKind.Stage, nameof(TextKey.StageRepair), path, $"local={local}; remote={remote}", LogLine.EndedOutcome);
+            var text = LogText.Format(stage);
+            var complete = local == 1 && remote == 1;
+            Check.Require(text.Contains("Complete") == complete && text.Contains("Interrupted") == !complete, "Repair heading disagrees with observed sides");
+        }
+        foreach (var kind in Enum.GetValues<RunEventKind>())
+        {
+            var item = RunEvent.Parse(LogLine.Of(kind.ToString(), "test", "a\tb", "detail\nnext", ""));
+            Check.Require(item.Path == "a\tb" && item.Detail == "detail\nnext" && LogText.Format(item).Length > 0, "escaped event round trip");
+        }
+        Check.Require(LogText.Format(new(RunEventKind.Issue, "FailFile", "a\nb", "", "")).Contains(@"a\nb"), "unsafe display character");
+        return Task.CompletedTask;
+    }
+}
