@@ -38,7 +38,7 @@ internal static class ServiceRestartTests
             }
             await first.Open(observer => new StartupCursorTests.InterruptedWalk(observer, (_, _) => Task.CompletedTask, async () => {
                 atStop.TrySetResult(); await finishStop.Task.WaitAsync(deadline); throw refused;
-            }), new StartupFiles(first.Disk.Files, async () => { atTrim.TrySetResult(); await finishStart.Task.WaitAsync(deadline); }));
+            }), local: new StartupFiles(first.Disk.Files, async () => { atTrim.TrySetResult(); await finishStart.Task.WaitAsync(deadline); }));
             await first.Add(id); await next.Open();
             SyncService.CreateHost = (_, _) => Task.FromResult(first.ServiceEndpoint);
             runner.RunOnMainSync(() => SyncService.Open(activity));
