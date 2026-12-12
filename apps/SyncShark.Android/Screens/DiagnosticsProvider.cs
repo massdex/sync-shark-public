@@ -14,8 +14,13 @@ public sealed class DiagnosticsProvider : FileProvider
     internal static string ExportDirectory(Context context,string cache)
     {
         using var paths=context.Resources.GetXml(Resource.Xml.diagnostics_paths);
-        if (!paths.ReadToFollowing("cache-path")) throw new System.IO.InvalidDataException(nameof(Resource.Xml.diagnostics_paths));
-        return System.IO.Path.Combine(cache,paths.GetAttribute("path"));
+        // Android's resource reader does not atomize names, so ReadToFollowing's reference match never succeeds,
+        // and the resource parser finds an attribute without a namespace only under a null namespace.
+        while (!paths.IsStartElement("cache-path"))
+        {
+            if (!paths.Read()) throw new System.IO.InvalidDataException(nameof(Resource.Xml.diagnostics_paths));
+        }
+        return System.IO.Path.Combine(cache,paths.GetAttribute("path",null));
     }
 }
 #endif
