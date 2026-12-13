@@ -96,6 +96,13 @@ public sealed class Repair
         finally { walk.Stop(); if(slot!=null) lock(slot) slot.LocalReadToken--; }
     }
 
+    internal static async Task VerifyRemoteRootAsync(PairDef pair, IRemoteReader reader, CancellationToken ct)
+    {
+        var (rootId, rootNs) = await reader.RootIdAsync(pair.RemoteRoot, ct);
+        if (pair.Roots is {} saved && (saved.RemoteRootId != rootId || saved.RemoteNamespaceId != rootNs))
+            throw new RemoteReadStoppedException(TextKey.FailRootChanged, Text.Get(TextKey.FailRootChanged));
+    }
+
     // Stage each page before accepting its cursor; an incomplete listing must not mark missing remote rows.
     private async Task<bool> List(PairDef pair, PathScope scope, IRemoteReader reader, string range, bool firstSync,
         IRepairSession session, CancellationTokenSource scans, ILog log)
@@ -104,9 +111,7 @@ public sealed class Repair
         list.Start();
         try
         {
-            var (rootId, rootNs) = await reader.RootIdAsync(pair.RemoteRoot, ct);
-            if (pair.Roots is {} saved && (saved.RemoteRootId != rootId || saved.RemoteNamespaceId != rootNs))
-                throw new RemoteReadStoppedException(TextKey.FailRootChanged, Text.Get(TextKey.FailRootChanged));
+            await VerifyRemoteRootAsync(pair, reader, ct);
             var path = PathNames.RootedDropboxPath(pair.RemoteRoot, range);
             if (range.Length != 0)
             {

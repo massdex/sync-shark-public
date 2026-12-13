@@ -154,11 +154,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         var (since,until)=ActivityFilter.Bounds(DateTime.Today,ActivityFilter.Days(Period));
         var counts=new HomeChanges(since,until);
         // A read streams into a panel that was empty when it started; a shown panel changes only to a complete read or by its tail's own lines.
-        bool streamRows=Recent.Count==0; int gaps=0;
-        void Publish(bool complete) {
-            if(complete || streamCounts) ShowCounts(counts);
-            if(complete || streamRows) ShowRows(rows);
-        }
+        bool streamRows=Recent is []; int gaps=0;
         List<(RunLines Target,LiveHost.Display Reader)> logs=[];
         void Follow() {
             if(status.Host is not {} peer || !peer.Methods.Contains(HostMethods.HostWatch)) return;
@@ -174,18 +170,14 @@ public sealed partial class HomeViewModel : ViewModelBase
                     var projection=new ActivityHistory<Runs.RunLineRowViewModel>(log.Current);
                     return history.ReadHistoryAsync(source,generation,ActivityFilter.PeriodRead(pair.Definition.Id,log.Log,Show,since,until), (result,page)=> {
                         partial |= !result.IsOk();
-                        if(page.Count!=0) { Accept(page,projection,rows,counts,pair,option,pairLink,since,until); Publish(false); }
+                        if(page.Count!=0) { Accept(page,projection,rows,counts,pair,option,pairLink,since,until); Publish(false,streamRows,counts,rows); }
                     }, atEnd: log.Log==pair.CurrentLog ? (position,ordinal)=> {
                         var display=new LiveHost.Display {Log=log.Log,Position=position,Ordinal=ordinal}; bool gap=false;
                         display.Deliver=e=>history.Apply(generation,e,append=>{
                             if(append.Closed)return;
                             // The status read re-follows a faulted tail from its cursor; the log's next delivered page ends its gap.
                             if(gap!=(append.Error!=null)) { gap=!gap; gaps+=gap ? 1 : -1; Progress=partial || gaps!=0 ? DesktopText.Get("HomePartial") : string.Empty; }
-                            Span<long> held=stackalloc long[Counts.Count];
-                            if(partial) for(int i=0;i<held.Length;i++) held[i]=Counts[i].Count-counts[Counts[i].Category];
-                            Accept(append.Lines,projection,rows,counts,pair,option,pairLink,since,until);
-                            for(int i=0;i<held.Length;i++) Counts[i].Count=counts[Counts[i].Category]+held[i];
-                            ShowRows(rows);
+                            AcceptTail(partial,counts,rows,()=>Accept(append.Lines,projection,rows,counts,pair,option,pairLink,since,until));
                         });
                         logs.Add((new(pair.Definition.Id,log.Log),display));
                     } : null);
@@ -194,14 +186,27 @@ public sealed partial class HomeViewModel : ViewModelBase
                 if(stopped!=null) partial=true;
             } catch(Exception ex) { if(!history.IsCurrent(generation)) return; partial=true; ErrorMessage=ex.Message; }
         }
-        await history.FinishReadAsync(generation,()=>{
-            Publish(!partial);
-            Progress=partial ? DesktopText.Get("HomePartial") : string.Empty;
-            if(!partial) resume=Follow; // Only a complete catch-up is resumed; the status listener reads a partial one again.
-            // The tail adds its lines to what is shown, so a partial catch-up keeps following without showing a lower prefix.
-            if(partial) { rows.Clear(); rows.AddRange(Recent.Cast<Runs.RunLineRowViewModel>()); }
-            Follow();
-        });
+        await history.FinishReadAsync(generation,()=>FinishHistory(partial,streamRows,counts,rows,Follow));
+    }
+    private void Publish(bool complete,bool streamRows,HomeChanges counts,List<Runs.RunLineRowViewModel> rows) {
+        if(complete || streamCounts) ShowCounts(counts);
+        if(complete || streamRows) ShowRows(rows);
+    }
+    private void FinishHistory(bool partial,bool streamRows,HomeChanges counts,List<Runs.RunLineRowViewModel> rows,Action follow) {
+        Publish(!partial,streamRows,counts,rows);
+        Progress=partial ? DesktopText.Get("HomePartial") : string.Empty;
+        if(!partial) resume=follow; // Only a complete catch-up is resumed; the status listener reads a partial one again.
+        // The tail adds its lines to what is shown, so a partial catch-up keeps following without showing a lower prefix.
+        if(partial) { rows.Clear(); rows.AddRange(Recent.Cast<Runs.RunLineRowViewModel>()); }
+        follow();
+    }
+    // A partial catch-up's shown counts include lines its own tally lacks; a tail page adds to the shown counts, keeping that difference.
+    private void AcceptTail(bool partial,HomeChanges counts,List<Runs.RunLineRowViewModel> rows,Action accept) {
+        Span<long> held=stackalloc long[Counts.Count];
+        if(partial) for(int i=0;i<held.Length;i++) held[i]=Counts[i].Count-counts[Counts[i].Category];
+        accept();
+        for(int i=0;i<held.Length;i++) Counts[i].Count=counts[Counts[i].Category]+held[i];
+        ShowRows(rows);
     }
     private void Accept(IReadOnlyList<RunLine> page, ActivityHistory<Runs.RunLineRowViewModel> projection, List<Runs.RunLineRowViewModel> rows,
         HomeChanges counts, PairInfo pair, Runs.PairOption option, AsyncRelayCommand pairLink, DateTime since, DateTime until) {

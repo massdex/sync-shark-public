@@ -10,17 +10,6 @@ namespace SyncShark.Core.Tests.Host;
 
 internal static class HostChecks
 {
-    // The command must have completed when it renders its own full terminal record. Cancelling at
-    // the next quiet heartbeat catches an unrecognized producer start without leaving CI waiting forever.
-    private sealed class Output(CancellationTokenSource client) : StringWriter
-    {
-        public override Task WriteLineAsync(ReadOnlyMemory<char> value, CancellationToken ct = default)
-        {
-            if (value.Span.SequenceEqual(Text.Get(TextKey.StatusStillWorking, (TextArg.Name, Text.Get(TextKey.StageRepair)))) && ToString().Contains("local=1; remote=1"))
-                client.Cancel();
-            return base.WriteLineAsync(value, ct);
-        }
-    }
     internal static async Task StageSweep()
     {
         await CheckPair(ResourceNames.NewId());
@@ -122,40 +111,26 @@ internal static class HostChecks
         Check.Require(Runs(a.Id).SequenceEqual([runA]) && Runs(b.Id).Length == 3, "Pair resume restarted an unrelated loop");
         await Idle(a.Id); await Idle(b.Id);
         var api = new HostApi(f.Host,f.Commands); var args = new[] {"repair", "--pair", a.Id};
-        // Hold the range root read. A full request arriving here cannot finish on the range end.
-        async Task Range(string rel, bool ignored)
-        {
-            var db = f.Host.Store!;
-            await using (var session = await db.Observed.OpenRepairAsync(a.Id, false, PathNames.Key(rel), default)) {
-                await session.AddUnreadAsync(rel, false, default); await session.MergeAsync(true, false, default);
-            }
-            if (ignored) await f.Call(0, "ignore", "--pair", a.Id, "--rel", rel);
-            var hold = probe!.Hold(nameof(IRemoteReader.ReadOneAsync));
-            await f.Call(0, "retry", "--pair", a.Id, "--rel", rel);
-            var path = await hold.Entered.Task;
-            try { Check.Require(PathNames.Same(path, PathNames.RootedDropboxPath(a.RemoteRoot, rel)), "Retry requested a different range"); }
-            finally { if (ignored) hold.Release.TrySetResult(); }
-            if (ignored) { await Idle(a.Id); return; }
-            using var client = new CancellationTokenSource(); using var output = new Output(client);
-            var waiting = FixtureCommand.Run(args, api, output, TextWriter.Null, client.Token);
-            var full = probe.Hold(nameof(IRemoteReader.ListAsync)); hold.Release.TrySetResult();
-            var next = await Task.WhenAny(full.Entered.Task, waiting);
-            try { Check.Require(next == full.Entered.Task && !waiting.IsCompleted, "Range completion released a full Repair waiter"); }
-            finally { full.Release.TrySetResult(); }
-            Check.Require(await waiting == 0 && output.ToString().Contains("local=1; remote=1"), "Full InProgress/Ended pair did not complete the command");
-            await Idle(a.Id);
+        // A Retry decides its one item again and never starts a Repair; an unread item keeps its notice (product-v4-0132, product-v4-0141).
+        // Seed only the store: neither filesystem nor remote feed can wake this idle pair, so only the Retry runs the turn.
+        var store = f.Host.Store!;
+        const string unread = "unread";
+        await using (var session = await store.Observed.OpenRepairAsync(a.Id, false, PathNames.Key(unread), default)) {
+            await session.AddUnreadAsync(unread, false, default); await session.MergeAsync(true, false, default);
         }
-        // Seed only the store: neither filesystem nor remote feed can wake this idle pair.
-        var store = f.Host.Store!.Observed;
-        const string quiet = "quiet-read-row";
-        await store.ApplyLocalAsync(a.Id, [new(quiet, new LocalFacts(false, 1, 1, 1))], null, default);
-
-        var due = probe!.Hold(nameof(IRemoteReader.ReadOneAsync));
-        await f.Call(0,"retry","--pair",a.Id,"--rel",quiet);
-        try { Check.Require(PathNames.Same(await due.Entered.Task, PathNames.RootedDropboxPath(a.RemoteRoot, quiet)), "Quiet read row waited for a feed event or requested the wrong range"); }
-        finally { due.Release.TrySetResult(); }
+        var read = probe!.Hold(nameof(IRemoteReader.ReadOneAsync)); var lists = probe.Lists;
+        await f.Call(0, "retry", "--pair", a.Id, "--rel", unread);
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+        {
+            try {
+                while (store.Pairs.Find(a.Id, PathNames.Key(unread))?.Tries is not > 0 && !read.Entered.Task.IsCompleted)
+                { deadline.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
+            }
+            finally { read.Release.TrySetResult(); }
+        }
+        Check.Require(!read.Entered.Task.IsCompleted && probe.Lists == lists && store.Pairs.VisibleNotice(a.Id, unread) != null,
+            "A Retry started a Repair instead of deciding its one item: read " + (read.Entered.Task.IsCompleted ? read.Entered.Task.Result : "none") + ", lists " + lists + " -> " + probe.Lists);
         await Idle(a.Id);
-        await Range("unread", false); await Range("ignored", true);
         var depart = probe!.Hold(nameof(IRemoteReader.ListAsync)); using (var client = new CancellationTokenSource()) {
             var waiting = FixtureCommand.Run(args, api, TextWriter.Null, TextWriter.Null, client.Token); await depart.Entered.Task;
             client.Cancel(); try { await waiting; throw new InvalidDataException("Client departure retained the waiter"); }

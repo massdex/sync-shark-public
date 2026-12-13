@@ -16,6 +16,7 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 [Collection(nameof(WpfCollection))]
 public sealed class HomeRefreshRenderTests(WpfTestApp wpf)
 {
+    /// <summary>Rendering each Home refresh phase in both themes produces the recorded panel text and picture.</summary>
     [Theory, InlineData("Light"), InlineData("Dark")]
     public void Home_refresh_phases_render(string theme) => wpf.Run(app => {
         var resources=app.Resources.MergedDictionaries; var previous=resources[0]; var context=SynchronizationContext.Current;

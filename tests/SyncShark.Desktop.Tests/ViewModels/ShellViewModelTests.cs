@@ -60,13 +60,10 @@ public sealed class ShellViewModelTests
         Assert.Null(shell.Runs.OperationCategory);
     }
 
-    private sealed class FailingHost(ReleasedCommandHost inner) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    private sealed class FailingHost(ReleasedCommandHost inner) : ForwardingHost(inner)
     {
         public bool Fail { get; set; }
-        public string? UnavailableReason => inner.UnavailableReason;
-        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
-        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
-        public Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default) => Fail ? throw new System.IO.IOException("pipe closed") : inner.Call(method, input, ct);
+        public override Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default) => Fail ? throw new System.IO.IOException("pipe closed") : Host.Call(method, input, ct);
     }
 
     [Fact]

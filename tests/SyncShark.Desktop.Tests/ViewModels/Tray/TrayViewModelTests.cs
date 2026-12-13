@@ -334,10 +334,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         var paged = new FirstPageHost(host.Commands, reads, size: 1);
         string? opened=null;
         using var tray = new TrayViewModel(host, new SynchronousDispatcher(), paged, () => {}, () => {}, id => {opened=id; return Task.CompletedTask;}, () => {});
-        tray.ApplyStatus(await TestHost.ReadStatusAsync(host), false, true);
-        var pair = tray.Pairs.Last();
-        host.Commands.Items(pair.PairId).Add((new("a/1", "FailLocalInUse", "In use.", Actions: ["retry"]), false));
-        host.Commands.Items(pair.PairId).Add((new("deep/2", "FailLocalInUse", "In use.", Actions: ["retry"]), false));
+        var pair = await LastPairWithTwoRetryNotices(tray, host);
         tray.SetFeedOpen(true); tray.ToggleNotices.Execute(null);
         // A period is not a notices filter, so it neither marks the filter nor narrows the notices.
         tray.Period = "ThirtyDays"; Assert.False(tray.FilterActive);
@@ -380,6 +377,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.Contains(DesktopText.Get("NoticeUnreadable").TrimEnd('.'), tray.Notices!.ReadError);
     }
 
+    /// <summary>A tray Retry updates the visible row and its actions.</summary>
     [Fact]
     public async Task A_tray_Retry_updates_the_visible_row_and_its_actions()
     {
@@ -394,6 +392,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.False(shown.Actions!.Retry.CanExecute(shown.Target)); Assert.True(shown.Actions.Ignore.CanExecute(shown.Target));
     }
 
+    /// <summary>A tray Ignore action removes the row.</summary>
     [Fact]
     public async Task A_tray_Ignore_removes_the_row()
     {
@@ -404,6 +403,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.Contains(Shown(tray), r => r.Target.Item.Path == "n1/a");
     }
 
+    /// <summary>A tray notices refresh keeps the shown rows while it reads.</summary>
     [Fact]
     public async Task A_tray_notices_refresh_keeps_the_shown_rows_while_it_reads()
     {
@@ -415,6 +415,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.Equal(before, Shown(tray).Select(r => r.Target.Item.Path));
     }
 
+    /// <summary>Switching account drops the old pairs' tray notices at once.</summary>
     [Fact]
     public async Task Switching_account_drops_the_old_pairs_tray_notices_at_once()
     {
@@ -427,6 +428,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.Contains(Shown(tray), r => r.Target.Item.Path == "n1/a");
     }
 
+    /// <summary>A slow pair's notices read does not hold up the other pairs' tray notices.</summary>
     [Fact]
     public async Task A_slow_pair_does_not_hold_up_the_other_pairs_tray_notices()
     {
@@ -435,6 +437,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.DoesNotContain(Shown(tray), r => r.Target.PairId == pairs[0].PairId);
     }
 
+    /// <summary>A tray action ending after the switch to Activity reads no notices.</summary>
     [Fact]
     public async Task A_tray_action_ending_after_the_switch_to_Activity_reads_no_notices()
     {
@@ -448,6 +451,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.Equal(lists, gate.Lists);
     }
 
+    /// <summary>A new tray search drops the previous search's rows at once.</summary>
     [Fact]
     public async Task A_new_tray_search_drops_the_old_searchs_rows_at_once()
     {
@@ -457,6 +461,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.Empty(Shown(tray));
     }
 
+    /// <summary>An unusable host clears the tray notices and stops loading.</summary>
     [Fact]
     public async Task An_unusable_host_clears_the_tray_notices_and_stops_loading()
     {
@@ -467,6 +472,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.Empty(Shown(tray)); Assert.False(tray.Notices.Reading);
     }
 
+    /// <summary>An unchanged tray notices refresh does not republish the list.</summary>
     [Fact]
     public async Task An_unchanged_tray_notices_refresh_does_not_republish_the_list()
     {
@@ -477,6 +483,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         Assert.Equal(0, published);
     }
 
+    /// <summary>A renamed pair relabels its unchanged tray notices under the new name.</summary>
     [Fact]
     public async Task A_renamed_pair_relabels_its_unchanged_tray_notices()
     {
@@ -506,20 +513,27 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
     }
 
     // Holds each notices read that Holds picks until the read is cancelled, and each Retry or Ignore until Action ends; counts notices reads.
-    private sealed class GateHost(ReleasedCommandHost inner) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    private sealed class GateHost(ReleasedCommandHost inner) : ForwardingHost(inner)
     {
         public Func<ItemList, bool> Holds { get; set; } = _ => false;
         public Task Action { get; set; } = Task.CompletedTask;
         public int Lists { get; private set; }
-        public string? UnavailableReason => inner.UnavailableReason;
-        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
-        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
-        public async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
+        public override async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
         {
             if (input is ItemList q) { Lists++; if (Holds(q)) await Task.Delay(Timeout.Infinite, ct); }
             if (input is ItemPath or SetIgnored) await Action;
-            return await inner.Call(method, input, ct);
+            return await Host.Call(method, input, ct);
         }
+    }
+
+    // Applies the host's status, then gives its last pair the two retry notices both tray reads share.
+    private static async Task<TrayPairItem> LastPairWithTwoRetryNotices(TrayViewModel tray, FakeHostClient host)
+    {
+        tray.ApplyStatus(await TestHost.ReadStatusAsync(host), false, true);
+        var pair = tray.Pairs.Last();
+        host.Commands.Items(pair.PairId).Add((new("a/1", "FailLocalInUse", "In use.", Actions: ["retry"]), false));
+        host.Commands.Items(pair.PairId).Add((new("deep/2", "FailLocalInUse", "In use.", Actions: ["retry"]), false));
+        return pair;
     }
 
     // One pair chosen with two notices, the feed open on Activity; the first notices read is held until cancelled.
@@ -528,62 +542,51 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         var host = TestHost.CreateHost();
         var held = new HeldHost(host.Commands);
         var tray = new TrayViewModel(host, new SynchronousDispatcher(), held, () => {}, () => {}, _ => Task.CompletedTask, () => {});
-        tray.ApplyStatus(await TestHost.ReadStatusAsync(host), false, true);
-        var pair = tray.Pairs.Last();
-        host.Commands.Items(pair.PairId).Add((new("a/1", "FailLocalInUse", "In use.", Actions: ["retry"]), false));
-        host.Commands.Items(pair.PairId).Add((new("deep/2", "FailLocalInUse", "In use.", Actions: ["retry"]), false));
+        var pair = await LastPairWithTwoRetryNotices(tray, host);
         tray.SelectedPair = tray.PairOptions.Single(o => o.PairId == pair.PairId);
         tray.SetFeedOpen(true);
         return (host, held, tray, pair);
     }
 
-    private sealed class HeldHost(ReleasedCommandHost inner) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    private sealed class HeldHost(ReleasedCommandHost inner) : ForwardingHost(inner)
     {
         public List<CancellationToken> Reads { get; } = [];
         public bool Throws { get; set; }
-        public string? UnavailableReason => inner.UnavailableReason;
-        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
-        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
-        public async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
+        public override async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
         {
             if (input is ItemList) {
                 if (Throws) throw new System.IO.InvalidDataException("internal parser detail");
                 Reads.Add(ct);
                 if (Reads.Count == 1) await Task.Delay(Timeout.Infinite, ct);
             }
-            return await inner.Call(method, input, ct);
+            return await Host.Call(method, input, ct);
         }
     }
 
-    private sealed class RenamingHost(ReleasedCommandHost inner) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    private sealed class RenamingHost(ReleasedCommandHost inner) : ForwardingHost(inner)
     {
         public string? Name { get; set; }
-        public string? UnavailableReason => inner.UnavailableReason;
-        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
-        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
-        public async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
+        public override async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
         {
-            var reply = await inner.Call(method, input, ct);
+            var reply = await Host.Call(method, input, ct);
             return Name != null && reply.Value is AccountInfo[] accounts ? reply with { Value = accounts.Select(a => a.Id == TestHost.WorkAccountId ? a with { DisplayName = Name } : a).ToArray() } : reply;
         }
     }
 
     // Says every notice page has a page after it, so a reader that follows Next would read again; a size keeps only that many rows.
-    private sealed class FirstPageHost(ReleasedCommandHost inner, List<ItemList> reads, int size = int.MaxValue) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    private sealed class FirstPageHost(ReleasedCommandHost inner, List<ItemList> reads, int size = int.MaxValue) : ForwardingHost(inner)
     {
-        public string? UnavailableReason => inner.UnavailableReason;
-        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
-        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
-        public async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
+        public override async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
         {
             if (input is ItemList q) reads.Add(q);
-            var reply = await inner.Call(method, input, ct);
+            var reply = await Host.Call(method, input, ct);
             if (reply.Value is not Page<ItemInfo> page) return reply;
             return reply with { Value = page with { Items = [.. page.Items.Take(size)], Next = "more" } };
         }
     }
 
     // The tray's search decides which rows take its display slots, so the newest searched rows fill it; each row is complete when the list announces it.
+    /// <summary>The tray fills its display limit with the newest searched rows, complete when announced.</summary>
     [Fact]
     public async Task The_tray_fills_its_display_limit_with_the_newest_searched_rows_complete_when_announced()
     {

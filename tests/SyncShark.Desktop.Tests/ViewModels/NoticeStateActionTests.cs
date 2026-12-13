@@ -121,17 +121,14 @@ public class NoticeStateActionTests
     private static ApiResult Done(bool _,SetExclusion input) => Reply(new NoticeActionResult(new Dictionary<string,long> { ["done"] = input.Rows.Count },null));
 
     // Answers pair.setExclusion: the scripted preview, and a Confirm that counts every sent row done; records every Save.
-    private sealed class SavingHost(ReleasedCommandHost inner) : IStructuredHost
+    private sealed class SavingHost(ReleasedCommandHost inner) : ForwardingHost(inner)
     {
         public List<SetExclusion> Saves { get; } = [];
         public Func<SetExclusion,ApiResult> Preview { get; set; } = _ => new(ApiResult.Failed);
         public Func<SetExclusion,ApiResult> Confirm { get; set; } = input => Done(true,input);
-        public string? UnavailableReason => inner.UnavailableReason;
-        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
-        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
-        public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default)
+        public override Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default)
         {
-            if (input is not SetExclusion save) return inner.Call(method,input,ct);
+            if (input is not SetExclusion save) return Host.Call(method,input,ct);
             lock (Saves) Saves.Add(save);
             return Task.FromResult(save.Preview ? Preview(save) : Confirm(save));
         }

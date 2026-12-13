@@ -73,17 +73,14 @@ public sealed class NoticeScaleTests(WpfTestApp wpf, ITestOutputHelper output)
     }
 
     // Answers item.rename previews with one line per row; a held preview waits until released.
-    private sealed class PreviewHost(ReleasedCommandHost inner, int count) : IStructuredHost
+    private sealed class PreviewHost(ReleasedCommandHost inner, int count) : ForwardingHost(inner)
     {
         private TaskCompletionSource? held;
         public void Hold() => held = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public void Release() => held?.TrySetResult();
-        public string? UnavailableReason => inner.UnavailableReason;
-        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
-        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
-        public async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
+        public override async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
         {
-            if (input is not ItemRename rename) return await inner.Call(method, input, ct);
+            if (input is not ItemRename rename) return await Host.Call(method, input, ct);
             if (held is {} wait) await wait.Task;
             return new(ApiResult.Ok, new Page<RenameLine>([.. Enumerable.Range(0, count).Select(i => $"Notes/{i:D4} 12:30.txt").Select(p => new RenameLine(p, Names, p, "id:" + p, p.Replace(':', '_')[6..]))], null));
         }

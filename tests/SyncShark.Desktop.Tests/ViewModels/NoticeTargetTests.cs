@@ -216,18 +216,15 @@ public class NoticeTargetTests
     private static async Task Choose(NoticesViewModel vm,string label) { vm.Choices.Reasons.Single(c => c.Label.StartsWith(label,StringComparison.Ordinal)).Selected = true; await vm.Load; }
 
     // Two rows per group page and per ungrouped page, so one group or the list spans pages; records every request and can hold, fail or watch group page reads.
-    private sealed class PagedHost(ReleasedCommandHost inner) : IStructuredHost
+    private sealed class PagedHost(ReleasedCommandHost inner) : ForwardingHost(inner)
     {
-        public ReleasedCommandHost Inner => inner;
+        public ReleasedCommandHost Inner => Host;
         public List<object> Sent { get; } = [];
         public List<CancellationToken> Reads { get; } = [];
         public bool Fail { get; set; }
         public TaskCompletionSource? Hold { get; set; }
         public Action<ItemList>? OnGroupRead { get; set; }
-        public string? UnavailableReason => inner.UnavailableReason;
-        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
-        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
-        public async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default)
+        public override async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default)
         {
             lock (Sent) Sent.Add(input!);
             if (input is ItemList { Group: not null } read) {
@@ -236,7 +233,7 @@ public class NoticeTargetTests
                 if (Hold is {} hold) await hold.Task.WaitAsync(ct);
                 if (Fail) return new(ApiResult.Unavailable);
             }
-            var reply = await inner.Call(method,input,ct);
+            var reply = await Host.Call(method,input,ct);
             if (input is not ItemList q || q is { GroupBy: not null, Group: null } || reply.Value is not Page<ItemInfo> page) return reply;
             var rest = page.Items.Where(i => q.After == null || string.CompareOrdinal(i.Path,q.After) > 0).ToArray();
             return reply with { Value = new Page<ItemInfo>(rest.Take(2).ToArray(),rest.Length > 2 ? rest[1].Path : null) };

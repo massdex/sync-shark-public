@@ -561,18 +561,15 @@ public sealed class PairsViewModelTests
     }
 
     // Forwards to the fake host and records every request; for a pair update, Reply replaces the host's answer and Hold delays it.
-    private sealed class RecordingHost(ReleasedCommandHost inner) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    private sealed class RecordingHost(ReleasedCommandHost inner) : ForwardingHost(inner)
     {
         public List<object?> Sent { get; } = [];
         public Task? Hold { get; set; }
         public ApiResult? Reply { get; set; }
-        public string? UnavailableReason => inner.UnavailableReason;
-        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
-        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
-        public Task<ApiResult> StreamAsync<T>(string method,T input,Func<System.Text.Json.JsonElement,Task> output,CancellationToken ct) => inner.StreamAsync(method,input,output,ct);
-        public async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) {
-            Sent.Add(input); if (input is not PairUpdate) return await inner.Call(method,input,ct);
-            var reply = Reply ?? await inner.Call(method,input,ct);
+        public override Task<ApiResult> StreamAsync<T>(string method,T input,Func<System.Text.Json.JsonElement,Task> output,CancellationToken ct) => Host.StreamAsync(method,input,output,ct);
+        public override async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) {
+            Sent.Add(input); if (input is not PairUpdate) return await Host.Call(method,input,ct);
+            var reply = Reply ?? await Host.Call(method,input,ct);
             if (Hold != null) await Hold;
             return reply;
         }

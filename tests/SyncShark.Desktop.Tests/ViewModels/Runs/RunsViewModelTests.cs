@@ -53,8 +53,8 @@ public sealed class RunsViewModelTests
     {
         var projection = new ActivityHistory<RunLineRowViewModel>(true);
         var line = new RunLine(1,"pair","log",null,new(RunEventKind.Effect,operation,"a","","Failed"));
-        Assert.Equal(fileChange, projection.Project(line, "FileChanges", Row, [], out _) != null);
-        Assert.NotNull(projection.Project(line, "AllActivity", Row, [], out _));
+        Assert.Equal(fileChange, projection.Project(line, "FileChanges", Row, [], r => r.Line, out _) != null);
+        Assert.NotNull(projection.Project(line, "AllActivity", Row, [], r => r.Line, out _));
     }
 
     [Theory]
@@ -235,12 +235,12 @@ public sealed class RunsViewModelTests
         var at=DateTimeOffset.Now;var projection=new ActivityHistory<RunLineRowViewModel>(current);
         var run=new RunHistory(RunHistory.AutoSync,global::SyncShark.Core.Contracts.LogLine.Automatic,at,RunHistory.Running);
         var rows=new List<RunLineRowViewModel>();
-        void Add(RunHistory boundary){var row=projection.Project(new(rows.Count,"p","log",at,RunEvent.Parse(boundary.Line())),"Runs",Row,rows,out _);rows.Add(row!);}
+        void Add(RunHistory boundary){var row=projection.Project(new(rows.Count,"p","log",at,RunEvent.Parse(boundary.Line())),"Runs",Row,rows,r=>r.Line,out _);rows.Add(row!);}
         Add(run);Add(run with {Kind=RunHistory.Repair});Assert.All(rows,r=>{ Assert.Equal(outcome,r.Run!.Outcome); Assert.Contains(DesktopText.Get(current?"RunOutcomeRunning":"RunUnexpected"),r.Subtitle); });
         Add(run with {Kind=RunHistory.Repair,Outcome=RunHistory.Completed});Assert.Equal(2,rows.Count);Assert.Equal(RunHistory.Completed,rows[1].Run!.Outcome);
         Assert.Equal(current,run.InWindow(at,at.AddDays(1),at.AddDays(2),current));
         Assert.True((run with {Outcome=RunHistory.Completed}).InWindow(at.AddDays(2),at.AddDays(1),at.AddDays(2),false));
-        Assert.Null(projection.Project(new(1,"stage"),"AllActivity",Row,[],out _));
+        Assert.Null(projection.Project(new(1,"stage"),"AllActivity",Row,[],r=>r.Line,out _));
     }
 
     private static RunLineRowViewModel Row(RunLine line, RunHistory? run) => new(line, new("p", "Pair A", false), run);

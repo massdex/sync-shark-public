@@ -73,6 +73,12 @@ public sealed class HomeRefreshTests
     }
     internal static readonly Func<RunLines,Task<ApiResult>> Unreadable = _ => Task.FromResult(new ApiResult(ApiResult.Unreadable));
     internal static string[] Titles(HomeViewModel home) => [..home.Recent.OfType<Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel>().Select(r=>r.Title)];
+    /// <summary>Builds the shell and status-listener wiring the live follow tests share, with the two Logs' pages scripted.</summary>
+    internal static ShellViewModel Follow(Rig rig, LiveHost live) {
+        rig.Reader.StatusHook = _ => Task.FromResult(new StatusRead(new(ApiResult.Ok),Peer,live.ReadPairs(rig.Host.Pairs.ToArray())));
+        rig.Pages["cur"]=Log(2,100); rig.Pages["old"]=Log(8,0);
+        return new ShellViewModel(rig.Reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),live);
+    }
 
     /// <summary>T1: a same-scope catch-up (capacity grown past a full list) holds counts and rows until it completes, then swaps once and follows.</summary>
     [Fact]
@@ -94,9 +100,7 @@ public sealed class HomeRefreshTests
     public async Task T2_Failed_catch_up_recovers_on_the_status_listener_without_leaving_Home() {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var rig = new Rig(); using var live = new LiveHost(); var wire = rig.Host;
-        rig.Reader.StatusHook = _ => Task.FromResult(new StatusRead(new(ApiResult.Ok),Peer,live.ReadPairs(rig.Host.Pairs.ToArray())));
-        using var shell = new ShellViewModel(rig.Reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),live);
-        rig.Pages["cur"]=Log(2,100); rig.Pages["old"]=Log(8,0);
+        using var shell = Follow(rig, live);
         rig.ListGate = _ => Task.FromResult(new ApiResult(ApiResult.Unreadable));
         await shell.RefreshAsync(); shell.WindowShown(true); var home = Assert.IsType<HomeViewModel>(shell.CurrentViewModel);
         // The listener: the live watch wakes on a status change and raises Changed, which the shell turns into a status read.
@@ -129,9 +133,7 @@ public sealed class HomeRefreshTests
     public async Task T3_Faulted_tail_refollows_from_its_cursor_on_the_status_read() {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10)); using var stop = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
         var rig = new Rig(); using var live = new LiveHost(); var wire = rig.Host;
-        rig.Reader.StatusHook = _ => Task.FromResult(new StatusRead(new(ApiResult.Ok),Peer,live.ReadPairs(rig.Host.Pairs.ToArray())));
-        using var shell = new ShellViewModel(rig.Reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),live);
-        rig.Pages["cur"]=Log(2,100); rig.Pages["old"]=Log(8,0);
+        using var shell = Follow(rig, live);
         await shell.RefreshAsync(); shell.WindowShown(true); var home = Assert.IsType<HomeViewModel>(shell.CurrentViewModel);
         Assert.Equal(10,home.Counts[0].Count); Assert.Null(home.PartialStatus);
         // The running watch: Home's registered display loses its log, and a status change wakes the listener.
@@ -229,6 +231,62 @@ public sealed class HomeRefreshTests
         var reads = 0; rig.Host.BeforeItems = (_,_) => { reads++; return Task.CompletedTask; };
         rig.Status(rig.Host.Pairs.ToArray()); await rig.Home.Notices.Load;
         Assert.Equal(1,reads); Assert.Null(rig.Home.Notices.ReadError); Assert.Equal(2,rig.Home.Notices.ActivityRows.Count);
+        rig.Home.StopHistory();
+    }
+
+    /// <summary>R4: a run's end on the live tail replaces its start after a partial same-scope read kept the shown rows; a later complete read agrees.</summary>
+    [Fact]
+    public void R4_Tail_end_replaces_the_shown_start_after_a_partial_read() {
+        var run = new RunHistory(RunHistory.Repair,global::SyncShark.Core.Contracts.LogLine.Automatic,Start.AddSeconds(100),RunHistory.Running);
+        LogLineInfo Stage(RunHistory r) => new(Start.AddSeconds(100),RunEvent.Parse(r.Line()));
+        var rig = new Rig(capacity:3); rig.Home.Show = ActivityFilter.AllActivity;
+        int Runs() => rig.Home.Recent.OfType<Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel>().Count(r=>r.Line.Event.Kind==RunEventKind.Stage);
+        rig.Pages["cur"]=q=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([Stage(run)],1,null))); rig.Pages["old"]=Log(2,0);
+        rig.Show(); Assert.Equal(3,rig.Home.Recent.Count); Assert.Equal(1,Runs());
+        rig.Pages["old"]=Unreadable; rig.Home.PreviewCapacity = 8; Assert.NotNull(rig.Home.PartialStatus);
+        var ended = Stage(run with {Outcome=RunHistory.Completed}) with {At=Start.AddSeconds(150)};
+        rig.Pages["cur"]=q=>q.After==0 ? Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([Stage(run)],1,null))) : Task.FromResult(Transported(q,[ended],2).GetAwaiter().GetResult());
+        rig.Tails["cur"].SetResult(new(ApiResult.Ok,new Wake(1,2,true)));
+        Assert.Equal(1,Runs()); Assert.Equal(3,rig.Home.Recent.Count);
+        rig.Pages["cur"]=q=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([Stage(run),ended],2,null))); rig.Pages["old"]=Log(2,0); rig.Status(rig.A);
+        Assert.Equal(1,Runs()); Assert.Null(rig.Home.PartialStatus);
+        Assert.Equal(RunHistory.Completed,rig.Home.Recent.OfType<Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel>().Single(r=>r.Run!=null).Run!.Outcome);
+        rig.Home.StopHistory();
+    }
+
+    /// <summary>R6: a run start cropped out of the fresh partial read, but still shown, is replaced by its end on the live tail.</summary>
+    [Fact]
+    public void R6_Tail_end_replaces_a_shown_start_the_partial_read_cropped() {
+        var run = new RunHistory(RunHistory.Repair,global::SyncShark.Core.Contracts.LogLine.Automatic,Start.AddSeconds(100),RunHistory.Running);
+        LogLineInfo Stage(RunHistory r,int second) => new(Start.AddSeconds(second),RunEvent.Parse(r.Line()));
+        var rig = new Rig(capacity:3); rig.Home.Show = ActivityFilter.AllActivity;
+        string[] Outcomes() => [..rig.Home.Recent.OfType<Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel>().Where(r=>r.Run!=null).Select(r=>r.Run!.Outcome)];
+        rig.Pages["cur"]=q=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([Stage(run,100)],1,null))); rig.Pages["old"]=Log(2,0);
+        rig.Show(); Assert.Equal([RunHistory.Running],Outcomes());
+        // The same run records eight newer effects, so the fresh read at the grown capacity crops its start; the older log fails.
+        LogLineInfo[] fresh = [Stage(run,100),..Uploads(8,110)]; var ended = Stage(run with {Outcome=RunHistory.Completed},150);
+        rig.Pages["cur"]=q=>q.After==0 ? Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(fresh,9,null))) : Task.FromResult(Transported(q,[ended],10).GetAwaiter().GetResult());
+        rig.Pages["old"]=Unreadable; rig.Home.PreviewCapacity = 8; Assert.NotNull(rig.Home.PartialStatus);
+        Assert.Equal([RunHistory.Running],Outcomes());
+        rig.Tails["cur"].SetResult(new(ApiResult.Ok,new Wake(1,10,true)));
+        Assert.Equal([RunHistory.Completed],Outcomes());
+        rig.Home.StopHistory();
+    }
+
+    /// <summary>R5: a renamed pair whose preview read fails keeps its notices under the new name while another pair's read succeeds.</summary>
+    [Fact]
+    public async Task R5_Failed_preview_read_keeps_rows_under_the_current_pair_name() {
+        var rig = new Rig(twoPairs:true);
+        rig.Commands.Items("a").Add(TestHost.Notice("one","a1.txt",null)); rig.Commands.Items("b").Add(TestHost.Notice("two","b1.txt",null));
+        rig.Show(); rig.Home.SelectedPairId = string.Empty; await rig.Home.Notices.Load;
+        Assert.Equal(2,rig.Home.Notices.ActivityRows.Count);
+        // An unchanged failure keeps the published rows and the selection.
+        var shown = rig.Home.Notices.ActivityRows; rig.Home.Notices.Detail = shown[0];
+        rig.Host.BeforeItems = (q,_) => q.Pair=="a" ? throw new System.IO.IOException("lost") : Task.CompletedTask;
+        rig.Home.Notices.Refresh(); await rig.Home.Notices.Load;
+        Assert.Same(shown,rig.Home.Notices.ActivityRows); Assert.Same(shown[0],rig.Home.Notices.Detail); Assert.NotNull(rig.Home.Notices.ReadError);
+        rig.A = rig.A with {Definition=rig.A.Definition with {Name="Pair A2"}}; rig.Status(rig.A,rig.B); await rig.Home.Notices.Load;
+        Assert.Equal(["Pair A2","Pair B"],rig.Home.Notices.ActivityRows.Select(r=>r.Target.PairName)); Assert.NotNull(rig.Home.Notices.ReadError);
         rig.Home.StopHistory();
     }
 

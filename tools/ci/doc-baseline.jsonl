@@ -883,7 +883,6 @@
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Tray:TrayViewModel.BellVisible:bool", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Tray:TrayViewModel.Choices:ActivityChoices", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Tray:TrayViewModel.ClearFilters:AsyncRelayCommand", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Tray:TrayViewModel.CurrentNotices:ICollectionView", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Tray:TrayViewModel.FeedError:string?", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Tray:TrayViewModel.HeaderStatus:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Tray:TrayViewModel.IsUpdating:bool", ""], "value": 1}

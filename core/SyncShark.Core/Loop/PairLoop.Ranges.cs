@@ -14,7 +14,7 @@ public sealed partial class PairLoop
     /// <summary>Queues a Repair of the range ("" or null is the whole pair). reason names why, with the native error code where there is one.</summary>
     public void RequestRepair(string? rangeKey = null, bool requested = true, string reason = LogLine.Requested, int? native = null)
     {
-        // Two item requests merge to their shared folder; "" stays a whole-pair request, which only an explicit whole-pair request makes.
+        // Two range requests merge to their shared folder; "" is the whole pair.
         PendingRepair? previous; static string Shared(string a, string b) { while (a.Length != 0 && !PathNames.IsSelfOrUnderKey(b, a)) a = PathNames.Parent(a); return a; }
         var cause = Cause(reason, native); var key = rangeKey ?? "";
         do { previous = Volatile.Read(ref repair); }
@@ -25,9 +25,6 @@ public sealed partial class PairLoop
         {
             if (older == null) return new(key, requested, cause);
             var range = key.Length == 0 || older.Range.Length == 0 ? "" : Shared(older.Range, key);
-            // Items with no shared folder never widen to the whole pair: the user's request (else the earlier one) stays queued, and the
-            // other item's row stays due and asks again.
-            if (range.Length == 0 && key.Length != 0 && older.Range.Length != 0) return older.Requested || !requested ? older : new(key, requested, cause);
             return new(range, requested || older.Requested, older.Range == range ? older.Cause : cause);
         }
     }
@@ -108,22 +105,6 @@ public sealed partial class PairLoop
         if (!result.LocalComplete || listRemote && !result.RemoteComplete) throw new IOException(result.LocalComplete ? nameof(TextKey.ReadDropboxFailed) : nameof(TextKey.ReadLocalFailed));
         return result;
     }
-    // A range's Repair inside the running session, so observation continues: without a journal the attachment continues from what it
-    // had recorded, or the walk's start if earlier, so nothing it held is skipped.
-    private async Task SessionRepair(string key, FirstSyncRange? first, IRemoteReader reader, bool owned, string cause, CancellationTokenSource session)
-    {
-        var ct = session.Token;
-        var result = await RangeRepair(key, first, reader, owned, false, cause, ct);
-        if (volume.WalksEveryStart && await db.Observed.LocalCursorAsync(current.Id, ct) is var done)
-            await AttachAsync(done is { } d && d.JournalId == result.LocalStart.JournalId && d.NextUsn < result.LocalStart.NextUsn ? d : result.LocalStart, session, owned, ct);
-    }
-    // An unread item's due recheck is its own Repair in the session, never a session restart; a failure leaves the row due on its back-off.
-    private async Task Recheck(string key, IRemoteReader reader, bool owned, CancellationTokenSource session)
-    {
-        try { await SessionRepair(key, null, reader, owned, Cause(nameof(Recheck)), session); }
-        catch (Exception e) when (!session.IsCancellationRequested && e is not (RemoteReadStoppedException or InsufficientSpaceException))
-        { log.Line(LogLine.Of("Wait", nameof(Repair), key, e.Message, nameof(Outcome.Transient))); }
-    }
     // One Repair per pending range not yet observed this session, never through the single repair slot; a failure waits for its own retry.
     private async Task<(bool Ran, long? NextMs)> ObserveRanges(IRemoteReader reader, bool owned, CancellationTokenSource session)
     {
@@ -136,7 +117,10 @@ public sealed partial class PairLoop
             ran = true;
             try
             {
-                await SessionRepair(key, range, reader, owned, Cause(nameof(FirstSyncRange)), session);
+                var result = await RangeRepair(key, range, reader, owned, false, Cause(nameof(FirstSyncRange)), ct);
+                // Without a journal the attachment continues from what it had recorded, or the walk's start if earlier, so nothing it held is skipped.
+                if (volume.WalksEveryStart && await db.Observed.LocalCursorAsync(current.Id, ct) is var done)
+                    await AttachAsync(done is { } d && d.JournalId == result.LocalStart.JournalId && d.NextUsn < result.LocalStart.NextUsn ? d : result.LocalStart, session, owned, ct);
                 await db.Pairs.MarkScannedAsync(current.Id, range, ct); rangeRetry.Remove(range);
             }
             catch (Exception e) when (!ct.IsCancellationRequested && e is not (RemoteReadStoppedException or InsufficientSpaceException))

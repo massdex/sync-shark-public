@@ -94,13 +94,8 @@ public sealed partial class NoticesViewModel : ViewModelBase
                     int tried = 0, failures = 0; string? firstFailure = null;
                     void Count(string? error) { tried++; if (error != null) { failures++; firstFailure ??= error; } shown.Report(tried); }
                     foreach (var walk in walks)
-                        for (var query = walk; ; ) {
-                            var (rows,next,error) = await Read(host,query,whole:false);
-                            if (error != null) { Count(HostOutcomeText.ForPair(owner.Definition.Name,error)); break; }
-                            foreach (var item in rows) { var result = await send(SetTarget(owner,item,hidden))!; Count(HostOutcomeText.Failure(owner.Definition.Name,result)); }
-                            if (next == null) break;
-                            query = query with { After = next };
-                        }
+                        if (await NoticeQuery.Walk(host,walk,async item => Count(HostOutcomeText.Failure(owner.Definition.Name,await send(SetTarget(owner,item,hidden))!))) is {} error)
+                            Count(HostOutcomeText.ForPair(owner.Definition.Name,error));
                     return failures == 0 ? null : ClientText.Format(ClientKey.NoticeGroupFailed,failures,tried,firstFailure);
                 });
             } finally { applying = false; Done = null; Refresh(); }
@@ -241,11 +236,6 @@ public sealed partial class NoticesViewModel : ViewModelBase
     public AsyncRelayCommand Delete { get; }
 
     private void ShowRows() { ActivityRows = roots; OnPropertyChanged(nameof(ActivityRows)); }
-    internal static string ReadFailure(ApiResult reply) => reply.ShownReason() ?? ClientText.Get(reply.Status switch {
-        ApiResult.NotRunning => ClientKey.ConnectionNotRunningTitle, ApiResult.NotTrusted => ClientKey.ConnectionNotTrustedTitle,
-        ApiResult.Unsupported => ClientKey.ConnectionIncompatibleTitle, ApiResult.NotReady or ApiResult.Unavailable => ClientKey.ConnectionNoAnswerTitle,
-        _ => ClientKey.NoticeUnreadable
-    });
     private void ShowReadError(string? reason) {
         ReadError=reason == null ? null : ClientText.Format(ClientKey.NoticeRefreshFailed,reason.TrimEnd('.'));
         OnPropertyChanged(nameof(ReadError)); OnPropertyChanged(nameof(ItemCountLabel)); OnPropertyChanged(nameof(HeaderStatus));
@@ -274,12 +264,12 @@ public sealed partial class NoticesViewModel : ViewModelBase
         string? error=null;
         async Task ReadOne(int at) {
             IReadOnlyList<ItemInfo> items=[]; string? failed=null;
-            try { var page=await Read(host,Choices.Filter.Page(owners[at].Definition.Id,false,null,HostSearch),false,ct); items=page.Rows; failed=page.Error; }
+            try { var page=await NoticeQuery.Read(host,Choices.Filter.Page(owners[at].Definition.Id,false,null,HostSearch),false,ct); items=page.Rows; failed=page.Error; }
             catch(Exception) when(!ct.IsCancellationRequested) {failed=ClientText.Get(ClientKey.NoticeUnreadable);}
             error??=failed;
             if(read!=generation) return;
-            // A failed read keeps the pair's shown rows until a complete reply replaces them.
-            if(failed!=null && parts[at].Length!=0) return;
+            // A failed read keeps the pair's shown notices, under the pair's current name, until a complete reply replaces them.
+            if(failed!=null) items=[..parts[at].Select(r=>r.Target.Item)];
             var next=items.Select(i=>ToRow(owners[at],i,false)).ToArray();
             // An unchanged page keeps the shown rows, so the list is published only when this pair's rows change.
             if(next.Length==parts[at].Length && next.Zip(parts[at]).All(x=>Same(x.First.Target,x.Second.Target))) return;
@@ -311,19 +301,6 @@ public sealed partial class NoticesViewModel : ViewModelBase
         Reading = pair != null;
         Load = Task.WhenAll(ReadFailedSaves(read,reads.Token), pair == null ? Task.CompletedTask : ReadNotices(pair.Definition.Id,Ignored,read,reads.Token));
     }
-    /// <summary>One notices query's first page as decoded, or with <paramref name="whole"/> every page gathered; a failed read says why.</summary>
-    internal static async Task<(IReadOnlyList<ItemInfo> Rows,string? Next,string? Error)> Read(IStructuredHost host,ItemList query,bool whole,CancellationToken ct = default)
-    {
-        List<ItemInfo>? gathered = null;
-        for (;;) {
-            var reply = await host.Call(HostMethods.For<ItemList>(),query,ct);
-            if (!reply.IsOk() || HostOutcomeText.Data<Page<ItemInfo>>(reply) is not {} listed) return ([],null,ReadFailure(reply));
-            if (!whole || listed.Next == null && gathered == null) return (listed.Items,listed.Next,null);
-            (gathered ??= []).AddRange(listed.Items);
-            if (listed.Next == null) return (gathered,null,null);
-            query = query with { After = listed.Next };
-        }
-    }
     // The reason summary (counts and actions per reason), the chosen names reason's character summary, then the one page; all match Search.
     private async Task ReadNotices(string id,bool hidden,long read,CancellationToken ct)
     {
@@ -333,9 +310,9 @@ public sealed partial class NoticesViewModel : ViewModelBase
             var (summary, characters, shown) = (NoticeFilter.Summary(id,hidden,search), Choices.Filter.ReadsCharacters ? NoticeFilter.CharacterSummary(id,hidden,search) : null, Choices.Filter.Page(id,hidden,page.After,search));
             var result = await Task.Run(async () => {
                 var none = (Rows: (IReadOnlyList<ItemInfo>)[], Next: (string?)null, Error: (string?)null);
-                var reasons = await Read(host,summary,true,ct);
-                var parts = reasons.Error == null && characters != null ? await Read(host,characters,true,ct) : none;
-                var rows = reasons.Error == null && parts.Error == null ? await Read(host,shown,false,ct) : none;
+                var reasons = await NoticeQuery.Read(host,summary,true,ct);
+                var parts = reasons.Error == null && characters != null ? await NoticeQuery.Read(host,characters,true,ct) : none;
+                var rows = reasons.Error == null && parts.Error == null ? await NoticeQuery.Read(host,shown,false,ct) : none;
                 return (reasons, parts, rows, error: reasons.Error ?? parts.Error ?? rows.Error);
             },ct);
             if (read != generation) return;

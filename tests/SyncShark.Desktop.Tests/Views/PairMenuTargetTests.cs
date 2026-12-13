@@ -83,13 +83,10 @@ public sealed partial class ReviewRegressionTests
     });
 
     // Records the last pause request so a test can see the resume time each duration sends.
-    private sealed class PauseRecorder(Massdex.SyncShark.Desktop.Host.IStructuredHost inner) : Massdex.SyncShark.Desktop.Host.IStructuredHost
+    private sealed class PauseRecorder(ReleasedCommandHost inner) : ForwardingHost(inner)
     {
         public SetPaused? Last { get; private set; }
-        public string? UnavailableReason => inner.UnavailableReason;
-        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
-        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
-        public Task<ApiResult> StreamAsync<T>(string method, T input, Func<System.Text.Json.JsonElement, Task> output, CancellationToken ct) => inner.StreamAsync(method, input, output, ct);
-        public Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default) { if (input is SetPaused pause) Last = pause; return inner.Call(method, input, ct); }
+        public override Task<ApiResult> StreamAsync<T>(string method, T input, Func<System.Text.Json.JsonElement, Task> output, CancellationToken ct) => Host.StreamAsync(method, input, output, ct);
+        public override Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default) { if (input is SetPaused pause) Last = pause; return Host.Call(method, input, ct); }
     }
 }

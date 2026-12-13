@@ -8,7 +8,8 @@ namespace SyncShark.Host.Presentation;
 /// </summary>
 public sealed class ActivityHistory<TRow>(bool current, Func<RunEvent, bool>? matches = null) where TRow : class
 {
-    private readonly Dictionary<string,TRow> starts = [];
+    // Each open run's start line: the stable key of its shown row, whatever row instance a list holds for it.
+    private readonly Dictionary<string,RunLine> starts = [];
 
     /// <summary>
     /// Projects <paramref name="line"/> and inserts its row in list order into <paramref name="rows"/>, which holds at most <paramref name="capacity"/>
@@ -18,7 +19,7 @@ public sealed class ActivityHistory<TRow>(bool current, Func<RunEvent, bool>? ma
     public void Accept(RunLine line, string show, DateTime since, DateTime until, IList<TRow> rows, int capacity,
         Func<TRow, RunLine> lineOf, Func<RunLine, RunHistory?, TRow> row, Func<TRow, bool> ready)
     {
-        var shown = Project(line, show, row, rows, out var run);
+        var shown = Project(line, show, row, rows, lineOf, out var run);
         if (shown == null || !ActivityFilter.InPeriod(line, run, since, until)) return;
         // A full list takes only a line ordered before its last row; a list with no capacity takes none.
         if (rows.Count >= capacity && (rows.Count == 0 || RunLine.Order(line, lineOf(rows[^1])) >= 0) || !ready(shown)) return;
@@ -28,9 +29,9 @@ public sealed class ActivityHistory<TRow>(bool current, Func<RunEvent, bool>? ma
 
     /// <summary>
     /// The row a line shows as under the <paramref name="show"/> choice, or null when it shows none, and the run it shows; a run's end takes the
-    /// start row it replaces out of <paramref name="rows"/>.
+    /// start row it replaces, found by its line through <paramref name="lineOf"/>, out of <paramref name="rows"/>.
     /// </summary>
-    public TRow? Project(RunLine line, string show, Func<RunLine, RunHistory?, TRow> row, ICollection<TRow> rows, out RunHistory? shownRun)
+    public TRow? Project(RunLine line, string show, Func<RunLine, RunHistory?, TRow> row, ICollection<TRow> rows, Func<TRow, RunLine> lineOf, out RunHistory? shownRun)
     {
         shownRun = null;
         if (matches?.Invoke(line.Event) == false) return null;
@@ -38,10 +39,11 @@ public sealed class ActivityHistory<TRow>(bool current, Func<RunEvent, bool>? ma
             return show == ActivityFilter.Runs || show == ActivityFilter.FileChanges && (!line.IsPerFile || RunEventText.IsExplorerStatusFailure(line.Event)) ? null : row(line,null);
         if (show == ActivityFilter.FileChanges || RunHistory.Read(line.Event) is not {} run) return null;
         bool start = run.Outcome == RunHistory.Running;
-        if (!start && starts.Remove(run.Kind,out var prior)) rows.Remove(prior);
+        if (!start && starts.Remove(run.Kind,out var prior))
+            foreach (var shownStart in rows) if (RunLine.Order(lineOf(shownStart), prior) == 0) { rows.Remove(shownStart); break; }
         shownRun = start && !current ? run with { Outcome=RunHistory.Unexpected } : run;
         var shown = row(line,shownRun);
-        if (start) starts[run.Kind]=shown;
+        if (start) starts[run.Kind]=line;
         return shown;
     }
 }

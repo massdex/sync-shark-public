@@ -144,16 +144,13 @@ public class NoticeRenameTests
     private static ApiResult Reply(object value) => new(ApiResult.Ok,value);
 
     // Answers item.rename: the scripted preview, and a Confirm that counts every sent line done; records every call.
-    private sealed class RenamingHost(ReleasedCommandHost inner) : IStructuredHost
+    private sealed class RenamingHost(ReleasedCommandHost inner) : ForwardingHost(inner)
     {
         public List<ItemRename> Renames { get; } = [];
         public Func<ItemRename,ApiResult> Preview { get; set; } = _ => new(ApiResult.Failed);
-        public string? UnavailableReason => inner.UnavailableReason;
-        public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
-        public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
-        public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default)
+        public override Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default)
         {
-            if (input is not ItemRename rename) return inner.Call(method,input,ct);
+            if (input is not ItemRename rename) return Host.Call(method,input,ct);
             lock (Renames) Renames.Add(rename);
             return Task.FromResult(rename.Preview ? Preview(rename) : Reply(new NoticeActionResult(new Dictionary<string,long> { ["done"] = rename.Rows.Count },null)));
         }

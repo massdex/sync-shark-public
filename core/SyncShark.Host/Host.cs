@@ -266,7 +266,7 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
     internal async Task<bool> Retry(string id, string rel, CancellationToken ct, string? notice = null)
     {
         var result = await Store!.Pairs.RetryAsync(id, rel, ct, notice);
-        if (result.Found) members.GetValueOrDefault(id)?.Loop?.RequestRepair(PathNames.Key(rel));
+        if (result.Found) members.GetValueOrDefault(id)?.Loop?.Signal(); // The due row is decided again; a Retry never starts a Repair.
         return result.Found;
     }
     internal string shutdownReason = RunHistory.ServiceStopped;

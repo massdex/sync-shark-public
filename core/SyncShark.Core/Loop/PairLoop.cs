@@ -49,7 +49,8 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     public void Pin(string path, bool pinned) => Actor.Pin(current, scope, path, pinned);
 #endif
     public Task ForgetLocalCursorAsync(CancellationToken ct) => db.Observed.ForgetLocalCursorAsync(current.Id, ct);
-    private void Signal() => wake.Writer.TryWrite(true);
+    /// <summary>Wakes the loop to take its due rows now, as a Retry needs; it starts no Repair.</summary>
+    public void Signal() => wake.Writer.TryWrite(true);
     /// <summary>A user creates a Dropbox folder before a pair exists; no pair runner is required.</summary>
     public static AccountActions AccountFiles(IRemoteReader reader,IRemoteWriter writer)=>new(reader,writer);
     /// <summary>Creates one remote folder using the pair's existing writer.</summary>
@@ -74,17 +75,18 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     // Repair selects the cursors for this feed session; attachment, cancellation and detachment must share its retry boundary.
     public async Task RunAsync(CancellationToken ct)
     {
-        int failures = 0;
+        int failures = 0; Exception? failure = null;
         while (true)
         {
             ct.ThrowIfCancellationRequested();
             using var session = CancellationTokenSource.CreateLinkedTokenSource(ct);
             PairActivitySlot.Current.Value = activity = new(ActivityChanged);
             activity.SetPhase(PairActivityKind.Starting);
-            Task? feed = null; Exception? failure=null;
+            Task? feed = null;
             try
             {
-                if (await OpenSessionAsync(ct) is not var (reader, writer, owned, pc, cloud)) return;
+                if (await OpenSessionAsync(failure, ct) is not var (reader, writer, owned, pc, cloud)) return;
+                failure = null;
                 await AttachAsync(pc!, session, owned, ct);
                 var remote = new RemoteFeed.RemoteFeed(current, () => scope, reader, db.Observed);
                 feed = remote.RunAsync(cloud!, Signal, session.Token);
@@ -104,10 +106,11 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 if (feed != null) try { await feed; } catch (Exception) when (session.IsCancellationRequested) { }
             }
             if (failures != 0) await RetrySession(failures,failure,ct);
+            failure = feed?.Exception?.InnerException;
         }
     }
     // One session's start: binding, cursors and the requested or required Repair. Null when the root is refused.
-    private async Task<(IRemoteReader Reader, IRemoteWriter Writer, bool Owned, JournalPosition? Pc, string? Cloud)?> OpenSessionAsync(CancellationToken ct)
+    private async Task<(IRemoteReader Reader, IRemoteWriter Writer, bool Owned, JournalPosition? Pc, string? Cloud)?> OpenSessionAsync(Exception? feedFailure, CancellationToken ct)
     {
         rangeRetry.Clear(); interrupted.Clear(); lock (proven) proven.Clear();
         if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Observing };
@@ -121,14 +124,15 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         if (eligible && binding == false) { await RefuseRoot(ct); return null; }
         bool owned = await StartBindingAsync(eligible, binding, ct);
         var (reader, writer) = provider(ct);
+        // A missing feed path can mean a lost root, not a lost cursor.
+        if (feedFailure is FileNotFoundException) await Repair.VerifyRemoteRootAsync(current, reader, ct);
         AttachTrace();
         var pc = await db.Observed.LocalCursorAsync(current.Id, ct);
 #if WINDOWS
         if (owned && pc == null) await ActorFor((reader, writer), Signal).RestoreAsync(ct);
 #endif
         var cloud = await db.Observed.RemoteCursorAsync(current.Id, ct);
-        // Without a journal an item request stays queued until its own Repair has run, so a failed start walk keeps it.
-        var request = volume.WalksEveryStart && Volatile.Read(ref repair) is { Range.Length: > 0, Requested: true } kept ? kept : Interlocked.Exchange(ref repair, null);
+        var request = Interlocked.Exchange(ref repair, null);
         var range = request?.Range;
         var first = current.Rules.FirstSyncs.Any(r => r.Path.Length == 0 && !r.Scanned);
         if (pc == null || cloud == null || first || volume.WalksEveryStart) range = "";
@@ -139,8 +143,6 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             var result = await RequestedRepair(range,request?.Requested == true,StartCause(pc,cloud,first,request),reader,owned,ct,listRemote);
             activity.SetPhase(PairActivityKind.Starting);
             if (range.Length == 0) (pc, cloud) = (result.LocalStart, listRemote ? result.RemoteStart : cloud);
-            if (volume.WalksEveryStart && request is { Range.Length: > 0, Requested: true } item) // An automatic recheck is served by the start walk alone.
-            { await RequestedRepair(item.Range, true, item.Cause, reader, owned, ct, true); Interlocked.CompareExchange(ref repair, null, item); }
         }
         return (reader, writer, owned, pc, cloud);
     }
@@ -148,7 +150,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     {
         var full = InsufficientSpaceException.IsDiskFull(e);
         if (full || status.Phase != PairPhase.DiskFull) Published = status with { Phase = full ? PairPhase.DiskFull : PairPhase.Observing };
-        if (!full && e is (ListingCursorResetException or FileNotFoundException)) RequestRepair(requested:false, reason:e.GetType().Name); // A vanished listing path is settled by a full Repair, which checks the root first.
+        if (!full && e is ListingCursorResetException) RequestRepair(requested:false, reason:e.GetType().Name); // A reset cursor lost continuity (product-v4-0133).
         log.Line(LogLine.Of("Wait", nameof(PairLoop), current.LocalRoot, e.Message, nameof(Outcome.Transient)));
     }
     private async Task RefuseRoot(CancellationToken ct,TextKey reason=TextKey.OnlineOnlyForeignRoot) {
@@ -190,7 +192,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             {
                 var acting = status with { Phase = PairPhase.Acting, Dirty = batch.Rows.Count };
                 if (status.Phase != PairPhase.DiskFull) Published = acting;
-                var (refreshHead, held) = await Turn(ActorFor((reader, writer), session.Cancel), batch, reader, remote, caught, owned, now, session);
+                var (refreshHead, held) = await Turn(ActorFor((reader, writer), session.Cancel), batch, reader, remote, caught, owned, now, sessionToken);
                 Published = acting;
                 if (held) { activity.SetPhase(PairActivityKind.WaitForObservations,read:caught?Side.Remote:Side.Local); using var wait = CancellationTokenSource.CreateLinkedTokenSource(sessionToken); await Task.WhenAny(volume.ReachedAsync(current.Id, head), feed, wake.Reader.WaitToReadAsync(wait.Token).AsTask()); wait.Cancel(); wake.Reader.TryRead(out _); } // Wait for the feed to arrive, not for a timer.
                 if (refreshHead) head = volume.Head(); // A replacement or moved subtree can look absent until its journal page completes.
@@ -240,34 +242,25 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         if (rules.NewFilesOnlineOnly) return (true, false);
         return (await db.Observed.PinnedAncestorAsync(current.Id, row.Key, ct) == true, true);
     }
-    private static void PlanUnread(ItemRow row, List<Step> steps, ref string? recheck)
+    // An unread item keeps its one notice and waits for its next change, exactly like a locked file; it never starts a Repair.
+    private static Step PlanUnread(ItemRow row) => new(Op.Fail, row, Note: row.Local?.Size != -1 ? nameof(TextKey.FailRemoteUnreadable)
+        : LocalFacts.IsSkipped(row.LastError) ? row.LastError : nameof(TextKey.FailLocalUnreadable));
+    private async Task<(bool,bool)> Turn(Actor actor, DueBatch batch, IRemoteReader reader, RemoteFeed.RemoteFeed remote, bool caught, bool owned, DateTimeOffset now, CancellationToken ct)
     {
-        var reason = row.Local?.Size != -1 ? nameof(TextKey.FailRemoteUnreadable)
-            : LocalFacts.IsSkipped(row.LastError) ? row.LastError : nameof(TextKey.FailLocalUnreadable);
-        if (!LocalFacts.IsSkipped(reason) && row.Tries > 0)
-        {
-            if (recheck != null) return; // One recheck per turn; the other rows stay due for the next.
-            recheck = row.Key;
-        }
-        steps.Add(new(Op.Fail, row, Note: reason));
-    }
-    private async Task<(bool,bool)> Turn(Actor actor, DueBatch batch, IRemoteReader reader, RemoteFeed.RemoteFeed remote, bool caught, bool owned, DateTimeOffset now, CancellationTokenSource session)
-    {
-        var ct = session.Token;
         activity.SetPhase(PairActivityKind.Compare,batch.Rows.Count);
         var rows = batch.Rows.ToDictionary(r => r.Key); var notes = new Dictionary<string,string>();
         var steps = new List<Step>();
         BeginDecisionTrace(batch);
         await PlanMoves(actor, batch.Scope, batch.Moves, rows, steps, notes, ct);
         var inputs = new Dictionary<string,DecideInput>();
-        int ancestorReads = 0; string? recheck = null;
+        int ancestorReads = 0;
         foreach (var r in rows.Values)
         {
             using var planning=activity.At(PairActivityKind.Compare,r.Path);
             if (r.Remote?.Size == RemoteFacts.NonDownloadable) { steps.Add(new(Op.ExportOnly, r)); continue; }
             var range = batch.Scope.Range(r.Key);
             if (range is { Scanned: false }) continue; // Held until its range is scanned.
-            if (Unread(r)) { PlanUnread(r, steps, ref recheck); continue; }
+            if (Unread(r)) { steps.Add(PlanUnread(r)); continue; }
             var deleted = range is { OneSide: OneSidePolicy.RespectDeletes } && (range.Path.Length == 0 || range.Since != null) &&
                 r.Base == null && r.Local != null && r.Remote == null && await db.Observed.IsDeletedNameAsync(current.Id, r.Key, ct);
             var (wantOnline, readAncestor) = await Residency(r, owned, batch.Pair.Rules, ct);
@@ -287,7 +280,6 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         EndDecisionTrace(steps);
         lock(activity) activity.Phase=new(PairActivityKind.Apply,PlannedChanges:steps.Count,ProcessedChanges:0);
         var named = new System.Collections.Concurrent.ConcurrentQueue<ItemRow>(); var held=await actor.RunAsync(steps, remote.CaughtUp && caught, ct, ownedRoot: owned, named: named); await FixNames(actor, named, ct);
-        if (recheck != null) await Recheck(recheck, reader, owned, session);
         return (steps.Any(s => s.Op == Op.Download && s.Row.Local != null ||
             !held && s.Op == Op.MoveLocal && s.Row.Base?.IsFolder == true),held);
     }

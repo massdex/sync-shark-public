@@ -23,13 +23,13 @@ public sealed class SharedActivityTests
     {
         var at = DateTimeOffset.UnixEpoch;
         var start = new RunHistory(RunHistory.Repair, global::SyncShark.Core.Contracts.LogLine.Automatic, at, RunHistory.Running);
-        var projection = new ActivityHistory<string>(current: true);
-        var rows = new List<string>();
-        void Add(RunHistory run, long sequence) { if (projection.Project(new(sequence, "p", "log", at, RunEvent.Parse(run.Line())), "Runs", (_, r) => r!.Outcome + ":" + RunLineText.Counts(r), rows, out _) is {} row) rows.Add(row); }
+        var projection = new ActivityHistory<Tuple<RunLine, string>>(current: true);
+        var rows = new List<Tuple<RunLine, string>>();
+        void Add(RunHistory run, long sequence) { if (projection.Project(new(sequence, "p", "log", at, RunEvent.Parse(run.Line())), "Runs", (l, r) => Tuple.Create(l, r!.Outcome + ":" + RunLineText.Counts(r)), rows, t => t.Item1, out _) is {} row) rows.Add(row); }
         Add(start, 1);
         Add(start with { Outcome = RunHistory.Completed, Uploads = 2 }, 2);
-        Assert.Equal([RunHistory.Completed + ":" + "Uploads: 2 · Downloads: 0 · Deletions: 0 · Moves: 0 · Failed: 0"], rows);
-        Assert.Null(projection.Project(new(3, "p", "log", at, new(RunEventKind.Effect, "Upload", "a.txt", "", "Remote")), "Runs", (_, _) => "row", [], out _));
+        Assert.Equal([RunHistory.Completed + ":" + "Uploads: 2 · Downloads: 0 · Deletions: 0 · Moves: 0 · Failed: 0"], rows.Select(t => t.Item2));
+        Assert.Null(projection.Project(new(3, "p", "log", at, new(RunEventKind.Effect, "Upload", "a.txt", "", "Remote")), "Runs", (l, _) => Tuple.Create(l, "row"), [], t => t.Item1, out _));
     }
 
     [Fact]
@@ -60,7 +60,7 @@ public sealed class SharedActivityTests
     private static RunLine Effect(long sequence, double hours) => new(sequence, "p", "log", new DateTimeOffset(Since.AddHours(hours)), new(RunEventKind.Effect, "Upload", "a.txt", "", "Remote"));
     private static RunLine Stage(long sequence, RunHistory run) => new(sequence, "p", "log", run.Start, RunEvent.Parse(run.Line()));
 
-    // Desktop Home as it calls Accept: rows completed with the pair link before they are kept; the newest preview-capacity rows, newest first.
+    /// <summary>Desktop Home as it calls Accept keeps the newest completed rows up to the preview capacity, newest first.</summary>
     [Theory, InlineData(2, new long[] { 2, 3 }, 3), InlineData(0, new long[0], 0)]
     public void Home_keeps_its_newest_completed_rows_up_to_the_preview_capacity(int capacity, long[] kept, int completed)
     {
@@ -74,7 +74,7 @@ public sealed class SharedActivityTests
         Assert.Equal(completed, readied);
     }
 
-    // The tray as it calls Accept: a row its search rejects is never shown, and every row is complete when the bound collection announces it.
+    /// <summary>The tray as it calls Accept shows no rejected row, and each shown row is complete when the collection announces it.</summary>
     [Fact]
     public void Tray_shows_only_searched_rows_and_each_is_complete_when_announced()
     {
@@ -87,7 +87,7 @@ public sealed class SharedActivityTests
         Assert.Equal([3L, 1L], history.Select(r => r.Line.Sequence));
     }
 
-    // Android Home as it calls Accept: file changes only, a run's start taken back by its end, the newest capacity rows kept.
+    /// <summary>Android Home as it calls Accept keeps only file changes, with a run's start taken back by its end, newest capacity rows kept.</summary>
     [Fact]
     public void Android_home_keeps_its_newest_file_rows_and_no_runs()
     {
@@ -98,7 +98,7 @@ public sealed class SharedActivityTests
         Assert.Equal([3L, 5L], preview.Select(e => e.Line.Sequence));
     }
 
-    // A run's end replaces its shown start in the kept rows, as on Desktop Home and the tray with runs shown.
+    /// <summary>A run's end replaces its shown start in the kept rows, as on Desktop Home and the tray with runs shown.</summary>
     [Fact]
     public void A_kept_run_start_is_replaced_by_its_end()
     {
@@ -109,8 +109,7 @@ public sealed class SharedActivityTests
         Assert.Equal([(2L, (string?)null), (3L, RunHistory.Completed)], rows.Select(e => (e.Line.Sequence, e.Run?.Outcome)));
     }
 
-    // Home's newest-arrives-last path: each line is admitted at the head of a full list. Admission adds no allocation beyond the row each
-    // line creates, as Home's earlier sorted set added only its tree node; measured against creating the same rows alone.
+    /// <summary>Admitting a newest line into a full list allocates only the row it creates, measured against creating the same rows alone.</summary>
     [Fact]
     public void Admitting_a_newest_line_into_a_full_list_allocates_only_its_row()
     {
