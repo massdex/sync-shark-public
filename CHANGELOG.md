@@ -26,7 +26,7 @@ actually landed.
 
 ### Internal
 
-- Pair state takes less storage, and shared test setup removes duplicated checks.
+- Smaller code in the pair store and live output, and shared test setup instead of duplicated test waits.
 
 ## 0.4.77
 
