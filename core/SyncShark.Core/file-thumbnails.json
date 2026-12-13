@@ -1,0 +1,4 @@
+{
+  "source": "dropbox-api-spec/files.stone: get_thumbnail_batch",
+  "extensions": [".jpg", ".jpeg", ".png", ".tiff", ".tif", ".gif", ".webp", ".ppm", ".bmp"]
+}
