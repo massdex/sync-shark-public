@@ -11,7 +11,7 @@ namespace SyncShark.Android.Screens;
 /// <summary>Paints the shared Windows paths at the phone's display density.</summary>
 internal static class ActivityIcon
 {
-    // Badge geometry from the approved Android design M1 (product-v4-0109), matching the
+    // Badge geometry from the Android design, matching the
     // Windows template StatusMark.xaml:6 and CommandGlyph.cs:123-125.
     private const float BrandCanvas = 100f;
     private const float BadgeCentre = 80f;

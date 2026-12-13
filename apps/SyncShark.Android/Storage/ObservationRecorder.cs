@@ -20,7 +20,7 @@ internal static class ObservationRecorder
             ct.ThrowIfCancellationRequested();
             LocalFacts? facts;
             try { facts = LocalInventory.Read(pair, path); }
-            catch (global::Android.Systems.ErrnoException) { facts = new(false, 0, -1, 0); } // Unread: one notice for the item, not a lost observer.
+            catch (global::Android.Systems.ErrnoException) { facts = LocalFacts.Unread(false); } // Unread: one notice for the item, not a lost observer.
             if (scope.Hides(path, null, facts?.IsFolder)) continue;
             rows.Add(new(path, facts));
             if (arrival && facts is { IsFolder: true, Size: >= 0 } && !scope.IsRuleRoot(PathNames.Key(path)))

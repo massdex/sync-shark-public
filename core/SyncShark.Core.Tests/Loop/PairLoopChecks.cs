@@ -103,7 +103,7 @@ internal static class PairLoopChecks
             Check.Require(await db.Observed.NextDueAsync(pair.Id,default)==null && cloud.Snapshot(pair.RemoteRoot).Entries.Single().Facts==winner && File.ReadAllBytes(path).SequenceEqual(new byte[]{2,3}),"Held turn did not settle from journal progress");
         } finally {stop.Cancel(); try{await running;}catch(OperationCanceledException)when(stop.IsCancellationRequested){} if(pump!=null)try{await pump;}catch(OperationCanceledException)when(stop.IsCancellationRequested){}}
     }
-    // product-v4-0132: an unread item fails with its one notice and stays failed on its due back-off, starting no Repair; its next observed
+    // An unread item fails with its one notice and stays failed on its due back-off, starting no Repair; its next observed
     // change syncs it and clears the notice.
     private static async Task UnreadWaitsForChange()
     {
@@ -171,8 +171,7 @@ internal static class PairLoopChecks
         }
         finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
     }
-    // A listing path that vanishes fails the session, which retries the same cursor on its back-off; it starts no Repair (product-v4-0141;
-    // product-v4-0133 needs proven lost continuity).
+    // A listing path that vanishes fails the session, which retries the same cursor on its back-off; it starts no Repair without proof of lost continuity.
     private static async Task VanishedListingStartsNoRepair(bool missingRoot)
     {
         var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock); var (pair, cloud) = await RepairChecks.Bound(pc);
@@ -424,7 +423,7 @@ internal static class PairLoopChecks
                 var inherited = cloud.User.Create(Remote("folder/child"), [3]);
                 await Until(() => ColdAt("folder/child", inherited));
                 Check.Require(Volatile.Read(ref ancestorReads) == readsBeforeArrival + 1, "Missing file under pushed folder did not cost one ancestor lookup");
-                await loop.UpdateRulesAsync(pair.Rules with { NewFilesOnlineOnly = true }, "", stop.Token);
+                await loop.UpdateRulesAsync(pair.Rules with { NewFilesOnlineOnly = true }, stop.Token);
                 var arrival = cloud.User.Create(Remote("arrival"), [3]);
                 await Until(() => ColdAt("arrival", arrival));
                 Check.Require(Volatile.Read(ref ancestorReads) == readsBeforeArrival + 1, "New-files switch caused an unnecessary ancestor lookup");

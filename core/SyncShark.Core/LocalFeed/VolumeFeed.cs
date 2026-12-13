@@ -86,7 +86,9 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
                 if(members.Length==0) { await Task.Delay(Timeout.Infinite,interrupt.Token); continue; }
                 var range=journal.Retained(volumeRoot);
                 var valid=members.Where(m=>m.Cursor.JournalId==range.Tail.JournalId && m.Cursor.NextUsn>=range.First && m.Cursor.NextUsn<=range.Tail.NextUsn).ToArray();
-                foreach(var m in members.Except(valid)) Retry(m,(m.Cursor.JournalId==range.Tail.JournalId ? NtfsUsnPageStatus.HistoryLost : NtfsUsnPageStatus.JournalChanged).ToString());
+                foreach(var m in members.Except(valid))
+                    Retry(m,m.Cursor.JournalId!=range.Tail.JournalId ? nameof(NtfsUsnPageStatus.JournalChanged) :
+                        m.Cursor.NextUsn>range.Tail.NextUsn ? nameof(TextKey.FailDriveRestored) : nameof(NtfsUsnPageStatus.HistoryLost));
                 if(valid.Length==0) { await Task.Delay(Timeout.Infinite,interrupt.Token); continue; }
                 var start=valid.MinBy(m=>m.Cursor.NextUsn)!.Cursor;
                 var page=await journal.ReadAsync(volumeRoot,start,start==range.Tail ? null : range.Tail,settings.JournalPageBufferBytes,interrupt.Token);

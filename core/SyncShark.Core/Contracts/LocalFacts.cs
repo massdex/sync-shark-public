@@ -14,5 +14,6 @@ public sealed record LocalFacts(bool IsFolder, long FileId, long Size, long Mtim
 
     internal static bool IsSkipped(string? notice) => notice == nameof(TextKey.FailSkipped) || notice?.StartsWith(nameof(TextKey.FailSkipped) + "\t", StringComparison.Ordinal) == true;
     internal TextKey? SkipReason { get; init; }
-    internal static LocalFacts Unread(bool isFolder, TextKey? reason = null) => new(isFolder, 0, -1, 0) { SkipReason = reason };
+    /// <summary>Records an existing item whose metadata could not be read.</summary>
+    public static LocalFacts Unread(bool isFolder, TextKey? reason = null) => new(isFolder, 0, -1, 0) { SkipReason = reason };
 }

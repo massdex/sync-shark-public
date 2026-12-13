@@ -42,7 +42,7 @@ public static class LocalInventory
         {
             using var stat = Os.Lstat(fullPath)!;
             bool folder = OsConstants.S_ISDIR(stat.StMode);
-            if (!folder && !OsConstants.S_ISREG(stat.StMode)) return new(false, 0, -1, 0);
+            if (!folder && !OsConstants.S_ISREG(stat.StMode)) return LocalFacts.Unread(false);
             if (folder) return new(true, stat.StIno, 0, 0);
             using var modified = stat.StMtim!;
             return new(false, stat.StIno, stat.StSize, MtimeTicks(modified.TvSec, modified.TvNsec));
@@ -59,7 +59,7 @@ public static class LocalInventory
         {
             facts = path == null ? null : Read(pair, path);
         }
-        catch (ErrnoException) { facts = new(folder, 0, -1, 0); }
+        catch (ErrnoException) { facts = LocalFacts.Unread(folder); }
         CheckRoot(pair);
         return path == null || facts == null || scope.Hides(path, null, facts.IsFolder) ? null : new(path, facts);
     }
@@ -121,13 +121,13 @@ public static class LocalInventory
                 var path = PathNames.Child(folder, name);
                 LocalFacts? facts;
                 try { facts = Read(pair, path); }
-                catch (ErrnoException) { facts = new(entry is DirectoryInfo, 0, -1, 0); }
+                catch (ErrnoException) { facts = LocalFacts.Unread(entry is DirectoryInfo); }
                 if (facts == null || scope.Hides(path, null, facts.IsFolder)) continue;
                 yield return new(path, facts);
                 if (facts.IsFolder && facts.Size >= 0 && !scope.IsRuleRoot(PathNames.Key(path)))
                     foreach (var child in Entries(pair, scope, path, start, exact, watch, ct)) yield return child;
             }
         }
-        if (iterator == null) yield return new(folder, new(true, 0, -1, 0));
+        if (iterator == null) yield return new(folder, LocalFacts.Unread(true));
     }
 }

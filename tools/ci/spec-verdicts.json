@@ -3378,38 +3378,6 @@
       "occurrence": 0,
       "use": "c325c3fb9d02~50e6df3b1e77~d791cf3b4e5b~2acea4a30f45~294ee929e2f8~abf1",
       "reason": "Zero is the start of the log file: a backward page has more only while bytes remain before position 0."
-    },
-    {
-      "key": [
-        "apps/SyncShark.Desktop/ViewModels/Runs/RunsViewModel.cs",
-        "user-strings",
-        "RunsViewModel",
-        "Render(ActivityReader)"
-      ],
-      "hash": "01b8f6463683~8bd956e22081~fa54d0167853~d25d613f2500~db98e9879a9c~71d2",
-      "size": 1,
-      "members": [],
-      "verdict": "FALSE-POSITIVE",
-      "occurrence": 0,
-      "use": "f6e4c226b460~e07ac2753cf0~46bec5b10fac~f9a122c8284d~3cf70e103059~339b",
-      "reason": "Text-module key passed to DesktopText.Get; the sentence it names lives in desktop-strings.json.",
-      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
-    },
-    {
-      "key": [
-        "apps/SyncShark.Desktop/ViewModels/Runs/RunsViewModel.cs",
-        "user-strings",
-        "RunsViewModel",
-        "Render(ActivityReader)"
-      ],
-      "hash": "d928f6d5ed6c~a90e2d00a7d7~58b1040438f1~7ebffc7ca5c9~528e2c767f20~41ad",
-      "size": 1,
-      "members": [],
-      "verdict": "FALSE-POSITIVE",
-      "occurrence": 0,
-      "use": "f6e4c226b460~e07ac2753cf0~46bec5b10fac~f9a122c8284d~3cf70e103059~339b",
-      "reason": "Text-module key passed to DesktopText.Get; the sentence it names lives in desktop-strings.json.",
-      "sinks": "4f53cda18c2b~aa0c0354bb5f~9a3ecbe5ed12~ab4d8e11ba87~3c2f11161202~b945"
     }
   ],
   "register_reviews": []

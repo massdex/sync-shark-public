@@ -442,7 +442,6 @@
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Loop:PairLoop.RestoreAsync(CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Loop:PairLoop.RunAsync(CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Loop:PairLoop.Status:PairStatus", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Loop:PairLoop.UpdateRulesAsync(PairRules, string, CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Loop:PairStatus", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Loop:PairStatus.Dirty", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Loop:PairStatus.Failed", ""], "value": 1}

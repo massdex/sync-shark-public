@@ -7,48 +7,44 @@ namespace SyncShark.Core.Loop;
 public sealed partial class PairLoop
 {
     // Cause is the logged reason the Repair runs; it is written when the Repair that consumes the request starts.
-    private sealed record PendingRepair(string Range, bool Requested, string Cause);
+    private sealed record PendingRepair(bool Requested, string Cause);
     private PendingRepair? repair;
-    // Without a journal a lost observation restarts the session, whose start walk runs anyway: this is why that walk runs.
+    // A restored drive stops the pair; without a journal the loss explains the next start walk.
     private string? observationLost;
-    /// <summary>Queues a Repair of the range ("" or null is the whole pair). reason names why, with the native error code where there is one.</summary>
-    public void RequestRepair(string? rangeKey = null, bool requested = true, string reason = LogLine.Requested, int? native = null)
+    /// <summary>Queues one whole-pair Repair, keeping the first cause and any explicit user request.</summary>
+    public void RequestRepair(bool requested = true, string reason = LogLine.Requested, int? native = null)
     {
-        // Two range requests merge to their shared folder; "" is the whole pair.
-        PendingRepair? previous; static string Shared(string a, string b) { while (a.Length != 0 && !PathNames.IsSelfOrUnderKey(b, a)) a = PathNames.Parent(a); return a; }
-        var cause = Cause(reason, native); var key = rangeKey ?? "";
-        do { previous = Volatile.Read(ref repair); }
-        while (!ReferenceEquals(Interlocked.CompareExchange(ref repair, Merge(previous), previous), previous));
-        Signal();
-        // A merged request keeps the earlier cause while that request's range still covers it.
-        PendingRepair Merge(PendingRepair? older)
+        var cause = Cause(reason, native);
+        PendingRepair? previous;
+        PendingRepair next;
+        do
         {
-            if (older == null) return new(key, requested, cause);
-            var range = key.Length == 0 || older.Range.Length == 0 ? "" : Shared(older.Range, key);
-            return new(range, requested || older.Requested, older.Range == range ? older.Cause : cause);
-        }
+            previous = Volatile.Read(ref repair);
+            next = new(requested || previous?.Requested == true, previous?.Cause ?? cause);
+        } while (!ReferenceEquals(Interlocked.CompareExchange(ref repair, next, previous), previous));
+        Signal();
     }
     private static string Cause(string reason, int? native = null) => Text.Get(TextKey.RepairCauseDetail, (TextArg.Reason, reason),
         (TextArg.Value, native?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? ""));
-    // The fact that made a start's Repair run, in the order OpenSessionAsync's range rule applies them. Without a journal every start
+    // The fact that made a start's Repair run, in the order OpenSessionAsync applies them. Without a journal every start
     // walks, so the loss that ended the session before it is consumed here whichever fact wins.
     private string StartCause(JournalPosition? pc, string? cloud, bool first, PendingRepair? request)
     {
         var lost = Interlocked.Exchange(ref observationLost, null);
         return pc == null ? Cause(nameof(IObservedStore.LocalCursorAsync)) : cloud == null ? Cause(nameof(IObservedStore.RemoteCursorAsync))
-            : first ? Cause(nameof(FirstSyncRange)) : request is { } pending && (pending.Range.Length == 0 || !volume.WalksEveryStart) ? pending.Cause
-            : lost ?? Cause(nameof(ILocalObserver.WalksEveryStart));
+            : first ? Cause(nameof(FirstSyncRange)) : request?.Cause ?? lost ?? Cause(nameof(ILocalObserver.WalksEveryStart));
     }
     // Failed range Repairs waiting for their retry, and removals found at session start (finished item by item).
     private readonly Dictionary<FirstSyncRange, (int Failures, DateTimeOffset Due)> rangeRetry = [];
     private readonly HashSet<PendingRemoval> interrupted = [];
     // Removals whose Save proved, before hiding the folder, that every observation was caught up; only these may go in one step.
     private readonly HashSet<PendingRemoval> proven = [];
-    public async Task UpdateRulesAsync(PairRules rules, string range, CancellationToken ct)
+    /// <summary>Applies the new rules and queues a whole-pair Repair.</summary>
+    public async Task UpdateRulesAsync(PairRules rules, CancellationToken ct)
     {
         await db.Pairs.SetRulesAsync(current.Id, rules, ct);
         scope = new(current with { Rules = rules }, new DriveInfo(Path.GetPathRoot(current.LocalRoot)!).DriveType);
-        RequestRepair(range);
+        RequestRepair();
     }
     /// <summary>A Save stored new folder states: observe with them at once; range Repairs and removals run as the loop's next work.
     /// provenRemovals are the removals the Save proved caught up before it hid their folders.</summary>
@@ -138,7 +134,8 @@ public sealed partial class PairLoop
         SetObservationSession(null);
         journalDiskFull = await volume.AttachAsync(current, () => scope, start, Signal, (cause, native) =>
         {
-            if (!volume.WalksEveryStart) RequestRepair(requested:false, reason:cause, native:native);
+            if (cause == nameof(TextKey.FailDriveRestored)) observationLost = cause;
+            else if (!volume.WalksEveryStart) RequestRepair(requested:false, reason:cause, native:native);
             else observationLost = Cause(cause, native);
             session.Cancel(); statusChanged?.Invoke();
         }, ct, owned: owned, reconcile: Reconcile(owned));
@@ -178,20 +175,20 @@ public sealed partial class PairLoop
         interrupted.Remove(removal);
         return true;
     }
-    private async Task<RepairResult> RequestedRepair(string range,bool requested,string cause,IRemoteReader reader,bool owned,CancellationToken ct,bool listRemote)
+    private async Task<RepairResult> RequestedRepair(bool requested,string cause,IRemoteReader reader,bool owned,CancellationToken ct,bool listRemote)
     {
         if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Repairing };
         try
         {
-            var whole = range.Length == 0 ? current.Rules.FirstSyncs.FirstOrDefault(r => r.Path.Length == 0) : null;
-            var result = await RangeRepair(range, whole, reader, owned, requested, cause, ct, listRemote);
+            var whole = current.Rules.FirstSyncs.FirstOrDefault(r => r.Path.Length == 0);
+            var result = await RangeRepair("", whole, reader, owned, requested, cause, ct, listRemote);
             if (whole != null) await db.Pairs.MarkScannedAsync(current.Id, whole, ct);
 #if WINDOWS
-            if (owned && range.Length == 0) Actor.MarkAgreedRoot(current,log);
+            if (owned) Actor.MarkAgreedRoot(current,log);
 #endif
-            Published = status with { LastRepairEnd = range.Length == 0 ? clock.GetUtcNow() : status.LastRepairEnd, Phase = PairPhase.Observing };
+            Published = status with { LastRepairEnd = clock.GetUtcNow(), Phase = PairPhase.Observing };
             return result;
         }
-        catch (Exception e) { if (listRemote || !volume.WalksEveryStart) RequestRepair(range, requested:false, reason:e.GetType().Name); throw; } // A failed walk alone is retried by the next start's walk.
+        catch (Exception e) { if (listRemote || !volume.WalksEveryStart) RequestRepair(requested:false, reason:e.GetType().Name); throw; } // A failed walk alone is retried by the next start's walk.
     }
 }

@@ -105,6 +105,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 SetObservationSession(null); journalDiskFull = null; volume.Detach(current.Id); session.Cancel(); EndRename();
                 if (feed != null) try { await feed; } catch (Exception) when (session.IsCancellationRequested) { }
             }
+            if (observationLost == nameof(TextKey.FailDriveRestored)) { await RefuseRoot(ct, TextKey.FailDriveRestored); return; }
             if (failures != 0) await RetrySession(failures,failure,ct);
             failure = feed?.Exception?.InnerException;
         }
@@ -133,16 +134,14 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
 #endif
         var cloud = await db.Observed.RemoteCursorAsync(current.Id, ct);
         var request = Interlocked.Exchange(ref repair, null);
-        var range = request?.Range;
         var first = current.Rules.FirstSyncs.Any(r => r.Path.Length == 0 && !r.Scanned);
-        if (pc == null || cloud == null || first || volume.WalksEveryStart) range = "";
-        if (range != null)
+        if (pc == null || cloud == null || first || volume.WalksEveryStart || request != null)
         {
             // Without a change journal every start walks; Dropbox is listed only for its missing cursor, a first sync or a whole-pair request.
-            var listRemote = !volume.WalksEveryStart || cloud == null || first || request is { Range.Length: 0 };
-            var result = await RequestedRepair(range,request?.Requested == true,StartCause(pc,cloud,first,request),reader,owned,ct,listRemote);
+            var listRemote = !volume.WalksEveryStart || cloud == null || first || request != null;
+            var result = await RequestedRepair(request?.Requested == true,StartCause(pc,cloud,first,request),reader,owned,ct,listRemote);
             activity.SetPhase(PairActivityKind.Starting);
-            if (range.Length == 0) (pc, cloud) = (result.LocalStart, listRemote ? result.RemoteStart : cloud);
+            (pc, cloud) = (result.LocalStart, listRemote ? result.RemoteStart : cloud);
         }
         return (reader, writer, owned, pc, cloud);
     }
@@ -150,7 +149,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     {
         var full = InsufficientSpaceException.IsDiskFull(e);
         if (full || status.Phase != PairPhase.DiskFull) Published = status with { Phase = full ? PairPhase.DiskFull : PairPhase.Observing };
-        if (!full && e is ListingCursorResetException) RequestRepair(requested:false, reason:e.GetType().Name); // A reset cursor lost continuity (product-v4-0133).
+        if (!full && e is ListingCursorResetException) RequestRepair(requested:false, reason:e.GetType().Name); // A reset cursor lost continuity.
         log.Line(LogLine.Of("Wait", nameof(PairLoop), current.LocalRoot, e.Message, nameof(Outcome.Transient)));
     }
     private async Task RefuseRoot(CancellationToken ct,TextKey reason=TextKey.OnlineOnlyForeignRoot) {

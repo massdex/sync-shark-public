@@ -85,7 +85,7 @@ public sealed partial class World
                             var names = pc.Local(p.Def.LocalRoot).Select(e => e.Path).ToHashSet(StringComparer.Ordinal);
                             foreach (var path in waiting) Check.Require(names.Contains(path), $"{row.Id}: {path} changed before Repair");
                         }
-                        p.Loop.RequestRepair(string.IsNullOrEmpty(x.Path) ? null : x.Path);
+                        p.Loop.RequestRepair();
                         break;
                     case Stimulus { Operation: StimulusKind.Retry } x:
                         await db.Pairs.RetryAsync(s.Pair, x.Path, ct);
@@ -109,7 +109,7 @@ public sealed partial class World
                                 Ignores = IgnoreRule.ParseForEdit(x.Target ?? x.Path)
                             }
                         };
-                        await p.Loop.UpdateRulesAsync(rules, x.Operation == StimulusKind.SetIgnores ? string.Empty : PathNames.Key(x.Path), ct);
+                        await p.Loop.UpdateRulesAsync(rules, ct);
                         break;
                     case Stimulus x:
                         if (x.Side == Side.Remote)

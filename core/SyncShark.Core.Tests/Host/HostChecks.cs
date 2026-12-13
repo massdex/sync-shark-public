@@ -111,7 +111,7 @@ internal static class HostChecks
         Check.Require(Runs(a.Id).SequenceEqual([runA]) && Runs(b.Id).Length == 3, "Pair resume restarted an unrelated loop");
         await Idle(a.Id); await Idle(b.Id);
         var api = new HostApi(f.Host,f.Commands); var args = new[] {"repair", "--pair", a.Id};
-        // A Retry decides its one item again and never starts a Repair; an unread item keeps its notice (product-v4-0132, product-v4-0141).
+        // A Retry decides its one item again and never starts a Repair; an unread item keeps its notice.
         // Seed only the store: neither filesystem nor remote feed can wake this idle pair, so only the Retry runs the turn.
         var store = f.Host.Store!;
         const string unread = "unread";
@@ -175,7 +175,7 @@ internal static class HostChecks
         Check.Require(f.Host.Progress(a.Id) != null && f.Host.Progress(b.Id) != null, "Both pairs should run after Resume all and restart");
         var first = (await f.Host.List(default))[0];
         using var fault = f.Host.CurrentLog(first.Id)!.Watch((_,_) => throw new IOException("Fixture log fault"), out _);
-        await f.Host.Rules(first, first.Rules, "", default);
+        await f.Host.Rules(first, first.Rules, default);
         while (f.Host.Progress(first.Id) != null) await Task.Yield();
         await f.Call(1, "pause");
         Check.Require((await f.Host.List(default)).All(p => p.Rules.Paused) && f.Host.Progress(first.Id == a.Id ? b.Id : a.Id) == null, "Faulted first pair prevented a complete drain or retry");
@@ -242,7 +242,7 @@ internal static class HostChecks
             Pointer("file", [1, 2]); Pointer("empty", []);
             var path = Path.Combine(folder.FullName, "file");
             await host.Store!.Observed.ApplyLocalAsync(pair.Id, [new("excluded/file", LocalStat.Read(path))], null, default);
-            await host.Rules(pair, pair.Rules with { Exclusions = [new("excluded")] }, "", default);
+            await host.Rules(pair, pair.Rules with { Exclusions = [new("excluded")] }, default);
             pair = (await host.List(default)).Single();
             var listing = await f.Call(0,"online-only","list","--pair",pair.Id);
             var lines = listing.Split(Environment.NewLine);
@@ -330,7 +330,7 @@ internal static class HostChecks
         await f.Start(); var pair = await f.AddPaused("keep");
         try {
             byte[] bytes = [1, 3, 5]; var rev = f.Cloud.User.Create("/keep/body", bytes);
-            await f.Host.Rules(pair, pair.Rules with { NewFilesOnlineOnly = true }, "", default);
+            await f.Host.Rules(pair, pair.Rules with { NewFilesOnlineOnly = true }, default);
             await f.Call(0, "resume"); await Idle(f,pair); await f.Call(0, "pause", "--pair", pair.Id);
             string path = Path.Combine(pair.LocalRoot, "body");
             Check.Require(LocalFacts.IsOnlineOnlyAttributes(LocalStat.Read(path)!.Cloud), "Fixture did not place the initial pointer");

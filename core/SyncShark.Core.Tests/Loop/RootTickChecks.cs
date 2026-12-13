@@ -10,7 +10,7 @@ namespace SyncShark.Core.Tests.Loop;
 
 internal static class RootTickChecks
 {
-    // A requested subfolder Repair must not tick the whole root in sync; only a whole-pair Repair (range "") does.
+    // A requested Repair covers the whole pair and marks the owned root in sync.
     public static async Task Run()
     {
         using var pc = new Convergence.PcUser();
@@ -22,8 +22,11 @@ internal static class RootTickChecks
         File.WriteAllText(Path.Combine(root, "sub", "leaf.txt"), "fixture");
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), default);
         await db.Pairs.AddAsync(pair, default);
-        var log = new RepairChecks.Log();
-        // Both feed cursors exist and no whole-pair first sync is pending, so a session start runs the requested range alone.
+        var requests = new List<string[]>();
+        var log = new RepairChecks.Log(line => {
+            if (line.Split(LogLine.FieldSeparator) is ["Stage", nameof(PairLoop.RequestRepair), ..] fields) requests.Add(fields);
+        });
+        // Both feed cursors exist and no whole-pair first sync is pending, so a session start runs only the requested Repair.
         await db.Observed.ApplyLocalAsync(pair.Id, [], new JournalPosition(1, 0), default);
         await db.Observed.ApplyRemoteAsync(pair.Id, [], "cursor", default);
         CloudFiles.Register(pair);
@@ -43,12 +46,16 @@ internal static class RootTickChecks
                         if (loop!.Status.Phase == PairPhase.Repairing) repairing = true;
                         else if (repairing && loop!.Status.Phase == PairPhase.Observing) { finished = true; stop.Cancel(); }
                     });
-                loop.RequestRepair(PathNames.Key("sub"));
+                loop.RequestRepair(requested: false, reason: nameof(VolumeFeed));
+                loop.RequestRepair();
                 try { await loop.RunAsync(stop.Token); } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-                Check.Require(repairing && finished, "The requested subfolder Repair did not run");
-                Check.Require(DueBatch.Read(db, pair.Id, long.MaxValue, int.MaxValue, default).Batch.Rows.Any(row => row.Key == PathNames.Key("sub/leaf.txt")), "The subfolder Repair did not nominate its file");
+                Check.Require(requests is [[_, _, "", var cause, LogLine.Requested]] &&
+                    cause == Text.Get(TextKey.RepairCauseDetail, (TextArg.Reason, nameof(VolumeFeed)), (TextArg.Value, "")),
+                    "Pending Repairs did not keep the original cause and user request in one whole-pair scan");
+                Check.Require(repairing && finished, "The requested Repair did not run");
+                Check.Require(DueBatch.Read(db, pair.Id, long.MaxValue, int.MaxValue, default).Batch.Rows.Any(row => row.Key == PathNames.Key("sub/leaf.txt")), "The whole-pair Repair did not nominate its file");
                 CloudFiles.CfGetPlaceholderInfo(handle, out var synced);
-                Check.Require(!synced, "A subfolder Repair ticked the whole root in sync");
+                Check.Require(synced, "A whole-pair Repair did not mark the root in sync");
             }
             finally { CloudFiles.CfDisconnectSyncRoot(connection); }
         }

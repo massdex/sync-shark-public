@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
@@ -9,24 +8,13 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 /// <summary>A newer Desktop sign-in replaces an older one; only the newest sign-in's rows and outcome are shown.</summary>
 public sealed class ConnectRestartTests
 {
-    // Forwards everything but Call to the fixture host, so each test host states only the sign-in step it changes.
-    private abstract class ForwardingHost(ReleasedCommandHost inner) : IStructuredHost
-    {
-        protected ReleasedCommandHost Inner { get; } = inner;
-        public IReadOnlyCollection<PairInfo> Pairs => Inner.Pairs;
-        public string? UnavailableReason => Inner.UnavailableReason;
-        public event Action? Changed { add => Inner.Changed += value; remove => Inner.Changed -= value; }
-        public Task<ApiResult> StreamAsync<T>(string method,T input,Func<JsonElement,Task> output,CancellationToken ct) => Inner.StreamAsync(method,input,output,ct);
-        public abstract Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default);
-    }
-
     // The first sign-in waits like an abandoned browser tab until the host replaces it; later calls go to the fixture host.
     private sealed class AbandonedFirstConnect(ReleasedCommandHost inner) : ForwardingHost(inner)
     {
         internal readonly TaskCompletionSource<ApiResult> First = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int connects;
         public override Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default) =>
-            method == HostMethods.AccountConnect && ++connects == 1 ? First.Task : Inner.Call(method,input,ct);
+            method == HostMethods.AccountConnect && ++connects == 1 ? First.Task : Host.Call(method,input,ct);
     }
 
     // The first sign-in succeeds but its account list is held; the second sign-in fails.
@@ -38,7 +26,7 @@ public sealed class ConnectRestartTests
         {
             if (method == HostMethods.AccountConnect && ++connects == 2) return new ApiResult(ApiResult.Failed, Reason: "denied");
             if (method == HostMethods.For<AccountList>() && ++lists == 1) await FirstList.Task;
-            return await Inner.Call(method,input,ct);
+            return await Host.Call(method,input,ct);
         }
     }
 

@@ -117,7 +117,7 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
             }
             catch (ErrnoException e) when (e.Errno == OsConstants.Enoent)
             {
-                // product-v4-0076: on mounts rejecting no-replace, a save after lstat can be overwritten.
+                // On mounts rejecting no-replace, a save after lstat can be overwritten.
                 if (renameat2(-1, from, -1, to, 0) == 0) return;
                 errno = Marshal.GetLastPInvokeError();
             }

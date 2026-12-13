@@ -32,7 +32,7 @@ internal static class DeletedHistoryChecks
         await PauseDuringHeadRead(false); await PauseDuringHeadRead(true);
     }
 
-    // reviewer-1267 D1: A's account pauses while its deleted-head read runs under the namespace gate.
+    // A's account pauses while its deleted-head read runs under the namespace gate.
     private static async Task PauseDuringHeadRead(bool liveOnReread)
     {
         var clock = new TestDoubles.FakeTimeProvider(); var start = clock.GetUtcNow(); DropboxApi a = null!;

@@ -261,8 +261,8 @@ public sealed partial class Host(Func<string, (IRemoteReader, IRemoteWriter)> pr
             new DiagnosticLog().Line(RunLog.FailureTag(e)); // Shell presentation is best-effort; the saved pair is authoritative.
         }
     }
-    internal Task Rules(PairDef pair, PairRules rules, string range, CancellationToken ct) =>
-        members.GetValueOrDefault(pair.Id)?.Loop is {} loop ? loop.UpdateRulesAsync(rules, range, ct) : Store!.Pairs.SetRulesAsync(pair.Id, rules, ct);
+    internal Task Rules(PairDef pair, PairRules rules, CancellationToken ct) =>
+        members.GetValueOrDefault(pair.Id)?.Loop is {} loop ? loop.UpdateRulesAsync(rules, ct) : Store!.Pairs.SetRulesAsync(pair.Id, rules, ct);
     internal async Task<bool> Retry(string id, string rel, CancellationToken ct, string? notice = null)
     {
         var result = await Store!.Pairs.RetryAsync(id, rel, ct, notice);

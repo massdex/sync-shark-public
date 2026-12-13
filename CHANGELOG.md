@@ -10,14 +10,23 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
-## [Unreleased]
+## 0.4.77
 
 ### Added
 
-- Android pair editor: create and name a folder in place on either side, with the result shown on the row.
+- On Android, the pair editor offers actions to create and name a folder in either tree and shows feedback on the row it applies to. Creating and renaming a pair use the same steps.
+- Android Home groups the pair's status, recent activity and recent changes, and shows the file being scanned.
+- Android Activity loads older history page by page and keeps following new activity for each pair.
+- Each Repair logs why it started, including the system error code when available.
 
 ### Changed
 
+- Activity on Windows and Android reads history the same way, in the order it was written, and keeps your place when new activity arrives.
+- Activity day headings are no longer part of the selectable rows.
+- Home updates the scanned file once per batch, and activity views are woken less often during large syncs, so Sync Shark uses less CPU.
+- Retry now checks just the selected item. Neither Retry nor an unreadable item starts a Repair. An unreadable item keeps its notice until a change is observed.
+- If the paired Dropbox folder is gone, Sync Shark stops that pair and shows a notice instead of starting a Repair.
+- On Windows, if the saved position is past the end of the same change journal, Sync Shark stops only that pair and reports that the drive was restored.
 - Android pair editor: the Folders tab shows both sides as inline trees. Each tree's root names the chosen parent folder, and the separate Phone folder and Dropbox folder rows are gone.
 - Android long paths shorten in the middle so both ends stay visible. The pair editor keeps its title visible and shows Save and Discard Changes as icons at the right of its tab row.
 - Android Activity filters show each choice as a labelled row that opens a themed menu instead of a drop-down list.
@@ -28,51 +37,33 @@ actually landed.
 
 ### Fixed
 
+- Starting a new Dropbox sign-in replaces an abandoned sign-in. A late reply no longer replaces the newer result, and adding an account shows the reason if sign-in fails.
+- Acting on a notice in the Windows tray refreshes the displayed row. Renaming a pair updates its notices.
+- Home keeps counts, recent activity and notices visible while refreshing the same view. A header indicator shows progress. After a partial read failure, live updates continue where possible and the next status update retries the read.
+- History opened from Windows File Explorer again shows only the chosen file or folder.
+- A completed run replaces its start in Activity without moving unrelated rows.
+- A sync turn is planned only after the full list of Dropbox changes has been read, so a rename split across pages is not mistaken for a deletion.
+- Files and folders moved or renamed on the PC, including changes of letter case only, keep their sync history and are not treated as new.
+- A delete made right after a move is applied after the move.
+- A failed lookup stays with the affected item. A later observation that the item is gone clears its unreadable notice.
 - Android's close icon in the pair editor is visible in the dark theme.
 - Android's Activity filter sheet opens fully, so Clear and Apply filters stay on screen with large text.
 - Android Home's change counts stay right-aligned after they update.
-- When Home refreshes the same view, it keeps the changes, recent rows and notices it already shows, with a small Sync Shark loader in its header, until a complete read replaces them; switching what Recent Activity shows, or a new day, can still reload. After a partly failed read, live changes keep arriving while the current run's log can still be followed, and the read is tried again on the next host status update.
 - Android's Empty bin action previews the clear, asks for confirmation, reports when the clear cannot be confirmed, and refreshes the size afterward.
-- Android sync plans only from a completed Dropbox change feed, so a rename split across two pages is no longer mistaken for a deletion.
 - Android checks the previous name when a known file arrives under a new name, even if the removal notification was missed.
-- Android Activity follows every active pair's log while the page is open, so a change on another pair appears without reopening it.
 - Android Activity keeps waiting if a log it is already following becomes unavailable, instead of immediately reporting that history could not be read.
 - Android Health keeps its rows in place while refreshing.
 - Android test builds write the diagnostics archive to the app's cache folder and remove it if you leave before the share sheet opens.
 - Android keeps a failed setup save on screen instead of opening the next screen.
 - Android reports service and settings failures and refreshes a pause switch that failed to change.
 - Android folder browser stays open and shows why a folder chosen with the system picker cannot be used.
-- Android test runs wait for visible app state instead of fixed delays, and reuse shared test setup, so the checks are less likely to fail spuriously.
-
-## 0.4.77
-
-### Added
-
-- On Android, the pair editor offers actions for each folder tree and shows feedback on the row it applies to. Creating and renaming a pair use the same steps.
-- Android Home groups the pair's status, recent activity and recent changes, and shows the file being scanned.
-- Android Activity loads older history page by page and keeps following new activity for each pair.
-
-### Changed
-
-- Activity on Windows and Android reads history the same way, in the order it was written, and keeps your place when new activity arrives.
-- Activity day headings are no longer part of the selectable rows.
-- The pair editor no longer lists folder rows; the folder browser shows the chosen parent folder at its top.
-- Android titles use Title Case, and long paths are shortened in the middle.
-- Home updates the scanned file once per batch, and activity views are woken less often during large syncs, so Sync Shark uses less CPU.
-
-### Fixed
-
-- History opened from Windows File Explorer again shows only the chosen file or folder.
-- A sync turn is planned only after the full list of Dropbox changes has been read.
-- Files and folders moved or renamed on the PC, including changes of letter case only, keep their sync history and are not treated as new.
-- A delete made right after a move is applied after the move.
-- On Android, a failed pause change refreshes its switch, a failed setup save stays visible, and the System folder picker keeps its request when the screen is recreated and shows folders it refused.
-- On Android, Health keeps its rows when refreshed, and an abandoned diagnostics export is cancelled.
+- The Android system picker keeps its request when the screen is recreated.
 
 ### Internal
 
 - Faster local database work for folder moves and notice lookups.
 - Signed Android builds require reviewed emulator screenshots.
+- Android test runs wait for visible app state instead of fixed delays, and reuse shared test setup, so the checks are less likely to fail spuriously.
 
 ## 0.4.76
 

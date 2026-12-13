@@ -99,7 +99,7 @@ public sealed partial class HostApi
             await host.Store!.Pairs.SetRulesAsync(p.Id,rules,ct); // The loop reads its rules each turn; no Repair is asked.
             if (!pair.Rules.FixesNames(host.FixWindowsNames) && rules.FixesNames(host.FixWindowsNames)) await host.NameNoticesDue(pair,ct);
         }
-        else if (p.IgnoreRuleDelta is {} delta) await host.Rules(pair,ApplyIgnoreRule(pair.Rules,delta),"",ct);
+        else if (p.IgnoreRuleDelta is {} delta) await host.Rules(pair,ApplyIgnoreRule(pair.Rules,delta),ct);
         else if (p.Name != null || p.DropboxIcon.HasValue) {
             if (p.Name is {} name) {
                 if (string.IsNullOrWhiteSpace(name)) return new(ApiResult.Invalid,Refusal:TextKey.PairNameRequired);
@@ -108,7 +108,7 @@ public sealed partial class HostApi
             var saved = await Pair(p.Id,ct);
             host.RefreshIcon(saved);
             return new(ApiResult.Ok,saved);
-        } else await host.Rules(pair,p.Ignores != null ? pair.Rules with { Ignores = IgnoreRule.Normalize(p.Ignores) } : pair.Rules with { NewFilesOnlineOnly = p.NewFilesOnlineOnly!.Value },"",ct);
+        } else await host.Rules(pair,p.Ignores != null ? pair.Rules with { Ignores = IgnoreRule.Normalize(p.Ignores) } : pair.Rules with { NewFilesOnlineOnly = p.NewFilesOnlineOnly!.Value },ct);
         return new(ApiResult.Ok,await Pair(p.Id,ct));
     }
     private Task<ApiResult> Exclude(SetExclusion p,CancellationToken ct) => Mutate(async () => {

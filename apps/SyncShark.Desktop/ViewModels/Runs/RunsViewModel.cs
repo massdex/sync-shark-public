@@ -82,7 +82,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     public bool Snapshot => !visible || appendHandler==null || host is LiveHost live && !live.FollowingHistory;
     public ActivityChoices Choices { get; }
     public bool FilterActive => Choices.Active || pathScope != null || Search.Length != 0 || OperationCategory != null || ActivityFilter.IsActive(Show, Period, SelectedPair?.PairId);
-    public string? ReadError => ErrorMessage ?? (RunsEmptyState == DesktopText.Get("ActivityUnreadable") ? RunsEmptyState : null);
+    public string? ReadError => ErrorMessage ?? (RunsEmptyState == ClientText.Get(ClientKey.ActivityUnreadable) ? RunsEmptyState : null);
     public string HeaderStatus => ReadError ?? FollowText;
     public string FollowText => Snapshot ? DesktopText.Get("ActivitySnapshot") : DesktopText.Format("ActivityFollowing",followingPair);
     private void NotifyFollowing(){OnPropertyChanged(nameof(Snapshot));OnPropertyChanged(nameof(FollowText));OnPropertyChanged(nameof(HeaderStatus));}
@@ -147,7 +147,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         var next=reader=new(new(start,end,show,search,Choices.SelectedOperations,Choices.SelectedTypes,pathScope,OperationCategory,span?.Run,
             span?.Run?.Outcome is global::SyncShark.Cli.Shared.RunHistory.Running or global::SyncShark.Cli.Shared.RunHistory.Unexpected ? null : span?.Line.RecordEnd),
             DisplayLimit,DesktopText.Device,DesktopText.Bin,(q,ct)=>host.ReadLines(q,ct,_=>Task.FromResult(false)));
-        if(!keepRows)rendered.Clear();more=HasOlder=false;RunsEmptyState=CanAct?DesktopText.Get("ActivityReading"):null;Publish();
+        if(!keepRows)rendered.Clear();more=HasOlder=false;RunsEmptyState=CanAct?ClientText.Get(ClientKey.ActivityReading):null;Publish();
         try {
             await next.Discover(selected,span?.Line.Log,host.ListLogsAsync,null,scope.Token);
             await next.Page(false,scope.Token,()=>gate.Apply(generation,next,Render));
@@ -181,21 +181,31 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         Follow(visible);
     }
     private void Render(ActivityReader active){
-        var prior=Detail;var byLine=rendered.ToDictionary(r=>r.Line);DateTime? day=null;
+        var prior=Detail;DateTime? day=null;
+        var pairs=PairOptions.ToDictionary(p=>p.PairId);
+        var definitions=facts.ToDictionary(p=>p.Definition.Id,p=>p.Definition);
+        var current=active.Rows.ToDictionary(r=>r.Line);
+        // Surviving lines keep their relative order, even when a completed run replaces its start.
+        for(int i=rendered.Count-1;i>=0;i--){
+            var old=rendered[i];
+            if(!current.TryGetValue(old.Line,out var row) || old.Run!=row.Run || old.PairName!=pairs[old.Line.Pair!].Name)rendered.RemoveAt(i);
+        }
         for(int i=0;i<active.Rows.Count;i++){
-            var r=active.Rows[i];var pair=PairOptions.First(p=>p.PairId==r.Line.Pair);
-            if(!byLine.TryGetValue(r.Line,out var vm) || vm.Run!=r.Run || vm.PairName!=pair.Name){
+            var r=active.Rows[i];
+            RunLineRowViewModel vm;
+            bool kept=i<rendered.Count && rendered[i].Line==r.Line;
+            if(kept)vm=rendered[i];
+            else{
+                var pair=pairs[r.Line.Pair!];
                 vm=new(r.Line,pair,r.Run);if(r.Run!=null)vm.ShowEvents=Command(()=>ShowRunEvents(vm));vm.OpenPairCommand=Command(()=>OpenPair!(pair.PairId),()=>OpenPair!=null);
-                vm.WithPathActions(facts.FirstOrDefault(p=>p.Definition.Id==pair.PairId)?.Definition,External);
+                vm.WithPathActions(definitions.GetValueOrDefault(pair.PairId),External);
             }
             vm.Heading=day!=vm.Day?vm.Day:null;day=vm.Day;
-            if(i<rendered.Count && ReferenceEquals(rendered[i],vm))continue;
-            int old=rendered.IndexOf(vm);if(old<0)rendered.Insert(i,vm);else rendered.Move(old,i);
+            if(!kept)rendered.Insert(i,vm);
         }
-        while(rendered.Count>active.Rows.Count)rendered.RemoveAt(rendered.Count-1);
         if(marker!=null)Detail=marker;else if(prior!=null && !rendered.Contains(prior))Detail=null;
         previousDay=active.PreviousDay;HasOlder=previousDay.HasValue;more=active.OlderAvailable;
-        RunsEmptyState=active.Fault!=null ?DesktopText.Get("ActivityUnreadable"):active.Searching?DesktopText.Get("ActivityReading"):Runs.Count==0 && CanAct?DesktopText.Get("ActivityNoMatch"):null;Publish();
+        RunsEmptyState=active.Fault!=null ?ClientText.Get(ClientKey.ActivityUnreadable):active.Searching?ClientText.Get(ClientKey.ActivityReading):Runs.Count==0 && CanAct?ClientText.Get(ClientKey.ActivityNoMatch):null;Publish();
     }
     private Task ShowRunEvents(RunLineRowViewModel row) {
         Choices.Clear();pathScope=null;OnPropertyChanged(nameof(ScopeText));marker=row;search="";show=ActivityFilter.AllActivity;OperationCategory=null;
