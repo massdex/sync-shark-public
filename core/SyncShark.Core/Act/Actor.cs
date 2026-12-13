@@ -285,8 +285,8 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         for(int i=0;i<sent.Count;i++)
         {
             var s=sent[i];
-            // A rename in Dropbox records only that it was done, waiting for the feed to report it; its reply is the caller's.
-            if(received!=null) { received[s]=replies.Count==0?null:replies[i]; if(replies.Count!=0 && replies[i].Outcome==Outcome.Done) results.Add(Status(s,RecordKind.Refused) with {NextTryMs=long.MaxValue}); continue; }
+            // The feed settles a Dropbox rename; until then its row backs off and the caller gets the actual reply.
+            if(received!=null) { received[s]=replies.Count==0?null:replies[i]; if(replies.Count!=0 && replies[i].Outcome==Outcome.Done) results.Add(Status(s,RecordKind.Refused)); continue; }
             if(op==Op.Upload && ((LocalReadStream)uploads[i].Content).Failure is {} failure) results.Add(Error(s,failure,Side.Local));
             else if(replies.Count==0) results.Add(Status(s,RecordKind.Lost));
             else if(replies[i].Outcome!=Outcome.Done) results.Add(RemoteError(s,replies[i]));

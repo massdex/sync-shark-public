@@ -1,13 +1,11 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
-using SyncShark.Core.Contracts;
 
 namespace SyncShark.Core.Store;
 
 // One IPairStore implementation: each member is a short transaction over the pair's rows, so a split would divide one store contract.
 internal sealed class PairStore(Db db) : IPairStore
 {
-    // Column positions in the folder-counts result.
     private const int FilesColumn = 0, BytesColumn = 1;
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     // A pair is its row, which holds its sync state, joined with its definition in the settings; a row with no definition is no pair.

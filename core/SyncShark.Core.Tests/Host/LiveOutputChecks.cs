@@ -54,6 +54,13 @@ internal static class LiveOutputChecks
                 Check.Require(code == RunEvent.Parse(good) && !capture.ToString().Contains("local=1; remote=1"),
                     "only the first matching full repair end may release the waiter");
             }
+            var retry = LogLine.Of(nameof(RunEventKind.Wait), nameof(SyncShark.Core.Loop.PairLoop), "root", "session failed", nameof(Outcome.Transient));
+            var failed = await new LiveOutput().FollowAsync(log, () => {
+                log.Line(LogLine.Of(nameof(RunEventKind.Wait), nameof(SyncShark.Core.Loop.Repair), "child", "range failed", nameof(Outcome.Transient)));
+                log.Line(retry);
+            }, false, _ => Task.CompletedTask, settings, default, deadline.Token);
+            Check.Require(failed == RunEvent.Parse(retry) && !failed.Value.SuccessfulRepairEnd,
+                "A session failure before the requested scan must answer the command while the loop retries");
             foreach (bool show in new[] { false, true }) {
                 using var writer = new SlowOutput();
                 var waiting = new LiveOutput().FollowAsync(log, () => {

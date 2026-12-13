@@ -5,21 +5,24 @@ namespace SyncShark.Host;
 /// <summary>A waiting repair reads its backlog from disk. Only the terminal event must survive log failure.</summary>
 public sealed class LiveOutput
 {
+    // A failed session can enter backoff before the requested scan emits either marker.
     internal async Task<RunEvent?> FollowAsync(RunLog log, Action requestRepair, bool showFiles, Func<RunEvent?,Task> progress,
         EngineSettings settings,CancellationToken loopEnded,CancellationToken ct)
     {
         var quietPeriod = TimeSpan.FromSeconds(EngineSettings.QuietSeconds);
         var gate = new object();
-        using var changed = new SemaphoreSlim(0, 1);
+        const int empty = 0, signaled = 1;
+        using var changed = new SemaphoreSlim(empty, signaled);
         long latest = 0;
         bool started = false, stopped = false;
         RunEvent? terminal = null;
-        void Wake() { if (changed.CurrentCount == 0) changed.Release(); }
+        void Wake() { if (changed.CurrentCount == empty) changed.Release(); }
         void Seen(RunEvent item, long offset) {
             lock (gate) {
                 if (stopped || terminal.HasValue) return;
                 if (item.FullRepair && item.Outcome == LogLine.InProgressOutcome) started = item.Detail == LogLine.Requested;
-                if (started && item.FullRepair && item.Outcome == LogLine.EndedOutcome) terminal = item;
+                if (started ? item.FullRepair && item.Outcome == LogLine.EndedOutcome
+                            : item.Kind == RunEventKind.Wait && item.What == nameof(SyncShark.Core.Loop.PairLoop)) terminal = item;
                 else latest = offset; // Read only the prefix before the terminal event; send that event exactly once below.
                 Wake();
             }

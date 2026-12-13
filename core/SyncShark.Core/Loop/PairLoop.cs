@@ -106,13 +106,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 if (feed != null) try { await feed; } catch (Exception) when (session.IsCancellationRequested) { }
             }
             if (observationLost == nameof(TextKey.FailDriveRestored)) { await RefuseRoot(ct, TextKey.FailDriveRestored); return; }
-            if (!volume.WalksEveryStart && Interlocked.Exchange(ref observationLost, null) is { } reason)
-            {
-                failure = new IOException(reason);
-                SessionFailed(failure);
-                failures++;
-            }
-            if (failures != 0) await RetrySession(failures,failure,ct);
+            await RetrySession(ref failures, failure, ct);
             failure = feed?.Exception?.InnerException;
         }
     }
@@ -143,8 +137,9 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         var first = current.Rules.FirstSyncs.Any(r => r.Path.Length == 0 && !r.Scanned);
         if (pc == null || cloud == null || first || volume.WalksEveryStart || request != null)
         {
-            // Without a change journal every start walks; Dropbox is listed only for its missing cursor, a first sync or a whole-pair request.
-            var listRemote = !volume.WalksEveryStart || cloud == null || first || request != null;
+            // A missing journal position alone needs only a walk. Placeholder recovery and unfinished first sync need both inventories.
+            var listRemote = cloud == null || first || request != null ||
+                !volume.WalksEveryStart && (owned || feedFailure != null || !current.FirstSyncDone);
             var result = await RequestedRepair(request?.Requested == true,StartCause(pc,cloud,first,request),reader,owned,ct,listRemote);
             activity.SetPhase(PairActivityKind.Starting);
             (pc, cloud) = (result.LocalStart, listRemote ? result.RemoteStart : cloud);
@@ -162,7 +157,15 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         await db.Pairs.SetPairErrorAsync(current.Id, reason.ToString(), ct);
         log.Line(LogLine.Of("Failed", nameof(PairLoop), current.LocalRoot, Text.Get(reason, (TextArg.Path, current.LocalRoot)), nameof(Outcome.Permanent)));
     }
-    private Task RetrySession(int failures,Exception? failure,CancellationToken ct) {
+    private Task RetrySession(ref int failures, Exception? failure, CancellationToken ct)
+    {
+        if (!volume.WalksEveryStart && Interlocked.Exchange(ref observationLost, null) is { } reason)
+        {
+            failure = new IOException(reason);
+            SessionFailed(failure);
+            failures++;
+        }
+        if (failures == 0) return Task.CompletedTask;
         var delay=settings.Backoff.RetryDelay(failures); activity.SetPhase(PairActivityKind.WaitForRetry,due:clock.GetUtcNow()+delay,reason:failure?.Message,path:failure switch {ItemFailedException e=>e.Path,FileNotFoundException e=>e.FileName,_=>null});
         return settings.Backoff.WaitAsync(delay,clock,ct);
     }

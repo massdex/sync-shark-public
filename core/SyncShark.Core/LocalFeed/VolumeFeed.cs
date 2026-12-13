@@ -161,7 +161,8 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         if (ours) return false;
         // The query's own HRESULT tells a missing registration (native error) from a foreign one (S_OK, blank); a failure after
         // an S_OK query is the root identity check that follows it, with that check's own native error.
-        Retry(m,nameof(CloudFiles.Binding),status!=0 ? status : failure==null ? null : Native(failure));
+        int? native = status != 0 ? status : failure == null ? null : Native(failure);
+        Retry(m, nameof(CloudFiles.Binding), native);
         return true;
     }
     private async Task WalkFolders(Member m,PathScope scope,List<LocalSeen> folders,List<LocalSeen> seen,CancellationToken ct)

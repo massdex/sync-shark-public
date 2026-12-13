@@ -20,7 +20,7 @@ internal static class RenameTurnCheck
         await Automatic();
     }
 
-    // Case 15 (records): Done records no note change and no baseline and waits for observation; Changed and a gated target write nothing.
+    // Case 15 (records): Done records no note change and no baseline and uses ordinary backoff; Changed and a gated target write nothing.
     private static async Task Records()
     {
         using var pc = new PcUser();
@@ -36,13 +36,19 @@ internal static class RenameTurnCheck
         await db.Base.RecordAsync(pair.Id, [.. rows.Select(r => new Recorded(r, RecordKind.Failed, r.Local, r.Remote, null, Names, 1))], default);
         ItemRow Row(string path) => db.Pairs.Find(pair.Id, PathNames.Key(path))!;
         var scope = new PathScope(pair with { Rules = pair.Rules with { Exclusions = [new("w:.txt", Kept.Remote)] } }, DriveType.Fixed);
-        var actor = new Actor(pair, () => scope, db.Observed, db.Base, new LocalWrites(), cloud, cloud, SettingsParser.Load(), new RepairChecks.Log(), TimeProvider.System, () => { });
+        var clock = new TestDoubles.FakeTimeProvider();
+        var settings = SettingsParser.Load();
+        settings = settings with { Backoff = settings.Backoff with { BackoffJitter = 0 } };
+        var retryAt = (clock.GetUtcNow() + settings.Backoff.RetryDelay(Row(paths[0]).Tries + 1)).ToUnixTimeMilliseconds();
+        var actor = new Actor(pair, () => scope, db.Observed, db.Base, new LocalWrites(), cloud, cloud, settings, new RepairChecks.Log(), clock, () => { });
         cloud.Faults.Add(new(nameof(FakeDropbox.MoveAsync), 1, 1, FaultKind.Changed));
         var outcomes = await actor.RenameAsync([.. paths.Select(p => new Step(Op.RenameRemote, Row(p), PathNames.WindowsName(p, "_")))], default);
         Check.Require(outcomes.SequenceEqual([RenameOutcome.Done, RenameOutcome.Changed, RenameOutcome.Done, RenameOutcome.Changed]),
             "The outcomes were " + string.Join(",", outcomes));
-        var due = DueBatch.Read(db, pair.Id, 2, 10, default).Batch.Rows.Select(r => r.Path).ToArray();
-        Check.Require(due.SequenceEqual(["w:.txt", "y?.txt"]), "Done did not wait for observation, or another outcome wrote its row: " + string.Join(",", due));
+        var due = DueBatch.Read(db, pair.Id, retryAt - 1, 10, default).Batch.Rows.Select(r => r.Path).ToArray();
+        Check.Require(due.SequenceEqual(["w:.txt", "y?.txt"]), "Done retried early, or another outcome wrote its row: " + string.Join(",", due));
+        Check.Require(DueBatch.Read(db, pair.Id, retryAt, 10, default).Batch.Rows.Select(r => r.Path).ToHashSet().SetEquals(paths),
+            "A completed rename was not due at the ordinary retry deadline");
         Check.Require(paths.All(p => Row(p) is { Base: null, LastError: Names }), "A rename changed a note or wrote a baseline");
         Check.Require(Row("y?.txt").Tries == 1 && Row("w:.txt").Tries == 1, "A rename that was not done counted a try");
         foreach (var (path, renamed) in new[] { ("x:.txt", true), ("y?.txt", false), ("z*.txt", true), ("w:.txt", false) })

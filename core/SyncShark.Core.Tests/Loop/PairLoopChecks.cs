@@ -134,6 +134,14 @@ internal static class PairLoopChecks
                 "The unread item's next change did not sync it and clear its notice: ranges=" + string.Join(",", repairs));
         } finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
     }
+    private static async Task Settle(PairLoop loop, FakeTimeProvider clock, CancellationTokenSource stop, Task running, Func<bool> done)
+    {
+        while (!done() || loop.Status.Phase != PairPhase.Idle)
+        {
+            stop.Token.ThrowIfCancellationRequested(); if (running.IsCompleted) await running;
+            if (loop.Activity?.Kind != PairActivityKind.WaitForRetry || !clock.AdvanceToNextTimer()) await Task.Yield();
+        }
+    }
     // Retry All of two Dropbox-unreadable notices starts no Repair and keeps both notices until each item's next change, which downloads it.
     private static async Task RetriedUnreadWaitsForChange()
     {
@@ -148,25 +156,17 @@ internal static class PairLoopChecks
         var reader = new Reader(cloud);
         var (loop, startStop, running) = StartLoop(pair, db, volume, reader, cloud, log, clock); using var stop = startStop;
         bool Downloaded() => unread.All(name => File.Exists(Path.Combine(pair.LocalRoot, name)));
-        async Task Settle(Func<bool> done)
-        {
-            while (!done() || loop.Status.Phase != PairPhase.Idle)
-            {
-                stop.Token.ThrowIfCancellationRequested(); if (running.IsCompleted) await running;
-                if (loop.Activity?.Kind != PairActivityKind.WaitForRetry || !clock.AdvanceToNextTimer()) await Task.Yield();
-            }
-        }
         try
         {
-            await Settle(() => unread.All(name => db.Pairs.Find(pair.Id, PathNames.Key(name))?.Tries > 0));
+            await Settle(loop, clock, stop, running, () => unread.All(name => db.Pairs.Find(pair.Id, PathNames.Key(name))?.Tries > 0));
             foreach (var name in unread) Check.Require((await db.Pairs.RetryAsync(pair.Id, name, default)).Unread, "Retry did not report an unread item");
             loop.Signal(); // What a Retry does after it makes the row due.
             // Each fails again at once and once more on its due back-off; a Repair of either ends the wait early so the check names it.
-            await Settle(() => unread.Any(name => ranges.Contains(PathNames.Key(name))) || unread.All(name => db.Pairs.Find(pair.Id, PathNames.Key(name))?.Tries >= 2));
+            await Settle(loop, clock, stop, running, () => unread.Any(name => ranges.Contains(PathNames.Key(name))) || unread.All(name => db.Pairs.Find(pair.Id, PathNames.Key(name))?.Tries >= 2));
             Check.Require(ranges.IsEmpty && reader.Calls[nameof(reader.ListAsync)] == 0 && !Downloaded() && unread.All(name => db.Pairs.VisibleNotice(pair.Id, name) != null),
                 "A Retried Dropbox-unreadable item started a Repair or lost its notice before its next change: " + string.Join(",", ranges));
             await db.Observed.ApplyRemoteAsync(pair.Id, readable, null, default); loop.Signal(); // Each item's next change.
-            await Settle(Downloaded);
+            await Settle(loop, clock, stop, running, Downloaded);
             Check.Require(unread.All(name => db.Pairs.VisibleNotice(pair.Id, name) == null), "The next change did not clear a Dropbox-unreadable notice");
         }
         finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
@@ -203,6 +203,35 @@ internal static class PairLoopChecks
             else
                 Check.Require(!running.IsCompleted && cursors.Take(2).SequenceEqual([saved, saved]), "Transient listing failure did not resume the saved cursor");
             Check.Require(repairs.IsEmpty && reader.Calls[nameof(reader.ListAsync)] == 0, "A vanished listing path started a Repair: ranges=" + string.Join(",", repairs));
+            if (missingRoot) return;
+
+            cloud.Faults.Add(new(nameof(cloud.ListAsync), 0, 1, FaultKind.ListingFailed));
+            var resumed = cursors.Count;
+            loop.RequestRepair();
+            await Settle(loop, clock, stop, running, () => cursors.Count != resumed);
+            Check.Require(repairs.Count == 1 && reader.Calls[nameof(reader.ListAsync)] == 1 && cursors.ElementAt(resumed) == saved,
+                "A failed requested Repair must resume the saved cursor without another inventory");
+        }
+        finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
+    }
+    private static async Task MissingLocalCursorContinuesDropbox()
+    {
+        using var pc = new Convergence.PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
+        await using var db = await Db.OpenAsync(pc.At("fixture.db"), default);
+        await db.Pairs.AddAsync(pair, default);
+        var saved = cloud.Snapshot(pair.RemoteRoot).Cursor;
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], saved, default);
+        cloud.User.CreateFolder(pair.RemoteRoot + "/later");
+        var log = RepairLog(out var repairs);
+        await using var volume = new VolumeFeed(pair.LocalRoot, db.Observed, log);
+        var continued = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new Reader(cloud, (cursor, ct) => { continued.TrySetResult(cursor); return cloud.ContinueAsync(cursor, ct); });
+        var (loop, startStop, running) = StartLoop(pair, db, volume, reader, cloud, log, TimeProvider.System); using var stop = startStop;
+        try
+        {
+            Check.Require(await continued.Task.WaitAsync(stop.Token) == saved && reader.Calls[nameof(reader.ListAsync)] == 0 &&
+                repairs.SequenceEqual([""]) && loop.Status.LastRepairEnd != null && await db.Observed.LocalCursorAsync(pair.Id, stop.Token) != null,
+                "A missing PC position must complete a local walk and continue the saved Dropbox cursor without listing");
         }
         finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
     }
@@ -602,6 +631,7 @@ internal static class PairLoopChecks
     }
     public static async Task Run()
     {
+        await MissingLocalCursorContinuesDropbox();
         await WalkEveryStart();
         await LateActivityCompletion();
         await UnreadWaitsForChange();
