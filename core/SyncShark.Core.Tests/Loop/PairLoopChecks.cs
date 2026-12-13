@@ -209,8 +209,8 @@ internal static class PairLoopChecks
             var resumed = cursors.Count;
             loop.RequestRepair();
             await Settle(loop, clock, stop, running, () => cursors.Count != resumed);
-            Check.Require(repairs.Count == 1 && reader.Calls[nameof(reader.ListAsync)] == 1 && cursors.ElementAt(resumed) == saved,
-                "A failed requested Repair must resume the saved cursor without another inventory");
+            Check.Require(repairs.Count == 2 && reader.Calls[nameof(reader.ListAsync)] == 2 && loop.Status.LastRepairEnd != null,
+                "A failed requested Repair must retry once and complete after the listing recovers");
         }
         finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
     }

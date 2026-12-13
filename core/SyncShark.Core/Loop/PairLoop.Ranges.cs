@@ -182,13 +182,17 @@ public sealed partial class PairLoop
     private async Task<RepairResult> RequestedRepair(bool requested,string cause,IRemoteReader reader,bool owned,CancellationToken ct,bool listRemote)
     {
         if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Repairing };
-        var whole = current.Rules.FirstSyncs.FirstOrDefault(r => r.Path.Length == 0);
-        var result = await RangeRepair("", whole, reader, owned, requested, cause, ct, listRemote);
-        if (whole != null) await db.Pairs.MarkScannedAsync(current.Id, whole, ct);
+        try
+        {
+            var whole = current.Rules.FirstSyncs.FirstOrDefault(r => r.Path.Length == 0);
+            var result = await RangeRepair("", whole, reader, owned, requested, cause, ct, listRemote);
+            if (whole != null) await db.Pairs.MarkScannedAsync(current.Id, whole, ct);
 #if WINDOWS
-        if (owned) Actor.MarkAgreedRoot(current,log);
+            if (owned) Actor.MarkAgreedRoot(current,log);
 #endif
-        Published = status with { LastRepairEnd = clock.GetUtcNow(), Phase = PairPhase.Observing };
-        return result;
+            Published = status with { LastRepairEnd = clock.GetUtcNow(), Phase = PairPhase.Observing };
+            return result;
+        }
+        catch (Exception e) { if (listRemote || !volume.WalksEveryStart) RequestRepair(requested:false, reason:e.GetType().Name); throw; } // A failed walk alone is retried by the next start's walk.
     }
 }

@@ -114,7 +114,7 @@ public sealed partial class Actor
     }
 
     /// <summary>Renames each target in Dropbox (<see cref="Op.RenameRemote"/> steps) through the effect gate and the move route, and returns
-    /// each step's outcome. A done rename records only that its row waits for observation; any other outcome records nothing.</summary>
+    /// each step's outcome. A successful rename schedules the row for retry; other outcomes leave it unchanged.</summary>
     public async Task<IReadOnlyList<RenameOutcome>> RenameAsync(IReadOnlyList<Step> steps,CancellationToken ct)
     {
         var send=steps.Where(s=>!Excluded(s)).ToList(); var received=new Dictionary<Step,WriteResult?>(); var results=new List<Recorded>();
