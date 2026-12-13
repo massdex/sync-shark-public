@@ -185,7 +185,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         var pairs=PairOptions.ToDictionary(p=>p.PairId);
         var definitions=facts.ToDictionary(p=>p.Definition.Id,p=>p.Definition);
         var current=active.Rows.ToDictionary(r=>r.Line);
-        // Surviving lines keep their relative order, even when a completed run replaces its start.
+        // A reordered line can leave its old copy beyond the rebuilt prefix.
         for(int i=rendered.Count-1;i>=0;i--){
             var old=rendered[i];
             if(!current.TryGetValue(old.Line,out var row) || old.Run!=row.Run || old.PairName!=pairs[old.Line.Pair!].Name)rendered.RemoveAt(i);
@@ -203,6 +203,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
             vm.Heading=day!=vm.Day?vm.Day:null;day=vm.Day;
             if(!kept)rendered.Insert(i,vm);
         }
+        while(rendered.Count>active.Rows.Count)rendered.RemoveAt(rendered.Count-1);
         if(marker!=null)Detail=marker;else if(prior!=null && !rendered.Contains(prior))Detail=null;
         previousDay=active.PreviousDay;HasOlder=previousDay.HasValue;more=active.OlderAvailable;
         RunsEmptyState=active.Fault!=null ?ClientText.Get(ClientKey.ActivityUnreadable):active.Searching?ClientText.Get(ClientKey.ActivityReading):Runs.Count==0 && CanAct?ClientText.Get(ClientKey.ActivityNoMatch):null;Publish();

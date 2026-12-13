@@ -108,7 +108,6 @@ actually landed.
 - Folder listings on Dropbox drives refresh when files or folders change. Browsing can continue if the last item shown is deleted.
 - Home updates sync activity and the current sync phase without requesting the pair list again in most cases.
 - Home shows a clear message if it can't refresh live activity. Screen readers can announce activity changes again when you return to Home.
-- Sync Shark uses less CPU while Home is open during a sync. Home now refreshes activity when each operation starts or ends rather than for every file checked.
 - After the setup script exits, Setup frees the space used by the contents of its unchanged temporary files without deleting the files themselves.
 
 ### Internal

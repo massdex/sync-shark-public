@@ -96,7 +96,7 @@ public sealed class LogFiles : ILogFiles
                     pending.Clear();oversized=false;recordEnd=start;if(nl<0)break;end=nl;continue;
                 }
                 (string? Text,bool Valid) row;
-                if(incomplete) { if(!complete) break; row=(null,false); incomplete=false; }
+                if(incomplete) { if(!complete) break; row=(null,false); incomplete=oversized=false; }
                 else if(complete && pending.WrittenCount==0) row=Decode(block.AsSpan(nl+1,length),right+nl+1==0);
                 else {
                     Array.Reverse(block,nl+1,length); pending.Write(block.AsSpan(nl+1,length));

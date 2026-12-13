@@ -41,6 +41,11 @@ internal static class BackwardPageChecks
         }
         var observed=System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(path));Check.Require(hash.SequenceEqual(observed),"browsing changed log bytes");
         var tooWide=new string('x',PipeFrame.MaximumPayload*LogLine.LongestFieldEscape+1);
+        await File.WriteAllTextAsync(path,Line(10,"keep")+"\n"+tooWide);
+        var length=new FileInfo(path).Length;
+        var records=new List<LogFiles.Record>();
+        await foreach(var record in files.Backward(path,length,checked((int)length),default)) records.Add(record);
+        Check.Require(records is [_, {WellFormed:false}, {Oversized:false,Text:var kept}] && kept==Line(10,"keep"),"oversized torn tail hid the preceding record");
         await File.WriteAllTextAsync(path,Line(10,"keep")+"\n"+tooWide+LogLine.TearMarker+"\r\n"+Line(11,"also keep")+"\n");
         foreach(var direction in new[]{request,request with {Older=null}}){
             var page=await Read(direction);Check.Require(page.Items.Count==2,"large marked tear treated as oversized or malformed");
