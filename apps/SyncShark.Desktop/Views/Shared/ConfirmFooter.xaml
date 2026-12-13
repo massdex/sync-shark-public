@@ -1,0 +1,9 @@
+<UserControl x:Class="Massdex.SyncShark.Desktop.Views.Shared.ConfirmFooter" x:Name="Root"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation">
+  <!-- Cancel is the safe default for Enter and Escape; Confirm closes the dialog as accepted. -->
+  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+    <Button x:Name="CancelButton" Style="{StaticResource IconButton}" ToolTip="{Binding CancelText,ElementName=Root}" IsCancel="True" IsDefault="True"><g:CommandGlyph IconName="close"/></Button>
+    <Button x:Name="AlternateButton" Style="{StaticResource IconButton}" ToolTip="{Binding AlternateText,ElementName=Root}" Click="ChooseAlternate" Visibility="{Binding AlternateText,ElementName=Root,Converter={StaticResource StringNotEmptyToVisibility}}"><g:CommandGlyph IconName="right"/></Button>
+    <Button x:Name="ConfirmButton" Style="{StaticResource IconButton}" ToolTip="{Binding ConfirmText,ElementName=Root}" IsEnabled="{Binding CanConfirm,ElementName=Root}" Click="Confirm"><g:CommandGlyph IconName="check"/></Button>
+  </StackPanel>
+</UserControl>
