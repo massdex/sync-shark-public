@@ -83,7 +83,7 @@ public sealed class LogFiles : ILogFiles
                 else { yield return new(null,false,before); incomplete=true; }
             }
             right-=count;
-            while(end>0 || right==0) {
+            while(end>0 || (end==0 && right==0)) {
                 ct.ThrowIfCancellationRequested();
                 int nl=end==0 ? -1 : Array.LastIndexOf(block,NewLineByte,end-1,end);
                 int length=end-nl-1;
@@ -93,7 +93,7 @@ public sealed class LogFiles : ILogFiles
                 if(oversized && !incomplete){
                     if(!complete)break;
                     yield return new(null,true,start,!await MarkedOversize(stream,recordEnd,ct));
-                    pending.Clear();oversized=false;recordEnd=start;if(nl<0)break;end=nl;continue;
+                    pending.Clear();oversized=false;recordEnd=start;end=nl;continue;
                 }
                 (string? Text,bool Valid) row;
                 if(incomplete) { if(!complete) break; row=(null,false); incomplete=oversized=false; }
@@ -105,7 +105,6 @@ public sealed class LogFiles : ILogFiles
                     row=Decode(record,right+nl+1==0); pending.Clear();
                 }
                 yield return new(row.Text,row.Valid,start);recordEnd=start;
-                if(nl<0) break;
                 end=nl;
             }
         }

@@ -128,7 +128,7 @@ internal static class ReleaseVisualTests
             await Tap(trigger, name);
             await Capture(name, () => Top is {} top && top != under);
             Back();
-            await Ready(() => Top == under, name + " closed");
+            await Ready(() => Top == under && under?.HasWindowFocus == true, name + " closed");
         }
         // Brings the whole view on screen and captures it only when all of it is inside the visible window.
         private async Task CaptureWhole(string name, Func<View?> target)
