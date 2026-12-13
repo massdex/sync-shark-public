@@ -235,6 +235,33 @@ internal static class PairLoopChecks
         }
         finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
     }
+    private static async Task FailedWalkKeepsInventoryScope()
+    {
+        foreach (var savedRemote in new[] { true, false })
+        {
+            var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
+            var (root, cloud, pair) = await PairFixtureAsync(clock, pc);
+            await using var db = await Db.OpenAsync(pc.At("walk.db"), default, clock);
+            await db.Pairs.AddAsync(pair, default);
+            var saved = cloud.Snapshot(pair.RemoteRoot).Cursor;
+            if (savedRemote) await db.Observed.ApplyRemoteAsync(pair.Id, [], saved, default);
+            var log = RepairLog(out var repairs);
+            await using var volume = new JournalFree(new VolumeFeed(root, db.Observed, log), db.Observed, _ => { }) { WalksEveryStart = false };
+            var reader = new Reader(cloud);
+            var (loop, startStop, running) = StartLoop(pair, db, volume, reader, cloud, log, clock); using var stop = startStop;
+            try
+            {
+                await Settle(loop, clock, stop, running, () => reader.Calls[nameof(reader.ContinueAsync)] > 0);
+                Check.Require(volume.Walks == 2 && loop.Status.LastRepairEnd != null && reader.Calls[nameof(reader.ListAsync)] == (savedRemote ? 0 : 2),
+                    $"Failed walk changed inventory scope: saved remote={savedRemote}, walks={volume.Walks}, lists={reader.Calls[nameof(reader.ListAsync)]}");
+                if (!savedRemote) continue;
+                loop.RequestRepair();
+                await Settle(loop, clock, stop, running, () => repairs.Count == 3);
+                Check.Require(reader.Calls[nameof(reader.ListAsync)] == 1, "Explicit Repair after local recovery must list Dropbox");
+            }
+            finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
+        }
+    }
     private static async Task DiskFullRetry()
     {
         var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
@@ -321,7 +348,7 @@ internal static class PairLoopChecks
     }
 
     private static (PairLoop Loop, CancellationTokenSource Stop, Task Running) StartLoop(
-        PairDef pair, Db db, VolumeFeed volume, Reader reader, FakeDropbox cloud, RepairChecks.Log log, TimeProvider clock)
+        PairDef pair, Db db, ILocalObserver volume, Reader reader, FakeDropbox cloud, RepairChecks.Log log, TimeProvider clock)
     {
         var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (reader, cloud), SettingsParser.Load(), log, clock);
         var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -509,7 +536,7 @@ internal static class PairLoopChecks
         private ulong at; internal int Walks;
         internal Action<string,int?>? LoseObservation { get; private set; }
         internal Action? Changed { get; private set; } internal int WholeWalks;
-        public bool WalksEveryStart => true;
+        public bool WalksEveryStart { get; init; } = true;
         public JournalPosition Head() { lock (kept) return new(0, at); }
         internal void Saw(string path, string full) { lock (kept) kept.Add((++at, path, full)); }
         public bool CaughtUp(string pairId, JournalPosition head) => true;
@@ -632,6 +659,7 @@ internal static class PairLoopChecks
     public static async Task Run()
     {
         await MissingLocalCursorContinuesDropbox();
+        await FailedWalkKeepsInventoryScope();
         await WalkEveryStart();
         await LateActivityCompletion();
         await UnreadWaitsForChange();

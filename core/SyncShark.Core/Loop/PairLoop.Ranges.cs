@@ -193,6 +193,6 @@ public sealed partial class PairLoop
             Published = status with { LastRepairEnd = clock.GetUtcNow(), Phase = PairPhase.Observing };
             return result;
         }
-        catch (Exception e) { if (listRemote || !volume.WalksEveryStart) RequestRepair(requested:false, reason:e.GetType().Name); throw; } // A failed walk alone is retried by the next start's walk.
+        catch (Exception e) { if (listRemote) RequestRepair(requested:false, reason:e.GetType().Name); throw; } // A failed walk alone is retried by the next start's walk.
     }
 }
