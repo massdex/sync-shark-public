@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0-windows;net10.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RuntimeIdentifiers Condition="'$(TargetFramework)' == 'net10.0-windows'">win-x64;win-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SyncShark.Core/SyncShark.Core.csproj" />
+    <Using Include="SyncShark.Core.Contracts" />
+    <Compile Condition="'$(TargetFramework)' == 'net10.0'" Remove="SignInCallback.cs" />
+    <EmbeddedResource Condition="'$(TargetFramework)' == 'net10.0-windows'" Include="SignInReturn.html" LogicalName="SyncShark.Dropbox.SignInCallback" />
+    <EmbeddedResource Include="dropbox-routes.json" LogicalName="SyncShark.DropboxRoutes.json" />
+  </ItemGroup>
+</Project>
