@@ -10,6 +10,24 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.78
+
+### Changed
+
+- A pair stopped after its drive was restored stays stopped until you confirm its roots.
+- Android Home keeps following new activity as it arrives, through the same reader Activity uses.
+- If Windows loses ownership of the online-only folders during a session, Sync Shark holds those changes and retries that session instead of starting a Repair.
+- After a successful Dropbox rename, the item uses the ordinary retry time.
+- When only the PC's change history is lost, Dropbox continues from its saved position instead of being listed again.
+
+### Fixed
+
+- Every Repair press now ends with a clear success or failure.
+
+### Internal
+
+- Pair state takes less storage, and shared test setup removes duplicated checks.
+
 ## 0.4.77
 
 ### Added
