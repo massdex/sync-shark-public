@@ -25,15 +25,4 @@ internal static class NoticeQuery
             query = query with { After = listed.Next };
         }
     }
-    /// <summary>Hands every row of every page of <paramref name="query"/> to <paramref name="each"/>, one page at a time; returns why a page read failed, or null.</summary>
-    internal static async Task<string?> Walk(IStructuredHost host,ItemList query,Func<ItemInfo,Task> each)
-    {
-        for (;;) {
-            var (rows,next,error) = await Read(host,query,whole:false);
-            if (error != null) return error;
-            foreach (var item in rows) await each(item);
-            if (next == null) return null;
-            query = query with { After = next };
-        }
-    }
 }

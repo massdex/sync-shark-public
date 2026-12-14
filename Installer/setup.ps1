@@ -60,7 +60,7 @@ function Get-SetupTree([string]$Root) {
             $held = [SetupFileSystem]::OpenDirectory($directory)
             $directories.Add($held)
             $result.Add([pscustomobject]@{ Path = $directory.Substring($Root.Length); Directory = $true; Identity = $held.Identity; Hash = $null })
-            foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($directory)) {
+            foreach ($entry in [IO.Directory]::GetFileSystemEntries($directory)) {
                 if ([IO.File]::GetAttributes($entry) -band [IO.FileAttributes]::Directory) { $pending.Enqueue($entry); continue }
                 $file = [SetupFileSystem]::OpenFile($entry)
                 try { $result.Add([pscustomobject]@{ Path = $entry.Substring($Root.Length); Directory = $false; Identity = $file.Identity; Hash = $file.Hash() }) }
@@ -79,7 +79,7 @@ function Assert-SetupChildren([string]$Root, $Manifest) {
     # The held objects cannot be replaced or rewritten; newly added children are never deleted.
     foreach ($entry in $Manifest) {
         if (-not $entry.Directory) { continue }
-        foreach ($actual in [IO.Directory]::EnumerateFileSystemEntries($Root + $entry.Path)) {
+        foreach ($actual in [IO.Directory]::GetFileSystemEntries($Root + $entry.Path)) {
             if (-not $known.Contains($actual)) { throw ([Massdex.SyncShark.SetupMessages]::Text('recovery.foreign', [object[]]@($actual))) }
         }
     }
@@ -267,7 +267,7 @@ function Remove-SetupOldBackups($Product, [string]$Keeper) {
             try {
                 $candidate = [SetupFileSystem]::OpenMutableDirectory($folder)
                 $candidatePath = & $childPath $rootPath $candidate $name
-                foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($folder)) {
+                foreach ($entry in [IO.Directory]::GetFileSystemEntries($folder)) {
                     $leaf = [IO.Path]::GetFileName($entry)
                     if ($leaf -cnotmatch $memberPattern) { throw ([Massdex.SyncShark.SetupMessages]::Text('recovery.foreign',[object[]]@($entry))) }
                     $file = [SetupFileSystem]::OpenMutableFile($entry); $files.Add($file)

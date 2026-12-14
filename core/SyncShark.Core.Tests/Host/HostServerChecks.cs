@@ -63,6 +63,7 @@ internal static class HostServerChecks
         stop.Cancel(); await serving;
 
         await FileSelectionWire();
+        await NoticeWire();
         await StartingHost();
     }
     private static async Task FileSelectionWire(){
@@ -81,6 +82,40 @@ internal static class HostServerChecks
             await PipeFrame.WriteAsync(server,ApiWire.ResultFrame(new(ApiResult.Ok)),default);
         }
         Check.Require((await sending).Status==ApiResult.Partial && statuses.SequenceEqual(new[]{ApiResult.Ok,ApiResult.Ok,ApiResult.Cancelled}),"Confirmed outcomes were lost or unsent item was submitted");
+    }
+    private static async Task NoticeWire()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var api = new HostApi(f.Host, f.Commands); var pair = await f.AddPaused("Notices");
+        const string method = "item.setIgnored", reason = nameof(TextKey.FailLocalInUse);
+        await NoticeRenameChecks.Seed(f.Host.Store!, pair, [("file", reason, false)]);
+        var page = new ItemList(pair.Id, ItemList.Notices, GroupBy: ItemList.ByReason, Group: reason);
+        var generation = f.Host.Generation;
+        using var duplicate = JsonDocument.Parse(JsonSerializer.Serialize(page, ApiWire.Json).Insert(1, "\"view\":\"ignored\","));
+        foreach (var bad in new object[] { page with { Path = "file" }, page with { Group = null }, page with { Group = "" }, page with { GroupBy = null },
+            page with { GroupBy = "folder" }, page with { GroupBy = ItemList.ByCharacter }, page with { View = ItemList.OnlineOnly },
+            page with { Group = nameof(TextKey.InfoAppearedOnPc) }, page with { After = "" }, page with { After = "../" }, duplicate.RootElement,
+            new { page.Pair, page.View, page.GroupBy, page.Group, Ignored = true }, new { page.Pair, page.View, page.GroupBy, page.Group, Notice = reason } })
+            Check.Require((await api.Call(method, bad)).Status == ApiResult.Invalid, "Invalid group mutation accepted: " + bad);
+        foreach (var bad in new[] { page with { View = ItemList.Ignored }, page with { Group = nameof(TextKey.FailNameForbidden) } })
+            Check.Require((await api.Call("item.retry", bad)).Status == ApiResult.Invalid, "Disallowed group Retry accepted");
+        using var stop = new CancellationTokenSource(); stop.Cancel();
+        try { await api.Call(ApiWire.CallFrame(method, page, api.instance), stop.Token); throw new InvalidDataException("Cancelled page dispatched"); }
+        catch (OperationCanceledException) { }
+        Check.Require(f.Host.Generation == generation && f.Host.Store!.Pairs.VisibleNotice(pair.Id, "file") != null, "A refused request changed state");
+        var name = ResourceNames.NewId();
+        using var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var client = Client(name); var wait = server.WaitForConnectionAsync(); await client.ConnectAsync(); await wait;
+        var sending = ApiExchange.Send(client, method, page, api.instance, default);
+        var frame = await PipeFrame.ReadAsync(server, default);
+        Check.Require((await api.Call(frame, default)).IsOk(), "Notice batch was not accepted");
+        server.Disconnect();
+        Check.Require((await sending).Status == ApiResult.Unknown && f.Host.Generation == generation + 1 && f.Host.Store!.Pairs.VisibleNotice(pair.Id, "file") == null,
+            "Lost reply did not leave one committed page with unknown outcome");
+        var restore = ApiWire.CallFrame(method, page with { View = ItemList.Ignored }, api.instance);
+        var replacement = new HostApi(f.Host, f.Commands);
+        Check.Require((await replacement.Call(restore, default)).Status == ApiResult.Stale && f.Host.Generation == generation + 1 &&
+            f.Host.Store!.Pairs.VisibleNotice(pair.Id, "file") == null, "Replacement accepted the original instance's command");
     }
     private static async Task StartingHost() {
         await using var f = new HostContractChecks.Fixture();

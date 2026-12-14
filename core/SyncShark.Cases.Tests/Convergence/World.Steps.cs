@@ -272,8 +272,6 @@ public sealed partial class World
                 var (ids, _) = await SyncShark.Host.Host.ReadRootsAsync(pc.Files, p.Def.LocalRoot, p.Def.RemoteRoot, p.Account, ct);
                 await db.Pairs.AcceptRootsAsync(p.Def, ids, x.Operation == StimulusKind.AcceptRootsKeep ? null : new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes), ct);
                 RestartLoop(p, (await db.Pairs.ListAsync(ct)).Single(d => d.Id == p.Def.Id));
-                if (x.Operation == StimulusKind.AcceptRootsKeep)
-                    pairs[p.Def.Id].Loop.RequestRepair();
                 return;
             }
 

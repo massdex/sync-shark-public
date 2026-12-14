@@ -37,7 +37,7 @@ public sealed partial class HostApi
         }
         var seen=await reader.Stat(request.Id ?? BrowsePath(request.Path!),ct);
         if (seen.Facts is not {} f) return new(ApiResult.Absent);
-        if (string.IsNullOrEmpty(f.Id) || f.Size == -1) return new(ApiResult.Unreadable);
+        if (string.IsNullOrEmpty(f.Id)) return new(ApiResult.Unreadable);
         return new(ApiResult.Ok,new ItemMetadata(seen.Path.TrimStart('/'),f.Id,f.Rev,f.IsFolder,
             f.IsFolder || f.Size < 0 ? null : f.Size,f.Modified == 0 ? null : f.Modified,f.Hash));
     }

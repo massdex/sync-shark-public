@@ -235,11 +235,13 @@ internal sealed class PairStore(Db db) : IPairStore
         var parts = r.GetString(2).Split('\t', 2);
         return new Notice(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), parts[0], parts.ElementAtOrDefault(1), r.GetInt32(3), r.GetInt64(4));
     }
-    public Task<(bool Found, bool Unread)> RetryAsync(string pairId, string path, CancellationToken ct, string? notice = null) => db.Write(c =>
+    public Task<(bool Found, bool Unread)> RetryAsync(string pairId, string path, CancellationToken ct, string? notice = null) =>
+        db.Write(c => Retry(c, pairId, path, notice), ct);
+    private static (bool Found, bool Unread) Retry(StoreConnection c, string pairId, string path, string? notice)
     {
         var v = c.Scalar(SqlKey.Retry, ("p", pairId), ("k", PathNames.Key(path)), ("notice", notice), ("wasIgnored", false));
         return (v != null, v is 1L);
-    }, ct);
+    }
     public ItemRow? VisibleNotice(string pairId, string path)
     {
         using var c = db.Connect();
@@ -293,5 +295,26 @@ internal sealed class PairStore(Db db) : IPairStore
     }, ct);
     /// <summary>Makes every visible names notice of the pair due, so its next decision records it again for the automatic rename.</summary>
     public Task NameNoticesDueAsync(string pairId, CancellationToken ct) => db.Write(c => c.Exec(SqlKey.NameNoticesDue, ("p", pairId), ("reason", nameof(TextKey.FailNameForbidden))), ct);
-    public Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true, string? notice = null) => db.Write(c => c.Exec(SqlKey.Ignore, ("p", pairId), ("k", PathNames.Key(path)), ("hidden", hidden), ("notice", notice), ("wasIgnored", !hidden)) > 0, ct);
+    public Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true, string? notice = null) =>
+        db.Write(c => Ignore(c, pairId, path, hidden, notice, null), ct);
+    private static bool Ignore(StoreConnection c, string pairId, string path, bool hidden, string? notice, Notice? listed)
+    {
+        // A character group depends on the refused target, which can change without changing the reason or key.
+        var note = listed?.Argument is {} argument ? listed.Error + '\t' + argument : listed?.Error;
+        return c.Exec(SqlKey.Ignore, ("p", pairId), ("k", PathNames.Key(path)), ("hidden", hidden), ("notice", notice),
+            ("wasIgnored", !hidden), ("listedNote", note), ("listedPath", listed?.Path)) > 0;
+    }
+    /// <summary>Commits one notice page together and counts the rows that still match their selection.</summary>
+    public Task<int> ApplyNoticesAsync(string pairId, IReadOnlyList<Notice> rows, bool? ignored, bool byCharacter, CancellationToken ct) => db.Write(c =>
+    {
+        var done = 0;
+        foreach (var row in rows)
+        {
+            ct.ThrowIfCancellationRequested();
+            var path = PathNames.NormalizeInventoryPath(row.Path!);
+            if (ignored is {} hidden ? Ignore(c, pairId, path, hidden, row.Error, byCharacter ? row : null)
+                : Retry(c, pairId, path, row.Error).Found) done++;
+        }
+        return done;
+    }, ct);
 }

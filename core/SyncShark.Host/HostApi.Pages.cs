@@ -88,8 +88,6 @@ public sealed partial class HostApi
         const string names = nameof(TextKey.FailNameForbidden);
         var hidden = input.View switch { ItemList.Notices => false, ItemList.Ignored => true, _ => throw new ArgumentException(nameof(input.View)) };
         var byPart = input.GroupBy == ItemList.ByCharacter;
-        static IReadOnlySet<string> Parts(Notice n) => RenameChecks.RefusedPath(n.Error,n.Argument,n.Path!) is {} refused && PathNames.WindowsTarget(refused) is var (target,_)
-            ? PathNames.WindowsParts(PathNames.Name(target)) : new HashSet<string>();
         ItemInfo Row(Notice n) {
             var version = !hidden && RecycleRefusal.BoundHash(pair,n.Item,n.Argument) != null ? n.Argument : null;
             return new(n.Path,n.Error,Render.Reason(n,pair),n.Tries,n.NextTryMs,n.Path == null ? [] : NoticeActions.For(n.Error,hidden,version),version);
@@ -106,9 +104,48 @@ public sealed partial class HostApi
                     yield return (key,new(null,key,Render.Reason(pair,refused.Contains(key) ? names : key),Actions:NoticeActions.For(refused.Contains(key) ? names : key,hidden,null),Count:count));
             yield break;
         }
-        // A part's rows are the names reason's rows that refuse that part, read in key order until a page fills.
-        var ofPart = byPart && input.Group is {} group && PathNames.IsWindowsPart(group) ? group : null;
-        await foreach (var n in store.Pairs.NoticesAsync(pair.Id,ct,hidden,input.After,ofPart == null ? input.Group : names,input.Search))
-            if (ofPart == null || Parts(n).Contains(ofPart)) yield return (n.Path == null ? "" : PathNames.Key(n.Path),Row(n));
+        await foreach (var n in NoticeRows(input,hidden,ct)) yield return (n.Path == null ? "" : PathNames.Key(n.Path),Row(n));
     }
+    private static IReadOnlySet<string> Parts(Notice n) => RenameChecks.RefusedPath(n.Error,n.Argument,n.Path!) is {} refused && PathNames.WindowsTarget(refused) is var (target,_)
+        ? PathNames.WindowsParts(PathNames.Name(target)) : new HashSet<string>();
+    private async IAsyncEnumerable<Notice> NoticeRows(ItemList input, bool hidden, [EnumeratorCancellation] CancellationToken ct, string? action = null) {
+        // A character summary contains the names reason's rows whose refused target includes that part.
+        var part = input.GroupBy == ItemList.ByCharacter && input.Group is {} group && PathNames.IsWindowsPart(group) ? group : null;
+        var reason = part == null ? input.Group : nameof(TextKey.FailNameForbidden);
+        if (action != null && (string.IsNullOrWhiteSpace(reason) || input.GroupBy != (part == null ? ItemList.ByReason : ItemList.ByCharacter) ||
+            NoticeActions.Derived(reason) || !NoticeActions.For(reason,hidden,null).Contains(action))) throw new ArgumentException(nameof(input.Group));
+        await foreach (var n in host.Store!.Pairs.NoticesAsync(input.Pair,ct,hidden,input.After,reason,input.Search))
+            if (part == null || Parts(n).Contains(part)) yield return n;
+    }
+    private Task<ApiResult> ApplyNoticeBatch(ItemList input, bool retry, CancellationToken ct) => Mutate(async () => {
+        if (input.Path != null || input.View is not (ItemList.Notices or ItemList.Ignored) ||
+            input.After is {} after && PathNames.Key(PathNames.NormalizeInventoryPath(after)) != after) return new(ApiResult.Invalid);
+        var pair = await Pair(input.Pair,ct);
+        var hidden = input.View == ItemList.Ignored;
+        var action = retry ? NoticeOffer.Retry : hidden ? NoticeOffer.Restore : NoticeOffer.Ignore;
+        var rows = new List<Notice>(); string? next = null;
+        await foreach (var row in NoticeRows(input,hidden,ct,action)) {
+            if (string.IsNullOrEmpty(row.Path)) continue;
+            if (rows.Count == host.Settings.StoragePageSize) {
+                next = PathNames.Key(rows[^1].Path!);
+                break;
+            }
+            rows.Add(row);
+        }
+        var counts = new Dictionary<string,long>(StringComparer.Ordinal);
+        if (next != null) {
+            // Both the largest possible reply and the next request must fit before committing this page.
+            counts[NoticeActionResult.Done] = counts[NoticeActionResult.Changed] = rows.Count;
+            var reply = new ApiResult(ApiResult.Ok,new NoticeActionResult(counts,NoticeActionResult.Changed,next));
+            var method = CliSyntax.Method(retry ? CommandKeys.Retry : CommandKeys.Ignore);
+            if (ApiWire.Frame(PipeFrame.Result,reply).Length - sizeof(byte) > PipeFrame.MaximumPayload ||
+                ApiWire.CallFrame(method,input with { After = next },instance).Length - sizeof(byte) > PipeFrame.MaximumPayload) return new(ApiResult.Unrepresentable);
+            counts.Clear();
+        }
+        var done = rows.Count == 0 ? 0 : await host.Store!.Pairs.ApplyNoticesAsync(pair.Id,rows,retry ? null : !hidden,input.GroupBy == ItemList.ByCharacter,ct);
+        if (retry && done != 0) host.SignalRetry(pair.Id);
+        if (done != 0) counts[NoticeActionResult.Done] = done;
+        if (done != rows.Count) counts[NoticeActionResult.Changed] = rows.Count - done;
+        return new(ApiResult.Ok,new NoticeActionResult(counts,done == rows.Count ? null : NoticeActionResult.Changed,next));
+    },ct);
 }

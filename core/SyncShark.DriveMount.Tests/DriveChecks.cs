@@ -1,7 +1,6 @@
 using SyncShark.Core.Act;
 using System.Runtime.InteropServices;
 using SyncShark.Cli.Shared.Api;
-using SyncShark.DriveMount;
 
 namespace SyncShark.DriveMount.Tests;
 
@@ -16,7 +15,7 @@ internal static class DriveChecks
             Write(f,h,1,[9]); Check.Require(Read(f,reader,0,4).SequenceEqual(new byte[]{1,9,3}),"Readers did not share completed writes");
             f.Volume.Flush(h.Node,h.Descriptor,out _); f.Close(h); f.Close(reader);
             Check.Require(f.Calls.Count(c=>c.Method=="item.download")==1 && f.Calls.Count(c=>c.Method=="item.upload")==1,"Repeated transfer");
-            var zero=f.Open("zero",true,true);f.Close(zero); Check.Require(f.Files["zero"].Body.Length==0,"Empty create was not published");
+            var zero=f.Open("zero",true,true);f.Close(zero); Check.Require(f.Files["zero"].Body is [],"Empty create was not published");
         }
         UnconfirmedOutcomes(); await DrainCutoff(); RetainedRows(); Disposition(); Browse(); DirectoryMarkers(); ClosedDestinationConflict();
         foreach(var disposition in new[]{ApiResult.Ok,ApiResult.Conflict,ApiResult.Refused,ApiResult.Unknown,"delete failure"}) Replace(disposition);
@@ -25,7 +24,7 @@ internal static class DriveChecks
             try {f.Volume.Flush(old.Node,old.Descriptor,out _);throw new InvalidDataException("Flush did not report failure");} catch(IOException) { }
             f.Close(old); var keep=f.Notices.Single().LocalPath;Check.Require(f.Calls.Count(c=>c.Method=="item.upload")==1,"Unconfirmed commit replayed");
             f.UploadError=null; var next=f.Open("doc",true);f.Volume.SetFileSize(next.Node,next.Descriptor,0,false,out _);Write(f,next,0,[8]);f.Close(next);
-            f.Volume.Stop();f.Close(r); Check.Require(File.ReadAllBytes(keep).SequenceEqual(new byte[]{7}) && f.Files["doc"].Body.SequenceEqual(new byte[]{8}),"Later save or stop damaged a failed save");
+            f.Volume.Stop();f.Close(r); Check.Require(File.ReadAllBytes(keep).SequenceEqual(new byte[]{7}) && f.Files["doc"].Body is [8],"Later save or stop damaged a failed save");
         }
     }
     private static void UnconfirmedOutcomes() {
@@ -52,7 +51,7 @@ internal static class DriveChecks
             Check.Require(!stopped.IsCompleted,"Stop did not wait for the terminal upload");
         }finally {settle.TrySetResult();}
         await stopped;
-        Check.Require(f.Files["open"].Body.SequenceEqual(new byte[]{7}) && f.Calls.Count(c=>c.Method=="item.upload")==1,"Drain replayed or lost the last write");
+        Check.Require(f.Files["open"].Body is [7] && f.Calls.Count(c=>c.Method=="item.upload")==1,"Drain replayed or lost the last write");
     }
     private static void RetainedRows() {
         using var f=new DriveFixture(); var run=f.Root.CreateSubdirectory(ResourceNames.NewId());
@@ -84,8 +83,25 @@ internal static class DriveChecks
         Check.Require(!f.Calls.Any(c=>c.Method is "item.upload" or "item.delete"),"Deleting an unpublished file performed remote work");
         f.Files["doc"]=("d","old",[1]);h=f.Open("doc",true);Write(f,h,0,[2]);f.Volume.SetDelete(h.Node,h.Descriptor,"",true);
         f.Volume.SetDelete(h.Node,h.Descriptor,"",false);f.Close(h);
-        Check.Require(f.Files["doc"].Body.SequenceEqual(new byte[]{2}),"Cancelling delete lost the pending write");
-        var root=f.Open("");Check.Require(f.Volume.CanDelete(root.Node,root.Descriptor,"\\")<0,"Directory deletion could recurse");f.Close(root);
+        Check.Require(f.Files["doc"].Body is [2],"Cancelling delete lost the pending write");
+        foreach(bool onClose in new[]{true,false}) foreach(bool folder in new[]{true,false}) {
+            using var drive=new DriveFixture();
+            var name=folder ? "folder" : "file"; var path="\\"+name; var id="id:"+name;
+            byte[]? body=folder ? null : [];
+            drive.Files.Add(name,(id,null,body));
+            var volume=drive.Volume;
+            var options=onClose ? Fsp.FileSystemBase.FILE_DELETE_ON_CLOSE : 0u;
+            Check.Require(volume.Open(path,options,(uint)System.Security.AccessControl.FileSystemRights.Delete,out var node,out var desc,out var info,out _)==0 &&
+                ((info.FileAttributes & (uint)FileAttributes.Directory)!=0)==folder,"Cold delete open failed or returned the wrong kind");
+            if(!onClose) Check.Require(volume.SetDelete(node,desc,path,true)==0,"Delete disposition refused");
+            volume.Cleanup(node,desc,path,Fsp.FileSystemBase.CleanupDelete);
+            var item=drive.Calls.Single(c=>c.Method=="item.delete").Input.GetProperty("items").EnumerateArray().Single();
+            Check.Require(item.GetProperty("path").GetString()==name && item.GetProperty("id").GetString()==id && !item.TryGetProperty("rev",out _),"Wrong revisionless delete selection");
+            drive.Files.Add(name,(id,null,body));
+            var restored=drive.Open(name);
+            Check.Require(restored.Node!=node,"Deleted name or ID still held");
+            drive.Close(restored); volume.Close(node,desc);
+        }
     }
     private static void BrowseContinuation(bool replay,bool deleteMarker,bool prefix=true) {
         using var f=new DriveFixture();
@@ -142,9 +158,6 @@ internal static class DriveChecks
             try { List();throw new InvalidDataException("Partial listing succeeded"); } catch(IOException) { }
             f.FailListing=false;
             Check.Require(List()==count+2 && f.ListCalls==5,"Failed listing was cached");
-            var selected=new DriveNode("folder",new("folder","id:folder",null,true,null,null,null));
-            using var handle=new DriveHandle(false);
-            Check.Require(f.Volume.SetDelete(selected,handle,"\\folder",true)<0 && !f.Calls.Any(c=>c.Method=="item.delete"),"Folder disposition must not invoke recursive trash");
             f.Volume.Stop();
         }
     }

@@ -20,7 +20,7 @@ public enum ClientKey
     HomeMetadata, HomeBothSides, HomeReading, HomeWriting, HomePath, HomeEndpoint,
     HomeOneActive, HomeBatch, HomeBytes, HomeTransferProgress, HomeRetryIn, HomeOneWait,
     HomeOneWaitWithScan, HomeLiveUnavailable, ExplorerOutsidePair, ExplorerRetention, ExplorerOpenFailed, ExplorerInvalid,
-    AboutTab, NoticeRetryAll, NoticeIgnoreAll, NoticeUnhideAll, NoticeGroupProgress, NoticeNextPage,
+    AboutTab, NoticeRetryAll, NoticeIgnoreAll, NoticeUnhideAll, NoticeNextPage,
     NoticeGroupFailed, NoticeItemCount, NoticeKeepDropboxOnly, NoticeKeptDropboxOnly, NoticeChanged, NoticeOnPc,
     NoticeSelectFewer, NoticePreviewLine, NoticeExcludeCount, NoticeKeepDropboxOnlyCount, NoticeKeepNotSyncedCount, NoticeStateDone,
     PartCharacter, PartEndsWithDot, PartEndsWithSpace, PartReservedName, RenameTitle, RenameExplain,
@@ -116,11 +116,12 @@ public enum ClientKey
     DriveEnable,
     DriveDisable,
     DriveRefresh,
-    FailedSaves,
     CopyPath,
     PreservedLocalFile,
     /// <summary>Search caption scoped to already listed PC folders.</summary>
     SearchListedFolders,
     /// <summary>Settings guidance following the shared setup launch confirmation.</summary>
-    UpdateLaunchedFormat
+    UpdateLaunchedFormat,
+    NoticeApplying, NoticeOpenForPair, NoticeIgnored, NoticeRestored, NoticeRetryQueued,
+    NoticeChangedCount, NoticeFailureCount, NoticeBatchStopped, NoticeBatchUnknown, NoticeBatchLog,
 }

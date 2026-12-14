@@ -10,7 +10,7 @@ internal sealed class DriveFixture : IDisposable
     internal readonly DirectoryInfo Root=Directory.CreateTempSubdirectory();
     internal readonly List<(string Method,JsonElement Input)> Calls=[];
     internal readonly List<FailedSaveRow> Notices=[];
-    internal readonly Dictionary<string,(string Id,string Rev,byte[] Body)> Files=new(StringComparer.OrdinalIgnoreCase);
+    internal readonly Dictionary<string,(string Id,string? Rev,byte[]? Body)> Files=new(StringComparer.OrdinalIgnoreCase);
     internal readonly DriveOperations Ops;
     internal readonly AccountVolume Volume;
     internal string? UploadError,DeleteError;
@@ -30,7 +30,7 @@ internal sealed class DriveFixture : IDisposable
     private static JsonElement Json(object value)=>JsonSerializer.SerializeToElement(value,JsonSerializerOptions.Web);
     private object Facts(string path) {
         if(path.Length==0) return new {path,id="ns:1",isFolder=true};
-        var f=Files[path]; return new {path,id=f.Id,rev=f.Rev,isFolder=false,size=f.Body.Length};
+        var f=Files[path]; return new {path,id=f.Id,rev=f.Rev,isFolder=f.Body is null,size=f.Rev is null ? null : f.Body?.Length};
     }
     private async Task<ApiResult> Call(string method,object request,Func<JsonElement,Task>? emit) {
         var input=Json(request); Calls.Add((method,input)); var path=""; object? value=null; var status=ApiResult.Ok;
@@ -41,7 +41,7 @@ internal sealed class DriveFixture : IDisposable
         case "item.download":
             path=item.GetProperty("path").GetString()!; var target=Path.Combine(input.GetProperty("target").GetString()!,"verified");
             if(item.GetProperty("rev").GetString()!=Files[path].Rev) status=ApiResult.Conflict;
-            else {File.WriteAllBytes(target,Files[path].Body);value=target;} break;
+            else {File.WriteAllBytes(target,Files[path].Body!);value=target;} break;
         case "item.upload":
             path=item.GetProperty("to").GetString()!; var rev=item.TryGetProperty("ifRev",out var expected) ? expected.GetString() : null;
             if(BeforeUpload!=null) await BeforeUpload();
@@ -50,7 +50,7 @@ internal sealed class DriveFixture : IDisposable
         case "item.delete":
             path=item.GetProperty("path").GetString()!;
             if(DeleteError!=null)status=DeleteError;
-            else if(Files[path].Id!=item.GetProperty("id").GetString() || Files[path].Rev!=item.GetProperty("rev").GetString())status=ApiResult.Conflict;
+            else if(Files[path].Id!=item.GetProperty("id").GetString() || Files[path].Rev!=(item.TryGetProperty("rev",out var revision) ? revision.GetString() : null))status=ApiResult.Conflict;
             else Files.Remove(path); break;
         default: throw new InvalidOperationException(method);
         }
@@ -59,7 +59,7 @@ internal sealed class DriveFixture : IDisposable
     }
     private async IAsyncEnumerable<(FolderChild Child,bool PageStart)> Pages(string path,Action<string?> cursor,[System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) {
         await Task.CompletedTask; ListCalls++;bool first=true;
-        foreach(var f in Files) { ct.ThrowIfCancellationRequested(); yield return (new(f.Key,false,f.Value.Body.Length,Id:f.Value.Id,Rev:f.Value.Rev),first || SingleRowPages);first=false; }
+        foreach(var f in Files) { ct.ThrowIfCancellationRequested(); yield return (new(f.Key,f.Value.Body is null,f.Value.Rev is null ? null : f.Value.Body?.Length,Id:f.Value.Id,Rev:f.Value.Rev),first || SingleRowPages);first=false; }
         if(FailListing) throw new IOException("incomplete listing");
         cursor("fixture-cursor");
     }

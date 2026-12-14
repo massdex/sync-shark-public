@@ -32,8 +32,50 @@ internal static class NoticeActionsChecks
 
     public static async Task Run()
     {
+        await CharacterBatch();
         await RunCase(false);
         await RunCase(true);
+    }
+
+    private static async Task CharacterBatch()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var pair = await f.AddPaused("Names"); var db = f.Host.Store!; var api = new HostApi(f.Host, f.Commands);
+        const string names = nameof(TextKey.FailNameForbidden);
+        await NoticeRenameChecks.Seed(db, pair, [("plain", names + "\ta?", false), ("fallback?", names, false),
+            ("other?", names + "\ta:", false), ("detail", names + "\ta?\tb", false), ("reason?", names, false)]);
+        var query = new ItemList(pair.Id, ItemList.Notices, GroupBy: ItemList.ByCharacter, Group: "?");
+        var frame = ApiWire.CallFrame("item.setIgnored", query, api.instance);
+        // The first row in key order changes two later targets after selection, regardless of when the page read starts.
+        using var connection = db.Connect(); using var trigger = connection.Connection.CreateCommand();
+        trigger.CommandText = "CREATE TRIGGER retarget AFTER UPDATE OF ignored ON item WHEN OLD.path='detail' AND NEW.ignored BEGIN " +
+            $"UPDATE item SET last_error='{names}\ta:' WHERE path='plain'; " +
+            $"UPDATE item SET last_error='{nameof(TextKey.FailLocalInUse)}' WHERE path='reason?'; END";
+        trigger.ExecuteNonQuery();
+        var pending = await db.Write<Task<ApiResult>>(async _ => {
+            var action = api.Call(frame, default);
+            Check.Require(!action.IsCompleted && (await api.Call(ApiWire.CallFrame("host.get", new Empty(), null), default)).IsOk(),
+                "An uncommitted page returned early or blocked status");
+            return action;
+        }, default);
+        var result = (NoticeActionResult)(await pending).Value!;
+        bool Visible(string path) => db.Pairs.VisibleNotice(pair.Id, path) != null;
+        Check.Require(result.Counts[NoticeActionResult.Changed] == 2 && result.Counts[NoticeActionResult.Done] == 2 && result.FirstNotDone == NoticeActionResult.Changed &&
+            Visible("plain") && Visible("other?") && Visible("reason?") && !Visible("fallback?") && !Visible("detail"), "Character action lost the listed target, reason or null fallback");
+        var restored = ApiExchange.Required<NoticeActionResult>(await api.Call("item.setIgnored", query with { View = ItemList.Ignored }));
+        Check.Require(restored.Counts[NoticeActionResult.Done] == 2 && Visible("fallback?") && Visible("detail"), "Character Restore lost the original note");
+        var listed = new List<Notice>();
+        await foreach (var row in db.Pairs.NoticesAsync(pair.Id, default, reason: names)) listed.Add(row);
+        var fallback = listed.Single(n => n.Path == "fallback?");
+        Check.Require(await db.Pairs.ApplyNoticesAsync(pair.Id, [fallback with { Path = "FALLBACK?" }, fallback with { Argument = "" }], true, true, default) == 0,
+            "Character action accepted a different spelling or confused a missing argument with an empty one");
+        await db.Pairs.IgnoreAsync(pair.Id, fallback.Path!, default);
+        Check.Require(await db.Pairs.ApplyNoticesAsync(pair.Id, [fallback], null, false, default) == 0, "Retry crossed a visibility change");
+        trigger.CommandText = "DROP TRIGGER retarget; CREATE TRIGGER refuse BEFORE UPDATE OF ignored ON item WHEN OLD.path='plain' BEGIN SELECT RAISE(ABORT,'refused'); END";
+        trigger.ExecuteNonQuery();
+        var before = f.Host.Generation;
+        var failed = await api.Call("item.setIgnored", query with { GroupBy = ItemList.ByReason, Group = names });
+        Check.Require(failed.Status == ApiResult.Failed && f.Host.Generation == before && Visible("detail") && Visible("plain"), "Failed page published or did not roll back");
     }
 
     private static async Task RunCase(bool longPath)
@@ -134,6 +176,22 @@ internal static class NoticeActionsChecks
         while (f.Host.Progress(id)?.Phase != PairPhase.Idle) await Task.Yield();
         var remaining = await f.Call(0, "notices", "--pair", id);
         Check.Require(remaining.Length == 0 && !Due(), "Normal loop did not settle the deleted file: " + remaining);
+        if (longPath) {
+            // Only the batch can wake the idle pair: these observations came from neither feed.
+            var repair = f.Host.Progress(id)!.LastRepairEnd;
+            await db.Observed.ApplyLocalAsync(id, [new("a", LocalFacts.Unread(false)), new("b", LocalFacts.Unread(false))], null, default);
+            var retry = new ItemList(id, ItemList.Notices, GroupBy: ItemList.ByReason, Group: nameof(TextKey.FailLocalUnreadable));
+            var queued = ApiExchange.Required<NoticeActionResult>(await api.Call("item.retry", retry));
+            Check.Require(queued.Counts[NoticeActionResult.Done] == 2, "Retry did not queue both unread rows");
+            // Same test deadline as the single-item idle wake in HostChecks.
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            while (true) {
+                var generation = f.Host.Generation;
+                if (f.Host.Progress(id)?.Phase == PairPhase.Idle && db.Pairs.VisibleNotice(id, "a")?.Tries > 0 && db.Pairs.VisibleNotice(id, "b")?.Tries > 0) break;
+                await f.Host.Watch(new(generation), deadline.Token);
+            }
+            Check.Require(f.Host.Progress(id)!.LastRepairEnd == repair, "Batch Retry started a Repair");
+        }
         await f.Call(0, "pause");
         if (!longPath) foreach (var name in new[] { "CON", "a:b" }) await ForbiddenName(f, pair, db, name);
     }

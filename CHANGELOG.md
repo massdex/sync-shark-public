@@ -10,6 +10,29 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.84
+
+### Changed
+
+- Desktop now processes Ignore, Retry and Unhide one page of notices at a time. You can see progress and how many notices are still open for the pair. A final summary shows what succeeded, what failed and why.
+
+### Fixed
+
+- Desktop stays connected while Sync Shark is busy. If the connection drops, the Files tab stays visible but disabled while Desktop reconnects automatically.
+- Notices now distinguish a lost connection to Sync Shark from a Dropbox error.
+- The installer no longer leaves an old backup folder visible after a later update.
+
+### Removed
+
+- The Failed Saves bar is gone from Notices. You can still open each preserved file's folder or copy its path.
+
+## 0.4.83
+
+### Fixed
+
+- Deleting a folder on the Sync Shark drive in File Explorer now works as on any other drive: the folder and its contents go to Dropbox's deleted files.
+- Confirming Keep for a pair whose folders changed now restarts the pair normally instead of starting a Repair.
+
 ## 0.4.82
 
 ### Changed

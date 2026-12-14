@@ -3,12 +3,77 @@ using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.Text;
 using Massdex.SyncShark.Desktop.ViewModels;
+using Massdex.SyncShark.Desktop.ViewModels.Files;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 
 /// <summary>R07: one effective connection state gates every surface, including after a prior success.</summary>
 public sealed class ShellConnectionGateTests
 {
+    /// <summary>A known folder pauses behind the overlay and resumes from its cursor, not from the root.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task Files_keeps_selection_and_stops_the_reader_on_setup_or_failed_status(bool throws)
+    {
+        var proxy = new TestHostProxy(TestHost.CreateHost());
+        var source = new FilesReadTests.Source();
+        using var shell = new ShellViewModel(proxy, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), source);
+        await shell.LoadAsync();
+        var entry = shell.Navigation.Single(n => n.ViewModel is FilesViewModel);
+        var files = (FilesViewModel)entry.ViewModel;
+        shell.WindowShown(true);
+        shell.SelectedNavigation = entry;
+        var folder = new FilesViewModel.Location("account", "Folder");
+        await files.Go.ExecuteAsync(folder);
+        var pending = source.Reads.Last();
+        var cursor = Assert.IsType<FolderChanges>(pending.Input).Cursor;
+        proxy.StatusHook = _ => throws ? throw new InvalidOperationException("no reply") : Task.FromResult(StatusRead.Installing);
+        await shell.RefreshAsync();
+        Assert.True(pending.Token.IsCancellationRequested);
+        Assert.Same(entry, shell.SelectedNavigation);
+        Assert.Contains(entry, shell.Navigation);
+        shell.WindowShown(false);
+        shell.WindowShown(true);
+        Assert.Same(pending.Input, source.Reads.Last().Input);
+        proxy.StatusHook = null;
+        await shell.RefreshAsync();
+        Assert.Same(files, shell.CurrentViewModel);
+        Assert.Equal(folder, files.Current);
+        Assert.False(source.Reads.Last().Token.IsCancellationRequested);
+        Assert.Equal(cursor, Assert.IsType<FolderChanges>(source.Reads.Last().Input).Cursor);
+        Assert.Single(source.Reads, read => read.Input is FolderChildren);
+    }
+
+    /// <summary>Unknown capability does not add Files. Only a definitive lack of support removes it.</summary>
+    [Fact]
+    public async Task A_drop_blocks_programmatic_Files_navigation_until_a_capable_host_returns()
+    {
+        var proxy = new TestHostProxy(TestHost.CreateHost());
+        var ready = await proxy.Inner.GetStatusAsync(default);
+        proxy.StatusHook = _ => Task.FromResult(new StatusRead(new(ApiResult.Unavailable), null, []));
+        using var shell = Create(proxy);
+        await shell.LoadAsync();
+        Assert.DoesNotContain(shell.Navigation, n => n.ViewModel is FilesViewModel);
+        proxy.StatusHook = null;
+        await shell.RefreshAsync();
+        var files = shell.Navigation.Single(n => n.ViewModel is FilesViewModel);
+        var home = shell.SelectedNavigation;
+        proxy.StatusHook = _ => Task.FromResult(new StatusRead(new(ApiResult.NotRunning), null, []));
+        await shell.RefreshAsync();
+        shell.SelectedNavigation = files;
+        Assert.Same(home, shell.SelectedNavigation);
+        Assert.Contains(files, shell.Navigation);
+        proxy.StatusHook = null;
+        await shell.RefreshAsync();
+        shell.SelectedNavigation = files;
+        Assert.Same(files, shell.SelectedNavigation);
+        proxy.StatusHook = _ => Task.FromResult(ready with { Host = ready.Host! with { Methods = [] } });
+        await shell.RefreshAsync();
+        Assert.DoesNotContain(files, shell.Navigation);
+        Assert.Same(home, shell.SelectedNavigation);
+        shell.SelectedNavigation = files;
+        Assert.Same(home, shell.SelectedNavigation);
+    }
+
     [Theory]
     [InlineData("starting")]
     [InlineData("stopping")]

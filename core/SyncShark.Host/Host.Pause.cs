@@ -5,7 +5,7 @@ namespace SyncShark.Host;
 
 public sealed partial class Host
 {
-    private Dictionary<string,(bool Repair,bool Requested)>? heldRunners;
+    private Dictionary<string,bool>? heldRunners;
     internal string? HoldReason { get; private set; }
     /// <summary>Apply the platform's network policy before StartAsync and on later changes, without changing user pause settings.</summary>
     public async Task SetRunnersHeldAsync(bool held,CancellationToken ct,string? reason = null)
@@ -22,19 +22,18 @@ public sealed partial class Host
                 await Task.WhenAll(active.Select(id => Cancel(id,RunHistory.Paused)));
             } else if (heldRunners is {} waiting) {
                 foreach (var pair in await List(ct))
-                    if (waiting.TryGetValue(pair.Id, out var launch)) await LaunchNow(pair,ct,launch.Repair,launch.Requested);
+                    if (waiting.TryGetValue(pair.Id, out var requested)) await LaunchNow(pair,ct,requested);
                 heldRunners = null;
             }
             HoldReason = nextReason;
             if (changed) Changed();
         } finally { Gate.Release(); }
     }
-    internal Task Launch(PairDef pair, CancellationToken ct, bool repair = false, bool requested = false, Action<RunLog,PairLoop>? onRunner = null)
+    internal Task Launch(PairDef pair, CancellationToken ct, bool requested = false, Action<RunLog,PairLoop>? onRunner = null)
     {
-        if (heldRunners == null) return LaunchNow(pair,ct,repair,requested,onRunner);
+        if (heldRunners == null) return LaunchNow(pair,ct,requested,onRunner);
         if (onRunner != null) return Task.CompletedTask; // An interactive Repair is refused, not queued for Wi-Fi.
-        var queued = heldRunners.GetValueOrDefault(pair.Id);
-        heldRunners[pair.Id] = (queued.Repair || repair, queued.Requested || requested);
+        heldRunners[pair.Id] = requested || heldRunners.GetValueOrDefault(pair.Id);
         return Task.CompletedTask;
     }
     internal async Task Restart(string id, CancellationToken ct)

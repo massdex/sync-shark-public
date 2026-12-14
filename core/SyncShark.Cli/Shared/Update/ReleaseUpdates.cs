@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 using SyncShark.Core.Contracts;
+using static SyncShark.Cli.Shared.ReleaseMetadata;
 
 namespace SyncShark.Cli.Shared;
 
@@ -20,8 +21,6 @@ internal sealed class ReleaseUpdates(HttpClient http, string? downloadRoot = nul
     private static readonly string Latest = new UriBuilder(Uri.UriSchemeHttps, "api.github.com") { Path = $"repos/{Repository}/releases/latest" }.Uri.AbsoluteUri;
     private const string Sums = "SHA256SUMS";
     internal static readonly ReleaseUpdates Default = new(new HttpClient());
-    private static InvalidDataException Invalid() => new(Text.Get(TextKey.UpdateInvalid));
-    internal static Version Stable(string? text) => Version.TryParse(text, out var v) && v.Build >= 0 && v.Revision < 0 && v.ToString() == text ? v : throw Invalid();
     private static string SetupName(Version version, Architecture arch) =>
         // Source: Get-SyncSharkSetupName, tools/SyncShark.Release.psm1:121.
         $"SyncShark-Setup-v{version}-{(arch switch { Architecture.X64 => "x64", Architecture.Arm64 => "arm64", _ => throw new PlatformNotSupportedException(Text.Get(TextKey.UpdateUnsupported)) })}.exe";

@@ -21,7 +21,6 @@
   "DriveUnconfirmed": "Files did not confirm the operation.",
   "DriveMetadataMissing": "Missing file metadata.",
   "DriveRevisionUnconfirmed": "Commit revision was not confirmed.",
-  "DriveCheckedRevisionMissing": "Missing checked file revision.",
   "DriveQuotaUnavailable": "Account storage quota unavailable.",
   "DriveAccountDisconnected": "Account is not connected.",
   "DriveLetterUsed": "Drive letter is in use.",

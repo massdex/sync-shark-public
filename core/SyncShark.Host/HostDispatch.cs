@@ -18,7 +18,8 @@ internal sealed class HostDispatch(Host host)
     internal void Bind<T>(string key, Func<T,CancellationToken,Task<ApiResult>> handler) where T : class {
         BindProgress<T>(key,(p,_,ct) => handler(p,ct));
     }
-    internal void BindProgress<T>(string key,Func<T,Func<object?,Task>,CancellationToken,Task<ApiResult>> handler, Func<JsonElement,ApiResult>? selectedFolder=null) where T : class {
+    internal void BindProgress<T>(string key,Func<T,Func<object?,Task>,CancellationToken,Task<ApiResult>> handler,
+        Func<JsonElement,ApiResult>? selectedFolder=null, Func<ItemList,CancellationToken,Task<ApiResult>>? noticeBatch=null) where T : class {
         if (!rows.Remove(key, out var row)) throw new InvalidDataException(key);
         var act = CliCatalogResource.ChangesState(row.GetProperty("kind").GetString());
         routes.Add(row.GetProperty("method").GetString()!,(key,async (body,progress,ct) => {
@@ -28,7 +29,13 @@ internal sealed class HostDispatch(Host host)
                 try { return selectedFolder(body); }
                 catch(Exception e) when(LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException) { return new ApiResult(ApiResult.Failed,Reason:e.Message); }
             }
-            var input = ApiWire.Input<T>(body); var result = await handler(input,progress,ct);
+            T? input = null; ApiResult result;
+            if (noticeBatch != null && body.ValueKind == JsonValueKind.Object && body.TryGetProperty(ApiWire.Json.PropertyNamingPolicy!.ConvertName(nameof(ItemList.View)), out _))
+                result = await noticeBatch(ApiWire.Input<ItemList>(body),ct);
+            else {
+                input = ApiWire.Input<T>(body);
+                result = await handler(input,progress,ct);
+            }
             // A preview changes nothing, so it does not make watchers reload.
             if (act && input is not (EmptyBin { Preview: true } or ItemRename { Preview: true } or SetExclusion { Preview: true }) && result.Status is ApiResult.Ok or ApiResult.Partial) host.Changed(); return result;
         }));

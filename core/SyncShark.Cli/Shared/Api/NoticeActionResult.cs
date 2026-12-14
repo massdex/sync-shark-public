@@ -1,10 +1,12 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SyncShark.Core.Contracts;
 
 namespace SyncShark.Cli.Shared.Api;
 
-/// <summary>Reply to a confirmed notice action: how many rows ended with each outcome word, and the word of the first row not done.</summary>
-public sealed record NoticeActionResult(IReadOnlyDictionary<string, long> Counts, string? FirstNotDone)
+/// <summary>Notice outcomes, the first non-success word and the exclusive key for the next batch, if any.</summary>
+public sealed record NoticeActionResult(IReadOnlyDictionary<string, long> Counts, string? FirstNotDone,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Next = null)
 {
     // Each outcome word is its member name in the wire's camel case, so the word and its name cannot drift apart.
     /// <summary>Done; the row changed since the preview; the item is also on this PC.</summary>

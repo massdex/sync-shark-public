@@ -43,6 +43,7 @@ public sealed class NoticeScaleTests(WpfTestApp wpf, ITestOutputHelper output)
                 Assert.Equal($"Rename the file. ({count:N0})", Assert.Single(vm.Choices.Reasons).Label);
                 var view = new NoticesView {DataContext=vm, Width=860, Height=height};
                 view.Measure(new(860,height)); view.Arrange(new(0,0,860,height)); view.UpdateLayout();
+                Assert.Empty(XamlSmokeTests.FindVisualChildren<Expander>(view));
                 var list = Assert.IsType<ListBox>(view.FindName("NoticeList"));
                 Assert.Equal(count, list.Items.Count);
                 Assert.NotNull(list.ItemContainerGenerator.ContainerFromIndex(1));

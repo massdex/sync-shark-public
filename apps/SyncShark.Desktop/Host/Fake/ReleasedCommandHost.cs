@@ -73,6 +73,7 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         if(reply.IsOk() && ChangingMethods.Contains(method) && input is not (RepairPair or SetExclusion { Preview:true } or AcceptRoots { Preview:true } or AddPair { Preview:true })) Changed?.Invoke();
         return HoldReplies is {} hold ? hold.ContinueWith(_=>reply,TaskScheduler.Default) : Task.FromResult(reply);
     }
+    // One case per host method, as the host registers them; batch notice actions are told apart from plain notice reads by method.
     private ApiResult Apply<T>(string method,T input) {
         switch(input) {
         case FolderChildren folder when method == HostMethods.For<FolderChildren>():
@@ -112,14 +113,30 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         case PairUpdate { Name: {} name } when string.IsNullOrWhiteSpace(name): return new(ApiResult.Invalid);
         case PairUpdate u: var old=pairs[u.Id]; pairs[u.Id]=old with {Definition=old.Definition with {Name=u.Name??old.Definition.Name,Rules=old.Definition.Rules with {NewFilesOnlineOnly=u.NewFilesOnlineOnly??old.Definition.Rules.NewFilesOnlineOnly,DropboxIcon=u.DropboxIcon??old.Definition.Rules.DropboxIcon,FixWindowsNames=u.FixWindowsNames switch {null=>old.Definition.Rules.FixWindowsNames,PairUpdate.On=>true,PairUpdate.Off=>false,_=>null},Ignores=u.Ignores==null?old.Definition.Rules.Ignores:IgnoreRule.Normalize(u.Ignores)}}}; return new(ApiResult.Ok,pairs[u.Id].Definition);
         case Pin pin when method == HostMethods.ItemPin: _ = pairs[pin.Pair]; LastPin = pin; break;
-        case ItemList q: return Notices(q);
+        case ItemList q when method == HostMethods.For<ItemList>(): return Notices(q);
+        case ItemList { Group: not null } q when method == HostMethods.ItemRetry || method == HostMethods.ItemSetIgnored:
+            var hidden = q.View == ItemList.Ignored;
+            var action = method == HostMethods.ItemRetry ? NoticeOffer.Retry : hidden ? NoticeOffer.Restore : NoticeOffer.Ignore;
+            var page = (Page<ItemInfo>)Notices(q).Value!;
+            var rows = page.Items.Where(item => NoticeOffer.Row(item,hidden,action)).ToHashSet();
+            if (method == HostMethods.ItemSetIgnored) {
+                var all = Items(q.Pair);
+                for (var index=0; index<all.Count; index++)
+                    if (all[index].Hidden == hidden && rows.Contains(all[index].Item)) SetVisibility(all,index,!hidden);
+            }
+            return new(ApiResult.Ok,new NoticeActionResult(new Dictionary<string,long> { [NoticeActionResult.Done] = rows.Count },null));
         case DeleteRefusedVersion d: if(Items(d.Pair).RemoveAll(n=>!n.Hidden&&n.Item.Path==d.Path&&n.Item.Version==d.Version)!=1)return new(ApiResult.Stale);break;
-        case SetIgnored s:var notices=Items(s.Pair);var i=notices.FindIndex(n=>n.Item.Path==s.Path&&n.Hidden!=s.Ignored);if(i<0)return new(ApiResult.Absent);notices[i]=(notices[i].Item with {Actions=s.Ignored?[NoticeOffer.Restore]:notices[i].Item.Version==null?[NoticeOffer.Retry,NoticeOffer.Ignore]:[NoticeOffer.Retry,NoticeOffer.Ignore,NoticeOffer.DeleteRefusedVersion]},s.Ignored);break;
+        case SetIgnored s:var notices=Items(s.Pair);var i=notices.FindIndex(n=>n.Item.Path==s.Path&&n.Hidden!=s.Ignored);if(i<0)return new(ApiResult.Absent);SetVisibility(notices,i,s.Ignored);break;
         case HostSettings: break;
         case ItemPath v: if(!Items(v.Pair).Any(n=>n.Item.Path==v.Path&&!n.Hidden))return new(ApiResult.Absent);break;
         default: return new(ApiResult.Unsupported);
         }
         return new(ApiResult.Ok);
+    }
+    private static void SetVisibility(List<(ItemInfo Item,bool Hidden)> notices,int index,bool hidden) {
+        var item = notices[index].Item;
+        notices[index] = (item with { Actions = hidden ? [NoticeOffer.Restore] : item.Version == null
+            ? [NoticeOffer.Retry,NoticeOffer.Ignore] : [NoticeOffer.Retry,NoticeOffer.Ignore,NoticeOffer.DeleteRefusedVersion] },hidden);
     }
     private ApiResult Notices(ItemList q) {
         // Search matches paths, so a search leaves out the pair row, as the host's does.

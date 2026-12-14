@@ -1,6 +1,7 @@
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
+using Massdex.SyncShark.Desktop.ViewModels;
 using Massdex.SyncShark.Desktop.ViewModels.Connections;
 using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
 using Massdex.SyncShark.Desktop.ViewModels.Notices;
@@ -234,6 +235,36 @@ public class ReleasedWorkspaceTests
         Assert.Equal(path,row.Target.Item.Path);
         var root=new NoticeRow(row.Target with { Item=item with { Path="example.txt" } },null);
         Assert.Equal(item.Text,root.Subtitle);
+    }
+
+    /// <summary>Local faults use connection text without changing ordinary refusal text.</summary>
+    [Theory]
+    [InlineData(ApiResult.Unavailable,"Sync Shark is unavailable")]
+    [InlineData(ApiResult.NotRunning,"Sync Shark isn't running")]
+    [InlineData(ApiResult.NotTrusted,"This Sync Shark copy can't be verified")]
+    public void Local_host_errors_do_not_blame_the_named_pair(string status,string expected)
+    {
+        var reply = new ApiResult(status);
+        Assert.Equal(expected,HostOutcomeText.Display(reply)); Assert.Equal(expected,HostOutcomeText.Failure("Dropbox",reply));
+        Assert.Equal("Dropbox: provider refused",HostOutcomeText.ForPair("Dropbox",reply with { Reason = "provider refused" }));
+        Assert.Equal("Pair A: notReady",HostOutcomeText.Failure("Pair A",new(ApiResult.NotReady)));
+        Assert.Equal("unsupported",HostOutcomeText.Display(new(ApiResult.Unsupported)));
+    }
+
+    /// <summary>The in-memory host distinguishes bulk actions from list reads.</summary>
+    [Fact]
+    public async Task Ignore_and_restore_visit_each_reason_and_report_zero_open_without_moving_rows_between_pairs()
+    {
+        var host = new ReleasedCommandHost([pair,TestHost.Pair("b","Pair B",@"C:\B","/B","account")]);
+        foreach (var path in new[] { "a", "b" }) host.Items("p").Add(TestHost.Notice(path,path,null));
+        host.Items("b").Add(TestHost.Notice("B","a",null));
+        var vm = new NoticesViewModel(host,dialogs); vm.Refresh(); await vm.Load;
+        await vm.Ignore.ExecuteAsync(vm.Choices); await vm.Load;
+        Assert.Empty(vm.Rows); Assert.Equal("2 ignored · 0 open for this pair",vm.ActionText);
+        vm.Ignored = true; await vm.Load; Assert.Null(vm.ActionText);
+        await vm.Restore.ExecuteAsync(vm.Choices); await vm.Load;
+        Assert.Empty(vm.Rows); Assert.Equal("2 restored to current notices · 2 open for this pair",vm.ActionText);
+        vm.SelectedPairId = "b"; await vm.Load; Assert.Null(vm.ActionText); Assert.False(Assert.Single(host.Items("b")).Hidden);
     }
 
     [Fact]

@@ -20,7 +20,7 @@ public sealed partial class NoticesViewModel : ViewModelBase
     private string search = string.Empty;
     // The one page shown: where it starts and where the page after it starts.
     private (string? After,string? Next) page;
-    private string? progress;
+    private (string Id,string Text)? progress;
     private long generation;
     private CancellationTokenSource reads = new();
     internal NoticeRow[] Roots { get; private set; } = [];
@@ -41,7 +41,7 @@ public sealed partial class NoticesViewModel : ViewModelBase
         copyPath = path => Command(() => external.CopyText(path));
         this.hasPicker=hasPicker; var pairs=host.Pairs;
         pair=pairs.FirstOrDefault(); if(hasPicker) PairOptions=Runs.PairOption.For(PairOptions,pairs,SelectedPairId);
-        Choices = new(() => { page = default; OnPropertyChanged(nameof(FilterActive)); Refresh(); });
+        Choices = new(() => { Done = null; page = default; OnPropertyChanged(nameof(FilterActive)); Refresh(); });
         ClearFilters = Command(() => { ShowVisible(host.Pairs.FirstOrDefault()); page = default; Refresh(); });
         RefreshRead = Command(Refresh);
         // The page after keeps its start until its read succeeds, so a failed read can be tried again.
@@ -67,7 +67,7 @@ public sealed partial class NoticesViewModel : ViewModelBase
     /// <summary>Selects one pair's visible notices with no search and no filter choice; the caller's one refresh reads them.</summary>
     public void ShowVisible(PairInfo? value)
     {
-        pair = value; ignored = false; search = string.Empty; Choices.Clear();
+        Done = null; pair = value; ignored = false; search = string.Empty; Choices.Clear();
         OnPropertyChanged(nameof(Pair)); OnPropertyChanged(nameof(Ignored)); OnPropertyChanged(nameof(Search));
     }
 
@@ -87,15 +87,29 @@ public sealed partial class NoticesViewModel : ViewModelBase
     /// <summary>Show ignored notices instead of visible notices.</summary>
     public bool Ignored { get => ignored; set { if (SetProperty(ref ignored,value)) Refresh(); } }
     /// <summary>Filter by path; the host searches the whole filtered set.</summary>
-    public string Search { get => search; set { if (SetProperty(ref search,value)) { OnPropertyChanged(nameof(FilterActive)); page = default; Refresh(); } } }
+    public string Search { get => search; set { if (SetProperty(ref search,value)) { Done = null; OnPropertyChanged(nameof(FilterActive)); page = default; Refresh(); } } }
     /// <summary>Whether the list has a page after the shown one.</summary>
     public bool MorePages => page.Next != null;
     /// <summary>The shown notices: the page's rows, the pair notice first on the unfiltered list's first page.</summary>
     public IReadOnlyList<ItemInfo> Rows => [.. Roots.Select(r => r.Target.Item)];
     public string? ReadError { get; private set; }
     public bool FilterActive => Search.Length!=0 || Ignored || SelectedPairId != PairOptions.FirstOrDefault()?.PairId || Choices.Filter.Active;
-    public string HeaderStatus => ReadError ?? progress ?? ItemCountLabel;
-    internal string? Done { set { progress = value; OnPropertyChanged(nameof(HeaderStatus)); } }
+    public string HeaderStatus => ReadError ?? ItemCountLabel;
+    internal Func<bool>? IsShown { get; init; }
+    /// <summary>Show the bulk loader only in its original scope.</summary>
+    public bool IsApplying => actions.Applying && progress != null;
+    /// <summary>Acknowledged action results and the pair’s current Home count, when available.</summary>
+    public string? ActionText {
+        get {
+            if (progress is not {} action || action.Id != SelectedPairId) return null;
+            return IsShown?.Invoke() != false && host.Pairs.FirstOrDefault(p => p.Definition.Id == action.Id)?.Notices is {} count
+                ? ClientText.Format(ClientKey.HomeDetailPair,action.Text,ClientText.Format(ClientKey.NoticeOpenForPair,count)) : action.Text;
+        }
+    }
+    internal (string Id,string Text)? Done {
+        get => progress;
+        set { progress = value; OnPropertyChanged(nameof(ActionText)); OnPropertyChanged(nameof(IsApplying)); }
+    }
     private long SetCount => NoticeOffer.Count(Choices.Filter.Scope);
     public string ItemCountLabel => ReadError != null && Roots.Length == 0 ? string.Empty : ClientText.Format(ClientKey.NoticeItemCount,SetCount);
     public string RetryLabel => Text.DesktopText.Format(NoticeRetryAll,SetCount);
@@ -164,26 +178,27 @@ public sealed partial class NoticesViewModel : ViewModelBase
         pair=owners.Count==1 ? owners[0] : null;
         Load=NoticePreviewRows.ReadPreview(this,host,owners,read,reads.Token);
     }
-    internal void StopPreview() { ++generation; reads.Cancel(); }
+    internal void StopPreview() { page = default; ++generation; reads.Cancel(); }
     internal Func<IReadOnlyList<PairInfo>?>? PreviewPairs { get; init; }
     internal string? PreviewSearch { get; set; }
     internal long Generation => generation;
 
     internal void ApplyPairs(bool shown,bool force=false) {
+        if (progress != null) { OnPropertyChanged(nameof(ActionText)); OnPropertyChanged(nameof(IsApplying)); }
         var pairs=host.Pairs;
         var next=pairs.FirstOrDefault(p=>p.Definition.Id==SelectedPairId) ?? pairs.FirstOrDefault();
         var options=hasPicker ? Runs.PairOption.For(PairOptions,pairs,next?.Definition.Id) : PairOptions;
         if(!ReferenceEquals(options,PairOptions)) {
             PairOptions=options; OnPropertyChanged(nameof(PairOptions)); OnPropertyChanged(nameof(SelectedPairId)); OnPropertyChanged(nameof(FilterActive));
         }
-        if(shown && (force || !PairDef.SameValues(pair?.Definition,next?.Definition) || pair?.Notices!=next?.Notices)) ReadPair(next);
+        if(shown && (force || reads.IsCancellationRequested || !PairDef.SameValues(pair?.Definition,next?.Definition) || pair?.Notices!=next?.Notices)) ReadPair(next);
     }
     private void ReadPair(PairInfo? nextPair) {
         if (actions.Applying && scope == (nextPair?.Definition.Id,Ignored)) return;
         var read = Interlocked.Increment(ref generation);
         pair=nextPair; OnPropertyChanged(nameof(Pair)); OnPropertyChanged(nameof(SelectedPairId));
         var next=(pair?.Definition.Id,Ignored);
-        if(scope!=next) { scope=next; Row=null; page=default; Choices.Clear(); Roots=[]; ReadError=null; OnPropertyChanged(nameof(ReadError)); OnPropertyChanged(nameof(Rows)); ShowRows(); }
+        if(scope!=next) { Done=null; scope=next; Row=null; page=default; Choices.Clear(); Roots=[]; ReadError=null; OnPropertyChanged(nameof(ReadError)); OnPropertyChanged(nameof(Rows)); ShowRows(); }
         OnPropertyChanged(nameof(FilterActive));
         reads.Cancel(); reads = new();
         Reading = pair != null;

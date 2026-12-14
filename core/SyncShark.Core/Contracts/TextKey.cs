@@ -275,7 +275,6 @@ public enum TextKey
     DriveUnconfirmed,
     DriveMetadataMissing,
     DriveRevisionUnconfirmed,
-    DriveCheckedRevisionMissing,
     DriveQuotaUnavailable,
     DriveAccountDisconnected,
     DriveLetterUsed,

@@ -119,8 +119,8 @@ public sealed class HomeRefreshRenderTests(WpfTestApp wpf)
         "r7a-live-append: changesLoader=False heldLoader=False recentLoader=False noticesLoader=False counts=11/0/0/0 partial=- capacity=5 recent=[file400.txt,file101.txt,file100.txt,file7.txt,file6.txt] notices=[a:one.txt,a:two.txt] noticeError=-",
         "r7b-filtered-append: changesLoader=False heldLoader=False recentLoader=False noticesLoader=False counts=11/0/0/0 partial=- capacity=5 recent=[] notices=[a:one.txt,a:two.txt] noticeError=-",
         "r8-command-refresh: changesLoader=False heldLoader=False recentLoader=False noticesLoader=False counts=10/0/0/0 partial=- capacity=5 recent=[file101.txt,file100.txt,file7.txt,file6.txt,file5.txt] notices=[a:one.txt,a:two.txt] noticeError=-",
-        "r9a-tail-fault: changesLoader=False heldLoader=False recentLoader=False noticesLoader=False counts=10/0/0/0 partial=partial capacity=5 recent=[file101.txt,file100.txt,file7.txt,file6.txt,file5.txt] notices=[] noticeError=Could not refresh notices: Sync Shark can't be used by this Desktop. Try again.",
-        "r9b-after-status-read: changesLoader=False heldLoader=False recentLoader=False noticesLoader=False counts=12/0/0/0 partial=- capacity=5 recent=[file301.txt,file300.txt,file101.txt,file100.txt,file7.txt] notices=[] noticeError=Could not refresh notices: Sync Shark can't be used by this Desktop. Try again."
+        "r9a-tail-fault: changesLoader=False heldLoader=False recentLoader=False noticesLoader=False counts=10/0/0/0 partial=partial capacity=5 recent=[file101.txt,file100.txt,file7.txt,file6.txt,file5.txt] notices=[] noticeError=Could not refresh notices: Sync Shark is unavailable. Try again.",
+        "r9b-after-status-read: changesLoader=False heldLoader=False recentLoader=False noticesLoader=False counts=12/0/0/0 partial=- capacity=5 recent=[file301.txt,file300.txt,file101.txt,file100.txt,file7.txt] notices=[] noticeError=Could not refresh notices: Sync Shark is unavailable. Try again."
     ];
 
     private static string? Directory() => Environment.GetEnvironmentVariable("SYNC_SHARK_HOME_SCREENSHOTS");

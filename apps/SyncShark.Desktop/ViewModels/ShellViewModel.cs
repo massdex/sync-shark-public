@@ -26,12 +26,14 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         windowShown=shown;
         var page=shown && !_disposed ? CurrentViewModel : null;
         homePage.ShowActivity(page==homePage);
-        filesPage.SetVisible(page==filesPage);
+        filesPage.SetVisible(page==filesPage && filesItem.IsEnabled);
     }
     private readonly Notices.NoticesViewModel noticesPage;
     private sealed class AccountHost(IStructuredHost source, Func<string> account) : IStructuredHost
     {
         public string? UnavailableReason => source.UnavailableReason;
+        /// <inheritdoc/>
+        public Func<string, object, CancellationToken, Task<ApiResult>> BindNoticeAction() => source.BindNoticeAction();
         public event Action? Changed { add => source.Changed += value; remove => source.Changed -= value; }
         public IReadOnlyCollection<PairInfo> Pairs => InAccount(source.Pairs, account());
         public Task<ApiResult> StreamAsync<T>(string method,T input,Func<System.Text.Json.JsonElement,Task> output,CancellationToken ct) => source.StreamAsync(method,input,output,ct);
@@ -69,9 +71,9 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         Runs = new RunsViewModel(host, dispatcher, released,fixture) { External = external };
         var runsItem = new NavigationItem(DesktopText.Get("ActivityTab"), "activity", Runs);
         var scoped = new AccountHost(released, () => SelectedAccountId);
-        var notices = noticesPage = new Notices.NoticesViewModel(scoped, dialogs, external);
+        var notices = noticesPage = new Notices.NoticesViewModel(scoped, dialogs, external) { IsShown = () => _hostUsable && CurrentViewModel == noticesPage && releaseHost.UnavailableReason == null };
         // One read: navigating to the page refreshes it; when it is already shown, refresh it here.
-        void OpenNotices(string? id) { notices.ShowVisible(released.Pairs.FirstOrDefault(p => p.Definition.Id == id)); if (CurrentViewModel == notices) notices.Refresh(); else SelectView(notices); }
+        void OpenNotices(string? id) { notices.ShowVisible(released.Pairs.FirstOrDefault(p => p.Definition.Id == id)); if (_hostUsable && CurrentViewModel == notices) notices.Refresh(); else SelectView(notices); }
         var connections = Accounts = new Connections.ConnectionsViewModel(released, external, () => SelectedAccountId);
         filesPage=new(released,Accounts,external,()=>SelectView(connections),()=>SelectedAccountId=string.Empty,dialogs);
         filesItem=new(DesktopText.Get("FilesTab"),"folder",filesPage);
@@ -156,7 +158,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         filesPage.Scope(value);
         ApplyTrayStatus(lastStatus with { Pairs = StatusPairs }, _hostUsable);
         if (CurrentViewModel == homePage) homePage.Refresh();
-        if (CurrentViewModel == noticesPage) noticesPage.Refresh();
+        if (_hostUsable && CurrentViewModel == noticesPage) noticesPage.Refresh();
         PairsPage.Refresh(false);
         Runs.OperationCategory = null;
         if (readActivity && CurrentViewModel == Runs) _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true);
@@ -195,11 +197,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         get => _isConnecting;
         private set
         {
-            if (SetProperty(ref _isConnecting, value))
-            {
-                OnPropertyChanged(nameof(IsInteractionEnabled));
-                OnPropertyChanged(nameof(ActivityRetryVisible));
-            }
+            if (SetProperty(ref _isConnecting, value)) InteractionChanged();
         }
     }
 
@@ -209,11 +207,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         get => _isStarting;
         private set
         {
-            if (SetProperty(ref _isStarting, value))
-            {
-                OnPropertyChanged(nameof(IsInteractionEnabled));
-                OnPropertyChanged(nameof(ActivityRetryVisible));
-            }
+            if (SetProperty(ref _isStarting, value)) InteractionChanged();
         }
     }
 
@@ -223,11 +217,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         get => _showConnectionPanel;
         private set
         {
-            if (SetProperty(ref _showConnectionPanel, value))
-            {
-                OnPropertyChanged(nameof(IsInteractionEnabled));
-                OnPropertyChanged(nameof(ActivityRetryVisible));
-            }
+            if (SetProperty(ref _showConnectionPanel, value)) InteractionChanged();
         }
     }
 
@@ -350,7 +340,8 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
     private void ApplyStatusFailure(Exception exception)
     {
         ErrorMessage = exception.Message;
-        SetHostUsable(false);
+        _hostUsable = false;
+        InteractionChanged();
         _pendingStartResult = null;
         StatusRead unavailable=new(new(ApiResult.Unknown),null,[]);
         lastStatus = unavailable;
@@ -388,39 +379,46 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         Tray.Dispose();
     }
 
-    private void ApplyStatus(StatusRead status,bool refreshHistory)
-    {
-        IsConnecting = false;
-        PairsPage.Refresh();
-        noticesPage.ApplyPairs(CurrentViewModel==noticesPage);
-        Accounts.Refresh();
+    private bool ApplyFilesCapability(StatusRead status, HostConnectionState connection) {
+        // Only a ready host or a definite incompatibility can change the last known capability.
+        var supported = _hostUsable && status.Host is {} info && HostMethods.Required.All(info.Methods.Contains);
+        if (supported && !Navigation.Contains(filesItem))
+            Navigation.Insert(Navigation.IndexOf(Navigation.Single(n => n.ViewModel == PairsPage)) + 1, filesItem);
+        else if (!supported && (_hostUsable || connection == HostConnectionState.Incompatible)) {
+            if (CurrentViewModel == filesPage) SelectView(homePage);
+            Navigation.Remove(filesItem);
+        }
+        return supported;
+    }
+
+    private void ApplyStatus(StatusRead status,bool refreshHistory) {
         var connection = HostConnectionStateMapper.Map(status);
-        var hostUsable = HostConnectionStateMapper.IsUsable(connection);
-        SetHostUsable(hostUsable);
+        var wasUsable = _hostUsable;
+        _hostUsable = HostConnectionStateMapper.IsUsable(connection);
         lastStatus = status;
+        var supported = ApplyFilesCapability(status, connection);
+        IsConnecting = false;
+        if (wasUsable != _hostUsable || filesItem.IsEnabled != supported) InteractionChanged();
+        PairsPage.Refresh();
+        if (_hostUsable) noticesPage.ApplyPairs(CurrentViewModel == noticesPage, force: !wasUsable);
+        Accounts.Refresh();
         Settings?.ApplyStatus(status);
-        bool filesAvailable=hostUsable && status.Host is {} hostInfo && HostMethods.Required.All(hostInfo.Methods.Contains);
-        if(filesAvailable && !Navigation.Contains(filesItem))Navigation.Insert(Navigation.IndexOf(Navigation.Single(n=>n.ViewModel==PairsPage))+1,filesItem);
-        else if(!filesAvailable && Navigation.Contains(filesItem)){if(CurrentViewModel==filesPage)SelectView(homePage);Navigation.Remove(filesItem);}
         if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting, refreshHistory);
-        ApplyTrayStatus(status with { Pairs = StatusPairs }, hostUsable);
-        if(CurrentViewModel==Runs || Runs.CanAct && (!hostUsable || IsStarting)) _=Runs.ApplyPairsAsync(ScopedPairs,hostUsable && !IsStarting,refreshHistory);
+        ApplyTrayStatus(status with { Pairs = StatusPairs }, _hostUsable);
+        if(CurrentViewModel==Runs || Runs.CanAct && (!_hostUsable || IsStarting)) _=Runs.ApplyPairsAsync(ScopedPairs,_hostUsable && !IsStarting,refreshHistory);
         OnPropertyChanged(nameof(ActivityRetryVisible));
 
-        if (_pendingStartResult is { } pending && HostConnectionStateMapper.StartAnswerStands(pending.Status, connection))
-        {
+        if (_pendingStartResult is { } pending && HostConnectionStateMapper.StartAnswerStands(pending.Status, connection)) {
             ApplyStartResult(pending);
             return;
         }
 
-        if (connection == HostConnectionState.Incompatible)
-        {
+        if (connection == HostConnectionState.Incompatible) {
             ShowConnectionProblem(DesktopText.Get("HostIncompatibleHeading"), (status.Host?.Reason??status.Reply.Reason) ?? DesktopText.Get("ConnectionVersionMismatchText"), start: false, checkAgain: false);
             return;
         }
 
-        if (connection is not (HostConnectionState.Connected or HostConnectionState.StartupRefused))
-        {
+        if (connection is not (HostConnectionState.Connected or HostConnectionState.StartupRefused)) {
             ShowConnectionPanel = true;
             ShowStartButton = connection == HostConnectionState.NotRunning;
             ShowCheckAgainButton = connection == HostConnectionState.NoAnswer;
@@ -448,15 +446,12 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         BannerText = status.Host?.Reason;
     }
 
-    private void SetHostUsable(bool usable)
+    private void InteractionChanged()
     {
-        if (_hostUsable == usable)
-        {
-            return;
-        }
-
-        _hostUsable = usable;
+        filesItem.IsEnabled = IsInteractionEnabled && Navigation.Contains(filesItem);
+        if (CurrentViewModel == filesPage) WindowShown(windowShown);
         OnPropertyChanged(nameof(IsInteractionEnabled));
+        OnPropertyChanged(nameof(ActivityRetryVisible));
     }
 
     private async Task<HostStartResult> StartHostInternalAsync()
@@ -538,7 +533,11 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
 
     private async Task<bool> Navigate(NavigationItem? value,string? pairId,(string Path,bool Folder)? scope,bool draftResolved=false)
     {
-        if (!draftResolved && _currentViewModel == PairsPage && !await PairsPage.ResolveDraft()) { OnPropertyChanged(nameof(SelectedNavigation)); return false; }
+        if (value is { IsEnabled: false } || (!draftResolved && _currentViewModel == PairsPage && !await PairsPage.ResolveDraft()))
+        {
+            OnPropertyChanged(nameof(SelectedNavigation));
+            return false;
+        }
         if (value?.ViewModel == Runs && CurrentViewModel == Runs && (Runs.OperationCategory != null || scope != null))
         { Runs.OperationCategory = null; _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true, pairId,scope); }
         if (SetProperty(ref _selectedNavigation, value, nameof(SelectedNavigation)) && value is not null)
@@ -548,7 +547,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
             OnPropertyChanged(nameof(ActivityRetryVisible));
             if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting,refreshNotices:true);
             WindowShown(windowShown);
-            if (CurrentViewModel is Notices.NoticesViewModel notices) notices.Refresh();
+            if (_hostUsable && CurrentViewModel == noticesPage) noticesPage.Refresh();
             if (CurrentViewModel == Runs) {
                 _=Runs.ApplyPairsAsync(ScopedPairs,_hostUsable && !IsStarting,pairId!=null || scope!=null || !Runs.Reading,pairId,scope,keepRows:pairId==null && scope==null);
                 Runs.SetVisible(true);

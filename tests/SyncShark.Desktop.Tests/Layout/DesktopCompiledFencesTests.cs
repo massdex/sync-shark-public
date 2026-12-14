@@ -41,13 +41,14 @@ public sealed class DesktopCompiledFencesTests
         ["Massdex.SyncShark.Desktop.Host.IHostClient.ListLogsAsync"] = ["unsupported"],
         ["Massdex.SyncShark.Desktop.Host.IHostClient.ReadLines"] = ["unsupported"],
         ["Massdex.SyncShark.Desktop.Host.IStructuredHost.StreamAsync"] = ["unsupported"],
+        ["Massdex.SyncShark.Desktop.Host.LiveHost.BindNoticeAction"] = ["stale", "unavailable"],
         ["Massdex.SyncShark.Desktop.Host.LiveHost.GetRecentRunsAsync"] = ["ok"],
-        ["Massdex.SyncShark.Desktop.Host.LiveHost.GetStatusAsync"] = ["notRunning", "unavailable"],
+        ["Massdex.SyncShark.Desktop.Host.LiveHost.GetStatusAsync"] = ["notRunning", "stopping", "unavailable"],
         ["Massdex.SyncShark.Desktop.Host.LiveHost.ReadLines"] = ["malformed"],
         ["Massdex.SyncShark.Desktop.Host.LiveHost.SpanKey"] = [":"],
         ["Massdex.SyncShark.Desktop.Host.LiveHost.StartHostAsync"] = ["--notify-ready", "1", "Sync Shark.exe"],
-        ["Massdex.SyncShark.Desktop.Host.LiveHost.WatchLog"] = ["malformed", "notReady", "unavailable", "unsupported"],
-        ["Massdex.SyncShark.Desktop.Host.LiveHost.WithPeer"] = [".", "notRunning", "notTrusted", "unavailable", "unsupported"],
+        ["Massdex.SyncShark.Desktop.Host.LiveHost.WatchLog"] = ["malformed", "unavailable", "unsupported"],
+        ["Massdex.SyncShark.Desktop.Host.LiveHost.WithPeer"] = [".", "notRunning", "notTrusted", "stale", "unavailable", "unsupported"],
         ["Massdex.SyncShark.Desktop.Host.LiveHost.get_UnavailableReason"] = ["unavailable"],
         ["Massdex.SyncShark.Desktop.Presentation.CommandGlyph.SetIcon"] = ["DropboxIconTemplate"],
         ["Massdex.SyncShark.Desktop.Presentation.WorkspaceMenuItem.get_PauseChoices"] = ["pause"],
@@ -94,8 +95,7 @@ public sealed class DesktopCompiledFencesTests
         ["Massdex.SyncShark.Desktop.ViewModels.FreshnessGate.ReadLogsAsync"] = ["malformed"],
         ["Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel..ctor"] = ["unavailable"],
         ["Massdex.SyncShark.Desktop.ViewModels.HostConnectionStateMapper.Map"] = ["notRunning", "notTrusted", "refused", "unsupported"],
-        ["Massdex.SyncShark.Desktop.ViewModels.HostOutcomeText.Display"] = ["ok"],
-        ["Massdex.SyncShark.Desktop.ViewModels.HostOutcomeText.ForPair"] = [": "],
+        ["Massdex.SyncShark.Desktop.ViewModels.HostOutcomeText.ForPair"] = [": ", "notRunning", "notTrusted", "ok", "unavailable"],
         ["Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeActionDisplay..cctor"] = ["brokenSync", "delete", "folder", "pause", "play", "sync"],
         ["Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeQuery.ReadFailure"] = ["notReady", "notRunning", "notTrusted", "unavailable", "unsupported"],
         ["Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeRow.get_DetailFields"] = ["G"],
@@ -687,7 +687,8 @@ public sealed class DesktopCompiledFencesTests
             if (type == typeof(global::SyncShark.Dropbox.DropboxProtocol) || type.DeclaringType == typeof(global::SyncShark.Dropbox.DropboxProtocol)) continue;
             // The linked updater still emits Desktop diagnostics; the wire protocol does not.
             if (type.Namespace is "SyncShark.Cli.Shared" or "SyncShark.Cli.Shared.Api" &&
-                (type.DeclaringType ?? type) != typeof(global::SyncShark.Cli.Shared.ReleaseUpdates)) continue;
+                (type.DeclaringType ?? type) != typeof(global::SyncShark.Cli.Shared.ReleaseUpdates) &&
+                (type.DeclaringType ?? type) != typeof(global::SyncShark.Cli.Shared.ReleaseMetadata)) continue;
             if (type.FullName is "Massdex.SyncShark.Desktop.Host.Fake.FakeHostSamples" or
                 "Massdex.SyncShark.Desktop.Host.Fake.FakeHostText")
             {

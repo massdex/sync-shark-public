@@ -1,8 +1,15 @@
+using Massdex.SyncShark.Desktop.Presentation;
+
 namespace Massdex.SyncShark.Desktop.ViewModels;
 
 /// <summary>One sidebar entry and the view model it opens.</summary>
-public sealed class NavigationItem
+public sealed class NavigationItem : ObservableObject
 {
+    private bool enabled = true;
+
+    /// <summary>Whether the page can be opened without losing its place in the rail.</summary>
+    public bool IsEnabled { get => enabled; internal set => SetProperty(ref enabled, value); }
+
     /// <summary>Creates a navigation entry.</summary>
     public NavigationItem(string title, string iconName, object viewModel)
     {

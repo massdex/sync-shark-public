@@ -23,7 +23,7 @@ public class NoticeStateActionTests
         Assert.Equal("Exclude 1 items",request.ConfirmText); Assert.Contains("Changed since the preview",request.Message);
         var confirm = Assert.Single(host.Saves,s => !s.Preview);
         Assert.Equal([("a/1","both",InUse,"stopSync")],confirm.Rows.Select(r => (r.Path,r.State,r.Notice,r.Outcome)));
-        Assert.Null(vm.ErrorMessage);
+        Assert.Null(vm.ErrorMessage); Assert.Equal("Done: 1 items. · 4 open for this pair",vm.ActionText);
 
         // A refusal on this PC is shown and never confirmed.
         host.Saves.Clear(); dialogs.Confirmations.Clear();
@@ -51,6 +51,18 @@ public class NoticeStateActionTests
             Assert.Equal("Too many items for one step. Select fewer.",vm.ErrorMessage);
             Assert.DoesNotContain(host.Saves,s => !s.Preview); Assert.Empty(dialogs.Confirmations);
         }
+    }
+
+    /// <summary>A confirmed Save that cannot fit the frame never reached the host.</summary>
+    [Fact]
+    public async Task An_oversized_confirm_shows_the_error_without_reloading_the_page()
+    {
+        var (vm,host,_) = await Open(); await Choose(vm,"Open in another app");
+        host.Preview = _ => Reply(new Page<FolderStateOutcome>([Outcome("a/1","stopSync")],null));
+        host.Confirm = _ => throw new System.IO.InvalidDataException();
+        var prior = vm.Load;
+        await vm.Exclude.ExecuteAsync(vm.Choices);
+        Assert.Equal(("Too many items for one step. Select fewer.",prior,(string?)null),(vm.ErrorMessage,vm.Load,vm.ActionText));
     }
 
     [Fact]
@@ -102,7 +114,20 @@ public class NoticeStateActionTests
         host.Preview = _ => Reply(new Page<FolderStateOutcome>([Outcome("a/1","stopSync")],null)); dialogs.ConfirmResult = false;
         await vm.Exclude.ExecuteAsync(vm.Choices);
         var preview = Assert.Single(host.Saves);
-        Assert.Equal(("reason",InUse,"a/"),(preview.GroupBy,preview.Group,preview.Search));
+        Assert.Equal(("reason",InUse,"a/"),(preview.GroupBy,preview.Group,preview.Search)); Assert.Null(vm.ActionText);
+    }
+
+    /// <summary>Mixed Save results retain all reported outcomes.</summary>
+    [Fact]
+    public async Task A_confirmed_save_counts_each_refusal_without_retrying_the_plan()
+    {
+        var (vm,host,_) = await Open(); await Choose(vm,"Invalid name");
+        host.Preview = _ => Reply(new Page<FolderStateOutcome>([Outcome("m","removePc"),Outcome("n","removePc")],null));
+        host.Confirm = _ => Reply(NoticeActionResult.Of([NoticeActionResult.Changed,NoticeActionResult.OnPc]));
+        await vm.KeepDropboxOnly.ExecuteAsync(vm.Choices); await vm.Load;
+        Assert.Single(host.Saves,s => !s.Preview);
+        Assert.Contains("1 items: Changed since the preview",vm.ActionText);
+        Assert.Contains("1 failed: This item is also on this PC",vm.ActionText);
     }
 
     private static async Task<(NoticesViewModel, SavingHost, RecordingDialogService)> Open()

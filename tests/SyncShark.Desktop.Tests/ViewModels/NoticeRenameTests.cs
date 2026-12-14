@@ -28,7 +28,22 @@ public class NoticeRenameTests
         var confirm = Assert.Single(host.Renames,r => !r.Preview);
         Assert.Equal([("a:","a:","id:a:","a_")],confirm.Rows.Select(r => (r.Path,r.Target,r.Id,r.NewName)));
         Assert.Null(confirm.GroupBy);
-        Assert.Null(vm.ErrorMessage);
+        Assert.Null(vm.ErrorMessage); Assert.StartsWith("Renamed 1 items in Dropbox.",vm.ActionText);
+        Assert.Equal(["bind","preview","confirm"],host.Order);
+    }
+
+    /// <summary>A rename the provider did not confirm is distinct from one it refused.</summary>
+    [Fact]
+    public async Task A_mixed_rename_reports_every_outcome_without_claiming_uncertain_changes_failed()
+    {
+        var (vm,host,dialogs) = await Open();
+        host.Preview = _ => Reply(new Page<RenameLine>([Line("a:","a_",null),Line("b:","b_",null),Line("c:","c_",null)],null));
+        host.Outcomes = NoticeActionResult.Of(["done","busy","unconfirmed"]);
+        dialogs.EditRename = _ => true;
+        await vm.Rename.ExecuteAsync(vm.Choices); await vm.Load;
+        Assert.Single(host.Renames,r => !r.Preview);
+        Assert.Contains("Renamed 1 items",vm.ActionText); Assert.Contains("1 failed: Dropbox is busy",vm.ActionText);
+        Assert.Contains("1 items: Dropbox did not confirm",vm.ActionText);
     }
 
     [Fact]
@@ -38,8 +53,15 @@ public class NoticeRenameTests
         vm.Search = "b"; await vm.Load;
         Assert.Equal(["b:"],vm.ActivityRows.Select(r => r.Target.Item.Path));
         host.Preview = input => Reply(new Page<RenameLine>([Line("b:","b_",null)],null));
-        dialogs.EditRename = form => { form.Previewing.GetAwaiter().GetResult(); form.Replacement = "-"; form.Previewing.GetAwaiter().GetResult(); return false; };
-        await vm.Swap.ExecuteAsync(vm.Choices);
+        var prior = vm.Load;
+        dialogs.EditRename = form => {
+            form.Previewing.GetAwaiter().GetResult(); form.Replacement = "-"; form.Previewing.GetAwaiter().GetResult();
+            vm.ApplyPairs(true,force:true);
+            return false;
+        };
+        await vm.Swap.ExecuteAsync(vm.Choices); await vm.Load;
+        Assert.NotSame(prior,vm.Load);
+        Assert.Null(vm.ActionText); Assert.Equal(["bind","preview","preview"],host.Order);
         Assert.Equal([("reason",(string?)Names,(string?)"b",0),(null,null,null,1)],host.Renames.Select(r => (r.GroupBy,r.Group,r.Search,r.Rows.Count)));
     }
 
@@ -66,7 +88,7 @@ public class NoticeRenameTests
         {
             await vm.Swap.ExecuteAsync(vm.Choices).WaitAsync(deadline.Token);
             deadline.Token.ThrowIfCancellationRequested();
-            Assert.NotNull(opened);
+            Assert.True(opened != null,vm.ErrorMessage);
             Assert.False(opened.Previewing.IsCompleted);
             Assert.Empty(opened.Lines);
             Assert.False(opened.Ready);
@@ -167,17 +189,23 @@ public class NoticeRenameTests
     private static ApiResult Reply(object value) => new(ApiResult.Ok,value);
 
     // Answers item.rename: the scripted preview, and a Confirm that counts every sent line done; records every call.
-    internal sealed class RenamingHost(ReleasedCommandHost inner) : ForwardingHost(inner)
+    internal sealed class RenamingHost(ReleasedCommandHost inner) : ForwardingHost(inner), IStructuredHost
     {
+        public NoticeActionResult? Outcomes { get; set; }
+        public List<string> Order { get; } = [];
+        public Func<string,object,CancellationToken,Task<ApiResult>> BindNoticeAction() {
+            Order.Add("bind");
+            return (method,input,ct) => { Order.Add("confirm"); return Call(method,input,ct); };
+        }
         public List<ItemRename> Renames { get; } = [];
         internal Task<ApiResult>? PendingPreview { get; set; }
         public Func<ItemRename,ApiResult> Preview { get; set; } = _ => new(ApiResult.Failed);
         public override Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default)
         {
             if (input is not ItemRename rename) return Host.Call(method,input,ct);
-            lock (Renames) Renames.Add(rename);
+            lock (Renames) { Renames.Add(rename); if (rename.Preview) Order.Add("preview"); }
             if (rename.Preview) return PendingPreview ?? Task.FromResult(Preview(rename));
-            return Task.FromResult(Reply(new NoticeActionResult(new Dictionary<string,long> { ["done"] = rename.Rows.Count },null)));
+            return Task.FromResult(Reply(Outcomes ?? new NoticeActionResult(new Dictionary<string,long> { ["done"] = rename.Rows.Count },null)));
         }
     }
 }

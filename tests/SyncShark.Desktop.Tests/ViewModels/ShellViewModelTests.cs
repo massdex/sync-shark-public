@@ -284,6 +284,45 @@ public sealed class ShellViewModelTests
         hold.SetResult(); await usable; await later;
     }
 
+    /// <summary>A replacement row with the same count needs one page read, not a replay of the lost click.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task A_usable_snapshot_reconciles_Notices_once_with_or_without_a_painted_drop(bool lostReply)
+    {
+        using var shell = CreateAccountShell(out var proxy, out var accounts);
+        var host = (FakeHostClient)proxy.Inner;
+        var rows = host.Commands.Items(host.Commands.Pairs.First().Definition.Id);
+        rows.Clear();
+        rows.Add(TestHost.Notice("Busy", "old.txt", null));
+        await shell.LoadAsync();
+        shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel);
+        var notices = Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel>(shell.CurrentViewModel);
+        await notices.Load;
+        Assert.Equal("old.txt", Assert.Single(notices.Rows).Path);
+        var before = accounts.NoticePages;
+        if (!lostReply) {
+            proxy.StatusHook = _ => Task.FromResult(StatusRead.Installing);
+            await shell.RefreshAsync();
+        }
+        var discovery = new TaskCompletionSource<StatusRead>(TaskCreationOptions.RunContinuationsAsynchronously);
+        proxy.StatusHook = _ => discovery.Task;
+        var recovery = shell.RefreshAsync();
+        if (lostReply) {
+            await notices.Ignore.ExecuteAsync(notices.Choices);
+            Assert.Equal(1, accounts.Sends);
+            host.Commands.Present = true;
+        }
+        Assert.Equal(before, accounts.NoticePages);
+        rows[0] = TestHost.Notice("Busy", "replacement.txt", null);
+        discovery.SetResult(await host.GetStatusAsync(default));
+        await recovery;
+        await notices.Load;
+        Assert.Equal("replacement.txt", Assert.Single(notices.Rows).Path);
+        await shell.RefreshAsync();
+        await notices.Load;
+        Assert.Equal(before + 1, accounts.NoticePages);
+        Assert.Equal(lostReply ? 1 : 0, accounts.Sends);
+    }
+
     private static ShellViewModel CreateAccountShell(out TestHostProxy proxy, out AccountReads accounts)
     {
         var host = TestHost.CreateHost();
@@ -294,10 +333,15 @@ public sealed class ShellViewModelTests
     }
 
     // Counts account reads; a held read takes its reply at once and returns it only when its gate opens.
-    private sealed class AccountReads(IStructuredHost inner) : IStructuredHost
+    private sealed class AccountReads(ReleasedCommandHost inner) : IStructuredHost
     {
         private readonly Queue<TaskCompletionSource> holds = new();
         public int Reads { get; private set; }
+        internal int NoticePages { get; private set; }
+        internal int Sends { get; private set; }
+        /// <summary>Drop the original host before discovery returns; count attempts independently of reads.</summary>
+        public Func<string, object, CancellationToken, Task<ApiResult>> BindNoticeAction() =>
+            (_, _, _) => { Sends++; inner.Present = false; return Task.FromResult(new ApiResult(ApiResult.Unknown)); };
         public string? UnavailableReason => inner.UnavailableReason;
         public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
         public IReadOnlyCollection<PairInfo> Pairs => inner.Pairs;
@@ -305,6 +349,7 @@ public sealed class ShellViewModelTests
         public Task<ApiResult> StreamAsync<T>(string method, T input, Func<System.Text.Json.JsonElement, Task> output, CancellationToken ct) => inner.StreamAsync(method, input, output, ct);
         public async Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default)
         {
+            if (input is ItemList { GroupBy: null, After: null }) NoticePages++;
             var reply = await inner.Call(method, input, ct);
             if (input is AccountList) { Reads++; if (holds.TryDequeue(out var gate)) await gate.Task; }
             return reply;

@@ -28,6 +28,8 @@ public interface IPairStore
     IAsyncEnumerable<Notice> NoticesAsync(string? pairId, CancellationToken ct, bool ignored = false, string? after = null, string? reason = null, string? search = null);
     /// <summary>Counts matching item notices without loading notice details, or returns null when the pair no longer exists.</summary>
     Task<IReadOnlyDictionary<string, long>?> NoticeCountsAsync(string pairId, bool ignored, CancellationToken ct, string? search = null);
+    /// <summary>Count matches in one write: null queues retry, true hides, false restores. Character groups require the listed path and error detail to match.</summary>
+    Task<int> ApplyNoticesAsync(string pairId, IReadOnlyList<Notice> rows, bool? ignored, bool byCharacter, CancellationToken ct);
     Task<(bool Found, bool Unread)> RetryAsync(string pairId, string path, CancellationToken ct, string? notice = null);
     ItemRow? VisibleNotice(string pairId, string path);
     /// <summary>Find rows and visible notices on one connection. Lookups read live until Load starts a preview snapshot, batching its keys and reading each further key once.</summary>

@@ -55,8 +55,8 @@ public sealed class ReleaseUpdatesTests : IDisposable
         using var feed = new Feed { Offline = true }; using var http = new HttpClient(feed); var updates = new ReleaseUpdates(http);
         Assert.Equal(0,feed.Calls); await Assert.ThrowsAsync<HttpRequestException>(() => updates.CheckAsync(arch));
         feed.Offline = false; var offer = await updates.CheckAsync(arch); Assert.Equal(2,feed.Calls);
-        Assert.Equal($"SyncShark-Setup-v0.4.10-{suffix}.exe",offer.Setup); Assert.True(offer.Version > ReleaseUpdates.Stable("0.4.9"));
-        Assert.Equal(ReleaseUpdates.Stable("0.4.10"),offer.Version); Assert.True(offer.Version < ReleaseUpdates.Stable("0.4.11"));
+        Assert.Equal($"SyncShark-Setup-v0.4.10-{suffix}.exe",offer.Setup); Assert.True(offer.Version > ReleaseMetadata.Stable("0.4.9"));
+        Assert.Equal(ReleaseMetadata.Stable("0.4.10"),offer.Version); Assert.True(offer.Version < ReleaseMetadata.Stable("0.4.11"));
         feed.Tag = "v0.4.9";
         Assert.True(offer.Version > (await updates.CheckAsync(arch)).Version);
         feed.Tag = "v0.4.11";
@@ -148,7 +148,7 @@ public sealed class ReleaseUpdatesTests : IDisposable
     {
         var hex=new string('A',64); var line=hex+"  setup.exe\n";
         Assert.Equal(Convert.FromHexString(hex),ReleaseUpdates.Checksum(line,"setup.exe"));
-        foreach (var bad in new[]{"1.2","01.2.3","1.2.3-preview","1.2.3.4"}) Assert.Throws<InvalidDataException>(() => ReleaseUpdates.Stable(bad));
+        foreach (var bad in new[]{"1.2","01.2.3","1.2.3-preview","1.2.3.4"}) Assert.Throws<InvalidDataException>(() => ReleaseMetadata.Stable(bad));
     }
 
     /// <summary>Discovery must reject noncanonical tags even when the advertised assets match them.</summary>

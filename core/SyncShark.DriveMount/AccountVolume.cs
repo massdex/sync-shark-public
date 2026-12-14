@@ -48,7 +48,7 @@ internal sealed partial class AccountVolume(DriveOperations ops, Func<DrivePrefe
             if(n.PathUnknown && n.Published && input.Facts.Id==n.Facts.Id) { n.Path=input.Path;n.PathUnknown=false; }
             n.Opens++; names[n.Path] = n; if(n.Published) ids[n.Facts.Id] = n;
             node = n; desc = new DriveHandle(writer);
-            if((options & FILE_DELETE_ON_CLOSE)!=0 && !n.Facts.IsFolder) MarkDelete(n,(DriveHandle)desc,true);
+            if((options & FILE_DELETE_ON_CLOSE)!=0) MarkDelete(n,(DriveHandle)desc,true);
             info = Describe(n); return STATUS_SUCCESS;
         }
     }
@@ -96,7 +96,7 @@ internal sealed partial class AccountVolume(DriveOperations ops, Func<DrivePrefe
     public override void Cleanup(object node,object desc,string name,uint flags) {
         if(stopping)return; using var op=Enter();var n=(DriveNode)node; lock(n) {
             if ((flags & CleanupDelete)!=0 && !n.Detached && !n.Deleted) {
-                try { if(n.Facts.IsFolder) throw new NotSupportedException(); var selected=n.DeleteSelection ?? n.Facts; if(selected.Id.Length!=0) ops.Delete(n.CurrentPath(ops),selected); n.Deleted=true; n.Dirty=false; Forget(n); }
+                try { var selected=n.DeleteSelection ?? n.Facts; if(selected.Id.Length!=0) ops.Delete(n.CurrentPath(ops),selected); n.Deleted=true; n.Dirty=false; Forget(n); }
                 catch(Exception e) when(e is not OutOfMemoryException) { if(n.Dirty && n.Image!=null) Detach(n,n.Path,e.Message); else Console.Error.WriteLine(e.Message); }
             } else if (((DriveHandle)desc).Writable) FinalSave(n);
         }
@@ -115,10 +115,8 @@ internal sealed partial class AccountVolume(DriveOperations ops, Func<DrivePrefe
     }
     public override int SetDelete(object node,object desc,string name,bool on) {
         using var op=Enter();var n=(DriveNode)node; lock(n) {
-            if(on && CanDelete(node,desc,name)!=STATUS_SUCCESS) return STATUS_ACCESS_DENIED;
             MarkDelete(n,(DriveHandle)desc,on); return STATUS_SUCCESS;
         }
     }
-    public override int CanDelete(object node,object desc,string name) {using var op=Enter();return ((DriveNode)node).Facts.IsFolder ? STATUS_ACCESS_DENIED : STATUS_SUCCESS;}
 }
 #endif

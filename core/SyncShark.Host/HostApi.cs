@@ -33,8 +33,10 @@ public sealed partial class HostApi
         dispatch.Bind<PairUpdate>("PairUpdate", Update);
         dispatch.Bind<SetExclusion>("PairSetExclusion", Exclude);
         dispatch.Bind<AcceptRoots>("PairAcceptRoots", Roots);
-        dispatch.Bind<ItemPath>("ItemRetry", (p,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Retry(p.Pair,NoticePath(p.Path,p.Notice),ct,p.Notice) ? ApiResult.Ok : ApiResult.Absent); },ct));
-        dispatch.Bind<SetIgnored>("ItemSetIgnored", (p,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Store!.Pairs.IgnoreAsync(p.Pair,NoticePath(p.Path,p.Notice),ct,p.Ignored,p.Notice) ? ApiResult.Ok : ApiResult.Absent); },ct));
+        dispatch.BindProgress<ItemPath>("ItemRetry", (p,_,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Retry(p.Pair,NoticePath(p.Path,p.Notice),ct,p.Notice) ? ApiResult.Ok : ApiResult.Absent); },ct),
+            noticeBatch: (p,ct) => ApplyNoticeBatch(p, retry: true, ct));
+        dispatch.BindProgress<SetIgnored>("ItemSetIgnored", (p,_,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Store!.Pairs.IgnoreAsync(p.Pair,NoticePath(p.Path,p.Notice),ct,p.Ignored,p.Notice) ? ApiResult.Ok : ApiResult.Absent); },ct),
+            noticeBatch: (p,ct) => ApplyNoticeBatch(p, retry: false, ct));
         dispatch.Bind<Pin>("ItemPin", (p,ct) => Mutate(async () => { host.Pin(await Pair(p.Pair,ct),PathNames.NormalizeCommandPath(p.Path),p.Pinned); return new(ApiResult.Ok); },ct));
         dispatch.Bind<DeleteRefusedVersion>("ItemDeleteRefusedVersion", Delete);
         dispatch.Bind<ItemRename>("ItemRename", RenameItems);

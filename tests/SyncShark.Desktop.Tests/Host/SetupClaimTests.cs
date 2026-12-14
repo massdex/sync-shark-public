@@ -10,6 +10,19 @@ namespace Massdex.SyncShark.Desktop.Tests.Host;
 
 public sealed class SetupClaimTests
 {
+    /// <summary>A failed status read needs no preceding setup wait to schedule another read.</summary>
+    [Fact]
+    public async Task Failed_status_read_rearms_even_without_an_installer()
+    {
+        // Opening a directory as a claim file fails before discovery, even on a cold start.
+        using var live = new LiveHost(Path.TrimEndingDirectorySeparator(Path.GetTempPath()), Guid.NewGuid().ToString("N"));
+        var wake = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        live.HostChanged += (_, _) => wake.TrySetResult();
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => live.GetStatusAsync(default));
+        Assert.NotNull(live.UnavailableReason);
+        await wake.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
     [Fact]
     public async Task Exclusive_claim_blocks_start_and_its_release_signals_a_status_read_even_if_file_remains()
     {

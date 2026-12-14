@@ -59,7 +59,7 @@ internal sealed class DriveOperations(string account,Func<string,object,Func<Jso
     }
     internal void CreateFolder(string path) => One(new CreateFolder(account,PathNames.Parent(path),PathNames.Name(path)));
     internal void Delete(string path,ItemMetadata selected) {
-        if(selected.IsFolder || string.IsNullOrEmpty(selected.Id) || string.IsNullOrEmpty(selected.Rev)) throw new IOException(Text.Get(TextKey.DriveCheckedRevisionMissing));
+        if(string.IsNullOrEmpty(selected.Id)) throw new IOException(Text.Get(TextKey.DriveMetadataMissing));
         One(new ItemDelete(account,[new(path,selected.Id,selected.Rev)]),path);
     }
     internal void Move(DriveNode n,string path,ItemMetadata parent) {

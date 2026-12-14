@@ -1,3 +1,4 @@
+using SyncShark.Cli.Shared;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
 using SyncShark.Core.Store;
@@ -102,6 +103,17 @@ internal static class HostChecks
         await f.Call(0, "pairs", "root", "--pair", id, "--choice", "keep");
         Check.Require(pc != null && cloud != null && await db.Observed.LocalCursorAsync(id, default) == pc,
             "Confirming an unrelated error forgot the journal position");
+        await f.Host.SetRunnersHeldAsync(false, default); await Idle(f, pair);
+        var held = f.Host.CurrentLog(id)!.Path;
+        await f.Call(0, "pairs", "root", "--pair", id, "--choice", "keep"); await Idle(f, pair);
+        var direct = f.Host.CurrentLog(id)!.Path;
+        await f.Host.SetRunnersHeldAsync(true, default);
+        Check.Require(held != direct, "Keep did not restart the pair");
+        foreach (var path in new[] { held, direct }) {
+            var lines = await File.ReadAllLinesAsync(path);
+            Check.Require(lines.Length != 0 && lines.All(line => RunEvent.TryParseStored(line, out _, out var item) && !item.RepairStage),
+                "Keep started a whole or scoped Repair, or the run log was unreadable");
+        }
         await db.Pairs.SetPairErrorAsync(id, nameof(TextKey.FailDriveRestored), default);
         await f.Restart();
         Check.Require(f.Host.CurrentLog(id) == null, "Restart launched a restored drive before confirmation");
@@ -110,7 +122,7 @@ internal static class HostChecks
         Check.Require(reply.Contains(Text.Get(TextKey.FailDriveRestored)) && f.Host.CurrentLog(id) == null &&
             db.Pairs.Find(id)?.LastError == nameof(TextKey.FailDriveRestored) && await db.Observed.LocalCursorAsync(id, default) == pc,
             "Repair bypassed the stop or omitted the root confirmation instruction");
-        // Restart before the queued Repair can run: the saved change alone must require an inventory.
+        // Restart before releasing the hold: the saved change alone must require a local inventory.
         await f.Host.SetRunnersHeldAsync(true, default);
         await f.Call(0, "pairs", "root", "--pair", id, "--choice", "keep");
         Check.Require(db.Pairs.Find(id) is { LastError: null } && await db.Observed.LocalCursorAsync(id, default) == null &&

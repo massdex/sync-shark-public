@@ -15,7 +15,7 @@ public sealed partial class Host
     private void Publish(bool advance,bool status) {
         lock(changes) { if (advance) generation++; if (status) lastStatusChange=generation; wake?.TrySetResult(); wake = null; }
     }
-    private async Task LaunchNow(PairDef pair,CancellationToken ct,bool repair=false,bool requested=false,Action<RunLog,PairLoop>? onRunner=null)
+    private async Task LaunchNow(PairDef pair,CancellationToken ct,bool requested,Action<RunLog,PairLoop>? onRunner=null)
     {
         if (stopped || pair.LastError == nameof(TextKey.FailDriveRestored)) return;
         if (members.TryGetValue(pair.Id, out var previous) && !previous.Running.IsCompleted) {
@@ -47,7 +47,6 @@ public sealed partial class Host
         var log = new RunLog(files, path, Settings.LogBufferCharacters,run,Changed);
         var stop = new CancellationTokenSource();
         var loop = Entry(pair, log);
-        if (repair) loop.RequestRepair();
         log.StartSession(requested);
         onRunner?.Invoke(log,loop);
         var running = Task.Run(async () => { DiagnosticLog.PairLog.Value = log; try { await loop.RunAsync(stop.Token); } finally { log.FinishSession(); } });

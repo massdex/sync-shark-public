@@ -201,15 +201,14 @@ public sealed partial class Host
     internal Task<(RootIds Roots, DriveType? Type)> ReadRoots(PairDef pair,CancellationToken ct) => ReadRootsAsync(local,pair.LocalRoot,pair.RemoteRoot,RootReader(pair,ct),ct);
     internal async Task Root(PairDef pair, FirstSyncRange? first, (RootIds Roots, DriveType? Type) sample, CancellationToken ct)
     {
-        var keep = first == null;
         var (ids, type) = sample;
         var updated = pair with { Roots = ids, LastError = null, LocalDriveType = pair.Roots == ids ? pair.LocalDriveType : type };
-        await Change(await List(ct), updated, false, !keep || pair.Roots != ids, () => Store!.Pairs.AcceptRootsAsync(updated, ids, first, ct), ct, repair: keep);
+        await Change(await List(ct), updated, false, first != null || pair.Roots != ids, () => Store!.Pairs.AcceptRootsAsync(updated, ids, first, ct), ct);
     }
 
     // Drain the old sessions first; keep every registration until every required physical walk has succeeded.
     private async Task Change(IReadOnlyList<PairDef> before, PairDef target, bool remove, bool reset,
-        Func<Task> commit, CancellationToken ct, bool now = false, bool repair = false, bool requireChoice = false)
+        Func<Task> commit, CancellationToken ct, bool now = false, bool requireChoice = false)
     {
         var after = before.Where(p => p.Id != target.Id).ToList();
         if (!remove) after.Add(target);
@@ -243,7 +242,7 @@ public sealed partial class Host
             if (!remove) restart.Add(target.Id);
         } finally {
             foreach (var p in (committed ? (IEnumerable<PairDef>)after : before).Where(p => restart.Contains(p.Id)))
-                await Launch(p, CancellationToken.None, committed && repair && p.Id == target.Id);
+                await Launch(p, CancellationToken.None);
         }
     }
     internal void RefreshIcon(PairDef pair)
@@ -260,9 +259,11 @@ public sealed partial class Host
     internal async Task<bool> Retry(string id, string rel, CancellationToken ct, string? notice = null)
     {
         var result = await Store!.Pairs.RetryAsync(id, rel, ct, notice);
-        if (result.Found) members.GetValueOrDefault(id)?.Loop?.Signal(); // The due row is decided again; a Retry never starts a Repair.
+        if (result.Found) SignalRetry(id);
         return result.Found;
     }
+    // Only wake the existing loop after the due rows commit. Retry never starts a Repair.
+    internal void SignalRetry(string id) => Loop(id)?.Signal();
     internal string shutdownReason = RunHistory.ServiceStopped;
     public async Task StopAsync(CancellationToken ct)
     {

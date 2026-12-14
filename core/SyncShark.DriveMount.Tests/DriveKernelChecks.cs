@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.DriveMount;
+using SyncShark.Core.LocalFeed;
 
 namespace SyncShark.DriveMount.Tests;
 
@@ -33,15 +34,23 @@ internal static class DriveKernelChecks
             }
             finally {allow.TrySetResult();}
             var code=await AwaitExit(child,exit); Check.Require(code==0,$"Kernel {mode}: exit {code}");
-            if(mode!="flush-error") Check.Require(f.Files[mode].Body.SequenceEqual(new byte[]{7}),"Close returned without committing the staged byte");
+            if(mode!="flush-error") Check.Require(f.Files[mode].Body is [7],"Close returned without committing the staged byte");
         }
         f.BeforeUpload=null; f.Acknowledge=null; f.UploadError=null;
+        f.Files.Add("folder",("id:folder",null,null));
+        using(var handle=LocalNative.CreateFileW(Path.Combine(root,"folder"),(uint)System.Security.AccessControl.FileSystemRights.Delete,
+            (uint)(FileShare.ReadWrite|FileShare.Delete),IntPtr.Zero,(uint)FileMode.Open,LocalNative.BackupSemantics | (uint)FileOptions.DeleteOnClose,IntPtr.Zero)) {
+            if(handle.IsInvalid) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            Check.Require(f.Files.ContainsKey("folder"),"Folder deleted before close");
+        }
+        var item=f.Calls.Single(c=>c.Method=="item.delete").Input.GetProperty("items").EnumerateArray().Single();
+        Check.Require(item.GetProperty("id").GetString()=="id:folder" && !item.TryGetProperty("rev",out _) && !f.Files.ContainsKey("folder"),"Close did not delete the mounted folder by ID");
         foreach(string mode in new[]{"replace","move-replace","move-replace-closed"}) {
             f.Files["destination"]=("d","old",[1]); f.Files["source"]=("s","temp",[9]);
             var client=new ProcessStartInfo("dotnet") {UseShellExecute=false}; client.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
             foreach(var arg in new[]{"--drive-kernel-client",mode,root,"unused"})client.ArgumentList.Add(arg);
             using var child=Process.Start(client)!; var code=await AwaitExit(child,child.WaitForExitAsync(stop));
-            Check.Require(code==0 && f.Files["destination"].Id=="d" && f.Files["destination"].Body.SequenceEqual(new byte[]{9}) && !f.Files.ContainsKey("source"),$"Kernel {mode} did not preserve the destination identity and replace its bytes.");
+            Check.Require(code==0 && f.Files["destination"].Id=="d" && f.Files["destination"].Body is [9] && !f.Files.ContainsKey("source"),$"Kernel {mode} did not preserve the destination identity and replace its bytes.");
         }
         return 0;
     }

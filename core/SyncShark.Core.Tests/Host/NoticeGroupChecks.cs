@@ -4,6 +4,7 @@ using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Act;
 using SyncShark.Core.Store;
 using SyncShark.Host;
+using static SyncShark.Core.Tests.Harness.SqlTrace;
 
 namespace SyncShark.Core.Tests.Host;
 
@@ -88,6 +89,8 @@ internal static class NoticeGroupChecks
         Check.Require((await Call("item.retry", new { pair = b.Id, path = "A:" })).Status == ApiResult.Invalid &&
             (await Call("item.retry", new { pair = a.Id, path = "a/1" })).Status == ApiResult.Ok, "A call without Notice changed meaning");
 
+        await Batches(f, api);
+
         using var c = db.Connect();
         foreach (var key in new[] { SqlKey.NoticeReasonPage, SqlKey.NoticeCounts, SqlKey.IgnoredNotices })
         {
@@ -98,13 +101,54 @@ internal static class NoticeGroupChecks
         }
     }
 
+    private static async Task Batches(HostContractChecks.Fixture f, HostApi api)
+    {
+        var pair = await f.AddPaused("Batches"); var db = f.Host.Store!; var size = f.Host.Settings.StoragePageSize;
+        const string reason = nameof(TextKey.FailLocalInUse), last = "\U00010000", boundary = "\uE000match";
+        await Seed(db, pair, [.. Enumerable.Range(1, size - 1).Select(i => ("match/" + i, (string?)reason, false)),
+            (boundary, reason, false), (last, reason, false), ("excluded/file", reason, false), ("other", nameof(TextKey.FailNameForbidden), false)]);
+        await db.Pairs.SetRulesAsync(pair.Id, pair.Rules with { Exclusions = [new("excluded")] }, default);
+        await db.Pairs.SetPairErrorAsync(pair.Id, reason, default);
+        var query = new ItemList(pair.Id, ItemList.Notices, GroupBy: ItemList.ByReason, Group: reason);
+        var generation = f.Host.Generation; var providers = f.Providers;
+        async Task<NoticeActionResult> Apply(string method, ItemList page, int matches)
+        {
+            var result = ApiExchange.Required<NoticeActionResult>(await api.Call(method, page));
+            Check.Require(result.Counts.GetValueOrDefault(NoticeActionResult.Done) == matches && result.Counts.Values.Sum() == matches &&
+                result.FirstNotDone == null && f.Host.Generation == ++generation, "Wrong outcomes or not one publication per accepted notice page");
+            return result;
+        }
+        var first = await Apply("item.retry", query, size);
+        var due = DueBatch.Read(db, pair.Id, long.MaxValue - 1, size + 1, default).Batch.Rows;
+        Check.Require(first.Next == PathNames.Key(boundary) && due.Count == size && due.Any(r => r.Path == boundary) && due.All(r => r.Path != last),
+            "Retry consumed its lookahead or returned the wrong key");
+        Check.Require((await Apply("item.retry", query with { After = first.Next }, 1)).Next == null &&
+            DueBatch.Read(db, pair.Id, long.MaxValue - 1, size + 1, default).Batch.Rows.Count == size + 1, "Retry repeated visible rows or used UTF-16 cursor order");
+        var exact = query with { Search = "MATCH" };
+        var commits = 0;
+        Statement capture = (_, sql) => { if (sql.StartsWith("COMMIT", StringComparison.OrdinalIgnoreCase)) commits++; };
+        OpenHook open = (handle, _, _) => { sqlite3_trace(handle, capture, 0); return 0; };
+        Check.Require(sqlite3_auto_extension(open) == 0, "Could not trace the batch");
+        try {
+            Check.Require((await Apply("item.setIgnored", exact, size)).Next == null && commits == 1, "Exact page needed another request or wrote more than once");
+            Check.Require((await Apply("item.setIgnored", exact, 0)).Next == null && commits == 1, "Empty page committed or had a continuation");
+        } finally { sqlite3_cancel_auto_extension(open); GC.KeepAlive(capture); }
+        Check.Require(db.Pairs.VisibleNotice(pair.Id, last) != null && db.Pairs.VisibleNotice(pair.Id, "other") != null &&
+            db.Pairs.VisibleNotice(pair.Id, "excluded/file") != null && db.Pairs.Find(pair.Id)!.LastError == reason, "Batch crossed its search, reason, exclusion or item boundary");
+        await Apply("item.setIgnored", exact with { View = ItemList.Ignored }, size);
+        var hidden = await Apply("item.setIgnored", query, size);
+        Check.Require(hidden.Next == first.Next && (await Apply("item.setIgnored", query with { After = hidden.Next }, 1)).Next == null &&
+            db.Pairs.VisibleNotice(pair.Id, last) == null && f.Providers == providers && f.Host.Loop(pair.Id) == null, "Hide skipped a row, contacted a provider or launched a runner");
+    }
+
     // Each row is observed on one side, then given its note (left due when null) and left waiting for observation.
     private static async Task Seed(Db db, PairDef pair, (string Path, string? Note, bool Local)[] rows)
     {
         await db.Observed.ApplyRemoteAsync(pair.Id, [.. rows.Where(r => !r.Local).Select(r => new RemoteSeen(r.Path, new(false, "id:" + r.Path, "rev", "hash", 1, 1)))], null, default);
         await db.Observed.ApplyLocalAsync(pair.Id, [.. rows.Where(r => r.Local).Select((r, i) => new LocalSeen(r.Path, new(false, i + 1, 1, 1)))], null, default);
         var due = DueBatch.Read(db, pair.Id, long.MaxValue - 1, rows.Length, default).Batch.Rows;
-        await db.Base.RecordAsync(pair.Id, [.. due.Where(row => rows.Single(r => r.Path == row.Path).Note != null).Select(row => new Recorded(row, RecordKind.Failed, row.Local, row.Remote, null, rows.Single(r => r.Path == row.Path).Note, long.MaxValue))], default);
+        var notes = rows.ToDictionary(r => r.Path, r => r.Note);
+        await db.Base.RecordAsync(pair.Id, [.. due.Where(row => notes[row.Path] != null).Select(row => new Recorded(row, RecordKind.Failed, row.Local, row.Remote, null, notes[row.Path], long.MaxValue))], default);
     }
 
     private static bool Due(Db db, string pair, string path) =>
