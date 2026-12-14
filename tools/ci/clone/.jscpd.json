@@ -1,0 +1,9 @@
+{
+  "format": ["csharp"],
+  "pattern": "**/*.cs",
+  "minTokens": 50,
+  "minLines": 5,
+  "ignore": ["**/{bin,obj,.worktrees,node_modules}/**", "**/*.{g,g.i,generated,designer,Designer}.cs"],
+  "reporters": ["json"],
+  "silent": true
+}
