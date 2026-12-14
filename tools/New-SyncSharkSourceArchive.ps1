@@ -1,3 +1,4 @@
+#Requires -Version 7.4
 param(
     [Parameter(Mandatory = $true)][string]$Repository,
     [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$Commit,
@@ -19,34 +20,43 @@ $commitTime = [DateTimeOffset]::FromUnixTimeSeconds($commitSeconds)
 if (-not (Test-Path -LiteralPath $outputDirectory)) { New-Item -ItemType Directory -Path $outputDirectory | Out-Null }
 $archive = Join-Path $outputDirectory "sync-shark-source-$Commit.tar"
 $manifest = Join-Path $outputDirectory "sync-shark-source-$Commit.members.json"
+if (Test-Path -LiteralPath $manifest) { throw 'Source archive already exists; verify it rather than overwriting.' }
 
-function Read-GitBlob([string]$ObjectId) {
+function Write-GitBlob($Writer, $Member, $Entry) {
     $start = [Diagnostics.ProcessStartInfo]::new('git')
-    $start.ArgumentList.Add('-C'); $start.ArgumentList.Add($repository)
-    $start.ArgumentList.Add('cat-file'); $start.ArgumentList.Add('blob'); $start.ArgumentList.Add($ObjectId)
-    $start.UseShellExecute = $false; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
-    $process = [Diagnostics.Process]::Start($start); $memory = [IO.MemoryStream]::new()
+    foreach ($argument in '-C', $repository, 'cat-file', 'blob', $Member.git_object_id) { $start.ArgumentList.Add($argument) }
+    $start.UseShellExecute = $false; $start.RedirectStandardOutput = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $hash = [Security.Cryptography.SHA256]::Create()
     try {
-        $process.StandardOutput.BaseStream.CopyTo($memory); $process.WaitForExit()
-        if ($process.ExitCode -ne 0) { throw "git cat-file failed: $($process.StandardError.ReadToEnd())" }
-        $memory.ToArray()
-    }
-    finally { $memory.Dispose(); $process.Dispose() }
+        $Entry.DataStream = [Security.Cryptography.CryptoStream]::new($process.StandardOutput.BaseStream, $hash, 'Read')
+        try { $Writer.WriteEntry($Entry) } finally { $Entry.DataStream.Dispose() }
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) { throw "git cat-file failed for $($Member.path)." }
+        [Convert]::ToHexString($hash.Hash).ToLowerInvariant()
+    } finally { $hash.Dispose(); $process.Dispose() }
 }
-function Hash-Bytes([byte[]]$Bytes) { [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant() }
 
 $gitMembers = [Collections.Generic.List[object]]::new()
 $directories = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-foreach ($line in & git -C $repository ls-tree -r --full-tree $Commit) {
-    if ($line -notmatch '^(?<mode>[0-9]{6}) blob (?<object>[0-9a-f]{40})\t(?<path>.+)$') { throw "Unsupported Git tree member: $line" }
-    $path = $Matches.path; $mode = $Matches.mode; $object = $Matches.object; $bytes = Read-GitBlob $object
+foreach ($line in & git -C $repository ls-tree -rl --full-tree $Commit) {
+    if ($line -notmatch '^(?<mode>[0-9]{6}) blob (?<object>[0-9a-f]{40}) +(?<length>[0-9]+)\t(?<path>.+)$') { throw "Unsupported Git tree member: $line" }
+    $path = $Matches.path; $mode = $Matches.mode; $object = $Matches.object
+    if ($mode -notin '100644', '100755') { throw "Unsupported Git mode $mode for $path" }
     $parts = $path.Split('/')
     for ($index = 1; $index -lt $parts.Count; $index++) { $null = $directories.Add((@($parts[0..($index - 1)]) -join '/') + '/') }
-    $gitMembers.Add([pscustomobject]@{ path = $path; git_mode = $mode; git_object_id = $object; bytes = $bytes })
+    $gitMembers.Add([pscustomobject]@{ path = $path; git_mode = $mode; git_object_id = $object; length = [long]$Matches.length; sha256 = $null })
 }
 if ($LASTEXITCODE -ne 0) { throw 'Git tree enumeration failed.' }
 
-$stream = [IO.File]::Create($archive)
+$stage = New-Item -ItemType Directory -Path (Join-Path $outputDirectory ([IO.Path]::GetRandomFileName()))
+$stagedArchive = Join-Path $stage.FullName ([IO.Path]::GetFileName($archive))
+$stagedManifest = Join-Path $stage.FullName ([IO.Path]::GetFileName($manifest))
+$published = $null
+try {
+# Keep an interrupted publication unchanged while checking its members and publishing the missing manifest.
+if ([IO.File]::Exists($archive)) { $published = [IO.File]::OpenRead($archive) }
+$stream = if ($published) { [IO.Stream]::Null } else { [IO.File]::Open($stagedArchive, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
 $writer = [System.Formats.Tar.TarWriter]::new($stream, [System.Formats.Tar.TarEntryFormat]::Pax, $false)
 try {
     foreach ($directory in @($directories | Sort-Object)) {
@@ -58,14 +68,14 @@ try {
         $entry = [System.Formats.Tar.PaxTarEntry]::new([System.Formats.Tar.TarEntryType]::RegularFile, $member.path)
         $entry.Mode = if ($member.git_mode -ceq '100755') { 493 } else { 420 }
         $entry.Uid = 0; $entry.Gid = 0; $entry.UserName = ''; $entry.GroupName = ''; $entry.ModificationTime = $commitTime
-        $entry.DataStream = [IO.MemoryStream]::new([byte[]]$member.bytes, $false)
-        try { $writer.WriteEntry($entry) } finally { $entry.DataStream.Dispose() }
+        $member.sha256 = Write-GitBlob $writer $member $entry
     }
 }
 finally { $writer.Dispose(); $stream.Dispose() }
 
-$archiveMembers = @{}; $archiveDirectories = @{}
-$stream = [IO.File]::OpenRead($archive); $reader = [System.Formats.Tar.TarReader]::new($stream)
+$archiveMembers = [hashtable]::new([StringComparer]::Ordinal); $archiveDirectories = [hashtable]::new([StringComparer]::Ordinal)
+$stream = if ($published) { $published } else { [IO.File]::OpenRead($stagedArchive) }
+$reader = [System.Formats.Tar.TarReader]::new($stream, [bool]$published)
 try {
     while ($entry = $reader.GetNextEntry()) {
         if ($entry.EntryType -eq [System.Formats.Tar.TarEntryType]::Directory) {
@@ -73,12 +83,12 @@ try {
             $archiveDirectories[$entry.Name] = [int]$entry.Mode; continue
         }
         if ($entry.EntryType -ne [System.Formats.Tar.TarEntryType]::RegularFile -or $archiveMembers.ContainsKey($entry.Name)) { throw "Invalid TAR source member: $($entry.Name)" }
-        $memory = [IO.MemoryStream]::new()
-        try { $entry.DataStream.CopyTo($memory); $bytes = $memory.ToArray() } finally { $memory.Dispose() }
-        $archiveMembers[$entry.Name] = [pscustomobject]@{ length = $bytes.Length; sha256 = Hash-Bytes $bytes; mode = [int]$entry.Mode }
+        $data = if ($null -eq $entry.DataStream) { [IO.Stream]::Null } else { $entry.DataStream }
+        $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($data)).ToLowerInvariant()
+        $archiveMembers[$entry.Name] = [pscustomobject]@{ length = $entry.Length; sha256 = $sha; mode = [int]$entry.Mode }
     }
 }
-finally { $reader.Dispose(); $stream.Dispose() }
+finally { $reader.Dispose() }
 
 if ($archiveDirectories.Count -ne $directories.Count -or $archiveMembers.Count -ne $gitMembers.Count) { throw 'The generated archive member set is incomplete.' }
 foreach ($directory in $directories) {
@@ -87,11 +97,11 @@ foreach ($directory in $directories) {
 $members = [Collections.Generic.List[object]]::new()
 foreach ($git in $gitMembers) {
     if (-not $archiveMembers.ContainsKey($git.path)) { throw "Git member missing from archive: $($git.path)" }
-    $tar = $archiveMembers[$git.path]; $sha = Hash-Bytes $git.bytes; $mode = if ($git.git_mode -ceq '100755') { 493 } else { 420 }
-    if ($tar.mode -ne $mode -or $tar.length -ne $git.bytes.Length -or $tar.sha256 -cne $sha) { throw "Archive member does not match its raw Git object: $($git.path)" }
+    $tar = $archiveMembers[$git.path]; $sha = $git.sha256; $mode = if ($git.git_mode -ceq '100755') { 493 } else { 420 }
+    if ($tar.mode -ne $mode -or $tar.length -ne $git.length -or $tar.sha256 -cne $sha) { throw "Archive member does not match its raw Git object: $($git.path)" }
     $members.Add([pscustomobject]@{
         path = $git.path; git_object_id = $git.git_object_id; git_mode = $git.git_mode
-        git_length = $git.bytes.Length; git_sha256 = $sha
+        git_length = $git.length; git_sha256 = $sha
         archive_length = $tar.length; archive_sha256 = $tar.sha256; archive_mode = $tar.mode
         transformation = 'none'
     })
@@ -100,7 +110,14 @@ $document = [ordered]@{
     schema = 1; product = 'Sync Shark'; commit = $Commit; tree = $tree; archive_format = 'git-object-tar'
     transformation = 'none'; member_count = $members.Count; members = $members
 }
-[IO.File]::WriteAllText($manifest, ($document | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($stagedManifest, ($document | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+if (-not $published) { [IO.File]::Move($stagedArchive, $archive) }
+[IO.File]::Move($stagedManifest, $manifest)
+} finally {
+    if ($published) { $published.Dispose() }
+    foreach ($file in $stagedArchive, $stagedManifest) { [IO.File]::Delete($file) }
+    [IO.Directory]::Delete($stage.FullName)
+}
 [pscustomobject]@{
     ok = $true; commit = $Commit; tree = $tree; archive = $archive
     archive_sha256 = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()

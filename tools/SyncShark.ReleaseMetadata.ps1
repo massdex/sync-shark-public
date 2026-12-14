@@ -1,4 +1,5 @@
 # Shared build-time metadata. These functions do not install or authorize effects.
+$releaseContractLineLimit = 16384 # Match the first-line limit in the predecessor updater, SyncUpdateDiscovery.
 function New-SyncSharkReleaseMetadata {
     param([string]$Version,[string]$SourceRevision,[string]$PreviousVersion,[string]$PreviousTreeSha256)
     $semver='(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
@@ -40,7 +41,7 @@ function Expand-SyncSharkReleaseTemplate {
     if($Template.Contains('__SIGNED_PROOF_RESTORATION__')) {
         $proofLine='# No proof-only restoration contract.'
         if($ProofRestorationJson) {
-            if($ProofRestorationJson.Length -gt 16384 -or $ProofRestorationJson.Contains("`r") -or $ProofRestorationJson.Contains("`n")){throw 'Proof restoration must be one bounded signed data line.'}
+            if($ProofRestorationJson.Length -gt $releaseContractLineLimit -or $ProofRestorationJson.Contains("`r") -or $ProofRestorationJson.Contains("`n")){throw 'Proof restoration must be one bounded signed data line.'}
             $null=$ProofRestorationJson|ConvertFrom-Json
             $proofLine='# SyncSharkProofRestoration: '+$ProofRestorationJson
         }

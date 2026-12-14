@@ -8,35 +8,54 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repository = [IO.Path]::GetFullPath($Repository)
 $evidenceDirectory = [IO.Path]::GetFullPath($EvidenceDirectory)
-if (-not (Test-Path -LiteralPath $evidenceDirectory)) { New-Item -ItemType Directory -Path $evidenceDirectory | Out-Null }
+# The evidence directory must be new: every output below is then this run's own and nothing of the caller's is overwritten.
+New-Item -ItemType Directory -Path $evidenceDirectory | Out-Null
 $builder = Join-Path $repository 'tools\New-SyncSharkSourceArchive.ps1'
 $verifier = Join-Path $repository 'tools\Test-SyncSharkSourceArchive.ps1'
 foreach ($path in @($builder, $verifier)) { if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing source-archive tool: $path" } }
 $firstDirectory = Join-Path $evidenceDirectory 'source-build-a'
 $secondDirectory = Join-Path $evidenceDirectory 'source-build-b'
-New-Item -ItemType Directory -Path $firstDirectory, $secondDirectory -Force | Out-Null
-$probe = Join-Path $repository 'source-archive-untracked-probe.tmp'
-$originalAutocrlf = (& git -C $repository config --local --get core.autocrlf 2>$null)
-$hadAutocrlf = $LASTEXITCODE -eq 0
-try {
-    [IO.File]::WriteAllText($probe, 'untracked checkout probe', [Text.UTF8Encoding]::new($false))
-    & git -C $repository config --local core.autocrlf true
-    if ($LASTEXITCODE -ne 0) { throw 'Could not set the first local line-ending test condition.' }
-    $first = (& $builder -Repository $repository -Commit $Commit -OutputDirectory $firstDirectory) | ConvertFrom-Json
-    & git -C $repository config --local core.autocrlf false
-    if ($LASTEXITCODE -ne 0) { throw 'Could not set the second local line-ending test condition.' }
-    $second = (& $builder -Repository $repository -Commit $Commit -OutputDirectory $secondDirectory) | ConvertFrom-Json
+New-Item -ItemType Directory -Path $firstDirectory, $secondDirectory | Out-Null
+# Vary a disposable repository, never the caller's checkout or its shared Git config.
+$fixture = Join-Path $evidenceDirectory 'source-repository'
+& git init --quiet $fixture
+if ($LASTEXITCODE) { throw 'Could not initialise the source fixture.' }
+& git -C $fixture fetch --quiet --no-tags --depth=1 $repository $Commit
+if ($LASTEXITCODE) { throw 'Could not fetch the requested commit into the source fixture.' }
+[IO.File]::WriteAllText((Join-Path $fixture 'source-archive-untracked-probe.tmp'), 'untracked checkout probe')
+& git -C $fixture config --local core.autocrlf true
+if ($LASTEXITCODE) { throw 'Could not set the first local line-ending test condition.' }
+# An input mismatch after streaming begins must not claim either final name or prevent retry.
+& {
+    $nativeGit = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+    function git {
+        if ($args -contains 'ls-tree') { & $nativeGit @args | ForEach-Object { $_ -replace ' [0-9]+\t', " 999999999`t" } }
+        else { & $nativeGit @args }
+    }
+    try { $null = & $builder -Repository $fixture -Commit $Commit -OutputDirectory $firstDirectory; throw 'Accepted wrong blob length.' }
+    catch { if ($_.Exception.Message -notlike 'Archive member does not match its raw Git object:*') { throw } }
+    if (Get-ChildItem -LiteralPath $firstDirectory -Filter "sync-shark-source-$Commit.*") { throw 'Incomplete source build occupied a final name.' }
 }
-finally {
-    if ($hadAutocrlf) { & git -C $repository config --local core.autocrlf $originalAutocrlf | Out-Null }
-    else { & git -C $repository config --local --unset core.autocrlf 2>$null | Out-Null }
-    if (Test-Path -LiteralPath $probe -PathType Leaf) { Remove-Item -LiteralPath $probe -Force }
-}
+$first = (& $builder -Repository $fixture -Commit $Commit -OutputDirectory $firstDirectory) | ConvertFrom-Json
+& git -C $fixture config --local core.autocrlf false
+if ($LASTEXITCODE) { throw 'Could not set the second local line-ending test condition.' }
+$second = (& $builder -Repository $fixture -Commit $Commit -OutputDirectory $secondDirectory) | ConvertFrom-Json
 if ($first.archive_sha256 -cne $second.archive_sha256 -or $first.manifest_sha256 -cne $second.manifest_sha256) {
     throw 'Source archive output changed with checkout dirt or core.autocrlf.'
 }
+# Recreate the interruption between the two no-overwrite moves; keep the published TAR read-only during retry.
+[IO.File]::Move($first.manifest, (Join-Path $evidenceDirectory 'before-interruption.members.json'))
+$published = [IO.File]::OpenRead($first.archive)
+try { $retry = (& $builder -Repository $fixture -Commit $Commit -OutputDirectory $firstDirectory) | ConvertFrom-Json }
+finally { $published.Dispose() }
+if ($retry.archive_sha256 -cne $first.archive_sha256 -or $retry.manifest_sha256 -cne $first.manifest_sha256) { throw 'Retry did not complete the original source allocation.' }
 $verified = (& $verifier -Repository $repository -Archive $first.archive -Manifest $first.manifest) | ConvertFrom-Json
 if (-not $verified.ok -or $verified.commit -cne $Commit) { throw 'Untouched source archive was not independently verified.' }
+# A rerun into the same output must refuse and leave the verified set byte-identical.
+$refused = $false
+try { $null = & $builder -Repository $repository -Commit $Commit -OutputDirectory $firstDirectory } catch { $refused = $true }
+if (-not $refused -or (Get-FileHash $first.archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $first.archive_sha256 -or
+    (Get-FileHash $first.manifest -Algorithm SHA256).Hash.ToLowerInvariant() -cne $first.manifest_sha256) { throw 'A rerun replaced a verified source archive.' }
 
 function Read-TarMembers([string]$Path) {
     $members = [Collections.Generic.List[object]]::new()
@@ -105,6 +124,36 @@ $members = @(Read-TarMembers $first.archive)
 $fileIndices = @(for ($index = 0; $index -lt $members.Count; $index++) { if ($members[$index].Type -ceq 'file') { $index } })
 if ($fileIndices.Count -eq 0) { throw 'The source archive has no regular source members.' }
 $cases = [Collections.Generic.List[object]]::new()
+
+# Even a complete listing is not authoritative if Git reports failure.
+$cases.Add((& {
+    $nativeGit = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+    function git {
+        & $nativeGit @args
+        if ($args -contains 'ls-tree') { Set-Variable -Scope 1 -Name LASTEXITCODE -Value 1 }
+    }
+    $case = Assert-VerifierRejects 'failed-tree-listing' $first.archive $first.manifest
+    if ($case.error -cne 'Git tree enumeration failed.') { throw "Unexpected tree-listing diagnosis: $($case.error)" }
+    $case
+}))
+
+# A Git symlink must be refused, not stored as a regular file containing its target.
+$linkRepo = Join-Path $evidenceDirectory 'symlink-repository'
+$null = git init --quiet $linkRepo
+if ($LASTEXITCODE) { throw 'Could not initialise the symlink fixture.' }
+$blob = 'target' | git -C $linkRepo hash-object -w --stdin
+if ($LASTEXITCODE) { throw 'Could not create the symlink fixture blob.' }
+git -C $linkRepo update-index --add --cacheinfo "120000,$blob,link"
+if ($LASTEXITCODE) { throw 'Could not index the symlink fixture.' }
+$linkTree = git -C $linkRepo write-tree
+if ($LASTEXITCODE) { throw 'Could not create the symlink fixture tree.' }
+$linkCommit = git -C $linkRepo -c user.name=Fixture -c user.email=fixture commit-tree $linkTree -m fixture
+if ($LASTEXITCODE) { throw 'Could not create the symlink fixture commit.' }
+$refused = $false
+try { $null = & $builder -Repository $linkRepo -Commit $linkCommit -OutputDirectory (Join-Path $evidenceDirectory 'symlink-build') }
+catch { if ($_.Exception.Message -cne 'Unsupported Git mode 120000 for link') { throw }; $refused = $true }
+if (-not $refused) { throw 'Builder accepted a Git symlink as an ordinary file.' }
+$cases.Add([ordered]@{case='git-symlink'; result='rejected'})
 
 $variant = @($members | ForEach-Object { [pscustomobject]@{ Type = $_.Type; Name = $_.Name; Mode = $_.Mode; Bytes = if ($_.Bytes) { [byte[]]$_.Bytes.Clone() } else { $null }; Attributes = $_.Attributes } })
 $variant[$fileIndices[0]].Bytes[0] = $variant[$fileIndices[0]].Bytes[0] -bxor 1
