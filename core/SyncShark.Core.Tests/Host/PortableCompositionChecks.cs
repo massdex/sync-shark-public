@@ -35,12 +35,12 @@ internal static class PortableCompositionChecks
             Check.Require((await api.Call("pair.get", new PairId("missing"))).Status == ApiResult.NotReady,
                 "The in-process typed call was not treated as a call to this host instance");
             var id = Connections.CreateConnectionId("fixture-account");
-            try { host.Provider(id,default); throw new InvalidOperationException("An unconnected account got a provider"); }
+            try { host.Providers.Provider(id,default); throw new InvalidOperationException("An unconnected account got a provider"); }
             catch (DropboxCredentialUnavailableException) { }
             commands.Connections.SetConnected(root, ref root, id, true); credentials.Save(id, "fixture-refresh");
             commands.Verified[id] = ("fixture-account", "root", "home");
-            var (reader, writer, files) = host.Provider(id,default);
-            Check.Require(reader is DropboxProvider && ReferenceEquals(reader, writer) && ReferenceEquals(reader, files) && ReferenceEquals(host.Provider(id,default).Reader, reader),
+            var (reader, writer, files) = host.Providers.Provider(id,default);
+            Check.Require(reader is DropboxProvider && ReferenceEquals(reader, writer) && ReferenceEquals(reader, files) && ReferenceEquals(host.Providers.Provider(id,default).Reader, reader),
                 "The shared factory did not give one Dropbox provider per connection");
             host.Attach(null, null, Path.Combine(temp.FullName, "store.db"), Path.Combine(temp.FullName, "logs"), () => { });
             await host.StopAsync(default);
@@ -83,15 +83,15 @@ internal static class PortableCompositionChecks
             commands.Connections.SetConnected(root,ref root,b,true); credentials.Save(b,"second");
             var building = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var host = new SyncShark.Host.Host(id => { if (id == a) building.SetResult(); return commands.ProviderFor(id,cancel.Token); },new PortableNames(),(_,_)=>throw new NotSupportedException());
-            commands.Verified[b] = ("second","root","home"); host.Provider(b,cancel.Token);
+            commands.Verified[b] = ("second","root","home"); host.Providers.Provider(b,cancel.Token);
             commands.Verified[a] = ("first","root","home"); var reader = commands.ProviderFor(a,cancel.Token).Reader; commands.Verified.TryRemove(a,out _);
             await commands.Accounts(cancel.Token,a);
             var heldData = reader.ReadOneAsync("/Folder",cancel.Token);
-            var heldList = commands.Accounts(cancel.Token,a); var heldBrowse = Task.Run(() => host.Provider(a,cancel.Token));
+            var heldList = commands.Accounts(cancel.Token,a); var heldBrowse = Task.Run(() => host.Providers.Provider(a,cancel.Token));
             try {
                 await building.Task;
                 var list = commands.Accounts(cancel.Token,b);
-                var browse = Task.Run(() => host.Provider(b,cancel.Token).Reader.ReadOneAsync("/Folder",cancel.Token));
+                var browse = Task.Run(() => host.Providers.Provider(b,cancel.Token).Reader.ReadOneAsync("/Folder",cancel.Token));
                 await Task.WhenAll(list,browse).WaitAsync(TimeSpan.FromSeconds(5));
                 Check.Require(((AccountInfo[])list.Result.Value!).Single().UsedBytes == 1 && browse.Result.Facts?.Id == "id:selected" &&
                     !heldData.IsCompleted && !heldList.IsCompleted && !heldBrowse.IsCompleted && calls == 9, "one account's pause changed another account's work");

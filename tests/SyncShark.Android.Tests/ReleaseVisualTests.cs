@@ -163,13 +163,23 @@ internal static class ReleaseVisualTests
                 }
             } finally { last?.Dispose(); }
         });
+        // Draw only the background, so text and icons cannot obscure the fill at its centre.
+        private static int BackgroundPixel(View view)
+        {
+            using var pixel = Bitmap.CreateBitmap(1, 1, Bitmap.Config.Argb8888!)!;
+            using var canvas = new Canvas(pixel);
+            canvas.Translate(-(view.Width / 2), -(view.Height / 2));
+            view.Background!.Draw(canvas);
+            return pixel.GetPixel(0, 0);
+        }
         // Opens a menu, sheet or dialog from its trigger, captures it on top, then closes it back to the window beneath.
-        private async Task CaptureOpened(string name, Func<View?> trigger)
+        private async Task CaptureOpened(string name, Func<View?> trigger, Action? inspect = null)
         {
             await Ready(() => trigger() != null, name);
             View? under = null; runner.RunOnMainSync(() => under = Top);
             await Tap(trigger, name);
             await Capture(name, () => Top is {} top && top != under);
+            if (inspect != null) runner.RunOnMainSync(inspect);
             Back();
             await Ready(() => Top == under && under?.HasWindowFocus == true, name + " closed");
         }
@@ -297,6 +307,11 @@ internal static class ReleaseVisualTests
             // The browser title identifies which account owns the displayed children.
             await Tap(() => Named(main.GetString(Resource.String.expand_dropbox)), "open selected account");
             await Capture("account-selected", () => Text(Account) != null && Text(Folder) != null && Id(Resource.Id.folder_new)?.Enabled == true);
+            runner.RunOnMainSync(() => {
+                var primary = Google.Android.Material.Color.MaterialColors.GetColor(page, Resource.Attribute.colorPrimary, nameof(SavedFolder));
+                Check.Require(BackgroundPixel(Id(Resource.Id.folder_save)!) == primary, "Folder Save must be filled");
+                Check.Require(Color.GetAlphaComponent(BackgroundPixel(Id(Resource.Id.folder_cancel)!)) == 0, "Folder Cancel must be unfilled");
+            });
             await Tap(() => Id(Resource.Id.folder_cancel), "return to editor");
             await Tap(() => Text(ClientText.Get(ClientKey.Exclusions)), "saved rules");
             View? Rule() => Views.OfType<Button>().SingleOrDefault(b => b.Text?.Contains(Folder, StringComparison.Ordinal) == true);
@@ -321,11 +336,16 @@ internal static class ReleaseVisualTests
             runner.RunOnMainSync(() => Check.Require(Role(Resource.Attribute.colorSurface) == Color.Black.ToArgb() &&
                 (Role(Resource.Attribute.colorSurfaceContainerHigh) == Color.Black.ToArgb()) == (palette == Appearance.Palette.HighContrast), name));
             await CaptureOpened(name + "-pair-selector", () => Id(Resource.Id.home_pair_picker));
+            runner.RunOnMainSync(() => Check.Require(BackgroundPixel(main.Navigation) ==
+                Role(Resource.Attribute.colorSurfaceContainer), name + " navigation fill"));
             await Tap(() => Id(Resource.Id.tab_settings), "Settings tab");
             await CaptureWhole(name + "-theme", () => Id(Resource.Id.account_menu) != null ? Text(main.Appearance.Label(palette)) : null);
-            await CaptureOpened(name + "-confirmation", () => Text(main.GetString(Resource.String.empty_bin)));
+            await CaptureOpened(name + "-confirmation", () => Text(main.GetString(Resource.String.empty_bin)),
+                () => Check.Require(BackgroundPixel(Top!) == Role(Resource.Attribute.colorSurfaceContainerHigh), name + " confirmation fill"));
             await Tap(() => Named(main.GetString(Resource.String.notices)), "Notices bell");
             await Capture(name + "-notices", () => Id(Resource.Id.notice_filter)?.Enabled == true && Text("blocked") != null);
+            runner.RunOnMainSync(() => Check.Require(BackgroundPixel(Id(Resource.Id.design_bottom_sheet)!) ==
+                Role(Resource.Attribute.colorSurfaceContainerHigh), name + " notices fill"));
             Back();
             await Ready(() => main.HasWindowFocus, "notices closed");
         }

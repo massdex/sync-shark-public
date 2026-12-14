@@ -32,7 +32,7 @@ public sealed class Render
     internal static string Reason(PairDef pair,string error,string? path = null,string? argument = null) {
         var known = Enum.TryParse<TextKey>(error, out var key) && key.ToString() == error && Enum.IsDefined(key);
         var reason = known ? Text.Get(key, (TextArg.Path, path ?? pair.Name), (TextArg.Account, pair.ConnectionId),
-            (TextArg.Message, argument ?? "")) : error;
+            (TextArg.Pair, pair.Id), (TextArg.Message, argument ?? "")) : error;
         if (known && key == TextKey.FailLocalInUse && !string.IsNullOrWhiteSpace(argument))
             reason = Text.Get(TextKey.FileHolderKnown, (TextArg.Message, reason), (TextArg.Holder, argument!));
         if (known && key == TextKey.FailNameForbidden && !string.IsNullOrWhiteSpace(argument))

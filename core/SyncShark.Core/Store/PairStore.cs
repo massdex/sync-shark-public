@@ -108,6 +108,8 @@ internal sealed class PairStore(Db db) : IPairStore
     public Task SetPausedAsync(IEnumerable<string> pairIds, bool paused, CancellationToken ct, DateTimeOffset? resumeAt = null) => db.Write(c => pairIds.Sum(id => {
         var pair = One(c, id);
         Save(c, pair with { Rules = pair.Rules with { Paused = paused, ResumeAt = resumeAt } });
+        if (!paused && pair.Rules is { Paused: true, ResumeAt: null } && pair.LastError == nameof(TextKey.PairNotSyncing))
+            c.Exec(SqlKey.SetError, ("p", id), ("v", null));
         return 1;
     }), ct);
     public Task SetNameAsync(string pairId, string name, CancellationToken ct) => Update(pairId, pair => pair with { Name = name }, ct);
@@ -238,46 +240,21 @@ internal sealed class PairStore(Db db) : IPairStore
         var v = c.Scalar(SqlKey.Retry, ("p", pairId), ("k", PathNames.Key(path)), ("notice", notice), ("wasIgnored", false));
         return (v != null, v is 1L);
     }, ct);
-    private static ItemRow? VisibleNotice(StoreConnection c, string pairId, string path) =>
-        c.Rows(SqlKey.VisibleNoticeRow, StoreConnection.Row, ("p", pairId), ("k", PathNames.Key(path))).SingleOrDefault();
     public ItemRow? VisibleNotice(string pairId, string path)
     {
         using var c = db.Connect();
-        return VisibleNotice(c, pairId, path);
+        return c.VisibleNotice(pairId, path);
     }
     public T Lookup<T>(string pairId, Func<Func<string, ItemRow?>, Func<string, ItemRow?>, Action<IEnumerable<string>>, T> read)
     {
         using var c = db.Connect();
-        var (find, visible, load) = Lookup(c, pairId);
+        var (find, visible, load) = c.Lookup(pairId);
         return read(find, visible, load);
-    }
-    private static (Func<string, ItemRow?> Find, Func<string, ItemRow?> Visible, Action<IEnumerable<string>> Load) Lookup(StoreConnection c, string pairId)
-    {
-        Dictionary<string, (ItemRow? Row, bool Visible)>? rows = null;
-        void Load(IEnumerable<string> keys)
-        {
-            // The snapshot is one read transaction: every key the preview reads from here on, loaded now or later, sees the same commit.
-            c.Transaction ??= c.Connection.BeginTransaction(deferred: true);
-            rows ??= new(StringComparer.Ordinal);
-            var asked = keys.Where(k => !rows.ContainsKey(k)).Distinct(StringComparer.Ordinal).ToArray();
-            if (asked.Length == 0) return;
-            foreach (var key in asked) rows[key] = (null, false);
-            foreach (var (row, visible) in c.Rows(SqlKey.ReadRows, r => (StoreConnection.Row(r), r.GetBoolean(r.GetOrdinal("visible"))), ("p", pairId), ("keys", JsonSerializer.Serialize(asked))))
-                rows[row.Key] = (row, visible);
-        }
-        (ItemRow? Row, bool Visible) Snapshot(string key)
-        {
-            if (rows!.TryGetValue(key, out var hit)) return hit;
-            Load([key]);
-            return rows[key];
-        }
-        return (key => rows == null ? c.Find(pairId, key) : Snapshot(key).Row,
-            path => rows == null ? VisibleNotice(c, pairId, path) : Snapshot(PathNames.Key(path)) is (var row, true) ? row : null, Load);
     }
     // Read the current rules and observation in the same transaction as the held-handle effect.
     public Task<bool> WithVisibleNoticeAsync(string pairId, string path, Action<PairDef, ItemRow> action, CancellationToken ct) => db.Write(c =>
     {
-        if (VisibleNotice(c, pairId, path) is not {} row) return false;
+        if (c.VisibleNotice(pairId, path) is not {} row) return false;
         action(One(c, pairId), row);
         return true;
     }, ct);
@@ -285,7 +262,7 @@ internal sealed class PairStore(Db db) : IPairStore
     public Task<T> SaveRulesAsync<T>(string pairId, IEnumerable<string>? noticeKeys, Func<PairDef, Func<string, ItemRow?>, Func<string, ItemRow?>, (PairRules Rules, IReadOnlyList<RangeEffect> Effects, T Result)> plan, CancellationToken ct) => db.Write(c =>
     {
         var pair = One(c, pairId);
-        var (find, visible, load) = Lookup(c, pairId);
+        var (find, visible, load) = c.Lookup(pairId);
         if (noticeKeys != null) load(noticeKeys);
         var (rules, effects, result) = plan(pair, find, visible);
         Save(c, pair with { Rules = rules });

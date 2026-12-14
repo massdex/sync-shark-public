@@ -38,6 +38,33 @@ internal static class RemovalChecks
         public override bool HasEntries(PairDef pair, string path, LocalFacts? unchanged = null) => throw new UnauthorizedAccessException(path);
     }
 
+    private static async Task RecycleUsesStoredDriveType(ILocalFiles files, PairDef pair)
+    {
+        var drive = new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!);
+        Check.Require(drive.DriveType == DriveType.Fixed && drive.DriveFormat == "NTFS", "Recycle check needs a fixed NTFS volume");
+        var path = Path.Combine(pair.LocalRoot, "held");
+        var original = "original"u8.ToArray();
+        File.WriteAllBytes(path, original);
+        var expected = files.Read(pair, "held")!;
+        // Only the removable bin needs delete access before cancellation, which this reader denies.
+        using var held = File.OpenRead(path);
+        var cancelled = new CancellationToken(canceled: true);
+        foreach (var type in new DriveType?[] { DriveType.Fixed, null, DriveType.Removable })
+        {
+            try
+            {
+                await files.Recycle(pair with { LocalDriveType = type }, "held", expected, cancelled);
+                throw new InvalidDataException("Recycle ignored cancellation");
+            }
+            catch (OperationCanceledException e) when (e.CancellationToken == cancelled)
+            {
+                Check.Require(type != DriveType.Removable, "Recycle ignored the pairing's removable drive type");
+            }
+            catch (IOException e) when (type == DriveType.Removable && LocalErrors.Cause(e, TextKey.RecycleFailed) == TextKey.FailLocalInUse) { }
+            Check.Require(File.ReadAllBytes(path).SequenceEqual(original), "Recycle changed the held file");
+        }
+    }
+
     public static async Task Run()
     {
         var dir = Directory.CreateTempSubdirectory();
@@ -49,6 +76,7 @@ internal static class RemovalChecks
             var leaf = Path.Combine(impostor.FullName, "leaf"); File.WriteAllText(leaf, "original");
             var expected = SyncShark.Core.LocalFeed.LocalStat.Read(leaf)!;
             ILocalFiles files = new LocalWrites();
+            await RecycleUsesStoredDriveType(files, pair);
             foreach (var type in new[] { DriveType.Fixed, DriveType.Removable }) {
                 var classified = pair with { LocalDriveType = type };
                 using (var target = new LocalWrites.Target(classified, "leaf"))

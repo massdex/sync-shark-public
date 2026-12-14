@@ -104,9 +104,17 @@ internal static class CommandsChecks
         await AddRefusals();
     }
 
+    private sealed class LaunchFailures(ILocalFiles files, Dictionary<string, Exception> stages) : TestDoubles.PortableNames(files)
+    {
+        public override LocalFacts? Read(PairDef pair, string path) =>
+            stages.TryGetValue(path, out var failure) ? throw failure : base.Read(pair, path);
+    }
+
     private static async Task Reconnect()
     {
-        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var stages = new Dictionary<string, Exception>();
+        await using var f = new HostContractChecks.Fixture(wrapLocal: files => new LaunchFailures(files, stages), databaseName: "reconnect.db");
+        await f.Start();
         using var http = new HttpClient(new DropboxProviderChecks.ReplyWire((_, _) =>
             DropboxProviderChecks.Json("""{"account_id":"fixture","root_info":{"root_namespace_id":"root","home_namespace_id":"home"}}""")));
         f.Commands = new(f.Folder.FullName, DropboxProviderChecks.BoundApi(http, TimeProvider.System),
@@ -114,22 +122,84 @@ internal static class CommandsChecks
         var id = (await f.Call(0, "accounts", "connect")).Trim();
         var enabled = await f.AddPaused("Enabled", id); var off = await f.AddPaused("Off", id);
         await f.Call(0, "resume", "--pair", enabled.Id);
-        await Watching();
+        await Watching(enabled);
         await f.Call(0, "accounts", "disconnect", "--account", id);
         Check.Require(f.Host.Progress(enabled.Id) == null, "Disconnect left the pair running");
         f.Cloud.User.Create(enabled.RemoteRoot + "/item", [1]);
         await f.Call(0, "accounts", "connect");
-        await Watching();
+        await Watching(enabled);
         Check.Require(File.ReadAllBytes(Path.Combine(enabled.LocalRoot, "item")) is [1] && f.Host.Progress(enabled.Id)?.LastRepairEnd == null,
             "Reconnect did not sync the offline change from the saved cursors without Repair");
         Check.Require(f.Host.Progress(off.Id) == null && f.Host.Store!.Pairs.Find(off.Id)!.Rules.Paused, "Reconnect enabled an Off pair");
 
-        async Task Watching()
+        await f.AddPaused("First", id);
+        await f.AddPaused("Second", id);
+        var pairs = (await f.Host.List(default)).Where(p => p.Id != off.Id).ToArray();
+        foreach (var pair in pairs.Where(p => p.Rules.Paused)) {
+            await f.Call(0, "resume", "--pair", pair.Id);
+            await Watching(pair);
+        }
+        await f.Call(0, "accounts", "disconnect", "--account", id);
+        var later = pairs.Last();
+        f.Cloud.User.Create(later.RemoteRoot + "/later", [2]);
+        var typed = pairs.First();
+        var untyped = pairs[1];
+        Stage(typed, new RemoteReadStoppedException(TextKey.FailRootChanged, "fixture detail"));
+        Stage(untyped, new InvalidOperationException("fixture detail"));
+        var lines = new List<string>();
+        SyncShark.Host.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);
+        var reply = await f.Commands.Connect(f.Host, default);
+        var started = f.Host.Progress(later.Id) != null;
+        var saved = f.Commands.Connections.Read(f.Folder.FullName).Contains(id);
+        Check.Require(saved && reply.IsOk() && reply.Value is AccountId account && account.Id == id && started,
+            $"Reconnect saved={saved}, reply={reply.Status}, later started={started}, first paused={f.Host.Store!.Pairs.Find(typed.Id)!.Rules.Paused}, problem={f.Host.Store.Pairs.Find(typed.Id)!.LastError}");
+        await Watching(later);
+        Check.Require(File.ReadAllBytes(Path.Combine(later.LocalRoot, "later")) is [2] && f.Host.Progress(later.Id)?.LastRepairEnd == null,
+            "A failed launch prevented normal catch-up or triggered Repair");
+        foreach (var failure in stages.Values)
+            Check.Require(lines.Any(line => line.StartsWith(failure.GetType().Name + "; ") && !line.Contains(failure.Message)), "Missing sanitized launch diagnostic");
+        await f.Call(0, "accounts", "connect");
+        await Problem(typed, TextKey.FailRootChanged);
+        await Problem(untyped, TextKey.PairNotSyncing);
+        foreach (var name in stages.Keys) {
+            var stage = pairs.Select(p => Path.Combine(p.LocalRoot, name)).Single(File.Exists);
+            Check.Require(File.ReadAllBytes(stage) is [1], "Failed launch changed the stage");
+            File.Move(stage, Path.Combine(f.Folder.FullName, name));
+        }
+        await f.Restart();
+        await Problem(typed, TextKey.FailRootChanged);
+        await Problem(untyped, TextKey.PairNotSyncing);
+        await f.Call(0, "resume", "--pair", untyped.Id);
+        await Watching(untyped);
+        Check.Require(f.Host.Store!.Pairs.Find(untyped.Id)!.LastError == null && f.Host.Progress(untyped.Id)?.LastRepairEnd == null,
+            "Switching On retained the launch problem or triggered Repair");
+        await f.Call(0, "resume", "--pair", typed.Id);
+        Check.Require(f.Host.Store.Pairs.Find(typed.Id)!.LastError == nameof(TextKey.FailRootChanged), "On cleared a typed root problem");
+
+        void Stage(PairDef pair, Exception failure)
+        {
+            var path = StageNames.For(pair);
+            File.WriteAllBytes(path, [1]);
+            stages.Add(Path.GetFileName(path), failure);
+        }
+
+        async Task Problem(PairDef pair, TextKey key)
+        {
+            var api = new SyncShark.Host.HostApi(f.Host, f.Commands);
+            var info = ApiExchange.Required<PairInfo>(await api.Call("pair.get", new PairId(pair.Id)));
+            var notices = ApiExchange.Required<Page<ItemInfo>>(await api.Call("item.list", new ItemList(pair.Id, ItemList.Notices)));
+            var text = Text.Get(key, (TextArg.Pair, pair.Id));
+            Check.Require(!info.Running && info.Definition.Rules is { Paused: true, ResumeAt: null } && info.Definition.LastError == key.ToString() &&
+                info.Notices == 1 && info.ProblemText == text && notices.Items is [{ Path: null, Actions: [] } notice] && notice.Text == text,
+                $"Failed launch did not leave the pair Off with one {key} notice");
+        }
+
+        async Task Watching(PairDef pair)
         {
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             while (true) {
                 var generation = f.Host.Generation;
-                var status = f.Host.Progress(enabled.Id) ?? throw new InvalidDataException("Enabled pair has no runner");
+                var status = f.Host.Progress(pair.Id) ?? throw new InvalidDataException("Enabled pair has no runner");
                 if (status is { Phase: PairPhase.Idle, ObservationAttached: true }) return;
                 await f.Host.Watch(new(generation), stop.Token);
             }

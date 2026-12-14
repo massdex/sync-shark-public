@@ -24,7 +24,7 @@ public static class BatterySetup
     {
         if (File.Exists(Marker(activity))) return;
         if (!NeedsPermission(activity)) { ShowGuidance(activity, () => Answer(activity)); return; }
-        new AlertDialog.Builder(activity).SetTitle(Resource.String.background_sync).SetMessage(Resource.String.notification_reason)
+        Screens.DetailSheet.Confirmation(activity).SetTitle(Resource.String.background_sync).SetMessage(Resource.String.notification_reason)
             .SetPositiveButton(Resource.String.continue_setup, (_, _) => Request(activity))
             .SetNegativeButton(Resource.String.not_now, (_, _) => { if (Answer(activity)) ShowGuidance(activity); }).Show();
     }
@@ -35,7 +35,7 @@ public static class BatterySetup
     {
         try { File.WriteAllText(Marker(activity), value); return true; }
         catch (Exception e) when (SyncShark.Core.Contracts.LocalErrors.IsManagedIoFailure(e)) {
-            new AlertDialog.Builder(activity).SetMessage(Resource.String.storage_operation_failed)
+            Screens.DetailSheet.Confirmation(activity).SetMessage(Resource.String.storage_operation_failed)
                 .SetPositiveButton(Resource.String.close, (_, _) => { }).Show();
             return false;
         }
@@ -68,7 +68,7 @@ public static class BatterySetup
     {
         string guidance = activity.GetString(Resource.String.battery_guidance);
         if (ManualLaunch) guidance = string.Format(activity.GetString(Resource.String.guidance_paragraphs), guidance, activity.GetString(Resource.String.manual_launch_steps));
-        new AlertDialog.Builder(activity).SetTitle(Resource.String.background_sync).SetMessage(guidance)
+        Screens.DetailSheet.Confirmation(activity).SetTitle(Resource.String.background_sync).SetMessage(guidance)
             .SetPositiveButton(Resource.String.open_app_settings, (_, _) => { if (answered?.Invoke() == false) return; activity.StartActivity(new Intent(Settings.ActionApplicationDetailsSettings,
                 global::Android.Net.Uri.FromParts("package", activity.PackageName, null))); })
             .SetNegativeButton(Resource.String.close, (_, _) => answered?.Invoke()).Show();

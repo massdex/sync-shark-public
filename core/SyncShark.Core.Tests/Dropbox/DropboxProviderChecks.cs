@@ -67,7 +67,7 @@ internal static class DropboxProviderChecks
         Check.Require(((IRemoteWriter)p).UploadBatchMaximum == Routes.MaxEntries(DropboxProtocol.UploadSessionFinishBatch), "upload batch limit");
         Check.Require(await p.RootIdAsync("/", default) == ("ns:n", "n") && await p.RootIdAsync("/A", default) == ("id:a", "n"), "root identity");
         var host = new SyncShark.Host.Host(_ => (p, p, p));
-        var pair = host.ObserverProvider("account"); var other = host.ObserverProvider("account");
+        var pair = host.Providers.ObserverProvider("account"); var other = host.Providers.ObserverProvider("account");
         Check.Require(await pair(default).Reader.WaitForChangeAsync("c", default), "longpoll changes were delayed");
         using var cancel = new CancellationTokenSource(); var waiting = pair(default).Reader.WaitForChangeAsync("advanced", cancel.Token);
         var independent = other(default).Reader.WaitForChangeAsync("other", cancel.Token);

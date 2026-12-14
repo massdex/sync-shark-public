@@ -7,7 +7,7 @@ public sealed partial class HostApi
 {
     private (IRemoteReader Reader, IRemoteWriter Writer, IAccountFiles? Files) ConnectedProvider(string id,CancellationToken ct) {
         if(!commands.Connections.Read(commands.ProductRoot).Contains(id,StringComparer.Ordinal)) throw new KeyNotFoundException();
-        return host.Provider(id,ct);
+        return host.Providers.Provider(id,ct);
     }
     private IRemoteBrowser Browser(string id,CancellationToken ct) => (IRemoteBrowser)ConnectedProvider(id,ct).Reader;
     private ApiResult CreateLocal(CreateLocalFolder p) => host.LocalFiles is ISelectedFolders folders

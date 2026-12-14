@@ -29,7 +29,7 @@ public sealed partial class HostApi
         // The store groups item and derived notices; a pair-level error has no item key.
         if (await host.Store!.Pairs.NoticeCountsAsync(pair.Id,false,ct) is not {} counts) return null;
         var notices = counts.Values.Sum() + (pair.LastError == null ? 0 : 1);
-        var history = await host.History(pair.Id,ct);
+        var history = await host.RunReader.History(pair.Id,ct);
         return Fit(new(pair,phase != null,phase,notices,history.Success,log?.Snapshot.Full,history.Latest,history.Complete,
             pair.LastError is {} error ? Render.Reason(pair,error) : null,log?.Id,activity,host.HoldReason,attached));
     }

@@ -79,8 +79,21 @@ public sealed class Commands
             try { Connections.SetConnected(ProductRoot,ref root,id,true,name); }
             catch (Exception e) when (e is not OutOfMemoryException) { return new ApiResult(ApiResult.Partial,accountId,RunLog.FailureTag(e)); }
             Verified[id] = (account,ns,home); host.Changed();
-            foreach (var pair in await host.List(CancellationToken.None))
-                if (pair.ConnectionId == id && !pair.Rules.Paused) await host.Launch(pair,CancellationToken.None);
+            foreach (var pair in await host.List(CancellationToken.None)) {
+                if (pair.ConnectionId != id || pair.Rules.Paused) continue;
+                try {
+                    await host.Launch(pair, CancellationToken.None);
+                } catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) {
+                    var cause = e switch {
+                        ItemFailedException item => item.Cause,
+                        RemoteReadStoppedException remote => remote.Cause,
+                        _ => TextKey.PairNotSyncing
+                    };
+                    await host.Store!.Pairs.SetPairErrorAsync(pair.Id, cause.ToString(), CancellationToken.None);
+                    await host.Pause(pair, true, CancellationToken.None);
+                    new Host.DiagnosticLog().Line(RunLog.FailureTag(e));
+                }
+            }
             return new(ApiResult.Ok,accountId);
         } finally { host.Gate.Release(); }
     });

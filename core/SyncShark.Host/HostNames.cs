@@ -7,12 +7,12 @@ internal sealed class HostNames(Host host)
 {
     // The Desktop kept the app fix-names choice in this file, under the local app data folder, before the host saved it.
     internal const string DesktopFolder = "SyncSharkDesktop", DesktopFixNamesFile = "fix-windows-names.txt";
-    internal string? desktopFixNames;
+    internal string? DesktopFixNames;
     // The Desktop's old fix-names file, when present, holds the latest choice the Desktop made: it is taken once at start, as a save of its
     // value, then it goes. A file that cannot be read or removed is tried again at the next start.
     internal async Task ImportDesktopFixNames(CancellationToken ct)
     {
-        if (desktopFixNames is not {} file) return;
+        if (DesktopFixNames is not {} file) return;
         try {
             if (bool.TryParse(await host.LocalFiles.ReadDesktopFixNamesAsync(file, ct), out var on) && await SetAppSettings(new(on), ct))
                 host.LocalFiles.DeleteDesktopFixNames(file);

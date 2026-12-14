@@ -16,13 +16,13 @@ public sealed partial class Host
     internal readonly HostProviders Providers;
     internal readonly HostNames Names;
     internal readonly HostDrives Drives;
-    private readonly RunReader reader;
+    internal readonly RunReader RunReader;
     /// <summary>Uses the platform's local files and one change observer per volume root.</summary>
     public Host(Func<string, (IRemoteReader, IRemoteWriter, IAccountFiles?)> providerFor, ILocalFiles local,
         Func<string, IObservedStore, ILocalObserver> observe, EngineSettings? settings = null)
     {
         this.local = local; this.observe = observe; Settings = settings ?? SettingsParser.Load();
-        Providers = new(providerFor); Names = new(this); Drives = new(this); reader = new(this, files);
+        Providers = new(providerFor); Names = new(this); Drives = new(this); RunReader = new(this, files);
     }
 #if WINDOWS
     /// <summary>The Windows host: held-handle local files and one change-journal reader per volume.</summary>
@@ -61,12 +61,9 @@ public sealed partial class Host
     internal IDrivePreferences? DrivePreferences => Store;
     internal bool FixWindowsNames => Store?.FixWindowsNames == true;
     internal PairLoop? Loop(string id) => members.GetValueOrDefault(id)?.Loop;
-    internal Task<IReadOnlyList<RenameOutcome>?> Rename(PairDef pair, IReadOnlyList<Rename> renames, CancellationToken ct) => Names.Rename(pair,renames,ct);
-    internal Task<FolderStates> SaveFolders(PairDef pair, IReadOnlyList<FolderStateChange> changes, bool preview, CancellationToken ct, IReadOnlyDictionary<string,string[]>? siblings=null) =>
-        new FolderStatesSave(this).SaveFolders(pair,changes,preview,ct,siblings);
     /// <summary>Attaches the store; <paramref name="desktopFixNames"/> is the Desktop's old app fix-names file, taken once as the store opens.</summary>
     public void Attach(Db? store, string? refusal, string databasePath, string logDirectory, Action stopIntake, string? desktopFixNames = null)
-        => (Store, Refusal, database, logs, StopIntake, Names.desktopFixNames) = (store, refusal, databasePath, logDirectory, stopIntake, desktopFixNames);
+        => (Store, Refusal, database, logs, StopIntake, Names.DesktopFixNames) = (store, refusal, databasePath, logDirectory, stopIntake, desktopFixNames);
 
     /// <summary>Opens the existing database in the app data folder, or records why it cannot be opened, then attaches it with that folder's logs.
     /// A settings file with no database yet opens the store too, so its app settings apply and a file that cannot be used refuses the start.</summary>
@@ -80,7 +77,6 @@ public sealed partial class Host
     }
 
     internal Task<IReadOnlyList<PairDef>> List(CancellationToken ct) => Store?.Pairs.ListAsync(ct) ?? Task.FromResult<IReadOnlyList<PairDef>>([]);
-    internal (IRemoteReader Reader, IRemoteWriter Writer, IAccountFiles? Files) Provider(string account, CancellationToken ct) => Providers.Provider(account,ct);
     public async Task StartAsync(CancellationToken ct)
     {
         await Gate.WaitAsync(ct);
@@ -123,10 +119,9 @@ public sealed partial class Host
 
     internal Func<string,Dictionary<string,string>,bool> EligibleRoot { private get; init; } = SyncRoot.Eligible;
 
-    internal Func<CancellationToken,(IRemoteReader Reader, IRemoteWriter Writer)> ObserverProvider(string account) => Providers.ObserverProvider(account);
-    private PairLoop Entry(PairDef pair, ILog log) => HostPairFactory.Entry(this, pair, log, feeds, observe, Bind,
+    private PairLoop Entry(PairDef pair, ILog log) => HostPairFactory.Entry(this, pair, log, feeds, observe, GetOrCreateBinding,
         () => EligibleRoot(pair.Id, SyncRoot.Paths(topology)), () => Publish(true,false));
-    private SyncRoot Bind(PairDef pair)
+    private SyncRoot GetOrCreateBinding(PairDef pair)
     {
         if (!roots.TryGetValue(pair.Id, out var binding)) roots.Add(pair.Id, binding = new(pair, new DiagnosticLog()));
         return binding;
@@ -178,7 +173,7 @@ public sealed partial class Host
         await Change(before, pair, true, true, () => Store!.Pairs.RemoveAsync(id, ct), ct, now: choice == OptionKeys.NowValue, requireChoice: choice == null);
         await Sweep(pair, CancellationToken.None);
         CancelResume(id);
-        reader.Evict(id);
+        RunReader.Evict(id);
         return new(choice is null ? "removed" : "forgotten");
     }
     internal static bool BoundIfAvailable(PairDef pair)
@@ -202,7 +197,7 @@ public sealed partial class Host
         try { return local.LocalPath(path); }
         catch (ArgumentException) { return null; }
     }
-    internal IRemoteReader RootReader(PairDef pair,CancellationToken ct) => Provider(pair.ConnectionId,ct).Reader;
+    internal IRemoteReader RootReader(PairDef pair,CancellationToken ct) => Providers.Provider(pair.ConnectionId,ct).Reader;
     internal Task<(RootIds Roots, DriveType? Type)> ReadRoots(PairDef pair,CancellationToken ct) => ReadRootsAsync(local,pair.LocalRoot,pair.RemoteRoot,RootReader(pair,ct),ct);
     internal async Task Root(PairDef pair, FirstSyncRange? first, (RootIds Roots, DriveType? Type) sample, CancellationToken ct)
     {

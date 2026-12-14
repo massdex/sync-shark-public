@@ -120,5 +120,7 @@ public enum ClientKey
     CopyPath,
     PreservedLocalFile,
     /// <summary>Search caption scoped to already listed PC folders.</summary>
-    SearchListedFolders
+    SearchListedFolders,
+    /// <summary>Settings guidance following the shared setup launch confirmation.</summary>
+    UpdateLaunchedFormat
 }

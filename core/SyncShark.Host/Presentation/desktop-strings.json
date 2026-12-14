@@ -4,6 +4,7 @@
   "UpdateNow": "Update now",
   "UpdateChecking": "Checking for updates…",
   "UpdateDownloading": "Downloading and verifying setup…",
+  "UpdateLaunchedFormat": "{0} Reopen Settings after setup to check the installed version.",
   "UpdateFailed": "Update did not start. Choose Update now to retry.",
   "DriveNoAccount": "No connected account.",
   "DriveMounted": "Mounted",

@@ -62,7 +62,7 @@ public sealed partial class HostApi
         await host.Gate.WaitAsync(ct);
         try {
             if (host.StartupState != HostInfo.Ready) return new(ApiResult.NotReady,Reason:host.Refusal);
-            waiting = host.Rename(pair,renames,ct);
+            waiting = host.Names.Rename(pair,renames,ct);
         }
         finally { host.Gate.Release(); }
         return await waiting is {} done ? new(ApiResult.Ok,NoticeActionResult.Of(done.Select(NoticeActionResult.Word))) : new(ApiResult.NotReady);

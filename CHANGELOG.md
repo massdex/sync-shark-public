@@ -10,6 +10,13 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.82
+
+### Changed
+
+- Reconnecting an account now reports that it connected even when one of its pairs fails to start. That pair is switched Off with its problem shown, and the account's other enabled pairs still start.
+- The `update --confirm` setup launch confirmation now says "Setup started."
+
 ## 0.4.81
 
 ### Changed

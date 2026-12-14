@@ -38,7 +38,10 @@ public sealed class SettingsViewModel : ViewModelBase
         UpdateNow = Command(async () => {
             if (offer == null) return;
             BeginUpdate("UpdateDownloading");
-            try { await updates.DownloadAndLaunchAsync(offer); updateText = EngineText.Get(TextKey.UpdateLaunched); }
+            try {
+                await updates.DownloadAndLaunchAsync(offer);
+                updateText = DesktopText.Format(nameof(ClientKey.UpdateLaunchedFormat), EngineText.Get(TextKey.UpdateLaunched));
+            }
             catch (Exception ex) { updateText = DesktopText.Get("UpdateFailed") + ex.Data[TextKey.UpdateCleanup]; throw; }
             finally { EndUpdate(); }
         }, () => !updateBusy && offer != null);

@@ -7,7 +7,7 @@
   "UpdateUnsupported": "Updates are available for x64 and ARM64 Windows only.",
   "UpdateInvalid": "The release metadata or setup could not be verified. No update was started.",
   "UpdateHandoff": "Windows could not start the verified setup.",
-  "UpdateLaunched": "Setup started. Reopen Settings after setup to check the installed version.",
+  "UpdateLaunched": "Setup started.",
   "DriveChildExited": "The account drive stopped (exit {Value}).",
   "WinFspSize": "The drive support download has an unexpected size.",
   "WinFspSignature": "The drive support package could not be verified.",

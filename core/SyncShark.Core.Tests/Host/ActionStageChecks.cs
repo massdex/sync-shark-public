@@ -78,10 +78,10 @@ internal static class ActionStageChecks
         await f.Call(0, "pause"); await f.Call(0, "pause");
         await f.Call(0, "resume"); await f.Call(0, "resume");
         var stages = new List<string>();
-        await foreach (var (_,run) in f.Host.Runs(new(pair.Id), default)) {
+        await foreach (var (_,run) in f.Host.RunReader.Runs(new(pair.Id), default)) {
             long position = 0;
             do {
-                var result = await f.Host.Lines(new(pair.Id, run.Log, position), default);
+                var result = await f.Host.RunReader.Lines(new(pair.Id, run.Log, position), default);
                 Check.Require(result.Status == ApiResult.Ok, "Action history could not be read");
                 var page = (LinePage)result.Value!;
                 stages.AddRange(page.Items.Where(x => x.Event.Kind == RunEventKind.Stage).Select(x => x.Event.What));

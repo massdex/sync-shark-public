@@ -18,7 +18,13 @@ public sealed partial class LocalWrites : ILocalFiles, ISelectedFolders
 
     internal string? DriveImageRoot { private get; init; }
 
+    Task<string?> ILocalFiles.ReadDesktopFixNamesAsync(string file, CancellationToken ct) =>
+        LocalFileReads.ReadDesktopFixNamesAsync(file, ct);
+
     void ILocalFiles.DeleteDesktopFixNames(string file) => File.Delete(file);
+
+    bool ILocalFiles.RootExists(string path) => LocalFileReads.RootExists(path);
+
     /// <summary>The volume serial, folder file id (including its high part for wide ids) and drive type from one root read.</summary>
     public (long Volume, string FileId, DriveType? Type) RootIdentity(string path)
     {

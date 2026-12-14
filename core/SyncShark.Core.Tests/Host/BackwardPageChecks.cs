@@ -20,24 +20,24 @@ internal static class BackwardPageChecks
         var request=new RunLines("pair",id,ShowFiles:true,Older:new());
         var wide=new string('界',SettingsParser.Load().LogReadBufferBytes);
         await File.WriteAllTextAsync(path,Line(12,"first")+"\r\n"+Line(10,wide)+"\n"+"bad"+LogLine.TearMarker+"\n"+Line(11,"last")+"\n",new System.Text.UTF8Encoding(true));
-        async Task<LinePage> Read(RunLines q){var r=await host.Lines(q,default);Check.Require(r.IsOk(),r.Status);return (LinePage)r.Value!;}
+        async Task<LinePage> Read(RunLines q){var r=await host.RunReader.Lines(q,default);Check.Require(r.IsOk(),r.Status);return (LinePage)r.Value!;}
         var clock=await Read(request);
         Check.Require(clock.Older is {Before:null} && clock.Items.Select(r=>r.At.Hour).SequenceEqual(new[]{11,10,12}) && clock.Items[1].Event.Path==wide,"reverse append order, marked tear or UTF-8 crossing a block changed");
-        Check.Require((await host.Lines(request with {Older=new(1)},default)).Status==ApiResult.Invalid,"accepted mid-record cursor");
+        Check.Require((await host.RunReader.Lines(request with {Older=new(1)},default)).Status==ApiResult.Invalid,"accepted mid-record cursor");
         await File.AppendAllTextAsync(path,"unterminated");
-        var torn=await host.Lines(request,default);
+        var torn=await host.RunReader.Lines(request,default);
         Check.Require(torn.Status==ApiResult.Malformed && torn.Value is LinePage {Items.Count:3,Older.Before:null},"torn tail hid complete earlier records");
-        var forward=await host.Lines(request with {Older=null},default);
+        var forward=await host.RunReader.Lines(request with {Older=null},default);
         Check.Require(forward.Status==ApiResult.Malformed && forward.Value is LinePage {Items.Count:3},"forward tear discarded the preceding valid rows");
-        Check.Require((await host.Lines(request with {End=clock.Position+100},default)).Status==ApiResult.Unreadable,"truncated fence reported as EOF");
-        Check.Require((await host.Lines(request with {Log=ResourceNames.NewId()},default)).Status==ApiResult.Missing,"missing log reported as EOF");
+        Check.Require((await host.RunReader.Lines(request with {End=clock.Position+100},default)).Status==ApiResult.Unreadable,"truncated fence reported as EOF");
+        Check.Require((await host.RunReader.Lines(request with {Log=ResourceNames.NewId()},default)).Status==ApiResult.Missing,"missing log reported as EOF");
         using(var denied=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None)) {
-            Check.Require((await host.Lines(request,default)).Status==ApiResult.Unreadable,"denied log reported as EOF");
+            Check.Require((await host.RunReader.Lines(request,default)).Status==ApiResult.Unreadable,"denied log reported as EOF");
         }
         await File.WriteAllTextAsync(path,Line(10,"keep")+"\n"+Line(11,new string('a',PipeFrame.MaximumPayload*LogLine.LongestFieldEscape+1))+"\n");
         var hash=System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(path));
         foreach(var direction in new[]{request,request with {Older=null}}){
-            var reply=await host.Lines(direction,default);Check.Require(reply.Status==ApiResult.Unrepresentable && reply.Value is LinePage {Items:[{Event.Path:"keep"}]},"an oversized record hid the valid row or reported EOF");
+            var reply=await host.RunReader.Lines(direction,default);Check.Require(reply.Status==ApiResult.Unrepresentable && reply.Value is LinePage {Items:[{Event.Path:"keep"}]},"an oversized record hid the valid row or reported EOF");
         }
         var observed=System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(path));Check.Require(hash.SequenceEqual(observed),"browsing changed log bytes");
         var tooWide=new string('x',PipeFrame.MaximumPayload*LogLine.LongestFieldEscape+1);

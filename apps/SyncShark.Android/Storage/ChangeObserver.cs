@@ -116,7 +116,6 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         lock (pairs)
         {
             if (!pairs.TryGetValue(pair.Id, out var m)) return;
-            Drain(m); // A queued rename may still label the destination watch with its old path.
             try { Watch(m, parent); }
             catch (IOException) { } // Watch already requested repair; observation must not abort the move.
         }
@@ -126,8 +125,8 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
     {
         lock (pairs)
         {
-            if (m.Lost) return;
-            // A walk can reach a renamed directory before its queued move has relabelled the watch.
+            // Relabel before registering a reused name. A move can still race the native add.
+            if (!Drain(m)) return;
             try { if (!m.Queue.Watch(folder, out var wd) && Drain(m) && !m.Queue.Maps(wd, folder)) Lose(m); }
             catch (IOException e) { Lose(m, failure: e); throw; }
         }

@@ -27,9 +27,9 @@ internal static class EffectSizeChecks
             var completed=new RunHistory(RunHistory.Repair,LogLine.Automatic,earlier,RunHistory.Completed);
             var runId=ResourceNames.NewId();var runPath=new LogFiles().Resolve(folder.FullName,"pair",runId)!;
             File.WriteAllLines(runPath,[earlier.ToString("O")+LogLine.FieldSeparator+(completed with {Outcome=RunHistory.Running}).Line(),stamp.ToString("O")+LogLine.FieldSeparator+completed.Line()]);
-            var overlapping=await host.Lines(new("pair",runId,Since:stamp.AddDays(-1),Until:stamp.AddHours(-1),RunWindow:true),default);
+            var overlapping=await host.RunReader.Lines(new("pair",runId,Since:stamp.AddDays(-1),Until:stamp.AddHours(-1),RunWindow:true),default);
             Check.Require(overlapping.Value is LinePage {Items:[var only]} && RunHistory.Read(only.Event)==completed,"Closed run spanning the entire period was missed or duplicated");
-            var result = await host.Lines(new("pair",id,ShowFiles:true),default);
+            var result = await host.RunReader.Lines(new("pair",id,ShowFiles:true),default);
             Check.Require(result is { Status: "ok", Value: LinePage { Items: [ { Event.Size:null }, { Event.Size:null },
                 { Event.Size:null }, { Event.Size:0 }, { Event.Size:5_000_000_000 } ], Next:null } }, "retained Effect sizes changed");
             var rows = JsonSerializer.SerializeToElement((LinePage)result.Value!,ApiWire.Json).GetProperty("items");
@@ -40,7 +40,7 @@ internal static class EffectSizeChecks
             }
             long position=0;long? cut=null; int count=0,pages=0;
             while(true) {
-                var reply=await host.Lines(new("pair",id,position,ShowFiles:true,End:cut),default);
+                var reply=await host.RunReader.Lines(new("pair",id,position,ShowFiles:true,End:cut),default);
                 var page=(LinePage)reply.Value!;
                 var bytes=ApiWire.Frame(PipeFrame.Result,reply).Length-1;
                 Check.Require(reply.IsOk() && bytes<=PipeFrame.MaximumPayload && page.Position>position,"page exceeded wire limit or stalled");
@@ -67,7 +67,7 @@ internal static class EffectSizeChecks
         foreach(var scope in new HistoryPath?[]{null,new("Projects",true),new("PROJECTS/file",false),new("missing",true)}) {
             var timer=System.Diagnostics.Stopwatch.StartNew();long bytes=0,position=0;int pages=0,rows=0;
             while(true) {
-                var reply=await host.Lines(new("pair",log,position,ShowFiles:true,Scope:scope),default);
+                var reply=await host.RunReader.Lines(new("pair",log,position,ShowFiles:true,Scope:scope),default);
                 var page=(LinePage)reply.Value!;bytes+=ApiWire.Frame(PipeFrame.Result,reply).Length;pages++;rows+=page.Items.Count;
                 if(page.Next is not {} next) break;position=next;
             }
@@ -98,14 +98,14 @@ internal static class EffectSizeChecks
         Check.Require(ApiWire.Input<RunList>(JsonSerializer.SerializeToElement(request,ApiWire.Json))==request,"list window did not round trip");
         async Task<(int Opens,long Bytes,int Rows)> Read(DateTimeOffset? start) {
             List<RunInfo> logs=[];
-            await foreach(var (_,log) in host.Runs(new(pair,Since:start),default)) logs.Add(log);
+            await foreach(var (_,log) in host.RunReader.Runs(new(pair,Since:start),default)) logs.Add(log);
             using var wire=new MemoryStream();
             await PipeFrame.WriteAsync(wire,ApiWire.Frame(PipeFrame.Result,new ApiResult(ApiResult.Ok,new Page<RunInfo>(logs,null))),default);
             int opens=0,rows=0;
             foreach(var log in logs.Where(l=>l.PreviousUtc==null)) {
                 long after=0;
                 do {
-                    var reply=await host.Lines(new(pair,log.Log,after,true,null,start,start.HasValue?until:null),default);
+                    var reply=await host.RunReader.Lines(new(pair,log.Log,after,true,null,start,start.HasValue?until:null),default);
                     Check.Require(reply.IsOk(),"history read failed");var page=(LinePage)reply.Value!;
                     await PipeFrame.WriteAsync(wire,ApiWire.Frame(PipeFrame.Result,reply),default);opens++;rows+=page.Items.Count;
                     if(start.HasValue) Check.Require(page.PreviousUtc<start && page.Items.All(i=>i.At>=start && i.At<until),"cross-midnight rows or previous day lost");
@@ -124,7 +124,7 @@ internal static class EffectSizeChecks
         File.WriteAllLines(pathClosed,[start.ToString("O")+LogLine.FieldSeparator+run.Line()]);
         File.SetLastWriteTimeUtc(pathClosed,since.UtcDateTime);
         bool eligible=false;
-        await foreach(var (_,row) in host.Runs(new(pair,Since:start),default))
+        await foreach(var (_,row) in host.RunReader.Runs(new(pair,Since:start),default))
             if(row.Log==id) eligible=row.PreviousUtc==null;
         Check.Require(eligible,"A whole-second mtime hid the closed run at its own start");
     }

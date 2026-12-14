@@ -78,7 +78,7 @@ internal static class FolderChildrenChecks
             var missing = await Children(side,"Parent/" + name);
             Check.Require(missing.IsOk() && missing.Value is List<FolderChild> { Count: 0 }, "Missing side must list no children");
         }
-        await f.Host.SaveFolders(pair, [new("Parent/Nested", FolderStateChange.NotSynced), new("Parent/LocalOnly", FolderStateChange.NotSynced),
+        await new FolderStatesSave(f.Host).SaveFolders(pair, [new("Parent/Nested", FolderStateChange.NotSynced), new("Parent/LocalOnly", FolderStateChange.NotSynced),
             new("Parent/RemoteOnly", FolderStateChange.NotSynced)], false, default);
         Check.Require(f.Host.Store!.Pairs.Find(pair.Id, PathNames.Key("Parent/Nested")) == null, "Fixture requires an excluded folder without an item record");
         foreach (var side in new[] { OptionKeys.LocalValue, SetExclusion.Remote }) {
@@ -92,7 +92,7 @@ internal static class FolderChildrenChecks
         Check.Require(single.IsOk() && (await Children("remote","Parent")).Status==ApiResult.Partial,"PC browsing consumed the opposite listing");
         // A paused pair can list a reappeared PC folder before the planner has an item record for it.
         const string reappearedPath = "Parent/RemoteOnly";
-        var saved = await f.Host.SaveFolders(f.Host.Store.Pairs.Find(pair.Id)!, [new(reappearedPath, FolderStateChange.DropboxOnly)], false, default);
+        var saved = await new FolderStatesSave(f.Host).SaveFolders(f.Host.Store.Pairs.Find(pair.Id)!, [new(reappearedPath, FolderStateChange.DropboxOnly)], false, default);
         folder.CreateSubdirectory("RemoteOnly");
         var seen = ((IEnumerable<FolderChild>)(await Children(SetExclusion.Remote, "Parent")).Value!).Single(c => c.Name == "RemoteOnly");
         Check.Require(seen.NotSynced == true && !seen.Appeared && f.Host.Store.Pairs.Find(pair.Id, PathNames.Key(reappearedPath))?.Local == null,

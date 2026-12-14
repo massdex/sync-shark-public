@@ -24,7 +24,7 @@ internal static class StatusChecks
         var restarted = new SyncShark.Host.Host(_ => throw new InvalidOperationException());
         restarted.Attach(f.Host.Store, null, f.PathToStore, logs, () => {});
         using (File.Open(log, FileMode.Open, FileAccess.Read, FileShare.None))
-            Check.Require((await restarted.History(p.Id, default)).Success == null, "Locked history was reported as readable");
+            Check.Require((await restarted.RunReader.History(p.Id, default)).Success == null, "Locked history was reported as readable");
         await restarted.Pause(null,true,default); await restarted.StartAsync(default);
         using var output = new StringWriter();
         Check.Require(await FixtureCommand.Run(["status", "--pair", p.Id], new HostApi(restarted,f.Commands), output, TextWriter.Null, default) == 0, "Restarted status failed");

@@ -197,12 +197,19 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
         catch (Exception e) when (FullVolume(e)) { throw new InsufficientSpaceException(e); }
     }
 
+    bool ILocalFiles.RootExists(string path) => Core.Act.LocalFileReads.RootExists(path);
+
     /// <inheritdoc/>
     public (long Volume, string FileId, DriveType? Type) RootIdentity(string path) {
         var (volume, file) = LocalInventory.RootIdentity(path);
         return (volume, file, null);
     }
+
+    Task<string?> ILocalFiles.ReadDesktopFixNamesAsync(string file, CancellationToken ct) =>
+        Core.Act.LocalFileReads.ReadDesktopFixNamesAsync(file, ct);
+
     void ILocalFiles.DeleteDesktopFixNames(string file) => File.Delete(file);
+
     /// <inheritdoc/>
     public Func<CancellationToken, Task> EmptyBin => Bin.EmptyAsync;
 

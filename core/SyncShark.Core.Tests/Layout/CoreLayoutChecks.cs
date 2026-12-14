@@ -55,17 +55,50 @@ internal static partial class CoreLayoutChecks
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable));
             var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
             faults.AddRange(errors.Select(d => d.ToString()));
-            foreach (var tree in trees.Where(t => Inside(core, t.FilePath) && seen.Add(t.FilePath)))
-            {
-                var parts = Path.GetRelativePath(core, tree.FilePath).Replace('\\', '/').Split('/');
-                var module = parts[0] switch { "SyncShark.Core" => parts[^1] == "Repair.cs" ? "Repair" : parts[1], "SyncShark.Cli" when parts[1] == "Shared" => "Shared", _ => parts[0].Split('.')[^1] };
-                faults.AddRange(Violations(compilation.GetSemanticModel(tree), module, parts[^1]).Select(fault => $"{tree.FilePath}: {fault}"));
-            }
+            foreach (var tree in trees) faults.AddRange(Scan(compilation, tree, core, folder, seen));
+            if (folder == cli) InstallerProbes(compilation, core, cli, faults);
             if (Path.GetFileNameWithoutExtension(project) == "SyncShark.Core") Probes(compilation, faults);
         }
         Check.Require(faults.Count == 0, string.Join(Environment.NewLine, faults));
         return Task.CompletedTask;
     }
+
+    private const string SetupFiles = "../../Installer/SetupFileSystem.cs";
+    private const string SetupMessages = "../../Installer/SetupMessages.cs";
+
+    private static IEnumerable<string> Scan(CSharpCompilation compilation, SyntaxTree tree, string core, string folder, HashSet<string> seen)
+    {
+        var installer = !Inside(core, tree.FilePath);
+        if (installer && !InstallerLink(core, folder, Path.GetRelativePath(folder, tree.FilePath).Replace('\\', '/'))) return [];
+        if (!seen.Add(tree.FilePath)) return [];
+        var parts = Path.GetRelativePath(core, tree.FilePath).Replace('\\', '/').Split('/');
+        var module = installer ? "Installer" : parts[0] switch { "SyncShark.Core" => parts[^1] == "Repair.cs" ? "Repair" : parts[1], "SyncShark.Cli" when parts[1] == "Shared" => "Shared", _ => parts[0].Split('.')[^1] };
+        return Violations(compilation.GetSemanticModel(tree), module, parts[^1], installer).Select(fault => $"{tree.FilePath}: {fault}");
+    }
+
+    private static void InstallerProbes(CSharpCompilation compilation, string core, string cli, List<string> faults)
+    {
+        // Mutate only the linked syntax trees, never the installer files or the file system.
+        foreach (var (link, owner, rule) in new[] { (SetupMessages, "Text", "C3 file write"),
+            (SetupFiles, "OpenResourceWriter", "C3 file write"), (SetupFiles, "Rename", "C3 native arguments") })
+        {
+            var path = Path.GetFullPath(link, cli);
+            var tree = compilation.SyntaxTrees.Single(t => t.FilePath == path);
+            var root = tree.GetRoot();
+            var body = root.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == owner).Body!;
+            var changed = owner == "Rename"
+                ? body.ReplaceNode(body.DescendantNodes().OfType<IdentifierNameSyntax>().Single(n => n.Identifier.ValueText == "FileRenameInfo"), SyntaxFactory.IdentifierName("FileDispositionInfo"))
+                : body.WithStatements(body.Statements.Insert(0, SyntaxFactory.ParseStatement("File.Delete(string.Empty);")));
+            var probe = tree.WithRootAndOptions(root.ReplaceNode(body, changed), tree.Options);
+            var candidate = compilation.ReplaceSyntaxTree(tree, probe);
+            if (candidate.GetSemanticModel(probe).GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error)) faults.Add($"Invalid {owner} fixture");
+            if (!Scan(candidate, probe, core, cli, new(StringComparer.OrdinalIgnoreCase)).Any(f => f.StartsWith($"{path}: {rule}", StringComparison.Ordinal)))
+                faults.Add($"Undetected {rule} in {path}: {owner}");
+        }
+    }
+
+    private static bool InstallerLink(string core, string folder, string pattern) =>
+        folder == Path.Combine(core, "SyncShark.Cli") && pattern is SetupFiles or SetupMessages;
 
     private static IEnumerable<string> LinkedSources(string core, string folder, string pattern, List<string> faults)
     {
@@ -73,8 +106,7 @@ internal static partial class CoreLayoutChecks
         pattern = pattern.Replace(Path.DirectorySeparatorChar, '/');
         var glob = pattern.EndsWith(recursive, StringComparison.Ordinal);
         var path = Path.GetFullPath(glob ? pattern[..^recursive.Length] : pattern, folder);
-        if (folder == Path.Combine(core, "SyncShark.Cli") && pattern is "../../Installer/SetupFileSystem.cs" or "../../Installer/SetupMessages.cs")
-            return [path];
+        if (InstallerLink(core, folder, pattern)) return [path];
         if (!Inside(core, path)) { faults.Add($"C1 linked source {pattern}"); return []; }
         if (glob) return LiteralsChecks.Files(path);
         return Path.GetFileName(path).Contains('*') ? Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path)) : [path];
@@ -92,20 +124,22 @@ internal static partial class CoreLayoutChecks
         _ => ""
     };
 
-    private static IEnumerable<string> Violations(SemanticModel model, string module, string file)
+    private static IEnumerable<string> Violations(SemanticModel model, string module, string file, bool installer = false)
     {
+        var setup = installer && file == Path.GetFileName(SetupFiles);
         var updater = module == "Shared" && Path.GetRelativePath(Arguments.Root, model.SyntaxTree.FilePath).Replace('\\', '/') ==
             "core/SyncShark.Cli/Shared/Update/ReleaseUpdates.cs";
         foreach (var node in model.SyntaxTree.GetRoot().DescendantNodes())
         {
             if (node is MethodDeclarationSyntax decl && model.GetDeclaredSymbol(decl) is IMethodSymbol method && method.GetDllImportData() is {} import &&
-                (module == "Contracts" || (IsCloudImport(method, import) && !(module == "LocalFeed" && file == "CloudFiles.cs" && method.ContainingType.Name == "CloudFiles" && CloudEntry(Entry(method, import)) != "")) || WriteEntry(Entry(method, import)) && (module != "Act" || file != "NativeWrites.cs"))) yield return "C3 native declaration";
-            if (node is InvocationExpressionSyntax call && model.GetOperation(call) is IInvocationOperation invoke && !SafeNative(model, invoke, file)) yield return "C3 native arguments";
+                (module == "Contracts" || (IsCloudImport(method, import) && !(module == "LocalFeed" && file == "CloudFiles.cs" && method.ContainingType.Name == "CloudFiles" && CloudEntry(Entry(method, import)) != "")) || WriteEntry(Entry(method, import)) && (module != "Act" || file != "NativeWrites.cs") &&
+                !(setup && InstallerImport(method, import)))) yield return "C3 native declaration";
+            if (node is InvocationExpressionSyntax call && model.GetOperation(call) is IInvocationOperation invoke && !SafeNative(model, invoke, file, installer)) yield return "C3 native arguments";
             if (node is not (SimpleNameSyntax or BaseObjectCreationExpressionSyntax)) continue;
             var symbol = model.GetSymbolInfo(node).Symbol;
             if (symbol is null) continue;
             var ns = (symbol as INamespaceSymbol ?? symbol.ContainingNamespace)?.ToDisplayString() ?? "";
-            if (ns == "Massdex" || ns.StartsWith("Massdex.", StringComparison.Ordinal)) yield return "C1 old namespace";
+            if (!installer && (ns == "Massdex" || ns.StartsWith("Massdex.", StringComparison.Ordinal))) yield return "C1 old namespace";
             if (ns == "Microsoft.Data.Sqlite" && module is not ("Store" or "Import")) yield return "C3 SQLite outside Store/Import";
             var type = symbol as INamedTypeSymbol ?? (symbol is IMethodSymbol or IPropertySymbol or IFieldSymbol or IEventSymbol ? symbol.ContainingType : null);
             if (type is null) continue;
@@ -124,12 +158,17 @@ internal static partial class CoreLayoutChecks
                 if (type.Name == "IBaseStore" && module != "Act" && !(module == "Import" && name == "ImportAsync")) yield return "C4 base write";
                 var updateWrite = module == "Shared" && (type.Name, name) is ("SetupFileSystem", "Delete") or
                     ("ReleaseUpdates", "CreateDirectory") or ("FileSystemAclExtensions", "SetAccessControl");
-                if (!mayWrite && (updateWrite || FileWrite(model, node, m)) && !DriveWrite(module,file,m))
+                var setupWrite = installer && type.ToDisplayString() == "SetupFileSystem" &&
+                    name is "MarkDeleted" or "Delete" or "DeleteIfEmpty" or "Rename" or "OpenResourceWriter";
+                if (installer && m.GetDllImportData() is {} native && InstallerEntry(Entry(m, native)) && node.Parent is not InvocationExpressionSyntax)
+                    yield return "C3 native arguments"; // A method group would escape the checked call site.
+                if (!mayWrite && (setupWrite || updateWrite || FileWrite(model, node, m)) && !DriveWrite(module,file,m))
                 {
                     if (module == "Host" && file == "Host.cs" && node.Parent?.Parent is InvocationExpressionSyntax callSite &&
                         callSite.ToString() == "Directory.CreateDirectory(Path.GetDirectoryName(database)!)") continue;
                     var owner = node.FirstAncestorOrSelf<MethodDeclarationSyntax>()?.Identifier.ValueText;
                     var effect = node is BaseObjectCreationExpressionSyntax ? node : node.FirstAncestorOrSelf<InvocationExpressionSyntax>();
+                    if (setup && effect is not null && InstallerWrite(model, effect, m)) continue;
                     if (updater && (owner, effect?.ToString()) is
                         ("DownloadAndLaunchAsync", "new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)" or
                             "new FileStream(folder+\".complete\",FileMode.CreateNew,FileAccess.Write,FileShare.None)" or "CreateDirectory(folder,0)") or
@@ -218,7 +257,57 @@ internal static partial class CoreLayoutChecks
     };
     private static bool WriteEntry(string name) => name is "SetFileInformationByHandle" or "NtSetInformationFile" or "CreateDirectoryW" or "MoveFileExW" or "DeleteFileW" or "RemoveDirectoryW" or "WriteFile" or "SetFileTime";
 
-    private static bool SafeNative(SemanticModel model, IInvocationOperation call, string file)
+    private static bool InstallerWrite(SemanticModel model, SyntaxNode effect, IMethodSymbol method)
+    {
+        var owner = model.GetEnclosingSymbol(effect.SpanStart)?.ToDisplayString();
+        return (owner, method.ToDisplayString()) switch
+        {
+            ("SetupFileSystem.OpenAncestry(string, bool)", "System.IO.Directory.CreateDirectory(string)") =>
+                effect.Parent?.Parent is IfStatementSyntax guard && guard.Parent?.Parent is WhileStatementSyntax &&
+                SyntaxFactory.AreEquivalent(guard, SyntaxFactory.ParseStatement("if (create && !Exists(folder)) Directory.CreateDirectory(folder);")),
+            ("SetupFileSystem.OpenResourceWriter()", "System.IO.FileStream.FileStream(Microsoft.Win32.SafeHandles.SafeFileHandle, System.IO.FileAccess)") =>
+                SyntaxFactory.AreEquivalent(effect, SyntaxFactory.ParseExpression("new FileStream(writer, FileAccess.Write)")) &&
+                effect.Parent?.Parent is BlockSyntax { Statements: [var verify, ReturnStatementSyntax] } && SyntaxFactory.AreEquivalent(verify, SyntaxFactory.ParseStatement("Verify();")),
+            ("SetupFileSystem.Delete()", "SetupFileSystem.MarkDeleted(bool)") =>
+                effect.Parent?.Parent is BlockSyntax { Statements: [var mark, var dispose] } && mark == effect.Parent &&
+                SyntaxFactory.AreEquivalent(effect, SyntaxFactory.ParseExpression("MarkDeleted(true)")) && SyntaxFactory.AreEquivalent(dispose, SyntaxFactory.ParseStatement("Dispose();")),
+            ("SetupFileSystem.DeleteIfEmpty()", "SetupFileSystem.MarkDeleted(bool)") =>
+                effect.Parent?.Parent is BlockSyntax { Statements: [var verify, var mark, ..] } && mark == effect.Parent &&
+                SyntaxFactory.AreEquivalent(verify, SyntaxFactory.ParseStatement("Verify();")) && SyntaxFactory.AreEquivalent(effect, SyntaxFactory.ParseExpression("MarkDeleted(true)")) ||
+                effect.Parent?.Parent is IfStatementSyntax restore && restore.Parent?.Parent is FinallyClauseSyntax &&
+                SyntaxFactory.AreEquivalent(restore, SyntaxFactory.ParseStatement("if (!empty) MarkDeleted(false);")),
+            _ => false
+        };
+    }
+
+    private static bool InstallerEntry(string name) => WriteEntry(name) || name is "CreateFile" or "CreateFileW" or "ReOpenFile" or "DeviceIoControl";
+
+    private static bool InstallerImport(IMethodSymbol method, DllImportData import) =>
+        import.ModuleName == "kernel32.dll" && Entry(method, import) == method.Name && method.ContainingType.ToDisplayString() == "SetupFileSystem" &&
+        method.DeclaredAccessibility == Accessibility.Private && method.ContainingType.GetMembers(method.Name).Length == 1 &&
+        (method.Name is "CreateFile" or "ReOpenFile" or "DeviceIoControl" || method.Name == "SetFileInformationByHandle" &&
+        method.ReturnType.SpecialType == SpecialType.System_Boolean && method.Parameters is [
+            { RefKind: RefKind.None } file, { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 },
+            { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_IntPtr }, { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_UInt32 }] &&
+        file.Type.ToDisplayString() == "Microsoft.Win32.SafeHandles.SafeFileHandle");
+
+    private static bool InstallerOpen(SyntaxNode call)
+    {
+        // The claim alone may create; delete and write access come only from the constructor modes.
+        if (call.Parent is not ConditionalExpressionSyntax { Parent: AssignmentExpressionSyntax assignment } ||
+            assignment.Parent?.Parent is not BlockSyntax block) return false;
+        var index = block.Statements.IndexOf((StatementSyntax)assignment.Parent);
+        return block.Statements.Take(index).ToArray() is [.., var access, var delete, var write, var share] &&
+            SyntaxFactory.AreEquivalent(access, SyntaxFactory.ParseStatement("uint access = ReadAttributes | GenericRead;")) &&
+            SyntaxFactory.AreEquivalent(delete, SyntaxFactory.ParseStatement("if (mutable || junction || writable) access |= DeleteAccess;")) &&
+            SyntaxFactory.AreEquivalent(write, SyntaxFactory.ParseStatement("if (writable) access |= GenericWrite;")) &&
+            SyntaxFactory.AreEquivalent(share, SyntaxFactory.ParseStatement("uint share = isDirectory && !junction ? 3U : 1U;")) &&
+            SyntaxFactory.AreEquivalent(assignment, SyntaxFactory.ParseExpression("handle = created == null ? " +
+                "CreateFile(Path, access, claim ? 0U : share, IntPtr.Zero, claim ? 4U : 3U, OpenReparsePoint | BackupSemantics, IntPtr.Zero) : " +
+                "ReOpenFile(created.SafeFileHandle, access, (uint)(FileShare.Read | FileShare.Write), OpenReparsePoint)"));
+    }
+
+    private static bool SafeNative(SemanticModel model, IInvocationOperation call, string file, bool installer)
     {
         var m = call.TargetMethod; var data = m.GetDllImportData();
         var name = data is null ? m.ContainingType.Name + "." + m.Name : Entry(m, data);
@@ -241,6 +330,33 @@ internal static partial class CoreLayoutChecks
         bool Control(uint n) => n is 0x000900f4 or 0x000900bb or 0x000903ab ||
             n == 0x00090240 && file == "ReadOplock.cs" && m.Name == "DeviceIoControlOverlapped" && m.ContainingType.ToDisplayString() == "SyncShark.Core.LocalFeed.LocalNative" &&
             model.GetEnclosingSymbol(call.Syntax.SpanStart) is IMethodSymbol { MethodKind: MethodKind.Constructor } owner && owner.ContainingType.ToDisplayString() == "SyncShark.Core.LocalFeed.ReadOplock";
+        if (installer && data != null && InstallerEntry(name))
+        {
+            if (file != Path.GetFileName(SetupFiles) || !InstallerImport(m, data)) return false;
+            if (model.GetEnclosingSymbol(call.Syntax.SpanStart) is not IMethodSymbol site ||
+                site.MethodKind != MethodKind.Constructor && call.Arguments is not [{ Value: IFieldReferenceOperation { Field.Name: "handle", Instance: IInstanceReferenceOperation } }, ..]) return false;
+            // Windows SDK: FILE_FLAG_OPEN_REPARSE_POINT with optional BACKUP_SEMANTICS, FSCTL_GET_REPARSE_POINT and FILE_INFO_BY_HANDLE_CLASS.
+            bool Matches(string expression) => SyntaxFactory.AreEquivalent(call.Syntax, SyntaxFactory.ParseExpression(expression));
+            return (site.ToDisplayString(), name) switch
+            {
+                ("SetupFileSystem.SetupFileSystem(string, bool, bool, bool, bool, bool, System.IO.FileStream)", "CreateFile" or "ReOpenFile") =>
+                    InstallerOpen(call.Syntax) && (name == "CreateFile" ? At(5, n => n == 0x02200000) : At(3, n => n == 0x00200000)),
+                ("SetupFileSystem.OpenResourceWriter()", "ReOpenFile") => At(1, n => n == 0x40000000) && At(3, n => n == 0x00200000) &&
+                    Matches("ReOpenFile(handle, GenericWrite, (uint)FileShare.Read, OpenReparsePoint)") &&
+                    call.Syntax.Parent?.Parent is VariableDeclaratorSyntax { Identifier.ValueText: "writer" },
+                ("SetupFileSystem.ReadJunction()", "DeviceIoControl") => At(1, n => n == 0x000900A8) &&
+                    Matches("DeviceIoControl(handle, GetReparsePoint, null, 0, buffer, buffer.Length, out count, IntPtr.Zero)"),
+                ("SetupFileSystem.Rename(string)", "SetFileInformationByHandle") => At(1, n => n == 3) &&
+                    Matches("SetFileInformationByHandle(handle, FileRenameInfo, buffer, (uint)bufferSize)") &&
+                    call.Syntax.Parent?.Parent is IfStatementSyntax { Parent: BlockSyntax { Statements: [.., var rename, _, var verify] } } check &&
+                    check == rename && SyntaxFactory.AreEquivalent(verify, SyntaxFactory.ParseStatement("Verify();")),
+                ("SetupFileSystem.MarkDeleted(bool)", "SetFileInformationByHandle") => At(1, n => n == 4) &&
+                    Matches("SetFileInformationByHandle(handle, FileDispositionInfo, buffer, sizeof(int))") &&
+                    call.Syntax.Parent?.Parent is IfStatementSyntax { Parent: BlockSyntax { Statements: [var flag, var mark] } } disposition &&
+                    disposition == mark && SyntaxFactory.AreEquivalent(flag, SyntaxFactory.ParseStatement("Marshal.WriteInt32(buffer, delete ? 1 : 0);")),
+                _ => false
+            };
+        }
         return name switch
         {
             "CreateFile" or "CreateFileW" => At(1, Access) && At(4, n => n == 3) && At(5, n => (n & 0x04000000) == 0),
@@ -255,7 +371,7 @@ internal static partial class CoreLayoutChecks
         (string Rule, string Module, string File, string Source)[] cases = [
             ("C1", "Contracts", "Namespace.cs", "namespace Massdex.Probe { class A {} } class P { Massdex.Probe.A? field; }"),
             ("C2", "Repair", "DecideCall.cs", "class P { void M() => SyncShark.Core.Decide.Decider.For(null!); }"),
-            ("C3 file write", "Host", "Host.Names.cs", "class P { void M(string file) => File.Delete(file); }"),
+            ("C3 file write", "Host", "HostNames.cs", "class P { void M(string file) => File.Delete(file); }"),
             ("C3 file write", "Shared", "ReleaseUpdates.cs", "class P { object DownloadAndLaunchAsync(string path) => new FileStream(path,FileMode.Create,FileAccess.Write,FileShare.None); }"),
             ("C3", "LocalFeed", "DeleteFile.cs", "class P { void M() => System.IO.File.Delete(string.Empty); }"),
             ("C3 file write", "DriveMount", "DriveNode.cs", "class P { object M(string path) => System.IO.File.Open(path, System.IO.FileMode.Create); }"),

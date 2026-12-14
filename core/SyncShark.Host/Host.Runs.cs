@@ -53,7 +53,7 @@ public sealed partial class Host
         var running = Task.Run(async () => { DiagnosticLog.PairLog.Value = log; try { await loop.RunAsync(stop.Token); } finally { log.FinishSession(); } });
         members[pair.Id] = new(log,stop,loop,running);
         Changed();
-        _ = running.ContinueWith(task => { log.End(); reader.Evict(pair.Id); Changed(); },CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+        _ = running.ContinueWith(task => { log.End(); RunReader.Evict(pair.Id); Changed(); },CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
     }
     private async Task Cancel(string id, string reason = RunHistory.Completed)
     {
@@ -62,7 +62,7 @@ public sealed partial class Host
         try { await member.Stop.CancelAsync(); await member.Running; }
         catch (OperationCanceledException) when (member.Stop.IsCancellationRequested) { }
         finally {
-            reader.Evict(id);
+            RunReader.Evict(id);
             member.Log.Dispose(); member.Stop.Dispose();
         }
     }
@@ -77,9 +77,6 @@ public sealed partial class Host
     internal (PairStatus? Status,RunLog? Log,PairActivityInfo? Activity) LivePair(string id) =>
         members.TryGetValue(id,out var m) && !m.Stop.IsCancellationRequested && !m.Running.IsCompleted ? (m.Loop.Status,m.Log,m.Loop.Activity) : default;
     internal PairStatus? Progress(string id) => members.TryGetValue(id,out var m) && !m.Running.IsCompleted ? m.Loop.Status : null;
-    internal Task<(SyncShark.Cli.Shared.Api.RepairSpan? Latest,DateTimeOffset? Success,bool Complete)> History(string id,CancellationToken ct) => reader.History(id,ct);
-    internal IAsyncEnumerable<(string,RunInfo)> Runs(RunList input,CancellationToken ct) => reader.Runs(input,ct);
-    internal Task<ApiResult> Lines(RunLines input,CancellationToken ct) => reader.Lines(input,ct);
     internal PairLoop Active(PairDef pair) => members.TryGetValue(pair.Id,out var member) && !member.Running.IsCompleted ? member.Loop :
         throw new InvalidDataException(pair.LastError ?? Text.Get(TextKey.PairNotSyncing,(TextArg.Pair,pair.Id)));
     internal RunLog? CurrentLog(string id) => members.TryGetValue(id,out var m) && !m.Running.IsCompleted ? m.Log : null;
@@ -96,7 +93,7 @@ public sealed partial class Host
                 try {
                     log=CurrentLog(pair);
                     if (log?.Id!=id) {
-                        var result=await Lines(new(pair,id,ShowFiles:true,Older:new()),ct);
+                        var result=await RunReader.Lines(new(pair,id,ShowFiles:true,Older:new()),ct);
                         var page=result.Value as LinePage;
                         var last=page?.Items.FirstOrDefault()?.Event;
                         bool closed=result.IsOk() && last is {} evt && (evt.Kind==RunEventKind.Stage && evt.What==nameof(TextKey.StagePaused) ||

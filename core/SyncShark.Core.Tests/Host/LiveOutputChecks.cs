@@ -108,12 +108,12 @@ internal static class LiveOutputChecks
                 "recovery must publish only flushed bytes and leave a torn event unreadable");
             var host = new SyncShark.Host.Host(_ => throw new InvalidOperationException());
             host.Attach(null,null,"",folder.FullName,()=>{});
-            var page = await host.Lines(new("pair",id),default);
+            var page = await host.RunReader.Lines(new("pair",id),default);
             Check.Require(page is { Status: "ok", Value: SyncShark.Cli.Shared.Api.LinePage { Items: [var first,var row], Next: null } lines } && first.Event == RunEvent.Parse(Stage("started")) && row.Event == RunEvent.Parse(good) && lines.Position == offsets[^1], "Tear hid the following event or stalled the cursor");
-            var history = await host.History("pair",default);
+            var history = await host.RunReader.History("pair",default);
             Check.Require(history.Complete && history.Latest == null && history.Success == endTime, "A tear must retain the successful end without guessing its start");
             using (File.Open(path,FileMode.Open,FileAccess.Read,FileShare.None))
-                Check.Require(await host.History("pair",default) == history, "A cached Repair reread the locked log");
+                Check.Require(await host.RunReader.History("pair",default) == history, "A cached Repair reread the locked log");
             using var loop = new CancellationTokenSource();
             var stopped = new LiveOutput().FollowAsync(log, loop.Cancel, false, _ => Task.CompletedTask, settings, loop.Token, deadline.Token);
             Check.Require(await stopped == null, "loop termination did not end the repair wait");

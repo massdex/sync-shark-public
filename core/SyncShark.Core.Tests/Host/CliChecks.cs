@@ -92,6 +92,7 @@ public static class CliChecks
 
     private static async Task Update()
     {
+        Check.Require(Text.Get(TextKey.UpdateLaunched) == "Setup started.", "Unexpected CLI setup confirmation");
         var stamp = typeof(Client).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
         var current = Version.Parse(stamp.Split('+')[0]);
         var newer = new Version(current.Major, current.Minor, current.Build + 1);

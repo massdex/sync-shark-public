@@ -17,18 +17,25 @@ internal static class ObserverMoveTests
             Check.Require(queue.Watch(folder, out _), folder);
         Directory.Move(Path.Combine(root, source), Path.Combine(outside ? disk.Root : root, target));
         var events = new List<(uint Mask, uint Cookie, string Path, bool Arrival)>();
-        bool covered = Drain(queue, events);
-        if (outside) { Check.Require(!covered, nameof(outside)); return; }
-        Check.Require(covered, nameof(covered));
-        Check.Require(events.Single(e => (e.Mask & 0x800) != 0).Path == string.Empty, nameof(covered));
+        var loss = Drain(queue, events);
+        if (outside) { Check.Require(loss != null, nameof(outside)); return; }
+        Check.Require(loss == null, loss ?? target);
+        Check.Require(events.Single(e => (e.Mask & 0x800) != 0).Path == string.Empty, target);
         var departure = events.Single(e => (e.Mask & 0x40) != 0 && e.Path == source);
         var arrival = events.Single(e => (e.Mask & 0x80) != 0 && e.Path == target && e.Arrival);
         Check.Require(departure.Cookie != 0 && departure.Cookie == arrival.Cookie, nameof(arrival.Cookie));
         const string next = target + child + "/new";
         File.WriteAllText(Path.Combine(root, next), "observed");
         events.Clear();
-        Check.Require(Drain(queue, events) && events.Any(e => e.Path == next), next);
+        Check.Require(Drain(queue, events) == null && events.Any(e => e.Path == next), next);
         Interleaved(queue, root, target, source, child);
+
+        // The rename and reuse can still land between the last empty read and native registration.
+        Check.Require(queue.Read(out var empty) && empty.IsEmpty, nameof(queue.Read));
+        Directory.Move(Path.Combine(root, source), Path.Combine(root, target));
+        Directory.CreateDirectory(Path.Combine(root, source));
+        Check.Require(queue.Watch(source, out _), source);
+        Check.Require(Drain(queue, events) == "MapMove", "ambiguous watch labels survived the move");
     }
 
     internal static async Task AttachedReader(Context context)
@@ -95,29 +102,32 @@ internal static class ObserverMoveTests
         var changed = observer.Head();
         Check.Require(loss == null && changed.NextUsn > moved.NextUsn, loss ?? "moved subtree no longer observed");
 
-        // No Head or pump between the rename and the walk: the moved inode still has its old label.
-        Directory.Move(Path.Combine(disk.Root, target), Path.Combine(disk.Root, source));
-        Directory.CreateDirectory(Path.Combine(disk.Root, target));
+        // Force both walk orders without a Head or pump to decode the rename for us.
+        const string destination = "again";
         var events = new List<string>();
         observer.SetTrace(pair, new(pair.Id, new PollLog(events.Add), SettingsParser.Load().StoreBatchRows));
-        foreach (var folder in new[] { source, target })
+        foreach (var (from, to, order) in new[] {
+            (target, source, new[] { source, target }),
+            (source, destination, new[] { source, destination })
+        })
         {
-            await foreach (var _ in observer.WalkAsync(pair, new(pair, DriveType.Fixed), PathNames.Key(folder), default)) { }
-            Check.Require(events.Contains(LogLine.Of("Stage", "Observed", source, pair.Id + " watcher", "MovedTo")), loss ?? source);
-            var leaf = PathNames.Child(folder, "child");
-            if (folder == target) File.WriteAllText(Path.Combine(disk.Root, leaf), "replacement");
-            File.Delete(Path.Combine(disk.Root, leaf));
-            observer.Head();
-            Check.Require(loss == null && events.Contains(LogLine.Of("Stage", "Observed", leaf, pair.Id + " watcher", "Delete")), loss ?? leaf);
+            Directory.Move(Path.Combine(disk.Root, from), Path.Combine(disk.Root, to));
+            Directory.CreateDirectory(Path.Combine(disk.Root, from));
+            foreach (var folder in order)
+            {
+                await foreach (var _ in observer.WalkAsync(pair, new(pair, DriveType.Fixed), PathNames.Key(folder), default)) { }
+                Check.Require(loss == null && events.Contains(LogLine.Of("Stage", "Observed", to, pair.Id + " watcher", "MovedTo")), loss ?? to);
+            }
+            foreach (var folder in order)
+            {
+                events.Clear();
+                var leaf = PathNames.Child(folder, "child");
+                File.WriteAllText(Path.Combine(disk.Root, leaf), "observed");
+                File.Delete(Path.Combine(disk.Root, leaf));
+                observer.Head();
+                Check.Require(loss == null && events.Contains(LogLine.Of("Stage", "Observed", leaf, pair.Id + " watcher", "Delete")), loss ?? leaf);
+            }
         }
-
-        // Reverse the order: the replacement already has its own watch when the move is decoded.
-        const string destination = "again";
-        Directory.Move(Path.Combine(disk.Root, source), Path.Combine(disk.Root, destination));
-        Directory.CreateDirectory(Path.Combine(disk.Root, source));
-        foreach (var folder in new[] { source, destination })
-            await foreach (var _ in observer.WalkAsync(pair, new(pair, DriveType.Fixed), PathNames.Key(folder), default)) { }
-        Check.Require(loss == "MapMove", loss ?? "ambiguous watch labels survived the move");
     }
 
     // Moving the watched root loses observation; replace its member inline, as a session restart can.
@@ -171,11 +181,13 @@ internal static class ObserverMoveTests
         }
         Check.Require(Decode(records.Single(r => (Mask(r) & 0x40) != 0)) == from, from);
         Check.Require(queue.Read(out var empty) && empty.IsEmpty && queue.AwaitingDestination, nameof(queue.AwaitingDestination));
+        Check.Require(!queue.Watch(to, out var moved), to); // The destination record is still in flight.
         var writes = records.Where(r => (Mask(r) & (0x40 | 0x80 | 0x800)) == 0).ToArray();
         var sibling = BinaryPrimitives.ReadInt32LittleEndian(writes.First());
         foreach (var row in writes.Where(r => BinaryPrimitives.ReadInt32LittleEndian(r) == sibling))
             Check.Require(Decode(row) == "sibling", nameof(sibling));
         Check.Require(Decode(records.Single(r => (Mask(r) & 0x80) != 0)) == to, to);
+        Check.Require(queue.Maps(moved, to), to);
         var children = writes.Where(r => BinaryPrimitives.ReadInt32LittleEndian(r) != sibling).ToArray();
         Check.Require(children.Length != 0, next);
         foreach (var row in children) Check.Require(Decode(row) == next, next);
@@ -184,20 +196,20 @@ internal static class ObserverMoveTests
         Check.Require(Decode(self) == null, nameof(self));
     }
 
-    private static bool Drain(InotifyQueue queue, List<(uint, uint, string, bool)> events)
+    private static string? Drain(InotifyQueue queue, List<(uint, uint, string, bool)> events)
     {
         while (queue.Read(out var bytes))
         {
-            if (bytes.IsEmpty) return true;
+            if (bytes.IsEmpty) return null;
             while (!bytes.IsEmpty)
             {
                 // Inspect the kernel's bytes independently of the production pair decision.
                 uint mask = BinaryPrimitives.ReadUInt32LittleEndian(bytes[sizeof(uint)..]);
                 uint cookie = BinaryPrimitives.ReadUInt32LittleEndian(bytes[(2 * sizeof(uint))..]);
-                if (queue.Decode(ref bytes, out var folder, out var name, out var arrival, out _) != null) return false;
+                if (queue.Decode(ref bytes, out var folder, out var name, out var arrival, out _) is { } reason) return reason;
                 if (name != null || (mask & 0x800) != 0) events.Add((mask, cookie, name == null ? string.Empty : PathNames.Child(folder, name), arrival));
             }
         }
-        return false;
+        return nameof(queue.Read);
     }
 }

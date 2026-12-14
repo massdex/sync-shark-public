@@ -11,8 +11,8 @@ internal static class RenderChecks
         await using var f = new HostContractChecks.Fixture(); await f.Start(); var pair = await f.AddPaused("A");
         var store = f.Host.Store!.Observed; var file = new LocalFacts(false, 1, 1, 1);
         await store.ApplyLocalAsync(pair.Id, [new("parent", new LocalFacts(true,1,1,1)), new("parent/visible", file), new("elsewhere", file)], null, default);
-        await f.Host.SaveFolders(pair,[new("parent/excluded",FolderStateChange.NotSynced)],false,default);
-        await f.Host.SaveFolders(f.Host.Store!.Pairs.Find(pair.Id)!,[new("outside",FolderStateChange.NotSynced)],false,default);
+        await new FolderStatesSave(f.Host).SaveFolders(pair,[new("parent/excluded",FolderStateChange.NotSynced)],false,default);
+        await new FolderStatesSave(f.Host).SaveFolders(f.Host.Store!.Pairs.Find(pair.Id)!,[new("outside",FolderStateChange.NotSynced)],false,default);
         await store.ApplyLocalAsync(pair.Id,[new("link",LocalFacts.Unread(false,TextKey.SkipLink))],null,default);
         var skipped = await f.Call(0,"notices","--pair",pair.Id);
         Check.Require(skipped.Contains(Text.Get(TextKey.SkipLink,(TextArg.Path,"link"))),"Notices omitted the concrete skip reason");

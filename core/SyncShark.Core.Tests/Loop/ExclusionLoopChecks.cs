@@ -3,6 +3,7 @@ using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Loop;
 using SyncShark.Core.Tests.Fakes;
 using SyncShark.Core.Tests.Host;
+using SyncShark.Host;
 
 namespace SyncShark.Core.Tests.Loop;
 
@@ -54,7 +55,7 @@ internal static class ExclusionLoopChecks
     private static ItemRow? Row(HostContractChecks.Fixture f, string id, string path) => f.Host.Store!.Pairs.Find(id, PathNames.Key(path));
     private static bool Idle(HostContractChecks.Fixture f, string id) => f.Host.Progress(id)?.Phase == PairPhase.Idle;
     private static Task<FolderStates> Save(HostContractChecks.Fixture f, string id, string path, string state, string? differs = null, string? oneSide = null) =>
-        f.Host.SaveFolders(Pair(f, id), [new(path, state, differs, oneSide)], false, default);
+        new FolderStatesSave(f.Host).SaveFolders(Pair(f, id), [new(path, state, differs, oneSide)], false, default);
     private static async Task<bool> InDropbox(HostContractChecks.Fixture f, string path) => (await f.Cloud.ReadOneAsync(path, default)).Facts != null;
     private static async Task<(PairDef Pair, string Pc)> Synced(HostContractChecks.Fixture f, string name, params string[] files)
     {
@@ -75,7 +76,7 @@ internal static class ExclusionLoopChecks
         File.WriteAllBytes(Path.Combine(pc, "F/held.txt"), Bytes); File.WriteAllBytes(Path.Combine(pc, "G/new.txt"), Bytes);
         using (var held = new FileStream(Path.Combine(pc, "F/held.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            await f.Host.SaveFolders(Pair(f, pair.Id), [new("F", FolderStateChange.Synced, null, FolderStateChange.Keep), new("G", FolderStateChange.Synced, null, FolderStateChange.Keep)], false, default);
+            await new FolderStatesSave(f.Host).SaveFolders(Pair(f, pair.Id), [new("F", FolderStateChange.Synced, null, FolderStateChange.Keep), new("G", FolderStateChange.Synced, null, FolderStateChange.Keep)], false, default);
             await Until(async () => Pair(f, pair.Id).Rules.FirstSyncs is [{ Path: "F", Scanned: true }] && Row(f, pair.Id, "F/held.txt")?.LastError != null && await InDropbox(f, "/Cost/G/new.txt"),
                 "G settles while F keeps failing");
             var lists = counted!.Calls[nameof(IRemoteReader.ListAsync)];
@@ -184,7 +185,7 @@ internal static class ExclusionLoopChecks
         Directory.Delete(Path.Combine(pc, "Z/R"), true); File.WriteAllBytes(Path.Combine(pc, "Z/R"), Bytes);
         Directory.CreateDirectory(Path.Combine(pc, "Y/U")); File.WriteAllBytes(Path.Combine(pc, "Y/U/n.txt"), Bytes); File.WriteAllBytes(Path.Combine(pc, "Y/U/~$x"), Bytes);
         f.Cloud.User.Create("/Tree/Y/U", Bytes);
-        await f.Host.SaveFolders(Pair(f, pair.Id), [new("Z", FolderStateChange.Synced, "pc", FolderStateChange.Keep), new("Y", FolderStateChange.Synced, "dropbox", FolderStateChange.Keep)], false, default);
+        await new FolderStatesSave(f.Host).SaveFolders(Pair(f, pair.Id), [new("Z", FolderStateChange.Synced, "pc", FolderStateChange.Keep), new("Y", FolderStateChange.Synced, "dropbox", FolderStateChange.Keep)], false, default);
         await Until(async () => Row(f, pair.Id, "Z/T")?.LastError != null && Row(f, pair.Id, "Z/R")?.LastError != null && Row(f, pair.Id, "Y/U")?.LastError != null &&
             !await InDropbox(f, "/Tree/Z/T/n.txt") && !await InDropbox(f, "/Tree/Z/R/k.txt") && !File.Exists(Path.Combine(pc, "Y/U/n.txt")), "conflict folders emptied item by item and held");
         Check.Require(await InDropbox(f, "/Tree/Z/T/~$x") && await InDropbox(f, "/Tree/Z/R/~$y"), "A winning PC file removed an ignored item in a Dropbox folder");
@@ -262,7 +263,7 @@ internal static class ExclusionLoopChecks
         RemoteFacts? edited = null;
         using var deadline = new CancellationTokenSource(WaitLimit);
         try {
-            var save = f.Host.SaveFolders(Pair(f, pair.Id), [new("A", FolderStateChange.PcOnly, null, null), new("B", FolderStateChange.PcOnly, null, null)], false, deadline.Token);
+            var save = new FolderStatesSave(f.Host).SaveFolders(Pair(f, pair.Id), [new("A", FolderStateChange.PcOnly, null, null), new("B", FolderStateChange.PcOnly, null, null)], false, deadline.Token);
             if (await Task.WhenAny(gated.ProbeEntered.Task, save).WaitAsync(deadline.Token) != save) { edited = f.Cloud.User.Edit("/Shared/A/known.txt", [7, 7, 7, 7]); gated.SecondProbe.SetResult(); }
             await save.WaitAsync(deadline.Token);
             await Until(() => Pair(f, pair.Id).Rules.Removals.Count == 0, "the removals finish while the feed holds the edit");
@@ -284,7 +285,7 @@ internal static class ExclusionLoopChecks
         var (pair, _) = await Synced(f, "Queued", "A/a.txt", "B/known.txt", "B/same.txt");
         await UntilIdle(f, pair.Id);
         gated!.ReadGate = ("/Queued/A", new(TaskCreationOptions.RunContinuationsAsynchronously));
-        await f.Host.SaveFolders(Pair(f, pair.Id), [new("A", FolderStateChange.PcOnly, null, null), new("B", FolderStateChange.PcOnly, null, null)], false, default);
+        await new FolderStatesSave(f.Host).SaveFolders(Pair(f, pair.Id), [new("A", FolderStateChange.PcOnly, null, null), new("B", FolderStateChange.PcOnly, null, null)], false, default);
         await gated.ReadEntered.Task.WaitAsync(WaitLimit);
         var editPath = "/Queued/B/known.txt";
         var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

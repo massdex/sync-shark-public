@@ -46,6 +46,26 @@ internal static class AppSettingsChecks
         Check.Require((await Saved(f)).FixWindowsNames && Due() && !File.Exists(file), "Importing On did not make the waiting names notice due");
     }
 
+    private static async Task LocalReads(ILocalFiles files, string root, string file)
+    {
+        foreach (var member in new[] { nameof(ILocalFiles.RootExists), nameof(ILocalFiles.ReadDesktopFixNamesAsync) })
+            Check.Require(typeof(ILocalFiles).GetMethod(member) is { IsAbstract: true }, $"The adapter must implement {member}");
+
+        var missing = Path.Combine(root, "missing");
+        Check.Require(files.RootExists(root) && !files.RootExists(missing) && !files.RootExists(file),
+            "Only an existing directory is a root");
+        Check.Require(await files.ReadDesktopFixNamesAsync(file, default) == "invalid", "The choice must be read verbatim");
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        Check.Require(await files.ReadDesktopFixNamesAsync(missing, cancelled.Token) is null, "An absent choice needs no read");
+        try
+        {
+            await files.ReadDesktopFixNamesAsync(file, cancelled.Token);
+            throw new InvalidOperationException("Cancelled legacy read completed");
+        }
+        catch (OperationCanceledException e) when (e.CancellationToken == cancelled.Token) { }
+    }
+
     // The Desktop's old fix-names file, the latest choice the Desktop made, is taken at start into the settings file, then removed; the
     // saved choice stays after the next restart.
     private static async Task DesktopFileImported()
@@ -54,9 +74,7 @@ internal static class AppSettingsChecks
         var file = Path.Combine(f.Folder.FullName, "fix-windows-names.txt"); f.DesktopFixNames = file;
         await File.WriteAllTextAsync(file, "invalid"); await f.Start();
         Check.Require(!f.Host.FixWindowsNames && await File.ReadAllTextAsync(file) == "invalid", "Invalid legacy choice was consumed");
-        using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
-        try { await f.Host.LocalFiles.ReadDesktopFixNamesAsync(file, cancelled.Token); throw new InvalidOperationException("Cancelled legacy read completed"); }
-        catch (OperationCanceledException e) when (e.CancellationToken == cancelled.Token) { }
+        await LocalReads(f.Host.LocalFiles, f.Folder.FullName, file);
         var blocked = Directory.CreateDirectory(SettingsFile(f) + ".new");
         var lines = new List<string>();
         global::SyncShark.Host.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);

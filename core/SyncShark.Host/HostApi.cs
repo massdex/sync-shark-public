@@ -55,8 +55,8 @@ public sealed partial class HostApi
         dispatch.BindProgress<ItemThumbnails>(nameof(ItemThumbnails), Thumbnails);
         dispatch.Bind<ItemList>("ItemList", ListItems);
         dispatch.Bind<Watch>(CommandKeys.HostWatch,async (p,ct) => new(ApiResult.Ok,await host.Watch(p,ct)));
-        dispatch.Bind<RunList>("RunList",async (p,ct) => { await Pair(p.Pair,ct); return await Page(host.Runs(p,ct),ct); });
-        dispatch.Bind<RunLines>("RunLines",async (p,ct) => { await Pair(p.Pair,ct); return await host.Lines(p,ct); });
+        dispatch.Bind<RunList>("RunList",async (p,ct) => { await Pair(p.Pair,ct); return await Page(host.RunReader.Runs(p,ct),ct); });
+        dispatch.Bind<RunLines>("RunLines",async (p,ct) => { await Pair(p.Pair,ct); return await host.RunReader.Lines(p,ct); });
     }
     private async Task<ApiResult> Update(PairUpdate p,CancellationToken ct) {
         if ((p.Name != null ? 1 : 0) + (p.Ignores != null ? 1 : 0) + (p.IgnoreRuleDelta != null ? 1 : 0) + (p.DropboxIcon.HasValue ? 1 : 0) + (p.NewFilesOnlineOnly.HasValue ? 1 : 0) + (p.FixWindowsNames != null ? 1 : 0) != 1) return new(ApiResult.Invalid);
@@ -91,7 +91,7 @@ public sealed partial class HostApi
             if (listed.Value is not Page<ItemInfo> page) return listed;
             rows = [.. page.Items.Select(i => new FolderStateChange(i.Path!,p.State,Notice:i.Code))]; next = page.Next;
         }
-        var saved = await host.SaveFolders(pair,rows,p.Preview,ct,p.Siblings);
+        var saved = await new FolderStatesSave(host).SaveFolders(pair,rows,p.Preview,ct,p.Siblings);
         if (p.Group == null && rows.All(r => r.Notice == null)) return new(ApiResult.Ok,saved);
         // A notice Save replies without the rules: Preview with its outcome rows, Confirm with a count per outcome word.
         return new(ApiResult.Ok,p.Preview ? new Page<FolderStateOutcome>(saved.Rows,next) : FolderStatesSave.NoticeResult(saved.Rows));

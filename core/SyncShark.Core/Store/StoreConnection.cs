@@ -85,5 +85,30 @@ internal sealed class StoreConnection : IDisposable
     }
 
     internal ItemRow? Find(string p, string k) => Rows(SqlKey.ReadRow, Row, ("p", p), ("k", k)).SingleOrDefault();
+    internal ItemRow? VisibleNotice(string pairId, string path) =>
+        Rows(SqlKey.VisibleNoticeRow, Row, ("p", pairId), ("k", PathNames.Key(path))).SingleOrDefault();
+    internal (Func<string, ItemRow?> Find, Func<string, ItemRow?> Visible, Action<IEnumerable<string>> Load) Lookup(string pairId)
+    {
+        Dictionary<string, (ItemRow? Row, bool Visible)>? rows = null;
+        void Load(IEnumerable<string> keys)
+        {
+            // The snapshot is one read transaction: every key the preview reads from here on, loaded now or later, sees the same commit.
+            Transaction ??= Connection.BeginTransaction(deferred: true);
+            rows ??= new(StringComparer.Ordinal);
+            var asked = keys.Where(k => !rows.ContainsKey(k)).Distinct(StringComparer.Ordinal).ToArray();
+            if (asked.Length == 0) return;
+            foreach (var key in asked) rows[key] = (null, false);
+            foreach (var (row, visible) in Rows(SqlKey.ReadRows, r => (Row(r), r.GetBoolean(r.GetOrdinal("visible"))), ("p", pairId), ("keys", System.Text.Json.JsonSerializer.Serialize(asked))))
+                rows[row.Key] = (row, visible);
+        }
+        (ItemRow? Row, bool Visible) Snapshot(string key)
+        {
+            if (rows!.TryGetValue(key, out var hit)) return hit;
+            Load([key]);
+            return rows[key];
+        }
+        return (key => rows == null ? Find(pairId, key) : Snapshot(key).Row,
+            path => rows == null ? VisibleNotice(pairId, path) : Snapshot(PathNames.Key(path)) is (var row, true) ? row : null, Load);
+    }
     public void Dispose() => Connection.Dispose();
 }

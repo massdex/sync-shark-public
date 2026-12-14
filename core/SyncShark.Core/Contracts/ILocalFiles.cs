@@ -41,10 +41,11 @@ public interface ILocalFiles
         IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null);
 
     /// <summary>Checks a proposed root without opening it for identity verification.</summary>
-    bool RootExists(string path) => Directory.Exists(path);
+    bool RootExists(string path);
+
     /// <summary>Reads the old Desktop choice, or returns null when there is no file to import.</summary>
-    async Task<string?> ReadDesktopFixNamesAsync(string file, CancellationToken ct) =>
-        File.Exists(file) ? await File.ReadAllTextAsync(file, ct) : null;
+    Task<string?> ReadDesktopFixNamesAsync(string file, CancellationToken ct);
+
     /// <summary>Removes the old Desktop choice after the host has saved it durably.</summary>
     void DeleteDesktopFixNames(string file);
 

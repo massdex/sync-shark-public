@@ -14,6 +14,7 @@ internal sealed class EditorChoice
         var box=ui.LayoutInflater.Inflate(Resource.Layout.editor_choice,parent,false);
         var input=box.FindViewById<MaterialAutoCompleteTextView>(Resource.Id.choice_input);
         box.FindViewById<TextInputLayout>(Resource.Id.choice_box).Hint=label;
+        input.SetDropDownBackgroundResource(Resource.Drawable.popup_surface);
         input.Adapter=new ArrayAdapter<string>(ui,global::Android.Resource.Layout.SimpleDropDownItem1Line,values);
         Index=values.Length == 0 ? -1 : initial >= 0 ? initial : 0;
         if(Index>=0) input.SetText(values[Index],false);
