@@ -58,9 +58,10 @@ internal sealed class RunReader(Host host, LogFiles files)
             var items = new List<LogLineInfo>(); long from=older ? input.Older!.Before??end : input.After, position=from;
             DateTimeOffset? previous = null;
             LinePage Page(bool more) => older ? new(items,end,null,previous,end,new(more ? position : null)) : new(items,position,more ? position : null,previous,more ? end : null);
-            var bytes = ApiWire.Frame(PipeFrame.Result,new ApiResult(ApiResult.Unrepresentable,new LinePage([],long.MaxValue,long.MaxValue,input.Since.HasValue ? DateTimeOffset.MaxValue : null,long.MaxValue,older ? new(long.MaxValue) : null))).Length;
+            var envelope = ApiWire.Frame(PipeFrame.Result,new ApiResult(ApiResult.Unrepresentable,new LinePage([],long.MaxValue,long.MaxValue,input.Since.HasValue ? DateTimeOffset.MaxValue : null,long.MaxValue,older ? new(long.MaxValue) : null))).Length;
             var records=older ? files.Backward(path,from,host.Settings.LogReadBufferBytes,ct) : files.Positioned(path,from,end,host.Settings.LogReadBufferBytes,ct,bounded:true);
-            int scanned=0; var status=ApiResult.Ok;
+            var bytes = envelope;
+            var status=ApiResult.Ok;
             await foreach (var record in records) {
                 var (text,valid,next)=record;
                 if(record.Oversized){if(!older)return new(ApiResult.Unrepresentable,Page(false));status=ApiResult.Unrepresentable;}
@@ -70,23 +71,31 @@ internal sealed class RunReader(Host host, LogFiles files)
                         if(!older) return new(ApiResult.Malformed,Page(false));
                         status=ApiResult.Malformed;
                     } else {
-                        if (at < input.Since) { if (previous == null || at > previous) previous = at; }
+                        bool scoped = input.Scope?.Matches(evt.Path) ?? true;
+                        if (at < input.Since && (!older || scoped) && (previous == null || at > previous)) previous = at;
                         RunHistory? run;
                         try {run=input.RunWindow || older ? RunHistory.Read(evt) : null;}
                         catch(Exception e) when(e is FormatException or JsonException){return new(ApiResult.Malformed,Page(false));}
                         bool open=run?.Outcome==RunHistory.Running && log?.Id==input.Log && log.IsOpen(run);
-                        if ((run?.InWindow(at,input.Since,input.Until,open) ?? !(at < input.Since || at >= input.Until)) && (input.ShowFiles || evt.Kind != RunEventKind.Effect) && (input.Scope?.Matches(evt.Path) ?? true)) {
-                            var row = new LogLineInfo(at,evt,older ? position : next,open,older ? next : position); var size=JsonSerializer.SerializeToUtf8Bytes(row,ApiWire.Json).Length+1;
-                            if (bytes+size>PipeFrame.MaximumPayload) {
-                                if(position!=from && size<=PipeFrame.MaximumPayload)return new(status,Page(true));
+                        // A terminal marker can settle an in-period Start even after the clock went backwards.
+                        bool inWindow = older && run != null || (run?.InWindow(at,input.Since,input.Until,open) ?? !(at < input.Since || at >= input.Until));
+                        if ((older || inWindow) && (input.ShowFiles || evt.Kind != RunEventKind.Effect) && scoped) {
+                            var row = new LogLineInfo(at,evt,older ? position : next,open,older ? next : position);
+                            var size = JsonSerializer.SerializeToUtf8Bytes(row,ApiWire.Json).Length + 1;
+                            // Date filtering must not hide a record that cannot fit even in an empty reply.
+                            if ((inWindow ? bytes : envelope) + size > PipeFrame.MaximumPayload) {
+                                if(inWindow && position!=from && size<=PipeFrame.MaximumPayload)return new(status,Page(true));
                                 if(!older)return new(ApiResult.Unrepresentable,Page(false));
                                 status=ApiResult.Unrepresentable;
-                            } else {items.Add(row);bytes+=size;}
+                            } else if (inWindow) {
+                                items.Add(row);
+                                bytes += size;
+                            }
                         }
                     }
                 }
                 position = next;
-                if (older && (++scanned==host.Settings.StoragePageSize || input.Older!.Search && from-position>=host.Settings.LogReadBufferBytes)) break;
+                if (older && (items.Count==host.Settings.StoragePageSize || input.Older!.Search && from-position>=host.Settings.LogReadBufferBytes)) break;
             }
             return new(status,Page(older ? position>0 : position<end && position>from));
         } catch (Exception e) when (e is JsonException or FormatException) { return new(ApiResult.Malformed); }

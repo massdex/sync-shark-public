@@ -169,12 +169,19 @@ public sealed class ActivityReader(ActivityQuery query,int capacity,string devic
                 if(!reply.IsOk() || ApiExchange.Optional<LinePage>(reply) is not {Older:{} cursor} tail){s.Error=reply.IsOk()?ApiResult.Faults.Malformed:reply.Status;return;}
                 s.Raw=new(tail.Items.Where(i=>i.RecordEnd>s.End));s.LiveBefore=cursor.Before>s.End?cursor.Before:null;continue;
             }
-            var result=await read(new(s.Pair,s.Log,ShowFiles:true,End:s.End??query.SpanEnd,Scope:query.Path,Older:new(s.Before,query.Search.Length!=0)),ct);
+            var result = await read(new(s.Pair, s.Log, ShowFiles:true, End:s.End ?? query.SpanEnd,
+                Since:query.Span == null ? query.Since.ToUniversalTime() : null,
+                Until:query.Span == null ? query.Until.ToUniversalTime() : null,
+                Scope:query.Path, Older:new(s.Before, query.Search.Length != 0)), ct);
             ct.ThrowIfCancellationRequested();var page=ApiExchange.Optional<LinePage>(result);
             bool wasRetry=s.ReadingFailedRange;s.ReadingFailedRange=!result.IsOk();if(!result.IsOk()){s.Error=result.Status;s.RetryBefore=s.Before;}
             if(page?.Older==null || page.End==null || s.Before is {} old && page.Older.Before>=old){s.Error??=ApiResult.Faults.Malformed;return;}
             if(s.End==null)s.Forward=page.End.Value;
             s.End=page.End;s.Raw=new(page.Items);
+            if (page.PreviousUtc?.LocalDateTime.Date is { } prior && (PreviousDay == null || prior > PreviousDay)) {
+                PreviousDay = prior;
+                progress?.Invoke();
+            }
             if(wasRetry)s.Raw=new(s.Raw.Where(i=>!rows.Any(r=>r.Line.Pair==s.Pair && r.Line.Log==s.Log && r.Line.RecordEnd==i.RecordEnd)));
             if(result.IsOk()){s.Before=page.Older.Before;s.Done=s.Before==null;}
         }

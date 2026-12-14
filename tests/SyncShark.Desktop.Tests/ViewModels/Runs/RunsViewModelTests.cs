@@ -113,7 +113,12 @@ public sealed class RunsViewModelTests
         LogLineInfo Effect(DateTimeOffset time,string path)=>new(time,new(RunEventKind.Effect,"Upload",path,"","Remote"));
         LogLineInfo[] lines=[Effect(run.Start.AddTicks(-1),"before"),new(run.Start,RunEvent.Parse(run.Line())),Effect(midnight.AddMinutes(-1),"inside"),
             new(midnight,RunEvent.Parse((run with {Outcome=RunHistory.Completed,Uploads=1}).Line())),Effect(midnight.AddTicks(1),"after")];
-        var proxy=new TestHostProxy(host){ReadPageHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(lines.Where(l=>!(l.At<q.Since || l.At>=q.Until)).ToArray(),5,null,run.Start)))};
+        var positioned = lines.Select((line, i) => line with { RecordStart = i, RecordEnd = i + 1 }).ToArray();
+        var proxy = new TestHostProxy(host) { ReadPageHook = (q, _) => {
+            long end = q.End ?? positioned.Length;
+            var items = positioned.Where(l => l.RecordEnd <= end && (RunHistory.Read(l.Event) != null || !(l.At < q.Since || l.At >= q.Until)));
+            return Task.FromResult(new ApiResult(ApiResult.Ok, new LinePage(items.Reverse().ToArray(), end, null, run.Start, end, new())));
+        } };
         using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){Show="Runs"};
         await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
         Assert.True(vm.HasOlder);var row=vm.Runs.First();Assert.Equal(run.Start,row.Run!.Start);

@@ -3074,8 +3074,8 @@
         "SyncShark.Host:SyncShark.Host.RunReader",
         "Lines(RunLines,CancellationToken)"
       ],
-      "hash": "36df9c848d08~b494f170ad25~3a7c2f4790ea~880cbab5d11f~a11fb61d4b38~8bc6",
-      "size": 51,
+      "hash": "6dba891e76dd~e2955fe6dc19~6c9295cba18c~33365c49cb79~72a72cd1d8bb~dbe0",
+      "size": 60,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -3280,7 +3280,7 @@
       "members": [],
       "verdict": "FALSE-POSITIVE",
       "occurrence": 0,
-      "use": "36df9c848d08~b494f170ad25~3a7c2f4790ea~880cbab5d11f~a11fb61d4b38~8bc6",
+      "use": "6dba891e76dd~e2955fe6dc19~6c9295cba18c~33365c49cb79~72a72cd1d8bb~dbe0",
       "reason": "One byte for the comma that separates each serialized row in the reply's JSON array (conservative on the first row); a format width, not a tunable."
     },
     {
@@ -3295,7 +3295,7 @@
       "members": [],
       "verdict": "FALSE-POSITIVE",
       "occurrence": 0,
-      "use": "36df9c848d08~b494f170ad25~3a7c2f4790ea~880cbab5d11f~a11fb61d4b38~8bc6",
+      "use": "6dba891e76dd~e2955fe6dc19~6c9295cba18c~33365c49cb79~72a72cd1d8bb~dbe0",
       "reason": "Zero is the start of the log file: a backward page has more only while bytes remain before position 0."
     },
     {

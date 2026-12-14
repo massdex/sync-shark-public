@@ -12,7 +12,7 @@ public sealed class ActivityReaderTests
     private static ActivityQuery Query(string search="")=>new(Today.AddDays(-6),Today.AddDays(1),ActivityFilter.AllActivity,search,new HashSet<string>(),new HashSet<FileGroup>());
     private static LogLineInfo File(int hour,string text="same")=>new(Today.AddHours(hour),new(RunEventKind.Effect,"Upload",text,"","Remote"));
     private static LogLineInfo Marker(RunHistory run,int hour,bool open=false)=>new(Today.AddHours(hour),RunEvent.Parse(run.Line()),Open:open);
-    private sealed class Wire(int raw=2):IAsyncDisposable {
+    private sealed class Wire(int limit=2):IAsyncDisposable {
         private readonly string name=Guid.NewGuid().ToString("N");
         private readonly CancellationTokenSource stop=new(TimeSpan.FromSeconds(30));
         private NamedPipeClientStream? client;private NamedPipeServerStream? server;
@@ -27,9 +27,17 @@ public sealed class ActivityReaderTests
                 ApiResult reply;
                 if(Denied==q.Log)reply=new(ApiResult.Unreadable);else {
                     var log=Logs[request.Log];var end=request.End??log.Count;var before=request.Older?.Before??end;
-                    int from=(int)Math.Max(0,before-raw);
-                    var rows=Enumerable.Range(from,(int)before-from).Reverse().Select(i=>log[i] with {RecordEnd=i+1,RecordStart=i}).ToArray();
-                    reply=new(ApiResult.Ok,new LinePage(rows,end,null,End:end,Older:new(from==0?null:from)));
+                    int from = (int)before;
+                    DateTimeOffset? previous = null;
+                    var rows = new List<LogLineInfo>();
+                    while (from > 0 && rows.Count < limit) {
+                        var row = log[--from];
+                        if (request.Scope?.Matches(row.Event.Path) == false) continue;
+                        if (row.At < request.Since && (previous == null || row.At > previous)) previous = row.At;
+                        if (row.Event.Kind != RunEventKind.Stage && (row.At < request.Since || row.At >= request.Until)) continue;
+                        rows.Add(row with { RecordEnd = from + 1, RecordStart = from });
+                    }
+                    reply = new(ApiResult.Ok, new LinePage(rows, end, null, previous, end, new(from == 0 ? null : from)));
                 }
                 await PipeFrame.WriteAsync(server!,ApiWire.ResultFrame(reply),stop.Token);
             }
@@ -52,18 +60,91 @@ public sealed class ActivityReaderTests
         w.Logs["A"]=[File(0,"before"),Marker(run,0),File(-1,"inside"),Marker(run with {Outcome=RunHistory.Completed},0),File(0,"after")];w.Logs["B"]=[File(1)];
         var r=w.Reader(Query() with {Since=Today},8);r.Select("p","A","one",false);r.Select("q","B","two",false);await r.Page(false,default);
         Assert.Equal(new[]{"B/1","A/5","A/4","A/1"},Keys(r));Assert.Equal(Today.AddDays(-1),r.PreviousDay);
+        Assert.All(w.Reads, q => Assert.Equal(Today.ToUniversalTime(), q.Since));
+        w.Reads.Clear();
         var detail=w.Reader(Query() with {Span=run,SpanEnd=4},8);detail.Select("p","A","one",false);await detail.Page(false,default);Assert.Equal(new[]{"A/3"},Keys(detail));
+        Assert.All(w.Reads, q => Assert.True(q.Since == null && q.Until == null && q.End == 4));
     }
     /// <summary>The previous day is offered before the read reaches byte zero.</summary>
     [Fact] public async Task T2_Previous_day_is_offered_before_the_prefix_is_exhausted(){
         LogLineInfo At(int minutes)=>new(Today.AddMinutes(minutes),new(RunEventKind.Effect,"Upload","same","","Remote"));
-        await using var w=new Wire(4);w.Logs["A"]=[..Enumerable.Repeat(File(-30),20),At(1),At(-1),At(2)];w.Logs["B"]=[File(1)];
+        await using var w=new Wire(2);w.Logs["A"]=[..Enumerable.Repeat(File(-30),20),At(1),At(-1),At(2)];w.Logs["B"]=[File(1)];
         var r=w.Reader(Query() with {Since=Today},8);r.Select("p","A","one",false);r.Select("q","B","two",false);
         bool offered=false;var offeredAtRead=new List<bool>();w.Before=q=>{if(q.Log=="A")offeredAtRead.Add(offered);return Task.CompletedTask;};
         await r.Page(false,default,()=>offered|=r.PreviousDay==Today.AddDays(-1));
         Assert.Equal(new[]{"B/1","A/23","A/21"},Keys(r));Assert.False(r.OlderAvailable);Assert.True(offeredAtRead.Last(),"Yesterday was not offered before the read that reaches byte zero");
+        Assert.Equal(new long?[] { null, 20 }, w.Reads.Where(q => q.Log == "A").Select(q => q.Older!.Before));
         var yesterday=w.Reader(Query() with {Since=Today.AddDays(-1),Until=Today},8);yesterday.Select("p","A","one",false);await yesterday.Page(false,default);Assert.Equal(new[]{"A/22"},Keys(yesterday));
     }
+    /// <summary>Even an out-of-period End settles its in-period Start in a retired log.</summary>
+    [Fact] public async Task Rollback_across_midnight_does_not_invent_an_unexpected_run()
+    {
+        await using var w = new Wire(1);
+        var run = new RunHistory(RunHistory.Repair, "trigger", Today, RunHistory.Running);
+        w.Logs["A"] = [Marker(run, 0), Marker(run with { Outcome = RunHistory.Completed }, -1)];
+        var reader = w.Reader(Query() with { Since = Today }, 1);
+        reader.Select("p", "A", "one", false);
+        await reader.Page(false, default);
+        Assert.True(reader.NoMatch);
+        Assert.Equal(Today.AddDays(-1), reader.PreviousDay);
+        Assert.All(w.Reads, q => Assert.Equal(Today.ToUniversalTime(), q.Since));
+    }
+
+    /// <summary>The local calendar includes both sides of a clock change but excludes the next midnight.</summary>
+    [Fact] public async Task Period_sends_each_local_midnight_and_preserves_scoped_previous_day()
+    {
+        var day = new DateTime(2025, 10, 26, 0, 0, 0, DateTimeKind.Local);
+        DateTimeOffset first = day, until = day.AddDays(1);
+        LogLineInfo At(DateTimeOffset at, string path = "Folder/hit.pdf") => File(0, path) with { At = at };
+        await using var w = new Wire();
+        w.Logs["A"] = [At(first.AddDays(-2)), At(first.AddTicks(-1), "Other/hit.pdf"), At(first),
+            At(first.AddMinutes(90)), At(first.AddMinutes(150)), At(until.AddTicks(-1)), At(until)];
+        var query = Query() with { Since = day, Until = day.AddDays(1), Path = new("Folder", true),
+            Operations = new HashSet<string> { "FilterUpload" }, Types = new HashSet<FileGroup> { FileGroup.Pdf } };
+        var reader = w.Reader(query, 4);
+        reader.Select("p", "A", "one", false);
+        await reader.Page(false, default);
+        Assert.Equal(new[] { "A/6", "A/5", "A/4", "A/3" }, Keys(reader));
+        Assert.Equal(day.AddDays(-2), reader.PreviousDay);
+        Assert.All(w.Reads, q => {
+            Assert.Equal(first.ToUniversalTime(), q.Since);
+            Assert.Equal(until.ToUniversalTime(), q.Until);
+            Assert.Equal(query.Path, q.Scope);
+        });
+    }
+
+    /// <summary>A restored live spill may contain older history below its fence; only history sends the period.</summary>
+    [Fact] public async Task Live_spill_cannot_supply_previous_day_from_below_the_history_cursor()
+    {
+        await using var w = new Wire(4);
+        w.Logs["A"] = [File(-48), File(1), File(-1), File(2)];
+        var reader = w.Reader(Query() with { Since = Today }, 2);
+        reader.Select("p", "A", "one", true, new("p", "A", 3, 2, 4, LiveBefore: 4));
+        await reader.Page(false, default);
+        Assert.Equal(new[] { "A/4", "A/2" }, Keys(reader));
+        Assert.Equal(Today.AddDays(-2), reader.PreviousDay);
+        Assert.Collection(w.Reads,
+            q => Assert.True(q.End == 4 && q.Since == null && q.Until == null),
+            q => Assert.True(q.End == 3 && q.Older?.Before == 2 && q.Since == Today.ToUniversalTime()));
+    }
+
+    /// <summary>A query change disconnects the outstanding Desktop read and cannot publish its stale rows.</summary>
+    [Fact] public async Task Cancelling_history_disconnects_the_pipe_without_late_rows()
+    {
+        await using var w = new Wire();
+        using var cancel = new CancellationTokenSource();
+        w.Logs["A"] = [File(1)];
+        w.Before = _ => { cancel.Cancel(); return Task.CompletedTask; };
+        var reader = w.Reader(Query(), 1);
+        reader.Select("p", "A", "one", false);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reader.Page(false, cancel.Token));
+        Assert.Empty(reader.Rows);
+        Assert.Empty(reader.Saved);
+        Assert.False(reader.Searching);
+        Assert.Null(reader.Fault);
+        Assert.Equal(Query().Since.ToUniversalTime(), Assert.Single(w.Reads).Since);
+    }
+
     /// <summary>A deep start stays replaced after a later repair.</summary>
     [Fact] public async Task T3_Deep_start_stays_replaced_after_another_repair(){
         await using var w=new Wire(1);var run=new RunHistory(RunHistory.Repair,"trigger",Today,RunHistory.Running);w.Logs["A"]=[Marker(run,0,true),File(1),File(2),File(3)];
@@ -85,6 +166,7 @@ public sealed class ActivityReaderTests
         await using var w=new Wire(1);w.Logs["A"]=[File(12),File(10),File(11)];w.Logs["B"]=[File(10),File(11)];
         var r=w.Reader(Query(),2);r.Select("a","A","one",true);r.Select("b","B","two",false);await r.Page(false,default);
         var keys=Keys(r).ToList();while(r.OlderAvailable){await r.Page(true,default);keys.AddRange(Keys(r));}Assert.Equal(new[]{"A/3","B/2","A/2","A/1","B/1"},keys);
+        Assert.All(w.Reads, q => Assert.Equal(Query().Until.ToUniversalTime(), q.Until));
     }
     /// <summary>An append needs neither an older cursor nor a later other-feed head.</summary>
     [Fact] public async Task T6_Append_does_not_require_older_or_precede_a_later_other_head(){
@@ -103,6 +185,7 @@ public sealed class ActivityReaderTests
         await using var w=new Wire(2);w.Logs["A"]=[..Enumerable.Range(0,30).Select(i=>i%3==0?File(-1,"needle"):File(1))];var r=w.Reader(Query("needle"),2);r.Select("a","A","one",false);
         await r.Page(false,default);var keys=Keys(r).ToList();while(r.OlderAvailable){await r.Page(true,default);keys.AddRange(Keys(r));}
         Assert.Equal(new[]{"A/28","A/25","A/22","A/19","A/16","A/13","A/10","A/7","A/4","A/1"},keys);Assert.Equal(15,w.Reads.Count);Assert.Equal(15,w.Reads.DistinctBy(x=>x.Older!.Before).Count());
+        Assert.All(w.Reads, q => Assert.True(q.Older!.Search && q.Since == Query().Since.ToUniversalTime()));
     }
     /// <summary>A resume uses the delivered anchor, not an in-flight older cursor.</summary>
     [Fact] public async Task T13_Resume_uses_the_delivered_anchor_not_an_inflight_older(){

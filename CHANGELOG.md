@@ -10,6 +10,12 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.87
+
+### Fixed
+
+- Activity opens faster when you have a lot of history. The background app now filters entries by date and sends Desktop only matching entries and run markers, instead of making Desktop read every log.
+
 ## 0.4.86
 
 ### Fixed
