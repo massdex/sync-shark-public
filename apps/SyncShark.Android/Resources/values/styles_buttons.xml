@@ -1,0 +1,13 @@
+<resources>
+  <style name="ShellTextAction" parent="Widget.Material3.Button.TextButton">
+    <item name="android:minHeight">@dimen/touch_target</item>
+  </style>
+  <style name="ShellIconAction" parent="Widget.AppCompat.ImageButton">
+    <item name="android:layout_width">@dimen/touch_target</item>
+    <item name="android:layout_height">@dimen/touch_target</item>
+    <item name="android:padding">12dp</item>
+    <item name="android:scaleType">fitCenter</item>
+    <item name="android:tint">?attr/colorOnSurface</item>
+    <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+  </style>
+</resources>
