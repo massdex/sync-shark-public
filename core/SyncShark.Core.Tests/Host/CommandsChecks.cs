@@ -52,7 +52,8 @@ internal static class CommandsChecks
         await f.Call(0, "pairs", "include", "--pair", id, "--rel", "KEPT");
         Check.Require((await f.Call(0, "pairs", "exclusions", "--pair", id)).Length == 0, "Include did not remove the matching rule");
         await f.Call(0, "ignores", "set", "--pair", id, "--rules", "FileExtension:TMP");
-        Check.Require((await f.Call(0, "ignores", "list", "--pair", id)).Contains(".tmp"), "Normalized ignore missing");
+        var ignores = await f.Call(0, "ignores", "list", "--pair", id);
+        Check.Require(ignores.StartsWith(Text.Get(TextKey.ResultIgnoreRulesHeader, (TextArg.Pair, pair.Name)), StringComparison.Ordinal) && ignores.Contains(".tmp"), "Pair name or normalized ignore missing");
         await f.Call(0, "pairs", "new-files", "--pair", id, "--choice", "online-only");
         Check.Require((await db.Pairs.ListAsync(default)).Single().Rules.NewFilesOnlineOnly &&
             (await f.Call(0, "ignores", "list", "--pair", id)).Contains(".tmp"), "New-files lost the choice or replaced other rules");
@@ -99,8 +100,12 @@ internal static class CommandsChecks
         var kept = (await db.Pairs.ListAsync(default)).Single(); Check.Require(kept.FirstSyncDone && kept.Roots == pair.Roots && kept.LastError == null, "Keep changed baseline or retained pair error");
         await f.Call(0, "pairs", "root", "--pair", id, "--choice", "first-sync");
         Check.Require(!(await db.Pairs.ListAsync(default)).Single().FirstSyncDone, "First-sync did not reset the pair");
+        Check.Require((await f.Call(0, "pairs", "remove", "--pair", id, "--choice", "cancel")).TrimEnd() == Text.Get(TextKey.ResultPairNotRemoved, (TextArg.Pair, pair.Name), (TextArg.Reason, "cancel")), "Cancelled removal did not name the pair");
+        Check.Require((await f.Call(0, "pairs", "remove", "--pair", id)).TrimEnd() == Text.Get(TextKey.ResultPairRemoved, (TextArg.Pair, pair.Name)), "Removal did not name the pair");
         await Accounts();
         await Reconnect();
+        await Reconnect("last_error");
+        await Reconnect("state_json");
         await AddRefusals();
     }
 
@@ -110,7 +115,7 @@ internal static class CommandsChecks
             stages.TryGetValue(path, out var failure) ? throw failure : base.Read(pair, path);
     }
 
-    private static async Task Reconnect()
+    private static async Task Reconnect(string? rejectedColumn = null)
     {
         var stages = new Dictionary<string, Exception>();
         await using var f = new HostContractChecks.Fixture(wrapLocal: files => new LaunchFailures(files, stages), databaseName: "reconnect.db");
@@ -148,16 +153,29 @@ internal static class CommandsChecks
         Stage(untyped, new InvalidOperationException("fixture detail"));
         var lines = new List<string>();
         SyncShark.Host.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);
+        if (rejectedColumn != null) {
+            using var c = f.Host.Store!.Connect(); using var cmd = c.Connection.CreateCommand();
+            cmd.CommandText = $"CREATE TRIGGER refuse BEFORE UPDATE OF {rejectedColumn} ON pair WHEN OLD.id='{typed.Id}' BEGIN SELECT RAISE(ABORT,'store detail'); END";
+            cmd.ExecuteNonQuery();
+        }
         var reply = await f.Commands.Connect(f.Host, default);
         var started = f.Host.Progress(later.Id) != null;
         var saved = f.Commands.Connections.Read(f.Folder.FullName).Contains(id);
         Check.Require(saved && reply.IsOk() && reply.Value is AccountId account && account.Id == id && started,
-            $"Reconnect saved={saved}, reply={reply.Status}, later started={started}, first paused={f.Host.Store!.Pairs.Find(typed.Id)!.Rules.Paused}, problem={f.Host.Store.Pairs.Find(typed.Id)!.LastError}");
+            $"Reconnect rejected={rejectedColumn}, saved={saved}, reply={reply.Status}, later started={started}, first paused={f.Host.Store!.Pairs.Find(typed.Id)!.Rules.Paused}, problem={f.Host.Store.Pairs.Find(typed.Id)!.LastError}");
         await Watching(later);
         Check.Require(File.ReadAllBytes(Path.Combine(later.LocalRoot, "later")) is [2] && f.Host.Progress(later.Id)?.LastRepairEnd == null,
             "A failed launch prevented normal catch-up or triggered Repair");
         foreach (var failure in stages.Values)
             Check.Require(lines.Any(line => line.StartsWith(failure.GetType().Name + "; ") && !line.Contains(failure.Message)), "Missing sanitized launch diagnostic");
+        if (rejectedColumn != null) {
+            Check.Require(lines.Any(line => line.StartsWith(nameof(Microsoft.Data.Sqlite.SqliteException) + "; ")) && lines.All(line => !line.Contains("store detail")),
+                "Missing or unsanitized store diagnostic");
+            Check.Require(f.Host.Progress(off.Id) == null && f.Host.Store!.Pairs.Find(off.Id)!.Rules.Paused, "Store failure enabled an Off pair");
+            await Problem(typed, rejectedColumn == "last_error" ? null : TextKey.FailRootChanged, paused: rejectedColumn != "state_json");
+            await Problem(untyped, TextKey.PairNotSyncing);
+            return;
+        }
         await f.Call(0, "accounts", "connect");
         await Problem(typed, TextKey.FailRootChanged);
         await Problem(untyped, TextKey.PairNotSyncing);
@@ -183,15 +201,22 @@ internal static class CommandsChecks
             stages.Add(Path.GetFileName(path), failure);
         }
 
-        async Task Problem(PairDef pair, TextKey key)
+        async Task Problem(PairDef pair, TextKey? key, bool paused = true)
         {
             var api = new SyncShark.Host.HostApi(f.Host, f.Commands);
             var info = ApiExchange.Required<PairInfo>(await api.Call("pair.get", new PairId(pair.Id)));
             var notices = ApiExchange.Required<Page<ItemInfo>>(await api.Call("item.list", new ItemList(pair.Id, ItemList.Notices)));
-            var text = Text.Get(key, (TextArg.Pair, pair.Id));
-            Check.Require(!info.Running && info.Definition.Rules is { Paused: true, ResumeAt: null } && info.Definition.LastError == key.ToString() &&
-                info.Notices == 1 && info.ProblemText == text && notices.Items is [{ Path: null, Actions: [] } notice] && notice.Text == text,
-                $"Failed launch did not leave the pair Off with one {key} notice");
+            Check.Require(!info.Running && info.Definition.Rules.Paused == paused && info.Definition.Rules.ResumeAt == null && info.Definition.LastError == key?.ToString(),
+                $"Failed launch did not leave paused={paused}, problem={key}");
+            if (key == null) {
+                Check.Require(info.Notices == 0 && info.ProblemText == null && notices.Items is [], "Rejected problem appeared as saved");
+                return;
+            }
+            var text = Text.Get(key.Value, (TextArg.Pair, pair.Name));
+            Check.Require((await f.Call(0, "status", "--pair", pair.Id)).Contains(text), "Status did not show the stored problem");
+            if (paused) Check.Require((await f.Call(2, "repair", "--pair", pair.Id)).TrimEnd() == text, "Refused Repair did not show the stored problem");
+            Check.Require(info.Notices == 1 && info.ProblemText == text && notices.Items is [{ Path: null, Actions: [] } notice] && notice.Text == text,
+                $"Failed launch did not leave one {key} notice");
         }
 
         async Task Watching(PairDef pair)

@@ -89,9 +89,12 @@ public sealed class Commands
                         RemoteReadStoppedException remote => remote.Cause,
                         _ => TextKey.PairNotSyncing
                     };
-                    await host.Store!.Pairs.SetPairErrorAsync(pair.Id, cause.ToString(), CancellationToken.None);
-                    await host.Pause(pair, true, CancellationToken.None);
-                    new Host.DiagnosticLog().Line(RunLog.FailureTag(e));
+                    var log = new Host.DiagnosticLog();
+                    log.Line(RunLog.FailureTag(e));
+                    try { await host.Store!.Pairs.SetPairErrorAsync(pair.Id, cause.ToString(), CancellationToken.None); }
+                    catch (Exception error) when (error is not (OutOfMemoryException or OperationCanceledException)) { log.Line(RunLog.FailureTag(error)); }
+                    try { await host.Pause(pair, true, CancellationToken.None); }
+                    catch (Exception error) when (error is not (OutOfMemoryException or OperationCanceledException)) { log.Line(RunLog.FailureTag(error)); }
                 }
             }
             return new(ApiResult.Ok,accountId);

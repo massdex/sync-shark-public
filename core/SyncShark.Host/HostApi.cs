@@ -44,7 +44,7 @@ public sealed partial class HostApi
         dispatch.Bind<AccountList>("AccountList",(p,ct) => commands.Accounts(ct,p.Id));
         dispatch.Bind<Empty>("AccountConnect",(_,ct) => commands.Connect(host,ct));
         dispatch.Bind<AccountId>("AccountDisconnect",async (p,ct) => await commands.Disconnect(host,p.Id,ct) is {} reason ? new(ApiResult.Partial,p,reason) : new(ApiResult.Ok,p));
-        dispatch.Bind<RemovePair>("PairRemove",(p,ct) => Mutate(async () => { await Pair(p.Id,ct); var result = await host.Remove(p.Id,p.Choice,ct); return new(result.Choices == null ? ApiResult.Ok : ApiResult.Choice,result); },ct));
+        dispatch.Bind<RemovePair>("PairRemove", Remove);
         dispatch.Bind<AddPair>("PairAdd",async (p,ct) => string.IsNullOrWhiteSpace(p.Name) ? new(ApiResult.Invalid,Refusal:TextKey.PairNameRequired) : await commands.Add(host,p,ct));
         dispatch.BindProgress<RepairPair>("PairRepair",Repair);
         dispatch.CheckCatalog();
@@ -98,6 +98,11 @@ public sealed partial class HostApi
         // A notice Save replies without the rules: Preview with its outcome rows, Confirm with a count per outcome word.
         return new(ApiResult.Ok,p.Preview ? new Page<FolderStateOutcome>(saved.Rows,next) : FolderStatesSave.NoticeResult(saved.Rows));
     },ct);
+    private Task<ApiResult> Remove(RemovePair p,CancellationToken ct) => Mutate(async () => {
+        var pair = await Pair(p.Id,ct);
+        var result = await host.Remove(p.Id,p.Choice,ct);
+        return new(result.Choices == null ? ApiResult.Ok : ApiResult.Choice,result,CommandText.Removed(result.Effect,pair.Name));
+    },ct);
     private async Task<ApiResult> Roots(AcceptRoots p,CancellationToken ct) {
         // A pair moves to another account only with its Dropbox folder there, and only by starting afresh.
         if (!p.ValidChoice()) return new(ApiResult.Invalid);
@@ -118,7 +123,7 @@ public sealed partial class HostApi
             if (pair.LastError == nameof(TextKey.FailDriveRestored)) return new(ApiResult.Refused,Reason:Text.Get(TextKey.FailDriveRestored));
             if (!pair.Rules.Paused) await host.Launch(pair,ct,requested:true,onRunner:(log,loop) =>
                 waiting = new LiveOutput().FollowAsync(log,() => loop.RequestRepair(),p.ShowFiles,e=>progress(e),host.Settings,log.Ended,ct));
-            if (waiting == null) return new(ApiResult.Refused,Reason:(pair.Rules.Paused ? null : host.HoldReason) ?? pair.LastError ?? Text.Get(TextKey.PairNotSyncing,(TextArg.Pair,p.Id)));
+            if (waiting == null) return new(ApiResult.Refused,Reason:(pair.Rules.Paused ? null : host.HoldReason) ?? Render.Reason(pair));
         } finally { host.Gate.Release(); }
         var end = await waiting;
         if (end is {} terminal) return new(terminal.SuccessfulRepairEnd ? ApiResult.Ok : ApiResult.Failed,terminal);

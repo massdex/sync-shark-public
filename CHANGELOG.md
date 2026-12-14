@@ -10,6 +10,13 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.85
+
+### Fixed
+
+- Notices, command-line results and confirmation dialogs now show the pair name instead of an internal ID.
+- When you reconnect an account, the other enabled pairs still start even if Sync Shark cannot save one pair's startup error or switch it off.
+
 ## 0.4.84
 
 ### Changed

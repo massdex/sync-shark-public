@@ -188,7 +188,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
                 break;
             case AccountsConnect: await output.WriteLineAsync(Value<AccountId>(r).Id); break;
             case PairsAdd: await output.WriteLineAsync(CommandText.Pair(Value<PairDef>(r))); break;
-            case PairsRemove: await output.WriteLineAsync(CommandText.Removed(Value<Removal>(r).Effect,Id)); break;
+            case PairsRemove: await output.WriteLineAsync(r.ShownReason() ?? CommandText.Removed(Value<Removal>(r).Effect,Id)); break;
             case MakeOnlineOnly: case KeepOnThisPc: await output.WriteLineAsync(Text.Get(TextKey.OnlineOnlyMarked)); break;
             case Repair: await Progress(Value<RunEvent>(r)); break;
         }

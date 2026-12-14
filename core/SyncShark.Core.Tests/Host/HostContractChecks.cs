@@ -316,7 +316,7 @@ internal static class HostContractChecks
             Check.Require((await Call("run.lines",new {pair=id,log=ResourceNames.NewId()},hello.Instance)).Status == "missing","Missing log was treated as readable");
             await fresh.Call(2, "repair", "--pair", "unknown"); await fresh.Call(2, "repair", "--pair", pair.Id);
             await fresh.Call(0, "pause", "--pair", pair.Id);
-            Check.Require((await fresh.Call(2, "repair", "--pair", pair.Id)).Contains(Text.Get(TextKey.PairNotSyncing, (TextArg.Pair, pair.Id))), "Paused pair repair not refused");
+            Check.Require((await fresh.Call(2, "repair", "--pair", pair.Id)).Contains(Text.Get(TextKey.PairNotSyncing, (TextArg.Pair, pair.Name))), "Paused pair repair did not name the pair");
             Check.Require(fresh.Host.CurrentLog(id) == null, "Repair launched a paused pair");
             await fresh.Call(0, "resume", "--pair", id);
             await fresh.Host.DetachAccount([pair],pair.ConnectionId);

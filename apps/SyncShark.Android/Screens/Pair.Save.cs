@@ -84,7 +84,7 @@ internal sealed partial class Pair
     {
         if (Edited) { ui.Message(ClientText.Get("SaveOrDiscardFirst")); return; }
         string title = ClientText.Get(keep ? "ConfirmKeepRoots" : "ConfirmResetRoots");
-        if (await Confirm(title,saved.Id + "\n" + Roots + (keep ? "" : "\n" + Effect(differs,oneSide)),title) != 1) return;
+        if (await Confirm(title,Roots + (keep ? "" : "\n" + Effect(differs,oneSide)),title) != 1) return;
         var input = keep ? new AcceptRoots(saved.Id,OptionKeys.KeepValue) : new AcceptRoots(saved.Id,OptionKeys.FirstSyncValue,FirstSyncChoice.DiffersValue(differs),oneSide);
         saved = draft = ScreenHost.Value<PairDef>(await ui.Host.Call(ScreenHost.Method(CommandKeys.PairsRoot),input)); if (Alive) Render();
     }

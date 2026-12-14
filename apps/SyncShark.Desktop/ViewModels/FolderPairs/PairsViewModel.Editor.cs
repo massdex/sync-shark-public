@@ -123,7 +123,7 @@ public sealed partial class PairsViewModel
     }
     private async Task<bool> Saving() { try { return await SaveDraft(); } finally { saving = null; OnPropertyChanged(nameof(Editable)); OnPropertyChanged(nameof(EditsAllowed)); } }
     private void LoadDraft(PairInfo? target) => Draft=baseline=target==null?"":PairDraft.IgnoreText(target.Definition.Rules.Ignores);
-    private bool Confirm(PairInfo p,string label,SyncChoices? choices=null,string? title=null)=>dialogs.Confirm(new(DesktopText.Get(title??label),string.Join(Environment.NewLine,DesktopText.Get(label),p.Definition.Id,p.Definition.Name,p.Definition.LocalRoot,p.Definition.RemoteRoot),DesktopText.Get("ConfirmChange"),DesktopText.Get("Cancel"),true,Choices:choices));
+    private bool Confirm(PairInfo p,string label,SyncChoices? choices=null,string? title=null)=>dialogs.Confirm(new(DesktopText.Get(title??label),string.Join(Environment.NewLine,DesktopText.Get(label),p.Definition.Name,p.Definition.LocalRoot,p.Definition.RemoteRoot),DesktopText.Get("ConfirmChange"),DesktopText.Get("Cancel"),true,Choices:choices));
     // One Save: the shared order runs this editor's steps.
     private async Task<bool> SaveDraft() {
         if(selectionError || Selected is not {} p) return false;

@@ -39,7 +39,7 @@ internal sealed partial class CliExchange
                         (TextArg.Pair,pair.Id),(TextArg.Name,pair.Name),(TextArg.Finished,info.LastSuccessfulFullEnd?.ToString(LogLine.TimestampFormat,CultureInfo.InvariantCulture) ?? ""),
                         (TextArg.Count,(info.Notices ?? throw new JsonException()).ToString(CultureInfo.InvariantCulture)));
                     await output.WriteLineAsync(status);
-                    if (pair.LastError != null) await output.WriteLineAsync(pair.LastError);
+                    if (info.ProblemText != null) await output.WriteLineAsync(info.ProblemText);
                     goto case PairsExclusions;
                 case PairsExclusions: foreach (var rule in pair.Rules.Exclusions) await output.WriteLineAsync(CommandText.Excluded(rule)); break;
                 case IgnoresList: await output.WriteLineAsync(CommandText.Ignores(pair)); break;
