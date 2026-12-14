@@ -1,0 +1,23 @@
+namespace SyncShark.Core.Contracts;
+
+public sealed record PairDef(string Id, string Name, string LocalRoot, string RemoteRoot, string Provider, string ConnectionId, PairRules Rules, RootIds? Roots, string? LastError)
+{
+    /// <summary>The local volume classification recorded with this binding, not part of the client definition.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DriveType? LocalDriveType { get; init; }
+
+    /// <summary>Whether both definitions map the same local folder to the same account and folder.</summary>
+    public bool SameEndpoints(PairDef other) => ConnectionId == other.ConnectionId && PathNames.Same(LocalRoot, other.LocalRoot) && PathNames.Same(RemoteRoot, other.RemoteRoot);
+
+    /// <summary>Compares independently decoded definitions, including each ordered rule list.</summary>
+    public static bool SameValues(PairDef? a,PairDef? b) {
+        if(a==b) return true;
+        if(a==null || b==null) return false;
+        var x=a.Rules; var y=b.Rules;
+        return x.Exclusions.SequenceEqual(y.Exclusions) && x.Ignores.SequenceEqual(y.Ignores) && x.FirstSyncs.SequenceEqual(y.FirstSyncs) && x.Removals.SequenceEqual(y.Removals) &&
+            a with { LocalDriveType=b.LocalDriveType, Rules=x with { Exclusions=y.Exclusions, Ignores=y.Ignores, FirstSyncs=y.FirstSyncs, Removals=y.Removals } } == b;
+    }
+
+    /// <summary>No whole-pair first sync is pending.</summary>
+    public bool FirstSyncDone => !Rules.FirstSyncs.Any(r => r.Path.Length == 0);
+}
