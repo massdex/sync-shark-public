@@ -117,7 +117,7 @@ public sealed partial class HostApi
         await foreach (var n in host.Store!.Pairs.NoticesAsync(input.Pair,ct,hidden,input.After,reason,input.Search))
             if (part == null || Parts(n).Contains(part)) yield return n;
     }
-    private Task<ApiResult> ApplyNoticeBatch(ItemList input, bool retry, CancellationToken ct) => Mutate(async () => {
+    private Task<ApiResult> ApplyNoticeBatch(string method, ItemList input, bool retry, CancellationToken ct) => Mutate(async () => {
         if (input.Path != null || input.View is not (ItemList.Notices or ItemList.Ignored) ||
             input.After is {} after && PathNames.Key(PathNames.NormalizeInventoryPath(after)) != after) return new(ApiResult.Invalid);
         var pair = await Pair(input.Pair,ct);
@@ -137,7 +137,6 @@ public sealed partial class HostApi
             // Both the largest possible reply and the next request must fit before committing this page.
             counts[NoticeActionResult.Done] = counts[NoticeActionResult.Changed] = rows.Count;
             var reply = new ApiResult(ApiResult.Ok,new NoticeActionResult(counts,NoticeActionResult.Changed,next));
-            var method = CliSyntax.Method(retry ? CommandKeys.Retry : CommandKeys.Ignore);
             if (ApiWire.Frame(PipeFrame.Result,reply).Length - sizeof(byte) > PipeFrame.MaximumPayload ||
                 ApiWire.CallFrame(method,input with { After = next },instance).Length - sizeof(byte) > PipeFrame.MaximumPayload) return new(ApiResult.Unrepresentable);
             counts.Clear();

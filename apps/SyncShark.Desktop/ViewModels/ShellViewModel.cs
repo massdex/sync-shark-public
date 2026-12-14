@@ -91,7 +91,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
             () => QuitRequested?.Invoke(), PairsPage.ResolveDraft,fixture) {External=external};
         Navigation = new() { runsItem, new(DesktopText.Get("Pairs"), "folder", pairs) };
         Runs.OpenPair = id => OpenPair(id);
-        var home = homePage = new Home.HomeViewModel(scoped, id => OpenPair(id), id => { SelectView(Runs, id); }, OpenNotices, (id, show, period, kind) => { Runs.SetHomeFilters(show, period, kind); SelectView(Runs, id); }, reader: host) {External=external, Live=released as LiveHost};
+        var home = homePage = new Home.HomeViewModel(scoped, id => OpenPair(id), id => { SelectView(Runs, id); }, OpenNotices, (id, show, period, kind) => { Runs.SetHomeFilters(show, period, kind); SelectView(Runs, id ?? PairOption.All.PairId); }, reader: host) {External=external, Live=released as LiveHost};
         Navigation.Insert(0, new(DesktopText.Get("HomePage"), NavGlyph.home.ToString(), home));
         Navigation.Add(new(DesktopText.Get("NoticesPage"), NavGlyph.attention.ToString(), notices));
         Navigation.Add(new(DesktopText.Get("ConnectionsPage"), NavGlyph.cloud.ToString(), connections));
@@ -382,13 +382,13 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
     private bool ApplyFilesCapability(StatusRead status, HostConnectionState connection) {
         // Only a ready host or a definite incompatibility can change the last known capability.
         var supported = _hostUsable && status.Host is {} info && HostMethods.Required.All(info.Methods.Contains);
-        if (supported && !Navigation.Contains(filesItem))
-            Navigation.Insert(Navigation.IndexOf(Navigation.Single(n => n.ViewModel == PairsPage)) + 1, filesItem);
-        else if (!supported && (_hostUsable || connection == HostConnectionState.Incompatible)) {
+        if (!supported && (_hostUsable || connection == HostConnectionState.Incompatible)) {
             if (CurrentViewModel == filesPage) SelectView(homePage);
-            Navigation.Remove(filesItem);
+            return Navigation.Remove(filesItem);
         }
-        return supported;
+        if (!supported || Navigation.Contains(filesItem)) return false;
+        Navigation.Insert(Navigation.IndexOf(Navigation.Single(n => n.ViewModel == PairsPage)) + 1, filesItem);
+        return true;
     }
 
     private void ApplyStatus(StatusRead status,bool refreshHistory) {
@@ -396,9 +396,9 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         var wasUsable = _hostUsable;
         _hostUsable = HostConnectionStateMapper.IsUsable(connection);
         lastStatus = status;
-        var supported = ApplyFilesCapability(status, connection);
+        var filesChanged = ApplyFilesCapability(status, connection);
         IsConnecting = false;
-        if (wasUsable != _hostUsable || filesItem.IsEnabled != supported) InteractionChanged();
+        if (wasUsable != _hostUsable || filesChanged) InteractionChanged();
         PairsPage.Refresh();
         if (_hostUsable) noticesPage.ApplyPairs(CurrentViewModel == noticesPage, force: !wasUsable);
         Accounts.Refresh();
@@ -549,7 +549,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
             WindowShown(windowShown);
             if (_hostUsable && CurrentViewModel == noticesPage) noticesPage.Refresh();
             if (CurrentViewModel == Runs) {
-                _=Runs.ApplyPairsAsync(ScopedPairs,_hostUsable && !IsStarting,pairId!=null || scope!=null || !Runs.Reading,pairId,scope,keepRows:pairId==null && scope==null);
+                _=Runs.ApplyPairsAsync(ScopedPairs,_hostUsable && !IsStarting,pairId!=null || scope!=null,pairId,scope,keepRows:pairId==null && scope==null);
                 Runs.SetVisible(true);
             }
             if (CurrentViewModel == Accounts) await Accounts.LoadAccounts();

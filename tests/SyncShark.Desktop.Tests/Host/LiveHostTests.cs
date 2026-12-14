@@ -62,8 +62,12 @@ public sealed class LiveHostTests
     }
 
     /// <summary>Only the original wire call can send; detached batch and row retries must report unavailability.</summary>
-    [Theory, InlineData(true), InlineData(false)]
-    public async Task Notice_wire_keeps_the_original_instance_and_never_replays(bool lost)
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(ApiResult.Stale, null)]
+    [InlineData(ApiResult.Unknown, null)]
+    [InlineData(ApiResult.Unknown, TextKey.RequestFailed)]
+    public async Task Notice_wire_keeps_the_original_instance_and_never_replays(string? status, TextKey? refusal)
     {
         var name = Guid.NewGuid().ToString("N");
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -77,14 +81,17 @@ public sealed class LiveHostTests
         var call = JsonSerializer.Deserialize<ApiCall>(frame.AsSpan(1), ApiWire.Json)!;
         Assert.Equal("original", call.Instance);
         Assert.Equal(page, ApiWire.Input<ItemList>(call.Params));
-        if (lost) server.Disconnect();
-        else await PipeFrame.WriteAsync(server, ApiWire.ResultFrame(new(ApiResult.Stale)), ct);
-        Assert.Equal(lost ? ApiResult.Unknown : ApiResult.Stale, (await pending).Status);
+        if (status == null) server.Disconnect();
+        else await PipeFrame.WriteAsync(server, ApiWire.ResultFrame(new(status, Refusal: refusal)), ct);
+        var reply = await pending;
+        Assert.Equal(status ?? ApiResult.Unknown, reply.Status);
+        Assert.Equal(refusal, reply.Refusal);
+        Assert.Equal(status != null, client.IsConnected);
         using var live = new LiveHost(Path.Combine(Path.GetTempPath(), name), name);
         var retry = ((IStructuredHost)live).BindNoticeAction();
         Assert.Equal(ApiResult.Unavailable, (await retry(HostMethods.ItemRetry, page, ct)).Status);
         Assert.Equal(ApiResult.Unavailable, (await live.Call(HostMethods.ItemRetry, new ItemPath(page.Pair, "child"), ct)).Status);
-        if (!lost) {
+        if (status != null) {
             client.Dispose();
             Assert.Equal(0, await server.ReadAsync(new byte[1], ct));
         }

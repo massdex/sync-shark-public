@@ -113,10 +113,11 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
             return reply = connected.Absent ? new(ApiResult.NotRunning) : peer == null ? new(ApiResult.NotTrusted)
                 : await exchange(pipe,discovery ? null : current?.Instance,cancel.Token);
         } finally {
+            var lostReply = reply?.Status == ApiResult.Unknown && pipe?.IsConnected == false;
             pipe?.Dispose();
             // Only a bound action treats Stale as a lost session; Files also uses it for a reset cursor.
             if (!discovery && !listing && method != HostMethods.HostWatch && !cancel.IsCancellationRequested &&
-                fullInfo?.Instance == current?.Instance && (reply?.Status is ApiResult.Unknown or ApiResult.NotRunning or ApiResult.NotTrusted or ApiResult.Unavailable
+                fullInfo?.Instance == current?.Instance && (lostReply || reply?.Status is ApiResult.NotRunning or ApiResult.NotTrusted or ApiResult.Unavailable
                     || reply?.Status == ApiResult.Stale && original == current?.Instance))
                 RecoverActivity();
         }

@@ -257,14 +257,23 @@ public class NoticeTargetTests
     }
 
     /// <summary>The first refusal ends the entire click, not just a group.</summary>
-    [Fact]
-    public async Task A_replacement_stops_all_remaining_groups_and_keeps_the_acknowledged_prefix()
+    [Theory]
+    [InlineData(ApiResult.Stale,null,"Sync Shark did not complete the change.")]
+    [InlineData(ApiResult.Invalid,null,"Sync Shark did not complete the change.")]
+    [InlineData(ApiResult.Unsupported,null,"Sync Shark did not complete the change.")]
+    [InlineData(ApiResult.Failed,null,"Sync Shark did not complete the change.")]
+    [InlineData(ApiResult.Refused,null,"Sync Shark did not complete the change.")]
+    [InlineData(ApiResult.Unrepresentable,null,"Sync Shark did not complete the change.")]
+    [InlineData(ApiResult.NotReady,null,"Sync Shark did not complete the change.")]
+    [InlineData(ApiResult.Unavailable,null,"Sync Shark is unavailable")]
+    [InlineData(ApiResult.Refused,"Folder changed.","Folder changed.")]
+    public async Task A_replacement_stops_all_remaining_groups_and_keeps_the_acknowledged_prefix(string status,string? reason,string expected)
     {
         var (vm,host) = await Open(); host.Inner.Items("p").RemoveAt(5); vm.Refresh(); await vm.Load;
-        host.Batch = q => Task.FromResult<ApiResult?>(q.After == null ? null : new(ApiResult.Stale));
+        host.Batch = q => Task.FromResult<ApiResult?>(q.After == null ? null : new(status,Reason:reason));
         await vm.Ignore.ExecuteAsync(vm.Choices); await vm.Load;
         Assert.Equal(1,host.Bindings); Assert.Equal(2,host.Batches.Count); Assert.Equal(["a/1","a/2"],host.Targets);
-        Assert.Equal("2 ignored · No further batches were sent: stale · 3 open for this pair",vm.ActionText);
+        Assert.Equal($"2 ignored · No further batches were sent: {expected} · 3 open for this pair",vm.ActionText);
     }
 
     /// <summary>A hidden page waits for navigation; a null Home count never becomes a synthetic zero.</summary>

@@ -15,7 +15,7 @@ public static class HostOutcomeText
                 case ApiResult.NotRunning: return ClientText.Get(ClientKey.ConnectionNotRunningTitle);
                 case ApiResult.NotTrusted: return ClientText.Get(ClientKey.ConnectionNotTrustedTitle);
             }
-            text = result.Status switch { ApiResult.Ok => DesktopText.Get("RunOutcomeCompleted"), ApiResult.Unknown => DesktopText.Get("ResultUnknown"), _ => result.Status };
+            text = result.Status switch { ApiResult.Ok => DesktopText.Get("RunOutcomeCompleted"), ApiResult.Unknown => DesktopText.Get("ResultUnknown"), _ => ClientText.Get(ClientKey.SyncSharkDidNotComplete) };
         }
         return name == null ? text : ForPair(name,text);
     }

@@ -47,6 +47,8 @@ internal sealed class Settings(Main ui)
         Choice(ClientText.Get(ClientKey.StatusIconStyle), ui.Appearance.Badges, v=>ClientText.Get(v.ToString()), v=>{ui.Appearance.Select(v); ui.Recreate();});
         ShowServiceSettings();
         ShowBin(token);
+        Section(ui.GetString(Resource.String.app_updates));
+        new AppUpdates(ui, token).Show();
         Section(ui.GetString(Resource.String.diagnostics));
         ActionRow(Resource.String.health_title,()=>HealthActivity.Open(ui));
 #if SYNC_SHARK_DIAGNOSTICS

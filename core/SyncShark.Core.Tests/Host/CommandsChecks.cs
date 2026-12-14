@@ -42,6 +42,7 @@ internal static class CommandsChecks
 
     public static async Task Run()
     {
+        await FailedLaunchClosesLog();
         await RefusedExchangeAsync();
         await using var f = new HostContractChecks.Fixture(); await f.Start();
         var pair = await f.AddPaused("A"); var id = pair.Id; var db = f.Host.Store!;
@@ -107,6 +108,26 @@ internal static class CommandsChecks
         await Reconnect("last_error");
         await Reconnect("state_json");
         await AddRefusals();
+    }
+
+    private static async Task FailedLaunchClosesLog()
+    {
+        using var pc = new Convergence.PcUser();
+        var path = pc.At("fixture.db");
+        var logs = pc.At("logs");
+        var failure = new IOException("Observer unavailable");
+        var host = new SyncShark.Host.Host(_ => throw new InvalidOperationException(), pc.Files, (_, _) => throw failure) {
+            PublishTopology = _ => { }
+        };
+        var db = await Db.OpenAsync(path, default);
+        host.Attach(db, null, path, logs, () => { });
+        try {
+            var pair = new PairDef(ResourceNames.NewId(), "Pair A", Directory.CreateDirectory(pc.At("pair")).FullName, "/Pair", "fixture", "account", new([], []), null, null);
+            await db.Pairs.AddAsync(pair, default);
+            try { await host.StartAsync(default); throw new InvalidOperationException("Observer failure did not escape startup"); }
+            catch (IOException e) when (e == failure) { }
+            using var reopened = File.Open(Directory.GetFiles(logs).Single(), FileMode.Open, FileAccess.Read, FileShare.None);
+        } finally { await host.StopAsync(default); }
     }
 
     private sealed class LaunchFailures(ILocalFiles files, Dictionary<string, Exception> stages) : TestDoubles.PortableNames(files)

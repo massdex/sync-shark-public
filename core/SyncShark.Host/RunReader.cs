@@ -11,7 +11,7 @@ internal sealed class RunReader(Host host, LogFiles files)
     internal void Evict(string id) => lastRepairs.TryRemove(id, out _);
     internal async Task<(SyncShark.Cli.Shared.Api.RepairSpan? Latest,DateTimeOffset? Success,bool Complete)> History(string id,CancellationToken ct) {
         if (!lastRepairs.TryGetValue(id,out var prior)) {
-            prior = await files.History(host.logs,id,host.Settings.LogReadBufferBytes,ct);
+            prior = await files.History(host.Logs,id,host.Settings.LogReadBufferBytes,ct);
             if (prior.Complete) lastRepairs.TryAdd(id,prior);
         }
         var live = host.CurrentLog(id)?.Snapshot.Last;
@@ -25,7 +25,7 @@ internal sealed class RunReader(Host host, LogFiles files)
             RunInfo? previous=null;
             // Filesystems may truncate the last write to a whole second.
             var cutoff=input.Since is {} since ? DateTimeOffset.FromUnixTimeSeconds(since.ToUnixTimeSeconds()) : (DateTimeOffset?)null;
-            foreach(var (id,file) in files.Retained(host.logs,input.Pair)) {
+            foreach(var (id,file) in files.Retained(host.Logs,input.Pair)) {
                 ct.ThrowIfCancellationRequested();var current=host.CurrentLog(input.Pair);bool active=current?.Id==id;
                 if(!active && cutoff.HasValue && file.LastWriteTimeUtc < cutoff && file.LastWriteTimeUtc > DateTime.FromFileTimeUtc(0)) {
                     if(file.Length!=0 && (previous==null || file.LastWriteTimeUtc>previous.PreviousUtc))
@@ -45,7 +45,7 @@ internal sealed class RunReader(Host host, LogFiles files)
     internal async Task<ApiResult> Lines(RunLines input,CancellationToken ct) {
         if (!Guid.TryParseExact(input.Log,ResourceNames.IdFormat,out _) || input.After < 0 || input.End < input.After || input.Until < input.Since ||
             input.Older != null && (input.After != 0 || input.Older.Before < 0)) return new(ApiResult.Invalid);
-        var path = files.Resolve(host.logs,input.Pair,input.Log); if (path == null) return new(ApiResult.Invalid);
+        var path = files.Resolve(host.Logs,input.Pair,input.Log); if (path == null) return new(ApiResult.Invalid);
         try {
             var log = host.CurrentLog(input.Pair); var snapshot = (log?.Id == input.Log ? log : null)?.Snapshot;
             if (snapshot is { Available:false }) return new(ApiResult.Unreadable);

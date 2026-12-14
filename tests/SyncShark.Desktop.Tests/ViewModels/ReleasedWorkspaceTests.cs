@@ -247,8 +247,8 @@ public class ReleasedWorkspaceTests
         var reply = new ApiResult(status);
         Assert.Equal(expected,HostOutcomeText.Display(reply)); Assert.Equal(expected,HostOutcomeText.Failure("Dropbox",reply));
         Assert.Equal("Dropbox: provider refused",HostOutcomeText.ForPair("Dropbox",reply with { Reason = "provider refused" }));
-        Assert.Equal("Pair A: notReady",HostOutcomeText.Failure("Pair A",new(ApiResult.NotReady)));
-        Assert.Equal("unsupported",HostOutcomeText.Display(new(ApiResult.Unsupported)));
+        Assert.Equal("Pair A: Sync Shark did not complete the change.",HostOutcomeText.Failure("Pair A",new(ApiResult.NotReady)));
+        Assert.Equal("Sync Shark did not complete the change.",HostOutcomeText.Display(new(ApiResult.Unsupported)));
     }
 
     /// <summary>The in-memory host distinguishes bulk actions from list reads.</summary>

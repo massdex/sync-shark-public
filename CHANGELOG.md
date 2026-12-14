@@ -10,6 +10,18 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.86
+
+### Fixed
+
+- Returning to Activity from the sidebar no longer reloads the entire history when the filters and pair selection are unchanged.
+- Desktop now shows a message such as “Sync Shark did not complete the change.” instead of a status word such as `stale` when no explanation is available.
+- Desktop stays connected when Sync Shark responds that the outcome of a request is unknown.
+
+### Internal
+
+- Sync Shark closes the run log if a pair fails to start. Bulk notice actions now use the same command name for routing and message size checks.
+
 ## 0.4.85
 
 ### Fixed

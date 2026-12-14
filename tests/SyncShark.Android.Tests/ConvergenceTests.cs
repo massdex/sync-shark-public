@@ -86,6 +86,10 @@ public sealed class ConvergenceTests : Instrumentation
         await Run(nameof(ServiceTests.Network), () => ServiceTests.Network(TargetContext!));
         await Run(nameof(SignInTests.AttemptCorrelation), () => SignInTests.AttemptCorrelation(TargetContext!));
         await Run(nameof(SignInTests), () => SignInTests.Run(this));
+        await Run(nameof(AndroidReleaseFeedTests), AndroidReleaseFeedTests.Run);
+        await Run(nameof(UpdateCheckTests), () => UpdateCheckTests.Run(TargetContext!));
+        await Run(nameof(UpdateDownloadTests), UpdateDownloadTests.Run);
+        await Run(nameof(UpdateInstallTests), UpdateInstallTests.Run);
         await Run(nameof(UpdateTests.Reopen), () => UpdateTests.Reopen(TargetContext!));
         await Run(nameof(ServiceTests.Lifecycle), () => ServiceTests.Lifecycle(this));
         await Run(nameof(ServiceRestartTests), () => ServiceRestartTests.Run(this));

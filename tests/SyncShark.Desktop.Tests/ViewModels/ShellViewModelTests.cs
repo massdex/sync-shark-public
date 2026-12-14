@@ -127,6 +127,92 @@ public sealed class ShellViewModelTests
         await shell.RefreshAsync(true); Assert.True(reader.Calls > activityReads);
     }
 
+    /// <summary>Only a targeted Home link should restart an unchanged, settled Activity query.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task Activity_return_reuses_populated_and_exhausted_history(bool empty)
+    {
+        using var shell = CreateAccountShell(out var reader, out _);
+        var lists = 0;
+        reader.ListLogsHook = (q,ct) => { lists++; return reader.Inner.ListLogsAsync(q,ct); };
+        await shell.LoadAsync();
+        var home = shell.SelectedNavigation;
+        var activity = shell.Navigation.Single(n => n.ViewModel == shell.Runs);
+        shell.SelectedNavigation = activity;
+        if (empty) {
+            shell.Runs.SelectPair(TestHost.DesignPairId);
+            shell.Runs.Search = "no-matching-history-item";
+            Assert.Null(shell.Runs.ReadError);
+        }
+        Assert.False(shell.Runs.Reading);
+        Assert.Equal(empty, shell.Runs.Runs.Count == 0);
+        Assert.True(lists > 0);
+        Assert.True(reader.HistoryReads > 0);
+        var rows = shell.Runs.Runs.ToArray();
+        shell.SelectedNavigation = home;
+        lists = 0;
+        var pages = reader.HistoryReads;
+        shell.SelectedNavigation = activity;
+        Assert.Equal((0, 0), (lists, reader.HistoryReads - pages));
+        Assert.Equal(rows, shell.Runs.Runs);
+        Assert.False(shell.Runs.Reading);
+    }
+
+    /// <summary>View all is an explicit query even when the selected pair already matches Activity.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task Activity_return_from_Home_view_all_refreshes_the_target(bool all)
+    {
+        var host = TestHost.CreateHost();
+        var reader = new TestHostProxy(host);
+        var lists = new List<string>();
+        reader.ListLogsHook = (q,ct) => { lists.Add(q.Pair); return host.ListLogsAsync(q,ct); };
+        using var shell = new ShellViewModel(reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
+        await shell.LoadAsync();
+        var home = shell.SelectedNavigation!;
+        var page = Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel>(home.ViewModel);
+        page.SelectedPairId = all ? PairOption.All.PairId : TestHost.DesignPairId;
+        await page.RunsPage.ExecuteAsync();
+        shell.Runs.Search = "no-matching-history-item";
+        shell.SelectedNavigation = home;
+        lists.Clear();
+        await page.RunsPage.ExecuteAsync();
+        Assert.Same(shell.Runs, shell.CurrentViewModel);
+        Assert.Equal(page.SelectedPairId, shell.Runs.SelectedPair!.PairId);
+        Assert.Empty(shell.Runs.Search);
+        Assert.NotEmpty(shell.Runs.Runs);
+        Assert.Equal(all ? shell.Runs.PairOptions.Where(p => p != PairOption.All).Select(p => p.PairId) : [TestHost.DesignPairId], lists);
+    }
+
+    /// <summary>When the current log changes off screen, keep earlier rows and prime the new log once.</summary>
+    [Fact]
+    public async Task Activity_return_merges_a_log_rotated_while_hidden()
+    {
+        var host = TestHost.CreateHost();
+        var reader = new TestHostProxy(host);
+        var status = await host.GetStatusAsync(default);
+        var pair = TestHost.Pair(status,TestHost.DesignPairId) with { CurrentLog = "first" };
+        reader.StatusHook = _ => Task.FromResult(status with { Pairs = [pair] });
+        reader.ListLogsHook = (_,_) => Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>([new("first",default,true)],null)));
+        var reads = new List<string>();
+        reader.ReadPageHook = (q,_) => {
+            reads.Add(q.Log);
+            var row = new LogLineInfo(DateTimeOffset.Now,new(global::SyncShark.Cli.Shared.RunEventKind.Effect,"Upload",q.Log,"","Remote"));
+            return Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([row],1,null)));
+        };
+        using var shell = new ShellViewModel(reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
+        await shell.LoadAsync();
+        var home = shell.SelectedNavigation;
+        var activity = shell.Navigation.Single(n => n.ViewModel == shell.Runs);
+        shell.SelectedNavigation = activity;
+        Assert.Equal("first",Assert.Single(shell.Runs.Runs).Line.Log);
+        shell.SelectedNavigation = home;
+        pair = pair with { CurrentLog = "second" };
+        await shell.RefreshAsync();
+        shell.SelectedNavigation = activity;
+        Assert.Equal(["first","second"],reads);
+        Assert.Equal(["first","second"],shell.Runs.Runs.Select(row => row.Line.Log).Order());
+        Assert.False(shell.Runs.Snapshot);
+    }
+
     /// <summary>Home history is read only while Home is visible.</summary>
     [Fact]
     public async Task Tray_start_reads_no_Home_history_and_leaving_Home_cancels_a_pending_count()

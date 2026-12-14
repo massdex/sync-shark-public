@@ -72,6 +72,25 @@ public sealed class ShellConnectionGateTests
         Assert.Same(home, shell.SelectedNavigation);
         shell.SelectedNavigation = files;
         Assert.Same(home, shell.SelectedNavigation);
+        Assert.False(files.IsEnabled);
+        proxy.StatusHook = null;
+        await shell.RefreshAsync();
+        Assert.False(shell.IsConnecting);
+        Assert.Contains(files, shell.Navigation);
+        Assert.True(files.IsEnabled);
+
+        // Incompatibility removes the retained entry even when the drop already disabled it.
+        proxy.StatusHook = _ => Task.FromResult(new StatusRead(new(ApiResult.NotRunning), null, []));
+        await shell.RefreshAsync();
+        Assert.False(files.IsEnabled);
+        var changes = 0;
+        shell.PropertyChanged += (_,e) => { if (e.PropertyName == nameof(shell.IsInteractionEnabled)) changes++; };
+        proxy.StatusHook = _ => Task.FromResult(new StatusRead(new(ApiResult.Unsupported), null, []));
+        await shell.RefreshAsync();
+        Assert.DoesNotContain(files, shell.Navigation);
+        Assert.Equal(1, changes);
+        await shell.RefreshAsync();
+        Assert.Equal(1, changes);
     }
 
     [Theory]

@@ -19,10 +19,11 @@ internal sealed class HostDispatch(Host host)
         BindProgress<T>(key,(p,_,ct) => handler(p,ct));
     }
     internal void BindProgress<T>(string key,Func<T,Func<object?,Task>,CancellationToken,Task<ApiResult>> handler,
-        Func<JsonElement,ApiResult>? selectedFolder=null, Func<ItemList,CancellationToken,Task<ApiResult>>? noticeBatch=null) where T : class {
+        Func<JsonElement,ApiResult>? selectedFolder=null, Func<string,ItemList,CancellationToken,Task<ApiResult>>? noticeBatch=null) where T : class {
         if (!rows.Remove(key, out var row)) throw new InvalidDataException(key);
         var act = CliCatalogResource.ChangesState(row.GetProperty("kind").GetString());
-        routes.Add(row.GetProperty("method").GetString()!,(key,async (body,progress,ct) => {
+        var method = row.GetProperty("method").GetString()!;
+        routes.Add(method,(key,async (body,progress,ct) => {
             // PC picker actions use an absolute parent, not an account. Decode the whole variant strictly;
             // the picker refreshes its own listing, and no host account or pair setting has changed.
             if(selectedFolder!=null && body.ValueKind==JsonValueKind.Object && body.TryGetProperty(CreateLocalFolder.ParentField,out _)) {
@@ -31,7 +32,7 @@ internal sealed class HostDispatch(Host host)
             }
             T? input = null; ApiResult result;
             if (noticeBatch != null && body.ValueKind == JsonValueKind.Object && body.TryGetProperty(ApiWire.Json.PropertyNamingPolicy!.ConvertName(nameof(ItemList.View)), out _))
-                result = await noticeBatch(ApiWire.Input<ItemList>(body),ct);
+                result = await noticeBatch(method,ApiWire.Input<ItemList>(body),ct);
             else {
                 input = ApiWire.Input<T>(body);
                 result = await handler(input,progress,ct);

@@ -21,6 +21,7 @@ public sealed class AndroidApplication(IntPtr handle, JniHandleOwnership ownersh
     public override void OnCreate()
     {
         base.OnCreate();
+        RegisterActivityLifecycleCallbacks(new Update.UpdateForeground());
         var settings = SettingsParser.Load();
         var local = new LocalWrites(this, settings);
         Main.BinSize = local.Bin.SizeAsync;

@@ -15,6 +15,7 @@ public sealed partial class Host
     private void Publish(bool advance,bool status) {
         lock(changes) { if (advance) generation++; if (status) lastStatusChange=generation; wake?.TrySetResult(); wake = null; }
     }
+    // Launch owns the log until scheduling: a running loop can use it even before the member is published.
     private async Task LaunchNow(PairDef pair,CancellationToken ct,bool requested,Action<RunLog,PairLoop>? onRunner=null)
     {
         if (stopped || pair.LastError == nameof(TextKey.FailDriveRestored)) return;
@@ -43,12 +44,18 @@ public sealed partial class Host
             members.TryRemove(pair.Id,out _); previous.Log.Dispose(); previous.Stop.Dispose();
         }
         var run = ResourceNames.NewId();
-        var path = files.Resolve(logs, pair.Id, run) ?? throw new InvalidDataException(pair.Id);
+        var path = files.Resolve(Logs, pair.Id, run) ?? throw new InvalidDataException(pair.Id);
         var log = new RunLog(files, path, Settings.LogBufferCharacters,run,Changed);
+        PairLoop loop;
+        try {
+            loop = Entry(pair, log);
+            log.StartSession(requested);
+            onRunner?.Invoke(log,loop);
+        } catch {
+            log.Dispose();
+            throw;
+        }
         var stop = new CancellationTokenSource();
-        var loop = Entry(pair, log);
-        log.StartSession(requested);
-        onRunner?.Invoke(log,loop);
         var running = Task.Run(async () => { DiagnosticLog.PairLog.Value = log; try { await loop.RunAsync(stop.Token); } finally { log.FinishSession(); } });
         members[pair.Id] = new(log,stop,loop,running);
         Changed();
@@ -70,7 +77,7 @@ public sealed partial class Host
         var line = LogLine.Of(nameof(RunEventKind.Stage), key.ToString(), "", "", LogLine.EndedOutcome);
         if (members.TryGetValue(id, out var member)) { member.Log.Line(line); return; }
         var run = priorRun ?? ResourceNames.NewId();
-        using var log = new RunLog(files, files.Resolve(logs, id, run)!, Settings.LogBufferCharacters, run, Changed);
+        using var log = new RunLog(files, files.Resolve(Logs, id, run)!, Settings.LogBufferCharacters, run, Changed);
         log.Line(line);
     }
     internal (PairStatus? Status,RunLog? Log,PairActivityInfo? Activity) LivePair(string id) =>

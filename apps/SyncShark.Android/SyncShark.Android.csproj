@@ -42,6 +42,7 @@
     <Error Condition="'$(ApplicationId)' != 'io.massdex.syncshark' or '@(_TestSource)' != '' or @(ProjectReference->AnyHaveMetadataValue('Filename','SyncShark.Cases.Tests'))" Text="Instrumentation must not ship in the product APK." />
   </Target>
   <ItemGroup>
+    <Compile Include="../../core/SyncShark.Cli/Shared/Update/Portable/ReleaseMetadata.cs" Link="Update/ReleaseMetadata.cs" />
     <ProjectReference Include="../../core/SyncShark.Core/SyncShark.Core.csproj" />
     <ProjectReference Include="../../core/SyncShark.Dropbox/SyncShark.Dropbox.csproj" />
     <ProjectReference Include="../../core/SyncShark.Host/SyncShark.Host.csproj" />

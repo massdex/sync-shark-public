@@ -6,6 +6,29 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 
 public sealed class FilesTests
 {
+    private sealed class FolderHost() : ForwardingHost(TestHost.CreateHost().Commands)
+    {
+        public override Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default)
+        {
+            Assert.Equal(new CreateFolder("account","Parent","Child"),Assert.IsType<CreateFolder>(input));
+            return Task.FromResult(new ApiResult(ApiResult.Unknown,Refusal:global::SyncShark.Core.Contracts.TextKey.RequestFailed));
+        }
+    }
+
+    /// <summary>An uncertain create keeps the host's warning and the entered name.</summary>
+    [Fact]
+    public async Task Files_keeps_the_host_refusal_text_and_entered_name_when_new_folder_fails()
+    {
+        var host = new FolderHost();
+        var actions = new RecordingExternalActions();
+        var vm = new FilesViewModel(host,new ConnectionsViewModel(host,actions),actions,()=>{},()=>{});
+        vm.Visit(new("account","Parent"));
+        vm.ChildName = "Child";
+        await vm.NewFolder.ExecuteAsync();
+        Assert.Equal("Sync Shark could not do that. Check whether it took effect before trying again.",vm.ErrorMessage);
+        Assert.Equal("Child",vm.ChildName);
+    }
+
     /// <summary>Two and four interleaved pages, a repeated frame, a changed selection and a retry.</summary>
     [Theory, InlineData(2), InlineData(4)]
     public async Task Full_pages_merge_once_and_one_delta_changes_only_its_target(int pages)

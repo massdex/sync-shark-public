@@ -53,7 +53,7 @@ public sealed partial class Host
     internal Db? Store { get; private set; }
     internal string? Refusal { get; private set; }
     private string database = null!;
-    internal string logs { get; private set; } = null!;
+    internal string Logs { get; private set; } = null!;
     internal Action StopIntake { get; private set; } = null!;
 
     /// <summary>The app settings the store's settings file holds; the defaults while there is no store, none before the host has started.</summary>
@@ -63,7 +63,7 @@ public sealed partial class Host
     internal PairLoop? Loop(string id) => members.GetValueOrDefault(id)?.Loop;
     /// <summary>Attaches the store; <paramref name="desktopFixNames"/> is the Desktop's old app fix-names file, taken once as the store opens.</summary>
     public void Attach(Db? store, string? refusal, string databasePath, string logDirectory, Action stopIntake, string? desktopFixNames = null)
-        => (Store, Refusal, database, logs, StopIntake, Names.DesktopFixNames) = (store, refusal, databasePath, logDirectory, stopIntake, desktopFixNames);
+        => (Store, Refusal, database, Logs, StopIntake, Names.DesktopFixNames) = (store, refusal, databasePath, logDirectory, stopIntake, desktopFixNames);
 
     /// <summary>Opens the existing database in the app data folder, or records why it cannot be opened, then attaches it with that folder's logs.
     /// A settings file with no database yet opens the store too, so its app settings apply and a file that cannot be used refuses the start.</summary>
@@ -90,7 +90,7 @@ public sealed partial class Host
         if (started || stopped || Refusal != null) return;
         await Names.ImportDesktopFixNames(ct);
         var pairs = await List(ct);
-        files.Prune(logs, TimeSpan.FromDays(Settings.LogRetentionDays), Settings.Clock.GetUtcNow(),
+        files.Prune(Logs, TimeSpan.FromDays(Settings.LogRetentionDays), Settings.Clock.GetUtcNow(),
             e => new DiagnosticLog().Line(RunLog.FailureTag(e)));
         SetTopology(pairs);
         foreach (var pair in pairs) { await Launch(pair, ct); ScheduleResume(pair); }
@@ -264,7 +264,7 @@ public sealed partial class Host
     }
     // Only wake the existing loop after the due rows commit. Retry never starts a Repair.
     internal void SignalRetry(string id) => Loop(id)?.Signal();
-    internal string shutdownReason = RunHistory.ServiceStopped;
+    internal string ShutdownReason = RunHistory.ServiceStopped;
     public async Task StopAsync(CancellationToken ct)
     {
 #if WINDOWS
@@ -276,7 +276,7 @@ public sealed partial class Host
             stopped = true; Changed();
             settingsTick?.Dispose(); await settingsWrites;
             foreach (var id in pauseWaits.Keys.ToArray()) CancelResume(id);
-            try { await Task.WhenAll(members.Keys.ToArray().Select(id => Cancel(id, shutdownReason)));
+            try { await Task.WhenAll(members.Keys.ToArray().Select(id => Cancel(id, ShutdownReason)));
                 if (Store != null) await Store.RetrySettingsAsync(); }
             finally { try { foreach (var root in roots.Values) root.Disconnect();
                     await Task.WhenAll(feeds.Values.Select(f => f.DisposeAsync().AsTask())); }

@@ -11,7 +11,7 @@ public static class Program
         Host? activeHost = null;
         async Task Stop() { try { if(activeHost!=null) await activeHost.Drives.EndDrives(); } finally { await lifetime.CancelAsync(); } }
         void RequestStop() { _=Stop(); }
-        void Interrupt(object? _, ConsoleCancelEventArgs e) { e.Cancel = true; if (activeHost != null) activeHost.shutdownReason = RunHistory.Quit; RequestStop(); }
+        void Interrupt(object? _, ConsoleCancelEventArgs e) { e.Cancel = true; if (activeHost != null) activeHost.ShutdownReason = RunHistory.Quit; RequestStop(); }
         Console.CancelKeyPress += Interrupt;
         try {
             if (!await server.ClaimAsync(lifetime.Token)) { HostServer.Ready(args); return CliSyntax.SuccessExitCode; }

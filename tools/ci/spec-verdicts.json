@@ -3074,8 +3074,20 @@
         "SyncShark.Host:SyncShark.Host.RunReader",
         "Lines(RunLines,CancellationToken)"
       ],
-      "hash": "b8653abeb116~98fd32d03022~4f8654da846f~35355ec4c17e~867c89f8f316~1a47",
+      "hash": "36df9c848d08~b494f170ad25~3a7c2f4790ea~880cbab5d11f~a11fb61d4b38~8bc6",
       "size": 51,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Host.Runs.cs",
+        "long-member",
+        "SyncShark.Host:SyncShark.Host.Host",
+        "LaunchNow(PairDef,CancellationToken,bool,Action<RunLog, PairLoop>?)"
+      ],
+      "hash": "021113572577~bfca7832669a~2d3236bd6b80~10ecd01ec0d9~3841ecb9a909~8d18",
+      "size": 45,
       "members": [],
       "verdict": "REASON-RECORDED"
     },
@@ -3268,7 +3280,7 @@
       "members": [],
       "verdict": "FALSE-POSITIVE",
       "occurrence": 0,
-      "use": "b8653abeb116~98fd32d03022~4f8654da846f~35355ec4c17e~867c89f8f316~1a47",
+      "use": "36df9c848d08~b494f170ad25~3a7c2f4790ea~880cbab5d11f~a11fb61d4b38~8bc6",
       "reason": "One byte for the comma that separates each serialized row in the reply's JSON array (conservative on the first row); a format width, not a tunable."
     },
     {
@@ -3283,7 +3295,7 @@
       "members": [],
       "verdict": "FALSE-POSITIVE",
       "occurrence": 0,
-      "use": "b8653abeb116~98fd32d03022~4f8654da846f~35355ec4c17e~867c89f8f316~1a47",
+      "use": "36df9c848d08~b494f170ad25~3a7c2f4790ea~880cbab5d11f~a11fb61d4b38~8bc6",
       "reason": "Zero is the start of the log file: a backward page has more only while bytes remain before position 0."
     },
     {
@@ -3629,8 +3641,8 @@
         "",
         ""
       ],
-      "hash": "323c501ceb4e~d426a7ad0d87~ddfe82664b86~b96c019b7074~3386e69c95b2~d5d6",
-      "size": 307,
+      "hash": "2de9709dc91e~a20d231a01fa~eda2f7562985~ff58cad3a54e~2fb1a4de6e8a~bd27",
+      "size": 309,
       "members": [
         "LiveHost.Display:Select(string?,long,long)",
         "LiveHost.Display:field:Deliver",
