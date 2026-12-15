@@ -1,0 +1,47 @@
+using SyncShark.Core.Contracts;
+
+namespace SyncShark.Core.Store;
+
+public interface IPairStore
+{
+    Task<IReadOnlyList<PairDef>> ListAsync(CancellationToken ct);
+    PairDef? Find(string id);
+    /// <summary>Returns unfinished whole-pair work, independent of the pair's settings.</summary>
+    PendingRepair? RepairOwed(string pairId);
+    /// <summary>Samples the live request under the writer, clearing only an empty slot or taking after commit.</summary>
+    Task<PendingRepair?> SetRepairOwedAsync(string pairId, Func<PendingRepair?> pending, bool clear, CancellationToken ct, Action<PendingRepair?>? take = null);
+    ItemRow? Find(string pairId,string key);
+    IAsyncEnumerable<PairDef> After(string after,CancellationToken ct);
+    Task AddAsync(PairDef pair, CancellationToken ct);
+    Task RemoveAsync(string pairId, CancellationToken ct);
+    /// <summary>Save a live edit's folded request with the rules, then publish both before another writer can take it.</summary>
+    Task SetRulesAsync(string pairId, PairRules rules, CancellationToken ct, Func<PendingRepair>? pending = null, Action<PendingRepair?>? publish = null);
+    Task SetNameAsync(string pairId, string name, CancellationToken ct);
+    Task SetDropboxIconAsync(string pairId, bool dropbox, CancellationToken ct);
+    Task SetPausedAsync(IEnumerable<string> pairIds, bool paused, CancellationToken ct, DateTimeOffset? resumeAt = null);
+    Task AcceptRootsAsync(PairDef target, RootIds roots, FirstSyncRange? first, CancellationToken ct);
+    /// <summary>Fills the missing drive type only if the same roots are still bound.</summary>
+    Task<bool> SeedDriveTypeAsync(string pairId, RootIds roots, DriveType type, CancellationToken ct);
+    Task SetPairErrorAsync(string pairId, string? error, CancellationToken ct);
+    /// <summary>Replaces only the observed pair error, returning whether the row matched.</summary>
+    Task<bool> TrySetPairErrorAsync(string pairId, string? expected, string? error, CancellationToken ct);
+    Task BeginFirstSyncAsync(string pairId, string rangeKey, CancellationToken ct);
+    Task<bool> SettleAsync(string pairId, FirstSyncRange range, CancellationToken ct);
+    Task MarkScannedAsync(string pairId, FirstSyncRange range, CancellationToken ct);
+    /// <summary>Plan and write rules atomically, reading any requested notice roots inside that write.</summary>
+    Task<T> SaveRulesAsync<T>(string pairId, IEnumerable<string>? noticeKeys, Func<PairDef, Func<string, ItemRow?>, Func<string, ItemRow?>, (PairRules Rules, IReadOnlyList<RangeEffect> Effects, T Result)> plan, CancellationToken ct);
+    (long Files, long Bytes) Counts(string pairId, string key, Side side);
+    Task FinishRemovalAsync(string pairId, PendingRemoval removal, string? notice, CancellationToken ct);
+    IAsyncEnumerable<Notice> NoticesAsync(string? pairId, CancellationToken ct, bool ignored = false, string? after = null, string? reason = null, string? search = null);
+    /// <summary>Counts matching item notices without loading notice details, or returns null when the pair no longer exists.</summary>
+    Task<IReadOnlyDictionary<string, long>?> NoticeCountsAsync(string pairId, bool ignored, CancellationToken ct, string? search = null);
+    /// <summary>Count matches in one write: null queues retry, true hides, false restores. Character groups require the listed path and error detail to match.</summary>
+    Task<int> ApplyNoticesAsync(string pairId, IReadOnlyList<Notice> rows, bool? ignored, bool byCharacter, CancellationToken ct);
+    Task<(bool Found, bool Unread)> RetryAsync(string pairId, string path, CancellationToken ct, string? notice = null);
+    ItemRow? VisibleNotice(string pairId, string path);
+    /// <summary>Find rows and visible notices on one connection. Lookups read live until Load starts a preview snapshot, batching its keys and reading each further key once.</summary>
+    T Lookup<T>(string pairId, Func<Func<string, ItemRow?>, Func<string, ItemRow?>, Action<IEnumerable<string>>, T> read);
+    Task<bool> WithVisibleNoticeAsync(string pairId, string path, Action<PairDef, ItemRow> action, CancellationToken ct);
+    Task NameNoticesDueAsync(string pairId, CancellationToken ct);
+    Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true, string? notice = null);
+}
