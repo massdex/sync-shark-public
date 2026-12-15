@@ -43,13 +43,23 @@ internal static class LiveOutputChecks
             using var log = new RunLog(new LogFiles(), Path.Combine(folder.FullName, "run.log"), settings.LogBufferCharacters);
             // A requested Repair must reply while the pair loop is still running.
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var save = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pulses = 0;
+            var refused = new LiveOutput().FollowAsync(log, () => save.Task, false, _ => { pulses++; return Task.CompletedTask; }, settings, default, deadline.Token);
+            log.Line(Stage(LogLine.Requested)); log.Line(good);
+            Check.Require(!refused.IsCompleted && pulses == 0, "Progress or completion escaped before acceptance");
+            save.SetException(new IOException("not saved"));
+            try { await refused; throw new InvalidDataException("A failed save acknowledged a scan"); }
+            catch (IOException e) when (e.Message == "not saved") { }
+            log.Line(Stage(LogLine.Requested));
+            Check.Require(pulses == 0, "Failed acceptance left a subscriber sending progress");
             using (var capture = new StringWriter()) {
                 var code = await new LiveOutput().FollowAsync(log, () => {
                     log.Line(Stage(LogLine.Automatic)); log.Line(Stage("local=1; remote=skipped", LogLine.EndedOutcome));
                     log.Line(Stage(LogLine.Requested));
                     log.Line(LogLine.Of(nameof(RunEventKind.Failed), nameof(TextKey.StageLocalWalk), "", "", nameof(Outcome.Transient)));
                     log.Line(Stage("wrong-range", LogLine.EndedOutcome, "child"));
-                    log.Line(good); log.Line(good);
+                    log.Line(good); log.Line(good); return Task.CompletedTask;
                 }, false, e => capture.WriteLineAsync(e.ToString()), settings, default, deadline.Token);
                 Check.Require(code == RunEvent.Parse(good) && !capture.ToString().Contains("local=1; remote=1"),
                     "only the first matching full repair end may release the waiter");
@@ -57,7 +67,7 @@ internal static class LiveOutputChecks
             var retry = LogLine.Of(nameof(RunEventKind.Wait), nameof(SyncShark.Core.Loop.PairLoop), "root", "session failed", nameof(Outcome.Transient));
             var failed = await new LiveOutput().FollowAsync(log, () => {
                 log.Line(LogLine.Of(nameof(RunEventKind.Wait), nameof(SyncShark.Core.Loop.Repair), "child", "range failed", nameof(Outcome.Transient)));
-                log.Line(retry);
+                log.Line(retry); return Task.CompletedTask;
             }, false, _ => Task.CompletedTask, settings, default, deadline.Token);
             Check.Require(failed == RunEvent.Parse(retry) && !failed.Value.SuccessfulRepairEnd,
                 "A session failure before the requested scan must answer the command while the loop retries");
@@ -66,7 +76,7 @@ internal static class LiveOutputChecks
                 var waiting = new LiveOutput().FollowAsync(log, () => {
                     log.Line(Stage(LogLine.Requested));
                     log.Line(LogLine.Of(nameof(RunEventKind.Effect), "operation", "visible-file", "", nameof(Side.Local)));
-                    log.Line(good); log.Line(Stage("after-terminal"));
+                    log.Line(good); log.Line(Stage("after-terminal")); return Task.CompletedTask;
                 }, show, item => {
                     if (!writer.Entered.Task.IsCompleted)
                         Check.Require(item == RunEvent.Parse(Stage(LogLine.Requested)), "first output was not the requested stage");
@@ -84,7 +94,7 @@ internal static class LiveOutputChecks
             foreach (bool canWrite in new[] { false, true }) {
                 using var broken = new RunLog(new BrokenFiles((_, _) => canWrite ? new StringWriter() : new BrokenWriter()), "unused", settings.LogBufferCharacters);
                 using var writer = new StringWriter();
-                var waiting = new LiveOutput().FollowAsync(broken, () => { }, false, e => writer.WriteLineAsync(e.ToString()), settings, default, deadline.Token);
+                var waiting = new LiveOutput().FollowAsync(broken, () => Task.CompletedTask, false, e => writer.WriteLineAsync(e.ToString()), settings, default, deadline.Token);
                 broken.Line(good); broken.Line(Stage("range", path: "child")); broken.Line(Stage("range", LogLine.EndedOutcome, "child"));
                 Check.Require(!waiting.IsCompleted, "previous or range repair released the waiter");
                 broken.Line(Stage(LogLine.Requested)); broken.Line(Stage("local=1; remote=0", LogLine.EndedOutcome));
@@ -115,10 +125,10 @@ internal static class LiveOutputChecks
             using (File.Open(path,FileMode.Open,FileAccess.Read,FileShare.None))
                 Check.Require(await host.RunReader.History("pair",default) == history, "A cached Repair reread the locked log");
             using var loop = new CancellationTokenSource();
-            var stopped = new LiveOutput().FollowAsync(log, loop.Cancel, false, _ => Task.CompletedTask, settings, loop.Token, deadline.Token);
+            var stopped = new LiveOutput().FollowAsync(log, () => { loop.Cancel(); return Task.CompletedTask; }, false, _ => Task.CompletedTask, settings, loop.Token, deadline.Token);
             Check.Require(await stopped == null, "loop termination did not end the repair wait");
             using var client = new CancellationTokenSource();
-            var departed = new LiveOutput().FollowAsync(log, client.Cancel, false, _ => Task.CompletedTask, settings, default, client.Token);
+            var departed = new LiveOutput().FollowAsync(log, () => { client.Cancel(); return Task.CompletedTask; }, false, _ => Task.CompletedTask, settings, default, client.Token);
             try { await departed; throw new InvalidDataException("departed client remained attached"); }
             catch (OperationCanceledException) when (client.IsCancellationRequested) { }
         } finally { folder.Delete(true); }

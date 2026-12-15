@@ -503,7 +503,6 @@
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.SetNameAsync(string, string, CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.SetPairErrorAsync(string, string?, CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.SetPausedAsync(IEnumerable<string>, bool, CancellationToken, DateTimeOffset?):Task", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.SetRulesAsync(string, PairRules, CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.SettleAsync(string, FirstSyncRange, CancellationToken):Task<bool>", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.VisibleNotice(string, string):ItemRow?", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.WithVisibleNoticeAsync(string, string, Action<PairDef, ItemRow>, CancellationToken):Task<bool>", ""], "value": 1}

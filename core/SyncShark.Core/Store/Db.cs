@@ -140,7 +140,7 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
         c.Transaction = null;
     }
 
-    internal async Task<T> Write<T>(Func<StoreConnection, Task<T>> run, CancellationToken ct, StoreConnection? existing = null)
+    internal async Task<T> Write<T>(Func<StoreConnection, Task<T>> run, CancellationToken ct, StoreConnection? existing = null, Action<T>? publish = null)
     {
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -163,6 +163,7 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
                     settingsDirty = true;
                     await SaveSettings().ConfigureAwait(false);
                 }
+                if (result is not null) publish?.Invoke(result);
                 return result;
             }
             finally
@@ -194,7 +195,8 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
         finally { gate.Release(); }
     }
 
-    internal Task<T> Write<T>(Func<StoreConnection, T> run, CancellationToken ct) => Write<T>(c => Task.FromResult(run(c)), ct);
+    internal Task<T> Write<T>(Func<StoreConnection, T> run, CancellationToken ct, Action<T>? publish = null) =>
+        Write<T>(c => Task.FromResult(run(c)), ct, publish: publish);
     /// <summary>Returns true only when the settings snapshot containing this choice was persisted.</summary>
     public async Task<bool> SetFixWindowsNamesAsync(bool on, CancellationToken ct)
     {

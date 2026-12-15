@@ -194,6 +194,57 @@ internal static class HostContractChecks
         } finally { await host.StopAsync(default); }
     }
 
+    private static async Task RepairAcceptance()
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var ct = stop.Token;
+        var attached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var detach = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var f = new Fixture(cloud => new Loop.PairLoopChecks.Reader(cloud, async (cursor, token) => {
+            // Keep the old loop in feed teardown until hold has removed it; it cannot take the press itself.
+            if (attached.TrySetResult()) await detach.Task.WaitAsync(ct);
+            return await cloud.ContinueAsync(cursor, token);
+        }), databaseName: "fixture.db");
+        await f.Start(); var pair = await f.Add("Pending"); var id = pair.Id; var host = f.Host; var db = host.Store!;
+        var api = new HostApi(host, f.Commands);
+        await attached.Task.WaitAsync(ct);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writer = db.Write<int>(async _ => { await release.Task.WaitAsync(ct); return 0; }, ct);
+        var press = api.Call(ApiWire.CallFrame("pair.repair", new RepairPair(id), api.instance), ct);
+        Task hold;
+        try {
+            Check.Require(!press.IsCompleted && host.Gate.CurrentCount == 0 && db.Pairs.RepairOwed(id) == null, "Press released the host before saving");
+            hold = host.SetRunnersHeldAsync(true, ct);
+            Check.Require(!hold.IsCompleted && host.CurrentLog(id) != null, "Network hold overtook acceptance");
+            release.SetResult();
+            while (host.CurrentLog(id) != null) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
+            var stopping = db.Pairs.Find(id)!;
+            await host.Rules(stopping, stopping.Rules with { NewFilesOnlineOnly = true }, ct);
+        } finally { release.TrySetResult(); detach.TrySetResult(); await writer; }
+        await hold; await press;
+        Check.Require(db.Pairs.RepairOwed(id) is { Requested: true }, "Replacement could miss the accepted request");
+        await host.SetRunnersHeldAsync(false, ct);
+        while (host.Progress(id)?.Phase != PairPhase.Idle) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
+        Check.Require(host.Progress(id)?.LastRepairEnd != null && db.Pairs.RepairOwed(id) == null, "Replacement did not finish accepted work");
+        await host.SetRunnersHeldAsync(true, ct);
+        Check.Require((await api.Call("pair.repair", new RepairPair(id), ct)).Status == ApiResult.Refused && db.Pairs.RepairOwed(id) == null,
+            "Policy refusal saved a request");
+        var held = db.Pairs.Find(id)!;
+        await host.Rules(held, held.Rules with { NewFilesOnlineOnly = false }, ct);
+        Check.Require(db.Pairs.RepairOwed(id) == null, "A rule edit with no runner scheduled a scan");
+    }
+
+    private static async Task EndedMemberRules()
+    {
+        await using var f = new Fixture(cloud => new Loop.PairLoopChecks.Reader(cloud, (_, _) =>
+            throw new RemoteReadStoppedException(TextKey.FailRootChanged, "root changed")), databaseName: "fixture.db");
+        await f.Start(); var pair = await f.Add("Ended"); var db = f.Host.Store!;
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (f.Host.CurrentLog(pair.Id) != null) { stop.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
+        var api = new HostApi(f.Host, f.Commands);
+        Check.Require(f.Host.Loop(pair.Id) != null && (await api.Call("pair.update", new PairUpdate(pair.Id, NewFilesOnlineOnly: true))).IsOk() &&
+            db.Pairs.Find(pair.Id)!.Rules.NewFilesOnlineOnly && db.Pairs.RepairOwed(pair.Id) == null, "Completed member received a new scan");
+    }
+
     private static async Task InterruptedBin(bool withStore)
     {
         using var stop = new CancellationTokenSource();
@@ -257,6 +308,8 @@ internal static class HostContractChecks
 
     public static async Task Run()
     {
+        await RepairAcceptance();
+        await EndedMemberRules();
         await DriveTypes();
         await using (var failing = new Fixture(wrapLocal: _ => new PortableNames { EmptyBin = ct => throw new NotSupportedException() })) {
             await failing.Start();
@@ -332,7 +385,7 @@ internal static class HostContractChecks
             await fresh.Call(2, "repair", "--pair", "unknown"); await fresh.Call(2, "repair", "--pair", pair.Id);
             await fresh.Call(0, "pause", "--pair", pair.Id);
             Check.Require((await fresh.Call(2, "repair", "--pair", pair.Id)).Contains(Text.Get(TextKey.PairNotSyncing, (TextArg.Pair, pair.Name))), "Paused pair repair did not name the pair");
-            Check.Require(fresh.Host.CurrentLog(id) == null, "Repair launched a paused pair");
+            Check.Require(fresh.Host.CurrentLog(id) == null && fresh.Host.Store!.Pairs.RepairOwed(id) == null, "Repair launched a paused pair or saved work");
             await fresh.Call(0, "resume", "--pair", id);
             await fresh.Host.DetachAccount([pair],pair.ConnectionId);
             Check.Require(fresh.Host.CurrentLog(id) == null, "Fixture runner did not stop");

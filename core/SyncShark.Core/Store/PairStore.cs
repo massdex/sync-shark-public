@@ -26,12 +26,12 @@ internal sealed class PairStore(Db db) : IPairStore
     private static PairDef? Find(StoreConnection c, string p) => Pairs(c, SqlKey.OnePair, ("p", p)).SingleOrDefault();
     /// <summary>Writes the pair: its sync state to its row, its definition to the settings the write saves after its commit. A timed pause
     /// keeps its resume time with the state; only a pause with none is the user's standing choice.</summary>
-    internal static void Save(StoreConnection c, PairDef pair)
+    internal static void Save(StoreConnection c, PairDef pair, PendingRepair? owed = null)
     {
         var r = pair.Rules;
         var state = new PairRules([.. r.Exclusions.Where(e => e.Since != null).Select(e => new Exclusion(e.Path, Since: e.Since))], [], ResumeAt: r.Paused ? r.ResumeAt : null,
             FirstSyncs: r.FirstSyncs, Removals: r.Removals, FirstSynced: r.FirstSynced);
-        c.Exec(SqlKey.SetState, ("p", pair.Id), ("v", JsonSerializer.Serialize(state, Json)));
+        c.Exec(SqlKey.SetState, ("p", pair.Id), ("v", JsonSerializer.Serialize(state, Json)), ("owed", owed == null ? null : JsonSerializer.Serialize(owed, Json)));
         var definition = Definition(pair);
         if (!c.Settings.Pairs.TryGetValue(pair.Id, out var saved) || saved != definition) c.Settings = c.Settings.With(pair.Id, definition);
     }
@@ -46,7 +46,12 @@ internal sealed class PairStore(Db db) : IPairStore
         return n;
     }
     // Changes a pair that may have been removed meanwhile; a removed one is left as it is.
-    private Task Update(string pairId, Func<PairDef, PairDef> change, CancellationToken ct) => db.Write(c => { if (Find(c, pairId) is {} pair) Save(c, change(pair)); return 0; }, ct);
+    private Task Update(string pairId, Func<PairDef, PairDef> change, CancellationToken ct, Func<PendingRepair>? pending = null, Action<PendingRepair?>? publish = null) => db.Write(c => {
+        if (Find(c, pairId) is not {} pair) return null;
+        var owed = pending?.Invoke();
+        Save(c, change(pair), owed);
+        return owed;
+    }, ct, publish);
     public Task<IReadOnlyList<PairDef>> ListAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -56,6 +61,15 @@ internal sealed class PairStore(Db db) : IPairStore
 
     public ItemRow? Find(string pairId,string key) { using var c = db.Connect(); return c.Find(pairId,key); }
     public PairDef? Find(string id) { using var c = db.Connect(); return Find(c, id); }
+    public PendingRepair? RepairOwed(string pairId) {
+        using var c = db.Connect();
+        return c.Scalar(SqlKey.RepairOwed, ("p", pairId)) is string value ? JsonSerializer.Deserialize<PendingRepair>(value, Json) : null;
+    }
+    public Task<PendingRepair?> SetRepairOwedAsync(string pairId, Func<PendingRepair?> pending, bool clear, CancellationToken ct, Action<PendingRepair?>? take = null) => db.Write(c => {
+        var request = pending();
+        if (clear == (request == null)) c.Exec(SqlKey.SetRepairOwed, ("p", pairId), ("v", request == null ? null : JsonSerializer.Serialize(request, Json)));
+        return request;
+    }, ct, take);
     public async IAsyncEnumerable<PairDef> After(string after, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         var settings = db.Settings;
@@ -103,7 +117,8 @@ internal sealed class PairStore(Db db) : IPairStore
             Save(c, pair with { Rules = next });
     }
 
-    public Task SetRulesAsync(string pairId, PairRules rules, CancellationToken ct) => Update(pairId, pair => pair with { Rules = rules }, ct);
+    public Task SetRulesAsync(string pairId, PairRules rules, CancellationToken ct, Func<PendingRepair>? pending = null, Action<PendingRepair?>? publish = null) =>
+        Update(pairId, pair => pair with { Rules = rules }, ct, pending, publish);
     public Task SetDropboxIconAsync(string pairId, bool dropbox, CancellationToken ct) => Update(pairId, pair => pair with { Rules = pair.Rules with { DropboxIcon = dropbox } }, ct);
     public Task SetPausedAsync(IEnumerable<string> pairIds, bool paused, CancellationToken ct, DateTimeOffset? resumeAt = null) => db.Write(c => pairIds.Sum(id => {
         var pair = One(c, id);

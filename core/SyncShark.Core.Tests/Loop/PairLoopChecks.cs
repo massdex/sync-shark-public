@@ -712,6 +712,7 @@ internal static class PairLoopChecks
     public static async Task Run()
     {
         await ChangedLocalRootStopsUntilKeep();
+        await RepairOwedChecks.Run();
         await MissingLocalCursorContinuesDropbox();
         await ObservationRecovery();
         await WalkEveryStart();

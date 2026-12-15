@@ -6,9 +6,7 @@ namespace SyncShark.Core.Loop;
 // Pending first-sync ranges and confirmed removals, and the between-batch wait that schedules them: run in the pair's ordered turn.
 public sealed partial class PairLoop
 {
-    // Cause is the logged reason the Repair runs; it is written when the Repair that consumes the request starts.
-    private sealed record PendingRepair(bool Requested, string Cause);
-    private PendingRepair? repair;
+    private PendingRepair? repair = db.Pairs.RepairOwed(pair.Id);
     // A changed root or restored drive stops the pair; a missing root or binding loss retries the session; journal-free loss explains the next walk.
     private string? observationLost;
     /// <summary>Queues one whole-pair Repair, keeping the first cause and any explicit user request.</summary>
@@ -20,10 +18,15 @@ public sealed partial class PairLoop
         do
         {
             previous = Volatile.Read(ref repair);
-            next = new(requested || previous?.Requested == true, previous?.Cause ?? cause);
+            next = Fold(previous, requested, cause);
         } while (!ReferenceEquals(Interlocked.CompareExchange(ref repair, next, previous), previous));
         Signal();
     }
+    private static PendingRepair Fold(PendingRepair? previous, bool requested, string cause) =>
+        new(requested || previous?.Requested == true, previous?.Cause ?? cause);
+    /// <summary>Save the live slot before accepting or taking it; clear only when no successor is waiting.</summary>
+    public Task<PendingRepair?> SaveRepairAsync(CancellationToken ct, bool clear = false, Action<PendingRepair?>? take = null) =>
+        db.Pairs.SetRepairOwedAsync(current.Id, () => Volatile.Read(ref repair), clear, ct, take);
     private static string Cause(string reason, int? native = null) => Text.Get(TextKey.RepairCauseDetail, (TextArg.Reason, reason),
         (TextArg.Value, native?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? ""));
     // The fact that made a start's Repair run, in the order OpenSessionAsync applies them. Without a journal every start
@@ -40,11 +43,14 @@ public sealed partial class PairLoop
     // Removals whose Save proved, before hiding the folder, that every observation was caught up; only these may go in one step.
     private readonly HashSet<PendingRemoval> proven = [];
     /// <summary>Applies the new rules and queues a whole-pair Repair.</summary>
-    public async Task UpdateRulesAsync(PairRules rules, CancellationToken ct)
+    public Task UpdateRulesAsync(PairRules rules, CancellationToken ct)
     {
-        await db.Pairs.SetRulesAsync(current.Id, rules, ct);
-        scope = new(current with { Rules = rules });
-        RequestRepair();
+        var prepared = new PathScope(current with { Rules = rules });
+        return db.Pairs.SetRulesAsync(current.Id, rules, ct, () => Fold(Volatile.Read(ref repair), true, Cause(LogLine.Requested)), request => {
+            Volatile.Write(ref scope, prepared);
+            Volatile.Write(ref repair, request);
+            Signal();
+        });
     }
     /// <summary>A Save stored new folder states: observe with them at once; range Repairs and removals run as the loop's next work.
     /// provenRemovals are the removals the Save proved caught up before it hid their folders.</summary>
@@ -52,7 +58,7 @@ public sealed partial class PairLoop
     {
         // Only the latest Save's proofs stand: a cancelled or replaced confirmation never keeps an older proof.
         lock (proven) { proven.Clear(); proven.UnionWith(provenRemovals ?? []); }
-        scope = new(current with { Rules = rules });
+        Volatile.Write(ref scope, new(current with { Rules = rules }));
         Signal();
     }
     /// <summary>One fresh caught-up check shared by every path of a Save: the PC observation has recorded the journal up to its end as it
@@ -96,7 +102,7 @@ public sealed partial class PairLoop
         // Every Repair starts here: say why in the pair's own log just before its start line.
         log.Line(LogLine.Of("Stage", nameof(RequestRepair), key, cause, requested ? LogLine.Requested : LogLine.Automatic));
         trace?.Line(ObservationTrace.Observed, key, ObservationTrace.Walk, ObservationTrace.RangeStart);
-        var result = await Repair.RunAsync(current,scope,volume,db.Observed,reader,history,key.Length == 0 ? null : key,log,ct,owned,Reconcile(owned), requested, listRemote, trace);
+        var result = await Repair.RunAsync(current,Volatile.Read(ref scope),volume,db.Observed,reader,history,key.Length == 0 ? null : key,log,ct,owned,Reconcile(owned), requested, listRemote, trace);
         trace?.Line(result.LocalComplete ? ObservationTrace.Recorded : ObservationTrace.Incomplete, key, ObservationTrace.Walk, ObservationTrace.RangeEnd);
         if (!result.LocalComplete || listRemote && !result.RemoteComplete) throw new IOException(result.LocalComplete ? nameof(TextKey.ReadDropboxFailed) : nameof(TextKey.ReadLocalFailed));
         return result;
@@ -132,7 +138,7 @@ public sealed partial class PairLoop
     private async Task AttachAsync(JournalPosition start, CancellationTokenSource session, bool owned, CancellationToken ct)
     {
         SetObservationSession(null);
-        journalDiskFull = await volume.AttachAsync(current, () => scope, start, Signal, (cause, native) =>
+        journalDiskFull = await volume.AttachAsync(current, () => Volatile.Read(ref scope), start, Signal, (cause, native) =>
         {
             if (cause is nameof(TextKey.FailDriveRestored) or nameof(TextKey.FailRootChanged) or nameof(TextKey.LocalRootMissing)) observationLost = cause;
             else if (volume.WalksEveryStart

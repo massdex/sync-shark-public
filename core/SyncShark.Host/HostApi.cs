@@ -117,14 +117,17 @@ public sealed partial class HostApi
     }
     private async Task<ApiResult> Repair(RepairPair p,Func<object?,Task> progress,CancellationToken ct) {
         Task<RunEvent?>? waiting = null;
+        var acceptance = Task.CompletedTask;
         await host.Gate.WaitAsync(ct);
         try {
             if (host.StartupState != HostInfo.Ready) return new(ApiResult.NotReady,Reason:host.Refusal);
             var pair = await Pair(p.Id,ct);
             if (pair.LastError == nameof(TextKey.FailDriveRestored)) return new(ApiResult.Refused,Reason:Text.Get(TextKey.FailDriveRestored));
             if (!pair.Rules.Paused) await host.Launch(pair,ct,requested:true,onRunner:(log,loop) =>
-                waiting = new LiveOutput().FollowAsync(log,() => loop.RequestRepair(),p.ShowFiles,e=>progress(e),host.Settings,log.Ended,ct));
+                waiting = new LiveOutput().FollowAsync(log,() => { loop.RequestRepair(); return acceptance = loop.SaveRepairAsync(ct); },p.ShowFiles,e=>progress(e),host.Settings,log.Ended,ct));
             if (waiting == null) return new(ApiResult.Refused,Reason:(pair.Rules.Paused ? null : host.HoldReason) ?? Render.Reason(pair));
+            try { await acceptance; }
+            catch { await waiting; throw; }
         } finally { host.Gate.Release(); }
         var end = await waiting;
         if (end is {} terminal) return new(terminal.SuccessfulRepairEnd ? ApiResult.Ok : ApiResult.Failed,terminal);

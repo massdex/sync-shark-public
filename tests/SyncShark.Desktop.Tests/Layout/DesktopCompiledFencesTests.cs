@@ -47,7 +47,7 @@ public sealed class DesktopCompiledFencesTests
         ["Massdex.SyncShark.Desktop.Host.LiveHost.ReadLines"] = ["malformed"],
         ["Massdex.SyncShark.Desktop.Host.LiveHost.SpanKey"] = [":"],
         ["Massdex.SyncShark.Desktop.Host.LiveHost.StartHostAsync"] = ["--notify-ready", "1", "Sync Shark.exe"],
-        ["Massdex.SyncShark.Desktop.Host.LiveHost.WatchLog"] = ["malformed", "unavailable", "unsupported"],
+        ["Massdex.SyncShark.Desktop.Host.LogReader.WatchLog"] = ["malformed", "unavailable", "unsupported"],
         ["Massdex.SyncShark.Desktop.Host.LiveHost.WithPeer"] = [".", "notRunning", "notTrusted", "stale", "unavailable", "unsupported"],
         ["Massdex.SyncShark.Desktop.Host.LiveHost.get_UnavailableReason"] = ["unavailable"],
         ["Massdex.SyncShark.Desktop.Presentation.CommandGlyph.SetIcon"] = ["DropboxIconTemplate"],

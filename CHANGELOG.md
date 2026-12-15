@@ -10,7 +10,7 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
-## Unreleased
+## 0.4.89
 
 ### Changed
 
@@ -21,11 +21,13 @@ actually landed.
 
 ### Fixed
 
+- Restarting the app no longer forgets an unfinished whole-pair Repair, including one requested by a change to ignore rules or the online-only default. The scan starts again from the beginning.
 - Android release builds now include **Export diagnostics** in Settings; previously only test builds had it.
 - Android pairs continue syncing when the device renumbers storage without changing the folder. If a folder is temporarily missing, Sync Shark retries and resumes when it returns. If the folder has been replaced, the pair stops and Notices offers **Keep roots** or **Reset roots**.
 
 ### Internal
 
+- Desktop's Activity log reading moved into its own component, with no visible change.
 - Windows and Android now share how they read the results of bulk notice actions. Fixed a Windows Activity test fixture so its live-update entries do not overlap the sample history.
 
 ## 0.4.88

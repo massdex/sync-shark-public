@@ -255,7 +255,7 @@ public sealed partial class Host
         }
     }
     internal Task Rules(PairDef pair, PairRules rules, CancellationToken ct) =>
-        members.GetValueOrDefault(pair.Id)?.Loop is {} loop ? loop.UpdateRulesAsync(rules, ct) : Store!.Pairs.SetRulesAsync(pair.Id, rules, ct);
+        LiveMember(pair.Id)?.Loop is {} loop ? loop.UpdateRulesAsync(rules, ct) : Store!.Pairs.SetRulesAsync(pair.Id, rules, ct);
     internal async Task<bool> Retry(string id, string rel, CancellationToken ct, string? notice = null)
     {
         var result = await Store!.Pairs.RetryAsync(id, rel, ct, notice);

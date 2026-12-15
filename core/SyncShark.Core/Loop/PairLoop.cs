@@ -16,7 +16,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     public PairActivityInfo? Activity => activity.Read();
     private readonly Channel<bool> wake = Channel.CreateBounded<bool>(1);
     private PairDef current = pair;
-    private volatile PathScope scope = new(pair);
+    private PathScope scope = new(pair);
     private volatile PairStatus status = new(pair.Id, PairPhase.Observing, 0, 0, null);
     private PairStatus Published { set { if (value != status) { status = value; statusChanged?.Invoke(); } } }
     private volatile Func<bool>? journalDiskFull;
@@ -39,14 +39,14 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         }
     }
     private Actor ActorFor((IRemoteReader Reader, IRemoteWriter Writer) account, Action relist) =>
-        new(current, () => scope, db.Observed, db.Base, files, account.Reader, account.Writer, settings, log, clock, relist);
+        new(current, () => Volatile.Read(ref scope), db.Observed, db.Base, files, account.Reader, account.Writer, settings, log, clock, relist);
 #if WINDOWS
     public Task RestoreAsync(CancellationToken ct) => ActorFor(provider(ct), Signal).RestoreAsync(ct);
     public Task MaterializeAsync(CancellationToken ct, string? under = null) => ActorFor(provider(ct), Signal).MaterializeAsync(ct, under);
     public Task FetchAsync((long Connection, long Transfer, long RequestKey) request, string path,
         (string Rev, string Hash, long Size)? version, long offset, long length, CancellationToken ct) =>
         ActorFor(provider(ct), Signal).FetchAsync(request, path, version, offset, length, ct);
-    public void Pin(string path, bool pinned) => Actor.Pin(current, scope, path, pinned);
+    public void Pin(string path, bool pinned) => Actor.Pin(current, Volatile.Read(ref scope), path, pinned);
 #endif
     public Task ForgetLocalCursorAsync(CancellationToken ct) => db.Observed.ForgetLocalCursorAsync(current.Id, ct);
     /// <summary>Wakes the loop to take its due rows now, as a Retry needs; it starts no Repair.</summary>
@@ -106,7 +106,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 if (await OpenSessionAsync(failure, ct) is not var (reader, writer, owned, pc, cloud)) return;
                 failure = null;
                 await AttachAsync(pc!, session, owned, ct);
-                var remote = new RemoteFeed.RemoteFeed(current, () => scope, reader, db.Observed);
+                var remote = new RemoteFeed.RemoteFeed(current, () => Volatile.Read(ref scope), reader, db.Observed);
                 feed = remote.RunAsync(cloud!, Signal, session.Token);
                 await RunTurnsAsync(reader, writer, remote, feed, () => failures = 0, session, owned, ct);
             }
@@ -141,7 +141,9 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     {
         rangeRetry.Clear(); interrupted.Clear(); lock (proven) proven.Clear();
         if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Observing };
+        var opening = Volatile.Read(ref scope);
         current = db.Pairs.Find(current.Id) ?? current;
+        Interlocked.CompareExchange(ref scope, new(current), opening);
         interrupted.UnionWith(current.Rules.Removals);
         if (await StartBindingAsync(ct) is not bool owned) return null;
         var (reader, writer) = provider(ct);
@@ -153,7 +155,8 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         if (owned && pc == null) await ActorFor((reader, writer), Signal).RestoreAsync(ct);
 #endif
         var cloud = await db.Observed.RemoteCursorAsync(current.Id, ct);
-        var request = Interlocked.Exchange(ref repair, null);
+        var request = Volatile.Read(ref repair) == null ? null :
+            await SaveRepairAsync(ct, take: saved => Interlocked.CompareExchange(ref repair, null, saved));
         var first = current.Rules.FirstSyncs.Any(r => r.Path.Length == 0 && !r.Scanned);
         if (pc == null || cloud == null || first || volume.WalksEveryStart || request != null)
         {
@@ -161,6 +164,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             var listRemote = cloud == null || first || request != null ||
                 !volume.WalksEveryStart && (owned || feedFailure != null || !current.FirstSyncDone);
             var result = await RequestedRepair(request?.Requested == true,StartCause(pc,cloud,first,request),reader,owned,ct,listRemote);
+            if (request != null) await SaveRepairAsync(ct, clear: true);
             activity.SetPhase(PairActivityKind.Starting);
             (pc, cloud) = (result.LocalStart, listRemote ? result.RemoteStart : cloud);
         }
@@ -211,7 +215,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             var now = clock.GetUtcNow();
             var caught = volume.CaughtUp(current.Id, head);
             var (batch, nextDueMs) = DueBatch.Read(db, current.Id, now.ToUnixTimeMilliseconds(), writer.UploadBatchMaximum, ct);
-            current = batch.Pair; scope = batch.Scope;
+            current = batch.Pair; Volatile.Write(ref scope, batch.Scope);
             // The feed can commit a tombstone page during the snapshot and finish its rename before we return.
             if (cursor != remote.CompletedCursor || await RunRemoval(ActorFor((reader, writer), session.Cancel), sessionToken) || await RunRename(ActorFor((reader, writer), session.Cancel), sessionToken)) continue;
             var (ranRanges, rangeDueMs) = await ObserveRanges(reader, owned, session);

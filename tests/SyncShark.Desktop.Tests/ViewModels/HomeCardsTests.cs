@@ -282,7 +282,7 @@ public sealed class HomeCardsTests
         int logWatches=0;
         if(inline) {
             var mainWatch=wire.WatchLog;
-            var tail=new LiveHost.Display(); tail.Select("log",0,0);
+            var tail=new LogReader(); tail.Select("log",0,0);
             live.FollowHome([(new RunLines("a","log"),tail)]);
             wire.WatchLog=async (q,ct)=>{
                 if(q.Log==null) return await mainWatch(q,ct);
@@ -370,7 +370,7 @@ public sealed class HomeCardsTests
     public async Task Flyout_and_Home_at_the_same_cursor_receive_one_tail_read() {
         var fake=TestSupport.TestHost.CreateHost(); var host=new TestSupport.StatusPairsHost(new([])); using var stop=new CancellationTokenSource();
         var now=DateTimeOffset.Now; var reader=new TestSupport.TestHostProxy(fake){ReadPageHook=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([new(now,new(RunEventKind.Effect,"Upload","entry","","ok"))],2,null)))};
-        var target=new RunLines("pair","log"); using var live=new LiveHost(); var home=new LiveHost.Display();
+        var target=new RunLines("pair","log"); using var live=new LiveHost(); var home=new LogReader();
         foreach(var d in new[]{home,live.Activity}) {d.Select(target.Log,1,0);d.Deliver=e=>Assert.Single(e.Lines);}
         host.WatchLog=(q,_)=>{if(q.Position==2)stop.Cancel();return Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(1,2,true)));};
         live.FollowHome([(target,home)]); live.Follow(live.Activity,live.Activity.Deliver); await live.WatchDisplays(host,reader,1,target,stop.Token);

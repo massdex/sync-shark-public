@@ -13,7 +13,7 @@ internal static class SettingsFileChecks
 
     public static async Task Run()
     {
-        foreach (var check in new Func<string, Task>[] { SurvivesRestart, Migration, DriveTypeMigration, Refusals, EngineMove, Remove, FailedSave })
+        foreach (var check in new Func<string, Task>[] { SurvivesRestart, RepairState, Migration, DriveTypeMigration, Refusals, EngineMove, Remove, FailedSave })
         {
             var temp = Directory.CreateTempSubdirectory();
             try { await check(temp.FullName); }
@@ -34,12 +34,45 @@ internal static class SettingsFileChecks
     private static string Json(PairDef pair) => JsonSerializer.Serialize(pair, PairStore.Json);
     private static string SettingsPath(string root) => Path.Combine(root, ResourceNames.SettingsFile);
     private static JsonElement Pairs(string root) => JsonDocument.Parse(System.IO.File.ReadAllText(SettingsPath(root))).RootElement.GetProperty("pairs");
-    private static void Raw(Db db, string sql) { using var c = db.Connect(); using var cmd = c.Connection.CreateCommand(); cmd.CommandText = sql; cmd.ExecuteNonQuery(); }
+    internal static void Raw(Db db, string sql) { using var c = db.Connect(); using var cmd = c.Connection.CreateCommand(); cmd.CommandText = sql; cmd.ExecuteNonQuery(); }
     private static string Column(Db db, string column, string id)
     {
         using var c = db.Connect(); using var cmd = c.Connection.CreateCommand();
         cmd.CommandText = $"SELECT {column} FROM pair WHERE id='{id}'";
         return (string)cmd.ExecuteScalar()!;
+    }
+
+    private static async Task RepairState(string root)
+    {
+        await using var db = await Db.OpenAsync(Path.Combine(root, "store.db"), default);
+        var pair = Defined("a", root); var store = db.Pairs;
+        var roots = new RootIds(1, "file", "root", "space");
+        var first = pair.Rules.FirstSyncs.Single() with { Scanned = false };
+        await store.AddAsync(pair, default);
+        await store.AddAsync(Defined("b", root), default);
+        await store.AcceptRootsAsync(pair, roots, null, default);
+        Check.Require(store.RepairOwed("a") == null, "Keep created a request on an old row");
+        var request = new PendingRepair(true, "first");
+        await store.SetRepairOwedAsync("a", () => request, false, default);
+        Raw(db, "UPDATE pair SET state_json=json_set(state_json,'$.obsolete',1) WHERE id='a'");
+        await store.SetPausedAsync(["a"], true, default);
+        await store.SetNameAsync("a", "Renamed", default);
+        await store.SaveRulesAsync("a", null, (p, _, _) => (p.Rules, Array.Empty<RangeEffect>(), true), default);
+        await store.AcceptRootsAsync(pair, roots, null, default);
+        await store.AcceptRootsAsync(pair, roots, first, default);
+        await store.MarkScannedAsync("a", first, default);
+        Check.Require(Column(db, "json_type(state_json,'$.repairOwed')", "a") == "object" && !Column(db, "state_json", "a").Contains("obsolete") &&
+            store.RepairOwed("a") == request && store.RepairOwed("b") == null && !Json(store.Find("a")!).Contains("repairOwed") &&
+            !System.IO.File.ReadAllText(SettingsPath(root)).Contains("repairOwed"), "Pair edits lost, quoted, copied or exposed pending work");
+        await store.AcceptRootsAsync(pair with { RemoteRoot = "/Other" }, roots, first, default);
+        Check.Require(store.RepairOwed("a") == null, "Remapped pair inherited a scan");
+        await store.SetRepairOwedAsync("a", () => request, false, default);
+        await store.RemoveAsync("a", default);
+        await store.SetRepairOwedAsync("a", () => request, false, default);
+        var published = false;
+        await store.SetRulesAsync("a", pair.Rules, default, () => throw new InvalidOperationException(), _ => published = true);
+        await store.AddAsync(pair, default);
+        Check.Require(!published && store.RepairOwed("a") == null, "A removed pair published an edit or left work for its replacement");
     }
 
     // The whole definition comes back after a restart; the file holds no sync state, the state column no definition, and the columns kept
@@ -208,6 +241,11 @@ internal static class SettingsFileChecks
         await using var db = await Db.OpenAsync(path, default);
         await db.Pairs.AddAsync(Defined("a", root), default);
         var blocker = Directory.CreateDirectory(SettingsPath(root) + ".new"); // the save's temporary file cannot be created
+        var request = new PendingRepair(true, "rules");
+        await db.Pairs.SetRulesAsync("a", db.Pairs.Find("a")!.Rules with { Ignores = [] }, default, () => request);
+        await using (var old = await Db.OpenAsync(path, default))
+            Check.Require(old.Pairs.Find("a")!.Rules.Ignores.Count == 1 && old.Pairs.RepairOwed("a") == request,
+                "Failed replacement should leave the old definition and committed request on disk");
         await db.Pairs.SetPausedAsync(["a"], true, default);
         Check.Require(db.Pairs.Find("a")!.Rules.Paused && !Pairs(root).GetProperty("a").TryGetProperty("paused", out _), "Failed replacement discarded the pause or changed the old file");
         blocker.Delete();

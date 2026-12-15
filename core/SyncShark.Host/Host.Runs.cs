@@ -80,8 +80,10 @@ public sealed partial class Host
         using var log = new RunLog(files, files.Resolve(Logs, id, run)!, Settings.LogBufferCharacters, run, Changed);
         log.Line(line);
     }
+    private Member? LiveMember(string id) =>
+        members.TryGetValue(id,out var m) && !m.Stop.IsCancellationRequested && !m.Running.IsCompleted ? m : null;
     internal (PairStatus? Status,RunLog? Log,PairActivityInfo? Activity) LivePair(string id) =>
-        members.TryGetValue(id,out var m) && !m.Stop.IsCancellationRequested && !m.Running.IsCompleted ? (m.Loop.Status,m.Log,m.Loop.Activity) : default;
+        LiveMember(id) is {} m ? (m.Loop.Status,m.Log,m.Loop.Activity) : default;
     internal PairStatus? Progress(string id) => members.TryGetValue(id,out var m) && !m.Running.IsCompleted ? m.Loop.Status : null;
     internal PairLoop Active(PairDef pair) => members.TryGetValue(pair.Id,out var member) && !member.Running.IsCompleted ? member.Loop :
         throw new InvalidDataException(Render.Reason(pair));

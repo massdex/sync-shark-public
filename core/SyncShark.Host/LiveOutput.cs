@@ -6,7 +6,7 @@ namespace SyncShark.Host;
 public sealed class LiveOutput
 {
     // A failed session can enter backoff before the requested scan emits either marker.
-    internal async Task<RunEvent?> FollowAsync(RunLog log, Action requestRepair, bool showFiles, Func<RunEvent?,Task> progress,
+    internal async Task<RunEvent?> FollowAsync(RunLog log, Func<Task> requestRepair, bool showFiles, Func<RunEvent?,Task> progress,
         EngineSettings settings,CancellationToken loopEnded,CancellationToken ct)
     {
         var quietPeriod = TimeSpan.FromSeconds(EngineSettings.QuietSeconds);
@@ -30,7 +30,7 @@ public sealed class LiveOutput
         using var watch = log.Watch(Seen, out var from);
         using var ended = loopEnded.Register(() => { lock (gate) { stopped = true; Wake(); } });
         ct.ThrowIfCancellationRequested();
-        if (!loopEnded.IsCancellationRequested) requestRepair();
+        if (!loopEnded.IsCancellationRequested) await requestRepair();
         while (true) {
             ct.ThrowIfCancellationRequested();
             long to; RunEvent? end; bool done;

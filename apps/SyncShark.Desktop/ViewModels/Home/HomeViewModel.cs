@@ -155,12 +155,12 @@ public sealed partial class HomeViewModel : ViewModelBase
         var counts=new HomeChanges(since,until);
         // A read streams into a panel that was empty when it started; a shown panel changes only to a complete read or by its tail's own lines.
         bool streamRows=Recent is []; int gaps=0;
-        List<(RunLines Target,LiveHost.Display Reader)> logs=[];
+        List<(RunLines Target,LogReader Reader)> logs=[];
         void Follow() {
             if(status.Host is not {} peer || !peer.Methods.Contains(HostMethods.HostWatch)) return;
             generation=history.Generation;
             if(Live is {} live) live.FollowHome(logs);
-            else foreach(var (target,display) in logs) _=LiveHost.WatchLog(host,source,peer.Generation,target,[display],history.Token,followActivity:peer.SupportsActivityWatch ? false : null);
+            else foreach(var (target,display) in logs) _=LogReader.WatchLog(host,source,peer.Generation,target,[display],history.Token,followActivity:peer.SupportsActivityWatch ? false : null);
         }
         foreach(var pair in pairs) {
             if(!history.IsCurrent(generation)) return;
@@ -172,7 +172,7 @@ public sealed partial class HomeViewModel : ViewModelBase
                         partial |= !result.IsOk();
                         if(page.Count!=0) { Accept(page,projection,rows,counts,pair,option,pairLink,since,until); Publish(false,streamRows,counts,rows); }
                     }, atEnd: log.Log==pair.CurrentLog ? (position,ordinal)=> {
-                        var display=new LiveHost.Display {Log=log.Log,Position=position,Ordinal=ordinal}; bool gap=false;
+                        var display=new LogReader {Log=log.Log,Position=position,Ordinal=ordinal}; bool gap=false;
                         display.Deliver=e=>history.Apply(generation,e,append=>{
                             if(append.Closed)return;
                             // The status read re-follows a faulted tail from its cursor; the log's next delivered page ends its gap.

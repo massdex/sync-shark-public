@@ -188,7 +188,7 @@ internal static class HostChecks
         var interrupt = probe.Hold(nameof(IRemoteReader.ListAsync));
         var paused = f.Call(1,args); await interrupt.Entered.Task; await f.Call(0,"pause","--pair",a.Id); await paused;
         var beforeResume = probe.Lists; await f.Call(0,"resume","--pair",a.Id); await Idle(a.Id);
-        Check.Require(probe.Lists == beforeResume, "Resume unexpectedly listed the pair");
+        Check.Require(probe.Lists > beforeResume, "Resume did not replay the interrupted Repair");
         f.Cloud.Faults.Add(new(nameof(f.Cloud.ListAsync),0,1,FaultKind.ListingFailed));
         var partial = await f.Call(1,args); Check.Require(partial.Contains("remote=0"), "A failed side returned before its terminal summary");
         async Task Idle(string id) { while (f.Host.Progress(id)?.Phase != PairPhase.Idle) await Task.Yield(); }

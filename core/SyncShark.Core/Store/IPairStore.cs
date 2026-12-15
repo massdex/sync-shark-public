@@ -6,11 +6,16 @@ public interface IPairStore
 {
     Task<IReadOnlyList<PairDef>> ListAsync(CancellationToken ct);
     PairDef? Find(string id);
+    /// <summary>Returns unfinished whole-pair work, independent of the pair's settings.</summary>
+    PendingRepair? RepairOwed(string pairId);
+    /// <summary>Samples the live request under the writer, clearing only an empty slot or taking after commit.</summary>
+    Task<PendingRepair?> SetRepairOwedAsync(string pairId, Func<PendingRepair?> pending, bool clear, CancellationToken ct, Action<PendingRepair?>? take = null);
     ItemRow? Find(string pairId,string key);
     IAsyncEnumerable<PairDef> After(string after,CancellationToken ct);
     Task AddAsync(PairDef pair, CancellationToken ct);
     Task RemoveAsync(string pairId, CancellationToken ct);
-    Task SetRulesAsync(string pairId, PairRules rules, CancellationToken ct);
+    /// <summary>Save a live edit's folded request with the rules, then publish both before another writer can take it.</summary>
+    Task SetRulesAsync(string pairId, PairRules rules, CancellationToken ct, Func<PendingRepair>? pending = null, Action<PendingRepair?>? publish = null);
     Task SetNameAsync(string pairId, string name, CancellationToken ct);
     Task SetDropboxIconAsync(string pairId, bool dropbox, CancellationToken ct);
     Task SetPausedAsync(IEnumerable<string> pairIds, bool paused, CancellationToken ct, DateTimeOffset? resumeAt = null);
