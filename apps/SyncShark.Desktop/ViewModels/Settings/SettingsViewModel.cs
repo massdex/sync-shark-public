@@ -1,0 +1,107 @@
+using SyncShark.Cli.Shared;
+using EngineText = SyncShark.Core.Contracts.Text;
+using Massdex.SyncShark.Desktop.Text;
+using Massdex.SyncShark.Desktop.Services;
+using Massdex.SyncShark.Desktop.Presentation;
+using Massdex.SyncShark.Desktop.Host;
+
+namespace Massdex.SyncShark.Desktop.ViewModels.Settings;
+
+/// <summary>Exposes the Desktop preferences and the host's app setting for names Windows cannot use.</summary>
+public sealed class SettingsViewModel : ViewModelBase
+{
+    /// <summary>Connect the preference editors to their saved values.</summary>
+    public SettingsViewModel(ThemeService themes, IExternalActions external, IStructuredHost? host = null, Connections.ConnectionsViewModel? accounts = null) : this(themes, external, WpfExternalActions.RunKey, host, accounts: accounts) { }
+
+    internal SettingsViewModel(ThemeService themes, IExternalActions external, string runKey, IStructuredHost? host = null, ReleaseUpdates? updates = null, Connections.ConnectionsViewModel? accounts = null)
+    {
+        // The host saves the app setting: the row shows the value of the last status read and saves through host.setSettings; a refusal stays on the row.
+        Drives = new(host, accounts);
+        FixWindowsNames = new(() => fixWindowsNames, async value => {
+            if (host == null) return;
+            var reply = await host.Call(HostMethods.HostSetSettings, new HostSettings(FixWindowsNames: value));
+            if (!reply.IsOk()) throw new InvalidOperationException(HostOutcomeText.Display(reply));
+            fixWindowsNames = value;
+        });
+        StartWithWindows = new(nameof(StartWithWindows), () => WpfExternalActions.StartsWithWindows(runKey), value => WpfExternalActions.SetStartWithWindows(value, runKey));
+        IconStyle = new(nameof(IconStyle), themes.ReadIconStyle, themes.SelectIcons, () => themes.IconStyle);
+        Choice = new(nameof(Choice), themes.ReadPreference, themes.Select, () => themes.Preference);
+        ExportDiagnostics = Command(async () => {
+            DiagnosticsText = null; OnPropertyChanged(nameof(DiagnosticsText));
+            try {
+                var path = Path.Combine(ReleaseUpdates.KnownFolder(LogFiles.Downloads), LogFiles.ExportName);
+                var folder = global::SyncShark.Core.Contracts.ResourceNames.LogDirectory(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+                await Task.Run(() => LogFiles.ExportAsync(folder,path,global::SyncShark.Core.Contracts.SettingsParser.Load().LogReadBufferBytes,CancellationToken.None));
+                LogFiles.Result(nameof(ExportDiagnostics),ApiResult.Success.Status);
+                DiagnosticsText = ClientText.Format(ClientKey.DiagnosticsSaved,path);
+            } catch (Exception error) when (error is not OutOfMemoryException) {
+                LogFiles.Result(nameof(ExportDiagnostics),error.GetType().Name);
+                DiagnosticsText = ClientText.Format(ClientKey.DiagnosticsFailed,error.Message);
+            }
+            OnPropertyChanged(nameof(DiagnosticsText));
+        });
+        updates ??= ReleaseUpdates.Default;
+        CheckForUpdates = Command(async () => {
+            BeginUpdate("UpdateChecking"); offer = null;
+            try {
+                (offer, updateText) = await updates.PreviewAsync();
+            } catch (Exception ex) when (ReleaseUpdates.CheckFailure(ex) is { } message) { updateText = message; }
+            catch { updateText = null; throw; }
+            finally { EndUpdate(); }
+        }, () => !updateBusy);
+        UpdateNow = Command(async () => {
+            if (offer == null) return;
+            BeginUpdate("UpdateDownloading");
+            try {
+                await updates.DownloadAndLaunchAsync(offer);
+                updateText = DesktopText.Format(nameof(ClientKey.UpdateLaunchedFormat), EngineText.Get(TextKey.UpdateLaunched));
+            }
+            catch (Exception ex) { updateText = DesktopText.Get("UpdateFailed") + ex.Data[TextKey.UpdateCleanup]; throw; }
+            finally { EndUpdate(); }
+        }, () => !updateBusy && offer != null);
+        OpenInstalledApps = Command<string>(link => { external.OpenLink(link); ClearError(); });
+    }
+    /// <summary>Copies retained logs to a fresh text file in Downloads without contacting the host.</summary>
+    public AsyncRelayCommand ExportDiagnostics { get; }
+    /// <summary>The saved location or the reason the export failed.</summary>
+    public string? DiagnosticsText { get; private set; }
+    private ReleaseUpdate? offer;
+    private bool updateBusy;
+    private string? updateText;
+    public bool UpdateBusy => updateBusy;
+    public bool HasOffer => offer != null;
+    public string? UpdateText => updateText;
+    public AsyncRelayCommand CheckForUpdates { get; }
+    public AsyncRelayCommand UpdateNow { get; }
+    private void BeginUpdate(string key) { ClearError(); updateBusy = true; updateText = DesktopText.Get(key); NotifyUpdate(); }
+    private void EndUpdate() { updateBusy = false; NotifyUpdate(); }
+    private void NotifyUpdate() {
+        OnPropertyChanged(nameof(UpdateBusy)); OnPropertyChanged(nameof(HasOffer)); OnPropertyChanged(nameof(UpdateText));
+        CheckForUpdates.RaiseCanExecuteChanged(); UpdateNow.RaiseCanExecuteChanged();
+    }
+    /// <summary>Settings and commands for mounting connected account drives.</summary>
+    public DriveSettings Drives {get;}
+    private bool fixWindowsNames;
+    /// <summary>Shows the app settings of a status read; a host with no store yet reports none, and the row keeps its value.</summary>
+    internal void ApplyStatus(StatusRead status)
+    {
+        if (status.Host?.Settings is not { } settings) return;
+        fixWindowsNames = settings.FixWindowsNames; FixWindowsNames.Reload();
+    }
+    /// <summary>The version and source revision stamped into this running Desktop build.</summary>
+    public string? Version { get; } = ReleaseUpdates.InstalledVersion;
+    /// <summary>Opens the Windows installed-apps page, without initiating uninstall.</summary>
+    public AsyncRelayCommand OpenInstalledApps { get; }
+    /// <summary>The supported persistent theme selections, excluding system-enforced high contrast.</summary>
+    public IReadOnlyList<ThemeMode> Choices => ThemeService.Choices;
+    /// <summary>Labels for each supported activity mark style.</summary>
+    public IReadOnlyDictionary<StatusIconStyle,string> IconStyles { get; } = Enum.GetValues<StatusIconStyle>().ToDictionary(s => s, s => Text.DesktopText.Get(s.ToString()));
+    /// <summary>Start the Desktop in the tray at Windows sign-in.</summary>
+    public SettingPreference<bool> StartWithWindows { get; }
+    /// <summary>The saved style of activity marks.</summary>
+    public SettingPreference<StatusIconStyle> IconStyle { get; }
+    /// <summary>Rename names Windows cannot use in Dropbox automatically, for pairs set to As in Settings.</summary>
+    public SettingPreference<bool> FixWindowsNames { get; }
+    /// <summary>The saved theme choice edited by the Settings page.</summary>
+    public SettingPreference<ThemeMode> Choice { get; }
+}
