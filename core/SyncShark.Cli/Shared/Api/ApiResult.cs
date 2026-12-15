@@ -11,8 +11,19 @@ public sealed record ApiResult(string Status, object? Value = null, string? Reas
     public const string NotReady = "notReady", NotBound = "notBound", Missing = "missing", Unreadable = "unreadable", Malformed = "malformed", Unrepresentable = "unrepresentable";
     public const string Conflict = "conflict", Cancelled = "cancelled";
     public const string NotRunning = "notRunning", NotTrusted = "notTrusted", Unavailable = "unavailable";
+    /// <summary>A successful result for callers that supply the value separately.</summary>
+    public static readonly ApiResult Success = new(Ok);
     /// <summary>Fault statuses as fields: a caller outside this namespace reads the words here instead of compiling in a copy.</summary>
-    public static class Faults { public static readonly string Missing = ApiResult.Missing, Invalid = ApiResult.Invalid, Unreadable = ApiResult.Unreadable, Malformed = ApiResult.Malformed, Unavailable = ApiResult.Unavailable; }
+    public static class Faults {
+        public static readonly string Missing = ApiResult.Missing, Invalid = ApiResult.Invalid, Unreadable = ApiResult.Unreadable,
+            Malformed = ApiResult.Malformed, Unavailable = ApiResult.Unavailable;
+        /// <summary>Some sources returned usable results.</summary>
+        public static readonly string Partial = ApiResult.Partial;
+        /// <summary>The selected target does not exist.</summary>
+        public static readonly string Absent = ApiResult.Absent;
+        /// <summary>A complete row or its bookmark cannot fit the transport.</summary>
+        public static readonly string Unrepresentable = ApiResult.Unrepresentable;
+    }
     /// <summary>Whether the host returned a successful result.</summary>
     public bool IsOk() => Status == Ok;
     /// <summary>The refusal's text when the host set one, else the diagnostic reason.</summary>

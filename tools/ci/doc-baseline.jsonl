@@ -842,7 +842,6 @@
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Runs:RunsViewModel.FollowText:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Runs:RunsViewModel.HasOlder:bool", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Runs:RunsViewModel.HeaderStatus:string", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Runs:RunsViewModel.Older:AsyncRelayCommand", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Runs:RunsViewModel.PairOptions:IReadOnlyList<PairOption>", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Runs:RunsViewModel.Period:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Runs:RunsViewModel.PeriodText:string", ""], "value": 1}
@@ -997,8 +996,6 @@
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared:RunHistory.InWindow(DateTimeOffset?, DateTimeOffset?, DateTimeOffset?, bool):bool", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared:RunHistory.Line():string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared:RunHistory.Read(RunEvent):RunHistory?", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Host.Presentation:ActivityFilter.Days(string):int", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Host.Presentation:ActivityFilter.IsActive(string, string, string?):bool", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Host.Presentation:FirstSyncChoice.Effect(FirstRunPolicy, string, string, string):string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Host.Presentation:FolderDraft.SideIncluded(string, string):bool", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Host.Presentation:FolderListings.ContainsFolder(string, string, string):bool", ""], "value": 1}
@@ -1024,9 +1021,6 @@
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Host.Presentation:NoticeFilter.Group:string?", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Host.Presentation:NoticeFilter.Part:string?", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Host.Presentation:NoticeFilter.Reason:string?", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Host.Presentation:RunLine.IsPerFile:bool", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Host.Presentation:RunLine.RunLine(long, string, bool)", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Host.Presentation:RunLine.Text:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Host:FakeHostClientTests.A_forgotten_~run_is_not_f~ound_by_iden~tity():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Host:FakeHostClientTests.A_scripted_s~tart_refusal~_is_returned~_once():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Host:FakeHostClientTests.A_startup_re~fusal_answer~s_not_ready_~to_every_cal~l_but_status():Task", ""], "value": 1}
@@ -1217,7 +1211,6 @@
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Runs:RunsViewModelTests.Home_counts_~the_whole_pe~riod_even_wi~th_no_previe~w_rows(string, int):Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Runs:RunsViewModelTests.Home_filters~_arrive_toge~ther_and_sta~rt_no_read_o~f_their_own():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Runs:RunsViewModelTests.Home_stops_o~n_a_log_list~ing_that_doe~s_not_advanc~e_and_report~s_partial():Task", ""], "value": 1}
-{"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Runs:RunsViewModelTests.Older_reques~ts_the_previ~ous_recorded~_day_with_th~e_search_sti~ll_applied():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Runs:RunsViewModelTests.Pair_failure~_shows_the_a~ction_withou~t_the_contai~ning_directo~ry():void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Runs:RunsViewModelTests.Size_uses_on~ly_recorded_~file_bytes(string, long?, string?):void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Runs:RunsViewModelTests.Unpaired_sta~rt_uses_log_~liveness_and~_end_replace~s_only_its_k~ind(bool, string):void", ""], "value": 1}
@@ -1360,7 +1353,6 @@
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:ShellViewModelTests.A_confirmed_~absent_host_~shows_the_st~art_panel_an~d_clears_pai~rs():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:ShellViewModelTests.A_failed_sav~e_while_open~ing_a_pair_f~rom_an_activ~ity_row_is_s~hown():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:ShellViewModelTests.A_startup_re~fusal_is_a_b~anner_and_th~e_tray_is_re~d():Task", ""], "value": 1}
-{"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:ShellViewModelTests.Activity_lis~ts_logs_on_n~avigation_an~d_explicit_r~efresh_not_a~n_unchanged_~status():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:ShellViewModelTests.An_incompati~ble_host_sho~ws_the_plain~_message_and~_no_actions():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:ShellViewModelTests.Confirmed_ab~sence_sends_~nothing_befo~re_the_expli~cit_start():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels:ShellViewModelTests.Explorer_his~tory_in_anot~her_account_~asks_once_an~d_reads_only~_the_request~ed_pair():Task", ""], "value": 1}
@@ -1596,8 +1588,6 @@
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:RunHistory.InWindow(DateTimeOffset?, DateTimeOffset?, DateTimeOffset?, bool):bool", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:RunHistory.Line():string", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:RunHistory.Read(RunEvent):RunHistory?", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Host.Presentation:ActivityFilter.Days(string):int", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Host.Presentation:ActivityFilter.IsActive(string, string, string?):bool", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host.Presentation:FirstSyncChoice.Effect(FirstRunPolicy, string, string, string):string", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host.Presentation:FolderDraft.SideIncluded(string, string):bool", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host.Presentation:FolderListings.ContainsFolder(string, string, string):bool", ""], "value": 1}
@@ -1623,9 +1613,6 @@
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host.Presentation:NoticeFilter.Group:string?", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host.Presentation:NoticeFilter.Part:string?", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host.Presentation:NoticeFilter.Reason:string?", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Host.Presentation:RunLine.IsPerFile:bool", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Host.Presentation:RunLine.RunLine(long, string, bool)", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Host.Presentation:RunLine.Text:string", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host:Commands.Commands()", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host:Host.StartAsync(CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Host:Host.StopAsync(CancellationToken):Task", ""], "value": 1}

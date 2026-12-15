@@ -29,8 +29,8 @@ public sealed class RunsViewModelTests
     public async Task Destination_search_shows_recorded_action(string op,string oldPath,string path,string action)
     {
         var host=TestHost.CreateHost(); var entry=new LogLineInfo(DateTimeOffset.Now,new(RunEventKind.Effect,op,path,oldPath,op.EndsWith("Local")?"Local":"Remote"));
-        var proxy=new TestHostProxy(host){ReadPageHook=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([entry],1,null)))};
-        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){Search=path};
+        var proxy=new TestHostProxy(host){ActivityRequestHook=(q,_)=>Page(q, [entry])};
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),proxy){Search=path};
         await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
         Assert.NotEmpty(vm.Runs); Assert.All(vm.Runs,row=>{
             Assert.Equal(action,RunEventText.ActionText(row.Line.Event,DesktopText.Device,DesktopText.Bin)); Assert.Equal(action,row.Subtitle);
@@ -76,11 +76,14 @@ public sealed class RunsViewModelTests
     {
         var host=TestHost.CreateHost(); var release=new TaskCompletionSource<ApiResult>();
         var line=new LogLineInfo(DateTimeOffset.Now,new(RunEventKind.Effect,"Upload","sample","","ok"),1);
-        var proxy=new TestHostProxy(host){ReadPageHook=(q,_)=>q.Older?.Before==null ? Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([],2,null,End:2,Older:new(1)))) : release.Task};
-        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host);
+        var proxy = new TestHostProxy(host) { ActivityRequestHook = async (q, _) => {
+            await release.Task;
+            return await Page(q, [line]);
+        } };
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),proxy);
         var load=vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
         try { Assert.False(load.IsCompleted); Assert.Equal(DesktopText.Get("ActivityReading"),vm.RunsEmptyState); }
-        finally { release.SetResult(new(ApiResult.Ok,new LinePage([line],2,null,End:2,Older:new()))); await load; }
+        finally { release.SetResult(ApiResult.Success); await load; }
         Assert.NotEmpty(vm.Runs);Assert.Null(vm.RunsEmptyState);
     }
 
@@ -91,12 +94,14 @@ public sealed class RunsViewModelTests
         var pair=TestHost.Pair(status,TestHost.DesignPairId);
         var log=await TestHost.DesignAutoSyncLogAsync(host);
         var proxy=new TestHostProxy(host);
-        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host);
-        await vm.ApplyPairsAsync([pair with {CurrentLog=log}],true);
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),proxy);
+        await vm.ApplyPairsAsync([pair with {CurrentLog=log}],true, requestedPair: pair.Definition.Id);
         var reads=proxy.HistoryReads;
         Assert.False(vm.Snapshot);Assert.Null(vm.RunsEmptyState);
         var line=host.EmitLiveLine(log,"append",isPerFile:true);
         Assert.Contains(vm.Runs,r=>r.Line==line);Assert.Equal(reads,proxy.HistoryReads);
+        Assert.Equal(new[] { ActivityRead.Open, ActivityRead.Newer }, proxy.ActivityCalls.Select(q => q.Action));
+        Assert.Equal(line.RecordEnd, proxy.ActivityCalls.Last().Growth!.End);
         await vm.ApplyPairsAsync([pair with {CurrentLog=null}],true);
         Assert.True(vm.Snapshot);
         var stale=host.EmitLiveLine(log,"stale",isPerFile:true);
@@ -113,13 +118,8 @@ public sealed class RunsViewModelTests
         LogLineInfo Effect(DateTimeOffset time,string path)=>new(time,new(RunEventKind.Effect,"Upload",path,"","Remote"));
         LogLineInfo[] lines=[Effect(run.Start.AddTicks(-1),"before"),new(run.Start,RunEvent.Parse(run.Line())),Effect(midnight.AddMinutes(-1),"inside"),
             new(midnight,RunEvent.Parse((run with {Outcome=RunHistory.Completed,Uploads=1}).Line())),Effect(midnight.AddTicks(1),"after")];
-        var positioned = lines.Select((line, i) => line with { RecordStart = i, RecordEnd = i + 1 }).ToArray();
-        var proxy = new TestHostProxy(host) { ReadPageHook = (q, _) => {
-            long end = q.End ?? positioned.Length;
-            var items = positioned.Where(l => l.RecordEnd <= end && (RunHistory.Read(l.Event) != null || !(l.At < q.Since || l.At >= q.Until)));
-            return Task.FromResult(new ApiResult(ApiResult.Ok, new LinePage(items.Reverse().ToArray(), end, null, run.Start, end, new())));
-        } };
-        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){Show="Runs"};
+        var proxy = new TestHostProxy(host) { ActivityRequestHook = (q, _) => Page(q, lines) };
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),proxy){Show="Runs"};
         await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
         Assert.True(vm.HasOlder);var row=vm.Runs.First();Assert.Equal(run.Start,row.Run!.Start);
         Assert.Equal(new[]{"Pair","ActivityKind","RunTrigger","RunStarted","RunEnded","ActivityOutcome","RunTotals"}.Select(DesktopText.Get),row.DetailFields.Select(f=>f.Label));
@@ -154,11 +154,12 @@ public sealed class RunsViewModelTests
     {
         var host=TestHost.CreateHost();var lists=0;
         var proxy=new TestHostProxy(host){ListLogsHook=(q,ct)=>{lists++;return host.ListLogsAsync(q,ct);}};
-        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){Search="old"};
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),proxy){Search="old"};
         await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
-        var before=lists;
+        var before = proxy.ActivityCalls.Count;
+        Assert.Equal(1, before);
         vm.SetHomeFilters("Runs","SevenDays",RunHistory.Move);
-        Assert.Equal(before,lists);Assert.False(vm.Reading);
+        Assert.Equal(before,proxy.ActivityCalls.Count);Assert.Equal(0,lists);Assert.False(vm.Reading);
         Assert.Equal(("Runs","SevenDays","",RunHistory.Move),(vm.Show,vm.Period,vm.Search,vm.OperationCategory));
     }
 
@@ -184,8 +185,13 @@ public sealed class RunsViewModelTests
             new LinePage([new(repair.Start,RunEvent.Parse(repair.Line())),new(now,new(RunEventKind.Effect,"Upload","Reports/sample.txt","","Remote")),
                 new(now,RunEvent.Parse((repair with {Outcome=RunHistory.Completed,Uploads=1}).Line())),
                 new(paused.Start,RunEvent.Parse(paused.Line())),new(now,RunEvent.Parse((paused with {Outcome=RunHistory.Paused}).Line()))],5,null)))};
+        proxy.ListLogsHook = (_, _) => Task.FromResult(new ApiResult(ApiResult.Ok, new Page<RunInfo>([new("log", now.UtcDateTime, true)], null)));
+        proxy.ActivityRequestHook = async (q, ct) => {
+            var fixture = await proxy.ReadPageHook(new(TestHost.DesignPairId, "log"), ct);
+            return await Page(q, ((LinePage)fixture.Value!).Items);
+        };
         var status=await TestHost.ReadStatusAsync(host);
-        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){Show="AllActivity"};
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),proxy){Show="AllActivity"};
         using var tray=new Massdex.SyncShark.Desktop.ViewModels.Tray.TrayViewModel(proxy,new SynchronousDispatcher(),host.Commands,()=>{},()=>{},_ => Task.CompletedTask,()=>{}){Show="AllActivity"};
         await vm.ApplyPairsAsync(status.Pairs,true,requestedPair:TestHost.DesignPairId);
         tray.ApplyStatus(status,false,true);tray.SelectedPair=tray.PairOptions.Single(p=>p.PairId==TestHost.DesignPairId);tray.SetFeedOpen(true);
@@ -200,15 +206,16 @@ public sealed class RunsViewModelTests
         }
     }
 
+    /// <summary>Previous keeps the search when it opens the last recorded day.</summary>
     [Fact]
-    public async Task Older_requests_the_previous_recorded_day_with_the_search_still_applied()
+    public async Task Previous_requests_the_previous_recorded_day_with_the_search_still_applied()
     {
         var host=TestHost.CreateHost();DateTimeOffset old=DateTime.Today.AddDays(-5);
-        var proxy=new TestHostProxy(host){ReadPageHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,q.Since>old
-            ? new LinePage([],1,null,old) : new LinePage([new(old,new(RunEventKind.Effect,"Upload","needle","","ok")),new(old,new(RunEventKind.Effect,"Upload","other","","ok"))],2,null)))};
-        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){Search="needle"};
+        var proxy = new TestHostProxy(host) { ActivityRequestHook = (q, _) => Page(q,
+            [new(old,new(RunEventKind.Effect,"Upload","needle","","ok")), new(old,new(RunEventKind.Effect,"Upload","other","","ok"))]) };
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),proxy){Search="needle"};
         await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
-        Assert.True(vm.HasOlder);Assert.Empty(vm.Runs);await vm.Older.ExecuteAsync();
+        Assert.True(vm.HasOlder);Assert.Empty(vm.Runs);await vm.Previous.ExecuteAsync();
         Assert.NotEmpty(vm.Runs);Assert.All(vm.Runs,row=>Assert.Equal("needle",row.Title));
     }
 
@@ -217,8 +224,8 @@ public sealed class RunsViewModelTests
     [InlineData(ApiResult.Unreadable,"ActivityUnreadable")]
     public async Task Empty_and_unreadable_are_distinct(string status,string key)
     {
-        var host=TestHost.CreateHost();var proxy=new TestHostProxy(host){ReadPageHook=(_,_)=>Task.FromResult(new ApiResult(status,new LinePage([],0,null)))};
-        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host);
+        var host=TestHost.CreateHost();var proxy=new TestHostProxy(host){ActivityRequestHook=(q,_)=>status == ApiResult.Ok ? Page(q, []) : Task.FromResult(new ApiResult(status))};
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),proxy);
         await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
         Assert.Equal(DesktopText.Get(key),vm.RunsEmptyState);
     }
@@ -227,8 +234,10 @@ public sealed class RunsViewModelTests
     public async Task Failed_effect_keeps_recorded_fields_and_search_reads_the_second_page()
     {
         var host=TestHost.CreateHost();var at=DateTimeOffset.Now;
-        var proxy=new TestHostProxy(host){ReadPageHook=(q,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,q.Older?.Before==null?new LinePage([],40,null,End:40,Older:new(17)):new LinePage([new(at,new(RunEventKind.Effect,"Upload","sample.txt","denied","Failed"),17)],40,null,End:40,Older:new())))};
-        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){Search="denied"};
+        var proxy = new TestHostProxy(host) { ActivityRequestHook = (q, _) => Page(q,
+            [new(at,new(RunEventKind.Effect,"Upload","sample.txt","denied","Failed")),
+             ..Enumerable.Repeat(new LogLineInfo(at,new(RunEventKind.Effect,"Upload","other","","Remote")), RunsViewModel.DisplayLimit)]) };
+        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),proxy){Search="denied"};
         await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,requestedPair:TestHost.DesignPairId);
         Assert.NotEmpty(vm.Runs);Assert.All(vm.Runs,row=>{Assert.Equal("sample.txt",row.Title);Assert.Equal("Could not sync item",row.Subtitle);Assert.Equal(at.LocalDateTime.ToString("G"),row.ExactTime);Assert.Equal("denied",row.DetailText);Assert.False(row.IsCompletedEffect);Assert.Equal(at,row.Line.At);Assert.Contains(row.DetailFields,f=>f.Label==DesktopText.Get("ActivitySequence") && f.Value==row.Line.Sequence.ToString());Assert.Equal(TestHost.DesignPairId,row.Line.Pair);});
     }
@@ -249,4 +258,163 @@ public sealed class RunsViewModelTests
     }
 
     private static RunLineRowViewModel Row(RunLine line, RunHistory? run) => new(line, new("p", "Pair A", false), run);
+
+    internal static Task<ApiResult> Page(ActivityRequest request, IReadOnlyList<LogLineInfo> lines)
+    {
+        var state = new global::Massdex.SyncShark.Desktop.Host.Fake.FakeHostState();
+        var commands = global::Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost.Sample(state);
+        state.Runs.Clear();
+        var start = lines.Count == 0 ? null : RunHistory.Read(lines[0].Event);
+        var run = new global::Massdex.SyncShark.Desktop.Host.Fake.FakeRunState("log", TestHost.DesignPairId,
+            start?.Kind ?? RunHistory.AutoSync, start?.Trigger ?? "trigger", start?.Start ?? DateTime.Today);
+        foreach (var line in lines.Skip(start == null ? 0 : 1)) run.Append(line.Event, at: line.At);
+        state.Runs.Add(run.RunId, run);
+        return commands.Call(global::Massdex.SyncShark.Desktop.Host.HostMethods.For<ActivityRequest>(), request);
+    }
+
+    /// <summary>Displaced keys separate the live edge from the visible page, even through a burst and a failed peek.</summary>
+    [Fact]
+    public async Task Returning_to_newest_catches_up_one_detached_fixture_burst_once()
+    {
+        var host = TestHost.CreateHost(global::Massdex.SyncShark.Desktop.Host.Fake.FakeHostScenario.LiveAutoSyncAndRepair);
+        var reader = new TestHostProxy(host);
+        var pair = host.Pairs.Single(p => p.Definition.Id == TestHost.DesignPairId);
+        var log = pair.CurrentLog!;
+        var limit = RunsViewModel.DisplayLimit;
+        var history = Enumerable.Range(0, limit + 3).Select(n => host.EmitLiveLine(log, $"item-{n}", true)).Reverse().ToList();
+        using var vm = new RunsViewModel(reader, new SynchronousDispatcher(), reader);
+        await vm.ApplyPairsAsync(host.Pairs, true, requestedPair: pair.Definition.Id);
+        Assert.Equal(history.Take(limit), vm.Runs.Select(r => r.Line));
+        history.Insert(0, host.EmitLiveLine(log, "first-live", true));
+        Assert.Equal(history.Take(limit), vm.Runs.Select(r => r.Line));
+        await vm.Scroll(ActivityRead.Older, 2);
+        Assert.Equal(history.Skip(2).Take(limit), vm.Runs.Select(r => r.Line));
+        Assert.True(vm.Snapshot);
+        int detached = reader.ActivityCalls.Count;
+        var burst = Enumerable.Range(0, limit + 1).Select(n => host.EmitLiveLine(log, $"burst-{n}", true)).Reverse().ToList();
+        Assert.Equal(detached, reader.ActivityCalls.Count);
+        Assert.Equal(history.Skip(2).Take(limit), vm.Runs.Select(r => r.Line));
+        reader.ActivityRequestHook = (q, _) => {
+            var key = Assert.Single(q.Prefix!);
+            var failed = q.Positions!.Select(p => p.Log == log ? p with {
+                Fault = ApiResult.Missing, FailedRead = new(p.Pair, log, key.RecordStart, true, key.RecordEnd)
+            } : p);
+            var partial = new ActivityPage([], q with { Positions = failed.ToArray(), Anchor = [], Prefix = null }, false);
+            return Task.FromResult(new ApiResult(ApiResult.Partial, partial));
+        };
+        Assert.False(await vm.Scroll(ActivityRead.Newer, 1));
+        var failed = reader.ActivityCalls.Last();
+        Assert.Equal(history[1].RecordEnd, Assert.Single(failed.Prefix!).RecordEnd);
+        Assert.NotNull(vm.ReadError);
+        vm.SetVisible(false);
+        vm.SetVisible(true);
+        Assert.Same(failed, reader.ActivityCalls.Last());
+        Assert.Equal(history.Skip(2).Take(limit), vm.Runs.Select(r => r.Line));
+        reader.ActivityRequestHook = null;
+        await vm.Retry.ExecuteAsync();
+        Assert.Same(failed, reader.ActivityCalls.Last());
+        Assert.Equal(history.Skip(1).Take(limit), vm.Runs.Select(r => r.Line));
+        Assert.True(await vm.Scroll(ActivityRead.Newer, 1));
+        Assert.False(vm.Snapshot);
+        Assert.Equal(burst.Take(limit), vm.Runs.Select(r => r.Line));
+        Assert.Equal(burst.First().RecordEnd, Assert.Single(reader.ActivityCalls.Skip(detached), q => q.Growth != null).Growth!.End);
+        await vm.Scroll(ActivityRead.Older, limit);
+        Assert.Equal(burst.Skip(limit).Concat(history).Take(limit), vm.Runs.Select(r => r.Line));
+        Assert.Equal(0, reader.HistoryReads);
+    }
+
+    /// <summary>Only a proven prune resets a scroll; changing account with identical pair IDs also starts a new Open.</summary>
+    [Fact]
+    public async Task Missing_reopens_the_same_selection_but_transport_loss_repeats_the_exact_peek()
+    {
+        var host = TestHost.CreateHost();
+        var log = await TestHost.DesignAutoSyncLogAsync(host);
+        for (int i = 0; i < RunsViewModel.DisplayLimit; i++) host.EmitLiveLine(log, $"item-{i}", true);
+        var proxy = new TestHostProxy(host);
+        var account = TestHost.WorkAccountId;
+        using var vm = new RunsViewModel(proxy, new SynchronousDispatcher(), proxy) { Account = () => account };
+        await vm.ApplyPairsAsync(host.Pairs, true, requestedPair: TestHost.DesignPairId);
+        await vm.Scroll(ActivityRead.Older, 2);
+        var before = vm.Runs.ToArray();
+        host.Commands.LoseNextReply = true;
+        await vm.Scroll(ActivityRead.Newer, 1);
+        Assert.Equal(before, vm.Runs);
+        Assert.NotNull(vm.ReadError);
+        await vm.Retry.ExecuteAsync();
+        Assert.Same(proxy.ActivityCalls[^2], proxy.ActivityCalls[^1]);
+        proxy.ActivityRequestHook = (q, ct) => q.Action == ActivityRead.Open
+            ? host.Call(global::Massdex.SyncShark.Desktop.Host.HostMethods.For<ActivityRequest>(), q, ct)
+            : Task.FromResult(new ApiResult(ApiResult.Missing));
+        await vm.Scroll(ActivityRead.Newer, 1);
+        Assert.Equal(proxy.ActivityCalls[0], proxy.ActivityCalls[^1]);
+        var count = proxy.ActivityCalls.Count;
+        await vm.Scroll(ActivityRead.Newer, 1);
+        Assert.Equal(count, proxy.ActivityCalls.Count);
+        account = string.Empty;
+        await vm.ApplyPairsAsync(host.Pairs, true);
+        Assert.Equal(ActivityRead.Open, proxy.ActivityCalls.Last().Action);
+        Assert.Null(proxy.ActivityCalls.Last().Account);
+    }
+
+    /// <summary>Listing failure sticks to the selection even after healthy scrolling and a sidebar return.</summary>
+    [Fact]
+    public async Task Explicit_listing_retry_reopens_after_movement_without_losing_healthy_rows()
+    {
+        var host = TestHost.CreateHost();
+        var log = await TestHost.DesignAutoSyncLogAsync(host);
+        for (int i = 0; i < RunsViewModel.DisplayLimit; i++) host.EmitLiveLine(log, $"entry-{i}", true);
+        var proxy = new TestHostProxy(host);
+        proxy.ActivityRequestHook = async (q, ct) => {
+            var result = await host.Call(global::Massdex.SyncShark.Desktop.Host.HostMethods.For<ActivityRequest>(), q, ct);
+            return q.Action == ActivityRead.Open ? result with { Status = ApiResult.Partial, Reason = ApiResult.Unreadable } : result;
+        };
+        using var vm = new RunsViewModel(proxy, new SynchronousDispatcher(), proxy);
+        await vm.ApplyPairsAsync(host.Pairs, true);
+        var open = Assert.Single(proxy.ActivityCalls);
+        var first = vm.Runs.First().Line;
+        Assert.NotNull(vm.ReadError);
+        await vm.Scroll(ActivityRead.Older, 1);
+        Assert.NotEqual(first, vm.Runs.First().Line);
+        vm.SetVisible(false);
+        vm.SetVisible(true);
+        Assert.NotNull(vm.ReadError);
+        Assert.Equal(2, proxy.ActivityCalls.Count);
+        proxy.ActivityRequestHook = null;
+        await vm.Retry.ExecuteAsync();
+        Assert.Same(open, proxy.ActivityCalls.Last());
+        Assert.Null(vm.ReadError);
+        Assert.Equal(first, vm.Runs.First().Line);
+    }
+
+    /// <summary>An existing source fault cannot veto movement through healthy logs or hijack Retry.</summary>
+    [Fact]
+    public async Task Open_with_a_faulted_source_then_scroll_healthy_history_and_retry_only_the_fault()
+    {
+        var state = new global::Massdex.SyncShark.Desktop.Host.Fake.FakeHostState();
+        var commands = global::Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost.Sample(state);
+        var denied = state.Runs["run-design-repair"];
+        denied.LinesRefusalText = "Unavailable";
+        var log = state.Runs["run-design-autosync"];
+        for (int i = 0; i <= RunsViewModel.DisplayLimit; i++)
+            log.Append(new(RunEventKind.Effect, "Upload", $"row-{i}", "", "Remote"));
+        var proxy = new TestHostProxy(TestHost.CreateHost()) {
+            ActivityRequestHook = (q, ct) => commands.Call(global::Massdex.SyncShark.Desktop.Host.HostMethods.For<ActivityRequest>(), q, ct)
+        };
+        using var vm = new RunsViewModel(proxy, new SynchronousDispatcher(), proxy);
+        await vm.ApplyPairsAsync(commands.Pairs, true, requestedPair: log.PairId);
+        Assert.NotNull(vm.ReadError);
+        var newest = vm.Runs.Select(r => r.Line).ToArray();
+        Assert.Equal(RunsViewModel.DisplayLimit, newest.Length);
+        Assert.True(await vm.Scroll(ActivityRead.Older, 1));
+        Assert.Equal(newest.Skip(1), vm.Runs.SkipLast(1).Select(r => r.Line));
+        Assert.NotNull(vm.ReadError);
+        Assert.True(await vm.Scroll(ActivityRead.Newer, 1));
+        Assert.Equal(newest, vm.Runs.Select(r => r.Line));
+        Assert.NotNull(vm.ReadError);
+        denied.LinesRefusalText = null;
+        await vm.Retry.ExecuteAsync();
+        Assert.Equal(ActivityRead.Retry, proxy.ActivityCalls.Last().Action);
+        Assert.Null(vm.ReadError);
+        Assert.Equal(newest, vm.Runs.Select(r => r.Line));
+    }
 }

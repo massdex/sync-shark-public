@@ -45,6 +45,31 @@ public sealed partial class HostApi
         await foreach (var pair in store.Pairs.After(input.After ?? "",ct))
             if (await TryInfo(pair,input.DefinitionOnly,ct) is {} row) yield return (pair.Id,row);
     }
+    private async Task<ApiResult> ReadActivity(ActivityRequest request, Func<object?,Task> progress, CancellationToken ct) {
+        async Task<List<PairInfo>> Selected() {
+            var result = new List<PairInfo>();
+            if (host.Store is not {} store) return result;
+            void Add(PairDef pair) {
+                if (!string.IsNullOrEmpty(request.Account) && request.Account != pair.ConnectionId) return;
+                result.Add(new(pair,false,null,null,null,CurrentLog:host.CurrentLog(pair.Id)?.Id));
+            }
+            if (request.Pair is {} id) {
+                if (store.Pairs.Find(id) is {} pair) Add(pair);
+            } else await foreach (var pair in store.Pairs.After(string.Empty,ct)) Add(pair);
+            return result;
+        }
+        var pairs = await Selected();
+        var result = await Presentation.ActivityReader.ReadPage(request,pairs,host.RunReader.Runs,host.RunReader.Lines,
+            host.Settings.StoragePageSize,DeviceWords.Device,DeviceWords.Bin,progress,ct);
+        var current = await Selected();
+        if (!pairs.Select(p => p.Definition.Id).SequenceEqual(current.Select(p => p.Definition.Id))) return new(ApiResult.Stale);
+        if (result.Value is ActivityPage page && !pairs.Select(p => p.Definition.Name).SequenceEqual(current.Select(p => p.Definition.Name))) {
+            var names = current.ToDictionary(p => p.Definition.Id,p => p.Definition.Name);
+            var rows = page.Rows.Select(row => row with { PairName = names[row.Line.Pair!] }).ToArray();
+            result = result with { Value = page with { Rows = rows } };
+        }
+        return result;
+    }
     private async Task<ApiResult> ListItems(ItemList input,CancellationToken ct) {
         var pair = await Pair(input.Pair,ct);
         if (input.View == ItemList.OnlineOnly && !Host.BoundIfAvailable(pair)) return new(ApiResult.NotBound);

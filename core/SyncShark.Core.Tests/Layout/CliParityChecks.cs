@@ -17,6 +17,9 @@ public static class CliParityChecks
         using var catalog = JsonDocument.Parse(stream);
         var rows = catalog.RootElement.GetProperty("commands").EnumerateArray().Select(x =>
             (Name: x.GetProperty("command").GetString()!, Usage: x.GetProperty("usage").GetString()!)).ToArray();
+        Check.Require(CliSyntax.Parse(["activity","--pair","p","--account","a","--search","hit"]) is {} activity &&
+            CliSyntax.IsRead(activity.CommandKey) && CliSyntax.Method(activity.CommandKey) == "activity.page" &&
+            CliSyntax.Parse(["activity","--confirm"]) == null && await Sends(activity,"activity.page"),"Activity was not a single host read");
         Check.Require(CliSyntax.Parse(["bin","empty"]) is {} preview && !preview.Flag(OptionKeys.Confirm) &&
             CliSyntax.Parse(["bin","empty","--confirm"]) is {} confirm && confirm.Flag(OptionKeys.Confirm) &&
             CliSyntax.Method(confirm.CommandKey) == "bin.empty", "Bin confirmation must be explicit");
@@ -130,6 +133,13 @@ public static class CliParityChecks
             if (call.Method == method) {
                 bool preview = call.Params.TryGetProperty("preview", out var flag) && flag.GetBoolean();
                 previews.Add(preview);
+                if (invocation.CommandKey == CommandKeys.Activity) {
+                    var request = ApiWire.Input<ActivityRequest>(call.Params);
+                    Check.Require(request is { Action: ActivityRead.Open, Pair: "p", Account: "a", Query.Search: "hit" } &&
+                        request.Query.Show == ActivityFilter.DefaultShow && call.Instance == Sample,"wrong Activity selection or instance");
+                    var next = request with { Action = ActivityRead.Older, Anchor = [], Positions = [] };
+                    return new(ApiResult.Partial,new ActivityPage([],next,false),ApiResult.Unreadable);
+                }
                 if (rename || exclude) {
                     if (!preview) return new(ApiResult.Ok, NoticeActionResult.Of([NoticeActionResult.Done]));
                     if (rename) return new(ApiResult.Ok, new Page<RenameLine>([new(Sample, Sample, Sample, Sample, Sample)], null));
@@ -144,12 +154,19 @@ public static class CliParityChecks
             try {
                 while (true) {
                     var call = JsonSerializer.Deserialize<ApiCall>((await PipeFrame.ReadAsync(server, default)).AsSpan(1), ApiExchange.Reply)!;
+                    if (invocation.CommandKey == CommandKeys.Activity && call.Method == method)
+                        await PipeFrame.WriteAsync(server,ApiWire.Frame(PipeFrame.Output,DateTime.UnixEpoch),default);
                     await PipeFrame.WriteAsync(server, ApiWire.ResultFrame(Reply(call)), default);
                 }
             } catch (IOException) { }
         });
-        await new cli::SyncShark.Cli.CliExchange(client, invocation, TextWriter.Null, TextWriter.Null, default).Run();
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var exit = await new cli::SyncShark.Cli.CliExchange(client,invocation,output,error,default).Run();
         client.Dispose(); await serving;
+        if (invocation.CommandKey == CommandKeys.Activity)
+            return previews is [false] && exit.ExitCode == CliSyntax.TransientExitCode && error.ToString().Trim() == ApiResult.Unreadable &&
+                JsonSerializer.Deserialize<ActivityPage>(output.ToString(),ApiWire.Json) is { Rows.Length: 0, Next.Action: ActivityRead.Older, OlderAvailable: false };
         return rename || exclude ? previews is [true, false] : previews.Count != 0;
     }
 }

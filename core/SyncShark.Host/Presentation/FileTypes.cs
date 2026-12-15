@@ -1,3 +1,4 @@
+using SyncShark.Cli.Shared.Api;
 namespace SyncShark.Host.Presentation;
 
 /// <summary>Classifies a recorded extension, without consulting a file or its Windows association.</summary>

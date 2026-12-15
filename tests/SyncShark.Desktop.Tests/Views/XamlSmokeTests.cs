@@ -202,59 +202,46 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
     public async Task Activity_keeps_a_slow_paged_read_through_status_and_navigation()
     {
         var host=TestHost.CreateHost(); var reader=new TestHostProxy(host);
-        var pages=Enumerable.Range(0,8).Select(_=>new TaskCompletionSource<ApiResult>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
-        var requested=pages.Select(_=>new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
-        var finished=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        string? firstLog=null; int starts=0; var homePair=host.Commands.Pairs.First().Definition.Id;
-        // Home reads its first pair with the same period read; page slowly only a log Activity alone reads.
-        reader.ReadPageHook=(q,ct)=>{
-            if(q.Pair==homePair || q.Log!=(firstLog??=q.Log)) return Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([],0,null)));
-            int index=pages.Length-(int)(q.Older?.Before??pages.Length);
-            if(index==0) starts++;
-            requested[index].TrySetResult(); return pages[index].Task.WaitAsync(ct);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        reader.ActivityRequestHook = async (q, ct) => {
+            await release.Task.WaitAsync(ct);
+            return await host.Call(HostMethods.For<ActivityRequest>(), q, ct);
         };
         ShellViewModel shell=null!; MainWindow window=null!; NavigationItem activity=null!;
         try {
             wpf.Run(_=>{
-                shell=new(reader,new WpfUiDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
+                shell=new(reader,new WpfUiDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),reader);
                 shell.LoadAsync().GetAwaiter().GetResult();
                 window=new MainWindow { DataContext=shell, ShowActivated=false, ShowInTaskbar=false }; window.Show();
-                shell.Runs.PropertyChanged+=(_,e)=>{ if(e.PropertyName==nameof(shell.Runs.RunsEmptyState) && shell.Runs.RunsEmptyState==null && shell.Runs.Runs.Count==pages.Length) finished.TrySetResult(); };
+                shell.Runs.PropertyChanged+=(_,e)=>{ if(e.PropertyName==nameof(shell.Runs.RunsEmptyState) && shell.Runs.RunsEmptyState==null && shell.Runs.Runs.Count>0) finished.TrySetResult(); };
                 activity=shell.Navigation.Single(n=>n.ViewModel==shell.Runs); shell.SelectedNavigation=activity;
+                shell.RefreshAsync().GetAwaiter().GetResult();
+                window.UpdateLayout();
+                var list = FindVisualChildren<ListBox>(window).Single(b => b.Name == "HistoryList");
+                var activityView = FindVisualChildren<RunsView>(window).Single();
+                Assert.Empty(list.Items);
+                Assert.Single(reader.ActivityCalls);
+                var shown = Assert.Single(FindVisualChildren<ContentControl>(activityView), c => c.IsVisible && ReferenceEquals(c.Template,window.FindResource("PageLoading")));
+                shown.ApplyTemplate();
+                var body = (FrameworkElement)list.Parent;
+                var group = (FrameworkElement)VisualTreeHelper.GetChild(shown,0);
+                var centre = group.TranslatePoint(new Point(group.ActualWidth/2,group.ActualHeight/2),body);
+                Assert.InRange(Math.Abs(centre.X-body.ActualWidth/2),0,1);
+                Assert.InRange(Math.Abs(centre.Y-body.ActualHeight/2),0,1);
+                Assert.Equal(DesktopText.Get("ActivityReading"),shell.Runs.RunsEmptyState);
             });
-            for(int i=0;i<pages.Length;i++) {
-                await requested[i].Task;
-                wpf.Run(_=>{
-                    shell.RefreshAsync().GetAwaiter().GetResult();
-                    if(i==1) {
-                        shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel);
-                        shell.SelectedNavigation=activity;
-                    }
-                    window.UpdateLayout(); var list=FindVisualChildren<ListBox>(window).Single(b=>b.Name=="HistoryList");
-                    var activityView=FindVisualChildren<RunsView>(window).Single();
-                    Assert.Equal(i,list.Items.Count); Assert.Equal(1,starts);
-                    var loader=FindVisualChildren<ContentControl>(activityView).Where(c=>c.IsVisible && ReferenceEquals(c.Template,window.FindResource("PageLoading"))).ToArray();
-                    if(i==0) {
-                        var shown=Assert.Single(loader); shown.ApplyTemplate(); var body=(FrameworkElement)list.Parent;
-                        var group=Assert.IsAssignableFrom<FrameworkElement>(VisualTreeHelper.GetChild(shown,0));
-                        var centre=group.TranslatePoint(new Point(group.ActualWidth/2,group.ActualHeight/2),body);
-                        Assert.InRange(Math.Abs(centre.X-body.ActualWidth/2),0,1);
-                        Assert.InRange(Math.Abs(centre.Y-body.ActualHeight/2),0,1);
-                    }
-                    else Assert.Empty(loader);
-                    Assert.Equal(DesktopText.Get("ActivityReading"),shell.Runs.RunsEmptyState);
-                });
-                var row=new LogLineInfo(DateTimeOffset.Now,new(global::SyncShark.Cli.Shared.RunEventKind.Effect,"Upload",$"entry-{i}","","Remote"));
-                int before=pages.Length-i-1;pages[i].SetResult(new(ApiResult.Ok,new LinePage([row with {RecordEnd=before+1,RecordStart=before}],pages.Length,null,End:pages.Length,Older:new(before==0?null:before))));
-            }
+            release.SetResult();
             await finished.Task;
             wpf.Run(_=>{
                 Assert.Null(shell.Runs.RunsEmptyState);
                 var nextPass=new TaskCompletionSource<ApiResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-                reader.ReadPageHook=(_,ct)=>nextPass.Task.WaitAsync(ct);
+                reader.ActivityRequestHook=(_,ct)=>nextPass.Task.WaitAsync(ct);
+                var count = shell.Runs.Runs.Count;
                 shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel);
                 shell.SelectedNavigation=activity; window.UpdateLayout();
-                Assert.Equal(pages.Length,FindVisualChildren<ListBox>(window).Single(b=>b.Name=="HistoryList").Items.Count);
+                Assert.Single(reader.ActivityCalls);
+                Assert.Equal(count,FindVisualChildren<ListBox>(window).Single(b=>b.Name=="HistoryList").Items.Count);
             });
         } finally { wpf.Run(_=>{shell?.Dispose(); if(window!=null){window.Hide();window.DataContext=null;window.Close();}}); }
     }
@@ -637,19 +624,27 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         var seedDay = startsNewDay ? today.AddDays(-1) : today;
         var seeds = Enumerable.Range(0, RunsViewModel.DisplayLimit)
             .Select(i => new RunLine(i, $"seed-{i}", true) with { At = seedDay.AddTicks(i) });
-        var reader = new TestHostProxy(host) { ReadPageHook = (q, _) => Task.FromResult(TestHost.Lines(q.Log == log ? seeds : [])) };
-        using var vm = new RunsViewModel(reader, new SynchronousDispatcher(), host) { Period = "SevenDays" };
+        var lines = seeds.Select((row, i) => row with { Pair = pair.Definition.Id, Log = log, RecordStart = i, RecordEnd = i + 1 }).Reverse().ToList();
+        var reader = new TestHostProxy(host) { ActivityRequestHook = (q, _) => {
+            var rows = lines.Take(RunsViewModel.DisplayLimit).Select(row => new HistoryRow(row, null, pair.Definition.Name)).ToArray();
+            var end = rows[0].Line.RecordEnd!.Value;
+            var next = q with { Action = ActivityRead.Older, Growth = null,
+                Positions = [new(pair.Definition.Id, log, RunsViewModel.DisplayLimit, 0, end, Current: true)],
+                Anchor = rows.Select(r => new HistoryKey(pair.Definition.Id, log, r.Line.RecordStart!.Value, r.Line.RecordEnd!.Value)).ToArray() };
+            return Task.FromResult(new ApiResult(ApiResult.Ok, new ActivityPage(rows, next, true)));
+        } };
+        host.LiveLinesReceived += (_, e) => lines.Insert(0, e.Lines.Single());
+        using var vm = new RunsViewModel(reader, new SynchronousDispatcher(), reader) { Period = "SevenDays" };
         vm.ApplyPairsAsync([pair with { CurrentLog = log }], true).GetAwaiter().GetResult();
         var view = new RunsView { DataContext = vm };
         var window = new Window { Content = view, Width = 900, Height = 360, ShowActivated = false, ShowInTaskbar = false };
         try {
-            void Settle() { window.UpdateLayout(); window.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle); }
-            window.Show(); Settle();
+            window.Show(); Settle(window);
             var list = (ListBox)view.FindName("HistoryList");
             Assert.Equal(RunsViewModel.DisplayLimit, list.Items.Count);
             Assert.Equal(seedDay, Assert.Single(vm.Runs,r=>r.Heading.HasValue).Heading);
             var selected = vm.Runs[vm.Runs.Count / 2];
-            list.SelectedItem = selected; list.ScrollIntoView(selected); Settle();
+            list.SelectedItem = selected; list.ScrollIntoView(selected); Settle(window);
             var first = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(selected)!;
             var rowHeight = first.ActualHeight;
             var anchor = first.TranslatePoint(new Point(), list).Y;
@@ -660,7 +655,7 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             Assert.InRange(initial, 1, 3 * page);
             var afterFirst = initial;
             for (int i = 0; i < 3; i++) {
-                var line = host.EmitLiveLineWithSequence(log,RunsViewModel.DisplayLimit+i+1,$"live-{i}",true); Settle();
+                var line = host.EmitLiveLineWithSequence(log,RunsViewModel.DisplayLimit+i+1,$"live-{i}",true); Settle(window);
                 Assert.Contains(vm.Runs, r => r.Line == line);
                 Assert.Equal(startsNewDay ? new[] { today, seedDay } : [seedDay], vm.Runs.Where(r=>r.Heading.HasValue).Select(r=>r.Heading!.Value));
                 Assert.Same(selected, list.SelectedItem); Assert.Same(selected, vm.Detail);
@@ -1032,17 +1027,17 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
                     box.IsDropDownOpen = true; box.UpdateLayout(); box.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                     foreach (var item in box.Items.Cast<ComboBoxItem>()) {
                         items.Add(item);
-                        bool retention = Equals(item.Tag, global::SyncShark.Host.Presentation.ActivityFilter.Retention);
+                        bool retention = Equals(item.Tag, global::SyncShark.Cli.Shared.Api.ActivityFilter.Retention);
                         Assert.Equal(!retention || page.Retention, item.Visibility == Visibility.Visible);
                         if (item.Visibility == Visibility.Visible) Assert.False(string.IsNullOrWhiteSpace(item.Content as string));
                         if (retention && page.Retention) Assert.Equal(runs.RetentionText, item.Content);
                     }
                     box.IsDropDownOpen = false;
                 }
-                if (page.Retention) Assert.Equal(global::SyncShark.Host.Presentation.ActivityFilter.Retention, page.Period());
-                page.Boxes[0].SelectedItem = page.Boxes[0].Items.Cast<ComboBoxItem>().Single(i => Equals(i.Tag, global::SyncShark.Host.Presentation.ActivityFilter.Runs));
-                page.Boxes[1].SelectedItem = page.Boxes[1].Items.Cast<ComboBoxItem>().Single(i => Equals(i.Tag, global::SyncShark.Host.Presentation.ActivityFilter.SevenDays));
-                Assert.Equal(global::SyncShark.Host.Presentation.ActivityFilter.Runs, page.Show()); Assert.Equal(global::SyncShark.Host.Presentation.ActivityFilter.SevenDays, page.Period());
+                if (page.Retention) Assert.Equal(global::SyncShark.Cli.Shared.Api.ActivityFilter.Retention, page.Period());
+                page.Boxes[0].SelectedItem = page.Boxes[0].Items.Cast<ComboBoxItem>().Single(i => Equals(i.Tag, global::SyncShark.Cli.Shared.Api.ActivityFilter.Runs));
+                page.Boxes[1].SelectedItem = page.Boxes[1].Items.Cast<ComboBoxItem>().Single(i => Equals(i.Tag, global::SyncShark.Cli.Shared.Api.ActivityFilter.SevenDays));
+                Assert.Equal(global::SyncShark.Cli.Shared.Api.ActivityFilter.Runs, page.Show()); Assert.Equal(global::SyncShark.Cli.Shared.Api.ActivityFilter.SevenDays, page.Period());
             }
             Assert.Equal(items.Count, items.Distinct().Count());
         } finally {
@@ -1087,6 +1082,12 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             var style = Assert.IsType<Massdex.SyncShark.Desktop.Presentation.SettingRow>(box.Parent).Style;
             Assert.Same(rowStyle, style.BasedOn ?? style);
         }
+    }
+
+    internal static void Settle(Window window)
+    {
+        window.UpdateLayout();
+        window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
     private static void Layout(FrameworkElement element)

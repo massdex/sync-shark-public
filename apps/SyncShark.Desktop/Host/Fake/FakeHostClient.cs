@@ -54,7 +54,14 @@ public sealed class FakeHostClient : IHostClient, IStructuredHost
     /// <summary>Forwards fixture log lines with their originating run identity.</summary>
     public event EventHandler<LiveLinesEventArgs>? LiveLinesReceived
     {
-        add => _signals.LiveLines += value;
+        add
+        {
+            _signals.LiveLines += value;
+            // Like a position watch, a new subscription observes writes made while the screen was away.
+            (string Log, long End)[] current;
+            lock (_state.Gate) current = _state.Runs.Values.Where(r => r.IsLive).Select(r => (r.RunId, r.Position)).ToArray();
+            foreach (var (log, end) in current) value?.Invoke(this, new(log, [], position: end));
+        }
         remove => _signals.LiveLines -= value;
     }
 
@@ -152,7 +159,7 @@ public sealed class FakeHostClient : IHostClient, IStructuredHost
     public Task<ApiResult> ListLogsAsync(RunList request, CancellationToken ct) => _runs.ListLogsAsync(request, ct);
     /// <summary>The fixture log a run ID names, for reading it through ReadLines.</summary>
     public RunLines? HistoryTarget(string runId) => _runs.HistoryTarget(runId);
-    public Task<ApiResult> ReadLines(RunLines target,CancellationToken ct,Func<LinePage,Task<bool>> more) => _runs.ReadPageAsync(target,ct);
+    public Task<ApiResult> ReadLines(RunLines target,CancellationToken ct,Func<LinePage,Task<bool>> more) => _runs.ReadPageAsync(target with { ShowFiles = true },ct);
 
     /// <inheritdoc />
     /// <summary>Simulates an explicit host start and reports its actual outcome.</summary>

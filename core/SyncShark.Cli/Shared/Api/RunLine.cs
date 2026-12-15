@@ -1,10 +1,13 @@
+using System.Text.Json.Serialization;
 using SyncShark.Cli.Shared;
 
-namespace SyncShark.Host.Presentation;
+namespace SyncShark.Cli.Shared.Api;
 
 /// <summary>One readable line of a run, with the host's sequence number for ordering and deduplication.</summary>
+[method: JsonConstructor]
 public sealed record RunLine(long Sequence, string? Pair, string? Log, DateTimeOffset? At, RunEvent Event)
 {
+    /// <summary>Build a display line without a physical log position.</summary>
     public RunLine(long Sequence, string Text, bool IsPerFile = false)
         : this(Sequence, null, null, null, new(IsPerFile ? RunEventKind.Effect : RunEventKind.Stage, Text, "", "", "")) { }
 
@@ -14,7 +17,11 @@ public sealed record RunLine(long Sequence, string? Pair, string? Log, DateTimeO
     /// <summary>Stable physical start byte when supplied by a positioned log read; absent otherwise.</summary>
     public long? RecordStart { get; init; }
 
+    /// <summary>Whether this event is an individual file effect.</summary>
+    [JsonIgnore]
     public bool IsPerFile => Event.Kind == RunEventKind.Effect;
+    /// <summary>Searchable words from the stored event.</summary>
+    [JsonIgnore]
     public string Text => string.Join(" ", new[]{Event.What, Event.Path, Event.Detail, Event.Outcome}.Where(value => !string.IsNullOrEmpty(value)));
 
     /// <summary>The activity list order: newest first, then pair, log and sequence. Stable across rescans, including simultaneous events in different logs.</summary>

@@ -1,3 +1,4 @@
+using SyncShark.Cli.Shared.Api;
 using System.Text.Json;
 using SyncShark.Core.Contracts;
 

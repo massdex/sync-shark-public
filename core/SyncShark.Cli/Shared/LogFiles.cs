@@ -50,7 +50,13 @@ public sealed class LogFiles : ILogFiles
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct,bool bounded=false) {
         ArgumentOutOfRangeException.ThrowIfNegative(start); ArgumentOutOfRangeException.ThrowIfLessThan(end, start); ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferBytes);
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferBytes, true);
-        stream.Position = start; bool oversized=false; var first = start == 0; var pending = new ArrayBufferWriter<byte>(); var bytes = new byte[bufferBytes];
+        var bytes = new byte[bufferBytes];
+        if (bounded && start > 0) {
+            stream.Position = start - 1;
+            await stream.ReadExactlyAsync(bytes.AsMemory(0,1),ct);
+            if (bytes[0] != NewLineByte) { yield return new(null,false,start); yield break; }
+        }
+        stream.Position = start; bool oversized=false; var first = start == 0; var pending = new ArrayBufferWriter<byte>();
         while (stream.Position < end) {
             var read = await stream.ReadAsync(bytes.AsMemory(0,(int)Math.Min(bytes.Length,end-stream.Position)),ct); if (read == 0) throw new EndOfStreamException();
             for (int at = 0; at < read;) {

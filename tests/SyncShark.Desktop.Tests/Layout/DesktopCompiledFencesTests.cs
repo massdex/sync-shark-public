@@ -251,7 +251,7 @@ public sealed class DesktopCompiledFencesTests
         used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.IgnoreRule.KindName>());
         // The Notices filter's short reason labels: one per notice reason, which the host names by its text key.
         used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.TextKey>().Select(reason => "NoticeShort" + reason));
-        used.UnionWith(Enum.GetNames<global::SyncShark.Host.Presentation.FileGroup>().Select(group => nameof(global::SyncShark.Host.Presentation.FileGroup) + group));
+        used.UnionWith(Enum.GetNames<global::SyncShark.Cli.Shared.Api.FileGroup>().Select(group => nameof(global::SyncShark.Cli.Shared.Api.FileGroup) + group));
         using var catalog = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(app, "..", "..", "core", "SyncShark.Host", "Presentation", "desktop-strings.json")));
         Assert.Empty(catalog.RootElement.EnumerateObject().Select(key => key.Name).Except(used));
     }

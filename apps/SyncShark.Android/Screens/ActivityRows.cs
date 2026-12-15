@@ -5,6 +5,7 @@ using Android.Content;
 using Android.Views;
 using Android.Widget;
 using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
@@ -16,12 +17,33 @@ internal sealed class ActivityRows(Main ui, HistoryPage history, Action<HistoryR
     public override int Count=>items.Count;
     public override HistoryRow this[int position]=>items[position];
     public override long GetItemId(int position)=>position;
-    internal void Update(ListView list,IReadOnlyList<HistoryRow> rows)
+    internal (int First, int Top) Update(ListView list, HistoryRow[] rows, ActivityRequest sent = null)
     {
-        var first=list.FirstVisiblePosition;var top=list.GetChildAt(0)?.Top??0;
-        var anchor=first>=0 && first<items.Count?items[first]:null;
-        items=rows;NotifyDataSetChanged();
-        if(anchor!=null){int index=Enumerable.Range(0,items.Count).FirstOrDefault(i=>Key(items[i])==Key(anchor),-1);list.SetSelectionFromTop(index<0?first:index,top);}
+        int first = list.FirstVisiblePosition, top = list.GetChildAt(0)?.Top ?? 0;
+        int index = 0, offset = 0;
+        if (items.Count == 0 && sent is { Action: ActivityRead.Newer, Prefix: null, Growth: null }) {
+            var saved = history.memory.Reading;
+            if (saved.First < sent.Anchor.Length) {
+                var key = sent.Anchor[saved.First];
+                index = Array.FindIndex(rows, row => Key(row) == (key.Pair, key.Log, key.RecordEnd));
+                if (index >= 0) offset = saved.Top;
+            }
+        } else if (sent is { Action: not ActivityRead.Open } && (sent.Prefix != null || first > 0 || top < 0)) {
+            var positions = rows.Select((row, i) => (Key(row), i)).ToDictionary(x => x.Item1, x => x.i);
+            index = -1;
+            for (int i = first; i < items.Count && i <= list.LastVisiblePosition; i++) {
+                if (!positions.TryGetValue(Key(items[i]), out var match)) continue;
+                index = match;
+                offset = list.GetChildAt(i - first).Top;
+                break;
+            }
+        }
+        if (index < 0) index = sent is { Action: ActivityRead.Newer, Prefix: not null } ? rows.Length - 1 : 0;
+        items = rows;
+        NotifyDataSetChanged();
+        index = Math.Max(0, index);
+        list.SetSelectionFromTop(index, offset);
+        return (index, offset);
     }
     private static (string,string,long) Key(HistoryRow r)=>(r.Line.Pair,r.Line.Log,r.Line.Sequence);
     // ListView virtualizes the history; each recycled slot reconciles just its displayed row.

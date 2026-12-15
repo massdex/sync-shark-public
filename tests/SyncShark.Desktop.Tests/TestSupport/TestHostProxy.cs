@@ -7,7 +7,7 @@ namespace Massdex.SyncShark.Desktop.Tests.TestSupport;
 /// A delegating host double with per-call hooks and counters, so adverse async and concurrency cases can be
 /// scripted without a real host. Every hook falls back to the fake host.
 /// </summary>
-public sealed class TestHostProxy : IHostClient
+public sealed class TestHostProxy : IHostClient, IStructuredHost
 {
     /// <summary>Creates a proxy around one host.</summary>
     public TestHostProxy(IHostClient inner)
@@ -18,6 +18,26 @@ public sealed class TestHostProxy : IHostClient
     /// <summary>The wrapped host.</summary>
     public IHostClient Inner { get; }
 
+
+    internal List<ActivityRequest> ActivityCalls { get; } = [];
+    internal Func<ActivityRequest,CancellationToken,Task<ApiResult>>? ActivityRequestHook { get; set; }
+    string? IStructuredHost.UnavailableReason => ((IStructuredHost)Inner).UnavailableReason;
+    IReadOnlyCollection<PairInfo> IStructuredHost.Pairs => ((IStructuredHost)Inner).Pairs;
+    event Action? IStructuredHost.Changed {
+        add => ((IStructuredHost)Inner).Changed += value;
+        remove => ((IStructuredHost)Inner).Changed -= value;
+    }
+    Task<ApiResult> IStructuredHost.Call<T>(string method, T input, CancellationToken ct) =>
+        ((IStructuredHost)Inner).Call(method, input, ct);
+    Task<ApiResult> IStructuredHost.StreamAsync<T>(string method, T input, Func<System.Text.Json.JsonElement,Task> output, CancellationToken ct)
+    {
+        if (input is ActivityRequest request) {
+            Assert.Equal(HostMethods.For<ActivityRequest>(), method);
+            ActivityCalls.Add(request);
+            if (ActivityRequestHook != null) return ActivityRequestHook(request, ct);
+        }
+        return ((IStructuredHost)Inner).StreamAsync(method, input, output, ct);
+    }
 
     /// <summary>Number of recent-runs reads sent through the proxy.</summary>
     public int RecentRunsCalls { get; private set; }
@@ -42,11 +62,6 @@ public sealed class TestHostProxy : IHostClient
         if(ReadPageHook==null) return await Inner.ReadLines(target,ct,more);
         while(true) {
             var result=await ReadPageHook(target,ct);
-            if(target.Older!=null && result.Value is LinePage {Older:null,Next:null} fixture){
-                var end=target.End??fixture.Position;
-                var items=fixture.Items.Select((i,n)=>i with {RecordStart=n,RecordEnd=n+1}).Where(i=>i.RecordEnd<=end).Reverse().ToArray();
-                return result with {Value=fixture with {Items=items,Position=end,End=end,Older=new()}};
-            }
             if(!result.IsOk() || result.Value is not LinePage {Next: {} next} page) return result;
             if(next<=target.After) return new(ApiResult.Malformed,page);
             if(!await more(page)) throw new OperationCanceledException(ct);

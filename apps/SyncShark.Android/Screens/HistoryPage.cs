@@ -23,46 +23,45 @@ internal sealed class HistoryPage
     internal void SelectPair(string pair){if(PairId!=pair) scope=null; PairId=pair;}
     internal void Target(string pair,string path,bool folder)
     {
-        Run=null; Reading=default; LastDay=null; Show=ActivityFilter.DefaultShow; Period=ActivityFilter.Retention; PairId=pair;
+        Stop();
+        memory.Reading = memory.ParentReading = default;
+        Run=null; LastDay=null; Show=ActivityFilter.DefaultShow; Period=ActivityFilter.Retention; PairId=pair;
         scope=string.IsNullOrEmpty(path)?null:new HistoryPath(path,folder); Search=folder?string.Empty:path ?? string.Empty;
         Operations.Clear(); Types.Clear();
     }
     internal HashSet<string> Operations = []; internal HashSet<FileGroup> Types = [];
-    internal IReadOnlyList<PairInfo> Pairs = [];
-    internal HistoryPosition[] Reading;
+    // Snapshot.Items supplies a real list, including for a known empty selection.
+    internal IReadOnlyList<PairInfo> Pairs = Array.Empty<PairInfo>();
+    internal readonly HistoryMemory memory;
     internal DateTime? LastDay;
-    private HistoryPosition[] parentReading;
     internal Bundle Run { get; private set; }
     internal bool HasDetail => Run != null;
     internal HistoryPage(Main ui, Bundle state)
     {
         this.ui = ui;
+        memory = (HistoryMemory)new AndroidX.Lifecycle.ViewModelProvider(ui).Get(Java.Lang.Class.FromType(typeof(HistoryMemory)));
         if (state == null) return;
         Show = state.GetString(nameof(Show)) ?? Show; Period = state.GetString(nameof(Period)) ?? Period;
         PairId = state.GetString(nameof(PairId)); Search = state.GetString(nameof(Search)) ?? string.Empty;
         Operations.UnionWith(state.GetStringArray(nameof(Operations)) ?? []);
         Types.UnionWith((state.GetStringArray(nameof(Types)) ?? []).Select(Enum.Parse<FileGroup>));
         if(state.ContainsKey(nameof(LastDay)))LastDay=new DateTime(state.GetLong(nameof(LastDay)));
-        Reading=Restore(state,nameof(Reading));
         if(state.GetString(nameof(scope)) is {} path) scope=new HistoryPath(path,state.GetBoolean(nameof(HistoryPath.Folder)));
         Run = state.GetBundle(nameof(Run));
-        parentReading=Restore(state,nameof(parentReading));
     }
-    private static HistoryPosition[] Restore(Bundle state,string key)=>state.GetString(key) is {} json?System.Text.Json.JsonSerializer.Deserialize<HistoryPosition[]>(json):null;
     internal Bundle Store()
     {
         var state = new Bundle();
         state.PutString(nameof(Show),Show); state.PutString(nameof(Period),Period); state.PutString(nameof(PairId),PairId); state.PutString(nameof(Search),Search);
         state.PutStringArray(nameof(Operations),[..Operations]); state.PutStringArray(nameof(Types),Types.Select(t=>t.ToString()).ToArray());
         if(LastDay is {} day)state.PutLong(nameof(LastDay),day.Ticks);
-        state.PutString(nameof(Reading),System.Text.Json.JsonSerializer.Serialize(screen?.Saved??Reading));
-        state.PutString(nameof(parentReading),System.Text.Json.JsonSerializer.Serialize(parentReading));
+        screen?.Saved();
         if(scope!=null){state.PutString(nameof(scope),scope.Path); state.PutBoolean(nameof(HistoryPath.Folder),scope.Folder);}
         state.PutBundle(nameof(Run),Run); return state;
     }
     internal void Stop()
     {
-        Reading=screen?.Saved??Reading;
+        screen?.Saved();
         visible?.Cancel(); visible?.Dispose(); visible = null; screen = null;
     }
     internal void HostChanged(long value) => screen?.HostChanged(value);
@@ -72,23 +71,28 @@ internal sealed class HistoryPage
     {
         Stop(); visible = CancellationTokenSource.CreateLinkedTokenSource(ui.Token);
         var token = visible.Token;
-        screen = new ActivityScreen(ui,this,token); ui.Run(screen.Open,token);
+        screen = new ActivityScreen(ui,this,token);
+        screen.Open();
     }
     internal void DrillDown(RunLine line, RunHistory run)
     {
-        Stop(); parentReading = Reading; Reading = default;
+        Stop(); memory.ParentReading = memory.Reading; memory.Reading = default;
         Run = new Bundle(); Run.PutString(nameof(RunLines.Pair),line.Pair); Run.PutString(nameof(RunLines.Log),line.Log);
         Run.PutString(nameof(RunHistory),System.Text.Json.JsonSerializer.Serialize(run));
         if (run.Outcome is not (RunHistory.Running or RunHistory.Unexpected) && line.RecordEnd is {} end) Run.PutLong(nameof(RunLines.End),end);
         Open(); ui.UpdateNavigation();
     }
-    internal void LeavePeer()
+    internal void LeavePeer() => Stop();
+    internal void CloseDetail()
     {
         Stop();
-        if (Run != null) { Run = null; Reading = parentReading; }
+        Run = null;
+        memory.Reading = memory.ParentReading;
+        memory.ParentReading = default;
+        Open();
+        ui.UpdateNavigation();
     }
-    internal void CloseDetail() { LeavePeer(); Open(); ui.UpdateNavigation(); }
-    internal void Changed() { Stop(); Reading = default; Open(); ui.UpdateNavigation(); }
+    internal void Changed() { Stop(); memory.Reading = default; Open(); ui.UpdateNavigation(); }
     internal void Clear()
     {
         LastDay=null; Show = ActivityFilter.DefaultShow; Period = ActivityFilter.DefaultPeriod; PairId = null; scope=null; Search = string.Empty;

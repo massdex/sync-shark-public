@@ -14,6 +14,41 @@ internal static class HistoryFeedTests
 
     private const long Read=1, Appended=2;
 
+    internal static async Task Windows(TestHost host, string pair, string[] names)
+    {
+        var method = ScreenHost.Method(nameof(ActivityRequest));
+        var (since, until) = ActivityFilter.Bounds(DateTime.Today, ActivityFilter.Days(ActivityFilter.SevenDays));
+        var open = new ActivityRequest(ActivityRead.Open, new(since, until, ActivityFilter.FileChanges, "sample-", [], []), Pair: pair);
+        var api = host.ServiceEndpoint.Api;
+        var above = new List<HistoryKey>();
+        async Task<ActivityPage> ReadWindow(ActivityRequest input, IEnumerable<string> expected)
+        {
+            var result = await api.Call(method, input, default, _ => Task.CompletedTask);
+            var page = ApiExchange.Required<ActivityPage>(result);
+            Check.Require(page.Rows.Select(row => row.Line.Event.Path).SequenceEqual(expected), input.Action.ToString());
+            Check.Require(ActivityReader.AcceptScroll(input, page.Next, above), "Healthy activity window rejected");
+            return page;
+        }
+        var first = await ReadWindow(open, names[..^1]);
+        Check.Require(first.OlderAvailable, "older hit not advertised");
+        var down = ActivityReader.ScrollRequest(first.Next, ActivityRead.Older, first.Rows.Length - 1, above);
+        var last = await ReadWindow(down, names[1..]);
+        Check.Require(!last.OlderAvailable && above.Single() == first.Next.Anchor![0], "short final move");
+        var up = ActivityReader.ScrollRequest(last.Next, ActivityRead.Newer, last.Rows.Length, above);
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        try {
+            await api.Call(method, up, stop.Token, _ => Task.CompletedTask);
+            throw new InvalidOperationException("Cancelled move was not cancelled");
+        } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        Check.Require(above.Single() == first.Next.Anchor![0], "cancelled move consumed a key");
+        var restored = await ReadWindow(last.Next with { Action = ActivityRead.Newer }, names[1..]);
+        Check.Require(restored.Next.Anchor!.SequenceEqual(last.Next.Anchor!), "restore moved a physical key");
+        var returned = await ReadWindow(up, names[..^1]);
+        Check.Require(above.Count == 0 && returned.Next.Anchor!.SequenceEqual(first.Next.Anchor!), "scroll up lost physical order");
+        await ReadWindow(ActivityReader.ScrollRequest(returned.Next, ActivityRead.Older, 1, above), names[1..]);
+    }
+
     internal static async Task Run(Outage outage)
     {
         using var stop=new CancellationTokenSource();

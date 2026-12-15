@@ -57,6 +57,7 @@ public sealed partial class HostApi
         dispatch.BindProgress<ItemThumbnails>(nameof(ItemThumbnails), Thumbnails);
         dispatch.Bind<ItemList>("ItemList", ListItems);
         dispatch.Bind<Watch>(CommandKeys.HostWatch,async (p,ct) => new(ApiResult.Ok,await host.Watch(p,ct)));
+        dispatch.BindProgress<ActivityRequest>(nameof(ActivityRequest),ReadActivity);
         dispatch.Bind<RunList>("RunList",async (p,ct) => { await Pair(p.Pair,ct); return await Page(host.RunReader.Runs(p,ct),ct); });
         dispatch.Bind<RunLines>("RunLines",async (p,ct) => { await Pair(p.Pair,ct); return await host.RunReader.Lines(p,ct); });
     }

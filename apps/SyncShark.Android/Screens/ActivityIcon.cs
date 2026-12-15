@@ -4,6 +4,7 @@ using Android.Graphics.Drawables;
 using AndroidX.Core.Graphics;
 using Google.Android.Material.Color;
 using SyncShark.Core.Contracts;
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;

@@ -60,6 +60,7 @@ internal static class BackwardPageChecks
         foreach (int logs in new[] { 1, 45 }) {
             await ColdOpen(host, folder, logs, Line, failures);
         }
+        await Windows(host,folder,Line);
         Check.Require(failures.Count == 0, string.Join("; ", failures));
     }
 
@@ -148,25 +149,221 @@ internal static class BackwardPageChecks
         var day = DateTimeOffset.UnixEpoch.AddDays(1).LocalDateTime.Date;
         var query = new ActivityQuery(day, day.AddDays(1), ActivityFilter.FileChanges, "", new HashSet<string>(), new HashSet<FileGroup>());
         int calls = 0, rows = 0, bytes = 0;
-        var reader = new ActivityReader(query, host.Settings.StoragePageSize, "PC", "bin", async (request, ct) => {
-            var result = await host.RunReader.Lines(request, ct);
-            calls++;
-            rows += ((LinePage)result.Value!).Items.Count;
-            bytes += ApiWire.ResultFrame(result).Length;
-            return result;
-        });
+        var pair = new PairInfo(new("cold","Pair A","","","","a",new([],[]),null,null),false,null,null,null);
         var files = new LogFiles();
         var old = string.Concat(Enumerable.Repeat(line(-24,"old") + "\n", host.Settings.StoragePageSize * 2 + 1));
+        var selection = new HashSet<string>();
         for (int i = 0; i <= logs; i++) {
             var id = ResourceNames.NewId();
-            string path = files.Resolve(folder,"pair",id)!;
+            string path = files.Resolve(folder,pair.Definition.Id,id)!;
             await File.WriteAllTextAsync(path, i < logs ? old : line(24,"hit") + "\n");
-            reader.Select("pair", id, "Pair A", false);
+            selection.Add(id);
         }
-        int first = 0;
-        await reader.Page(false, default, () => { if (first == 0 && reader.Rows.Count != 0) first = calls; });
-        Console.WriteLine($"old logs={logs} first={first} total={calls} returned={rows} replyBytes={bytes}");
-        if (reader.Fault != null || reader.Rows is not [{ Line.Event.Path: "hit" }] || reader.OlderAvailable ||
-            first != logs + 1 || calls != first || rows != 1) failures.Add($"{logs} logs: extra calls or payload before first hit");
+        async IAsyncEnumerable<(string,RunInfo)> List(RunList input, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) {
+            await foreach (var item in host.RunReader.Runs(input,ct)) if (selection.Contains(item.Item2.Log)) yield return item;
+        }
+        var days = new List<DateTime>();
+        var result = await ActivityReader.ReadPage(new(ActivityRead.Open,query),[pair],List,async (request,ct,previous) => {
+            var slice = await host.RunReader.Lines(request,ct,previous);
+            calls++;
+            rows += ((LinePage)slice.Value!).Items.Count;
+            bytes += ApiWire.ResultFrame(slice).Length;
+            return slice;
+        },host.Settings.StoragePageSize,"PC","bin",day => { days.Add((DateTime)day!); return Task.CompletedTask; },default);
+        Console.WriteLine($"old logs={logs} total={calls} returned={rows} internalBytes={bytes} pageBytes={ApiWire.ResultFrame(result).Length}");
+        if (!result.IsOk() || result.Value is not ActivityPage { Rows: [{ Line.Event.Path: "hit" }], OlderAvailable: false } page ||
+            calls != logs + 1 || rows != 1 || days.Count != 1 || page.Next.PreviousDay != days.Single())
+            failures.Add($"{logs} logs: extra calls, wrong prior day or payload before first hit");
+    }
+
+    private static async Task Windows(SyncShark.Host.Host host, string folder, Func<int,string,string> line) {
+        var files = new LogFiles();
+        var id = ResourceNames.NewId();
+        var path = files.Resolve(folder,"window",id)!;
+        var pair = new PairInfo(new("window","Pair A","","","","a",new([],[]),null,null),false,null,null,null,CurrentLog:id);
+        var query = new ActivityQuery(DateTime.MinValue,DateTime.MaxValue,ActivityFilter.FileChanges,"",[],[]);
+        var open = new ActivityRequest(ActivityRead.Open,query,Pair:"window");
+        var reads = new List<RunLines>();
+        int listings = 0;
+        Func<RunLines,bool>? deny = null;
+        bool writerOpen = false;
+        async IAsyncEnumerable<(string,RunInfo)> List(RunList input,[System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) {
+            listings++;
+            await foreach (var item in host.RunReader.Runs(input,ct)) yield return item;
+        }
+        Task<ApiResult> Read(ActivityRequest request,int count = 2) => ActivityReader.ReadPage(request,[pair],List,async (input,ct,day) => {
+            reads.Add(input);
+            if (deny?.Invoke(input) == true) return new(ApiResult.Unreadable);
+            var result = await host.RunReader.Lines(input,ct,day);
+            if (!writerOpen || result.Value is not LinePage page) return result;
+            return result with { Value = page with { Items = page.Items.Select(i => i with {
+                Open = RunHistory.Read(i.Event)?.Outcome == RunHistory.Running }).ToArray() } };
+        },count,"PC","bin",_ => Task.CompletedTask,default);
+        async Task<ActivityPage> Expect(ActivityRequest request,params string[] names) {
+            var reply = await Read(request);
+            Check.Require(reply.IsOk() && reply.Value is ActivityPage,reply.Status);
+            var page = (ActivityPage)reply.Value!;
+            Check.Require(page.Rows.Select(row => row.Line.Event.Path).SequenceEqual(names),"Expected " + string.Join(",",names));
+            Check.Require(page.Next.Anchor!.Select(key => key.RecordEnd).SequenceEqual(page.Rows.Select(row => row.Line.Sequence)),"not physical identities");
+            return page;
+        }
+        await File.WriteAllLinesAsync(path,[line(12,"one"),line(10,"two"),line(11,"three"),line(11,"four"),line(11,"five")]);
+        var latest = await Expect(open,"five","four");
+        var above = new List<HistoryKey>();
+        async Task<ActivityPage> Move(ActivityPage from,ActivityRead direction,params string[] expected) {
+            var sent = ActivityReader.ScrollRequest(from.Next,direction,1,above);
+            var page = await Expect(sent,expected);
+            Check.Require(ActivityReader.AcceptScroll(sent,page.Next,above),"healthy seed refused");
+            return page;
+        }
+        reads.Clear();
+        var middle = await Move(latest,ActivityRead.Older,"four","three");
+        var released = latest.Next.Anchor![0];
+        bool reread = reads.Any(q => q.Older == null && q.After == released.RecordStart && q.End == released.RecordEnd);
+        var old = await Move(middle,ActivityRead.Older,"three","two");
+        var bottom = await Move(old,ActivityRead.Older,"two","one");
+        Check.Require(!bottom.OlderAvailable && above.Count == 3,"lost the bottom or displaced keys");
+        reads.Clear();
+        old = await Move(bottom,ActivityRead.Newer,"three","two");
+        Check.Require(reads.Count == 3 && reads.All(q => q.Older == null && q.End > q.After),"up scanned a gap or duplicated a seek");
+        middle = await Move(old,ActivityRead.Newer,"four","three");
+        var back = await Move(middle,ActivityRead.Newer,"five","four");
+        Check.Require(above.Count == 0 && back.Next.Anchor!.SequenceEqual(latest.Next.Anchor!),"up changed physical order");
+        await Expect(back.Next,"three","two");
+        await File.AppendAllLinesAsync(path,[line(7,"six"),line(8,"seven"),line(9,"eight"),line(10,"nine")]);
+        var grown = await Expect(back.Next with { Action = ActivityRead.Newer, Growth = new("window",id,new FileInfo(path).Length) },"nine","eight");
+        var seam = await Expect(grown.Next,"seven","six");
+        await Expect(seam.Next,"five","four");
+        Check.Require(listings == 1,"a continuation relisted the retained history");
+        var wrong = latest.Next.Anchor![0] with { RecordStart = latest.Next.Anchor[0].RecordStart + 1 };
+        Check.Require(!(await Read(latest.Next with { Action = ActivityRead.Newer, Anchor = [wrong] })).IsOk(),"accepted a mid-record key");
+        var saved = latest.Next with { Action = ActivityRead.Newer };
+        var hidden = path + ".away";
+        ActivityPage keyed;
+        File.Move(path,hidden);
+        try {
+            var missingCurrent = await Read(saved);
+            Check.Require(missingCurrent.Status == ApiResult.Partial && missingCurrent.Value is ActivityPage {
+                Next.Positions: [{ Fault: ApiResult.Missing, FailedRead: not null }] },"missing active log reset the selection");
+            keyed = (ActivityPage)missingCurrent.Value!;
+            var held = new List<HistoryKey> { released };
+            Check.Require(!ActivityReader.AcceptScroll(saved,keyed.Next,held) && held.SequenceEqual([released]),
+                "failed seed without a prefix committed");
+            var failedUp = saved with { Prefix = [released], Anchor = saved.Anchor![1..] };
+            Check.Require(!ActivityReader.AcceptScroll(failedUp,keyed.Next,held) && held.SequenceEqual([released]),
+                "failed upward seed popped a key");
+            var pruned = await ActivityReader.ReadPage(saved,[pair with { CurrentLog = null }],List,host.RunReader.Lines,
+                2,"PC","bin",_ => Task.CompletedTask,default);
+            Check.Require(pruned is { Status: ApiResult.Missing, Value: null } && listings == 2,"retired absence was not proven by listing");
+        } finally { File.Move(hidden,path); }
+        reads.Clear();
+        var recoveredKey = await Read(keyed.Next with { Action = ActivityRead.Retry });
+        Check.Require(recoveredKey.IsOk() && recoveredKey.Value is ActivityPage { Rows: [{ Line.Event.Path: "five" },..] } &&
+            reads.Contains(keyed.Next.Positions!.Single().FailedRead!),"Retry did not recover the positioned key");
+        var four = (ActivityPage)(await Read(back.Next with { Action = ActivityRead.Newer },4)).Value!;
+        var shortDown = ActivityReader.ScrollRequest(four.Next,ActivityRead.Older,1,above);
+        var positions = four.Next.Positions!.ToArray();
+        reads.Clear();
+        var lastPage = (ActivityPage)(await Read(shortDown,4)).Value!;
+        Check.Require(lastPage.Rows.Select(x => x.Line.Event.Path).SequenceEqual(["five","four","three"]) &&
+            reads.Count(q => q.After == four.Next.Anchor![0].RecordStart) == 1,"free capacity lost the retained prefix");
+        Check.Require(ActivityReader.AcceptScroll(shortDown,four.Next,above) && above.Count == 0 &&
+            ReferenceEquals(positions[0],four.Next.Positions![0]),"zero move mutated the reply or stack");
+        var rotated = ResourceNames.NewId();
+        var other = files.Resolve(folder,"window",rotated)!;
+        await File.WriteAllLinesAsync(other,[line(20,"rotated"),line(21,"newest")]);
+        var firstNew = await ActivityReader.ReadPage(latest.Next with { Action = ActivityRead.Newer, Growth = new("window",rotated) },
+            [pair with { CurrentLog = rotated }],List,host.RunReader.Lines,2,"PC","bin",_ => Task.CompletedTask,default);
+        Check.Require(firstNew.Value is ActivityPage { Rows: [{ Line.Event.Path: "newest" },{ Line.Event.Path: "rotated" }], OlderAvailable: true } &&
+            listings == 2,"new source lost to a full old window or relisted history");
+        await Expect(((ActivityPage)firstNew.Value!).Next,"five","four");
+        var badHead = latest.Next.Positions![0] with { HeadAt = DateTimeOffset.UnixEpoch };
+        Check.Require((await Read(latest.Next with { Positions = [badHead] })).Status == ApiResult.Invalid,"trusted a forged saved label");
+        var duplicate = latest.Next with { Action = ActivityRead.Newer, Prefix = [latest.Next.Anchor![0]] };
+        Check.Require((await Read(duplicate)).Status == ApiResult.Invalid,"accepted duplicate physical identities");
+        var outside = latest.Next with { Positions = [badHead with { Pair = "other" }] };
+        Check.Require((await Read(outside)).Status == ApiResult.Invalid,"cursor widened the pair selection");
+        using (var denied = new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None)) {
+            var incomplete = await Read(open);
+            Check.Require(incomplete.Status == ApiResult.Partial && incomplete.Value is ActivityPage { Rows.Length: 2 } partial &&
+                partial.Next.Positions!.Single(pos => pos.Log == id) is { End: null, Fault: ApiResult.Unreadable, FailedRead.Older: not null },
+                "capture failure erased healthy rows or lost retry");
+            var retry = ((ActivityPage)incomplete.Value!).Next with { Action = ActivityRead.Retry };
+            Check.Require((await Read(retry)).Status == ApiResult.Partial,"repeated denial became empty success");
+            denied.Dispose();
+            var recovered = await Expect(retry,"newest","rotated");
+            Check.Require(recovered.OlderAvailable && recovered.Next.Positions!.All(p => p.Fault == null),"retry lost the recovered source");
+        }
+        var missing = await Read(open with { Query = query with { Search = "absent" } });
+        Check.Require(missing.IsOk() && missing.Value is ActivityPage { Rows.Length: 0, OlderAvailable: false },"miss reported before exhaustion");
+        var start = new RunHistory(RunHistory.AutoSync,LogLine.Automatic,DateTimeOffset.UnixEpoch,RunHistory.Running);
+        string Mark(RunHistory run) => run.Start.ToString("O") + LogLine.FieldSeparator + run.Line();
+        await File.WriteAllLinesAsync(path,[line(1,"before"),Mark(start),line(2,"inside"),Mark(start with { Outcome = RunHistory.Paused }),
+            line(3,"after"),line(4,"after"),line(5,"after"),line(6,"after")]);
+        var detail = open with { DetailLog = id, Query = query with { Span = start } };
+        var finished = await Expect(detail,"inside");
+        await File.WriteAllLinesAsync(path,[line(1,"before"),Mark(start),line(2,"inside")]);
+        var running = await Expect(detail,"inside");
+        Check.Require(running.Next.Positions is [{ Before: 0, Closed: false }],"Start did not exhaust the detail boundary");
+        await File.AppendAllLinesAsync(path,[line(3,"inside too"),Mark(start with { Outcome = RunHistory.Paused }),line(4,"next")]);
+        var closed = await Read(running.Next with { Action = ActivityRead.Newer, Growth = new("window",id,new FileInfo(path).Length) },3);
+        Check.Require(closed.Value is ActivityPage { Rows: [{ Line.Event.Path: "inside too" },{ Line.Event.Path: "inside" }],
+            Next.Positions: [{ Before: 0, Closed: true }], OlderAvailable: false },"live detail crossed Start or End");
+        Check.Require(!finished.OlderAvailable && finished.Next.Positions!.Single().Closed,"finished detail leaked adjacent history");
+        await File.WriteAllLinesAsync(path,[line(1,"before"),line(2,new string('界',PipeFrame.MaximumPayload / 8)),line(3,new string('界',PipeFrame.MaximumPayload / 8))]);
+        var wide = open with { Query = query with { Search = "界" } };
+        var firstWide = (ActivityPage)(await Read(wide)).Value!;
+        var nextWide = (ActivityPage)(await Read(firstWide.Next)).Value!;
+        Check.Require(firstWide.Rows is [var last] && nextWide.Rows is [var previous] && last.Line.RecordStart == previous.Line.RecordEnd &&
+            !nextWide.OlderAvailable,"escaped frame lost an adjacent row");
+        await File.WriteAllLinesAsync(path,[line(1,"界"),line(2,new string('界',PipeFrame.MaximumPayload / 8)),line(3,new string('界',PipeFrame.MaximumPayload / 8))]);
+        var newestWide = (ActivityPage)(await Read(wide)).Value!;
+        var olderWide = (ActivityPage)(await Read(newestWide.Next)).Value!;
+        above.Add(newestWide.Next.Anchor![0]);
+        above.Add(olderWide.Next.Anchor![0]);
+        var peek = ActivityReader.ScrollRequest(olderWide.Next with { Anchor = olderWide.Next.Anchor[1..] },ActivityRead.Newer,2,above);
+        var shortUp = (ActivityPage)(await Read(peek)).Value!;
+        Check.Require(ActivityReader.AcceptScroll(peek,shortUp.Next,above),"short upward movement was not accepted");
+        Check.Require(shortUp.Next.Anchor!.SequenceEqual(olderWide.Next.Anchor[..1]) && above.SequenceEqual(newestWide.Next.Anchor),
+            "byte-short up skipped the nearest or popped the farthest key");
+
+        await File.WriteAllTextAsync(other,string.Empty);
+        await File.WriteAllLinesAsync(path,Enumerable.Range(1,5).Select(n => line(n,n.ToString())));
+        var full = (ActivityPage)(await Read(open,4)).Value!;
+        above.Clear();
+        var down = ActivityReader.ScrollRequest(full.Next,ActivityRead.Older,3,above);
+        reads.Clear();
+        var final = (ActivityPage)(await Read(down,4)).Value!;
+        Check.Require(final.Rows.Select(r => r.Line.Event.Path).SequenceEqual(["4","3","2","1"]) && !final.OlderAvailable &&
+            ActivityReader.AcceptScroll(down,final.Next,above) && above.SequenceEqual(full.Next.Anchor![..1]) &&
+            !reads.Any(q => q.After == full.Next.Anchor![0].RecordStart) && reads.Count(q => q.Older == null) == 4,
+            "short move did not read only the retained remainder and lower head");
+        var all = open with { Query = query with { Show = ActivityFilter.AllActivity } };
+        await File.WriteAllLinesAsync(path,[line(1,"before"),Mark(start),line(2,"inside"),line(3,"tail")]);
+        deny = q => q.Older == null;
+        var proof = await Read(all,4);
+        Check.Require(proof.Status == ApiResult.Partial && proof.Value is ActivityPage { Rows: [{ Line.Event.Path: "tail" }, { Line.Event.Path: "inside" }] },
+            "retired-Start proof crossed an unreadable boundary");
+        deny = null;
+        var retried = await Read(((ActivityPage)proof.Value!).Next with { Action = ActivityRead.Retry },4);
+        Check.Require(retried.IsOk() && retried.Value is ActivityPage { Rows: [_,_,{ Run.Outcome: RunHistory.Unexpected },{ Line.Event.Path: "before" }] },
+            "Retry treated the multi-record proof as one key");
+
+        await File.WriteAllLinesAsync(path,[line(1,"before"),Mark(start),line(2,"inside")]);
+        writerOpen = true;
+        var active = (ActivityPage)(await Read(all,1)).Value!;
+        var fence = new FileInfo(path).Length;
+        var nextRun = start with { Start = start.Start.AddHours(1) };
+        await File.AppendAllLinesAsync(path,[Mark(start with { Outcome = RunHistory.Paused }),Mark(nextRun),Mark(nextRun with { Outcome = RunHistory.Completed })]);
+        var growth = active.Next with { Action = ActivityRead.Newer, Growth = new("window",id,new FileInfo(path).Length) };
+        deny = q => q.After == fence;
+        var stopped = await Read(growth,1);
+        Check.Require(stopped.Status == ApiResult.Partial && ((ActivityPage)stopped.Value!).Next.Positions!.Single(p => p.Log == id).Forward == fence,
+            "failed growth advanced its cursor");
+        deny = null;
+        var settled = await Read(((ActivityPage)stopped.Value!).Next with { Action = ActivityRead.Retry },4);
+        Check.Require(settled.IsOk() && settled.Value is ActivityPage { Rows: [{ Run.Outcome: RunHistory.Completed },{ Run.Outcome: RunHistory.Paused },
+            { Line.Event.Path: "inside" },{ Line.Event.Path: "before" }], OlderAvailable: false },"growth retry lost a row or left an unsettled Start");
+        Check.Require(!reread,"full downward movement reread a released key");
     }
 }

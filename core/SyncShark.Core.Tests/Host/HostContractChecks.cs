@@ -274,6 +274,21 @@ internal static class HostContractChecks
                 new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input),instance)),default,progress);
             var hello = (HostInfo)(await Call("host.get",new {})).Value!;
             Check.Require(hello.State == "ready" && hello.Methods.Contains("run.lines"),"Missing authenticated discovery facts");
+            var activity = new ActivityRequest(ActivityRead.Open,new(DateTime.Today,DateTime.Today.AddDays(1),ActivityFilter.FileChanges,"",[],[]));
+            var direct = await api.Call("activity.page",activity);
+            var framed = await api.Call(ApiWire.CallFrame("activity.page",activity,hello.Instance),default);
+            Check.Require(hello.Methods.Contains("activity.page") && direct.IsOk() && framed.IsOk() &&
+                ApiExchange.Optional<ActivityPage>(direct) is { Rows.Length: 0, OlderAvailable: false } &&
+                JsonElement.DeepEquals((JsonElement)direct.Value!,JsonSerializer.SerializeToElement(framed.Value,ApiWire.Json)) &&
+                !File.Exists(fresh.PathToStore),$"empty Activity frame mismatch or store created: {direct.Status}, {framed.Status}, {direct.Reason}, {framed.Reason}");
+            var json = JsonSerializer.Serialize(activity,ApiWire.Json);
+            var duplicate = json.Replace("\"search\":\"\"","\"search\":\"duplicate\",\"search\":\"\"");
+            using var malformed = JsonDocument.Parse(duplicate);
+            Check.Require((await api.Call(ApiWire.CallFrame("activity.page",malformed.RootElement,hello.Instance),default)).Status == ApiResult.Invalid,
+                "duplicate nested Activity field accepted");
+            var oversized = activity with { Query = activity.Query with { Search = new string('x',PipeFrame.MaximumPayload) } };
+            Check.Require((await api.Call("activity.page",oversized)).Status == ApiResult.Invalid &&
+                (await api.Call(ApiWire.CallFrame("activity.page",oversized,hello.Instance),default)).Status == ApiResult.Invalid,"oversized Activity frame accepted");
             Check.Require(!(await fresh.Call(1,"bin","empty")).Contains("--confirm",StringComparison.Ordinal), "Bin preview offered a confirmation this platform refuses");
             Check.Require((await Call("bin.empty",new {preview=true},hello.Instance)).Status == ApiResult.Unsupported, "Bin preview succeeded where emptying is unsupported");
             Check.Require((await Call("bin.empty",new {},hello.Instance)).Status == ApiResult.Invalid &&

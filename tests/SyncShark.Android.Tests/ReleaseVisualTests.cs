@@ -8,6 +8,7 @@ using System.Reflection;
 using SyncShark.Android.Runtime;
 using SyncShark.Android.Screens;
 using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Dropbox;
 using SyncShark.Host;
 using SyncShark.Host.Presentation;
@@ -43,7 +44,9 @@ internal static class ReleaseVisualTests
             var root = host.Disk.State;
             new Connections().SetConnected(root, ref root, sample.ConnectionId, true, VisualTour.Account);
             await tour.SavedFolder(sample.Id);
-            if (profile == "dark") await CapturePalettes();
+            var names = ScreensTests.SeedActivity(host, sample.Id, VisualTour.Leaf);
+            main = await tour.ActivityWindows(sample.Id, names, "activity");
+            if (profile == "dark") await CapturePalettes(names);
         }
         finally {
             runner.RunOnMainSync(main.Finish);
@@ -56,7 +59,7 @@ internal static class ReleaseVisualTests
             }
         }
 
-        async Task CapturePalettes()
+        async Task CapturePalettes(string[] names)
         {
             foreach (var palette in new[] { Appearance.Palette.Amoled, Appearance.Palette.HighContrast }) {
                 appearance.Select(palette);
@@ -65,7 +68,10 @@ internal static class ReleaseVisualTests
                     previous.StartActivity(new Intent(previous, typeof(Main)));
                     previous.Finish();
                 });
-                await new VisualTour(runner, main, profile).ThemedPopups(palette);
+                var themed = new VisualTour(runner, main, profile);
+                await themed.ThemedPopups(palette);
+                if (palette == Appearance.Palette.HighContrast)
+                    main = await themed.ActivityWindows(sample.Id, names, "high-contrast-activity");
             }
         }
     }
@@ -326,6 +332,70 @@ internal static class ReleaseVisualTests
             await Tap(() => Id(Resource.Id.discard_pair), "close sample pair");
             page = main;
             await Ready(() => main.HasWindowFocus, "sample editor closed");
+        }
+        internal async Task<Main> ActivityWindows(string pair, string[] names, string prefix)
+        {
+            runner.RunOnMainSync(() => main.ShowChanges(pair, ActivityFilter.Today, RunHistory.Download));
+            await Capture(prefix + "-empty", () => Text(ClientText.Get(ClientKey.ActivityNoMatch)) != null);
+            await Tap(() => Id(Resource.Id.tab_pairs), "leave empty Activity");
+            await Ready(() => main.Navigation.SelectedItemId == Resource.Id.tab_pairs, "Pairs selected");
+            runner.RunOnMainSync(() => main.PairHistory(pair));
+            ListView? List() => Views.OfType<ListView>().FirstOrDefault(v => v.Adapter is HeaderViewListAdapter { WrappedAdapter: ActivityRows });
+            bool Window(int start) => List()?.Adapter is HeaderViewListAdapter { WrappedAdapter: ActivityRows rows } &&
+                rows.Count == names.Length - 1 && Enumerable.Range(0, rows.Count).All(i => rows[i].Line.Event.Path == names[i + start]);
+            await Ready(() => Window(0) && Text(names[0]) != null, prefix);
+            using var newest = await Settled(prefix, () => Window(0) && Text(names[0]) != null);
+            Save(newest, prefix + "-long");
+            int Size()
+            {
+                using var state = new Bundle();
+                runner.CallActivityOnSaveInstanceState(main, state);
+                var history = state.GetBundle("history")!;
+                Check.Require(!history.ContainsKey("Reading") && !history.ContainsKey("parentReading"), "Bundle contains a continuation");
+                using var parcel = Parcel.Obtain()!;
+                parcel.WriteBundle(history);
+                return parcel.DataSize();
+            }
+            int shallow = 0;
+            runner.SetInTouchMode(false);
+            runner.RunOnMainSync(() => {
+                shallow = Size();
+                var list = List()!;
+                Check.Require(list.RequestFocus(), nameof(View.RequestFocus));
+                list.SetSelectionFromTop(names.Length - 2, 0);
+            });
+            await Ready(() => Window(0) && !List()!.CanScrollVertically(1), "layout alone must not read older rows");
+            void Press(Keycode key) => runner.RunOnMainSync(() => {
+                using var ev = new KeyEvent(KeyEventActions.Down, key);
+                Check.Require(List()!.DispatchKeyEvent(ev), key.ToString());
+            });
+            Press(Keycode.DpadDown);
+            runner.SetInTouchMode(true);
+            await Ready(() => Window(1), prefix + " older");
+            using var older = await Settled(prefix, () => Window(1));
+            Save(older, prefix + "-scrolled");
+            (int Row, int Top) anchor = default;
+            runner.RunOnMainSync(() => {
+                Check.Require(Size() == shallow, "history depth changed saved selection size");
+                anchor = Offset(List()!);
+                main.Navigation.SelectedItemId = Resource.Id.tab_pairs;
+                main.Navigation.SelectedItemId = Resource.Id.tab_activity;
+            });
+            await Ready(() => Window(1) && Offset(List()!) == anchor, "return to reading position");
+            main = await UiWait.Opened<Main>(runner, main.Recreate);
+            page = main;
+            await Ready(() => Window(1) && Offset(List()!) == anchor, "recreate at the same physical row and offset");
+            runner.SetInTouchMode(false);
+            runner.RunOnMainSync(() => {
+                var list = List()!;
+                Check.Require(list.RequestFocus(), nameof(View.RequestFocus));
+                list.SetSelectionFromTop(0, 0);
+            });
+            await Ready(() => Window(1) && !List()!.CanScrollVertically(-1), "newer edge");
+            Press(Keycode.DpadUp);
+            runner.SetInTouchMode(true);
+            await Ready(() => Window(0) && Text(names[1]) != null, "newer window and surviving anchor");
+            return main;
         }
         internal async Task ThemedPopups(Appearance.Palette palette)
         {

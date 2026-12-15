@@ -198,7 +198,10 @@ internal static class ShellNavigationTests
             await FolderPickerTests.RefusedSystemTree(runner,editor);
             runner.RunOnMainSync(()=>editor.FindViewById<EditText>(Resource.Id.editor_input)!.Text=nameof(DirtyEditor));
             var tabs=editor.FindViewById<Google.Android.Material.Tabs.TabLayout>(Resource.Id.editor_tabs)!;
-            Swipe(runner,editor.FindViewById(Resource.Id.editor_frame)!);
+            // Cancelling the picker rebuilds the pager; a swipe needs the new frame's measured bounds.
+            var frame=editor.FindViewById(Resource.Id.editor_frame)!;
+            await UiWait.Rendered(runner,editor,()=>editor.HasWindowFocus && frame.IsLaidOut && !frame.IsLayoutRequested);
+            Swipe(runner,frame);
             await UiWait.Rendered(runner,editor,()=>tabs.SelectedTabPosition==1,"editor swipe to Exclusions");
             runner.RunOnMainSync(()=>tabs.GetTabAt(0)!.Select());
             runner.RunOnMainSync(()=>{

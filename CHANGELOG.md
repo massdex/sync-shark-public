@@ -10,6 +10,21 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.88
+
+### Added
+
+- Use the `activity` command to read Activity from the command line.
+
+### Changed
+
+- Activity opens with one request to the background app.
+- On Windows and Android, scroll through older entries without pressing an Older button. New entries appear at the top while you’re near the newest entries.
+
+### Fixed
+
+- Activity search now continues past each 4 KB block of log data.
+
 ## 0.4.87
 
 ### Fixed

@@ -1,3 +1,4 @@
+using SyncShark.Cli.Shared;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Host.Fake;
@@ -137,5 +138,36 @@ public sealed class FakeHostContractTests
     public void An_unknown_operation_kind_is_refused()
     {
         Assert.Throws<System.IO.InvalidDataException>(() => global::SyncShark.Core.Contracts.CliCatalogResource.ChangesState("bogus"));
+    }
+
+    /// <summary>Filtering precedes the returned-record limit and each cursor is a physical position.</summary>
+    [Fact]
+    public async Task Fixture_retains_markers_scopes_dates_and_seeks_sparse_positions()
+    {
+        var state = new FakeHostState();
+        var commands = ReleasedCommandHost.Sample(state);
+        var runs = new FakeRunService(state, new());
+        DateTimeOffset day = DateTime.Today;
+        var run = new FakeRunState("a", TestHost.DesignPairId, RunHistory.Repair, "trigger", day);
+        state.Runs.Add(run.RunId, run);
+        RunEvent File(string path) => new(RunEventKind.Effect, "Upload", path, "", "Remote");
+        run.Append(File("Dir/old"), 10, day.AddDays(-2));
+        run.Append(File("Dir/hit"), 20, day);
+        run.Append(File("Other/path"), 30, day.AddDays(-1));
+        for (int i = 0; i <= global::SyncShark.Core.Contracts.SettingsParser.Load().StoragePageSize; i++)
+            run.Append(File("Dir/tomorrow"), at: day.AddDays(1));
+        var last = run.End(RunHistory.Completed, day.AddMinutes(-1));
+        var request = new RunLines(run.PairId, run.RunId, ShowFiles: true, Since: day, Until: day.AddDays(1), Older: new());
+        var all = Assert.IsType<LinePage>((await runs.ReadPageAsync(request, default)).Value);
+        Assert.Equal(new long?[] {last.RecordEnd, 20, 1}, all.Items.Select(i => i.RecordEnd));
+        Assert.Equal(last.RecordEnd, all.End);
+        Assert.Null(all.Older!.Before);
+        var scoped = Assert.IsType<LinePage>((await runs.ReadPageAsync(request with { Scope = new("Dir", true) }, default)).Value);
+        Assert.Equal(day.AddDays(-2), scoped.PreviousUtc);
+        Assert.Equal(10, Assert.Single(scoped.Items).RecordStart);
+        var seek = new RunLines(run.PairId, run.RunId, 10, true, 20);
+        var positioned = Assert.IsType<LinePage>((await runs.ReadPageAsync(seek, default)).Value);
+        Assert.Equal(20, Assert.Single(positioned.Items).RecordEnd);
+        Assert.Empty(Assert.IsType<LinePage>((await runs.ReadPageAsync(seek with { ShowFiles = false }, default)).Value).Items);
     }
 }

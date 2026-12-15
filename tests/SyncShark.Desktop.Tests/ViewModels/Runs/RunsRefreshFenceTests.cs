@@ -19,18 +19,16 @@ public sealed class RunsRefreshFenceTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // An in-window row the default view would show, so only the fence can keep it out.
         var stale = new LogLineInfo(DateTimeOffset.Now, new(RunEventKind.Effect, "Upload", "docs/stale.txt", "", "Remote"));
-        proxy.ReadPageHook = async (target, cancellationToken) =>
+        proxy.ActivityRequestHook = async (target, cancellationToken) =>
         {
-            if (target.Pair != TestHost.DesignPairId)
-            {
-                return new ApiResult(ApiResult.Ok,new LinePage([],0,null));
-            }
-
+            var line = new RunLine(1, TestHost.DesignPairId, "log", stale.At, stale.Event) { RecordStart = 0, RecordEnd = 1 };
             entered.TrySetResult();
             await gate.Task;
-            return new ApiResult(ApiResult.Ok,new LinePage([stale],1,null));
+            Assert.True(cancellationToken.IsCancellationRequested);
+            return new ApiResult(ApiResult.Ok, new ActivityPage([new(line, null, "Pair A")],
+                target with { Action = ActivityRead.Older, Anchor = [new(TestHost.DesignPairId, "log", 0, 1)], Positions = [] }, false));
         };
-        var viewModel = new RunsViewModel(proxy, new SynchronousDispatcher(), Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost.Sample());
+        using var viewModel = new RunsViewModel(proxy, new SynchronousDispatcher(), proxy);
         var reachable = await TestHost.ReadStatusAsync(host);
         var firstLoad = viewModel.ApplyPairsAsync(reachable.Pairs,true,true);
         await entered.Task;

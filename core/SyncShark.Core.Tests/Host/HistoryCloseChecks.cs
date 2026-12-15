@@ -16,6 +16,8 @@ internal static class HistoryCloseChecks
         Check.Require(ReferenceEquals(original,host.CurrentLog(pair.Id)),"An ordinary Save replaced the writer");
         async Task Close(Func<Task> change,bool pause){
             var log=host.CurrentLog(pair.Id)!;var cursor=log.Snapshot.Position;var label=pause?"before-pause":"before-save";
+            var open = new ActivityRequest(ActivityRead.Open,new(DateTime.MinValue,DateTime.MaxValue,ActivityFilter.FileChanges,label,[],[]),Pair:pair.Id);
+            var before = ApiExchange.Optional<ActivityPage>(await Call("activity.page",open))!;
             log.Line(LogLine.Effect("Upload",label,"","Remote",1));
             await change();var wake=ApiExchange.Optional<Wake>(await Call("host.watch",new Watch(host.Generation,pair.Id,log.Id,cursor)))!;
             Check.Require(wake.Closed && wake.Available && wake.Position>cursor && wake.Fault==null,"missing proved final boundary");
@@ -24,6 +26,10 @@ internal static class HistoryCloseChecks
                 var closing=await host.Watch(new Watch(host.Generation,pair.Id,log.Id){FollowActivity=false},deadline.Token);
                 Check.Require(closing.Closed && closing.Available && closing.Position==wake.Position && closing.Fault==null,"recovering watch missed the proved final boundary");
             }
+            var activity = ApiExchange.Optional<ActivityPage>(await Call("activity.page",before.Next with {
+                Action = ActivityRead.Newer, Growth = new(pair.Id,log.Id,wake.Position) }))!;
+            Check.Require(activity.Rows.Count(r => r.Line.Event.Path == label && r.Line.Log == log.Id) == 1 &&
+                activity.Next.Positions!.Single(p => p.Log == log.Id).Forward == wake.Position,"Activity did not drain the retired writer");
             var request=new RunLines(pair.Id,log.Id,cursor,ShowFiles:true,End:wake.Position);
             var page=ApiExchange.Optional<LinePage>(await Call("run.lines",request))!;
             Check.Require(page.Items.Count(i=>i.Event.Path==label)==1 && (!pause || page.Items.Last().Event.What==nameof(TextKey.StagePaused)),"lost or repeated final item/stage");

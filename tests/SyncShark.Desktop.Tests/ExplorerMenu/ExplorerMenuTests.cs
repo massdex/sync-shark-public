@@ -51,13 +51,14 @@ public sealed class ExplorerMenuTests
         var older=new LogLineInfo(date.AddDays(-retention),new(RunEventKind.Effect,"Move","dir/file","","ok"));
         var lines=new[]{older,Move("dir/file","other/file"),Move("dir2/file","dir/file"),Move("other/file","dir/file")}.Select((l,n)=>l with {RecordStart=n,RecordEnd=n+1}).ToArray();
         HistoryPath? requested=null;
-        // Backward pages of two records, newest first, each cursor below the last.
-        LinePage Older(long before){var from=Math.Max(0,before-2);return new(Enumerable.Reverse(lines[(int)from..(int)before]).ToArray(),lines.Length,null,End:lines.Length,Older:new(from==0?null:from));}
-        var proxy=new TestHostProxy(host){ReadPageHook=(q,_)=>{requested=q.Scope;return Task.FromResult(new ApiResult(ApiResult.Ok,Older(q.Older!.Before??lines.Length)));}};
-        using var vm=new RunsViewModel(proxy,new SynchronousDispatcher(),host){RetentionDays=retention};
+        var proxy = new TestHostProxy(host) { ActivityRequestHook = (q, _) => {
+            requested = q.Query.Path;
+            return ViewModels.Runs.RunsViewModelTests.Page(q, lines);
+        } };
+        using var vm = new RunsViewModel(proxy, new SynchronousDispatcher(), proxy) { RetentionDays = retention };
         await vm.ApplyPairsAsync((await TestHost.ReadStatusAsync(host)).Pairs,true,true,TestHost.DesignPairId,(folder?"dir":"dir/file",folder));
         Assert.Equal(new HistoryPath(folder?"dir":"dir/file",folder),requested);Assert.Contains(folder?"dir":"dir/file",vm.ScopeText);Assert.NotEmpty(vm.Runs);Assert.All(vm.Runs,r=>Assert.Equal("dir/file",r.Line.Event.Path));
-        Assert.True(vm.Older.CanExecute(null));await vm.Older.ExecuteAsync();Assert.Contains(vm.Runs,r=>r.Line.At==older.At);
+        Assert.True(vm.Previous.CanExecute(null));await vm.Previous.ExecuteAsync();Assert.Contains(vm.Runs,r=>r.Line.At==older.At);
         await vm.ClearFilters.ExecuteAsync();Assert.Null(vm.ScopeText);vm.Period="Retention";await vm.Retry.ExecuteAsync();Assert.Contains(vm.Runs,r=>r.Line.Event.Path=="other/file");
     }
 

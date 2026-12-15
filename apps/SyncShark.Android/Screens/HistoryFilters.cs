@@ -4,6 +4,7 @@ using System.Linq;
 using Android.Widget;
 using Android.Views;
 using Google.Android.Material.Button;
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;

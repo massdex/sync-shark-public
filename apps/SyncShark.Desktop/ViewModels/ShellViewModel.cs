@@ -68,7 +68,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         _host = host; releaseHost = released;
         _dispatcher = dispatcher;
         _statusFreshness = new FreshnessGate(dispatcher);
-        Runs = new RunsViewModel(host, dispatcher, released,fixture) { External = external };
+        Runs = new RunsViewModel(host, dispatcher, released,fixture) { External = external, Account = () => SelectedAccountId };
         var runsItem = new NavigationItem(DesktopText.Get("ActivityTab"), "activity", Runs);
         var scoped = new AccountHost(released, () => SelectedAccountId);
         var notices = noticesPage = new Notices.NoticesViewModel(scoped, dialogs, external) { IsShown = () => _hostUsable && CurrentViewModel == noticesPage && releaseHost.UnavailableReason == null };

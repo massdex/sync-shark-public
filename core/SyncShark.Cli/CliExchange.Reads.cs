@@ -22,7 +22,36 @@ internal sealed partial class CliExchange
         if (Id != null) yield return Value<PairInfo>(await Call(PairsExclusions,new PairId(Id,DefinitionOnly:Key != Status)));
         else await foreach (var pair in Pages<PairInfo>(PairsList,a => new PageFrom(a,DefinitionOnly:Key != Status))) yield return pair;
     }
+    private async Task ReadActivity() {
+        ActivityRequest? request = null;
+        if (Console.IsInputRedirected) {
+            using var input = Console.OpenStandardInput();
+            var buffer = new byte[PipeFrame.MaximumPayload + 1];
+            int length = await input.ReadAtLeastAsync(buffer,buffer.Length,throwOnEndOfStream:false,cancellationToken:ct);
+            if (length > PipeFrame.MaximumPayload || length != 0 && cmd.Values.Count != 0) throw new Unsuccessful(new(ApiResult.Invalid));
+            if (length != 0) {
+                try {
+                    using var doc = JsonDocument.Parse(buffer.AsMemory(0,length),new JsonDocumentOptions { AllowDuplicateProperties = false });
+                    request = ApiWire.Input<ActivityRequest>(doc.RootElement);
+                } catch (JsonException) { throw new Unsuccessful(new(ApiResult.Invalid)); }
+                if (request is not { Action: ActivityRead.Older, Prefix: null, Growth: null, Anchor: not null, Positions: not null })
+                    throw new Unsuccessful(new(ApiResult.Invalid));
+            }
+        }
+        if (request == null) {
+            var (since,until) = ActivityFilter.Bounds(DateTime.Today,ActivityFilter.Days(ActivityFilter.DefaultPeriod));
+            request = new(ActivityRead.Open,new(since,until,ActivityFilter.DefaultShow,cmd.Value(OptionKeys.Search) ?? string.Empty,[],[]),
+                cmd.Value(OptionKeys.Account),Id);
+        }
+        var method = CliSyntax.Method(Key);
+        PipeFrame.Validate(ApiWire.CallFrame(method,request,instance));
+        var result = await ApiExchange.Send(pipe,method,request,instance,ct,_ => Task.CompletedTask);
+        if (result.Status is ApiResult.Ok or ApiResult.Partial)
+            await output.WriteLineAsync(JsonSerializer.Serialize(Value<ActivityPage>(result),ApiWire.Json));
+        if (!result.IsOk()) throw new Unsuccessful(result);
+    }
     private async Task Read() {
+        if (Key == Activity) { await ReadActivity(); return; }
         if(Key==DrivesList) {
             var rows=Value<DriveStateRow[]>(await Call(Key,new Empty())); var ready=await DriveProgram.RuntimeReady(DriveProgram.Run);
             await output.WriteLineAsync(JsonSerializer.Serialize(rows.Select(row=>row with {RuntimeReady=ready}),ApiWire.Json)); return;

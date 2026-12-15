@@ -1,15 +1,31 @@
 using SyncShark.Cli.Shared;
-using SyncShark.Cli.Shared.Api;
 
-namespace SyncShark.Host.Presentation;
+namespace SyncShark.Cli.Shared.Api;
 
 /// <summary>The shared activity filter: its Show and Period choices, defaults and which lines a period holds.</summary>
 public static class ActivityFilter
 {
-    public const string FileChanges = "FileChanges", Runs = "Runs", AllActivity = "AllActivity";
-    public const string Today = "Today", SevenDays = "SevenDays", ThirtyDays = "ThirtyDays", Retention = "Retention";
-    public const string DefaultShow = FileChanges, DefaultPeriod = Today;
+    /// <summary>Show individual file effects.</summary>
+    public const string FileChanges = "FileChanges";
+    /// <summary>Show run rows only.</summary>
+    public const string Runs = "Runs";
+    /// <summary>Show events and runs.</summary>
+    public const string AllActivity = "AllActivity";
+    /// <summary>Select the current local day.</summary>
+    public const string Today = "Today";
+    /// <summary>Select the last week.</summary>
+    public const string SevenDays = "SevenDays";
+    /// <summary>Select the last thirty days.</summary>
+    public const string ThirtyDays = "ThirtyDays";
+    /// <summary>Use the configured log retention period.</summary>
+    public const string Retention = "Retention";
+    /// <summary>Initial row selection.</summary>
+    public const string DefaultShow = FileChanges;
+    /// <summary>Initial period selection.</summary>
+    public const string DefaultPeriod = Today;
+    /// <summary>Whether the selection differs from the unfiltered defaults.</summary>
     public static bool IsActive(string show, string period, string? pairId) => show != DefaultShow || period != DefaultPeriod || !string.IsNullOrEmpty(pairId);
+    /// <summary>The width of a fixed period in local days.</summary>
     public static int Days(string period) => period switch { SevenDays => 7, ThirtyDays => 30, _ => 1 };
 
     /// <summary>The local-time interval covering the selected days, including the last day.</summary>
@@ -30,5 +46,5 @@ public static class ActivityFilter
 
     /// <summary>Whether a shown line belongs to the local-time period [<paramref name="since"/>, <paramref name="until"/>): a run by its run window, any other line by its own time.</summary>
     public static bool InPeriod(RunLine line, RunHistory? run, DateTime since, DateTime until) =>
-        run?.InWindow(line.At, since, until, run.Outcome == RunHistory.Running) ?? line.At?.LocalDateTime is {} at && at >= since && at < until;
+        run?.InWindow(line.At, since.ToUniversalTime(), until.ToUniversalTime(), run.Outcome == RunHistory.Running) ?? line.At?.LocalDateTime is {} at && at >= since && at < until;
 }

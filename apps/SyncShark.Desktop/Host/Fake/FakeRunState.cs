@@ -10,7 +10,7 @@ internal sealed class FakeRunState
 {
     private readonly List<RunLine> _lines = [];
     private RunHistory summary;
-    private long Position => _lines.Count == 0 ? 0 : _lines[^1].Sequence;
+    internal long Position => _lines.Count == 0 ? 0 : _lines[^1].Sequence;
 
     /// <summary>Starts a running run and writes its opening history line.</summary>
     /// <param name="kind">A <see cref="RunHistory"/> kind.</param>
@@ -42,7 +42,7 @@ internal sealed class FakeRunState
 
     internal bool IsLive => summary.Outcome == RunHistory.Running;
 
-    internal IEnumerable<RunLine> Lines => _lines;
+    internal IReadOnlyList<RunLine> Lines => _lines;
 
     internal RunLine Append(RunEvent item, long? sequence = null, DateTimeOffset? at = null)
     {

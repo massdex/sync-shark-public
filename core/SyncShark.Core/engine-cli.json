@@ -19,6 +19,7 @@
     {"key":"CreateFolder","method":"folder.create","kind":"act","cli":["FoldersCreate","FoldersCreateLocal"]},
     {"key":"FolderChildren","method":"folder.children","kind":"read","cli":[]},
     {"key":"RunList","method":"run.list","kind":"read","cli":[]},
+    {"key":"ActivityRequest","method":"activity.page","kind":"read","cli":["Activity"]},
     {"key":"RunLines","method":"run.lines","kind":"read","cli":[]},
     {"key":"AccountList","method":"account.list","kind":"read","cli":[]},
     {"key": "AccountConnect", "method": "account.connect", "kind": "act", "cli": ["AccountsConnect"]},
@@ -336,6 +337,13 @@
       "effect": "Check for a newer release without contacting the host. Run again with --confirm to download, verify and start setup.",
       "key": "Update",
       "options": ["Confirm"]
+    },
+    {
+      "command": "activity",
+      "usage": "activity [--account <id>] [--pair <id>] [--search <text>]",
+      "effect": "Read today's file changes as a JSON page. To read older changes, pipe its next object into activity without filters.",
+      "key": "Activity",
+      "options": ["Account", "Pair", "Search"]
     },
     {
       "command": "logs",

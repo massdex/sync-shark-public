@@ -41,7 +41,7 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         var members=state.Runs.Values.Where(x=>x.PairId==pair.Definition.Id).ToArray();
         if (members.Length == 0) return pair; // A pair seeded without fixture runs keeps the run facts it was given.
         var runs=members.Where(x=>!x.IsAutoSync);
-        RepairSpan? Span(FakeRunState? run)=>run==null?null:new(run.RunId,0,run.IsLive?null:run.Lines.Count(),run.EndedAt,run.IsLive?null:run.Completed,run.StartedAt);
+        RepairSpan? Span(FakeRunState? run)=>run==null?null:new(run.RunId,0,run.IsLive?null:run.Position,run.EndedAt,run.IsLive?null:run.Completed,run.StartedAt);
         var ended = runs.Where(x => x.EndedAt.HasValue);
         return pair with { CurrentLog=members.Where(x=>x.IsLive).MinBy(x=>x.StartedAt)?.RunId, Phase=members.Any(x=>x.IsLive)?nameof(PairPhase.Acting):nameof(PairPhase.Idle), RunningFull=Span(runs.FirstOrDefault(x=>x.IsLive)), LastEndedFull=Span(ended.MaxBy(x=>x.EndedAt)),LastSuccessfulFullEnd=ended.Where(x=>x.Completed).Max(x=>x.EndedAt),HistoryReadable=true };
     }
@@ -64,14 +64,33 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         using var doc=CliCatalogResource.Load(typeof(ResourceNames).Assembly,ResourceNames.Cli);
         return CliCatalogResource.ChangingMethods(doc.RootElement);
     }
-    public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) {
-        ct.ThrowIfCancellationRequested(); var refused=state.NotServing(); if(refused?.Status==ApiResult.NotRunning) return Task.FromResult(refused); Sends++;
-        if(refused!=null) return Task.FromResult(refused);
+    private Task<ApiResult> ReadActivity(ActivityRequest request, Func<object?,Task> progress, CancellationToken ct)
+    {
+        var selected = Pairs.Where(p => (request.Pair == null || p.Definition.Id == request.Pair) &&
+            (string.IsNullOrEmpty(request.Account) || p.Definition.ConnectionId == request.Account)).ToArray();
+        return new FakeRunService(state, new()).ReadActivity(request, selected, progress, ct);
+    }
+
+    public async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) {
+        ct.ThrowIfCancellationRequested();
+        var refused = state.NotServing();
+        if (refused?.Status == ApiResult.NotRunning) return refused;
+        Sends++;
+        if (refused != null) return refused;
         ApiResult reply;
-        try { lock(state.Gate) reply=Apply(method,input); } catch(Exception e) when(e is InvalidDataException or ArgumentException or KeyNotFoundException) { reply=new(ApiResult.Invalid,Reason:e.Message); }
-        if(LoseNextReply) { LoseNextReply=false; return Task.FromResult(new ApiResult(ApiResult.Unknown)); }
+        try {
+            if (method == HostMethods.For<ActivityRequest>() && input is ActivityRequest request)
+                reply = await ReadActivity(request, _ => Task.CompletedTask, ct);
+            else if (method == HostMethods.For<ActivityRequest>() && input is ValueTuple<ActivityRequest,Func<object?,Task>> stream)
+                reply = await ReadActivity(stream.Item1, stream.Item2, ct);
+            else lock (state.Gate) reply = Apply(method, input);
+        } catch (Exception e) when (e is InvalidDataException or ArgumentException or KeyNotFoundException) {
+            reply = new(ApiResult.Faults.Invalid, Reason: e.Message);
+        }
+        if (LoseNextReply) { LoseNextReply = false; return new(ApiResult.Unknown); }
         if(reply.IsOk() && ChangingMethods.Contains(method) && input is not (RepairPair or SetExclusion { Preview:true } or AcceptRoots { Preview:true } or AddPair { Preview:true })) Changed?.Invoke();
-        return HoldReplies is {} hold ? hold.ContinueWith(_=>reply,TaskScheduler.Default) : Task.FromResult(reply);
+        if (HoldReplies is { } hold) await hold.WaitAsync(ct).ConfigureAwait(false);
+        return reply;
     }
     // One case per host method, as the host registers them; batch notice actions are told apart from plain notice reads by method.
     private ApiResult Apply<T>(string method,T input) {

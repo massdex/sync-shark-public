@@ -48,49 +48,72 @@ internal sealed class FakeRunService
         }
     }
 
-    // One locked read of a fake run's recorded lines as one page, forward or backward, filtered by time window only (no Scope or ShowFiles filter, End clamped); a split would pass the locked run state between helpers.
-    internal Task<ApiResult> ReadPageAsync(RunLines? target,
-        CancellationToken cancellationToken)
+    internal Task<ApiResult> ReadActivity(ActivityRequest request, IReadOnlyList<PairInfo> pairs,
+        Func<object?,Task> progress, CancellationToken ct)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        async IAsyncEnumerable<(string,RunInfo)> Logs(RunList list, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+        {
+            var reply = await ListLogsAsync(list, token);
+            foreach (var row in (ApiExchange.Optional<Page<RunInfo>>(reply) ?? throw new IOException(reply.Status)).Items) yield return (row.Log, row);
+        }
+        return ActivityReader.ReadPage(request, pairs, Logs, ReadPageAsync,
+            global::SyncShark.Core.Contracts.SettingsParser.Load().StoragePageSize,
+            global::SyncShark.Core.Contracts.DeviceWords.Device, global::SyncShark.Core.Contracts.DeviceWords.Bin, progress, ct);
+    }
+
+    // Capture only the requested slice under the fixture lock. Progress can call back into the host.
+    internal async Task<ApiResult> ReadPageAsync(RunLines? target, CancellationToken ct, Func<DateTime,Task>? previous = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        var settings = target?.Older != null ? global::SyncShark.Core.Contracts.SettingsParser.Load() : null;
+        DateTimeOffset? prior = null;
+        var items = new List<LogLineInfo>();
+        LinePage page;
         lock (_state.Gate)
         {
-            if (_state.NotServing() is { } refused)
+            if (_state.NotServing() is { } refused) return refused;
+            if (target == null) return new(ApiResult.Missing);
+            if (!_state.Pairs.ContainsKey(target.Pair)) return PairAbsent();
+            if (!_state.Runs.TryGetValue(target.Log, out var run) || target.Pair != run.PairId || !run.LinesAvailable)
+                return new(ApiResult.Missing);
+            if (run.LinesRefusalText is { } refusal) return new(ApiResult.Refused, Reason: refusal);
+            bool older = target.Older != null;
+            var end = target.End ?? run.Position;
+            if (end > run.Position) return new(ApiResult.Faults.Unreadable);
+            if (target.After < 0 || end < target.After || target.Until < target.Since ||
+                older && (target.After != 0 || target.Older!.Before < 0 || target.Older.Before > end)) return new(ApiResult.Faults.Invalid);
+            long from = older ? target.Older!.Before ?? end : target.After, position = from;
+            int low = 0, high = run.Lines.Count;
+            while (low < high)
             {
-                return Task.FromResult(refused);
+                int mid = low + (high - low) / 2;
+                if (run.Lines[mid].RecordEnd <= from) low = mid + 1;
+                else high = mid;
             }
-
-            if (target != null && !_state.Pairs.ContainsKey(target.Pair))
+            if (from != 0 && (low == 0 || run.Lines[low - 1].RecordEnd != from)) return new(ApiResult.Faults.Invalid);
+            for (int i = older ? low - 1 : low; i >= 0 && i < run.Lines.Count; i += older ? -1 : 1)
             {
-                return Task.FromResult(PairAbsent());
+                ct.ThrowIfCancellationRequested();
+                var line = run.Lines[i];
+                if (line.RecordEnd > end) break;
+                var at = line.At!.Value;
+                var scoped = target.Scope?.Matches(line.Event.Path) ?? true;
+                if (scoped && at < target.Since && (prior == null || at > prior)) prior = at;
+                var marker = older || target.RunWindow || previous != null ? RunHistory.Read(line.Event) : null;
+                bool open = run.IsLive && marker?.Outcome == RunHistory.Running && marker.Start == run.StartedAt;
+                bool inWindow = older && marker != null || (marker?.InWindow(at, target.Since, target.Until, open)
+                    ?? !(at < target.Since || at >= target.Until));
+                if (inWindow && (target.ShowFiles || !line.IsPerFile) && (scoped || previous != null && marker != null))
+                    items.Add(new(at, line.Event, line.RecordEnd, open, line.RecordStart));
+                position = (older ? line.RecordStart : line.RecordEnd)!.Value;
+                if (items.Count == settings?.StoragePageSize) break;
             }
-
-            if (target == null || !_state.Runs.TryGetValue(target.Log, out var run) || target.Pair != run.PairId)
-            {
-                return Task.FromResult(new ApiResult(ApiResult.Missing));
-            }
-
-            if (run.LinesRefusalText is { } refusal)
-            {
-                return Task.FromResult(new ApiResult(ApiResult.Refused,Reason:refusal));
-            }
-
-            if (!run.LinesAvailable)
-            {
-                return Task.FromResult(new ApiResult(ApiResult.Missing));
-            }
-
-            var end = Math.Min(target.End ?? long.MaxValue, run.Lines.Count());
-            if (target.After < 0 || target.After > end) return Task.FromResult(new ApiResult(ApiResult.Invalid));
-            long before=target.Older?.Before??end;
-            if(before<0 || before>end) return Task.FromResult(new ApiResult(ApiResult.Invalid));
-            var start=target.Older==null ? target.After : Math.Max(0,before-global::SyncShark.Core.Contracts.SettingsParser.Load().StoragePageSize);
-            var slice=run.Lines.Skip((int)start).Take((int)(before-start));
-            if(target.Older!=null) slice=slice.Reverse();
-            var lines = slice
-                .Select(line => new LogLineInfo(line.At!.Value, line.Event,line.RecordEnd,run.IsLive && RunHistory.Read(line.Event)?.Outcome==RunHistory.Running,line.RecordStart)).ToArray();
-            return Task.FromResult(new ApiResult(ApiResult.Ok, new LinePage(lines.Where(l=>target.RunWindow && RunHistory.Read(l.Event) is {} marker ? marker.InWindow(l.At,target.Since,target.Until,run.IsLive && marker.Outcome==RunHistory.Running) : !(l.At<target.Since || l.At>=target.Until)).ToArray(), end, null,lines.Where(l=>l.At<target.Since).Max(l=>(DateTimeOffset?)l.At),target.Older!=null ? end : null,target.Older==null ? null : new(start==0 ? null : start))));
+            bool more = position < end && position > from;
+            page = older ? new(items, end, null, prior, end, new(position > 0 ? position : null))
+                : new(items, position, more ? position : null, prior, more ? end : null);
         }
+        if (previous != null && prior is { } day) await previous(day.LocalDateTime.Date);
+        return new(ApiResult.Ok, page);
     }
 
     // As the live host: both history reads name a configured pair, and an unknown pair is absent.

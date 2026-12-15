@@ -2,6 +2,7 @@ using Android.Graphics;
 using Google.Android.Material.Color;
 using SyncShark.Android.Screens;
 using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Tests;

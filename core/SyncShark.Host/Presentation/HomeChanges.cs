@@ -1,3 +1,4 @@
+using SyncShark.Cli.Shared.Api;
 using SyncShark.Cli.Shared;
 
 namespace SyncShark.Host.Presentation;

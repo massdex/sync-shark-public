@@ -95,6 +95,6 @@ public static class CliSyntax
 
     /// <summary>Identifies read commands that report an absent host instead of starting it.</summary>
     public static bool IsRead(string key) =>
-        key is CommandKeys.DrivesList or CommandKeys.FailedSaveNotices || key == CommandKeys.Status || key == CommandKeys.Notices || key == CommandKeys.IgnoredNotices || key == CommandKeys.PairsList ||
+        key is CommandKeys.Activity or CommandKeys.DrivesList or CommandKeys.FailedSaveNotices || key == CommandKeys.Status || key == CommandKeys.Notices || key == CommandKeys.IgnoredNotices || key == CommandKeys.PairsList ||
         key == CommandKeys.PairsExclusions || key == CommandKeys.IgnoresList || key == CommandKeys.OnlineOnlyList;
 }

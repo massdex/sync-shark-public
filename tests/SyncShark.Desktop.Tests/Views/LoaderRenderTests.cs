@@ -41,8 +41,8 @@ public sealed class LoaderRenderTests(WpfTestApp wpf)
                 resources[0] = new ResourceDictionary { Source = new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
                 try
                 {
-                    var reader = new TestHostProxy(host) { ListLogsHook = (_, ct) => release.Task.WaitAsync(ct) };
-                    var runs = new RunsViewModel(reader, new SynchronousDispatcher(), host);
+                    var reader = new TestHostProxy(host) { ActivityRequestHook = (_, ct) => release.Task.WaitAsync(ct), ListLogsHook = (_, ct) => release.Task.WaitAsync(ct) };
+                    var runs = new RunsViewModel(reader, new SynchronousDispatcher(), reader);
                     _ = runs.ApplyPairsAsync(host.Pairs, true, requestedPair: TestHost.DesignPairId);
                     Picture(new RunsView { DataContext = runs }, "Activity", 900, 520);
 

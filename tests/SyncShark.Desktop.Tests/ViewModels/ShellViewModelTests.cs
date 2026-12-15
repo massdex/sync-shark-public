@@ -31,18 +31,6 @@ public sealed class ShellViewModelTests
         Assert.Equal(global::SyncShark.Core.Contracts.PairActivityKind.Idle,home.Selected!.Activity?.Kind); Assert.NotNull(home.Card);
     }
 
-    private sealed class LogCounter(FakeHostClient host) : Massdex.SyncShark.Desktop.Host.IHostClient
-    {
-        public int Calls { get; private set; }
-        public List<string> Pairs { get; } = [];
-        public event EventHandler? HostChanged { add => host.HostChanged += value; remove => host.HostChanged -= value; }
-        public event EventHandler<LiveLinesEventArgs>? LiveLinesReceived { add => host.LiveLinesReceived += value; remove => host.LiveLinesReceived -= value; }
-        public async Task<StatusRead> GetStatusAsync(CancellationToken ct) { var status=await host.GetStatusAsync(ct); return status with {Pairs=status.Pairs.Select(p=>p with {Phase=Calls.ToString()}).ToArray()}; }
-        public Task<ApiResult> ListLogsAsync(RunList page,CancellationToken ct) { Calls++; Pairs.Add(page.Pair); return host.ListLogsAsync(page,ct); }
-        public Task<ApiResult> GetRecentRunsAsync(string id,CancellationToken ct) => throw new NotSupportedException();
-        public Task<HostStartResult> StartHostAsync(CancellationToken ct) => host.StartHostAsync(ct);
-    }
-
     [Fact]
     public async Task Home_moves_link_sets_the_operation_filter_until_an_independent_filter_change()
     {
@@ -63,37 +51,39 @@ public sealed class ShellViewModelTests
     private sealed class FailingHost(ReleasedCommandHost inner) : ForwardingHost(inner)
     {
         public bool Fail { get; set; }
+        public override Task<ApiResult> StreamAsync<T>(string method, T input, Func<System.Text.Json.JsonElement,Task> output, CancellationToken ct) =>
+            Host.StreamAsync(method, input, output, ct);
         public override Task<ApiResult> Call<T>(string method, T input, CancellationToken ct = default) => Fail ? throw new System.IO.IOException("pipe closed") : Host.Call(method, input, ct);
     }
 
     [Fact]
     public async Task Explorer_history_in_another_account_asks_once_and_reads_only_the_requested_pair()
     {
-        var host = TestHost.CreateHost(); var reader = new LogCounter(host);
+        var host = TestHost.CreateHost(); var reader = new TestHostProxy(host);
         var dialogs = new RecordingDialogService { DraftAnswer = DraftChoice.Save };
-        using var shell = new ShellViewModel(reader,new SynchronousDispatcher(),dialogs,new RecordingExternalActions(),host.Commands);
+        using var shell = new ShellViewModel(reader,new SynchronousDispatcher(),dialogs,new RecordingExternalActions(),reader);
         await shell.LoadAsync();
         var personal = host.Commands.Pairs.First(p => p.Definition.ConnectionId != TestHost.WorkAccountId).Definition.Id;
         var work = host.Commands.Pairs.First(p => p.Definition.ConnectionId == TestHost.WorkAccountId).Definition.Id;
         shell.SelectedAccountId = TestHost.WorkAccountId;
         shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.Runs); // Activity on all of Work's pairs
-        reader.Pairs.Clear();
+        reader.ActivityCalls.Clear();
         await shell.ShowItemHistory(personal, "notes.txt", false);
         Assert.Empty(shell.SelectedAccountId);
         Assert.Equal(personal, shell.Runs.SelectedPair!.PairId);
-        Assert.NotEmpty(reader.Pairs); Assert.All(reader.Pairs, id => Assert.Equal(personal, id)); // no unfiltered read first
+        Assert.Equal(personal, Assert.Single(reader.ActivityCalls).Pair); // no unfiltered read first
 
         shell.SelectedAccountId = TestHost.WorkAccountId;
         shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.PairsPage);
         shell.PairsPage.SelectPair(work);
         shell.PairsPage.Draft = "FileName:pending.txt";
-        var asked = dialogs.DraftQuestions; var hold = new TaskCompletionSource(); host.Commands.HoldReplies = hold.Task; reader.Pairs.Clear();
+        var asked = dialogs.DraftQuestions; var hold = new TaskCompletionSource(); host.Commands.HoldReplies = hold.Task; reader.ActivityCalls.Clear();
         var opening = shell.ShowItemHistory(personal, "notes.txt", false);
-        Assert.Equal(TestHost.WorkAccountId, shell.SelectedAccountId); Assert.Same(shell.PairsPage, shell.CurrentViewModel); Assert.Empty(reader.Pairs); // nothing moves while Save is held
+        Assert.Equal(TestHost.WorkAccountId, shell.SelectedAccountId); Assert.Same(shell.PairsPage, shell.CurrentViewModel); Assert.Empty(reader.ActivityCalls); // nothing moves while Save is held
         hold.SetResult(); host.Commands.HoldReplies = null; await opening;
         Assert.Equal(asked + 1, dialogs.DraftQuestions);
         Assert.Empty(shell.SelectedAccountId); Assert.Same(shell.Runs, shell.CurrentViewModel);
-        Assert.NotEmpty(reader.Pairs); Assert.All(reader.Pairs, id => Assert.Equal(personal, id));
+        Assert.Equal(personal, Assert.Single(reader.ActivityCalls).Pair);
     }
 
     [Fact]
@@ -113,25 +103,28 @@ public sealed class ShellViewModelTests
         Assert.Same(shell.PairsPage, shell.CurrentViewModel);
     }
 
+    /// <summary>An unchanged status refresh must not reopen Activity.</summary>
     [Fact]
-    public async Task Activity_lists_logs_on_navigation_and_explicit_refresh_not_an_unchanged_status()
+    public async Task Activity_opens_on_navigation_and_explicit_refresh_not_an_unchanged_status()
     {
-        var host = TestHost.CreateHost(); var reader = new LogCounter(host);
-        using var shell = new ShellViewModel(reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
+        var host = TestHost.CreateHost(); var reader = new TestHostProxy(host);
+        using var shell = new ShellViewModel(reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),reader);
         await shell.LoadAsync();
-        var homeReads = reader.Calls;
+        var homeReads = reader.ActivityCalls.Count;
         shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.Runs);
-        var activityReads = reader.Calls;
+        var activityReads = reader.ActivityCalls.Count;
         Assert.True(activityReads > homeReads);
-        await shell.RefreshAsync(); Assert.Equal(activityReads, reader.Calls);
-        await shell.RefreshAsync(true); Assert.True(reader.Calls > activityReads);
+        await shell.RefreshAsync(); Assert.Equal(activityReads, reader.ActivityCalls.Count);
+        await shell.RefreshAsync(true); Assert.True(reader.ActivityCalls.Count > activityReads);
     }
 
     /// <summary>Only a targeted Home link should restart an unchanged, settled Activity query.</summary>
     [Theory, InlineData(false), InlineData(true)]
     public async Task Activity_return_reuses_populated_and_exhausted_history(bool empty)
     {
-        using var shell = CreateAccountShell(out var reader, out _);
+        var host = TestHost.CreateHost();
+        var reader = new TestHostProxy(host);
+        using var shell = new ShellViewModel(reader, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), reader);
         var lists = 0;
         reader.ListLogsHook = (q,ct) => { lists++; return reader.Inner.ListLogsAsync(q,ct); };
         await shell.LoadAsync();
@@ -145,14 +138,17 @@ public sealed class ShellViewModelTests
         }
         Assert.False(shell.Runs.Reading);
         Assert.Equal(empty, shell.Runs.Runs.Count == 0);
-        Assert.True(lists > 0);
-        Assert.True(reader.HistoryReads > 0);
+        Assert.Equal(0, lists);
+        Assert.Equal(0, reader.HistoryReads);
+        var requests = reader.ActivityCalls.Count;
+        Assert.True(requests > 0);
         var rows = shell.Runs.Runs.ToArray();
         shell.SelectedNavigation = home;
         lists = 0;
         var pages = reader.HistoryReads;
         shell.SelectedNavigation = activity;
         Assert.Equal((0, 0), (lists, reader.HistoryReads - pages));
+        Assert.Equal(requests, reader.ActivityCalls.Count);
         Assert.Equal(rows, shell.Runs.Runs);
         Assert.False(shell.Runs.Reading);
     }
@@ -165,7 +161,7 @@ public sealed class ShellViewModelTests
         var reader = new TestHostProxy(host);
         var lists = new List<string>();
         reader.ListLogsHook = (q,ct) => { lists.Add(q.Pair); return host.ListLogsAsync(q,ct); };
-        using var shell = new ShellViewModel(reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
+        using var shell = new ShellViewModel(reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),reader);
         await shell.LoadAsync();
         var home = shell.SelectedNavigation!;
         var page = Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel>(home.ViewModel);
@@ -173,13 +169,15 @@ public sealed class ShellViewModelTests
         await page.RunsPage.ExecuteAsync();
         shell.Runs.Search = "no-matching-history-item";
         shell.SelectedNavigation = home;
+        reader.ActivityCalls.Clear();
         lists.Clear();
         await page.RunsPage.ExecuteAsync();
         Assert.Same(shell.Runs, shell.CurrentViewModel);
         Assert.Equal(page.SelectedPairId, shell.Runs.SelectedPair!.PairId);
         Assert.Empty(shell.Runs.Search);
         Assert.NotEmpty(shell.Runs.Runs);
-        Assert.Equal(all ? shell.Runs.PairOptions.Where(p => p != PairOption.All).Select(p => p.PairId) : [TestHost.DesignPairId], lists);
+        Assert.Empty(lists);
+        Assert.Equal(all ? null : TestHost.DesignPairId, Assert.Single(reader.ActivityCalls).Pair);
     }
 
     /// <summary>When the current log changes off screen, keep earlier rows and prime the new log once.</summary>
@@ -191,14 +189,19 @@ public sealed class ShellViewModelTests
         var status = await host.GetStatusAsync(default);
         var pair = TestHost.Pair(status,TestHost.DesignPairId) with { CurrentLog = "first" };
         reader.StatusHook = _ => Task.FromResult(status with { Pairs = [pair] });
-        reader.ListLogsHook = (_,_) => Task.FromResult(new ApiResult(ApiResult.Ok,new Page<RunInfo>([new("first",default,true)],null)));
         var reads = new List<string>();
-        reader.ReadPageHook = (q,_) => {
-            reads.Add(q.Log);
-            var row = new LogLineInfo(DateTimeOffset.Now,new(global::SyncShark.Cli.Shared.RunEventKind.Effect,"Upload",q.Log,"","Remote"));
-            return Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([row],1,null)));
+        reader.ActivityRequestHook = (q, _) => {
+            var log = q.Growth?.Log ?? "first";
+            reads.Add(log);
+            var ids = reads.AsEnumerable().Reverse().ToArray();
+            var rows = ids.Select(id => new HistoryRow(new(1, pair.Definition.Id, id, DateTimeOffset.Now,
+                new(global::SyncShark.Cli.Shared.RunEventKind.Effect, "Upload", id, "", "Remote")) { RecordStart = 0, RecordEnd = 1 }, null, pair.Definition.Name));
+            var next = q with { Action = ActivityRead.Older, Growth = null,
+                Anchor = ids.Select(id => new HistoryKey(pair.Definition.Id, id, 0, 1)).ToArray(),
+                Positions = ids.Select(id => new HistoryPosition(pair.Definition.Id, id, 1, 0, 1, Current: id == log)).ToArray() };
+            return Task.FromResult(new ApiResult(ApiResult.Ok, new ActivityPage(rows.ToArray(), next, false)));
         };
-        using var shell = new ShellViewModel(reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
+        using var shell = new ShellViewModel(reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),reader);
         await shell.LoadAsync();
         var home = shell.SelectedNavigation;
         var activity = shell.Navigation.Single(n => n.ViewModel == shell.Runs);
@@ -218,7 +221,7 @@ public sealed class ShellViewModelTests
     public async Task Tray_start_reads_no_Home_history_and_leaving_Home_cancels_a_pending_count()
     {
         var host=TestHost.CreateHost(); var reader=new TestHostProxy(host);
-        using var shell=new ShellViewModel(reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
+        using var shell=new ShellViewModel(reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),reader);
         await shell.LoadAsync(); var entry=shell.SelectedNavigation!;
         var home=Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel>(entry.ViewModel);
         var page=new TaskCompletionSource<ApiResult>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -227,9 +230,9 @@ public sealed class ShellViewModelTests
         home.PropertyChanged+=(_,e)=>{ if(e.PropertyName==nameof(home.Progress) && home.Progress.Length==0) finished.TrySetResult(); };
         reader.ReadPageHook=(_,ct)=>{started.Add(ct);return page.Task.WaitAsync(ct);};
         home.PreviewCapacity=1; Assert.Empty(started); Assert.Equal(0,reader.HistoryReads); shell.WindowShown(true);
-        var leaving=Assert.Single(started); var solo=new List<bool>(); reader.ListLogsHook=(q,ct)=>{solo.Add(leaving.IsCancellationRequested);return host.ListLogsAsync(q,ct);};
+        var leaving=Assert.Single(started); var solo=new List<bool>(); reader.ActivityRequestHook=(q,ct)=>{solo.Add(leaving.IsCancellationRequested);return host.Call(HostMethods.For<ActivityRequest>(),q,ct);};
         shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel==shell.Runs);
-        Assert.NotEmpty(solo); Assert.All(solo,Assert.True); reader.ListLogsHook=null;
+        Assert.NotEmpty(solo); Assert.All(solo,Assert.True); reader.ActivityRequestHook=null;
         await shell.RefreshAsync(); shell.SelectedNavigation=entry;
         Assert.False(started[^1].IsCancellationRequested);
         page.SetResult(new(ApiResult.Ok,new LinePage([new(DateTimeOffset.Now,new(global::SyncShark.Cli.Shared.RunEventKind.Effect,"Upload","entry","","Remote"))],1,null)));

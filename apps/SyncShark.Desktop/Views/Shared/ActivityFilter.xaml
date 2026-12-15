@@ -1,6 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:s="clr-namespace:System;assembly=mscorlib" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text" xmlns:p="clr-namespace:SyncShark.Host.Presentation">
+                    xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:t="clr-namespace:Massdex.SyncShark.Desktop.Text" xmlns:p="clr-namespace:SyncShark.Cli.Shared.Api">
   <!-- The Show and Period choices of every activity filter; unshared, because each list's items belong to one ComboBox. -->
   <x:Array x:Key="ShowChoices" x:Shared="False" Type="ComboBoxItem">
     <ComboBoxItem Tag="{x:Static p:ActivityFilter.FileChanges}" Content="{t:Text Key=ActivityFileChanges}"/>
@@ -46,7 +46,7 @@
       <StackPanel Grid.Column="1"><TextBlock FontWeight="SemiBold" Margin="0,0,0,4" Text="{t:Text Key=FilterFileType}"/><ItemsControl ItemsSource="{Binding Choices.FileTypes}" ItemTemplate="{StaticResource FilterChoice}"/></StackPanel>
     </Grid></StackPanel>
   </DataTemplate>
-  <DataTemplate x:Key="HistoryFilter"><StackPanel><TextBlock Text="{Binding ScopeText}" TextWrapping="Wrap"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding ScopeText}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock><ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ActivityFilter}"/><StackPanel Orientation="Horizontal"><TextBlock VerticalAlignment="Center" Text="{Binding PeriodText}"/><Button Style="{StaticResource IconButton}" ToolTip="{t:Text Key=ActivityOlder}" Command="{Binding Older}" ><g:CommandGlyph IconName="history"/></Button><Button Style="{StaticResource LinkButton}" Content="{Binding PreviousDay,StringFormat=d}" Command="{Binding Previous}" Visibility="{Binding HasOlder,Converter={StaticResource BooleanToVisibilityConverter}}"/><Button Style="{StaticResource IconButton}" ToolTip="{t:Text Key=ActivityLatest}" Command="{Binding Reset}" ><g:CommandGlyph IconName="sync"/></Button></StackPanel></StackPanel></DataTemplate>
+  <DataTemplate x:Key="HistoryFilter"><StackPanel><TextBlock Text="{Binding ScopeText}" TextWrapping="Wrap"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding ScopeText}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock><ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ActivityFilter}"/><StackPanel Orientation="Horizontal"><TextBlock VerticalAlignment="Center" Text="{Binding PeriodText}"/><Button Style="{StaticResource LinkButton}" Content="{Binding PreviousDay,StringFormat=d}" Command="{Binding Previous}" Visibility="{Binding HasOlder,Converter={StaticResource BooleanToVisibilityConverter}}"/><Button Style="{StaticResource IconButton}" ToolTip="{t:Text Key=ActivityLatest}" Command="{Binding Reset}" ><g:CommandGlyph IconName="sync"/></Button></StackPanel></StackPanel></DataTemplate>
   <DataTemplate x:Key="NoticeFilter">
     <StackPanel>
     <WrapPanel>

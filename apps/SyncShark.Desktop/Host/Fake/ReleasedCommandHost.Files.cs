@@ -9,6 +9,11 @@ public sealed partial class ReleasedCommandHost
         _ when path==FakeStrings.Get("SampleDocumentsFolder")=>[new(FakeStrings.Get("SampleNotesFile"),false)],
         _ when path==FakeStrings.Get("SamplePhotosFolder")=>[new(FakeStrings.Get("SampleImageFile"),false)], _=>[]};
     public async Task<ApiResult> StreamAsync<T>(string method,T input,Func<JsonElement,Task> output,CancellationToken ct){
+        if (input is ActivityRequest request && method == HostMethods.For<ActivityRequest>())
+        {
+            Task Progress(object? value) => output(JsonSerializer.SerializeToElement(value, ApiWire.Json));
+            return await Call(method, (request, (Func<object?,Task>)Progress), ct);
+        }
         ct.ThrowIfCancellationRequested();if(state.NotServing() is {} refused)return refused;
         if(input is FolderChanges){await Task.Delay(Timeout.Infinite,ct);}
         if(input is FolderChildren {Account:null}) return await Call(method,input,ct);

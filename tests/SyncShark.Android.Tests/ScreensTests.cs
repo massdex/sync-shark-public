@@ -8,6 +8,7 @@ using SyncShark.Android.Storage;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Store;
+using SyncShark.Host;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Tests;
@@ -40,6 +41,7 @@ internal static class ScreensTests
         Check.Require(ScreenHost.Value<AccountInfo[]>(await host.Call(ScreenHost.Method(nameof(AccountList)), new AccountList())).Length == 0, nameof(AccountList));
         var runs = ScreenHost.Value<Page<RunInfo>>(await host.Call(ScreenHost.Method(nameof(RunList)), new RunList(id)));
         Check.Require(runs.Items.Count == 0, nameof(RunList));
+        await HistoryFeedTests.Windows(host, id, SeedActivity(host, id));
         await RecordNotice(host, id, leaf);
         var info = ScreenHost.Value<PairInfo>(await host.Call("pair.get", new PairId(id)));
         var method = ScreenHost.Method(nameof(ItemList));
@@ -67,6 +69,20 @@ internal static class ScreensTests
 
     }
 #endif
+    // One more hit than fits: the final move must release only one key, not a viewport's worth.
+    internal static string[] SeedActivity(TestHost host, string pair, string? newest = null, string? logId = null)
+    {
+        var settings = SettingsParser.Load();
+        var files = new LogFiles();
+        var path = files.Resolve(host.Disk.State, pair, logId ?? ResourceNames.NewId())!;
+        using var log = new RunLog(files, path, settings.LogBufferCharacters);
+        var names = Enumerable.Range(0, settings.StoragePageSize + 1).Select(i => $"sample-{i}.txt").ToArray();
+        if (newest != null) names[0] = newest;
+        foreach (var name in names.Reverse())
+            log.Line(LogLine.Of(nameof(RunEventKind.Effect), nameof(Op.Upload), name, "", nameof(Side.Remote)));
+        return names;
+    }
+
     internal static async Task SeedNotice(TestHost host)
     {
         const string id = "pair";
@@ -144,15 +160,39 @@ internal static class ScreensTests
         await fixture.Call(ScreenHost.Method(CommandKeys.Pause),new SetPaused(false,first));
         await fixture.Settle();
         await UiWait.Rendered(runner,main,()=>main.Pairs.Count(p=>p.CurrentLog!=null)==2);
+        var logId = ResourceNames.NewId();
+        var names = SeedActivity(fixture, first, logId: logId);
         runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_activity);
         ActivityRows? Rows()=>UiWait.Tree(main.Page).OfType<ListView>().Select(list=>list.Adapter)
             .OfType<HeaderViewListAdapter>().Select(adapter=>adapter.WrappedAdapter).OfType<ActivityRows>().FirstOrDefault();
         ActivityRows? initial=null;
-        await UiWait.Rendered(runner,main,()=> (initial=Rows()) is { Count: >0 });
+        await UiWait.Rendered(runner,main,()=> (initial=Rows()) is { Count: >0 } && initial[0].Line.Log == logId);
+        ListView List() => UiWait.Tree(main.Page).OfType<ListView>().Single(v => v.Adapter is HeaderViewListAdapter { WrappedAdapter: ActivityRows });
+        bool Unreadable() => UiWait.Tree(main.Page).OfType<TextView>().Any(v => v.IsShown && v.Text == ClientText.Get(ClientKey.ActivityUnreadable));
+        runner.SetInTouchMode(false);
+        runner.RunOnMainSync(() => {
+            var list = List();
+            Check.Require(list.RequestFocus(), nameof(View.RequestFocus));
+            list.SetSelectionFromTop(names.Length - 2, 0);
+        });
+        await UiWait.Rendered(runner, main, () => List().FirstVisiblePosition > 0 && !List().CanScrollVertically(1));
+        // Temporarily shorten only the synthetic, closed seed log to fail an overlapping Older read.
+        var path = new LogFiles().Resolve(fixture.Disk.State, first, logId)!;
+        var seed = File.ReadAllBytes(path);
+        try {
+            File.WriteAllBytes(path, Array.Empty<byte>());
+            runner.RunOnMainSync(() => {
+                using var key = new KeyEvent(KeyEventActions.Down, Keycode.DpadDown);
+                Check.Require(List().DispatchKeyEvent(key), "Older edge not handled");
+            });
+            await UiWait.Rendered(runner, main, Unreadable, "failed movement offers retry");
+            runner.RunOnMainSync(() => Check.Require(initial![0].Line.Event.Path == names[0], "failed movement shifted the list"));
+        } finally { File.WriteAllBytes(path, seed); runner.SetInTouchMode(true); }
         // Append only after the initial snapshot was painted. A reopened view must not satisfy the test.
         fixture.Accounts[second].User.Create(fixture.Definition(second).RemoteRoot+"/"+leaf,[1]);
         await UiWait.Rendered(runner,main,()=>ReferenceEquals(initial,Rows()) &&
             Enumerable.Range(0,initial!.Count).Any(i=>initial[i].Line.Pair==second && initial[i].Line.Event.Path==leaf));
+        runner.RunOnMainSync(() => Check.Require(!Unreadable(), "A stale movement retry survived a newer live page"));
         // Renaming a followed pair while Activity is open relabels its rows and the follow banner in the same view.
         const string renamed="renamed pair";
         await fixture.Call("pair.update",new PairUpdate(second,Name:renamed));

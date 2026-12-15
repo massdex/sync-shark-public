@@ -51,6 +51,8 @@ public static class CommandKeys
     public const string NoticesKeepDropboxAll = nameof(NoticesKeepDropboxAll);
     /// <summary>Check for a release locally or start its verified setup after confirmation.</summary>
     public const string Update = nameof(Update);
+    /// <summary>Read a selected window from the running host.</summary>
+    public const string Activity = nameof(Activity);
     public const string Logs = nameof(Logs);
     public const string AccountsConnect = nameof(AccountsConnect);
     public const string AccountsDisconnect = nameof(AccountsDisconnect);

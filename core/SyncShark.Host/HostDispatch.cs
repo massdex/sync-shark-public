@@ -62,7 +62,9 @@ internal sealed class HostDispatch(Host host)
     }
     internal async Task<ApiResult> Call(byte[] frame,CancellationToken ct,Func<object?,Task>? progress = null) {
         try {
-            using var doc = JsonDocument.Parse(frame.AsMemory(1)); var call = ApiWire.Input<ApiCall>(doc.RootElement);
+            if (frame.Length - sizeof(byte) > PipeFrame.MaximumPayload) return new(ApiResult.Invalid);
+            using var doc = JsonDocument.Parse(frame.AsMemory(1),new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var call = ApiWire.Input<ApiCall>(doc.RootElement);
             if (call.Version != ApiWire.Version || !routes.TryGetValue(call.Method,out var route)) return new(ApiResult.Unsupported);
             if (call.Instance != instance && (route.Key != HostGet || call.Instance != null)) return new(ApiResult.Stale);
             if (route.Key is not (HostGet or CommandKeys.HostStop or CommandKeys.HostWatch) && host.StartupState != HostInfo.Ready) return new(ApiResult.NotReady,Reason:host.Refusal);

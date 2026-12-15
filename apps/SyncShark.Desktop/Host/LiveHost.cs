@@ -21,6 +21,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
     private CancellationTokenSource? watch;
     internal sealed class Display {
         internal string? Log; internal long Position,Ordinal; internal Action<LiveLinesEventArgs>? Deliver;
+        internal Func<Wake,CancellationToken,Task>? Wake;
         internal void Select(string? log,long position,long ordinal) { Log=log; Position=position; Ordinal=ordinal; }
     }
     internal readonly Display Activity=new(), History=new();
@@ -29,11 +30,18 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         if(home.Count==0 && readers.Count==0) return;
         StopWatch(); home=readers; RestartWatch();
     }
-    private Display? Active => Activity.Deliver!=null && Activity.Log!=null ? Activity : History.Deliver!=null ? History : null;
-    internal bool FollowingHistory => History.Deliver != null && Active?.Log == History.Log;
+    private Display? Active => Activity.Deliver!=null && Activity.Log!=null ? Activity : History.Wake!=null ? History : null;
+    internal bool FollowingHistory => History.Wake != null && Active?.Log == History.Log;
     internal event Action? FollowChanged;
     private void StopWatch() { watch?.Cancel(); watch=null; }
-    internal void Follow(Display display,Action<LiveLinesEventArgs>? deliver) { if(display.Deliver==null && deliver==null) return; StopWatch(); display.Deliver=deliver; RestartWatch(); FollowChanged?.Invoke(); }
+    internal void Follow(Display display, Action<LiveLinesEventArgs>? deliver, Func<Wake,CancellationToken,Task>? wake = null) {
+        if (display.Deliver == deliver && display.Wake == wake) return;
+        StopWatch();
+        display.Deliver = deliver;
+        display.Wake = wake;
+        RestartWatch();
+        FollowChanged?.Invoke();
+    }
     private void RestartWatch() { if(info?.State!=HostInfo.Ready || !ReferenceEquals(info,fullInfo) || watch!=null || lifetime.IsCancellationRequested) return; _=WatchState(this,this,info.Generation,CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)); }
 
     private readonly EngineSettings settings = SettingsParser.Load();
@@ -151,11 +159,11 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
             }
             var rows = ReadPairs(info?.State == HostInfo.Ready ? await Pages<PairInfo,PageFrom>(HostMethods.PairList,a=>new(a),ct) : null);
             reconnectAttempt = null;
-            RestartWatch();
             foreach(var p in rows) {
                 if (p.CurrentLog is {} log) runTargets[log]=new(p.Definition.Id,log);
                 foreach(var span in new[]{p.RunningFull,p.LastEndedFull}.OfType<RepairSpan>()) runTargets[SpanKey(span)]=new(p.Definition.Id,span.Log,span.Start,End:span.End);
             }
+            RestartWatch();
             return new(answer,host,rows);
         } catch when (!ct.IsCancellationRequested && !lifetime.IsCancellationRequested) {
             Reconnect();
@@ -193,11 +201,12 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         try {
             var display=Active; var key=display?.Log; var target=key!=null && runTargets.TryGetValue(key,out var t)?t:null;
             notify=await WatchDisplays(host,source,generation,target,ct,fullInfo?.SupportsActivityWatch == true);
+            if (key != Active?.Log) notify ??= RestartWatch;
         } finally { if(ReferenceEquals(owner,watch)) watch=null; if(ct.IsCancellationRequested) notify=null; owner.Cancel(); owner.Dispose(); notify?.Invoke(); }
     }
     internal Task<Action?> WatchDisplays(IStructuredHost host,IHostClient source,long generation,RunLines? target,CancellationToken ct,bool supportsActivityWatch=false) {
         var key=Active?.Log;
-        var readers=new[]{Activity,History}.Where(d=>d.Deliver!=null && d.Log==key).ToList();
+        var readers=new[]{Activity,History}.Where(d=>(d.Deliver!=null || d.Wake!=null) && d.Log==key).ToList();
         foreach(var (log,display) in home)
             if(log==target) readers.Add(display); else _=WatchLog(host,source,generation,log,[display],ct,followActivity:supportsActivityWatch ? false : null);
         async Task<Action?> OnWake(Wake wake) {
@@ -236,32 +245,49 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
             return recover;
         }
         try {
-            long? published=target==null?null:readers.Min(d=>d.Position);
+            long? published = target == null ? null : readers.Min(d => (long?)d.Position);
             while(!ct.IsCancellationRequested) {
                 var r=await host.Call(HostMethods.HostWatch,new Watch(generation,target?.Pair,target?.Log,published) {FollowActivity=followActivity},ct);
                 if(ct.IsCancellationRequested) return null;
                 if(!r.IsOk()) { if(recover==null || r.Status != ApiResult.Unsupported) return Recover(r.ShownReason()??r.Status); return null; }
                 var w=ApiExchange.Optional<Wake>(r) ?? throw new InvalidDataException(ApiResult.Malformed);
-                if(target!=null && w.Position!=published && w.Available) {
+                var history = readers.FirstOrDefault(d => d.Wake != null);
+                if (target != null && history?.Wake is { } receive && w.Available &&
+                    (w.Closed || w.Fault != null || w.Position != history.Position)) {
+                    await receive(w, ct);
+                    if (ct.IsCancellationRequested) return null;
+                }
+                if(target!=null && w.Position!=published && w.Available && w.Position != null) {
                     try {
-                        foreach(var group in readers.GroupBy(d=>d.Position).Where(g=>g.Key!=w.Position)) {
+                        foreach(var group in readers.Where(d => d.Deliver != null).GroupBy(d=>d.Position).Where(g=>g.Key!=w.Position)) {
                             bool Deliver(LinePage page) => DeliverLines(target,group,page,key,ct);
                             var response=await source.ReadLines(target with {After=group.Key,End=w.Position},ct,page=>Task.FromResult(Deliver(page)));
                             if(ct.IsCancellationRequested) return null;
                             if(response.IsOk()) Deliver((LinePage)response.Value!);
-                            else { if(response.Status==ApiResult.Malformed && ApiExchange.Optional<LinePage>(response) is {} partial) Deliver(partial); foreach(var reader in readers) reader.Deliver?.Invoke(new(key!,[],response.ShownReason()??response.Status)); target=null; break; }
+                            else {
+                                if (response.Status == ApiResult.Malformed && ApiExchange.Optional<LinePage>(response) is { } partial) Deliver(partial);
+                                foreach (var reader in group) reader.Deliver?.Invoke(new(key!, [], response.ShownReason() ?? response.Status));
+                                readers = readers.Except(group).ToArray();
+                            }
                         }
                     } catch(Exception e) when(e is IOException or InvalidDataException or JsonException or TimeoutException) {
                         if(ct.IsCancellationRequested)return null;
-                        target=null; foreach(var reader in readers) reader.Deliver?.Invoke(new(key!,[],e.Message));
+                        foreach(var reader in readers) reader.Deliver?.Invoke(new(key!,[],e.Message));
+                        readers = readers.Where(d => d.Wake != null).ToArray();
                     }
                 }
+                readers = readers.Where(d => d.Log == key && (d.Deliver != null || d.Wake != null)).ToArray();
+                if (readers.Length == 0) target = null;
                 if(w.Closed && target!=null){foreach(var reader in readers)reader.Deliver?.Invoke(new(key!,[],closed:true,position:w.Position));target=null;}
                 if(target==null && onWake==null) return null;
                 if(target!=null && !w.Available && published!=null) foreach(var reader in readers) reader.Deliver?.Invoke(new(key!,[],w.Fault??ApiResult.Unavailable));
                 published=target!=null && w.Available?readers.Min(d=>d.Position):null;
                 if(w.Generation!=generation && onWake!=null && await onWake(w) is {} notify) return notify;
-                if(w.Fault!=null) { target=null; if(onWake==null) return null; }
+                if (history != null && history.Log != key && !readers.Any(d => d.Deliver != null)) return null;
+                if (w.Fault != null && (w.Available || history == null)) {
+                    target = null;
+                    if (onWake == null) return null;
+                }
                 generation=w.Generation;
             }
         } catch(Exception e) when(e is IOException or OperationCanceledException or TimeoutException or InvalidDataException or JsonException) { if(!ct.IsCancellationRequested) return Recover(e.Message); }

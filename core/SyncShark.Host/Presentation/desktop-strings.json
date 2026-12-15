@@ -241,7 +241,6 @@
   "TrayPauseAll": "Pause all pairs",
   "TrayResumeAll": "Resume all pairs, including individually paused pairs",
   "ActivityAllPairs": "All pairs",
-  "ActivityOlder": "Older",
   "ActivityLatest": "Latest",
   "ActivityFollowing": "Following the current log for {0}. Other logs show recorded history.",
   "ActivitySnapshot": "Recorded history (not following live)",

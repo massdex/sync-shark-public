@@ -42,7 +42,11 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     private RunLineRowViewModel? detail, marker;
     private DateTime? lastDay;
     private DateTime readEnd;
-    private bool more;
+    private readonly IStructuredHost commands;
+    private ActivityPage? page;
+    private List<HistoryKey> above = [];
+    private ActivityRequest? retryRequest;
+    internal Func<string> Account { get; init; } = () => string.Empty;
     private DateTime? previousDay;
     private CancellationTokenSource? pending;
     public bool Reading => pending != null;
@@ -52,22 +56,22 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     public RunsViewModel(IHostClient host,IUiDispatcher dispatcher,IStructuredHost commands,bool fixture=false)
     {
         PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ErrorMessage)) OnPropertyChanged(nameof(HeaderStatus)); };
-        this.host=host; gate=new(dispatcher); this.fixture=fixture;
+        this.host=host; gate=new(dispatcher); this.fixture=fixture; this.commands=commands;
         if(host is LiveHost live) live.FollowChanged+=NotifyFollowing;
         SyncNowCommand=Command(async()=>{if(SelectedPair is {} p && p!=PairOption.All){ActionMessage=await SyncAll.SyncAllCoordinator.Repair(commands,p.PairId,p.Name); OnPropertyChanged(nameof(ActionMessage));}},()=>CanAct && SelectedPair!=null && SelectedPair!=PairOption.All);
         Choices = new(Changed);
         ClearFilters=Command(()=>{Choices.Clear(); search=""; show=ActivityFilter.DefaultShow; period=ActivityFilter.DefaultPeriod; selectedPair=PairOptions.FirstOrDefault(); pathScope=null;marker=null;
             foreach(var name in new[]{nameof(Search),nameof(Show),nameof(Period),nameof(SelectedPair)}) OnPropertyChanged(name);
             SyncNowCommand.RaiseCanExecuteChanged(); Changed();});
-        Retry=Command(()=>reader is {Fault:not null,ListingFailed:false} ? Continue(false,true) : Load(),()=>CanAct);
-        Older=Command(()=>{if(more)return Continue(true);lastDay=previousDay;return Load();},()=>CanAct && (more || marker==null && HasOlder));
+        Retry = Command(() => retryRequest is { } request ? ReadPage(request) :
+            page?.Next.Positions!.Any(p => p.Fault != null) == true ? ReadPage(page.Next with { Action = ActivityRead.Retry }) : Load(),
+            () => CanAct && !Reading);
         Previous=Command(()=>{lastDay=previousDay;return Load();},()=>CanAct && marker==null && HasOlder);
         Reset=Command(()=>{OperationCategory=null;marker=null;lastDay=null;return Load();},()=>CanAct);
     }
     public AsyncRelayCommand SyncNowCommand {get;}
     public AsyncRelayCommand ClearFilters {get;}
     public AsyncRelayCommand Retry {get;}
-    public AsyncRelayCommand Older {get;}
     /// <summary>Steps back to the previous day of activity when older history is available.</summary>
     public AsyncRelayCommand Previous {get;}
     /// <summary>The day the reader can step back to before the current view.</summary>
@@ -86,14 +90,36 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     public string HeaderStatus => ReadError ?? FollowText;
     public string FollowText => Snapshot ? DesktopText.Get("ActivitySnapshot") : DesktopText.Format("ActivityFollowing",followingPair);
     private void NotifyFollowing(){OnPropertyChanged(nameof(Snapshot));OnPropertyChanged(nameof(FollowText));OnPropertyChanged(nameof(HeaderStatus));}
-    internal void SetVisible(bool value){if(visible!=value){visible=value;Follow(value);}}
-    private void Follow(bool enable){
-        var handler=appendHandler;
-        if(host is LiveHost live)live.Follow(live.History,enable && handler!=null ? e=>handler(live,e) : null);
-        else if(enable)host.LiveLinesReceived+=handler;else host.LiveLinesReceived-=handler;
+    internal void SetVisible(bool value)
+    {
+        if (visible == value) return;
+        visible = value;
+        if (!visible) {
+            if (Reading && page == null) retryRequest = null;
+            StopHistory();
+        }
+        else if (page == null && CanAct && !Reading && retryRequest == null) _ = Load();
+        else if (!Reading) _ = Arm();
+    }
+
+    private void Follow(Func<Wake,CancellationToken,Task>? wake = null, bool delivering = false)
+    {
+        if (host is LiveHost live) {
+            // An awaited delivery still owns this watch; let its loop publish the new cursor.
+            if (delivering) live.History.Wake = wake;
+            else live.Follow(live.History, null, wake);
+        } else if (wake != null) host.LiveLinesReceived += appendHandler;
+        else host.LiveLinesReceived -= appendHandler;
+        if (wake == null) appendHandler = null;
         NotifyFollowing();
     }
-    private void StopHistory(){gate.Advance();pending?.Cancel();pending=null;Follow(false);appendHandler=null;NotifyFollowing();}
+
+    private void StopHistory()
+    {
+        gate.Advance();
+        pending = null;
+        Follow();
+    }
     public string? ActionMessage {get;private set;}
     public string? RunsEmptyState {get;private set;}
     public string PeriodText => marker!=null ? marker.PairName+": "+marker.Line.Log : Bounds.Since.ToShortDateString()+" – "+(lastDay??DateTime.Today).ToShortDateString();
@@ -112,101 +138,233 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     {
         if (!usable) OperationCategory=null;
         var options=usable ? pairs.Select(p=>new PairOption(p.Definition.Id,p.Definition.Name,fixture)).Prepend(PairOption.All).ToArray() : [];
-        var rotations=pairs.Where(p=>facts.Any(f=>f.Definition.Id==p.Definition.Id && f.CurrentLog!=p.CurrentLog)).ToArray();
-        bool changed=CanAct!=usable || usable && readEnd!=Bounds.Until || !facts.Select(p=>p.Definition.Id).SequenceEqual(pairs.Select(p=>p.Definition.Id));
+        var account = Account();
+        var current = page?.Next ?? retryRequest;
+        bool changed = CanAct != usable || usable && readEnd != Bounds.Until ||
+            current != null && (current.Account ?? string.Empty) != account ||
+            !facts.Select(p => p.Definition.Id).SequenceEqual(pairs.Select(p => p.Definition.Id));
+        bool relabel = !PairOptions.SequenceEqual(options);
+        bool rotated = !changed && facts.Zip(pairs).Any(x => x.First.CurrentLog != x.Second.CurrentLog);
         facts=pairs;CanAct=usable;OnPropertyChanged(nameof(CanAct));OnPropertyChanged(nameof(Unavailable));
-        if(!PairOptions.SequenceEqual(options)){PairOptions=options;OnPropertyChanged(nameof(PairOptions));}
+        if(relabel){PairOptions=options;OnPropertyChanged(nameof(PairOptions));}
         var pair=options.FirstOrDefault(p=>p.PairId==(requestedPair??selectedPair?.PairId))??options.FirstOrDefault();
         if(pair!=selectedPair){
             // Only another pair resets the scope; the same pair under a new name keeps the shown run's events.
             if(pair?.PairId!=selectedPair?.PairId){pathScope=null;marker=null;lastDay=null;}
-            selectedPair=pair;changed=true;
+            changed |= pair?.PairId != selectedPair?.PairId;
+            selectedPair=pair;
             foreach(var name in new[]{nameof(ScopeText),nameof(SelectedPair),nameof(FilterActive)}) OnPropertyChanged(name);
         }
         if(scope is {} target)SetPathScope(target.Path,target.Folder);
         SyncNowCommand.RaiseCanExecuteChanged();Retry.RaiseCanExecuteChanged();Reset.RaiseCanExecuteChanged();
-        if(usable && reader!=null && marker!=null && scope==null && requestedPair==null && pairs.Any(p=>p.Definition.Id==marker.Line.Pair))return Task.CompletedTask;
-        if(!changed && reader!=null && rotations.Length!=0 && scope==null){
-            foreach(var p in rotations.Where(p=>SelectedPair==PairOption.All || SelectedPair?.PairId==p.Definition.Id)){
-                foreach(var pos in reader.Positions.Where(x=>x.Pair==p.Definition.Id).ToArray())reader.Select(pos.Pair,pos.Log,p.Definition.Name,pos.Log==p.CurrentLog);
-                if(p.CurrentLog is {} id) reader.Select(p.Definition.Id,id,p.Definition.Name,true);
-            }
-            return pending==null?Continue(false):Task.CompletedTask;
+        if (changed || scope != null || refresh && !Reading && marker == null)
+            return Load(keepRows && !changed);
+        if (page != null && !Reading) {
+            if (relabel) Render(page);
+            if (visible && (rotated || relabel)) return Arm();
         }
-        return changed || refresh && pending==null || scope!=null ? Load(keepRows && !changed) : Task.CompletedTask;
+        return Task.CompletedTask;
     }
     internal static readonly int DisplayLimit = global::SyncShark.Core.Contracts.SettingsParser.Load().StoragePageSize;
-    private ActivityReader? reader;
-    private bool browsingOlder;
-    private async Task Load(bool keepRows=false)
+
+    private Task Load(bool keepRows = false)
     {
-        StopHistory();browsingOlder=false; ClearError();
-        using var scope=new CancellationTokenSource();pending=scope;var generation=gate.Generation;
-        var (start,end)=Bounds;readEnd=end;var span=marker;
-        var selected=facts.Where(p=>span!=null?p.Definition.Id==span.Line.Pair:selectedPair==PairOption.All || p.Definition.Id==selectedPair?.PairId);
-        var next=reader=new(new(start,end,show,search,Choices.SelectedOperations,Choices.SelectedTypes,pathScope,OperationCategory,span?.Run,
-            span?.Run?.Outcome is global::SyncShark.Cli.Shared.RunHistory.Running or global::SyncShark.Cli.Shared.RunHistory.Unexpected ? null : span?.Line.RecordEnd),
-            DisplayLimit,DesktopText.Device,DesktopText.Bin,(q,ct)=>host.ReadLines(q,ct,_=>Task.FromResult(false)));
-        if(!keepRows)rendered.Clear();more=HasOlder=false;RunsEmptyState=CanAct?ClientText.Get(ClientKey.ActivityReading):null;Publish();
+        StopHistory();
+        ClearError();
+        if (host is LiveHost live) live.History.Select(null, 0, 0);
+        above = [];
+        page = null;
+        retryRequest = null;
+        previousDay = null;
+        HasOlder = false;
+        if (!keepRows) rendered.Clear();
+        var (start, end) = Bounds;
+        readEnd = end;
+        if (!CanAct) {
+            Detail = null;
+            RunsEmptyState = null;
+            Publish();
+            return Task.CompletedTask;
+        }
+        var query = new ActivityQuery(start, end, show, search, [..Choices.SelectedOperations], [..Choices.SelectedTypes],
+            pathScope, OperationCategory, marker?.Run,
+            marker?.Run?.Outcome is global::SyncShark.Cli.Shared.RunHistory.Running or global::SyncShark.Cli.Shared.RunHistory.Unexpected
+                ? null : marker?.Line.RecordEnd);
+        var account = Account();
+        return ReadPage(new(ActivityRead.Open, query, account.Length == 0 ? null : account,
+            selectedPair == PairOption.All ? null : selectedPair?.PairId, marker?.Line.Log));
+    }
+
+    internal Task<bool> Scroll(ActivityRead direction, int demand)
+    {
+        if (!visible || Reading || page == null || demand <= 0 ||
+            (direction == ActivityRead.Older ? !page.OlderAvailable || page.Rows.Length == 0 : above.Count == 0))
+            return Task.FromResult(false);
+        return ReadPage(ActivityReader.ScrollRequest(page.Next, direction, demand, above));
+    }
+
+    // Progress, cancellation and acceptance share a generation so an old read cannot update the new selection.
+    private async Task<bool> ReadPage(ActivityRequest request, CancellationToken watch = default, bool closed = false)
+    {
+        if (Reading) return false;
+        var generation = gate.Generation;
+        using var scope = CancellationTokenSource.CreateLinkedTokenSource(watch, gate.Token);
+        pending = scope;
+        if (!watch.CanBeCanceled) Follow();
+        if (request.Action == ActivityRead.Open) {
+            retryRequest = request;
+            RunsEmptyState = ClientText.Get(ClientKey.ActivityReading);
+        }
+        Publish();
+        Task Earlier(System.Text.Json.JsonElement day) => gate.FinishReadAsync(generation, () => {
+            if (scope.IsCancellationRequested || pending != scope) return;
+            previousDay = day.GetDateTime();
+            HasOlder = true;
+            Publish();
+        });
+        ApiResult? result = null;
+        ActivityPage? received = null;
         try {
-            await next.Discover(selected,span?.Line.Log,host.ListLogsAsync,null,scope.Token);
-            await next.Page(false,scope.Token,()=>gate.Apply(generation,next,Render));
-        }catch(OperationCanceledException) when(scope.IsCancellationRequested){return;}catch(Exception ex){if(gate.IsCurrent(generation))ErrorMessage=ex.Message;}
-        finally{if(pending==scope)pending=null;}
-        await gate.FinishReadAsync(generation,()=>{Render(next);Arm(next,generation);});
+            result = await commands.StreamAsync(HostMethods.For<ActivityRequest>(), request, Earlier, scope.Token);
+            if (result.IsOk() || result.Status == ApiResult.Faults.Partial)
+                received = ApiExchange.Optional<ActivityPage>(result);
+        } catch (OperationCanceledException) when (scope.IsCancellationRequested) {
+            // Cancellation never accepts even a partially received window.
+        } catch (Exception error) when (error is IOException or InvalidDataException or TimeoutException or System.Text.Json.JsonException) {
+            result = new(ApiResult.Faults.Unavailable, Reason: error.Message);
+        }
+        bool accepted = false;
+        Task follow = Task.CompletedTask;
+        await gate.FinishReadAsync(generation, () => {
+            if (pending != scope) return;
+            pending = null;
+            if (scope.IsCancellationRequested) { Publish(); return; }
+            if (result?.Status == ApiResult.Faults.Missing && request.Action != ActivityRead.Open) {
+                above = [];
+                page = null;
+                rendered.Clear();
+                follow = ReadPage(new(ActivityRead.Open, request.Query, request.Account, request.Pair, request.DetailLog), watch);
+                return;
+            }
+            accepted = AcceptPage(request, received, result, closed);
+            follow = Arm(watch);
+        });
+        await follow;
+        return accepted && gate.IsCurrent(generation);
     }
-    private async Task Continue(bool older,bool retry=false){
-        if(reader is not {} active || pending!=null)return;
-        using var scope=new CancellationTokenSource();pending=scope;var generation=gate.Generation;
-        if(older){browsingOlder=true;Follow(false);appendHandler=null;}if(retry)active.Retry();Publish();
-        try{await active.Page(older,scope.Token,()=>gate.Apply(generation,active,Render));}catch(OperationCanceledException) when(scope.IsCancellationRequested){return;}
-        catch(Exception ex){if(gate.IsCurrent(generation))ErrorMessage=ex.Message;}
-        finally{if(pending==scope)pending=null;}
-        await gate.FinishReadAsync(generation,()=>{Render(active);Arm(active,generation);});
+
+    private bool AcceptPage(ActivityRequest sent, ActivityPage? received, ApiResult? result, bool closed)
+    {
+        bool listing = retryRequest?.Action == ActivityRead.Open && sent.Action != ActivityRead.Open;
+        if (received == null || !ActivityReader.AcceptScroll(sent, received.Next, above)) {
+            if (!listing) retryRequest = sent;
+            RunsEmptyState = ClientText.Get(ClientKey.ActivityUnreadable);
+            Publish();
+            return false;
+        }
+        if (sent.Action == ActivityRead.Open) above = [];
+        if (!listing) retryRequest = sent.Action == ActivityRead.Open && result?.Reason != null ? sent : null;
+        if (closed && sent.Growth is { } growth) {
+            var positions = received.Next.Positions!;
+            var index = Array.FindIndex(positions, p => p.Pair == growth.Pair && p.Log == growth.Log);
+            if (index >= 0 && positions[index].Forward == growth.End && positions[index].Fault == null)
+                positions[index] = positions[index] with { Closed = true };
+        }
+        page = received;
+        ClearError();
+        Render(received);
+        return true;
     }
-    private void Arm(ActivityReader active,long generation){
-        Follow(false);appendHandler=null;
-        if(!browsingOlder && marker==null && lastDay==null){
-            var pos=active.Positions.FirstOrDefault(x=>facts.Any(p=>p.Definition.Id==x.Pair && p.CurrentLog==x.Log));
-            if(pos!=null && !active.Closed(pos.Pair,pos.Log)){followingPair=PairOptions.First(p=>p.PairId==pos.Pair).Name;
-                appendHandler=(_,e)=>{if(e.RunId==pos.Log)gate.Apply(generation,e,a=>{
-                    if(a.Closed){active.Close(pos.Pair,pos.Log);Follow(false);appendHandler=null;NotifyFollowing();return;}
-                    if(a.Error!=null)active.Failed(pos.Pair,pos.Log,a.Error);
-                    active.Append(pos.Pair,pos.Log,a.Lines,a.Position??a.Lines.LastOrDefault()?.RecordEnd??pos.Forward);Render(active);
-                    if(active.Rows.Count<DisplayLimit && active.OlderAvailable && pending==null) _=Continue(false);
-                });};
-                if(host is LiveHost live)live.History.Select(pos.Log,pos.Forward,0);
+
+    // The wake handler must close over the same generation and cursor used to select the log being followed.
+    private async Task Arm(CancellationToken watch = default)
+    {
+        bool delivering = watch.CanBeCanceled;
+        var positions = page?.Next.Positions;
+        var live = host as LiveHost;
+        var generation = gate.Generation;
+        if (!visible || positions == null || above.Count != 0 || marker != null || lastDay != null ||
+            retryRequest is { Growth: not null } or { Action: ActivityRead.Retry } or { Action: ActivityRead.Newer, Prefix: null }) {
+            Follow(delivering: delivering);
+            return;
+        }
+        var current = facts.Where(f => f.CurrentLog != null && (selectedPair == PairOption.All || selectedPair?.PairId == f.Definition.Id));
+        var pos = positions.FirstOrDefault(p => !p.Closed && p.Log == live?.History.Log) ??
+            positions.Join(current, p => (p.Pair, p.Log), f => (f.Definition.Id, f.CurrentLog!), (p, _) => p).FirstOrDefault(p => !p.Closed);
+        // Finish a retired designated log before switching that pair to the new writer.
+        var added = current.ExceptBy(positions.Select(p => (p.Pair, p.Log)), f => (f.Definition.Id, f.CurrentLog!))
+            .FirstOrDefault(f => f.Definition.Id != pos?.Pair);
+        if (added != null && retryRequest == null) {
+            await ReadPage(page!.Next with { Action = ActivityRead.Newer, Growth = new(added.Definition.Id, added.CurrentLog!, null) }, watch);
+            return;
+        }
+        if (pos == null || pos.Fault != null) {
+            live?.History.Select(null, 0, 0);
+            Follow(delivering: delivering);
+            return;
+        }
+        if (!delivering && appendHandler != null) Follow();
+        followingPair = PairOptions.First(p => p.PairId == pos.Pair).Name;
+        async Task Receive(Wake wake, CancellationToken ct) {
+            if (ct.IsCancellationRequested || !gate.IsCurrent(generation) || Reading || page == null) return;
+            if (wake.Fault != null || wake.Position is not { } end || end < pos.Forward) {
+                retryRequest = page.Next with { Action = ActivityRead.Newer };
+                RunsEmptyState = ClientText.Get(ClientKey.ActivityUnreadable);
+                Publish();
+                await Arm(ct);
+            } else if (end > pos.Forward) {
+                await ReadPage(page.Next with { Action = ActivityRead.Newer, Growth = new(pos.Pair, pos.Log, end) }, ct, wake.Closed);
+            } else if (wake.Closed) {
+                positions[Array.IndexOf(positions, pos)] = pos with { Closed = true };
+                await Arm(ct);
             }
         }
-        Follow(visible);
+        appendHandler = (_, e) => {
+            if (e.RunId == pos.Log) gate.Apply(generation, e, a => {
+                if (!visible || page?.Next.Positions != positions || above.Count != 0) return;
+                _ = Receive(new(generation, a.Position ?? a.Lines.LastOrDefault()?.RecordEnd, true) { Closed = a.Closed, Fault = a.Error }, default);
+            });
+        };
+        live?.History.Select(pos.Log, pos.Forward, 0);
+        Follow(Receive, delivering);
     }
-    private void Render(ActivityReader active){
-        var prior=Detail;DateTime? day=null;
-        var pairs=PairOptions.ToDictionary(p=>p.PairId);
-        var definitions=facts.ToDictionary(p=>p.Definition.Id,p=>p.Definition);
-        var current=active.Rows.ToDictionary(r=>r.Line);
-        // A reordered line can leave its old copy beyond the rebuilt prefix.
-        for(int i=rendered.Count-1;i>=0;i--){
-            var old=rendered[i];
-            if(!current.TryGetValue(old.Line,out var row) || old.Run!=row.Run || old.PairName!=pairs[old.Line.Pair!].Name)rendered.RemoveAt(i);
+
+    private void Render(ActivityPage active)
+    {
+        var prior = Detail;
+        DateTime? day = null;
+        var pairs = PairOptions.ToDictionary(p => p.PairId);
+        var definitions = facts.ToDictionary(p => p.Definition.Id, p => p.Definition);
+        static (string?,string?,long?) Key(RunLine line) => (line.Pair, line.Log, line.RecordEnd);
+        var current = active.Rows.ToDictionary(r => Key(r.Line));
+        for (int i = rendered.Count - 1; i >= 0; i--) {
+            var old = rendered[i];
+            if (!current.TryGetValue(Key(old.Line), out var row) || old.Run != row.Run || old.PairName != pairs[old.Line.Pair!].Name)
+                rendered.RemoveAt(i);
         }
-        for(int i=0;i<active.Rows.Count;i++){
-            var r=active.Rows[i];
-            RunLineRowViewModel vm;
-            bool kept=i<rendered.Count && rendered[i].Line==r.Line;
-            if(kept)vm=rendered[i];
-            else{
-                var pair=pairs[r.Line.Pair!];
-                vm=new(r.Line,pair,r.Run);if(r.Run!=null)vm.ShowEvents=Command(()=>ShowRunEvents(vm));vm.OpenPairCommand=Command(()=>OpenPair!(pair.PairId),()=>OpenPair!=null);
-                vm.WithPathActions(definitions.GetValueOrDefault(pair.PairId),External);
+        var kept = rendered.ToDictionary(row => Key(row.Line));
+        for (int i = 0; i < active.Rows.Length; i++) {
+            var row = active.Rows[i];
+            if (kept.TryGetValue(Key(row.Line), out var vm)) {
+                if (rendered[i] != vm) rendered.Move(rendered.IndexOf(vm), i);
+            } else {
+                var pair = pairs[row.Line.Pair!];
+                vm = new(row.Line, pair, row.Run);
+                if (row.Run != null) vm.ShowEvents = Command(() => ShowRunEvents(vm));
+                vm.OpenPairCommand = Command(() => OpenPair!(pair.PairId), () => OpenPair != null);
+                vm.WithPathActions(definitions.GetValueOrDefault(pair.PairId), External);
+                rendered.Insert(i, vm);
             }
-            vm.Heading=day!=vm.Day?vm.Day:null;day=vm.Day;
-            if(!kept)rendered.Insert(i,vm);
+            vm.Heading = day != vm.Day ? vm.Day : null;
+            day = vm.Day;
         }
-        while(rendered.Count>active.Rows.Count)rendered.RemoveAt(rendered.Count-1);
-        if(marker!=null)Detail=marker;else if(prior!=null && !rendered.Contains(prior))Detail=null;
-        previousDay=active.PreviousDay;HasOlder=previousDay.HasValue;more=active.OlderAvailable;
-        RunsEmptyState=active.Fault!=null ?ClientText.Get(ClientKey.ActivityUnreadable):active.Searching?ClientText.Get(ClientKey.ActivityReading):Runs.Count==0 && CanAct?ClientText.Get(ClientKey.ActivityNoMatch):null;Publish();
+        if (marker != null) Detail = marker;
+        else if (prior != null && !rendered.Contains(prior)) Detail = null;
+        previousDay = active.Next.PreviousDay;
+        HasOlder = previousDay.HasValue;
+        RunsEmptyState = retryRequest != null || active.Next.Positions!.Any(p => p.Fault != null)
+            ? ClientText.Get(ClientKey.ActivityUnreadable) : Runs.Count == 0 ? ClientText.Get(ClientKey.ActivityNoMatch) : null;
+        Publish();
     }
     private Task ShowRunEvents(RunLineRowViewModel row) {
         Choices.Clear();pathScope=null;OnPropertyChanged(nameof(ScopeText));marker=row;search="";show=ActivityFilter.AllActivity;OperationCategory=null;
@@ -214,6 +372,6 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(FilterActive));OnPropertyChanged(nameof(Search));OnPropertyChanged(nameof(Show));OnPropertyChanged(nameof(SelectedPair));SyncNowCommand.RaiseCanExecuteChanged();
         return Load();
     }
-    private void Publish(){OnPropertyChanged(nameof(Reading));OnPropertyChanged(nameof(Detail));OnPropertyChanged(nameof(PeriodText));OnPropertyChanged(nameof(RunsEmptyState));OnPropertyChanged(nameof(HeaderStatus));OnPropertyChanged(nameof(ReadError));OnPropertyChanged(nameof(PreviousDay));OnPropertyChanged(nameof(HasOlder));Older.RaiseCanExecuteChanged();Previous.RaiseCanExecuteChanged();}
+    private void Publish(){OnPropertyChanged(nameof(Reading));OnPropertyChanged(nameof(Detail));OnPropertyChanged(nameof(PeriodText));OnPropertyChanged(nameof(RunsEmptyState));OnPropertyChanged(nameof(HeaderStatus));OnPropertyChanged(nameof(ReadError));OnPropertyChanged(nameof(PreviousDay));OnPropertyChanged(nameof(HasOlder));Retry.RaiseCanExecuteChanged();Previous.RaiseCanExecuteChanged();}
     public void Dispose(){StopHistory();if(host is LiveHost live)live.FollowChanged-=NotifyFollowing;}
 }

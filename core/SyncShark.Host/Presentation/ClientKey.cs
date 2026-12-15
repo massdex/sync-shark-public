@@ -38,7 +38,7 @@ public enum ClientKey
     NoticeSearch, NoticeUnhide, Pairs, AllAccounts, HomeChanges, HomeCounting,
     HomePartial, HomeUploads, HomeDownloads, HomeDeletions, HomeMoves, HomePausePair,
     HomeResumePair, HomeLastFullRepair, TrayAllPairs, TrayPauseAll, TrayResumeAll, ActivityAllPairs,
-    ActivityOlder, ActivityLatest, ActivityFollowing, ActivitySnapshot, ActivityReading, ActivityUnreadable,
+    ActivityLatest, ActivityFollowing, ActivitySnapshot, ActivityReading, ActivityUnreadable,
     ActivityNoMatch, ActivityKind, FilterFileType, FilterUpload, FilterDownload, FilterFolderCreated,
     FilterMove, FilterDelete, FilterOnline, FilterWait, FileGroupDocuments, FileGroupSpreadsheets,
     FileGroupPresentations, FileGroupPdf, FileGroupImages, FileGroupVideo, FileGroupAudio, FileGroupArchives,

@@ -42,7 +42,7 @@ internal sealed class RunReader(Host host, LogFiles files)
         }
     }
     // One read owns validation, the snapshot end fence, the cursor direction and the reply byte budget; every early return reports the same page position.
-    internal async Task<ApiResult> Lines(RunLines input,CancellationToken ct) {
+    internal async Task<ApiResult> Lines(RunLines input,CancellationToken ct,Func<DateTime,Task>? previous=null) {
         if (!Guid.TryParseExact(input.Log,ResourceNames.IdFormat,out _) || input.After < 0 || input.End < input.After || input.Until < input.Since ||
             input.Older != null && (input.After != 0 || input.Older.Before < 0)) return new(ApiResult.Invalid);
         var path = files.Resolve(host.Logs,input.Pair,input.Log); if (path == null) return new(ApiResult.Invalid);
@@ -56,8 +56,8 @@ internal sealed class RunReader(Host host, LogFiles files)
             end=Math.Min(end,input.End??end);
             if (input.After>end) return new(ApiResult.Invalid);
             var items = new List<LogLineInfo>(); long from=older ? input.Older!.Before??end : input.After, position=from;
-            DateTimeOffset? previous = null;
-            LinePage Page(bool more) => older ? new(items,end,null,previous,end,new(more ? position : null)) : new(items,position,more ? position : null,previous,more ? end : null);
+            DateTimeOffset? prior = null;
+            LinePage Page(bool more) => older ? new(items,end,null,prior,end,new(more ? position : null)) : new(items,position,more ? position : null,prior,more ? end : null);
             var envelope = ApiWire.Frame(PipeFrame.Result,new ApiResult(ApiResult.Unrepresentable,new LinePage([],long.MaxValue,long.MaxValue,input.Since.HasValue ? DateTimeOffset.MaxValue : null,long.MaxValue,older ? new(long.MaxValue) : null))).Length;
             var records=older ? files.Backward(path,from,host.Settings.LogReadBufferBytes,ct) : files.Positioned(path,from,end,host.Settings.LogReadBufferBytes,ct,bounded:true);
             var bytes = envelope;
@@ -72,14 +72,18 @@ internal sealed class RunReader(Host host, LogFiles files)
                         status=ApiResult.Malformed;
                     } else {
                         bool scoped = input.Scope?.Matches(evt.Path) ?? true;
-                        if (at < input.Since && (!older || scoped) && (previous == null || at > previous)) previous = at;
+                        if (at < input.Since && (!older || scoped) && (prior == null || at > prior)) {
+                            if (previous != null && (prior == null || at.LocalDateTime.Date > prior.Value.LocalDateTime.Date))
+                                await previous(at.LocalDateTime.Date);
+                            prior = at;
+                        }
                         RunHistory? run;
-                        try {run=input.RunWindow || older ? RunHistory.Read(evt) : null;}
+                        try {run=input.RunWindow || older || previous != null ? RunHistory.Read(evt) : null;}
                         catch(Exception e) when(e is FormatException or JsonException){return new(ApiResult.Malformed,Page(false));}
                         bool open=run?.Outcome==RunHistory.Running && log?.Id==input.Log && log.IsOpen(run);
                         // A terminal marker can settle an in-period Start even after the clock went backwards.
                         bool inWindow = older && run != null || (run?.InWindow(at,input.Since,input.Until,open) ?? !(at < input.Since || at >= input.Until));
-                        if ((older || inWindow) && (input.ShowFiles || evt.Kind != RunEventKind.Effect) && scoped) {
+                        if ((older || inWindow) && (input.ShowFiles || evt.Kind != RunEventKind.Effect) && (scoped || previous != null && run != null)) {
                             var row = new LogLineInfo(at,evt,older ? position : next,open,older ? next : position);
                             var size = JsonSerializer.SerializeToUtf8Bytes(row,ApiWire.Json).Length + 1;
                             // Date filtering must not hide a record that cannot fit even in an empty reply.

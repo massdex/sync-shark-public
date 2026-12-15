@@ -111,9 +111,9 @@ public sealed class FreshnessGateTests
     public async Task Activity_read_finishes_only_after_its_terminal_message_is_applied()
     {
         var dispatcher=new QueueingDispatcher();
-        var host=TestHost.CreateHost();
-        using var vm=new Massdex.SyncShark.Desktop.ViewModels.Runs.RunsViewModel(host,dispatcher,host);
-        var load=vm.ApplyPairsAsync([],true);
+        var commands = new Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost([]);
+        using var vm = new Massdex.SyncShark.Desktop.ViewModels.Runs.RunsViewModel(TestHost.CreateHost(), dispatcher, commands);
+        var load = vm.ApplyPairsAsync(commands.Pairs, true);
         Assert.Equal(1,dispatcher.Count);
         Assert.False(load.IsCompleted);
         Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Get("ActivityReading"),vm.RunsEmptyState);
