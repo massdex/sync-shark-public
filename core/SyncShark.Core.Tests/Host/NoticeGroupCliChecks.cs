@@ -1,0 +1,40 @@
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Core.Store;
+
+namespace SyncShark.Core.Tests.Host;
+
+/// <summary>retry-all, ignore-all and notices restore-all: a preview by default, and with --confirm one call per listed notice that offers the action.</summary>
+internal static class NoticeGroupCliChecks
+{
+    private const string Names = nameof(TextKey.FailNameForbidden), InUse = nameof(TextKey.FailLocalInUse);
+
+    public static async Task Run()
+    {
+        await using var f = new HostContractChecks.Fixture();
+        await f.Start();
+        var a = await f.AddPaused("A");
+        var db = f.Host.Store!;
+        await NoticeRenameChecks.Seed(db, a, [("u1", InUse, false), ("u2", InUse, false), ("v", InUse, false), ("u:", Names, false)]);
+        string[] Due() => [.. DueBatch.Read(db, a.Id, long.MaxValue - 1, 10, default).Batch.Rows.Select(r => r.Path).Order(StringComparer.Ordinal)];
+        string[] Lines(string text) => text.TrimEnd().Split(Environment.NewLine);
+        Check.Require(Due().Length == 0, "Setup: a seeded notice was due");
+
+        // retry-all lists the notices that offer Retry (not the names notice) and retries nothing; with --confirm it retries those matching the search.
+        Check.Require(Lines(await f.Call(0, "retry-all", "--pair", a.Id, "--search", "u")).SequenceEqual(["u1", "u2", Text.Get(TextKey.NoticeRetryAllConfirm, (TextArg.Count, "2"))]) && Due().Length == 0,
+            "retry-all did not preview only the notices that offer Retry");
+        Check.Require(Lines(await f.Call(0, "retry-all", "--pair", a.Id, "--search", "u", "--confirm")).SequenceEqual([Text.Get(TextKey.NoticeGroupDone, (TextArg.Count, "2"))]) &&
+            Due().SequenceEqual(["u1", "u2"]), "retry-all --confirm did not retry exactly the matching notices: " + string.Join(",", Due()));
+
+        // ignore-all hides only with --confirm; notices restore-all shows them again only with --confirm.
+        await f.Call(0, "ignore-all", "--pair", a.Id, "--search", "u");
+        Check.Require(db.Pairs.VisibleNotice(a.Id, "u1") != null, "ignore-all without --confirm hid a notice");
+        await f.Call(0, "ignore-all", "--pair", a.Id, "--search", "u", "--confirm");
+        Check.Require(new[] { "u1", "u2", "u:" }.All(p => db.Pairs.VisibleNotice(a.Id, p) == null) && db.Pairs.VisibleNotice(a.Id, "v") != null,
+            "ignore-all --confirm did not hide exactly the matching notices");
+        Check.Require(Lines(await f.Call(0, "notices", "restore-all", "--pair", a.Id)).Last() == Text.Get(TextKey.NoticeRestoreAllConfirm, (TextArg.Count, "3")) &&
+            db.Pairs.VisibleNotice(a.Id, "u1") == null, "notices restore-all did not preview the hidden notices");
+        await f.Call(0, "notices", "restore-all", "--pair", a.Id, "--confirm");
+        Check.Require(new[] { "u1", "u2", "u:", "v" }.All(p => db.Pairs.VisibleNotice(a.Id, p) != null), "notices restore-all --confirm did not show every hidden notice again");
+        Check.Require((await f.Call(1, "notices", "restore-all", "--pair", a.Id)).TrimEnd() == Text.Get(TextKey.NoticeGroupNone), "An empty set was not reported");
+    }
+}
