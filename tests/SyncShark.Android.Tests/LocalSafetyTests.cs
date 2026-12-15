@@ -86,6 +86,21 @@ internal static class LocalSafetyTests
         var other = StageNames.For(pair with { Id = "other" });
         File.WriteAllBytes(own, old);
         File.WriteAllBytes(other, arrival);
+        var roots = pair.Roots!;
+        foreach (var stale in new[] { roots with { VolumeSerial = roots.VolumeSerial ^ 1 }, roots with { LocalRootFileId = roots.LocalRootFileId + "0" } })
+        {
+            var changed = pair with { Roots = stale };
+            await SyncShark.Core.Act.StageSweep.RecycleAsync(disk.Files, changed, default);
+            Check.Require(File.ReadAllBytes(own).SequenceEqual(old), "Sweep touched a stage under a changed root");
+            await using ILocalObserver observer = new ChangeObserver(null!, SettingsParser.Load(), disk.Files);
+            try
+            {
+                await foreach (var _ in observer.WalkAsync(changed, new(changed, DriveType.Fixed), null, default))
+                    throw new InvalidDataException("Walk used a changed root");
+                throw new InvalidDataException("Walk accepted a changed root");
+            }
+            catch (ChangedUnderneathException e) when (e.InnerException is ItemFailedException { Cause: TextKey.FailRootChanged }) { }
+        }
         await SyncShark.Core.Act.StageSweep.RecycleAsync(disk.Files, pair, default);
         var kept = Directory.GetFiles(Path.Combine(disk.State, ResourceNames.RootBinFolder), Path.GetFileName(own), SearchOption.AllDirectories).Single();
         Check.Require(!File.Exists(own) && File.ReadAllBytes(kept).SequenceEqual(old) && File.ReadAllBytes(other).SequenceEqual(arrival), nameof(CheckStageCustody));

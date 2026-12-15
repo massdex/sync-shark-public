@@ -82,9 +82,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
             finally {
                 if (writeDiagnostic != null) {
                     var operation = input is ItemList { View: ItemList.Ignored } ? NoticeOffer.Restore : method;
-                    await WriteDiagnostic(ClientText.Format(ClientKey.NoticeBatchLog,DateTimeOffset.UtcNow,operation,
-                        Stopwatch.GetElapsedTime(start).TotalMilliseconds,reply.Status,
-                        result == null ? reply.Refusal?.ToString() : JsonSerializer.Serialize(result.Counts),result?.Next != null),CancellationToken.None);
+                    await WriteDiagnostic(NoticePreview.BatchLog(operation,start,reply,result),CancellationToken.None);
                 }
             }
         };

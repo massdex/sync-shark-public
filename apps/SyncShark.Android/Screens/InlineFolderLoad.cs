@@ -27,7 +27,7 @@ internal static class InlineFolderLoad
             group.RemoveAllViews();show(children);
         }catch(Exception error) when(error is IOException or UnauthorizedAccessException or WarningException or JsonException or InvalidOperationException){
             if(!row.IsAttachedToWindow)return;group.RemoveAllViews();
-            var button=new Button(group.Context){Text=ClientText.Get("Retry")};button.Click+=(_,_)=>retry();group.AddView(button);
+            var button=new Google.Android.Material.Button.MaterialButton(group.Context){Text=ClientText.Get("Retry")};button.Click+=(_,_)=>retry();group.AddView(button);
         }finally{row.Enabled=true;}
     }
 }

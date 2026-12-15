@@ -277,6 +277,8 @@ public sealed class RunsViewModelTests
     public async Task Returning_to_newest_catches_up_one_detached_fixture_burst_once()
     {
         var host = TestHost.CreateHost(global::Massdex.SyncShark.Desktop.Host.Fake.FakeHostScenario.LiveAutoSyncAndRepair);
+        // Before 09:00 the fixed 09:00 design sample sorts above the live rows.
+        host.RemoveRun("run-design-autosync");
         var reader = new TestHostProxy(host);
         var pair = host.Pairs.Single(p => p.Definition.Id == TestHost.DesignPairId);
         var log = pair.CurrentLog!;

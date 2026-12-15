@@ -1,9 +1,136 @@
+using SyncShark.Android.Screens;
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Tests;
 
 /// <summary>A cold local walk must consume remote changes from the saved cursor, not list Dropbox again.</summary>
 internal static class StartupCursorTests
 {
+    internal static async Task Remount(TestHost world)
+    {
+        const string id = "pair", leaf = "original";
+        await world.Open();
+        await world.Add(id);
+        File.WriteAllText(Path.Combine(world.Parent, leaf), leaf);
+        await world.Start(); await world.Settle(); await world.Stop(); await world.Open();
+        var pair = world.Definition(id);
+        var roots = pair.Roots!;
+        using var stat = global::Android.Systems.Os.Lstat(world.Parent)!;
+        var legacy = roots with { VolumeSerial = stat.StDev ^ 1 };
+        var baseline = world.Store.Pairs.Find(id, PathNames.Key(leaf))!.Base;
+        var cursor = await world.Store.Observed.RemoteCursorAsync(id, default);
+        var cloud = world.Accounts[id];
+        cloud.Faults.Add(new(nameof(IRemoteReader.ListAsync), 0, 1, FaultKind.ListingFailed));
+        foreach (var saved in new[] { legacy with { LocalRootFileId = roots.LocalRootFileId + "0" },
+            roots with { VolumeSerial = roots.VolumeSerial ^ 1 }, legacy })
+        {
+            await world.Store.Pairs.AcceptRootsAsync(pair, saved, null, default);
+            await world.Start();
+            if (saved == legacy) await world.Settle();
+            else await WaitForRootChange(world, id);
+            await world.Stop(); await world.Open();
+            var stored = world.Definition(id);
+            Check.Require(saved == legacy ? stored.Roots == roots && roots.VolumeSerial < 0 && stored.LastError == null :
+                stored.Roots == saved && stored.LastError == nameof(TextKey.FailRootChanged), "Wrong root after remount");
+            Check.Require(baseline != null && world.Store.Pairs.Find(id, PathNames.Key(leaf))?.Base == baseline &&
+                cursor != null && await world.Store.Observed.RemoteCursorAsync(id, default) == cursor && cloud.Faults.PendingCount == 1,
+                "Root check reset the agreement or relisted Dropbox");
+        }
+    }
+
+    private static Task WaitForRootChange(TestHost world, string id, TextKey expected = TextKey.FailRootChanged) => StageLimit.Run("root change", async ct => {
+        while (world.Definition(id).LastError == null) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
+        Check.Require(world.Definition(id).LastError == expected.ToString(), "Expected a typed root refusal");
+    });
+
+    internal static async Task RootDeparture(TestHost world, string change, bool stopped)
+    {
+        const string id = "pair", leaf = "original";
+        await world.Open(); await world.Add(id);
+        if (change != "delete") File.WriteAllText(Path.Combine(world.Parent, leaf), leaf);
+        await world.Start(); await world.Settle();
+        var key = PathNames.Key(leaf);
+        var item = world.Store.Pairs.Find(id, key);
+        var local = await world.Store.Observed.LocalCursorAsync(id, default);
+        var remote = await world.Store.Observed.RemoteCursorAsync(id, default);
+        int walks = world.RepairCount(LogLine.InProgressOutcome);
+        Check.Require(walks > 0 && local != null && remote != null && (change == "delete" || item is { Local: not null, Remote: not null, Base: not null }), "Unsettled root fixture");
+        if (stopped) await world.Stop();
+        void Depart()
+        {
+            if (change == "delete")
+            {
+                // Allocate while the original still exists so its inode cannot be reused.
+                Directory.CreateDirectory(world.Parent + ".replacement");
+                Directory.Delete(world.Parent);
+            }
+            else Directory.Move(world.Parent, world.Parent + ".old");
+            if (change == "replace") Directory.CreateDirectory(world.Parent);
+        }
+        if (!stopped && change == "replace")
+        {
+            // Replace during a real drain so the self-event cannot see the gap between move and mkdir.
+            const string trigger = "trigger";
+            var observed = LogLine.Of("Stage", "Observed", trigger, id + " watcher", "MovedTo");
+            world.Observer!.SetTrace(world.Definition(id), new(id, new ObserverMoveTests.PollLog(line => {
+                if (line == observed) Depart();
+            }), SettingsParser.Load().StoreBatchRows));
+            var source = Path.Combine(world.Disk.Root, trigger);
+            File.WriteAllText(source, trigger);
+            File.Move(source, Path.Combine(world.Parent, trigger));
+        }
+        else Depart();
+        if (stopped)
+        {
+            await world.Open();
+            await world.Start();
+        }
+        async Task CheckNotice(TextKey expected)
+        {
+            var pair = ScreenHost.Value<PairInfo>(await world.Call("pair.get", new PairId(id)));
+            var page = ScreenHost.Value<Page<ItemInfo>>(await world.Call(ScreenHost.Method(nameof(ItemList)), new NoticeFilter().Page(id, false, null, null)));
+            var notice = page.Items.Single();
+            var actions = new NoticeActions(null!, new Notices(null!)).Offered(new(pair, notice));
+            Check.Require(pair.Notices == 1 && notice.Code == expected.ToString() && (expected == TextKey.FailRootChanged
+                ? actions.Select(a => a.Word).SequenceEqual([OptionKeys.KeepValue, OptionKeys.FirstSyncValue])
+                : actions.Length == 0), "Wrong root notice or choices");
+        }
+        var expected = change == "replace" ? TextKey.FailRootChanged : TextKey.LocalRootMissing;
+        await WaitForRootChange(world, id, expected);
+        await CheckNotice(expected);
+        Check.Require((change != "replace" || stopped || world.RepairCount(LogLine.InProgressOutcome) == walks) && world.Store.Pairs.Find(id, key) == item &&
+            await world.Store.Observed.LocalCursorAsync(id, default) == local && await world.Store.Observed.RemoteCursorAsync(id, default) == remote,
+            "Root departure reopened Repair or changed observations or cursors");
+        if (change == "move")
+        {
+            Directory.Move(world.Parent + ".old", world.Parent);
+            var cloud = world.Accounts[id];
+            cloud.User.Create(world.Definition(id).RemoteRoot + "/arrived", [7]);
+            var path = Path.Combine(world.Parent, "arrived");
+            await StageLimit.Run("restored root resumes", async ct => {
+                var arrived = PathNames.Key("arrived");
+                while (world.Store.Pairs.Find(id, arrived)?.Base == null)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    await Task.Yield();
+                }
+                Check.Require(File.ReadAllBytes(path).SequenceEqual(new byte[] { 7 }), "Resumed sync lost the remote change");
+            });
+        }
+        else if (change == "delete")
+        {
+            var saved = world.Definition(id).Roots;
+            Directory.Move(world.Parent + ".replacement", world.Parent);
+            await StageLimit.Run("recreated root needs confirmation", async ct => {
+                while (world.Definition(id).LastError == nameof(TextKey.LocalRootMissing)) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
+            });
+            Check.Require(world.Definition(id).Roots == saved, "Recreated root accepted without confirmation");
+            await CheckNotice(TextKey.FailRootChanged);
+        }
+    }
+
     internal static async Task Run(TestHost world, string loss)
     {
         const string id = "pair";
@@ -45,11 +172,11 @@ internal static class StartupCursorTests
             Check.Require(world.Store.Pairs.Find(id, PathNames.Key(missing))?.Local != null, "Incomplete walk committed a false absence");
             if (loss == "root")
             {
-                baseline = ends();
                 await world.Start();
-                while (ends() == baseline && world.Definition(id).LastError == null) { timeout.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
+                await WaitForRootChange(world, id);
                 Check.Require(world.Store.Pairs.Find(id, PathNames.Key(missing))?.Local != null, "Replacement root erased known facts");
                 await world.Stop(); Directory.Delete(world.Parent); Directory.Move(world.Parent + ".old", world.Parent); await world.Open();
+                await world.Store.Pairs.AcceptRootsAsync(pair, pair.Roots!, null, default);
             }
         }
         await world.Start(); await world.Settle();

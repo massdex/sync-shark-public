@@ -65,7 +65,7 @@ internal static class ShellNavigationTests
         } finally {runner.RunOnMainSync(history.Stop);}
     }
     // Opens a choice trigger and selects one label from the anchored menu it shows.
-    private static void Pick(Instrumentation runner,Func<View?> trigger,string label)
+    internal static void Pick(Instrumentation runner,Func<View?> trigger,string label)
     {
         runner.RunOnMainSync(()=>Check.Require(trigger()!.PerformClick(),label));runner.WaitForIdleSync();
         runner.RunOnMainSync(()=>{
@@ -115,7 +115,11 @@ internal static class ShellNavigationTests
             UiWait.Tree(main.Page).OfType<TextView>().Any(v=>v.Text==EventFile),"all-pairs upload count");
         runner.RunOnMainSync(()=>{
             var headings=UiWait.Tree(main.Page).OfType<TextView>().Where(v=>v.Id==Resource.Id.home_heading).Select(v=>v.Text);
-            Check.Require(headings.SequenceEqual([main.GetString(Resource.String.home_sync_status),ClientText.Get(ClientKey.RecentActivityHeading),ClientText.Get(ClientKey.HomeChanges)]),"Home card order");
+            Check.Require(headings.SequenceEqual([main.GetString(Resource.String.home_sync_status),ClientText.Get(ClientKey.RecentActivityHeading),ClientText.Get(ClientKey.HomeChanges),main.GetString(Resource.String.health_title)]),"Home card order");
+            var toggle=main.Page.FindViewById(Resource.Id.home_health_toggle)!;
+            var check=HealthChecks.Read(main).First().Text(main);
+            var detail=UiWait.Tree(main.Page).OfType<TextView>().Single(t=>t.Id==Resource.Id.row_detail && t.Text==check);
+            Check.Require(detail.IsShown && toggle.PerformClick() && !detail.IsShown && toggle.PerformClick() && detail.IsShown,"Health collapse and restore");
             Check.Require(Uploads()!.PerformClick(),"upload row click");
         });
         runner.RunOnMainSync(()=>{

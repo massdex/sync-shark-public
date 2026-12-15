@@ -14,12 +14,6 @@ internal struct StatxMetadata
     [FieldOffset(0x28)] internal long Length;
     [FieldOffset(0x70)] internal long Modified;
     [FieldOffset(0x78)] internal uint ModifiedNanos;
-    [FieldOffset(0x88)] private uint major;
-    [FieldOffset(0x8c)] private uint minor;
-
-    // Bionic sys/sysmacros.h makedev: preserve the st_dev value already stored in pair bindings.
-    internal readonly long Device => (long)(((major & 0xfffff000UL) << 32) | ((major & 0xfffUL) << 8) |
-        ((minor & 0xffffff00UL) << 12) | (minor & 0xffUL));
 
     // linux/fcntl.h and linux/stat.h. A cached FUSE name can outlive the lower unlink that woke inotify.
     private const int CurrentDirectory = -100, NoFollow = 0x100, NoAutomount = 0x800, ForceSync = 0x2000;
@@ -28,12 +22,16 @@ internal struct StatxMetadata
     [DllImport("libc", SetLastError = true)]
     private static extern int statx(int directory, string path, int flags, uint request, out StatxMetadata result);
 
-    internal static StatxMetadata Read(string path)
+    internal static bool TryRead(string path, out StatxMetadata stat)
     {
-        if (statx(CurrentDirectory, path, NoFollow | NoAutomount | ForceSync, BasicStats, out var stat) != 0)
-            throw new ErrnoException(nameof(statx), Marshal.GetLastPInvokeError());
+        if (statx(CurrentDirectory, path, NoFollow | NoAutomount | ForceSync, BasicStats, out stat) != 0)
+        {
+            var error = Marshal.GetLastPInvokeError();
+            if (error == OsConstants.Enoent || error == OsConstants.Enotdir) return false;
+            throw new ErrnoException(nameof(statx), error);
+        }
         stat.Require(Type | InodeNumber);
-        return stat;
+        return true;
     }
 
     internal readonly void RequireFileData() => Require(FileLength | ModificationTime);

@@ -28,9 +28,7 @@ internal static class ScreensTests
         const string id = "pair", leaf = "blocked";
         await using var host = new TestHost(context);
         await host.Open(); await host.Add(id);
-#if SYNC_SHARK_DIAGNOSTICS
         await Archive(context,host);
-#endif
         await host.Store.Pairs.SetPausedAsync([id], true, default);
         await host.Start();
         var status = ScreenHost.Value<HostInfo>(await host.Call(ScreenHost.Method(CommandKeys.Status), new Empty()));
@@ -51,7 +49,6 @@ internal static class ScreensTests
         var hidden = ScreenHost.Value<Page<ItemInfo>>(await host.Call(method, new NoticeFilter().Page(id, true, null, null)));
         Check.Require(hidden.Items.Single().Path == leaf && ScreenHost.Value<PairInfo>(await host.Call("pair.get", new PairId(id))).Notices == 0, nameof(ItemList.Ignored));
     }
-#if SYNC_SHARK_DIAGNOSTICS
     private static async Task Archive(Context context,TestHost host)
     {
         var root=host.Disk.Root; var cache=host.Disk.State;
@@ -68,7 +65,6 @@ internal static class ScreensTests
         Check.Require(zip.Entries.Count==expected.Count && expected.SetEquals(zip.Entries.Select(e=>e.FullName)),nameof(DiagnosticArchive));
 
     }
-#endif
     // One more hit than fits: the final move must release only one key, not a viewport's worth.
     internal static string[] SeedActivity(TestHost host, string pair, string? newest = null, string? logId = null)
     {
@@ -103,25 +99,31 @@ internal static class ScreensTests
     private static async Task RestoreIgnored(Instrumentation runner,Main main,Notices notices)
     {
         const string leaf="blocked";
-        await main.Host.Call(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored(notices.Id,leaf,true));
-        Task refresh=Task.CompletedTask; runner.RunOnMainSync(()=>refresh=notices.Load()); await refresh;
+        ShellNavigationTests.Pick(runner,()=>notices.overlay.FindViewById(Resource.Id.notice_bulk),Notices.T(ClientKey.NoticeIgnore));
+        runner.RunOnMainSync(()=>ClickDialog(global::Android.Resource.Id.Button1));
+        await UiWait.Rendered(runner,main,()=>notices.RowsReady && !notices.working &&
+            notices.overlay.FindViewById<TextView>(Resource.Id.notice_feedback)!.Text!.Contains(ClientText.Format(ClientKey.NoticeIgnored,1)) &&
+            notices.overlay.FindViewById(Resource.Id.notice_bulk)!.Visibility==ViewStates.Gone,"bulk ignore reported the committed count");
         IEnumerable<View> Visible()=>WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).Where(v=>v.IsShown);
         void Click(string text)=>Check.Require(Visible().OfType<TextView>().Last(v=>v.Text==text).PerformClick(),text);
         runner.RunOnMainSync(()=>notices.overlay.FindViewById(Resource.Id.notice_filter)!.PerformClick()); runner.WaitForIdleSync();
         runner.RunOnMainSync(()=>{
+            var picker=Visible().OfType<AutoCompleteTextView>().Single(v=>v.Id==Resource.Id.choice_input);
+            Check.Require(picker.Text==Notices.T(ClientKey.ActivityAllPairs) && picker.Adapter!.Count==main.Pairs.Count+1,
+                "Default notice scope must include all pairs");
             // A filter chip selects through its checked change, so its PerformClick reports no click listener.
             var ignored=Visible().OfType<CompoundButton>().Last(v=>v.Text==Notices.T(ClientKey.IgnoredRows)); ignored.PerformClick();
             Check.Require(ignored.Checked,nameof(ClientKey.IgnoredRows)); Click(main.GetString(Resource.String.apply_filters));
         });
         await UiWait.Rendered(runner,main,()=>notices.RowsReady && notices.hidden && Visible().OfType<TextView>().Any(v=>v.Text==leaf));
-        runner.RunOnMainSync(()=>notices.overlay.FindViewById<LinearLayout>(Resource.Id.notice_items)!.GetChildAt(0)!.FindViewById<ViewGroup>(Resource.Id.row_trailing)!.GetChildAt(0)!.PerformClick());
+        runner.RunOnMainSync(()=>notices.overlay.FindViewById<ListView>(Resource.Id.notice_items)!.GetChildAt(0)!.FindViewById(Resource.Id.activity_menu)!.PerformClick());
         runner.WaitForIdleSync(); runner.RunOnMainSync(()=>{
             var text=Visible().OfType<TextView>().Last(v=>v.Text==Notices.T(ClientKey.NoticeUnhide));
             var list=Visible().OfType<ListView>().Last(l=>UiWait.Tree(l).Contains(text)); int position=list.GetPositionForView(text);
             Check.Require(list.PerformItemClick(list.GetChildAt(position-list.FirstVisiblePosition),position,list.GetItemIdAtPosition(position)),nameof(ClientKey.NoticeUnhide));
         });
-        await UiWait.Rendered(runner,main,()=>notices.RowsReady && notices.overlay.FindViewById<LinearLayout>(Resource.Id.notice_items)!.ChildCount==0);
-        var restored=ScreenHost.Value<Page<ItemInfo>>(await main.Host.Call(ScreenHost.Method(nameof(ItemList)),new NoticeFilter().Page(notices.Id,false,null,null)));
+        await UiWait.Rendered(runner,main,()=>notices.RowsReady && notices.overlay.FindViewById<ListView>(Resource.Id.notice_items)!.ChildCount==0);
+        var restored=ScreenHost.Value<Page<ItemInfo>>(await main.Host.Call(ScreenHost.Method(nameof(ItemList)),new NoticeFilter().Page("pair",false,null,null)));
         Check.Require(restored.Items.Single().Path==leaf,nameof(RestoreIgnored));
     }
 
@@ -232,9 +234,7 @@ internal static class ScreensTests
             });
             await RestoreIgnored(runner,main,notices); runner.RunOnMainSync(notices.overlay.Dismiss);
             await FolderPickerTests.Account(runner, main);
-#if SYNC_SHARK_DIAGNOSTICS
             await ExportScreenTests.Cancel(runner,main);
-#endif
             await FolderSettingsTests.Editor(runner,main,fixture);
             await ShellNavigationTests.Run(runner,main);
             var cards=(Main)runner.StartActivitySync(intent)!;

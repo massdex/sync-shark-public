@@ -1,4 +1,3 @@
-#if SYNC_SHARK_DIAGNOSTICS
 using Android.App;
 using Android.Content;
 using AndroidX.Core.Content;
@@ -23,4 +22,3 @@ public sealed class DiagnosticsProvider : FileProvider
         return System.IO.Path.Combine(cache,paths.GetAttribute("path",null));
     }
 }
-#endif

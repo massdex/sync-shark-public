@@ -5,16 +5,9 @@
     <OutputType>Exe</OutputType>
     <ApplicationId>io.massdex.syncshark</ApplicationId>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
-    <SyncSharkDiagnostics Condition="'$(SyncSharkInstrumented)' == 'true'">true</SyncSharkDiagnostics>
     <!-- Alternate Maven Central host; the SDK default repo1.maven.org failed to serve the phone build. -->
     <MavenCentralRepository>https://repo.maven.apache.org/maven2</MavenCentralRepository>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(SyncSharkDiagnostics)' == 'true'">
-    <DefineConstants>$(DefineConstants);SYNC_SHARK_DIAGNOSTICS</DefineConstants>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(SyncSharkDiagnostics)' != 'true'">
-    <AndroidResource Remove="Resources/xml/diagnostics_paths.xml;Resources/values/diagnostics.xml" />
-  </ItemGroup>
   <!-- The emulator builds this same app and resource table, with an isolated install and the cases assembly's friend identity. -->
   <PropertyGroup Condition="'$(SyncSharkInstrumented)' == 'true'">
     <ApplicationId>io.massdex.syncshark.tests</ApplicationId>

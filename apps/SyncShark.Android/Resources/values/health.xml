@@ -1,7 +1,9 @@
 <resources>
   <string name="diagnostics">Diagnostics</string>
   <string name="health_title">Health Check</string>
-  <string name="health_badge">Health check: action needed</string>
+  <item type="id" name="home_health_toggle"/>
+  <string name="health_hide">Hide health checks</string>
+  <string name="health_show">Show health checks</string>
   <string name="health_problem">Problem</string>
   <string name="health_warning">Warning</string>
   <string name="health_ok">OK</string>

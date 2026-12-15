@@ -9,7 +9,7 @@ public sealed partial class PairLoop
     // Cause is the logged reason the Repair runs; it is written when the Repair that consumes the request starts.
     private sealed record PendingRepair(bool Requested, string Cause);
     private PendingRepair? repair;
-    // A restored drive stops the pair; binding loss retries the session; journal-free loss explains the next walk.
+    // A changed root or restored drive stops the pair; a missing root or binding loss retries the session; journal-free loss explains the next walk.
     private string? observationLost;
     /// <summary>Queues one whole-pair Repair, keeping the first cause and any explicit user request.</summary>
     public void RequestRepair(bool requested = true, string reason = LogLine.Requested, int? native = null)
@@ -119,7 +119,7 @@ public sealed partial class PairLoop
                     await AttachAsync(done is { } d && d.JournalId == result.LocalStart.JournalId && d.NextUsn < result.LocalStart.NextUsn ? d : result.LocalStart, session, owned, ct);
                 await db.Pairs.MarkScannedAsync(current.Id, range, ct); rangeRetry.Remove(range);
             }
-            catch (Exception e) when (!ct.IsCancellationRequested && e is not (RemoteReadStoppedException or InsufficientSpaceException))
+            catch (Exception e) when (!ct.IsCancellationRequested && e is not (RemoteReadStoppedException or InsufficientSpaceException) && LocalErrors.RootStop(e) == null)
             {
                 var failures = wait.Failures + 1;
                 rangeRetry[range] = (failures, now + settings.Backoff.RetryDelay(failures));
@@ -134,7 +134,7 @@ public sealed partial class PairLoop
         SetObservationSession(null);
         journalDiskFull = await volume.AttachAsync(current, () => scope, start, Signal, (cause, native) =>
         {
-            if (cause == nameof(TextKey.FailDriveRestored)) observationLost = cause;
+            if (cause is nameof(TextKey.FailDriveRestored) or nameof(TextKey.FailRootChanged) or nameof(TextKey.LocalRootMissing)) observationLost = cause;
             else if (volume.WalksEveryStart
 #if WINDOWS
                 || cause == nameof(LocalFeed.CloudFiles.Binding)
@@ -193,6 +193,6 @@ public sealed partial class PairLoop
             Published = status with { LastRepairEnd = clock.GetUtcNow(), Phase = PairPhase.Observing };
             return result;
         }
-        catch (Exception e) { if (listRemote) RequestRepair(requested:false, reason:e.GetType().Name); throw; } // A failed walk alone is retried by the next start's walk.
+        catch (Exception e) when (listRemote && LocalErrors.RootStop(e) == null) { RequestRepair(requested:false, reason:e.GetType().Name); throw; } // A failed walk alone is retried by the next start's walk.
     }
 }

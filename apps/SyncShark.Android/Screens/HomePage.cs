@@ -23,7 +23,10 @@ internal sealed partial class HomePage(Main ui,Bundle state)
     private StableRows<(HomeFactKind Kind,string Key),HomeFact> facts;
     private StableRows<(string,string,long),HistoryRow> recent;
     private LinearLayout actions;
-    private View banner;
+    private bool healthHidden=state?.GetBoolean(nameof(healthHidden)) ?? false;
+    private StableRows<(HealthChecks.Check,string),HealthChecks.Row> health;
+    private ImageButton toggleHealth;
+    private LinearLayout healthBody;
     private (TrayState,Appearance.Mark)? paintedMark;
     private StableRows<int,(int Key,string Label,string Value)> totals;
     private DateTime day;
@@ -31,7 +34,7 @@ internal sealed partial class HomePage(Main ui,Bundle state)
     private static string T(ClientKey key)=>ClientText.Get(key);
     private PairInfo Pair=>selected==null?null:shown.FirstOrDefault(p=>p.Definition.Id==selected);
     private IEnumerable<PairInfo> Scope(IEnumerable<PairInfo> pairs)=>pairs.Where(p=>selected==null || p.Definition.Id==selected);
-    internal Bundle Store(){var b=new Bundle();b.PutString(nameof(selected),selected);b.PutString(nameof(period),period);b.PutInt(nameof(top),Position);return b;}
+    internal Bundle Store(){var b=new Bundle();b.PutString(nameof(selected),selected);b.PutString(nameof(period),period);b.PutInt(nameof(top),Position);b.PutBoolean(nameof(healthHidden),healthHidden);return b;}
     private int Position=>shown!=null && ui.Page?.Parent is ScrollView scroll?scroll.ScrollY:top;
     internal void Stop(){top=Position; Cancel();shown=null;}
     private void Cancel(){foreach(var read in histories.Values)read.Stop();histories.Clear();}
@@ -40,7 +43,7 @@ internal sealed partial class HomePage(Main ui,Bundle state)
     {
         var before=shown; var pairs=ui.Snapshot.Items;
         if(pairs==null){
-            Stop();ui.StartPage(ui.GetString(Resource.String.home_tab)); HealthBanner();
+            Stop();ui.StartPage(ui.GetString(Resource.String.home_tab)); BuildHealth(); PaintHealth();
             ui.Label(ui.Snapshot.Failed?T(ClientKey.Unavailable):ui.GetString(Resource.String.loading_pairs));
             if(ui.Snapshot.Failed)ui.Button(ui.GetString(Resource.String.refresh),ui.Snapshot.Refresh);return;
         }
@@ -48,15 +51,33 @@ internal sealed partial class HomePage(Main ui,Bundle state)
         if(before==null) Build();
         else if(previous!=selected || day!=DateTime.Today) Reload();
         else SyncHistory();
-        PaintStatus(); PaintBanner();
+        PaintStatus(); PaintHealth();
     }
-    private void HealthBanner(){banner=ui.Button(ui.GetString(Resource.String.health_badge),()=>HealthActivity.Open(ui)); PaintBanner();}
-    private void PaintBanner()=>banner.Visibility=HealthChecks.Read(ui).Any(r=>r.Level==Resource.String.health_problem)?ViewStates.Visible:ViewStates.Gone;
+    private void BuildHealth()
+    {
+        var card=Card(ui.GetString(Resource.String.health_title),Resource.Id.home_health_toggle,Resource.Drawable.ic_chevron,out toggleHealth);
+        healthBody=Column(card);
+        toggleHealth.Click+=(_,_)=>{healthHidden=!healthHidden;PaintHealth();};
+        health=new(healthBody,c=>(c.Kind,c.PairId),_=>{
+            var row=HomeRow(healthBody);
+            row.FindViewById<TextView>(Resource.Id.row_detail).SetMaxLines(int.MaxValue);
+            row.Focusable=true;
+            row.Click+=(_,_)=>HealthActivity.Open(ui);
+            return row;
+        },(row,c)=>ListRow.Bind(row,Resource.Drawable.ic_activity,ui.GetString(c.Level),c.Text(ui)));
+    }
+    private void PaintHealth()
+    {
+        Name(toggleHealth,ui.GetString(healthHidden?Resource.String.health_show:Resource.String.health_hide));
+        toggleHealth.Rotation=healthHidden?0:90; // Right when collapsed, down when expanded.
+        healthBody.Visibility=healthHidden?ViewStates.Gone:ViewStates.Visible;
+        if(!healthHidden)health.Update(HealthChecks.Read(ui));
+    }
     private void Build()
     {
         ui.StartPage(ui.GetString(Resource.String.home_tab));
         int inset=Px(Resource.Dimension.shell_gutter);ui.Page.SetPadding(inset,0,inset,inset);
-        paintedMark=null;BuildStatus(); BuildRecent(); BuildChanges(); HealthBanner();
+        paintedMark=null;BuildStatus(); BuildRecent(); BuildChanges(); BuildHealth();
         Reload();if(ui.Page.Parent is ScrollView scroll)scroll.Post(()=>scroll.ScrollTo(0,top));
     }
     private void Select(string id){if(selected==id)return;selected=id;Reload();PaintStatus();}

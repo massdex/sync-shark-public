@@ -10,6 +10,24 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## Unreleased
+
+### Changed
+
+- Android Notices now uses the same table, filters and bulk actions as Windows. It opens on all pairs and shows each notice's pair. Bulk actions show progress and a summary of what succeeded or failed.
+- Android popups now use the Sync Shark style, and actions no longer appear as blue text links.
+- On Android, Home shows health checks in their own card, which you can collapse or expand, instead of the "Health check: action needed" link. Home shows a clear empty state when no pairs are configured.
+- Android Activity shows a clear empty state when no entries match.
+
+### Fixed
+
+- Android release builds now include **Export diagnostics** in Settings; previously only test builds had it.
+- Android pairs continue syncing when the device renumbers storage without changing the folder. If a folder is temporarily missing, Sync Shark retries and resumes when it returns. If the folder has been replaced, the pair stops and Notices offers **Keep roots** or **Reset roots**.
+
+### Internal
+
+- Windows and Android now share how they read the results of bulk notice actions. Fixed a Windows Activity test fixture so its live-update entries do not overlap the sample history.
+
 ## 0.4.88
 
 ### Added

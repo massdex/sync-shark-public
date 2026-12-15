@@ -48,6 +48,15 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
         Pairs = new PairStore(this);
     }
 
+    internal Task<PairDef> MigratePrimaryAsync(PairDef expected, CancellationToken ct) => Write(c =>
+    {
+        var stored = PairStore.One(c, expected.Id);
+        if (stored.Roots != expected.Roots || !stored.SameEndpoints(expected)) throw new ChangedUnderneathException(expected.LocalRoot);
+        var roots = stored.Roots! with { VolumeSerial = RootIds.AndroidPrimary };
+        PairStore.SetRoots(c, stored.Id, roots, stored.LocalDriveType);
+        return stored with { Roots = roots };
+    }, ct);
+
     internal SettingsFile Settings => settings;
     internal StoreConnection Connect() => new(connectionString) { Committed = () => settings };
     // A store opened without the device's local files (checks and tools only) keeps the Windows rule.

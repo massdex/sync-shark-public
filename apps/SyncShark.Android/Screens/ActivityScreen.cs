@@ -9,19 +9,14 @@ using Android.Widget;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Host.Presentation;
-using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
 
 namespace SyncShark.Android.Screens;
 
-/// <summary>Renders a shared history page and follows each selected current log while visible.</summary>
-internal sealed class ActivityScreen(Main ui, HistoryPage queryState, CancellationToken token)
+/// <summary>Maintains the visible Activity window, its reading position and live log subscriptions.</summary>
+internal sealed class ActivityScreen(Main ui, HistoryPage queryState, CancellationToken token) : ActivityView
 {
     private readonly SemaphoreSlim readGate = new(1, 1);
     private readonly Dictionary<(string Pair, string Log), CancellationTokenSource> watches = [];
-    private ActivityRows adapter;
-    private ListView list;
-    private Button more, previous;
-    private TextView status;
     private long? generation;
     private ActivityPage page;
     private ActivityRequest retryRequest {
@@ -39,22 +34,7 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
 
     internal void BuildView()
     {
-        ui.StartPage(ui.GetString(Resource.String.activity),false);
-        status=ui.Label(ClientText.Get(ClientKey.ActivityReading));
-        list=new ListView(ui); ui.Page.AddView(list);
-        more = new Google.Android.Material.Button.MaterialButton(ui) { Text = ClientText.Get(ClientKey.CheckAgain), Visibility = ViewStates.Gone };
-        previous = new Google.Android.Material.Button.MaterialButton(ui) { Visibility = ViewStates.Gone };
-        var footer = new LinearLayout(ui);
-        footer.AddView(more);
-        footer.AddView(previous);
-        list.AddFooterView(footer,null,false);
-        previous.Click += (_,_) => {
-            if (token.IsCancellationRequested || previous.Tag is not Java.Lang.Long day) return;
-            queryState.LastDay = new DateTime(day.LongValue());
-            queryState.Changed();
-        };
-        more.Click += (_,_) => ui.Run(() => ReadPage(() => retryRequest, token, retry: true), token);
-        adapter=new ActivityRows(ui,queryState,Detail);list.Adapter=adapter;
+        Build(ui, queryState, token, (_, _) => ui.Run(() => ReadPage(() => retryRequest, token, retry: true), token));
         Scroll();
     }
 
@@ -308,35 +288,7 @@ internal sealed class ActivityScreen(Main ui, HistoryPage queryState, Cancellati
                 watches.Clear();
             }
             Followed(sent);
-            previous.Text = page.Next.PreviousDay?.ToShortDateString();
-            if (page.Next.PreviousDay is {} day) previous.Tag = Java.Lang.Long.ValueOf(day.Ticks);
-            previous.Visibility = page.Next.PreviousDay != null ? ViewStates.Visible : ViewStates.Gone;
         }
-        status.Text = retryRequest != null ? ClientText.Get(ClientKey.ActivityUnreadable)
-            : page == null ? ClientText.Get(ClientKey.ActivityReading)
-            : page.Rows.Length == 0 && !page.OlderAvailable ? ClientText.Get(ClientKey.ActivityNoMatch)
-            : watches.Count == 0 ? ClientText.Get(ClientKey.ActivitySnapshot)
-            : ClientText.Format("ActivityFollowing", string.Join(", ", watches.Keys.Select(k => k.Pair).Distinct().Select(id => names[id])));
-        status.Visibility=status.Text.Length==0?ViewStates.Gone:ViewStates.Visible;
-        more.Visibility = retryRequest == null ? ViewStates.Gone : ViewStates.Visible;
-    }
-    private void Detail(HistoryRow row) {
-        var line=row.Line; var run=row.Run;
-        var dialog=DetailSheet.Create(ui,RunLineText.Title(line,run),out var body,out var actions);
-        int gap=ui.Resources.GetDimensionPixelSize(Resource.Dimension.shell_gutter);
-        Field(ClientKey.ActivityOutcome,RunLineText.Subtitle(line,run,DeviceWords.Device,DeviceWords.Bin));
-        Field(ClientKey.Pair,row.PairName);
-        if(run!=null) Field(ClientKey.RunStarted,RunLineText.LocalTime(run.Start));
-        Field(ClientKey.ActivityTime,RunLineText.LocalTime(line.At)); Field(ClientKey.ActivitySize,RunLineText.Size(line));
-        Field(ClientKey.RelativePath,line.Event.Path); Field(ClientKey.ActivityDetails,RunLineText.Detail(line,run));
-        void Field(ClientKey key,string value) {
-            if(string.IsNullOrEmpty(value))return;
-            var label=ui.Label(ClientText.Get(key),body); label.SetPadding(0,gap,0,0);
-            label.SetTextAppearance(Resource.Style.ActivityMetadata);
-            var primary=ui.Label(value,body); primary.SetTextAppearance(Resource.Style.TextAppearance_Material3_BodyMedium); primary.SetTextIsSelectable(true);
-        }
-        if (run != null) { var events = new Google.Android.Material.Button.MaterialButton(ui) {Text=ui.GetString(Resource.String.run_events)};
-            actions.AddView(events); events.Click+=(_,_)=>{dialog.Dismiss();queryState.DrillDown(line,run);}; }
-        dialog.Show();
+        ShowStatus(page, retryRequest, watches, names);
     }
 }

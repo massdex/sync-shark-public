@@ -15,6 +15,10 @@ public sealed class NoticeFilter
     private ItemInfo[] reasons = [], parts = [];
     private string? reason, part;
 
+    /// <summary>Only a visible pair-level root change offers Keep roots and Reset roots, never a file or a batch.</summary>
+    public static bool OffersRootChoices(ItemInfo item, bool hidden) =>
+        !hidden && item is { Path: null, Count: null } && item.Code == TextKey.FailRootChanged.ToString();
+
     /// <summary>The reason summaries listed as choices.</summary>
     public IReadOnlyList<ItemInfo> Reasons => reasons;
     /// <summary>The character summaries listed as choices; empty unless the chosen reason holds more than one.</summary>

@@ -58,7 +58,7 @@ internal sealed partial class Pair
     {
         var data = await Preview(saved.Id,new FolderStateChange(path));
         var row = FolderChangeBatch.Match(data.Rows,[path],DeviceWords.Device).Single(); if (!Alive || appeared && !row.Appeared) return;
-        var form = new LinearLayout(ui) { Orientation = Orientation.Vertical }; var scroll = new ScrollView(ui); scroll.AddView(form);
+        var form = new LinearLayout(ui) { Orientation = Orientation.Vertical };
         ui.Label(ClientText.Format("FolderCurrent",FolderChangeText.StateName(row.Displayed,DeviceWords.Device)),form);
         var selected = appeared ? FolderStateChange.Synced : folders.Staged.GetValueOrDefault(path) ?? row.Displayed;
         if (row.Reachable.Count == 0) return;
@@ -68,7 +68,7 @@ internal sealed partial class Pair
         b ??= FirstSyncChoice.DefaultOneSide;
         void ShowOptions() => settings.Visibility = chooser.Index >= 0 && FolderChangeBatch.OffersChoices(row.Displayed,row.Reachable[chooser.Index]) ? global::Android.Views.ViewStates.Visible : global::Android.Views.ViewStates.Gone;
         ChoiceFields(settings,a,b,(w,s) => { a=w; b=s; }); ShowOptions(); chooser.Changed += ShowOptions;
-        DetailSheet.Confirmation(ui).SetTitle(path).SetView(scroll).SetNegativeButton(Resource.String.cancel, (_,_) => {}).SetPositiveButton(Resource.String.apply_to_draft, (_,_) => ui.Run(() => {
+        DetailSheet.Confirmation(ui).SetTitle(path).SetView(form).SetNegativeButton(Resource.String.cancel, (_,_) => {}).SetPositiveButton(Resource.String.apply_to_draft, (_,_) => ui.Run(() => {
             var target = row.Reachable[chooser.Index]; bool choices = FolderChangeBatch.OffersChoices(row.Displayed,target);
             if (choices) Effect(a,b);
             folders.Stage(path,target,row.Appeared); options[path] = (a,choices ? b : null,row.Appeared);
@@ -86,7 +86,7 @@ internal sealed partial class Pair
         var data = ScreenHost.Value<FolderStates>(planned.Value);
         var matched = FolderChangeBatch.Match(data.Rows,preview.Rows,DeviceWords.Device).ToArray();
         var text = matched.Select((r,i) => string.Join("\n",r.Path,FolderChangeText.StateName(r.Displayed,DeviceWords.Device) + " → " + FolderChangeText.StateName(r.State,DeviceWords.Device),FolderChangeText.Explanation(r.Outcome,DeviceWords.Device,DeviceWords.Bin),FolderChangeText.Counts(r),FolderChangeText.Nested(r), rows[i].OneSide == null ? "" : Effect(options[r.Path].Winner,rows[i].OneSide)).TrimEnd());
-        if (await Confirm(ui.GetString(Resource.String.save_question),string.Join("\n\n",text),ui.GetString(Resource.String.save)) != 1) return false;
+        if (await Confirm(ui,ui.GetString(Resource.String.save_question),string.Join("\n\n",text),ui.GetString(Resource.String.save)) != 1) return false;
         var batch = FolderChangeBatch.Batch(saved.Id,rows,null,FolderChangeBatch.Outcomes(matched)) with {Siblings=data.Siblings,ExpectedRoots=saved.Roots};
         var result = await ui.Host.Request(ScreenHost.Method(CommandKeys.PairsExclude),batch);
         if (!await CheckFolderReply(result,batch)) return false;

@@ -90,7 +90,7 @@ public sealed class Repair
             }
             return true;
         }
-        catch (InsufficientSpaceException) { scans.Cancel(); throw; }
+        catch (Exception e) when (e is InsufficientSpaceException || LocalErrors.RootStop(e) != null) { scans.Cancel(); throw; }
         catch (Exception e) when (!ct.IsCancellationRequested && e is not NotImplementedException)
         {
             log.Line(LogLine.Of("Wait", nameof(TextKey.ReadLocalFailed), rangeKey ?? "", e.Message, nameof(Outcome.Transient)));

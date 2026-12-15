@@ -205,7 +205,7 @@ public sealed class Main : ScreenActivity
         if (!sync && pause && chooseDuration) {
             var choices = PauseChoice.All;
             DetailSheet.Confirmation(this).SetTitle(string.Format(GetString(Resource.String.pair_action), pair.Definition.Name, action))
-                .SetItems(choices.Select(c => ClientText.Get(c.TextKey)).ToArray(), (_, e) => Submit(PauseChoice.ResumeAt(choices[e.Which].Choice)))
+                .SetItems(choices.Select(c => ClientText.Get(c.TextKey)).ToArray(), index => Submit(PauseChoice.ResumeAt(choices[index].Choice)))
                 .SetNegativeButton(Resource.String.cancel, (_, _) => { }).Show();
         } else Submit(null);
 

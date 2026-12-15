@@ -137,10 +137,12 @@ internal sealed class PairStore(Db db) : IPairStore
             Save(c, stored with { Rules = rules with { FirstSyncs = [.. rules.FirstSyncs.Where(r => r.Path.Length != 0), first] } });
         }
         else if (stored.LastError == nameof(TextKey.FailDriveRestored)) c.Exec(SqlKey.ForgetLocalCursor, ("p", pairId));
-        c.Exec(SqlKey.SetRoots, ("p", pairId), ("serial", roots.VolumeSerial), ("local", roots.LocalRootFileId), ("remote", roots.RemoteRootId), ("ns", roots.RemoteNamespaceId),
-            ("type", (int?)(stored.Roots == roots ? stored.LocalDriveType : target.LocalDriveType)));
+        SetRoots(c, pairId, roots, stored.Roots == roots ? stored.LocalDriveType : target.LocalDriveType);
         return c.Exec(SqlKey.SetError, ("p", pairId), ("v", null));
     }, ct);
+    internal static void SetRoots(StoreConnection c, string pairId, RootIds roots, DriveType? type) =>
+        c.Exec(SqlKey.SetRoots, ("p", pairId), ("serial", roots.VolumeSerial), ("local", roots.LocalRootFileId),
+            ("remote", roots.RemoteRootId), ("ns", roots.RemoteNamespaceId), ("type", (int?)type));
     public Task BeginFirstSyncAsync(string pairId, string rangeKey, CancellationToken ct) => db.Write(c =>
     {
         ObservedStore.Scope(c, pairId);
@@ -182,15 +184,15 @@ internal sealed class PairStore(Db db) : IPairStore
         {
             var scope = new PathScope(pair);
             // Derived, not stored: a one-side folder whose emptied side holds something, merged in the stored key order for paging.
-            var derived = new Queue<Notice>(ignored ? [] : Appeared(c, pair).Where(n => (after == null || KeyOrder(PathNames.Key(n.Path!), after) > 0)
+            var derived = new Queue<Notice>(ignored ? [] : c.Appeared(pair).Where(n => (after == null || StoreConnection.KeyOrder(PathNames.Key(n.Path!), after) > 0)
                 && (reason == null || n.Error == reason) && (find == null || PathNames.Key(n.Path!).Contains(find, StringComparison.Ordinal)))
-                .OrderBy(n => PathNames.Key(n.Path!), Comparer<string>.Create(KeyOrder)));
-            var stored = reason == null ? db.Stream(ignored ? SqlKey.IgnoredNotices : SqlKey.Notices, ReadNotice, [("p", pair.Id),("after",after),("search",find)], ct)
-                : db.Stream(SqlKey.NoticeReasonPage, ReadNotice, [("p", pair.Id), ("ignored", ignored), ("reason", reason), ("after", after), ("search", find)], ct);
+                .OrderBy(n => PathNames.Key(n.Path!), Comparer<string>.Create(StoreConnection.KeyOrder)));
+            var stored = reason == null ? db.Stream(ignored ? SqlKey.IgnoredNotices : SqlKey.Notices, StoreConnection.ReadNotice, [("p", pair.Id),("after",after),("search",find)], ct)
+                : db.Stream(SqlKey.NoticeReasonPage, StoreConnection.ReadNotice, [("p", pair.Id), ("ignored", ignored), ("reason", reason), ("after", after), ("search", find)], ct);
             await foreach (var notice in stored)
             {
                 if (notice.Path != null && scope.HidesKey(Side.Local, PathNames.Key(notice.Path))) continue;
-                while (notice.Path != null && derived.TryPeek(out var next) && KeyOrder(PathNames.Key(next.Path!), PathNames.Key(notice.Path)) <= 0) yield return derived.Dequeue();
+                while (notice.Path != null && derived.TryPeek(out var next) && StoreConnection.KeyOrder(PathNames.Key(next.Path!), PathNames.Key(notice.Path)) <= 0) yield return derived.Dequeue();
                 yield return !ignored && notice is { Error: nameof(TextKey.RecycleUnavailable), Argument: not null, Path: {} path }
                     ? notice with { Item = c.Find(pair.Id, PathNames.Key(path)) } : notice;
             }
@@ -208,32 +210,8 @@ internal sealed class PairStore(Db db) : IPairStore
         var counts = new Dictionary<string, long>(StringComparer.Ordinal);
         await foreach (var (reason, key) in db.Stream(SqlKey.NoticeCounts, r => (r.GetString(0), r.GetString(1)), [("p", pair.Id), ("ignored", ignored), ("search", find)], ct))
             if (!scope.HidesKey(Side.Local, key)) counts[reason] = counts.GetValueOrDefault(reason) + 1;
-        if (!ignored) foreach (var n in Appeared(c, pair).Where(n => find == null || PathNames.Key(n.Path!).Contains(find, StringComparison.Ordinal))) counts[n.Error] = counts.GetValueOrDefault(n.Error) + 1;
+        if (!ignored) foreach (var n in c.Appeared(pair).Where(n => find == null || PathNames.Key(n.Path!).Contains(find, StringComparison.Ordinal))) counts[n.Error] = counts.GetValueOrDefault(n.Error) + 1;
         return counts;
-    }
-    // SQLite orders keys by their UTF-8 bytes, which is code-point order. UTF-16 ordinal order differs only where a surrogate meets a
-    // unit from U+E000 up, so those units are moved to their code-point places before the one comparison.
-    private static int KeyOrder(string a, string b)
-    {
-        var i = a.AsSpan().CommonPrefixLength(b.AsSpan());
-        if (i == a.Length || i == b.Length) return a.Length.CompareTo(b.Length);
-        // The Unicode Standard, ch. 3, D71 and D73: surrogate code units are U+D800..U+DFFF; U+E000..U+FFFF are the units above them.
-        const char FirstSurrogate = '\uD800', AboveSurrogates = '\uE000';
-        // Units from U+E000 drop by the surrogate count and surrogates rise by the count of units from U+E000, swapping the two blocks.
-        const int Surrogates = AboveSurrogates - FirstSurrogate, UnitsAbove = char.MaxValue + 1 - AboveSurrogates;
-        static int Unit(char u) => u >= AboveSurrogates ? u - Surrogates : u >= FirstSurrogate ? u + UnitsAbove : u;
-        return Unit(a[i]).CompareTo(Unit(b[i]));
-    }
-    private static IEnumerable<Notice> Appeared(StoreConnection c, PairDef pair)
-    {
-        foreach (var rule in pair.Rules.Exclusions)
-            if (rule.Kept != Kept.Both && c.Find(pair.Id, PathNames.Key(rule.Path)) is { } root && rule.AppearanceReason(root) is {} reason)
-                yield return new(pair.Id, rule.Path, reason, null, 0, 0, root);
-    }
-    private static Notice ReadNotice(SqliteDataReader r)
-    {
-        var parts = r.GetString(2).Split('\t', 2);
-        return new Notice(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), parts[0], parts.ElementAtOrDefault(1), r.GetInt32(3), r.GetInt64(4));
     }
     public Task<(bool Found, bool Unread)> RetryAsync(string pairId, string path, CancellationToken ct, string? notice = null) =>
         db.Write(c => Retry(c, pairId, path, notice), ct);

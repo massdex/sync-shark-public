@@ -49,15 +49,10 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
             foreach (var first in inputs) {
                 object input = first;
                 for (;;) {
-                    var reply = await Task.Run(() => send(method,input,CancellationToken.None));
+                    var (result,stop) = await NoticePreview.Batch(method,input,
+                        () => Task.Run(() => send(method,input,CancellationToken.None)),HostOutcomeText.Display);
                     sent = true;
-                    var result = reply.IsOk() ? HostOutcomeText.Data<NoticeActionResult>(reply) : null;
-                    if (result?.Counts == null || result.Counts.Values.Any(count => count < 0) || result.Next is {} key &&
-                        (input is not ItemList page || key.Length == 0 || key == page.After || !result.Counts.Values.Any(count => count > 0))) {
-                        Show(reply.Status == ApiResult.Unknown || reply.IsOk() ? ClientText.Get(ClientKey.NoticeBatchUnknown)
-                            : ClientText.Format(ClientKey.NoticeBatchStopped,HostOutcomeText.Display(reply)));
-                        return;
-                    }
+                    if (result == null) { Show(stop); return; }
                     foreach (var (word,count) in result.Counts) totals[word] = totals.GetValueOrDefault(word) + count;
                     Show(null);
                     if (result.Next == null) break;

@@ -84,6 +84,30 @@ internal sealed class StoreConnection : IDisposable
         Add("remote_modified", r?.Modified);
     }
 
+    // SQLite orders keys by their UTF-8 bytes, which is code-point order. UTF-16 ordinal order differs only where a surrogate meets a
+    // unit from U+E000 up, so those units are moved to their code-point places before the one comparison.
+    internal static int KeyOrder(string a, string b)
+    {
+        var i = a.AsSpan().CommonPrefixLength(b.AsSpan());
+        if (i == a.Length || i == b.Length) return a.Length.CompareTo(b.Length);
+        // The Unicode Standard, ch. 3, D71 and D73: surrogate code units are U+D800..U+DFFF; U+E000..U+FFFF are the units above them.
+        const char FirstSurrogate = '\uD800', AboveSurrogates = '\uE000';
+        // Units from U+E000 drop by the surrogate count and surrogates rise by the count of units from U+E000, swapping the two blocks.
+        const int Surrogates = AboveSurrogates - FirstSurrogate, UnitsAbove = char.MaxValue + 1 - AboveSurrogates;
+        static int Unit(char u) => u >= AboveSurrogates ? u - Surrogates : u >= FirstSurrogate ? u + UnitsAbove : u;
+        return Unit(a[i]).CompareTo(Unit(b[i]));
+    }
+    internal IEnumerable<Notice> Appeared(PairDef pair)
+    {
+        foreach (var rule in pair.Rules.Exclusions)
+            if (rule.Kept != Kept.Both && Find(pair.Id, PathNames.Key(rule.Path)) is { } root && rule.AppearanceReason(root) is {} reason)
+                yield return new(pair.Id, rule.Path, reason, null, 0, 0, root);
+    }
+    internal static Notice ReadNotice(SqliteDataReader r)
+    {
+        var parts = r.GetString(2).Split('\t', 2);
+        return new Notice(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), parts[0], parts.ElementAtOrDefault(1), r.GetInt32(3), r.GetInt64(4));
+    }
     internal ItemRow? Find(string p, string k) => Rows(SqlKey.ReadRow, Row, ("p", p), ("k", k)).SingleOrDefault();
     internal ItemRow? VisibleNotice(string pairId, string path) =>
         Rows(SqlKey.VisibleNoticeRow, Row, ("p", pairId), ("k", PathNames.Key(path))).SingleOrDefault();

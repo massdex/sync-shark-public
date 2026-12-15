@@ -42,6 +42,10 @@ public static class LocalErrors
         _ => fallback
     };
 
+    /// <summary>Only a missing or replaced configured root stops observation, not an ordinary item change.</summary>
+    public static TextKey? RootStop(Exception? error) =>
+        error is ChangedUnderneathException { InnerException: ItemFailedException { Cause: TextKey.FailRootChanged or TextKey.LocalRootMissing } reason } ? reason.Cause : null;
+
     /// <summary>The root-read cause for a classified local filesystem failure, or null when the error is not one.</summary>
     public static TextKey? RootReadCause(Exception error)
     {

@@ -1,4 +1,3 @@
-#if SYNC_SHARK_DIAGNOSTICS
 using Android.App;
 using Android.Systems;
 using Android.Widget;
@@ -50,4 +49,3 @@ internal static class ExportScreenTests
         }
     }
 }
-#endif

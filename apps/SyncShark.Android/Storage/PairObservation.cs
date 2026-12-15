@@ -42,5 +42,11 @@ internal sealed class PairObservation(PairDef pair, int bufferSize)
         Progress = NewSignal();
     }
 
+    internal async Task CloseAsync()
+    {
+        try { if (Pump != null) await Pump.ConfigureAwait(false); }
+        finally { Queue.Dispose(); Stop.Dispose(); }
+    }
+
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 }

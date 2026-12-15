@@ -31,7 +31,7 @@ internal sealed class NoticeRename(ScreenActivity ui, Notices notices, NoticeAct
     }
 
     private void Edit(ItemRename asked,bool swap,RenameLine[] lines) {
-        var form = new LinearLayout(ui) { Orientation = Orientation.Vertical }; var scroll = new ScrollView(ui); scroll.AddView(form);
+        var form = new LinearLayout(ui) { Orientation = Orientation.Vertical };
         var fields = new Dictionary<string,EditText>(); var edited = new HashSet<string>();
         var replacement = swap ? EditorInput.Add(ui,form,RenameCheck.SwapLabel(true,asked.Part),string.Empty) : null;
         if (RenameCheck.Explanation(lines,DeviceWords.Device) is {} explanation) ui.Label(explanation,form);
@@ -39,9 +39,9 @@ internal sealed class NoticeRename(ScreenActivity ui, Notices notices, NoticeAct
             fields.Add(line.Path,EditorInput.Add(ui,form,line.Target,line.NewName));
         }
         var status = ui.Label(string.Empty,form);
-        var dialog = DetailSheet.Confirmation(ui).SetTitle(RenameCheck.Title(swap)).SetView(scroll)
-            .SetNegativeButton(Resource.String.cancel, (_, _) => { }).SetPositiveButton(Resource.String.save, (_, _) => { }).Create();
-        dialog.Show(); var save = dialog.GetButton((int)global::Android.Content.DialogButtonType.Positive);
+        var dialog = DetailSheet.Confirmation(ui).SetTitle(RenameCheck.Title(swap)).SetView(form)
+            .SetNegativeButton(Resource.String.cancel, (_, _) => { }).SetPositiveButton(Resource.String.save, null).Dialog;
+        dialog.Show(); var save = dialog.FindViewById<Button>(global::Android.Resource.Id.Button1);
         RenameLine[] admitted = []; int generation = 0; bool rendering = false;
         void Display(RenameLine[] current) {
             admitted = current.Where(l => RenameCheck.Admitted(l,l.NewName ?? string.Empty)).ToArray();

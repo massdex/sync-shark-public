@@ -10,12 +10,7 @@ namespace SyncShark.Android.Screens;
 /// <summary>Styles native dialogs and hosts sheet actions outside their scrolling content.</summary>
 internal static class DetailSheet
 {
-    internal static Google.Android.Material.Dialog.MaterialAlertDialogBuilder Confirmation(Context ui)
-    {
-        var builder=new Google.Android.Material.Dialog.MaterialAlertDialogBuilder(ui);
-        if(builder.Background is MaterialShapeDrawable surface) Outline(ui,surface);
-        return builder;
-    }
+    internal static ConfirmationSheet Confirmation(Context ui) => new(ui);
     internal static void Destructive(Button action) =>
         action.SetTextColor(new global::Android.Graphics.Color(MaterialColors.GetColor(action.Context,Resource.Attribute.colorError,nameof(DetailSheet))));
     private static void Outline(Context context,MaterialShapeDrawable surface) =>

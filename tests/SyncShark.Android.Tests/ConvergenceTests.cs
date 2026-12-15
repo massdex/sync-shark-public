@@ -57,6 +57,7 @@ public sealed class ConvergenceTests : Instrumentation
         await Run("observer move within watched root", () => { ObserverMoveTests.Run(TargetContext!, outside: false); return Task.CompletedTask; });
         await Run("observer move into fresh parent", () => ObserverMoveTests.MoveIntoNewOrRenamedParent(TargetContext!, renamed: false));
         await Run("observer move into renamed parent", () => ObserverMoveTests.MoveIntoNewOrRenamedParent(TargetContext!, renamed: true));
+        await Run(nameof(ObserverMoveTests.ReplacedRoot), () => ObserverMoveTests.ReplacedRoot(TargetContext!));
         await Run(nameof(ObserverMoveTests.AttachedReader), () => ObserverMoveTests.AttachedReader(TargetContext!));
         await Run("observer restart during head", () => ObserverMoveTests.RestartDuringHead(TargetContext!));
         await Run("observer move outside watched root", () => { ObserverMoveTests.Run(TargetContext!, outside: true); return Task.CompletedTask; });
@@ -73,6 +74,13 @@ public sealed class ConvergenceTests : Instrumentation
             await Run("delete after cross-folder move: " + boundary, async () => {
                 await MovedFileDeleteTests.Run(this, boundary);
             });
+        await Run(nameof(StartupCursorTests.Remount), async () => { await using var world = new TestHost(TargetContext!); await StartupCursorTests.Remount(world); });
+        foreach (var stopped in new[] { false, true })
+            foreach (var change in new[] { "move", "replace", "delete" })
+                await Run((stopped ? "stopped" : "attached") + " root: " + change, async () => {
+                    await using var world = new TestHost(TargetContext!);
+                    await StartupCursorTests.RootDeparture(world, change, stopped);
+                });
         foreach (var interruption in new[] { "cursor", "root", "permission", "volume" })
             await Run("walk interrupted: " + interruption, async () => { await using var world = new TestHost(TargetContext!); await StartupCursorTests.Run(world, interruption); });
         foreach (var boundary in new[] { "walk", "download", "download-visible", "recycle", "record" })

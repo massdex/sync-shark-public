@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using Android.Views;
 using Android.Widget;
 using Google.Android.Material.Button;
-using Google.Android.Material.Dialog;
 using Google.Android.Material.MaterialSwitch;
 using SyncShark.Android.Runtime;
 using SyncShark.Cli.Shared;
@@ -51,9 +50,7 @@ internal sealed class Settings(Main ui)
         new AppUpdates(ui, token).Show();
         Section(ui.GetString(Resource.String.diagnostics));
         ActionRow(Resource.String.health_title,()=>HealthActivity.Open(ui));
-#if SYNC_SHARK_DIAGNOSTICS
         ActionRow(Resource.String.export_diagnostics,()=>ui.Run(()=>Diagnostics.Share(ui,token),token));
-#endif
         ui.Run(async()=>{
             AccountInfo[] rows=null;
             try { rows=ScreenHost.Value<AccountInfo[]>(await new ScreenHost(token).Call(ScreenHost.Method(nameof(AccountList)),new AccountList())); }
@@ -85,7 +82,7 @@ internal sealed class Settings(Main ui)
                     await host.Call(method, new EmptyBin(Preview: false));
                     await ReadSize();
                 }, token)).Show();
-            DetailSheet.Destructive(dialog.GetButton((int)global::Android.Content.DialogButtonType.Positive));
+            DetailSheet.Destructive(dialog.FindViewById<Button>(global::Android.Resource.Id.Button1));
         }, token));
     }
     private static string TitleCase(string words) => string.Join(' ',words.Split(' ').Select(word=>string.Join('-',word.Split('-').Select(part=>part.Length==0?part:char.ToUpperInvariant(part[0])+part[1..]))));
@@ -133,9 +130,9 @@ internal sealed class Settings(Main ui)
         var row=ui.LayoutInflater.Inflate(Resource.Layout.choice_row,ui.Page,false);
         row.FindViewById<TextView>(Resource.Id.row_title).Text=title;
         row.FindViewById<TextView>(Resource.Id.row_detail).Text=label(current); ui.Page.AddView(row);
-        row.Click+=(_,_)=>DetailSheet.Confirmation(ui).SetTitle(title).SetSingleChoiceItems(values.Select(label).ToArray(),Array.IndexOf(values,current),
-            (sender,e)=>{((AndroidX.AppCompat.App.AlertDialog)sender).Dismiss(); if(!values[e.Which].Equals(current))select(values[e.Which]);})
-            .SetNegativeButton(Resource.String.cancel,(_,_)=>{}).Show();
+        row.Click+=(_,_)=>ChoiceMenu.Show(row,values.Select(v=>(v,label(v))).ToArray(),current,value=>{
+            if(!value.Equals(current))select(value);
+        });
     }
     private void Account(LinearLayout accounts,AccountInfo account)
     {
@@ -145,7 +142,7 @@ internal sealed class Settings(Main ui)
         var menuButton=row.FindViewById<ImageButton>(Resource.Id.account_menu);
         var action=string.Format(ui.GetString(Resource.String.disconnect_account),name); menuButton.ContentDescription=action;
         menuButton.Click+=(_,_)=>{
-            var popup=new PopupMenu(ui,menuButton); popup.Menu.Add(action);
+            var popup=ChoiceMenu.Popup(menuButton); popup.Menu.Add(action);
             popup.MenuItemClick+=(_,e)=>{ e.Handled=true; DetailSheet.Confirmation(ui).SetTitle(name).SetMessage(Resource.String.disconnect_question)
                 .SetNegativeButton(Resource.String.cancel,(_,_)=>{}).SetPositiveButton(Resource.String.disconnect,(_,_)=>ui.Run(()=>Change(ui.Host.Request(ScreenHost.Method(CommandKeys.AccountsDisconnect),new AccountId(account.Id))))).Show();};
             popup.Show();

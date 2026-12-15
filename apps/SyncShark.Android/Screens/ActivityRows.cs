@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using Android.Content;
 using Android.Views;
@@ -11,12 +10,8 @@ using SyncShark.Host.Presentation;
 namespace SyncShark.Android.Screens;
 
 /// <summary>The shared list row with Activity's pair, metadata and overflow slots.</summary>
-internal sealed class ActivityRows(Main ui, HistoryPage history, Action<HistoryRow> detail) : BaseAdapter<HistoryRow>
+internal sealed class ActivityRows(Main ui, HistoryPage history, Action<HistoryRow> detail) : ActivityTable<HistoryRow,(string,string,long)>(ui,detail)
 {
-    private IReadOnlyList<HistoryRow> items=[];
-    public override int Count=>items.Count;
-    public override HistoryRow this[int position]=>items[position];
-    public override long GetItemId(int position)=>position;
     internal (int First, int Top) Update(ListView list, HistoryRow[] rows, ActivityRequest sent = null)
     {
         int first = list.FirstVisiblePosition, top = list.GetChildAt(0)?.Top ?? 0;
@@ -45,43 +40,10 @@ internal sealed class ActivityRows(Main ui, HistoryPage history, Action<HistoryR
         list.SetSelectionFromTop(index, offset);
         return (index, offset);
     }
-    private static (string,string,long) Key(HistoryRow r)=>(r.Line.Pair,r.Line.Log,r.Line.Sequence);
-    // ListView virtualizes the history; each recycled slot reconciles just its displayed row.
-    private sealed class Slot(StableRows<(string,string,long),HistoryRow> rows) : Java.Lang.Object
-    { internal readonly StableRows<(string,string,long),HistoryRow> Rows=rows; }
-    public override View GetView(int position,View recycled,ViewGroup parent)
+    protected override (string,string,long) Key(HistoryRow r)=>(r.Line.Pair,r.Line.Log,r.Line.Sequence);
+    protected override void Bind(View row,HistoryRow entry)
     {
-        var column=recycled as LinearLayout ?? new LinearLayout(ui){Orientation=Orientation.Vertical};
-        if(column.Tag is not Slot slot) {
-            var row=Create(column);column.Tag=slot=new(new(column,Key,_=>row,Bind));
-        }
-        slot.Rows.Update([items[position]]);return column;
-    }
-    private View Create(ViewGroup column)
-    {
-        var row=ListRow.Create(column);
-        var icon=row.FindViewById<ImageView>(Resource.Id.row_icon);
-        var layout=icon.LayoutParameters;
-        layout.Width=layout.Height=ui.Resources.GetDimensionPixelSize(Resource.Dimension.activity_icon_size);
-        icon.LayoutParameters=layout;
-        var title=row.FindViewById<TextView>(Resource.Id.row_title);
-        title.SetTextAppearance(Resource.Style.ActivityTitle);
-        var operation=row.FindViewById<TextView>(Resource.Id.row_detail);
-        operation.SetTextAppearance(Resource.Style.ActivityOperation);
-        operation.SetMaxLines(int.MaxValue); operation.Ellipsize=null;
-        ((LinearLayout.LayoutParams)operation.LayoutParameters).TopMargin=ui.Resources.GetDimensionPixelSize(Resource.Dimension.row_text_gap);
-        title.SetSingleLine(); title.Ellipsize=global::Android.Text.TextUtils.TruncateAt.End;
-        ui.LayoutInflater.Inflate(Resource.Layout.activity_pair,(ViewGroup)title.Parent,true);
-        var slot=ListRow.Trailing(row); ui.LayoutInflater.Inflate(Resource.Layout.activity_row,slot,true);
-        var menu=row.FindViewById(Resource.Id.activity_menu);
-        row.Click+=(_,_)=>detail(((Bound)row.Tag).Entry);
-        menu.Click+=(_,_)=>Menu(menu,((Bound)row.Tag).Entry);
-        return row;
-    }
-    private sealed class Bound(HistoryRow entry) : Java.Lang.Object { internal readonly HistoryRow Entry=entry; }
-    private void Bind(View row,HistoryRow entry)
-    {
-        row.Tag=new Bound(entry); var (line,run,pair)=entry;
+        var (line,run,pair)=entry;
         var mark=RunLineText.Mark(run);
         ListRow.Bind(row,0,RunLineText.Title(line,run),RunLineText.Subtitle(line,run,DeviceWords.Device,DeviceWords.Bin));
         row.FindViewById<TextView>(Resource.Id.activity_pair).Text=pair;
@@ -92,9 +54,9 @@ internal sealed class ActivityRows(Main ui, HistoryPage history, Action<HistoryR
         image.ImageTintList=null;
         image.SetImageDrawable(ActivityIcon.Draw(ui,mark,ui.Appearance.Badges,mark==null?ActivityIcon.ItemPath(line):null));
     }
-    private void Menu(View anchor,HistoryRow entry)
+    protected override void Menu(View anchor,HistoryRow entry)
     {
-        var popup=new PopupMenu(ui,anchor);
+        var popup=ChoiceMenu.Popup(anchor);
         if(entry.Line.IsPerFile && !string.IsNullOrEmpty(entry.Line.Event.Path)) Add(ClientText.Get(ClientKey.CopyRelativePath),()=>{
             var clipboard=(global::Android.Content.ClipboardManager)ui.GetSystemService(Context.ClipboardService);
             clipboard.PrimaryClip=ClipData.NewPlainText(ClientText.Get(ClientKey.RelativePath),entry.Line.Event.Path);

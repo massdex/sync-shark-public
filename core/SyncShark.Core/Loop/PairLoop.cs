@@ -57,8 +57,26 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     public static Task<WriteResult> CreateFolderAsync(IRemoteWriter writer,string path,CancellationToken ct) => Actor.CreateFolderAsync(writer,path,ct);
     // Host reports a containing foreign root as ineligible. setBound(true) ensures registration and connection;
     // setBound(false) disconnects, unregisters and confirms absence. Both can run after a restart.
-    private async Task<bool> StartBindingAsync(bool eligible, bool? binding, CancellationToken ct)
+    private async ValueTask<bool?> StartBindingAsync(CancellationToken ct)
     {
+#if WINDOWS
+        try { files.RootIdentity(current.LocalRoot); }
+        catch (ItemFailedException e) when(e.Cause==TextKey.DriveImagesInsidePair) { await RefuseRoot(ct,e.Cause); return null; }
+#else
+        // Legacy Android pairs could only be created on primary storage. FUSE renumbers its device on remount.
+        if (OperatingSystem.IsAndroid() && current.Roots is { VolumeSerial: >= 0 } saved)
+        {
+            var (serial, inode, _) = files.RootIdentity(current.LocalRoot);
+            if (serial != RootIds.AndroidPrimary || inode != saved.LocalRootFileId)
+            {
+                await RefuseRoot(ct, TextKey.FailRootChanged);
+                return null;
+            }
+            current = await db.MigratePrimaryAsync(current, ct);
+        }
+#endif
+        var (eligible, binding) = rootState?.Invoke() ?? (false, (bool?)null);
+        if (eligible && binding == false) { await RefuseRoot(ct); return null; }
         if (binding == true)
         {
             await setBound!(true, ct);
@@ -93,6 +111,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 await RunTurnsAsync(reader, writer, remote, feed, () => failures = 0, session, owned, ct);
             }
             catch (OperationCanceledException) when(session.IsCancellationRequested && !ct.IsCancellationRequested) { }
+            catch (Exception e) when (LocalErrors.RootStop(e) is {} reason) { observationLost = reason.ToString(); }
             catch (RemoteReadStoppedException e) when (!ct.IsCancellationRequested)
             {
                 await db.Pairs.SetPairErrorAsync(current.Id, e.Cause.ToString(), ct);
@@ -104,6 +123,13 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             {
                 SetObservationSession(null); journalDiskFull = null; volume.Detach(current.Id); session.Cancel(); EndRename();
                 if (feed != null) try { await feed; } catch (Exception) when (session.IsCancellationRequested) { }
+            }
+            if (observationLost == nameof(TextKey.FailRootChanged)) { await RefuseRoot(ct, TextKey.FailRootChanged); return; }
+            if (observationLost == nameof(TextKey.LocalRootMissing))
+            {
+                observationLost = null;
+                await db.Pairs.SetPairErrorAsync(current.Id, nameof(TextKey.LocalRootMissing), ct);
+                failures++;
             }
             if (observationLost == nameof(TextKey.FailDriveRestored)) { await RefuseRoot(ct, TextKey.FailDriveRestored); return; }
             await RetrySession(ref failures, failure, ct);
@@ -117,13 +143,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Observing };
         current = db.Pairs.Find(current.Id) ?? current;
         interrupted.UnionWith(current.Rules.Removals);
-#if WINDOWS
-        try { files.RootIdentity(current.LocalRoot); }
-        catch (ItemFailedException e) when(e.Cause==TextKey.DriveImagesInsidePair) { await RefuseRoot(ct,e.Cause); return null; }
-#endif
-        var (eligible, binding) = rootState?.Invoke() ?? (false, (bool?)null);
-        if (eligible && binding == false) { await RefuseRoot(ct); return null; }
-        bool owned = await StartBindingAsync(eligible, binding, ct);
+        if (await StartBindingAsync(ct) is not bool owned) return null;
         var (reader, writer) = provider(ct);
         // A missing feed path can mean a lost root, not a lost cursor.
         if (feedFailure is FileNotFoundException) await Repair.VerifyRemoteRootAsync(current, reader, ct);

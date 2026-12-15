@@ -14,6 +14,7 @@ namespace SyncShark.Android.Screens;
 /// <summary>Exposes the in-process reply, streamed outputs and cancellation to native screens.</summary>
 internal sealed class ScreenHost(CancellationToken token, Func<string, object, CancellationToken, Func<JsonElement, Task>, Task<ApiResult>> reply = null)
 {
+    internal static readonly int PageSize=SettingsParser.Load().StoragePageSize;
     private static readonly Dictionary<string, string> Methods;
 
     static ScreenHost()
@@ -29,6 +30,16 @@ internal sealed class ScreenHost(CancellationToken token, Func<string, object, C
         if (reply != null) return await reply(method, input, token, progress);
         var api = await SyncService.Api.WaitAsync(token) ?? throw new WarningException(global::Android.App.Application.Context.GetString(Resource.String.host_unavailable));
         return await api.Call(method, input, token, progress);
+    }
+
+    // Bind the operation to one endpoint before confirmation, not a replacement service.
+    internal Func<ItemList,Task<ApiResult>> BindBatch(string method)
+    {
+        var endpoint=SyncService.Api;
+        return async input=>{
+            var api=await endpoint.WaitAsync(token);
+            return api==null || endpoint!=SyncService.Api?new ApiResult(ApiResult.Stale):await api.Call(method,input,token);
+        };
     }
 
     // ShownReason falls back to diagnostic Reason when the host supplied no display-safe key.

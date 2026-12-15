@@ -4,6 +4,7 @@ using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Act;
 using SyncShark.Core.Store;
 using SyncShark.Host;
+using SyncShark.Host.Presentation;
 using static SyncShark.Core.Tests.Harness.SqlTrace;
 
 namespace SyncShark.Core.Tests.Host;
@@ -13,15 +14,26 @@ internal static class NoticeGroupChecks
 {
     public static async Task Run()
     {
+        var page = new ItemList("pair", ItemList.Notices, "previous");
+        var confirmed = NoticeActionResult.Of([NoticeActionResult.Done]) with { Next = "next" };
+        foreach (var (input,reply,accepted) in new (object,ApiResult,bool)[] {
+            (page,new(ApiResult.Ok,confirmed),true), (page,new(ApiResult.Ok,JsonSerializer.SerializeToElement(confirmed,ApiWire.Json)),true),
+            (page,new(ApiResult.Ok,confirmed with { Next = page.After }),false), (page,new(ApiResult.Ok,confirmed with { Next = "" }),false),
+            (page,new(ApiResult.Ok,confirmed with { Counts = new Dictionary<string,long>() }),false),
+            (page,new(ApiResult.Ok,confirmed with { Counts = new Dictionary<string,long> { [NoticeActionResult.Done] = -1 } }),false),
+            (page,new(ApiResult.Ok,JsonSerializer.SerializeToElement(false)),false), (page,new(ApiResult.Ok),false),
+            (page,new(ApiResult.Stale,confirmed),false), (page,new(ApiResult.Unknown),false), (new object(),new(ApiResult.Ok,confirmed),false)
+        }) {
+            var logs = new List<string>();
+            var (result,stop) = await NoticePreview.Batch(NoticeOffer.Retry,input,()=>Task.FromResult(reply),r=>r.Status,logs.Add);
+            Check.Require((result != null) == accepted && (stop == null) == accepted && logs.Count == 1 &&
+                !logs[0].Contains(page.After!) && !logs[0].Contains(confirmed.Next!), "Unconfirmed batch advanced or disclosed a cursor");
+        }
         await using var f = new HostContractChecks.Fixture();
         await f.Start();
         var api = new HostApi(f.Host, f.Commands);
-        var instance = ((HostInfo)(await Send("host.get", new { }, null)).Value!).Instance;
-        Task<ApiResult> Send(string method, object input, string? id) => api.Call(ApiWire.Frame(PipeFrame.Call,
-            new ApiCall(ApiWire.Version, method, JsonSerializer.SerializeToElement(input), id)), default);
-        Task<ApiResult> Call(string method, object input) => Send(method, input, instance);
         async Task<ItemInfo[]> List(object input) =>
-            [.. ((Page<ItemInfo>)((await Call("item.list", input)).Value ?? throw new InvalidDataException("item.list failed"))).Items];
+            [.. ApiExchange.Required<Page<ItemInfo>>(await api.Call("item.list", input)).Items];
         var a = await f.AddPaused("A");
         var db = f.Host.Store!;
         await Seed(db, a, [("a/1", nameof(TextKey.FailLocalInUse), false), ("a/2", nameof(TextKey.FailLocalInUse), false), ("b/3", nameof(TextKey.FailLocalInUse), false),
@@ -48,7 +60,7 @@ internal static class NoticeGroupChecks
                 "An unset optional field was sent: " + JsonSerializer.Serialize(unset, ApiWire.Json));
         foreach (var bad in new object[] { new { pair = a.Id, view = "notices", groupBy = "folder" }, new { pair = a.Id, view = "notices", group = "x" },
             new { pair = a.Id, view = "folderKept", path = "x", search = "x" }, new { pair = a.Id, view = "folderKept", path = "x", groupBy = "reason" } })
-            Check.Require((await Call("item.list", bad)).Status == ApiResult.Invalid, "An unknown or partial grouping was accepted");
+            Check.Require((await api.Call("item.list", bad)).Status == ApiResult.Invalid, "An unknown or partial grouping was accepted");
 
         // Case 3: actions come from the host table on rows and group rows alike.
         Check.Require(groups[0].Actions is ["retry", "exclude", "ignore"] && groups[1].Actions is ["rename", "swap", "keepDropboxOnly", "ignore"], "Group rows did not carry their reason's actions");
@@ -78,16 +90,16 @@ internal static class NoticeGroupChecks
 
         // Case 5: Notice acts on the stored path only while the row still holds that reason and visibility.
         var top = new { pair = b.Id, path = "A:", notice = nameof(TextKey.FailLocalInUse) };
-        Check.Require((await Call("item.retry", new { pair = b.Id, path = "A:", notice = nameof(TextKey.FailNameForbidden) })).Status == ApiResult.Absent &&
+        Check.Require((await api.Call("item.retry", new { pair = b.Id, path = "A:", notice = nameof(TextKey.FailNameForbidden) })).Status == ApiResult.Absent &&
             !Due(db, b.Id, "A:"), "A Retry for another reason changed the row");
-        Check.Require((await Call("item.retry", top)).Status == ApiResult.Ok && Due(db, b.Id, "A:"), "A top-level stored path was not retried");
-        Check.Require((await Call("item.setIgnored", new { pair = b.Id, path = "A:", ignored = true, notice = nameof(TextKey.FailLocalInUse) })).Status == ApiResult.Ok, "A top-level stored path was not ignored");
-        Check.Require((await Call("item.setIgnored", new { pair = b.Id, path = "A:", ignored = true, notice = nameof(TextKey.FailLocalInUse) })).Status == ApiResult.Absent &&
-            (await Call("item.retry", top)).Status == ApiResult.Absent, "An action for a visible notice acted on an ignored row");
-        Check.Require((await Call("item.setIgnored", new { pair = b.Id, path = "A:", ignored = false, notice = nameof(TextKey.FailLocalInUse) })).Status == ApiResult.Ok &&
+        Check.Require((await api.Call("item.retry", top)).Status == ApiResult.Ok && Due(db, b.Id, "A:"), "A top-level stored path was not retried");
+        Check.Require((await api.Call("item.setIgnored", new { pair = b.Id, path = "A:", ignored = true, notice = nameof(TextKey.FailLocalInUse) })).Status == ApiResult.Ok, "A top-level stored path was not ignored");
+        Check.Require((await api.Call("item.setIgnored", new { pair = b.Id, path = "A:", ignored = true, notice = nameof(TextKey.FailLocalInUse) })).Status == ApiResult.Absent &&
+            (await api.Call("item.retry", top)).Status == ApiResult.Absent, "An action for a visible notice acted on an ignored row");
+        Check.Require((await api.Call("item.setIgnored", new { pair = b.Id, path = "A:", ignored = false, notice = nameof(TextKey.FailLocalInUse) })).Status == ApiResult.Ok &&
             (await List(new { pair = b.Id, view = "notices" })).Any(r => r.Path == "A:"), "A top-level stored path was not restored");
-        Check.Require((await Call("item.retry", new { pair = b.Id, path = "A:" })).Status == ApiResult.Invalid &&
-            (await Call("item.retry", new { pair = a.Id, path = "a/1" })).Status == ApiResult.Ok, "A call without Notice changed meaning");
+        Check.Require((await api.Call("item.retry", new { pair = b.Id, path = "A:" })).Status == ApiResult.Invalid &&
+            (await api.Call("item.retry", new { pair = a.Id, path = "a/1" })).Status == ApiResult.Ok, "A call without Notice changed meaning");
 
         await Batches(f, api);
 

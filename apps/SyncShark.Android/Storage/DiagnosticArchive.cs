@@ -1,4 +1,3 @@
-#if SYNC_SHARK_DIAGNOSTICS
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -46,4 +45,3 @@ internal static class DiagnosticArchive
         finally { File.Delete(backup); }
     }
 }
-#endif

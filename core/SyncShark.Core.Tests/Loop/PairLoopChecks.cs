@@ -235,9 +235,44 @@ internal static class PairLoopChecks
         }
         finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
     }
-    private static async Task FailedWalkKeepsInventoryScope()
+    private static async Task ChangedLocalRootStopsUntilKeep()
     {
-        foreach (var savedRemote in new[] { true, false })
+        var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
+        var (root, cloud, pair) = await PairFixtureAsync(clock, pc);
+        var confirmed = pair.Roots!;
+        pair = pair with { Roots = confirmed with { VolumeSerial = confirmed.VolumeSerial ^ 1 } };
+        await using var db = await Db.OpenAsync(pc.At("root.db"), default, clock);
+        await db.Pairs.AddAsync(pair, default);
+        var log = RepairLog(out var repairs);
+        await using var volume = new JournalFree(new VolumeFeed(root, db.Observed, log), db.Observed, _ => { },
+            () => throw new ChangedUnderneathException(root, new ItemFailedException(root, TextKey.FailRootChanged, null)));
+        var local = new LocalFacts(false, 1, 1, DateTime.UnixEpoch.Ticks);
+        var remote = cloud.User.Create(pair.RemoteRoot + "/item", [1]);
+        var cursor = cloud.Snapshot(pair.RemoteRoot).Cursor;
+        await db.Observed.ApplyLocalAsync(pair.Id, [new("item", local)], volume.Head(), default);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [new("item", remote)], cursor, default);
+        var key = PathNames.Key("item");
+        await db.Base.RecordAsync(pair.Id, [new(db.Pairs.Find(pair.Id, key)!, RecordKind.Synced, local, remote, null, null, 0)], default);
+        var baseline = db.Pairs.Find(pair.Id, key)!.Base;
+        var reader = new Reader(cloud);
+        var (loop, startStop, running) = StartLoop(pair, db, volume, reader, cloud, log, clock); using var stop = startStop;
+        try
+        {
+            while (!running.IsCompleted && loop.Activity?.Kind != PairActivityKind.WaitForRetry) { stop.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
+            Check.Require(running.IsCompletedSuccessfully && repairs.Count == 1 && volume.Walks == 1 && reader.Calls[nameof(reader.ListAsync)] == 0 &&
+                db.Pairs.Find(pair.Id)!.LastError == nameof(TextKey.FailRootChanged), "A changed local root retried instead of stopping for confirmation");
+        }
+        finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
+        Check.Require(db.Pairs.Find(pair.Id)!.Roots == pair.Roots, "Windows rewrote the saved volume before Keep");
+        await db.Pairs.AcceptRootsAsync(pair, confirmed, null, default);
+        Check.Require(db.Pairs.Find(pair.Id) is { LastError: null } kept && kept.Roots == confirmed && baseline != null &&
+            db.Pairs.Find(pair.Id, key)?.Base == baseline && await db.Observed.RemoteCursorAsync(pair.Id, default) == cursor &&
+            await db.Observed.LocalCursorAsync(pair.Id, default) == volume.Head(), "Keep lost the confirmed root, agreement or cursors");
+    }
+    private static async Task ObservationRecovery()
+    {
+        foreach (var (savedRemote, refusal) in new (bool, TextKey?)[] { (true, null), (false, null),
+            (true, TextKey.FailRootChanged), (true, TextKey.LocalRootMissing) })
         {
             var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
             var (root, cloud, pair) = await PairFixtureAsync(clock, pc);
@@ -246,11 +281,29 @@ internal static class PairLoopChecks
             var saved = cloud.Snapshot(pair.RemoteRoot).Cursor;
             if (savedRemote) await db.Observed.ApplyRemoteAsync(pair.Id, [], saved, default);
             var log = RepairLog(out var repairs);
-            await using var volume = new JournalFree(new VolumeFeed(root, db.Observed, log), db.Observed, _ => { }) { WalksEveryStart = false };
+            await using var volume = new JournalFree(new VolumeFeed(root, db.Observed, log), db.Observed, _ => { })
+                { WalksEveryStart = refusal != null, Walks = refusal == null ? 0 : 1 };
             var reader = new Reader(cloud);
             var (loop, startStop, running) = StartLoop(pair, db, volume, reader, cloud, log, clock); using var stop = startStop;
             try
             {
+                if (refusal is {} cause)
+                {
+                    await Settle(loop, clock, stop, running, () => loop.Status.ObservationAttached);
+                    volume.LoseObservation!(cause.ToString(), null);
+                    while (!running.IsCompleted && repairs.Count == 1 && loop.Activity?.Kind != PairActivityKind.WaitForRetry)
+                    {
+                        stop.Token.ThrowIfCancellationRequested();
+                        await Task.Yield();
+                    }
+                    Check.Require(!loop.Status.ObservationAttached && repairs.Count == 1 && db.Pairs.Find(pair.Id)?.LastError == cause.ToString() &&
+                        (cause == TextKey.FailRootChanged ? running.IsCompletedSuccessfully : !running.IsCompleted), "Wrong root stop or retry");
+                    if (cause == TextKey.LocalRootMissing)
+                        await Settle(loop, clock, stop, running, () => repairs.Count == 2 && loop.Status.ObservationAttached);
+                    Check.Require(reader.Calls[nameof(reader.ListAsync)] == 0 && await db.Observed.RemoteCursorAsync(pair.Id, default) == saved,
+                        "Root observation loss discarded the Dropbox cursor");
+                    continue;
+                }
                 await Settle(loop, clock, stop, running, () => reader.Calls[nameof(reader.ContinueAsync)] > 0);
                 Check.Require(volume.Walks == 2 && loop.Status.LastRepairEnd != null && reader.Calls[nameof(reader.ListAsync)] == (savedRemote ? 0 : 2),
                     $"Failed walk changed inventory scope: saved remote={savedRemote}, walks={volume.Walks}, lists={reader.Calls[nameof(reader.ListAsync)]}");
@@ -658,8 +711,9 @@ internal static class PairLoopChecks
     }
     public static async Task Run()
     {
+        await ChangedLocalRootStopsUntilKeep();
         await MissingLocalCursorContinuesDropbox();
-        await FailedWalkKeepsInventoryScope();
+        await ObservationRecovery();
         await WalkEveryStart();
         await LateActivityCompletion();
         await UnreadWaitsForChange();

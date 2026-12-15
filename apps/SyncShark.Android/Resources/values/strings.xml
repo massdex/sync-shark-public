@@ -30,6 +30,8 @@
   <string name="folder_state">Folder state</string>
   <string name="host_unavailable">Sync host unavailable.</string>
   <string name="notice_actions_for">Actions for {0}</string>
+  <string name="keep_roots">Keep roots</string>
+  <string name="reset_roots">Reset roots</string>
   <string name="notices">Notices</string>
   <string name="pair_name">Pair name</string>
   <string name="pause">Pause</string>

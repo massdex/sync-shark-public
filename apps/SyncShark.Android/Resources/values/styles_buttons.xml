@@ -1,5 +1,6 @@
 <resources>
-  <style name="ShellTextAction" parent="Widget.Material3.Button.TextButton">
+  <style name="ShellAction" parent="Widget.Material3.Button.OutlinedButton">
+    <item name="android:textColor">?attr/colorOnSurface</item>
     <item name="android:minHeight">@dimen/touch_target</item>
   </style>
   <style name="ShellIconAction" parent="Widget.AppCompat.ImageButton">

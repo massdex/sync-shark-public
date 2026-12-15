@@ -29,10 +29,10 @@ internal sealed partial class Pair(ScreenActivity ui)
     internal bool Editing => saved != null && opening == null;
     internal bool CanRemove => Editing && !Fresh;
     private bool Alive => !ui.IsDestroyed && !ui.IsFinishing && !ui.Token.IsCancellationRequested;
-    private async Task<Dictionary<string,string>> Accounts() => ScreenHost.Value<AccountInfo[]>(await ui.Host.Call(ScreenHost.Method(nameof(AccountList)), new AccountList())).ToDictionary(a => a.Id, AccountName.Readable);
+    internal static async Task<Dictionary<string,string>> Accounts(ScreenActivity ui) => ScreenHost.Value<AccountInfo[]>(await ui.Host.Call(ScreenHost.Method(nameof(AccountList)), new AccountList())).ToDictionary(a => a.Id, AccountName.Readable);
     internal async Task Open(Bundle state, string id, string appeared)
     {
-        accounts = await Accounts();
+        accounts = await Accounts(ui);
         id = state?.GetString("pair") ?? id;
         var pair = string.IsNullOrEmpty(id) ? PairDraft.New(null, accounts) : ScreenHost.Value<PairInfo>(await ui.Host.Call(ScreenHost.Method(CommandKeys.PairsExclusions), new PairId(id)));
         if (!Alive) return;
@@ -126,7 +126,7 @@ internal sealed partial class Pair(ScreenActivity ui)
     internal async Task Connected(Task<ApiResult> request) {
         var result=await request;if(!Alive || result==null)return;
         if(!result.IsOk()){ui.Message(ScreenHost.Failure(result));return;}
-        accounts=await Accounts();if(Alive)Render();
+        accounts=await Accounts(ui);if(Alive)Render();
     }
     private void Start(Func<Task> action)
     {
@@ -142,6 +142,6 @@ internal sealed partial class Pair(ScreenActivity ui)
         if (saved == null || !(Fresh || Moving || projectUnchanged || Edited)) { destination(); return; }
         var dialog = DetailSheet.Confirmation(ui).SetMessage(ClientText.Get("SaveRulesPrompt")).SetPositiveButton(Resource.String.save, (_,_) => Start(async () => { if (await Save() && Alive) destination(); }))
             .SetNegativeButton(ClientText.Get("DiscardRules"), (_,_) => destination()).SetNeutralButton(Resource.String.cancel, (_,_) => {}).Show();
-        DetailSheet.Destructive(dialog.GetButton((int)DialogButtonType.Negative));
+        DetailSheet.Destructive(dialog.FindViewById<Button>(global::Android.Resource.Id.Button2));
     }
 }

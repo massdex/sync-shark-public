@@ -558,7 +558,6 @@ jobs:
           printf '%s' "$ENCODED_KEYSTORE" | base64 --decode > "$AndroidSigningKeyStore"
       - name: Publish test-key-signed APK
         env:
-          SyncSharkDiagnostics: 'true'
           MavenCacheDirectory: *androidMavenPath
           AndroidKeyStore: 'true'
           AndroidSigningKeyStore: *testKeystore
@@ -638,7 +637,7 @@ jobs:
           dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj -c Release -r android-arm64 \
             -o "$RUNNER_TEMP/apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true \
             -p:Version="$VERSION_NAME" -p:ApplicationVersion="$VERSION_CODE" \
-            -p:SyncSharkInstrumented=false -p:SyncSharkDiagnostics=false
+            -p:SyncSharkInstrumented=false
       - name: Select and align the unsigned APK
         shell: bash
         run: |

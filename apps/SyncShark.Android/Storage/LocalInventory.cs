@@ -17,17 +17,20 @@ public static class LocalInventory
     /// <summary>The primary volume and directory inode recorded by the shared pair binding.</summary>
     public static (long Volume, string FileId) RootIdentity(string path)
     {
-        FolderAccess.RequireAvailable(path);
-        var stat = StatxMetadata.Read(path);
-        if (!OsConstants.S_ISDIR(stat.Mode)) throw new DirectoryNotFoundException(path);
-        return (stat.Device, stat.Inode.ToString(CultureInfo.InvariantCulture));
+        var volume = FolderAccess.RequireAvailable(path);
+        if (StatxMetadata.TryRead(path, out var stat) && OsConstants.S_ISDIR(stat.Mode))
+            return (volume, stat.Inode.ToString(CultureInfo.InvariantCulture));
+        var missing = new DirectoryNotFoundException(path);
+        throw new ChangedUnderneathException(path, new ItemFailedException(path, LocalErrors.RootReadCause(missing)!.Value, missing));
     }
 
     internal static void CheckRoot(PairDef pair)
     {
         var current = RootIdentity(pair.LocalRoot);
-        if (pair.Roots is not {} id || current != (id.VolumeSerial, id.LocalRootFileId))
-            throw new ChangedUnderneathException(pair.LocalRoot);
+        if (pair.Roots is not {} id) throw new ChangedUnderneathException(pair.LocalRoot);
+        if (current != (id.VolumeSerial, id.LocalRootFileId))
+            // Writers still need the changed-underneath signal, including at upload EOF.
+            throw new ChangedUnderneathException(pair.LocalRoot, new ItemFailedException(pair.LocalRoot, TextKey.FailRootChanged, null));
     }
 
     internal static long MtimeTicks(long seconds, long nanoseconds) =>
@@ -38,15 +41,11 @@ public static class LocalInventory
 
     internal static LocalFacts? Read(string fullPath)
     {
-        try
-        {
-            var stat = StatxMetadata.Read(fullPath);
-            if (OsConstants.S_ISDIR(stat.Mode)) return new(true, stat.Inode, 0, 0);
-            if (!OsConstants.S_ISREG(stat.Mode)) return LocalFacts.Unread(false);
-            stat.RequireFileData();
-            return new(false, stat.Inode, stat.Length, MtimeTicks(stat.Modified, stat.ModifiedNanos));
-        }
-        catch (ErrnoException e) when (e.Errno == OsConstants.Enoent || e.Errno == OsConstants.Enotdir) { return null; }
+        if (!StatxMetadata.TryRead(fullPath, out var stat)) return null;
+        if (OsConstants.S_ISDIR(stat.Mode)) return new(true, stat.Inode, 0, 0);
+        if (!OsConstants.S_ISREG(stat.Mode)) return LocalFacts.Unread(false);
+        stat.RequireFileData();
+        return new(false, stat.Inode, stat.Length, MtimeTicks(stat.Modified, stat.ModifiedNanos));
     }
 
     internal static LocalSeen? RangeRoot(PairDef pair, string key, PathScope scope)

@@ -1,4 +1,3 @@
-#if SYNC_SHARK_DIAGNOSTICS
 using System.IO;
 using System.Reflection;
 using System.Threading;
@@ -29,4 +28,3 @@ internal static class Diagnostics
         } catch { File.Delete(zip); throw; }
     }
 }
-#endif

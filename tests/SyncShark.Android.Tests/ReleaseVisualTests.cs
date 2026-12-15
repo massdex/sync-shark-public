@@ -24,11 +24,7 @@ internal static class ReleaseVisualTests
     {
         var ctx = runner.TargetContext!;
         await using var host = new TestHost(ctx, "visual-fixture");
-        await host.Open(); await ScreensTests.SeedNotice(host);
-        var sample = await SeedAccount(host);
-        var files = new LogFiles();
-        using (var log = new RunLog(files, files.Resolve(host.Disk.State, "pair", ResourceNames.NewId())!, SettingsParser.Load().LogBufferCharacters))
-            log.Line(LogLine.Of(nameof(RunEventKind.Effect), nameof(Op.DeleteRemote), VisualTour.Leaf, "", nameof(Side.Remote)));
+        await host.Open();
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         SyncService.CreateHost = (_, token) => { token.Register(() => stopped.TrySetResult()); return Task.FromResult(host.ServiceEndpoint); };
         var appearance = new Appearance(ctx);
@@ -39,14 +35,23 @@ internal static class ReleaseVisualTests
         var main = (Main)runner.StartActivitySync(launch)!;
         try {
             var tour = new VisualTour(runner, main, profile);
+            await tour.EmptyHome();
+            await ScreensTests.SeedNotice(host);
+            var sample = await SeedAccount(host);
+            await host.Store.Pairs.SetPairErrorAsync(sample.Id,nameof(TextKey.FailRootChanged),default);
+            var files = new LogFiles();
+            using (var log = new RunLog(files, files.Resolve(host.Disk.State, "pair", ResourceNames.NewId())!, SettingsParser.Load().LogBufferCharacters))
+                log.Line(LogLine.Of(nameof(RunEventKind.Effect), nameof(Op.DeleteRemote), VisualTour.Leaf, "", nameof(Side.Remote)));
+            runner.RunOnMainSync(main.Snapshot.Refresh);
             await tour.Run();
+            await host.Store.Pairs.SetPairErrorAsync(sample.Id,null,default);
             // Keep the original empty selector and Settings evidence before publishing synthetic membership.
             var root = host.Disk.State;
             new Connections().SetConnected(root, ref root, sample.ConnectionId, true, VisualTour.Account);
             await tour.SavedFolder(sample.Id);
             var names = ScreensTests.SeedActivity(host, sample.Id, VisualTour.Leaf);
             main = await tour.ActivityWindows(sample.Id, names, "activity");
-            if (profile == "dark") await CapturePalettes(names);
+            if (profile == "dark") await CapturePalettes(sample.Id, names);
         }
         finally {
             runner.RunOnMainSync(main.Finish);
@@ -59,7 +64,7 @@ internal static class ReleaseVisualTests
             }
         }
 
-        async Task CapturePalettes(string[] names)
+        async Task CapturePalettes(string pair, string[] names)
         {
             foreach (var palette in new[] { Appearance.Palette.Amoled, Appearance.Palette.HighContrast }) {
                 appearance.Select(palette);
@@ -71,7 +76,7 @@ internal static class ReleaseVisualTests
                 var themed = new VisualTour(runner, main, profile);
                 await themed.ThemedPopups(palette);
                 if (palette == Appearance.Palette.HighContrast)
-                    main = await themed.ActivityWindows(sample.Id, names, "high-contrast-activity");
+                    main = await themed.ActivityWindows(pair, names, "high-contrast-activity");
             }
         }
     }
@@ -254,9 +259,14 @@ internal static class ReleaseVisualTests
             var config = main.Resources!.Configuration!;
             File.WriteAllText(Path.Combine(output, "fixture.txt"), $"revision={revision}\nfixture=visual-fixture\nprofile={profile}\nwidthDp={config.ScreenWidthDp}\ndensityDpi={config.DensityDpi}\nfontScale={config.FontScale}\nnight={(config.UiMode & global::Android.Content.Res.UiMode.NightMask)}\n");
         }
-        internal async Task Run()
+        internal async Task EmptyHome()
         {
             RecordFixture();
+            await Capture("home-empty", () => Text(main.GetString(Resource.String.empty_pairs)) is TextView advisory &&
+                advisory.Id!=Resource.Id.home_fact_label && Id(Resource.Id.home_health_toggle)!=null);
+        }
+        internal async Task Run()
+        {
             await Ready(() => main.Pairs.Count == 2, "two synthetic pairs");
             await Home();
             await Pairs();
@@ -268,6 +278,14 @@ internal static class ReleaseVisualTests
             await CaptureOpened("activity-filter-operation", () => Text(ClientText.Get(ClientKey.ActivityOperation)));
             await FilterKeyboard();
             Back();
+            await Tap(() => Id(Resource.Id.activity_filter), "filter to no results");
+            await Ready(() => Id(Resource.Id.editor_input) is EditText, "activity search ready");
+            runner.RunOnMainSync(() => ((EditText)Id(Resource.Id.editor_input)!).Text="absent-visual-fixture");
+            await Tap(() => Text(main.GetString(Resource.String.apply_filters)), "apply empty filter");
+            await Capture("activity-filter-empty", () => Text(ClientText.Get(ClientKey.ActivityNoMatch)) is TextView empty &&
+                empty.Gravity==GravityFlags.Center && empty.GetCompoundDrawables()[1]!=null);
+            await Tap(() => Id(Resource.Id.activity_filter), "reopen filter");
+            await Tap(() => Text(ClientText.Get(ClientKey.ClearFilters)), "clear empty filter");
             await CaptureOpened("activity-menu", () => Id(Resource.Id.activity_menu));
             await Tap(() => Text(Leaf), "Activity event");
             await Capture("activity-details", () => Text(ClientText.Get(ClientKey.RelativePath)) != null); Back();
@@ -275,8 +293,18 @@ internal static class ReleaseVisualTests
             await Capture("settings", () => main.IsSettings && Text(main.GetString(Resource.String.dropbox_accounts)) != null);
             await CaptureOpened("settings-theme", () => Text(ClientText.Get(ClientKey.ThemeChoice)));
             await Tap(() => Named(main.GetString(Resource.String.notices)), "Notices bell");
-            await Capture("notices", () => Id(Resource.Id.notice_filter)?.Enabled == true);
-            await CaptureOpened("notices-filter", () => Id(Resource.Id.notice_filter));
+            await Capture("notices", () => Id(Resource.Id.notice_filter)?.Enabled == true && Text("blocked")!=null &&
+                Views.OfType<TextView>().Any(v=>v.Id==Resource.Id.activity_pair && v.Text=="samples") && Id(Resource.Id.notice_bulk)==null);
+            await Tap(() => Id(Resource.Id.notice_filter), "Notices filter");
+            await Capture("notices-filter", () => Text(ClientText.Get(ClientKey.ActivityAllPairs)) != null);
+            await CaptureOpened("notices-pairs", () => Id(Resource.Id.choice_input));
+            Back();
+            await Tap(() => Named(string.Format(main.GetString(Resource.String.notice_actions_for), "samples")), "root actions");
+            await Capture("notice-root-actions", () => Text(main.GetString(Resource.String.keep_roots)) != null && Text(main.GetString(Resource.String.reset_roots)) != null);
+            await Tap(() => Text(main.GetString(Resource.String.keep_roots)), "Keep roots");
+            await Capture("notice-keep-confirm", () => Text(ClientText.Get(ClientKey.ConfirmKeepRoots)) != null && Id(global::Android.Resource.Id.Button2) != null);
+            Back();
+            await Ready(() => Id(Resource.Id.notice_filter) != null, "root confirmation dismissed");
             await CaptureOpened("notice-actions", () => Named(string.Format(main.GetString(Resource.String.notice_actions_for), "blocked")));
         }
         private async Task FilterKeyboard()
@@ -411,7 +439,7 @@ internal static class ReleaseVisualTests
             await Tap(() => Id(Resource.Id.tab_settings), "Settings tab");
             await CaptureWhole(name + "-theme", () => Id(Resource.Id.account_menu) != null ? Text(main.Appearance.Label(palette)) : null);
             await CaptureOpened(name + "-confirmation", () => Text(main.GetString(Resource.String.empty_bin)),
-                () => Check.Require(BackgroundPixel(Top!) == Role(Resource.Attribute.colorSurfaceContainerHigh), name + " confirmation fill"));
+                () => Check.Require(BackgroundPixel(Id(Resource.Id.design_bottom_sheet)!) == Role(Resource.Attribute.colorSurfaceContainerHigh), name + " confirmation fill"));
             await Tap(() => Named(main.GetString(Resource.String.notices)), "Notices bell");
             await Capture(name + "-notices", () => Id(Resource.Id.notice_filter)?.Enabled == true && Text("blocked") != null);
             runner.RunOnMainSync(() => Check.Require(BackgroundPixel(Id(Resource.Id.design_bottom_sheet)!) ==
@@ -423,6 +451,9 @@ internal static class ReleaseVisualTests
         {
             await Capture("home-all", () => Id(Resource.Id.home_pair_picker)?.TooltipText == ClientText.Get(ClientKey.TrayAllPairs) && Text(Leaf) != null);
             await CaptureWhole("home-all-changes", ChangesCard);
+            await Tap(() => Id(Resource.Id.home_health_toggle), "collapse health");
+            await CaptureWhole("home-health-hidden", () => Named(main.GetString(Resource.String.health_show)));
+            await Tap(() => Id(Resource.Id.home_health_toggle), "restore health");
             await Tap(() => Id(Resource.Id.home_pair_picker), "pair selector");
             await Capture("pair-selector", () => Text("samples") != null);
             await Tap(() => Text("pair"), "choose pair");

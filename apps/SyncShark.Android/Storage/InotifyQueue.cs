@@ -16,7 +16,8 @@ internal sealed class InotifyQueue : IDisposable
 {
     // linux/inotify.h: file data, attribute, close-write, rename, create, delete and watch lifetime events.
     private const uint FileChanges = 0x2 | 0x4 | 0x8 | MovedFrom | Arrived | Delete;
-    private const uint SelfChanges = 0x400 | MoveSelf, Unmount = 0x2000, Overflow = 0x4000, Ignored = 0x8000, DirectoryEvent = 0x40000000;
+    internal const uint SelfChanges = 0x400 | MoveSelf;
+    private const uint Unmount = 0x2000, Overflow = 0x4000, Ignored = 0x8000, DirectoryEvent = 0x40000000;
     private const uint Delete = 0x200, MovedFrom = 0x40, MovedTo = 0x80, Arrived = MovedTo | 0x100, MoveSelf = 0x800;
     private const uint WatchMask = FileChanges | SelfChanges | 0x01000000 | 0x02000000; // IN_ONLYDIR | IN_DONT_FOLLOW
     // Android bionic fcntl.h: O_NONBLOCK and O_CLOEXEC. read() on an empty nonblocking queue returns EAGAIN.
@@ -109,6 +110,7 @@ internal sealed class InotifyQueue : IDisposable
         var name = bytes.Slice(header, length);
         bytes = bytes[(header + length)..];
         if ((mask & (Overflow | Unmount)) != 0) return (mask & Overflow) != 0 ? nameof(Overflow) : nameof(Unmount);
+        if ((mask & SelfChanges) != 0 && Maps(wd, string.Empty)) return nameof(SelfChanges);
         if ((mask & MoveSelf) != 0)
         {
             if ((mask & ~DirectoryEvent) != MoveSelf || movedWatch != wd)
@@ -118,8 +120,8 @@ internal sealed class InotifyQueue : IDisposable
         }
         if (!folders.TryGetValue(wd, out folder!)) return (mask & Ignored) != 0 ? null : nameof(wd);
         if (departure is { } from && PathNames.IsSelfOrUnderKey(folder, from.Path)) return nameof(departure);
-        if ((mask & SelfChanges) != 0 && folder.Length != 0) { folders.Remove(wd); return null; }
-        if ((mask & (Ignored | SelfChanges)) != 0) return (mask & Ignored) != 0 ? nameof(Ignored) : nameof(SelfChanges);
+        if ((mask & SelfChanges) != 0) { folders.Remove(wd); return null; }
+        if ((mask & Ignored) != 0) return nameof(Ignored);
         if (!name.IsEmpty)
         {
             leaf = Encoding.UTF8.GetString(name[..name.IndexOf((byte)0)]);

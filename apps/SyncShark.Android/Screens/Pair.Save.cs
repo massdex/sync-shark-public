@@ -29,18 +29,19 @@ internal sealed partial class Pair
         }
         a.Changed += Update; b.Changed += Update; Update();
     }
-    private string Effect(FirstRunPolicy winner, string single) =>
+    private static string Effect(FirstRunPolicy winner, string single) =>
         FirstSyncChoice.Refusal(winner, single) is {} reason ? throw new WarningException(reason) : FirstSyncChoice.Effect(winner, single, DeviceWords.Device, DeviceWords.Bin);
-    private async Task<int> Confirm(string title, string message, string positive, string alternate = null)
+    private static async Task<int> Confirm(ScreenActivity ui,string title, string message, string positive, string alternate = null)
     {
-        if (!Alive) return 0;
+        if (ui.IsFinishing || ui.IsDestroyed || ui.Token.IsCancellationRequested) return 0;
         var answer = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         var builder = DetailSheet.Confirmation(ui).SetTitle(title).SetMessage(message).SetPositiveButton(positive, (_,_) => answer.TrySetResult(1)).SetNegativeButton(Resource.String.cancel, (_,_) => answer.TrySetResult(0));
         if (alternate != null) builder.SetNeutralButton(alternate, (_,_) => answer.TrySetResult(2));
-        var dialog = builder.Create(); dialog.DismissEvent += (_,_) => answer.TrySetResult(0); dialog.Show();
+        var dialog = builder.Dialog; dialog.DismissEvent += (_,_) => answer.TrySetResult(0); dialog.Show();
         using var cancellation = ui.Token.Register(() => answer.TrySetCanceled()); return await answer.Task;
     }
-    private string Roots => string.Join("\n", name, draft.LocalRoot, draft.RemoteRoot, AccountName.Label(accounts,draft.ConnectionId));
+    private static string Roots(PairDef pair,System.Collections.Generic.Dictionary<string,string> accounts) =>
+        string.Join("\n",pair.Name,pair.LocalRoot,pair.RemoteRoot,AccountName.Label(accounts,pair.ConnectionId));
     private async Task SaveAndClose() { if (await Save() && Alive) ui.Finish(); }
     internal async Task<bool> Save()
     {
@@ -65,7 +66,7 @@ internal sealed partial class Pair
                 var planned=ScreenHost.Value<FolderStates>(await Send(rows,true));
                 summary+="\n\n"+string.Join("\n",FolderChangeBatch.Match(planned.Rows,rows,DeviceWords.Device).Select(o=>string.Join("\n",o.Path,FolderChangeText.StateName(o.State,DeviceWords.Device),FolderChangeText.Explanation(o.Outcome,DeviceWords.Device,DeviceWords.Bin),FolderChangeText.Counts(o))));
             }
-            if(await Confirm(title,summary,create ? ui.GetString(Resource.String.picker_create) : title)!=1) return false;
+            if(await Confirm(ui,title,summary,create ? ui.GetString(Resource.String.picker_create) : title)!=1) return false;
             if(snapshot!=listings) { var fresh=await selection.Project(List); if(!rows.ToHashSet().SetEquals(fresh)) {rows=fresh;continue;} }
             value=await Send(rows,false);break;
         }
@@ -83,10 +84,20 @@ internal sealed partial class Pair
     private async Task AcceptExisting(bool keep)
     {
         if (Edited) { ui.Message(ClientText.Get("SaveOrDiscardFirst")); return; }
-        string title = ClientText.Get(keep ? "ConfirmKeepRoots" : "ConfirmResetRoots");
-        if (await Confirm(title,Roots + (keep ? "" : "\n" + Effect(differs,oneSide)),title) != 1) return;
-        var input = keep ? new AcceptRoots(saved.Id,OptionKeys.KeepValue) : new AcceptRoots(saved.Id,OptionKeys.FirstSyncValue,FirstSyncChoice.DiffersValue(differs),oneSide);
-        saved = draft = ScreenHost.Value<PairDef>(await ui.Host.Call(ScreenHost.Method(CommandKeys.PairsRoot),input)); if (Alive) Render();
+        if(await AcceptExisting(ui,saved,accounts,keep,differs,oneSide) is {} updated) {
+            saved=draft=updated;
+            if(Alive)Render();
+        }
+    }
+    internal static async Task<PairDef> AcceptExisting(ScreenActivity ui,PairDef pair,System.Collections.Generic.Dictionary<string,string> accounts,
+        bool keep,FirstRunPolicy differs,string oneSide)
+    {
+        var title=ClientText.Get(keep?ClientKey.ConfirmKeepRoots:ClientKey.ConfirmResetRoots);
+        var summary=Roots(pair,accounts)+(keep?string.Empty:"\n"+Effect(differs,oneSide));
+        if(await Confirm(ui,title,summary,ui.GetString(keep?Resource.String.keep_roots:Resource.String.reset_roots))!=1)return null;
+        var input=keep?new AcceptRoots(pair.Id,OptionKeys.KeepValue,ExpectedRoots:pair.Roots)
+            :new AcceptRoots(pair.Id,OptionKeys.FirstSyncValue,FirstSyncChoice.DiffersValue(differs),oneSide,ExpectedRoots:pair.Roots);
+        return ScreenHost.Value<PairDef>(await ui.Host.Call(ScreenHost.Method(CommandKeys.PairsRoot),input));
     }
     private async Task<bool> SaveName()
     {
@@ -105,15 +116,15 @@ internal sealed partial class Pair
     internal void Remove() => Start(async () => {
         if (!CanRemove) return;
         if (Edited || Moving) {
-            var resolve = await Confirm(saved.Name,ClientText.Get("SaveRulesPrompt"),ClientText.Get("SaveRules"),ClientText.Get("DiscardRules"));
+            var resolve = await Confirm(ui,saved.Name,ClientText.Get("SaveRulesPrompt"),ClientText.Get("SaveRules"),ClientText.Get("DiscardRules"));
             if (resolve == 0 || resolve == 1 && !await Save()) return;
             if (resolve == 2) { draft = saved; name = saved.Name; ignores = baseline; folders.Clear(); Render(); }
         }
         var title = ClientText.Get("Remove");
-        if (await Confirm(title,Roots + "\n" + ClientText.Get("RemoveConfig"),title) != 1) return;
+        if (await Confirm(ui,title,Roots(saved,accounts) + "\n" + ClientText.Get("RemoveConfig"),title) != 1) return;
         var reply = await ui.Host.Request(ScreenHost.Method(CommandKeys.PairsRemove),new RemovePair(saved.Id));
         if (reply.Status == ApiResult.Choice && ScreenHost.Value<Removal>(reply.Value).Choices is {} choices && choices.Contains(OptionKeys.DownloadValue) && choices.Contains(OptionKeys.NowValue)) {
-            int choice = await Confirm(title,saved.Name + "\n" + ClientText.Get("RemoveCloudCopies"),ClientText.Get("RemoveDownload"),ClientText.Get("RemoveNow"));
+            int choice = await Confirm(ui,title,saved.Name + "\n" + ClientText.Get("RemoveCloudCopies"),ClientText.Get("RemoveDownload"),ClientText.Get("RemoveNow"));
             if (choice == 0) return;
             reply = await ui.Host.Request(ScreenHost.Method(CommandKeys.PairsRemove),new RemovePair(saved.Id,choice == 1 ? OptionKeys.DownloadValue : OptionKeys.NowValue));
         }

@@ -93,18 +93,18 @@ internal sealed class PairBrowser(ScreenActivity ui, string account, string acco
         field.Hint=activity.GetString(Resource.String.picker_name); field.AddView(input);
         var dialog=DetailSheet.Confirmation(activity).SetTitle(Resource.String.picker_new)
             .SetMessage(destination).SetView(field).SetNegativeButton(Resource.String.cancel,(_,_)=>{})
-            .SetPositiveButton(Resource.String.picker_create,(_,_)=>{}).Create();
-        dialog.Show(); var button=dialog.GetButton((int)global::Android.Content.DialogButtonType.Positive);
+            .SetPositiveButton(Resource.String.picker_create,null).Dialog;
+        dialog.Show(); var button=dialog.FindViewById<Button>(global::Android.Resource.Id.Button1);
         button.Click+=async (_,_)=>{
             var name=input.Text;
             if(!ValidName(name)) { field.Error=activity.GetString(Resource.String.picker_invalid); return; }
-            button.Enabled=false; dialog.SetCancelable(false); dialog.GetButton((int)global::Android.Content.DialogButtonType.Negative).Enabled=false;
+            button.Enabled=false; dialog.SetCancelable(false); dialog.FindViewById<Button>(global::Android.Resource.Id.Button2).Enabled=false;
             try {
                 var error=await createChild(name);
                 if(error==null) dialog.Dismiss(); else field.Error=error;
             } catch(Exception e) when(e is System.ComponentModel.WarningException or JsonException or InvalidOperationException or System.IO.IOException or System.OperationCanceledException) {
                 field.Error=activity.GetString(Resource.String.request_not_completed);
-            } finally { if(dialog.IsShowing) { button.Enabled=true; dialog.SetCancelable(true); dialog.GetButton((int)global::Android.Content.DialogButtonType.Negative).Enabled=true; } }
+            } finally { if(dialog.IsShowing) { button.Enabled=true; dialog.SetCancelable(true); dialog.FindViewById<Button>(global::Android.Resource.Id.Button2).Enabled=true; } }
         };
     }
     private void Paint() {

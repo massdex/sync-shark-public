@@ -77,7 +77,32 @@ internal static class ObserverMoveTests
         Check.Require(reader.Join(TimeSpan.FromSeconds(EngineSettings.QuietSeconds)), "Detached reader did not exit");
     }
 
-    private sealed class PollLog(Action<string> receive) : ILog
+    // Replace the root after the watcher drained its input, before it commits the observed change.
+    internal static async Task ReplacedRoot(Context context)
+    {
+        await using var world = new TestHost(context);
+        await world.Open();
+        await world.Add("pair");
+        var pair = world.Definition("pair");
+        await using var observer = new ChangeObserver(world.Store.Observed, SettingsParser.Load(), world.Disk.Files);
+        var scope = new PathScope(pair, DriveType.Fixed);
+        var start = observer.Head();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+        await foreach (var _ in observer.WalkAsync(pair, scope, null, deadline.Token)) { }
+        var lost = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var leaf = Path.Combine(pair.LocalRoot, "item");
+        await observer.AttachAsync(pair, () => {
+            if (File.Exists(leaf)) {
+                Directory.Move(pair.LocalRoot, Path.Combine(world.Disk.Root, "previous"));
+                Directory.CreateDirectory(pair.LocalRoot);
+            }
+            return scope;
+        }, start, () => { }, (cause, _) => lost.TrySetResult(cause), deadline.Token);
+        File.WriteAllText(leaf, "change");
+        Check.Require(await lost.Task.WaitAsync(deadline.Token) == nameof(TextKey.FailRootChanged), "Watcher lost the root refusal");
+    }
+
+    internal sealed class PollLog(Action<string> receive) : ILog
     {
         public void Line(string text) => receive(text);
     }

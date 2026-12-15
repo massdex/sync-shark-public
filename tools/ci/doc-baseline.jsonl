@@ -388,12 +388,6 @@
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:RemoteSeen.Facts", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:RemoteSeen.Path", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:RemoteSeen.RemoteSeen(string, RemoteFacts?)", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:RootIds", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:RootIds.LocalRootFileId", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:RootIds.RemoteNamespaceId", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:RootIds.RemoteRootId", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:RootIds.RootIds(long, string, string, string)", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:RootIds.VolumeSerial", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:SettingsParser.Load():EngineSettings", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:Step", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:Step.Note", ""], "value": 1}

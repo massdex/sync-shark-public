@@ -24,7 +24,7 @@ public static class FolderAccess
     internal static void OpenSettings(Activity activity) => activity.StartActivity(new Intent(Settings.ActionManageAppAllFilesAccessPermission,
         global::Android.Net.Uri.FromParts("package",activity.PackageName,null)));
 
-    internal static void RequireAvailable(string path)
+    internal static long RequireAvailable(string path)
     {
         if (!Allowed)
             throw new UnauthorizedAccessException(Text.Get(TextKey.RootLocalAccessDenied));
@@ -35,6 +35,8 @@ public static class FolderAccess
         var root = SharedRoot;
         if (physical != root && !physical.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             throw new UnauthorizedAccessException(Text.Get(TextKey.RootLocalAccessDenied));
+        // Environment.ExternalStorageDirectory is the primary shared volume, the only one the picker admits.
+        return RootIds.AndroidPrimary;
     }
 
     internal static bool Exists(string path)

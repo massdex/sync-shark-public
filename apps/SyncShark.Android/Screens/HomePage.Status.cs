@@ -40,13 +40,16 @@ internal sealed partial class HomePage
         var card=pair!=null && PairStateMapper.ShowsActivity(pair) && pair.Activity is {} a?HomeActivityCard.From(a,pair,DateTimeOffset.UtcNow,ui.GetString(Resource.String.this_phone),DeviceWords.Device):null;
         var visual=(card?.Mark??state,ui.Appearance.Badges);
         if(paintedMark!=visual){mark.SetImageDrawable(ActivityIcon.Draw(ui,visual.Item1,visual.Item2));paintedMark=visual;}
-        status.Text=card?.Headline??PairStateMapper.StateText(state,pair);
+        bool empty=shown.Count==0;
+        mark.Visibility=picker.Visibility=empty?ViewStates.Gone:ViewStates.Visible;
+        status.Text=empty?ui.GetString(Resource.String.empty_pairs):card?.Headline??PairStateMapper.StateText(state,pair);
         var scope=pair?.Definition.Name??T(ClientKey.TrayAllPairs);NamePicker(picker,ClientKey.SelectedPairLabel,scope);
         NamePeriod();
         actions.Visibility=pair==null?ViewStates.Gone:ViewStates.Visible;
+        if(empty){facts.Update([]);return;}
         var rows=new List<HomeFact>{new(HomeFactKind.Text,T(ClientKey.SelectedPairLabel),scope)};
         if(pair==null){rows.AddRange(shown.GroupBy(p=>PairStateMapper.StateText(PairStateMapper.Map([p]),p)).Select(g=>new HomeFact(HomeFactKind.Text,g.Key,g.Count().ToString())));
-            if(shown.Count==0)rows.Add(new HomeFact(HomeFactKind.Text,ui.GetString(Resource.String.empty_pairs),string.Empty));}
+        }
         else { AddPairFacts(rows,pair,card);var (label,icon)=PauseAction.For(pair.Definition.Rules.Paused);
             pause.SetIconResource(icon);Name(pause,ui.GetString(label)); }
         facts.Update(rows);

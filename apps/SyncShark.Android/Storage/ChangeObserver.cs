@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Android.Systems;
 using Handler = Android.OS.Handler;
 using Looper = Android.OS.Looper;
 using SyncShark.Core.Contracts;
@@ -65,7 +66,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         var m = MemberFor(pair);
         lock (pairs) BeginWalk(m);
         try { return LocalInventory.RangeRoot(pair, rangeKey, scope); }
-        catch { lock (pairs) Lose(m); throw; }
+        catch (Exception e) { lock (pairs) Lose(m, failure: e); throw; }
     }
 
     private void BeginWalk(PairObservation m)
@@ -137,11 +138,17 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
     private void Lose(PairObservation m, [System.Runtime.CompilerServices.CallerMemberName] string reason = "", Exception? failure = null)
     {
         if (m.Lost) return;
+        if (reason == nameof(InotifyQueue.SelfChanges))
+        {
+            try { LocalInventory.CheckRoot(m.Pair); }
+            catch (Exception e) when (e is ChangedUnderneathException or ErrnoException or Java.IO.IOException || LocalErrors.IsManagedIoFailure(e)) { failure = e; }
+        }
         m.Lost = true;
-        m.Trace?.Line(nameof(ObservationLost), "", "watcher", failure?.GetType().Name ?? reason);
+        var cause = LocalErrors.RootStop(failure)?.ToString() ?? failure?.GetType().Name ?? reason;
+        m.Trace?.Line(nameof(ObservationLost), "", "watcher", cause);
         ObservationLost?.Invoke(m.Pair.Id, failure?.Message ?? reason, m.Queue.AwaitingDestination);
         m.Pulse();
-        m.Repair?.Invoke(failure?.GetType().Name ?? reason, failure == null ? null : LocalErrors.NativeError(failure));
+        m.Repair?.Invoke(cause, failure == null ? null : LocalErrors.NativeError(failure));
     }
 
     private bool Drain(PairObservation m)
@@ -175,11 +182,12 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
             lock (pairs)
             {
                 m.Scope = scope; m.Repair = repair; m.Changed = changed;
-                if (!Drain(m) || start.JournalId != generation || !m.Walking || start.NextUsn > position) { repair(nameof(AttachAsync), null); return () => false; }
+                if (m.Lost || start.JournalId != generation || !m.Walking || start.NextUsn > position) { repair(nameof(AttachAsync), null); return () => false; }
+                if (!Drain(m)) return () => false;
                 m.Walking = false;
             }
             try { await Record(m, ct, start).ConfigureAwait(false); }
-            catch { lock (pairs) Lose(m); throw; }
+            catch (Exception e) { lock (pairs) Lose(m, failure: e); throw; }
             lock (pairs) m.Pump ??= Task.Factory.StartNew(() => PollThread(m), CancellationToken.None,
                 TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
             return () => false;
@@ -264,14 +272,8 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
             m.Lost = true;
             m.Stop.Cancel();
             m.Pulse();
-            _ = CloseAsync(m);
+            _ = m.CloseAsync();
         }
-    }
-
-    private static async Task CloseAsync(PairObservation m)
-    {
-        try { if (m.Pump != null) await m.Pump.ConfigureAwait(false); }
-        finally { m.Queue.Dispose(); m.Stop.Dispose(); }
     }
 
     public async Task RunAsync(CancellationToken ct)
