@@ -1,0 +1,271 @@
+using SyncShark.Core.Act;
+using SyncShark.Core.LocalFeed;
+using SyncShark.Core.Loop;
+using SyncShark.Core.Store;
+using SyncShark.Core.Tests.Convergence;
+using SyncShark.Core.Tests.Fakes;
+using SyncShark.Core.Tests.Store;
+using SyncShark.Core.Tests.TestDoubles;
+using static SyncShark.Core.Tests.Harness.SqlTrace;
+
+namespace SyncShark.Core.Tests.Loop;
+
+// No journal traffic or first sync can discover the files in these fixtures: only the owed scan can.
+internal sealed class RepairOwedChecks : IAsyncDisposable
+{
+    private readonly Db db;
+    private readonly FakeTimeProvider time;
+    private readonly PairDef pair;
+    private readonly PairLoop loop;
+    private readonly PairLoopChecks.JournalFree volume;
+    private readonly PairLoopChecks.Reader reader;
+    private readonly List<PendingRepair> starts = [];
+    private readonly CancellationTokenSource stop = new(TimeSpan.FromSeconds(30));
+    private Action<string[]>? onLine;
+    private Action? onCompleted, onAttached;
+    private const string FileName = "unchanged.txt";
+    private static readonly IgnoreRule Hidden = new(IgnoreRule.KindName.FileName, FileName);
+    private static PendingRepair Expected(string reason = LogLine.Requested, bool requested = true) =>
+        new(requested, Text.Get(TextKey.RepairCauseDetail, (TextArg.Reason, reason), (TextArg.Value, "")));
+
+    private RepairOwedChecks(Db store, PairDef initial, FakeDropbox cloud, FakeTimeProvider clock, bool walk)
+    {
+        db = store; time = clock; pair = initial; reader = new(cloud);
+        var log = new RepairChecks.Log(line => {
+            var fields = line.Split(LogLine.FieldSeparator);
+            if (fields is ["Stage", nameof(PairLoop.RequestRepair), "", var cause, var kind]) starts.Add(new(kind == LogLine.Requested, cause));
+            onLine?.Invoke(fields);
+        });
+        volume = new(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { Walks = 1, WalksEveryStart = walk };
+        loop = new(pair, db, volume, new LocalWrites(), _ => (reader, cloud), SettingsParser.Load(), log, clock, statusChanged: Completed);
+    }
+    private void Completed()
+    {
+        if (loop.Status.ObservationAttached) Interlocked.Exchange(ref onAttached, null)?.Invoke();
+        if (loop.Status is { LastRepairEnd: not null, Phase: PairPhase.Observing }) Interlocked.Exchange(ref onCompleted, null)?.Invoke();
+    }
+    private static async Task<RepairOwedChecks> Open(PcUser pc, FakeDropbox cloud, PairDef? seed = null, bool walk = false)
+    {
+        var clock = new FakeTimeProvider(); var db = await Db.OpenAsync(pc.At("fixture.db"), default, clock);
+        if (seed != null) {
+            await db.Pairs.AddAsync(seed with { Rules = seed.Rules with { FirstSynced = true } }, default);
+            await db.Observed.ApplyLocalAsync(seed.Id, [], new JournalPosition(0, 0), default);
+            await db.Observed.ApplyRemoteAsync(seed.Id, [], cloud.Snapshot(seed.RemoteRoot).Cursor, default);
+        }
+        return new(db, (await db.Pairs.ListAsync(default)).Single(), cloud, clock, walk);
+    }
+    public async ValueTask DisposeAsync() { stop.Dispose(); await volume.DisposeAsync(); await db.DisposeAsync(); }
+    private PendingRepair? Owed => db.Pairs.RepairOwed(pair.Id);
+    private async Task Drive(Func<bool>? done = null)
+    {
+        var running = loop.RunAsync(stop.Token);
+        try {
+            while (!running.IsCompleted && !stop.IsCancellationRequested && !(done?.Invoke() ?? loop.Status.Phase == PairPhase.Idle)) await Task.Yield();
+        } finally {
+            stop.Cancel();
+            try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+    }
+    private async Task Complete(PendingRepair? expected)
+    {
+        await Drive();
+        Check.Require(loop.Status.Phase == PairPhase.Idle && Owed == null &&
+            (expected == null ? starts.Count == 0 : starts.Count == 1 && starts[0] == expected) &&
+            reader.Calls[nameof(reader.ListAsync)] == starts.Count && volume.WholeWalks == starts.Count,
+            $"Expected {expected} once, got {string.Join(",", starts)}; still owed {Owed}");
+    }
+    public static async Task Run()
+    {
+        foreach (var online in new[] { false, true }) await AfterReplacement(online);
+        foreach (var before in new[] { false, true }) {
+            await EditSample(before, restart: false); await EditSample(before, restart: true);
+            await Successor(before);
+        }
+        await OpeningEdit(); await TakeRace(); await FailedWrites(); await BlockedJournal();
+        foreach (var point in new[] { "accepted", "listing", "merge", "backoff", "clear", "reset", "walk" }) await Restart(point);
+    }
+
+    // The publication callback is the first code after replacement, still under the writer. Simulate a stop on entry.
+    private static async Task AfterReplacement(bool online)
+    {
+        using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
+        File.WriteAllText(pc.At("pair/" + FileName), "unchanged");
+        var old = pair.Rules with { NewFilesOnlineOnly = online, Ignores = online ? [] : [Hidden] };
+        await using (var f = await Open(pc, cloud, pair with { Rules = old })) {
+            var saved = Expected(); var replaced = false;
+            try {
+                await f.db.Pairs.SetRulesAsync(pair.Id, f.pair.Rules with { Ignores = [], NewFilesOnlineOnly = false }, default, () => saved, result => {
+                    var rules = SettingsFile.Read(SettingsFile.PathFor(pc.At("fixture.db")))!.Pairs[pair.Id];
+                    replaced = ReferenceEquals(result, saved) && rules.Ignores.Count == 0 && !rules.NewFilesOnlineOnly && f.Owed == saved;
+                    throw new OperationCanceledException();
+                });
+            } catch (OperationCanceledException) when (replaced) { }
+            Check.Require(replaced, "The edit was visible on disk before the request");
+        }
+        await using var next = await Open(pc, cloud); await next.Complete(Expected());
+        Check.Require((await cloud.ReadOneAsync(pair.RemoteRoot + "/" + FileName, default)).Facts?.Size == "unchanged".Length,
+            "Restart missed the previously unobserved file");
+    }
+
+    // Count is read when PathScope is built. Enumeration also occurs while settings.json.new is open.
+    private sealed class RulesAtRead : IReadOnlyList<IgnoreRule>
+    {
+        internal Action? Read;
+        public int Count { get { Read?.Invoke(); return 1; } }
+        public IgnoreRule this[int index] => Hidden;
+        public IEnumerator<IgnoreRule> GetEnumerator() { Read?.Invoke(); yield return Hidden; }
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+    private static async Task EditSample(bool before, bool restart)
+    {
+        using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
+        var expected = Expected(before ? nameof(VolumeFeed) : LogLine.Requested);
+        await using (var f = await Open(pc, cloud, pair)) {
+            var rules = new RulesAtRead(); var signaled = false;
+            void Automatic() { signaled = true; f.loop.RequestRepair(false, nameof(VolumeFeed)); }
+            if (before) Automatic();
+            else rules.Read = () => {
+                var path = SettingsFile.PathFor(pc.At("fixture.db"));
+                if (!File.Exists(path + ".new")) return;
+                rules.Read = null;
+                Check.Require(SettingsFile.Read(path)!.Pairs[pair.Id].Ignores.Count == 0 && f.Owed == expected,
+                    "The old file did not coexist with the committed request before replacement");
+                Automatic();
+            };
+            await f.loop.UpdateRulesAsync(f.pair.Rules with { Ignores = rules }, default);
+            Check.Require(signaled && f.Owed == expected, "Wrong first cause at the rule writer sample");
+            if (!restart) { await f.Complete(expected); return; }
+        }
+        await using var next = await Open(pc, cloud); await next.Complete(expected);
+    }
+    private static async Task OpeningEdit()
+    {
+        using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
+        var rules = new RulesAtRead(); File.WriteAllText(pc.At("pair/" + FileName), "hidden");
+        await using var f = await Open(pc, cloud, pair with { Rules = pair.Rules with { Ignores = rules } });
+        rules.Read = () => {
+            rules.Read = null;
+            f.loop.UpdateRulesAsync(f.pair.Rules with { Ignores = [] }, default).GetAwaiter().GetResult();
+        };
+        await f.Complete(Expected());
+        Check.Require((await cloud.ReadOneAsync(pair.RemoteRoot + "/" + FileName, default)).Facts != null, "Opening Find overwrote the published scope");
+    }
+    private static async Task Successor(bool editFirst)
+    {
+        using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
+        await using (var f = await Open(pc, cloud, pair)) {
+            f.loop.RequestRepair(); await f.loop.SaveRepairAsync(default);
+            Task Edit() => f.loop.UpdateRulesAsync(f.pair.Rules with { Ignores = [Hidden] }, default);
+            if (editFirst) {
+                f.onCompleted = () => Edit().GetAwaiter().GetResult();
+                f.onAttached = f.stop.Cancel; // A cleared, but B has not yet saved itself at take.
+                await f.Drive();
+                Check.Require(f.starts.Count == 1 && f.onCompleted == null && f.onAttached == null, "Did not stop after the first clear");
+            } else { await f.Complete(Expected()); await Edit(); }
+            Check.Require(f.Owed == Expected(), "A successful scan removed a later equal request");
+        }
+        await using var next = await Open(pc, cloud); await next.Complete(Expected());
+    }
+
+    // Inject a press in the real take UPDATE, after sampling but before commit and removal.
+    private static async Task TakeRace()
+    {
+        using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
+        await using (var f = await Open(pc, cloud, pair)) {
+            f.loop.RequestRepair(false, nameof(VolumeFeed));
+            Task? saved = null;
+            Statement capture = (_, sql) => {
+                if (saved != null || !sql.StartsWith("UPDATE pair SET state_json=CASE WHEN ", StringComparison.Ordinal)) return;
+                f.loop.RequestRepair(); saved = f.loop.SaveRepairAsync(default);
+            };
+            OpenHook open = (handle, _, _) => { sqlite3_trace(handle, capture, 0); return 0; };
+            f.onLine = fields => { if (fields is ["Stage", nameof(PairLoop.RequestRepair), ..]) f.stop.Cancel(); };
+            Check.Require(sqlite3_auto_extension(open) == 0, "Cannot observe take");
+            try { await f.Drive(); if (saved != null) await saved; }
+            finally { sqlite3_cancel_auto_extension(open); GC.KeepAlive(capture); }
+            Check.Require(saved != null && f.starts.Single() == Expected(nameof(VolumeFeed), false) && f.Owed == Expected(nameof(VolumeFeed)),
+                "Take detached a later explicit request");
+        }
+        await using var next = await Open(pc, cloud); await next.Complete(Expected(nameof(VolumeFeed)));
+    }
+    private static async Task FailedWrites()
+    {
+        using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
+        await using var f = await Open(pc, cloud, pair);
+        const string reject = "CREATE TRIGGER reject BEFORE UPDATE OF state_json ON pair BEGIN SELECT RAISE(ABORT,'blocked'); END";
+        SettingsFileChecks.Raw(f.db, reject);
+        try { await f.loop.UpdateRulesAsync(f.pair.Rules with { Ignores = [Hidden] }, default); throw new InvalidDataException("Rule edit succeeded"); }
+        catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode == 19) { }
+        Check.Require(f.Owed == null && f.db.Pairs.Find(pair.Id)!.Rules.Ignores.Count == 0 && await f.loop.SaveRepairAsync(default) == null,
+            "A failed transaction published rules or queued work");
+        SettingsFileChecks.Raw(f.db, "DROP TRIGGER reject");
+        f.loop.RequestRepair(false, nameof(VolumeFeed)); await f.loop.SaveRepairAsync(default);
+        SettingsFileChecks.Raw(f.db, reject);
+        var retried = false;
+        await f.Drive(() => {
+            if (f.loop.Activity?.Kind == PairActivityKind.WaitForRetry && !retried) {
+                Check.Require(f.starts.Count == 0 && f.Owed == Expected(nameof(VolumeFeed), false), "Failed take lost the request or started work");
+                SettingsFileChecks.Raw(f.db, "DROP TRIGGER reject");
+                f.loop.RequestRepair(); f.loop.SaveRepairAsync(default).GetAwaiter().GetResult();
+                Check.Require(f.Owed == Expected(nameof(VolumeFeed)), "Failed take poisoned the next press or lost the first cause");
+                retried = true;
+            }
+            if (retried && f.loop.Activity?.Kind == PairActivityKind.WaitForRetry) f.time.AdvanceToNextTimer();
+            return f.loop.Status.Phase == PairPhase.Idle;
+        });
+        Check.Require(retried && f.starts.Single() == Expected(nameof(VolumeFeed)) && f.Owed == null, "Failed take did not recover in the same runner");
+    }
+    private static async Task BlockedJournal()
+    {
+        using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
+        await using var f = await Open(pc, cloud, pair);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ct = f.stop.Token; var running = f.loop.RunAsync(ct);
+        try {
+            while (f.loop.Status.Phase != PairPhase.Idle) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
+            var writer = f.db.Write<int>(async _ => { await release.Task.WaitAsync(ct); return 0; }, ct);
+            try {
+                await Task.Run(() => f.volume.LoseObservation!(nameof(VolumeFeed), null), ct).WaitAsync(ct);
+                Check.Require(!writer.IsCompleted && f.Owed == null, "Journal callback waited for the writer or wrote a marker before take");
+            } finally { release.TrySetResult(); await writer; }
+            while (f.loop.Status.LastRepairEnd == null || f.loop.Status.Phase != PairPhase.Idle) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
+            Check.Require(f.starts.Single() == Expected(nameof(VolumeFeed), false) && f.Owed == null, "Automatic recovery changed or left a request");
+        } finally {
+            f.stop.Cancel();
+            try { await running; } catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        }
+    }
+    private static async Task Restart(string point)
+    {
+        using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
+        File.WriteAllText(pc.At("pair/local"), "local"); cloud.User.Create("/Parent/remote", [1]); cloud.User.Create("/Parent/last", [2]);
+        await using (var f = await Open(pc, cloud, pair)) {
+            f.loop.RequestRepair(); await f.loop.SaveRepairAsync(default);
+            if (point == "reset") await f.db.Pairs.AcceptRootsAsync(pair, pair.Roots!, new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes), default);
+            if (point == "listing") {
+                var pages = 0;
+                f.onLine = fields => { if (fields is ["Stage", nameof(TextKey.StageDropboxPages), ..]) { pages++; f.stop.Cancel(); } };
+                await f.Drive();
+                Check.Require(pages == 1, "Listing did not stop on its first page");
+            }
+            if (point == "backoff") cloud.Faults.Add(new(nameof(cloud.ListAsync), 0, 1, FaultKind.ListingFailed));
+            if (point == "merge") SettingsFileChecks.Raw(f.db, "CREATE TRIGGER reject BEFORE INSERT ON item WHEN NEW.remote_exists=1 BEGIN SELECT RAISE(ABORT,'remote'); END");
+            if (point == "clear") SettingsFileChecks.Raw(f.db, "CREATE TRIGGER reject BEFORE UPDATE OF state_json ON pair WHEN json_type(NEW.state_json,'$.repairOwed') IS NULL BEGIN SELECT RAISE(ABORT,'clear'); END");
+            if (point is "merge" or "backoff" or "clear") {
+                await f.Drive(() => f.loop.Activity?.Kind == PairActivityKind.WaitForRetry);
+                Check.Require(f.loop.Activity?.Kind == PairActivityKind.WaitForRetry, $"Did not reach {point} backoff");
+                if (point != "backoff") SettingsFileChecks.Raw(f.db, "DROP TRIGGER reject");
+                if (point == "merge") Check.Require(f.db.Pairs.Find(pair.Id, PathNames.Key("local"))?.Local != null && f.db.Pairs.Find(pair.Id, PathNames.Key("remote")) == null, "Did not stop between side commits");
+                if (point == "clear") Check.Require(await f.loop.SaveRepairAsync(default) == null && f.loop.Status.LastRepairEnd != null, "A failed clear queued a new scan");
+            }
+            Check.Require(f.Owed == Expected() && f.starts.Count == (point is "accepted" or "reset" or "walk" ? 0 : 1), $"Lost request at {point}");
+        }
+        await using (var next = await Open(pc, cloud, walk: point == "walk")) {
+            await next.Complete(point == "reset" ? Expected(nameof(IObservedStore.LocalCursorAsync)) : Expected());
+            Check.Require(File.ReadAllBytes(pc.At("pair/remote")).SequenceEqual(new byte[] { 1 }) && File.ReadAllBytes(pc.At("pair/last")).SequenceEqual(new byte[] { 2 }) &&
+                (await cloud.ReadOneAsync("/Parent/local", default)).Facts?.Size == "local".Length, $"Replay at {point} missed files");
+            Check.Require(await next.loop.SaveRepairAsync(default) == null && next.Owed == null, "A late save restored a completed scan");
+        }
+        if (point == "accepted") foreach (var _ in new[] { 1, 2 }) { await using var clean = await Open(pc, cloud); await clean.Complete(null); }
+    }
+}
