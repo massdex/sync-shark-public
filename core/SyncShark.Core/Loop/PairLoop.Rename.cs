@@ -30,7 +30,7 @@ public sealed partial class PairLoop
     /// <summary>Asks the loop for a turn, for work it was handed outside its feeds (names notices made due).</summary>
     public void Wake() => Signal();
     // With the automatic setting, each names notice the turn just recorded goes through the same checks and rename as a manual Confirm.
-    private async Task FixNames(Actor actor, IReadOnlyCollection<ItemRow> named, CancellationToken ct)
+    internal async Task FixNames(Actor actor, IReadOnlyCollection<ItemRow> named, CancellationToken ct)
     {
         if (named.Count == 0 || !current.Rules.FixesNames(fixNamesApp?.Invoke() ?? false)) return;
         await Rename(actor, db.Pairs.Lookup(current.Id, (find, _, _) => named.Select(n => RenameChecks.Resolve(n.Path, n.LastError, find)).OfType<Rename>().DistinctBy(r => PathNames.Key(r.Target)).ToArray()), ct);

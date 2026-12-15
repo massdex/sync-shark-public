@@ -1,5 +1,6 @@
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Host;
+using SyncShark.Host.Presentation;
 using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Store;
@@ -32,6 +33,13 @@ internal static class NoticeActionsChecks
 
     public static async Task Run()
     {
+        foreach (var code in new[] { nameof(TextKey.RootLocalIdentityChanged), nameof(TextKey.FailRootChanged), nameof(TextKey.LocalRootMissing) })
+        {
+            var notice = new ItemInfo(null, code);
+            Check.Require(NoticeFilter.OffersRootChoices(notice, false) == (code != nameof(TextKey.LocalRootMissing)) &&
+                !NoticeFilter.OffersRootChoices(notice, true) && !NoticeFilter.OffersRootChoices(notice with { Path = "item" }, false) &&
+                !NoticeFilter.OffersRootChoices(notice with { Count = 1 }, false), "Wrong Keep/Reset scope for " + code);
+        }
         await CharacterBatch();
         await RunCase(false);
         await RunCase(true);

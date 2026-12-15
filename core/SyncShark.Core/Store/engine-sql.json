@@ -13,6 +13,7 @@
   "RepairOwed": "SELECT json_extract(state_json,'$.repairOwed') FROM pair WHERE id=$p",
   "SetRepairOwed": "UPDATE pair SET state_json=CASE WHEN $v IS NULL THEN json_remove(state_json,'$.repairOwed') ELSE json_set(state_json,'$.repairOwed',json($v)) END WHERE id=$p",
   "SetError": "UPDATE pair SET last_error=$v WHERE id=$p",
+  "TrySetError": "{SetError} AND last_error IS $expected",
   "SetRoots": "UPDATE pair SET local_volume_serial=$serial,local_root_file_id=$local,remote_root_id=$remote,remote_namespace_id=$ns,local_drive_type=$type WHERE id=$p",
   "AddDriveTypeColumn": "ALTER TABLE pair ADD COLUMN local_drive_type INTEGER; PRAGMA user_version=6",
   "SeedDriveType": "UPDATE pair SET local_drive_type=$type WHERE id=$p AND local_drive_type IS NULL AND local_volume_serial=$serial AND local_root_file_id=$local AND remote_root_id=$remote AND remote_namespace_id=$ns",

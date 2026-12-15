@@ -15,9 +15,12 @@ public sealed class NoticeFilter
     private ItemInfo[] reasons = [], parts = [];
     private string? reason, part;
 
+    /// <summary>Both local and remote root mismatches can be confirmed by the user.</summary>
+    public static bool OffersRootChoices(string? code) => code is nameof(TextKey.FailRootChanged) or nameof(TextKey.RootLocalIdentityChanged);
+
     /// <summary>Only a visible pair-level root change offers Keep roots and Reset roots, never a file or a batch.</summary>
     public static bool OffersRootChoices(ItemInfo item, bool hidden) =>
-        !hidden && item is { Path: null, Count: null } && item.Code == TextKey.FailRootChanged.ToString();
+        !hidden && item is { Path: null, Count: null } && OffersRootChoices(item.Code);
 
     /// <summary>The reason summaries listed as choices.</summary>
     public IReadOnlyList<ItemInfo> Reasons => reasons;

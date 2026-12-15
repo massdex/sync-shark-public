@@ -1,3 +1,6 @@
+using SyncShark.Android.Storage;
+using SyncShark.Core.Loop;
+using SyncShark.Core.Tests.TestDoubles;
 using SyncShark.Android.Screens;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
@@ -14,7 +17,13 @@ internal static class StartupCursorTests
         await world.Open();
         await world.Add(id);
         File.WriteAllText(Path.Combine(world.Parent, leaf), leaf);
-        await world.Start(); await world.Settle(); await world.Stop(); await world.Open();
+        await world.Start(); await world.Settle(); await world.Stop();
+        int providers = 0;
+        Task Open() => world.Open(provider: account => {
+            Interlocked.Increment(ref providers);
+            return (world.Accounts[account], world.Accounts[account]);
+        });
+        await Open();
         var pair = world.Definition(id);
         var roots = pair.Roots!;
         using var stat = global::Android.Systems.Os.Lstat(world.Parent)!;
@@ -24,23 +33,60 @@ internal static class StartupCursorTests
         var cloud = world.Accounts[id];
         cloud.Faults.Add(new(nameof(IRemoteReader.ListAsync), 0, 1, FaultKind.ListingFailed));
         foreach (var saved in new[] { legacy with { LocalRootFileId = roots.LocalRootFileId + "0" },
-            roots with { VolumeSerial = roots.VolumeSerial ^ 1 }, legacy })
+            roots with { LocalRootFileId = roots.LocalRootFileId + "0" }, roots with { VolumeSerial = roots.VolumeSerial ^ 1 }, legacy, roots })
         {
             await world.Store.Pairs.AcceptRootsAsync(pair, saved, null, default);
             await world.Start();
-            if (saved == legacy) await world.Settle();
+            var match = saved == legacy || saved == roots;
+            if (match) await world.Settle();
             else await WaitForRootChange(world, id);
-            await world.Stop(); await world.Open();
+            await world.Stop();
+            Check.Require(Interlocked.Exchange(ref providers, 0) == (match ? 1 : 0), "Provider constructed before proving the saved root");
+            await Open();
             var stored = world.Definition(id);
-            Check.Require(saved == legacy ? stored.Roots == roots && roots.VolumeSerial < 0 && stored.LastError == null :
-                stored.Roots == saved && stored.LastError == nameof(TextKey.FailRootChanged), "Wrong root after remount");
+            Check.Require(match ? stored.Roots == roots && roots.VolumeSerial < 0 && stored.LastError == null :
+                stored.Roots == saved && stored.LastError == nameof(TextKey.RootLocalIdentityChanged), "Wrong root after remount");
             Check.Require(baseline != null && world.Store.Pairs.Find(id, PathNames.Key(leaf))?.Base == baseline &&
                 cursor != null && await world.Store.Observed.RemoteCursorAsync(id, default) == cursor && cloud.Faults.PendingCount == 1,
                 "Root check reset the agreement or relisted Dropbox");
         }
+        await NoticeAtAttachment(world, id);
     }
 
-    private static Task WaitForRootChange(TestHost world, string id, TextKey expected = TextKey.FailRootChanged) => StageLimit.Run("root change", async ct => {
+    // Lose observation from the clear notification itself, before the first remote cursor or batch.
+    private static async Task NoticeAtAttachment(TestHost world, string id)
+    {
+        const string missing = nameof(TextKey.LocalRootMissing);
+        var clock = new FakeTimeProvider(); var cloud = world.Accounts[id]; var settings = SettingsParser.Load();
+        await world.Store.Pairs.SetPairErrorAsync(id, missing, default);
+        await using var observer = new InterruptedWalk(new ChangeObserver(world.Store.Observed, settings, world.Disk.Files), (_, _) => Task.CompletedTask);
+        var cleared = false; var restored = false;
+        var loop = new PairLoop(world.Definition(id), world.Store, observer, world.Disk.Files, _ => (cloud, cloud), settings, world, clock,
+            statusChanged: () => {
+                var error = world.Definition(id).LastError;
+                if (!cleared && error == null)
+                {
+                    cleared = true;
+                    observer.Lose!(missing, null);
+                }
+                else if (cleared && error == missing) restored = true;
+            });
+        using var stop = new CancellationTokenSource();
+        var running = loop.RunAsync(stop.Token);
+        try
+        {
+            await StageLimit.Run("second loss before first batch", async ct => {
+                while (!running.IsCompleted && loop.Activity?.Kind != PairActivityKind.WaitForRetry && loop.Status.Phase != PairPhase.Idle)
+                {
+                    ct.ThrowIfCancellationRequested(); await Task.Yield();
+                }
+                Check.Require(cleared && restored && world.Definition(id).LastError == missing, "A stale snapshot suppressed the next missing notice");
+            });
+        }
+        finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
+    }
+
+    private static Task WaitForRootChange(TestHost world, string id, TextKey expected = TextKey.RootLocalIdentityChanged) => StageLimit.Run("root change", async ct => {
         while (world.Definition(id).LastError == null) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
         Check.Require(world.Definition(id).LastError == expected.ToString(), "Expected a typed root refusal");
     });
@@ -84,7 +130,10 @@ internal static class StartupCursorTests
         else Depart();
         if (stopped)
         {
-            await world.Open();
+            await world.Open(provider: account => {
+                Check.Require(File.Exists(Path.Combine(world.Parent, leaf)), "A stopped root reached the provider");
+                return (world.Accounts[account], world.Accounts[account]);
+            });
             await world.Start();
         }
         async Task CheckNotice(TextKey expected)
@@ -93,18 +142,19 @@ internal static class StartupCursorTests
             var page = ScreenHost.Value<Page<ItemInfo>>(await world.Call(ScreenHost.Method(nameof(ItemList)), new NoticeFilter().Page(id, false, null, null)));
             var notice = page.Items.Single();
             var actions = new NoticeActions(null!, new Notices(null!)).Offered(new(pair, notice));
-            Check.Require(pair.Notices == 1 && notice.Code == expected.ToString() && (expected == TextKey.FailRootChanged
+            Check.Require(pair.Notices == 1 && notice.Code == expected.ToString() && (expected == TextKey.RootLocalIdentityChanged
                 ? actions.Select(a => a.Word).SequenceEqual([OptionKeys.KeepValue, OptionKeys.FirstSyncValue])
                 : actions.Length == 0), "Wrong root notice or choices");
         }
-        var expected = change == "replace" ? TextKey.FailRootChanged : TextKey.LocalRootMissing;
+        var expected = change == "replace" ? TextKey.RootLocalIdentityChanged : TextKey.LocalRootMissing;
         await WaitForRootChange(world, id, expected);
         await CheckNotice(expected);
         Check.Require((change != "replace" || stopped || world.RepairCount(LogLine.InProgressOutcome) == walks) && world.Store.Pairs.Find(id, key) == item &&
             await world.Store.Observed.LocalCursorAsync(id, default) == local && await world.Store.Observed.RemoteCursorAsync(id, default) == remote,
             "Root departure reopened Repair or changed observations or cursors");
-        if (change == "move")
+        if (change is "move" or "replace")
         {
+            if (change == "replace") Directory.Move(world.Parent, world.Parent + ".substitute");
             Directory.Move(world.Parent + ".old", world.Parent);
             var cloud = world.Accounts[id];
             cloud.User.Create(world.Definition(id).RemoteRoot + "/arrived", [7]);
@@ -116,6 +166,8 @@ internal static class StartupCursorTests
                     ct.ThrowIfCancellationRequested();
                     await Task.Yield();
                 }
+                Check.Require(world.Definition(id).LastError == null &&
+                    ScreenHost.Value<PairInfo>(await world.Call("pair.get", new PairId(id))).Notices == 0, "Original returned with a stale root notice");
                 Check.Require(File.ReadAllBytes(path).SequenceEqual(new byte[] { 7 }), "Resumed sync lost the remote change");
             });
         }
@@ -127,7 +179,7 @@ internal static class StartupCursorTests
                 while (world.Definition(id).LastError == nameof(TextKey.LocalRootMissing)) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
             });
             Check.Require(world.Definition(id).Roots == saved, "Recreated root accepted without confirmation");
-            await CheckNotice(TextKey.FailRootChanged);
+            await CheckNotice(TextKey.RootLocalIdentityChanged);
         }
     }
 
@@ -191,8 +243,12 @@ internal static class StartupCursorTests
         public JournalPosition Head() => inner.Head();
         public bool CaughtUp(string id, JournalPosition head) => inner.CaughtUp(id, head);
         public Task ReachedAsync(string id, JournalPosition head) => inner.ReachedAsync(id, head);
-        public Task<Func<bool>> AttachAsync(PairDef p, Func<PathScope> s, JournalPosition j, Action changed, Action<string, int?> repair, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null) =>
-            inner.AttachAsync(p, s, j, changed, repair, ct, owned, reconcile);
+        internal Action<string, int?>? Lose { get; private set; }
+        public Task<Func<bool>> AttachAsync(PairDef p, Func<PathScope> s, JournalPosition j, Action changed, Action<string, int?> repair, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null)
+        {
+            Lose = repair;
+            return inner.AttachAsync(p, s, j, changed, repair, ct, owned, reconcile);
+        }
         public void Detach(string id) => inner.Detach(id);
         public Task RunAsync(CancellationToken ct) => inner.RunAsync(ct);
         public LocalSeen? ReadRangeRoot(PairDef p, string range, bool owned, PathScope s, Action<string,long,bool>? reconcile) => inner.ReadRangeRoot(p, range, owned, s, reconcile);

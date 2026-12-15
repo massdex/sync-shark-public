@@ -21,7 +21,7 @@ public static class LocalInventory
         if (StatxMetadata.TryRead(path, out var stat) && OsConstants.S_ISDIR(stat.Mode))
             return (volume, stat.Inode.ToString(CultureInfo.InvariantCulture));
         var missing = new DirectoryNotFoundException(path);
-        throw new ChangedUnderneathException(path, new ItemFailedException(path, LocalErrors.RootReadCause(missing)!.Value, missing));
+        throw LocalErrors.RootFailure(path, TextKey.LocalRootMissing, missing);
     }
 
     internal static void CheckRoot(PairDef pair)
@@ -30,7 +30,7 @@ public static class LocalInventory
         if (pair.Roots is not {} id) throw new ChangedUnderneathException(pair.LocalRoot);
         if (current != (id.VolumeSerial, id.LocalRootFileId))
             // Writers still need the changed-underneath signal, including at upload EOF.
-            throw new ChangedUnderneathException(pair.LocalRoot, new ItemFailedException(pair.LocalRoot, TextKey.FailRootChanged, null));
+            throw LocalErrors.RootFailure(pair.LocalRoot, TextKey.FailRootChanged);
     }
 
     internal static long MtimeTicks(long seconds, long nanoseconds) =>

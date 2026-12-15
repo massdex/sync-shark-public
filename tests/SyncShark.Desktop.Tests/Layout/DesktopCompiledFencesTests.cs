@@ -151,6 +151,7 @@ public sealed class DesktopCompiledFencesTests
         ["SyncShark.Host.Presentation.GlyphPaths.get_Discard"] = ["delete"],
         ["SyncShark.Host.Presentation.GlyphPaths.get_Download"] = ["download"],
         ["SyncShark.Host.Presentation.NoticeFilter.CharacterSummary"] = ["character"],
+        ["SyncShark.Host.Presentation.NoticeFilter.OffersRootChoices"] = ["FailRootChanged", "RootLocalIdentityChanged"],
         ["SyncShark.Host.Presentation.NoticeFilter.get_GroupBy"] = ["character"],
         ["SyncShark.Host.Presentation.NoticeFilter.get_ReadsCharacters"] = ["FailNameForbidden"],
         ["SyncShark.Host.Presentation.NoticePreview.TooLarge"] = ["unrepresentable"],

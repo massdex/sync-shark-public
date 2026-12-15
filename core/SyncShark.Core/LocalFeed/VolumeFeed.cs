@@ -102,6 +102,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
                 foreach(var m in valid.Where(m=>m.Cursor.NextUsn<next.NextUsn))
                 {
                     try { await Apply(m,page.Records,next,interrupt.Token); }
+                    catch (Exception e) when (LocalErrors.RootStop(e) is {} reason) { Retry(m, reason.ToString()); }
                     catch (InsufficientSpaceException) { m.DiskFull=true; throw; }
                 }
                 failures=0; stalled=false;

@@ -42,6 +42,10 @@ public static class LocalErrors
         _ => fallback
     };
 
+    /// <summary>Preserves the configured-root cause inside the change signal required by local writers.</summary>
+    public static ChangedUnderneathException RootFailure(string path, TextKey cause, Exception? error = null) =>
+        new(path, new ItemFailedException(path, cause, error));
+
     /// <summary>Only a missing or replaced configured root stops observation, not an ordinary item change.</summary>
     public static TextKey? RootStop(Exception? error) =>
         error is ChangedUnderneathException { InnerException: ItemFailedException { Cause: TextKey.FailRootChanged or TextKey.LocalRootMissing } reason } ? reason.Cause : null;

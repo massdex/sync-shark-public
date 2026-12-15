@@ -129,6 +129,8 @@ internal sealed class PairStore(Db db) : IPairStore
     }), ct);
     public Task SetNameAsync(string pairId, string name, CancellationToken ct) => Update(pairId, pair => pair with { Name = name }, ct);
     public Task SetPairErrorAsync(string pairId, string? error, CancellationToken ct) => db.Write(c => c.Exec(SqlKey.SetError, ("p", pairId), ("v", error)), ct);
+    public Task<bool> TrySetPairErrorAsync(string pairId, string? expected, string? error, CancellationToken ct) => db.Write(c =>
+        c.Exec(SqlKey.TrySetError, ("p", pairId), ("expected", expected), ("v", error)) != 0, ct);
     public Task<bool> SeedDriveTypeAsync(string pairId, RootIds roots, DriveType type, CancellationToken ct) => db.Write(c =>
         c.Exec(SqlKey.SeedDriveType, ("p", pairId), ("serial", roots.VolumeSerial), ("local", roots.LocalRootFileId),
             ("remote", roots.RemoteRootId), ("ns", roots.RemoteNamespaceId), ("type", (int)type)) != 0, ct);

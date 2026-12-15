@@ -312,4 +312,6 @@ public enum TextKey
     UpdateLaunched,
     /// <summary>Secondary failure while removing an incomplete update.</summary>
     UpdateCleanup,
+    /// <summary>The saved root is back and its notice has cleared.</summary>
+    StageRootNoticeCleared,
 }

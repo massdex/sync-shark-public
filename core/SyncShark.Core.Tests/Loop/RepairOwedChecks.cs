@@ -22,7 +22,7 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
     private readonly List<PendingRepair> starts = [];
     private readonly CancellationTokenSource stop = new(TimeSpan.FromSeconds(30));
     private Action<string[]>? onLine;
-    private Action? onCompleted, onAttached;
+    private Action? onCompleted, onAttached, onFault;
     private const string FileName = "unchanged.txt";
     private static readonly IgnoreRule Hidden = new(IgnoreRule.KindName.FileName, FileName);
     private static PendingRepair Expected(string reason = LogLine.Requested, bool requested = true) =>
@@ -36,7 +36,7 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
             if (fields is ["Stage", nameof(PairLoop.RequestRepair), "", var cause, var kind]) starts.Add(new(kind == LogLine.Requested, cause));
             onLine?.Invoke(fields);
         });
-        volume = new(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }) { Walks = 1, WalksEveryStart = walk };
+        volume = new(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }, () => onFault?.Invoke()) { Walks = 1, WalksEveryStart = walk };
         loop = new(pair, db, volume, new LocalWrites(), _ => (reader, cloud), SettingsParser.Load(), log, clock, statusChanged: Completed);
     }
     private void Completed()
@@ -76,6 +76,7 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
     }
     public static async Task Run()
     {
+        foreach (var point in new[] { "missing", "ordinary", "before", "after", "restart" }) await InterruptedRepair(point);
         foreach (var online in new[] { false, true }) await AfterReplacement(online);
         foreach (var before in new[] { false, true }) {
             await EditSample(before, restart: false); await EditSample(before, restart: true);
@@ -83,6 +84,43 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
         }
         await OpeningEdit(); await TakeRace(); await FailedWrites(); await BlockedJournal();
         foreach (var point in new[] { "accepted", "listing", "merge", "backoff", "clear", "reset", "walk" }) await Restart(point);
+    }
+
+    private static async Task InterruptedRepair(string point)
+    {
+        using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
+        var expected = Expected(nameof(VolumeFeed));
+        await using (var f = await Open(pc, cloud, pair))
+        {
+            f.loop.RequestRepair(true, nameof(VolumeFeed)); await f.loop.SaveRepairAsync(default);
+            f.volume.Walks = 0;
+            f.onFault = () => {
+                if (point == "before") f.loop.RequestRepair();
+                if (point != "ordinary") throw new ChangedUnderneathException(pair.LocalRoot,
+                    new ItemFailedException(pair.LocalRoot, TextKey.LocalRootMissing, null));
+            };
+            var interrupted = false;
+            await f.Drive(() => {
+                if (f.loop.Activity?.Kind == PairActivityKind.WaitForRetry)
+                {
+                    if (!interrupted)
+                    {
+                        Check.Require(f.Owed == expected && f.loop.Status.LastRepairEnd == null && f.starts.Single() == expected,
+                            "Interrupted scan changed the accepted request");
+                        if (point == "restart") return true;
+                        if (point == "after") f.loop.RequestRepair();
+                        File.WriteAllText(pc.At("pair/" + FileName), FileName);
+                        interrupted = true;
+                    }
+                    f.time.AdvanceToNextTimer();
+                }
+                return f.loop.Status.Phase == PairPhase.Idle;
+            });
+            if (point != "restart") Check.Require(interrupted && f.starts.SequenceEqual([expected, expected]) && f.volume.WholeWalks == 1 &&
+                f.Owed == null && (await cloud.ReadOneAsync(pair.RemoteRoot + "/" + FileName, default)).Facts != null,
+                $"Lost or changed taken request at {point}: {string.Join(",", f.starts)}");
+        }
+        await using var next = await Open(pc, cloud); await next.Complete(point == "restart" ? expected : null);
     }
 
     // The publication callback is the first code after replacement, still under the writer. Simulate a stop on entry.

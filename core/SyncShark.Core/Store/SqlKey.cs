@@ -15,6 +15,7 @@ internal enum SqlKey
     RepairOwed,
     SetRepairOwed,
     SetError,
+    TrySetError,
     SetRoots,
     AddDriveTypeColumn,
     SeedDriveType,

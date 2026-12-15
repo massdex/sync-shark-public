@@ -24,7 +24,7 @@ internal sealed partial class Pair(ScreenActivity ui)
     private EditText nameField, ignoreField;
     private bool Fresh => PairDraft.IsUnsaved(saved);
     private bool Moving => !Fresh && PairDraft.Move(saved, draft) != null;
-    private bool NeedsRoots => saved.LastError == nameof(TextKey.FailRootChanged);
+    private bool NeedsRoots => NoticeFilter.OffersRootChoices(saved.LastError);
     private bool Edited => PairDraft.HasEdits(folders.Staged.Count, "", ignores, baseline, name, saved.Name);
     internal bool Editing => saved != null && opening == null;
     internal bool CanRemove => Editing && !Fresh;

@@ -10,6 +10,14 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## Unreleased
+
+### Fixed
+
+- Windows now checks that the local folder is the original one when a pair starts. As on Android, if the folder is missing, syncing resumes automatically when the same folder returns.
+- If a pair's local folder is replaced, Notices says so on Windows and Android: restore the original folder and the pair resumes by itself, or choose **Keep roots** to accept the replacement and keep sync history, or **Reset roots** to start the first sync again.
+- An old warning that a pair's folder changed now clears when a full Repair confirms that both the local and Dropbox folders are the originals.
+
 ## 0.4.89
 
 ### Changed

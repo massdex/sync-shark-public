@@ -7,19 +7,23 @@ namespace SyncShark.Core.Loop;
 public sealed partial class PairLoop
 {
     private PendingRepair? repair = db.Pairs.RepairOwed(pair.Id);
-    // A changed root or restored drive stops the pair; a missing root or binding loss retries the session; journal-free loss explains the next walk.
+    // A restored drive stops the pair; local root or binding loss retries the session; journal-free loss explains the next walk.
     private string? observationLost;
     /// <summary>Queues one whole-pair Repair, keeping the first cause and any explicit user request.</summary>
     public void RequestRepair(bool requested = true, string reason = LogLine.Requested, int? native = null)
     {
         var cause = Cause(reason, native);
+        PublishRepair(previous => Fold(previous, requested, cause));
+    }
+    private void PublishRepair(Func<PendingRepair?, PendingRepair> next)
+    {
         PendingRepair? previous;
-        PendingRepair next;
+        PendingRepair replacement;
         do
         {
             previous = Volatile.Read(ref repair);
-            next = Fold(previous, requested, cause);
-        } while (!ReferenceEquals(Interlocked.CompareExchange(ref repair, next, previous), previous));
+            replacement = next(previous);
+        } while (!ReferenceEquals(Interlocked.CompareExchange(ref repair, replacement, previous), previous));
         Signal();
     }
     private static PendingRepair Fold(PendingRepair? previous, bool requested, string cause) =>
@@ -185,20 +189,28 @@ public sealed partial class PairLoop
         interrupted.Remove(removal);
         return true;
     }
-    private async Task<RepairResult> RequestedRepair(bool requested,string cause,IRemoteReader reader,bool owned,CancellationToken ct,bool listRemote)
+    private async Task<RepairResult> RequestedRepair(PendingRepair? request,string cause,IRemoteReader reader,bool owned,CancellationToken ct,bool listRemote)
     {
         if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Repairing };
         try
         {
             var whole = current.Rules.FirstSyncs.FirstOrDefault(r => r.Path.Length == 0);
-            var result = await RangeRepair("", whole, reader, owned, requested, cause, ct, listRemote);
+            var result = await RangeRepair("", whole, reader, owned, request?.Requested == true, cause, ct, listRemote);
             if (whole != null) await db.Pairs.MarkScannedAsync(current.Id, whole, ct);
 #if WINDOWS
             if (owned) Actor.MarkAgreedRoot(current,log);
 #endif
+            // The walk proved the local root; only a completed listing also proved the saved Dropbox root.
+            if (result.RemoteComplete && current.LastError == nameof(TextKey.FailRootChanged))
+                await ReplaceRootNotice(nameof(TextKey.FailRootChanged), null, ct);
             Published = status with { LastRepairEnd = clock.GetUtcNow(), Phase = PairPhase.Observing };
             return result;
         }
-        catch (Exception e) when (listRemote && LocalErrors.RootStop(e) == null) { RequestRepair(requested:false, reason:e.GetType().Name); throw; } // A failed walk alone is retried by the next start's walk.
+        catch (Exception e) when (listRemote && (request != null || LocalErrors.RootStop(e) == null))
+        {
+            if (request == null) RequestRepair(requested: false, reason: e.GetType().Name);
+            else PublishRepair(live => live == null ? request : Fold(request, live.Requested, live.Cause));
+            throw;
+        }
     }
 }

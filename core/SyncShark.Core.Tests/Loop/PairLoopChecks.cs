@@ -235,17 +235,98 @@ internal static class PairLoopChecks
         }
         finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
     }
-    private static async Task ChangedLocalRootStopsUntilKeep()
+    private static async Task RootNoticeAfterRepair(string? expected, bool request = true, bool wrongRemote = false,
+        bool missingLocal = false, string prior = nameof(TextKey.FailRootChanged))
+    {
+        var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
+        var (root, cloud, pair) = await PairFixtureAsync(clock, pc);
+        if (wrongRemote) pair = pair with { Roots = pair.Roots! with { RemoteNamespaceId = "other" } };
+        await using var db = await Db.OpenAsync(pc.At("fixture.db"), default, clock);
+        await db.Pairs.AddAsync(pair, default);
+        await db.Pairs.SetPairErrorAsync(pair.Id, prior, default);
+        var clears = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var log = RepairLog(out _, clears);
+        await using var volume = new JournalFree(new VolumeFeed(root, db.Observed, log), db.Observed, _ => { },
+            () => throw LocalErrors.RootFailure(root, TextKey.LocalRootMissing)) { Walks = missingLocal ? 0 : 1 };
+        await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+        if (request) await db.Pairs.SetRepairOwedAsync(pair.Id, () => new(true, LogLine.Requested), false, default);
+        var reader = new Reader(cloud);
+        var (loop, startStop, running) = StartLoop(pair, db, volume, reader, cloud, log, clock); using var stop = startStop;
+        try
+        {
+            if (wrongRemote) await running.WaitAsync(stop.Token);
+            else if (missingLocal) await RepairChecks.Until(volume.RunAsync(stop.Token), running, stop.Token)(() => loop.Activity?.Kind == PairActivityKind.WaitForRetry);
+            else await Settle(loop, clock, stop, running, () => loop.Status.ObservationAttached);
+            Check.Require(reader.Calls[nameof(reader.RootIdAsync)] == (request ? 1 : 0) &&
+                (missingLocal || reader.Calls[nameof(reader.ListAsync)] == (request && !wrongRemote ? 1 : 0)) &&
+                (loop.Status.LastRepairEnd != null) == !(wrongRemote || missingLocal), "Wrong whole-pair Repair scope or outcome");
+            var actual = db.Pairs.Find(pair.Id)!.LastError;
+            Check.Require(actual == expected, $"Repair left {actual ?? "no error"}, expected {expected ?? "no error"}");
+            Check.Require(clears.SequenceEqual(expected == null ? [prior] : Array.Empty<string>()), "Wrong clear log after Repair");
+        }
+        finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
+    }
+
+    private static async Task ReturnedLocalRoot(string? prior)
+    {
+        var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
+        var (root, cloud, pair) = await PairFixtureAsync(clock, pc);
+        await using var db = await Db.OpenAsync(pc.At("fixture.db"), default, clock);
+        await db.Pairs.AddAsync(pair, default);
+        var clears = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var repairLog = RepairLog(out var repairs, clears);
+        var waits = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var log = new RepairChecks.Log(line => {
+            repairLog.Line(line);
+            if (line.Split(LogLine.FieldSeparator) is ["Wait", nameof(PairLoop), ..]) waits.Enqueue(line);
+        });
+        await using var volume = new JournalFree(new VolumeFeed(root, db.Observed, log), db.Observed, _ => { }) { WalksEveryStart = false };
+        await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+        if (prior != null) await db.Pairs.SetPairErrorAsync(pair.Id, prior, default);
+        Directory.Move(root, pc.At("away"));
+        var reader = new Reader(cloud);
+        var (loop, startStop, running) = StartLoop(pair, db, volume, reader, cloud, log, clock); using var stop = startStop;
+        try
+        {
+            var until = RepairChecks.Until(volume.RunAsync(stop.Token), running, stop.Token);
+            await until(() => loop.Activity?.Kind == PairActivityKind.WaitForRetry || running.IsCompleted);
+            Check.Require(db.Pairs.Find(pair.Id)!.LastError == (prior ?? nameof(TextKey.LocalRootMissing)) && !running.IsCompleted,
+                "The missing Windows root did not report a retryable stop");
+            Directory.CreateDirectory(root);
+            var firstWait = loop.Activity?.RetryAtUtc;
+            await until(clock.AdvanceToNextTimer);
+            await until(() => running.IsCompleted || loop.Activity?.RetryAtUtc is {} next && next != firstWait);
+            Check.Require(!running.IsCompleted && !loop.Status.ObservationAttached && db.Pairs.Find(pair.Id)!.Roots == pair.Roots &&
+                db.Pairs.Find(pair.Id)!.LastError == (prior ?? nameof(TextKey.RootLocalIdentityChanged)) && reader.Calls[nameof(reader.ContinueAsync)] == 0,
+                "A substitute was accepted, stopped permanently or overwrote an unrelated error");
+            Check.Require(waits.SequenceEqual(new[] { TextKey.LocalRootMissing, TextKey.RootLocalIdentityChanged }.Select(key =>
+                LogLine.Of("Wait", nameof(PairLoop), root, Text.Get(key, (TextArg.Path, root)), nameof(Outcome.Transient)))),
+                "Each local root stop must log one Wait line with its notice even when an unrelated error is kept");
+            Directory.Move(root, pc.At("substitute"));
+            Directory.Move(pc.At("away"), root);
+            cloud.User.Create(pair.RemoteRoot + "/arrived", [7]);
+            await Settle(loop, clock, stop, running, () => loop.Status.ObservationAttached);
+            Check.Require(db.Pairs.Find(pair.Id)!.LastError == prior && File.ReadAllBytes(Path.Combine(root, "arrived")).SequenceEqual(new byte[] { 7 }) &&
+                repairs.IsEmpty && reader.Calls[nameof(reader.ListAsync)] == 0 && db.Pairs.RepairOwed(pair.Id) == null,
+                "Original root did not resume from the saved cursors without Repair");
+            Check.Require(clears.SequenceEqual(prior == null ? [nameof(TextKey.RootLocalIdentityChanged)] : Array.Empty<string>()),
+                "Attachment must log only the local notice it cleared");
+        }
+        finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
+    }
+
+    private static async Task ChangedLocalRootStopsUntilKeep(Func<RootIds, RootIds> substitute)
     {
         var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
         var (root, cloud, pair) = await PairFixtureAsync(clock, pc);
         var confirmed = pair.Roots!;
-        pair = pair with { Roots = confirmed with { VolumeSerial = confirmed.VolumeSerial ^ 1 } };
+        pair = pair with { Roots = substitute(confirmed) };
         await using var db = await Db.OpenAsync(pc.At("root.db"), default, clock);
         await db.Pairs.AddAsync(pair, default);
         var log = RepairLog(out var repairs);
-        await using var volume = new JournalFree(new VolumeFeed(root, db.Observed, log), db.Observed, _ => { },
-            () => throw new ChangedUnderneathException(root, new ItemFailedException(root, TextKey.FailRootChanged, null)));
+        await using var volume = new JournalFree(new VolumeFeed(root, db.Observed, log), db.Observed, _ => { });
         var local = new LocalFacts(false, 1, 1, DateTime.UnixEpoch.Ticks);
         var remote = cloud.User.Create(pair.RemoteRoot + "/item", [1]);
         var cursor = cloud.Snapshot(pair.RemoteRoot).Cursor;
@@ -259,16 +340,61 @@ internal static class PairLoopChecks
         try
         {
             while (!running.IsCompleted && loop.Activity?.Kind != PairActivityKind.WaitForRetry) { stop.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
-            Check.Require(running.IsCompletedSuccessfully && repairs.Count == 1 && volume.Walks == 1 && reader.Calls[nameof(reader.ListAsync)] == 0 &&
-                db.Pairs.Find(pair.Id)!.LastError == nameof(TextKey.FailRootChanged), "A changed local root retried instead of stopping for confirmation");
+            Check.Require(!running.IsCompleted && repairs.IsEmpty && volume.Walks == 0 && reader.Calls[nameof(reader.ListAsync)] == 0 &&
+                db.Pairs.Find(pair.Id)!.LastError == nameof(TextKey.RootLocalIdentityChanged), "A changed root reached a walk or did not wait for the original");
         }
         finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
-        Check.Require(db.Pairs.Find(pair.Id)!.Roots == pair.Roots, "Windows rewrote the saved volume before Keep");
+        Check.Require(db.Pairs.Find(pair.Id)!.Roots == pair.Roots, "Windows rewrote the saved identity before Keep");
         await db.Pairs.AcceptRootsAsync(pair, confirmed, null, default);
         Check.Require(db.Pairs.Find(pair.Id) is { LastError: null } kept && kept.Roots == confirmed && baseline != null &&
             db.Pairs.Find(pair.Id, key)?.Base == baseline && await db.Observed.RemoteCursorAsync(pair.Id, default) == cursor &&
             await db.Observed.LocalCursorAsync(pair.Id, default) == volume.Head(), "Keep lost the confirmed root, agreement or cursors");
     }
+    // A feed failure forces both inventories only on the first start without a local cursor.
+    private static async Task RootLossWithoutRequest()
+    {
+        var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
+        var (pair, cloud) = await RepairChecks.Bound(pc);
+        await using var db = await Db.OpenAsync(pc.At("fixture.db"), default, clock);
+        await db.Pairs.AddAsync(pair, default);
+        var log = RepairLog(out var repairs);
+        await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { },
+            () => throw new ChangedUnderneathException(pair.LocalRoot, new ItemFailedException(pair.LocalRoot, TextKey.LocalRootMissing, null)))
+            { WalksEveryStart = false };
+        await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
+        var failed = false;
+        var reader = new Reader(cloud, async (cursor, ct) => {
+            if (failed) return await cloud.ContinueAsync(cursor, ct);
+            failed = true;
+            await db.Observed.ForgetLocalCursorAsync(pair.Id, ct);
+            throw new IOException();
+        });
+        var (loop, startStop, running) = StartLoop(pair, db, volume, reader, cloud, log, clock); using var stop = startStop;
+        try
+        {
+            await Settle(loop, clock, stop, running, () => volume.Walks >= 2);
+            Check.Require(repairs.Count == 2 && reader.Calls[nameof(reader.RootIdAsync)] == 1 &&
+                db.Pairs.RepairOwed(pair.Id) == null && db.Pairs.Find(pair.Id)!.LastError == null,
+                "A Windows root stop queued another listing or kept a stale missing notice");
+        }
+        finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
+    }
+
+    private static async Task GuardedPairError()
+    {
+        using var pc = new Convergence.PcUser(); var (pair, _) = await RepairChecks.Bound(pc);
+        await using var db = await Db.OpenAsync(pc.At("fixture.db"), default);
+        await db.Pairs.AddAsync(pair, default);
+        const string missing = nameof(TextKey.LocalRootMissing), changed = nameof(TextKey.RootLocalIdentityChanged);
+        Task<bool> Replace(string? expected, string? value) => db.Pairs.TrySetPairErrorAsync(pair.Id, expected, value, default);
+        Check.Require(await Replace(null, missing) && await Replace(missing, null) && await Replace(null, missing) &&
+            await Replace(missing, changed) && db.Pairs.Find(pair.Id)!.LastError == changed, "Exact root notice transition failed");
+        await db.Pairs.SetPairErrorAsync(pair.Id, nameof(TextKey.RootLocalAccessDenied), default);
+        Check.Require(!await Replace(missing, null) && !await Replace(null, missing) && !await Replace(missing, changed) &&
+            db.Pairs.Find(pair.Id)!.LastError == nameof(TextKey.RootLocalAccessDenied), "Stale root update replaced another writer's reason");
+    }
+
     private static async Task ObservationRecovery()
     {
         foreach (var (savedRemote, refusal) in new (bool, TextKey?)[] { (true, null), (false, null),
@@ -296,11 +422,12 @@ internal static class PairLoopChecks
                         stop.Token.ThrowIfCancellationRequested();
                         await Task.Yield();
                     }
-                    Check.Require(!loop.Status.ObservationAttached && repairs.Count == 1 && db.Pairs.Find(pair.Id)?.LastError == cause.ToString() &&
-                        (cause == TextKey.FailRootChanged ? running.IsCompletedSuccessfully : !running.IsCompleted), "Wrong root stop or retry");
-                    if (cause == TextKey.LocalRootMissing)
-                        await Settle(loop, clock, stop, running, () => repairs.Count == 2 && loop.Status.ObservationAttached);
-                    Check.Require(reader.Calls[nameof(reader.ListAsync)] == 0 && await db.Observed.RemoteCursorAsync(pair.Id, default) == saved,
+                    var notice = cause == TextKey.FailRootChanged ? TextKey.RootLocalIdentityChanged : cause;
+                    Check.Require(!loop.Status.ObservationAttached && repairs.Count == 1 && db.Pairs.Find(pair.Id)?.LastError == notice.ToString() &&
+                        !running.IsCompleted, "Wrong root stop or retry");
+                    await Settle(loop, clock, stop, running, () => repairs.Count == 2 && loop.Status.ObservationAttached);
+                    Check.Require(db.Pairs.Find(pair.Id)?.LastError == null && reader.Calls[nameof(reader.ListAsync)] == 0 &&
+                        await db.Observed.RemoteCursorAsync(pair.Id, default) == saved,
                         "Root observation loss discarded the Dropbox cursor");
                     continue;
                 }
@@ -390,11 +517,14 @@ internal static class PairLoopChecks
         return (root, cloud, await RepairChecks.Bound(root, cloud));
     }
 
-    private static RepairChecks.Log RepairLog(out System.Collections.Concurrent.ConcurrentQueue<string> repairs)
+    private static RepairChecks.Log RepairLog(out System.Collections.Concurrent.ConcurrentQueue<string> repairs,
+        System.Collections.Concurrent.ConcurrentQueue<string>? clears = null)
     {
         var found = new System.Collections.Concurrent.ConcurrentQueue<string>();
         var log = new RepairChecks.Log(line => {
-            if (line.Split(LogLine.FieldSeparator) is ["Stage", nameof(TextKey.StageRepair), var range, _, LogLine.InProgressOutcome]) found.Enqueue(range);
+            var fields = line.Split(LogLine.FieldSeparator);
+            if (fields is ["Stage", nameof(TextKey.StageRepair), var range, _, LogLine.InProgressOutcome]) found.Enqueue(range);
+            if (fields is ["Stage", nameof(TextKey.StageRootNoticeCleared), _, var notice, LogLine.EndedOutcome]) clears?.Enqueue(notice);
         });
         repairs = found;
         return log;
@@ -711,7 +841,18 @@ internal static class PairLoopChecks
     }
     public static async Task Run()
     {
-        await ChangedLocalRootStopsUntilKeep();
+        await GuardedPairError();
+        await RootNoticeAfterRepair(nameof(TextKey.FailRootChanged), wrongRemote: true);
+        await RootNoticeAfterRepair(nameof(TextKey.FailRootChanged), request: false);
+        await RootNoticeAfterRepair(nameof(TextKey.PairNotSyncing), prior: nameof(TextKey.PairNotSyncing));
+        await RootNoticeAfterRepair(nameof(TextKey.FailRootChanged), missingLocal: true);
+        await ReturnedLocalRoot(null);
+        await ReturnedLocalRoot(nameof(TextKey.FailRootChanged));
+        await RootNoticeAfterRepair(null);
+        await RootLossWithoutRequest();
+        await ChangedLocalRootStopsUntilKeep(id => id with { VolumeSerial = id.VolumeSerial ^ 1 });
+        await ChangedLocalRootStopsUntilKeep(id => id with { LocalRootFileId = "1" + id.LocalRootFileId });
+        await ChangedLocalRootStopsUntilKeep(id => id with { LocalRootFileId = id.LocalRootFileId + "0" });
         await RepairOwedChecks.Run();
         await MissingLocalCursorContinuesDropbox();
         await ObservationRecovery();

@@ -23,6 +23,8 @@ public interface IPairStore
     /// <summary>Fills the missing drive type only if the same roots are still bound.</summary>
     Task<bool> SeedDriveTypeAsync(string pairId, RootIds roots, DriveType type, CancellationToken ct);
     Task SetPairErrorAsync(string pairId, string? error, CancellationToken ct);
+    /// <summary>Replaces only the observed pair error, returning whether the row matched.</summary>
+    Task<bool> TrySetPairErrorAsync(string pairId, string? expected, string? error, CancellationToken ct);
     Task BeginFirstSyncAsync(string pairId, string rangeKey, CancellationToken ct);
     Task<bool> SettleAsync(string pairId, FirstSyncRange range, CancellationToken ct);
     Task MarkScannedAsync(string pairId, FirstSyncRange range, CancellationToken ct);

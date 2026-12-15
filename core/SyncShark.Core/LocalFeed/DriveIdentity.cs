@@ -30,13 +30,16 @@ public static partial class DriveIdentity
                 (uint)(FileShare.ReadWrite | (expectedRoot is null ? FileShare.Delete : FileShare.None)),
                 IntPtr.Zero, (uint)FileMode.Open, LocalNative.BackupSemantics | (followLinks ? OpenNoRecall : LocalNative.NoRecallAndOpenReparsePoint), IntPtr.Zero);
             if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
-            if (expectedRoot is not null && FromHandle(handle) != expectedRoot) throw new ChangedUnderneathException(path);
+            if (expectedRoot is not null && FromHandle(handle) != expectedRoot)
+                throw LocalErrors.RootFailure(path, TextKey.FailRootChanged);
             var opened = handle;
             handle = null; // Ownership transfers to the caller only after authentication succeeds.
             return opened;
         }
         catch (Exception error) when (expectedRoot is not null && LocalErrors.IsFileFailure(error))
         {
+            if (LocalErrors.RootReadCause(error) == TextKey.LocalRootMissing)
+                throw LocalErrors.RootFailure(path, TextKey.LocalRootMissing, error);
             throw new ChangedUnderneathException(path, error);
         }
         finally { handle?.Dispose(); }

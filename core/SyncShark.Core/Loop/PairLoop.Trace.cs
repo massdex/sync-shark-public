@@ -15,7 +15,7 @@ public sealed partial class PairLoop
         if (volume is ITracedObserver traced) traced.SetTrace(current, trace = new(current.Id, log, settings.StoreBatchRows));
     }
 
-    private void BeginDecisionTrace(DueBatch batch)
+    internal void BeginDecisionTrace(DueBatch batch)
     {
         if (trace is not { Enabled: true } t) return;
         var matched = batch.Moves.Where(m => m.MovedOn == Side.Local).Select(m => m.To.Key).ToHashSet();
@@ -24,7 +24,7 @@ public sealed partial class PairLoop
             else if (Departure(row)) t.Line(ObservationTrace.DecisionStart, row.Path, ObservationTrace.Decision, ObservationTrace.Compare);
     }
 
-    private void EndDecisionTrace(List<Step> steps)
+    internal void EndDecisionTrace(List<Step> steps)
     {
         if (trace is not { Enabled: true } t) return;
         foreach (var step in steps)

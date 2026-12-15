@@ -132,8 +132,39 @@ internal static partial class VolumeFeedChecks
         finally { stop.Cancel(); try { await run; } catch(OperationCanceledException) when(stop.IsCancellationRequested) { } }
     }
 
+    // An unnamed child forces the ordinary identity lookup to authenticate its configured root.
+    private static async Task RootStop(CancellationToken ct, bool replaced)
+    {
+        using var pc = new Convergence.PcUser();
+        var pair = LocalWalkChecks.Pair(Directory.CreateDirectory(pc.At("pair")).FullName);
+        var peer = LocalWalkChecks.Pair(Directory.CreateDirectory(pc.At("peer")).FullName) with { Id = "peer" };
+        JournalPosition start = new(7, 128), head = start with { NextUsn = 256 };
+        var journal = new ReplayJournal(head, new(NtfsUsnPageStatus.Complete, head.NextUsn, null,
+            [new(2, LocalWalk.Expected(pair.Roots!).FileId, start.NextUsn, 0x200, 0, null),
+             new(3, LocalWalk.Expected(peer.Roots!).FileId, start.NextUsn, 0x200, 0, "deleted")]));
+        var store = new Recorder();
+        var stalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var feed = new VolumeFeed(pair.LocalRoot, store, new RepairChecks.Log(_ => stalled.TrySetResult()), journal);
+        List<(string Id, string Cause, int? Native)> stops = [];
+        foreach (var member in new[] { pair, peer })
+            await feed.AttachAsync(member, () => new(member, DriveType.Fixed), start, () => { },
+                (cause, native) => stops.Add((member.Id, cause, native)), ct, owned: member == pair && replaced);
+        Directory.Move(pair.LocalRoot, pc.At("away"));
+        if (replaced) Directory.CreateDirectory(pair.LocalRoot);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var pump = feed.RunAsync(stop.Token);
+        try { await Task.WhenAny(stalled.Task, journal.NextRead.Task, pump).WaitAsync(ct); }
+        finally { stop.Cancel(); try { await pump; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
+        var expected = replaced ? nameof(TextKey.FailRootChanged) : nameof(TextKey.LocalRootMissing);
+        Check.Require(!stalled.Task.IsCompleted && stops.SequenceEqual([(pair.Id, expected, (int?)null)]) &&
+            !feed.CaughtUp(pair.Id, head) && feed.CaughtUp(peer.Id, head) && store.Seen[peer.Id].ContainsKey("deleted") &&
+            store.Saves.Where(s => s.Pair == pair.Id).Single().Position == start, "A root stop stalled its peer or advanced the failed page");
+    }
+
     internal static async Task ReplayOutcomes(CancellationToken ct)
     {
+        await RootStop(ct, false);
+        await RootStop(ct, true);
         await SavedPositions(ct);
         await BindingRetry(ct,false);
         await BindingRetry(ct,true);
