@@ -1,0 +1,107 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Massdex.SyncShark.Desktop.Host;
+using Massdex.SyncShark.Desktop.Host.Fake;
+using Massdex.SyncShark.Desktop.Tests.TestSupport;
+using Massdex.SyncShark.Desktop.ViewModels.Notices;
+using Massdex.SyncShark.Desktop.Views.Notices;
+using SyncShark.Core.Contracts;
+
+namespace Massdex.SyncShark.Desktop.Tests.Views;
+
+/// <summary>Checks the Notices body in the existing offscreen workspace.</summary>
+[Collection(nameof(WpfCollection))]
+public sealed class NoticeActionRenderTests(WpfTestApp wpf)
+{
+    /// <summary>Retained files stay actionable without a section header, including when the list is empty.</summary>
+    [Theory, InlineData("Light"), InlineData("Dark")]
+    public Task Retained_files_are_flat(string theme) => OnDispatcher(async () => {
+        var host = new NoticeHost(new([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]));
+        var external = new RecordingExternalActions();
+        var vm = new NoticesViewModel(host,new RecordingDialogService(),external);
+        vm.Refresh(); await vm.Load; Picture(vm,theme,"empty");
+        host.Retained = true; vm.Refresh(); await vm.Load; Picture(vm,theme,"retained","Drive stopped");
+        var row = Assert.Single(vm.FailedSaves); await row.Copy.ExecuteAsync(); await row.Open.ExecuteAsync();
+        Assert.Equal(row.Save.LocalPath,Assert.Single(external.CopiedTexts));
+        Assert.Equal(row.Save.LocalPath,Assert.Single(external.OpenedLocalFolders));
+    });
+
+    /// <summary>The list stays visible behind the unconfirmed Swap dialog.</summary>
+    [Theory, InlineData("Light"), InlineData("Dark")]
+    public Task Swap_preview_keeps_the_list_visible(string theme) => OnDispatcher(async () => {
+        var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);
+        const string reason = "FailNameForbidden";
+        inner.Items("p").Add((new("a:",reason,"Name.",Actions:["rename","swap","ignore"]),false));
+        var host = new ViewModels.NoticeRenameTests.RenamingHost(inner);
+        var dialogs = new RecordingDialogService(); var vm = new NoticesViewModel(host,dialogs);
+        vm.Refresh(); await vm.Load;
+        await ViewModels.NoticeRenameTests.OpenHeldSwap(vm,host,dialogs,[new("a:",reason,"a:","id:a:","a_")],
+            _ => Picture(vm,theme,"preview","a:"));
+    });
+
+    /// <summary>One loader in flight, then an accessible, persistent action result.</summary>
+    [Theory, InlineData("Light"), InlineData("Dark")]
+    public Task Bulk_progress_and_results(string theme) => OnDispatcher(async () => {
+        var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);
+        inner.Items("p").Add(TestHost.Notice("In use","Notes/one.txt",null));
+        inner.Items("p").Add(TestHost.Notice("Locked","Notes/two.txt",null));
+        inner.Items("p").Add(TestHost.Notice("Hidden","Notes/three.txt",null,true));
+        var host = new NoticeHost(inner);
+        var vm = new NoticesViewModel(host,new RecordingDialogService()) { IsShown = () => inner.Present };
+        vm.Ignored = true; await vm.Load; Picture(vm,theme,"ignored","three.txt");
+        vm.Ignored = false; vm.Search = "Notes"; await vm.Load; Picture(vm,theme,"filtered","one.txt");
+        var pending = vm.Retry.ExecuteAsync(vm.Choices);
+        Picture(vm,theme,"first","Retry in progress",true); host.First.SetResult();
+        await Task.WhenAny(host.Second.Task,pending); Assert.True(host.Second.Task.IsCompleted);
+        Picture(vm,theme,"ongoing","1 queued for retry",true); host.Release.SetResult();
+        await pending; await vm.Load; Picture(vm,theme,"success","2 queued for retry");
+        host.Outcome = NoticeActionResult.Changed;
+        await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load; Picture(vm,theme,"mixed","1 skipped");
+        host.Outcome = ApiResult.Unknown;
+        await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load; Picture(vm,theme,"unknown","may have been saved");
+        inner.Present = true; vm.ApplyPairs(true); await vm.Load; Picture(vm,theme,"reconnected","2 open for this pair");
+    });
+
+    private Task OnDispatcher(Func<Task> exercise) {
+        Task run=Task.CompletedTask; wpf.Run(_ => run=exercise()); return run;
+    }
+
+    private void Picture(NoticesViewModel vm,string theme,string name,string? expected = null,bool waiting = false) => wpf.Run(app => {
+        var resources=app.Resources.MergedDictionaries; var previous=resources[0];
+        resources[0]=new ResourceDictionary {Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
+        try {
+            var view = new NoticesView { DataContext=vm, Width=544, Height=440, Background=(Brush)app.FindResource("Canvas") };
+            view.Measure(new(view.Width,view.Height)); view.Arrange(new(0,0,view.Width,view.Height)); view.UpdateLayout();
+            FolderChangesRenderTests.PictureFile(view,"Notices-"+name,theme);
+            Assert.Empty(XamlSmokeTests.FindVisualChildren<Expander>(view));
+            if (expected != null) Assert.Contains(XamlSmokeTests.FindVisualChildren<TextBlock>(view),b => Shown(b) && b.Text.Contains(expected));
+            Assert.Equal(waiting ? 1 : 0,XamlSmokeTests.FindVisualChildren<ProgressBar>(view).Count(Shown));
+        } finally { resources[0]=previous; }
+    });
+
+    // Offscreen visuals have no presentation source, so IsVisible is false even for a rendered child.
+    private static bool Shown(FrameworkElement element) {
+        for (DependencyObject? node = element; node != null; node = VisualTreeHelper.GetParent(node))
+            if (node is UIElement { Visibility: not Visibility.Visible }) return false;
+        return element.ActualHeight > 0;
+    }
+
+    private sealed class NoticeHost(ReleasedCommandHost inner) : ForwardingHost(inner)
+    {
+        internal bool Retained { get; set; }
+        internal string Outcome { get; set; } = NoticeActionResult.Done;
+        internal TaskCompletionSource First { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Second { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default) {
+            if (Retained && method == HostMethods.DriveList) return new(ApiResult.Ok,new DriveStateRow[] { new("Account A",null,false,"Drive stopped",null) });
+            if (Retained && method == HostMethods.FailedSaves) return new(ApiResult.Ok,new FailedSaveRow[] { new("Account A","report.txt","Save failed",@"C:\Saved\report.txt") });
+            if (method != HostMethods.ItemRetry) return await Host.Call(method,input,ct);
+            if (input is ItemList { Group:"In use" }) { await First.Task; return new(ApiResult.Ok,NoticeActionResult.Of([NoticeActionResult.Done])); }
+            Second.TrySetResult(); await Release.Task;
+            if (Outcome == ApiResult.Unknown) { Host.Present = false; return new(ApiResult.Unknown); }
+            return new(ApiResult.Ok,NoticeActionResult.Of([Outcome]));
+        }
+    }
+}
