@@ -142,34 +142,41 @@ public sealed partial class HostApi
         await foreach (var n in host.Store!.Pairs.NoticesAsync(input.Pair,ct,hidden,input.After,reason,input.Search))
             if (part == null || Parts(n).Contains(part)) yield return n;
     }
-    private Task<ApiResult> ApplyNoticeBatch(string method, ItemList input, bool retry, CancellationToken ct) => Mutate(async () => {
-        if (input.Path != null || input.View is not (ItemList.Notices or ItemList.Ignored) ||
-            input.After is {} after && PathNames.Key(PathNames.NormalizeInventoryPath(after)) != after) return new(ApiResult.Invalid);
-        var pair = await Pair(input.Pair,ct);
+    private async Task<ApiResult> ApplyNoticeBatch(string method, ItemList input, bool retry, CancellationToken ct) {
+        var rows = new List<Notice>(); bool[]? committed = null;
         var hidden = input.View == ItemList.Ignored;
         var action = retry ? NoticeOffer.Retry : hidden ? NoticeOffer.Restore : NoticeOffer.Ignore;
-        var rows = new List<Notice>(); string? next = null;
-        await foreach (var row in NoticeRows(input,hidden,ct,action)) {
-            if (string.IsNullOrEmpty(row.Path)) continue;
-            if (rows.Count == host.Settings.StoragePageSize) {
-                next = PathNames.Key(rows[^1].Path!);
-                break;
+        static string Word(bool done) => done ? NoticeActionResult.Done : NoticeActionResult.Changed;
+        try { return await Mutate(Apply,ct); }
+        finally {
+            for (int i=0; i<rows.Count; i++) LogFiles.Result(action, committed != null ? Word(committed[i]) :
+                ct.IsCancellationRequested ? ApiResult.Cancelled : LogLine.Stopped,rows[i].Path!,input.Pair);
+        }
+        async Task<ApiResult> Apply() {
+            if (input.Path != null || input.View is not (ItemList.Notices or ItemList.Ignored) ||
+                input.After is {} after && PathNames.Fold(PathNames.NormalizeInventoryPath(after)) != after) return new(ApiResult.Invalid);
+            var pair = await Pair(input.Pair,ct);
+            string? next = null;
+            await foreach (var row in NoticeRows(input,hidden,ct,action)) {
+                if (string.IsNullOrEmpty(row.Path)) continue;
+                if (rows.Count == host.Settings.StoragePageSize) {
+                    next = PathNames.Key(rows[^1].Path!);
+                    break;
+                }
+                rows.Add(row);
             }
-            rows.Add(row);
+            if (next != null) {
+                var counts = new Dictionary<string,long>(StringComparer.Ordinal);
+                // Both the largest possible reply and the next request must fit before committing this page.
+                counts[NoticeActionResult.Done] = counts[NoticeActionResult.Changed] = rows.Count;
+                var reply = new ApiResult(ApiResult.Ok,new NoticeActionResult(counts,NoticeActionResult.Changed,next));
+                if (ApiWire.Frame(PipeFrame.Result,reply).Length - sizeof(byte) > PipeFrame.MaximumPayload ||
+                    ApiWire.CallFrame(method,input with { After = next },instance).Length - sizeof(byte) > PipeFrame.MaximumPayload) return new(ApiResult.Unrepresentable);
+            }
+            committed = rows.Count == 0 ? [] : await host.Store!.Pairs.ApplyNoticesAsync(pair.Id,rows,retry ? null : !hidden,input.GroupBy == ItemList.ByCharacter,ct);
+            var result = NoticeActionResult.Of(committed.Select(Word));
+            if (retry && result.Counts.ContainsKey(NoticeActionResult.Done)) host.SignalRetry(pair.Id);
+            return new(ApiResult.Ok,result with {Next=next});
         }
-        var counts = new Dictionary<string,long>(StringComparer.Ordinal);
-        if (next != null) {
-            // Both the largest possible reply and the next request must fit before committing this page.
-            counts[NoticeActionResult.Done] = counts[NoticeActionResult.Changed] = rows.Count;
-            var reply = new ApiResult(ApiResult.Ok,new NoticeActionResult(counts,NoticeActionResult.Changed,next));
-            if (ApiWire.Frame(PipeFrame.Result,reply).Length - sizeof(byte) > PipeFrame.MaximumPayload ||
-                ApiWire.CallFrame(method,input with { After = next },instance).Length - sizeof(byte) > PipeFrame.MaximumPayload) return new(ApiResult.Unrepresentable);
-            counts.Clear();
-        }
-        var done = rows.Count == 0 ? 0 : await host.Store!.Pairs.ApplyNoticesAsync(pair.Id,rows,retry ? null : !hidden,input.GroupBy == ItemList.ByCharacter,ct);
-        if (retry && done != 0) host.SignalRetry(pair.Id);
-        if (done != 0) counts[NoticeActionResult.Done] = done;
-        if (done != rows.Count) counts[NoticeActionResult.Changed] = rows.Count - done;
-        return new(ApiResult.Ok,new NoticeActionResult(counts,done == rows.Count ? null : NoticeActionResult.Changed,next));
-    },ct);
+    }
 }

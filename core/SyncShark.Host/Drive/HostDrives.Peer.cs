@@ -25,10 +25,10 @@ internal sealed partial class HostDrives
     }
     internal ApiResult ChildList(Child c,Stream pipe) {
         lock(children) {
-            if(!Live(c))return new(ApiResult.Refused);
+            if(!Live(c)) { if(c.Lifetime==pipe) Cli.Shared.LogFiles.Result(nameof(ChildList),ApiResult.Refused); return new(ApiResult.Refused); }
             if(c.Lifetime==pipe) {
-                if(c.Draining || c.Mounted)return new(ApiResult.Refused);
-                c.Mounted=true;c.Ready.TrySetResult(); host.Changed();
+                if(c.Draining || c.Mounted) { Cli.Shared.LogFiles.Result(nameof(ChildList),ApiResult.Refused); return new(ApiResult.Refused); }
+                Cli.Shared.LogFiles.Result(nameof(ChildList),ApiResult.Ok); c.Mounted=true;c.Ready.TrySetResult(); host.Changed();
             }
             var state=DriveState(c.Account);
             return new(ApiResult.Ok,new[]{state with { Preference=new DrivePreference(c.Letter,state.Preference?.Title ?? c.Title) }});

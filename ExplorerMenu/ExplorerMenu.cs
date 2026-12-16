@@ -18,7 +18,7 @@ internal static class ExplorerMenu
         foreach (var pair in pairs)
         {
             var root = PathNames.NormalizeLocalPath(pair.Definition.LocalRoot);
-            var suffix = PathNames.Same(root,path) ? string.Empty : PathNames.RelativeUnderLocalRoot(root,path);
+            var suffix = PathNames.SameSpelling(root,path) ? string.Empty : PathNames.RelativeUnderLocalRoot(root,path);
             if (suffix is null || root.Length <= depth) continue;
             (best,relative,depth) = (pair.Definition,suffix,root.Length);
         }

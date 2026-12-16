@@ -6,12 +6,14 @@ namespace SyncShark.Cli.Shared;
 /// <summary>A recorded event, with a byte count when the engine knew the file size.</summary>
 public readonly record struct RunEvent(RunEventKind Kind, string What, string Path, string Detail, string Outcome)
 {
+    /// <summary>File byte count, omitted when not recorded.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? Size { get; init; }
     /// <summary>True when the producer explicitly recorded a folder.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsFolder { get; init; }
 
+    /// <summary>Parses an event without its log timestamp and throws FormatException for malformed input.</summary>
     public static RunEvent Parse(string line) => TryParse(line, out var item) ? item : throw new FormatException(nameof(RunEvent));
 
     internal bool FullRepair => RepairStage && Path.Length == 0;
@@ -20,13 +22,13 @@ public readonly record struct RunEvent(RunEventKind Kind, string What, string Pa
     internal bool SuccessfulRepairEnd {
         get {
             if (!RepairStage || Outcome != LogLine.EndedOutcome) return false;
-            var facts = Detail.Split("; ", StringSplitOptions.None);
+            var facts = Detail.Split(LogLine.FactSeparator, StringSplitOptions.None);
             return facts.Contains("local=1") && Array.Exists(facts, fact => fact is "remote=1" or "remote=skipped");
         }
     }
 
     /// <summary>The count of items a Repair stage marked for comparison, or null when this line reports none. A method, so it stays out of the JSON wire shape.</summary>
-    internal int? RepairDirtied() => RepairStage && Detail.Split("; ", StringSplitOptions.None).FirstOrDefault(fact => fact.StartsWith(DirtiedFact, StringComparison.Ordinal)) is { } fact
+    internal int? RepairDirtied() => RepairStage && Detail.Split(LogLine.FactSeparator, StringSplitOptions.None).FirstOrDefault(fact => fact.StartsWith(DirtiedFact, StringComparison.Ordinal)) is { } fact
         && int.TryParse(fact.AsSpan(DirtiedFact.Length), out var count) ? count : null;
 
     private const string DirtiedFact = "dirtied=";

@@ -127,6 +127,39 @@ internal static class FolderChildrenChecks
         } finally { client.Dispose(); try { await serving; } catch(IOException) {} }
         f.Cloud.Faults.Add(new(nameof(IRemoteReader.ChildrenAsync), 1, 1, FaultKind.ListingFailed));
         Check.Require((await Children(SetExclusion.Remote, "Parent")).Status == ApiResult.Partial, "Interrupted listing reported complete");
+        // A paused pair cannot repair a missing sibling exclusion after this Save.
+        var save = new FolderStatesSave(f.Host);
+        var localParent = Directory.CreateDirectory(Path.Combine(pair.LocalRoot, "cafe\u0301"));
+        localParent.CreateSubdirectory("sibling");
+        const string blocked = "Parent/LocalFile/Blocked";
+        foreach (var parent in new[] { "CAFÉ", "RemoteTree", blocked })
+        {
+            f.Cloud.User.Create("/Pair A/" + parent + "/selected/file", []);
+            f.Cloud.User.Create("/Pair A/" + parent + "/other/file", []);
+            PairDef Current() => f.Host.Store!.Pairs.Find(pair.Id)!;
+            await save.SaveFolders(Current(), [new(parent, FolderStateChange.NotSynced)], false, default);
+            FolderStateChange[] resume = [new(parent + "/selected", FolderStateChange.Synced, null, FolderStateChange.Keep)];
+            if (parent == blocked)
+            {
+                var prior = Current();
+                try { await save.SaveFolders(prior, resume, false, default); throw new InvalidDataException("Rejoined without a complete sibling list"); }
+                catch (InvalidDataException e) when (e.Message == ApiResult.Partial) { }
+                Check.Require(Current().Rules.Exclusions.SequenceEqual(prior.Rules.Exclusions), "A refused rejoin changed exclusions");
+                continue;
+            }
+            var before = await save.SaveFolders(Current(), resume, true, default);
+            var confirmed = await save.SaveFolders(Current(), resume, false, default, before.Siblings);
+            var remaining = confirmed.Rules.ExcludedPaths();
+            Check.Require(remaining.Covers(PathNames.Key(parent + "/other")) && !remaining.Covers(PathNames.Key(parent + "/selected")) &&
+                (parent != "CAFÉ" || remaining.Covers(PathNames.Key(parent + "/sibling"))), "Partial rejoin exposed a sibling or refused a proved empty side");
+        }
+        localParent.CreateSubdirectory("other");
+        var opposite = await Children(SetExclusion.Remote, "CAFÉ");
+        Check.Require(opposite.IsOk() && ((IEnumerable<FolderChild>)opposite.Value!).Single(c => c.Name == "other").NotSynced == null,
+            "Opposite-side browsing resolved a different local spelling");
+        Directory.CreateDirectory(Path.Combine(pair.LocalRoot, "CAFÉ"));
+        var literal = await Children(OptionKeys.LocalValue, localParent.Name);
+        Check.Require(literal.IsOk() && ((IEnumerable<FolderChild>)literal.Value!).Any(c => c.Name == "sibling"), "Browsing opened the composed twin");
         var away = pair.LocalRoot + ".away";
         Directory.Move(pair.LocalRoot, away);
         try { Check.Require((await Children(OptionKeys.LocalValue, "Parent/RemoteOnly")).Status == ApiResult.Partial, "Offline local root listed as an empty folder"); }

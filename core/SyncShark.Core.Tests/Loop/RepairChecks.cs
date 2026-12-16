@@ -34,9 +34,62 @@ internal static class RepairChecks
         return (await Bound(Directory.CreateDirectory(pc.At("pair")).FullName, cloud), cloud);
     }
 
+    private static async Task NamedRoots()
+    {
+        using var pc = new Convergence.PcUser();
+        var (pair, cloud) = await Bound(pc);
+        await using var db = await Db.OpenAsync(pc.At("ranges.db"), default);
+        await db.Pairs.AddAsync(pair, default);
+        var scope = new PathScope(pair, DriveType.Fixed); var log = new Log();
+        await using var volume = new VolumeFeed(Path.GetPathRoot(pair.LocalRoot)!, db.Observed, log);
+        const string request = "i\u0307/CAFÉ", child = request + "/child", literal = "i\u0307/cafe\u0301";
+        var path = Path.Combine(pair.LocalRoot, literal);
+        Directory.CreateDirectory(path); File.WriteAllText(Path.Combine(path, "child"), "bytes");
+        var peer = cloud.User.Create("/Parent/" + child, [1]);
+        var control = new LocalFacts(false, 7, 1, 1);
+        await db.Observed.ApplyLocalAsync(pair.Id, [new("İ/CAFÉ/child", control)], null, default);
+        ItemRow? Find(string name) => db.Pairs.Find(pair.Id, PathNames.Key(name));
+        async Task Scan()
+        {
+            var result = await Repair.RunAsync(pair, scope, volume, db.Observed, cloud, false, request, log, default);
+            Check.Require(result.LocalComplete && result.RemoteComplete && Find(child)?.Remote == peer && Find("İ/CAFÉ/child")?.Local == control,
+                "Named scan used the folded request or crossed the range boundary");
+        }
+        await Scan();
+        Check.Require(Find(child)?.Local is { Size: 5 }, "A selected decomposed folder was skipped");
+        var parent = Path.GetDirectoryName(path)!;
+        var saved = TestDoubles.AclFixture.Deny(parent, (uint)System.Security.AccessControl.FileSystemRights.ListDirectory);
+        try
+        {
+            var failed = await Repair.RunAsync(pair, scope, volume, db.Observed, cloud, false, request, log, default);
+            Check.Require(!failed.LocalComplete && failed.RemoteComplete && Find(child)?.Local is { Size: 5 }, "A thrown intermediate open certified absence");
+        }
+        finally { TestDoubles.AclFixture.Restore(parent, saved); }
+        await Scan();
+        var selected = volume.ReadRangeRoot(pair, request, false, scope, null)!;
+        Directory.Move(path, path + "-old"); Directory.CreateDirectory(path);
+        try
+        {
+            await foreach (var _ in volume.WalkAsync(pair, scope, selected, default)) { }
+            throw new InvalidDataException("A substituted folder certified an empty range");
+        }
+        catch (ChangedUnderneathException) { }
+        foreach (var shape in new[] { "empty", "file", "missing" })
+        {
+            if (shape == "file") { Directory.Delete(path); File.WriteAllText(path, "file"); }
+            if (shape == "missing") File.Delete(path);
+            await db.Observed.ApplyLocalAsync(pair.Id, [new(child, control)], null, default);
+            await Scan();
+            Check.Require(Find(child)?.Local == null && (shape switch {
+                "empty" => Find(request)?.Local is { IsFolder: true }, "file" => Find(request)?.Local is { IsFolder: false, Size: 4 },
+                _ => Find(request)?.Local == null }), "A terminal range did not retire just the stale side");
+        }
+    }
+
     public static async Task Run()
     {
         await CauseBeforeStart();
+        await NamedRoots();
         var dir = Directory.CreateTempSubdirectory();
         try
         {
@@ -69,7 +122,7 @@ internal static class RepairChecks
             Check.Require(batchSizes.Count >= 2 && batchSizes.All(n => n == 1),
                 "Observation must use the batch size supplied to the volume");
             const string rel = "Docs/Report.txt";
-            var ranged = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, PathNames.Key(rel), log, default);
+            var ranged = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, rel, log, default);
             var row = DueBatch.Read(db, pair.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Rows.Single(x => x.Key == PathNames.Key(rel));
             Check.Require(ranged.LocalComplete && row.Path == rel && row.LocalName == "Report.txt", "Range Repair recorded the key instead of the on-disk path");
             var excludedLeaf = new PathScope(pair with { Rules = new([new(rel)],[]) }, DriveType.Fixed);
@@ -348,7 +401,7 @@ internal static class RepairChecks
         const string name = "gone";
         var previous = new LocalFacts(false, 1, 1, DateTime.UnixEpoch.Ticks, FileAttributes.Offline);
         await db.Observed.ApplyLocalAsync(pair.Id, [new(name, previous)], null, default);
-        foreach (var range in new string?[] { null, PathNames.Key(name) })
+        foreach (var range in new string?[] { null, name })
         {
             var walk = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, range, log, default, owned: true);
             using var read = db.Connect();
@@ -375,7 +428,7 @@ internal static class RepairChecks
         SeedLock(db, pair, protectedPath); account.User.CreateFolder("/Parent/unread"); account.SeedUnreadable("/Parent/unread");
         account.User.CreateFolder("/Parent/.~gone"); account.User.Delete("/Parent/.~gone");
         // Deleted names belong to the pending whole-pair range that owns them.
-        await db.Pairs.SetRulesAsync(pair.Id, pair.Rules with { FirstSyncs = [new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes)] }, default);
+        await db.Pairs.SetRulesAsync(pair.Id, r => r with { FirstSyncs = [new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes)] }, default);
         await db.Pairs.BeginFirstSyncAsync(pair.Id, "", default);
         await Repair.RunAsync(pair, scope, volume, db.Observed, account, true, null, log, default);
         Check.Require(await db.Observed.IsDeletedNameAsync(pair.Id, PathNames.Key(".~gone"), default), "First Repair lost a possible folder tombstone");

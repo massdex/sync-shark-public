@@ -5,10 +5,12 @@ using SyncShark.Cli.Shared;
 namespace Massdex.SyncShark.Desktop.ViewModels.SyncAll;
 public static class SyncAllCoordinator
 {
-    public static async Task<string> Repair(IStructuredHost host,string id,string name,bool failuresOnly=false)
+    /// <summary>Reports one requested pair repair and credits its successful reply to a containing set.</summary>
+    public static async Task<string> Repair(IStructuredHost host,string id,string name,bool failuresOnly=false, Action? completed=null)
     {
         try {
             var reply = await host.Call(HostMethods.PairRepair,new RepairPair(id));
+            if (reply.IsOk()) completed?.Invoke();
             if (failuresOnly && reply.IsOk()) return string.Empty;
             var text = HostOutcomeText.Display(reply);
             if (reply.IsOk() && HostOutcomeText.Data<RunEvent?>(reply)?.RepairDirtied() is {} count) text = DesktopText.Format("RepairDirtiedCount",count);
@@ -17,7 +19,9 @@ public static class SyncAllCoordinator
     }
     /// <summary>Repairs each of the given pairs that is not paused: the caller passes the pairs its surface shows.</summary>
     public static async Task<string> RepairSyncingPairs(IStructuredHost host,IEnumerable<PairInfo> pairs,bool failuresOnly=false) {
-        var replies=await Task.WhenAll(pairs.Where(p=>!p.Definition.Rules.Paused).Select(p=>Repair(host,p.Definition.Id,p.Definition.Name,failuresOnly)));
+        int done=0; LogFiles.Start(nameof(ClientKey.SyncAllNow));
+        var replies=await Task.WhenAll(pairs.Where(p=>!p.Definition.Rules.Paused).Select(p=>Repair(host,p.Definition.Id,p.Definition.Name,failuresOnly,()=>Interlocked.Increment(ref done))));
+        LogFiles.Summary(nameof(ClientKey.SyncAllNow),done,replies.Length-done);
         return string.Join(Environment.NewLine,failuresOnly ? replies.Where(text=>text.Length!=0) : replies.DefaultIfEmpty(DesktopText.Get("NoSyncingPairs")));
     }
     /// <summary>Pauses or resumes one pair, or every pair when none is given; a pause carries its chosen duration's resume time.</summary>

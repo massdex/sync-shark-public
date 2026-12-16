@@ -7,7 +7,7 @@ public sealed record PairDef(string Id, string Name, string LocalRoot, string Re
     public DriveType? LocalDriveType { get; init; }
 
     /// <summary>Whether both definitions map the same local folder to the same account and folder.</summary>
-    public bool SameEndpoints(PairDef other) => ConnectionId == other.ConnectionId && PathNames.Same(LocalRoot, other.LocalRoot) && PathNames.Same(RemoteRoot, other.RemoteRoot);
+    public bool SameEndpoints(PairDef other) => ConnectionId == other.ConnectionId && PathNames.SameSpelling(LocalRoot, other.LocalRoot) && PathNames.Same(RemoteRoot, other.RemoteRoot);
 
     /// <summary>Compares independently decoded definitions, including each ordered rule list.</summary>
     public static bool SameValues(PairDef? a,PairDef? b) {

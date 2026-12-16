@@ -14,7 +14,7 @@ public sealed class Render
 #else
         var path = PathNames.NormalizeRelative(PathNames.Folder(row.Path) + (row.LocalName ?? PathNames.Name(row.Path)));
         LocalFacts? current; bool stale;
-        try { current = LocalStat.Read(Path.Combine(pair.LocalRoot,path)); stale = current?.Size < 0; }
+        try { current = LocalStat.Read(pair,path).Facts; stale = current?.Size < 0; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { current = row.Local; stale = true; }
         return current == null || (stale ? row.Local : current) is not {} facts ? null : (path,State(facts),stale);
 #endif

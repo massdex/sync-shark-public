@@ -252,7 +252,7 @@ public sealed partial class PairsViewModel : ViewModelBase
 
         bool changed = !PairDef.SameValues(selected?.Definition,next?.Definition);
         if (changed) {
-            if (Draft == baseline && !Save.IsExecuting) LoadDraft(next);
+            if (Draft == baseline && Editable) LoadDraft(next);
             if (selected?.Definition.Id != next?.Definition.Id) { moving=null; RuleInput=""; PathText=""; LoadTrees(next); }
             // The trees list one pair's folders; when its account or folders change (a move, the CLI), they are listed again.
             else if (next is {} n && selected is {} s && PairDraft.RootsChanged(s.Definition, n.Definition)) { moving=null; ClearFolderDraft(); LoadTrees(next); }

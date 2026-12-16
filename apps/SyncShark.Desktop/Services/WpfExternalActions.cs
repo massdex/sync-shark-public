@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using SyncShark.Cli.Shared;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -16,19 +17,24 @@ public sealed class WpfExternalActions : IExternalActions
         var select=File.Exists(path);
         if (!select && !Directory.Exists(path))
         {
+            LogFiles.Result(nameof(OpenLocalFolder),ApiResult.Faults.Absent);
             MessageBox.Show(DesktopText.Get("FolderNotOnPc"), DesktopText.Get("AppTitle"),
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
-        Process.Start(new ProcessStartInfo("explorer.exe", (select ? "/select," : string.Empty) + "\"" + path + "\"")
+        Open(nameof(OpenLocalFolder),new ProcessStartInfo("explorer.exe", (select ? "/select," : string.Empty) + "\"" + path + "\"")
         {
             UseShellExecute = true,
         });
     }
 
     /// <inheritdoc />
-    public void OpenLink(string link) => Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
+    public void OpenLink(string link) => Open(nameof(ClientKey.OpenRemoteFolder),new ProcessStartInfo(link) { UseShellExecute = true });
+    private static void Open(string action,ProcessStartInfo request) {
+        try { Process.Start(request); LogFiles.Result(action,LogFiles.Requested); }
+        catch (Exception error) { LogFiles.Result(action,error.GetType().Name); throw; }
+    }
 
     // The host owns the unsuffixed Run value. Only inspect or change the Desktop value.
     internal const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -62,17 +68,19 @@ public sealed class WpfExternalActions : IExternalActions
     {
         if (string.IsNullOrEmpty(text))
         {
-            return;
+            LogFiles.Result(nameof(ClientKey.Copy),ApiResult.Faults.Invalid); return;
         }
 
         try
         {
-            Clipboard.SetText(text);
+            Clipboard.SetText(text); LogFiles.Result(nameof(ClientKey.Copy),ApiResult.Success.Status);
         }
-        catch (ExternalException)
+        catch (ExternalException error)
         {
+            LogFiles.Result(nameof(ClientKey.Copy),error.GetType().Name);
             MessageBox.Show(DesktopText.Get("ClipboardBusy"), DesktopText.Get("AppTitle"),
                 MessageBoxButton.OK, MessageBoxImage.Information);
         }
+        catch (Exception error) { LogFiles.Result(nameof(ClientKey.Copy),error.GetType().Name); throw; }
     }
 }

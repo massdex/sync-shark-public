@@ -5,7 +5,7 @@ public sealed class PathScope
     private readonly PrefixSet excluded;
     private static readonly IReadOnlyList<IgnoreRule> DefaultIgnores = IgnoreRule.Normalize(IgnoreRule.Parse(SettingsParser.Load().DefaultIgnoreRules));
     private readonly IReadOnlyList<IgnoreRule> ignores;
-    private readonly Dictionary<string, FirstSyncRange> ranges = new(PathNames.Comparer);
+    private readonly Dictionary<string, FirstSyncRange> ranges = new(StringComparer.Ordinal);
     internal static DriveType EffectiveType(string root, DriveType? stored) => stored ?? new DriveInfo(Path.GetPathRoot(root)!).DriveType;
     /// <summary>Protects the bin selected for this pairing, using the live drive for unclassified roots.</summary>
     public PathScope(PairDef pair) : this(pair, EffectiveType(pair.LocalRoot, pair.LocalDriveType)) { }
@@ -17,7 +17,7 @@ public sealed class PathScope
         var root = PathNames.NormalizeLocalPath(pair.LocalRoot);
         var bin = Path.Combine(Path.GetPathRoot(root)!, driveType == DriveType.Removable ? ResourceNames.RootBinFolder : ResourceNames.WindowsBinFolder);
         if (PathNames.RelativeUnderLocalRoot(root, bin) is { } rel) localBin.Add(PathNames.Key(rel));
-        else if (PathNames.Same(root, bin) || PathNames.RelativeUnderLocalRoot(bin, root) is not null) localBin.Add(string.Empty);
+        else if (PathNames.SameSpelling(root, bin) || PathNames.RelativeUnderLocalRoot(bin, root) is not null) localBin.Add(string.Empty);
         excluded = pair.Rules.ExcludedPaths();
         foreach (var range in pair.Rules.FirstSyncs) ranges[PathNames.Key(range.Path)] = range;
     }

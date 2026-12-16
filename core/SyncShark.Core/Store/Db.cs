@@ -184,7 +184,7 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
     private async Task SaveSettings()
     {
         try { await settings.WriteAsync(settingsPath).ConfigureAwait(false); settingsDirty = false; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log?.Line(e.Message); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log.Result(nameof(SaveSettings), e.GetType().Name); }
     }
     /// <summary>Retries a pending settings replacement on the host tick, including when every pair is paused.</summary>
     public async Task RetrySettingsAsync()

@@ -27,6 +27,7 @@ public partial class App : Application
     /// <inheritdoc />
     protected override async void OnStartup(StartupEventArgs e)
     {
+        global::SyncShark.Cli.Shared.LogFiles.OpenApp(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),SettingsParser.Load().LogBufferCharacters);
         base.OnStartup(e);
         try
         {
@@ -151,5 +152,6 @@ public partial class App : Application
         }
 
         base.OnExit(e);
+        global::SyncShark.Cli.Shared.LogFiles.App?.Dispose();
     }
 }

@@ -99,6 +99,7 @@ public enum ClientKey
     NoticeShortInfoNewestRemoteWon, NoticeShortInfoTiePcWon, NoticeShortInfoCapitalsDiffer, NoticeShortInfoMovedTwice, NoticeShortInfoMoveDeleted, NoticeShortInfoMoveEdited,
     NoticeShortFailRemovalLeftItems, NoticeShortDownloadIncomplete, NoticeShortDownloadHashMismatch, NoticeShortDownloadRevisionMismatch, NoticeShortDropboxRefused, NoticeShortClashNameTaken,
     NoticeShortFailDropboxTooManyFiles, NoticeShortFailDropboxNoPermission, NoticeShortFailDropboxNoSpace, NoticeShortFailDropboxNameRejected, NoticeShortInfoAppearedOnPc, NoticeShortInfoAppearedInDropbox,
+    ExportDiagnostics, DiagnosticsSaved, DiagnosticsFailed,
     UpdatesTitle, CheckForUpdates, UpdateNow, UpdateChecking, UpdateDownloading,
     UpdateFailed,
     DriveNoAccount,
@@ -124,4 +125,6 @@ public enum ClientKey
     UpdateLaunchedFormat,
     NoticeApplying, NoticeOpenForPair, NoticeIgnored, NoticeRestored, NoticeRetryQueued,
     NoticeChangedCount, NoticeFailureCount, NoticeBatchStopped, NoticeBatchUnknown, NoticeBatchLog,
+    /// <summary>Heading for diagnostic actions in About.</summary>
+    DiagnosticsTitle,
 }

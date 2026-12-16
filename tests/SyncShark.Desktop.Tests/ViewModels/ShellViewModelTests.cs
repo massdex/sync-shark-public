@@ -12,6 +12,31 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 /// <summary>The shell: first read, navigation, reachability, start and the startup banner.</summary>
 public sealed class ShellViewModelTests
 {
+    /// <summary>Only transitions at the shell seam are recorded, including denied transitions.</summary>
+    [Fact]
+    public async Task Navigation_records_each_different_target_request_once()
+    {
+        var root = System.IO.Directory.CreateTempSubdirectory();
+        try {
+            var host = TestHost.CreateHost();
+            using var shell = new ShellViewModel(host,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),host.Commands);
+            await shell.LoadAsync();
+            using var log = global::SyncShark.Cli.Shared.LogFiles.OpenApp(root.FullName);
+            var home = shell.SelectedNavigation!;
+            var activity = shell.Navigation.Single(n=>n.ViewModel==shell.Runs);
+            shell.SelectedNavigation = home;
+            activity.IsEnabled=false; shell.SelectedNavigation=activity;
+            Assert.Same(home.ViewModel,shell.CurrentViewModel);
+            activity.IsEnabled=true; shell.SelectedNavigation=activity;
+            shell.SelectedNavigation=activity; await shell.RefreshAsync();
+            var directory=global::SyncShark.Core.Contracts.ResourceNames.LogDirectory(root.FullName);
+            log.Dispose();
+            var lines=System.IO.File.ReadAllLines(Assert.Single(System.IO.Directory.GetFiles(directory)));
+            Assert.Equal(2,lines.Length);
+            Assert.All(lines,line=>Assert.EndsWith("\tNavigate\t"+shell.Runs.GetType().Name+"\t\tRequested",line));
+        } finally { root.Delete(true); }
+    }
+
     /// <summary>Notifications received during a status read must coalesce without losing the final idle state.</summary>
     [Fact]
     public async Task Status_burst_during_a_read_needs_only_one_followup_to_show_idle() {

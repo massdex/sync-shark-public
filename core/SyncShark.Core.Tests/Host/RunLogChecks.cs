@@ -5,10 +5,25 @@ namespace SyncShark.Core.Tests.Host;
 
 internal static class RunLogChecks
 {
+    internal static string[] ProcessLines(string root) {
+        var file = Directory.GetFiles(ResourceNames.LogDirectory(root)).Single();
+        using var reader = new StreamReader(File.Open(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite));
+        return reader.ReadToEnd().Split(Environment.NewLine,StringSplitOptions.RemoveEmptyEntries);
+    }
     public static async Task Run()
     {
         var directory = Directory.CreateTempSubdirectory();
         try {
+            var root = directory.FullName; var buffer = SettingsParser.Load().LogBufferCharacters;
+            var sink = SyncShark.Host.Host.OpenAppLog(root,buffer);
+            using ((IDisposable)sink) {
+                sink.Result("start","ok"); new SyncShark.Host.Host.DiagnosticLog().Line(LogLine.Of("Issue","provider","","","ok"));
+                Check.Require(ReferenceEquals(sink,SyncShark.Host.Host.OpenAppLog(root,buffer)),"Service recreation replaced the process log");
+                var only = Directory.GetFiles(ResourceNames.LogDirectory(root)).Single();
+                Check.Require(ProcessLines(root).Length == 2 && Guid.TryParseExact(Path.GetFileNameWithoutExtension(only),"N",out _),"App and no-pair provider did not share one process log");
+            }
+            using (var next = LogFiles.OpenApp(root,buffer)) LogFiles.Result("start","ok");
+            Check.Require(Directory.GetFiles(ResourceNames.LogDirectory(root)).Length==2,"New process reused a closed log");
             var path = Path.Combine(directory.FullName, "run.log");
             await File.WriteAllTextAsync(path, "existing\n");
             var initial = new FileInfo(path).Length;
@@ -38,6 +53,7 @@ internal static class RunLogChecks
             var boundaryOffset=log.Snapshot.Position;
             log.StartSession(false);
             log.Line(LogLine.Of(nameof(RunEventKind.Stage),nameof(TextKey.StageRepair),"",LogLine.Requested,LogLine.InProgressOutcome));
+            log.Line(LogLine.Of("Issue",nameof(Op.Upload),"file","","Refused"));
             log.Line(LogLine.Effect(nameof(Op.Upload),"file","",nameof(Side.Remote),1));
             log.Line(LogLine.Of(nameof(RunEventKind.Failed),nameof(Op.Download),"other","",""));
             log.Line(LogLine.Of(nameof(RunEventKind.Stage),nameof(TextKey.StageRepair),"","local=1; remote=1",LogLine.EndedOutcome));

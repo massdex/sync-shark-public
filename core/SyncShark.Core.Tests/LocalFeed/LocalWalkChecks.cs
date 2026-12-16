@@ -11,16 +11,17 @@ internal static class LocalWalkChecks
     public static async Task Run()
     {
         await PhysicalWalk();
+        SelectedNames();
         await OwnedWalk();
         var dir=Directory.CreateTempSubdirectory();
         try
         {
             var folder=dir.CreateSubdirectory("folder"); var file=Path.Combine(folder.FullName,"leaf"); File.WriteAllText(file,"fixture");
             var pair=Pair(dir.FullName); var scope=new PathScope(pair,DriveType.Fixed); var seen=new List<LocalSeen>();
-            await foreach(var batch in LocalWalk.WalkAsync(dir.FullName,pair.Roots!,scope,"folder",default)) seen.AddRange(batch.Seen);
+            await foreach(var batch in LocalWalk.WalkAsync(dir.FullName,pair.Roots!,scope,LocalStat.Read(pair,"folder"),default)) seen.AddRange(batch.Seen);
             Check.Require(seen.Count==1 && seen[0]==new LocalSeen("folder/leaf",LocalStat.Read(file)),"Walk disagreed with the held file's stat");
             LocalSeen? full=null;
-            await foreach(var batch in LocalWalk.WalkAsync(dir.FullName,pair.Roots!,scope,"folder",default,nominate:true)) full=batch.Seen.Single();
+            await foreach(var batch in LocalWalk.WalkAsync(dir.FullName,pair.Roots!,scope,LocalStat.Read(pair,"folder"),default,nominate:true)) full=batch.Seen.Single();
             var range=LocalWalk.ReadRangeRoot(dir.FullName,pair.Roots!,"folder/leaf",true,scope,null);
             Check.Require(range is not null && range==full,"Range read disagreed with the full walk");
             try { await foreach(var _ in LocalWalk.WalkAsync(folder.FullName,pair.Roots!,scope,null,default)) { } throw new InvalidDataException("Accepted another root"); }
@@ -29,6 +30,33 @@ internal static class LocalWalkChecks
         }
         finally { dir.Delete(true); }
     }
+    private static void SelectedNames()
+    {
+        using var pc = new Convergence.PcUser();
+        var pair = Pair(pc.Root);
+        ILocalFiles files = new SyncShark.Core.Act.LocalWrites();
+        const string parent = "re\u0301sume\u0301/Café", name = "résumé/Café/piñata", leaf = "pin\u0303ata";
+        var dir = Directory.CreateDirectory(pc.At(parent));
+        var original = Path.Combine(dir.FullName, leaf);
+        File.WriteAllText(original, "bytes");
+        var item = LocalStat.Read(original)!;
+        Check.Require(files.Read(pair, name) == item && LocalStat.Read(pair, name).Path == parent + "/" + leaf, "A mixed path lost its selected parent");
+        using (var input = files.Source(pair, name, item)) Check.Require(input.ReadByte() == 'b', "Upload opened another spelling");
+        files.Move(pair, name, "résumé/Café/PIÑATA", item, true);
+        Check.Require(dir.EnumerateFiles().Single().Name == "PIN\u0303ATA", "A case rename changed normalization");
+        files.Folder(pair, "résumé/Café/élève", null);
+        Check.Require(Directory.Exists(Path.Combine(dir.FullName, "élève")) && !Directory.Exists(pc.At("résumé")), "Missing child was not created under its selected parent");
+        Check.Require(LocalStat.Read(pair, "e\u0301\ud800") == new LocalSeen("é\ud800", null), "A missing name lost its unpaired surrogate");
+        const string mixed = "é-e\u0301";
+        File.WriteAllText(pc.At(mixed), "bytes");
+        Check.Require(LocalStat.Read(pc.At(mixed)) != null && LocalStat.Read(pair, mixed) == new LocalSeen(PathNames.Composed(mixed), null),
+            "A logical lookup tried the journal-only mixed spelling");
+        var longName = new string('é', LocalWalk.MaxNameCharacters / 2 + 1);
+        var longPath = pc.At(longName); File.WriteAllText(longPath, "bytes"); File.Delete(longPath);
+        Check.Require(files.Read(pair, longName) == null && LocalWalk.ReadRangeRoot(pair.LocalRoot, pair.Roots!, longName, false, new(pair), null) is { Facts: null },
+            "An oversized optional spelling prevented a proved absence");
+    }
+
     private static async Task PhysicalWalk()
     {
         using var pc = new Convergence.PcUser();

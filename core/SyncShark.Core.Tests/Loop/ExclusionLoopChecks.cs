@@ -19,6 +19,7 @@ internal static class ExclusionLoopChecks
         await FailingRangeNeverRescans();
         await CaughtUpBeforeKeepingRecords();
         await EndToEnd();
+        await CopyBack();
         await OpenLoserAndBlockedFolders();
         await RenameOfNotSyncedFolder();
         await TreeConflictsKeepIgnoredContent();
@@ -114,6 +115,35 @@ internal static class ExclusionLoopChecks
     }
 
     // S to P, P to N, the user deletes a file in Dropbox, Sync again with Respect deletes.
+    private static async Task CopyBack()
+    {
+        PairLoopChecks.Reader? reader = null;
+        await using var f = new HostContractChecks.Fixture(cloud => reader ??= new PairLoopChecks.Reader(cloud));
+        await f.Start();
+        var (pair, pc) = await Synced(f, "Copy", "Café/local", "Remote/cloud");
+        var local = Path.Combine(pc, "Café/local");
+        var rev = (await f.Cloud.ReadOneAsync("/Copy/Café/local", default)).Facts!.Rev;
+        await Save(f, pair.Id, "Café", FolderStateChange.DropboxOnly);
+        await Save(f, pair.Id, "Remote", FolderStateChange.PcOnly);
+        await Until(async () => Pair(f, pair.Id).Rules.Removals.Count == 0 && Idle(f, pair.Id) && !Directory.Exists(Path.Combine(pc, "Café")) &&
+            !await InDropbox(f, "/Copy/Remote"), "both one-sided removals");
+        var history = reader!.Calls[nameof(IRemoteReader.LastDeletionAsync)];
+        await Save(f, pair.Id, "Cafe\u0301", FolderStateChange.Synced);
+        await Save(f, pair.Id, "Remote", FolderStateChange.Synced);
+        await Until(async () => Pair(f, pair.Id).Rules.FirstSyncs.Count == 0 && Idle(f, pair.Id) && File.Exists(local) &&
+            await InDropbox(f, "/Copy/Remote/cloud"), "both copy ranges settle");
+        var copied = (await f.Cloud.ReadOneAsync("/Copy/Remote/cloud", default)).Facts!;
+        using var contents = f.Cloud.OpenRevision(copied.Rev!); using var buffer = new MemoryStream();
+        await contents.CopyToAsync(buffer);
+        Check.Require(File.ReadAllBytes(local).SequenceEqual(Bytes) && buffer.ToArray().SequenceEqual(Bytes) &&
+            (await f.Cloud.ReadOneAsync("/Copy/Café/local", default)).Facts?.Rev == rev && reader.Calls[nameof(IRemoteReader.LastDeletionAsync)] == history,
+            "Copy-back kept stale facts, used deletion history or changed the kept copy");
+        await f.Restart();
+        await Until(() => Idle(f, pair.Id), "copy restart");
+        File.WriteAllBytes(local, [4, 5, 6, 7]);
+        await Until(async () => (await f.Cloud.ReadOneAsync("/Copy/Café/local", default)).Facts is { Size: 4 } next && next.Rev != rev, "edit after copy-back");
+    }
+
     private static async Task EndToEnd()
     {
         await using var f = new HostContractChecks.Fixture(cloud: new FakeDropbox(TimeProvider.System) { ServerOffset = TimeSpan.Zero });

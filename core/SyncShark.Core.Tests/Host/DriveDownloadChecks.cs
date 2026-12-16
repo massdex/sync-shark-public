@@ -39,8 +39,11 @@ internal static class DriveDownloadChecks
                 var rows=new List<ItemOutcome>();
                 Task<ApiResult> Call(string method,object input)=>peer.Call(ApiWire.Frame(PipeFrame.Call,new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input,ApiWire.Json),api.instance)),default,row=>{rows.Add((ItemOutcome)row!);return Task.CompletedTask;});
                 Check.Require((await Call("host.get",new Empty())).IsOk(),"Work pipe not admitted");
+                using var app=LogFiles.OpenApp(root);
                 var result=await Call("item.download",new ItemDownload(account,[new("doc","first")],target));
                 Check.Require(result.IsOk() && rows is [{Status:ApiResult.Ok,Value:string path}] && path==Path.Combine(target,"doc") && File.ReadAllBytes(path).SequenceEqual(content),"Download did not publish the verified bytes into the held body: "+(rows.FirstOrDefault()?.Reason ?? result.Reason));
+                var logged = RunLogChecks.ProcessLines(root);
+                Check.Require(logged.Single().EndsWith(LogLine.Of("Issue",nameof(ItemDownload),"doc","",ApiResult.Ok),StringComparison.Ordinal),"Download did not log exactly one row or exposed the local result");
                 metadata="""{".tag":"file","id":"id:unknown","path_display":"/unknown","size":1,"client_modified":"1970-01-01T00:00:07Z"}""";
                 var stat=await Call("item.stat",new ItemStat(account,Path:"unknown"));
                 Check.Require(stat.IsOk() && stat.Value is ItemMetadata {Id:"id:unknown",IsFolder:false,Rev:null,Size:null},"Missing revision hid the file identity from the drive");

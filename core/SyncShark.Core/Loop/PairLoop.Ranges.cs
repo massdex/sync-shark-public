@@ -46,12 +46,15 @@ public sealed partial class PairLoop
     private readonly HashSet<PendingRemoval> interrupted = [];
     // Removals whose Save proved, before hiding the folder, that every observation was caught up; only these may go in one step.
     private readonly HashSet<PendingRemoval> proven = [];
-    /// <summary>Applies the new rules and queues a whole-pair Repair.</summary>
-    public Task UpdateRulesAsync(PairRules rules, CancellationToken ct)
+    /// <summary>Edits the current rules and publishes the committed scope and whole-pair request only on change.</summary>
+    public Task UpdateRulesAsync(Func<PairRules, PairRules> edit, CancellationToken ct)
     {
-        var prepared = new PathScope(current with { Rules = rules });
-        return db.Pairs.SetRulesAsync(current.Id, rules, ct, () => Fold(Volatile.Read(ref repair), true, Cause(LogLine.Requested)), request => {
-            Volatile.Write(ref scope, prepared);
+        PathScope? prepared = null;
+        return db.Pairs.SetRulesAsync(current.Id, edit, ct, next => {
+            prepared = new PathScope(next);
+            return Fold(Volatile.Read(ref repair), true, Cause(LogLine.Requested));
+        }, request => {
+            Volatile.Write(ref scope, prepared!);
             Volatile.Write(ref repair, request);
             Signal();
         });
@@ -106,10 +109,13 @@ public sealed partial class PairLoop
         // Every Repair starts here: say why in the pair's own log just before its start line.
         log.Line(LogLine.Of("Stage", nameof(RequestRepair), key, cause, requested ? LogLine.Requested : LogLine.Automatic));
         trace?.Line(ObservationTrace.Observed, key, ObservationTrace.Walk, ObservationTrace.RangeStart);
-        var result = await Repair.RunAsync(current,Volatile.Read(ref scope),volume,db.Observed,reader,history,key.Length == 0 ? null : key,log,ct,owned,Reconcile(owned), requested, listRemote, trace);
+        var result = await Repair.RunAsync(current,Volatile.Read(ref scope),volume,db.Observed,reader,history,first?.Path,log,ct,owned,Reconcile(owned), requested, listRemote, trace);
         trace?.Line(result.LocalComplete ? ObservationTrace.Recorded : ObservationTrace.Incomplete, key, ObservationTrace.Walk, ObservationTrace.RangeEnd);
-        if (!result.LocalComplete || listRemote && !result.RemoteComplete) throw new IOException(result.LocalComplete ? nameof(TextKey.ReadDropboxFailed) : nameof(TextKey.ReadLocalFailed));
         return result;
+    }
+    private static void RequireComplete(RepairResult result, bool listRemote)
+    {
+        if (!result.LocalComplete || listRemote && !result.RemoteComplete) throw new IOException(result.LocalComplete ? nameof(TextKey.ReadDropboxFailed) : nameof(TextKey.ReadLocalFailed));
     }
     // One Repair per pending range not yet observed this session, never through the single repair slot; a failure waits for its own retry.
     private async Task<(bool Ran, long? NextMs)> ObserveRanges(IRemoteReader reader, bool owned, CancellationTokenSource session)
@@ -127,6 +133,7 @@ public sealed partial class PairLoop
                 // Without a journal the attachment continues from what it had recorded, or the walk's start if earlier, so nothing it held is skipped.
                 if (volume.WalksEveryStart && await db.Observed.LocalCursorAsync(current.Id, ct) is var done)
                     await AttachAsync(done is { } d && d.JournalId == result.LocalStart.JournalId && d.NextUsn < result.LocalStart.NextUsn ? d : result.LocalStart, session, owned, ct);
+                RequireComplete(result, true);
                 await db.Pairs.MarkScannedAsync(current.Id, range, ct); rangeRetry.Remove(range);
             }
             catch (Exception e) when (!ct.IsCancellationRequested && e is not (RemoteReadStoppedException or InsufficientSpaceException) && LocalErrors.RootStop(e) == null)
@@ -160,7 +167,7 @@ public sealed partial class PairLoop
     {
         var settled = false;
         foreach (var range in current.Rules.FirstSyncs.Where(r => r.Scanned).ToArray())
-            settled |= await db.Pairs.SettleAsync(current.Id, range, ct);
+            if (await db.Pairs.SettleAsync(current.Id, range, ct)) { settled = true; appLog.Result(nameof(SettleRanges),nameof(Outcome.Done),range.Path,current.Id); }
         return settled;
     }
     // The between-batch wait: sleeps until the next due range, batch, feed event or request, then reports whether the head must be re-read.
@@ -184,8 +191,11 @@ public sealed partial class PairLoop
     {
         if (current.Rules.Removals is not [var removal, ..]) return false;
         bool oneStep; lock (proven) { oneStep = proven.Contains(removal) && !interrupted.Contains(removal); proven.Clear(); }
-        var left = await actor.RemoveAsync(removal, oneStep, () => db.Pairs.Find(current.Id)?.Rules.Removals.Contains(removal) == true, ct);
-        if (left != null) await db.Pairs.FinishRemovalAsync(current.Id, removal, left == 0 ? null : nameof(TextKey.FailRemovalLeftItems), ct);
+        int? left = null;
+        try {
+            left = await actor.RemoveAsync(removal, oneStep, () => db.Pairs.Find(current.Id)?.Rules.Removals.Contains(removal) == true, ct);
+            if (left != null) await db.Pairs.FinishRemovalAsync(current.Id, removal, left == 0 ? null : nameof(TextKey.FailRemovalLeftItems), ct);
+        } finally { appLog.Result(nameof(RunRemoval), left == null ? LogLine.Stopped : LogLine.EndedOutcome, removal.Path, left == null ? current.Id : current.Id + " " + left.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
         interrupted.Remove(removal);
         return true;
     }
@@ -196,6 +206,7 @@ public sealed partial class PairLoop
         {
             var whole = current.Rules.FirstSyncs.FirstOrDefault(r => r.Path.Length == 0);
             var result = await RangeRepair("", whole, reader, owned, request?.Requested == true, cause, ct, listRemote);
+            RequireComplete(result, listRemote);
             if (whole != null) await db.Pairs.MarkScannedAsync(current.Id, whole, ct);
 #if WINDOWS
             if (owned) Actor.MarkAgreedRoot(current,log);

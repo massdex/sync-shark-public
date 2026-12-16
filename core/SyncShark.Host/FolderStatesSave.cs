@@ -28,7 +28,7 @@ internal sealed class FolderStatesSave(Host host)
         }
         // Prove clean baselines and one-step removals after preparation, with no intervening await. Unproven paths go item by item.
         var probed = rows.Where(row => !preview && row.Target != null && !stored.Covers(PathNames.Key(row.Path))).Select(row => row.Path).ToArray();
-        var caught = new HashSet<string>(loop == null ? [] : (await loop.CaughtUpAsync(probed, ct)).Select(PathNames.Key), PathNames.Comparer);
+        var caught = new HashSet<string>(loop == null ? [] : (await loop.CaughtUpAsync(probed, ct)).Select(PathNames.Key), StringComparer.Ordinal);
         var facts = new FolderStatePlan.Facts(caught, folder => children.GetValueOrDefault(folder) ?? []);
         var now = host.Settings.Clock.GetUtcNow();
         var keys = notices ? rows.Select(row => PathNames.Key(row.Path)) : null;
@@ -66,10 +66,7 @@ internal sealed class FolderStatesSave(Host host)
         };
     }
     /// <summary>The Confirm reply of a notice Save: a count per outcome word and the first row not done.</summary>
-    internal static NoticeActionResult NoticeResult(IReadOnlyList<FolderStateOutcome> rows) {
-        static string Word(FolderStateOutcome row) => row.Outcome == NoticeActionResult.Changed || row.Outcome == NoticeActionResult.OnPc ? row.Outcome : NoticeActionResult.Done;
-        return NoticeActionResult.Of(rows.Select(Word));
-    }
+    internal static string Word(FolderStateOutcome row) => row.Outcome == NoticeActionResult.Changed || row.Outcome == NoticeActionResult.OnPc ? row.Outcome : NoticeActionResult.Done;
     // Counts come from Sync Shark's records: the side a removal empties, the side a copy reads, otherwise the PC side.
     private FolderStateOutcome WithCounts(PairDef pair, FolderStateOutcome row) {
         if (row.Counts == FolderStateOutcome.NotKnown) return row;
@@ -87,11 +84,11 @@ internal sealed class FolderStatesSave(Host host)
     private async Task<IReadOnlyList<string>> Children(PairDef pair, string folder, CancellationToken ct) {
         async Task<List<string>> Read(string side,string path) {
             var buffer=new FolderChildPage(false,_=>Task.CompletedTask);
-            var result = await PairChildren.ListChildren(host.RootReader,side,path,pair,buffer,(name,folder)=>buffer.Add(new(name,folder)),ct,retry:false);
+            var result = await PairChildren.ListChildren(host.RootReader,side,path,pair,buffer,(name,folder)=>buffer.Add(new(name,folder)),ct,retry:false,files:host.LocalFiles);
             if(!result.IsOk()) throw new InvalidDataException(result.Reason ?? result.Status);
             return buffer.Rows.Select(r=>r.Name).ToList();
         }
-        var sides = await Task.WhenAll(host.LocalName(folder) is {} local ? Read(OptionKeys.LocalValue,local) : Task.FromResult(new List<string>()), Read(SetExclusion.Remote,folder));
+        var sides = await Task.WhenAll(host.LocalName(folder) is {} local ? Read(OptionKeys.LocalValue,PathNames.Composed(local)) : Task.FromResult(new List<string>()), Read(SetExclusion.Remote,folder));
         return sides[0].Union(sides[1],PathNames.Comparer).ToArray();
     }
 }

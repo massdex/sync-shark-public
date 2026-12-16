@@ -54,6 +54,13 @@ public sealed class ConvergenceTests : Instrumentation
         int ran = rows.Length - skipped.Count;
         string summary = $"Shared rows: run={ran} passed={ran - failures.Count} skipped={skipped.Count} failed={failures.Count}";
         if (ran == 0) failures.Add("No shared rows ran");
+        foreach (var local in new string?[] { "CAFE\u0301", "cafe\u0301", "caf\u00e9", null })
+            await Run($"partial rejoin: {local ?? "Dropbox only"}", () => ObserverMoveTests.PartialRejoin(TargetContext!, "CAF\u00c9", local));
+        await Run("case-only partial rejoin: exact C or proved absence", () => ObserverMoveTests.PartialRejoin(TargetContext!, "\ua7c0", "\ua7c1"));
+        await Run(nameof(LocalSafetyTests.FailedListing), () => LocalSafetyTests.FailedListing(TargetContext!));
+        await Run(nameof(ObserverMoveTests.ScopedSpelling), () => ObserverMoveTests.ScopedSpelling(TargetContext!));
+        foreach (var shared in new[] { true, false })
+            await Run($"canonical names: shared={shared}", () => LocalSafetyTests.SpellingOnDisk(TargetContext!, shared));
         await Run("observer move within watched root", () => { ObserverMoveTests.Run(TargetContext!, outside: false); return Task.CompletedTask; });
         await Run("observer move into fresh parent", () => ObserverMoveTests.MoveIntoNewOrRenamedParent(TargetContext!, renamed: false));
         await Run("observer move into renamed parent", () => ObserverMoveTests.MoveIntoNewOrRenamedParent(TargetContext!, renamed: true));
@@ -69,6 +76,7 @@ public sealed class ConvergenceTests : Instrumentation
         await Run("interrupted Save and Sync again", async () => { await using var world = new TestHost(TargetContext!); await FolderSettingsTests.InterruptedSave(world); });
         await Run("local delete observer trace", async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.Delete(world); });
         await Run("file arrival without departure", async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.ArrivalOnly(world); });
+        await Run(nameof(ObserverTraceTests.LiteralName), async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.LiteralName(world); });
         await Run("local rename observer trace", async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.Rename(world); });
         foreach (var boundary in Enum.GetValues<MovedFileDeleteTests.Boundary>())
             await Run("delete after cross-folder move: " + boundary, async () => {

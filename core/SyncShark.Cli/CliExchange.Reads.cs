@@ -78,7 +78,7 @@ internal sealed partial class CliExchange
                     try { await foreach (var item in Pages<ItemInfo>(Key,a => new ItemList(pair.Id,ItemList.OnlineOnly,a),Header))
                         await output.WriteLineAsync(item.Path + "  " + Text.Get(Enum.Parse<TextKey>(item.Residency!)) +
                             (item.LastObserved == true ? "  " + Text.Get(TextKey.OnlineOnlyLastObserved) : "") +
-                            (excluded.Covers(item.Path!) ? "  " + Text.Get(TextKey.OnlineOnlyExcluded) : ""));
+                            (excluded.Covers(PathNames.Key(item.Path!)) ? "  " + Text.Get(TextKey.OnlineOnlyExcluded) : ""));
                     } catch (Unsuccessful e) when (e.Result.Status == ApiResult.NotBound) { }
                     break;
                 case Notices: case IgnoredNotices:

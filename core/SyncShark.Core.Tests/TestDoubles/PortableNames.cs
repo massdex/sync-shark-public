@@ -12,6 +12,7 @@ internal class PortableNames(ILocalFiles files) : ILocalFiles
     public Task<string?> ReadDesktopFixNamesAsync(string file, CancellationToken ct) => files.ReadDesktopFixNamesAsync(file, ct);
     public void DeleteDesktopFixNames(string file) => files.DeleteDesktopFixNames(file);
     public Func<CancellationToken,Task>? EmptyBin { get; init; }
+    public LocalSeen? ResolveFolder(PairDef pair, string path) => files.ResolveFolder(pair, path);
     public virtual string LocalPath(string path) => PathNames.NormalizeInventoryPath(path);
     public void CheckName(string path) => files.CheckName(path);
     public virtual LocalFacts? Read(PairDef pair, string path) => files.Read(pair, path);

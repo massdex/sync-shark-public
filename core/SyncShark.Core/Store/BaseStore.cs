@@ -32,7 +32,7 @@ internal sealed class BaseStore(Db db) : IBaseStore
     // the source range, because a folder cannot move into its own subtree or onto its ancestor.
     private static void MoveDescendants(StoreConnection c, string p, ItemRow row, ItemRow to)
     {
-        (string, object?)[] move = [("p", p), ("k", row.Key), ("from", row.Path), ("to", to.Key), ("path", to.Path), ("local", row.Remote == null)];
+        (string, object?)[] move = [("p", p), ("k", row.Key), ("from", PathNames.Composed(row.Path)), ("to", to.Key), ("path", PathNames.Composed(to.Path)), ("local", row.Remote == null)];
         c.Exec(SqlKey.SeedMove, move);
         using var cmd = c.Cmd(SqlKey.MoveDescendant, move);
         BindBase(cmd, null);
@@ -50,6 +50,7 @@ internal sealed class BaseStore(Db db) : IBaseStore
             return;
         }
 
+        var nextPath = a.NewPath == null ? null : PathNames.Composed(a.NewPath);
         var statement = a.Kind switch
         {
             RecordKind.Synced or RecordKind.Unbase => SqlKey.Record,
@@ -59,9 +60,9 @@ internal sealed class BaseStore(Db db) : IBaseStore
             RecordKind.ExportOnly => SqlKey.ExportOnly,
             RecordKind.Split => SqlKey.Split,
             _ => throw new ArgumentOutOfRangeException(nameof(a))};
-        using var cmd = c.Cmd(statement, ("p", p), ("k", row.Key), ("note", a.Note), ("old_error", row.LastError), ("next", a.NextTryMs), ("dirty", a.Kind == RecordKind.Unbase || a.Kind == RecordKind.Synced && a.Again), ("new", a.NewPath), ("path", row.Path));
+        using var cmd = c.Cmd(statement, ("p", p), ("k", row.Key), ("note", a.Note), ("old_error", row.LastError), ("next", a.NextTryMs), ("dirty", a.Kind == RecordKind.Unbase || a.Kind == RecordKind.Synced && a.Again), ("new", nextPath), ("path", row.Path));
         StoreConnection.Facts(cmd, row.Local, row.Remote, row.LocalName, row.RemoteName, "old_");
-        var name = a.NewPath == null ? null : PathNames.Name(a.NewPath);
+        var name = nextPath == null ? null : PathNames.Name(nextPath);
         StoreConnection.Facts(cmd, a.Local, a.Remote, a.Local == null ? null : name ?? row.LocalName ?? PathNames.Name(row.Path), a.Remote == null ? null : name ?? row.RemoteName ?? PathNames.Name(row.Path));
         BindBase(cmd, a.Kind != RecordKind.Synced || a.Local == null && a.Remote == null ? null : new(a.Local?.IsFolder ?? a.Remote!.IsFolder, a.Local?.FileId, a.Local?.Size, a.Local?.MtimeTicks, a.Remote?.Id, a.Remote?.Rev, a.Remote?.Hash, a.Remote?.Size, a.Remote?.Modified));
         var written = cmd.ExecuteNonQuery();
@@ -102,7 +103,8 @@ internal sealed class BaseStore(Db db) : IBaseStore
         }
 
         Leg(from, null, null, null, null, null);
-        Leg(to, moved, l, r, l == null ? null : PathNames.Name(to.Path), PathNames.Name(to.Path));
+        var leaf = PathNames.Name(PathNames.Composed(to.Path));
+        Leg(to, moved, l, r, l == null ? null : leaf, leaf);
         c.Exec(SqlKey.PruneMove, ("p", p), ("k", from.Key));
     }
 

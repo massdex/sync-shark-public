@@ -87,8 +87,8 @@ internal sealed partial class HostDrives(Host host)
             }
             var process=DriveProgram.Start(InstallerNames.MountVerb,driveApi!.instance,account,pref.Letter.ToString(),pref.Title,child.Directory);
             lock(children) child.Process=process;
-            _=Reap(process); return child;
-        } catch {lock(children) if(slot.Child==child)slot.Child=null;RemoveEmptyRun(child.Directory);throw;}
+            LogFiles.Result(nameof(LaunchChild),ApiResult.Ok); _=Reap(process); return child;
+        } catch (Exception error) {LogFiles.Result(nameof(LaunchChild),RunLog.FailureTag(error));lock(children) if(slot.Child==child)slot.Child=null;RemoveEmptyRun(child.Directory);throw;}
         finally {child.Registered.TrySetResult();}
         async Task Reap(Process process) {
             await process.WaitForExitAsync(); Stream? pipe;
@@ -99,21 +99,22 @@ internal sealed partial class HostDrives(Host host)
                 if(!child.Draining) slot.Error=reason;
                 child.Ready.TrySetException(new IOException(reason));
             }
+            LogFiles.Result(nameof(Reap),process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture));
             try { pipe?.Dispose();process.Dispose(); RemoveEmptyRun(child.Directory); }
             finally {child.Exited.TrySetResult();host.Changed();}
         }
     }
     private static void RemoveEmptyRun(string directory) {
-        try { Directory.Delete(directory); }
-        catch(IOException) { /* Nonempty runs retain failed or unlabelled images. */ }
-        catch(UnauthorizedAccessException e) {new Host.DiagnosticLog().Line(e.Message);}
+        // Nonempty runs retain failed or unlabelled images.
+        try { Directory.Delete(directory); LogFiles.Result(nameof(RemoveEmptyRun),ApiResult.Ok); }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException) { LogFiles.Result(nameof(RemoveEmptyRun),RunLog.FailureTag(e)); }
     }
     private async Task StopChild(Slot slot) {
         Child? child; Stream? pipe;
         lock(children) {child=slot.Child;if(child==null)return;child.Draining=true;child.Mounted=false;pipe=child.Lifetime;child.Ready.TrySetException(new IOException(Text.Get(TextKey.DriveUnconfirmed)));}
         pipe?.Dispose(); await child.Exited.Task;
     }
-    internal Task RestoreDrives(CancellationToken ct) => driveApi==null || host.DrivePreferences?.Drives is not {} saved ? Task.CompletedTask : Task.WhenAll(saved.Select(p=>Task.Run(()=>ConfigureDrive(p.Key,p.Value,false,ct),ct)));
+    internal Task RestoreDrives(CancellationToken ct) => driveApi==null || host.DrivePreferences?.Drives is not {} saved ? Task.CompletedTask : Task.WhenAll(saved.Select(p=>Task.Run(async ()=>LogFiles.Result(nameof(RestoreDrives),(await ConfigureDrive(p.Key,p.Value,false,ct)).Status),ct)));
     internal async Task EndDrives() { endingDrives=true; await Task.WhenAll(drives.Keys.Select(id=>Task.Run(()=>ConfigureDrive(id,null,false,default)))); }
 }
 #endif

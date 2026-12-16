@@ -469,9 +469,11 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         try
         {
             result = await _host.StartHostAsync(CancellationToken.None);
+            global::SyncShark.Cli.Shared.LogFiles.Result(nameof(StartHostCommand),result.Status.ToString());
             _pendingStartResult = result;
             if (result.Status == HostStartStatus.ReadyButRefused) BannerText = result.Message; else ApplyStartResult(result);
         }
+        catch (Exception error) { global::SyncShark.Cli.Shared.LogFiles.Result(nameof(StartHostCommand),error.GetType().Name); throw; }
         finally
         {
             IsStarting = false;
@@ -533,6 +535,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
 
     private async Task<bool> Navigate(NavigationItem? value,string? pairId,(string Path,bool Folder)? scope,bool draftResolved=false)
     {
+        if (value != null && value.ViewModel != CurrentViewModel) global::SyncShark.Cli.Shared.LogFiles.Result(global::SyncShark.Cli.Shared.LogFiles.Navigate,global::SyncShark.Cli.Shared.LogFiles.Requested,value.ViewModel.GetType().Name);
         if (value is { IsEnabled: false } || (!draftResolved && _currentViewModel == PairsPage && !await PairsPage.ResolveDraft()))
         {
             OnPropertyChanged(nameof(SelectedNavigation));

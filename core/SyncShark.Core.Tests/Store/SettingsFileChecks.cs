@@ -70,7 +70,7 @@ internal static class SettingsFileChecks
         await store.RemoveAsync("a", default);
         await store.SetRepairOwedAsync("a", () => request, false, default);
         var published = false;
-        await store.SetRulesAsync("a", pair.Rules, default, () => throw new InvalidOperationException(), _ => published = true);
+        await store.SetRulesAsync("a", _ => pair.Rules, default, _ => throw new InvalidOperationException(), _ => published = true);
         await store.AddAsync(pair, default);
         Check.Require(!published && store.RepairOwed("a") == null, "A removed pair published an edit or left work for its replacement");
     }
@@ -242,7 +242,7 @@ internal static class SettingsFileChecks
         await db.Pairs.AddAsync(Defined("a", root), default);
         var blocker = Directory.CreateDirectory(SettingsPath(root) + ".new"); // the save's temporary file cannot be created
         var request = new PendingRepair(true, "rules");
-        await db.Pairs.SetRulesAsync("a", db.Pairs.Find("a")!.Rules with { Ignores = [] }, default, () => request);
+        await db.Pairs.SetRulesAsync("a", r => r with { Ignores = [] }, default, _ => request);
         await using (var old = await Db.OpenAsync(path, default))
             Check.Require(old.Pairs.Find("a")!.Rules.Ignores.Count == 1 && old.Pairs.RepairOwed("a") == request,
                 "Failed replacement should leave the old definition and committed request on disk");

@@ -9,7 +9,11 @@ public sealed class SettingPreference<T> : ViewModelBase where T : struct
     private readonly AsyncRelayCommand save;
     private readonly Func<T>? applied;
 
-    internal SettingPreference(Func<T> read, Action<T> write, Func<T>? applied = null) : this(read, value => { write(value); return Task.CompletedTask; }) => this.applied = applied;
+    internal SettingPreference(string key, Func<T> read, Action<T> write, Func<T>? applied = null) : this(read, value => {
+        try { write(value); global::SyncShark.Cli.Shared.LogFiles.Result(key,ApiResult.Success.Status,detail:value.ToString()!); }
+        catch (Exception error) { global::SyncShark.Cli.Shared.LogFiles.Result(key,error.GetType().Name); throw; }
+        return Task.CompletedTask;
+    }) => this.applied = applied;
 
     /// <summary>A save that finishes later shows the new value only once it has finished.</summary>
     internal SettingPreference(Func<T> read, Func<T, Task> write)

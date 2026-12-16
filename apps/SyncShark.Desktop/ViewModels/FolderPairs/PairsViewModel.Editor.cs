@@ -46,9 +46,9 @@ public sealed partial class PairsViewModel
         moving=null; selected=p with {Definition=moved}; LoadDraft(selected); LoadTrees(selected); NotifySelection(); return true;
     }
     // The ignore rules a Save stores: the list plus the typed rule; null, with the reason shown, when one does not parse.
-    private IgnoreRule[]? StagedIgnores() {
+    private IgnoreRule[]? StagedIgnores(string? pairName=null) {
         try { return PairDraft.Ignores(Draft,RuleInput); }
-        catch(InvalidDataException e) { ErrorMessage=e.Message; return null; }
+        catch(InvalidDataException e) { ErrorMessage=pairName!=null && string.IsNullOrWhiteSpace(RuleInput) ? HostOutcomeText.ForPair(pairName,e.Message) : e.Message; return null; }
     }
     /// <summary>Connects an account without changing the pair draft.</summary>
     public AsyncRelayCommand ConnectAccount {get;}
@@ -64,6 +64,7 @@ public sealed partial class PairsViewModel
         var d=pair.Definition; var name=SelectedRow?.PendingName ?? d.Name; var choices=restartChoices;
         if(PairDraft.MissingFolder(d,DesktopText.Get("PairThisComputer")) is {} missing) { ErrorMessage=missing; return false; }
         if(PairDraft.Invalid(d,name,root=>Path.IsPathFullyQualified(root) && Directory.Exists(root),DesktopText.Device) is {} invalid) { ErrorMessage=invalid; return false; }
+        var submitted=(Draft,RuleInput);
         if(StagedIgnores() is not {} rules) return false;
         var message=string.Join(Environment.NewLine,name,d.LocalRoot,d.RemoteRoot,AccountName.Label(Accounts.Names,d.ConnectionId));
         if(!dialogs.Confirm(new(DesktopText.Get("AddPair"),message,DesktopText.Get("CreatePair"),DesktopText.Get("Cancel"),false,Choices:choices))) return false;
@@ -72,10 +73,10 @@ public sealed partial class PairsViewModel
         var reply=await SaveScope(d,(rows,preview)=>host.Call(HostMethods.PairAdd,request with {Rows=rows,Preview=preview}));
         if(reply==null) return false;
         ErrorMessage=HostOutcomeText.Failure(name,reply);
-        if(!reply.IsOk() || HostOutcomeText.Data<PairDef>(reply) is not {} created || selected is not {} open || !PairDraft.IsUnsaved(open.Definition)) return false;
+        if(!reply.IsOk() || HostOutcomeText.Data<PairDef>(reply) is not {} created || selected is not {} open || open.Definition!=d || submitted!=(Draft,RuleInput)) return false;
         // The open card becomes the created pair; its first launch already has its scope. Its choices were used up by this action.
         selected=host.Pairs.FirstOrDefault(p=>p.Definition.Id==created.Id) ?? open with {Definition=created};
-        RuleInput=""; LoadDraft(selected); LoadTrees(selected); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); Refresh(); NotifySelection(); return true;
+        RuleInput=""; LoadDraft(open with {Definition=created}); LoadTrees(selected); restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); Refresh(); NotifySelection(); return true;
     }
     private async Task<ApiResult?> SaveScope(PairDef d,Func<FolderStateChange[]?,bool,Task<ApiResult>> send) {
         var scope=selection; var projected=await scope.Project(Listing);
@@ -135,20 +136,19 @@ public sealed partial class PairsViewModel
             () => AcceptRoots(p,OptionKeys.FirstSyncValue,moving),
             () => SaveFolders(p),
             async () => (sending != null ? await sending : SelectedRow is not {PendingName: not null} row || await RenamePair(row)) && Selected?.Definition.Id == p.Definition.Id,
-            async () => { if(!string.IsNullOrWhiteSpace(RuleInput)) { await AddRule.ExecuteAsync(); if(RuleInput.Length!=0) return false; } return true; },
             () => SaveIgnores(p));
     }
     private async Task<bool> SaveIgnores(PairInfo p) {
-        if (Draft == baseline) return true;
-        var submitted=Draft;
-        try { var (rules,before,changes)=PairDraft.IgnoreChanges(baseline,submitted);
-            foreach (var change in changes) {
-                var reply=await host.Call(HostMethods.For<PairUpdate>(),new PairUpdate(p.Definition.Id,IgnoreRuleDelta:change)); ErrorMessage=HostOutcomeText.Failure(p.Definition.Name,reply);
-                if (!reply.IsOk() || Selected?.Definition.Id != p.Definition.Id) return false;
-                if(change.Added) before.Add(change.Rule); else before.Remove(change.Rule);
-                baseline=PairDraft.IgnoreText(before);
-            }
-            baseline=PairDraft.IgnoreText(rules); if(Draft!=submitted) return false; Draft=baseline; return true;
-        } catch(InvalidDataException e) { ErrorMessage=HostOutcomeText.ForPair(p.Definition.Name,e.Message); return false; }
+        if (Draft == baseline && string.IsNullOrWhiteSpace(RuleInput)) return true;
+        var submitted=(Draft,RuleInput,baseline);
+        if (StagedIgnores(p.Definition.Name) is not {} rules) return false;
+        if (PairDraft.IgnoreEdit(p.Definition.Id,baseline,rules) is {} edit) {
+            var reply=await host.Call(HostMethods.For<PairUpdate>(),edit);
+            if (Selected?.Definition.Id != p.Definition.Id || submitted!=(Draft,RuleInput,baseline)) return false;
+            ErrorMessage=HostOutcomeText.Failure(p.Definition.Name,reply);
+            if (!reply.IsOk() || HostOutcomeText.Data<PairDef>(reply) is not {} saved) return false;
+            baseline=PairDraft.IgnoreText(saved.Rules.Ignores);
+        }
+        Draft=baseline; RuleInput=""; return true;
     }
 }

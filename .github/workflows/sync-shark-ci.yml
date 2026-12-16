@@ -42,7 +42,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: &dotnetSdk '10.0.1xx'
+          global-json-file: &dotnetSdkFile 'global.json'
       - name: Reject personal literals
         shell: pwsh
         run: ./tools/ci/check-personal-literals.ps1
@@ -69,7 +69,7 @@ jobs:
           java-version: '21'
       - &installAndroidWorkload
         name: Install the .NET Android workload
-        run: dotnet workload install android
+        run: dotnet workload install android --version 10.0.405.1
       - &cacheAndroidMaven
         name: Cache Android Maven downloads
         uses: actions/cache@v4
@@ -282,7 +282,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: *dotnetSdk
+          global-json-file: *dotnetSdkFile
       - name: Install pinned Zig cross-compiler
         shell: pwsh
         run: *installZig
@@ -346,7 +346,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         if: matrix.fixture == 'setup-unelevated'
         with:
-          dotnet-version: *dotnetSdk
+          global-json-file: *dotnetSdkFile
       - name: Install pinned Zig for fixture publish
         if: matrix.fixture == 'setup-unelevated'
         shell: pwsh
@@ -382,7 +382,7 @@ jobs:
       - &androidDotnet
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: *dotnetSdk
+          global-json-file: *dotnetSdkFile
       - *setupJava
       - *installAndroidWorkload
       - *cacheAndroidMaven
@@ -406,7 +406,7 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: *dotnetSdk
+          global-json-file: *dotnetSdkFile
       - *setupJava
       - *installAndroidWorkload
       - *cacheAndroidMaven

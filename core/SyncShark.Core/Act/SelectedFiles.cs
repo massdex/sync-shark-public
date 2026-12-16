@@ -53,24 +53,20 @@ public static partial class SelectedFiles
         if (!Path.IsPathFullyQualified(source)) throw new ArgumentException(nameof(source));
         var full=Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
         using var parents=new DirectoryChain(Path.GetDirectoryName(full) ?? throw new ArgumentException(nameof(source)),CheckPickerDirectory);
-        var pending=new List<UploadItem>();
+        var pending=new List<UploadItem>(); Exception? delivery = null;
+        async Task Deliver(string path,string destination,WriteResult result) {
+            try { await settled(path,destination,result); } catch(Exception error) { delivery ??= error; throw; }
+        }
         try {await Visit(full,to,rev);await Flush();}
         finally {foreach(var item in pending)item.Content.Dispose();}
-        async Task Flush(){
-            if(pending.Count==0)return;
-            var group=pending.ToArray();pending.Clear();
-            try {
-                var result=await writer.UploadAsync(group,ct);
-                for(int i=0;i<group.Length;i++)await settled(group[i].LocalRelativePath!,group[i].RemotePath,result[i]);
-            }finally{foreach(var item in group)item.Content.Dispose();}
-        }
+        Task Flush() => pending.Count == 0 ? Task.CompletedTask : FlushUploads(pending, writer, Deliver, () => delivery, ct);
         async Task Visit(string path,string destination,string? expectedRev) {
             ct.ThrowIfCancellationRequested();
             try {
                 var facts=LocalStat.Read(path) ?? throw new FileNotFoundException(null,path);
                 if(facts.Size<0)throw new ChangedUnderneathException(path);
                 if(!facts.IsFolder) {
-                    var read=LocalWrites.SourceFile(path,path,facts);
+                    var read=LocalWrites.SourceFile(path,facts);
                     pending.Add(new(read,destination,expectedRev,facts,path));
                     if(pending.Count==writer.UploadBatchMaximum)await Flush();
                     return;
@@ -79,12 +75,30 @@ public static partial class SelectedFiles
                 if(expectedRev!=null)throw new ArgumentException(nameof(expectedRev));
                 using var folder=LocalWrites.Hold(path,LocalNative.ReadAttributes|LocalNative.Traverse,facts,FileShare.ReadWrite);
                 var created=await Actor.CreateFolderAsync(writer,destination,ct);
-                await settled(path,destination,created);
+                await Deliver(path,destination,created);
                 if(created.Outcome!=Outcome.Done)return;
                 foreach(var child in LocalChildren.In(path)) await Visit(child.FullName,PathNames.Child(destination,child.Name),null);
-            } catch(Exception e) when(LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException or ArgumentException) {
-                await settled(path,destination,new(Outcome.Permanent,null,e.Message,null));
+            } catch(Exception e) when(e != delivery && (LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException or ArgumentException)) {
+                await Deliver(path,destination,new(Outcome.Permanent,null,e.Message,null));
             }
+        }
+    }
+
+    private static async Task FlushUploads(List<UploadItem> pending, IRemoteWriter writer,
+        Func<string, string, WriteResult, Task> deliver, Func<Exception?> deliveryError, CancellationToken ct)
+    {
+        var group = pending.ToArray();
+        pending.Clear();
+        try {
+            var result = await writer.UploadAsync(group, ct);
+            for (int i = 0; i < group.Length; i++) {
+                var reply = result.Count == group.Length ? result[i] : new WriteResult(Outcome.Lost, null, null, null);
+                try { await deliver(group[i].LocalRelativePath!, group[i].RemotePath, reply); }
+                catch (Exception error) when (error == deliveryError()) { /* Finish reporting the settled group. */ }
+            }
+            if (deliveryError() is {} failure) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+        } finally {
+            foreach (var item in group) item.Content.Dispose();
         }
     }
 }

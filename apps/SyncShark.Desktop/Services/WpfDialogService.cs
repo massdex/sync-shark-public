@@ -1,4 +1,5 @@
 using System.IO;
+using SyncShark.Cli.Shared;
 using System.Windows;
 using Massdex.SyncShark.Desktop.Text;
 using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
@@ -29,14 +30,14 @@ public sealed class WpfDialogService : IDialogService
     /// <summary>Displays the Add dialog; its view model retains the creation result.</summary>
 
     /// <inheritdoc />
-    public string[] PickFiles(){var dialog=new OpenFileDialog{Multiselect=true,Title=ClientText.Get(ClientKey.ChooseFileTitle)};return dialog.ShowDialog()==true?dialog.FileNames:[];}
+    public string[] PickFiles(){var dialog=new OpenFileDialog{Multiselect=true,Title=ClientText.Get(ClientKey.ChooseFileTitle)};return Pick(dialog,nameof(ClientKey.ChooseFileTitle))?dialog.FileNames:[];}
     /// <summary>Prompts for a replacement name using the current name as the default.</summary>
     public string? FileName(string current)=>Microsoft.VisualBasic.Interaction.InputBox(ClientText.Get(ClientKey.Name),ClientText.Get(ClientKey.Rename),current);
     /// <summary>Opens the local file picker with the supplied initial path.</summary>
     public string? PickFile(string? initialPath)
     {
         var dialog = new OpenFileDialog { InitialDirectory = initialPath, Title = ClientText.Get(ClientKey.ChooseFileTitle) };
-        return dialog.ShowDialog() == true ? dialog.FileName : null;
+        return Pick(dialog,nameof(ClientKey.ChooseFileTitle)) ? dialog.FileName : null;
     }
 
     /// <summary>Returns the selected local folder, or null when the picker is cancelled.</summary>
@@ -52,6 +53,10 @@ public sealed class WpfDialogService : IDialogService
             dialog.InitialDirectory = initialPath;
         }
 
-        return dialog.ShowDialog() == true ? dialog.FolderName : null;
+        return Pick(dialog,nameof(ClientKey.ChooseFolderTitle)) ? dialog.FolderName : null;
+    }
+    private static bool Pick(CommonDialog dialog,string action) {
+        try { var selected = dialog.ShowDialog() == true; LogFiles.Result(action,selected ? ApiResult.Success.Status : LogFiles.Stopped); return selected; }
+        catch (Exception error) { LogFiles.Result(action,error.GetType().Name); throw; }
     }
 }

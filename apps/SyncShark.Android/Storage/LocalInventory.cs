@@ -37,7 +37,19 @@ public static class LocalInventory
         DateTimeOffset.FromUnixTimeSeconds(seconds).UtcTicks + nanoseconds / TimeSpan.NanosecondsPerTick;
 
     /// <summary>Reads identity, size and modification time; only a missing path means absence.</summary>
-    public static LocalFacts? Read(PairDef pair, string path) => Read(Path.Combine(pair.LocalRoot,path));
+    public static LocalFacts? Read(PairDef pair, string path) => LookupComposed(pair, path).Facts;
+
+    // An inotify name can be distinct from both its composed and decomposed spellings.
+    internal static LocalSeen Lookup(PairDef pair, string path) =>
+        Read(Path.Combine(pair.LocalRoot, path)) is { } facts ? new(path, facts) : LookupComposed(pair, path, missed: path);
+
+    private static LocalSeen LookupComposed(PairDef pair, string path, string? missed = null)
+    {
+        path = PathNames.Composed(path);
+        var facts = path == missed ? null : Read(Path.Combine(pair.LocalRoot, path));
+        if (facts != null || System.Text.Ascii.IsValid(path)) return new(path, facts);
+        return PathNames.Resolve(pair.LocalRoot, path, Read, static name => LocalWrites.CheckedParts(name)) ?? new(path, LocalFacts.Unread(false));
+    }
 
     internal static LocalFacts? Read(string fullPath)
     {
@@ -48,18 +60,19 @@ public static class LocalInventory
         return new(false, stat.Inode, stat.Length, MtimeTicks(stat.Modified, stat.ModifiedNanos));
     }
 
-    internal static LocalSeen? RangeRoot(PairDef pair, string key, PathScope scope)
+    internal static LocalSeen? RangeRoot(PairDef pair, string requested, PathScope scope)
     {
         CheckRoot(pair);
-        var path = ResolveRange(pair, key, out bool folder);
+        var path = ResolveRange(pair, PathNames.Key(requested), out bool folder);
         LocalFacts? facts;
         try
         {
-            facts = path == null ? null : Read(pair, path);
+            facts = path == null ? null : Read(Path.Combine(pair.LocalRoot, path));
         }
         catch (ErrnoException) { facts = LocalFacts.Unread(folder); }
         CheckRoot(pair);
-        return path == null || facts == null || scope.Hides(path, null, facts.IsFolder) ? null : new(path, facts);
+        path ??= requested;
+        return scope.Hides(path, null, facts?.IsFolder) ? null : new(path, facts);
     }
 
     // Range keys are folded, not the spelling that must be recorded and uploaded.
@@ -70,13 +83,19 @@ public static class LocalInventory
         foreach (var segment in key.Split('/'))
         {
             if (!folder) return null;
-            string? name = null;
-            foreach (var entry in new DirectoryInfo(Path.Combine(pair.LocalRoot, parent)).EnumerateFileSystemInfos())
-                if (PathNames.Same(entry.Name, segment)) { name = entry.Name; folder = entry is DirectoryInfo; break; }
-            if (name == null) return null;
-            parent = PathNames.Child(parent, name);
+            var entry = Match(Path.Combine(pair.LocalRoot, parent), segment);
+            if (entry == null) return null;
+            folder = entry is DirectoryInfo;
+            parent = PathNames.Child(parent, entry.Name);
         }
         return parent;
+    }
+
+    internal static FileSystemInfo? Match(string parent, string key)
+    {
+        foreach (var entry in new DirectoryInfo(parent).EnumerateFileSystemInfos())
+            if (PathNames.Key(entry.Name) == key) return entry;
+        return null;
     }
 
     internal static async IAsyncEnumerable<WalkBatch> Walk(PairDef pair, PathScope scope, string? range,
@@ -84,7 +103,7 @@ public static class LocalInventory
     {
         await Task.CompletedTask;
         CheckRoot(pair);
-        var start = string.IsNullOrEmpty(range) ? string.Empty : exact ? range : ResolveRange(pair, range, out _) ?? throw new ChangedUnderneathException(range);
+        var start = range ?? string.Empty;
         var rows = new List<LocalSeen>();
         foreach (var row in Entries(pair, scope, start, start, exact, watch, ct))
         {
@@ -118,7 +137,7 @@ public static class LocalInventory
                 if (StageNames.IsStage(name)) continue;
                 var path = PathNames.Child(folder, name);
                 LocalFacts? facts;
-                try { facts = Read(pair, path); }
+                try { facts = Read(entry.FullName); }
                 catch (ErrnoException) { facts = LocalFacts.Unread(entry is DirectoryInfo); }
                 if (facts == null || scope.Hides(path, null, facts.IsFolder)) continue;
                 yield return new(path, facts);

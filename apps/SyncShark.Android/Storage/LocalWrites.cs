@@ -15,7 +15,7 @@ using SyncShark.Core.Contracts;
 namespace SyncShark.Android.Storage;
 
 /// <summary>Applies checked sync effects to Android shared storage.</summary>
-public sealed class LocalWrites(Context context, EngineSettings settings) : ILocalFiles, ISelectedFolders
+public sealed class LocalWrites(Context context, EngineSettings settings, ILog? appLog = null) : ILocalFiles, ISelectedFolders
 {
     public PrivateBin Bin { get; } = new(FolderAccess.DataRoot(context), settings.RecycleBinTrimDays);
 
@@ -31,51 +31,79 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
 
     string ILocalFiles.LocalPath(string path) => PathNames.NormalizeInventoryPath(path);
 
-    public void CheckName(string path)
+    public void CheckName(string path) => CheckedParts(path);
+
+    internal static string[] CheckedParts(string path)
     {
         // Linux UAPI limits.h: NAME_MAX = 255 encoded bytes per component, excluding NUL (byte.MaxValue).
         const int nameMaxBytes = byte.MaxValue;
-        if (path.Contains('\0') || path.Split('/').Any(p => p is "" or "." or ".." || Encoding.UTF8.GetByteCount(p) > nameMaxBytes))
+        var parts = path.Split('/');
+        if (path.Contains('\0') || parts.Any(p => p is "" or "." or ".." || Encoding.UTF8.GetByteCount(p) > nameMaxBytes))
             throw new ItemFailedException(path, TextKey.FailNameForbidden, null);
+        return parts;
     }
 
-    private string Target(PairDef pair, string path, bool parents = false)
+    LocalSeen? ILocalFiles.ResolveFolder(PairDef pair, string path)
     {
-        CheckName(path);
-        LocalInventory.CheckRoot(pair);
-        foreach (string parent in PathNames.Ancestors(path).Reverse())
+        try
         {
-            var facts = LocalInventory.Read(pair, parent);
-            if (facts == null && parents) MakeFolder(Path.Combine(pair.LocalRoot, parent), allowExisting: true);
-            else if (facts == null) continue;
-            if ((facts ?? LocalInventory.Read(pair, parent)) is not { IsFolder: true, Size: >= 0 })
-                throw new ChangedUnderneathException(parent);
+            CheckName(path);
+            LocalInventory.CheckRoot(pair);
+            var result = PathNames.Resolve(pair.LocalRoot, path, LocalInventory.Read, static name => CheckedParts(name));
+            LocalInventory.CheckRoot(pair);
+            return result;
         }
-        return Path.Combine(pair.LocalRoot, path);
+        catch (Exception e) when (LocalErrors.IsManagedIoFailure(e) || e is ErrnoException or ChangedUnderneathException) { return null; }
     }
 
-    public LocalFacts? Read(PairDef pair, string path)
+    internal static (string Path, LocalFacts? Facts) Target(PairDef pair, string path, bool parents = false, bool exact = false)
     {
-        Target(pair, path);
-        return LocalInventory.Read(pair, path);
+        var parts = CheckedParts(exact ? path : PathNames.Composed(path));
+        LocalInventory.CheckRoot(pair);
+        var parent = string.Empty;
+        for (var i = 0; ; i++)
+        {
+            var selected = PathNames.Child(parent, parts[i]);
+            var facts = LocalInventory.Read(Path.Combine(pair.LocalRoot, selected));
+            if (!exact && facts == null && PathNames.Alternate(parts[i], static name => CheckedParts(name)) is { } other &&
+                LocalInventory.Read(Path.Combine(pair.LocalRoot, parent, other)) is { } alternate)
+                (selected, facts) = (PathNames.Child(parent, other), alternate);
+            if (i == parts.Length - 1) return (selected, facts);
+            if (facts == null && !parents) return (path, null);
+            if (facts == null)
+            {
+                var full = Path.Combine(pair.LocalRoot, selected);
+                MakeFolder(full, allowExisting: true);
+                facts = LocalInventory.Read(full);
+            }
+            if (facts is not { IsFolder: true, Size: >= 0 }) throw new ChangedUnderneathException(selected);
+            parent = selected;
+        }
     }
 
-    internal void Check(PairDef pair, string path, LocalFacts? expected)
+    public LocalFacts? Read(PairDef pair, string path) => Target(pair, path).Facts;
+
+    internal static void Check(PairDef pair, string path, LocalFacts? expected) => Check(Target(pair, path, exact: true), path, expected);
+
+    private static void Check((string Path, LocalFacts? Facts) selected, string path, LocalFacts? expected)
     {
-        if (expected?.Size < 0 || Read(pair, path) != expected) throw new ChangedUnderneathException(path);
+        if (expected?.Size < 0 || selected != (path, expected)) throw new ChangedUnderneathException(path);
     }
 
     public bool HasEntries(PairDef pair, string path, LocalFacts? unchanged = null)
     {
-        var full = Target(pair, path);
-        if (unchanged != null) Check(pair, path, unchanged);
-        bool any = Directory.EnumerateFileSystemEntries(full).Any();
-        if (unchanged != null) Check(pair, path, unchanged);
+        var selected = Target(pair, path);
+        if (unchanged != null) Check(selected, selected.Path, unchanged);
+        bool any = Directory.EnumerateFileSystemEntries(Path.Combine(pair.LocalRoot, selected.Path)).Any();
+        if (unchanged != null) Check(pair, selected.Path, unchanged);
         return any;
     }
 
-    public LocalReadStream Source(PairDef pair, string path, LocalFacts? expected) =>
-        UploadSource.Open(Target(pair, path), expected, () => Check(pair, path, expected));
+    public LocalReadStream Source(PairDef pair, string path, LocalFacts? expected)
+    {
+        var selected = Target(pair, path).Path;
+        return UploadSource.Open(Path.Combine(pair.LocalRoot, selected), expected, () => Check(pair, selected, expected));
+    }
 
     private static void MakeFolder(string full, bool allowExisting)
     {
@@ -91,11 +119,11 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
 
     public LocalFacts Folder(PairDef pair, string path, LocalFacts? expected)
     {
-        var full = Target(pair, path, parents: true);
-        Check(pair, path, expected);
+        var selected = Target(pair, path, parents: true);
+        Check(selected, selected.Path, expected);
         if (expected != null) return expected.IsFolder ? expected : throw new ChangedUnderneathException(path);
-        MakeFolder(full, allowExisting: false);
-        return Read(pair, path) is { IsFolder: true } folder ? folder : throw new ChangedUnderneathException(path);
+        MakeFolder(Path.Combine(pair.LocalRoot, selected.Path), allowExisting: false);
+        return Target(pair, selected.Path, exact: true).Facts is { IsFolder: true } folder ? folder : throw new ChangedUnderneathException(path);
     }
 
     // bionic stdio.h (API 30): unlike rename(), RENAME_NOREPLACE cannot clobber a racing arrival.
@@ -136,14 +164,16 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
 
     public LocalFacts Move(PairDef pair, string from, string to, LocalFacts? expected, bool caseOnly)
     {
-        var source = Target(pair, from);
-        var destination = Target(pair, to, parents: true);
-        Check(pair, from, expected);
+        var selected = Target(pair, from).Path;
+        var target = Target(pair, to, parents: true);
+        var source = Path.Combine(pair.LocalRoot, selected);
+        var destination = Path.Combine(pair.LocalRoot, target.Path);
+        Check(pair, selected, expected);
         if (expected == null) throw new ChangedUnderneathException(from);
-        if (expected.IsFolder) BeforeDirectoryMove?.Invoke(pair, PathNames.Parent(to));
+        if (expected.IsFolder) BeforeDirectoryMove?.Invoke(pair, PathNames.Parent(target.Path));
         // On case-folded mounts the two spellings already name the same inode. A reserved stage hop
         // makes the final operation no-replace too; never rename over an unchecked arrival.
-        if (caseOnly && Read(pair, to) == expected)
+        if (caseOnly && target.Facts == expected)
         {
             var hop = StageNames.For(pair);
             MoveFree(source, hop);
@@ -151,16 +181,17 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
             catch { MoveFree(hop, source); throw; }
         }
         else MoveFree(source, destination);
-        return Read(pair, to) is {} moved && moved.FileId == expected.FileId ? moved : throw new ChangedUnderneathException(to);
+        return Target(pair, target.Path, exact: true).Facts is {} moved && moved.FileId == expected.FileId ? moved : throw new ChangedUnderneathException(to);
     }
 
     public Task Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null) =>
-        Bin.KeepAsync(this, pair, path, expected, ct);
+        Bin.KeepAsync(pair, path, expected, ct);
 
     public async Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body,
         IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null)
     {
-        string target = Target(pair, path, parents: true), stage = StageNames.For(pair);
+        var selected = Target(pair, path, parents: true).Path;
+        string target = Path.Combine(pair.LocalRoot, selected), stage = StageNames.For(pair);
         var parent = Path.GetDirectoryName(target)!;
         using var initial = Os.Lstat(parent)!;
         try
@@ -172,20 +203,20 @@ public sealed class LocalWrites(Context context, EngineSettings settings) : ILoc
             {
                 await ContentDigest.VerifyBody(path, source.Size, source.Hash!, body, hash, output, ct);
                 File.SetLastWriteTimeUtc(output.SafeFileHandle, DateTimeOffset.FromUnixTimeSeconds(source.Modified).UtcDateTime);
-                Check(pair, path, expected);
+                Check(Target(pair, path), selected, expected);
                 using var current = Os.Lstat(parent)!;
                 if (initial.StDev != current.StDev || initial.StIno != current.StIno) throw new ChangedUnderneathException(path);
                 if (expected is { IsFolder: false }) await replacing();
                 else if (expected != null && !await replacing()) throw new ItemFailedException(path, TextKey.FailKindDiffers, null);
                 ct.ThrowIfCancellationRequested();
-                if (expected is { IsFolder: false }) await Recycle(pair, path, expected, ct, newHash);
-                Check(pair, path, null);
+                if (expected is { IsFolder: false }) { await Bin.KeepAsync(pair, path, expected, ct, selected); appLog.Result(nameof(Recycle), nameof(Outcome.Done), path, pair.Id); }
+                Check(pair, selected, null);
                 using var finalParent = Os.Lstat(parent)!;
                 if (initial.StDev != finalParent.StDev || initial.StIno != finalParent.StIno ||
                     UploadSource.Stamp(descriptor) != UploadSource.Stamp(stage)) throw new ChangedUnderneathException(path);
                 MoveFree(stage, target);
                 installed = true;
-                var facts = Read(pair, path);
+                var facts = Target(pair, selected, exact: true).Facts;
                 return facts is not null && facts.FileId == UploadSource.Stamp(descriptor).Inode
                     ? facts : throw new ChangedUnderneathException(path);
             }

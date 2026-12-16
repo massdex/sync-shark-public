@@ -25,7 +25,7 @@ internal static class TombstoneChecks
             using (var c = db.Connect())
                 await db.Base.RecordAsync(p, names.Select(name => c.Find(p, PathNames.Key(name))!)
                     .Select(row => new Recorded(row, RecordKind.Synced, row.Local, row.Remote, null, null, 0)).ToArray(), default);
-            await db.Pairs.SetRulesAsync(p, new([new("A/keep")], []), default);
+            await db.Pairs.SetRulesAsync(p, r => r with { Exclusions = [new("A/keep")] }, default);
             await o.ApplyLocalAsync(template.Id, [new("A/n/file", local)], null, default);
             await o.ApplyRemoteAsync(template.Id, [new("A/n/file", remote)], null, default);
             var pos = new JournalPosition(1, 2);

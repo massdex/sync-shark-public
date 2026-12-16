@@ -39,7 +39,7 @@ internal static class NoticeGroupChecks
         await Seed(db, a, [("a/1", nameof(TextKey.FailLocalInUse), false), ("a/2", nameof(TextKey.FailLocalInUse), false), ("b/3", nameof(TextKey.FailLocalInUse), false),
             ("n", nameof(TextKey.FailNameForbidden), false), ("x/4", nameof(TextKey.FailLocalInUse), false), ("c/5", nameof(TextKey.FailLocalInUse), false)]);
         await db.Pairs.IgnoreAsync(a.Id, "c/5", default);
-        await db.Pairs.SetRulesAsync(a.Id, a.Rules with { Exclusions = [new("x")] }, default);
+        await db.Pairs.SetRulesAsync(a.Id, r => r with { Exclusions = [new("x")] }, default);
 
         // Case 2: counts per reason from the index, the rule-hidden row not counted; one reason's rows paged in key order.
         var groups = await List(new { pair = a.Id, view = "notices", groupBy = "reason" });
@@ -72,7 +72,7 @@ internal static class NoticeGroupChecks
         await Seed(db, b, [("u", "SomethingNew", false), ("r", null, true), ("d", null, true), ("A:", nameof(TextKey.FailLocalInUse), false)]);
         var refused = db.Pairs.Find(b.Id, PathNames.Key("r"))!;
         await db.Base.RecordAsync(b.Id, [new(refused, RecordKind.Failed, refused.Local, refused.Remote, null, RecycleRefusal.Note(b, refused, "content"), long.MaxValue)], default);
-        await db.Pairs.SetRulesAsync(b.Id, b.Rules with { Exclusions = [new("d", Kept.Remote)] }, default);
+        await db.Pairs.SetRulesAsync(b.Id, r => r with { Exclusions = [new("d", Kept.Remote)] }, default);
         var bGroups = await List(new { pair = b.Id, view = "notices", groupBy = "reason" });
         var bRows = await List(new { pair = b.Id, view = "notices" });
         Check.Require(bGroups.Single(g => g.Code == "SomethingNew").Actions is ["retry", "ignore"], "An unknown reason lost the default actions");
@@ -116,10 +116,10 @@ internal static class NoticeGroupChecks
     private static async Task Batches(HostContractChecks.Fixture f, HostApi api)
     {
         var pair = await f.AddPaused("Batches"); var db = f.Host.Store!; var size = f.Host.Settings.StoragePageSize;
-        const string reason = nameof(TextKey.FailLocalInUse), last = "\U00010000", boundary = "\uE000match";
+        const string reason = nameof(TextKey.FailLocalInUse), last = "\U00010000", boundary = "\uE000match/i\u0307";
         await Seed(db, pair, [.. Enumerable.Range(1, size - 1).Select(i => ("match/" + i, (string?)reason, false)),
             (boundary, reason, false), (last, reason, false), ("excluded/file", reason, false), ("other", nameof(TextKey.FailNameForbidden), false)]);
-        await db.Pairs.SetRulesAsync(pair.Id, pair.Rules with { Exclusions = [new("excluded")] }, default);
+        await db.Pairs.SetRulesAsync(pair.Id, r => r with { Exclusions = [new("excluded")] }, default);
         await db.Pairs.SetPairErrorAsync(pair.Id, reason, default);
         var query = new ItemList(pair.Id, ItemList.Notices, GroupBy: ItemList.ByReason, Group: reason);
         var generation = f.Host.Generation; var providers = f.Providers;
@@ -130,6 +130,8 @@ internal static class NoticeGroupChecks
                 result.FirstNotDone == null && f.Host.Generation == ++generation, "Wrong outcomes or not one publication per accepted notice page");
             return result;
         }
+        foreach (var invalid in new[] { "i\u0307", "BAD//PATH" })
+            Check.Require((await api.Call("item.retry", query with { After = invalid })).Status == ApiResult.Invalid, "Accepted an invalid notice cursor");
         var first = await Apply("item.retry", query, size);
         var due = DueBatch.Read(db, pair.Id, long.MaxValue - 1, size + 1, default).Batch.Rows;
         Check.Require(first.Next == PathNames.Key(boundary) && due.Count == size && due.Any(r => r.Path == boundary) && due.All(r => r.Path != last),

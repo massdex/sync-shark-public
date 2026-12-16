@@ -59,20 +59,13 @@ public static class PairDraft
         string.IsNullOrWhiteSpace(name) || !localFolderExists(draft.LocalRoot) || !draft.RemoteRoot.StartsWith('/') || draft.ConnectionId.Length == 0
             ? ClientText.Format(ClientKey.InvalidPairFields, device) : null;
 
-    /// <summary>The ignore rules a Save stores: the edited list plus the typed rule. Throws <see cref="InvalidDataException"/> when one does not parse.</summary>
+    /// <summary>Stages exact spellings, including typed input; only the host prepares new values.</summary>
     public static IgnoreRule[] Ignores(string ignores, string typedRule) =>
-        IgnoreRule.Normalize(IgnoreRule.ParseForEdit(ignores).Concat(IgnoreRule.Parse(typedRule)).ToArray()).ToArray();
+        IgnoreRule.Ordered(IgnoreRule.ParseForEdit(ignores).Concat(IgnoreRule.Parse(typedRule)));
 
-    /// <summary>
-    /// The edited ignore rules, the saved ones, and the one-rule changes that turn the saved list into the edited one, removals first.
-    /// Throws <see cref="InvalidDataException"/> when a rule does not parse.
-    /// </summary>
-    public static (IgnoreRule[] Rules, List<IgnoreRule> Saved, PairUpdate.RuleChange[] Changes) IgnoreChanges(string savedIgnores, string ignores)
-    {
-        var rules = IgnoreRule.Normalize(IgnoreRule.ParseForEdit(ignores)).ToArray();
-        var before = IgnoreRule.Normalize(IgnoreRule.Parse(savedIgnores)).ToList();
-        return (rules, before, before.Except(rules).Select(r => new PairUpdate.RuleChange(r, false)).Concat(rules.Except(before).Select(r => new PairUpdate.RuleChange(r, true))).ToArray());
-    }
+    /// <summary>Sends the opened list even when empty so an editor never requests a replacement.</summary>
+    public static PairUpdate? IgnoreEdit(string id, string baseline, IgnoreRule[] rules) =>
+        IgnoreText(rules) == baseline ? null : new(id, rules, OriginalIgnores: IgnoreRule.Parse(baseline).ToArray());
 
     /// <summary>The ignore rules as the editor's text.</summary>
     public static string IgnoreText(IEnumerable<IgnoreRule> rules) => string.Join(';', rules.Select(IgnoreRule.Format));

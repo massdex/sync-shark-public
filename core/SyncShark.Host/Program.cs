@@ -6,6 +6,8 @@ public static class Program
 {
     public static async Task<int> Main(string[] args)
     {
+        var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        using var app = (IDisposable)Host.OpenAppLog(root, SettingsParser.Load().LogBufferCharacters);
         using var lifetime = new CancellationTokenSource();
         using var server = new HostServer();
         Host? activeHost = null;
@@ -18,7 +20,7 @@ public static class Program
             var commands = new Commands();
             var host = new Host(account => commands.ProviderFor(account, lifetime.Token));
             activeHost = host;
-            await host.AttachAsync(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), RequestStop, lifetime.Token);
+            await host.AttachAsync(root, RequestStop, lifetime.Token);
             var api = new HostApi(host,commands); host.Drives.AttachDrives(api);
             var serving = server.ServeAsync(api, host.StopAsync, lifetime.Token);
             try {
@@ -32,7 +34,7 @@ public static class Program
             return CliSyntax.SuccessExitCode;
         } catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return CliSyntax.SuccessExitCode; }
         catch (Exception e) when (e is not (NotImplementedException or OutOfMemoryException)) {
-            Console.Error.WriteLine(RunLog.FailureTag(e));
+            LogFiles.Result(nameof(Main), RunLog.FailureTag(e)); Console.Error.WriteLine(RunLog.FailureTag(e));
             return CliSyntax.TransientExitCode;
         } finally { Console.CancelKeyPress -= Interrupt; }
     }

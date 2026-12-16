@@ -7,9 +7,9 @@ using SyncShark.Core.LocalFeed;
 #endif
 namespace SyncShark.Core.Act;
 
-// One action batch holds execution results until store recording; order and cancellation apply to the same steps.
+/// <summary>Applies one pair’s planned operations, recording effects in the run log and optional application log.</summary>
 public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObservedStore observed, IBaseStore store, ILocalFiles files,
-    IRemoteReader reader, IRemoteWriter writer, EngineSettings settings, ILog log, TimeProvider clock, Action relist)
+    IRemoteReader reader, IRemoteWriter writer, EngineSettings settings, ILog log, TimeProvider clock, Action relist, ILog? appLog = null)
 {
     private static string On(ItemRow row, Side side)
     {
@@ -25,6 +25,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
             RecordKind.Failed when note?.Split('\t', 2)[0] == nameof(TextKey.FailNameForbidden) || LocalFacts.IsSkipped(note) => long.MaxValue,
             RecordKind.Waiting or RecordKind.Failed or RecordKind.Refused => (clock.GetUtcNow() + (wait ?? settings.Backoff.RetryDelay(kind == RecordKind.Waiting ? 1 : s.Row.Tries + 1))).ToUnixTimeMilliseconds(),
             _ => 0 };
+        if (kind is RecordKind.Refused or RecordKind.Lost or RecordKind.Split or RecordKind.ExportOnly) note = s.Op.ToString();
         return new(s.Row,kind,s.Row.Local,s.Row.Remote,null,note,next);
     }
     private static Recorded Done(Step s,LocalFacts? local,RemoteFacts? remote,string? path=null,RecordKind kind=RecordKind.Synced) =>
@@ -32,6 +33,14 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
             Again: s.Op is (Op.Download or Op.Upload or Op.PlaceOnline) && s.Row.LocalName is {} left && s.Row.RemoteName is {} right && left!=right);
     private static Recorded Deleted(Step s,Side side) => Done(s,side==Side.Local?null:s.Row.Local,side==Side.Remote?null:s.Row.Remote,
         kind:(side==Side.Local?s.Row.Remote!=null:s.Row.Local!=null)?RecordKind.Unbase:RecordKind.Synced);
+    private static bool Limited(WriteResult? result) => result is { Wait: not null, Error: nameof(TextKey.WaitTooManyRequests) or nameof(TextKey.WaitTooManyWrites) };
+    private Recorded Waiting(Step s, HttpRequestException error)
+    {
+        var reply = error.Data[typeof(WriteResult)] as WriteResult;
+        if (error.StatusCode == System.Net.HttpStatusCode.TooManyRequests || Limited(reply)) return Status(s, RecordKind.Waiting);
+        if (reply is { Outcome: not Outcome.Transient }) { log.Result(s.Op.ToString(), reply.Outcome.ToString(), s.Row.Path); return Status(s, RecordKind.Waiting); }
+        return Status(s, RecordKind.Waiting, s.Op.ToString());
+    }
     private Recorded Error(Step s,Exception e,Side side) => e switch {
         _ when side==Side.Remote && e.Data[typeof(WriteResult)] is WriteResult {Outcome:Outcome.Transient} retry => RemoteError(s,retry),
         ChangedUnderneathException or FileNotFoundException => Status(s,RecordKind.Refused),
@@ -53,6 +62,8 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         if(named!=null) foreach(var r in batch) if(r.Kind==RecordKind.Failed && r.Note?.Split('\t',2)[0]==nameof(TextKey.FailNameForbidden)) named.Enqueue(r.Read with {LastError=r.Note});
         foreach (var record in batch)
             if (record.Kind == RecordKind.Failed) log.Line(LogLine.Of(nameof(RecordKind.Failed), nameof(Record), record.Read.Path, record.Note ?? "", nameof(RecordKind.Failed)));
+            else if (record.Note != null && record.Kind is RecordKind.Refused or RecordKind.Lost or RecordKind.Split or RecordKind.ExportOnly or RecordKind.Waiting)
+                log.Result(record.Note, record.Kind.ToString(), record.Read.Path);
         // The move reply names the folder, not the revisions or missing names beneath it.
         if(batch.Any(r=>r.Kind==RecordKind.Lost || r is {Kind:RecordKind.Synced,Other:not null,Read:{Remote:not null,Base.IsFolder:true}})) Relist();
         log.Line(LogLine.Of("Stage","RecordAsync","",Text.Get(TextKey.RecordStageDetail,
@@ -80,7 +91,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                 if(LocalFacts.IsPointer(s.Row.Local))
                 {
                     using var t=new LocalWrites.Target(pair,On(s.Row,side));
-                    using var h=LocalWrites.Hold(t.Full,LocalNative.ReadAttributes,s.Row.Local);
+                    using var h=LocalWrites.Hold(t.Open(LocalNative.ReadAttributes,FileShare.Read),t.Full,s.Row.Local);
                     var version=CloudFiles.CfGetPlaceholderInfo(h).Version ?? throw new ChangedUnderneathException(t.Full);
                     ready.Add(new(s.Row,version.Hash,history)); continue;
                 }
@@ -89,40 +100,9 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                 using var hash=reader.NewHash(); var digest=await ContentDigest.Digest(source,hash,null,ct);
                 ready.Add(new(s.Row,digest,history));
             }
-            catch(Exception e) when(!ct.IsCancellationRequested) { errors.Add(side==Side.Remote && e is HttpRequestException ? Status(s,RecordKind.Waiting) : Error(s,e,side)); }
+            catch(Exception e) when(!ct.IsCancellationRequested) { errors.Add(side==Side.Remote && e is HttpRequestException http ? Waiting(s,http) : Error(s,e,side)); }
         }
         await Record(errors,ct); return ready;
-    }
-    private async Task EnsureParents(List<Step> remote,List<Recorded> results,HashSet<(Side,string)> failed,HashSet<string> ensured,CancellationToken ct)
-    {
-        var parents=remote.SelectMany(s=>PathNames.Ancestors(s.Row.Path)).DistinctBy(PathNames.Key).Where(p=>!ensured.Contains(PathNames.Key(p)))
-            .GroupBy(p=>p.Count(c=>c=='/')).OrderBy(g=>g.Key);
-        foreach(var depth in parents)
-        {
-            var names=depth.Where(p=>!PathNames.Ancestors(p).Any(a=>failed.Contains((Side.Remote,PathNames.Key(a))))).ToArray();
-            var missing=new List<string>();
-            foreach(var name in names)
-            {
-                var k=PathNames.Key(name);
-                await using var rows=observed.SubtreeAsync(pair.Id,k,ct).GetAsyncEnumerator(ct);
-                if(await rows.MoveNextAsync() && rows.Current.Key==k && rows.Current.Remote is { IsFolder:true, Size:>=0 }) ensured.Add(k);
-                else missing.Add(name);
-            }
-            names=missing.ToArray();
-            if(names.Length==0) continue;
-            try
-            {
-                using var create=Show(new(PairActivityKind.CreateFolder,WriteSide:Side.Remote,WritePath:names.Length==1?names[0]:null,ItemCount:names.Length));
-                var replies=await writer.CreateFoldersAsync(names.Select(Remote).ToArray(),ct);
-                if(replies.Count!=names.Length || replies.Any(r=>r.Outcome==Outcome.Lost)) { Relist(); ct.ThrowIfCancellationRequested(); }
-                for(int i=0;i<names.Length;i++)
-                    if(replies.Count==names.Length && (replies[i].Outcome==Outcome.Done || replies[i] is {Outcome:Outcome.Changed,Facts.IsFolder:true})) ensured.Add(PathNames.Key(names[i]));
-                    else failed.Add((Side.Remote,PathNames.Key(names[i])));
-            }
-            catch(Exception) when(!ct.IsCancellationRequested) { Relist(); throw; }
-        }
-        remote.RemoveAll(s=> {if(!PathNames.Ancestors(s.Row.Path).Any(a=>failed.Contains((Side.Remote,PathNames.Key(a))))) return false;
-            results.Add(Status(s,RecordKind.Waiting)); return true;});
     }
     private static bool KindChange(ItemRow r) => r.Local is {} local && r.Remote is {} remote && local.IsFolder != remote.IsFolder;
     // No base, no delete, except a proven deletion under Respect deletes and a loser-only item under Match exactly.
@@ -200,7 +180,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         try {body=await reader.DownloadAsync(Remote(On(r,Side.Remote)),remote.Rev,opening?.Token ?? ct);}
         catch(OperationCanceledException) when(spaceExhausted.IsCancellationRequested && !ct.IsCancellationRequested) {reading?.Dispose(); return null;}
         catch(FileNotFoundException) {reading?.Dispose(); return Task.FromResult(Status(s,RecordKind.Refused));}
-        catch(HttpRequestException) {reading?.Dispose(); return Task.FromResult(Status(s,RecordKind.Waiting));}
+        catch(HttpRequestException error) {reading?.Dispose(); return Task.FromResult(Waiting(s,error));}
         catch { reading?.Dispose(); throw; }
         finally { opening?.Dispose(); }
         if(spaceExhausted.IsCancellationRequested) { reading?.Dispose(); await body.DisposeAsync(); return null; }
@@ -218,6 +198,8 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                     return true;
                 }
                 var result=await FolderDelete(new(Op.DeleteLocal,r),Side.Local,caught,ct,diskFull);
+                if (result.Kind is RecordKind.Unbase or RecordKind.Synced) Report(new(Op.DeleteLocal,r),Side.Local,result);
+                else if (result.Kind != RecordKind.Waiting || result.Note != null) log.Result(nameof(Op.DeleteLocal), result.Kind.ToString(), path);
                 if(result.Kind==RecordKind.Failed && result.Note==nameof(TextKey.RecycleFailed)) throw new ItemFailedException(path,TextKey.RecycleFailed,null);
                 return result.Local==null && result.Kind is RecordKind.Unbase or RecordKind.Synced && result.Note!=nameof(TextKey.InfoFolderKept);
             }

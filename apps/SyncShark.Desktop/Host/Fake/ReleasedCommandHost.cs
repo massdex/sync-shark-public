@@ -96,23 +96,8 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
     private ApiResult Apply<T>(string method,T input) {
         switch(input) {
         case FolderChildren folder when method == HostMethods.For<FolderChildren>():
-            // A pair not created yet lists its chosen PC folder by absolute path.
-            if(folder.Pair==null)return folder.Side=="local" && Path.IsPathFullyQualified(folder.Path) ? new(ApiResult.Ok,SampleChildren("")) : new(ApiResult.Invalid);
-            var config=pairs[folder.Pair].Definition;
-            if (folder.Side is not ("local" or SetExclusion.Remote)) return new(ApiResult.Invalid);
-            var contents=SampleChildren(folder.Path).Select(child=>{
-                var path=PathNames.Child(folder.Path,child.Name); var rule=config.Rules.Exclusions.FirstOrDefault(r=>PathNames.Same(r.Path,path));
-                var appeared=rule is {Kept:not Kept.Both} && Items(config.Id).Any(n=>n.Item.Path==path && n.Item.Appeared());
-                var both=rule?.Kept==Kept.Both || appeared;
-                return rule!=null && !both && (rule.Kept==Kept.Local)!=(folder.Side=="local") ? null : child with {NotSynced=both,Appeared=appeared};
-            }).OfType<FolderChild>().ToArray(); return new(ApiResult.Ok,contents);
-
-        case PairUpdate { IgnoreRuleDelta: {} delta } update:
-            var current = pairs[update.Id]; var currentRules = current.Definition.Rules;
-            var rule = IgnoreRule.Normalize([delta.Rule])[0];
-            var nextRules = currentRules with { Ignores = delta.Added ? IgnoreRule.Normalize([..currentRules.Ignores, rule]) : currentRules.Ignores.Where(r => r != rule).ToArray() };
-            Put(current with { Definition = current.Definition with { Rules = nextRules } });
-            return new(ApiResult.Ok,pairs[update.Id].Definition);
+            return ListFolders(folder);
+        case PairUpdate update: return UpdatePair(update);
         case RepairPair r: var p=pairs[r.Id]; return !p.Running||p.Definition.LastError!=null ? new(ApiResult.Failed,Reason:p.Definition.LastError??FakeHostText.RepairBlocked):new(ApiResult.Ok,FakeHostSamples.RepairEnd);
         case SetPaused s: foreach (var entry in s.Id == null ? pairs.Values.ToArray() : new[] { pairs[s.Id] }) {
                 var definition = entry.Definition with { Rules = entry.Definition.Rules with { Paused = s.Paused } };
@@ -124,26 +109,19 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         case Empty when method==HostMethods.DriveList: return new(ApiResult.Ok,accounts.Values.Select(a=>new DriveStateRow(a.Id,null,false,null,null)).ToArray());
         case Empty when method==HostMethods.AccountConnect: var id=Guid.NewGuid().ToString("N"); accounts.Add(id,new(id,Provider:global::SyncShark.Dropbox.DropboxProtocol.ProviderId)); return new(ApiResult.Ok,new AccountId(id));
         case SetExclusion b: return FolderBatch(b);
-        case AddPair a: if(!accounts.ContainsKey(a.Account)) return new(ApiResult.Refused,Reason:FakeHostText.AccountNotConnected); var def=new PairDef(Guid.NewGuid().ToString("N"),a.Name,a.Local,a.Remote,global::SyncShark.Dropbox.DropboxProtocol.ProviderId,a.Account,new([],IgnoreRule.Normalize(a.Ignores ?? []),FirstSyncs:[new("",a.FirstSync switch {"pc"=>global::SyncShark.Core.Contracts.FirstRunPolicy.LocalWins,"dropbox"=>global::SyncShark.Core.Contracts.FirstRunPolicy.DropboxWins,_=>global::SyncShark.Core.Contracts.FirstRunPolicy.NewestWins},a.OneSide switch {FolderStateChange.Match=>OneSidePolicy.MatchExactly,FolderStateChange.Keep=>OneSidePolicy.KeepEverything,_=>OneSidePolicy.RespectDeletes})]),null,null); var addScope=Scope(def.Rules,a.Rows); if(a.Preview) return new(ApiResult.Ok,addScope); def=def with {Rules=addScope.Rules}; Put(new(def,true,null,0,null,HistoryReadable:true));return new(ApiResult.Ok,def);
+        case AddPair a:
+            if(!accounts.ContainsKey(a.Account)) return new(ApiResult.Refused,Reason:FakeHostText.AccountNotConnected);
+            if (a.Ignores?.Any(i => i?.Value == null) == true) return new(ApiResult.Invalid,Refusal:TextKey.InvalidIgnoreValue);
+            if (IgnoreRule.Edit([],null,a.Ignores ?? [],out var ignores) is {} invalid) return new(ApiResult.Refused,Refusal:invalid);
+            var def=new PairDef(Guid.NewGuid().ToString("N"),a.Name,a.Local,a.Remote,global::SyncShark.Dropbox.DropboxProtocol.ProviderId,a.Account,new([],ignores,FirstSyncs:[new("",a.FirstSync switch {"pc"=>global::SyncShark.Core.Contracts.FirstRunPolicy.LocalWins,"dropbox"=>global::SyncShark.Core.Contracts.FirstRunPolicy.DropboxWins,_=>global::SyncShark.Core.Contracts.FirstRunPolicy.NewestWins},a.OneSide switch {FolderStateChange.Match=>OneSidePolicy.MatchExactly,FolderStateChange.Keep=>OneSidePolicy.KeepEverything,_=>OneSidePolicy.RespectDeletes})]),null,null); var addScope=Scope(def.Rules,a.Rows); if(a.Preview) return new(ApiResult.Ok,addScope); def=def with {Rules=addScope.Rules}; Put(new(def,true,null,0,null,HistoryReadable:true));return new(ApiResult.Ok,def);
         case RemovePair r: pairs.Remove(r.Id); items.Remove(r.Id); break;
         case AcceptRoots r when !r.ValidChoice(): return new(ApiResult.Invalid);
         case AcceptRoots { Account: not null } r: var root=pairs[r.Id]; var moveScope=Scope(root.Definition.Rules,r.Rows); if(r.Preview) return new(ApiResult.Ok,moveScope); Put(root with {Definition=root.Definition with {Rules=moveScope.Rules,LocalRoot=r.Local??root.Definition.LocalRoot,ConnectionId=r.Account,RemoteRoot=r.Remote!}}); return new(ApiResult.Ok,pairs[r.Id].Definition);
         case AcceptRoots r: _=pairs[r.Id]; break;
-        case PairUpdate { Name: {} name } when string.IsNullOrWhiteSpace(name): return new(ApiResult.Invalid);
-        case PairUpdate u: var old=pairs[u.Id]; pairs[u.Id]=old with {Definition=old.Definition with {Name=u.Name??old.Definition.Name,Rules=old.Definition.Rules with {NewFilesOnlineOnly=u.NewFilesOnlineOnly??old.Definition.Rules.NewFilesOnlineOnly,DropboxIcon=u.DropboxIcon??old.Definition.Rules.DropboxIcon,FixWindowsNames=u.FixWindowsNames switch {null=>old.Definition.Rules.FixWindowsNames,PairUpdate.On=>true,PairUpdate.Off=>false,_=>null},Ignores=u.Ignores==null?old.Definition.Rules.Ignores:IgnoreRule.Normalize(u.Ignores)}}}; return new(ApiResult.Ok,pairs[u.Id].Definition);
         case Pin pin when method == HostMethods.ItemPin: _ = pairs[pin.Pair]; LastPin = pin; break;
         case ItemList q when method == HostMethods.For<ItemList>(): return Notices(q);
         case ItemList { Group: not null } q when method == HostMethods.ItemRetry || method == HostMethods.ItemSetIgnored:
-            var hidden = q.View == ItemList.Ignored;
-            var action = method == HostMethods.ItemRetry ? NoticeOffer.Retry : hidden ? NoticeOffer.Restore : NoticeOffer.Ignore;
-            var page = (Page<ItemInfo>)Notices(q).Value!;
-            var rows = page.Items.Where(item => NoticeOffer.Row(item,hidden,action)).ToHashSet();
-            if (method == HostMethods.ItemSetIgnored) {
-                var all = Items(q.Pair);
-                for (var index=0; index<all.Count; index++)
-                    if (all[index].Hidden == hidden && rows.Contains(all[index].Item)) SetVisibility(all,index,!hidden);
-            }
-            return new(ApiResult.Ok,new NoticeActionResult(new Dictionary<string,long> { [NoticeActionResult.Done] = rows.Count },null));
+            return ApplyGroup(method, q);
         case DeleteRefusedVersion d: if(Items(d.Pair).RemoveAll(n=>!n.Hidden&&n.Item.Path==d.Path&&n.Item.Version==d.Version)!=1)return new(ApiResult.Stale);break;
         case SetIgnored s:var notices=Items(s.Pair);var i=notices.FindIndex(n=>n.Item.Path==s.Path&&n.Hidden!=s.Ignored);if(i<0)return new(ApiResult.Absent);SetVisibility(notices,i,s.Ignored);break;
         case HostSettings: break;
@@ -152,6 +130,60 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         }
         return new(ApiResult.Ok);
     }
+    private ApiResult ListFolders(FolderChildren folder)
+    {
+        // A pair not created yet lists its chosen PC folder by absolute path.
+        if(folder.Pair==null)return folder.Side=="local" && Path.IsPathFullyQualified(folder.Path) ? ApiResult.Success with { Value = SampleChildren("") } : new(ApiResult.Invalid);
+        var config=pairs[folder.Pair].Definition;
+        if (folder.Side is not ("local" or SetExclusion.Remote)) return new(ApiResult.Invalid);
+        var contents=SampleChildren(folder.Path).Select(child=>{
+            var path=PathNames.Child(folder.Path,child.Name); var rule=config.Rules.Exclusions.FirstOrDefault(r=>PathNames.Same(r.Path,path));
+            var appeared=rule is {Kept:not Kept.Both} && Items(config.Id).Any(n=>n.Item.Path==path && n.Item.Appeared());
+            var both=rule?.Kept==Kept.Both || appeared;
+            return rule!=null && !both && (rule.Kept==Kept.Local)!=(folder.Side=="local") ? null : child with {NotSynced=both,Appeared=appeared};
+        }).OfType<FolderChild>().ToArray(); return ApiResult.Success with { Value = contents };
+    }
+
+    private ApiResult UpdatePair(PairUpdate update)
+    {
+        if (!update.ValidChange()) return new(ApiResult.Invalid);
+        if (update.Ignores != null || update.IgnoreRuleDelta != null) {
+            var current = pairs[update.Id];
+            var rules = current.Definition.Rules;
+            if (IgnoreRule.Edit(rules.Ignores, update.OriginalIgnores, update.Ignores ?? [update.IgnoreRuleDelta!.Rule],
+                out var next, update.IgnoreRuleDelta?.Added) is {} error) return new(ApiResult.Refused, Refusal: error);
+            if (!ReferenceEquals(next, rules.Ignores))
+                Put(current with { Definition = current.Definition with { Rules = rules with { Ignores = next } } });
+        } else {
+            if (update.Name is {} name && string.IsNullOrWhiteSpace(name)) return new(ApiResult.Invalid);
+            var old = pairs[update.Id];
+            var definition = old.Definition;
+            var rules = definition.Rules with {
+                NewFilesOnlineOnly = update.NewFilesOnlineOnly ?? definition.Rules.NewFilesOnlineOnly,
+                DropboxIcon = update.DropboxIcon ?? definition.Rules.DropboxIcon,
+                FixWindowsNames = update.FixWindowsNames switch {
+                    null => definition.Rules.FixWindowsNames, PairUpdate.On => true, PairUpdate.Off => false, _ => null
+                }
+            };
+            pairs[update.Id] = old with { Definition = definition with { Name = update.Name ?? definition.Name, Rules = rules } };
+        }
+        return new(ApiResult.Ok, pairs[update.Id].Definition);
+    }
+
+    private ApiResult ApplyGroup(string method, ItemList q)
+    {
+        var hidden = q.View == ItemList.Ignored;
+        var action = method == HostMethods.ItemRetry ? NoticeOffer.Retry : hidden ? NoticeOffer.Restore : NoticeOffer.Ignore;
+        var page = (Page<ItemInfo>)Notices(q).Value!;
+        var rows = page.Items.Where(item => NoticeOffer.Row(item,hidden,action)).ToHashSet();
+        if (method == HostMethods.ItemSetIgnored) {
+            var all = Items(q.Pair);
+            for (var index=0; index<all.Count; index++)
+                if (all[index].Hidden == hidden && rows.Contains(all[index].Item)) SetVisibility(all,index,!hidden);
+        }
+        return ApiResult.Success with { Value = new NoticeActionResult(new Dictionary<string,long> { [NoticeActionResult.Done] = rows.Count },null) };
+    }
+
     private static void SetVisibility(List<(ItemInfo Item,bool Hidden)> notices,int index,bool hidden) {
         var item = notices[index].Item;
         notices[index] = (item with { Actions = hidden ? [NoticeOffer.Restore] : item.Version == null

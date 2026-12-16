@@ -54,6 +54,8 @@ internal static class NoticeActionsChecks
             ("other?", names + "\ta:", false), ("detail", names + "\ta?\tb", false), ("reason?", names, false)]);
         var query = new ItemList(pair.Id, ItemList.Notices, GroupBy: ItemList.ByCharacter, Group: "?");
         var frame = ApiWire.CallFrame("item.setIgnored", query, api.instance);
+        using var app = SyncShark.Cli.Shared.LogFiles.OpenApp(f.Folder.FullName);
+        string[] Answers() => RunLogChecks.ProcessLines(f.Folder.FullName);
         // The first row in key order changes two later targets after selection, regardless of when the page read starts.
         using var connection = db.Connect(); using var trigger = connection.Connection.CreateCommand();
         trigger.CommandText = "CREATE TRIGGER retarget AFTER UPDATE OF ignored ON item WHEN OLD.path='detail' AND NEW.ignored BEGIN " +
@@ -70,19 +72,25 @@ internal static class NoticeActionsChecks
         bool Visible(string path) => db.Pairs.VisibleNotice(pair.Id, path) != null;
         Check.Require(result.Counts[NoticeActionResult.Changed] == 2 && result.Counts[NoticeActionResult.Done] == 2 && result.FirstNotDone == NoticeActionResult.Changed &&
             Visible("plain") && Visible("other?") && Visible("reason?") && !Visible("fallback?") && !Visible("detail"), "Character action lost the listed target, reason or null fallback");
+        var answers = Answers();
+        Check.Require(answers.Length==4 && answers.Select(line=>line.Split('\t')).Select(v=>(v[3],v[5])).SequenceEqual(
+            [("detail","done"),("fallback?","done"),("plain","changed"),("reason?","changed")]),"Page outcomes were inferred from totals or logged as a second command");
         var restored = ApiExchange.Required<NoticeActionResult>(await api.Call("item.setIgnored", query with { View = ItemList.Ignored }));
         Check.Require(restored.Counts[NoticeActionResult.Done] == 2 && Visible("fallback?") && Visible("detail"), "Character Restore lost the original note");
         var listed = new List<Notice>();
         await foreach (var row in db.Pairs.NoticesAsync(pair.Id, default, reason: names)) listed.Add(row);
         var fallback = listed.Single(n => n.Path == "fallback?");
-        Check.Require(await db.Pairs.ApplyNoticesAsync(pair.Id, [fallback with { Path = "FALLBACK?" }, fallback with { Argument = "" }], true, true, default) == 0,
+        Check.Require(await db.Pairs.ApplyNoticesAsync(pair.Id, [fallback with { Path = "FALLBACK?" }, fallback with { Argument = "" }], true, true, default) is [false,false],
             "Character action accepted a different spelling or confused a missing argument with an empty one");
         await db.Pairs.IgnoreAsync(pair.Id, fallback.Path!, default);
-        Check.Require(await db.Pairs.ApplyNoticesAsync(pair.Id, [fallback], null, false, default) == 0, "Retry crossed a visibility change");
+        Check.Require(await db.Pairs.ApplyNoticesAsync(pair.Id, [fallback], null, false, default) is [false], "Retry crossed a visibility change");
         trigger.CommandText = "DROP TRIGGER retarget; CREATE TRIGGER refuse BEFORE UPDATE OF ignored ON item WHEN OLD.path='plain' BEGIN SELECT RAISE(ABORT,'refused'); END";
         trigger.ExecuteNonQuery();
         var before = f.Host.Generation;
         var failed = await api.Call("item.setIgnored", query with { GroupBy = ItemList.ByReason, Group = names });
+        var rollback = Answers().Skip(6).ToArray();
+        Check.Require(rollback.All(line=>!line.EndsWith("\tdone",StringComparison.Ordinal)) && rollback.Last().EndsWith("\tfailed",StringComparison.Ordinal),"Rolled-back rows logged as done or missing refusal");
+        Check.Require(rollback.Length > 1 && rollback.SkipLast(1).All(line => line.EndsWith("\t" + LogLine.Stopped,StringComparison.Ordinal)), "Rolled-back rows must be stopped, not unknown");
         Check.Require(failed.Status == ApiResult.Failed && f.Host.Generation == before && Visible("detail") && Visible("plain"), "Failed page published or did not roll back");
     }
 

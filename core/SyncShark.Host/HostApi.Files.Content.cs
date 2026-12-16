@@ -29,14 +29,15 @@ public sealed partial class HostApi
         var account=AccountFiles(p.Account,ct);
         if(p.Items.Length==0 || p.Items.Any(x=>x==null || !Path.IsPathFullyQualified(x.Source) || !ValidRev(x.IfRev) || FilePath(x.To).Length<2))return new(ApiResult.Invalid);
 #if WINDOWS
-        bool ok=true;
+        bool ok=true; Exception? delivery=null;
         foreach(var x in p.Items){
             try {ct.ThrowIfCancellationRequested();await account.Upload(x.Source,FilePath(x.To),x.IfRev,async(source,to,write)=>{
                 var f=write.Facts;var value=f==null?null:new ItemMetadata(to[1..],f.Id,f.Rev,f.IsFolder,f.Size,f.Modified,f.Hash);
-                var outcome=Settled(source,write,value) with {Destination=to[1..]};ok &= outcome.IsOk();await send(outcome);
+                var outcome=Settled(source,write,value) with {Destination=to[1..]};ok &= outcome.IsOk();
+                try { await send(outcome); } catch(Exception error) { delivery = error; throw; }
             },ct);}
-            catch(OperationCanceledException) when(ct.IsCancellationRequested){ok=false;await send(new ItemOutcome(x.Source,ApiResult.Cancelled,Destination:x.To));}
-            catch(Exception e) when(e is not OutOfMemoryException){ok=false;await send(new ItemOutcome(x.Source,ApiResult.Failed,e.Message,Destination:x.To));}
+            catch(OperationCanceledException) when(delivery == null && ct.IsCancellationRequested){ok=false;await send(new ItemOutcome(x.Source,ApiResult.Cancelled,Destination:x.To));}
+            catch(Exception e) when(e != delivery && e is not OutOfMemoryException){ok=false;await send(new ItemOutcome(x.Source,ApiResult.Failed,e.Message,Destination:x.To));}
         }
         return new(ok?ApiResult.Ok:ApiResult.Partial);
 #else

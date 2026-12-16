@@ -1,8 +1,14 @@
 using System.Globalization;
 using System.Text;
 namespace SyncShark.Core.Contracts;
+/// <summary>Encodes log events as tab-separated fields and decodes their escape sequences.</summary>
 public static class LogLine
 {
+    /// <summary>Records an operation result without adding a successful sync effect to run history.</summary>
+    public static void Result(this ILog? log, string operation, string outcome, string path = "", string detail = "") =>
+        log?.Line(Of("Issue", operation, path, detail, outcome));
+    /// <summary>An operation ended without a confirmed result.</summary>
+    public const string Stopped = nameof(Stopped);
     public const string Requested = "Requested", Automatic = "Automatic";
     /// <summary>Separates the record columns; the timestamp is first.</summary>
     public const char FieldSeparator = '\t';
@@ -14,8 +20,13 @@ public static class LogLine
     public const string TimestampFormat = "O";
     /// <summary>Outcome recorded for an ended stage.</summary>
     public const string EndedOutcome = "Ended";
-    /// <summary>Outcome of a phase's per-item record: shown live as its current file and count, never stored.</summary>
+    /// <summary>Outcome of a stage, run or operation that has started and not yet ended.</summary>
     public const string InProgressOutcome = "InProgress";
+    /// <summary>Separates the named facts in a stage or operation detail.</summary>
+    public const string FactSeparator = "; ";
+    /// <summary>Formats the four operation totals in the order used by the diagnostics log.</summary>
+    public static string OperationCounts(long done, long failed, long unknown, long cancelled) =>
+        string.Create(CultureInfo.InvariantCulture, $"done={done}{FactSeparator}failed={failed}{FactSeparator}unknown={unknown}{FactSeparator}cancelled={cancelled}");
     private const string EscapeTab = "\\t";
     private const string EscapeReturn = "\\r";
     private const string EscapeNewLine = "\\n";
@@ -35,7 +46,9 @@ public static class LogLine
         if (isFolder) return line + FieldSeparator + Folder;
         return size is >= 0 ? line + FieldSeparator + size.Value.ToString(CultureInfo.InvariantCulture) : line;
     }
+    /// <summary>Builds an escaped event payload without the timestamp supplied by the writer.</summary>
     public static string Of(string kind, string what, string path, string detail, string outcome) => string.Join(FieldSeparator, EscapeField(kind), EscapeField(what), EscapeField(path), EscapeField(detail), EscapeField(outcome));
+    /// <summary>Escapes backslashes and control characters for lossless storage in one field.</summary>
     public static string EscapeField(string value) => EscapeValue(value, escapeBackslash: true);
 
     /// <summary>Escapes control characters for a human view, leaving a Windows path's own backslashes readable.</summary>

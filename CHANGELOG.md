@@ -10,13 +10,22 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
-## Unreleased
+## 0.4.90
 
 ### Fixed
 
+- Names that differ only in accent form (composed or decomposed) are handled the same way on Windows and Android, including when a folder is re-added or a scoped rescan runs, and a file whose name the change journal reports in its exact on-disk spelling is found by that spelling first.
+- Saving an ignore rule from the editor keeps the rule you typed and the pair list refreshes straight away.
+- Editing a pair's rules applies the change to the rules as currently saved, so an edit made from an older view no longer brings back removed rules.
+- A successful command or file change is no longer logged as an issue, and exported diagnostics now appear under their own Diagnostics heading.
+- Windows checks the original sync folder when it changes or files appear to be missing. If the folder is gone or replaced, the pair pauses instead of deleting those files from Dropbox. Deletions can still sync during a permanent delete or a move to another drive while the original folder is still present.
 - Windows now checks that the local folder is the original one when a pair starts. As on Android, if the folder is missing, syncing resumes automatically when the same folder returns.
 - If a pair's local folder is replaced, Notices says so on Windows and Android: restore the original folder and the pair resumes by itself, or choose **Keep roots** to accept the replacement and keep sync history, or **Reset roots** to start the first sync again.
 - An old warning that a pair's folder changed now clears when a full Repair confirms that both the local and Dropbox folders are the originals.
+
+### Internal
+
+- Local builds and CI now use the same .NET SDK and Android workload set so runner updates no longer invalidate the Android dependency locks.
 
 ## 0.4.89
 

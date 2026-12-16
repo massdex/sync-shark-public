@@ -219,7 +219,7 @@ internal static class HostChecks
         Check.Require(f.Host.Progress(a.Id) != null && f.Host.Progress(b.Id) != null, "Both pairs should run after Resume all and restart");
         var first = (await f.Host.List(default))[0];
         using var fault = f.Host.CurrentLog(first.Id)!.Watch((_,_) => throw new IOException("Fixture log fault"), out _);
-        await f.Host.Rules(first, first.Rules, default);
+        await f.Host.Rules(first, r => r with { NewFilesOnlineOnly = !r.NewFilesOnlineOnly }, default);
         while (f.Host.Progress(first.Id) != null) await Task.Yield();
         await f.Call(1, "pause");
         Check.Require((await f.Host.List(default)).All(p => p.Rules.Paused) && f.Host.Progress(first.Id == a.Id ? b.Id : a.Id) == null, "Faulted first pair prevented a complete drain or retry");
@@ -277,20 +277,20 @@ internal static class HostChecks
                 await host.Remove(missing.Id, null, default);
                 Check.Require((await host.List(default)).Single().Id == pair.Id, "Unavailable pair was not removed");
             } finally { Directory.CreateDirectory(missing.LocalRoot); }
-            var folder = Directory.CreateDirectory(Path.Combine(pair.LocalRoot, "excluded"));
-            f.Cloud.User.CreateFolder("/A/excluded");
+            var folder = Directory.CreateDirectory(Path.Combine(pair.LocalRoot, "exclu\u0301ded"));
+            f.Cloud.User.CreateFolder("/A/exclúded");
             void Pointer(string name, byte[] body) {
-                var r = f.Cloud.User.Create("/A/excluded/" + name, body);
+                var r = f.Cloud.User.Create("/A/exclúded/" + name, body);
                 CloudFiles.CfCreatePlaceholders(folder.FullName, name, (r.Rev!, r.Hash!, r.Size), DateTimeOffset.UtcNow);
             }
             Pointer("file", [1, 2]); Pointer("empty", []);
             var path = Path.Combine(folder.FullName, "file");
-            await host.Store!.Observed.ApplyLocalAsync(pair.Id, [new("excluded/file", LocalStat.Read(path))], null, default);
-            await host.Rules(pair, pair.Rules with { Exclusions = [new("excluded")] }, default);
+            await host.Store!.Observed.ApplyLocalAsync(pair.Id, [new("exclúded/file", LocalStat.Read(path))], null, default);
+            await host.Rules(pair, r => r with { Exclusions = [new("exclu\u0301ded")] }, default);
             pair = (await host.List(default)).Single();
             var listing = await f.Call(0,"online-only","list","--pair",pair.Id);
             var lines = listing.Split(Environment.NewLine);
-            Check.Require(lines.Where(l => l.Length != 0).Skip(1).Single() == "excluded/file  " + Text.Get(TextKey.OnlineOnlyPointer) + "  " + Text.Get(TextKey.OnlineOnlyExcluded), "List must show only the stored candidate");
+            Check.Require(lines.Where(l => l.Length != 0).Skip(1).Single() == "exclúded/file  " + Text.Get(TextKey.OnlineOnlyPointer) + "  " + Text.Get(TextKey.OnlineOnlyExcluded), "List must show only the stored candidate");
             Check.Require(lines[0].Contains(Text.Get(TextKey.OnlineOnlyPaused)) && LocalFacts.IsOnlineOnlyAttributes(LocalStat.Read(path)!.Cloud), "List recalled data or omitted pause state");
             Check.Require((await host.Remove(pair.Id, null, default)).Effect == "needsChoice", "Remove did not present the choices");
             await host.Remove(pair.Id, "cancel", default);
@@ -303,7 +303,7 @@ internal static class HostChecks
             } finally { TestDoubles.AclFixture.Restore(blocked, acl); }
             Check.Require(File.ReadAllBytes(path).SequenceEqual(new byte[] {1, 2}), "Paused open returned wrong bytes");
             listing = await f.Call(0,"online-only","list","--pair",pair.Id);
-            Check.Require(!listing.Split(Environment.NewLine).Single(l => l.StartsWith("excluded/file  ")).Contains(Text.Get(TextKey.OnlineOnlyPointer)), "Paused open still shown cold");
+            Check.Require(!listing.Split(Environment.NewLine).Single(l => l.StartsWith("exclúded/file  ")).Contains(Text.Get(TextKey.OnlineOnlyPointer)), "Paused open still shown cold");
             await host.Remove(pair.Id, "download", default);
             Check.Require(SyncRoot.Binding(pair) == null && File.ReadAllBytes(path).SequenceEqual(new byte[] {1, 2}) && File.Exists(Path.Combine(folder.FullName, "empty")), "Download lost an excluded or empty file");
             pair = await f.AddPaused("B"); CloudFiles.Register(pair);
@@ -374,7 +374,7 @@ internal static class HostChecks
         await f.Start(); var pair = await f.AddPaused("keep");
         try {
             byte[] bytes = [1, 3, 5]; var rev = f.Cloud.User.Create("/keep/body", bytes);
-            await f.Host.Rules(pair, pair.Rules with { NewFilesOnlineOnly = true }, default);
+            await f.Host.Rules(pair, r => r with { NewFilesOnlineOnly = true }, default);
             await f.Call(0, "resume"); await Idle(f,pair); await f.Call(0, "pause", "--pair", pair.Id);
             string path = Path.Combine(pair.LocalRoot, "body");
             Check.Require(LocalFacts.IsOnlineOnlyAttributes(LocalStat.Read(path)!.Cloud), "Fixture did not place the initial pointer");

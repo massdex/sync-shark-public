@@ -58,18 +58,25 @@ internal sealed partial class Pair
         catch (InvalidDataException e) { ShowError(1,e.Message,ignore:true); return false; }
         var a = FirstSyncChoice.DiffersValue(differs); var b = oneSide;
         if (!create && !PairDraft.AccountEditable(saved,Edited)) { ShowError(0,PairDraft.AccountTip(saved,false)); return false; }
-        async Task<object> Send(FolderStateChange[] rows,bool preview) => create ? await ui.Host.Call(ScreenHost.Method(CommandKeys.PairsAdd),new AddPair(name,draft.LocalRoot,draft.RemoteRoot,draft.ConnectionId,a,b,rules,rows,preview)) : await ui.Host.Call(ScreenHost.Method(CommandKeys.PairsRoot),new AcceptRoots(saved.Id,OptionKeys.FirstSyncValue,a,b,draft.ConnectionId,draft.RemoteRoot,draft.LocalRoot,rows,preview,saved.Roots));
+        var submitted=(draft,name,ignores);
+        async Task<object> Send(FolderStateChange[] rows,bool preview) {
+            if (!create) return await ui.Host.Call(ScreenHost.Method(CommandKeys.PairsRoot),new AcceptRoots(saved.Id,OptionKeys.FirstSyncValue,a,b,draft.ConnectionId,draft.RemoteRoot,draft.LocalRoot,rows,preview,saved.Roots));
+            var reply=await ui.Host.Request(ScreenHost.Method(CommandKeys.PairsAdd),new AddPair(name,draft.LocalRoot,draft.RemoteRoot,draft.ConnectionId,a,b,rules,rows,preview));
+            return IgnoreReply(reply) ? reply.Value : null;
+        }
         var rows=await selection.Project(List); object value;
         while(true) {
             var snapshot=listings;var summary=RootSummary(create)+Environment.NewLine+ClientText.Get(ClientKey.ScopeNoRemoval);
             if(rows.Length!=0) {
-                var planned=ScreenHost.Value<FolderStates>(await Send(rows,true));
+                if (await Send(rows,true) is not {} preview) return false;
+                var planned=ScreenHost.Value<FolderStates>(preview);
                 summary+="\n\n"+string.Join("\n",FolderChangeBatch.Match(planned.Rows,rows,DeviceWords.Device).Select(o=>string.Join("\n",o.Path,FolderChangeText.StateName(o.State,DeviceWords.Device),FolderChangeText.Explanation(o.Outcome,DeviceWords.Device,DeviceWords.Bin),FolderChangeText.Counts(o))));
             }
             if(await Confirm(ui,title,summary,create ? ui.GetString(Resource.String.picker_create) : title)!=1) return false;
             if(snapshot!=listings) { var fresh=await selection.Project(List); if(!rows.ToHashSet().SetEquals(fresh)) {rows=fresh;continue;} }
             value=await Send(rows,false);break;
         }
+        if (value == null || !Alive || submitted!=(draft,name,ignores)) return false;
         saved = draft = ScreenHost.Value<PairDef>(value); name = saved.Name; baseline = ignores = PairDraft.IgnoreText(saved.Rules.Ignores);
         return true;
     }
@@ -104,14 +111,25 @@ internal sealed partial class Pair
         if (saved.Name != name) { await ui.Host.Call(ScreenHost.Method(nameof(PairUpdate)),new PairUpdate(saved.Id,Name:name)); saved = saved with { Name = name }; }
         return true;
     }
+    private bool IgnoreReply(ApiResult reply)
+    {
+        if (reply.IsOk()) return true;
+        if (reply.Refusal is not (TextKey.InvalidIgnoreValue or TextKey.UnsupportedIgnoreKind)) throw new WarningException(ScreenHost.DisplayRefusal(reply) ?? ui.GetString(Resource.String.request_not_completed));
+        ShowError(1,ScreenHost.DisplayRefusal(reply),ignore:true); return false;
+    }
     private async Task<bool> SaveIgnores()
     {
-        (IgnoreRule[] rules,System.Collections.Generic.List<IgnoreRule> before,PairUpdate.RuleChange[] changes) delta;
-        try { delta=PairDraft.IgnoreChanges(baseline,ignores); }
+        if (ignores == baseline) return true;
+        var submitted=(saved.Id,baseline,ignores);
+        PairUpdate edit;
+        try { edit=PairDraft.IgnoreEdit(saved.Id,baseline,PairDraft.Ignores(ignores,"")); }
         catch (InvalidDataException e) { ShowError(1,e.Message,ignore:true); return false; }
-        var (rules,before,changes) = delta;
-        foreach (var change in changes) { await ui.Host.Call(ScreenHost.Method(nameof(PairUpdate)),new PairUpdate(saved.Id,IgnoreRuleDelta:change)); if (change.Added) before.Add(change.Rule); else before.Remove(change.Rule); baseline = PairDraft.IgnoreText(before); }
-        baseline = ignores = PairDraft.IgnoreText(rules); return true;
+        if (edit != null) {
+            var reply=await ui.Host.Request(ScreenHost.Method(nameof(PairUpdate)),edit);
+            if (!Alive || submitted!=(saved.Id,baseline,ignores) || !IgnoreReply(reply)) return false;
+            baseline=PairDraft.IgnoreText(ScreenHost.Value<PairDef>(reply.Value).Rules.Ignores);
+        }
+        ignores=baseline; return true;
     }
     internal void Remove() => Start(async () => {
         if (!CanRemove) return;

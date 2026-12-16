@@ -42,9 +42,35 @@ internal static class LogFilesChecks
         Check.Require(!File.Exists(locked) && lines.Count == 1, "The next start did not prune the released log cleanly");
     }
 
+    private static async Task ExportSnapshot()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try {
+            var root = dir.FullName; var logs = ResourceNames.LogDirectory(root);
+            var path = Path.Combine(root,LogFiles.ExportName);
+            using var app = LogFiles.OpenApp(root);
+            Check.Require(!Directory.Exists(logs),"Opening an idle client created state");
+            ((ILog)app).Result("request","answer","a\nb");
+            var run = new LogFiles().Resolve(logs,ResourceNames.NewId(),ResourceNames.NewId())!;
+            byte[] tail = [.. Encoding.UTF8.GetBytes("old error with /Parent/Child"), 0xc2];
+            File.WriteAllBytes(run,tail); File.WriteAllText(Path.Combine(logs,"trace.log"),"private trace");
+            File.WriteAllText(Path.Combine(logs,"settings.json"),"private settings");
+            await LogFiles.ExportAsync(logs,path,3,default);
+            var original = File.ReadAllBytes(path); var text = Encoding.UTF8.GetString(original);
+            Check.Require(original.AsSpan().IndexOf(tail) >= 0 && text.Contains(Path.GetFileName(run)) && !text.Contains("private") &&
+                text.Contains(LogLine.Of("Issue","request","a\nb","","answer")),"Export lost the torn tail, app line or retained detail, or included non-logs");
+            try { await LogFiles.ExportAsync(logs,path,3,default); throw new InvalidDataException("Existing export replaced"); } catch(IOException) { }
+            Check.Require(File.ReadAllBytes(path).SequenceEqual(original),"Collision changed the previous export");
+            try { await LogFiles.ExportAsync(logs,path+"-cancel",3,new CancellationToken(true)); throw new InvalidDataException("Cancelled export succeeded"); } catch(OperationCanceledException) { }
+            using var held = File.Open(run,FileMode.Open,FileAccess.Read,FileShare.None);
+            try { await LogFiles.ExportAsync(logs,path+"-locked",3,default); throw new InvalidDataException("Unreadable source skipped"); } catch(IOException) { }
+        } finally { dir.Delete(true); }
+    }
+
     public static async Task Run()
     {
         await PruneLockedLog();
+        await ExportSnapshot();
         var dir = Directory.CreateTempSubdirectory();
         try
         {

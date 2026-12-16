@@ -150,8 +150,9 @@ public sealed class Commands
         if (!host.LocalFiles.RootExists(p.Local) || !Path.IsPathFullyQualified(p.Local)) throw new InvalidDataException(Text.Get(TextKey.LocalRootMissing,(TextArg.Path,p.Local)));
         if (p.Ignores?.Any(i => i == null || i.Value == null) == true) return new(ApiResult.Invalid,Refusal:TextKey.InvalidIgnoreValue);
         var (policy,oneSide) = FolderStatePlan.Choices(p.FirstSync,p.OneSide,host.Settings);
+        if (IgnoreRule.Edit([],null,p.Ignores ?? [],out var ignores) is {} error) return new(ApiResult.Refused,Refusal:error);
         var pair = new PairDef(ResourceNames.NewId(),p.Name,PathNames.NormalizeLocalPath(p.Local),DropboxRoot(p.Remote),
-            DropboxProtocol.ProviderId,p.Account,new([],IgnoreRule.Normalize(p.Ignores ?? []),FirstSyncs:[new("",policy,oneSide)]),null,null);
+            DropboxProtocol.ProviderId,p.Account,new([],ignores,FirstSyncs:[new("",policy,oneSide)]),null,null);
         var scope = NewScope(host, pair, p.Rows);
         if (p.Preview) return new(ApiResult.Ok,scope);
         pair = pair with { Rules = scope.Rules };
@@ -214,6 +215,7 @@ public sealed class Commands
             try {
                 if (host.Store == null || !await host.Store.Pairs.WithVisibleNoticeAsync(pair.Id, row.Path, discard, ct))
                     throw Refused(row.Path);
+                Cli.Shared.LogFiles.Result(nameof(DeleteNotice),nameof(Outcome.Done),row.Path,pair.Id);
                 await host.Retry(pair.Id, row.Path, ct);
             } finally { host.Gate.Release(); }
         }, ct);

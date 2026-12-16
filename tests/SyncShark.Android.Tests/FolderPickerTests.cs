@@ -159,7 +159,7 @@ internal static class FolderPickerTests
         Directory.CreateDirectory(Path.Combine(target,leaf));Directory.CreateDirectory(Path.Combine(saved.LocalRoot,only));
         var cloud=fixture.Accounts[saved.ConnectionId];cloud.User.CreateFolder(PathNames.RootedDropboxPath(saved.RemoteRoot,both));
         await StageLimit.Run("store seeds the saved Phone folder",token=>fixture.Store.Observed.ApplyLocalAsync(saved.Id,[new(both,fixture.Disk.Files.Read(saved,both))],null,token));
-        await StageLimit.Run("store seeds the saved rules",token=>fixture.Store.Pairs.SetRulesAsync(saved.Id,saved.Rules with {FirstSynced=true,Exclusions=[new(both,Kept.Remote),new(only,Kept.Both)]},token));
+        await StageLimit.Run("store seeds the saved rules",token=>fixture.Store.Pairs.SetRulesAsync(saved.Id,_=>saved.Rules with {FirstSynced=true,Exclusions=[new(both,Kept.Remote),new(only,Kept.Both)]},token));
         PairActivity? activity=null;
         try {
             activity=await UiWait.Opened<PairActivity>(runner,()=>PairActivity.Open(main,saved.Id));
@@ -210,7 +210,7 @@ internal static class FolderPickerTests
         } finally {
             if(activity!=null)runner.RunOnMainSync(activity.Finish);
             await StageLimit.Run("store restores the saved error",token=>fixture.Store.Pairs.SetPairErrorAsync(saved.Id,saved.LastError,token));
-            await StageLimit.Run("store restores the saved rules",token=>fixture.Store.Pairs.SetRulesAsync(saved.Id,saved.Rules,token));
+            await StageLimit.Run("store restores the saved rules",token=>fixture.Store.Pairs.SetRulesAsync(saved.Id,_=>saved.Rules,token));
             cloud.User.Delete(PathNames.RootedDropboxPath(saved.RemoteRoot,both));
             Directory.Delete(target,true);Directory.Delete(Path.Combine(saved.LocalRoot,only));
             await StageLimit.Run("store clears the saved Phone folder",token=>fixture.Store.Observed.ApplyLocalAsync(saved.Id,[new(both,null)],null,token));

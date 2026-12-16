@@ -7,6 +7,7 @@ public static class Program
 {
     public static async Task<int> Main(string[] args)
     {
+        using var app = LogFiles.OpenApp(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), SettingsParser.Load().LogBufferCharacters);
         using var stop = new CancellationTokenSource();
         Console.CancelKeyPress += (_,e) => { e.Cancel = true; stop.Cancel(); };
         var output = ColourWriter.For(Console.Out, error: false); var diagnostics = ColourWriter.For(Console.Error, error: true);

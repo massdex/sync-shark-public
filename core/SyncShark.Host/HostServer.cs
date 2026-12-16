@@ -65,7 +65,7 @@ public sealed class HostServer : IDisposable
                 await DispatchPeer(pipe,api,peer,userClient,intake.Token);
             } catch (Exception e) when (e is JsonException or InvalidDataException or IOException || e is OperationCanceledException && intake.IsCancellationRequested) { /* End this connection without replay. */ }
             catch (Exception e) when (e is not OutOfMemoryException) {
-                Console.Error.WriteLine(RunLog.FailureTag(e));
+                LogFiles.Result(nameof(HostServer), RunLog.FailureTag(e));
             }
         }
     }

@@ -5,7 +5,7 @@ namespace SyncShark.Host;
 
 internal static class HostPairFactory
 {
-    internal static PairLoop Entry(Host host, PairDef pair, ILog log, Dictionary<string, ILocalObserver> feeds,
+    internal static PairLoop Entry(Host host, PairDef pair, Dictionary<string, ILocalObserver> feeds,
         Func<string, IObservedStore, ILocalObserver> observe, Func<PairDef, SyncRoot> getOrCreateBinding, Func<bool> eligible, Action activity)
     {
         var root = Path.GetPathRoot(pair.LocalRoot)!;
@@ -14,7 +14,7 @@ internal static class HostPairFactory
             _ = feed.RunAsync(CancellationToken.None);
         }
         var binding = getOrCreateBinding(pair);
-        return binding.Entry = new PairLoop(pair, host.Store!, feed, host.LocalFiles, host.Providers.ObserverProvider(pair.ConnectionId), host.Settings, log, host.Settings.Clock,
-            () => binding.State(eligible()), binding.SetBound, () => host.Changed(), () => host.FixWindowsNames) { ActivityChanged = activity };
+        return binding.Entry = new PairLoop(pair, host.Store!, feed, host.LocalFiles, host.Providers.ObserverProvider(pair.ConnectionId), host.Settings, new Host.DiagnosticLog(host, pair.Id), host.Settings.Clock,
+            () => binding.State(eligible()), binding.SetBound, () => host.Changed(), () => host.FixWindowsNames, Cli.Shared.LogFiles.App) { ActivityChanged = activity };
     }
 }

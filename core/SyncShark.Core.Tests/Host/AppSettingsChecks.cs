@@ -79,7 +79,7 @@ internal static class AppSettingsChecks
         var lines = new List<string>();
         global::SyncShark.Host.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);
         await File.WriteAllTextAsync(file, bool.TrueString); await f.Restart();
-        Check.Require(lines.Count != 0 && !File.Exists(SettingsFile(f)) && await File.ReadAllTextAsync(file) == bool.TrueString,
+        Check.Require(lines.Any(line => line.Contains("\tSaveSettings\t") && !line.Contains(f.Folder.FullName)) && !File.Exists(SettingsFile(f)) && await File.ReadAllTextAsync(file) == bool.TrueString,
             "A failed settings replacement lost the import source or its diagnostic");
         await f.Host.StopAsync(default);
         blocked.Delete();
@@ -95,9 +95,12 @@ internal static class AppSettingsChecks
     private static async Task Survives()
     {
         await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var lines = new List<string>();
+        global::SyncShark.Host.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);
         foreach (var on in new[] { true, false })
         {
             await f.Call(0, "settings", "fix-names", "--choice", on ? "on" : "off");
+            Check.Require(!lines.Any(line => line.Contains("\tSaveSettings\t")), "A successful settings save appeared in the pair log");
             await f.Restart();
             Check.Require(File.Exists(SettingsFile(f)) && (await Saved(f)).FixWindowsNames == on, $"settings fix-names {(on ? "on" : "off")} did not survive a restart in the settings file");
         }

@@ -1,5 +1,6 @@
 using SyncShark.Android.Storage;
 using SyncShark.Dropbox;
+using SyncShark.Cli.Shared.Api;
 
 namespace SyncShark.Android.Tests;
 
@@ -112,9 +113,92 @@ internal static class LocalSafetyTests
         const string exact = "MixedCase";
         File.Move(target, Path.Combine(pair.LocalRoot, exact));
         var scope = new PathScope(pair, DriveType.Fixed);
-        var row = observer.ReadRangeRoot(pair, PathNames.Key(exact), false, scope, null);
+        var row = observer.ReadRangeRoot(pair, "mixedcase", false, scope, null);
         Check.Require(row?.Path == exact && row.Facts is { IsFolder: false } &&
-            observer.ReadRangeRoot(pair, PathNames.Key(exact + "/child"), false, scope, null) == null, nameof(CheckSpelling));
+            observer.ReadRangeRoot(pair, exact + "/child", false, scope, null) is { Facts: null } &&
+            observer.ReadRangeRoot(pair, "missing", false, scope, null) == new LocalSeen("missing", null), nameof(CheckSpelling));
+        const string folder = "i\u0307", child = folder + "/child";
+        Directory.CreateDirectory(Path.Combine(pair.LocalRoot, folder));
+        File.WriteAllText(Path.Combine(pair.LocalRoot, child), child);
+        var selected = observer.ReadRangeRoot(pair, folder, false, scope, null);
+        Check.Require(selected is { Path: folder, Facts.IsFolder: true }, "Recomposed a folded key");
+        var seen = new List<LocalSeen>();
+        await foreach (var batch in observer.WalkAsync(pair, scope, selected, default)) seen.AddRange(batch.Seen);
+        Check.Require(seen.Single() == new LocalSeen(child, disk.Files.Read(pair, child)), "Wrong physical child");
+        var hidden = new PathScope(pair with { Rules = new([new(folder)], []) }, DriveType.Fixed);
+        Check.Require(observer.ReadRangeRoot(pair, child, false, hidden, null) == null, "Hidden child was observed");
+    }
+
+    internal static async Task FailedListing(Context context)
+    {
+        await using var world = new TestHost(context);
+        const string id = "pair", folder = "excluded", missing = folder + "/missing";
+        var pair = await world.OpenExcluded(id, folder);
+        // A non-directory blocks the parent listing. Neither the adapter nor Save may infer an empty side.
+        File.WriteAllText(Path.Combine(pair.LocalRoot, folder), folder);
+        Check.Require(((ILocalFiles)world.Disk.Files).ResolveFolder(pair, missing) == null, "Failed parent classified as absent");
+        await world.Call("pair.setExclusion", new SetExclusion(id, [new(missing + "/chosen", FolderStateChange.Synced)]), ApiResult.Refused);
+        Check.Require(world.Definition(id).Rules.Exclusions.SequenceEqual(pair.Rules.Exclusions), "Failed listing rewrote exclusions");
+    }
+
+    internal static async Task SpellingOnDisk(Context context, bool shared)
+    {
+        using var disk = new TestStorage(context);
+        var pair = disk.Pair("pair", disk.Root, "", new([], []), "", "");
+        // The private directory is for unbound reads only; the picker never admits it as a root.
+        if (!shared) pair = pair with { LocalRoot = Directory.CreateDirectory(Path.Combine(disk.State, "names")).FullName, Roots = null };
+        const string physical = "cafe\u0301", composed = "caf\u00e9";
+        var file = Path.Combine(pair.LocalRoot, physical);
+        File.WriteAllBytes(file, [1]);
+        using var original = global::Android.Systems.Os.Lstat(file)!;
+        var alias = Path.Combine(pair.LocalRoot, composed);
+        var folded = File.Exists(alias);
+        if (folded)
+        {
+            using var same = global::Android.Systems.Os.Lstat(alias)!;
+            Check.Require(same.StIno == original.StIno, "Canonical alias opened a different inode");
+        }
+        Check.Require(Directory.GetFiles(pair.LocalRoot).Single() == file &&
+            LocalInventory.Read(pair, composed)?.FileId == original.StIno, "Missing decomposed file");
+        // Each Hangul syllable is three UTF-8 bytes, but its three Jamo take nine.
+        var longName = new string('\uac01', 30);
+        var longFile = Path.Combine(pair.LocalRoot, longName);
+        File.WriteAllBytes(longFile, []);
+        Check.Require(LocalInventory.Read(pair, longName) is { Size: 0 }, "Valid composed name rejected");
+        File.Delete(longFile);
+        Check.Require(LocalInventory.Read(pair, longName) == null, "Oversized alternate was probed");
+        if (shared) await ReplaceSpelling(disk, pair, composed, folded ? alias : file);
+    }
+
+    private static async Task ReplaceSpelling(TestStorage disk, PairDef pair, string path, string target)
+    {
+        ILocalFiles files = disk.Files;
+        var expected = files.Read(pair, path)!;
+        using (var input = files.Source(pair, path, expected))
+            Check.Require(input.ReadByte() == 1 && input.ReadByte() < 0, "Upload missed decomposed source");
+        byte[] bytes = [2, 3];
+        using var digest = new ContentHash();
+        digest.Append(bytes);
+        var remote = new RemoteFacts(false, "id", "rev", digest.Finish(), bytes.Length, 0);
+        using var hash = new ContentHash();
+        using var body = new MemoryStream(bytes);
+        await files.Place(pair, path, remote, expected, body, hash, () => Task.FromResult(true), default);
+        Check.Require(Directory.GetFiles(pair.LocalRoot).Length == 1 && File.ReadAllBytes(target).SequenceEqual(bytes) &&
+            Directory.EnumerateFiles(disk.State, "*", SearchOption.AllDirectories).Any(f => File.ReadAllBytes(f).SequenceEqual(new byte[] { 1 })),
+            "Replacement changed the selected name, created a twin or lost the original");
+        const string incoming = "e\u0301", wanted = "\u00e9";
+        using var race = new GatedBody(bytes, () => File.WriteAllBytes(Path.Combine(pair.LocalRoot, incoming), [4]));
+        using var raceHash = new ContentHash();
+        try
+        {
+            await files.Place(pair, wanted, remote, null, race, raceHash, () => Task.FromResult(true), default);
+            throw new InvalidDataException("Accepted a decomposed arrival during download");
+        }
+        catch (ChangedUnderneathException)
+        {
+            Check.Require(File.ReadAllBytes(Path.Combine(pair.LocalRoot, incoming)).SequenceEqual(new byte[] { 4 }) &&
+                Directory.GetFiles(pair.LocalRoot).Length == 2, "Arrival was overwritten or duplicated");
+        }
     }
 
     private static async Task CheckRange(TestStorage disk, PairDef pair, bool lookup)
@@ -141,10 +225,11 @@ internal static class LocalSafetyTests
         {
             await using ILocalObserver observer = new ChangeObserver(null!, SettingsParser.Load(), disk.Files);
             var path = Path.GetRelativePath(disk.Root, Path.Combine(deep, leaf));
-            var key = PathNames.Key(lookup ? path + "/child" : path);
+            var requested = lookup ? path + "/child" : path;
+            if (lookup) Check.Require(((ILocalFiles)disk.Files).ResolveFolder(pair, requested) == null, "Unproved miss was empty");
             try
             {
-                var row = observer.ReadRangeRoot(pair, key, false, new(pair, DriveType.Fixed), null);
+                var row = observer.ReadRangeRoot(pair, requested, false, new(pair, DriveType.Fixed), null);
                 Check.Require(!lookup && row?.Path == path && row.Facts is { IsFolder: false, Size: -1 }, nameof(CheckRange));
             }
             catch (PathTooLongException) when (lookup) { } // Failed enumeration is not an unreadable row.

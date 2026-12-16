@@ -16,18 +16,19 @@ namespace SyncShark.Android;
 
 /// <summary>Connects the shared engine to the phone's storage, account and service.</summary>
 [Application]
-public sealed class AndroidApplication(IntPtr handle, JniHandleOwnership ownership) : Application(handle, ownership), ILog
+public sealed class AndroidApplication(IntPtr handle, JniHandleOwnership ownership) : Application(handle, ownership)
 {
     public override void OnCreate()
     {
         base.OnCreate();
-        RegisterActivityLifecycleCallbacks(new Update.UpdateForeground());
         var settings = SettingsParser.Load();
-        var local = new LocalWrites(this, settings);
+        var root = FolderAccess.DataRoot(this);
+        AppLog = Runner.OpenAppLog(root, settings.LogBufferCharacters);
+        RegisterActivityLifecycleCallbacks(new Update.UpdateForeground());
+        var local = new LocalWrites(this, settings, AppLog);
         Main.BinSize = local.Bin.SizeAsync;
         Main.RetentionDays = settings.LogRetentionDays;
-        var root = FolderAccess.DataRoot(this);
-        var api = new DropboxApi(DropboxHttp.CreateClient(settings), settings.Clock, settings, this);
+        var api = new DropboxApi(DropboxHttp.CreateClient(settings), settings.Clock, settings, AppLog);
         var commands = new Commands(Path.Combine(root, ResourceNames.ProductFolder), api,
             new TokenStore(this).Open(), new SignInBrowser(this));
         SyncService.CreateHost = async (stop, ct) => {
@@ -37,5 +38,5 @@ public sealed class AndroidApplication(IntPtr handle, JniHandleOwnership ownersh
         };
     }
 
-    void ILog.Line(string text) => Console.Error.WriteLine(text);
+    internal ILog AppLog { get; private set; } = null!;
 }

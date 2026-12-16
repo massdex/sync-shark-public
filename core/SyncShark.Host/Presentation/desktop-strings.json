@@ -1,4 +1,8 @@
 {
+  "DiagnosticsTitle": "Diagnostics",
+  "ExportDiagnostics": "Export diagnostics",
+  "DiagnosticsSaved": "Saved diagnostics to {0}",
+  "DiagnosticsFailed": "Could not save diagnostics. A partial file may remain in Downloads. {0}",
   "UpdatesTitle": "Updates",
   "CheckForUpdates": "Check for updates",
   "UpdateNow": "Update now",

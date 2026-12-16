@@ -10,6 +10,11 @@ namespace Massdex.SyncShark.Desktop.Host;
 // The one owner of the host pipe session: discovery, reconnect, checked sends, the bound notice sender and log subscriptions.
 internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe = null, Func<string,EngineSettings,CancellationToken,Task>? writeDiagnostic = null) : IHostClient, IStructuredHost, IDisposable
 {
+    private static readonly HashSet<string> Actions = ChangingMethods();
+    private static HashSet<string> ChangingMethods() {
+        using var catalog = CliCatalogResource.Load(typeof(ResourceNames).Assembly,ResourceNames.Cli);
+        return CliCatalogResource.ChangingMethods(catalog.RootElement);
+    }
     private readonly CancellationTokenSource lifetime = new();
     private readonly string setupClaim = setupClaimPath ?? ResourceNames.SetupLockPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
     private readonly string pipeName = hostPipe ?? PipeName.Name;
@@ -53,7 +58,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
 
     public Task<ApiResult> StreamAsync<T>(string method,T input,Func<JsonElement,Task> output,CancellationToken ct)=>Send(method,input,ct,output);
     private Task<ApiResult> Send<T>(string method,T input,CancellationToken ct,Func<JsonElement,Task>? output) =>
-        WithPeer(method,ct,(pipe,instance,token)=>ApiExchange.Send(pipe,method,input,instance,token,output));
+        WithPeer(method,ct,(pipe,instance,token)=>ApiExchange.Send(pipe,method,input,instance,token,output),input:input);
     /// <summary>Use the instance that supplied the selection, including across previews and page boundaries.</summary>
     public Func<string,object,CancellationToken,Task<ApiResult>> BindNoticeAction()
     {
@@ -64,15 +69,15 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
             NoticeActionResult? result = null;
             try {
                 ct.ThrowIfCancellationRequested();
-                if (original == null) return reply = new(ApiResult.Unavailable);
+                if (original == null) { if (Actions.Contains(method)) LogFiles.Result(method,ApiResult.Faults.Unavailable); return reply = new(ApiResult.Unavailable); }
                 return reply = await WithPeer(method,ct,async (pipe,instance,token) => {
-                    if (instance != original || fullInfo?.Instance != original) return new(ApiResult.Stale);
+                    if (instance != original || fullInfo?.Instance != original) { var stale = new ApiResult(ApiResult.Stale); LogFiles.Result(method,stale.Status); return stale; }
                     var terminal = await ApiExchange.Send(pipe,method,input,original,token);
                     if (!terminal.IsOk()) return terminal;
                     try { result = ApiExchange.Optional<NoticeActionResult>(terminal); }
                     catch (JsonException) { return new(ApiResult.Unknown); }
                     return result?.Counts == null ? new(ApiResult.Unknown) : terminal with { Value = result };
-                },original);
+                },original,input);
             } catch (OperationCanceledException) { reply = new(ApiResult.Cancelled); throw; }
             finally {
                 if (writeDiagnostic != null) {
@@ -88,12 +93,14 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         try { await Task.Run(()=>writeDiagnostic!(text,settings,ct),ct); }
         catch(Exception failure) when(LocalErrors.IsManagedIoFailure(failure)) { Trace.TraceWarning(failure.ToString()); }
     }
-    private async Task<ApiResult> WithPeer(string method,CancellationToken ct,Func<Stream,string?,CancellationToken,Task<ApiResult>> exchange,string? original = null)
+    private async Task<ApiResult> WithPeer(string method,CancellationToken ct,Func<Stream,string?,CancellationToken,Task<ApiResult>> exchange,string? original = null,object? input = null)
     {
         bool discovery = method == HostMethods.HostGet, listing = method == HostMethods.PairList;
         var current = listing ? info : fullInfo;
-        if (!discovery && current?.State != HostInfo.Ready) return new(ApiResult.Unavailable);
-        if (!discovery && current?.Methods.Contains(method) != true) return new(ApiResult.Unsupported);
+        var action = Actions.Contains(method) && input is not (EmptyBin {Preview:true} or AddPair {Preview:true} or AcceptRoots {Preview:true} or ItemRename {Preview:true} or SetExclusion {Preview:true});
+        ApiResult Refuse(string status) { if (action) LogFiles.Result(method,status); return new(status); }
+        if (!discovery && current?.State != HostInfo.Ready) return Refuse(ApiResult.Unavailable);
+        if (!discovery && current?.Methods.Contains(method) != true) return Refuse(ApiResult.Unsupported);
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct,lifetime.Token);
         NamedPipeClientStream? pipe = null;
         ApiResult? reply = null;
@@ -106,15 +113,17 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
                 catch (TimeoutException) {
                     // Connect already waited for the busy pipe; reopen immediately unless the session ended.
                     pipe.Dispose();
-                    if (SetupClaim.IsHeld(setupClaim)) return reply = new(ApiResult.Unavailable);
-                    if (!discovery && (listing ? info : fullInfo)?.Instance != current?.Instance) return new(ApiResult.Stale);
+                    if (SetupClaim.IsHeld(setupClaim)) return reply = Refuse(ApiResult.Unavailable);
+                    if (!discovery && (listing ? info : fullInfo)?.Instance != current?.Instance) return Refuse(ApiResult.Stale);
                 }
             }
             using var peer = connected.Peer;
-            return reply = connected.Absent ? new(ApiResult.NotRunning) : peer == null ? new(ApiResult.NotTrusted)
+            return reply = connected.Absent ? Refuse(ApiResult.NotRunning) : peer == null ? Refuse(ApiResult.NotTrusted)
                 : await exchange(pipe,discovery ? null : current?.Instance,cancel.Token);
-        } finally {
+        } catch (Exception error) { if (action) LogFiles.Result(method,error.GetType().Name); throw; }
+        finally {
             var lostReply = reply?.Status == ApiResult.Unknown && pipe?.IsConnected == false;
+            if (action && lostReply) LogFiles.Result(method,LogFiles.Unconfirmed);
             pipe?.Dispose();
             // Only a bound action treats Stale as a lost session; Files also uses it for a reset cursor.
             if (!discovery && !listing && method != HostMethods.HostWatch && !cancel.IsCancellationRequested &&

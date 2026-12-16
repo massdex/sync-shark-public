@@ -52,6 +52,11 @@ internal static class CommandsChecks
             (await f.Call(2, "keep", "on", "this", "pc", "--pair", id, "--rel", "kept/child")).TrimEnd() == Text.Get(TextKey.OnlineOnlyPathExcluded, (TextArg.Path, "kept/child")), "Excluded paths must refuse both pin commands");
         await f.Call(0, "pairs", "include", "--pair", id, "--rel", "KEPT");
         Check.Require((await f.Call(0, "pairs", "exclusions", "--pair", id)).Length == 0, "Include did not remove the matching rule");
+        await f.Call(0, "pairs", "exclude", "--pair", id, "--rel", "Café");
+        const string child = "cafe\u0301/child";
+        Check.Require((await f.Call(2, "make", "online-only", "--pair", id, "--rel", child)).TrimEnd() == Text.Get(TextKey.OnlineOnlyPathExcluded, (TextArg.Path, child)) &&
+            (await f.Call(2, "keep", "on", "this", "pc", "--pair", id, "--rel", child)).TrimEnd() == Text.Get(TextKey.OnlineOnlyPathExcluded, (TextArg.Path, child)), "Decomposed child bypassed exclusion");
+        await f.Call(0, "pairs", "include", "--pair", id, "--rel", "Café");
         await f.Call(0, "ignores", "set", "--pair", id, "--rules", "FileExtension:TMP");
         var ignores = await f.Call(0, "ignores", "list", "--pair", id);
         Check.Require(ignores.StartsWith(Text.Get(TextKey.ResultIgnoreRulesHeader, (TextArg.Pair, pair.Name)), StringComparison.Ordinal) && ignores.Contains(".tmp"), "Pair name or normalized ignore missing");
@@ -94,7 +99,7 @@ internal static class CommandsChecks
         Check.Require(DueBatch.Read(db, id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default).Batch.Rows.Single().Key == row.Key && (await db.Pairs.ListAsync(default)).Single().LastError == nameof(TextKey.FailRootChanged), "Retry did not make row due, or admitted a root");
         await f.Call(2, "retry", "--pair", id, "--rel", "absent");
         await f.Call(2, "ignore", "--pair", id, "--rel", "absent");
-        await db.Pairs.SetRulesAsync(id, db.Pairs.Find(id)!.Rules with { FirstSyncs = [] }, default); // The failed row would keep the first sync pending.
+        await db.Pairs.SetRulesAsync(id, r => r with { FirstSyncs = [] }, default); // The failed row would keep the first sync pending.
         await f.Call(2, "pairs", "root", "--pair", id, "--choice", "now");
         await f.Call(2, "pairs", "remove", "--pair", id, "--choice", "first-sync");
         await f.Call(0, "pairs", "root", "--pair", id, "--choice", "keep");
@@ -315,6 +320,11 @@ internal static class CommandsChecks
         var preview = request with { Preview = true };
         Check.Require((await api.Call("pair.add", preview with { Local = Path.Combine(pc, "Missing") })).Status == ApiResult.Refused &&
             (await api.Call("pair.add", preview)).IsOk() && f.Providers == 0, "Preview missed a missing root or authenticated the account");
+        foreach (var add in new[]{preview,request}) {
+            var invalid = await api.Call("pair.add", add with { Ignores = [new(IgnoreRule.KindName.FileName,"bad/path")] });
+            Check.Require(invalid is { Status: ApiResult.Refused, Refusal: TextKey.InvalidIgnoreValue } && (await f.Host.List(default)).Count==0 && f.Providers==0,
+                "An invalid ignore reached the provider or lost its refusal key");
+        }
         var malformed = await api.Call("pair.add", request with { Ignores = [new(IgnoreRule.KindName.FileName, null!)] });
         Check.Require(malformed is { Status: ApiResult.Invalid, Refusal: TextKey.InvalidIgnoreValue } && malformed.ShownReason() == Text.Get(TextKey.InvalidIgnoreValue), "A malformed ignore row was not refused with catalog text");
         onRoot = () => f.Host.DetachAccount([], "account");

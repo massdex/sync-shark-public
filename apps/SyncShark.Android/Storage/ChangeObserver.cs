@@ -61,11 +61,12 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         }
     }
 
-    public LocalSeen? ReadRangeRoot(PairDef pair, string rangeKey, bool owned, PathScope scope, Action<string, long, bool>? reconcile)
+    /// <inheritdoc/>
+    public LocalSeen? ReadRangeRoot(PairDef pair, string path, bool owned, PathScope scope, Action<string, long, bool>? reconcile)
     {
         var m = MemberFor(pair);
         lock (pairs) BeginWalk(m);
-        try { return LocalInventory.RangeRoot(pair, rangeKey, scope); }
+        try { return LocalInventory.RangeRoot(pair, path, scope); }
         catch (Exception e) { lock (pairs) Lose(m, failure: e); throw; }
     }
 
@@ -76,7 +77,8 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         m.Walking = true;
     }
 
-    public async IAsyncEnumerable<WalkBatch> WalkAsync(PairDef pair, PathScope scope, string? rangeKey, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct,
+    /// <inheritdoc/>
+    public async IAsyncEnumerable<WalkBatch> WalkAsync(PairDef pair, PathScope scope, LocalSeen? rangeRoot, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct,
         bool owned = false, Action<string, long, bool>? reconcile = null)
     {
         var m = await MemberFor(pair).TakeWriterAsync(ct).ConfigureAwait(false);
@@ -85,7 +87,7 @@ public sealed class ChangeObserver(IObservedStore store, EngineSettings settings
         bool complete = false;
         try
         {
-            await foreach (var batch in LocalInventory.Walk(pair, scope, rangeKey, folder => Watch(m, folder), settings.StoreBatchRows, ct))
+            await foreach (var batch in LocalInventory.Walk(pair, scope, rangeRoot?.Path, folder => Watch(m, folder), settings.StoreBatchRows, ct))
                 yield return batch;
             complete = true;
         }

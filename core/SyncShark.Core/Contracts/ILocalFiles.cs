@@ -14,6 +14,9 @@ public interface ILocalFiles
     /// <see cref="PathNames.NormalizeInventoryPath"/>.</summary>
     string LocalPath(string path);
 
+    /// <summary>Resolve a missed composed folder for listing. Null is unproved; a result without facts proves absence.</summary>
+    LocalSeen? ResolveFolder(PairDef pair, string path);
+
     /// <summary>The current facts of the item, or null when it is absent.</summary>
     LocalFacts? Read(PairDef pair, string path);
 

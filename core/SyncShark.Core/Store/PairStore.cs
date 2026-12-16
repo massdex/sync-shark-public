@@ -46,10 +46,10 @@ internal sealed class PairStore(Db db) : IPairStore
         return n;
     }
     // Changes a pair that may have been removed meanwhile; a removed one is left as it is.
-    private Task Update(string pairId, Func<PairDef, PairDef> change, CancellationToken ct, Func<PendingRepair>? pending = null, Action<PendingRepair?>? publish = null) => db.Write(c => {
-        if (Find(c, pairId) is not {} pair) return null;
-        var owed = pending?.Invoke();
-        Save(c, change(pair), owed);
+    private Task Update(string pairId, Func<PairDef, PairDef?> change, CancellationToken ct, Func<PairDef, PendingRepair>? pending = null, Action<PendingRepair?>? publish = null) => db.Write(c => {
+        if (Find(c, pairId) is not {} pair || change(pair) is not {} next) return null;
+        var owed = pending?.Invoke(next);
+        Save(c, next, owed);
         return owed;
     }, ct, publish);
     public Task<IReadOnlyList<PairDef>> ListAsync(CancellationToken ct)
@@ -89,36 +89,21 @@ internal sealed class PairStore(Db db) : IPairStore
             c.Exec(SqlKey.DropNames);
     }
 
-    // Rules, pending ranges and pending removals under from follow a move. copy keeps the old rules too:
-    // a rule root renamed on one side while the other side still holds the old path. A destination that already has a record keeps it.
     internal static void MoveExclusions(StoreConnection c, string p, string from, string to, bool copy = false)
     {
-        var key = PathNames.Key(from);
-        if (key == PathNames.Key(to)) return;
-        var pair = One(c, p); var rules = pair.Rules;
-        bool Under(string path) => PathNames.IsSelfOrUnderKey(PathNames.Key(path), key);
-        string Moved(string path) => to + path[from.Length..];
-        IReadOnlyList<T> Follow<T>(IReadOnlyList<T> list, Func<T, string> path, Func<T, string, T> with, bool keepOld)
-        {
-            if (!list.Any(e => Under(path(e)))) return list;
-            var taken = list.Where(e => keepOld || !Under(path(e))).Select(e => PathNames.Key(path(e))).ToHashSet(PathNames.Comparer);
-            var moved = list.Where(e => Under(path(e))).Select(e => with(e, Moved(path(e)))).Where(e => taken.Add(PathNames.Key(path(e)))).ToHashSet();
-            // In place for a move, appended for a copy; one record per key.
-            return keepOld ? [.. list, .. moved] : list.Select(e => Under(path(e)) ? (with(e, Moved(path(e))), true) : (e, false))
-                .Where(x => !x.Item2 || moved.Contains(x.Item1)).Select(x => x.Item1).ToArray();
-        }
-        var next = rules with
-        {
-            Exclusions = Follow(rules.Exclusions, e => e.Path, (e, v) => e with { Path = v }, copy),
-            FirstSyncs = copy ? rules.FirstSyncs : Follow(rules.FirstSyncs, e => e.Path, (e, v) => e with { Path = v }, false),
-            Removals = copy ? rules.Removals : Follow(rules.Removals, e => e.Path, (e, v) => e with { Path = v }, false)
-        };
-        if (!ReferenceEquals(next.Exclusions, rules.Exclusions) || !ReferenceEquals(next.FirstSyncs, rules.FirstSyncs) || !ReferenceEquals(next.Removals, rules.Removals))
-            Save(c, pair with { Rules = next });
+        from = PathNames.Composed(from); to = PathNames.Composed(to);
+        var key = PathNames.Fold(from);
+        if (key == PathNames.Fold(to)) return;
+        var pair = One(c, p);
+        var next = pair.Rules.FollowMove(from, to, key, copy);
+        if (next != null) Save(c, pair with { Rules = next });
     }
 
-    public Task SetRulesAsync(string pairId, PairRules rules, CancellationToken ct, Func<PendingRepair>? pending = null, Action<PendingRepair?>? publish = null) =>
-        Update(pairId, pair => pair with { Rules = rules }, ct, pending, publish);
+    public Task SetRulesAsync(string pairId, Func<PairRules, PairRules> edit, CancellationToken ct, Func<PairDef, PendingRepair>? pending = null, Action<PendingRepair?>? publish = null) =>
+        Update(pairId, pair => {
+            var next = pair with { Rules = edit(pair.Rules) };
+            return PairDef.SameValues(pair, next) ? null : next;
+        }, ct, pending, publish);
     public Task SetDropboxIconAsync(string pairId, bool dropbox, CancellationToken ct) => Update(pairId, pair => pair with { Rules = pair.Rules with { DropboxIcon = dropbox } }, ct);
     public Task SetPausedAsync(IEnumerable<string> pairIds, bool paused, CancellationToken ct, DateTimeOffset? resumeAt = null) => db.Write(c => pairIds.Sum(id => {
         var pair = One(c, id);
@@ -299,16 +284,16 @@ internal sealed class PairStore(Db db) : IPairStore
         return c.Exec(SqlKey.Ignore, ("p", pairId), ("k", PathNames.Key(path)), ("hidden", hidden), ("notice", notice),
             ("wasIgnored", !hidden), ("listedNote", note), ("listedPath", listed?.Path)) > 0;
     }
-    /// <summary>Commits one notice page together and counts the rows that still match their selection.</summary>
-    public Task<int> ApplyNoticesAsync(string pairId, IReadOnlyList<Notice> rows, bool? ignored, bool byCharacter, CancellationToken ct) => db.Write(c =>
+    /// <summary>Commits one notice page together and reports which rows still match their selection.</summary>
+    public Task<bool[]> ApplyNoticesAsync(string pairId, IReadOnlyList<Notice> rows, bool? ignored, bool byCharacter, CancellationToken ct) => db.Write(c =>
     {
-        var done = 0;
+        var done = new bool[rows.Count]; int index = 0;
         foreach (var row in rows)
         {
             ct.ThrowIfCancellationRequested();
             var path = PathNames.NormalizeInventoryPath(row.Path!);
-            if (ignored is {} hidden ? Ignore(c, pairId, path, hidden, row.Error, byCharacter ? row : null)
-                : Retry(c, pairId, path, row.Error).Found) done++;
+            done[index++] = ignored is {} hidden ? Ignore(c, pairId, path, hidden, row.Error, byCharacter ? row : null)
+                : Retry(c, pairId, path, row.Error).Found;
         }
         return done;
     }, ct);

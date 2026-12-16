@@ -29,6 +29,9 @@
       <TextBlock TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Text="{Binding UpdateText}" Visibility="{Binding UpdateBusy,Converter={StaticResource InverseBoolToVisibility}}"/>
       <Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=InstalledApps}" x:Name="InstalledApps" HorizontalAlignment="Left" Command="{Binding OpenInstalledApps}" CommandParameter="ms-settings:appsfeatures"><g:CommandGlyph IconName="external"/></Button>
       <TextBlock Style="{StaticResource ErrorText}" Text="{Binding ErrorMessage}" Visibility="{Binding HasError,Converter={StaticResource BooleanToVisibilityConverter}}" AutomationProperties.LiveSetting="Polite"/><Border Style="{StaticResource DividerLine}"/>
+      <TextBlock Margin="0,12,0,4" Style="{StaticResource SubTitle}" Text="{text:Text Key=DiagnosticsTitle}"/>
+      <Button Style="{StaticResource LinkButton}" HorizontalAlignment="Left" Command="{Binding ExportDiagnostics}" Content="{text:Text Key=ExportDiagnostics}"/>
+      <TextBlock TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Text="{Binding DiagnosticsText}"/>
     </StackPanel></Border></TabItem></TabControl>
   </Grid>
 </UserControl>

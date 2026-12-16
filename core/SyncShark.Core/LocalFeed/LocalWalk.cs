@@ -44,7 +44,7 @@ public static partial class LocalWalk
     internal static LocalSeen? ReadRangeRoot(string root, RootIds expected, string range,bool nominate,PathScope scope,Action<string,long,bool>? reconcile)
     {
         using var reading=PairActivitySlot.Current.Value?.At(PairActivityKind.ReadLocal,range);
-        var names = PathNames.NormalizeRelative(range).Split('/');
+        var names = PathNames.Composed(PathNames.NormalizeRelative(range)).Split('/');
         var dir = DriveIdentity.Open(root, list: true, expectedRoot: Expected(expected));
         try
         {
@@ -52,29 +52,39 @@ public static partial class LocalWalk
             for (var i = 0; ; i++)
             {
                 var row = Named(dir, names[i]);
-                if (row == null) return null;
+                if (row == null && PathNames.Alternate(names[i], LocalStat.CheckAlternate) is { } other)
+                {
+                    // NtQueryDirectoryFile captures its first search filter on the file object.
+                    using var search = DriveIdentity.Open(Path.Combine(root, path), list: true);
+                    if (DriveIdentity.FromHandle(search) != DriveIdentity.FromHandle(dir)) throw new ChangedUnderneathException(path);
+                    row = Named(search, other);
+                }
+                if (row == null) return new(range, null);
                 path = PathNames.Child(path, row.Name);
                 if (LeftOut(scope,path,row.Attributes,row.FileId,reconcile)) return null;
-                if (i == names.Length - 1)
-                {
-                    try
-                    {
-                        var folder = row.Attributes.HasFlag(FileAttributes.Directory);
-                        if (KnownSpecial(row)) return new(path,LocalFacts.Unread(folder,Placeholders.Skip(row.Attributes,row.ReparseTag)));
-                        using var leaf = OpenListed(dir,row.Name,row.FileId,path,out var basic,out var leafSkip,out _,out var needsMark,folder,nominate);
-                        if (leafSkip is not null) return new(path,LocalFacts.Unread(folder,leafSkip));
-                        return Observed(path,row,basic,folder,needsMark,nominate);
-                    }
-                    catch (Exception e) when (e is ChangedUnderneathException || LocalErrors.IsFileFailure(e) && !InsufficientSpaceException.IsDiskFull(e))
-                    { return new(path,LocalFacts.Unread(row.Attributes.HasFlag(FileAttributes.Directory))); }
-                }
-                if (!row.Attributes.HasFlag(FileAttributes.Directory)) return null;
+                if (i == names.Length - 1) return ReadLeaf(dir, row, path, nominate);
+                if (!row.Attributes.HasFlag(FileAttributes.Directory)) return KnownSpecial(row) ? null : new(range, null);
                 var child = OpenListed(dir, row.Name, row.FileId, path, out _, out var skip, out _, out _);
                 if (skip is not null) { child.Dispose(); throw new ChangedUnderneathException(path); }
                 dir.Dispose(); dir = child;
             }
         }
         finally { dir.Dispose(); }
+    }
+
+    private static LocalSeen ReadLeaf(SafeFileHandle dir, DirectoryEntryInfo row, string path, bool nominate)
+    {
+        var folder = row.Attributes.HasFlag(FileAttributes.Directory);
+        try
+        {
+            if (KnownSpecial(row)) return new(path, LocalFacts.Unread(folder, Placeholders.Skip(row.Attributes, row.ReparseTag)));
+            using var leaf = OpenListed(dir, row.Name, row.FileId, path, out var basic, out var skip, out _, out var needsMark, folder, nominate);
+            return skip is null ? Observed(path, row, basic, folder, needsMark, nominate) : new(path, LocalFacts.Unread(folder, skip));
+        }
+        catch (Exception e) when (e is ChangedUnderneathException || LocalErrors.IsFileFailure(e) && !InsufficientSpaceException.IsDiskFull(e))
+        {
+            return new(path, LocalFacts.Unread(folder));
+        }
     }
 
     /// <summary>Walks the physical tree without rules. Blocking names prevent materialization from completing.</summary>
@@ -86,7 +96,7 @@ public static partial class LocalWalk
 
     /// <summary>Walks the pair root and yields batches of the items it saw and the entries it could not read.</summary>
     // Keep traversal and batch yields in the same iterator so cancellation or early exit releases every ancestor handle.
-    public static async IAsyncEnumerable<WalkBatch> WalkAsync(string pcRoot, RootIds expected, PathScope? scope, string? underKey, [EnumeratorCancellation] CancellationToken ct, bool nominate = false, Action<string,long,bool>? reconcile = null, EngineSettings? settings = null)
+    public static async IAsyncEnumerable<WalkBatch> WalkAsync(string pcRoot, RootIds expected, PathScope? scope, LocalSeen? selected, [EnumeratorCancellation] CancellationToken ct, bool nominate = false, Action<string,long,bool>? reconcile = null, EngineSettings? settings = null)
     {
         ct.ThrowIfCancellationRequested();
         await Task.CompletedTask;
@@ -97,8 +107,7 @@ public static partial class LocalWalk
         var limit = (settings ?? SettingsParser.Load()).StoreBatchRows;
         try
         {
-            var path = Start(root,pcRoot,scope,underKey,held,frames);
-            if (path is null) yield break;
+            var path = Start(root,pcRoot,scope,selected,held,frames);
             while (frames.TryPeek(out var frame))
             {
                 ct.ThrowIfCancellationRequested();
@@ -202,11 +211,10 @@ public static partial class LocalWalk
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
-    /// <summary>Looks up one name without opening the child; returns null if no matching entry exists,
-    /// including when the opened parent is proven to be an ordinary file.</summary>
-    private static DirectoryEntryInfo? Named(SafeFileHandle handle, string name, string? configuredRoot = null)
+    // Null is reserved for a real miss on this held directory, not an invalid name or a DOS alias.
+    private static DirectoryEntryInfo? Named(SafeFileHandle handle, string name)
     {
-        if (name.Length == 0 || name.Length > MaxNameCharacters) return null;
+        if (name.Length == 0 || name.Length > MaxNameCharacters) throw new ChangedUnderneathException(name);
         var filter = new UnicodeString(name);
         var buffer = Marshal.AllocHGlobal(NamedBufferSize);
         try
@@ -218,17 +226,12 @@ public static partial class LocalWalk
             {
                 var error = (int)RtlNtStatusToDosError(status);
                 if (error is ErrorFileNotFound or ErrorNoMoreFiles) return null;
-                if (configuredRoot is not null) throw new ChangedUnderneathException(configuredRoot, new Win32Exception(error));
-                // A replaced parent proves absence only on this handle, never by reopening its path.
-                if (error == ErrorInvalidParameter &&
-                    (DriveIdentity.Basic(handle).FileAttributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0)
-                    return null;
                 throw new Win32Exception(error);
             }
             var item = Decode(buffer);
             // Reject DOS aliases; callers match the long name, as the listing does.
             // shortcut: volume upcase tables can disagree with OrdinalIgnoreCase; reconcile when supporting those casing rules.
-            return item is not null && string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase) ? item : null;
+            return item is not null && string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase) ? item : throw new ChangedUnderneathException(name);
         }
         finally { Marshal.FreeHGlobal(buffer); }
     }

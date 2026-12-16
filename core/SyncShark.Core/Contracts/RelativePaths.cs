@@ -60,6 +60,23 @@ internal static class RelativePaths
         return segment.EndsWith(".") ? EndsWithDot : segment.EndsWith(" ") ? EndsWithSpace : null;
     }
 
+    internal static string Repair(string name, Func<string, string> replace)
+    {
+        var stem = Stem(name).Length;
+        var reserved = IsReservedStem(name.AsSpan(0, stem));
+        var final = name.EndsWith('.') ? EndsWithDot : name.EndsWith(' ') ? EndsWithSpace : null;
+        var repaired = new StringBuilder(name.Length + 1);
+        for (var i = 0; i <= name.Length; i++)
+        {
+            if (i == stem && reserved) repaired.Append(replace(ReservedName));
+            if (i == name.Length) break;
+            if (i == name.Length - 1 && final != null) repaired.Append(replace(final));
+            else if (IsRefusedCharacter(name[i])) repaired.Append(replace(name[i].ToString()));
+            else repaired.Append(name[i]);
+        }
+        return repaired.ToString();
+    }
+
     internal static ReadOnlySpan<char> Stem(ReadOnlySpan<char> segment) => segment.IndexOf('.') is var dot and >= 0 ? segment[..dot] : segment;
 
     internal static bool IsReservedStem(ReadOnlySpan<char> stem) =>

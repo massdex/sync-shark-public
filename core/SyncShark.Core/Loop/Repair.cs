@@ -19,10 +19,10 @@ public sealed class Repair
     // Without listRemote only the local side is walked and merged; the Dropbox cursor continues.
     /// <summary>Runs one repair over the selected scope and returns the completeness flags and dirty-row count.</summary>
     public static async Task<RepairResult> RunAsync(PairDef pair, PathScope scope, ILocalObserver volume, IObservedStore store,
-        IRemoteReader reader, bool firstSync, string? rangeKey, ILog log, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null, bool requested = false, bool listRemote = true, ObservationTrace? trace = null)
+        IRemoteReader reader, bool firstSync, string? rangePath, ILog log, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null, bool requested = false, bool listRemote = true, ObservationTrace? trace = null)
     {
         var scan = new Repair();
-        var range = rangeKey ?? "";
+        var range = PathNames.Composed(rangePath ?? "");
         int dirtied = 0;
         bool local = false, remote = false;
         var merge = new Stopwatch();
@@ -31,11 +31,11 @@ public sealed class Repair
         if(slot!=null) lock(slot) { slot.RepairFolder=range.Length==0?pair.LocalRoot:range; slot.RepairItems=0; }
         try
         {
-            await using var session = await store.OpenRepairAsync(pair.Id, firstSync, rangeKey, ct);
+            await using var session = await store.OpenRepairAsync(pair.Id, firstSync, range.Length == 0 ? null : PathNames.Fold(range), ct);
             session.Trace = trace;
             using var scans = CancellationTokenSource.CreateLinkedTokenSource(ct);
             ct = scans.Token;
-            var localScan = Task.Run(() => scan.Walk(pair, scope, volume, rangeKey, session, scans, owned, reconcile, log), ct);
+            var localScan = Task.Run(() => scan.Walk(pair, scope, volume, range, session, scans, owned, reconcile, log), ct);
             var remoteScan = listRemote ? scan.List(pair, scope, reader, range, firstSync, session, scans, log) : Task.FromResult(false);
             await Task.WhenAll(localScan, remoteScan);
             local = await localScan;
@@ -67,7 +67,7 @@ public sealed class Repair
                 (TextArg.Elapsed, merge.ElapsedMilliseconds.ToString(InvariantCulture))), LogLine.EndedOutcome));
     }
 
-    private async Task<bool> Walk(PairDef pair, PathScope scope, ILocalObserver volume, string? rangeKey, IRepairSession session,
+    private async Task<bool> Walk(PairDef pair, PathScope scope, ILocalObserver volume, string? rangePath, IRepairSession session,
         CancellationTokenSource scans, bool owned, Action<string,long,bool>? reconcile, ILog log)
     {
         var ct = scans.Token; var slot=PairActivitySlot.Current.Value; if(slot!=null) lock(slot) slot.LocalReadToken++;
@@ -75,13 +75,16 @@ public sealed class Repair
         try
         {
             start = volume.Head();
-            if (rangeKey is {Length: > 0})
+            LocalSeen? root = null;
+            if (rangePath is {Length: > 0})
             {
-                var root = volume.ReadRangeRoot(pair, rangeKey, owned, scope, reconcile);
-                if (root?.Facts != null) { await session.AddLocalAsync([root], ct); localRows++; if(slot!=null) lock(slot) slot.RepairItems=localRows; }
-                if (root?.Facts is not {IsFolder:true, Size:>=0}) return true;
+                root = volume.ReadRangeRoot(pair, rangePath, owned, scope, reconcile);
+                if (root == null) return scope.Hides(rangePath, null, null);
+                if (!PathNames.Same(root.Path, rangePath)) return false;
+                if (root.Facts != null) { await session.AddLocalAsync([root], ct); localRows++; if(slot!=null) lock(slot) slot.RepairItems=localRows; }
+                if (root.Facts is not {IsFolder:true, Size:>=0}) return true;
             }
-            await foreach (var batch in volume.WalkAsync(pair, scope, rangeKey, ct, owned, reconcile))
+            await foreach (var batch in volume.WalkAsync(pair, scope, root, ct, owned, reconcile))
             {
                 await session.AddLocalAsync(batch.Seen, ct);
                 foreach (var (key, folder) in batch.Unread) await session.AddUnreadAsync(key, folder, ct);
@@ -93,7 +96,7 @@ public sealed class Repair
         catch (Exception e) when (e is InsufficientSpaceException || LocalErrors.RootStop(e) != null) { scans.Cancel(); throw; }
         catch (Exception e) when (!ct.IsCancellationRequested && e is not NotImplementedException)
         {
-            log.Line(LogLine.Of("Wait", nameof(TextKey.ReadLocalFailed), rangeKey ?? "", e.Message, nameof(Outcome.Transient)));
+            log.Line(LogLine.Of("Wait", nameof(TextKey.ReadLocalFailed), rangePath ?? "", e.Message, nameof(Outcome.Transient)));
             return false;
         }
         finally { walk.Stop(); if(slot!=null) lock(slot) slot.LocalReadToken--; }
@@ -119,6 +122,7 @@ public sealed class Repair
             if (range.Length != 0)
             {
                 var root = await reader.ReadOneAsync(path, ct);
+                if (!PathNames.Same(root.Path, path)) return false;
                 remoteRows += await Stage([root], pair, scope, session, firstSync, ct);
                 if (root.Facts is not {IsFolder:true, Size:>=0}) return true;
             }

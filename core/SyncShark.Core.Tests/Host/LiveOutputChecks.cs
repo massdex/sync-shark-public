@@ -57,11 +57,12 @@ internal static class LiveOutputChecks
                 var code = await new LiveOutput().FollowAsync(log, () => {
                     log.Line(Stage(LogLine.Automatic)); log.Line(Stage("local=1; remote=skipped", LogLine.EndedOutcome));
                     log.Line(Stage(LogLine.Requested));
+                    log.Line(LogLine.Of(nameof(RunEventKind.Issue),nameof(Op.Upload),"held-item","","Waiting"));
                     log.Line(LogLine.Of(nameof(RunEventKind.Failed), nameof(TextKey.StageLocalWalk), "", "", nameof(Outcome.Transient)));
                     log.Line(Stage("wrong-range", LogLine.EndedOutcome, "child"));
                     log.Line(good); log.Line(good); return Task.CompletedTask;
                 }, false, e => capture.WriteLineAsync(e.ToString()), settings, default, deadline.Token);
-                Check.Require(code == RunEvent.Parse(good) && !capture.ToString().Contains("local=1; remote=1"),
+                Check.Require(code == RunEvent.Parse(good) && !capture.ToString().Contains("held-item") && !capture.ToString().Contains("local=1; remote=1"),
                     "only the first matching full repair end may release the waiter");
             }
             var retry = LogLine.Of(nameof(RunEventKind.Wait), nameof(SyncShark.Core.Loop.PairLoop), "root", "session failed", nameof(Outcome.Transient));

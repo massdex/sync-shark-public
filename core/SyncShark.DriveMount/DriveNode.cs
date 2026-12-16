@@ -35,16 +35,19 @@ internal sealed class DriveNode(string path, ItemMetadata facts)
         if (Failure != null) throw new IOException(Failure); // Never replay an unconfirmed commit during cleanup.
         try {
             var committed = ops.Upload(Image!,CurrentPath(ops),Published ? Facts.Rev ?? throw new IOException(Text.Get(TextKey.DriveExpectedRevisionMissing)) : null);
-            Facts = committed; Dirty = false;
-        } catch (Exception e) when (e is not OutOfMemoryException) { Failure = e.Message; throw; }
+            Facts = committed; Dirty = false; Cli.Shared.LogFiles.Result(nameof(Save),ApiResult.Ok,Path);
+        } catch (Exception e) when (e is not OutOfMemoryException) { Failure = e.Message; Cli.Shared.LogFiles.Result(nameof(Save),e.GetType().Name,Path); throw; }
     }
 
     internal void Release()
     {
         if (Detached) return; // A notice owns the exact file for the remainder of its on-disk lifetime.
-        if(Image!=null) File.Delete(Image);
-        if(Directory!=null) { System.IO.Directory.Delete(Directory); System.IO.Directory.Delete(System.IO.Path.GetDirectoryName(Directory)!); }
-        Image=Directory=null;
+        if(Image==null && Directory==null) return;
+        try {
+            if(Image!=null) File.Delete(Image);
+            if(Directory!=null) { System.IO.Directory.Delete(Directory); System.IO.Directory.Delete(System.IO.Path.GetDirectoryName(Directory)!); }
+            Image=Directory=null; Cli.Shared.LogFiles.Result(nameof(Release),ApiResult.Ok,Path);
+        } catch(Exception error) { Cli.Shared.LogFiles.Result(nameof(Release),error.GetType().Name,Path); throw; }
     }
 }
 #endif

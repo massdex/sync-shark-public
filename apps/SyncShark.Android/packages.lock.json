@@ -4,9 +4,9 @@
     "net10.0-android36.0": {
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Direct",
-        "requested": "[10.0.15, )",
-        "resolved": "10.0.15",
-        "contentHash": "u0WnRcZgBZYHlVFpbe/3Adpmb9rmNJ8/fmEwqc/xjB7fFppq+gfaLJd3Sdaw+J02zV0eP/T9dneQ3Dv5jWw6bw=="
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "Q9Ipt6b/cL2Kf6bxu432xjUUccvzBcsUq/4Ki8a+ZcDvs2Vz4U4jmVzt/iOKfFooEXmiLS4NQPgp/GmOny8y/Q=="
       },
       "Xamarin.Google.Android.Material": {
         "type": "Direct",
@@ -825,14 +825,14 @@
       "SyncShark.Core.Host": {
         "type": "Project",
         "dependencies": {
-          "SyncShark.Core": "[0.4.62, )",
-          "SyncShark.Dropbox": "[0.4.62, )"
+          "SyncShark.Core": "[0.4.72, )",
+          "SyncShark.Dropbox": "[0.4.72, )"
         }
       },
       "syncshark.dropbox": {
         "type": "Project",
         "dependencies": {
-          "SyncShark.Core": "[0.4.62, )"
+          "SyncShark.Core": "[0.4.72, )"
         }
       }
     },

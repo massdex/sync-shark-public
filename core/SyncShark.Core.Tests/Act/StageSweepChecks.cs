@@ -29,7 +29,9 @@ internal static class StageSweepChecks
         }
         var stage = StageNames.For(pair); File.WriteAllText(stage, "fixture");
         var bin = new NoRoomBin(new LocalWrites());
-        await StageSweep.RecycleAsync(bin, pair, default);
+        var logged = new List<string>();
+        await StageSweep.RecycleAsync(bin, pair, default, new Loop.RepairChecks.Log(logged.Add));
+        Check.Require(logged.Single()==LogLine.Of("Issue",nameof(StageSweep.RecycleAsync),Path.GetFileName(stage),pair.Id,nameof(InsufficientSpaceException)),"Stage refusal lost its typed result");
         Check.Require(bin.Recycled.Count == 1 && bin.Recycled[0] == Path.GetFileName(stage), "The full bin was not offered exactly the pair's stage");
         Check.Require(File.Exists(stage) && File.ReadAllText(stage) == "fixture", "A full device lost the stage");
     }
@@ -45,6 +47,7 @@ internal static class StageSweepChecks
             Recycled.Add(path);
             throw new InsufficientSpaceException(new IOException("full"));
         }
+        public LocalSeen? ResolveFolder(PairDef pair, string path) => files.ResolveFolder(pair, path);
         public string LocalPath(string path) => throw new NotSupportedException();
         public void CheckName(string path) => throw new NotSupportedException();
         public bool HasEntries(PairDef pair, string path, LocalFacts? unchanged = null) => throw new NotSupportedException();

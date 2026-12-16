@@ -20,9 +20,13 @@ internal static class DriveChecks
         UnconfirmedOutcomes(); await DrainCutoff(); RetainedRows(); Disposition(); Browse(); DirectoryMarkers(); ClosedDestinationConflict();
         foreach(var disposition in new[]{ApiResult.Ok,ApiResult.Conflict,ApiResult.Refused,ApiResult.Unknown,"delete failure"}) Replace(disposition);
         using(var f=new DriveFixture()) {
+            using var app = Cli.Shared.LogFiles.OpenApp(f.Root.FullName);
             f.Files["doc"]=("d","before",[1]);var old=f.Open("doc",true);var r=f.Open("doc"); Write(f,old,0,[7]);f.UploadError=ApiResult.Unknown;
             try {f.Volume.Flush(old.Node,old.Descriptor,out _);throw new InvalidDataException("Flush did not report failure");} catch(IOException) { }
             f.Close(old); var keep=f.Notices.Single().LocalPath;Check.Require(f.Calls.Count(c=>c.Method=="item.upload")==1,"Unconfirmed commit replayed");
+            app.Dispose();
+            var records = File.ReadAllLines(Directory.GetFiles(ResourceNames.LogDirectory(f.Root.FullName)).Single());
+            Check.Require(records.Count(x=>x.Contains("\tSave\tdoc\t"))==1 && records.Count(x=>x.Contains("\tDetach\tdoc\t"))==1 && records.All(x=>!x.Contains(f.Root.FullName)),"Failed drive save did not retain a single save and detach result");
             f.UploadError=null; var next=f.Open("doc",true);f.Volume.SetFileSize(next.Node,next.Descriptor,0,false,out _);Write(f,next,0,[8]);f.Close(next);
             f.Volume.Stop();f.Close(r); Check.Require(File.ReadAllBytes(keep).SequenceEqual(new byte[]{7}) && f.Files["doc"].Body is [8],"Later save or stop damaged a failed save");
         }

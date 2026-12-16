@@ -30,9 +30,16 @@ internal static partial class ActorChecks
             var rows=new ConcurrentQueue<string>(); var firstDone=Signal();
             string Line(Op op,string path)=>LogLine.Effect(op.ToString(),path,"",op==Op.Upload?"Remote":"Local",bytes.Length);
             var log=new Loop.RepairChecks.Log(line=>{ if(line.StartsWith("Effect\t",StringComparison.Ordinal)) rows.Enqueue(line); if(line==Line(Op.Download,paths[0])) firstDone.TrySetResult(); });
-            var actor=new Actor(pair,()=>scope,db.Observed,db.Base,new LocalWrites(),provider,provider,SettingsParser.Load(),log,TimeProvider.System,()=>{});
+            var attempts = new ConcurrentQueue<string>();
+            var actor=new Actor(pair,()=>scope,db.Observed,db.Base,new LocalWrites(),provider,provider,SettingsParser.Load(),new Loop.RepairChecks.Log(line=>{log.Line(line);if(line.StartsWith("Issue\t",StringComparison.Ordinal))attempts.Enqueue(line);}),TimeProvider.System,()=>{});
             ItemRow Row(string path)=>db.Pairs.Find(pair.Id,PathNames.Key(path))!;
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30)); var watch=timeout.Token;
+            provider.Open=(_,_)=>throw new HttpRequestException();
+            await actor.RunAsync([new(Op.Download,Row("first"))],true,watch);
+            provider.Open=(_,_)=>throw new HttpRequestException(null,null,System.Net.HttpStatusCode.TooManyRequests);
+            await actor.RunAsync([new(Op.Download,Row("first"))],true,watch);
+            Check.Require(attempts.SequenceEqual([LogLine.Of("Issue","Download","first","","Waiting")]),"Transient lost or shared pause echoed");
+            attempts.Clear();
             var held=Signal(); var release=Signal();
             provider.Open=(path,_)=>Task.FromResult<Stream>(path=="/second"?new HeldBody(bytes,held,release.Task):new MemoryStream(bytes));
             var run=actor.RunAsync(paths.Select(p=>new Step(Op.Download,Row(p))).ToArray(),true,watch);
@@ -46,5 +53,13 @@ internal static partial class ActorChecks
             try {await pending.Task.WaitAsync(watch); Check.Require(rows.IsEmpty,"Uncommitted upload produced an effect");}
             finally {commit.TrySetResult(); await run;}
             Check.Require(rows.SequenceEqual(paths.Select(p=>Line(Op.Upload,p))),"Expected one effect per confirmed upload");
+            provider.Upload=_=>Task.FromResult(new WriteResult(Outcome.Changed,null,null,null));
+            for(int i=0;i<2;i++) await actor.RunAsync([new(Op.Upload,Row("first"))],true,watch);
+            provider.Upload=_=>Task.FromResult(new WriteResult(Outcome.Transient,null,nameof(TextKey.WaitTooManyWrites),null));
+            await actor.RunAsync([new(Op.Upload,Row("first"))],true,watch);
+            provider.Upload=_=>Task.FromResult(new WriteResult(Outcome.Transient,null,nameof(TextKey.WaitTooManyWrites),TimeSpan.FromSeconds(1)));
+            await actor.RunAsync([new(Op.Upload,Row("first"))],true,watch);
+            var refused = LogLine.Of("Issue","Upload","first","","Refused");
+            Check.Require(attempts.SequenceEqual([refused,refused,LogLine.Of("Issue","Upload","first","","Waiting")]),"Missed repeated refusals or conflated a member busy reply with a shared pause");
         });
 }

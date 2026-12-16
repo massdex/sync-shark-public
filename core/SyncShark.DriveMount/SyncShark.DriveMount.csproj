@@ -10,6 +10,13 @@
     <Using Include="SyncShark.Core.Contracts" />
     <PackageReference Include="winfsp.net" Version="[2.2.26323]" IncludeAssets="compile" PrivateAssets="all" />
     <InternalsVisibleTo Include="SyncShark.DriveMount.Tests" />
+    <Compile Include="../SyncShark.Cli/Shared/LogFiles.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/ILogFiles.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/ILog.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/LogLine.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/RunEvent.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/RunEventKind.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/Api/RepairSpan.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/ResourceNames.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/DeviceWords.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/Text.cs" LinkBase="Shared" />

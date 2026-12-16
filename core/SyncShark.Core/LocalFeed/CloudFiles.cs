@@ -163,7 +163,7 @@ public static partial class CloudFiles
         ArgumentNullException.ThrowIfNull(fetch); ArgumentNullException.ThrowIfNull(cancel); ArgumentNullException.ThrowIfNull(log);
         void LogError(Exception error)
         {
-            try { log.Line(error.ToString()); }
+            try { log.Result(nameof(CfConnectSyncRoot), error.GetType().Name); }
             catch (Exception) { /* A broken sink cannot unwind into Windows or prevent fetch failure completion. */ }
         }
         void Fetch(in CallbackInfo i, nint parameters)

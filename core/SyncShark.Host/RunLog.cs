@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
 
@@ -11,8 +10,7 @@ public sealed partial class RunLog : ILog, IDisposable
     internal ILogFiles Files { get; }
     public string Path { get; }
     private readonly object gate = new();
-    private readonly int bufferCharacters;
-    private TextWriter? writer;
+    private readonly LogFiles stream;
     private Action<RunEvent, long>? watchers;
     private readonly CancellationTokenSource ended = new();
     internal CancellationToken Ended => ended.Token;
@@ -20,44 +18,21 @@ public sealed partial class RunLog : ILog, IDisposable
     private readonly Action<bool>? publish;
     internal string Id { get; }
     private RepairSpan? full,last;
-    internal (long Position,bool Available,RepairSpan? Full,RepairSpan? Last) Snapshot { get { lock(gate) return (offset,writer != null,full,last); } }
-    private long offset;
-    private bool partial, disposed;
+    internal (long Position,bool Available,RepairSpan? Full,RepairSpan? Last) Snapshot { get { lock(gate) return (stream.Position,stream.Available,full,last); } }
+    private bool disposed;
 
     public RunLog(ILogFiles files, string path, int bufferCharacters,string id = "",Action<bool>? publish = null)
     {
         Id = id; this.publish = publish;
-        Files = files; Path = path; this.bufferCharacters = bufferCharacters;
-        try {
-            writer = files.Open(path, bufferCharacters);
-            if (writer is StreamWriter stream) offset = stream.BaseStream.Position;
-        } catch (Exception e) when (LogFailure(e)) { }
+        Files = files; Path = path; stream = new(files, path, bufferCharacters);
     }
-
-    private static bool LogFailure(Exception e) => e is IOException or UnauthorizedAccessException or ObjectDisposedException;
 
     public void Line(string text)
     {
         lock (gate) {
             if (disposed) return;
-            var before = offset; var recordStart = before; var available = writer != null; var at = DateTimeOffset.UtcNow;
-            try {
-                writer ??= Files.Open(Path, bufferCharacters);
-                var record = at.ToString(LogLine.TimestampFormat, CultureInfo.InvariantCulture) + LogLine.FieldSeparator + text;
-                if (partial && (writer is not StreamWriter reopened || reopened.BaseStream.Position != offset)) {
-                    // Extra columns make even a torn final field unreadable as a complete event.
-                    var separator = LogLine.TearMarker + writer.NewLine;
-                    recordStart = writer is StreamWriter streamAt ? streamAt.BaseStream.Position + Encoding.UTF8.GetByteCount(separator) : before;
-                    record = separator + record;
-                }
-                writer.WriteLine(record);
-                writer.Flush();
-                offset = writer is StreamWriter stream ? stream.BaseStream.Position :
-                    offset + Encoding.UTF8.GetByteCount(record) + Encoding.UTF8.GetByteCount(writer.NewLine);
-                partial = false;
-            } catch (Exception e) when (LogFailure(e)) {
-                if (writer != null) { partial = true; CloseWriter(); }
-            }
+            var before = stream.Position; var available = stream.Available;
+            var (at, recordStart) = stream.Append(text); var offset = stream.Position;
             // Repair completion is an engine event even if the file never opened or the flush failed.
             if (session != null || watchers != null || publish != null) {
                 var item = RunEvent.Parse(text);
@@ -65,7 +40,7 @@ public sealed partial class RunLog : ILog, IDisposable
                 if (marker && item.Outcome == LogLine.InProgressOutcome) full = before < offset ? new(Id,recordStart,StartTime:at) : null;
                 else if (marker) { if (full != null && before < offset) last = full with { End = offset,EndTime = at,Successful = item.SuccessfulRepairEnd }; full = null; }
                 watchers?.Invoke(item,offset);
-                if (marker || before != offset || available != (writer != null)) publish?.Invoke(marker);
+                if (marker || before != offset || available != stream.Available) publish?.Invoke(marker);
                 Track(item, at);
             }
         }
@@ -75,7 +50,7 @@ public sealed partial class RunLog : ILog, IDisposable
     {
         lock (gate) {
             ObjectDisposedException.ThrowIf(disposed, this);
-            start = offset; watchers += seen;
+            start = stream.Position; watchers += seen;
             return new Subscription(this, seen);
         }
     }
@@ -91,15 +66,9 @@ public sealed partial class RunLog : ILog, IDisposable
             if (disposed) return;
             ended.Cancel(); ended.Dispose();
             disposed = true; watchers = null;
-            CloseWriter();
+            stream.Dispose();
         }
     }
-    private void CloseWriter()
-    {
-        try { writer?.Dispose(); } catch (Exception e) when (LogFailure(e)) { }
-        writer = null;
-    }
-
     /// <summary>The exception's type name and, for a full disk, the no-space text, otherwise its HResult and throwing frames.</summary>
     public static string FailureTag(Exception error) => error.GetType().Name + "; " + (error switch
     {

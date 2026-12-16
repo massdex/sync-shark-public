@@ -4,7 +4,7 @@ using SyncShark.Core.LocalFeed;
 namespace SyncShark.Core.Act;
 
 /// <summary>The Windows local files: held parent handles, the Windows Recycle Bin and exclusive download stages.</summary>
-public sealed partial class LocalWrites : ILocalFiles, ISelectedFolders
+public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISelectedFolders
 {
     LocalFacts ISelectedFolders.CreateChild(string directory,string name) => SelectedFiles.CreateChild(directory,name);
     void ISelectedFolders.RenameChild(string directory,string oldName,string name,LocalFacts expected) => SelectedFiles.RenameChild(directory,oldName,name,expected);
@@ -35,7 +35,7 @@ public sealed partial class LocalWrites : ILocalFiles, ISelectedFolders
     }
 
     /// <summary>Trims Sync Shark's own bin on volumes without a Windows Recycle Bin.</summary>
-    public Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => RecycleBin.TrimAsync(pairRoots, clock, ct);
+    public Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => RecycleBin.TrimAsync(pairRoots, clock, ct, appLog);
 
     internal static void CheckName(string path)
     {
@@ -44,35 +44,43 @@ public sealed partial class LocalWrites : ILocalFiles, ISelectedFolders
     void ILocalFiles.CheckName(string path) => CheckName(path);
     string ILocalFiles.LocalPath(string path) => PathNames.NormalizeRelative(path);
 
+    LocalSeen? ILocalFiles.ResolveFolder(PairDef pair, string path)
+    {
+        CheckName(path);
+        using var root = DriveIdentity.Open(pair.LocalRoot, expectedRoot: pair.Roots is { } ids ? LocalWalk.Expected(ids) : null);
+        return PathNames.Resolve(pair.LocalRoot, path, LocalStat.Read, LocalStat.CheckAlternate);
+    }
+
     LocalFacts? ILocalFiles.Read(PairDef pair, string path)
     {
-        using var target = new Target(pair, path);
-        return LocalStat.Read(target.Full);
+        using var target = new Target(pair, PathNames.Composed(path));
+        return target.Lookup(LocalStat.Read);
     }
 
     bool ILocalFiles.HasEntries(PairDef pair, string path, LocalFacts? unchanged)
     {
-        using var target = new Target(pair, path);
-        if (unchanged != null) Check(target.Full, unchanged);
+        using var target = new Target(pair, PathNames.Composed(path));
+        if (unchanged == null) return target.Lookup(full => Directory.EnumerateFileSystemEntries(full).Any());
+        Check(target, unchanged);
         return Directory.EnumerateFileSystemEntries(target.Full).Any();
     }
 
     LocalFacts ILocalFiles.Folder(PairDef pair, string path, LocalFacts? expected)
     {
-        using var target = new Target(pair, path, true);
+        using var target = new Target(pair, PathNames.Composed(path), true);
         return Folder(target, expected);
     }
 
     LocalFacts ILocalFiles.Move(PairDef pair, string from, string to, LocalFacts? expected, bool caseOnly)
     {
-        using var source = new Target(pair, from);
-        using var destination = new Target(pair, to, true);
+        using var source = new Target(pair, PathNames.Composed(from));
+        using var destination = new Target(pair, PathNames.Composed(to), true);
         return Move(source, destination, expected, caseOnly);
     }
 
     async Task ILocalFiles.Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash)
     {
-        using var target = new Target(pair, path);
+        using var target = new Target(pair, PathNames.Composed(path));
         await Recycle(target, expected, ct, newHash);
     }
 
@@ -80,47 +88,66 @@ public sealed partial class LocalWrites : ILocalFiles, ISelectedFolders
     internal sealed class Target : IDisposable
     {
         private readonly Stack<SafeFileHandle> parents = new();
-        internal string Full { get; }
+        internal string Full { get; private set; }
         internal DriveType? LocalDriveType { get; }
         internal SafeFileHandle Parent => parents.Peek();
         internal Target(PairDef pair, string path, bool createParents = false, List<HeldInfo>? ancestry = null)
         {
             CheckName(path);
-            Full = Path.Combine(pair.LocalRoot, path);
+            Full = pair.LocalRoot;
             var root = pair.Roots ?? throw new ItemFailedException(path, TextKey.FailRootUnbound, null);
             parents.Push(DriveIdentity.Open(pair.LocalRoot, expectedRoot: LocalWalk.Expected(root)));
             LocalDriveType = pair.LocalDriveType;
             try
             {
-                foreach (var dir in PathNames.Ancestors(path).Reverse())
+                var parts = path.Split('/');
+                foreach (var component in parts.AsSpan()[..^1])
                 {
-                    var full = Path.Combine(pair.LocalRoot, dir);
-                    if (createParents && LocalStat.Read(full) == null) CreateDirectory(full);
-                    var handle = LocalNative.Open(full, LocalNative.Traverse | LocalNative.ReadAttributes, FileShare.ReadWrite);
+                    Full = Path.Combine(Full, component);
+                    if (createParents && Lookup(LocalStat.Read) == null) CreateDirectory(Full);
+                    const uint access = LocalNative.Traverse | LocalNative.ReadAttributes;
+                    var handle = createParents ? LocalNative.Open(Full, access, FileShare.ReadWrite) : Open(access, FileShare.ReadWrite);
                     parents.Push(handle);
                     var info = LocalNative.Info(handle);
-                    if (!info.Folder || LocalNative.Facts(handle, info).Size < 0) throw new ChangedUnderneathException(full);
+                    if (!info.Folder || LocalNative.Facts(handle, info).Size < 0) throw new ChangedUnderneathException(Full);
                     ancestry?.Add(info);
                 }
+                Full = Path.Combine(Full, parts[^1]);
             }
             catch { Dispose(); throw; }
         }
+        // Only the first lookup selects a spelling. Never retry a mutation or a facts check.
+        internal T Lookup<T>(Func<string, T> read)
+        {
+            var original = Full;
+            IOException? missing = null;
+            try { if (read(original) is { } result) return result; }
+            catch (IOException e) when (LocalErrors.Missing(e.HResult)) { missing = e; }
+            var name = PathNames.Alternate(Path.GetFileName(original), LocalStat.CheckAlternate);
+            if (name == null && missing != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(missing);
+            if (name == null) return default!;
+            Full = Path.Combine(Path.GetDirectoryName(original)!, name);
+            var alternate = read(Full);
+            if (alternate is null) Full = original;
+            return alternate;
+        }
+        internal SafeFileHandle Open(uint access, FileShare share) => Lookup(full => NativeWrites.Open(full, access, share));
         public void Dispose() { while (parents.TryPop(out var p)) p.Dispose(); }
     }
 
-    internal static void Check(string full, LocalFacts? expected)
+    internal static void Check(Target target, LocalFacts? expected)
     {
-        if (expected?.Size < 0 || LocalStat.Read(full) != expected) throw new ChangedUnderneathException(full);
+        if (expected?.Size < 0 || target.Lookup(LocalStat.Read) != expected) throw new ChangedUnderneathException(target.Full);
     }
 
     /// <summary>Opens the file under its held parents; a read oplock proves the bytes did not change before the end.</summary>
     public LocalReadStream Source(PairDef pair, string path, LocalFacts? expected)
     {
-        using var target = new Target(pair, path);
-        return SourceFile(target.Full, path, expected);
+        using var target = new Target(pair, PathNames.Composed(path));
+        return SourceFile(path, expected, target);
     }
 
-    internal static LocalReadStream SourceFile(string full, string path, LocalFacts? expected)
+    internal static LocalReadStream SourceFile(string path, LocalFacts? expected, Target? target = null)
     {
         try { return Open(FileShare.Read, null); }
         catch (IOException e) when (e.HResult == LocalErrors.SharingViolationHResult)
@@ -128,8 +155,8 @@ public sealed partial class LocalWrites : ILocalFiles, ISelectedFolders
 
         LocalReadStream Open(FileShare share, IOException? inUse)
         {
-            using var meta = LocalNative.Open(full, LocalNative.ReadAttributes, share);
-            var file = LocalNative.ReadContent(meta, full, share, out var facts, out var proof, inUse);
+            using var meta = target != null && inUse == null ? target.Open(LocalNative.ReadAttributes, share) : LocalNative.Open(target?.Full ?? path, LocalNative.ReadAttributes, share);
+            var file = LocalNative.ReadContent(meta, target?.Full ?? path, share, out var facts, out var proof, inUse);
             try
             {
                 if (facts != expected) throw new ChangedUnderneathException(path);
@@ -153,7 +180,7 @@ public sealed partial class LocalWrites : ILocalFiles, ISelectedFolders
 
     internal static LocalFacts Folder(Target t, LocalFacts? expected)
     {
-        Check(t.Full, expected);
+        Check(t, expected);
         if (expected != null) return expected.IsFolder ? expected : throw new ChangedUnderneathException(t.Full);
         CreateDirectory(t.Full);
         return LocalStat.Read(t.Full) is { IsFolder: true, Size: >= 0 } facts ? facts : throw new ChangedUnderneathException(t.Full);
@@ -161,22 +188,27 @@ public sealed partial class LocalWrites : ILocalFiles, ISelectedFolders
 
     internal static async Task Recycle(Target t, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null)
     {
-        if (!await RecycleBin.RecycleAsync(t.Full, expected, ct, newHash, t.LocalDriveType)) throw new ItemFailedException(t.Full, TextKey.RecycleFailed, null);
+        if (!await RecycleBin.RecycleAsync(t, expected, ct, newHash)) throw new ItemFailedException(t.Full, TextKey.RecycleFailed, null);
     }
 
     internal static LocalFacts Move(Target from, Target to, LocalFacts? expected, bool caseOnly)
     {
-        using var source = NativeWrites.Open(from.Full, LocalNative.ReadAttributes | LocalNative.DeleteAccess, FileShare.Read);
+        using var source = from.Open(LocalNative.ReadAttributes | LocalNative.DeleteAccess, FileShare.Read);
         var facts = LocalNative.Facts(source);
         if (facts.Size < 0 || facts != expected) throw new ChangedUnderneathException(from.Full);
-        if (!caseOnly) Check(to.Full, null);
-        NativeWrites.Rename(source, to.Parent, Path.GetFileName(to.Full));
+        var name = Path.GetFileName(to.Full);
+        if (!caseOnly) Check(to, null);
+        else if (Path.GetFileName(from.Full) is var sourceName && PathNames.Composed(sourceName) != sourceName)
+            name = PathNames.Alternate(name, LocalStat.CheckAlternate) ?? name;
+        NativeWrites.Rename(source, to.Parent, name);
         return LocalNative.Facts(source);
     }
 
-    internal static SafeFileHandle Hold(string path, uint access, LocalFacts? expected, FileShare share = FileShare.Read)
+    internal static SafeFileHandle Hold(string path, uint access, LocalFacts? expected, FileShare share = FileShare.Read) =>
+        Hold(NativeWrites.Open(path, access, share), path, expected);
+
+    internal static SafeFileHandle Hold(SafeFileHandle held, string path, LocalFacts? expected)
     {
-        var held = NativeWrites.Open(path, access, share);
         try
         {
             var facts = LocalNative.Facts(held);
@@ -190,6 +222,7 @@ public sealed partial class LocalWrites : ILocalFiles, ISelectedFolders
     public async Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body,
         IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null)
     {
+        path = PathNames.Composed(path);
         var before = new List<HeldInfo>();
         string spelling;
         DownloadStage stage;
@@ -206,10 +239,16 @@ public sealed partial class LocalWrites : ILocalFiles, ISelectedFolders
             var after = new List<HeldInfo>();
             using var target = new Target(pair, path, ancestry: after);
             if (!before.Select(i => i.Identity).SequenceEqual(after.Select(i => i.Identity)) || spelling != LocalNative.FinalPath(target.Parent)) throw new ChangedUnderneathException(path);
-            if (expected is { IsFolder: false }) { Check(target.Full, expected); await replacing(); }
-            else if (expected != null && !await replacing()) throw new ItemFailedException(target.Full, TextKey.FailKindDiffers, null);
+            if (expected != null)
+            {
+                Check(target, expected);
+                var removed = await replacing();
+                if (expected.IsFolder && !removed) throw new ItemFailedException(target.Full, TextKey.FailKindDiffers, null);
+            }
             ct.ThrowIfCancellationRequested();
-            if (expected is { IsFolder:false }) await Recycle(target, expected, ct, newHash); else Check(target.Full, null);
+            if (expected is { IsFolder:false }) { await Recycle(target, expected, ct, newHash); appLog.Result(nameof(Recycle), nameof(Outcome.Done), path, pair.Id); }
+            else if (expected == null) Check(target, null);
+            else if (LocalStat.Read(target.Full) != null) throw new ChangedUnderneathException(path);
             stage.Publish(target.Parent, Path.GetFileName(target.Full));
             return LocalNative.Facts(stage.Handle);
         }

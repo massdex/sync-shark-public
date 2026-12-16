@@ -11,23 +11,25 @@ public sealed partial class HostApi
     internal sealed class DrivePeer(HostApi api,HostDrives.Child child,Stream pipe) {
         private bool admitted;
         internal async Task<ApiResult> Call(byte[] frame,CancellationToken ct,Func<object?,Task> send) {
-            using var doc=JsonDocument.Parse(frame.AsMemory(1));var call=ApiWire.Input<ApiCall>(doc.RootElement);
-            if(call.Version!=ApiWire.Version || call.Instance!=api.instance || !api.host.Drives.Live(child)) throw new UnauthorizedAccessException();
-            T Input<T>() where T:class =>ApiWire.Input<T>(call.Params);
-            if(call.Method==null || api.dispatch.Key(call.Method) is not {} key) throw new UnauthorizedAccessException();
-            if(!admitted) {
-                if(key!=HostDispatch.HostGet) throw new UnauthorizedAccessException(); _=Input<Empty>();
-                var assignment=api.host.Drives.Admit(child,pipe,api.instance) ?? throw new UnauthorizedAccessException(); admitted=true; return new(ApiResult.Ok,assignment);
-            }
-            if(key==nameof(DriveList)) { _=Input<Empty>(); return api.host.Drives.ChildList(child,pipe); }
-            if(pipe==child.Lifetime) throw new UnauthorizedAccessException();
-            if(key==nameof(DriveSet)) return await api.host.Drives.ChildTitle(child,Input<DriveSet>(),ct);
-            var (path,file)=Scope(key,call.Params,child.Account);
-            if(path==null)return await api.Call(frame,ct,send);
-            if(!InsideRun(child.Directory,path,file))throw new UnauthorizedAccessException();
-            using var held=new SelectedFiles.DirectoryChain(file?Path.GetDirectoryName(path)!:path);
-            using var bytes=file?SelectedFiles.OpenFile(path):null;
-            return await api.Call(frame,ct,send);
+            try {
+                using var doc=JsonDocument.Parse(frame.AsMemory(1));var call=ApiWire.Input<ApiCall>(doc.RootElement);
+                if(call.Version!=ApiWire.Version || call.Instance!=api.instance || !api.host.Drives.Live(child)) throw new UnauthorizedAccessException();
+                T Input<T>() where T:class =>ApiWire.Input<T>(call.Params);
+                if(call.Method==null || api.dispatch.Key(call.Method) is not {} key) throw new UnauthorizedAccessException();
+                if(!admitted) {
+                    if(key!=HostDispatch.HostGet) throw new UnauthorizedAccessException(); _=Input<Empty>();
+                    var assignment=api.host.Drives.Admit(child,pipe,api.instance) ?? throw new UnauthorizedAccessException(); admitted=true; Cli.Shared.LogFiles.Result(nameof(DriveAdmission),ApiResult.Ok); return new(ApiResult.Ok,assignment);
+                }
+                if(key==nameof(DriveList)) { _=Input<Empty>(); return api.host.Drives.ChildList(child,pipe); }
+                if(pipe==child.Lifetime) throw new UnauthorizedAccessException();
+                if(key==nameof(DriveSet)) { var reply = await api.host.Drives.ChildTitle(child,Input<DriveSet>(),ct); Cli.Shared.LogFiles.Result(nameof(HostDrives.ChildTitle),reply.Status); return reply; }
+                var (path,file)=Scope(key,call.Params,child.Account);
+                if(path==null)return await api.Call(frame,ct,send);
+                if(!InsideRun(child.Directory,path,file))throw new UnauthorizedAccessException();
+                using var held=new SelectedFiles.DirectoryChain(file?Path.GetDirectoryName(path)!:path);
+                using var bytes=file?SelectedFiles.OpenFile(path):null;
+                return await api.Call(frame,ct,send);
+            } catch (Exception error) when (error is UnauthorizedAccessException or JsonException or ArgumentException or IOException) { Cli.Shared.LogFiles.Result(nameof(DrivePeer),error.GetType().Name); throw; }
         }
         internal static bool InsideRun(string run,string path,bool file) {
             if(!Path.IsPathFullyQualified(path) || Path.GetFullPath(path)!=path || PathNames.RelativeUnderLocalRoot(run,path) is not {} relative) return false;

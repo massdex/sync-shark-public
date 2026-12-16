@@ -29,7 +29,7 @@ internal static class PairLoopChecks
         public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct, bool retry = true) { Calls.Count(nameof(ChildrenAsync)); return account.ChildrenAsync(path, ct, retry); }
         public Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true) { Calls.Count(nameof(ContinueAsync)); if (!retry) Calls.Count("OneShotContinue"); return delayedRead?.Invoke(cursor, ct) ?? account.ContinueAsync(cursor, ct, retry); }
         public Task<bool> WaitForChangeAsync(string cursor, CancellationToken ct) => account.WaitForChangeAsync(cursor, ct);
-        public Task<DeletionRecord?> LastDeletionAsync(string path, CancellationToken ct) => account.LastDeletionAsync(path, ct);
+        public Task<DeletionRecord?> LastDeletionAsync(string path, CancellationToken ct) { Calls.Count(nameof(LastDeletionAsync)); return account.LastDeletionAsync(path, ct); }
         internal Action? BeforeDownload { get; init; }
         public Task<Stream> DownloadAsync(string path, string rev, CancellationToken ct) { Calls.Count(nameof(DownloadAsync)); BeforeDownload?.Invoke(); return account.DownloadAsync(path, rev, ct); }
         public IContentHash NewHash() => account.NewHash();
@@ -662,7 +662,7 @@ internal static class PairLoopChecks
                 var inherited = cloud.User.Create(Remote("folder/child"), [3]);
                 await Until(() => ColdAt("folder/child", inherited));
                 Check.Require(Volatile.Read(ref ancestorReads) == readsBeforeArrival + 1, "Missing file under pushed folder did not cost one ancestor lookup");
-                await loop.UpdateRulesAsync(pair.Rules with { NewFilesOnlineOnly = true }, stop.Token);
+                await loop.UpdateRulesAsync(r => r with { NewFilesOnlineOnly = true }, stop.Token);
                 var arrival = cloud.User.Create(Remote("arrival"), [3]);
                 await Until(() => ColdAt("arrival", arrival));
                 Check.Require(Volatile.Read(ref ancestorReads) == readsBeforeArrival + 1, "New-files switch caused an unnecessary ancestor lookup");
@@ -717,6 +717,7 @@ internal static class PairLoopChecks
     {
         private readonly List<(ulong At, string Path, string Full)> kept = [];
         private ulong at; internal int Walks;
+        internal Func<Func<PathScope>, CancellationToken, Task>? Attaching { get; init; }
         internal Action<string,int?>? LoseObservation { get; private set; }
         internal Action? Changed { get; private set; } internal int WholeWalks;
         public bool WalksEveryStart { get; init; } = true;
@@ -730,17 +731,18 @@ internal static class PairLoopChecks
             lock (kept) { seen = kept.Where(k => k.At > start.NextUsn).Select(k => new LocalSeen(k.Path, LocalStat.Read(k.Full))).ToList(); recorded = at; }
             await store.ApplyLocalAsync(pair.Id, seen, new(start.JournalId, recorded), ct);
             LoseObservation = repair; Changed = changed;
+            if (Attaching != null) await Attaching(scope, ct);
             if (seen.Count != 0) changed();
             return () => false;
         }
         public void Detach(string pairId) { }
         public Task RunAsync(CancellationToken ct) => Task.CompletedTask;
-        public async IAsyncEnumerable<WalkBatch> WalkAsync(PairDef pair, PathScope scope, string? rangeKey, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null)
+        public async IAsyncEnumerable<WalkBatch> WalkAsync(PairDef pair, PathScope scope, LocalSeen? rangeRoot, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null)
         {
             if (Interlocked.Increment(ref Walks) == 1) { beforeFault?.Invoke(); throw new IOException("first walk fails"); }
-            if (rangeKey == null) Interlocked.Increment(ref WholeWalks);
-            await foreach (var batch in walker.WalkAsync(pair, scope, rangeKey, ct, owned, reconcile)) yield return batch;
-            afterWalk(rangeKey);
+            if (rangeRoot == null) Interlocked.Increment(ref WholeWalks);
+            await foreach (var batch in walker.WalkAsync(pair, scope, rangeRoot, ct, owned, reconcile)) yield return batch;
+            afterWalk(rangeRoot == null ? null : PathNames.Key(rangeRoot.Path));
         }
         public LocalSeen? ReadRangeRoot(PairDef pair, string rangeKey, bool owned, PathScope scope, Action<string,long,bool>? reconcile) => walker.ReadRangeRoot(pair, rangeKey, owned, scope, reconcile);
         public ValueTask DisposeAsync() => walker.DisposeAsync();
@@ -816,9 +818,10 @@ internal static class PairLoopChecks
             await Settle(walks);
             Check.Require(volume.Walks == walks && db.Pairs.VisibleNotice(pair.Id, "local") == null && Uploaded("local"), "The unread item's next change did not sync it and clear its notice");
             var sibling = Path.Combine(root, "sibling"); File.WriteAllBytes(sibling, [6]); volume.Saw("sibling", sibling); // Seen, not yet recorded.
-            var rules = db.Pairs.Find(pair.Id)!.Rules with { FirstSyncs = [new("dir", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything)] };
+            PairRules? rules = null;
             walks = volume.Walks + 1; syncAgain = true;
-            await db.Pairs.SetRulesAsync(pair.Id, rules, default); loop.RulesSaved(rules); // Save > Sync again on a watched folder.
+            await db.Pairs.SetRulesAsync(pair.Id, r => rules = r with { FirstSyncs = [new("dir", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything)] }, default);
+            loop.RulesSaved(rules!); // Save > Sync again on a watched folder.
             await Settle(walks);
             Check.Require(Uploaded("late"), "A save made after a Sync again walk passed its folder was missed");
             Check.Require(Uploaded("sibling"), "Sync again dropped a change outside its folder that observation had seen but not yet recorded");

@@ -1,4 +1,5 @@
 using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
 using static SyncShark.Cli.Shared.CliSyntax;
 
 namespace SyncShark.Cli;
@@ -12,6 +13,7 @@ public static class Cli
         var invocation = CliSyntax.Parse(args, out var problem);
         if (invocation is null || !OptionKeys.AcceptsChoice(invocation))
         {
+            if (invocation != null && !invocation.IsPreview && !IsRead(invocation.CommandKey)) LogFiles.Result(invocation.CommandKey,ApiResult.Invalid);
             error.WriteLine(problem ?? CliSyntax.Help());
             return UsageExitCode;
         }
@@ -24,7 +26,11 @@ public static class Cli
 
         Task<(int? ExitCode, bool ReceivedExit)> Send(CancellationToken token) =>
             new HostClient().SendAsync(invocation, output, error, token);
-        return await ResolveSend(invocation, await Send(ct), output, Send, HostClient.StartAsync, ct);
+        try { return await ResolveSend(invocation, await Send(ct), output, Send, HostClient.StartAsync, ct); }
+        catch (Exception e) {
+            if (!invocation.IsPreview && !IsRead(invocation.CommandKey)) LogFiles.Result(invocation.CommandKey,ApiResult.Unknown,detail:e.GetType().Name);
+            throw;
+        }
     }
 
     /// <summary>Decides a send outcome. A non-null exit is terminal (even a failure, or a lost reply) and is
@@ -35,13 +41,18 @@ public static class Cli
         Func<CancellationToken, Task<(int? ExitCode, bool ReceivedExit)>> sendAgain,
         Func<CancellationToken, Task<int>> startHost, CancellationToken ct)
     {
-        if (result.ExitCode is { } code) return code;
-        if (invocation.CommandKey == CommandKeys.HostStop) return SuccessExitCode;
+        int Terminal((int? ExitCode,bool ReceivedExit) answer) {
+            if (!answer.ReceivedExit && !invocation.IsPreview && !IsRead(invocation.CommandKey))
+                LogFiles.Result(invocation.CommandKey,answer.ExitCode == null ? ApiResult.NotRunning : ApiResult.Unknown);
+            return answer.ExitCode ?? TransientExitCode;
+        }
+        if (result.ExitCode != null) return Terminal(result);
+        if (invocation.CommandKey == CommandKeys.HostStop) { LogFiles.Result(invocation.CommandKey,ApiResult.NotRunning); return SuccessExitCode; }
         if (IsRead(invocation.CommandKey) || invocation.IsPreview) return RenderHostAbsent(output);
         var started = await startHost(ct).ConfigureAwait(false);
-        if (started != SuccessExitCode) { RenderHostAbsent(output); return started; }
+        if (started != SuccessExitCode) { LogFiles.Result(invocation.CommandKey,ApiResult.NotRunning); RenderHostAbsent(output); return started; }
         var second = await sendAgain(ct).ConfigureAwait(false);
-        return second.ExitCode ?? TransientExitCode;
+        return Terminal(second);
     }
 
     /// <summary>Renders a definitely absent host for a non-log read and reports a non-zero exit.</summary>

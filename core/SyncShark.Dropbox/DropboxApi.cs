@@ -81,8 +81,9 @@ public sealed class DropboxApi
             }
             catch (Exception e) when (retryFeed && feed && !ct.IsCancellationRequested && e is not (ListingCursorResetException or RemoteReadStoppedException or FileNotFoundException))
             {
-                log.Line(LogLine.Of("Wait", route, "", string.Concat(e.GetType().Name, ": ", e.Message), nameof(Outcome.Transient)));
-                await Limiter.WaitForRetryAsync(failures, e.Data[nameof(DropboxProtocol.RetryAfter)] as TimeSpan?, ct, e is HttpRequestException {StatusCode:HttpStatusCode.TooManyRequests},itemPath).ConfigureAwait(false);
+                bool limited = e is HttpRequestException {StatusCode:HttpStatusCode.TooManyRequests};
+                if (!limited) log.Line(LogLine.Of("Wait", route, "", string.Concat(e.GetType().Name, ": ", e.Message), nameof(Outcome.Transient)));
+                await Limiter.WaitForRetryAsync(failures, e.Data[nameof(DropboxProtocol.RetryAfter)] as TimeSpan?, ct, limited,itemPath).ConfigureAwait(false);
             }
             catch (Exception e) when (!ct.IsCancellationRequested && e.GetBaseException() is TimeoutException)
             { e.Data[typeof(WriteResult)] = DropboxErrors.Classify(HttpStatusCode.RequestTimeout, default, false); throw; }

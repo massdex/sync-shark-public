@@ -132,7 +132,7 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
         await using (var f = await Open(pc, cloud, pair with { Rules = old })) {
             var saved = Expected(); var replaced = false;
             try {
-                await f.db.Pairs.SetRulesAsync(pair.Id, f.pair.Rules with { Ignores = [], NewFilesOnlineOnly = false }, default, () => saved, result => {
+                await f.db.Pairs.SetRulesAsync(pair.Id, r => r with { Ignores = [], NewFilesOnlineOnly = false }, default, _ => saved, result => {
                     var rules = SettingsFile.Read(SettingsFile.PathFor(pc.At("fixture.db")))!.Pairs[pair.Id];
                     replaced = ReferenceEquals(result, saved) && rules.Ignores.Count == 0 && !rules.NewFilesOnlineOnly && f.Owed == saved;
                     throw new OperationCanceledException();
@@ -170,7 +170,7 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
                     "The old file did not coexist with the committed request before replacement");
                 Automatic();
             };
-            await f.loop.UpdateRulesAsync(f.pair.Rules with { Ignores = rules }, default);
+            await f.loop.UpdateRulesAsync(r => r with { Ignores = rules }, default);
             Check.Require(signaled && f.Owed == expected, "Wrong first cause at the rule writer sample");
             if (!restart) { await f.Complete(expected); return; }
         }
@@ -183,7 +183,7 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
         await using var f = await Open(pc, cloud, pair with { Rules = pair.Rules with { Ignores = rules } });
         rules.Read = () => {
             rules.Read = null;
-            f.loop.UpdateRulesAsync(f.pair.Rules with { Ignores = [] }, default).GetAwaiter().GetResult();
+            f.loop.UpdateRulesAsync(r => r with { Ignores = [] }, default).GetAwaiter().GetResult();
         };
         await f.Complete(Expected());
         Check.Require((await cloud.ReadOneAsync(pair.RemoteRoot + "/" + FileName, default)).Facts != null, "Opening Find overwrote the published scope");
@@ -193,7 +193,7 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
         using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
         await using (var f = await Open(pc, cloud, pair)) {
             f.loop.RequestRepair(); await f.loop.SaveRepairAsync(default);
-            Task Edit() => f.loop.UpdateRulesAsync(f.pair.Rules with { Ignores = [Hidden] }, default);
+            Task Edit() => f.loop.UpdateRulesAsync(r => r with { Ignores = [Hidden] }, default);
             if (editFirst) {
                 f.onCompleted = () => Edit().GetAwaiter().GetResult();
                 f.onAttached = f.stop.Cancel; // A cleared, but B has not yet saved itself at take.
@@ -232,7 +232,7 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
         await using var f = await Open(pc, cloud, pair);
         const string reject = "CREATE TRIGGER reject BEFORE UPDATE OF state_json ON pair BEGIN SELECT RAISE(ABORT,'blocked'); END";
         SettingsFileChecks.Raw(f.db, reject);
-        try { await f.loop.UpdateRulesAsync(f.pair.Rules with { Ignores = [Hidden] }, default); throw new InvalidDataException("Rule edit succeeded"); }
+        try { await f.loop.UpdateRulesAsync(r => r with { Ignores = [Hidden] }, default); throw new InvalidDataException("Rule edit succeeded"); }
         catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode == 19) { }
         Check.Require(f.Owed == null && f.db.Pairs.Find(pair.Id)!.Rules.Ignores.Count == 0 && await f.loop.SaveRepairAsync(default) == null,
             "A failed transaction published rules or queued work");

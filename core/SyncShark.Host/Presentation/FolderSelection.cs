@@ -11,7 +11,7 @@ public sealed class FolderSelection
     private readonly Dictionary<string,HashSet<string>> mixed=new();
     private Dictionary<string,bool> Choices(string side) => side == OptionKeys.LocalValue ? local : remote;
     public static string Child(string side,string root,string path) => side == OptionKeys.LocalValue ? Path.Combine(root,path.Replace('/',Path.DirectorySeparatorChar)) : path.Length == 0 ? root : PathNames.RootedDropboxPath(root,path);
-    public static string? Relative(string side,string root,string address) => root.Length == 0 ? null : PathNames.Same(root,address) ? "" : side == OptionKeys.LocalValue ? PathNames.RelativeUnderLocalRoot(root,address) : PathNames.RelativeUnderDropboxRoot(PathNames.TrimDropboxRoot(root),address);
+    public static string? Relative(string side,string root,string address) => root.Length == 0 ? null : (side == OptionKeys.LocalValue ? PathNames.SameSpelling(root,address) : PathNames.Same(root,address)) ? "" : side == OptionKeys.LocalValue ? PathNames.RelativeUnderLocalRoot(root,address) : PathNames.RelativeUnderDropboxRoot(PathNames.TrimDropboxRoot(root),address);
     private static string? Parent(string side,string address) => side == OptionKeys.LocalValue ? Path.GetDirectoryName(address) : address == "/" ? null : PathNames.Parent(address) is {Length:>0} parent ? parent : "/";
     public void Replace(string side,string root) { mixed.Remove(side); Choices(side).Clear(); if (root.Length != 0) SetFolder(side,root,true); }
     public void PickRoot(string side,string address) {

@@ -29,9 +29,7 @@
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.DisposeAsync():ValueTask", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.Head():JournalPosition", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.ReachedAsync(string, JournalPosition):Task", ""], "value": 1}
-{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.ReadRangeRoot(PairDef, string, bool, PathScope, Action<string, long, bool>?):LocalSeen?", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.RunAsync(CancellationToken):Task", ""], "value": 1}
-{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.WalkAsync(PairDef, PathScope, string?, CancellationToken, bool, Action<string, long, bool>?):IAsyncEnumerable<WalkBatch>", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:ChangeObserver.WalksEveryStart:bool", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Bin:PrivateBin", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.CheckName(string):void", ""], "value": 1}
@@ -233,14 +231,6 @@
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:RepairPair.Id", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:RepairPair.RepairPair(string, bool)", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:RepairPair.ShowFiles", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.End", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.EndTime", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.Log", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.RepairSpan(string, long, long?, DateTimeOffset?, bool?, DateTimeOffset?)", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.Start", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.StartTime", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.Successful", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:RunInfo", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:RunInfo.CreationUtc", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:RunInfo.Current", ""], "value": 1}
@@ -272,14 +262,7 @@
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared:CommandText.Ignores(PairDef):string", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared:CommandText.Pair(PairDef):string", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared:CommandText.Removed(string, string):string", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared:ILogFiles", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared:ILogFiles.Open(string, int):TextWriter", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared:ILogFiles.ReadAsync(string, long, long, int, CancellationToken):IAsyncEnumerable<(string? Text, bool WellFormed)>", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared:ILogFiles.Resolve(string, string, string):string?", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared:LogFiles.ReadAsync(string, long, long, int, CancellationToken):IAsyncEnumerable<(string? Text, bool WellFormed)>", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared:LogRead.ReadAsync(CliInvocation, ILogFiles, TextWriter, CancellationToken):Task<int>", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared:RunEvent.Parse(string):RunEvent", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared:RunEvent.Size:long?", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared:RunHistory.Category(RunEvent):int", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared:RunHistory.Count(RunEvent):RunHistory", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared:RunHistory.InWindow(DateTimeOffset?, DateTimeOffset?, DateTimeOffset?, bool):bool", ""], "value": 1}
@@ -295,10 +278,7 @@
 {"key": ["SyncShark.Core", "CS1573", "SyncShark.Core.Contracts:EngineSettings.EngineSettings(string, int, FirstRunPolicy, int, string, int, int):InitialLimiterLevel", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1573", "SyncShark.Core.Contracts:EngineSettings.EngineSettings(string, int, FirstRunPolicy, int, string, int, int):LogBufferCharacters", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1573", "SyncShark.Core.Contracts:EngineSettings.EngineSettings(string, int, FirstRunPolicy, int, string, int, int):LogRetentionDays", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Act:Actor", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Act:Actor.Actor(PairDef, Func<PathScope>, IObservedStore, IBaseStore, ILocalFiles, IRemoteReader, IRemoteWriter, EngineSettings, ILog, TimeProvider, Action)", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Act:Actor.PrepareAsync(IReadOnlyList<Step>, CancellationToken):Task<IReadOnlyList<Prepared>>", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Act:RecycleBin.TrimAsync(IEnumerable<string>, TimeProvider, CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:BrandMark.FinPath:string", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:BrandMark.WavePath:string", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:FileThumbnail.CanRead(string):bool", ""], "value": 1}
@@ -332,9 +312,6 @@
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:LocalSeen.LocalSeen(string, LocalFacts?, bool)", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:LocalSeen.NeedsMark", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:LocalSeen.Path", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:LogLine", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:LogLine.EscapeField(string):string", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:LogLine.Of(string, string, string, string, string):string", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:MoveOperation.IsMove(Op):bool", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:MoveOperation.IsMove(string):bool", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Contracts:Op", ""], "value": 1}
@@ -419,7 +396,6 @@
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.LocalFeed:VolumeFeed.ReadRangeRoot(PairDef, string, bool, PathScope, Action<string, long, bool>?):LocalSeen?", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.LocalFeed:VolumeFeed.RunAsync(CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.LocalFeed:VolumeFeed.Stalled:bool", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.LocalFeed:VolumeFeed.WalkAsync(PairDef, PathScope, string?, CancellationToken, bool, Action<string, long, bool>?):IAsyncEnumerable<WalkBatch>", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Loop:PairLoop.Activity:PairActivityInfo?", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Loop:PairLoop.FetchAsync((long Connection, long Transfer, long RequestKey), string, (string Rev, string Hash, long Size)?, long, long, CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Loop:PairLoop.ForgetLocalCursorAsync(CancellationToken):Task", ""], "value": 1}
@@ -859,7 +835,6 @@
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Settings:SettingsViewModel.UpdateNow:AsyncRelayCommand", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Settings:SettingsViewModel.UpdateText:string?", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.SyncAll:SyncAllCoordinator", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.SyncAll:SyncAllCoordinator.Repair(IStructuredHost, string, string, bool):Task<string>", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Tray:TrayViewModel.Activity:ICollectionView", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Tray:TrayViewModel.BellVisible:bool", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Tray:TrayViewModel.Choices:ActivityChoices", ""], "value": 1}
@@ -948,14 +923,6 @@
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:RepairPair.Id", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:RepairPair.RepairPair(string, bool)", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:RepairPair.ShowFiles", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.End", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.EndTime", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.Log", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.RepairSpan(string, long, long?, DateTimeOffset?, bool?, DateTimeOffset?)", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.Start", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.StartTime", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.Successful", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:RunInfo", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:RunInfo.CreationUtc", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:RunInfo.Current", ""], "value": 1}
@@ -982,8 +949,6 @@
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:Watch.Pair", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:Watch.Position", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:Watch.Watch(long, string?, string?, long?)", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared:RunEvent.Parse(string):RunEvent", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared:RunEvent.Size:long?", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared:RunHistory.Category(RunEvent):int", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared:RunHistory.Count(RunEvent):RunHistory", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared:RunHistory.InWindow(DateTimeOffset?, DateTimeOffset?, DateTimeOffset?, bool):bool", ""], "value": 1}
@@ -1175,7 +1140,6 @@
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs:PairsViewModelTests.Returning_to~_the_saved_a~ccount_and_f~older_is_no_~move_and_a_l~ater_edit_sa~ves_as_an_ed~it():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs:PairsViewModelTests.Save_during_~a_focus_loss~_rename_uses~_its_reply_a~nd_sends_the~_name_once(string):Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs:PairsViewModelTests.Save_names_t~he_missing_f~older_then_c~reates_the_p~air_from_bot~h_choices():Task", ""], "value": 1}
-{"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs:PairsViewModelTests.Save_sends_o~nly_the_rule~_delta_and_d~iscard_sends~_nothing():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs:PairsViewModelTests.The_Dropbox_~tree_is_list~ed_again_whe~n_the_same_p~air_moves_el~sewhere():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs:SharedEditorTests.Account_name~_falls_back_~to_the_id_fo~r_a_missing_~or_email_nam~e():void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs:SharedEditorTests.Broken_uses_~staged_and_i~nherited_sta~te_only_with~_positive_li~sting_eviden~ce():void", ""], "value": 1}
@@ -1529,14 +1493,6 @@
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:RepairPair.Id", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:RepairPair.RepairPair(string, bool)", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:RepairPair.ShowFiles", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.End", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.EndTime", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.Log", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.RepairSpan(string, long, long?, DateTimeOffset?, bool?, DateTimeOffset?)", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.Start", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.StartTime", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:RepairSpan.Successful", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:RunInfo", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:RunInfo.CreationUtc", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:RunInfo.Current", ""], "value": 1}
@@ -1568,14 +1524,7 @@
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:CommandText.Ignores(PairDef):string", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:CommandText.Pair(PairDef):string", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:CommandText.Removed(string, string):string", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:ILogFiles", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:ILogFiles.Open(string, int):TextWriter", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:ILogFiles.ReadAsync(string, long, long, int, CancellationToken):IAsyncEnumerable<(string? Text, bool WellFormed)>", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:ILogFiles.Resolve(string, string, string):string?", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:LogFiles.ReadAsync(string, long, long, int, CancellationToken):IAsyncEnumerable<(string? Text, bool WellFormed)>", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:LogRead.ReadAsync(CliInvocation, ILogFiles, TextWriter, CancellationToken):Task<int>", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:RunEvent.Parse(string):RunEvent", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:RunEvent.Size:long?", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:RunHistory.Category(RunEvent):int", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:RunHistory.Count(RunEvent):RunHistory", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared:RunHistory.InWindow(DateTimeOffset?, DateTimeOffset?, DateTimeOffset?, bool):bool", ""], "value": 1}

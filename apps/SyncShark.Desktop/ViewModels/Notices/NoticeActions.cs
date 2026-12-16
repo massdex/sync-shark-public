@@ -1,3 +1,4 @@
+using SyncShark.Cli.Shared;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
 using Massdex.SyncShark.Desktop.Presentation;
@@ -38,6 +39,7 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
     // Bind before the preview or dialog. Only the host's terminal advances a page or contributes to the result.
     private async Task ApplySet(string id,string method,string label,ClientKey done,Func<Task<object[]>> prepare)
     {
+        var operation = done.ToString(); LogFiles.Start(operation,id); string? firstWord = null; string? stopped = LogFiles.Stopped;
         var send = host.BindNoticeAction();
         var totals = new Dictionary<string,long>();
         bool sent = false;
@@ -49,31 +51,33 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
             foreach (var first in inputs) {
                 object input = first;
                 for (;;) {
+                    ApiResult? reply = null;
                     var (result,stop) = await NoticePreview.Batch(method,input,
-                        () => Task.Run(() => send(method,input,CancellationToken.None)),HostOutcomeText.Display);
+                        async () => reply = await Task.Run(() => send(method,input,CancellationToken.None)),HostOutcomeText.Display);
                     sent = true;
-                    if (result == null) { Show(stop); return; }
+                    if (result == null) { stopped = reply == null || reply.IsOk() ? LogFiles.Unconfirmed : reply.Status; ShowResult(id, totals, done, stop); return; }
+                    firstWord ??= result.FirstNotDone;
                     foreach (var (word,count) in result.Counts) totals[word] = totals.GetValueOrDefault(word) + count;
-                    Show(null);
+                    ShowResult(id, totals, done, null);
                     if (result.Next == null) break;
                     input = ((ItemList)input) with { After = result.Next };
                 }
             }
+            stopped = null;
         } catch (InvalidDataException) { // Oversized requests are rejected before dispatch.
-            view.ErrorMessage = ClientText.Get(ClientKey.NoticeSelectFewer);
+            stopped = ApiResult.Faults.Invalid; view.ErrorMessage = ClientText.Get(ClientKey.NoticeSelectFewer);
         } finally {
+            var changed = totals.GetValueOrDefault(NoticeActionResult.Done);
+            LogFiles.Summary(operation, changed, totals.Values.Sum()-changed, firstWord ?? stopped);
             Applying = false; view.RaiseActions();
             if (!sent) view.Done = null;
             else { view.StopPreview(); view.ApplyPairs(view.IsShown?.Invoke() != false); }
         }
-
-        void Show(string? stop) {
-            if (view.Done != null) view.Done = (id,Result(totals,done,stop));
-        }
     }
 
-    private static string Result(Dictionary<string,long> totals,ClientKey done,string? stop)
+    private void ShowResult(string id, Dictionary<string,long> totals, ClientKey done, string? stop)
     {
+        if (view.Done == null) return;
         var lines = new List<string>();
         if (stop == null || totals.Count != 0) lines.Add(ClientText.Format(done,totals.GetValueOrDefault(NoticeActionResult.Done)));
         foreach (var (word,count) in totals) {
@@ -87,7 +91,7 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
             lines.Add(ClientText.Format(uncertain || word == NoticeActionResult.Changed ? ClientKey.NoticePreviewLine : ClientKey.NoticeFailureCount,count,reason ?? word));
         }
         if (stop != null) lines.Add(stop);
-        return lines.Aggregate((left,right) => ClientText.Format(ClientKey.HomeDetailPair,left,right));
+        view.Done = (id, lines.Aggregate((left,right) => ClientText.Format(ClientKey.HomeDetailPair,left,right)));
     }
 
     // An accepted Confirm can still report refused rows.

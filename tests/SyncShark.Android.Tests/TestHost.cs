@@ -36,6 +36,16 @@ internal sealed class TestHost(Context context, string? key = null) : IAsyncDisp
         var credentials = new CredentialStore(_ => null, (_, _) => throw new NotSupportedException(), _ => throw new NotSupportedException());
         api = new(host, new Commands(Disk.State, new DropboxApi(http, TimeProvider.System, settings, this), credentials, this));
     }
+    internal async Task<PairDef> OpenExcluded(string id, string folder)
+    {
+        await Open();
+        await Add(id);
+        await Start();
+        await Settle();
+        await Call("pair.setPaused", new SetPaused(true, id));
+        await Save(id, folder, FolderStateChange.NotSynced);
+        return Definition(id);
+    }
     internal Task Start() => host!.StartAsync(default);
     internal async Task Stop()
     {

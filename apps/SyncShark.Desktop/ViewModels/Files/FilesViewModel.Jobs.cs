@@ -36,16 +36,22 @@ public sealed partial class FilesViewModel
         }
         private void Changed(){OnPropertyChanged(nameof(Title));OnPropertyChanged(nameof(Problems));Cancel.RaiseCanExecuteChanged();Retry.RaiseCanExecuteChanged();Dismiss.RaiseCanExecuteChanged();}
         internal async Task Run(IFileSelection? request=null){using var stop=new CancellationTokenSource();active=stop;Changed();
+            var before = (done,failed,unknown,cancelled);
+            global::SyncShark.Cli.Shared.LogFiles.Start(method);
             try {
                 if(request!=null)await Send(request,stop.Token);
                 else {var node=problems.First;var count=problems.Count;
                     while(node!=null && count-->0 && !stop.IsCancellationRequested){var item=node;node=node.Next;
                         if(item.Value.Retry is not {} pending)continue;
-                        problems.Remove(item);failed--;await Send(pending,stop.Token);
+                        problems.Remove(item);failed--;before.failed--;await Send(pending,stop.Token);
                     }
                 }
                 page.Reload();
-            }finally{active=null;Changed();}
+            } finally {
+                global::SyncShark.Cli.Shared.LogFiles.Summary(method,done-before.done,failed-before.failed,
+                    stop.IsCancellationRequested ? global::SyncShark.Cli.Shared.LogFiles.Stopped : null,unknown-before.unknown,cancelled-before.cancelled);
+                active=null;Changed();
+            }
         }
         private async Task Send(IFileSelection request,CancellationToken ct){
             var remaining=Enumerable.Range(0,request.Count).GroupBy(request.PathAt,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>new Queue<int>(g),StringComparer.Ordinal);

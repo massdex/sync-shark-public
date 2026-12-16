@@ -11,6 +11,8 @@ namespace SyncShark.Host;
 /// <summary>Owns attached pair lifetimes, shared feeds and transitions.</summary>
 public sealed partial class Host
 {
+    /// <summary>Opens the process log shared by the application, its services and provider callbacks.</summary>
+    public static ILog OpenAppLog(string dataFolder, int bufferCharacters) => LogFiles.OpenApp(dataFolder, bufferCharacters);
     private readonly ILocalFiles local;
     private readonly Func<string, IObservedStore, ILocalObserver> observe;
     internal readonly HostProviders Providers;
@@ -29,14 +31,14 @@ public sealed partial class Host
     public Host(Func<string, (IRemoteReader, IRemoteWriter, IAccountFiles?)> providerFor)
         : this(providerFor, SettingsParser.Load()) { }
     private Host(Func<string, (IRemoteReader, IRemoteWriter, IAccountFiles?)> providerFor, EngineSettings settings)
-        : this(providerFor, new LocalWrites(), (root, store) => new VolumeFeed(root, store, new DiagnosticLog(),settings),settings) { }
+        : this(providerFor, new LocalWrites(LogFiles.App), (root, store) => new VolumeFeed(root, store, new DiagnosticLog(),settings),settings) { }
 #endif
     private sealed record Member(RunLog Log, CancellationTokenSource Stop, PairLoop Loop, Task Running);
-    internal sealed class DiagnosticLog : ILog
+    internal sealed class DiagnosticLog(Host? host = null, string? id = null) : ILog
     {
         // Providers are shared by account; the run log belongs to the calling pair.
         internal static readonly AsyncLocal<ILog?> PairLog = new();
-        public void Line(string text) { if (PairLog.Value is {} log) log.Line(text); else Console.Error.WriteLine(text); }
+        public void Line(string text) { if ((PairLog.Value ?? host?.CurrentLog(id!) ?? (ILog?)LogFiles.App) is {} log) log.Line(text); else Console.Error.WriteLine(text); }
     }
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Member> members = new();
     private readonly Dictionary<string, ILocalObserver> feeds = new(StringComparer.OrdinalIgnoreCase);
@@ -72,7 +74,7 @@ public sealed partial class Host
         var path = ResourceNames.DatabasePath(dataFolder);
         (Db? existing, string? refusal) = (null, null);
         try { existing = await Db.OpenExistingAsync(path, local, ct, new DiagnosticLog()); }
-        catch (Exception e) when (e is not (NotImplementedException or OperationCanceledException or OutOfMemoryException)) { refusal = e.Message; }
+        catch (Exception e) when (e is not (NotImplementedException or OperationCanceledException or OutOfMemoryException)) { refusal = e.Message; LogFiles.Result(nameof(AttachAsync), RunLog.FailureTag(e)); }
         Attach(existing, refusal, path, ResourceNames.LogDirectory(dataFolder), stopIntake, Path.Combine(dataFolder, HostNames.DesktopFolder, HostNames.DesktopFixNamesFile));
     }
 
@@ -87,16 +89,17 @@ public sealed partial class Host
     }
     private async Task StartLocked(CancellationToken ct)
     {
-        if (started || stopped || Refusal != null) return;
+        if (started || stopped) return;
+        if (Refusal != null) { LogFiles.Result(nameof(StartAsync),ApiResult.Refused); return; }
         await Names.ImportDesktopFixNames(ct);
         var pairs = await List(ct);
         files.Prune(Logs, TimeSpan.FromDays(Settings.LogRetentionDays), Settings.Clock.GetUtcNow(),
-            e => new DiagnosticLog().Line(RunLog.FailureTag(e)));
+            e => new DiagnosticLog().Line(RunLog.FailureTag(e)), LogFiles.App);
         SetTopology(pairs);
         foreach (var pair in pairs) { await Launch(pair, ct); ScheduleResume(pair); }
         settingsTick = new(Settings.Backoff.RetryDelay(0), Settings.Clock);
         settingsWrites = RetrySettings(settingsTick);
-        started = true; Changed();
+        started = true; Changed(); LogFiles.Result(nameof(StartAsync), HostInfo.Ready);
         await local.TrimBinAsync(pairs.Select(p => p.LocalRoot), Settings.Clock, ct);
     }
     private async Task RetrySettings(PeriodicTimer tick)
@@ -119,16 +122,16 @@ public sealed partial class Host
 
     internal Func<string,Dictionary<string,string>,bool> EligibleRoot { private get; init; } = SyncRoot.Eligible;
 
-    private PairLoop Entry(PairDef pair, ILog log) => HostPairFactory.Entry(this, pair, log, feeds, observe, GetOrCreateBinding,
+    private PairLoop Entry(PairDef pair) => HostPairFactory.Entry(this, pair, feeds, observe, GetOrCreateBinding,
         () => EligibleRoot(pair.Id, SyncRoot.Paths(topology)), () => Publish(true,false));
     private SyncRoot GetOrCreateBinding(PairDef pair)
     {
-        if (!roots.TryGetValue(pair.Id, out var binding)) roots.Add(pair.Id, binding = new(pair, new DiagnosticLog()));
+        if (!roots.TryGetValue(pair.Id, out var binding)) roots.Add(pair.Id, binding = new(pair, new DiagnosticLog(this,pair.Id)));
         return binding;
     }
     internal SyncRoot BindingFor(PairDef pair)
     {
-        if (!roots.ContainsKey(pair.Id)) Entry(pair, new DiagnosticLog());
+        if (!roots.ContainsKey(pair.Id)) Entry(pair);
         return roots[pair.Id];
     }
     internal static async Task<(RootIds Roots, DriveType? Type)> ReadRootsAsync(ILocalFiles files, string path, string remoteRoot, IRemoteReader reader, CancellationToken ct)
@@ -184,7 +187,7 @@ public sealed partial class Host
     internal void Pin(PairDef pair, string rel, bool pinned)
     {
         rel = PathNames.NormalizeRelative(rel);
-        if (pair.Rules.ExcludedPaths().Covers(rel)) throw new InvalidDataException(Text.Get(TextKey.OnlineOnlyPathExcluded, (TextArg.Path, rel)));
+        if (pair.Rules.ExcludedPaths().Covers(PathNames.Key(rel))) throw new InvalidDataException(Text.Get(TextKey.OnlineOnlyPathExcluded, (TextArg.Path, rel)));
         if (SyncRoot.Binding(pair) != true) throw new InvalidDataException(Text.Get(TextKey.OnlineOnlyNotEligible));
 #if WINDOWS
         BindingFor(pair).Entry.Pin(rel, pinned);
@@ -254,8 +257,8 @@ public sealed partial class Host
             new DiagnosticLog().Line(RunLog.FailureTag(e)); // Shell presentation is best-effort; the saved pair is authoritative.
         }
     }
-    internal Task Rules(PairDef pair, PairRules rules, CancellationToken ct) =>
-        LiveMember(pair.Id)?.Loop is {} loop ? loop.UpdateRulesAsync(rules, ct) : Store!.Pairs.SetRulesAsync(pair.Id, rules, ct);
+    internal Task Rules(PairDef pair, Func<PairRules, PairRules> edit, CancellationToken ct) =>
+        LiveMember(pair.Id)?.Loop is {} loop ? loop.UpdateRulesAsync(edit, ct) : Store!.Pairs.SetRulesAsync(pair.Id, edit, ct);
     internal async Task<bool> Retry(string id, string rel, CancellationToken ct, string? notice = null)
     {
         var result = await Store!.Pairs.RetryAsync(id, rel, ct, notice);
@@ -281,7 +284,8 @@ public sealed partial class Host
             finally { try { foreach (var root in roots.Values) root.Disconnect();
                     await Task.WhenAll(feeds.Values.Select(f => f.DisposeAsync().AsTask())); }
                 finally { if (Store != null) await Store.DisposeAsync(); Store = null; } }
+            LogFiles.Result(nameof(StopAsync), ShutdownReason);
         } finally { Gate.Release(); }
     }
-    private Task Sweep(PairDef pair, CancellationToken ct) => StageSweep.RecycleAsync(local, pair, ct); // StageSweep stays in Host.cs (layout rule)
+    private Task Sweep(PairDef pair, CancellationToken ct) => StageSweep.RecycleAsync(local, pair, ct, LogFiles.App); // StageSweep stays in Host.cs (layout rule)
 }

@@ -37,6 +37,8 @@ internal static class StoreChecks
                 await Observations(db, pair);
                 await RemotePageWithReservedName(db, pair.Id);
                 await Repair(db, pair.Id);
+                await RangeEvidence(db, pair);
+                await PreparedIgnores(db, pair);
                 await Recording(db, pair.Id);
                 await EarlyEcho(db, pair.Id);
                 await PreviewSnapshot(db, pair.Id);
@@ -123,7 +125,7 @@ internal static class StoreChecks
             await o.PinnedAncestorAsync(p, PathNames.Key("dir/kept"), default) == true &&
             await o.PinnedAncestorAsync(p, PathNames.Key("dir2/file"), default) == null, "Nearest folder pin did not respect path boundaries");
         var exclusions = new Exclusion[] { new("file"), new("unobserved") };
-        await db.Pairs.SetRulesAsync(p, new(exclusions, []), default);
+        await db.Pairs.SetRulesAsync(p, r => r with { Exclusions = exclusions }, default);
         var listed = new List<string>();
         await foreach (var row in o.OnlineOnlyListAsync(p, default)) listed.Add(row.Path);
         Check.Require(listed.SequenceEqual(["dir", "file", "unbased"]), "List omitted a since-excluded row or returned unrelated rows");
@@ -142,7 +144,7 @@ internal static class StoreChecks
             while (steps.Read()) detail.Add(steps.GetString(steps.GetOrdinal("detail")));
             Check.Require(detail.Contains("SEARCH item USING INDEX item_online_only (pair_id=?)"), $"Restore does not seek the pair in the online-only index: {string.Join(" | ", detail)}");
         }
-        await db.Pairs.SetRulesAsync(p, new([], []), default);
+        await db.Pairs.SetRulesAsync(p, r => r with { Exclusions = [] }, default);
         await Local(db, p, "file", null);
         restore.Clear();
         await foreach (var row in db.Base.RestoreRowsAsync(p, default)) restore.Add(row);
@@ -323,6 +325,71 @@ internal static class StoreChecks
         Check.Require((await Row(db,p,stale.Path))?.LastError == null,"An identical good observation retained a legacy skip");
     }
 
+    private static async Task RangeEvidence(Db db, PairDef pair)
+    {
+        var p = pair.Id;
+        var local = new LocalFacts(false, 17, 2, 3);
+        var remote = new RemoteFacts(false, "id", "rev", "hash", 2, 3);
+        foreach (var path in new[] { "Café/file", "café/second" })
+        {
+            var decomposed = path.Normalize(System.Text.NormalizationForm.FormD);
+            if (path.EndsWith("file")) await Remote(db, p, path, remote);
+            await Local(db, p, decomposed, local);
+            await Remote(db, p, path, remote);
+            Check.Require(await Row(db, p, path) is { } row && row.Local == local && row.Remote == remote && row.Path == path, "Feed order split a composed key");
+            await Local(db, p, decomposed, null);
+            Check.Require((await Row(db, p, path))?.Local == null, "Decomposed deletion missed the row");
+        }
+        foreach (var folder in new[] { false, true })
+        {
+            var prefix = folder ? "unknown/folder" : "unknown/file";
+            var child = prefix + "/child";
+            await Local(db, p, child, local); await Remote(db, p, child, remote);
+            await using var pass = await db.Observed.OpenRepairAsync(p, false, PathNames.Key(prefix), default);
+            await pass.AddLocalAsync([new(prefix, LocalFacts.Unread(folder))], default);
+            await pass.AddRemoteAsync([new(prefix, remote with { IsFolder = folder, Size = -1 })], default);
+            await pass.MergeAsync(true, true, default);
+            Check.Require(await Row(db, p, child) is { } kept && kept.Local == local && kept.Remote == remote &&
+                await Row(db, p, prefix) is { Local.Size: -1, Remote.Size: -1 }, "An unread ancestor retired known children");
+        }
+        await Remote(db, p, "export/child", remote);
+        await using var export = await db.Observed.OpenRepairAsync(p, false, PathNames.Key("export"), default);
+        await export.AddRemoteAsync([new("export", remote with { Size = RemoteFacts.NonDownloadable })], default);
+        await export.MergeAsync(false, true, default);
+        Check.Require((await Row(db, p, "export/child"))?.Remote == null, "Export-only was treated as unread");
+    }
+
+    private static async Task PreparedIgnores(Db db, PairDef pair)
+    {
+        // Already prepared values are compared as-is. One rule need not match both case variants.
+        IgnoreRule[] rules = [new(IgnoreRule.KindName.FileName, "j\u030c"), new(IgnoreRule.KindName.FolderName, "t\u0308"),
+            new(IgnoreRule.KindName.FileNamePrefix, "w\u030a"), new(IgnoreRule.KindName.FileExtension, ".y\u030a")];
+        var p = pair.Id;
+        await db.Pairs.SetRulesAsync(p, r => r with { Ignores = rules }, default);
+        string[] ignored = ["prepared/J\u030c", "prepared/T\u0308/file", "prepared/W\u030a-copy", "prepared/file.Y\u030a"];
+        foreach (var staged in new[] { false, true })
+        {
+            var paths = ignored.Append("prepared/visible");
+            var left = paths.Select((path, i) => new LocalSeen(path, new(false, i + 1, 1, 1))).ToArray();
+            var right = paths.Select(path => new RemoteSeen(path, new(false, path, "rev", "hash", 1, 1))).ToArray();
+            if (staged)
+            {
+                await using var pass = await db.Observed.OpenRepairAsync(p, false, PathNames.Key("prepared"), default);
+                await pass.AddLocalAsync(left, default); await pass.AddRemoteAsync(right, default);
+                await pass.MergeAsync(true, true, default);
+            }
+            else
+            {
+                await db.Observed.ApplyLocalAsync(p, left, null, default);
+                await db.Observed.ApplyRemoteAsync(p, right, null, default);
+            }
+            Check.Require(ignored.All(path => db.Pairs.Find(p, PathNames.Key(path)) == null) &&
+                await Row(db, p, "prepared/visible") is { Local: not null, Remote: not null }, "Prepared ignores leaked upload candidates or blocked normal progress");
+            if (!staged) { await Local(db, p, "prepared/visible", null); await Remote(db, p, "prepared/visible", null); }
+        }
+        await db.Pairs.SetRulesAsync(p, _ => pair.Rules, default);
+    }
+
     private static async Task Recording(Db db, string p)
     {
         var o = db.Observed;
@@ -445,7 +512,7 @@ internal static class StoreChecks
             var actual = (await db.Pairs.ListAsync(default)).Single().Rules.Exclusions;
             Check.Require(actual.SequenceEqual([new Exclusion(parent + "/private"), new Exclusion(parent + "/other"), rules.Exclusions[2]]), "Move changed the wrong exclusion paths");
         }
-        await db.Pairs.SetRulesAsync(p, rules, default);
+        await db.Pairs.SetRulesAsync(p, _ => rules, default);
         await Local(db, p, "A", folder);
         await Remote(db, p, "A", remote);
         var source = (await Row(db, p, "A"))!;
@@ -465,7 +532,7 @@ internal static class StoreChecks
         var selected = DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch;
         var match = selected.Moves.Single(m => m.From.Key == source.Key);
         Check.Require(!selected.Scope.HasRuleAtOrUnder(Side.Local, source.Key) && selected.Scope.Excludes("B/private", null, false), "Selected rename used its departed folder rules");
-        await db.Pairs.SetRulesAsync(p, rules, default); // Independent coverage of the recorded write.
+        await db.Pairs.SetRulesAsync(p, _ => rules, default); // Independent coverage of the recorded write.
         await db.Base.RecordAsync(p, [new(match.From, RecordKind.Synced, folder, remote, "B", null, 0, match.To)], default);
         await Verify("B");
         await using var repair = await db.Observed.OpenRepairAsync(p, false, null, default);

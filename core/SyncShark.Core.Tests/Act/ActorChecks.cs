@@ -96,11 +96,13 @@ internal static partial class ActorChecks
         byte[] bytes = [1, 2, 3], old = [4], arrival = [5];
         using var hash = reader.NewHash(); hash.Append(bytes);
         var source = new RemoteFacts(false, "id", "revision", hash.Finish(), bytes.Length, 1);
-        foreach (var action in new[] { "rename", "recycle", "replacement", "case", "late", "interrupt", "corrupt", "unchanged" })
+        foreach (var action in new[] { "rename", "recycle", "replacement", "case", "late", "late-form", "interrupt", "corrupt", "unchanged", "replace-form" })
         {
             var parent = Directory.CreateDirectory(Path.Combine(pair.LocalRoot, action)).FullName;
-            var path = action + "/leaf"; var leaf = Path.Combine(parent,"leaf"); var moved = parent + "-moved";
-            if (action is not ("late" or "replacement")) File.WriteAllBytes(leaf,old);
+            var alternate = action is "late-form" or "replace-form";
+            var path = action + (alternate ? "/café" : "/leaf");
+            var leaf = Path.Combine(parent, alternate ? "cafe\u0301" : "leaf"); var moved = parent + "-moved";
+            if (action is not ("late" or "late-form" or "replacement")) File.WriteAllBytes(leaf,old);
             await db.Observed.ApplyLocalAsync(pair.Id,[new(path,LocalStat.Read(leaf))],null,default);
             await db.Observed.ApplyRemoteAsync(pair.Id,[new(path,source)],null,default);
             using var c = db.Connect(); var row = c.Find(pair.Id,PathNames.Key(path))!;
@@ -114,14 +116,15 @@ internal static partial class ActorChecks
                     case "recycle": Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(parent, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin); break;
                     case "replacement": Directory.Move(parent,moved); Directory.CreateDirectory(parent); break;
                     case "case": Directory.Move(parent,moved); Directory.Move(moved,parent.ToUpperInvariant()); break;
-                    case "late": File.WriteAllBytes(leaf,arrival); break;
+                    case "late": case "late-form": File.WriteAllBytes(leaf,arrival); break;
                     case "interrupt": throw new IOException("body interrupted");
                 }
             };
             await actor.RunAsync([new(Op.Download,row)],true,default);
             Check.Require(observedDownload && activity.Operation==null && paused && !Directory.EnumerateFiles(pair.LocalRoot).Any(p => StageNames.IsStage(Path.GetFileName(p))),action + ": body not gated or stage leaked");
             var result = c.Find(pair.Id,row.Key)!;
-            if (action == "unchanged") {
+            if (alternate) Check.Require(!File.Exists(Path.Combine(pair.LocalRoot, path)), "A composed duplicate was created");
+            if (action is "unchanged" or "replace-form") {
                 Check.Require(result.Base != null && File.ReadAllBytes(leaf).SequenceEqual(bytes) && File.GetLastWriteTimeUtc(leaf)==DateTimeOffset.FromUnixTimeSeconds(source.Modified).UtcDateTime,"Verified download not installed");
                 Check.Require(new RecycleBinReader().RecoveredVersions(parent).Contains(VersionLedger.Id(old)),"Old leaf not recoverable");
             } else {
@@ -129,7 +132,7 @@ internal static partial class ActorChecks
                 if (action is "rename" or "recycle") Check.Require(!Directory.Exists(parent),"Recreated old path");
                 if (action == "rename") Check.Require(File.ReadAllBytes(Path.Combine(moved,"leaf")).SequenceEqual(old),"Touched moved leaf");
                 if (action == "replacement") Check.Require(!File.Exists(leaf),"Published into replacement");
-                if (action is "case" or "late" or "interrupt" or "corrupt") Check.Require(File.ReadAllBytes(leaf).SequenceEqual(action == "late" ? arrival : old),action + ": touched existing version");
+                if (action is "case" or "late" or "late-form" or "interrupt" or "corrupt") Check.Require(File.ReadAllBytes(leaf).SequenceEqual(action is "late" or "late-form" ? arrival : old),action + ": touched existing version");
             }
         }
         reader.Paused=null; reader.DownloadBytes=bytes;
@@ -223,8 +226,54 @@ internal static partial class ActorChecks
                 await db.Observed.NextDueAsync(pair.Id,default)>clock.GetUtcNow().ToUnixTimeMilliseconds()),$"Wrong folder deletion or retry after {code}");
         }
     }
+    private static async Task TwinUploads()
+    {
+        using var pc = new PcUser();
+        var pair = LocalWalkChecks.Pair(Directory.CreateDirectory(pc.At("pair")).FullName);
+        var clock = new TestDoubles.FakeTimeProvider();
+        await using var db = await Db.OpenAsync(pc.At("twins.db"), default, clock);
+        await db.Pairs.AddAsync(pair, default);
+        const string composed = "café", decomposed = "cafe\u0301";
+        LocalSeen Put(string name, byte value)
+        {
+            var full = Path.Combine(pair.LocalRoot, name);
+            File.WriteAllBytes(full, [value]); return new(name, LocalStat.Read(full));
+        }
+        var first = Put(composed, 1); var second = Put(decomposed, 2);
+        var cloud = new Fakes.FakeDropbox(clock); var remote = cloud.User.Create("/" + composed, [3]);
+        var relists = 0;
+        var actor = new Actor(pair, () => new PathScope(pair, DriveType.Fixed), db.Observed, db.Base, new LocalWrites(), cloud, cloud,
+            SettingsParser.Load(), new Sink(), clock, () => relists++);
+        ItemRow Current() => db.Pairs.Find(pair.Id, PathNames.Key(composed))!;
+        async Task Stage(LocalSeen left, LocalSeen right)
+        {
+            await using var pass = await db.Observed.OpenRepairAsync(pair.Id, false, PathNames.Key(composed), default);
+            await pass.AddLocalAsync([left, right], default); await pass.AddRemoteAsync([new(composed, remote)], default);
+            await pass.MergeAsync(true, true, default);
+            Check.Require(Current().Local == right.Facts && db.Pairs.Find(pair.Id, PathNames.Key(decomposed)) == Current(), "Last staged twin facts were not retained");
+        }
+        await Stage(first, second);
+        for (int attempt = 1; attempt <= 2; attempt++)
+        {
+            await actor.RunAsync([new(Op.Upload, Current())], true, default);
+            Check.Require(Current().Tries == attempt && await db.Observed.NextDueAsync(pair.Id, default) > clock.GetUtcNow().ToUnixTimeMilliseconds() &&
+                cloud.History.Count == 1 && relists == 0, "A mismatched twin wrote bytes, lost a reply or skipped back-off");
+        }
+        var sibling = Put("sibling", 4);
+        await db.Observed.ApplyLocalAsync(pair.Id, [sibling], null, default);
+        await actor.RunAsync([new(Op.Upload, db.Pairs.Find(pair.Id, PathNames.Key(sibling.Path))!)], true, default);
+        Check.Require((await cloud.ReadOneAsync("/sibling", default)).Facts != null, "Twin refusal stalled its sibling");
+        await Stage(second, first);
+        await actor.RunAsync([new(Op.Upload, Current())], true, default);
+        var sent = (await cloud.ReadOneAsync("/" + composed, default)).Facts!;
+        using var data = cloud.OpenRevision(sent.Rev!);
+        Check.Require(data.ReadByte() == 1 && sent.Id == remote.Id && sent.Rev != remote.Rev && Current().Base?.RemoteRev == sent.Rev &&
+            relists == 0 && Directory.EnumerateFiles(pair.LocalRoot).Count() == 3, "The first spelling did not settle the original revision");
+    }
+
     public static async Task Run()
     {
+        await TwinUploads();
         var dir=Directory.CreateTempSubdirectory();
         try
         {

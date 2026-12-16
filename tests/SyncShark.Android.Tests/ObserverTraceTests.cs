@@ -76,6 +76,36 @@ internal static class ObserverTraceTests
             world.Store.Pairs.Find(id, PathNames.Key(next))?.Local == original, "Arrival did not place both file names");
     }
 
+    internal static async Task LiteralName(TestHost world)
+    {
+        const string id = "pair", leaf = "\u212a.txt";
+        await world.Open(); await world.Add(id);
+        var pair = world.Definition(id);
+        var settings = SettingsParser.Load();
+        await using var observer = new ChangeObserver(world.Store.Observed, settings, world.Disk.Files);
+        var scope = new PathScope(pair, DriveType.Fixed);
+        var start = observer.Head();
+        await foreach (var _ in observer.WalkAsync(pair, scope, null, default)) { }
+        // Queue the composed key first. An ordinary write must not inherit that spelling.
+        var alias = Path.Combine(pair.LocalRoot, PathNames.Composed(leaf));
+        File.WriteAllBytes(alias, []);
+        File.Delete(alias);
+        File.WriteAllBytes(Path.Combine(pair.LocalRoot, leaf), [1]);
+        var present = LogLine.Of("Stage", "Recorded", leaf, id + " watcher", "Present");
+        bool recorded = false;
+        string? loss = null;
+        observer.SetTrace(pair, new(id, new ObserverMoveTests.PollLog(line => { if (line == present) recorded = true; }), settings.StoreBatchRows));
+        await observer.AttachAsync(pair, () => scope, start, () => { }, (reason, _) => loss = reason, default);
+        Check.Require(loss == null && recorded && world.Store.Pairs.Find(id, PathNames.Key(leaf))?.Local is { Size: 1 },
+            loss ?? "Lost literal watcher name");
+
+        // Shared storage can alias the Kelvin sign to K. Private storage distinguishes them but cannot bind a watcher.
+        var unbound = pair with { LocalRoot = world.Disk.State, Roots = null };
+        File.WriteAllBytes(Path.Combine(unbound.LocalRoot, leaf), []);
+        Check.Require(LocalInventory.Read(unbound, leaf) == null &&
+            LocalInventory.Lookup(unbound, leaf) is { Path: leaf, Facts.Size: 0 }, "Watcher used the composed spelling");
+    }
+
     internal static void RequireSequence(TestHost world, string[] expected)
     {
         var matched = 0;

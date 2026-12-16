@@ -33,7 +33,11 @@ public sealed partial class PairLoop
     internal async Task FixNames(Actor actor, IReadOnlyCollection<ItemRow> named, CancellationToken ct)
     {
         if (named.Count == 0 || !current.Rules.FixesNames(fixNamesApp?.Invoke() ?? false)) return;
-        await Rename(actor, db.Pairs.Lookup(current.Id, (find, _, _) => named.Select(n => RenameChecks.Resolve(n.Path, n.LastError, find)).OfType<Rename>().DistinctBy(r => PathNames.Key(r.Target)).ToArray()), ct);
+        appLog.Result(nameof(FixNames), LogLine.InProgressOutcome, detail:current.Id);
+        IReadOnlyList<RenameOutcome>? results = null;
+        try { results = await Rename(actor, db.Pairs.Lookup(current.Id, (find, _, _) => named.Select(n => RenameChecks.Resolve(n.Path, n.LastError, find)).OfType<Rename>().DistinctBy(r => PathNames.Key(r.Target)).ToArray()), ct); }
+        finally { appLog.Result(nameof(FixNames),results == null ? nameof(RenameOutcome.Unconfirmed) : LogLine.EndedOutcome,
+            detail:results == null ? current.Id : string.Join(",",results.GroupBy(x=>x).Select(g=>$"{g.Key}={g.Count()}"))); }
     }
     // A request the session did not take is answered as not done when the session ends.
     private void EndRename() => Interlocked.Exchange(ref rename, null)?.Done.TrySetResult(null);
@@ -45,6 +49,10 @@ public sealed partial class PairLoop
         var sent = await actor.RenameAsync([.. send.Select(x => new Step(Op.RenameRemote, checks[x.i].Target!, PathNames.Folder(x.r.Target) + x.r.NewName))], ct);
         var outcomes = checks.Select(c => c.Refusal ?? RenameOutcome.Unconfirmed).ToArray();
         for (int j = 0; j < send.Length; j++) outcomes[send[j].i] = sent[j];
+        for (int i = 0; i < outcomes.Length; i++) {
+            var item = renames[i];
+            appLog.Result(nameof(Op.RenameRemote),outcomes[i].ToString(),item.Target,PathNames.IsSingleSegment(item.NewName) ? current.Id + " " + item.NewName : current.Id);
+        }
         return outcomes;
     }
 }

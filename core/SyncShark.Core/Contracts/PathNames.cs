@@ -4,9 +4,8 @@ using System.Text;
 namespace SyncShark.Core.Contracts;
 
 // One path-identity owner: the frozen case table backs the key, comparison and spelling rules, and the name, parent, child and bounds helpers are the same path grammar every caller uses.
-/// <summary>Frozen path identity and key rules, and the engine's facade over
-/// the shared transfer-path validation; Core name mapping is retained but dormant.</summary>
-public static class PathNames
+/// <summary>Defines frozen path identity, relative path grammar and Windows name mapping.</summary>
+public static partial class PathNames
 {
     /// <summary>The engine's relative-path separator, always '/'.</summary>
     public const string PathSeparator = "/";
@@ -16,27 +15,44 @@ public static class PathNames
     /// <summary>The one frozen case-insensitive comparison for raw path spellings.</summary>
     public static IEqualityComparer<string> Comparer { get; } = new FrozenPathComparer();
 
-    internal static int Hash(string path)
+    /// <summary>Comparison spelling, leaving unpaired UTF-16 units intact between valid runs.</summary>
+    public static string Composed(string path)
     {
-        if (PathCaseTable.AsciiFastPath && Ascii.IsValid(path))
-            return path.GetHashCode(StringComparison.OrdinalIgnoreCase);
-        var hash = new HashCode();
-        for (var index = 0; index < path.Length;)
-            hash.Add(PathCaseTable.FoldNext(path, ref index));
-        return hash.ToHashCode();
+        if (Ascii.IsValid(path)) return path;
+        try { return path.Normalize(); }
+        catch (ArgumentException)
+        {
+            var result = new StringBuilder(path.Length);
+            var start = 0;
+            for (var i = 0; i < path.Length; i++)
+            {
+                if (char.IsSurrogatePair(path, i)) { i++; continue; }
+                if (!char.IsSurrogate(path[i]) && path[i] != '\ufffe') continue; // Windows NormalizeString rejects U+FFFE; .NET's ICU HasInvalidUnicodeSequence mirrors it.
+                result.Append(path[start..i].Normalize()).Append(path[i]);
+                start = i + 1;
+            }
+            return result.Append(path[start..].Normalize()).ToString();
+        }
     }
 
     /// <summary>Identity under the frozen case table, without name mapping or trimming; two nulls are equal.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool Same(string? left, string? right) =>
-        ReferenceEquals(left, right) || left is not null && right is not null && SameSpelling(left, right);
+        ReferenceEquals(left, right) || left is not null && right is not null && SameSpelling(Composed(left), Composed(right));
 
     /// <summary>True when the spellings differ only in case.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool CaseOnly(string left, string right) => Same(left, right) && left != right;
+    public static bool CaseOnly(string left, string right)
+    {
+        left = Composed(left); right = Composed(right);
+        return left != right && SameSpelling(left, right);
+    }
 
     /// <summary>The frozen case key; unpaired UTF-16 surrogates keep their original code units.</summary>
-    public static string Key(string path)
+    public static string Key(string path) => Fold(Composed(path));
+
+    /// <summary>Case fold only, for checking a previously emitted key without recomposing it.</summary>
+    public static string Fold(string path)
     {
         var length = path.Length;
         if (PathCaseTable.AsciiFastPath && Ascii.IsValid(path))
@@ -83,8 +99,11 @@ public static class PathNames
     public static string Folder(string path) => path[..(LastSeparator(path) + 1)];
 
     /// <summary>Whether the leaf names have identical spelling, ignoring ancestor spelling without allocating names.</summary>
-    public static bool SameName(string left, string right) =>
-        left.AsSpan(LastSeparator(left) + 1).SequenceEqual(right.AsSpan(LastSeparator(right) + 1));
+    public static bool SameName(string left, string right)
+    {
+        left = Composed(left); right = Composed(right);
+        return left.AsSpan(LastSeparator(left) + 1).SequenceEqual(right.AsSpan(LastSeparator(right) + 1));
+    }
     /// <summary>Immediate children outside the selected continuation branches, in listing order.</summary>
     public static IEnumerable<string> SiblingExclusions(IEnumerable<string> children, IEnumerable<string> continuations) => children.Except(continuations, Comparer);
 
@@ -144,10 +163,15 @@ public static class PathNames
 
     /// <summary>The path below a trimmed Dropbox root, or null when it is not strictly inside that root.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static string? RelativeUnderDropboxRoot(string root, string path) =>
-        UnderBoundary(path, root) is var boundary && boundary >= 0 ? path[(boundary + 1)..] : null;
+    public static string? RelativeUnderDropboxRoot(string root, string path)
+    {
+        path = Composed(path);
+        var boundary = UnderBoundary(path, Composed(root));
+        return boundary >= 0 ? path[(boundary + 1)..] : null;
+    }
 
-    private static bool SameSpelling(ReadOnlySpan<char> left, ReadOnlySpan<char> right)
+    /// <summary>Case-only comparison of physical names, without changing their encoding.</summary>
+    public static bool SameSpelling(ReadOnlySpan<char> left, ReadOnlySpan<char> right)
     {
         if (left.Length != right.Length) return false;
         if (PathCaseTable.AsciiFastPath)
@@ -248,31 +272,14 @@ public static class PathNames
     /// <summary>The name with each part Windows refuses repaired: a refused character or a final dot or space becomes the replacement, and a
     /// reserved stem gets the replacement after it. The given part uses its own replacement. The result may still be unusable; check it.</summary>
     public static string WindowsName(string name, string replacement, string? part = null, string? partReplacement = null) =>
-        Repair(name, refused => refused == part ? partReplacement ?? replacement : replacement);
+        RelativePaths.Repair(name, refused => refused == part ? partReplacement ?? replacement : replacement);
 
     /// <summary>Every part of the name Windows refuses, each once, as <see cref="WindowsName"/> repairs them.</summary>
     public static IReadOnlySet<string> WindowsParts(string name)
     {
         var parts = new SortedSet<string>(StringComparer.Ordinal);
-        Repair(name, refused => { parts.Add(refused); return refused; });
+        RelativePaths.Repair(name, refused => { parts.Add(refused); return refused; });
         return parts;
-    }
-
-    private static string Repair(string name, Func<string, string> replace)
-    {
-        var stem = RelativePaths.Stem(name).Length;
-        var reserved = RelativePaths.IsReservedStem(name.AsSpan(0, stem));
-        var final = name.EndsWith('.') ? EndsWithDot : name.EndsWith(' ') ? EndsWithSpace : null;
-        var repaired = new StringBuilder(name.Length + 1);
-        for (var i = 0; i <= name.Length; i++)
-        {
-            if (i == stem && reserved) repaired.Append(replace(ReservedName));
-            if (i == name.Length) break;
-            if (i == name.Length - 1 && final != null) repaired.Append(replace(final));
-            else if (RelativePaths.IsRefusedCharacter(name[i])) repaired.Append(replace(name[i].ToString()));
-            else repaired.Append(name[i]);
-        }
-        return repaired.ToString();
     }
 
     /// <summary>True when the text is a part <see cref="WindowsTarget"/> reports: a refused character or one of the other refused parts.</summary>

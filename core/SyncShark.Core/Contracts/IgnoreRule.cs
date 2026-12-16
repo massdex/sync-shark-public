@@ -1,6 +1,6 @@
 namespace SyncShark.Core.Contracts;
 
-/// <summary>One normalized ignore rule, shared by configuration edits and path filtering.</summary>
+/// <summary>One ignore rule, shared by configuration edits and path filtering.</summary>
 public sealed record IgnoreRule([property: System.Text.Json.Serialization.JsonRequired] IgnoreRule.KindName Kind, [property: System.Text.Json.Serialization.JsonRequired] string Value)
 {
     /// <summary>Matches a file extension, file name, folder component or file prefix.</summary>
@@ -38,10 +38,36 @@ public sealed record IgnoreRule([property: System.Text.Json.Serialization.JsonRe
     /// <summary>Validates, canonicalizes, deduplicates and sorts rules, treating a null list as empty.</summary>
     public static IReadOnlyList<IgnoreRule> Normalize(IReadOnlyList<IgnoreRule>? rules)
     {
-        if (rules is null || rules.Count == 0) return [];
-        return rules.Select(rule =>
+        if (Edit([], null, rules ?? [], out var result) is {} error) throw new InvalidDataException(Text.Get(error));
+        return result;
+    }
+
+    /// <summary>Orders distinct spellings without preparing their values.</summary>
+    public static IgnoreRule[] Ordered(IEnumerable<IgnoreRule> rules) =>
+        rules.Distinct().OrderBy(rule => rule.Kind).ThenBy(rule => rule.Value, StringComparer.Ordinal).ToArray();
+
+    /// <summary>Applies an editor change, replacement (no original) or single add/remove; returns the current list on no change.</summary>
+    public static TextKey? Edit(IReadOnlyList<IgnoreRule> current, IReadOnlyList<IgnoreRule>? original,
+        IReadOnlyList<IgnoreRule> submitted, out IReadOnlyList<IgnoreRule> result, bool? added = null)
+    {
+        var error = PrepareEdit(current, original, submitted, out var edit, added);
+        result = error == null ? edit(current) : current;
+        return error;
+    }
+
+    /// <summary>Prepares submitted values once; the returned edit merges them into the writer's latest list.</summary>
+    public static TextKey? PrepareEdit(IReadOnlyList<IgnoreRule> current, IReadOnlyList<IgnoreRule>? original,
+        IReadOnlyList<IgnoreRule> submitted, out Func<IReadOnlyList<IgnoreRule>, IReadOnlyList<IgnoreRule>> edit, bool? added = null)
+    {
+        edit = null!;
+        var known = current.ToHashSet();
+        var opened = original?.ToHashSet();
+        var target = new HashSet<IgnoreRule>();
+        foreach (var rule in submitted.Distinct())
         {
-            if (!Enum.IsDefined(rule.Kind)) throw new InvalidDataException(Text.Get(TextKey.UnsupportedIgnoreKind));
+            // Preparing a saved spelling again can compose characters that lowercasing left separate.
+            if (known.Contains(rule) || opened?.Contains(rule) == true) { target.Add(rule); continue; }
+            if (!Enum.IsDefined(rule.Kind)) return TextKey.UnsupportedIgnoreKind;
             var value = (rule.Value ?? "").Trim().Normalize().ToLowerInvariant();
             if (rule.Kind == KindName.FileExtension)
             {
@@ -50,9 +76,21 @@ public sealed record IgnoreRule([property: System.Text.Json.Serialization.JsonRe
             }
             if (value.Length == 0 || value is "." or ".." ||
                 value.Any(ch => char.IsControl(ch) || "\\/:*?\"<>|".Contains(ch)) || value.EndsWith('.'))
-                throw new InvalidDataException(Text.Get(TextKey.InvalidIgnoreValue));
-            return new IgnoreRule(rule.Kind, value);
-        }).Distinct().OrderBy(rule => rule.Kind).ThenBy(rule => rule.Value, StringComparer.Ordinal).ToArray();
+                return TextKey.InvalidIgnoreValue;
+            target.Add(new(rule.Kind, value));
+        }
+        edit = latest => {
+            var saved = added == null && opened == null ? target : latest.ToHashSet();
+            if (added == true) saved.UnionWith(target);
+            else if (added == false) saved.ExceptWith(target);
+            else if (opened != null)
+            {
+                saved.RemoveWhere(rule => opened.Contains(rule) && !target.Contains(rule));
+                saved.UnionWith(target.Where(rule => !opened.Contains(rule)));
+            }
+            return saved.SetEquals(latest) ? latest : Ordered(saved);
+        };
+        return null;
     }
 
     /// <summary>Matches folder rules along the path and file rules only against the leaf of a file path.</summary>

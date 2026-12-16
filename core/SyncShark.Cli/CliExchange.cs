@@ -11,6 +11,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
 {
     private string? instance;
     private ItemInfo? notice;
+    private NoticeActionResult? confirmed;
     private string Key => cmd.CommandKey;
     private string Id => cmd.Value(OptionKeys.Pair)!;
     private string Rel => cmd.Value(OptionKeys.Rel)!;
@@ -35,19 +36,27 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
         try {
             var host = await Discover();
             if (Key != HostStop && host.State != HostInfo.Ready) {
+                if (!cmd.IsPreview && !IsRead(Key)) LogFiles.Result(Key,ApiResult.NotReady);
                 await (Key == Status ? output : error).WriteLineAsync(host.Reason ?? host.State);
                 return (Key == Status && host.Reason != null ? SuccessExitCode : TransientExitCode,true);
             }
-            if (Key == HostStart) return (SuccessExitCode,true);
+            if (Key == HostStart) { LogFiles.Result(Key,ApiResult.Ok); return (SuccessExitCode,true); }
             if (IsRead(Key)) { await Read(); return (SuccessExitCode,true); }
-            if (Key is NoticesRename or NoticesExclude && (notice = await FindNotice()) == null) return (UsageExitCode,true);
-            if (Key is NoticesRename or NoticesRenameAll) return (await Rename(),true);
-            if (Key is NoticesExclude or NoticesKeepDropboxAll) return (await Exclude(),true);
+            if (Key is NoticesRename or NoticesExclude && (notice = await FindNotice()) == null) { LogFiles.Result(Key,ApiResult.Absent); return (UsageExitCode,true); }
+            if (Key is NoticesRename or NoticesRenameAll or NoticesExclude or NoticesKeepDropboxAll) {
+                if (!cmd.IsPreview) LogFiles.Start(Key);
+                try { return (Key is NoticesRename or NoticesRenameAll ? await Rename() : await Exclude(),true); }
+                finally {
+                    if (!cmd.IsPreview) {
+                        var done = confirmed?.Counts.GetValueOrDefault(NoticeActionResult.Done) ?? 0;
+                        LogFiles.Summary(Key,done,(confirmed?.Counts.Values.Sum() ?? 0)-done,confirmed == null ? LogFiles.Stopped : confirmed.FirstNotDone);
+                    }
+                }
+            }
             if (Key is RetryAll or IgnoreAll or RestoreAll) return (await Group(),true);
             var input=Input();
-            if(input is IFileSelection selection){
-                var result=await ApiExchange.Send(pipe,Method(Key),(object)selection,instance,ct,page=>output.WriteLineAsync(page.GetRawText()));
-                if(!result.IsOk())throw new Unsuccessful(result);
+            if (input is IFileSelection selection) {
+                await SendSelection(selection);
                 return (SuccessExitCode,true);
             }
             var r = await Call(Key,input,Key == Repair ? Progress : null);
@@ -61,7 +70,24 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
                 (ApiResult.Absent,_) when Id != null => Text.Get(TextKey.PairUnknown,(TextArg.Pair,Id)), _ => r.Status };
             if (!(Key == Repair && r.Reason == RepairPair.MemberEnded)) await error.WriteLineAsync(reason);
             return (r.Status is ApiResult.Invalid or ApiResult.Conflict or ApiResult.Refused or ApiResult.Absent || r.Status == ApiResult.Stale && Key == CommandKeys.DeleteNotice ? UsageExitCode : TransientExitCode,r.Status != ApiResult.Unknown);
-        } catch (InvalidDataException e) { await error.WriteLineAsync(e.Message); return (UsageExitCode,true); }
+        } catch (InvalidDataException e) { if (!cmd.IsPreview && !IsRead(Key)) LogFiles.Result(Key,ApiResult.Invalid); await error.WriteLineAsync(e.Message); return (UsageExitCode,true); }
+    }
+
+    private async Task SendSelection(IFileSelection selection)
+    {
+        LogFiles.Start(Key);
+        int done = 0, failed = 0, unknown = 0, cancelled = 0;
+        var result = await ApiExchange.Send(pipe, Method(Key), (object)selection, instance, ct, page => {
+            switch (page.GetProperty(ApiWire.Json.PropertyNamingPolicy!.ConvertName(nameof(ItemOutcome.Status))).GetString()) {
+                case ApiResult.Ok: done++; break;
+                case ApiResult.Cancelled: cancelled++; break;
+                case ApiResult.Failed: failed++; break;
+                default: unknown++; break;
+            }
+            return output.WriteLineAsync(page.GetRawText());
+        });
+        LogFiles.Summary(Key, done, failed, result.IsOk() ? null : result.Status, unknown, cancelled);
+        if (!result.IsOk()) throw new Unsuccessful(result);
     }
 
     private object Input() {
@@ -124,7 +150,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
             await output.WriteLineAsync(Text.Get(TextKey.NoticeRenameConfirm,(TextArg.Count,admitted.Length.ToString(System.Globalization.CultureInfo.InvariantCulture))));
             return SuccessExitCode;
         }
-        var done = Value<NoticeActionResult>(await Call(Key,new ItemRename(Id,admitted)));
+        var done = confirmed = Value<NoticeActionResult>(await Call(Key,new ItemRename(Id,admitted)));
         await output.WriteLineAsync(Text.Get(TextKey.NoticeRenamedCount,(TextArg.Count,done.Counts.GetValueOrDefault(NoticeActionResult.Done).ToString(System.Globalization.CultureInfo.InvariantCulture))));
         if (done.FirstNotDone is not {} first) return SuccessExitCode;
         await error.WriteLineAsync(Text.Get(TextKey.NoticeRenameNotDone,(TextArg.Reason,CommandText.Outcome(first))));
@@ -146,7 +172,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
             if (preview.Items.Count == 0) { await error.WriteLineAsync(Text.Get(TextKey.NoticeGroupNone)); return TransientExitCode; }
             if (!cmd.Flag(OptionKeys.Confirm)) { await output.WriteLineAsync(Text.Get(TextKey.NoticeKeepDropboxAllConfirm,(TextArg.Count,Count(preview.Items.Count)))); return SuccessExitCode; }
         }
-        var done = Value<NoticeActionResult>(await Call(Key,new SetExclusion(Id,[.. preview.Items.Select(o => new FolderStateChange(o.Path,state,Notice:reason,Outcome:o.Outcome))])));
+        var done = confirmed = Value<NoticeActionResult>(await Call(Key,new SetExclusion(Id,[.. preview.Items.Select(o => new FolderStateChange(o.Path,state,Notice:reason,Outcome:o.Outcome))])));
         var finished = done.Counts.GetValueOrDefault(NoticeActionResult.Done);
         if (group) await output.WriteLineAsync(Text.Get(TextKey.NoticeGroupDone,(TextArg.Count,Count(finished))));
         if (done.FirstNotDone is not {} word) return SuccessExitCode;
@@ -159,14 +185,18 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
     private async Task<int> Group() {
         bool hidden = Key == RestoreAll, confirm = cmd.Flag(OptionKeys.Confirm);
         var (word,preview) = Key == RetryAll ? (NoticeOffer.Retry,TextKey.NoticeRetryAllConfirm) : hidden ? (NoticeOffer.Restore,TextKey.NoticeRestoreAllConfirm) : (NoticeOffer.Ignore,TextKey.NoticeIgnoreAllConfirm);
-        int count = 0, failed = 0; string? first = null;
-        await foreach (var item in Pages<ItemInfo>(Notices,a => new ItemList(Id,hidden ? ItemList.Ignored : ItemList.Notices,a,Search:cmd.Value(OptionKeys.Search)))) {
-            if (!NoticeOffer.Row(item,hidden,word)) continue;
-            count++;
-            if (!confirm) { await output.WriteLineAsync(item.Path); continue; }
-            try { await Call(Key,Key == RetryAll ? new ItemPath(Id,item.Path!,item.Code) : new SetIgnored(Id,item.Path!,!hidden,item.Code)); }
-            catch (Unsuccessful e) { failed++; first ??= e.Result.ShownReason() ?? Text.Get(TextKey.ItemNotFound,(TextArg.Path,item.Path!)); }
-        }
+        int count = 0, failed = 0, completed = 0; string? first = null, stop = null;
+        if (confirm) LogFiles.Start(Key);
+        try {
+            await foreach (var item in Pages<ItemInfo>(Notices,a => new ItemList(Id,hidden ? ItemList.Ignored : ItemList.Notices,a,Search:cmd.Value(OptionKeys.Search)))) {
+                if (!NoticeOffer.Row(item,hidden,word)) continue;
+                count++;
+                if (!confirm) { await output.WriteLineAsync(item.Path); continue; }
+                try { await Call(Key,Key == RetryAll ? new ItemPath(Id,item.Path!,item.Code) : new SetIgnored(Id,item.Path!,!hidden,item.Code)); completed++; }
+                catch (Unsuccessful e) { failed++; stop ??= e.Result.Status; first ??= e.Result.ShownReason() ?? Text.Get(TextKey.ItemNotFound,(TextArg.Path,item.Path!)); }
+            }
+        } catch { stop=ApiResult.Unknown; throw; }
+        finally { if (confirm) LogFiles.Summary(Key,completed,failed,stop,count-completed-failed); }
         string Count(int n) => n.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (count == 0) { await error.WriteLineAsync(Text.Get(TextKey.NoticeGroupNone)); return TransientExitCode; }
         if (!confirm) {

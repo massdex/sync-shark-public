@@ -117,11 +117,13 @@ public sealed partial class HostApi
         if(ct.IsCancellationRequested){foreach(var x in ops)await send(new ItemOutcome(path(x),ApiResult.Cancelled));return new(ApiResult.Partial);}
         IReadOnlyList<WriteResult> results;
         try {results=await submit(ops,ct);} catch(OperationCanceledException) when(ct.IsCancellationRequested){results=[];}
-        bool ok=true;
+        bool ok=true; Exception? delivery = null;
         for(int i=0;i<ops.Length;i++){
             var result=results.Count==ops.Length?Settled(path(ops[i]),results[i]):new ItemOutcome(path(ops[i]),ApiResult.Unknown);
-            await send(result);ok &= result.IsOk();
+            try { await send(result); } catch(Exception error) { delivery ??= error; }
+            ok &= result.IsOk();
         }
+        if (delivery != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(delivery);
         return new(ok?ApiResult.Ok:ApiResult.Partial);
     }
 }

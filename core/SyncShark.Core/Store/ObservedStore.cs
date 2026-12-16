@@ -46,7 +46,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         if (path.Length == 0)
             return l != null || r != null || stage ? 0 : MarkAbsent(c, p, path, side);
         var local = side == Side.Local;
-        path = local ? db.LocalPath(path) : PathNames.NormalizeInventoryPath(path);
+        path = PathNames.Composed(local ? db.LocalPath(path) : PathNames.NormalizeInventoryPath(path));
         var leaf = PathNames.Name(path);
         if (StageNames.IsStage(leaf) || scope.Hides(local ? path : null, local ? null : path, l?.IsFolder ?? r?.IsFolder))
             return 0;
@@ -59,7 +59,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
                 path = mapped;
         }
 
-        var k = PathNames.Key(path);
+        var k = PathNames.Fold(path);
         if (l is null && r is null)
             return stage ? 0 : MarkAbsent(c, p, k, side);
         if (!stage && l is { Size: >= 0 } &&

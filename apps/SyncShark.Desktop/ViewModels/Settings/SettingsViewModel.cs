@@ -23,9 +23,10 @@ public sealed class SettingsViewModel : ViewModelBase
             if (!reply.IsOk()) throw new InvalidOperationException(HostOutcomeText.Display(reply));
             fixWindowsNames = value;
         });
-        StartWithWindows = new(() => WpfExternalActions.StartsWithWindows(runKey), value => WpfExternalActions.SetStartWithWindows(value, runKey));
-        IconStyle = new(themes.ReadIconStyle, themes.SelectIcons, () => themes.IconStyle);
-        Choice = new(themes.ReadPreference, themes.Select, () => themes.Preference);
+        StartWithWindows = new(nameof(StartWithWindows), () => WpfExternalActions.StartsWithWindows(runKey), value => WpfExternalActions.SetStartWithWindows(value, runKey));
+        IconStyle = new(nameof(IconStyle), themes.ReadIconStyle, themes.SelectIcons, () => themes.IconStyle);
+        Choice = new(nameof(Choice), themes.ReadPreference, themes.Select, () => themes.Preference);
+        ExportDiagnostics = Command(ExportLogs);
         updates ??= ReleaseUpdates.Default;
         CheckForUpdates = Command(async () => {
             BeginUpdate("UpdateChecking"); offer = null;
@@ -47,6 +48,26 @@ public sealed class SettingsViewModel : ViewModelBase
         }, () => !updateBusy && offer != null);
         OpenInstalledApps = Command<string>(link => { external.OpenLink(link); ClearError(); });
     }
+    private async Task ExportLogs()
+    {
+        DiagnosticsText = null; OnPropertyChanged(nameof(DiagnosticsText));
+        try {
+            var path = Path.Combine(ReleaseUpdates.KnownFolder(LogFiles.Downloads), LogFiles.ExportName);
+            var folder = global::SyncShark.Core.Contracts.ResourceNames.LogDirectory(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+            await Task.Run(() => LogFiles.ExportAsync(folder,path,global::SyncShark.Core.Contracts.SettingsParser.Load().LogReadBufferBytes,CancellationToken.None));
+            LogFiles.Result(nameof(ExportDiagnostics),ApiResult.Success.Status);
+            DiagnosticsText = ClientText.Format(ClientKey.DiagnosticsSaved,path);
+        } catch (Exception error) when (error is not OutOfMemoryException) {
+            LogFiles.Result(nameof(ExportDiagnostics),error.GetType().Name);
+            DiagnosticsText = ClientText.Format(ClientKey.DiagnosticsFailed,error.Message);
+        }
+        OnPropertyChanged(nameof(DiagnosticsText));
+    }
+
+    /// <summary>Copies retained logs to a fresh text file in Downloads without contacting the host.</summary>
+    public AsyncRelayCommand ExportDiagnostics { get; }
+    /// <summary>The saved location or the reason the export failed.</summary>
+    public string? DiagnosticsText { get; private set; }
     private ReleaseUpdate? offer;
     private bool updateBusy;
     private string? updateText;

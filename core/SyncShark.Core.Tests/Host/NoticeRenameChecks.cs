@@ -95,6 +95,7 @@ internal static class NoticeRenameChecks
         }), "The execution lookup reused a stale visible notice");
         await db.Pairs.IgnoreAsync(a.Id, "x:", default, hidden:false);
         var generation = f.Host.Generation;
+        using var app = LogFiles.OpenApp(f.Folder.FullName);
         var logs = new LogFiles().Retained(f.LogFolder, a.Id).Select(r => r.Id).ToHashSet();
         var lines = await Rename(new { pair = a.Id, rows = new[] { "bad:/1", "bad:/2", "bad:/3", "x:", "X?", "y:" }.Select(Row), preview = true });
         Check.Require(logs.SetEquals(new LogFiles().Retained(f.LogFolder, a.Id).Select(r => r.Id)), "Preview created a run log for a paused pair");
@@ -146,7 +147,9 @@ internal static class NoticeRenameChecks
         Check.Require(searched.Select(l => l.Target).SequenceEqual(["y:"]), "A group preview did not keep to the search: " + string.Join(", ", searched.Select(l => l.Target)));
 
         // Case 15 (stopped pair): a Confirm on a pair that is not running is refused and changes nothing.
+        Check.Require(!Directory.Exists(ResourceNames.LogDirectory(f.Folder.FullName)),"Rename previews created an app result");
         var refused = await Send("item.rename", new { pair = a.Id, rows = new[] { lines[0] with { Outcome = null } } }, instance);
+        Check.Require(RunLogChecks.ProcessLines(f.Folder.FullName).Single().EndsWith("\trefused",StringComparison.Ordinal),"Stopped rename did not log one refusal");
         Check.Require(refused.Status == ApiResult.Refused && db.Pairs.VisibleNotice(a.Id, "bad:/1") != null && db.Pairs.Find(a.Id, PathNames.Key("bad:"))?.Remote != null,
             "A Confirm on a stopped pair was not refused: " + refused.Status);
 

@@ -104,7 +104,7 @@ internal static class PlaceholdersChecks
         async Task<LocalSeen?> Walk()
         {
             LocalSeen? row=null;
-            await foreach(var batch in LocalWalk.WalkAsync(pair.LocalRoot,pair.Roots!,scope,folder,default,reconcile:(path,id,excluded)=>{
+            await foreach(var batch in LocalWalk.WalkAsync(pair.LocalRoot,pair.Roots!,scope,LocalStat.Read(pair,folder),default,reconcile:(path,id,excluded)=>{
                 changes++; SyncShark.Core.Act.Actor.ReconcilePin(pair,path,id,excluded,new Loop.RepairChecks.Log()); }))
                 row ??= batch.Seen.SingleOrDefault(s=>s.Path==leaf);
             return row;
@@ -212,8 +212,13 @@ internal static class PlaceholdersChecks
                 var modified = DateTimeOffset.UtcNow;
                 CloudFiles.CfCreatePlaceholders(root, updateLeaf, ("revision-B", version.Hash, version.Size), modified);
                 string updatePath = Path.Combine(root, updateLeaf);
+                Check.Require(errors.IsEmpty, "Unexpected callback failure before the rejected fetch");
                 try { File.ReadAllBytes(updatePath); throw new InvalidOperationException("Failed fetch supplied data"); }
-                catch (IOException) { Check.Require(errors.Any(line => line.Contains(fetchError)), "Fetch failure did not reach the log"); }
+                catch (IOException)
+                {
+                    Check.Require(errors.SequenceEqual([LogLine.Of("Issue", nameof(CloudFiles.CfConnectSyncRoot), "", "", nameof(IOException))]),
+                        "Expected one typed fetch failure without exception text");
+                }
                 using var update = LocalNative.Open(updatePath, LocalNative.WriteData | LocalNative.ReadAttributes, FileShare.Read);
                 using var emptyHash = new global::SyncShark.Dropbox.ContentHash();
                 var empty = ("revision-empty", emptyHash.Finish(), 0L);

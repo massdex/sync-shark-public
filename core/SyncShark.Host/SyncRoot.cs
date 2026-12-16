@@ -38,7 +38,7 @@ internal sealed class SyncRoot(PairDef pair, ILog log)
 
     internal static bool Eligible(string id, Dictionary<string, string> paths) => paths.TryGetValue(id, out var path) &&
         new DriveInfo(Path.GetPathRoot(path)!) is { DriveType: DriveType.Fixed, IsReady: true, DriveFormat: "NTFS" } &&
-        !paths.Any(p => p.Key != id && (PathNames.Same(path, p.Value) || PathNames.RelativeUnderLocalRoot(path, p.Value) != null ||
+        !paths.Any(p => p.Key != id && (PathNames.SameSpelling(path, p.Value) || PathNames.RelativeUnderLocalRoot(path, p.Value) != null ||
             PathNames.RelativeUnderLocalRoot(p.Value, path) != null));
 
     internal static bool? Binding(PairDef pair) =>
@@ -68,7 +68,7 @@ internal sealed class SyncRoot(PairDef pair, ILog log)
     {
         if (Binding(pair) != true) return;
 #if WINDOWS
-        try { CloudFiles.Register(pair); } finally { onRegistered?.Invoke(); }
+        try { CloudFiles.Register(pair); Cli.Shared.LogFiles.Result(nameof(RefreshRegistration),nameof(Outcome.Done),detail:pair.Id); } finally { onRegistered?.Invoke(); }
 #endif
     }
 
@@ -88,7 +88,7 @@ internal sealed class SyncRoot(PairDef pair, ILog log)
                 var binding = Binding(pair);
                 if (binding == false) throw new IOException(pair.LocalRoot);
 #if WINDOWS
-                if (binding == null) CloudFiles.Register(pair);
+                if (binding == null) { CloudFiles.Register(pair); Cli.Shared.LogFiles.Result(nameof(CloudFiles.Register),nameof(Outcome.Done),detail:pair.Id); }
 #endif
                 Connect();
             }
@@ -102,7 +102,7 @@ internal sealed class SyncRoot(PairDef pair, ILog log)
         lock (this) {
             if (connection != null) return;
             lock (active) closing = false;
-            connection = CloudFiles.CfConnectSyncRoot(pair.LocalRoot, Fetch, Cancel, log);
+            connection = CloudFiles.CfConnectSyncRoot(pair.LocalRoot, Fetch, Cancel, log); Cli.Shared.LogFiles.Result(nameof(Connect),nameof(Outcome.Done),detail:pair.Id);
         }
 #endif
     }
@@ -134,7 +134,7 @@ internal sealed class SyncRoot(PairDef pair, ILog log)
                 foreach (var stop in active.Values) stop.Cancel();
                 while (active.Count != 0) Monitor.Wait(active);
             }
-            CloudFiles.CfDisconnectSyncRoot(key); connection = null;
+            CloudFiles.CfDisconnectSyncRoot(key); connection = null; Cli.Shared.LogFiles.Result(nameof(Disconnect),nameof(Outcome.Done),detail:pair.Id);
         }
 #endif
     }
@@ -144,7 +144,7 @@ internal sealed class SyncRoot(PairDef pair, ILog log)
         Disconnect();
         if (Binding(pair) != true) throw new IOException(pair.LocalRoot);
 #if WINDOWS
-        CloudFiles.Unregister(pair.Id);
+        CloudFiles.Unregister(pair.Id); Cli.Shared.LogFiles.Result(nameof(Unregister),nameof(Outcome.Done),detail:pair.Id);
         if (CloudFiles.Binding(pair.LocalRoot, pair.Id, out bool supported, out _) != null || !supported) throw new IOException(pair.LocalRoot);
 #endif
     }

@@ -18,45 +18,44 @@ public static class RecycleBin
     private const uint FOFX_RECYCLEONDELETE = 0x00080000;
 
     /// <summary>Recycles the verified leaf using its authenticated pairing's bin, or the live type for an unclassified root.</summary>
-    public static async Task<bool> RecycleAsync(string fullPath, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null, DriveType? localDriveType = null)
+    internal static async Task<bool> RecycleAsync(LocalWrites.Target target, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash)
     {
-        var full = Path.GetFullPath(fullPath); var volume = Path.GetPathRoot(full)!;
-        var removable = PathScope.EffectiveType(volume, localDriveType) == DriveType.Removable;
+        var volume = Path.GetPathRoot(target.Full)!;
+        var removable = PathScope.EffectiveType(volume, target.LocalDriveType) == DriveType.Removable;
         var share = removable ? FileShare.Read : FileShare.Read | FileShare.Delete;
         if (LocalFacts.IsPointer(expected))
         {
-            using var pointer = LocalWrites.Hold(full, LocalNative.ReadAttributes | LocalNative.DeleteAccess, expected, share);
+            using var pointer = LocalWrites.Hold(target.Open(LocalNative.ReadAttributes | LocalNative.DeleteAccess, share), target.Full, expected);
             var (version, bytes) = CloudFiles.CfGetPlaceholderInfo(pointer); ct.ThrowIfCancellationRequested();
-            if (version == null) throw new ChangedUnderneathException(full);
+            if (version == null) throw new ChangedUnderneathException(target.Full);
             if (NoResidentBytes(expected, version.HasValue, bytes)) { NativeWrites.Discard(pointer); return true; }
             // Hydrate before shell recycle, then release DELETE access: it conflicts with the shell's open.
             try { CloudFiles.CfHydratePlaceholder(pointer); }
-            catch (Exception e) when (!InsufficientSpaceException.IsDiskFull(e)) { throw new ItemFailedException(full, TextKey.RecycleFailed, e); }
+            catch (Exception e) when (!InsufficientSpaceException.IsDiskFull(e)) { throw new ItemFailedException(target.Full, TextKey.RecycleFailed, e); }
             expected = LocalNative.Facts(pointer);
-            if (LocalFacts.IsPointer(expected)) throw new ItemFailedException(full, TextKey.RecycleFailed, null);
+            if (LocalFacts.IsPointer(expected)) throw new ItemFailedException(target.Full, TextKey.RecycleFailed, null);
         }
         uint access = LocalNative.ReadAttributes | (removable ? LocalNative.WriteAttributes | LocalNative.DeleteAccess : 0);
-        using var held = LocalWrites.Hold(full, access, expected, share);
+        using var held = LocalWrites.Hold(target.Open(access, share), target.Full, expected);
+        var full = Path.GetFullPath(target.Full);
         var info = LocalNative.Info(held); ct.ThrowIfCancellationRequested();
-        if (!removable) {
-            var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var thread = new Thread(() => { try { done.SetResult(SendToShell(full, ct)); } catch (OperationCanceledException) when (ct.IsCancellationRequested) { done.SetCanceled(ct); } catch (Exception e) { done.SetException(e); } }) { IsBackground = true };
-            thread.SetApartmentState(ApartmentState.STA); thread.Start();
-            try { return await done.Task.ConfigureAwait(false); }
-            catch (ItemFailedException veto) when (veto.Cause == TextKey.RecycleUnavailable && !expected.IsFolder && newHash != null) {
-                // The attribute handle pins identity; ReadContent verifies it and denies writers while hashing.
-                string digest;
-                try {
-                    using var source = LocalNative.ReadContent(held, full, FileShare.Read, out _, out _);
-                    using var hash = newHash();
-                    digest = await ContentDigest.Digest(source, hash, null, ct);
-                } catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException) {
-                    throw new ItemFailedException(full, veto.Cause, e); // Without proof, offer Retry only.
-                }
-                throw new ItemFailedException(full, veto.Cause, veto, digest);
+        if (removable) return RecycleOnRemovable(full, volume, held, info.Folder, ct);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() => { try { done.SetResult(SendToShell(full, ct)); } catch (OperationCanceledException) when (ct.IsCancellationRequested) { done.SetCanceled(ct); } catch (Exception e) { done.SetException(e); } }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA); thread.Start();
+        try { return await done.Task.ConfigureAwait(false); }
+        catch (ItemFailedException veto) when (veto.Cause == TextKey.RecycleUnavailable && !expected.IsFolder && newHash != null) {
+            // The attribute handle pins identity; ReadContent verifies it and denies writers while hashing.
+            string digest;
+            try {
+                using var source = LocalNative.ReadContent(held, full, FileShare.Read, out _, out _);
+                using var hash = newHash();
+                digest = await ContentDigest.Digest(source, hash, null, ct);
+            } catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException) {
+                throw new ItemFailedException(full, veto.Cause, e); // Without proof, offer Retry only.
             }
+            throw new ItemFailedException(full, veto.Cause, veto, digest);
         }
-        return RecycleOnRemovable(full, volume, held, info.Folder, ct);
     }
 
     private static bool RecycleOnRemovable(string full, string volume, SafeFileHandle held, bool folder, CancellationToken ct)
@@ -106,18 +105,19 @@ public static class RecycleBin
         ref Guid interfaceId, out IntPtr item);
     private static string BinName(string name,bool folder,int ordinal)=>ordinal==1?name:
         (folder?name:Path.GetFileNameWithoutExtension(name))+" ("+ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture)+")"+(folder?"":Path.GetExtension(name));
-    public static Task TrimAsync(IEnumerable<string> pcRoots, TimeProvider clock, CancellationToken ct)
+    /// <summary>Trims expired entries from each removable volume’s recovery folder and reports any item failure.</summary>
+    public static Task TrimAsync(IEnumerable<string> pcRoots, TimeProvider clock, CancellationToken ct, ILog? log = null)
     {
         var cutoff = clock.GetUtcNow().UtcDateTime.AddDays(-SettingsParser.Load().RecycleBinTrimDays); ItemFailedException? failure = null;
         foreach (var root in pcRoots.Select(x => Path.GetPathRoot(Path.GetFullPath(x))!).Distinct(StringComparer.OrdinalIgnoreCase)) {
             ct.ThrowIfCancellationRequested(); if (new DriveInfo(root).DriveType != DriveType.Removable) continue;
             var bin = Path.Combine(root, ResourceNames.RootBinFolder);
-            try { using var parent = LocalNative.Open(bin, LocalNative.ReadAttributes | LocalNative.Traverse, FileShare.ReadWrite); if (!LocalNative.IsLink(LocalNative.Info(parent).Attributes)) foreach(var path in Directory.EnumerateFileSystemEntries(bin)) Trim(path,cutoff,ct,ref failure); }
+            try { using var parent = LocalNative.Open(bin, LocalNative.ReadAttributes | LocalNative.Traverse, FileShare.ReadWrite); if (!LocalNative.IsLink(LocalNative.Info(parent).Attributes)) foreach(var path in Directory.EnumerateFileSystemEntries(bin)) Trim(path,cutoff,ct,ref failure,log); }
             catch(IOException e) when(LocalErrors.Missing(e.HResult)) { }
         }
         if(failure is not null) throw failure; return Task.CompletedTask;
     }
-    private static void Trim(string path,DateTime? cutoff,CancellationToken ct,ref ItemFailedException? failure)
+    private static void Trim(string path,DateTime? cutoff,CancellationToken ct,ref ItemFailedException? failure,ILog? log)
     {
         ct.ThrowIfCancellationRequested();
         try
@@ -127,11 +127,11 @@ public static class RecycleBin
             if(cutoff is {} threshold && File.GetCreationTimeUtc(held)>=threshold) return;
             var info=LocalNative.Info(held);
             if(info.Folder && !LocalNative.IsLink(info.Attributes))
-                foreach(var child in Directory.EnumerateFileSystemEntries(path)) Trim(child,null,ct,ref failure);
-            NativeWrites.Discard(held);
+                foreach(var child in Directory.EnumerateFileSystemEntries(path)) Trim(child,null,ct,ref failure,log);
+            NativeWrites.Discard(held); log.Result(nameof(Trim),nameof(Outcome.Done),Path.GetFileName(path));
         }
         catch(IOException error) when(LocalErrors.Missing(error.HResult)) { /* Already gone. */ }
         catch(Exception error) when(error is IOException or Win32Exception or UnauthorizedAccessException or ChangedUnderneathException)
-        { failure ??= new ItemFailedException(path,LocalErrors.Cause(error,TextKey.RecycleFailed),error); }
+        { log.Result(nameof(Trim),error.GetType().Name,Path.GetFileName(path)); failure ??= new ItemFailedException(path,LocalErrors.Cause(error,TextKey.RecycleFailed),error); }
     }
 }

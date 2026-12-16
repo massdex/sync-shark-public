@@ -1,3 +1,4 @@
+using TextKey = SyncShark.Core.Contracts.TextKey;
 using FirstRunPolicy = SyncShark.Core.Contracts.FirstRunPolicy;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using IgnoreRule = SyncShark.Core.Contracts.IgnoreRule;
@@ -11,6 +12,13 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels.FolderPairs;
 public sealed class PairsViewModelTests
 {
     private static PairsViewModel Page(Massdex.SyncShark.Desktop.Host.IStructuredHost host,RecordingDialogService dialogs) { var external=new RecordingExternalActions(); return new(host,dialogs,external,new(host,external)); }
+
+    private static (global::SyncShark.Core.Contracts.PairDef, SelectionHost, PairsViewModel) SelectionPage()
+    {
+        var pair = TestHost.Pair("p", "Pair A", @"C:\Folder", "/Folder", "account").Definition;
+        var host = new SelectionHost(pair, "ok", "ok");
+        return (pair, host, Page(host, new RecordingDialogService()));
+    }
 
     [Fact]
     public async Task Add_opens_a_new_pair_card_in_the_list_with_the_defaults()
@@ -168,11 +176,11 @@ public sealed class PairsViewModelTests
         var host = new ReleasedCommandHost([]); var dialogs = new RecordingDialogService { FolderToPick = AppContext.BaseDirectory }; var page = Page(host,dialogs);
         await page.Add.ExecuteAsync(); await page.ConnectAccount.ExecuteAsync(); page.Account=Assert.Single(page.Accounts.Ids); await page.BrowseLocal.ExecuteAsync();
         await page.RemoteTree.Single().Toggle.ExecuteAsync();
-        page.Draft = "FileName:local.txt"; page.RuleInput = "FolderName:cache"; var choices = page.EditorChoices; var sends = host.Sends;
+        page.Draft = "FileName:local.txt;FileName:J\u030C"; page.RuleInput = "FolderName:cache"; var choices = page.EditorChoices; var sends = host.Sends;
         await page.Save.ExecuteAsync();
         Assert.Equal(sends + 1, host.Sends); // the rules travel with pair.add, not as later updates
         var created = Assert.Single(host.Pairs).Definition;
-        Assert.Equal(["FileName:local.txt","FolderName:cache"], created.Rules.Ignores.Select(IgnoreRule.Format).Order());
+        Assert.Equal(["FileName:j\u030C","FileName:local.txt","FolderName:cache"], created.Rules.Ignores.Select(IgnoreRule.Format));
         Assert.Same(choices, dialogs.Confirmations.Last().Choices); Assert.NotSame(choices, page.EditorChoices);
         Assert.Equal(page.Draft.Split(';').Order(), created.Rules.Ignores.Select(IgnoreRule.Format).Order()); Assert.Empty(page.RuleInput);
         Assert.True(await page.ResolveDraft());
@@ -435,25 +443,84 @@ public sealed class PairsViewModelTests
         Assert.Collection(host.Batches,b=>Assert.True(b.Preview),b=>{Assert.False(b.Preview);Assert.Equal(FolderStateChange.PcOnly,Assert.Single(b.Rows).State);});
     }
 
+    /// <summary>Checks that Save sends both snapshots and Discard sends no request.</summary>
     [Fact]
-    public async Task Save_sends_only_the_rule_delta_and_discard_sends_nothing()
+    public async Task Save_sends_opened_and_requested_lists_together_and_discard_sends_nothing()
     {
-        var pair=TestHost.Pair("p","Pair A",@"C:\Folder","/Folder","account").Definition;
-        var host=new SelectionHost(pair,"ok","ok"); var external=new RecordingExternalActions();
-        var vm=new PairsViewModel(host,new RecordingDialogService(),external,new(host,external));
+        var (pair, host, vm) = SelectionPage();
         vm.Draft="FileName:keep"; await vm.Discard.ExecuteAsync(); Assert.Empty(host.Updates);
         vm.Draft="FileName:keep"; await vm.Save.ExecuteAsync();
         vm.Draft=""; await vm.Save.ExecuteAsync();
-        Assert.Equal(new[]{true,false},host.Updates.Select(u=>u.IgnoreRuleDelta!.Added));
-        Assert.All(host.Updates,u=>{ Assert.Null(u.Ignores); Assert.Equal("keep",u.IgnoreRuleDelta!.Rule.Value); Assert.Equal(pair.Id,u.Id); });
+        Assert.Collection(host.Updates,
+            add=>{ Assert.Empty(add.OriginalIgnores!); Assert.Equal("keep",Assert.Single(add.Ignores!).Value); },
+            remove=>{ Assert.Equal("keep",Assert.Single(remove.OriginalIgnores!).Value); Assert.Empty(remove.Ignores!); });
+        Assert.All(host.Updates,u=>{ Assert.Null(u.IgnoreRuleDelta); Assert.Equal(pair.Id,u.Id); });
+    }
+
+    /// <summary>Checks direct and staged input against a concurrent edit and the returned draft.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task Typed_rules_are_prepared_once_and_the_reply_becomes_the_next_draft(bool stage)
+    {
+        var host=new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Folder","/Folder","account")]);
+        var page=Page(host,new RecordingDialogService()); page.RuleInput="FileName:J\u030C";
+        if(stage) { await page.AddRule.ExecuteAsync(); Assert.Equal("FileName:J\u030C",page.Draft); }
+        await host.Call("pair.update",new PairUpdate("p",Ignores:[new(IgnoreRule.KindName.FolderName,"cache")]));
+        var sends=host.Sends;
+        await page.Save.ExecuteAsync(); Assert.Equal("FileName:j\u030C;FolderName:cache",page.Draft); Assert.Empty(page.RuleInput);
+        await page.Save.ExecuteAsync(); Assert.Equal(sends+1,host.Sends);
+        await page.IgnoreRows.First().PrimaryCommand.ExecuteAsync(); await page.Save.ExecuteAsync();
+        Assert.Equal("cache",Assert.Single(host.Pairs.Single().Definition.Rules.Ignores).Value);
+    }
+
+    /// <summary>Rejects invalid drafts and create requests without committing a valid prefix.</summary>
+    [Fact]
+    public async Task Invalid_edits_stay_editable_and_cannot_partially_save_or_create()
+    {
+        var host=new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Folder","/Folder","account")]);
+        var page=Page(host,new RecordingDialogService {DraftAnswer=Massdex.SyncShark.Desktop.Services.DraftChoice.Save});
+        page.Draft="FileName:a"; await page.Save.ExecuteAsync();
+        page.Draft="FileName:b"; page.RuleInput="not a rule"; var sends=host.Sends;
+        Assert.False(await page.ResolveDraft()); Assert.Equal(sends,host.Sends); Assert.Equal("not a rule",page.RuleInput);
+        page.RuleInput="FileName:bad/path";
+        Assert.False(await page.ResolveDraft()); Assert.Equal("FileName:bad/path",page.RuleInput);
+        Assert.Contains(global::SyncShark.Core.Contracts.Text.Get(TextKey.InvalidIgnoreValue),page.ErrorMessage);
+        Assert.Equal("a",Assert.Single(host.Pairs.Single().Definition.Rules.Ignores).Value);
+        var bad=new IgnoreRule(IgnoreRule.KindName.FileName,"bad/path");
+        var invalid=new PairUpdate("p",[bad],OriginalIgnores:[]);
+        var update=await host.Call("pair.update",invalid);
+        Assert.Equal(ApiResult.Refused,update.Status); Assert.Equal(TextKey.InvalidIgnoreValue,update.Refusal);
+        foreach(var mixed in new[]{invalid with {Ignores=null},invalid with {OriginalIgnores=[null!]},invalid with {Name="Other"},invalid with {IgnoreRuleDelta=new(bad,true)}})
+            Assert.Equal(ApiResult.Invalid,(await host.Call("pair.update",mixed)).Status);
+        foreach(var preview in new[]{true,false}) {
+            var reply=await host.Call("pair.add",new AddPair("Other",@"C:\Other","/Other","account",Ignores:[bad],Preview:preview));
+            Assert.Equal(ApiResult.Refused,reply.Status); Assert.Equal(TextKey.InvalidIgnoreValue,reply.Refusal); Assert.Single(host.Pairs);
+        }
+        page.RuleInput="FileName:c"; Assert.True(await page.ResolveDraft()); Assert.Equal("FileName:b;FileName:c",page.Draft);
+    }
+
+    /// <summary>Keeps the original draft baseline when the reply is lost or an edit supersedes it.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task Lost_or_superseded_reply_cannot_advance_only_the_baseline(bool lost)
+    {
+        var host=new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Folder","/Folder","account")]);
+        var page=Page(host,new RecordingDialogService {DraftAnswer=Massdex.SyncShark.Desktop.Services.DraftChoice.Save});
+        page.Draft="FileName:a;FileName:b"; await page.Save.ExecuteAsync();
+        await host.Call("pair.update",new PairUpdate("p",IgnoreRuleDelta:new(new(IgnoreRule.KindName.FileName,"c"),true)));
+        page.Draft="FileName:d"; page.RuleInput="FileName:e";
+        var held=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.HoldReplies=held.Task; host.LoseNextReply=lost; var sends=host.Sends;
+        var pending=page.ResolveDraft();
+        if(!lost) page.RuleInput="FileName:f";
+        held.SetResult(); Assert.False(await pending); Assert.Equal(sends+1,host.Sends);
+        Assert.Equal("FileName:d",page.Draft); Assert.Equal(lost?"FileName:e":"FileName:f",page.RuleInput);
+        Assert.Equal(["c","d","e"],host.Pairs.Single().Definition.Rules.Ignores.Select(x=>x.Value));
+        Assert.True(await page.ResolveDraft()); Assert.Contains("FileName:c",page.Draft);
     }
 
     [Fact]
     public async Task Expanded_branch_keeps_children_and_retries_its_own_read()
     {
-        var pair=TestHost.Pair("p","Pair A",@"C:\Folder","/Folder","account").Definition;
-        var host=new SelectionHost(pair,"ok","ok"); var external=new RecordingExternalActions();
-        var vm=new PairsViewModel(host,new RecordingDialogService(),external,new(host,external));
+        var (pair, host, vm) = SelectionPage();
         var root=new FolderNode(vm,pair,"remote",pair.RemoteRoot,"Folder",true); var pending=new TaskCompletionSource<ApiResult>(); host.ChildReply=()=>pending.Task;
         root.Expanded=true; Assert.Null(Assert.Single(root.Nodes)); Assert.True(root.Load.IsExecuting);
         pending.SetResult(new ApiResult(ApiResult.Partial)); await Task.Yield();
@@ -469,8 +536,8 @@ public sealed class PairsViewModelTests
     {
         var pair=TestHost.Pair("p","Pair A",@"C:\Folder","/Folder","account").Definition;
         pair=pair with {Rules=pair.Rules with {Exclusions=[new("dir"),new("DIR")]}};
-        var host=new SelectionHost(pair,"ok","ok"); var external=new RecordingExternalActions();
-        var vm=new PairsViewModel(host,new RecordingDialogService(),external,new(host,external));
+        var host=new SelectionHost(pair,"ok","ok");
+        var vm=Page(host,new RecordingDialogService());
         await vm.LoadExclusions(); await Assert.Single(vm.ExcludedPaths).PrimaryCommand.ExecuteAsync(); Assert.Empty(host.Batches);
         await vm.Discard.ExecuteAsync(); await vm.Save.ExecuteAsync(); Assert.Empty(host.Batches);
         vm.RuleInput="FileName:test"; await vm.AddRule.ExecuteAsync(); await Assert.Single(vm.IgnoreRows).PrimaryCommand.ExecuteAsync(); Assert.Empty(vm.IgnoreRows); Assert.Empty(host.Updates);
@@ -481,9 +548,7 @@ public sealed class PairsViewModelTests
     [InlineData(false)]
     public async Task Pair_tree_groups_by_kind_and_sorts_numbers_like_Explorer(bool local)
     {
-        var pair=TestHost.Pair("p","Pair A",@"C:\Folder","/Folder","account").Definition;
-        var host=new SelectionHost(pair,"ok","ok"); var external=new RecordingExternalActions();
-        var vm=new PairsViewModel(host,new RecordingDialogService(),external,new(host,external));
+        var (pair, host, vm) = SelectionPage();
         var root=new FolderNode(vm,pair,local?"local":"remote",local?pair.LocalRoot:pair.RemoteRoot,"Folder",true); var pending=new TaskCompletionSource<ApiResult>();host.ChildReply=()=>pending.Task;
         var loading=root.Load.ExecuteAsync(); Assert.True(root.Loading);
         pending.SetResult(new(ApiResult.Ok,new FolderChild[]{new("File 10",false),new("Set 10",true),new("File 2",false),new("Set 2",true)}));
@@ -612,7 +677,7 @@ public sealed class PairsViewModelTests
             if(input is CreateFolder create) { CreateCount++; Created=create.ChildName; return Task.FromResult(new ApiResult(ApiResult.Ok)); }
             if(input is ItemStat stat) return Task.FromResult(new ApiResult(ApiResult.Ok,new ItemMetadata(stat.Path!,"id:fixture",null,true,null,null,null)));
             if(input is SetExclusion batch) { Batches.Add(batch); if(!batch.Preview && SaveReply!=null) return Task.FromResult(SaveReply); return Task.FromResult(new ApiResult(ApiResult.Ok,new FolderStates(batch.Rows.Select(r=>new FolderStateOutcome(r.Path,"both","both",false,r.State!,"syncAgain",3,512,"lastKnown",["synced","both","pc","dropbox"],[])).ToArray(),pair.Rules))); }
-            if(method=="pair.update" && input is PairUpdate update) { Updates.Add(update); return Task.FromResult(new ApiResult("ok")); }
+            if(method=="pair.update" && input is PairUpdate update) { Updates.Add(update); return Task.FromResult(new ApiResult(ApiResult.Ok,pair with {Rules=pair.Rules with {Ignores=update.Ignores ?? pair.Rules.Ignores}})); }
             if(method=="folder.children" && input is FolderChildren read) {
                 Reads.Add(read); if(ChildReply!=null) return ChildReply(); FolderChild[] entries=read.Side=="local" ? [new("C",false)] : [new("A",true),new("B",true),new("c",false)];
                 return Task.FromResult(new ApiResult(read.Side=="local"?local:remote,entries));

@@ -14,8 +14,8 @@ public interface IPairStore
     IAsyncEnumerable<PairDef> After(string after,CancellationToken ct);
     Task AddAsync(PairDef pair, CancellationToken ct);
     Task RemoveAsync(string pairId, CancellationToken ct);
-    /// <summary>Save a live edit's folded request with the rules, then publish both before another writer can take it.</summary>
-    Task SetRulesAsync(string pairId, PairRules rules, CancellationToken ct, Func<PendingRepair>? pending = null, Action<PendingRepair?>? publish = null);
+    /// <summary>Edit the writer's current rules. Only a change saves and, for a live edit, publishes the folded request after commit.</summary>
+    Task SetRulesAsync(string pairId, Func<PairRules, PairRules> edit, CancellationToken ct, Func<PairDef, PendingRepair>? pending = null, Action<PendingRepair?>? publish = null);
     Task SetNameAsync(string pairId, string name, CancellationToken ct);
     Task SetDropboxIconAsync(string pairId, bool dropbox, CancellationToken ct);
     Task SetPausedAsync(IEnumerable<string> pairIds, bool paused, CancellationToken ct, DateTimeOffset? resumeAt = null);
@@ -35,8 +35,8 @@ public interface IPairStore
     IAsyncEnumerable<Notice> NoticesAsync(string? pairId, CancellationToken ct, bool ignored = false, string? after = null, string? reason = null, string? search = null);
     /// <summary>Counts matching item notices without loading notice details, or returns null when the pair no longer exists.</summary>
     Task<IReadOnlyDictionary<string, long>?> NoticeCountsAsync(string pairId, bool ignored, CancellationToken ct, string? search = null);
-    /// <summary>Count matches in one write: null queues retry, true hides, false restores. Character groups require the listed path and error detail to match.</summary>
-    Task<int> ApplyNoticesAsync(string pairId, IReadOnlyList<Notice> rows, bool? ignored, bool byCharacter, CancellationToken ct);
+    /// <summary>Return matches in input order in one write: null queues retry, true hides, false restores. Character groups require the listed path and error detail to match.</summary>
+    Task<bool[]> ApplyNoticesAsync(string pairId, IReadOnlyList<Notice> rows, bool? ignored, bool byCharacter, CancellationToken ct);
     Task<(bool Found, bool Unread)> RetryAsync(string pairId, string path, CancellationToken ct, string? notice = null);
     ItemRow? VisibleNotice(string pairId, string path);
     /// <summary>Find rows and visible notices on one connection. Lookups read live until Load starts a preview snapshot, batching its keys and reading each further key once.</summary>

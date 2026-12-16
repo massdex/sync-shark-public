@@ -28,8 +28,13 @@ internal sealed class DriveClient(DriveAdmission expected)
     }
     internal static bool Admitted(ApiResult hello,DriveAdmission expected) => hello.IsOk() && ApiExchange.Optional<DriveAdmission>(hello)==expected;
     internal async Task<ApiResult> Call(string method,object input,Func<JsonElement,Task>? emit) {
-        using var pipe=await Connect(hostLost.Token);
-        return await ApiExchange.Send(pipe,method,input,expected.Instance,hostLost.Token,emit);
+        bool action = input is IFileSelection or CreateFolder or DriveSet;
+        try {
+            using var pipe=await Connect(hostLost.Token);
+            var reply = await ApiExchange.Send(pipe,method,input,expected.Instance,hostLost.Token,emit);
+            if (action && reply.Status == ApiResult.Unknown && !pipe.IsConnected) LogFiles.Result(input.GetType().Name,ApiResult.Unknown);
+            return reply;
+        } catch (Exception error) { if (action) LogFiles.Result(input.GetType().Name,error.GetType().Name); throw; }
     }
     internal async IAsyncEnumerable<(FolderChild Child,bool PageStart)> Children(string path,Action<string?> cursor,[EnumeratorCancellation] CancellationToken ct=default) {
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct,hostLost.Token);

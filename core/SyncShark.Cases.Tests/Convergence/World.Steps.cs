@@ -91,25 +91,23 @@ public sealed partial class World
                         await db.Pairs.RetryAsync(s.Pair, x.Path, ct);
                         break;
                     case Stimulus x when x.Operation is StimulusKind.AddExclusion or StimulusKind.RemoveExclusion or StimulusKind.SetIgnores:
-                        var rules = (await db.Pairs.ListAsync(ct)).Single(d => d.Id == s.Pair).Rules;
                         var exclusion = new Exclusion(x.Path, Kept.Both, clock.GetUtcNow());
-                        rules = x.Operation switch
+                        await p.Loop.UpdateRulesAsync(r => x.Operation switch
                         {
-                            StimulusKind.AddExclusion => rules with
+                            StimulusKind.AddExclusion => r with
                             {
-                                Exclusions = [..rules.Exclusions, exclusion]
+                                Exclusions = [..r.Exclusions, exclusion]
                             },
-                            StimulusKind.RemoveExclusion => rules with
+                            StimulusKind.RemoveExclusion => r with
                             {
-                                Exclusions = rules.Exclusions.Where(e => !PathNames.Same(e.Path, x.Path)).ToArray(),
-                                FirstSyncs = [..rules.FirstSyncs, new(x.Path, FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes, rules.Exclusions.FirstOrDefault(e => PathNames.Same(e.Path, x.Path))?.Since)]
+                                Exclusions = r.Exclusions.Where(e => !PathNames.Same(e.Path, x.Path)).ToArray(),
+                                FirstSyncs = [..r.FirstSyncs, new(x.Path, FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes, r.Exclusions.FirstOrDefault(e => PathNames.Same(e.Path, x.Path))?.Since)]
                             },
-                            _ => rules with
+                            _ => r with
                             {
                                 Ignores = IgnoreRule.ParseForEdit(x.Target ?? x.Path)
                             }
-                        };
-                        await p.Loop.UpdateRulesAsync(rules, ct);
+                        }, ct);
                         break;
                     case Stimulus x:
                         if (x.Side == Side.Remote)

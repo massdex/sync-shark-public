@@ -3,8 +3,8 @@ namespace SyncShark.Core.Contracts;
 /// <summary>A set of keys that also covers their descendants (segment boundary, section 8.3).</summary>
 public sealed class PrefixSet
 {
-    private readonly HashSet<string> _keys = new(PathNames.Comparer);
-    // PathNames.Same needs equal lengths, so only an ancestor as long as a stored key is looked up.
+    private readonly HashSet<string> _keys = new(StringComparer.Ordinal);
+    // Only an ancestor as long as a stored key is looked up.
     // Built on the first Add: most sets stay empty for their whole selection.
     private HashSet<int>? _lengths;
     private volatile HashSet<string>? _ancestors;
@@ -23,7 +23,7 @@ public sealed class PrefixSet
         if (_keys.Count == 0) return false;
         if (Covers(key)) return true;
         // Add finishes before row readers start, so racing builds produce identical sets.
-        var ancestors = _ancestors ??= new HashSet<string>(_keys.SelectMany(PathNames.Ancestors), PathNames.Comparer);
+        var ancestors = _ancestors ??= new HashSet<string>(_keys.SelectMany(PathNames.Ancestors), StringComparer.Ordinal);
         return ancestors.Contains(key);
     }
 

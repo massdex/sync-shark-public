@@ -89,6 +89,8 @@ internal static class FolderSettingsTests
                 probe.Faults.Add(new(nameof(IRemoteReader.RootIdAsync),0,1,FaultKind.CursorReset));
                 summary=await CancelSave(runner,main,editor);
                 Check.Require(probe.Faults.PendingCount==1,"Cancel sent the create request to the host");
+                await InvalidCreate(runner,main,editor);
+                Check.Require(probe.Faults.PendingCount==1,"Invalid rules reached the provider");
             } finally { fixture.Accounts.Remove(account); }
             foreach (var value in new[]{main.GetString(Resource.String.pair_name),name,main.GetString(Resource.String.editor_phone_folder),disk.Root,
                 main.GetString(Resource.String.editor_dropbox_folder),remote,ClientText.Get(ClientKey.Account),label,main.GetString(Resource.String.editor_first_sync),
@@ -108,7 +110,55 @@ internal static class FolderSettingsTests
             await CancelExclusion(runner,main,editor);
             await RecreateFolderPage(runner,main);
             await FolderPickerTests.SavedPhone(runner,main,fixture,saved);
+            await IgnoreEdits(runner,main,fixture,saved.Id);
         } finally { runner.RunOnMainSync(()=>{main.Navigation.SelectedItemId=Resource.Id.tab_settings;main.Navigation.SelectedItemId=Resource.Id.tab_pairs;}); }
+    }
+
+    private static async Task InvalidCreate(Instrumentation runner,Main main,Pair editor)
+    {
+        Task<bool> save=null!;
+        runner.RunOnMainSync(()=>{
+            main.FindViewById<TabLayout>(Resource.Id.editor_tabs)!.GetTabAt(1)!.Select();
+            main.FindViewById<EditText>(Resource.Id.editor_input)!.Text="FileName:bad/path";
+            save=editor.Save();
+        });
+        await UiWait.Rendered(runner,main,()=>save.IsCompleted || WindowInspector.GlobalWindowViews.Any(v=>v.FindViewById<Button>(global::Android.Resource.Id.Button1)?.IsShown==true));
+        if (!save.IsCompleted) runner.RunOnMainSync(()=>ScreensTests.ClickDialog(global::Android.Resource.Id.Button1));
+        Check.Require(!await StageLimit.Run("Invalid create",token=>save.WaitAsync(token)),"Invalid create succeeded");
+        runner.RunOnMainSync(()=>{
+            var field=main.FindViewById<EditText>(Resource.Id.editor_input)!;
+            Check.Require(field.Text=="FileName:bad/path" && field.Error==global::SyncShark.Core.Contracts.Text.Get(TextKey.InvalidIgnoreValue),"Create lost the invalid rule or its refusal");
+            field.Text=""; main.FindViewById<TabLayout>(Resource.Id.editor_tabs)!.GetTabAt(0)!.Select();
+        });
+    }
+
+    private static async Task IgnoreEdits(Instrumentation runner,Main main,TestHost fixture,string id)
+    {
+        var before=fixture.Definition(id).Rules.Ignores.ToArray();
+        var a=new IgnoreRule(IgnoreRule.KindName.FileName,"a"); var c=a with {Value="c"};
+        var editor=new Pair(main);
+        EditText Field()=>main.FindViewById<EditText>(Resource.Id.editor_input)!;
+        async Task<bool> Save(string text) {
+            Task<bool> send=null!;
+            runner.RunOnMainSync(()=>{ Field().Text=text; send=editor.Save(); });
+            return await StageLimit.Run("Save ignore rules",token=>send.WaitAsync(token));
+        }
+        try {
+            await fixture.Call("pair.update",new PairUpdate(id,[a]));
+            await Open(runner,editor,null,id);
+            runner.RunOnMainSync(()=>main.FindViewById<TabLayout>(Resource.Id.editor_tabs)!.GetTabAt(1)!.Select());
+            await fixture.Call("pair.update",new PairUpdate(id,[a,c]));
+            const string bad="FileName:b;FileName:bad/path";
+            Check.Require(!await Save(bad) && fixture.Definition(id).Rules.Ignores.SequenceEqual([a,c]),"Invalid draft saved a prefix");
+            runner.RunOnMainSync(()=>Check.Require(Field().Enabled && Field().Text==bad && Field().Error==global::SyncShark.Core.Contracts.Text.Get(TextKey.InvalidIgnoreValue),"Missing editable ignore field refusal"));
+            Check.Require(await Save("FileName:a;FileName:J\u030C") && PairDraft.IgnoreText(fixture.Definition(id).Rules.Ignores)=="FileName:a;FileName:c;FileName:j\u030C","Lost the independent edit or prepared the value twice");
+            using var state=new Bundle(); runner.RunOnMainSync(()=>editor.Store(state));
+            Check.Require(state.GetString("ignores")=="FileName:a;FileName:c;FileName:j\u030C","Editor did not adopt the saved spelling");
+            Check.Require(await Save("FileName:a;FileName:c") && fixture.Definition(id).Rules.Ignores.SequenceEqual([a,c]),"Displayed rule was not removable");
+            foreach(var sigma in new[]{"ΟΣ","Οσ"}) {
+                Check.Require(await Save("FileName:"+sigma) && fixture.Definition(id).Rules.Ignores is [{Value:"οσ"}],"Wrong invariant sigma spelling");
+            }
+        } finally { await fixture.Call("pair.update",new PairUpdate(id,before)); }
     }
 
     private static async Task OpenWithAccounts(Instrumentation runner,Main main,Pair editor,string root,Bundle draft,string label)

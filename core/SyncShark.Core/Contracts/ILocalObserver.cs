@@ -39,10 +39,10 @@ public interface ILocalObserver : IAsyncDisposable
     /// <summary>Runs the observer until cancelled or disposed.</summary>
     Task RunAsync(CancellationToken ct);
 
-    /// <summary>Walks the pair's tree, or the folder at <paramref name="rangeKey"/>, under the pair's recorded root identity.</summary>
-    IAsyncEnumerable<WalkBatch> WalkAsync(PairDef pair, PathScope scope, string? rangeKey, CancellationToken ct,
+    /// <summary>Walks the pair's tree, or the selected folder <paramref name="rangeRoot"/>, under the pair's recorded root identity.</summary>
+    IAsyncEnumerable<WalkBatch> WalkAsync(PairDef pair, PathScope scope, LocalSeen? rangeRoot, CancellationToken ct,
         bool owned = false, Action<string, long, bool>? reconcile = null);
 
-    /// <summary>Reads the item at <paramref name="rangeKey"/> itself, or null when it is absent.</summary>
-    LocalSeen? ReadRangeRoot(PairDef pair, string rangeKey, bool owned, PathScope scope, Action<string, long, bool>? reconcile);
+    /// <summary>Reads <paramref name="path"/> itself. Null facts prove absence; a null result supplies no evidence.</summary>
+    LocalSeen? ReadRangeRoot(PairDef pair, string path, bool owned, PathScope scope, Action<string, long, bool>? reconcile);
 }

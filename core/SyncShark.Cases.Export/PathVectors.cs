@@ -15,7 +15,7 @@ internal static class PathVectors
 
     private static readonly (string Left, string Right)[] SamePairs =
     [
-        ("café", "cafe\u0301"), ("Dir/File", "dir/file"), ("A", "A"), ("a", "b"), ("Straße", "STRASSE"),
+        ("café", "cafe\u0301"), ("\u212a", "K"), ("i\u0307", "İ"), ("cafe\u0301", "CAFÉ"), ("Dir/File", "dir/file"), ("A", "A"), ("a", "b"), ("Straße", "STRASSE"),
         ("Ä", "ä"), ("Æ", "æ"), ("item", "item "),
     ];
 
@@ -88,7 +88,8 @@ internal static class PathVectors
             Add(vectors, "Normalize", new JsonObject { ["spec"] = Json.Text(spec) }, () => RuleList(IgnoreRule.Normalize(IgnoreRule.Parse(spec))));
         }
         Add(vectors, "ParseForEdit", new JsonObject { ["spec"] = Json.Text("none") }, () => RuleList(IgnoreRule.ParseForEdit("none")));
-        Add(vectors, "Normalize", new JsonObject { ["spec"] = Json.Text("FileExtension:*.TMP") }, () => RuleList(IgnoreRule.Normalize(IgnoreRule.Parse("FileExtension:*.TMP"))));
+        foreach (var spec in new[] { "FileExtension:*.TMP", "FileName:ΟΣ", "FileName:Οσ", "FileName:J\u030C" })
+            Add(vectors, "Normalize", new JsonObject { ["spec"] = Json.Text(spec) }, () => RuleList(IgnoreRule.Normalize(IgnoreRule.Parse(spec))));
         foreach (var spec in new[] { "FileName:item", "FileNamePrefix:~$", "FileExtension:.tmp", "FileName:note", "FolderName:cache" })
             Add(vectors, "Format", new JsonObject { ["spec"] = Json.Text(spec) }, () => Json.Text(IgnoreRule.Format(IgnoreRule.Normalize(IgnoreRule.Parse(spec))[0])));
         foreach (var (path, isDirectory, kind, value) in new[]
@@ -107,6 +108,8 @@ internal static class PathVectors
     public static JsonArray Scopes()
     {
         var vectors = new JsonArray();
+        var keys = new[] { "omit", "OMIT/child", "omitted", "docs/~$draft.docx", "custom.tmp", "$Recycle.Bin", "Recycle Bin", "keep", "keep/child", "old/sub", "old/sub/child", "first", "first/deep", "first/deep/x", "other" }
+            .Select(input => (input, PathNames.Key(input))).ToArray();
         foreach (var scenario in new (string Name, string Root, DriveType Drive, PairRules Rules)[] {
                      ("fixed-with-exclusion", "C:\\Pair", DriveType.Fixed, new PairRules([new("omit")], IgnoreRule.Parse("FileName:custom.tmp"))),
                      ("removable-volume-root", "F:\\", DriveType.Removable, new PairRules([], [])),
@@ -117,15 +120,14 @@ internal static class PathVectors
             var pair = new PairDef("pair", "Pair", scenario.Root, "/Pair", "dropbox", "account", scenario.Rules, null, null);
             var scope = new PathScope(pair, scenario.Drive);
             var queries = new JsonArray();
-            object[] keys = ["omit", "OMIT/child", "omitted", "docs/~$draft.docx", "custom.tmp", "$Recycle.Bin", "Recycle Bin", "keep", "keep/child", "old/sub", "old/sub/child", "first", "first/deep", "first/deep/x", "other"];
-            foreach (var key in keys.Cast<string>())
+            foreach (var (input, key) in keys)
             {
-                Add(queries, "CoversKey Local", new JsonObject { ["key"] = Json.Text(key) }, () => JsonValue.Create(scope.CoversKey(Side.Local, key)));
-                Add(queries, "CoversKey Remote", new JsonObject { ["key"] = Json.Text(key) }, () => JsonValue.Create(scope.CoversKey(Side.Remote, key)));
-                Add(queries, "HasRuleAtOrUnder Local", new JsonObject { ["key"] = Json.Text(key) }, () => JsonValue.Create(scope.HasRuleAtOrUnder(Side.Local, key)));
-                Add(queries, "HasRuleAtOrUnder Remote", new JsonObject { ["key"] = Json.Text(key) }, () => JsonValue.Create(scope.HasRuleAtOrUnder(Side.Remote, key)));
-                Add(queries, "IsRuleRoot", new JsonObject { ["key"] = Json.Text(key) }, () => JsonValue.Create(scope.IsRuleRoot(key)));
-                Add(queries, "Range", new JsonObject { ["key"] = Json.Text(key) }, () => ContractJson.Range(scope.Range(key)));
+                Add(queries, "CoversKey Local", new JsonObject { ["key"] = Json.Text(input) }, () => JsonValue.Create(scope.CoversKey(Side.Local, key)));
+                Add(queries, "CoversKey Remote", new JsonObject { ["key"] = Json.Text(input) }, () => JsonValue.Create(scope.CoversKey(Side.Remote, key)));
+                Add(queries, "HasRuleAtOrUnder Local", new JsonObject { ["key"] = Json.Text(input) }, () => JsonValue.Create(scope.HasRuleAtOrUnder(Side.Local, key)));
+                Add(queries, "HasRuleAtOrUnder Remote", new JsonObject { ["key"] = Json.Text(input) }, () => JsonValue.Create(scope.HasRuleAtOrUnder(Side.Remote, key)));
+                Add(queries, "IsRuleRoot", new JsonObject { ["key"] = Json.Text(input) }, () => JsonValue.Create(scope.IsRuleRoot(key)));
+                Add(queries, "Range", new JsonObject { ["key"] = Json.Text(input) }, () => ContractJson.Range(scope.Range(key)));
             }
             foreach (var (local, remote, folder) in new (string?, string?, bool?)[] {
                          ("omit/child", null, false), (null, "omit/child", false), ("omitted", null, true), ("docs/~$draft.docx", null, false),

@@ -104,8 +104,7 @@ internal static class ExclusionStoreChecks
         await foreach (var n in db.Pairs.NoticesAsync("p", default)) notices.Add(n);
         Check.Require(notices.Any(n => n is { Path: "D", Error: nameof(TextKey.InfoAppearedOnPc) }), "D* shows the derived special-case notice");
         await db.Pairs.FinishRemovalAsync("p", new("D", Side.Local, "5"), nameof(TextKey.FailRemovalLeftItems), default);
-        var pair = db.Pairs.Find("p")!;
-        await db.Pairs.SetRulesAsync("p", pair.Rules with { Removals = [new("D", Side.Local, "5")] }, default);
+        await db.Pairs.SetRulesAsync("p", r => r with { Removals = [new("D", Side.Local, "5")] }, default);
         await db.Pairs.FinishRemovalAsync("p", new("D", Side.Local, "5"), nameof(TextKey.FailRemovalLeftItems), default);
         notices.Clear(); await foreach (var n in db.Pairs.NoticesAsync("p", default)) notices.Add(n);
         Check.Require(db.Pairs.Find("p")!.Rules.Removals.Count == 0 && notices.Any(n => n is { Path: "D", Error: nameof(TextKey.FailRemovalLeftItems) }), "A refused removal shows its notice on the rule's root");
@@ -115,6 +114,15 @@ internal static class ExclusionStoreChecks
         await db.Write(c => { PairStore.MoveExclusions(c, "p", "N", "M"); return 0; }, default);
         Check.Require(db.Pairs.Find("p")!.Rules.Exclusions.Select(e => e.Path).Order().SequenceEqual(["D", "M"]), "A move onto a recorded path keeps one record");
         Check.Require(db.Pairs.Counts("p", PathNames.Key("a"), Side.Local) == (1, 3), "Save box counts come from one range aggregate of records");
+        foreach (var (old, from) in new[] { ("Cafe\u0301", "Café"), ("Café", "Cafe\u0301") })
+        {
+            await db.Pairs.SetRulesAsync("p", _ => new([new(old + "/hold"), new("Cafés/next")], [],
+                FirstSyncs: [parent with { Path = old + "/child" }], Removals: [new(old + "/hold", Side.Remote, "id")]), default);
+            await db.Write(c => { PairStore.MoveExclusions(c, "p", from, "de\u0301part"); return 0; }, default);
+            var moved = db.Pairs.Find("p")!.Rules;
+            Check.Require(moved.Exclusions.Select(e => e.Path).SequenceEqual(["départ/hold", "Cafés/next"]) &&
+                moved.FirstSyncs.Single().Path == "départ/child" && moved.Removals.Single().Path == "départ/hold", "A move sliced a different spelling or consumed its neighbor");
+        }
     }
 
     // A derived notice pages in the stored key order: a supplementary character sorts after U+E000 there, though not in UTF-16 order.
@@ -159,6 +167,18 @@ internal static class ExclusionStoreChecks
             try { await db.Pairs.AcceptRootsAsync(target, ids, null, default); throw new InvalidOperationException("An endpoint changed without first sync"); }
             catch (InvalidDataException) { Check.Require(db.Pairs.Find("e")!.SameEndpoints(restarted), "A refused move changed the mapping"); }
         }
+        // In the reverse order, progress and removal completion must preserve the edit too.
+        var removal = new PendingRemoval("X", Side.Local, "5");
+        foreach (var editFirst in new[] { false, true }) {
+            await db.Pairs.SetRulesAsync("e", _ => restarted.Rules with { FirstSynced = false, Removals = [removal] }, default);
+            if (!editFirst) await db.Pairs.FinishRemovalAsync("e", removal, null, default);
+            await db.Pairs.SetRulesAsync("e", r => r with { NewFilesOnlineOnly = true }, default);
+            if (editFirst) await db.Pairs.FinishRemovalAsync("e", removal, null, default);
+            await db.Pairs.MarkScannedAsync("e", fresh, default);
+            Check.Require(db.Pairs.Find("e")!.Rules is { NewFilesOnlineOnly: true, Removals.Count: 0, FirstSyncs: [{ Scanned: true }] } &&
+                await db.Pairs.SettleAsync("e", fresh, default) && db.Pairs.Find("e")!.Rules is { NewFilesOnlineOnly: true, Removals.Count: 0, FirstSyncs.Count: 0, FirstSynced: true },
+                "A completed removal returned or progress undid a later edit");
+        }
 
     }
 
@@ -173,7 +193,7 @@ internal static class ExclusionStoreChecks
         var inFlight = db.Pairs.Find("f", PathNames.Key("R/x.txt"))!;
         // A failure before the Save leaves retry state that a late result would advance (failure, refusal) or reset (export-only).
         await db.Base.RecordAsync("f", [new(inFlight, RecordKind.Failed, inFlight.Local, inFlight.Remote, null, nameof(TextKey.FailLocalUnreadable), long.MaxValue)], default);
-        await db.Pairs.SetRulesAsync("f", new([new("R", Kept.Local)], []), default);
+        await db.Pairs.SetRulesAsync("f", r => r with { Exclusions = [new("R", Kept.Local)] }, default);
         var frozen = db.Pairs.Find("f", PathNames.Key("R/x.txt"))!;
         Check.Require(frozen is { Tries: > 0, LastError: not null }, "The frozen row has no retry state for a late result to change");
         foreach (var (kind, note, next) in new[] { (RecordKind.Synced, (string?)null, 0L), (RecordKind.Failed, nameof(TextKey.FailLocalUnreadable), long.MaxValue), (RecordKind.Refused, null, 0L), (RecordKind.ExportOnly, null, 0L) })
@@ -184,34 +204,34 @@ internal static class ExclusionStoreChecks
         var absent = inFlight with { Key = PathNames.Key("R/y.txt"), Path = "R/y.txt" };
         await db.Base.RecordAsync("f", [new(absent, RecordKind.Synced, absent.Local, absent.Remote, null, null, 0)], default);
         Check.Require(db.Pairs.Find("f", absent.Key) == null, "A late success inserted a row under the rule");
-        await db.Pairs.SetRulesAsync("f", new([], []), default);
+        await db.Pairs.SetRulesAsync("f", r => r with { Exclusions = [] }, default);
         await db.Observed.ApplyLocalAsync("f", [new("R", null)], null, default); // Frees the file identity the move below uses.
         await Synced(db, "f", "Out", true); await Synced(db, "f", "Out/m.txt", false);
         await db.Observed.ApplyLocalAsync("f", [new("Out/m.txt", null), new("In", Folder with { FileId = 7 }), new("In/m.txt", File)], null, default);
         async Task<int> Moves(params FirstSyncRange[] ranges)
         {
-            await db.Pairs.SetRulesAsync("f", new([], [], FirstSyncs: ranges), default);
+            await db.Pairs.SetRulesAsync("f", r => r with { FirstSyncs = ranges }, default);
             return DueBatch.Read(db, "f", long.MaxValue, 100, default).Batch.Moves.Count(m => m.From.Key == PathNames.Key("Out/m.txt"));
         }
         Check.Require(await Moves() == 1, "The move fixture does not match a move outside ranges");
         Check.Require(await Moves(new FirstSyncRange("In", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything, Scanned: true)) == 0, "A move landed inside a pending range");
         Check.Require(await Moves(new FirstSyncRange("Out", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything, Scanned: true)) == 0, "A move left a pending range");
         // A move that was in flight when a Save froze its destination records nothing there.
-        await db.Pairs.SetRulesAsync("f", new([], []), default);
+        await db.Pairs.SetRulesAsync("f", r => r with { FirstSyncs = [] }, default);
         var move = DueBatch.Read(db, "f", long.MaxValue, 100, default).Batch.Moves.Single(m => m.From.Key == PathNames.Key("Out/m.txt"));
-        await db.Pairs.SetRulesAsync("f", new([new("In", Kept.Both)], []), default);
+        await db.Pairs.SetRulesAsync("f", r => r with { Exclusions = [new("In", Kept.Both)] }, default);
         await db.Base.RecordAsync("f", [new(move.From, RecordKind.Synced, move.To.Local, move.From.Remote, "In/m.txt", null, 0, move.To)], default);
         Check.Require(db.Pairs.Find("f", PathNames.Key("In/m.txt"))!.Base == null && db.Pairs.Find("f", PathNames.Key("Out/m.txt"))!.Base != null, "An in-flight move recorded into a frozen folder");
         // A scan staged before a Save merges nothing below the newly hidden folder.
         await using (var scan = await db.Observed.OpenRepairAsync("f", false, null, default))
         {
             await scan.AddLocalAsync([new("Q", Folder with { FileId = 31 }), new("Q/late.txt", File with { FileId = 32 })], default);
-            await db.Pairs.SetRulesAsync("f", new([new("In", Kept.Both), new("Q", Kept.Both)], []), default);
+            await db.Pairs.SetRulesAsync("f", r => r with { Exclusions = [new("In", Kept.Both), new("Q", Kept.Both)] }, default);
             await scan.MergeAsync(true, false, default);
         }
         Check.Require(db.Pairs.Find("f", PathNames.Key("Q")) != null && db.Pairs.Find("f", PathNames.Key("Q/late.txt")) == null, "A scan staged before the Save merged a row below the hidden folder");
         // A folder move whose destination became a rule root records nothing: no descendant is seeded or given a baseline there.
-        await db.Pairs.SetRulesAsync("f", new([], []), default);
+        await db.Pairs.SetRulesAsync("f", r => r with { Exclusions = [] }, default);
         foreach (var (name, local, remote) in new[] { ("A", Folder with { FileId = 41 }, CloudFolder with { Id = "a41" }), ("A/k.txt", File with { FileId = 42 }, CloudFile with { Id = "k42" }),
             ("A/Sub", Folder with { FileId = 43 }, CloudFolder with { Id = "s43" }), ("A/Sub/x.txt", File with { FileId = 44 }, CloudFile with { Id = "x44" }) })
         {
@@ -222,11 +242,11 @@ internal static class ExclusionStoreChecks
         }
         await db.Observed.ApplyLocalAsync("f", [new("A", null), new("B", Folder with { FileId = 41 })], null, default);
         var folderMove = DueBatch.Read(db, "f", long.MaxValue, 100, default).Batch.Moves.Single(m => m.From.Key == PathNames.Key("A"));
-        await db.Pairs.SetRulesAsync("f", new([new("B", Kept.Both)], []), default);
+        await db.Pairs.SetRulesAsync("f", r => r with { Exclusions = [new("B", Kept.Both)] }, default);
         await db.Base.RecordAsync("f", [new(folderMove.From, RecordKind.Synced, folderMove.To.Local, folderMove.From.Remote, "B", null, 0, folderMove.To)], default);
         Check.Require(db.Pairs.Find("f", PathNames.Key("B/k.txt")) == null && db.Pairs.Find("f", PathNames.Key("A/k.txt"))!.Base != null, "A folder move recorded descendants into a frozen rule root");
         // The same move with a rule only at the nested destination B/Sub: the rest moves, the frozen descendants record nothing there.
-        await db.Pairs.SetRulesAsync("f", new([new("B/Sub", Kept.Both)], []), default);
+        await db.Pairs.SetRulesAsync("f", r => r with { Exclusions = [new("B/Sub", Kept.Both)] }, default);
         await db.Base.RecordAsync("f", [new(folderMove.From, RecordKind.Synced, folderMove.To.Local, folderMove.From.Remote, "B", null, 0, folderMove.To)], default);
         Check.Require(db.Pairs.Find("f", PathNames.Key("B/k.txt"))?.Base != null, "The nested-rule move fixture does not move the parent's other children");
         Check.Require(db.Pairs.Find("f", PathNames.Key("B/Sub/x.txt"))?.Base == null && db.Pairs.Find("f", PathNames.Key("B/Sub"))?.Base == null,

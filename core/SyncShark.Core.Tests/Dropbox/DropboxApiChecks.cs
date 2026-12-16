@@ -91,6 +91,13 @@ internal static class DropboxApiChecks
             using var body=await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
             Check.Require(body.RootElement.GetProperty("error").ValueKind==JsonValueKind.Object && b.Limiter.Remaining("one",false)>TimeSpan.Zero,"token refusal lost its body or authorization floor");
         }
+        var feedLog = new Log(); var feed = host.CreateAccountScope(feedLog,null,"feed");
+        handler.Busy = DropboxProtocol.TooManyRequests;
+        using var cancelled = new CancellationTokenSource();
+        var waiting = feed.CallJsonAsync(DropboxProtocol.ListFolder,"{}",cancelled.Token);
+        Check.Require(feedLog.Waits==1 && !waiting.IsCompleted,"One feed 429 must have only its limiter pause");
+        cancelled.Cancel();
+        try { await waiting; throw new InvalidDataException("Feed ignored cancellation"); } catch(OperationCanceledException) { }
         await NamespaceCommit(false); await NamespaceCommit(true);
     }
 

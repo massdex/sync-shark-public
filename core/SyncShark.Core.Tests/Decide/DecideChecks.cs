@@ -135,6 +135,10 @@ internal static class DecideChecks
         Expect(Input(row with { Local = localFolder, Remote = remoteFolder, RemoteName = "file", Base = null }), Op.Record);
         Expect(Input(row with { Local = localFolder, Remote = null, Base = savedFolder }), Op.DeleteLocal);
         Expect(Input(row with { Local = null, Remote = remoteFolder, Base = null }), Op.CreateLocalFolder);
+        var composed = row with { Key = "DIR/CAFÉ", Path = "Dir/Café", LocalName = "Café", RemoteName = "Café" };
+        Expect(Input(composed), Op.Record);
+        Expect(Input(composed with { LocalName = "CAFÉ" }), Op.RenameCaseRemote, target: "Dir/CAFÉ");
+        Expect(Input(composed with { RemoteName = "CAFÉ" }), Op.RenameCaseLocal, target: "Dir/CAFÉ");
         Expect(Input(row with { LocalName = "FILE" }), Op.RenameCaseRemote, target: "Dir/FILE");
         Expect(Input(row with { RemoteName = "file" }), Op.RenameCaseLocal, target: "Dir/file");
         Expect(Input(row with { LocalName = "FILE", RemoteName = "File.hop" }), Op.RenameCaseRemote, target: "Dir/FILE");

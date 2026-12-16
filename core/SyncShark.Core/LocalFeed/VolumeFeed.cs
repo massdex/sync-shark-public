@@ -31,10 +31,11 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
 
     /// <summary>False: the change journal resumes from the stored position, so a start walks only when that position is missing.</summary>
     public bool WalksEveryStart => false;
-    public IAsyncEnumerable<WalkBatch> WalkAsync(PairDef pair, PathScope scope, string? rangeKey, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null) =>
-        LocalWalk.WalkAsync(pair.LocalRoot, pair.Roots!, scope, rangeKey, ct, nominate: owned, reconcile: reconcile, settings: settings);
-    public LocalSeen? ReadRangeRoot(PairDef pair, string rangeKey, bool owned, PathScope scope, Action<string,long,bool>? reconcile) =>
-        LocalWalk.ReadRangeRoot(pair.LocalRoot, pair.Roots!, rangeKey, owned, scope, reconcile);
+    /// <inheritdoc/>
+    public IAsyncEnumerable<WalkBatch> WalkAsync(PairDef pair, PathScope scope, LocalSeen? rangeRoot, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null) =>
+        LocalWalk.WalkAsync(pair.LocalRoot, pair.Roots!, scope, rangeRoot, ct, nominate: owned, reconcile: reconcile, settings: settings);
+    public LocalSeen? ReadRangeRoot(PairDef pair, string path, bool owned, PathScope scope, Action<string,long,bool>? reconcile) =>
+        LocalWalk.ReadRangeRoot(pair.LocalRoot, pair.Roots!, path, owned, scope, reconcile);
     public JournalPosition Head() => journal.Retained(volumeRoot).Tail;
     public bool CaughtUp(string id,JournalPosition head)
     {
@@ -114,7 +115,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
     }
     private async Task<int> BackOffAsync(Exception e,Member[] unread,int attempts,CancellationToken ct)
     {
-        log.Line(LogLine.Of("Wait",nameof(Apply),volumeRoot,e.Message,nameof(Outcome.Transient)));
+        log.Line(LogLine.Of("Wait",nameof(Apply),"",e.GetType().Name,nameof(Outcome.Transient)));
         stalled=true; ReleaseAll();
         await settings.Backoff.WaitAsync(settings.Backoff.RetryDelay(attempts),settings.Clock,ct);
         foreach(var m in unread) Retry(m,e is JournalSourceException j ? j.Status.ToString() : e.GetType().Name,Native(e));
@@ -125,25 +126,27 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
     {
         PairActivitySlot.Current.Value=m.Activity; // The volume pump serves more than one pair.
         var pair=m.Pair; var scope=m.Scope(); var expected=LocalWalk.Expected(pair.Roots!);
-        var names=await PlaceRecords(m,records,expected,scope,ct);
+        void CheckRoot() => DriveIdentity.Open(pair.LocalRoot, expectedRoot: expected).Dispose();
+        bool rootReported=false;
+        var relevant=records.Where(r=> {
+            if(r.Usn<m.Cursor.NextUsn || (r.Reason&(Content|Create|Delete|Old|New|Links|Reparse|Close))==0) return false;
+            if(r.FileId!=expected.FileId) return true;
+            rootReported=true;
+            return false;
+        }).ToArray();
+        // Placement can reconcile pins, so check a reported root before placing even the first child.
+        if(rootReported) CheckRoot();
+        var names=await PlaceRecords(m,relevant,expected,scope,ct);
         var slot=names.Count==0 ? null : m.Activity;
         if(slot!=null) lock(slot) { slot.JournalItems=names.Count; slot.LocalReadToken++; }
         try
         {
-            List<LocalSeen> seen=[], folders=[];
-            foreach(var (path,entry) in names)
+            var (seen, folders, hasAbsence) = ReadChanges(m, names, ct);
+            if(hasAbsence)
             {
-                using var reading=m.Activity?.At(PairActivityKind.ReadLocal,path);
-                ct.ThrowIfCancellationRequested(); LocalFacts? facts;
-                // An item whose place or facts cannot be read is observed unread: one notice for it, retried, cleared by its next change.
-                try {
-                    facts=entry.Unread is {} id ? LocalFacts.Unread(entry.Folder) with { FileId=id } : LocalStat.Read(Path.Combine(pair.LocalRoot,path));
-                }
-                catch(Exception e) when(LocalErrors.IsFileFailure(e)) { facts=LocalFacts.Unread(entry.Folder); }
-                if(entry.Folder && (facts==null || entry.Arrival && facts is {IsFolder:true, Size:>=0})) folders.Add(new(path,facts));
-                else seen.Add(new(path,facts));
+                if(!rootReported) CheckRoot();
+                if(m.Owned && BindingLost(m)) return;
             }
-            if (m.Owned && (seen.Any(p=>p.Facts==null) || folders.Any(p=>p.Facts==null)) && BindingLost(m)) return;
             await WalkFolders(m,scope,folders,seen,ct);
             // Advance only after all chunks; cursor-only acknowledgements of unrelated activity would feed the journal.
             if(names.Count!=0) await store.ApplyLocalAsync(pair.Id,seen,next,ct);
@@ -153,6 +156,30 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         }
         finally { if(slot!=null) lock(slot) slot.LocalReadToken--; }
     }
+    private static (List<LocalSeen> Seen, List<LocalSeen> Folders, bool HasAbsence) ReadChanges(Member m,
+        Dictionary<string,(bool Folder,bool Arrival,long? Unread)> names, CancellationToken ct)
+    {
+        List<LocalSeen> seen=[], folders=[];
+        bool hasAbsence=false;
+        foreach(var (path,entry) in names)
+        {
+            using var reading=m.Activity?.At(PairActivityKind.ReadLocal,path);
+            ct.ThrowIfCancellationRequested(); LocalSeen item;
+            // An item whose place or facts cannot be read is observed unread: one notice for it, retried, cleared by its next change.
+            if(entry.Unread is {} id) item=new(path, LocalFacts.Unread(entry.Folder) with { FileId=id });
+            else try {
+                var composed=PathNames.Composed(path);
+                item=path!=composed && LocalStat.Read(Path.Combine(m.Pair.LocalRoot,path)) is {} literal
+                    ? new(path,literal) : LocalStat.ReadComposed(m.Pair,composed);
+            }
+            catch(Exception e) when(LocalErrors.IsFileFailure(e)) { item=new(path,LocalFacts.Unread(entry.Folder)); }
+            hasAbsence |= item.Facts==null;
+            if(entry.Folder && (item.Facts==null || entry.Arrival && item.Facts is {IsFolder:true, Size:>=0})) folders.Add(item);
+            else seen.Add(item);
+        }
+        return (seen, folders, hasAbsence);
+    }
+
     // An absence under an owned root stands only while the root is still this pair's Cloud Files binding; otherwise retry the page in the next session.
     private bool BindingLost(Member m)
     {
@@ -175,7 +202,7 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
             await store.ApplyLocalAsync(pair.Id,folders,null,ct);
             foreach(var parent in folders.Where(p=>p.Facts!=null))
             {
-                await using var walk=LocalWalk.WalkAsync(pair.LocalRoot,pair.Roots!,scope,parent.Path,ct,reconcile:m.Reconcile,settings:settings).GetAsyncEnumerator();
+                await using var walk=LocalWalk.WalkAsync(pair.LocalRoot,pair.Roots!,scope,parent,ct,reconcile:m.Reconcile,settings:settings).GetAsyncEnumerator();
                 while(true)
                 {
                     try { if(!await walk.MoveNextAsync()) break; }
@@ -190,10 +217,9 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         }
         else seen.AddRange(folders);
     }
-    private async Task<Dictionary<string,(bool Folder,bool Arrival,long? Unread)>> PlaceRecords(Member m,IReadOnlyList<UsnRecord> records,DirectoryIdentity expected,PathScope scope,CancellationToken ct)
+    private async Task<Dictionary<string,(bool Folder,bool Arrival,long? Unread)>> PlaceRecords(Member m,UsnRecord[] relevant,DirectoryIdentity expected,PathScope scope,CancellationToken ct)
     {
         var pair=m.Pair;
-        var relevant=records.Where(r=>r.Usn>=m.Cursor.NextUsn && (r.Reason&(Content|Create|Delete|Old|New|Links|Reparse|Close))!=0 && r.FileId!=expected.FileId).ToArray();
         var ids=relevant.SelectMany(r=>new[]{unchecked((long)r.FileId),unchecked((long)r.ParentId)}).Distinct().ToArray();
         var bindings=await store.PathsByLocalIdAsync(pair.Id,ids,ct);
         var names=new Dictionary<string,(bool Folder,bool Arrival,long? Unread)>(PathNames.Comparer);
@@ -229,9 +255,8 @@ public sealed class VolumeFeed(string volumeRoot, IObservedStore store, ILog log
         var folder=(r.Attributes&FileAttributes.Directory)!=0;
         if(path.Length==0 || LocalWalk.LeftOut(scope,path,r.Attributes,unchecked((long)r.FileId),
             (r.Reason&(Create|New))!=0 ? m.Reconcile : null)) return;
-        var prior=names.GetValueOrDefault(path);
+        names.Remove(path,out var prior); // Assignment alone would keep the stored key instead of the journal spelling.
         var arrives=prior.Arrival || folder && (r.Reason&(New|Create))!=0;
-        if((r.Reason&New)!=0) names.Remove(path); // Keep the new leaf spelling on a case-only rename.
         names[path]=(folder,arrives,unread); // The latest record decides: a later placeable change reads the item again.
     }
     public async ValueTask DisposeAsync()

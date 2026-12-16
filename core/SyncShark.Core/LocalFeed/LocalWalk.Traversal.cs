@@ -4,19 +4,21 @@ namespace SyncShark.Core.LocalFeed;
 
 public static partial class LocalWalk
 {
-    private static string? Start(SafeFileHandle root,string pcRoot,PathScope? scope,string? underKey,Stack<SafeFileHandle> held,
+    private static string Start(SafeFileHandle root,string pcRoot,PathScope? scope,LocalSeen? selected,Stack<SafeFileHandle> held,
         Stack<(string Path, SafeFileHandle Handle, IEnumerator<DirectoryEntryInfo> Rows)> frames)
     {
         var dir = root; var path = string.Empty;
-        if (!string.IsNullOrEmpty(underKey))
+        if (selected != null)
         {
-            foreach (var part in PathNames.NormalizeRelative(underKey).Split('/'))
+            var parts = PathNames.NormalizeRelative(selected.Path).Split('/');
+            for (var i = 0; i < parts.Length; i++)
             {
-                var row = Named(dir,part) ?? throw new ChangedUnderneathException(underKey);
+                var row = Named(dir,parts[i]) ?? throw new ChangedUnderneathException(selected.Path);
                 path = PathNames.Child(path, row.Name);
-                if (scope?.Hides(path, null, true) == true) return null;
+                if (scope?.Hides(path, null, true) == true) throw new ChangedUnderneathException(path);
                 dir = OpenListed(dir,row.Name,row.FileId,path,out _,out var skip,out _,out _); held.Push(dir);
                 if (skip is not null) throw new ChangedUnderneathException(path);
+                if (i == parts.Length - 1 && row.FileId != selected.Facts?.FileId) throw new ChangedUnderneathException(path);
             }
         }
         frames.Push((path,dir,Enumerate(dir,string.IsNullOrEmpty(path) && scope is not null ? pcRoot : null).GetEnumerator()));

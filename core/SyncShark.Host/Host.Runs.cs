@@ -23,6 +23,32 @@ public sealed partial class Host
             onRunner?.Invoke(previous.Log,previous.Loop);
             return;
         }
+        pair = await PrepareLaunch(pair, ct);
+        if (pair.Rules.Paused) return;
+        ct.ThrowIfCancellationRequested();
+        if (previous != null) {
+            members.TryRemove(pair.Id,out _); previous.Log.Dispose(); previous.Stop.Dispose();
+        }
+        var run = ResourceNames.NewId();
+        var path = files.Resolve(Logs, pair.Id, run) ?? throw new InvalidDataException(pair.Id);
+        var log = new RunLog(files, path, Settings.LogBufferCharacters,run,Changed);
+        PairLoop loop;
+        try {
+            loop = Entry(pair);
+            log.StartSession(requested);
+            onRunner?.Invoke(log,loop);
+        } catch {
+            log.Dispose();
+            throw;
+        }
+        var stop = new CancellationTokenSource();
+        var running = Task.Run(async () => { DiagnosticLog.PairLog.Value = log; try { await loop.RunAsync(stop.Token); } finally { log.FinishSession(); } });
+        members[pair.Id] = new(log,stop,loop,running);
+        Changed();
+        _ = running.ContinueWith(task => { log.End(); RunReader.Evict(pair.Id); Changed(); },CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+    }
+    private async Task<PairDef> PrepareLaunch(PairDef pair, CancellationToken ct)
+    {
         bool accessible=true;
 #if WINDOWS
         try {
@@ -38,29 +64,9 @@ public sealed partial class Host
         }
 #endif
         if(accessible) { await Sweep(pair, ct); RefreshIcon(pair); } // Registered pairs stay visible in Explorer while paused.
-        if (pair.Rules.Paused) return;
-        ct.ThrowIfCancellationRequested();
-        if (previous != null) {
-            members.TryRemove(pair.Id,out _); previous.Log.Dispose(); previous.Stop.Dispose();
-        }
-        var run = ResourceNames.NewId();
-        var path = files.Resolve(Logs, pair.Id, run) ?? throw new InvalidDataException(pair.Id);
-        var log = new RunLog(files, path, Settings.LogBufferCharacters,run,Changed);
-        PairLoop loop;
-        try {
-            loop = Entry(pair, log);
-            log.StartSession(requested);
-            onRunner?.Invoke(log,loop);
-        } catch {
-            log.Dispose();
-            throw;
-        }
-        var stop = new CancellationTokenSource();
-        var running = Task.Run(async () => { DiagnosticLog.PairLog.Value = log; try { await loop.RunAsync(stop.Token); } finally { log.FinishSession(); } });
-        members[pair.Id] = new(log,stop,loop,running);
-        Changed();
-        _ = running.ContinueWith(task => { log.End(); RunReader.Evict(pair.Id); Changed(); },CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+        return pair;
     }
+
     private async Task Cancel(string id, string reason = RunHistory.Completed)
     {
         if (!members.TryRemove(id, out var member)) return;

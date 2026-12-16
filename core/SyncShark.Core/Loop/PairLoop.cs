@@ -7,7 +7,7 @@ namespace SyncShark.Core.Loop;
 /// <summary>Owns one pair's observation sessions, wakeups and ordered turns.</summary>
 public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume, ILocalFiles files, Func<CancellationToken,(IRemoteReader, IRemoteWriter)> provider,
     EngineSettings settings, ILog log, TimeProvider clock, Func<(bool Eligible, bool? Binding)>? rootState = null,
-    Func<bool, CancellationToken, Task>? setBound = null, Action? statusChanged = null, Func<bool>? fixNamesApp = null)
+    Func<bool, CancellationToken, Task>? setBound = null, Action? statusChanged = null, Func<bool>? fixNamesApp = null, ILog? appLog = null)
 {
     /// <summary>Signals a change to the visible operation without invalidating full pair status.</summary>
     public Action? ActivityChanged { private get; init; }
@@ -38,7 +38,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         }
     }
     private Actor ActorFor((IRemoteReader Reader, IRemoteWriter Writer) account, Action relist) =>
-        new(current, () => Volatile.Read(ref scope), db.Observed, db.Base, files, account.Reader, account.Writer, settings, log, clock, relist);
+        new(current, () => Volatile.Read(ref scope), db.Observed, db.Base, files, account.Reader, account.Writer, settings, log, clock, relist, appLog);
 #if WINDOWS
     public Task RestoreAsync(CancellationToken ct) => ActorFor(provider(ct), Signal).RestoreAsync(ct);
     public Task MaterializeAsync(CancellationToken ct, string? under = null) => ActorFor(provider(ct), Signal).MaterializeAsync(ct, under);

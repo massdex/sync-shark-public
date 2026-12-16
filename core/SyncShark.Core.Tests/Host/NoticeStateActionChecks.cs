@@ -104,7 +104,7 @@ internal static class NoticeStateActionChecks
 
         var d = await f.AddPaused("D");
         await db.Observed.ApplyLocalAsync(d.Id, [new("d", new(false, 1, 1, 1))], null, default);
-        await db.Pairs.SetRulesAsync(d.Id, d.Rules with { Exclusions = [new("d", Kept.Remote)] }, default);
+        await db.Pairs.SetRulesAsync(d.Id, r => r with { Exclusions = [new("d", Kept.Remote)] }, default);
         const string appeared = nameof(TextKey.InfoAppearedOnPc);
         var appearance = await Preview(new { id = d.Id, rows = new[] { new { path = "d", state = "both", notice = appeared } }, preview = true });
         var wrong = await Confirm(new { id = d.Id, rows = new[] { new { path = "d", state = "both", notice = nameof(TextKey.InfoAppearedInDropbox), outcome = appearance.Single().Outcome } } });

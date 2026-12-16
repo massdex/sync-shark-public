@@ -157,8 +157,10 @@ internal static class RemovalChecks
             var remoteActor = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base,new LocalWrites(), more, more, SettingsParser.Load(), new Sink(), TimeProvider.System, () => { });
             Check.Require(await remoteActor.RemoveAsync(new("G", Side.Remote, "fid"), false, () => true, default) == 1 && more.Deletes.Count == 0, "A first empty page with more to come is not an empty folder");
             var empty = new Pages(new RemotePage([], "c1", true), new RemotePage([], "c2", false));
-            var emptyActor = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base,new LocalWrites(), empty, empty, SettingsParser.Load(), new Sink(), TimeProvider.System, () => { });
+            var run = new List<string>(); var app = new List<string>();
+            var emptyActor = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base,new LocalWrites(), empty, empty, SettingsParser.Load(), new Loop.RepairChecks.Log(run.Add), TimeProvider.System, () => { }, new Loop.RepairChecks.Log(app.Add));
             Check.Require(await emptyActor.RemoveAsync(new("G", Side.Remote, "fid"), false, () => true, default) == 0 && empty.Deletes.Single().ParentRev == null, "Every page empty: the folder is deleted");
+            Check.Require(run.Count == 0 && app.SequenceEqual([LogLine.Of("Issue", "RemoveAsync", "G", pair.Id, "DeleteAsync")]), "Successful removal must appear only in process diagnostics");
         }
         finally { dir.Delete(true); }
     }

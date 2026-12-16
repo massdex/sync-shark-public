@@ -1,3 +1,4 @@
+extern alias cli;
 using SyncShark.Cli.Shared.Api;
 using SyncShark.Core.Store;
 
@@ -19,12 +20,16 @@ internal static class NoticeGroupCliChecks
         string[] Lines(string text) => text.TrimEnd().Split(Environment.NewLine);
         Check.Require(Due().Length == 0, "Setup: a seeded notice was due");
 
+        using var clientLog = cli::SyncShark.Cli.Shared.LogFiles.OpenApp(f.Folder.FullName);
         // retry-all lists the notices that offer Retry (not the names notice) and retries nothing; with --confirm it retries those matching the search.
         Check.Require(Lines(await f.Call(0, "retry-all", "--pair", a.Id, "--search", "u")).SequenceEqual(["u1", "u2", Text.Get(TextKey.NoticeRetryAllConfirm, (TextArg.Count, "2"))]) && Due().Length == 0,
             "retry-all did not preview only the notices that offer Retry");
         Check.Require(Lines(await f.Call(0, "retry-all", "--pair", a.Id, "--search", "u", "--confirm")).SequenceEqual([Text.Get(TextKey.NoticeGroupDone, (TextArg.Count, "2"))]) &&
             Due().SequenceEqual(["u1", "u2"]), "retry-all --confirm did not retry exactly the matching notices: " + string.Join(",", Due()));
 
+        var group = RunLogChecks.ProcessLines(f.Folder.FullName);
+        Check.Require(group.Length == 2 && group[0].EndsWith("\tInProgress",StringComparison.Ordinal) && group[1].Contains("done=2; failed=0") && group[1].EndsWith("\tEnded",StringComparison.Ordinal),
+            "Preview or client echo added a second set, or the summary lost its confirmed row totals");
         // ignore-all hides only with --confirm; notices restore-all shows them again only with --confirm.
         await f.Call(0, "ignore-all", "--pair", a.Id, "--search", "u");
         Check.Require(db.Pairs.VisibleNotice(a.Id, "u1") != null, "ignore-all without --confirm hid a notice");

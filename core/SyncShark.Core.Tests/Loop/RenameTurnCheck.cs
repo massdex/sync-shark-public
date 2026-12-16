@@ -111,7 +111,7 @@ internal static class RenameTurnCheck
         var pump = volume.RunAsync(ct); var running = loop.RunAsync(ct);
         var until = RepairChecks.Until(pump, running, ct);
         bool Quiet() => loop.Status.Phase == PairPhase.Idle && DueBatch.Read(db, pair.Id, db.NowMs, int.MaxValue, ct).Batch.Rows.Count == 0;
-        async Task Choose(bool? fix) { await db.Pairs.SetRulesAsync(pair.Id, db.Pairs.Find(pair.Id)!.Rules with { FixWindowsNames = fix }, ct); }
+        async Task Choose(bool? fix) { await db.Pairs.SetRulesAsync(pair.Id, r => r with { FixWindowsNames = fix }, ct); }
         async Task<RemoteFacts?> At(string p) => (await cloud.ReadOneAsync("/Parent/" + p, ct)).Facts;
         try {
             await until(() => db.Pairs.VisibleNotice(pair.Id, "o:.txt") != null && db.Pairs.VisibleNotice(pair.Id, "c:.txt") != null &&

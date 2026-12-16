@@ -18,13 +18,13 @@ internal static class ObservationRecorder
         foreach (var (path, arrival) in paths)
         {
             ct.ThrowIfCancellationRequested();
-            LocalFacts? facts;
-            try { facts = LocalInventory.Read(pair, path); }
-            catch (global::Android.Systems.ErrnoException) { facts = LocalFacts.Unread(false); } // Unread: one notice for the item, not a lost observer.
-            if (scope.Hides(path, null, facts?.IsFolder)) continue;
-            rows.Add(new(path, facts));
-            if (arrival && facts is { IsFolder: true, Size: >= 0 } && !scope.IsRuleRoot(PathNames.Key(path)))
-                await RecordArrival(store, batchRows, pair, scope, path, rows, watch, ct, trace).ConfigureAwait(false);
+            LocalSeen row;
+            try { row = LocalInventory.Lookup(pair, path); }
+            catch (global::Android.Systems.ErrnoException) { row = new(path, LocalFacts.Unread(false)); } // Unread: one notice for the item, not a lost observer.
+            if (scope.Hides(row.Path, null, row.Facts?.IsFolder)) continue;
+            rows.Add(row);
+            if (arrival && row.Facts is { IsFolder: true, Size: >= 0 } && !scope.IsRuleRoot(PathNames.Key(row.Path)))
+                await RecordArrival(store, batchRows, pair, scope, row.Path, rows, watch, ct, trace).ConfigureAwait(false);
         }
         await CommitChanges(store, pair, scope, rows, end, trace, ct).ConfigureAwait(false);
     }

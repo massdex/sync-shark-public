@@ -119,7 +119,7 @@ public sealed partial class Actor
     {
         var send=steps.Where(s=>!Excluded(s)).ToList(); var received=new Dictionary<Step,WriteResult?>(); var results=new List<Recorded>();
         await RemoteBatch(send,results,ct,received:received);
-        await Record(results,ct);
+        if (results.Count != 0) await store.RecordAsync(pair.Id,results,ct);
         return [.. steps.Select(s=>received.TryGetValue(s,out var reply) ? Reply(reply) : RenameOutcome.Changed)];
     }
     private static RenameOutcome Reply(WriteResult? reply) => reply switch {
@@ -128,7 +128,7 @@ public sealed partial class Actor
         _=>RenameOutcome.Unconfirmed };
     private Recorded RemoteError(Step s,WriteResult w) => w.Outcome switch {
         Outcome.Changed=>Status(s,RecordKind.Refused),Outcome.Lost=>Status(s,RecordKind.Lost),
-        Outcome.Transient=>Status(s,RecordKind.Waiting,wait:w.Wait),
+        Outcome.Transient=>Status(s,RecordKind.Waiting,Limited(w) || w == WriteResult.Cancelled ? null : s.Op.ToString(),w.Wait),
         Outcome.Permanent when s.Op==Op.MoveRemote && w.Error is nameof(TextKey.FailDropboxTooManyFiles)=>Status(s,RecordKind.Split),_=>Status(s,RecordKind.Failed,w.Error ?? nameof(TextKey.FailRemoteUnreadable)) };
 
     // Joins the started placements once: their results go to the group record and the list is emptied. A Keep holds its file while it
@@ -160,8 +160,9 @@ public sealed partial class Actor
 
     private Recorded Report(Step step,Side side,Recorded record)
     {
-        if(record.Kind is RecordKind.Synced or RecordKind.Unbase && Phase(step.Op)!=0 && record.Note!=nameof(TextKey.InfoFolderKept))
-            log.Line(EffectLine(step.Op,side,record));
+        if (record.Kind is not (RecordKind.Synced or RecordKind.Unbase)) return record;
+        if (Phase(step.Op) != 0 && record.Note != nameof(TextKey.InfoFolderKept)) log.Line(EffectLine(step.Op,side,record));
+        else if (!string.IsNullOrEmpty(record.Note)) log.Result(step.Op.ToString(),record.Note,record.Read.Path);
         return record;
     }
 

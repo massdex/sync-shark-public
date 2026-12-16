@@ -1,4 +1,5 @@
 using SyncShark.Core.Store;
+using static SyncShark.Core.Contracts.PairActivitySlot;
 
 namespace SyncShark.Core.Act;
 
@@ -6,6 +7,56 @@ public sealed partial class Actor
 {
     internal static async Task<WriteResult> CreateFolderAsync(IRemoteWriter writer,string path,CancellationToken ct) =>
         (await writer.CreateFoldersAsync([path],ct)).Single();
+
+    private async Task EnsureParents(List<Step> remote,List<Recorded> results,HashSet<(Side,string)> failed,HashSet<string> ensured,CancellationToken ct)
+    {
+        var parents=remote.SelectMany(s=>PathNames.Ancestors(s.Row.Path)).DistinctBy(PathNames.Key).Where(p=>!ensured.Contains(PathNames.Key(p)))
+            .GroupBy(p=>p.Count(c=>c=='/')).OrderBy(g=>g.Key);
+        foreach(var depth in parents)
+        {
+            var names=depth.Where(p=>!PathNames.Ancestors(p).Any(a=>failed.Contains((Side.Remote,PathNames.Key(a))))).ToArray();
+            var missing=new List<string>();
+            foreach(var name in names)
+            {
+                var k=PathNames.Key(name);
+                await using var rows=observed.SubtreeAsync(pair.Id,k,ct).GetAsyncEnumerator(ct);
+                if(await rows.MoveNextAsync() && rows.Current.Key==k && rows.Current.Remote is { IsFolder:true, Size:>=0 }) ensured.Add(k);
+                else missing.Add(name);
+            }
+            names=missing.ToArray();
+            if(names.Length==0) continue;
+            try
+            {
+                using var create=Show(new(PairActivityKind.CreateFolder,WriteSide:Side.Remote,WritePath:names.Length==1?names[0]:null,ItemCount:names.Length));
+                IReadOnlyList<WriteResult> replies;
+                try { replies=await writer.CreateFoldersAsync(names.Select(Remote).ToArray(),ct); }
+                catch (Exception error) {
+                    if (error is not HttpRequestException { StatusCode:System.Net.HttpStatusCode.TooManyRequests } && !Limited(error.Data[typeof(WriteResult)] as WriteResult))
+                        foreach (var name in names) log.Result(nameof(EnsureParents),nameof(Outcome.Lost),name,error.GetType().Name);
+                    throw;
+                }
+                ReportParents(names, replies);
+                if(replies.Count!=names.Length || replies.Any(r=>r.Outcome==Outcome.Lost)) { Relist(); ct.ThrowIfCancellationRequested(); }
+                for(int i=0;i<names.Length;i++)
+                    if(replies.Count==names.Length && (replies[i].Outcome==Outcome.Done || replies[i] is {Outcome:Outcome.Changed,Facts.IsFolder:true})) ensured.Add(PathNames.Key(names[i]));
+                    else failed.Add((Side.Remote,PathNames.Key(names[i])));
+            }
+            catch(Exception) when(!ct.IsCancellationRequested) { Relist(); throw; }
+        }
+        remote.RemoveAll(s=> {if(!PathNames.Ancestors(s.Row.Path).Any(a=>failed.Contains((Side.Remote,PathNames.Key(a))))) return false;
+            results.Add(Status(s,RecordKind.Waiting)); return true;});
+    }
+
+    private void ReportParents(string[] names, IReadOnlyList<WriteResult> replies)
+    {
+        for (int i=0; i<names.Length; i++) {
+            var reply = replies.Count == names.Length ? replies[i] : null;
+            if (Limited(reply) || reply == WriteResult.Cancelled) continue;
+            if (reply is null or { Outcome:Outcome.Lost or Outcome.Transient })
+                log.Result(nameof(EnsureParents),reply?.Outcome == Outcome.Transient ? nameof(RecordKind.Waiting) : nameof(Outcome.Lost),names[i]);
+            else appLog.Result(nameof(EnsureParents),reply.Outcome.ToString(),names[i],reply is {Outcome:Outcome.Changed,Facts.IsFolder:true} ? pair.Id + " " + LogLine.Folder : pair.Id);
+        }
+    }
 
     // Deleting a folder mirrors a deletion: the other side is already gone. A confirmed removal takes a side whose other side still holds a copy.
     private static bool Eligible(ItemRow r,Side side,bool removal=false) => (removal || (side==Side.Remote ? r.Local==null : r.Remote==null)) && Matches(r,side);
@@ -91,7 +142,7 @@ public sealed partial class Actor
         try {using var removing=PairActivitySlot.Show(new(PairActivityKind.Delete,WriteSide:Side.Remote,WritePath:On(s.Row,Side.Remote))); answer=await writer.DeleteAsync([new(Remote(On(s.Row,Side.Remote)),null)],ct);}
         catch(Exception) when(!ct.IsCancellationRequested) {return Status(s,RecordKind.Lost);}
         if(answer.Count!=1) return Status(s,RecordKind.Lost);
-        if(answer[0].Error is nameof(TextKey.FailDropboxTooManyFiles)) return null;
+        if(answer[0].Error is nameof(TextKey.FailDropboxTooManyFiles)) { log.Result(s.Op.ToString(),nameof(TextKey.FailDropboxTooManyFiles),s.Row.Path); return null; }
         if(answer[0].Outcome!=Outcome.Done) return RemoteError(s,answer[0]);
         return Deleted(s,Side.Remote);
     }

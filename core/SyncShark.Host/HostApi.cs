@@ -62,18 +62,21 @@ public sealed partial class HostApi
         dispatch.Bind<RunLines>("RunLines",async (p,ct) => { await Pair(p.Pair,ct); return await host.RunReader.Lines(p,ct); });
     }
     private async Task<ApiResult> Update(PairUpdate p,CancellationToken ct) {
-        if ((p.Name != null ? 1 : 0) + (p.Ignores != null ? 1 : 0) + (p.IgnoreRuleDelta != null ? 1 : 0) + (p.DropboxIcon.HasValue ? 1 : 0) + (p.NewFilesOnlineOnly.HasValue ? 1 : 0) + (p.FixWindowsNames != null ? 1 : 0) != 1) return new(ApiResult.Invalid);
+        if (!p.ValidChange()) return new(ApiResult.Invalid);
         return await Mutate(() => Apply(p,ct),ct);
     }
     private async Task<ApiResult> Apply(PairUpdate p,CancellationToken ct) {
         var pair = await Pair(p.Id,ct);
-        if (p.Ignores?.Any(i => i == null || i.Value == null) == true) return new(ApiResult.Invalid);
         if (p.FixWindowsNames is {} fix) {
-            var rules = pair.Rules with { FixWindowsNames = fix switch { PairUpdate.AsApp => null, PairUpdate.On => true, PairUpdate.Off => false, _ => throw new ArgumentException(nameof(p.FixWindowsNames)) } };
-            await host.Store!.Pairs.SetRulesAsync(p.Id,rules,ct); // The loop reads its rules each turn; no Repair is asked.
-            if (!pair.Rules.FixesNames(host.FixWindowsNames) && rules.FixesNames(host.FixWindowsNames)) await host.Names.NameNoticesDue(pair,ct);
+            bool? choice = fix switch { PairUpdate.AsApp => null, PairUpdate.On => true, PairUpdate.Off => false, _ => throw new ArgumentException(nameof(p.FixWindowsNames)) };
+            PairRules? before = null, after = null;
+            await host.Store!.Pairs.SetRulesAsync(p.Id,r => {
+                before = r;
+                return after = r with { FixWindowsNames = choice };
+            },ct);
+            var app = host.FixWindowsNames;
+            if (before?.FixesNames(app) == false && after!.FixesNames(app)) await host.Names.NameNoticesDue(pair,ct);
         }
-        else if (p.IgnoreRuleDelta is {} delta) await host.Rules(pair,ApplyIgnoreRule(pair.Rules,delta),ct);
         else if (p.Name != null || p.DropboxIcon.HasValue) {
             if (p.Name is {} name) {
                 if (string.IsNullOrWhiteSpace(name)) return new(ApiResult.Invalid,Refusal:TextKey.PairNameRequired);
@@ -82,23 +85,36 @@ public sealed partial class HostApi
             var saved = await Pair(p.Id,ct);
             host.RefreshIcon(saved);
             return new(ApiResult.Ok,saved);
-        } else await host.Rules(pair,p.Ignores != null ? pair.Rules with { Ignores = IgnoreRule.Normalize(p.Ignores) } : pair.Rules with { NewFilesOnlineOnly = p.NewFilesOnlineOnly!.Value },ct);
+        } else if (p.NewFilesOnlineOnly is {} online) {
+            await host.Rules(pair,r => r with { NewFilesOnlineOnly = online },ct);
+        } else {
+            if (IgnoreRule.PrepareEdit(pair.Rules.Ignores,p.OriginalIgnores,p.Ignores ?? [p.IgnoreRuleDelta!.Rule],out var edit,p.IgnoreRuleDelta?.Added) is {} error)
+                return new(ApiResult.Refused,Refusal:error);
+            await host.Rules(pair,r => r with { Ignores = edit(r.Ignores) },ct);
+        }
         return new(ApiResult.Ok,await Pair(p.Id,ct));
     }
-    private Task<ApiResult> Exclude(SetExclusion p,CancellationToken ct) => Mutate(async () => {
-        var pair = await Pair(p.Id,ct); if(p.ExpectedRoots!=null && pair.Roots!=p.ExpectedRoots) return new(ApiResult.Stale); var rows = p.Rows ?? throw new ArgumentException(nameof(p.Rows)); string? next = null;
-        if (p.GroupBy != null || p.Group != null || p.Search != null) {
-            // A whole group is previewed from one page of its rows; a page with a Next means the group does not fit one step.
-            if (!p.Preview || rows.Count != 0 || p.Group == null) throw new ArgumentException(nameof(p.Group));
-            var listed = await Page(Items(pair,new(p.Id,ItemList.Notices,GroupBy:p.GroupBy,Group:p.Group,Search:p.Search),ct),ct);
-            if (listed.Value is not Page<ItemInfo> page) return listed;
-            rows = [.. page.Items.Select(i => new FolderStateChange(i.Path!,p.State,Notice:i.Code))]; next = page.Next;
-        }
-        var saved = await new FolderStatesSave(host).SaveFolders(pair,rows,p.Preview,ct,p.Siblings);
-        if (p.Group == null && rows.All(r => r.Notice == null)) return new(ApiResult.Ok,saved);
-        // A notice Save replies without the rules: Preview with its outcome rows, Confirm with a count per outcome word.
-        return new(ApiResult.Ok,p.Preview ? new Page<FolderStateOutcome>(saved.Rows,next) : FolderStatesSave.NoticeResult(saved.Rows));
-    },ct);
+    private async Task<ApiResult> Exclude(SetExclusion p,CancellationToken ct) {
+        IReadOnlyList<FolderStateOutcome>? committed = null;
+        var result = await Mutate(async () => {
+            var pair = await Pair(p.Id,ct); if(p.ExpectedRoots!=null && pair.Roots!=p.ExpectedRoots) return new(ApiResult.Stale); var rows = p.Rows ?? throw new ArgumentException(nameof(p.Rows)); string? next = null;
+            if (p.GroupBy != null || p.Group != null || p.Search != null) {
+                // A whole group is previewed from one page of its rows; a page with a Next means the group does not fit one step.
+                if (!p.Preview || rows.Count != 0 || p.Group == null) throw new ArgumentException(nameof(p.Group));
+                var listed = await Page(Items(pair,new(p.Id,ItemList.Notices,GroupBy:p.GroupBy,Group:p.Group,Search:p.Search),ct),ct);
+                if (listed.Value is not Page<ItemInfo> page) return listed;
+                rows = [.. page.Items.Select(i => new FolderStateChange(i.Path!,p.State,Notice:i.Code))]; next = page.Next;
+            }
+            var saved = await new FolderStatesSave(host).SaveFolders(pair,rows,p.Preview,ct,p.Siblings);
+            if (!p.Preview) committed = saved.Rows;
+            if (p.Group == null && rows.All(r => r.Notice == null)) return new(ApiResult.Ok,saved);
+            // A notice Save replies without the rules: Preview with its outcome rows, Confirm with a count per outcome word.
+            return new(ApiResult.Ok,p.Preview ? new Page<FolderStateOutcome>(saved.Rows,next) : NoticeActionResult.Of(saved.Rows.Select(FolderStatesSave.Word)));
+        },ct);
+        if (committed != null) foreach (var row in committed)
+            LogFiles.Result(row.State, result.Value is NoticeActionResult ? FolderStatesSave.Word(row) : row.Outcome, row.Path, p.Id);
+        return result;
+    }
     private Task<ApiResult> Remove(RemovePair p,CancellationToken ct) => Mutate(async () => {
         var pair = await Pair(p.Id,ct);
         var result = await host.Remove(p.Id,p.Choice,ct);

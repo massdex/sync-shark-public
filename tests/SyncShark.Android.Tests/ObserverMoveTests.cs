@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using SyncShark.Android.Storage;
+using SyncShark.Cli.Shared.Api;
 
 namespace SyncShark.Android.Tests;
 
@@ -36,6 +37,62 @@ internal static class ObserverMoveTests
         Directory.CreateDirectory(Path.Combine(root, source));
         Check.Require(queue.Watch(source, out _), source);
         Check.Require(Drain(queue, events) == "MapMove", "ambiguous watch labels survived the move");
+    }
+
+    internal static async Task PartialRejoin(Context context, string name, string? local)
+    {
+        await using var world = new TestHost(context);
+        const string id = "pair", ancestor = "excluded";
+        string requested = ancestor + "/" + name, chosen = requested + "/chosen";
+        var pair = await world.OpenExcluded(id, ancestor);
+        world.Accounts[id].User.CreateFolder(PathNames.RootedDropboxPath(pair.RemoteRoot, chosen));
+        world.Accounts[id].User.CreateFolder(PathNames.RootedDropboxPath(pair.RemoteRoot, requested + "/remote"));
+        Directory.CreateDirectory(Path.Combine(pair.LocalRoot, ancestor));
+        if (local != null) Directory.CreateDirectory(Path.Combine(pair.LocalRoot, ancestor, local, "sibling"));
+        var exact = Directory.Exists(Path.Combine(pair.LocalRoot, requested));
+        var alternate = requested.Normalize(System.Text.NormalizationForm.FormD);
+        var decomposed = !exact && alternate != requested && Directory.Exists(Path.Combine(pair.LocalRoot, alternate));
+        var branch = exact ? "exact C" : decomposed ? "C/D" : "proved absence";
+        world.Line($"Partial rejoin: {requested} ({branch})");
+        if (!exact)
+        {
+            var selected = ((ILocalFiles)world.Disk.Files).ResolveFolder(pair, requested);
+            Check.Require(decomposed ? selected?.Path == alternate && selected.Facts is { IsFolder: true } :
+                selected == new LocalSeen(requested, null), $"Wrong folder result ({branch})");
+        }
+        await world.Save(id, chosen, FolderStateChange.Synced);
+        var rules = world.Definition(id).Rules;
+        Check.Require(rules.FirstSyncs.Any(r => r.Path == ancestor) && !rules.ExcludedPaths().Covers(PathNames.Key(chosen)) &&
+            rules.Exclusions.Any(e => e.Path == requested + "/remote") &&
+            rules.Exclusions.Any(e => e.Path == requested + "/sibling") == (exact || decomposed),
+            $"Wrong partial rejoin exclusions ({branch})");
+    }
+
+    internal static async Task ScopedSpelling(Context context)
+    {
+        await using var world = new TestHost(context);
+        const string id = "pair", folder = "i\u0307", child = folder + "/child";
+        await world.Open();
+        await world.Add(id);
+        var pair = world.Definition(id);
+        Directory.CreateDirectory(Path.Combine(pair.LocalRoot, folder));
+        var full = Path.Combine(pair.LocalRoot, child);
+        File.WriteAllText(full, child);
+        await world.Start();
+        await world.Settle();
+        var cloud = world.Accounts[id];
+        var remote = PathNames.RootedDropboxPath(pair.RemoteRoot, child);
+        var before = (await cloud.ReadOneAsync(remote, default)).Facts;
+        var original = world.Disk.Files.Read(pair, child);
+        await world.Save(id, folder, FolderStateChange.NotSynced);
+        await world.Save(id, folder, FolderStateChange.Synced);
+        await world.Settle();
+        Check.Require(before?.Rev != null && (await cloud.ReadOneAsync(remote, default)).Facts == before &&
+            original != null && world.Store.Pairs.Find(id, PathNames.Key(child))?.Local == original &&
+            world.Definition(id).Rules.FirstSyncs.Count == 0 && File.ReadAllText(full) == child, "Range deleted or re-added child");
+        File.WriteAllText(Path.Combine(pair.LocalRoot, "unrelated"), id);
+        await world.Settle();
+        Check.Require((await cloud.ReadOneAsync(pair.RemoteRoot + "/unrelated", default)).Facts != null, "Range stopped notifications");
     }
 
     internal static async Task AttachedReader(Context context)
@@ -140,7 +197,10 @@ internal static class ObserverMoveTests
             Directory.CreateDirectory(Path.Combine(disk.Root, from));
             foreach (var folder in order)
             {
-                await foreach (var _ in observer.WalkAsync(pair, new(pair, DriveType.Fixed), PathNames.Key(folder), default)) { }
+                var scope = new PathScope(pair, DriveType.Fixed);
+                var selected = observer.ReadRangeRoot(pair, folder, false, scope, null);
+                Check.Require(selected is { Facts.IsFolder: true }, folder);
+                await foreach (var _ in observer.WalkAsync(pair, scope, selected, default)) { }
                 Check.Require(loss == null && events.Contains(LogLine.Of("Stage", "Observed", to, pair.Id + " watcher", "MovedTo")), loss ?? to);
             }
             foreach (var folder in order)

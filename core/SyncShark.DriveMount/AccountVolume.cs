@@ -90,14 +90,14 @@ internal sealed partial class AccountVolume(DriveOperations ops, Func<DrivePrefe
     }
     private void Detach(DriveNode n,string target,string reason) {
         n.Detached=true; Forget(n);
-        try { ops.Keep(target,reason,n.Image!); }
-        catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException) {Console.Error.WriteLine(e.Message);} // Preserve unlabelled bytes and settle other nodes.
+        try { ops.Keep(target,reason,n.Image!); Cli.Shared.LogFiles.Result(nameof(Detach),nameof(ops.Keep),target); }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException) {Cli.Shared.LogFiles.Result(nameof(Detach),e.GetType().Name,target);} // Preserve unlabelled bytes and settle other nodes.
     }
     public override void Cleanup(object node,object desc,string name,uint flags) {
         if(stopping)return; using var op=Enter();var n=(DriveNode)node; lock(n) {
             if ((flags & CleanupDelete)!=0 && !n.Detached && !n.Deleted) {
                 try { var selected=n.DeleteSelection ?? n.Facts; if(selected.Id.Length!=0) ops.Delete(n.CurrentPath(ops),selected); n.Deleted=true; n.Dirty=false; Forget(n); }
-                catch(Exception e) when(e is not OutOfMemoryException) { if(n.Dirty && n.Image!=null) Detach(n,n.Path,e.Message); else Console.Error.WriteLine(e.Message); }
+                catch(Exception e) when(e is not OutOfMemoryException) { if(n.Dirty && n.Image!=null) Detach(n,n.Path,e.Message); else Cli.Shared.LogFiles.Result(nameof(Cleanup),e.GetType().Name,n.Path); }
             } else if (((DriveHandle)desc).Writable) FinalSave(n);
         }
     }

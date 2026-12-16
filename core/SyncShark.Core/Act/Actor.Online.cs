@@ -15,7 +15,7 @@ public sealed partial class Actor
         try
         {
             using var t=new LocalWrites.Target(pair,path);
-            using var read=LocalNative.Open(t.Full,LocalNative.ReadAttributes,FileShare.Read);
+            using var read=t.Open(LocalNative.ReadAttributes,FileShare.Read);
             var info=LocalNative.Info(read);
             bool linked=LocalNative.IsLink(info.Attributes);
             // Only an agreement record adopts a resident file observed with foreign pin intent masked.
@@ -55,9 +55,10 @@ public sealed partial class Actor
             if(row.Local is not {IsFolder:false,Size:>=0} local || !(LocalFacts.IsPointer(local) || local.Cloud.HasFlag(LocalFacts.Unpinned))) continue;
             var path=On(row,Side.Local);
             using var target=new LocalWrites.Target(pair,path,true);
-            if(LocalStat.Read(target.Full)!=null) continue;
+            if(target.Lookup(LocalStat.Read)!=null) continue;
             if(row.Base is not {IsFolder:false,RemoteRev:{} rev,RemoteHash:{} hash,RemoteSize:>=0,LocalMtimeTicks:{} ticks} b) throw new ChangedUnderneathException(path);
             Create(target,(rev,hash,b.RemoteSize.Value),new DateTimeOffset(ticks,TimeSpan.Zero));
+            appLog.Result(nameof(RestoreAsync),nameof(Outcome.Done),path,pair.Id);
         }
     }
     private static void Create(LocalWrites.Target target,FileVersion version,DateTimeOffset modified) =>
@@ -82,6 +83,7 @@ public sealed partial class Actor
                     CloudFiles.CfHydratePlaceholder(h);
                     var after=LocalNative.Facts(h);
                     if(after.Size<0 || name.Facts!.Size!=0 && LocalFacts.IsPointer(after)) throw new ChangedUnderneathException(name.Path);
+                    appLog.Result(nameof(MaterializeAsync),nameof(Outcome.Done),name.Path,pair.Id);
                 }
                 catch(Exception e) when(!InsufficientSpaceException.IsDiskFull(e)) { throw new InvalidDataException(Text.Get(TextKey.ReadLocalFailed,(TextArg.Path,name.Path),(TextArg.Message,e.Message)),e); }
             }
@@ -90,10 +92,13 @@ public sealed partial class Actor
 
     // A file root is checked on its own; a folder is walked physically below it. Kept on the PC needs every item readable: an item whose
     // metadata cannot be read, or that Sync Shark never reads through (a link), is never taken as resident.
-    private IAsyncEnumerable<(IReadOnlyList<LocalSeen>,IReadOnlyList<(string Key,bool IsFolder)>)> Under(string under,RootIds roots,CancellationToken ct) =>
-        LocalStat.Read(Path.Combine(pair.LocalRoot,under)) is {IsFolder:false} file
-            ? file.Size<0 ? throw Unread(under) : new[]{((IReadOnlyList<LocalSeen>)[new(under,file)],(IReadOnlyList<(string,bool)>)[])}.ToAsyncEnumerable()
-            : LocalWalk.WalkAsync(pair.LocalRoot,roots,null,PathNames.Key(under),ct).Select(b=>b.Seen.FirstOrDefault(n=>n.Facts?.Size<0) is {} unread ? throw Unread(unread.Path) : (b.Seen,b.Unread));
+    private IAsyncEnumerable<(IReadOnlyList<LocalSeen>,IReadOnlyList<(string Key,bool IsFolder)>)> Under(string under,RootIds roots,CancellationToken ct)
+    {
+        var selected = LocalStat.Read(pair, under);
+        if (selected.Facts is not { Size: >= 0 } facts) throw Unread(under);
+        return !facts.IsFolder ? new[]{((IReadOnlyList<LocalSeen>)[selected],(IReadOnlyList<(string,bool)>)[])}.ToAsyncEnumerable()
+            : LocalWalk.WalkAsync(pair.LocalRoot,roots,null,selected,ct).Select(b=>b.Seen.FirstOrDefault(n=>n.Facts?.Size<0) is {} unread ? throw Unread(unread.Path) : (b.Seen,b.Unread));
+    }
     private static InvalidDataException Unread(string path) => new(Text.Get(TextKey.ReadLocalFailed,(TextArg.Path,path),(TextArg.Message,"")));
     // A callback never looks up a row. No consumer sees the stage until its complete body is verified.
     private async Task WithBody(string path,FileVersion version,Func<FileStream,Task> consume,CancellationToken ct,Action<long,long>? progress=null)
@@ -121,6 +126,7 @@ public sealed partial class Actor
             if(file.Exists && (file.Attributes & LocalFacts.Excluded)==LocalFacts.Pinned &&
                 (length==v.Size || !LocalFacts.IsOnlineOnlyAttributes(file.Attributes)))
                 log.Line(LogLine.Effect(nameof(Op.Keep),path,"",nameof(Side.Local),v.Size));
+            else appLog.Result(nameof(FetchAsync),nameof(Outcome.Done),path,pair.Id);
         }
     }
 
@@ -164,12 +170,13 @@ public sealed partial class Actor
     public void Pin(string path,bool pinned) => Pin(pair,scope(),path,pinned);
 
     internal static void Pin(PairDef pair,PathScope scope,string path,bool pinned) =>
-        SetPin(pair,path,null,pinned ? PinState.Pinned : PinState.Unpinned,scope);
+        SetPin(pair,PathNames.Composed(path),null,pinned ? PinState.Pinned : PinState.Unpinned,scope);
 
     private static void SetPin(PairDef pair,string path,long? id,PinState state,PathScope? scope=null)
     {
         using var t=new LocalWrites.Target(pair,path);
-        using var h=NativeWrites.Open(t.Full,LocalNative.WriteAttributes|LocalNative.ReadAttributes,FileShare.ReadWrite);
+        const uint access=LocalNative.WriteAttributes|LocalNative.ReadAttributes;
+        using var h=id==null ? t.Open(access,FileShare.ReadWrite) : NativeWrites.Open(t.Full,access,FileShare.ReadWrite);
         var info=LocalNative.Info(h); var facts=LocalNative.Facts(h,info);
         if(facts.Size<0 || id!=null && (facts.FileId!=id || info.Links!=1) || LocalNative.IsLink(info.Attributes)!=LocalNative.IsLink(facts.Cloud))
             throw new ChangedUnderneathException(path);
@@ -197,7 +204,7 @@ public sealed partial class Actor
         if(row.Base is not {IsFolder:false} b || fresh!.Id!=b.RemoteId || v.Rev!=b.RemoteRev || v.Hash!=b.RemoteHash || v.Size!=b.RemoteSize ||
            row.Local is not { IsFolder:false } local || LocalFacts.IsPointer(local) || (local.Cloud & LocalFacts.Excluded)!=LocalFacts.Unpinned) throw new ChangedUnderneathException(path);
         using var t=new LocalWrites.Target(pair,path);
-        using var h=LocalWrites.Hold(t.Full,LocalNative.ReadData|LocalNative.WriteData,local);
+        using var h=LocalWrites.Hold(t.Open(LocalNative.ReadData|LocalNative.WriteData,FileShare.Read),t.Full,local);
         using var file=new FileStream(h,FileAccess.Read); using var hash=reader.NewHash();
         if(file.Length!=v.Size || !StringComparer.OrdinalIgnoreCase.Equals(await ContentDigest.Digest(file,hash,null,ct),v.Hash)) throw new ChangedUnderneathException(path);
         ct.ThrowIfCancellationRequested();
@@ -211,9 +218,9 @@ public sealed partial class Actor
         var row=s.Row; var path=On(row,Side.Local); var v=Version(row.Remote,path);
         var modified=DateTimeOffset.FromUnixTimeSeconds(row.Remote!.Modified);
         using var t=new LocalWrites.Target(pair,path,true);
-        if(row.Local==null) { Create(t,v,modified); return Done(s,LocalStat.Read(t.Full) ?? throw new ChangedUnderneathException(path),row.Remote); }
+        if(row.Local==null) { LocalWrites.Check(t,null); Create(t,v,modified); return Done(s,LocalStat.Read(t.Full) ?? throw new ChangedUnderneathException(path),row.Remote); }
         if(!LocalFacts.IsPointer(row.Local)) throw new ChangedUnderneathException(path);
-        using var h=LocalWrites.Hold(t.Full,LocalNative.ReadData|LocalNative.WriteData,row.Local);
+        using var h=LocalWrites.Hold(t.Open(LocalNative.ReadData|LocalNative.WriteData,FileShare.Read),t.Full,row.Local);
         if(CloudFiles.CfGetPlaceholderInfo(h).Version==null) throw new ChangedUnderneathException(path);
         CloudFiles.CfUpdatePlaceholder(h,v,modified,true);
         return Done(s,LocalNative.Facts(h),row.Remote);
@@ -223,7 +230,7 @@ public sealed partial class Actor
     {
         var row=s.Row; var path=On(row,Side.Local); var v=Version(row.Remote,path);
         using var t=new LocalWrites.Target(pair,path);
-        using var h=LocalWrites.Hold(t.Full,LocalNative.ReadData|LocalNative.WriteData,row.Local);
+        using var h=LocalWrites.Hold(t.Open(LocalNative.ReadData|LocalNative.WriteData,FileShare.Read),t.Full,row.Local);
         var previous=CloudFiles.CfGetPlaceholderInfo(h).Version ?? throw new ChangedUnderneathException(path);
         using var resident=new FileStream(h,FileAccess.ReadWrite);
         if(previous==v) CloudFiles.CfHydratePlaceholder(h); // The connected fetch verifies and stages this exact revision.

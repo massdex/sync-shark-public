@@ -98,42 +98,43 @@ internal sealed class ReleaseUpdates(HttpClient http, string? downloadRoot = nul
     }
     internal async Task DownloadAndLaunchAsync(ReleaseUpdate offer, CancellationToken ct = default)
     {
-        var name = SetupName(offer.Version,RuntimeInformation.OSArchitecture); if (name != offer.Setup) throw Invalid();
-        var digest = await DownloadChecksumAsync(offer,ct).ConfigureAwait(false);
-        var root = downloadRoot;
-        if (root is null) {
-            var local = new Guid("F1B32785-6FBA-4FCF-9D55-7B8E7F157091"); // FOLDERID_LocalAppData; bypass package redirection.
-            Marshal.ThrowExceptionForHR(SHGetKnownFolderPath(ref local,0x10000,0,out var buffer));
-            try {root = Path.Combine(Marshal.PtrToStringUni(buffer)!,ResourceNames.ProductFolder,"updates");} finally {Marshal.FreeCoTaskMem(buffer);}
-        }
-        var held = SetupFileSystem.OpenAncestry(root,true);
         try {
-            using var claim = SetupFileSystem.OpenClaim(Path.Combine(root,"download.lock"));
-            CleanCompleted(root);
-            var folder = Path.Combine(root,Guid.NewGuid().ToString("N"));
-            if (!CreateDirectory(folder,0)) throw new System.ComponentModel.Win32Exception();
-            var attempt = SetupFileSystem.OpenDirectory(folder); held.Add(attempt); var path = Path.Combine(folder,name);
-            string? created = null;
-            try {
-                using var response = await Get(Asset(offer.Version,name),ct).ConfigureAwait(false);
-                await using var target = new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-                created = SetupFileSystem.IdentityOf(target.SafeFileHandle, path);
-                using var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                await CopyAssetAsync(input,target,offer.Bytes,ct).ConfigureAwait(false);
-            } catch (Exception failure) {
-                if (created != null) DeleteAttemptEntry(path, created, SetupFileSystem.OpenMutableFile, failure);
-                attempt.Dispose();
-                DeleteAttemptEntry(folder, attempt.Identity, SetupFileSystem.OpenMutableDirectory, failure);
-                throw;
+            var name = SetupName(offer.Version,RuntimeInformation.OSArchitecture); if (name != offer.Setup) throw Invalid();
+            var digest = await DownloadChecksumAsync(offer,ct).ConfigureAwait(false);
+            var root = downloadRoot;
+            if (root is null) {
+                var local = new Guid("F1B32785-6FBA-4FCF-9D55-7B8E7F157091"); // FOLDERID_LocalAppData; bypass package redirection.
+                root = Path.Combine(KnownFolder(local,0x10000),ResourceNames.ProductFolder,"updates");
             }
-            var exe = SetupFileSystem.OpenFile(path); held.Add(exe);
-            SealLaunchDirectory(folder,path);
-            if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(exe.Hash()),digest) || !PeerIdentity.SignedProduct(path,name)) throw Invalid();
-            ct.ThrowIfCancellationRequested();
-            // Only completed, verified directories are candidates for later exact, non-recursive cleanup.
-            using (var marker = new StreamWriter(new FileStream(folder+".complete",FileMode.CreateNew,FileAccess.Write,FileShare.None))) marker.Write(string.Join((char)10,name,attempt.Identity,exe.Identity,Convert.ToHexString(digest)));
-            Launch(path,exe,held);
-        } finally { foreach (var item in held) item.Dispose(); }
+            var held = SetupFileSystem.OpenAncestry(root,true);
+            try {
+                using var claim = SetupFileSystem.OpenClaim(Path.Combine(root,"download.lock"));
+                CleanCompleted(root);
+                var folder = Path.Combine(root,Guid.NewGuid().ToString("N"));
+                if (!CreateDirectory(folder,0)) throw new System.ComponentModel.Win32Exception();
+                var attempt = SetupFileSystem.OpenDirectory(folder); held.Add(attempt); var path = Path.Combine(folder,name);
+                string? created = null;
+                try {
+                    using var response = await Get(Asset(offer.Version,name),ct).ConfigureAwait(false);
+                    await using var target = new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                    created = SetupFileSystem.IdentityOf(target.SafeFileHandle, path);
+                    using var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                    await CopyAssetAsync(input,target,offer.Bytes,ct).ConfigureAwait(false);
+                } catch (Exception failure) {
+                    if (created != null) DeleteAttemptEntry(path, created, SetupFileSystem.OpenMutableFile, failure);
+                    attempt.Dispose();
+                    DeleteAttemptEntry(folder, attempt.Identity, SetupFileSystem.OpenMutableDirectory, failure);
+                    throw;
+                }
+                var exe = SetupFileSystem.OpenFile(path); held.Add(exe);
+                SealLaunchDirectory(folder,path);
+                if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(exe.Hash()),digest) || !PeerIdentity.SignedProduct(path,name)) throw Invalid();
+                ct.ThrowIfCancellationRequested();
+                // Only completed, verified directories are candidates for later exact, non-recursive cleanup.
+                using (var marker = new StreamWriter(new FileStream(folder+".complete",FileMode.CreateNew,FileAccess.Write,FileShare.None))) marker.Write(string.Join((char)10,name,attempt.Identity,exe.Identity,Convert.ToHexString(digest)));
+                Launch(path,exe,held); LogFiles.Result(CommandKeys.Update, LogFiles.Requested);
+            } finally { foreach (var item in held) item.Dispose(); }
+        } catch (Exception error) { LogFiles.Result(CommandKeys.Update,error.GetType().Name); throw; }
     }
     private static void DeleteAttemptEntry(string path, string identity, Func<string, SetupFileSystem> open, Exception failure)
     {
@@ -216,6 +217,10 @@ internal sealed class ReleaseUpdates(HttpClient http, string? downloadRoot = nul
     }
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool DuplicateHandle(IntPtr source, SafeFileHandle file, SafeProcessHandle target, out IntPtr copy, uint access, bool inherit, uint options);
+    internal static string KnownFolder(Guid folder, uint flags = default) {
+        Marshal.ThrowExceptionForHR(SHGetKnownFolderPath(ref folder,flags,0,out var buffer));
+        try { return Marshal.PtrToStringUni(buffer)!; } finally { Marshal.FreeCoTaskMem(buffer); }
+    }
     [DllImport("shell32.dll")] private static extern int SHGetKnownFolderPath(ref Guid folder,uint flags,nint token,out nint path);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] private static extern bool CreateDirectory(string path,nint attributes);
     [DllImport("kernel32.dll",SetLastError=true)] private static extern SafeWaitHandle OpenThread(uint access,bool inherit,int id);

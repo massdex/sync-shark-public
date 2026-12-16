@@ -251,10 +251,10 @@ internal static class StartupCursorTests
         }
         public void Detach(string id) => inner.Detach(id);
         public Task RunAsync(CancellationToken ct) => inner.RunAsync(ct);
-        public LocalSeen? ReadRangeRoot(PairDef p, string range, bool owned, PathScope s, Action<string,long,bool>? reconcile) => inner.ReadRangeRoot(p, range, owned, s, reconcile);
-        public async IAsyncEnumerable<WalkBatch> WalkAsync(PairDef p, PathScope s, string? range, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null)
+        public LocalSeen? ReadRangeRoot(PairDef p, string path, bool owned, PathScope s, Action<string,long,bool>? reconcile) => inner.ReadRangeRoot(p, path, owned, s, reconcile);
+        public async IAsyncEnumerable<WalkBatch> WalkAsync(PairDef p, PathScope s, LocalSeen? rangeRoot, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null)
         {
-            await foreach (var batch in inner.WalkAsync(p, s, range, ct, owned, reconcile))
+            await foreach (var batch in inner.WalkAsync(p, s, rangeRoot, ct, owned, reconcile))
             {
                 // Interrupt after one observed row without changing the production queue's event limit.
                 if (batch.Seen.Count == 0) { yield return batch; continue; }
