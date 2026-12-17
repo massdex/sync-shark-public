@@ -113,7 +113,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 failure = null;
                 await AttachAsync(pc!, session, owned, ct);
                 if (current.LastError != null)
-                    await UpdateRootNotice(null, session.Token);
+                    await ClearAttachedRootNotice(owned, session.Token);
                 var remote = new RemoteFeed.RemoteFeed(current, () => Volatile.Read(ref scope), reader, db.Observed);
                 feed = remote.RunAsync(cloud!, Signal, session.Token);
                 await RunTurnsAsync(reader, writer, remote, feed, () => failures = 0, session, owned, ct);
@@ -132,19 +132,30 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 SetObservationSession(null); journalDiskFull = null; volume.Detach(current.Id); session.Cancel(); EndRename();
                 if (feed != null) try { await feed; } catch (Exception) when (session.IsCancellationRequested) { }
             }
-            if (observationLost is nameof(TextKey.FailRootChanged) or nameof(TextKey.LocalRootMissing))
-            {
-                var reason = Interlocked.Exchange(ref observationLost, null);
-                // A remote or legacy FailRootChanged must never be cleared by a local identity check.
-                var notice = reason == nameof(TextKey.FailRootChanged) ? TextKey.RootLocalIdentityChanged : TextKey.LocalRootMissing;
-                await UpdateRootNotice(notice.ToString(), ct);
-                SessionFailed(new ItemFailedException(current.LocalRoot, notice, null)); // product-v4-0201: log every stop, whichever notice the guard keeps.
-                failures++;
-            }
-            if (observationLost == nameof(TextKey.FailDriveRestored)) { await RefuseRoot(ct, TextKey.FailDriveRestored); return; }
-            await RetrySession(ref failures, failure, ct);
-            failure = feed?.Exception?.InnerException;
+            if (await FinishSessionAsync(failures, failure, feed, ct) is not { } next)
+                return;
+            (failures, failure) = next;
         }
+    }
+    private async Task<(int Failures, Exception? Failure)?> FinishSessionAsync(
+        int failures, Exception? failure, Task? feed, CancellationToken ct)
+    {
+        if (observationLost is nameof(TextKey.FailRootChanged) or nameof(TextKey.LocalRootMissing))
+        {
+            var reason = Interlocked.Exchange(ref observationLost, null);
+            // A remote or legacy FailRootChanged must never be cleared by a local identity check.
+            var notice = reason == nameof(TextKey.FailRootChanged) ? TextKey.RootLocalIdentityChanged : TextKey.LocalRootMissing;
+            await UpdateRootNotice(notice.ToString(), ct);
+            SessionFailed(new ItemFailedException(current.LocalRoot, notice, null)); // product-v4-0201: log every stop, whichever notice the guard keeps.
+            failures++;
+        }
+        if (observationLost == nameof(TextKey.FailDriveRestored))
+        {
+            await RefuseRoot(ct, TextKey.FailDriveRestored);
+            return null;
+        }
+        await RetrySession(ref failures, failure, ct);
+        return (failures, feed?.Exception?.InnerException);
     }
     // One session's start: binding, cursors and the requested or required Repair. Null when the root is refused.
     private async Task<(IRemoteReader Reader, IRemoteWriter Writer, bool Owned, JournalPosition? Pc, string? Cloud)?> OpenSessionAsync(Exception? feedFailure, CancellationToken ct)
@@ -190,6 +201,15 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     private async Task RefuseRoot(CancellationToken ct,TextKey reason=TextKey.OnlineOnlyForeignRoot) {
         await db.Pairs.SetPairErrorAsync(current.Id, reason.ToString(), ct);
         log.Line(LogLine.Of("Failed", nameof(PairLoop), current.LocalRoot, Text.Get(reason, (TextArg.Path, current.LocalRoot)), nameof(Outcome.Permanent)));
+    }
+    private Task ClearAttachedRootNotice(bool owned, CancellationToken ct)
+    {
+        if (current.Roots != null && (current.LastError is nameof(TextKey.RootLocalAccessDenied)
+            or nameof(TextKey.RootLocalIdentityUnavailable) or nameof(TextKey.RootLocalNetworkUnsupported)
+            or nameof(TextKey.RootLocalFormatUnsupported) or nameof(TextKey.DriveImagesInsidePair)
+            || owned && current.LastError == nameof(TextKey.OnlineOnlyForeignRoot)))
+            return ReplaceRootNotice(current.LastError, null, ct);
+        return UpdateRootNotice(null, ct);
     }
     private Task UpdateRootNotice(string? error, CancellationToken ct) =>
         current.LastError is null or nameof(TextKey.LocalRootMissing) or nameof(TextKey.RootLocalIdentityChanged)

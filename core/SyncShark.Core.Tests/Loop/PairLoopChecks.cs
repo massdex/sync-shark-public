@@ -517,7 +517,7 @@ internal static class PairLoopChecks
         return (root, cloud, await RepairChecks.Bound(root, cloud));
     }
 
-    private static RepairChecks.Log RepairLog(out System.Collections.Concurrent.ConcurrentQueue<string> repairs,
+    internal static RepairChecks.Log RepairLog(out System.Collections.Concurrent.ConcurrentQueue<string> repairs,
         System.Collections.Concurrent.ConcurrentQueue<string>? clears = null)
     {
         var found = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -844,6 +844,7 @@ internal static class PairLoopChecks
     }
     public static async Task Run()
     {
+        await RootNoticeChecks.Run();
         await GuardedPairError();
         await RootNoticeAfterRepair(nameof(TextKey.FailRootChanged), wrongRemote: true);
         await RootNoticeAfterRepair(nameof(TextKey.FailRootChanged), request: false);

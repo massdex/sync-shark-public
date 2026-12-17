@@ -56,9 +56,15 @@ internal static class StartupCursorTests
     // Lose observation from the clear notification itself, before the first remote cursor or batch.
     private static async Task NoticeAtAttachment(TestHost world, string id)
     {
+        foreach (var prior in new[] { nameof(TextKey.LocalRootMissing), nameof(TextKey.RootLocalAccessDenied) })
+            await LoseAfterClear(world, id, prior);
+    }
+
+    private static async Task LoseAfterClear(TestHost world, string id, string prior)
+    {
         const string missing = nameof(TextKey.LocalRootMissing);
         var clock = new FakeTimeProvider(); var cloud = world.Accounts[id]; var settings = SettingsParser.Load();
-        await world.Store.Pairs.SetPairErrorAsync(id, missing, default);
+        await world.Store.Pairs.SetPairErrorAsync(id, prior, default);
         await using var observer = new InterruptedWalk(new ChangeObserver(world.Store.Observed, settings, world.Disk.Files), (_, _) => Task.CompletedTask);
         var cleared = false; var restored = false;
         var loop = new PairLoop(world.Definition(id), world.Store, observer, world.Disk.Files, _ => (cloud, cloud), settings, world, clock,

@@ -4088,18 +4088,6 @@
     },
     {
       "key": [
-        "core/SyncShark.Core/Loop/PairLoop.cs",
-        "long-member",
-        "SyncShark.Core:SyncShark.Core.Loop.PairLoop",
-        "RunAsync(CancellationToken)"
-      ],
-      "hash": "8fef78665546~de4a47401130~edd44ea0fd50~c15e1b4f2cf5~19b356ec294c~681f",
-      "size": 49,
-      "members": [],
-      "verdict": "REASON-RECORDED"
-    },
-    {
-      "key": [
         "core/SyncShark.Core/Contracts/TextKey.cs",
         "file-size",
         "",

@@ -10,6 +10,12 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.95
+
+### Fixed
+
+- When Sync Shark reconnects to the original folder, it clears warnings that no longer apply about folder access, another app managing the folder, drive images stored inside it, or a folder on a network drive or a disk with an unsupported format.
+
 ## 0.4.94
 
 ### Added
