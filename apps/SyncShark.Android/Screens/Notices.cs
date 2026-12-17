@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Android.Views;
 using Android.Widget;
@@ -25,6 +26,8 @@ internal sealed class Notices(ScreenActivity ui)
     private View body;
     private IReadOnlyList<PairInfo> availablePairs;
     private (string Pair,string After)? next;
+    private ((string Pair,string After)? cursor,string result) page;
+    internal CancellationTokenSource live;
     internal NoticeRows.Target[] scope=[];
     private NoticeActions actions;
     private NoticeRows items;
@@ -48,40 +51,69 @@ internal sealed class Notices(ScreenActivity ui)
         body.FindViewById(Resource.Id.notice_retry_read).Click+=(_,_)=>{if(!working)ui.Run(()=>Load());};
         body.FindViewById(Resource.Id.notice_close).Click+=(_,_)=>overlay.Dismiss();
         overlay.Show();
+        ui.CurrentNotices=this;
         await Load();
     }
     internal void Choose(string title,string[] labels,Action<int> chosen) => DetailSheet.Confirmation(ui).SetTitle(title)
         .SetItems(labels,chosen).SetNegativeButton(Resource.String.cancel,(_,_)=>{}).Show();
-    internal Task<List<ItemInfo>> All(ItemList input) => ui.Host.Rows<ItemInfo>(ScreenHost.Method(nameof(ItemList)),after=>input with { After=after });
-    internal async Task Load((string Pair,string After)? cursor=null,string result=null,PairInfo changed=null)
+    private bool InScope(PairInfo owner) => Id==null || owner.Definition.Id==Id;
+    internal void PairsChanged()
+    {
+        if(!overlay.IsShowing || working || !RowsReady || live!=null || availablePairs==null)return;
+        IEnumerable<(string,string,long?)> Status(IReadOnlyList<PairInfo> pairs) =>
+            pairs.Where(InScope).Select(p=>(p.Definition.Id,p.Definition.LastError,p.Notices));
+        if(Status(availablePairs).SequenceEqual(Status(ui.Snapshot.Items)))return;
+        var source=live=CancellationTokenSource.CreateLinkedTokenSource(ui.Token);
+        ui.Run(()=>Load(page.cursor,page.result,refresh:source),source.Token);
+    }
+    internal async Task Load((string Pair,string After)? cursor=null,string result=null,PairInfo changed=null,CancellationTokenSource refresh=null)
     {
         if(!overlay.IsShowing)return;
-        ShowPending();
+        if(refresh==null) {
+            live?.Cancel();
+            ShowPending();
+        }
         try {
-            availablePairs=ui.Snapshot.Items ?? await ui.Host.Rows<PairInfo>(ScreenHost.Method(CommandKeys.PairsList),after=>new PageFrom(after));
-            var owners=availablePairs.Where(p=>Id==null || p.Definition.Id==Id)
-                .Select(p=>p.Definition.Id==changed?.Definition.Id?changed:p).ToArray();
-            var rows=await Read(owners,cursor);
-            if(overlay.IsShowing)Paint(rows,result);
+            var pairs=ui.Snapshot.Items ?? await ui.Host.Rows<PairInfo>(ScreenHost.Method(CommandKeys.PairsList),after=>new PageFrom(after));
+            var owners=pairs.Where(InScope).Select(p=>p.Definition.Id==changed?.Definition.Id?changed:p);
+            var (rows,reasons,parts,continuation)=await Read(owners,cursor,refresh);
+            if(!overlay.IsShowing || refresh?.IsCancellationRequested==true)return;
+            next=continuation;
+            filter.Show(Totals(reasons),Totals(parts));
+            scope=(filter.Part==null?reasons:parts).Where(t=>filter.Group==null || t.Item.Code==filter.Group).ToArray();
+            availablePairs=pairs;
+            page=(cursor,result);
+            Paint(rows,result);
         } catch(Exception e) when(e is WarningException or JsonException or InvalidOperationException or IOException) {
-            if(!overlay.IsShowing)return;
+            if(!overlay.IsShowing || refresh?.IsCancellationRequested==true)return;
+            if(refresh!=null)ShowPending();
             var failure=e is WarningException ? e.Message : T(ClientKey.NoticeUnreadable);
             ShowMessage(result==null?failure:ClientText.Format(ClientKey.HomeDetailPair,result,failure));
             body.FindViewById(Resource.Id.notice_retry_read).Visibility=ViewStates.Visible;
+        } finally {
+            if(refresh!=null) {
+                live=null;
+                refresh.Dispose();
+            }
         }
     }
     // The host pages one pair at a time. Keep the owner with each summary and cursor, even for identical paths.
-    private async Task<List<NoticeRows.Target>> Read(PairInfo[] owners,(string Pair,string After)? cursor)
+    private async Task<(List<NoticeRows.Target> Rows,List<NoticeRows.Target> Reasons,List<NoticeRows.Target> Parts,(string Pair,string After)? Next)>
+        Read(IEnumerable<PairInfo> owners,(string Pair,string After)? cursor,CancellationTokenSource refresh)
     {
+        var token=refresh?.Token ?? default;
+        var host=refresh==null?ui.Host:new ScreenHost(token);
+        Task<List<ItemInfo>> All(ItemList input) => host.Rows<ItemInfo>(ScreenHost.Method(nameof(ItemList)),after=>input with { After=after });
         var reasons=new List<NoticeRows.Target>();
         var parts=new List<NoticeRows.Target>();
         var rows=new List<NoticeRows.Target>();
-        next=null;
+        (string Pair,string After)? continuation=null;
         var pending=cursor?.Pair;
         foreach(var owner in owners) {
-            if(!overlay.IsShowing)return rows;
+            if(!overlay.IsShowing)break;
             var id=owner.Definition.Id;
             var summary=await All(NoticeFilter.Summary(id,hidden,search));
+            token.ThrowIfCancellationRequested();
             // Pair errors have no item key, so the host's item-only reason index omits them.
             var error=!hidden && search==null && owner.Definition.LastError is {} code
                 ? new ItemInfo(null,code,owner.ProblemText) : null;
@@ -89,22 +121,22 @@ internal sealed class Notices(ScreenActivity ui)
             reasons.AddRange(summary.Select(item=>new NoticeRows.Target(owner,item)));
             if(filter.ReadsCharacters) {
                 var characters=await All(NoticeFilter.CharacterSummary(id,hidden,search));
+                token.ThrowIfCancellationRequested();
                 parts.AddRange(NoticeFilter.WindowsParts(characters).Select(item=>new NoticeRows.Target(owner,item)));
             }
-            if(pending!=null && pending!=id || next!=null)continue;
+            if(pending!=null && pending!=id || continuation!=null)continue;
             pending=null;
             // Never accumulate a full host page for every pair. A cursor within a pair belongs to the host.
-            if(rows.Count>=ScreenHost.PageSize) { next=(id,null); continue; }
+            if(rows.Count>=ScreenHost.PageSize) { continuation=(id,null); continue; }
             var after=cursor?.Pair==id?cursor?.After:null;
             if(error!=null && filter.Reason==error.Code && after==null)rows.Add(new(owner,error));
             var query=filter.Page(id,hidden,after,search);
-            var page=ScreenHost.Value<Page<ItemInfo>>(await ui.Host.Call(ScreenHost.Method(nameof(ItemList)),query));
+            var page=ScreenHost.Value<Page<ItemInfo>>(await host.Call(ScreenHost.Method(nameof(ItemList)),query));
+            token.ThrowIfCancellationRequested();
             rows.AddRange(page.Items.Select(item=>new NoticeRows.Target(owner,item)));
-            if(page.Next!=null)next=(id,page.Next);
+            if(page.Next!=null)continuation=(id,page.Next);
         }
-        filter.Show(Totals(reasons),Totals(parts));
-        scope=(filter.Part==null?reasons:parts).Where(t=>filter.Group==null || t.Item.Code==filter.Group).ToArray();
-        return rows;
+        return (rows,reasons,parts,continuation);
     }
     private static ItemInfo[] Totals(IEnumerable<NoticeRows.Target> entries) =>
         entries.GroupBy(t=>t.Item.Code,t=>t.Item).Select(group=>group.First() with {Count=NoticeOffer.Count(group)}).ToArray();

@@ -86,6 +86,7 @@ internal sealed partial class Pair
         var data = ScreenHost.Value<FolderStates>(planned.Value);
         var matched = FolderChangeBatch.Match(data.Rows,preview.Rows,DeviceWords.Device).ToArray();
         var text = matched.Select((r,i) => string.Join("\n",r.Path,FolderChangeText.StateName(r.Displayed,DeviceWords.Device) + " → " + FolderChangeText.StateName(r.State,DeviceWords.Device),FolderChangeText.Explanation(r.Outcome,DeviceWords.Device,DeviceWords.Bin),FolderChangeText.Counts(r),FolderChangeText.Nested(r), rows[i].OneSide == null ? "" : Effect(options[r.Path].Winner,rows[i].OneSide)).TrimEnd());
+        if (Alive) ui.Message(null, Resource.String.editor_preview_changed);
         if (await Confirm(ui,ui.GetString(Resource.String.save_question),string.Join("\n\n",text),ui.GetString(Resource.String.save)) != 1) return false;
         var batch = FolderChangeBatch.Batch(saved.Id,rows,null,FolderChangeBatch.Outcomes(matched)) with {Siblings=data.Siblings,ExpectedRoots=saved.Roots};
         var result = await ui.Host.Request(ScreenHost.Method(CommandKeys.PairsExclude),batch);

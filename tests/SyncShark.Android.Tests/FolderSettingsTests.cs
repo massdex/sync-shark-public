@@ -108,6 +108,7 @@ internal static class FolderSettingsTests
                 await InlineTreeTests.OppositeTick(runner,main,existing,saved,rename);
             }
             await CancelExclusion(runner,main,editor);
+            await ChangedPreview(runner,main,editor,fixture,saved);
             await RecreateFolderPage(runner,main);
             await FolderPickerTests.SavedPhone(runner,main,fixture,saved);
             await IgnoreEdits(runner,main,fixture,saved.Id);
@@ -299,12 +300,76 @@ internal static class FolderSettingsTests
         });
     }
 
+    private static async Task OpenExclusion(Instrumentation runner, Pair editor, string id, string path, string state)
+    {
+        using var staged = new Bundle(); using var row = new Bundle();
+        row.PutString("state", state); staged.PutStringArray("paths", [path]); staged.PutBundle("folder:" + path, row);
+        await Open(runner, editor, staged, id);
+    }
+
+    private static async Task ChangedPreview(Instrumentation runner, Main main, Pair editor, TestHost fixture, PairDef saved)
+    {
+        const string path = "preview-item";
+        await OpenExclusion(runner, editor, saved.Id, path, FolderStateChange.DropboxOnly);
+        var banner = main.FindViewById<TextView>(Resource.Id.screen_message)!;
+        var local = Path.Combine(saved.LocalRoot, path);
+        void Save() => Check.Require(main.FindViewById(Resource.Id.save_pair)!.PerformClick(), nameof(Resource.Id.save_pair));
+        Task Preview(string outcome) => UiWait.Rendered(runner, main, () => WindowInspector.GlobalWindowViews
+            .Select(v => v.FindViewById<TextView>(global::Android.Resource.Id.Message)).Any(v => v?.IsShown == true &&
+                v.Text!.Contains(path) && v.Text.Contains(FolderChangeText.Explanation(outcome, DeviceWords.Device, DeviceWords.Bin))));
+        bool Idle() => !main.Window!.Attributes!.Flags.HasFlag(WindowManagerFlags.NotTouchable);
+        async Task Unchanged() {
+            var rules = fixture.Definition(saved.Id).Rules;
+            Check.Require(rules.Exclusions.All(r => r.Path != path) && rules.Removals.All(r => r.Path != path) &&
+                await File.ReadAllTextAsync(local) == path, "Unconfirmed preview changed the pair or the file");
+        }
+        try {
+            // Switching straight between one-side rules is refused even before confirmation.
+            await fixture.Store.Pairs.SetRulesAsync(saved.Id, rules => rules with { Exclusions = [new(path, Kept.Local)] }, default);
+            runner.RunOnMainSync(Save);
+            await UiWait.Rendered(runner, main, () => Idle() && banner.IsShown && banner.Text == ClientText.Get(ClientKey.SyncSharkDidNotComplete));
+            Check.Require(fixture.Definition(saved.Id).Rules.Exclusions.Single().Kept == Kept.Local, "Failed preview changed the rule");
+            await fixture.Store.Pairs.SetRulesAsync(saved.Id, _ => saved.Rules, default);
+            runner.RunOnMainSync(Save);
+            await Preview(FolderStateOutcome.None);
+            // The paused pair observes a new file at the rule root: None is no longer the outcome the user can confirm.
+            await File.WriteAllTextAsync(local, path);
+            var facts = fixture.Disk.Files.Read(saved, path)!;
+            await fixture.Store.Observed.ApplyLocalAsync(saved.Id, [new(path, facts)], null, default);
+            var version = PendingRemoval.VersionOf(fixture.Store.Pairs.Find(saved.Id, PathNames.Key(path))!, Side.Local);
+            runner.RunOnMainSync(() => ScreensTests.ClickDialog(global::Android.Resource.Id.Button1));
+            await UiWait.Rendered(runner, main, () => Idle() && banner.IsShown && banner.Text == main.GetString(Resource.String.editor_preview_changed));
+            await Unchanged();
+            runner.RunOnMainSync(Save);
+            await Preview(FolderStateOutcome.RemovePc);
+            await Unchanged();
+            runner.RunOnMainSync(() => {
+                Check.Require(!banner.IsShown, "Stale warning underneath the replacement preview");
+                ScreensTests.ClickDialog(global::Android.Resource.Id.Button2);
+            });
+            await UiWait.Rendered(runner, main, Idle);
+            await Unchanged();
+            Task<bool> submit = null!;
+            runner.RunOnMainSync(() => { main.Message(nameof(ChangedPreview)); submit = editor.Save(); });
+            await Preview(FolderStateOutcome.RemovePc);
+            runner.RunOnMainSync(() => {
+                Check.Require(banner.IsShown && banner.Text == nameof(ChangedPreview), "Preview cleared unrelated feedback");
+                ScreensTests.ClickDialog(global::Android.Resource.Id.Button1);
+            });
+            Check.Require(await StageLimit.Run("confirm replacement preview", token => submit.WaitAsync(token)) &&
+                version != null && fixture.Definition(saved.Id).Rules.Removals.Single(r => r.Path == path) ==
+                    new PendingRemoval(path, Side.Local, facts.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture), version), "Wrong removal version");
+        } finally {
+            await fixture.Store.Pairs.SetRulesAsync(saved.Id, _ => saved.Rules, default);
+            await fixture.Store.Observed.ApplyLocalAsync(saved.Id, [new(path, null)], null, default);
+            File.Delete(local);
+        }
+    }
+
     private static async Task CancelExclusion(Instrumentation runner,Main main,Pair editor)
     {
         const string id="pair",path="staged-folder";
-        using var staged=new Bundle(); using var row=new Bundle();
-        row.PutString("state",FolderStateChange.NotSynced); staged.PutStringArray("paths",[path]); staged.PutBundle("folder:"+path,row);
-        await Open(runner,editor,staged,id);
+        await OpenExclusion(runner, editor, id, path, FolderStateChange.NotSynced);
         var preview=await CancelSave(runner,main,editor);
         Check.Require(preview.Contains(path) && preview.Contains(FolderChangeText.StateName(FolderStateChange.NotSynced,DeviceWords.Device)),"Wrong exclusion preview");
         var pair=ScreenHost.Value<PairInfo>(await main.Host.Call("pair.get",new PairId(id))).Definition;

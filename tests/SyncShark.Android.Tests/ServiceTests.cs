@@ -175,14 +175,51 @@ public sealed class ServiceTests : Activity
         var refused = new IOException(nameof(FailedStart));
         var destroyed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         SyncService.CreateHost = (_, token) => { token.Register(() => destroyed.TrySetResult()); throw refused; };
-        using var intent = new Intent(context, typeof(ServiceTests)).AddFlags(ActivityFlags.NewTask)!;
-        var activity = (ServiceTests)instrumentation.StartActivitySync(intent)!;
+        using var intent = new Intent(context, typeof(Main)).AddFlags(ActivityFlags.NewTask)!;
+        var activity = (Main)instrumentation.StartActivitySync(intent)!;
         try {
-            instrumentation.RunOnMainSync(() => SyncService.Open(activity));
             try { await StageLimit.Run("failed start reported", token => SyncService.Api.WaitAsync(token)); throw new InvalidDataException("factory failure reported success"); }
             catch (System.ComponentModel.WarningException error) when (error.InnerException == refused) { }
             await StageLimit.Run("failed start released factory", token => destroyed.Task.WaitAsync(token));
+            await RecoverPairs(instrumentation, activity);
         } finally { instrumentation.RunOnMainSync(activity.Finish); }
+    }
+
+    private static async Task RecoverPairs(Instrumentation runner, Main main)
+    {
+        runner.RunOnMainSync(() => main.Navigation.SelectedItemId = Resource.Id.tab_pairs);
+        var page = main.Page;
+        var banner = main.FindViewById<TextView>(Resource.Id.screen_message)!;
+        Button Retry() => page.FindViewById<Button>(Resource.Id.retry_pairs);
+        await UiWait.Rendered(runner, main, () => Retry()?.IsShown == true);
+        // Entering Pairs clears the previous page's message. Retry still sees the failed endpoint.
+        void TryAgain() => Check.Require(Retry()!.PerformClick(), nameof(Resource.Id.retry_pairs));
+        runner.RunOnMainSync(TryAgain);
+        await UiWait.Rendered(runner, main, () => Retry()!.IsShown && banner.IsShown && banner.Text == main.GetString(Resource.String.host_unavailable));
+        runner.RunOnMainSync(TryAgain);
+        await UiWait.Rendered(runner, main, () => main.Snapshot.Failed && Retry()!.IsShown && banner.IsShown && banner.Text == main.GetString(Resource.String.host_unavailable));
+        await using var recovered = new TestHost(main);
+        await recovered.Open();
+        await ScreensTests.SeedNotice(recovered);
+        using var service = new Intent(main, typeof(SyncService));
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SyncService.CreateHost = (_, token) => { token.Register(() => stopped.TrySetResult()); return Task.FromResult(recovered.ServiceEndpoint); };
+        try {
+            runner.RunOnMainSync(() => { SyncService.Open(main); TryAgain(); });
+            await UiWait.Rendered(runner, main, () => main.Snapshot.Items != null && page.FindViewById<TextView>(Resource.Id.pair_name_text)?.Text == "pair");
+            var accepted = main.Snapshot.Items;
+            runner.RunOnMainSync(() => {
+                Check.Require(main.Page == page && !banner.IsShown, "Recovered Pairs retained its host warning");
+                main.Message(nameof(RecoverPairs)); main.Snapshot.Refresh();
+            });
+            await UiWait.Rendered(runner, main, () => main.Snapshot.Items != null && main.Snapshot.Items != accepted);
+            runner.RunOnMainSync(() => Check.Require(banner.IsShown && banner.Text == nameof(RecoverPairs), "Snapshot cleared unrelated feedback"));
+        } finally {
+            if (main.StopService(service)) {
+                await StageLimit.Run("recovered service stopped", token => stopped.Task.WaitAsync(token));
+                Check.Require(await StageLimit.Run("recovered endpoint closed", token => SyncService.Api.WaitAsync(token)) == null, nameof(SyncService.Api));
+            }
+        }
     }
 
     private static void Setup(Instrumentation runner, ServiceTests activity)

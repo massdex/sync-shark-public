@@ -30,6 +30,7 @@ public abstract class ScreenActivity : AppCompatActivity
 
     internal Appearance Appearance { get; private set; }
     internal VisiblePairs Snapshot { get; private set; }
+    internal Notices CurrentNotices;
     internal IReadOnlyList<PairInfo> Pairs => Snapshot.Items ?? [];
     internal BottomNavigationView Navigation { get; private set; }
     internal TaskBack Back { get; private set; }
@@ -80,7 +81,12 @@ public abstract class ScreenActivity : AppCompatActivity
         return true;
     }
 
-    internal virtual void PairsChanged() => PaintBell();
+    internal virtual void PairsChanged()
+    {
+        if (Snapshot.Items != null) Message(null, Resource.String.host_unavailable);
+        PaintBell();
+        if (Snapshot.Items != null) CurrentNotices?.PairsChanged();
+    }
     private void PaintBell()
     {
         if (bell == null) return;
@@ -142,8 +148,9 @@ public abstract class ScreenActivity : AppCompatActivity
         return button;
     }
 
-    internal void Message(string text)
+    internal void Message(string text, int? expectedResource = null)
     {
+        if (expectedResource is int id && (message.Visibility != ViewStates.Visible || message.Text != GetString(id))) return;
         message.Text = text;
         message.Visibility = string.IsNullOrEmpty(text) ? ViewStates.Gone : ViewStates.Visible;
     }

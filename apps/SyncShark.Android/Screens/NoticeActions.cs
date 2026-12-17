@@ -48,6 +48,7 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
     internal async Task Busy(Func<Task> work) {
         if (notices.working || !notices.overlay.IsShowing) return;
         notices.working = true;
+        notices.live?.Cancel();
         try { await work(); }
         catch (Exception e) when (e is WarningException or System.IO.IOException or InvalidOperationException or System.Text.Json.JsonException) {
             await notices.Load(result:e is WarningException ? e.Message : ui.GetString(Resource.String.request_not_completed));
@@ -96,7 +97,8 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
             var method=ScreenHost.Method(c.Word==NoticeOffer.Retry?CommandKeys.Retry:CommandKeys.Ignore);
             if(item==null) {
                 var send=ui.Host.BindBatch(method);
-                Confirm(title,string.Format(ui.GetString(Resource.String.bulk_actions),NoticeOffer.Count(notices.filter.Scope)),()=>Apply(c,send));
+                var pages=notices.scope.Select(t=>notices.filter.SetPage(t.Pair.Definition.Id,notices.hidden,t.Item,notices.search)).ToArray();
+                Confirm(title,string.Format(ui.GetString(Resource.String.bulk_actions),NoticeOffer.Count(notices.filter.Scope)),()=>Apply(c,send,pages));
                 return;
             }
             var reply=c.Word==NoticeOffer.Retry?await ui.Host.Request(method,new ItemPath(id,item.Path,item.Code)):
@@ -104,14 +106,14 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
             await notices.Load(result:reply.IsOk()?null:ScreenHost.Failure(reply));
         }
     }
-    private async Task Apply(Choice choice,Func<ItemList,Task<ApiResult>> send)
+    private async Task Apply(Choice choice,Func<ItemList,Task<ApiResult>> send,ItemList[] pages)
     {
         var label=choice.Word==NoticeOffer.Retry?ClientKey.NoticeRetryQueued:notices.hidden?ClientKey.NoticeRestored:ClientKey.NoticeIgnored;
         long done=0,changed=0;
         var progress=ClientText.Format(ClientKey.NoticeApplying,T(choice.Label));
         notices.ShowMessage(progress);
-        foreach(var (owner,summary) in notices.scope) {
-            var query=notices.filter.SetPage(owner.Definition.Id,notices.hidden,summary,notices.search);
+        foreach(var first in pages) {
+            var query=first;
             do {
                 if(!notices.overlay.IsShowing)return;
                 var (result,stop)=await NoticePreview.Batch(choice.Word,query,()=>send(query),ScreenHost.Failure,

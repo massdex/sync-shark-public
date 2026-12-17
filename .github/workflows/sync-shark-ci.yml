@@ -535,16 +535,19 @@ jobs:
             select(.expired == false and .workflow_run.head_sha == $sha and (.digest | startswith("sha256:"))) |
             (.name | capture("^android-visual-" + $sha + "-(?<attempt>[1-9][0-9]*)$")) as $n |
             "\(.workflow_run.id) \($n.attempt) \(.digest)"' <<< "$evidence")
-          lane=$(gh api "$api/runs/$run" | jq -er --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+          read -r lane current < <(gh api "$api/runs/$run" | jq -er --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
             select(.repository.full_name == $repo and .head_repository.full_name == $repo and .head_sha == $sha and
               .path == ".github/workflows/sync-shark-ci.yml" and .event == "push" and
-              .status == "completed" and .conclusion == "success") | .head_branch | select(test("^ci/rc-[A-Za-z0-9._-]+$"))')
+              .status == "completed" and .conclusion == "success" and (.head_branch | test("^ci/rc-[A-Za-z0-9._-]+$"))) | "\(.head_branch) \(.run_attempt)"')
           test "$(git rev-parse --is-shallow-repository)" = false
           test "$(git rev-parse "refs/remotes/origin/$lane")" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
           # Failed-job reruns may retain either job, but a later emulator supersedes its captures.
-          gh api --paginate --slurp "$api/runs/$run/jobs?filter=all" | jq -e --argjson attempt "$attempt" --arg emulator "$EMULATOR_JOB" --arg apk "$APK_JOB" '
-            def latest($name): [.[].jobs[] | select(.name == $name)] | max_by(.run_attempt);
+          gh api --paginate --slurp "$api/runs/$run/jobs?filter=all" | jq -e --argjson current "$current" --argjson attempt "$attempt" --arg emulator "$EMULATOR_JOB" --arg apk "$APK_JOB" '
+            def latest($name): [.[].jobs[] | select(.name == $name)] | sort_by(.run_attempt) |
+              if map(.run_attempt) != [range(1; $current + 1)] then error("Incomplete or ambiguous attempts for \($name)") else . end |
+              .[-1] as $last | (($last.started_at | strings) // error("No execution start for \($name)")) as $start |
+              first(.[] | select(.started_at == $start)) | .conclusion = $last.conclusion;
             (latest($emulator) | .run_attempt == $attempt and .conclusion == "success") and
             (latest($apk).conclusion == "success")'
 

@@ -40,7 +40,7 @@ internal sealed class Settings(Main ui)
         var accounts = new LinearLayout(ui) { Orientation=Orientation.Vertical }; page.AddView(accounts);
         ActionRow(Resource.String.connect_dropbox_account,()=>ui.Run(()=>Change(Connect(ui))));
         Section(ui.GetString(Resource.String.network_heading));
-        ui.Page.AddView(MobileSwitch(ui, ui.Message));
+        ui.Page.AddView(MobileSwitch(ui, text => ui.Message(text)));
         Section(ClientText.Get(ClientKey.AppearanceRow));
         Choice(ClientText.Get(ClientKey.ThemeChoice), ui.Appearance.Theme, ui.Appearance.Label, v=>{ui.Appearance.Select(v); ui.Recreate();});
         Choice(ClientText.Get(ClientKey.StatusIconStyle), ui.Appearance.Badges, v=>ClientText.Get(v.ToString()), v=>{ui.Appearance.Select(v); ui.Recreate();});
@@ -89,6 +89,7 @@ internal sealed class Settings(Main ui)
     internal static Task<ApiResult> Connect(ScreenActivity ui)
     {
         if (!NetworkPolicy.HasInternet(ui)) { ui.Message(ui.GetString(Resource.String.sign_in_offline)); return Task.FromResult<ApiResult>(null); }
+        ui.Message(null, Resource.String.sign_in_offline);
         return ui.Host.Request(ScreenHost.Method(CommandKeys.AccountsConnect),new Empty());
     }
     private void ShowServiceSettings()

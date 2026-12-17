@@ -1,6 +1,7 @@
 using Android.App;
 using Android.Net;
 using Android.Net.Wifi;
+using Android.Widget;
 using SyncShark.Android.Runtime;
 using SyncShark.Android.Screens;
 using SyncShark.Cli.Shared.Api;
@@ -30,7 +31,7 @@ internal static class ServiceRestartTests
         var refused = new IOException("observer stop refused");
         const string id = "network";
         try {
-            if (restoreWifi) await SetWifi(runner, false, deadline);
+            if (restoreWifi) await SetRadio(runner, "wifi", false, deadline);
             NetworkPolicy.SetMobileData(context, true);
             var connectivity = (ConnectivityManager)context.GetSystemService(Context.ConnectivityService)!;
             while (connectivity.GetNetworkCapabilities(connectivity.ActiveNetwork)?.HasTransport(TransportType.Cellular) != true || !NetworkPolicy.HasInternet(context)) {
@@ -44,6 +45,7 @@ internal static class ServiceRestartTests
             runner.RunOnMainSync(() => SyncService.Open(activity));
             var opened = SyncService.Api;
             await atTrim.Task.WaitAsync(deadline);
+            await OfflineSignIn(runner, context, deadline);
             // Trim follows membership creation. Even on allowed cellular there must be no launch until startup finishes.
             Check.Require(first.Observer == null && !opened.IsCompleted, "runner admitted during startup");
             NetworkPolicy.SetMobileData(context, false);
@@ -73,14 +75,51 @@ internal static class ServiceRestartTests
             NetworkPolicy.SetMobileData(context, restoreMobile);
             runner.RunOnMainSync(activity.Finish);
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
-            if (restoreWifi) await SetWifi(runner, true, cleanup.Token);
+            if (restoreWifi) await SetRadio(runner, "wifi", true, cleanup.Token);
         }
     }
 
-    private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static async Task SetWifi(Instrumentation runner, bool enabled, CancellationToken deadline)
+    // Wi-Fi is off, cellular was verified above, and the held startup keeps Connect from completing and replacing Settings.
+    private static async Task OfflineSignIn(Instrumentation runner, Context context, CancellationToken deadline)
     {
-        using var result = runner.UiAutomation!.ExecuteShellCommand(enabled ? "svc wifi enable" : "svc wifi disable");
+        using var intent = new Intent(context, typeof(Main)).AddFlags(ActivityFlags.NewTask)!;
+        var main = (Main)runner.StartActivitySync(intent)!;
+        try {
+            runner.RunOnMainSync(() => main.Navigation.SelectedItemId = Resource.Id.tab_settings);
+            var page = main.Page;
+            var banner = main.FindViewById<TextView>(Resource.Id.screen_message)!;
+            var offline = main.GetString(Resource.String.sign_in_offline);
+            void Connect() {
+                var label = main.GetString(Resource.String.connect_dropbox_account);
+                var row = UiWait.Tree(page).Single(v => v.Clickable && v.FindViewById<TextView>(Resource.Id.row_title)?.Text == label);
+                Check.Require(row.IsShown && row.PerformClick(), nameof(Resource.String.connect_dropbox_account));
+            }
+            try {
+                await SetRadio(runner, "data", false, deadline);
+                await UiWait.Rendered(runner, main, () => page.IsShown && !NetworkPolicy.HasInternet(main));
+                runner.RunOnMainSync(() => {
+                    Connect(); Check.Require(banner.IsShown && banner.Text == offline, "Missing offline sign-in warning");
+                    Connect(); Check.Require(banner.IsShown && banner.Text == offline, "Still offline after retry");
+                });
+            } finally {
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+                await SetRadio(runner, "data", true, cleanup.Token);
+            }
+            await UiWait.Rendered(runner, main, () => NetworkPolicy.HasInternet(main));
+            runner.RunOnMainSync(() => {
+                Check.Require(banner.IsShown && banner.Text == offline, "Warning disappeared before Connect");
+                Connect();
+                Check.Require(!SyncService.Api.IsCompleted && main.Page == page && !banner.IsShown, "Offline warning survived online Connect");
+                main.Message(nameof(OfflineSignIn)); Connect();
+                Check.Require(banner.IsShown && banner.Text == nameof(OfflineSignIn), "Connect cleared unrelated feedback");
+            });
+        } finally { runner.RunOnMainSync(main.Finish); }
+    }
+
+    private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static async Task SetRadio(Instrumentation runner, string radio, bool enabled, CancellationToken deadline)
+    {
+        using var result = runner.UiAutomation!.ExecuteShellCommand($"svc {radio} {(enabled ? "enable" : "disable")}");
         using var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)result!.Fd, ownsHandle: false);
         using var reader = new StreamReader(new FileStream(handle, FileAccess.Read));
         await reader.ReadToEndAsync(deadline).WaitAsync(deadline);
