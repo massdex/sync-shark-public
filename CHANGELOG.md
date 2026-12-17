@@ -14,7 +14,7 @@ actually landed.
 
 ### Changed
 
-- On Android, while the Notices sheet is open and Sync Shark is on screen, it now updates by itself when notices change, keeping the rows, counts, choices and bell current without losing your filter, your place in the list or your last result. A bulk Retry, Ignore or Restore applies only to the notices that were listed when you confirmed it.
+- On Android, while the Notices sheet is open and Sync Shark is on screen, the list can refresh automatically as the status of its folder pairs changes. A refresh keeps your filter, your place in the list and your last result. Bulk Retry, Ignore and Restore use the groups of notices selected when the confirmation opens, even if the sheet refreshes before you confirm.
 
 ## 0.4.96
 
