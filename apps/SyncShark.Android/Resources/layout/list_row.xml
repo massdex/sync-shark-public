@@ -1,0 +1,8 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="@dimen/touch_target" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="@dimen/shell_gutter" android:background="?attr/selectableItemBackground">
+  <ImageView android:id="@+id/row_icon" android:layout_width="@dimen/shell_icon_size" android:layout_height="@dimen/shell_icon_size" android:layout_marginEnd="12dp" android:tint="?attr/colorOnSurfaceVariant" android:importantForAccessibility="no" />
+  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:paddingVertical="@dimen/shell_gap">
+    <TextView android:id="@+id/row_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="@style/TextAppearance.Material3.BodyLarge"/>
+    <TextView android:id="@+id/row_detail" android:maxLines="1" android:ellipsize="end" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="@style/TextAppearance.Material3.BodyMedium" android:textColor="?attr/colorOnSurfaceVariant"/>
+  </LinearLayout>
+  <FrameLayout android:id="@+id/row_trailing" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="@dimen/shell_gap" />
+</LinearLayout>
