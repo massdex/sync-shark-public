@@ -1,0 +1,3 @@
+<com.google.android.material.textfield.TextInputLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/folder_search_box" android:hint="@string/picker_search" android:visibility="gone" style="@style/Widget.Material3.TextInputLayout.OutlinedBox" android:layout_width="match_parent" android:layout_height="wrap_content">
+    <com.google.android.material.textfield.TextInputEditText android:id="@+id/folder_query" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:imeOptions="actionSearch"/>
+  </com.google.android.material.textfield.TextInputLayout>
