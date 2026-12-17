@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0-windows7.0": {
+      "winfsp.net": {
+        "type": "Direct",
+        "requested": "[2.2.26323, 2.2.26323]",
+        "resolved": "2.2.26323",
+        "contentHash": "Ese7CjqHMJegvT+j/YwFP7OTBNB3ciWhJ/d+Y9CIEjpaM0TwW6pwxzTA22d/X7RLR9drUvEnEc7z80oAff6f2A==",
+        "dependencies": {
+          "System.IO.FileSystem.AccessControl": "5.0.0"
+        }
+      },
+      "System.IO.FileSystem.AccessControl": {
+        "type": "Transitive",
+        "resolved": "5.0.0",
+        "contentHash": "SxHB3nuNrpptVk+vZ/F+7OHEpoHUIKKMl02bUmYHQr1r+glbZQxs7pRtsf4ENO29TVm2TH3AEeep2fJcy92oYw=="
+      },
+      "syncshark.drivemount": {
+        "type": "Project"
+      }
+    }
+  }
+}
