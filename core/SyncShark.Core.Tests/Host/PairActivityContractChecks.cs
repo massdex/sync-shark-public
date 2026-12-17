@@ -1,0 +1,140 @@
+using System.Text.Json;
+using SyncShark.Cli.Shared.Api;
+
+namespace SyncShark.Core.Tests.Host;
+
+internal static class PairActivityContractChecks
+{
+    internal static Task Run()
+    {
+        Visible_paths_publish(1); Visible_paths_publish(1000);
+        Remaining_operation_is_visible_without_another_progress_event();
+        Visible_wait_and_scan_boundaries_publish();
+        Long_scan_shows_a_current_file(1); Long_scan_shows_a_current_file(1000);
+        var slot=new PairActivitySlot {LocalReadToken=1,JournalItems=7,RepairItems=45,RemoteReadToken=1,ListingOrdinal=3,RepairFolder="Documents"};
+        Check.Require(slot.Read() is {Kind:PairActivityKind.ReadBoth,ItemCount:45,DropboxPage:3,RepairFolder:"Documents"},"Concurrent repair lost scan progress");
+        slot.JournalItems=8;
+        Check.Require(slot.Read()?.ItemCount==45,"A journal page replaced the repair walk total");
+        slot.RepairFolder=null;
+        Check.Require(slot.Read()?.ItemCount==8,"Journal progress did not return after Repair");
+        slot.Phase=new(PairActivityKind.Apply,PlannedChanges:12,ProcessedChanges:2);
+        using(slot.Enter(new(PairActivityKind.Upload,ReadPath:"Item",ItemIndex:3,ItemCount:8,BytesTotal:20))) {
+            Check.Require(slot.Read() is {PlannedChanges:12,ProcessedChanges:2,ItemIndex:3,ItemCount:8,ReadPath:"Item",BytesTotal:20},"One transfer must retain its own batch ordinal and the overall plan");
+        }
+        Check.Require(slot.Read()==slot.Phase,"A completed transfer must reveal the counted plan");
+        var definition = new PairDef("pair", "Example", @"C:\Example", "/Example", "dropbox", "account",
+            new([], []), null, null);
+        var pair = new PairInfo(definition, true, "Acting", 0, null);
+        using var legacy = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(pair, ApiWire.Json));
+        Check.Require(!legacy.RootElement.TryGetProperty("activity", out _) &&
+            legacy.RootElement.Deserialize<PairInfo>(ApiExchange.Reply) is { Activity: null },
+            "A status without activity must keep the legacy reply shape");
+
+        var retry = DateTimeOffset.UnixEpoch.AddSeconds(30);
+        var activity = new PairActivityInfo(PairActivityKind.Upload, Side.Local, Side.Remote, "Report.txt", "report.txt",
+            ItemCount: 12, ItemIndex: 3, BytesDone: 9, BytesTotal: 20);
+        CheckWire(pair with { Activity = activity }, activity,
+            """{"kind":"Upload","readSide":"Local","writeSide":"Remote","readPath":"Report.txt","writePath":"report.txt","itemCount":12,"itemIndex":3,"bytesDone":9,"bytesTotal":20}""");
+        var wait = new PairActivityInfo(PairActivityKind.WaitForDropbox, RetryAtUtc: retry);
+        CheckWire(pair with { Activity = wait }, wait,
+            """{"kind":"WaitForDropbox","retryAtUtc":"1970-01-01T00:00:30+00:00"}""");
+
+        using var content = new MemoryStream();
+        var upload = new UploadItem(content, "/Example/report.txt", null, new(false, 1, 20, 0));
+        Check.Require(upload is { LocalRelativePath: null, RemoteRelativePath: null }, "Legacy uploads must default both paths to null");
+        var named = upload with { LocalRelativePath = "Report.txt", RemoteRelativePath = "report.txt" };
+        Check.Require(named.LocalRelativePath == activity.ReadPath && named.RemoteRelativePath == activity.WritePath &&
+            named.RemotePath == upload.RemotePath && ReferenceEquals(named.Content, upload.Content),
+            "Relative display paths must not replace the upload destination or stream");
+        return Task.CompletedTask;
+    }
+
+    private static void Visible_paths_publish(int count) {
+        int changes=0; var slot=new PairActivitySlot(()=>changes++) { LocalReadToken=1, RemoteReadToken=1 };
+        for(int i=0;i<count;i++) {
+            using var pc=slot.At(PairActivityKind.ReadLocal,"Folder/A");
+            using(var cloud=slot.At(PairActivityKind.CheckRemote,"/Pair/B")) {
+                pc.Dispose();
+                Check.Require(slot.Read()?.ReadPath=="/Pair/B","Another reader cleared the current item");
+            }
+            Check.Require(slot.Read()?.ReadPath=="Folder/A","The file that woke watchers must stay readable until the next boundary");
+        }
+        Check.Require(changes==3,"Only the first item after a boundary may wake; later items update the snapshot only");
+        slot.Phase=new(PairActivityKind.Compare,ItemCount:count); var initial=changes;
+        for(int i=0;i<count;i++) {
+            using var plan=slot.At(PairActivityKind.Compare,"Folder/C"); using var scan=slot.At(PairActivityKind.ReadLocal,"Folder/D");
+            Check.Require(slot.Read()?.ReadPath=="Folder/C","A background scan replaced the planned item");
+        }
+        slot.Phase=new(PairActivityKind.Apply,PlannedChanges:count);
+        for(int i=0;i<count;i++) {
+            using(var save=slot.Enter(new(PairActivityKind.Record,ItemCount:count))) using(var row=slot.At(PairActivityKind.Record,"Folder/E"))
+                Check.Require(slot.Read()?.WritePath=="Folder/E","Wrong item during saving");
+            using var upload=slot.Enter(new(PairActivityKind.Upload)); upload.Update(i,false);
+        }
+        Check.Require(changes==initial+2+5*count,"Expected the operation boundaries and one item after each, not every item");
+    }
+
+    // A Repair walk has no operations: each saved batch must wake once and the next file read must reach Home.
+    private static void Long_scan_shows_a_current_file(int items) {
+        const int batches=3; var seen=new List<string?>(); PairActivitySlot? slot=null;
+        slot=new PairActivitySlot(()=>seen.Add(slot!.Read()?.ReadPath));
+        slot.RepairFolder="Folder"; slot.LocalReadToken++;
+        for(int b=0;b<batches;b++) {
+            for(int i=0;i<items;i++) using(slot.At(PairActivityKind.ReadLocal,$"Folder/{b}/{i}")) {}
+            slot.RepairItems=(b+1L)*items;
+        }
+        Check.Require(seen.Count==1+2*batches,"A scan must wake per batch and per first file after it, not per file");
+        for(int b=0;b<batches;b++) Check.Require(seen.Contains($"Folder/{b}/0"),"Home never saw the file being scanned in batch "+b);
+    }
+
+    private static void Remaining_operation_is_visible_without_another_progress_event()
+    {
+        int wakes=0; var slot = new PairActivitySlot(()=>wakes++) {Phase = new(PairActivityKind.Apply)};
+        using var first = slot.Enter(new(PairActivityKind.Download, ReadPath:"first.txt"));
+        var firstVisible=wakes;
+        using var second = slot.Enter(new(PairActivityKind.Upload, ReadPath:"second.txt", BytesTotal:10));
+        second.Update(3,false);
+        Check.Require(slot.Operation?.ReadPath=="first.txt", "The first transfer is still running");
+        Check.Require(wakes==firstVisible,"Hidden sibling start/bytes signalled");
+        first.Dispose();
+        Check.Require(slot.Operation?.ReadPath=="second.txt" && slot.BytesDone==3, "A stalled transfer disappeared with its sibling");
+        first.Dispose(); Check.Require(wakes==firstVisible+1,"Duplicate disposal signalled");
+        second.Dispose(); Check.Require(wakes==firstVisible+2 && slot.Read()?.Kind==PairActivityKind.Apply,"Phase not revealed");
+        Check.Require(slot.Operation==null && slot.BytesDone==null, "An ended file survived its scope");
+    }
+
+    private static void Visible_wait_and_scan_boundaries_publish()
+    {
+        var changes=0; var slot=new PairActivitySlot(()=>changes++) {Phase=new(PairActivityKind.Idle)};
+        var initial=changes; slot.LocalReadToken++; slot.LocalReadToken--;
+        Check.Require(changes==initial+2,"Visible local scan boundaries did not wake");
+        slot.RemoteReadToken++; slot.RemoteReadToken--;
+        slot.Wait=new(PairActivityKind.WaitForDropbox); slot.Wait=null;
+        Check.Require(changes==initial+6,"A coarse-idle scan or slowdown did not wake status watchers");
+        slot.Phase=new(PairActivityKind.WaitForObservations); var due=DateTimeOffset.UnixEpoch;
+        slot.Wait=new(PairActivityKind.WaitForRetry,RetryAtUtc:due); var visibleWait=changes;
+        slot.Wait=slot.Wait! with {RetryAtUtc=due}; Check.Require(changes==visibleWait,"Identical wait deadline signalled");
+        slot.Wait=slot.Wait! with {RetryAtUtc=due.AddSeconds(1)}; Check.Require(changes==visibleWait+1,"Rescheduled wait did not signal");
+        using(slot.Enter(new(PairActivityKind.Download))) {
+            var hidden=changes; slot.Wait=slot.Wait! with {RetryAtUtc=due.AddSeconds(2)}; slot.RemoteReadToken++; slot.ListingOrdinal++;
+            Check.Require(changes==hidden,"Hidden deadline or scan page signalled");
+        }
+        Check.Require(slot.Read()?.RetryAtUtc==due.AddSeconds(2),"Finishing the foreground operation lost the latest retry");
+        slot.RemoteReadToken--; slot.Wait=null;
+        slot.Phase=new(PairActivityKind.Compare); var comparing=changes;
+        slot.Phase=new(PairActivityKind.Apply);
+        using var upload=slot.Enter(new(PairActivityKind.Upload)); upload.Update(3,false);
+        Check.Require(changes==comparing+2,"Compare, Apply and upload are distinct; bytes do not signal");
+    }
+
+    private static void CheckWire(PairInfo pair, PairActivityInfo expected, string expectedJson)
+    {
+        using var wire = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(pair, ApiWire.Json));
+        using var fixture = JsonDocument.Parse(expectedJson);
+        var actual = wire.RootElement.GetProperty("activity");
+        foreach (var field in fixture.RootElement.EnumerateObject())
+            Check.Require(actual.GetProperty(field.Name).GetRawText() == field.Value.GetRawText(), "Unexpected wire value: " + field.Name);
+        Check.Require(wire.RootElement.Deserialize<PairInfo>(ApiExchange.Reply)?.Activity == expected,
+            "Activity must round-trip through the existing API reply options");
+    }
+}
