@@ -17,7 +17,7 @@ public sealed class ReleaseUpdatesTests : IDisposable
     /// <summary>Remove only this test's scratch tree.</summary>
     public void Dispose() => scratch.Delete(true);
 
-    private sealed class Feed : HttpMessageHandler
+    internal sealed class Feed : HttpMessageHandler
     {
         public Uri? LastRequest; public HttpContent? Body; public int Calls; public bool Offline; public int SumsBytes = 12;
         public string Tag = "v0.4.10";
@@ -206,7 +206,7 @@ public sealed class ReleaseUpdatesTests : IDisposable
         Assert.Equal("download.lock", Assert.Single(scratch.EnumerateFileSystemInfos()).Name);
     }
 
-    private sealed class BrokenBody : MemoryStream
+    internal sealed class BrokenBody : MemoryStream
     {
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) =>
             throw new IOException("body read failed");

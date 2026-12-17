@@ -63,10 +63,12 @@ internal static class IgnoreRuleDeltaChecks
     {
         var api=new HostApi(f.Host,f.Commands); var db=f.Host.Store!;
         var a=File("a"); var b=File("b"); var c=File("c"); var d=File("d"); var e=File("e");
+        var owed=db.Pairs.RepairOwed(id);
+        Check.Require(owed is { Requested:true },"Restart lost the paused removal");
         async Task Save(PairUpdate update,params IgnoreRule[] expected) {
             var reply=ApiExchange.Required<PairDef>(await api.Call("pair.update",update));
             Check.Require(reply.Rules.Ignores.SequenceEqual(expected) && db.Pairs.Find(id)!.Rules.Ignores.SequenceEqual(expected) &&
-                db.Pairs.RepairOwed(id)==null,"Wrong editor response, stored rules or stopped-pair scan");
+                db.Pairs.RepairOwed(id)==owed,"Wrong editor response, stored rules or folded request");
         }
         await f.Call(0,"ignores","set","--pair",id,"--rules","FileName:a;FileName:c");
         var edit=PairDraft.IgnoreEdit(id,IgnoreRule.Format(a),[a,b])!;
@@ -117,6 +119,7 @@ internal static class IgnoreRuleDeltaChecks
     {
         var api=new HostApi(f.Host,f.Commands); var db=f.Host.Store!;
         Task<ApiResult> Send(PairUpdate edit)=>api.Call(ApiWire.CallFrame("pair.update",edit,api.instance),default);
+        await db.Pairs.SetRepairOwedAsync(id,()=>null,true,default);
         var original=db.Pairs.Find(id)!.Rules.Ignores.ToArray(); var valid=new PairUpdate(id,[File("b")],OriginalIgnores:original);
         Check.Require((await Send(valid with {Ignores=[File("b"),File("bad/path")]})) is {Status:ApiResult.Refused,Refusal:TextKey.InvalidIgnoreValue},"Missing invalid rule refusal");
         var invalid=File("x") with { Kind=(IgnoreRule.KindName)(-1) };
@@ -137,7 +140,7 @@ internal static class IgnoreRuleDeltaChecks
         },default);
         try { await waiting!; throw new InvalidDataException("Cancelled edit completed"); }
         catch(OperationCanceledException e) when(e.CancellationToken==stop.Token) { }
-        Check.Require(db.Pairs.Find(id)!.Rules.Ignores.SequenceEqual(original),"Cancellation committed an edit");
+        Check.Require(db.Pairs.Find(id)!.Rules.Ignores.SequenceEqual(original) && db.Pairs.RepairOwed(id)==null,"Invalid or cancelled edit committed work");
         // The first lookup sees healthy state. The queued writer sees a JSON null only after this transaction commits.
         SettingsFileChecks.Raw(db,"CREATE TABLE intact AS SELECT state_json FROM pair");
         try {

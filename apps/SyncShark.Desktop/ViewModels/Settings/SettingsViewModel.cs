@@ -28,14 +28,8 @@ public sealed class SettingsViewModel : ViewModelBase
         Choice = new(nameof(Choice), themes.ReadPreference, themes.Select, () => themes.Preference);
         ExportDiagnostics = Command(ExportLogs);
         updates ??= ReleaseUpdates.Default;
-        CheckForUpdates = Command(async () => {
-            BeginUpdate("UpdateChecking"); offer = null;
-            try {
-                (offer, updateText) = await updates.PreviewAsync();
-            } catch (Exception ex) when (ReleaseUpdates.CheckFailure(ex) is { } message) { updateText = message; }
-            catch { updateText = null; throw; }
-            finally { EndUpdate(); }
-        }, () => !updateBusy);
+        // Keep the button parameter null: foreground events pass EventArgs so failed automatic checks stay silent.
+        CheckForUpdates = Bind(parameter => CheckForUpdatesAsync(updates, parameter is EventArgs), _ => !updateBusy);
         UpdateNow = Command(async () => {
             if (offer == null) return;
             BeginUpdate("UpdateDownloading");
@@ -48,6 +42,27 @@ public sealed class SettingsViewModel : ViewModelBase
         }, () => !updateBusy && offer != null);
         OpenInstalledApps = Command<string>(link => { external.OpenLink(link); ClearError(); });
     }
+
+    private async Task CheckForUpdatesAsync(ReleaseUpdates updates, bool automatic)
+    {
+        if (automatic) {
+            updateBusy = true;
+            UpdateNow.RaiseCanExecuteChanged();
+        } else {
+            BeginUpdate("UpdateChecking");
+            offer = null;
+        }
+        try {
+            (offer, updateText) = await updates.PreviewAsync();
+            LogFiles.Result(nameof(CheckForUpdates), ApiResult.Success.Status);
+        } catch (Exception ex) when (ex is not OutOfMemoryException) {
+            LogFiles.Result(nameof(CheckForUpdates), ex.GetType().Name);
+            if (automatic) return;
+            updateText = ReleaseUpdates.CheckFailure(ex);
+            if (updateText == null) throw;
+        } finally { EndUpdate(); }
+    }
+
     private async Task ExportLogs()
     {
         DiagnosticsText = null; OnPropertyChanged(nameof(DiagnosticsText));

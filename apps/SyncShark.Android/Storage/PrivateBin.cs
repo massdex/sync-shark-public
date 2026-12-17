@@ -20,9 +20,11 @@ public sealed class PrivateBin(string dataRoot, int retentionDays)
         await custody.WaitAsync(ct);
         try
         {
-            selected ??= LocalWrites.Target(pair, path).Path;
+            var item = selected == null ? LocalWrites.Target(pair, path) : default;
             var entry = Directory.CreateDirectory(Path.Combine(root, ResourceNames.NewId()));
-            await KeepItem(pair, selected, expected, Path.Combine(entry.FullName, PathNames.Name(selected)), ct);
+            ct.ThrowIfCancellationRequested();
+            if (selected != null) item = LocalWrites.Target(pair, selected, exact: true);
+            await KeepItem(pair, item, expected, Path.Combine(entry.FullName, PathNames.Name(item.Path)), ct);
         }
         catch (Exception e) when (LocalWrites.FullVolume(e)) { throw new InsufficientSpaceException(e); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or global::Android.Systems.ErrnoException)
@@ -30,11 +32,11 @@ public sealed class PrivateBin(string dataRoot, int retentionDays)
         finally { custody.Release(); }
     }
 
-    private static async Task KeepItem(PairDef pair, string path, LocalFacts facts, string copy, CancellationToken ct)
+    private static async Task KeepItem(PairDef pair, (string Path, LocalFacts? Facts) item, LocalFacts facts, string copy, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
+        var path = item.Path;
+        LocalWrites.Check(item, path, facts);
         var full = Path.Combine(pair.LocalRoot, path);
-        LocalWrites.Check(pair, path, facts);
         if (facts.IsFolder)
         {
             Directory.CreateDirectory(copy);
@@ -44,8 +46,10 @@ public sealed class PrivateBin(string dataRoot, int retentionDays)
                 LocalWrites.Check(pair, path, facts);
                 var name = Path.GetFileName(child);
                 var relative = PathNames.Child(path, name);
-                await KeepItem(pair, relative, LocalWrites.Target(pair, relative, exact: true).Facts ?? throw new ChangedUnderneathException(relative),
-                    Path.Combine(copy, name), ct);
+                var childItem = LocalWrites.Target(pair, relative, exact: true);
+                var childFacts = childItem.Facts ?? throw new ChangedUnderneathException(relative);
+                ct.ThrowIfCancellationRequested();
+                await KeepItem(pair, childItem, childFacts, Path.Combine(copy, name), ct);
             }
             LocalWrites.Check(pair, path, facts);
             Directory.Delete(full, recursive: false);

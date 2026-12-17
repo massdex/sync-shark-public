@@ -59,21 +59,27 @@ internal sealed partial class ObservedStore
 
         public Task AddLocalAsync(IReadOnlyList<LocalSeen> batch, CancellationToken ct) => Stage(() =>
         {
+            using var cmd = c.Cmd(SqlKey.StageLocal);
             foreach (var s in batch)
             {
                 ct.ThrowIfCancellationRequested();
-                store.Apply(c, p, scope, s.Path, s.Facts, null, Side.Local, true, needsMark:s.NeedsMark);
+                store.Apply(c, cmd, p, scope, s.Path, s.Facts, null, Side.Local, true, needsMark:s.NeedsMark);
             }
         }, ct);
         public Task AddRemoteAsync(IReadOnlyList<RemoteSeen> batch, CancellationToken ct) => Stage(() =>
         {
+            using var cmd = c.Cmd(SqlKey.StageRemote);
             foreach (var s in batch)
             {
                 ct.ThrowIfCancellationRequested();
-                store.Apply(c, p, scope, s.Path, null, s.Facts, Side.Remote, true);
+                store.Apply(c, cmd, p, scope, s.Path, null, s.Facts, Side.Remote, true);
             }
         }, ct);
-        public Task AddUnreadAsync(string key, bool isFolder, CancellationToken ct) => Stage(() => store.Apply(c, p, scope, key, LocalFacts.Unread(isFolder), null, Side.Local, true), ct);
+        public Task AddUnreadAsync(string key, bool isFolder, CancellationToken ct) => Stage(() =>
+        {
+            using var cmd = c.Cmd(SqlKey.StageLocal);
+            store.Apply(c, cmd, p, scope, key, LocalFacts.Unread(isFolder), null, Side.Local, true);
+        }, ct);
         public Task AddDeletedNamesAsync(IReadOnlyList<string> keys, CancellationToken ct) => Stage(() =>
         {
             if (first)

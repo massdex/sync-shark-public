@@ -257,8 +257,6 @@ public sealed partial class Host
             new DiagnosticLog().Line(RunLog.FailureTag(e)); // Shell presentation is best-effort; the saved pair is authoritative.
         }
     }
-    internal Task Rules(PairDef pair, Func<PairRules, PairRules> edit, CancellationToken ct) =>
-        LiveMember(pair.Id)?.Loop is {} loop ? loop.UpdateRulesAsync(edit, ct) : Store!.Pairs.SetRulesAsync(pair.Id, edit, ct);
     internal async Task<bool> Retry(string id, string rel, CancellationToken ct, string? notice = null)
     {
         var result = await Store!.Pairs.RetryAsync(id, rel, ct, notice);

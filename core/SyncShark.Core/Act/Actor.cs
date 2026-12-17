@@ -25,6 +25,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
             RecordKind.Failed when note?.Split('\t', 2)[0] == nameof(TextKey.FailNameForbidden) || LocalFacts.IsSkipped(note) => long.MaxValue,
             RecordKind.Waiting or RecordKind.Failed or RecordKind.Refused => (clock.GetUtcNow() + (wait ?? settings.Backoff.RetryDelay(kind == RecordKind.Waiting ? 1 : s.Row.Tries + 1))).ToUnixTimeMilliseconds(),
             _ => 0 };
+        // For these four kinds the note is the operation name, used as a log label rather than a stored notice.
         if (kind is RecordKind.Refused or RecordKind.Lost or RecordKind.Split or RecordKind.ExportOnly) note = s.Op.ToString();
         return new(s.Row,kind,s.Row.Local,s.Row.Remote,null,note,next);
     }

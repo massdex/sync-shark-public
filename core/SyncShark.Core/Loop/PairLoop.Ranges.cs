@@ -26,8 +26,9 @@ public sealed partial class PairLoop
         } while (!ReferenceEquals(Interlocked.CompareExchange(ref repair, replacement, previous), previous));
         Signal();
     }
-    private static PendingRepair Fold(PendingRepair? previous, bool requested, string cause) =>
-        new(requested || previous?.Requested == true, previous?.Cause ?? cause);
+    /// <summary>Keep the first cause; a rule edit supplies no separate cause.</summary>
+    public static PendingRepair Fold(PendingRepair? previous, bool requested, string? cause) =>
+        new(requested || previous?.Requested == true, previous?.Cause ?? cause ?? Cause(LogLine.Requested));
     /// <summary>Save the live slot before accepting or taking it; clear only when no successor is waiting.</summary>
     public Task<PendingRepair?> SaveRepairAsync(CancellationToken ct, bool clear = false, Action<PendingRepair?>? take = null) =>
         db.Pairs.SetRepairOwedAsync(current.Id, () => Volatile.Read(ref repair), clear, ct, take);
@@ -52,7 +53,7 @@ public sealed partial class PairLoop
         PathScope? prepared = null;
         return db.Pairs.SetRulesAsync(current.Id, edit, ct, next => {
             prepared = new PathScope(next);
-            return Fold(Volatile.Read(ref repair), true, Cause(LogLine.Requested));
+            return Fold(Volatile.Read(ref repair), true, null);
         }, request => {
             Volatile.Write(ref scope, prepared!);
             Volatile.Write(ref repair, request);
@@ -104,7 +105,7 @@ public sealed partial class PairLoop
     // A range's first-sync Repair; only a Respect deletes range with a whole-pair scope or a Since lists and stages Dropbox deleted names.
     private async Task<RepairResult> RangeRepair(string key, FirstSyncRange? first, IRemoteReader reader, bool owned, bool requested, string cause, CancellationToken ct, bool listRemote = true)
     {
-        var history = first is { OneSide: OneSidePolicy.RespectDeletes } && (first.Path.Length == 0 || first.Since != null);
+        var history = listRemote && first is { OneSide: OneSidePolicy.RespectDeletes } && (first.Path.Length == 0 || first.Since != null);
         if (history) await db.Pairs.BeginFirstSyncAsync(current.Id, key, ct);
         // Every Repair starts here: say why in the pair's own log just before its start line.
         log.Line(LogLine.Of("Stage", nameof(RequestRepair), key, cause, requested ? LogLine.Requested : LogLine.Automatic));

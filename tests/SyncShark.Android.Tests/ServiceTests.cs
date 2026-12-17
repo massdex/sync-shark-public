@@ -43,6 +43,7 @@ public sealed class ServiceTests : Activity
         var pair = ScreenHost.Value<PairInfo>(await host.Call("pair.get", new PairId("pair")));
         var state = PairStateMapper.Map([pair]);
         Check.Require(!pair.Running && state == TrayState.Waiting && PairStateMapper.StateText(state, pair) == "Waiting for network", "offline hold label");
+        await ResumeIgnored(context, host);
         Check.Require(NetworkPolicy.Evaluate(true,true,false)==NetworkPolicy.Decision.Allowed,"Wi-Fi takes precedence");
         using var disk = new TestStorage(context);
         using var first = new TestStorage.BinContext(context, disk.State);
@@ -52,6 +53,41 @@ public sealed class ServiceTests : Activity
         Check.Require(!NetworkPolicy.AllowsMobileData(reopened), "reopen");
         NetworkPolicy.SetMobileData(reopened, true);
         Check.Require(NetworkPolicy.AllowsMobileData(first), "enable");
+    }
+
+    private static async Task ResumeIgnored(Context context, TestHost host)
+    {
+        const string id = "pair";
+        var cloud = host.Accounts[id]; var root = host.Definition(id).RemoteRoot;
+        Task Apply(NetworkPolicy.Decision policy) => NetworkPolicy.Apply(context, host.ServiceEndpoint.Host, policy, default);
+        IgnoreRule[] rules = [new(IgnoreRule.KindName.FileName, "offline"), new(IgnoreRule.KindName.FileName, "wifi"), new(IgnoreRule.KindName.FileName, "paused")];
+        await host.Call("pair.update", new PairUpdate(id, rules));
+        byte[] bytes = [7, 8];
+        var versions = rules.ToDictionary(r => r, r => cloud.User.Create(root + "/" + r.Value, bytes));
+        await Apply(NetworkPolicy.Decision.Allowed); await host.Settle();
+        foreach (var policy in new[] { NetworkPolicy.Decision.Offline, NetworkPolicy.Decision.WaitingForWifi, NetworkPolicy.Decision.Allowed }) {
+            var rule = rules[0]; var local = Path.Combine(host.Parent, rule.Value);
+            Check.Require(host.Definition(id).FirstSyncDone && host.Store.Pairs.RepairOwed(id) == null && !File.Exists(local) &&
+                await host.Store.Observed.RemoteCursorAsync(id, default) == cloud.Snapshot(root).Cursor, "Ignored file not behind the saved cursor");
+            if (policy == NetworkPolicy.Decision.Allowed) await host.Call("pair.setPaused", new SetPaused(true, id));
+            else await Apply(policy);
+            var opened = PairDraft.IgnoreText(host.Definition(id).Rules.Ignores);
+            rules = rules[1..];
+            await host.Call("pair.update", PairDraft.IgnoreEdit(id, opened, rules)!);
+            if (policy == NetworkPolicy.Decision.WaitingForWifi) {
+                await host.Stop(); await host.Open(); await Apply(policy); await host.Start();
+            }
+            Check.Require(!ScreenHost.Value<PairInfo>(await host.Call("pair.get", new PairId(id))).Running && !File.Exists(local) &&
+                host.Store.Pairs.RepairOwed(id) is { Requested: true }, "Held removal ran early or lost its request");
+            if (policy == NetworkPolicy.Decision.Allowed) await host.Call("pair.setPaused", new SetPaused(false, id));
+            else await Apply(NetworkPolicy.Decision.Allowed);
+            await host.Settle();
+            Check.Require(File.ReadAllBytes(local).SequenceEqual(bytes) && (await cloud.ReadOneAsync(root + "/" + rule.Value, default)).Facts == versions[rule] &&
+                host.Store.Pairs.RepairOwed(id) == null && (await host.Store.Pairs.NoticeCountsAsync(id, false, default))?.Count == 0, "Resume did not fetch the original file cleanly");
+        }
+        cloud.Faults.Add(new(nameof(IRemoteReader.ListAsync), 0, 1, FaultKind.ListingFailed));
+        await Apply(NetworkPolicy.Decision.Offline); await Apply(NetworkPolicy.Decision.Allowed); await host.Settle();
+        Check.Require(cloud.Faults.PendingCount == 1, "Releasing an unchanged pair listed Dropbox again");
     }
 
     private static void AccountResult()

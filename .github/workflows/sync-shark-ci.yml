@@ -5,21 +5,20 @@ on:
   push:
     branches:
       - 'claude-code/v2-*'
-      - 'main'
       - 'ci/**'
       - 'quick/**'
   workflow_dispatch:
     inputs:
       reviewed_artifact:
-        description: 'Exact android-visual artifact ID reviewed (leave empty for a capture-only run)'
+        description: 'Release only: android-visual artifact ID from the passing promoted candidate (also required on a visual skip)'
         type: string
         required: false
       visual_pass:
-        description: 'I inspected the complete referenced captures against H1-H7 and approve this APK revision.'
+        description: 'I confirm one H1-H7 pass on these complete captures and behavior. Leave off for an unchanged Android UI scope.'
         type: boolean
         default: false
       android_signing:
-        description: 'Also sign a release APK for the reviewed Android tag'
+        description: 'Release signs the promoted Android tag without repeating full CI. Off runs CI and captures only.'
         type: choice
         default: 'off'
         options: ['off', 'release']
@@ -33,7 +32,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: &publicRepo ${{ !github.event.repository.private }}
+    if: &fullCi ${{ !github.event.repository.private && inputs.android_signing != 'release' }}
     name: build and run all checks
     runs-on: windows-latest
     steps:
@@ -273,7 +272,7 @@ jobs:
           if ([IO.File]::ReadAllText($marker) -cne 'incomplete extraction') { throw 'unproven preparation was changed.' }
           if ($ownershipFailures.Count) { throw ($ownershipFailures -join "; ") }
   windows-arm64:
-    if: *publicRepo
+    if: *fullCi
     name: Native ARM64 core and Desktop checks
     runs-on: windows-11-arm
     steps:
@@ -313,7 +312,7 @@ jobs:
         run: *coreChecks
 
   release-fixtures:
-    if: *publicRepo
+    if: *fullCi
     name: ${{ matrix.fixture }}
     runs-on: windows-latest
     strategy:
@@ -360,23 +359,12 @@ jobs:
         shell: powershell
         run: ./tools/Test-SyncSharkSetupMutants.ps1
 
-  android-route:
-    if: *publicRepo
-    runs-on: ubuntu-latest
-    outputs:
-      approved: ${{ steps.route.outputs.approved }}
-    steps:
-      - id: route
-        run: echo "approved=${{ github.event_name == 'workflow_dispatch' && inputs.visual_pass && inputs.reviewed_artifact != '' }}" >> "$GITHUB_OUTPUT"
-
   android-apk:
-    needs: android-route
-    if: &captureRun needs.android-route.outputs.approved == 'false'
+    if: *fullCi
     name: &apkJob Package native Android APK
     runs-on: ubuntu-latest
     steps:
-      - &androidCheckout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - &androidDotnet
@@ -390,13 +378,12 @@ jobs:
         env:
           MavenCacheDirectory: *androidMavenPath
           DropboxAppKey: ci-build-only
-        run: &publishAndroidApk |
+        run: |
           dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj -c Release -r android-arm64 -o "$RUNNER_TEMP/apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true
           ls "$RUNNER_TEMP"/apk/*.apk
 
   android-emulator:
-    needs: android-route
-    if: *captureRun
+    if: *fullCi
     name: &emulatorJob Run Android instrumentation on an emulator
     runs-on: ubuntu-latest
     steps:
@@ -511,91 +498,95 @@ jobs:
           path: ${{ runner.temp }}/release-visual
           if-no-files-found: error
           retention-days: 7
-      - name: Request a visual review of this revision
-        run: echo "Review H1-H7 in [artifact ${{ steps.visual.outputs.artifact-id }}](${{ steps.visual.outputs.artifact-url }}). Dispatch this same SHA with that artifact ID and an explicit pass to promote." >> "$GITHUB_STEP_SUMMARY"
+      - name: Record the captures for change review
+        run: echo "[Captures ${{ steps.visual.outputs.artifact-id }}](${{ steps.visual.outputs.artifact-url }}). Review H1-H7 once if the Android scope changed since the prior published Android release." >> "$GITHUB_STEP_SUMMARY"
 
-  signed-android-apk:
-    name: Package test-key-signed Android APK
-    needs: android-route
-    if: needs.android-route.outputs.approved == 'true'
+  android-route:
+    if: &releaseTag >-
+      github.repository == 'massdex/sync-shark-public' && !github.event.repository.private && !github.event.repository.fork &&
+      github.event_name == 'workflow_dispatch' && inputs.android_signing == 'release' && startsWith(github.ref, 'refs/tags/android-v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read
+    outputs:
+      version: ${{ steps.route.outputs.version }}
+      code: ${{ steps.route.outputs.code }}
     steps:
-      - name: Verify the reviewed evidence before signing or publishing
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Verify the promoted run and the previous published Android release
+        id: route
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ inputs.reviewed_artifact }}
+          VISUAL_PASS: ${{ inputs.visual_pass }}
           EMULATOR_JOB: *emulatorJob
           APK_JOB: *apkJob
         run: |
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
           api="repos/$GITHUB_REPOSITORY/actions"
           evidence=$(gh api "$api/artifacts/$ARTIFACT_ID")
-          read -r run attempt < <(jq -er --arg sha "$GITHUB_SHA" '
-            select(.expired == false and .workflow_run.head_sha == $sha) |
+          read -r run attempt digest < <(jq -er --arg sha "$GITHUB_SHA" '
+            select(.expired == false and .workflow_run.head_sha == $sha and (.digest | startswith("sha256:"))) |
             (.name | capture("^android-visual-" + $sha + "-(?<attempt>[1-9][0-9]*)$")) as $n |
-            "\(.workflow_run.id) \($n.attempt)"' <<< "$evidence")
-          test "$(gh api "$api/runs/$run" --jq .path)" = '.github/workflows/sync-shark-ci.yml'
-          # Failed-job reruns can retain the successful phone build from an earlier attempt.
+            "\(.workflow_run.id) \($n.attempt) \(.digest)"' <<< "$evidence")
+          lane=$(gh api "$api/runs/$run" | jq -er --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            select(.repository.full_name == $repo and .head_repository.full_name == $repo and .head_sha == $sha and
+              .path == ".github/workflows/sync-shark-ci.yml" and .event == "push" and
+              .status == "completed" and .conclusion == "success") | .head_branch | select(test("^ci/rc-[A-Za-z0-9._-]+$"))')
+          test "$(git rev-parse --is-shallow-repository)" = false
+          test "$(git rev-parse "refs/remotes/origin/$lane")" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          # Failed-job reruns may retain either job, but a later emulator supersedes its captures.
           gh api --paginate --slurp "$api/runs/$run/jobs?filter=all" | jq -e --argjson attempt "$attempt" --arg emulator "$EMULATOR_JOB" --arg apk "$APK_JOB" '
-            [.[].jobs[] | select(.run_attempt <= $attempt)] as $jobs |
-            any($jobs[]; .name == $emulator and .run_attempt == $attempt and .conclusion == "success") and
-            ([$jobs[] | select(.name == $apk)] | max_by(.run_attempt).conclusion == "success")'
-          echo "H1-H7 visual pass: $GITHUB_ACTOR reviewed artifact $ARTIFACT_ID from $run/$attempt for $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
-      - *androidCheckout
-      - *androidDotnet
-      - *setupJava
-      - *installAndroidWorkload
-      - *cacheAndroidMaven
-      - name: Decode test signing keystore
-        env:
-          ENCODED_KEYSTORE: ${{ secrets.ANDROID_TEST_KEYSTORE }}
-          AndroidSigningKeyStore: &testKeystore ${{ runner.temp }}/android-test.jks
-        run: |
-          umask 077
-          printf '%s' "$ENCODED_KEYSTORE" | base64 --decode > "$AndroidSigningKeyStore"
-      - name: Publish test-key-signed APK
-        env:
-          MavenCacheDirectory: *androidMavenPath
-          AndroidKeyStore: 'true'
-          AndroidSigningKeyStore: *testKeystore
-          AndroidSigningKeyAlias: syncshark
-          AndroidSigningStorePass: env:TEST_KEY_PASSWORD
-          AndroidSigningKeyPass: env:TEST_KEY_PASSWORD
-          TEST_KEY_PASSWORD: ${{ secrets.ANDROID_TEST_KEYSTORE_PASSWORD }}
-          DropboxAppKey: ${{ secrets.DROPBOX_APP_KEY }}
-        run: *publishAndroidApk
-      - name: Remove test signing keystore
-        if: always()
-        env:
-          AndroidSigningKeyStore: *testKeystore
-        run: rm -f -- "$AndroidSigningKeyStore"
-      - name: Verify APK signature and print SHA-256 digests
-        id: verify
-        shell: bash
-        run: |
-          apk=("$RUNNER_TEMP"/apk/*-Signed.apk)
-          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          "$apksigner" verify --print-certs "${apk[@]}" | grep 'certificate SHA-256 digest:'
-          sha256sum "${apk[@]}"
-          echo "apk=${apk[0]}" >> "$GITHUB_OUTPUT"
-      - name: Retain verified test APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: signed-android-test-apk
-          path: ${{ steps.verify.outputs.apk }}
-          if-no-files-found: error
-          retention-days: 1
+            def latest($name): [.[].jobs[] | select(.name == $name)] | max_by(.run_attempt);
+            (latest($emulator) | .run_attempt == $attempt and .conclusion == "success") and
+            (latest($apk).conclusion == "success")'
+
+          # Three decimal places per component, below Android's 2,100,000,000 ceiling.
+          version_code() {
+            [[ $1 =~ ^android-v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]] || return 1
+            (( BASH_REMATCH[1] <= 2099 )) || return 1
+            echo "$((BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3]))"
+          }
+          version=$(version_code "$GITHUB_REF_NAME")
+          git tag --list 'android-v*' > "$RUNNER_TEMP/source-tags"
+          published=$(gh api --paginate --slurp repos/massdex/sync-shark-releases/releases |
+            jq -r '.[][] | select(.draft == false and .published_at != null) | .tag_name' |
+            grep -Fxf "$RUNNER_TEMP/source-tags")
+          previous=-1
+          while IFS= read -r tag; do
+            code=$(version_code "$tag") || continue
+            if (( code < version && code > previous )); then
+              previous=$code
+              base_tag=$tag
+            fi
+          done <<< "$published"
+          (( previous >= 0 )) || { echo 'No previous published Android source tag.' >&2; exit 1; }
+          base=$(git rev-parse --verify "refs/tags/$base_tag^{commit}")
+          rc=0
+          git merge-base --is-ancestor "$base" "$GITHUB_SHA" || rc=$?
+          if (( rc == 1 )); then echo 'Previous release is not an ancestor.' >&2; exit 1; fi
+          if (( rc != 0 )); then exit "$rc"; fi
+          git diff --no-renames --quiet "$base" "$GITHUB_SHA" -- ':(top,glob)apps/SyncShark.Android/**' \
+            ':(top,glob)core/SyncShark.Host/Presentation/**' ':(top,literal)core/SyncShark.Core/engine-strings.json' || rc=$?
+          case $rc in
+            0) test "$VISUAL_PASS" = false; verdict='Skipped: Android scope unchanged' ;;
+            1) test "$VISUAL_PASS" = true; verdict="H1-H7 pass confirmed by $GITHUB_ACTOR" ;;
+            *) exit "$rc" ;;
+          esac
+          echo "$base_tag ($base) to $GITHUB_SHA: $verdict. Run $run/$attempt, artifact $ARTIFACT_ID ($digest)." >> "$GITHUB_STEP_SUMMARY"
+          echo "version=${GITHUB_REF_NAME#android-v}" >> "$GITHUB_OUTPUT"
+          echo "code=$version" >> "$GITHUB_OUTPUT"
 
   signed-android-release-apk:
-    # The test job already validates the capture ID, SHA, expiry and successful jobs.
-    needs: signed-android-apk
-    if: >-
-      github.event_name == 'workflow_dispatch' && !github.event.repository.fork &&
-      inputs.android_signing == 'release' && inputs.visual_pass && inputs.reviewed_artifact != '' &&
-      startsWith(github.ref, 'refs/tags/android-v')
+    needs: android-route
+    if: *releaseTag
     environment: android-release
     runs-on: ubuntu-latest
     permissions:
@@ -603,6 +594,8 @@ jobs:
       actions: read
     env:
       LINEAGE: apps/SyncShark.Android/android-signing.lineage
+      VERSION_NAME: ${{ needs.android-route.outputs.version }}
+      VERSION_CODE: ${{ needs.android-route.outputs.code }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -611,18 +604,11 @@ jobs:
       - name: Bind the release version to the reviewed tag
         shell: bash
         run: |
-          [[ "$GITHUB_REF" =~ ^refs/tags/android-v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]
-          major=${BASH_REMATCH[1]}
-          minor=${BASH_REMATCH[2]}
-          patch=${BASH_REMATCH[3]}
-          # Three decimal places per component, below Android's 2,100,000,000 ceiling.
-          (( major <= 2099 ))
+          test "$GITHUB_REF" = "refs/tags/android-v$VERSION_NAME"
           git fetch --no-tags --depth=1 origin "$GITHUB_REF"
           test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -s "$LINEAGE" || { echo 'Missing Android signing lineage.' >&2; exit 1; }
-          echo "VERSION_NAME=$major.$minor.$patch" >> "$GITHUB_ENV"
-          echo "VERSION_CODE=$((major * 1000000 + minor * 1000 + patch))" >> "$GITHUB_ENV"
       - *androidDotnet
       - *setupJava
       - *installAndroidWorkload
@@ -634,10 +620,14 @@ jobs:
           DropboxAppKey: ${{ secrets.DROPBOX_APP_KEY }}
         run: |
           : "${DropboxAppKey:?Missing Dropbox application key}"
-          dotnet publish apps/SyncShark.Android/SyncShark.Android.csproj -c Release -r android-arm64 \
-            -o "$RUNNER_TEMP/apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" -p:EnableWindowsTargeting=true \
-            -p:Version="$VERSION_NAME" -p:ApplicationVersion="$VERSION_CODE" \
-            -p:SyncSharkInstrumented=false
+          project=apps/SyncShark.Android/SyncShark.Android.csproj
+          flags=(-p:Configuration=Release -p:EnableWindowsTargeting=true -p:SyncSharkInstrumented=false)
+          dotnet restore "$project" --locked-mode "${flags[@]}"
+          locks=$(git status --porcelain --untracked-files=all -- '*packages*.lock.json')
+          test -z "$locks" || { echo "Restore changed lock files: $locks" >&2; exit 1; }
+          dotnet publish "$project" --no-restore "${flags[@]}" -r android-arm64 \
+            -o "$RUNNER_TEMP/apk" -p:SyncSharkSourceRevision="$GITHUB_SHA" \
+            -p:Version="$VERSION_NAME" -p:ApplicationVersion="$VERSION_CODE"
       - name: Select and align the unsigned APK
         shell: bash
         run: |
@@ -670,18 +660,34 @@ jobs:
       - name: Verify the shipping manifest, signature and lineage
         shell: bash
         working-directory: ${{ runner.temp }}
+        env:
+          CURRENT: 4094a7a45c59a65a155019172fdc63fb3fa200498c975ad198bf0f9abe082710
+          OLD: 266a34bf553fc7f3d6d4553c05a87a8e6ebebcc23f59d961b02abd59f7f3a80a
         run: |
           analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
-          test "$("$analyzer" manifest application-id "$APK")" = io.massdex.syncshark
-          test "$("$analyzer" manifest min-sdk "$APK")" = 30
-          test "$("$analyzer" manifest target-sdk "$APK")" = 36
-          test "$("$analyzer" manifest version-name "$APK")" = "$VERSION_NAME"
-          test "$("$analyzer" manifest version-code "$APK")" = "$VERSION_CODE"
-          test "$("$analyzer" manifest debuggable "$APK")" = false
+          manifest() {
+            local actual
+            actual=$("$analyzer" manifest "$1" "$APK")
+            test "$actual" = "$2"
+          }
+          manifest application-id io.massdex.syncshark
+          manifest min-sdk 30
+          manifest target-sdk 36
+          manifest version-name "$VERSION_NAME"
+          manifest version-code "$VERSION_CODE"
+          manifest debuggable false
           "$APKSIGNER" verify -v --print-certs --min-sdk-version 30 "$APK" > verification.txt
           grep -Fx 'Verified using v3 scheme (APK Signature Scheme v3): true' verification.txt
           grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): false' verification.txt
-          "$APKSIGNER" lineage --in "$APK" --print-certs -v >> verification.txt
+          grep -Fx 'Number of signers: 1' verification.txt
+          test "$(grep 'certificate SHA-256 digest:' verification.txt)" = "V3.0 Signer: certificate SHA-256 digest: $CURRENT"
+          "$APKSIGNER" lineage --in "$APK" --print-certs -v | tee -a verification.txt | awk '
+            /^Signer #[0-9]+ in lineage / { signer = $2 }
+            /certificate SHA-256 digest:/ { cert[++count] = $0 }
+            signer == "#1" && $0 == "Has installed data capability: true" { installed = 1 }
+            END { exit !(count == 2 && installed &&
+              cert[1] == "Signer #1 in lineage certificate SHA-256 digest: " ENVIRON["OLD"] &&
+              cert[2] == "Signer #2 in lineage certificate SHA-256 digest: " ENVIRON["CURRENT"]) }'
           sha256sum "$APK" >> verification.txt
       - name: Retain only the verified release APK and public evidence
         uses: actions/upload-artifact@v4

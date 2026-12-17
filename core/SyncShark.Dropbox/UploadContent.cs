@@ -61,6 +61,7 @@ public sealed class UploadContent
             { results[i] = DropboxErrors.Failure(Outcome.Transient, TextKey.DropboxRefused); return null; }
             offset += length;
         } while (offset < item.Source.Size);
+        api.Limiter.TransferFinished(true);
         return new Stage(new { session_id = session, offset }, commit, hash.Finish());
         } catch(OperationCanceledException) when(ct.IsCancellationRequested){results[i]=WriteResult.Cancelled;return null;}
     }

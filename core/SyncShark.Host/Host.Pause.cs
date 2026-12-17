@@ -29,6 +29,19 @@ public sealed partial class Host
             if (changed) Changed();
         } finally { Gate.Release(); }
     }
+    internal Task Rules(PairDef pair, Func<PairRules, PairRules> edit, CancellationToken ct)
+    {
+        if (LiveMember(pair.Id)?.Loop is {} loop) return loop.UpdateRulesAsync(edit, ct);
+        var pairs = Store!.Pairs;
+        PairRules? before = null;
+        return pairs.SetRulesAsync(pair.Id, rules => {
+            before = rules;
+            return edit(rules);
+        }, ct, next =>
+            (before!.Paused || heldRunners?.ContainsKey(next.Id) == true) &&
+            before.Ignores.Except(next.Rules.Ignores).Any()
+                ? PairLoop.Fold(pairs.RepairOwed(next.Id), true, null) : null);
+    }
     internal Task Launch(PairDef pair, CancellationToken ct, bool requested = false, Action<RunLog,PairLoop>? onRunner = null)
     {
         if (heldRunners == null) return LaunchNow(pair,ct,requested,onRunner);

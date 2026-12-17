@@ -10,7 +10,7 @@ using static SyncShark.Core.Tests.Harness.SqlTrace;
 
 namespace SyncShark.Core.Tests.Loop;
 
-// No journal traffic or first sync can discover the files in these fixtures: only the owed scan can.
+// Restart checks without journal traffic, with and without an owed scan.
 internal sealed class RepairOwedChecks : IAsyncDisposable
 {
     private readonly Db db;
@@ -83,7 +83,69 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
             await Successor(before);
         }
         await OpeningEdit(); await TakeRace(); await FailedWrites(); await BlockedJournal();
+        await FirstSyncWalk();
+        await FirstSyncFeedDeletes();
         foreach (var point in new[] { "accepted", "listing", "merge", "backoff", "clear", "reset", "walk" }) await Restart(point);
+    }
+
+    private static async Task<(FakeDropbox Cloud, PairDef Pair)> FirstSyncPair(PcUser pc)
+    {
+        var cloud = new FakeDropbox(new FakeTimeProvider()) { ServerOffset = TimeSpan.Zero };
+        var pair = await RepairChecks.Bound(Directory.CreateDirectory(pc.At("pair")).FullName, cloud);
+        return (cloud, pair with { Rules = pair.Rules with { FirstSyncs = [new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes)] } });
+    }
+
+    private static async Task FirstSyncWalk()
+    {
+        using var pc = new PcUser();
+        var (cloud, pair) = await FirstSyncPair(pc);
+        var local = Path.Combine(pair.LocalRoot, FileName); var remote = pair.RemoteRoot + "/" + FileName;
+        File.WriteAllText(local, FileName); File.SetLastWriteTimeUtc(local, DateTime.UnixEpoch);
+        cloud.User.Create(remote, File.ReadAllBytes(local)); cloud.User.Delete(remote);
+        await using (var f = await Open(pc, cloud, pair)) {
+            f.onCompleted = f.stop.Cancel; // Stop after the listing, before the first batch applies.
+            await f.Drive();
+            var key = PathNames.Key(FileName);
+            Check.Require(f.db.Pairs.Find(pair.Id)!.Rules.FirstSyncs is [{ Scanned: true }] &&
+                f.db.Pairs.Find(pair.Id, key) is { Local: not null, Remote: null, Base: null } &&
+                await f.db.Observed.IsDeletedNameAsync(pair.Id, key, default), "First scan missed the deletion");
+        }
+        await using var next = await Open(pc, cloud, walk: true);
+        await next.Drive();
+        Check.Require(next.loop.Status.Phase == PairPhase.Idle && next.volume.WholeWalks == 1 && next.reader.Calls[nameof(next.reader.ListAsync)] == 0,
+            "Restart must walk only the local side");
+        Check.Require(!File.Exists(local) && (await cloud.ReadOneAsync(remote, default)).Facts == null,
+            "The local walk must respect the Dropbox deletion instead of uploading the file again");
+    }
+
+    private static async Task FirstSyncFeedDeletes()
+    {
+        using var pc = new PcUser();
+        var (cloud, pair) = await FirstSyncPair(pc);
+        const string folder = "folder";
+        string[] files = [FileName, folder + "/child.txt"];
+        Directory.CreateDirectory(Path.Combine(pair.LocalRoot, folder));
+        foreach (var name in files)
+        {
+            var path = Path.Combine(pair.LocalRoot, name);
+            File.WriteAllText(path, name);
+            File.SetLastWriteTimeUtc(path, DateTime.UnixEpoch);
+            cloud.User.Create(pair.RemoteRoot + "/" + name, File.ReadAllBytes(path));
+        }
+        await using var f = await Open(pc, cloud, pair);
+        f.onCompleted = () => {
+            Check.Require(files.All(name => f.db.Pairs.Find(pair.Id, PathNames.Key(name)) is { Local: not null, Remote: not null, Base: null }),
+                "Both copies must be scanned but not yet recorded");
+            cloud.User.Delete(pair.RemoteRoot + "/" + FileName);
+            cloud.User.Delete(pair.RemoteRoot + "/" + folder);
+        };
+        await f.Drive();
+        Check.Require(f.loop.Status.Phase == PairPhase.Idle && f.reader.Calls[nameof(f.reader.ListAsync)] == 1 &&
+            f.reader.Calls[nameof(f.reader.LastDeletionAsync)] >= files.Length && cloud.History.Count == files.Length,
+            "First sync must check deletion history without relisting or uploading either file");
+        foreach (var name in files)
+            Check.Require(!File.Exists(Path.Combine(pair.LocalRoot, name)) && (await cloud.ReadOneAsync(pair.RemoteRoot + "/" + name, default)).Facts == null,
+                "First sync did not respect the feed deletion of " + name);
     }
 
     private static async Task InterruptedRepair(string point)

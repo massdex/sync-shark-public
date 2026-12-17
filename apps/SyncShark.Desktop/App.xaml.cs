@@ -49,6 +49,7 @@ public partial class App : Application
 
         var dispatcher = new WpfUiDispatcher();
         var dialogs = new WpfDialogService();
+        _mainWindow = new MainWindow();
         if (FakeHostScenarios.FromCommandLine(e.Args) is {} scenario)
         {
             var fixture = new FakeHostClient(scenario, simulateLive: true);
@@ -56,10 +57,9 @@ public partial class App : Application
         }
         else
         {
-            var live = new LiveHost(writeDiagnostic:WriteLocalDiagnostic);
-            _shell = new ShellViewModel(live, dispatcher, dialogs, new WpfExternalActions(), live, _themeService);
+            _shell = CreateLiveShell(_mainWindow, dispatcher, dialogs);
         }
-        _mainWindow = new MainWindow { DataContext = _shell };
+        _mainWindow.DataContext = _shell;
         _shell.ShowWindowRequested += ShowMainWindow;
         _shell.QuitRequested += Quit;
         MainWindow = _mainWindow;
@@ -72,6 +72,22 @@ public partial class App : Application
             try { if (request == null) ShowMainWindow(); else await ExplorerMenu.Dispatch(request,_shell); }
             catch (Exception error) { ShowMainWindow(); MessageBox.Show(error.Message,request?.Label ?? DesktopText.Get("AppTitle"),MessageBoxButton.OK,MessageBoxImage.Error); }
         }
+    }
+
+    private ShellViewModel CreateLiveShell(MainWindow window, IUiDispatcher dispatcher, IDialogService dialogs)
+    {
+        var live = new LiveHost(writeDiagnostic:WriteLocalDiagnostic);
+        var shell = new ShellViewModel(live, dispatcher, dialogs, new WpfExternalActions(), live, _themeService);
+        window.ContentRendered += FirstRender;
+        return shell;
+
+        void FirstRender(object? sender, EventArgs args)
+        {
+            ((Window)sender!).ContentRendered -= FirstRender;
+            Activated += CheckOnForeground;
+            CheckOnForeground(sender, args);
+        }
+        void CheckOnForeground(object? sender, EventArgs args) => _shell?.Settings?.CheckForUpdates.Execute(args);
     }
 
     private string? diagnosticPath;

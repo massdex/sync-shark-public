@@ -82,6 +82,8 @@ internal enum SqlKey
     DueLocalArrival,
     MoveLocal,
     ObserveRemote,
+    AbsentRemoteWhere,
+    AbsentRemoteNames,
     AbsentRemoteUpdate,
     AbsentRemote,
     AbsentRemotePair,

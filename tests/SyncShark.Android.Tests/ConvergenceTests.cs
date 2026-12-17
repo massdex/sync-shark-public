@@ -71,7 +71,7 @@ public sealed class ConvergenceTests : Instrumentation
         foreach (var change in Enum.GetValues<OverlapObserverTests.Change>())
             await Run("overlapping pairs: " + change, () => OverlapObserverTests.Run(TargetContext!, change));
         await Run(nameof(TestStorage.CheckLocalReads), () => TestStorage.CheckLocalReads(TargetContext!));
-        foreach (var scenario in new[] { "occupied target", "failed bin copy", "full bin", "changed upload", "replaced stage", "component bytes", "stage custody", "range spelling", "unreadable range item", "unreadable range parent" })
+        foreach (var scenario in new[] { "place recycle log", "occupied target", "failed bin copy", "full bin", "changed upload", "replaced stage", "component bytes", "stage custody", "range spelling", "unreadable range item", "unreadable range parent" })
             await Run(scenario, async () => { using var disk = new TestStorage(TargetContext!); await LocalSafetyTests.Run(disk, TargetContext!, scenario); });
         await Run("interrupted Save and Sync again", async () => { await using var world = new TestHost(TargetContext!); await FolderSettingsTests.InterruptedSave(world); });
         await Run("local delete observer trace", async () => { await using var world = new TestHost(TargetContext!); await ObserverTraceTests.Delete(world); });

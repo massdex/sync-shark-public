@@ -23,8 +23,13 @@ internal static class UploadContentChecks
             Check.Require(arg.GetProperty("mode").GetProperty("update").GetString() == "seen" && arg.GetProperty("client_modified").GetString() == "1970-01-01T00:00:00Z", "observed revision/mtime");
             return await Json(JsonSerializer.Serialize(Metadata(arg,"file"))); }));
         Dictionary<string,object> Metadata(JsonElement arg, string tag) => new() {{".tag",tag},{"id","f"},{"rev","new"},{"size",bytes.Length},{"client_modified","1970-01-01T00:00:00Z"},{"content_hash",digest},{"path_display",arg.GetProperty("path").GetString()!}};
-        var p = Provider(http); UploadItem Item(string path) => new(new MemoryStream(bytes), path,"seen",new(false,1,bytes.Length,DateTime.UnixEpoch.Ticks),"Source","Target");
-        var one = await p.UploadAsync([Item("/A")],default); var many = await p.UploadAsync([Item("/A"), Item("/B")],default);
+        var api = BoundApi(http, TimeProvider.System);
+        var p = new DropboxProvider(api, new Dispatcher(api));
+        UploadItem Item(string path) => new(new MemoryStream(bytes), path,"seen",new(false,1,bytes.Length,DateTime.UnixEpoch.Ticks),"Source","Target");
+        var one = await p.UploadAsync([Item("/A")],default);
+        var beforeBatch = api.Limiter.Level;
+        var many = await p.UploadAsync([Item("/A"), Item("/B")],default);
+        Check.Require(api.Limiter.Level > beforeBatch, "Staged uploads did not grow transfer capacity");
         Check.Require(slot.Operation==null && slot.BytesDone==null,"Completed upload leaked a file");
         var changed = await p.UploadAsync([Item("/C") with { Content = new MemoryStream() }],default);
         Check.Require(one is [{ Outcome: Outcome.Done }] && many is [{ Outcome: Outcome.Done },{ Outcome: Outcome.Done }] && changed is [{ Outcome: Outcome.Permanent }] &&

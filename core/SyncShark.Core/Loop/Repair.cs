@@ -122,7 +122,6 @@ public sealed class Repair
             if (range.Length != 0)
             {
                 var root = await reader.ReadOneAsync(path, ct);
-                if (!PathNames.Same(root.Path, path)) return false;
                 remoteRows += await Stage([root], pair, scope, session, firstSync, ct);
                 if (root.Facts is not {IsFolder:true, Size:>=0}) return true;
             }

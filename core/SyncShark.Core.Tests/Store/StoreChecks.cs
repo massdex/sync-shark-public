@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using SQLitePCL;
 using SyncShark.Core.Store;
 using static SyncShark.Core.Tests.Harness.SqlTrace;
 
@@ -299,17 +300,31 @@ internal static class StoreChecks
 
     private static async Task Repair(Db db, string p)
     {
-        var o = db.Observed;
         var l = new LocalFacts(false, 2, 20, 200);
         await Local(db, p, "range/missing", l);
         await Local(db, p, "range/unread/child", l);
         await Local(db, p, "elsewhere", l);
-        await using var repair = await o.OpenRepairAsync(p, false, PathNames.Key("range"), default);
+        using var c = db.Connect();
+        await using var repair = ((ObservedStore)db.Observed).OpenRepair(c, p, false, PathNames.Key("range"));
         await repair.AddUnreadAsync("range/unread", true, default);
-        await repair.AddLocalAsync([new("range/skipped", LocalFacts.Unread(false, TextKey.SkipLink))], default);
+        var prepares = 0; // SQLite authorizes an INSERT when compiling it, not on each execution.
+        strdelegate_authorizer count = (_, action, table, _, database, _) =>
+        {
+            if (action == raw.SQLITE_INSERT && database == "temp" && table == "seen_local")
+                prepares++;
+            return raw.SQLITE_OK;
+        };
+        Check.Require(raw.sqlite3_set_authorizer(c.Connection.Handle!, count, null) == raw.SQLITE_OK, "Cannot count staging prepares");
+        var next = new LocalFacts(false, 3, 30, 300);
+        await repair.AddLocalAsync([new("range/skipped", LocalFacts.Unread(false, TextKey.SkipLink)), new("range/clean", l)], default);
+        Check.Require(prepares == 1, "Local staging recompiled the insert within a batch");
+        await repair.AddLocalAsync([new("range/next", next), new("range/last", l)], default);
+        Check.Require(prepares == 2, "Local staging did not prepare once per batch");
         await repair.MergeAsync(false, false, default);
         Check.Require((await Row(db, p, "range/missing"))?.Local == l, "Incomplete side inferred absence");
         await repair.MergeAsync(true, false, default);
+        Check.Require(await Row(db, p, "range/clean") is { Local: { } clean, LastError: null } && clean == l &&
+            (await Row(db, p, "range/next"))?.Local == next && (await Row(db, p, "range/last"))?.Local == l, "Staging reused another row's facts or notice");
         Check.Require((await NoticeFor(db,p,"range/skipped")) is { Error: nameof(TextKey.FailSkipped), Argument: {} why } && why == Text.Get(TextKey.SkipLink,(TextArg.Path,"range/skipped")) && (await Row(db,p,"range/unread"))?.LastError == nameof(TextKey.FailLocalUnreadable), "Repair lost the unread reason");
         Check.Require((await Row(db, p, "range/missing"))?.Local == null && (await Row(db, p, "range/unread/child"))?.Local == l && (await Row(db, p, "elsewhere"))?.Local == l, "Range or unread boundary crossed");
         var stale = (await Row(db,p,"range/skipped"))!;

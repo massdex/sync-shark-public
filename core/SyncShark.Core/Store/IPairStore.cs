@@ -14,8 +14,8 @@ public interface IPairStore
     IAsyncEnumerable<PairDef> After(string after,CancellationToken ct);
     Task AddAsync(PairDef pair, CancellationToken ct);
     Task RemoveAsync(string pairId, CancellationToken ct);
-    /// <summary>Edit the writer's current rules. Only a change saves and, for a live edit, publishes the folded request after commit.</summary>
-    Task SetRulesAsync(string pairId, Func<PairRules, PairRules> edit, CancellationToken ct, Func<PairDef, PendingRepair>? pending = null, Action<PendingRepair?>? publish = null);
+    /// <summary>Edit the writer's current rules. Only a change saves; a null pending result keeps existing debt. A live edit publishes the folded request after commit.</summary>
+    Task SetRulesAsync(string pairId, Func<PairRules, PairRules> edit, CancellationToken ct, Func<PairDef, PendingRepair?>? pending = null, Action<PendingRepair?>? publish = null);
     Task SetNameAsync(string pairId, string name, CancellationToken ct);
     Task SetDropboxIconAsync(string pairId, bool dropbox, CancellationToken ct);
     Task SetPausedAsync(IEnumerable<string> pairIds, bool paused, CancellationToken ct, DateTimeOffset? resumeAt = null);

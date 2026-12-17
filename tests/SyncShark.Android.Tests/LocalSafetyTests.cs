@@ -60,7 +60,16 @@ internal static class LocalSafetyTests
         digest.Append(replacement);
         var remote = new RemoteFacts(false, "item", "revision", digest.Finish(), replacement.Length, 0);
         using var hash = new ContentHash();
-        try { await files.Place(pair, name, remote, expected, body, hash, () => Task.FromResult(true), default); throw new InvalidDataException("Unexpected placement: " + scenario); }
+        var lines = new List<string>();
+        if (scenario == "place recycle log")
+            files = new LocalWrites(new TestStorage.BinContext(context, disk.State), SettingsParser.Load(), new ObserverMoveTests.PollLog(lines.Add));
+        try
+        {
+            await files.Place(pair, name, remote, expected, body, hash, () => Task.FromResult(true), default);
+            if (scenario != "place recycle log") throw new InvalidDataException("Unexpected placement: " + scenario);
+            Check.Require(lines.Single() == LogLine.Of("Issue", nameof(ILocalFiles.Recycle), name, pair.Id, nameof(Outcome.Done)), scenario);
+            return;
+        }
         catch (ChangedUnderneathException) when (scenario == "occupied target") { }
         catch (ChangedUnderneathException) when (replacedStage != null) {
             Check.Require(File.ReadAllBytes(replacedStage).SequenceEqual(arrival) && (File.Exists(target) && File.ReadAllBytes(target).SequenceEqual(old) ||

@@ -10,6 +10,48 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.94
+
+### Added
+
+- Windows now checks for updates when you open or return to the app. Available updates appear only in Settings > About & Support > Updates. Downloads start only when you select **Update now**.
+
+### Fixed
+
+- Removing an ignore rule while sync is paused or waiting for a network now fetches newly included Dropbox files when sync resumes.
+
+### Internal
+
+- Scans reuse one prepared database statement per batch of observations instead of preparing it again for every item.
+- Two checks in the private-data filter's self-test now target the filter's current code, so they fail again when the filter is broken.
+- The release privacy scan now also checks the whole-file hash Windows writes into the installer package, so a hash that happens to look like an account ID no longer blocks a release.
+
+## 0.4.93
+
+Built but not published; its changes ship in 0.4.94.
+
+## 0.4.92
+
+### Fixed
+
+- During a pair's first sync with Respect deletes, a restart, resume or reconnect that rescans only this device no longer forgets which files were deleted in Dropbox, so the usual Respect deletes checks still decide what happens to this device's copies instead of treating them as new uploads.
+- During a pair's first sync with Respect deletes, a file or folder deleted in Dropbox while the first sync is still applying earlier changes is now recorded as deleted, so the usual Respect deletes checks decide what happens to this device's copy instead of treating it as a new upload.
+
+## 0.4.91
+
+### Changed
+
+- On Android, a deletion from Dropbox can wait if Sync Shark cannot find the local folder under either standard Unicode spelling of its name. In that case the local file stays in place instead of moving to the Sync Shark bin. No version is lost; this is a known limit.
+
+### Fixed
+
+- Many small files now upload several at a time instead of one by one, on Windows and Android, so a first sync of a large folder no longer uploads one file at a time.
+
+### Internal
+
+- Android reuses the folder selection it already made when moving a file to the bin, and a new emulator check covers the log line written when a file is placed in the bin.
+- Removed a duplicate remote path check and corrected two code comments.
+
 ## 0.4.90
 
 ### Fixed

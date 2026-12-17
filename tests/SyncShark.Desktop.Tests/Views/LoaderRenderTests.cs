@@ -10,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Massdex.SyncShark.Desktop.Text;
 using static Massdex.SyncShark.Desktop.Tests.Views.XamlSmokeTests;
+using static Massdex.SyncShark.Desktop.Tests.Services.ReleaseUpdatesTests;
 using Massdex.SyncShark.Desktop.Services;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels.Home;
@@ -25,6 +26,50 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 [Collection(nameof(WpfCollection))]
 public sealed class LoaderRenderTests(WpfTestApp wpf)
 {
+    /// <summary>Foreground discovery offers a release without downloading it or replacing an unrelated error.</summary>
+    [Fact]
+    public async Task Foreground_check_keeps_the_offer_when_the_feed_fails()
+    {
+        Task run = Task.CompletedTask;
+        wpf.Run(app => run = CheckAsync(app));
+        await run;
+
+        static async Task CheckAsync(App app)
+        {
+            using var themes = new ThemeService(app, Path.Combine(Path.GetTempPath(), Path.GetRandomFileName(), "theme.txt"));
+            var installed = ReleaseMetadata.Stable(ReleaseUpdates.InstalledVersion?.Split('+')[0]);
+            var feed = new Feed { Tag = $"v{installed.Major}.{installed.Minor}.{installed.Build + 1}" };
+            using var http = new HttpClient(feed);
+            const string error = "Earlier settings error";
+            var settings = new SettingsViewModel(themes, new RecordingExternalActions(), "SyncShark", updates: new ReleaseUpdates(http)) { ErrorMessage = error };
+            bool loaderShown = false;
+            settings.PropertyChanged += (_, args) => loaderShown |= args.PropertyName == nameof(settings.UpdateBusy) && settings.UpdateBusy;
+            await settings.CheckForUpdates.ExecuteAsync(EventArgs.Empty);
+            var text = settings.UpdateText;
+            Assert.Contains(feed.Tag[1..], text);
+            Assert.Contains("Public notes", text);
+            CheckOffer(1);
+
+            feed.Offline = true;
+            await settings.CheckForUpdates.ExecuteAsync(EventArgs.Empty);
+            CheckOffer(2);
+
+            feed.Offline = false;
+            feed.Body = new StreamContent(new BrokenBody());
+            await settings.CheckForUpdates.ExecuteAsync(EventArgs.Empty);
+            CheckOffer(3);
+
+            void CheckOffer(int expectedRequests) {
+                Assert.Equal(expectedRequests, feed.Calls);
+                Assert.False(loaderShown);
+                Assert.True(settings.HasOffer);
+                Assert.True(settings.UpdateNow.CanExecute(null));
+                Assert.Equal(text, settings.UpdateText);
+                Assert.Equal(error, settings.ErrorMessage);
+            }
+        }
+    }
+
     /// <summary>Checks the visible loading marks while the requests are held.</summary>
     [Theory, InlineData("Light"), InlineData("Dark")]
     public void Loader_screens_render_in_both_themes(string theme)

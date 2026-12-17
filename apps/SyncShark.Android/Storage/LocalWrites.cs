@@ -85,7 +85,7 @@ public sealed class LocalWrites(Context context, EngineSettings settings, ILog? 
 
     internal static void Check(PairDef pair, string path, LocalFacts? expected) => Check(Target(pair, path, exact: true), path, expected);
 
-    private static void Check((string Path, LocalFacts? Facts) selected, string path, LocalFacts? expected)
+    internal static void Check((string Path, LocalFacts? Facts) selected, string path, LocalFacts? expected)
     {
         if (expected?.Size < 0 || selected != (path, expected)) throw new ChangedUnderneathException(path);
     }

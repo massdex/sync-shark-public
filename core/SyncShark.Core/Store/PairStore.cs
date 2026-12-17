@@ -46,7 +46,7 @@ internal sealed class PairStore(Db db) : IPairStore
         return n;
     }
     // Changes a pair that may have been removed meanwhile; a removed one is left as it is.
-    private Task Update(string pairId, Func<PairDef, PairDef?> change, CancellationToken ct, Func<PairDef, PendingRepair>? pending = null, Action<PendingRepair?>? publish = null) => db.Write(c => {
+    private Task Update(string pairId, Func<PairDef, PairDef?> change, CancellationToken ct, Func<PairDef, PendingRepair?>? pending = null, Action<PendingRepair?>? publish = null) => db.Write(c => {
         if (Find(c, pairId) is not {} pair || change(pair) is not {} next) return null;
         var owed = pending?.Invoke(next);
         Save(c, next, owed);
@@ -99,7 +99,7 @@ internal sealed class PairStore(Db db) : IPairStore
         if (next != null) Save(c, pair with { Rules = next });
     }
 
-    public Task SetRulesAsync(string pairId, Func<PairRules, PairRules> edit, CancellationToken ct, Func<PairDef, PendingRepair>? pending = null, Action<PendingRepair?>? publish = null) =>
+    public Task SetRulesAsync(string pairId, Func<PairRules, PairRules> edit, CancellationToken ct, Func<PairDef, PendingRepair?>? pending = null, Action<PendingRepair?>? publish = null) =>
         Update(pairId, pair => {
             var next = pair with { Rules = edit(pair.Rules) };
             return PairDef.SameValues(pair, next) ? null : next;

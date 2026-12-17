@@ -31,8 +31,14 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
     }
 
     // An absence is the place's next change: it clears that side's unread or skipped mark, as a readable observation does.
-    private static int MarkAbsent(StoreConnection c, string p, string key, Side side)
+    private static int MarkAbsent(StoreConnection c, string p, string key, Side side, Microsoft.Data.Sqlite.SqliteCommand? deletedNames = null)
     {
+        // A folder tombstone can be the only evidence for its children. Capture them before clearing their facts.
+        if (deletedNames != null)
+        {
+            deletedNames.Parameters["$k"].Value = key;
+            deletedNames.ExecuteNonQuery();
+        }
         using var cmd = key.Length == 0 ? c.Cmd(side == Side.Local ? SqlKey.AbsentLocalPair : SqlKey.AbsentRemotePair, ("p", p))
             : c.Cmd(side == Side.Local ? SqlKey.AbsentLocal : SqlKey.AbsentRemote, ("p", p), ("k", key));
         BindUnreadKeys(cmd, side);
@@ -40,7 +46,8 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
     }
 
     private const string Skipped = nameof(TextKey.FailSkipped), LocalUnread = nameof(TextKey.FailLocalUnreadable), RemoteUnread = nameof(TextKey.FailRemoteUnreadable);
-    private int Apply(StoreConnection c, string p, PathScope scope, string path, LocalFacts? l, RemoteFacts? r, Side side, bool stage, bool needsMark = false)
+    private int Apply(StoreConnection c, Microsoft.Data.Sqlite.SqliteCommand cmd, string p, PathScope scope, string path, LocalFacts? l, RemoteFacts? r, Side side, bool stage,
+        bool needsMark = false, Microsoft.Data.Sqlite.SqliteCommand? deletedNames = null)
     {
         using var reading=PairActivitySlot.Current.Value?.At(side==Side.Local?PairActivityKind.ReadLocal:PairActivityKind.CheckRemote,path);
         if (path.Length == 0)
@@ -61,7 +68,7 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
 
         var k = PathNames.Fold(path);
         if (l is null && r is null)
-            return stage ? 0 : MarkAbsent(c, p, k, side);
+            return stage ? 0 : MarkAbsent(c, p, k, side, deletedNames);
         if (!stage && l is { Size: >= 0 } &&
             (l.IsFolder ? c.Find(p, k)?.Local is { } previous && previous.FileId != l.FileId
                         : c.Find(p, k)?.Local is not { IsFolder: false, Size: >= 0 }))
@@ -71,13 +78,31 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
             return 0;
         if (!stage && r is { IsFolder: false, Size: >= 0 } && c.Find(p, k)?.Remote?.IsFolder == true)
             MarkAbsent(c, p, k, side);
-        using var cmd = c.Cmd(local ? (stage ? SqlKey.StageLocal : SqlKey.ObserveLocal) : (stage ? SqlKey.StageRemote : SqlKey.ObserveRemote), ("p", p), ("k", k), ("path", path), ("use", InUse), ("amb", Ambiguous));
-        StoreConnection.Bind(cmd, "unread", l?.SkipReason is {} why && why != TextKey.SkipUnreadable ? Skipped + "\t" + Text.Get(why, (TextArg.Path, path)) : l?.Size == -1 ? LocalUnread : r?.Size == -1 ? RemoteUnread : null);
-        if (stage && local) StoreConnection.Bind(cmd,"mark",needsMark);
-        BindUnreadKeys(cmd, side);
-        if (l?.SkipReason is not null) l = LocalFacts.Unread(l.IsFolder); // An unread object is never a rename identity.
-        StoreConnection.Facts(cmd, l, r, local ? leaf : null, local ? null : leaf);
+
+        BindObservation(c, cmd, p, k, path, leaf, l, r, side, local, stage, needsMark);
         return cmd.ExecuteNonQuery();
+    }
+
+    private static void BindObservation(StoreConnection c, Microsoft.Data.Sqlite.SqliteCommand cmd, string p, string k,
+        string path, string leaf, LocalFacts? l, RemoteFacts? r, Side side, bool local, bool stage, bool needsMark)
+    {
+        cmd.Parameters.Clear();
+        if (c.DueAt is long due)
+            StoreConnection.Bind(cmd, "due", due);
+        StoreConnection.Bind(cmd, "p", p);
+        StoreConnection.Bind(cmd, "k", k);
+        StoreConnection.Bind(cmd, "path", path);
+        StoreConnection.Bind(cmd, "use", InUse);
+        StoreConnection.Bind(cmd, "amb", Ambiguous);
+        StoreConnection.Bind(cmd, "unread", l?.SkipReason is { } why && why != TextKey.SkipUnreadable
+            ? Skipped + "\t" + Text.Get(why, (TextArg.Path, path))
+            : l?.Size == -1 ? LocalUnread : r?.Size == -1 ? RemoteUnread : null);
+        if (stage && local)
+            StoreConnection.Bind(cmd, "mark", needsMark);
+        BindUnreadKeys(cmd, side);
+        if (l?.SkipReason is not null)
+            l = LocalFacts.Unread(l.IsFolder); // An unread object is never a rename identity.
+        StoreConnection.Facts(cmd, l, r, local ? leaf : null, local ? null : leaf);
     }
 
     /// <summary>Binds the unread and skipped marks; the clear marks are the ones a readable observation or an absence on side clears.</summary>
@@ -143,10 +168,11 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
     {
         var scope = Scope(c, pairId);
         var carry = seen.Count == 0 ? null : ObserveRenames(c, pairId, scope, Side.Local, id => seen.Any(s => Equals(s.Facts?.FileId, id)));
+        using var cmd = c.Cmd(SqlKey.ObserveLocal);
         foreach (var s in seen)
         {
             ct.ThrowIfCancellationRequested();
-            Apply(c, pairId, scope, s.Path, s.Facts, null, Side.Local, false);
+            Apply(c, cmd, pairId, scope, s.Path, s.Facts, null, Side.Local, false);
         }
 
         carry?.Invoke();
@@ -154,12 +180,16 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
     }, ct);
     public Task ApplyRemoteAsync(string pairId, IReadOnlyList<RemoteSeen> seen, string? cursor, CancellationToken ct) => db.Write(c =>
     {
-        var scope = Scope(c, pairId);
+        var pair = PairStore.One(c, pairId);
+        var scope = Scope(c, pair);
+        using var deletedNames = pair.Rules.FirstSyncs.Count != 0 && seen.Any(s => s.Facts == null) && c.Scalar(SqlKey.DeletedTable) is 1L
+            ? c.Cmd(SqlKey.AbsentRemoteNames, ("p", pairId), ("k", null)) : null;
         var carry = seen.Count == 0 ? null : ObserveRenames(c, pairId, scope, Side.Remote, id => seen.Any(s => Equals(s.Facts?.Id, id)));
+        using var cmd = c.Cmd(SqlKey.ObserveRemote);
         foreach (var s in seen)
         {
             ct.ThrowIfCancellationRequested();
-            Apply(c, pairId, scope, s.Path, null, s.Facts, Side.Remote, false);
+            Apply(c, cmd, pairId, scope, s.Path, null, s.Facts, Side.Remote, false, deletedNames: deletedNames);
         }
 
         carry?.Invoke();

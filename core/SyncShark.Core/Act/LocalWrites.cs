@@ -116,7 +116,7 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
             }
             catch { Dispose(); throw; }
         }
-        // Only the first lookup selects a spelling. Never retry a mutation or a facts check.
+        // After a definite miss, a read or open may try the other Unicode spelling once; mutations are never retried.
         internal T Lookup<T>(Func<string, T> read)
         {
             var original = Full;

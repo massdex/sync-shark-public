@@ -23,12 +23,12 @@ public sealed class AndroidApplication(IntPtr handle, JniHandleOwnership ownersh
         base.OnCreate();
         var settings = SettingsParser.Load();
         var root = FolderAccess.DataRoot(this);
-        AppLog = Runner.OpenAppLog(root, settings.LogBufferCharacters);
+        var appLog = Runner.OpenAppLog(root, settings.LogBufferCharacters);
         RegisterActivityLifecycleCallbacks(new Update.UpdateForeground());
-        var local = new LocalWrites(this, settings, AppLog);
+        var local = new LocalWrites(this, settings, appLog);
         Main.BinSize = local.Bin.SizeAsync;
         Main.RetentionDays = settings.LogRetentionDays;
-        var api = new DropboxApi(DropboxHttp.CreateClient(settings), settings.Clock, settings, AppLog);
+        var api = new DropboxApi(DropboxHttp.CreateClient(settings), settings.Clock, settings, appLog);
         var commands = new Commands(Path.Combine(root, ResourceNames.ProductFolder), api,
             new TokenStore(this).Open(), new SignInBrowser(this));
         SyncService.CreateHost = async (stop, ct) => {
@@ -37,6 +37,4 @@ public sealed class AndroidApplication(IntPtr handle, JniHandleOwnership ownersh
             return (host, new HostApi(host, commands));
         };
     }
-
-    internal ILog AppLog { get; private set; } = null!;
 }

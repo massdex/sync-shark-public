@@ -246,7 +246,51 @@ internal static class HostContractChecks
             "Policy refusal saved a request");
         var held = db.Pairs.Find(id)!;
         await host.Rules(held, r => r with { NewFilesOnlineOnly = false }, ct);
-        Check.Require(db.Pairs.RepairOwed(id) == null, "A rule edit with no runner scheduled a scan");
+        Check.Require(db.Pairs.RepairOwed(id) == null, "A held online-only edit scheduled a scan");
+    }
+
+    // The file is already behind the cursor. Only the last release may list it again.
+    private static async Task HeldIgnore(bool network, bool paused, bool networkFirst = false)
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds)); var ct = stop.Token;
+        var cloud = new FakeDropbox(TimeProvider.System); var reader = new Loop.PairLoopChecks.Reader(cloud);
+        await using var f = new Fixture(_ => reader, cloud, databaseName: "fixture.db");
+        var host = f.Host; await host.SetRunnersHeldAsync(true, ct); await f.Start();
+        var other = await f.AddPaused("Other");
+        var pair = await f.Add("Held"); var id = pair.Id; var db = host.Store!; var api = new HostApi(host, f.Commands);
+        var rule = new IgnoreRule(IgnoreRule.KindName.FileName, "hidden.txt"); var path = Path.Combine(pair.LocalRoot, rule.Value);
+        var kept = rule with { Value = "kept.txt" }; byte[] bytes = [1, 2];
+        foreach (var item in new[] { rule, kept }) cloud.User.Create(pair.RemoteRoot + "/" + item.Value, bytes);
+        async Task Update(PairUpdate change) => Check.Require((await api.Call("pair.update", change, ct)).IsOk(), "Held edit failed");
+        async Task Idle() { while (host.Progress(id)?.Phase != PairPhase.Idle) { ct.ThrowIfCancellationRequested(); await Task.Yield(); } }
+        await Update(new(id, IgnoreRuleDelta: new(rule, true)));
+        await Update(new(id, IgnoreRuleDelta: new(kept, true)));
+        Check.Require(db.Pairs.RepairOwed(id) == null, "Adding an ignore while held requested a scan");
+        await host.SetRunnersHeldAsync(false, ct); await Idle();
+        var lists = reader.Calls[nameof(reader.ListAsync)];
+        Check.Require(db.Pairs.Find(id)!.FirstSyncDone && !File.Exists(path) && db.Pairs.RepairOwed(id) == null &&
+            await db.Observed.RemoteCursorAsync(id, ct) == cloud.Snapshot(pair.RemoteRoot).Cursor, "Ignore did not cover the initial listing");
+        if (network) await host.SetRunnersHeldAsync(true, ct);
+        if (paused) await f.Call(0, "pause", "--pair", id);
+        if (!network) {
+            await f.Call(0, "ignores", "set", "--pair", id, "--rules", "none");
+            await Update(new(id, [kept]));
+        }
+        else if (paused) await Update(new(id, IgnoreRuleDelta: new(rule, false)));
+        else await Update(new(id, [], OriginalIgnores: [rule]));
+        if (networkFirst) await host.SetRunnersHeldAsync(false, ct);
+        else if (network && paused) await f.Call(0, "resume", "--pair", id);
+        await using (var reopened = await Db.OpenAsync(f.PathToStore, ct))
+            Check.Require(host.Loop(id) == null && !File.Exists(path) && db.Pairs.RepairOwed(id) is { Requested: true } owed &&
+                reopened.Pairs.RepairOwed(id) == owed && db.Pairs.RepairOwed(other.Id) == null, "A hold lost or misdirected the request or let the pair run");
+        if (!network) Check.Require((await api.Call("pair.setPaused", new SetPaused(true, id, DateTimeOffset.UtcNow), ct)).IsOk(), "Timed pause failed");
+        else if (networkFirst) await f.Call(0, "resume", "--pair", id);
+        else await host.SetRunnersHeldAsync(false, ct);
+        await Idle();
+        Check.Require(File.ReadAllBytes(path).SequenceEqual(bytes) && !File.Exists(Path.Combine(pair.LocalRoot, kept.Value)) &&
+            db.Pairs.RepairOwed(id) == null && reader.Calls[nameof(reader.ListAsync)] == lists + 1, "Resume did not fetch the unchanged file in one listing");
+        await host.SetRunnersHeldAsync(true, ct); await host.SetRunnersHeldAsync(false, ct); await Idle();
+        Check.Require(reader.Calls[nameof(reader.ListAsync)] == lists + 1, "Release without edits repeated the listing");
     }
 
     // Hold the real runner at attachment, after its opening scan and before any turn can refresh its scope.
@@ -266,7 +310,7 @@ internal static class HostContractChecks
         if (running) await f.Host.Pause(db.Pairs.Find(id), false, ct);
         var scope = running ? await attached.Task.WaitAsync(ct) : null;
         var trace = new List<SqlKey>();
-        var prefixes = new[] { SqlKey.OnePair, SqlKey.SetState, SqlKey.NameNoticesDue }.ToDictionary(key => key, key => Sql.Get(key).Split('$')[0]);
+        var prefixes = new[] { SqlKey.OnePair, SqlKey.SetState, SqlKey.NameNoticesDue, SqlKey.RepairOwed }.ToDictionary(key => key, key => Sql.Get(key).Split('$')[0]);
         Statement capture = (_, sql) => { foreach (var (key, prefix) in prefixes) if (sql.StartsWith(prefix, StringComparison.Ordinal)) trace.Add(key); };
         OpenHook open = (handle, _, _) => { sqlite3_trace(handle, capture, 0); return 0; };
         Check.Require(sqlite3_auto_extension(open) == 0, "Cannot trace pair edits");
@@ -307,6 +351,7 @@ internal static class HostContractChecks
                 _ => throw new InvalidOperationException("Prepared equal edit"), _ => throw new InvalidOperationException("Published equal edit"));
             Check.Require(trace.Count == equal.Length * 3 + 1 && trace.All(key => key == SqlKey.OnePair) &&
                 LocalStat.Read(path) == file && File.ReadAllBytes(path).SequenceEqual(bytes), "Equal edit wrote state, settings or notices, or bypassed the writer");
+            Check.Require((await send(new(id, []))).Status == ApiResult.Failed, "Rejected removal succeeded");
             Check.Require((await send(new(id, NewFilesOnlineOnly: true))).Status == ApiResult.Failed, "Change bypassed the rejecting trigger");
         } finally { Store.SettingsFileChecks.Raw(db, "DROP TRIGGER reject"); }
         Check.Require(PairDef.SameValues(pair, db.Pairs.Find(id)) && ReferenceEquals(prior, scope?.Invoke()) && db.Pairs.RepairOwed(id) == null &&
@@ -319,6 +364,8 @@ internal static class HostContractChecks
         var id = seed.Id; var db = f.Host.Store!; var prior = scope?.Invoke();
         var range = new FirstSyncRange("", FirstRunPolicy.LocalWins, OneSidePolicy.RespectDeletes, Scanned: settle);
         await db.Pairs.SetRulesAsync(id, _ => seed.Rules with { FirstSyncs = [range], FirstSynced = false }, ct);
+        var pausedRemoval = scope == null && seed.Rules.Ignores.Any(rule => !expected.Ignores.Contains(rule));
+        if (scope == null) await db.Pairs.SetRepairOwedAsync(id, () => settle ? null : new(false, "prior"), settle, ct);
         var before = db.Pairs.RepairOwed(id);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var writer = db.Write<int>(async _ => { await release.Task.WaitAsync(ct); return 0; }, ct);
@@ -332,7 +379,9 @@ internal static class HostContractChecks
         } finally { release.TrySetResult(); await writer; }
         await progress; var result = await reply;
         Check.Require((settlement == null || await settlement) && trace.Count(k => k == SqlKey.SetState) == 2 &&
-            trace is [.., SqlKey.SetState, SqlKey.OnePair, SqlKey.SetState, SqlKey.OnePair] && !trace.Contains(SqlKey.NameNoticesDue),
+            trace.Count(k => k == SqlKey.RepairOwed) == (pausedRemoval ? 1 : 0) && !trace.Contains(SqlKey.NameNoticesDue) &&
+            (pausedRemoval ? trace is [.., SqlKey.SetState, SqlKey.OnePair, SqlKey.RepairOwed, SqlKey.SetState, SqlKey.OnePair]
+                : trace is [.., SqlKey.SetState, SqlKey.OnePair, SqlKey.SetState, SqlKey.OnePair]),
             "Expected progress commit, writer read, one edit and reply without resetting names already enabled by the app");
         var saved = seed with { Rules = expected with { FirstSyncs = settle ? [] : [range with { Scanned = true }], FirstSynced = settle } };
         await using var reopened = await Db.OpenAsync(f.PathToStore, ct);
@@ -340,6 +389,11 @@ internal static class HostContractChecks
             PairDef.SameValues(saved, reopened.Pairs.Find(id)), "A rule edit lost progress, the requested field or an independent setting");
         var owed = db.Pairs.RepairOwed(id);
         Check.Require(owed == reopened.Pairs.RepairOwed(id), "The request did not survive reopen");
+        if (pausedRemoval) {
+            Check.Require(f.Host.Loop(id) == null && owed is { Requested: true } && (before == null || owed.Cause == before.Cause),
+                "Paused removal lost the request, replaced its first cause or started a loop");
+            return;
+        }
         if (scope == null || change.FixWindowsNames != null) {
             Check.Require(owed == before && ReferenceEquals(prior, scope?.Invoke()), "Store-only edit published work");
             return;
@@ -360,6 +414,8 @@ internal static class HostContractChecks
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         while (f.Host.CurrentLog(pair.Id) != null) { stop.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
         var api = new HostApi(f.Host, f.Commands);
+        await f.Call(0, "ignores", "set", "--pair", pair.Id, "--rules", "FileName:hidden");
+        await f.Call(0, "ignores", "set", "--pair", pair.Id, "--rules", "none");
         Check.Require(f.Host.Loop(pair.Id) != null && (await api.Call("pair.update", new PairUpdate(pair.Id, NewFilesOnlineOnly: true))).IsOk() &&
             db.Pairs.Find(pair.Id)!.Rules.NewFilesOnlineOnly && db.Pairs.RepairOwed(pair.Id) == null, "Completed member received a new scan");
     }
@@ -468,6 +524,10 @@ internal static class HostContractChecks
         await RefusedCatalog();
         await BrokenUploadDelivery();
         await RepairAcceptance();
+        await HeldIgnore(network: true, paused: false);
+        await HeldIgnore(network: false, paused: true);
+        await HeldIgnore(network: true, paused: true);
+        await HeldIgnore(network: true, paused: true, networkFirst: true);
         await EndedMemberRules();
         await DriveTypes();
         await using (var failing = new Fixture(wrapLocal: _ => new PortableNames { EmptyBin = ct => throw new NotSupportedException() })) {
