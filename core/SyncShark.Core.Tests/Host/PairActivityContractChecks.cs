@@ -11,7 +11,8 @@ internal static class PairActivityContractChecks
         Remaining_operation_is_visible_without_another_progress_event();
         Visible_wait_and_scan_boundaries_publish();
         Long_scan_shows_a_current_file(1); Long_scan_shows_a_current_file(1000);
-        var slot=new PairActivitySlot {LocalReadToken=1,JournalItems=7,RepairItems=45,RemoteReadToken=1,ListingOrdinal=3,RepairFolder="Documents"};
+        int wakes=0;
+        var slot=new PairActivitySlot(()=>wakes++) {LocalReadToken=1,JournalItems=7,RepairItems=45,RemoteReadToken=1,ListingOrdinal=3,RepairFolder="Documents"};
         Check.Require(slot.Read() is {Kind:PairActivityKind.ReadBoth,ItemCount:45,DropboxPage:3,RepairFolder:"Documents"},"Concurrent repair lost scan progress");
         slot.JournalItems=8;
         Check.Require(slot.Read()?.ItemCount==45,"A journal page replaced the repair walk total");
@@ -20,6 +21,11 @@ internal static class PairActivityContractChecks
         slot.Phase=new(PairActivityKind.Apply,PlannedChanges:12,ProcessedChanges:2);
         using(slot.Enter(new(PairActivityKind.Upload,ReadPath:"Item",ItemIndex:3,ItemCount:8,BytesTotal:20))) {
             Check.Require(slot.Read() is {PlannedChanges:12,ProcessedChanges:2,ItemIndex:3,ItemCount:8,ReadPath:"Item",BytesTotal:20},"One transfer must retain its own batch ordinal and the overall plan");
+            var before=wakes;
+            slot.Phase=slot.Phase! with {ProcessedChanges=3};
+            Check.Require(wakes==before+1 && slot.Read() is {PlannedChanges:12,ProcessedChanges:3,ItemIndex:3,ItemCount:8,ReadPath:"Item",BytesTotal:20},"Count change did not wake the same transfer");
+            slot.Phase=slot.Phase! with {ProcessedChanges=3};
+            Check.Require(wakes==before+1,"An unchanged count signalled");
         }
         Check.Require(slot.Read()==slot.Phase,"A completed transfer must reveal the counted plan");
         var definition = new PairDef("pair", "Example", @"C:\Example", "/Example", "dropbox", "account",

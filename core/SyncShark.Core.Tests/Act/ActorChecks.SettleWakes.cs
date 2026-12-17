@@ -7,7 +7,7 @@ namespace SyncShark.Core.Tests.Act;
 
 internal static partial class ActorChecks
 {
-    // Each wake advances the host generation that Home and the tray re-read: settling files must not wake once per file.
+    // An uncounted Apply phase must not wake once per row while settling files.
     internal static async Task SettleWakes()
     {
         int small=await SettleWakes(2), large=await SettleWakes(20);

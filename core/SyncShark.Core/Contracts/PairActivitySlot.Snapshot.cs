@@ -24,8 +24,10 @@ public sealed partial class PairActivitySlot
         var (itemKind,itemPath)=ItemPath!=null ? (ItemKind,ItemPath) : (shownKind,shownPath);
         if(itemPath!=null && (kind==itemKind || kind==K.ReadBoth && itemKind is K.CheckRemote or K.ReadLocal))
             if(itemKind==K.Record) write=itemPath; else path=itemPath;
+        long? count=scan==null ? (scope==null ? fact : Phase)?.ProcessedChanges
+            : localReads>0 ? RepairFolder==null ? JournalItems : RepairItems : null;
         return new(scope,kind,read,fact?.WriteSide,path,write,RepairFolder ?? fact?.RepairFolder,
-            scan!=null && remoteReads>0 ? ListingOrdinal : fact?.DropboxPage,scan!=null && localReads>0 ? RepairFolder==null ? JournalItems : RepairItems : null,
+            scan!=null && remoteReads>0 ? ListingOrdinal : fact?.DropboxPage,count,
             fact?.RetryAtUtc,fact?.WaitReason);
     }
 
@@ -39,7 +41,7 @@ public sealed partial class PairActivitySlot
             return fact with { ReadSide=visible.ReadSide, ReadPath=visible.ReadPath, WritePath=visible.WritePath,
                 RepairFolder=visible.Folder, BytesDone=op==null ? fact.BytesDone : op.Bytes,
                 PlannedChanges=op==null ? fact.PlannedChanges : Phase?.PlannedChanges,
-                ProcessedChanges=op==null ? fact.ProcessedChanges : Phase?.ProcessedChanges };
+                ProcessedChanges=visible.Count };
         }
     }
 }

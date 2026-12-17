@@ -70,7 +70,8 @@ public sealed partial class Actor
         CancellationToken spaceExhausted,Func<Exception,bool> diskFull,CancellationToken ct)
     {
         bool held=false, stopped=false; var op=group.Key.Op; var side=Destination(op); var results=new List<Recorded>(); var remote=new List<Step>();
-        var placements=failed==null && op is Op.Download or Op.Release ? new List<Task<Recorded?>>() : null; var folders=new HashSet<string>();
+        var placements=op==Op.Download || (failed==null && op==Op.Release) ? new List<Task<Recorded?>>() : null;
+        var folders=new HashSet<string>();
         try
         {
             foreach(var s in group)
@@ -83,27 +84,60 @@ public sealed partial class Actor
                 try
                 {
                     if(!feedsCaughtUp && (s.Op==Op.DeleteRemote || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true || s.Op is Op.MoveRemote or Op.MoveLocal && s.Row.Base?.IsFolder==true || s.Op==Op.Download && s.Row.Local?.IsFolder==true)) { held=true; continue; }
-                    if((failed!=null && PathNames.Ancestors(path).Any(a=>failed.Contains((side,PathNames.Key(a))))) || Excluded(s)) results.Add(Status(s,RecordKind.Waiting));
+                    if((failed!=null && PathNames.Ancestors(path).Any(a=>failed.Contains((side,PathNames.Key(a))))) || Excluded(s)) completed=Status(s,RecordKind.Waiting);
                     else if(side==Side.Remote && !(s.Op==Op.DeleteRemote && s.Row.Remote?.IsFolder==true)) remote.Add(s);
                     else if(placements!=null && (op==Op.Release || !LocalFacts.IsPointer(s.Row.Local) && InFolder(folders,On(s.Row,Side.Local))))
                         placements.Add(Finish(s,ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,spaceExhausted),side,diskFull,ct));
                     else if(await ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,failed!=null && op==Op.Release ? default : spaceExhausted) is {} effect) completed=await effect;
+                    else if(op==Op.Download && LocalFacts.IsPointer(s.Row.Local)) Advance(1);
                 }
                 catch(Exception e) when(diskFull(e)) {stopped=true; break;}
-                catch(Exception e) when(!ct.IsCancellationRequested) {results.Add(Error(s,e,side));}
-                if(completed!=null) results.Add(Report(s,side,completed));
+                catch(Exception e) when(!ct.IsCancellationRequested) { completed=Error(s,e,side); }
+                if(completed!=null) {
+                    results.Add(Report(s,side,completed));
+                    Advance(1);
+                }
             }
         }
         finally { if(placements!=null) await Drain(placements,results); }
-        if(!stopped) {
-            if(op is Op.CreateRemoteFolder or Op.Upload) await EnsureParents(remote,results,failed!,ensured!,ct);
-            await RemoteBatch(remote,results,ct,ownedRoot);
-        }
+        if(!stopped) await SendRemote(op,remote,results,failed,ensured,ownedRoot,ct);
         if(failed!=null) MarkDependencies(results,op,side,ensured!,failed);
         await RecordGroup(results,ownedRoot,ct);
-        if(PairActivitySlot.Current.Value is {} slot) lock(slot)
-            if(slot.Phase is {Kind:PairActivityKind.Apply} plan) slot.Phase=plan with {ProcessedChanges=plan.ProcessedChanges+results.Count};
         return (held,stopped);
+    }
+
+    private async Task SendRemote(Op op,List<Step> remote,List<Recorded> results,HashSet<(Side,string)>? failed,
+        HashSet<string>? ensured,bool ownedRoot,CancellationToken ct)
+    {
+        if(op is Op.CreateRemoteFolder or Op.Upload) {
+            var before=results.Count;
+            await EnsureParents(remote,results,failed!,ensured!,ct);
+            Advance(results.Count-before);
+        }
+        var sentBefore=results.Count;
+        await RemoteBatch(remote,results,ct,ownedRoot);
+        Advance(results.Count-sentBefore);
+    }
+
+    private static void Advance(int count)
+    {
+        if(count>0 && PairActivitySlot.Current.Value is {} slot) lock(slot)
+            if(slot.Phase is {Kind:PairActivityKind.Apply,ProcessedChanges:{} done} plan)
+                slot.Phase=plan with {ProcessedChanges=done+count};
+    }
+
+    private async Task<Recorded?> Finish(Step s,Task<Task<Recorded>?> start,Side side,Func<Exception,bool> diskFull,CancellationToken ct)
+    {
+        Recorded completed;
+        try {
+            if(await start is not {} placement) return null;
+            completed=await placement;
+        }
+        catch(Exception e) when(diskFull(e)) {return null;}
+        catch(Exception e) when(!ct.IsCancellationRequested) { completed=Error(s,e,side); }
+        var reported=Report(s,side,completed);
+        Advance(1);
+        return reported;
     }
 
     // The effect gate: a step whose source or destination is at or under a rule or an ignore pattern is not run.
@@ -175,14 +209,6 @@ public sealed partial class Actor
         return LogLine.Effect(op.ToString(),record.NewPath ?? record.Read.Path,record.NewPath == null ? record.Note ?? "" : On(record.Read,side),side.ToString(),size,folder == true);
     }
 
-    private async Task<Recorded?> Finish(Step s,Task<Task<Recorded>?> start,Side side,Func<Exception,bool> diskFull,CancellationToken ct)
-    {
-        Recorded completed;
-        try {if(await start is not {} placement) return null; completed=await placement;}
-        catch(Exception e) when(diskFull(e)) {return null;}
-        catch(Exception e) when(!ct.IsCancellationRequested) {return Error(s,e,side);}
-        return Report(s,side,completed);
-    }
     private Task RecordGroup(List<Recorded> results,bool ownedRoot,CancellationToken ct)
     {
         if(ownedRoot) for(int i=0;i<results.Count;i++)

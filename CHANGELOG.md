@@ -10,11 +10,17 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
-## Unreleased
+## 0.4.97
 
 ### Changed
 
 - On Android, while the Notices sheet is open and Sync Shark is on screen, the list can refresh automatically as the status of its folder pairs changes. A refresh keeps your filter, your place in the list and your last result. Bulk Retry, Ignore and Restore use the groups of notices selected when the confirmation opens, even if the sheet refreshes before you confirm.
+
+### Fixed
+
+- Files in a folder newly added on Dropbox now download several at a time instead of one by one.
+- The status card’s processed count now rises as each change completes.
+- On Windows, Home's Recent Activity and Changes totals keep updating during a long sync instead of freezing.
 
 ## 0.4.96
 

@@ -28,7 +28,7 @@ internal static partial class ActorChecks
         internal Func<DeleteItem,Task<WriteResult>>? Delete;
         internal Func<UploadItem,Task<WriteResult>>? Upload;
         internal Func<Task>? BeforeFresh;
-        internal bool CreateParent;
+        internal Outcome? CreateParent;
         internal RemoteFacts? Fresh;
         // Answers a read by its address, so a check can tell an ID read from a path read.
         internal Func<string,RemoteFacts?>? Seen;
@@ -65,7 +65,7 @@ internal static partial class ActorChecks
         }
         private static async Task<IReadOnlyList<WriteResult>> Reply(IEnumerable<Task<WriteResult>> replies)=>await Task.WhenAll(replies);
         public Task<IReadOnlyList<WriteResult>> UploadAsync(IReadOnlyList<UploadItem> items,CancellationToken ct)=>Reply(items.Select(Upload ?? throw new InvalidOperationException()));
-        public Task<IReadOnlyList<WriteResult>> CreateFoldersAsync(IReadOnlyList<string> paths,CancellationToken ct)=>CreateParent ? Task.FromResult<IReadOnlyList<WriteResult>>(paths.Select(_=>new WriteResult(Outcome.Done,null,null,null)).ToArray()) : throw new InvalidOperationException();
+        public Task<IReadOnlyList<WriteResult>> CreateFoldersAsync(IReadOnlyList<string> paths,CancellationToken ct)=>CreateParent is {} outcome ? Task.FromResult<IReadOnlyList<WriteResult>>(paths.Select(_=>new WriteResult(outcome,null,null,null)).ToArray()) : throw new InvalidOperationException();
     }
     private static TaskCompletionSource Signal()=>new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static async Task Until(Func<bool> observed,CancellationToken watchdog)
@@ -150,20 +150,33 @@ internal static partial class ActorChecks
         await actor.RunAsync([steps[0],steps[1]],true,watch);
         Check.Require(Row("F/good").Base==null && reader.Downloads==beforeFailure && !File.Exists(Full("F/good")),"Failed ancestor did not hold child");
         File.Move(Full("F"),Full("original-folder-blocker"));
+        var placed=Signal();
+        var log=new Loop.RepairChecks.Log(line=>{
+            if(line==LogLine.Effect(nameof(Op.Download),"F/good","",nameof(Side.Local),bytes.Length)) placed.TrySetResult();
+        });
+        var logging=new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,new LocalWrites(),reader,reader,SettingsParser.Load(),log,clock,()=>{});
         reader.Open=async (path,_)=>{
             if(path=="/A") return new HeldBody(bytes,a,release.Task);
             if(path=="/B") return new HeldBody(bytes,b,release.Task);
-            if(path=="/F/full") { await Task.WhenAll(a.Task,b.Task,waiting.Task).WaitAsync(watch); Check.Require(File.ReadAllBytes(Full("F/good")).SequenceEqual(bytes),"Ordered good bytes missing"); return new Fakes.GatedBody(bytes,()=>throw new System.ComponentModel.Win32Exception(112)); }
+            if(path=="/F/full") {
+                await Task.WhenAll(a.Task,b.Task,waiting.Task,placed.Task).WaitAsync(watch);
+                Check.Require(File.ReadAllBytes(Full("F/good")).SequenceEqual(bytes),"Ordered good bytes missing");
+                return new Fakes.GatedBody(bytes,()=>throw new System.ComponentModel.Win32Exception(112));
+            }
             if(path=="/C") tried=true;
             return new MemoryStream(bytes);
         };
         // C waits for a transfer slot that only the full disk ends; that must leave C unopened.
         reader.Admit=(path,ct)=>{ if(path!="/C") return Task.CompletedTask; waiting.TrySetResult(); return Task.Delay(Timeout.Infinite,ct).WaitAsync(watch); };
-        var run=actor.RunAsync(steps.Select(s=>s with {Row=Row(s.Row.Path)}).ToArray(),true,watch);
+        var progress=PairActivitySlot.Current.Value!;
+        progress.Phase=new(PairActivityKind.Apply,PlannedChanges:steps.Length,ProcessedChanges:0);
+        var run=logging.RunAsync(steps.Select(s=>s with {Row=Row(s.Row.Path)}).ToArray(),true,watch);
         try { await Until(()=>Row("F/good").Base?.RemoteRev==source.Rev,watch); }
         finally { release.TrySetResult(); }
         try { await run; throw new InvalidDataException("Disk full did not stop the batch"); }
         catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==112) { }
+        Check.Require(progress.Phase?.ProcessedChanges==steps.Length-2,"Full disk or cancelled admission counted as completed");
+        progress.Phase=null;
         var due=DueBatch.Read(db, pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),int.MaxValue,default).Batch.Rows;
         var recovered=new RecycleBinReader().RecoveredVersions(pair.LocalRoot).ToHashSet();
         Check.Require(!tried && displaced.Values.All(original=>recovered.Contains(VersionLedger.Id(original))) && displaced.Keys.All(n=>Row(n).Base?.RemoteRev==source.Rev && File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) &&
@@ -189,11 +202,11 @@ internal static partial class ActorChecks
         var changed=childFacts with {Rev="edited",Hash=newHash.Finish()};
         reader.Upload=async item=>{ Check.Require(item.IfRev==null && item.RemotePath=="/"+child,"Deleted child must be uploaded as a new version"); pending.SetResult(); await send.Task.WaitAsync(watch); using var copy=new MemoryStream(); await item.Content.CopyToAsync(copy,watch); uploaded=copy.ToArray(); return new(Outcome.Done,changed,null,null); };
         // The child upload's parent already exists remotely after its recreation by the provider.
-        reader.CreateParent=true;
+        reader.CreateParent=Outcome.Done;
         var ordered=actor.RunAsync(paths.Select(n=>new Step(Op.Download,Row(n))).Concat([new(Op.Upload,Row(child)),new(Op.DeleteLocal,Row(folderName)),new(Op.MoveRemote,Row(from),to,Other:Row(to))]).ToArray(),true,watch);
         try { await pending.Task.WaitAsync(watch); await Until(()=>Row(paths[2]).Base!=null,watch);
             Check.Require(paths.Take(2).All(n=>!File.Exists(Full(n))) && File.ReadAllBytes(Full(child)).SequenceEqual(arrival),"Move endpoint escaped the pass or folder deletion overtook upload"); }
-        finally { send.TrySetResult(); await ordered; reader.Upload=null; reader.CreateParent=false; }
+        finally { send.TrySetResult(); await ordered; reader.Upload=null; reader.CreateParent=null; }
         Check.Require(paths.All(n=>File.ReadAllBytes(Full(n)).SequenceEqual(bytes)) && Directory.Exists(Full(folderName)) && File.ReadAllBytes(Full(child)).SequenceEqual(arrival) && uploaded!.SequenceEqual(arrival) && Row(child).Base?.RemoteHash==changed.Hash,"Ordered effects did not retain the edited child and its uploaded version");
         var guarded = Directory.CreateDirectory(Path.Combine(pair.LocalRoot,"guarded")).FullName;
         var folder = Directory.CreateDirectory(Path.Combine(guarded,"folder")).FullName;
@@ -685,7 +698,12 @@ internal static partial class ActorChecks
                     Check.Require(!keepStarted && Info(kept0).Version?.Rev=="next" && Row(kept0).Base?.RemoteRev=="next" && Row(started).Base==null,"Keep started beside or after a full-disk download");
                     actor.Pin(leaf,true); await Observe(leaf,first); provider.DownloadBytes=[0]; await Run(Op.Download,leaf);
                     Check.Require(!Ticked(leaf) && Info(leaf).Version?.Rev=="next" && Row(leaf).Base?.RemoteRev=="next","Corrupt Keep advanced the pointer");
-                    provider.DownloadBytes=null; await Run(Op.Download,leaf);
+                    provider.DownloadBytes=null;
+                    var previousSlot=PairActivitySlot.Current.Value;
+                    var counted=PairActivitySlot.Current.Value=new() {Phase=new(PairActivityKind.Apply,PlannedChanges:1,ProcessedChanges:0)};
+                    try { await Run(Op.Download,leaf); }
+                    finally { PairActivitySlot.Current.Value=previousSlot; }
+                    Check.Require(counted.Phase?.ProcessedChanges==1,"Keep did not count once after recording its own effect");
                     Check.Require(!LocalFacts.IsPointer(LocalStat.Read(Full(leaf))) && File.ReadAllBytes(Full(leaf)).SequenceEqual(original) &&
                         Ticked(leaf) && Info(leaf).Version?.Rev=="first" && Row(leaf).Base?.RemoteRev=="first","Keep did not install and record the decided revision");
                     Check.Require(effects.Count(line=>line==LogLine.Effect(nameof(Op.Keep),leaf,"",nameof(Side.Local),first.Size))==1,"Changed-revision Keep must report one local effect for the installed revision");

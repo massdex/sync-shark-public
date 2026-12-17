@@ -25,7 +25,7 @@ internal static class ActivityStatusChecks
                 new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input,ApiWire.Json),instance)),deadline.Token);
             var hello=(HostInfo)(await Call("host.get",new Empty())).Value!;
             Task<ApiResult> Get(bool light)=>Call("pair.get",new PairId(pair.Id,light),hello.Instance);
-            var fact=new PairActivityInfo(PairActivityKind.Upload,Side.Local,Side.Remote,"Dir/Item","Dir/Item");
+            var fact=new PairActivityInfo(PairActivityKind.Upload,Side.Local,Side.Remote,"Dir/Item","Dir/Item",ItemCount:2,ItemIndex:1);
             Check.Require(hello.SupportsActivityWatch,"Host did not advertise the optional watch fields");
             Task<ApiResult> WatchFrom(long generation)=>Call("host.watch",new Watch(generation){FollowActivity=true},hello.Instance);
             async Task<long> Generation() => ((HostInfo)(await Call("host.get",new Empty())).Value!).Generation;
@@ -45,6 +45,15 @@ internal static class ActivityStatusChecks
             var cursor=await Generation();
             var list=(Page<PairInfo>)(await Call("pair.list",new PageFrom(),hello.Instance)).Value!;
             Check.Require(list.Items.Single().Activity==fact,"Pair list did not read the current operation");
+            slot.Phase=new(PairActivityKind.Apply,PlannedChanges:2,ProcessedChanges:0);
+            cursor=await Generation();
+            held=WatchFrom(cursor);
+            slot.Phase=slot.Phase! with {ProcessedChanges=0};
+            Check.Require(!held.IsCompleted && await Generation()==cursor,"Identical progress woke the watch");
+            slot.Phase=slot.Phase! with {ProcessedChanges=1};
+            Check.Require((await held).Value is Wake progress && progress.Generation>cursor &&
+                progress.LivePairs?[pair.Id].Activity== (fact with {PlannedChanges=2,ProcessedChanges=1}),"Count-only wake lost the transfer or its ordinal");
+            cursor=await Generation();
             using var next=slot.Enter(new(PairActivityKind.Download,ReadPath:"Dir/Next"));
             upload.Dispose();
             Check.Require((await WatchFrom(cursor)).Value is Wake revealed && revealed.Generation>cursor &&

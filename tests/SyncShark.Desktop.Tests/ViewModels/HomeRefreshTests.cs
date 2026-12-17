@@ -305,6 +305,22 @@ public sealed class HomeRefreshTests
         rig.Home.StopHistory();
     }
 
+    /// <summary>R7: a live page during a shrink keeps enough rows to grow back without restarting history.</summary>
+    [Fact]
+    public void R7_Tail_during_a_shrink_keeps_following_on_regrowth() {
+        var rig = new Rig(capacity:8); rig.Pages["cur"]=Log(2,100); rig.Pages["old"]=Log(8,0);
+        rig.Show(); Assert.Equal(8,rig.Home.Recent.Count); Assert.Equal(10,rig.Home.Counts[0].Count);
+        var lists = rig.Lists;
+        rig.Home.PreviewCapacity = 4;
+        rig.Append("cur",2,1,400);
+        Assert.Equal(11,rig.Home.Counts[0].Count); Assert.Equal(8,rig.Home.Recent.Count);
+        rig.Home.PreviewCapacity = 8;
+        Assert.Equal(lists,rig.Lists); Assert.False(rig.Home.RefreshingCounts);
+        rig.Append("cur",3,1,401);
+        Assert.Equal(12,rig.Home.Counts[0].Count); Assert.Equal("file401.txt",Titles(rig.Home)[0]);
+        rig.Home.StopHistory();
+    }
+
     /// <summary>R3: a shrink while a fresh read is pending does not read again, and the completed list fits the current capacity.</summary>
     [Fact]
     public void R3_Resize_during_a_pending_read_publishes_the_current_bound() {

@@ -190,6 +190,8 @@ public sealed partial class HomeViewModel : ViewModelBase
     }
     private void Publish(bool complete,bool streamRows,HomeChanges counts,List<Runs.RunLineRowViewModel> rows) {
         if(complete || streamCounts) ShowCounts(counts);
+        // A new list rebuilds every row: publish only a changed set, cut to the current capacity even when it shrank during a read.
+        while(rows.Count>PreviewCapacity) rows.RemoveAt(rows.Count-1);
         if(complete || streamRows) ShowRows(rows);
     }
     private void FinishHistory(bool partial,bool streamRows,HomeChanges counts,List<Runs.RunLineRowViewModel> rows,Action follow) {
@@ -217,9 +219,7 @@ public sealed partial class HomeViewModel : ViewModelBase
             projection.Accept(line,Show,since,until,rows,PreviewCapacity,r=>r.Line,create,ready);
         }
     }
-    // A new list rebuilds every row: publish only a changed set, cut to the current capacity even when it shrank during a read.
     private void ShowRows(List<Runs.RunLineRowViewModel> rows) {
-        while(rows.Count>PreviewCapacity) rows.RemoveAt(rows.Count-1);
         if(!rows.SequenceEqual(Recent)) { Recent=rows.ToArray(); OnPropertyChanged(nameof(Recent)); }
     }
 }
