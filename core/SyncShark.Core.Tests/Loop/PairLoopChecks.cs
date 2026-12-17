@@ -214,6 +214,53 @@ internal static class PairLoopChecks
         }
         finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
     }
+    private static async Task<(Reader Reader, string Saved, System.Collections.Concurrent.ConcurrentQueue<string> Cursors)>
+        FailFirstContinue(
+            PairDef pair, FakeDropbox cloud, Db db, ILocalObserver volume, byte[] content, IOException failure)
+    {
+        await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
+        var saved = cloud.Snapshot(pair.RemoteRoot).Cursor;
+        await db.Observed.ApplyRemoteAsync(pair.Id, [], saved, default);
+        var cursors = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var reader = new Reader(cloud, async (cursor, ct) => {
+            cursors.Enqueue(cursor);
+            if (cursors.Count > 1) return await cloud.ContinueAsync(cursor, ct);
+            await db.Observed.ForgetLocalCursorAsync(pair.Id, ct);
+            cloud.User.Create(pair.RemoteRoot + "/later", content);
+            throw failure;
+        });
+        return (reader, saved, cursors);
+    }
+    private static async Task MissingFeedPathKeepsDropboxCursor()
+    {
+        var clock = new FakeTimeProvider();
+        using var pc = new Convergence.PcUser(clock);
+        var (root, cloud, pair) = await PairFixtureAsync(clock, pc);
+        await using var db = await Db.OpenAsync(pc.At("feed.db"), default, clock);
+        await db.Pairs.AddAsync(pair, default);
+        var log = RepairLog(out var walks);
+        await using var volume = new VolumeFeed(root, db.Observed, log);
+        byte[] content = [7];
+        var (reader, saved, cursors) = await FailFirstContinue(pair, cloud, db, volume, content, new FileNotFoundException());
+        var (loop, startStop, running) = StartLoop(pair, db, volume, reader, cloud, log, clock);
+        using var stop = startStop;
+        var pump = volume.RunAsync(stop.Token);
+        try
+        {
+            var path = Path.Combine(root, "later");
+            await Settle(loop, clock, stop, running, () => File.Exists(path));
+            Check.Require(walks.SequenceEqual([""]) && reader.Calls[nameof(reader.RootIdAsync)] == 1 &&
+                reader.Calls[nameof(reader.ListAsync)] == 0, "Expected one local walk and only the Dropbox root check");
+            Check.Require(cursors.Take(2).SequenceEqual([saved, saved]) && File.ReadAllBytes(path).SequenceEqual(content),
+                "The intact root did not resume the saved Dropbox cursor and download the change");
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await Task.WhenAll(running, pump); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+    }
     private static async Task MissingLocalCursorContinuesDropbox()
     {
         using var pc = new Convergence.PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
@@ -350,35 +397,38 @@ internal static class PairLoopChecks
             db.Pairs.Find(pair.Id, key)?.Base == baseline && await db.Observed.RemoteCursorAsync(pair.Id, default) == cursor &&
             await db.Observed.LocalCursorAsync(pair.Id, default) == volume.Head(), "Keep lost the confirmed root, agreement or cursors");
     }
-    // A feed failure forces both inventories only on the first start without a local cursor.
+    // A feed failure keeps the saved Dropbox cursor and lists nothing, even when the local walk must retry.
     private static async Task RootLossWithoutRequest()
     {
-        var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
-        var (pair, cloud) = await RepairChecks.Bound(pc);
+        var clock = new FakeTimeProvider();
+        using var pc = new Convergence.PcUser(clock);
+        var (_, cloud, pair) = await PairFixtureAsync(clock, pc);
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), default, clock);
         await db.Pairs.AddAsync(pair, default);
         var log = RepairLog(out var repairs);
         await using var volume = new JournalFree(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { },
             () => throw new ChangedUnderneathException(pair.LocalRoot, new ItemFailedException(pair.LocalRoot, TextKey.LocalRootMissing, null)))
             { WalksEveryStart = false };
-        await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
-        await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
-        var failed = false;
-        var reader = new Reader(cloud, async (cursor, ct) => {
-            if (failed) return await cloud.ContinueAsync(cursor, ct);
-            failed = true;
-            await db.Observed.ForgetLocalCursorAsync(pair.Id, ct);
-            throw new IOException();
-        });
-        var (loop, startStop, running) = StartLoop(pair, db, volume, reader, cloud, log, clock); using var stop = startStop;
+        byte[] content = [7];
+        var (reader, saved, cursors) = await FailFirstContinue(pair, cloud, db, volume, content, new IOException());
+        var (loop, startStop, running) = StartLoop(pair, db, volume, reader, cloud, log, clock);
+        using var stop = startStop;
         try
         {
-            await Settle(loop, clock, stop, running, () => volume.Walks >= 2);
-            Check.Require(repairs.Count == 2 && reader.Calls[nameof(reader.RootIdAsync)] == 1 &&
+            var path = Path.Combine(pair.LocalRoot, "later");
+            await Settle(loop, clock, stop, running, () => volume.Walks >= 2 && File.Exists(path));
+            Check.Require(cursors.Take(2).SequenceEqual([saved, saved]) && File.ReadAllBytes(path).SequenceEqual(content),
+                "The retried walk did not resume the saved Dropbox cursor and download the change");
+            Check.Require(repairs.Count == 2 && reader.Calls[nameof(reader.RootIdAsync)] == 0 && reader.Calls[nameof(reader.ListAsync)] == 0 &&
                 db.Pairs.RepairOwed(pair.Id) == null && db.Pairs.Find(pair.Id)!.LastError == null,
                 "A Windows root stop queued another listing or kept a stale missing notice");
         }
-        finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
+        finally
+        {
+            stop.Cancel();
+            try { await running; }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
     }
 
     private static async Task GuardedPairError()
@@ -859,6 +909,7 @@ internal static class PairLoopChecks
         await ChangedLocalRootStopsUntilKeep(id => id with { LocalRootFileId = id.LocalRootFileId + "0" });
         await RepairOwedChecks.Run();
         await MissingLocalCursorContinuesDropbox();
+        await MissingFeedPathKeepsDropboxCursor();
         await ObservationRecovery();
         await WalkEveryStart();
         await LateActivityCompletion();

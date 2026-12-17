@@ -10,6 +10,12 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.96
+
+### Fixed
+
+- On Windows, when Sync Shark had to re-check local files after the Dropbox change feed stopped with an error, it now continues Dropbox from where it left off instead of reading the entire Dropbox folder again.
+
 ## 0.4.95
 
 ### Fixed

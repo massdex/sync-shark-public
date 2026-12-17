@@ -183,7 +183,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         {
             // A missing journal position alone needs only a walk. Placeholder recovery and unfinished first sync need both inventories.
             var listRemote = cloud == null || first || request != null ||
-                !volume.WalksEveryStart && (owned || feedFailure != null || !current.FirstSyncDone);
+                !volume.WalksEveryStart && (owned || !current.FirstSyncDone);
             var result = await RequestedRepair(request,StartCause(pc,cloud,first,request),reader,owned,ct,listRemote);
             if (request != null) await SaveRepairAsync(ct, clear: true);
             activity.SetPhase(PairActivityKind.Starting);
