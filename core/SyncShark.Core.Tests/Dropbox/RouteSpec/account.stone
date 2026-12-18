@@ -1,0 +1,8 @@
+namespace account
+
+# Additional declarations reconstructed from the v0.3.95 spec snapshot (docs/design/dropbox-routes.json).
+route get_photo (Arg, Res, Err)
+    attrs
+        scope = "account_info.read"
+        host = "content"
+        style = "download"
