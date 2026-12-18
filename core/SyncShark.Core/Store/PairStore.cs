@@ -193,7 +193,7 @@ internal sealed class PairStore(Db db) : IPairStore
                 : db.Stream(SqlKey.NoticeReasonPage, StoreConnection.ReadNotice, [("p", pair.Id), ("ignored", ignored), ("reason", reason), ("after", after), ("search", find)], ct);
             await foreach (var notice in stored)
             {
-                if (notice.Path != null && scope.HidesKey(Side.Local, PathNames.Key(notice.Path))) continue;
+                if (notice.Error != nameof(TextKey.MutedItem) && notice.Path != null && scope.HidesKey(Side.Local, PathNames.Key(notice.Path))) continue;
                 while (notice.Path != null && derived.TryPeek(out var next) && StoreConnection.KeyOrder(PathNames.Key(next.Path!), PathNames.Key(notice.Path)) <= 0) yield return derived.Dequeue();
                 yield return !ignored && notice is { Error: nameof(TextKey.RecycleUnavailable), Argument: not null, Path: {} path }
                     ? notice with { Item = c.Find(pair.Id, PathNames.Key(path)) } : notice;
@@ -211,7 +211,7 @@ internal sealed class PairStore(Db db) : IPairStore
         var scope = new PathScope(pair);
         var counts = new Dictionary<string, long>(StringComparer.Ordinal);
         await foreach (var (reason, key) in db.Stream(SqlKey.NoticeCounts, r => (r.GetString(0), r.GetString(1)), [("p", pair.Id), ("ignored", ignored), ("search", find)], ct))
-            if (!scope.HidesKey(Side.Local, key)) counts[reason] = counts.GetValueOrDefault(reason) + 1;
+            if (reason == nameof(TextKey.MutedItem) || !scope.HidesKey(Side.Local, key)) counts[reason] = counts.GetValueOrDefault(reason) + 1;
         if (!ignored) foreach (var n in c.Appeared(pair).Where(n => find == null || PathNames.Key(n.Path!).Contains(find, StringComparison.Ordinal))) counts[n.Error] = counts.GetValueOrDefault(n.Error) + 1;
         return counts;
     }
@@ -275,10 +275,12 @@ internal sealed class PairStore(Db db) : IPairStore
     }, ct);
     /// <summary>Makes every visible names notice of the pair due, so its next decision records it again for the automatic rename.</summary>
     public Task NameNoticesDueAsync(string pairId, CancellationToken ct) => db.Write(c => c.Exec(SqlKey.NameNoticesDue, ("p", pairId), ("reason", nameof(TextKey.FailNameForbidden))), ct);
-    public Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true, string? notice = null) =>
-        db.Write(c => Ignore(c, pairId, path, hidden, notice, null), ct);
-    private static bool Ignore(StoreConnection c, string pairId, string path, bool hidden, string? notice, Notice? listed)
+    public Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true, string? notice = null, bool mute = false) =>
+        db.Write(c => Ignore(c, pairId, path, hidden, notice, null, mute), ct);
+    private static bool Ignore(StoreConnection c, string pairId, string path, bool hidden, string? notice, Notice? listed, bool mute = false)
     {
+        if (mute || !hidden && notice == nameof(TextKey.MutedItem))
+            return c.Exec(SqlKey.MuteNotices, ("p", pairId), ("k", PathNames.Key(path)), ("mute", mute)) > 0;
         // A character group depends on the refused target, which can change without changing the reason or key.
         var note = listed?.Argument is {} argument ? listed.Error + '\t' + argument : listed?.Error;
         return c.Exec(SqlKey.Ignore, ("p", pairId), ("k", PathNames.Key(path)), ("hidden", hidden), ("notice", notice),

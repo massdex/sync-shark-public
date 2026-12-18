@@ -106,7 +106,10 @@ internal static class RepairChecks
             await FullStage(pair, scope, volume, db, account, log);
             await FullStageJoinsSibling(pair, scope, volume, account, log);
             account.Faults.Add(new(nameof(account.ListAsync), 0, 1, FaultKind.ListingFailed));
-            var r = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, null, log, default);
+            var failures = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var listing = new Log(line => { if (line.StartsWith("Failed\t", StringComparison.Ordinal)) failures.Enqueue(line); });
+            var r = await Repair.RunAsync(pair, scope, volume, db.Observed, account, false, null, listing, default);
+            Check.Require(failures.SequenceEqual([LogLine.Of("Failed", "ReadDropboxFailed", "", "InventoryIncompleteException: Listing interrupted", "")]), "Missing listing error");
             Check.Require(r.LocalComplete && !r.RemoteComplete, "Incomplete list was treated as complete or discarded a complete walk");
             var due = DueBatch.Read(db, pair.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch;
             Check.Require(due.Rows.Any(x => x.Path == "missing" && x.Remote == saved) && due.Rows.Any(x => x.Path == "walked" && x.Local?.IsFolder == true), "Partial Repair lost known facts");

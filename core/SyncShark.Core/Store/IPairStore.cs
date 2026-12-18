@@ -43,5 +43,13 @@ public interface IPairStore
     T Lookup<T>(string pairId, Func<Func<string, ItemRow?>, Func<string, ItemRow?>, Action<IEnumerable<string>>, T> read);
     Task<bool> WithVisibleNoticeAsync(string pairId, string path, Action<PairDef, ItemRow> action, CancellationToken ct);
     Task NameNoticesDueAsync(string pairId, CancellationToken ct);
-    Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true, string? notice = null);
+    /// <summary>Hide or restore one issue, or mute the item regardless of its current issue.</summary>
+    /// <param name="pairId">Pair owning the item.</param>
+    /// <param name="path">Pair-relative item path.</param>
+    /// <param name="ct">Cancels the store write.</param>
+    /// <param name="hidden">True to hide the issue; false to restore it.</param>
+    /// <param name="notice">Expected reason, or the mute marker when restoring the item.</param>
+    /// <param name="mute">Hide all issues for the item until restored, without excluding it from sync.</param>
+    /// <returns>Whether a matching row was updated.</returns>
+    Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true, string? notice = null, bool mute = false);
 }

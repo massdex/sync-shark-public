@@ -1,5 +1,7 @@
 {
   "operations": [
+    {"key":"DropboxRoutes","method":"dropbox.routes","kind":"read","cli":["DropboxRoutes"]},
+    {"key":"DropboxCall","method":"dropbox.api","kind":"act","cli":["DropboxApi"]},
     {"key":"DriveList","method":"drive.list","kind":"read","cli":["DrivesList"]},
     {"key":"DriveSet","method":"drive.set","kind":"act","cli":["DrivesEnable","DrivesDisable"]},
     {"key":"FailedSaves","method":"notice.failedSaves","kind":"read","cli":["FailedSaveNotices"]},
@@ -38,7 +40,7 @@
     {"key": "PairSetExclusion", "method": "pair.setExclusion", "kind": "act", "cli": ["PairsInclude", "PairsExclude", "NoticesExclude", "NoticesKeepDropboxAll"]},
     {"key": "PairAcceptRoots", "method": "pair.acceptRoots", "kind": "act", "cli": ["PairsRoot", "PairsAccount"]},
     {"key": "ItemRetry", "method": "item.retry", "kind": "act", "cli": ["Retry", "RetryAll"]},
-    {"key": "ItemSetIgnored", "method": "item.setIgnored", "kind": "act", "cli": ["Ignore", "RestoreNotice", "IgnoreAll", "RestoreAll"]},
+    {"key": "ItemSetIgnored", "method": "item.setIgnored", "kind": "act", "cli": ["Ignore", "MuteNotice", "RestoreNotice", "IgnoreAll", "RestoreAll"]},
     {"key": "ItemPin", "method": "item.pin", "kind": "act", "cli": ["MakeOnlineOnly", "KeepOnThisPc"]},
     {"key": "ItemDeleteRefusedVersion", "method": "item.deleteRefusedVersion", "kind": "act", "cli": ["DeleteNotice"]},
     {"key": "ItemRename", "method": "item.rename", "kind": "act", "cli": ["NoticesRename", "NoticesRenameAll"]},
@@ -283,6 +285,13 @@
       ]
     },
     {
+      "command": "notices mute",
+      "usage": "notices mute --pair <id> --rel <path>",
+      "effect": "Hide all notices for this item until restored, without stopping sync.",
+      "key": "MuteNotice",
+      "options": ["Pair", "Rel"]
+    },
+    {
       "command": "notices restore",
       "usage": "notices restore --pair <id> --rel <path>",
       "effect": "Show a hidden notice again.",
@@ -441,11 +450,17 @@
     {"command":"files move","usage":"files move --account <id> --path <source> --id <item-id> --parent <folder> --parent-id <id> --name <leaf> [--copy]","effect":"Move or copy without overwriting.","key":"FilesMove","options":["Account","Path","ItemId","ParentPath","ParentId","Name","CopyFile"]},
     {"command":"files delete","usage":"files delete --account <id> --path <path> --id <item-id> [--version <rev>] --confirm","effect":"Recoverably delete the selected Dropbox item.","key":"FilesDelete","options":["Account","Path","ItemId","Version","Confirm"]},
     {"command":"files link","usage":"files link --account <id> --path <path>","effect":"Get or create the default shared link for the path.","key":"FilesLink","options":["Account","Path"]},
+    {"command":"dropbox routes","usage":"dropbox routes [--search <text>]","effect":"List available Dropbox routes from the running host without signing in or contacting Dropbox.","key":"DropboxRoutes","options":["Search"]},
+    {"command":"dropbox api","usage":"dropbox api --account <id> --route <name> [--body <json|@absolute-file>] [--in <absolute-file>] [--out <absolute-file>] [--confirm]","effect":"Call Dropbox at the account root (ns:<id>/path where supported). Writes require --confirm, including deletion or replacement. Use --in for uploads, --out for downloads or large JSON replies. Local files are never replaced.","key":"DropboxApi","options":["Account","Route","Body","In","Out","Confirm"]},
     {"command":"files download","usage":"files download --account <id> --path <path> --local <directory> [--version <rev>]","effect":"Download a verified file, revision or folder ZIP without overwriting.","key":"FilesDownload","options":["Account","Path","Local","Version"]},
     {"command":"files upload","usage":"files upload --account <id> --local <source> --path <destination> [--version <rev>]","effect":"Upload a file or folder; replacing a file requires its captured revision.","key":"FilesUpload","options":["Account","Local","Path","Version"]},
     {"command":"files restore","usage":"files restore --account <id> --path <path> [--version <rev>] --confirm","effect":"Restore the newest retained deleted file or the selected revision.","key":"FilesRestore","options":["Account","Path","Version","Confirm"]}
   ],
   "options": [
+    {"key":"Route","flag":"--route","takesValue":true,"values":[]},
+    {"key":"Body","flag":"--body","takesValue":true,"values":[]},
+    {"key":"In","flag":"--in","takesValue":true,"values":[]},
+    {"key":"Out","flag":"--out","takesValue":true,"values":[]},
     {"key":"Letter","flag":"--letter","takesValue":true,"values":[]},
     {"key":"Title","flag":"--title","takesValue":true,"values":[]},
     {"key":"ItemId","flag":"--id","takesValue":true,"values":[]},

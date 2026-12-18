@@ -13,6 +13,8 @@ public sealed record NoticeRow(NoticeTarget Target,AsyncRelayCommand? OpenPairCo
         string.IsNullOrEmpty(Target.Item.Text) ? Target.Item.Path : Target.Item.Text + ": " + Target.Item.Path;
     public string? FileName => Path.GetFileName(Target.Item.Path);
     public bool IsUnlinked => Actions?.SyncAgain.CanExecute(Target)==true;
+    /// <summary>The stop action names the kind reported by the inventory.</summary>
+    public NoticeActionDisplay Mute => Target.Item.IsFolder ? NoticeActionDisplay.MuteFolder : NoticeActionDisplay.MuteFile;
     public string IconName => "attention";
     internal Func<string, AsyncRelayCommand>? CopyPath { get; init; }
     public IEnumerable<Field> DetailFields
@@ -20,9 +22,9 @@ public sealed record NoticeRow(NoticeTarget Target,AsyncRelayCommand? OpenPairCo
         get
         {
             var item = Target.Item;
-            yield return new(ClientText.Get(ClientKey.Pair), PairName);
+            if (item.Code != global::SyncShark.Core.Contracts.Text.MutedItemCode) yield return new(ClientText.Get(ClientKey.Pair), PairName);
             if (!string.IsNullOrEmpty(item.Path)) yield return new(ClientText.Get(ClientKey.RelativePathTitle), item.Path, CopyPath?.Invoke(item.Path));
-            if (!string.IsNullOrEmpty(item.Text)) yield return new(ClientText.Get(ClientKey.NoticeReason), item.Text);
+            if (!string.IsNullOrEmpty(item.Text)) yield return new(ClientText.Get(ClientKey.NoticeReason), item.Detail == null ? item.Text : item.Text + Environment.NewLine + item.Detail);
             if (item.Attempts is int attempts) yield return new(ClientText.Get(ClientKey.NoticeAttempts), attempts.ToString());
             if (item.NextRetryMs is long ms && ms > 0 && ms <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds())
                 yield return new(ClientText.Get(ClientKey.NoticeNextRetry), DateTimeOffset.FromUnixTimeMilliseconds(ms).ToLocalTime().ToString("G"));

@@ -46,9 +46,10 @@ public sealed partial class NoticesViewModel : ViewModelBase
         RefreshRead = Command(Refresh);
         // The page after keeps its start until its read succeeds, so a failed read can be tried again.
         NextPage = Bind(_ => { page = (page.Next,page.Next); Refresh(); return Load; }, _ => MorePages);
-        // The listed reason goes with every row action, so a row whose notice changed meanwhile is left alone.
+        // Only Mute follows the item when its listed reason changes.
         Retry = actions.Action(NoticeOffer.Retry, t => host.Call(HostMethods.ItemRetry, new ItemPath(t.PairId,t.Item.Path!,t.Item.Code)));
         Ignore = actions.Action(NoticeOffer.Ignore, t => host.Call(HostMethods.ItemSetIgnored,new SetIgnored(t.PairId,t.Item.Path!,true,t.Item.Code)));
+        Mute = actions.Action(NoticeOffer.Mute, t => host.Call(HostMethods.ItemSetIgnored,new SetIgnored(t.PairId,t.Item.Path!,false,t.Item.Code,Mute:true)),set:false);
         Restore = actions.Action(NoticeOffer.Restore, t => host.Call(HostMethods.ItemSetIgnored,new SetIgnored(t.PairId,t.Item.Path!,false,t.Item.Code)));
         SyncAgain=actions.Folder(NoticeOffer.SyncAgain,FolderChangeRow.Both,FolderChangeRow.Synced);
         KeepNotSynced=actions.StateAction(NoticeOffer.KeepNotSynced,FolderStateChange.NotSynced,ClientKey.KeepNotSyncedTitle,ClientKey.NoticeKeepNotSyncedCount,ClientKey.FolderKeepBoth,null);
@@ -137,11 +138,13 @@ public sealed partial class NoticesViewModel : ViewModelBase
         get => detail;
         set { detail = value; OnPropertyChanged(nameof(Row)); OnPropertyChanged(); RaiseActions(); }
     }
-    internal void RaiseActions() { foreach (var command in new[] { Retry, Ignore, Restore, Exclude, SyncAgain, KeepNotSynced, KeepDropboxOnly, Rename, Swap, Delete }) command?.RaiseCanExecuteChanged(); }
+    internal void RaiseActions() { foreach (var command in new[] { Retry, Ignore, Mute, Restore, Exclude, SyncAgain, KeepNotSynced, KeepDropboxOnly, Rename, Swap, Delete }) command?.RaiseCanExecuteChanged(); }
     /// <summary>Retry the item.</summary>
     public AsyncRelayCommand Retry { get; }
     /// <summary>Hide the notice.</summary>
     public AsyncRelayCommand Ignore { get; }
+    /// <summary>Hide all notices for this one item until restored.</summary>
+    public AsyncRelayCommand Mute { get; }
     /// <summary>Unhide the notice, not the file.</summary>
     public AsyncRelayCommand Restore { get; }
     /// <summary>Open the folder-change confirmation with Not synced selected.</summary>

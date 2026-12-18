@@ -95,16 +95,17 @@ internal sealed class BaseStore(Db db) : IBaseStore
         };
         void Leg(ItemRow old, BaseFacts? basis, LocalFacts? left, RemoteFacts? right, string? name, string? remoteName)
         {
-            using var cmd = c.Cmd(local ? SqlKey.MoveLegLocal : SqlKey.MoveLegRemote, ("p", p), ("k", old.Key));
+            using var cmd = c.Cmd(local ? SqlKey.MoveLegLocal : SqlKey.MoveLegRemote, ("p", p), ("k", old.Key), ("from", from.Key));
             StoreConnection.Facts(cmd, old.Local, old.Remote, old.LocalName, old.RemoteName, "old_");
             StoreConnection.Facts(cmd, left, right, name, remoteName);
             BindBase(cmd, basis);
             cmd.ExecuteNonQuery();
         }
 
-        Leg(from, null, null, null, null, null);
         var leaf = PathNames.Name(PathNames.Composed(to.Path));
         Leg(to, moved, l, r, l == null ? null : leaf, leaf);
+        // The destination takes the live mute before the source leg clears it.
+        Leg(from, null, null, null, null, null);
         c.Exec(SqlKey.PruneMove, ("p", p), ("k", from.Key));
     }
 

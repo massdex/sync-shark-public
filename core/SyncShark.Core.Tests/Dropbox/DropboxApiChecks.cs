@@ -99,9 +99,93 @@ internal static class DropboxApiChecks
         cancelled.Cancel();
         try { await waiting; throw new InvalidDataException("Feed ignored cancellation"); } catch(OperationCanceledException) { }
         await NamespaceCommit(false); await NamespaceCommit(true);
+        await NamespaceCommit(false,true); await NamespaceCommit(true,true);
+        await StagingAllowsCommit();
+        await RawReplies();
+        foreach (var failed in new[] {false,true}) {
+            var calls = new List<string>();
+            using var client = new HttpClient(new ReplyWire(async (request,ct) => {
+                calls.Add(Routes.NameOf(request.RequestUri)!);
+                if (calls.Count == 1) return await Json("""{".tag":"async_job_id","async_job_id":"id"}""");
+                var argument = await request.Content!.ReadAsStringAsync(ct);
+                Check.Require(argument == """{"async_job_id":"id"}""", "wrong check argument");
+                return failed ? await Json("""{".tag":"failed"}""") : new HttpResponseMessage(HttpStatusCode.BadRequest);
+            }));
+            var result = await Provider(client).CallRouteAsync("sharing/share_folder","{}",null,0,null,default);
+            var value = JsonSerializer.SerializeToElement(result.Value);
+            Check.Require(calls.SequenceEqual(["sharing/share_folder","sharing/check_share_job_status"]) &&
+                value.GetProperty("async_job_id").GetString()=="id" && (failed ? result.Outcome==Outcome.Permanent :
+                result.Outcome==Outcome.Lost && value.GetProperty("refusal").GetProperty("route").GetString()==calls.Last()),
+                "failed or interrupted sharing job was replayed or credited");
+        }
+        foreach (var busy in new[] { DropboxProtocol.TooManyWriteOperations, DropboxProtocol.TooManyRequests }) {
+            var throttle = new Handler { Busy = busy };
+            using var client = new HttpClient(throttle);
+            var limited = BoundApi(client,new TestDoubles.FakeTimeProvider()).ForNamespace("root");
+            var result = await new DropboxProvider(limited,new Dispatcher(limited)).CallRouteAsync(DropboxProtocol.Delete,"{}",null,0,null,default);
+            var shared = busy == DropboxProtocol.TooManyRequests;
+            Check.Require(result.Outcome==Outcome.Transient && JsonSerializer.SerializeToElement(result.Value).GetProperty("status").GetInt32()==429 &&
+                throttle.Calls==1 && limited.Limiter.Remaining("root",true)>TimeSpan.Zero &&
+                (limited.Limiter.Remaining("root",false)>TimeSpan.Zero)==shared && (limited.Limiter.Remaining("other",true)>TimeSpan.Zero)==shared,
+                "raw 429 skipped the authorization or namespace limit");
+        }
     }
 
-    private static async Task NamespaceCommit(bool cancel)
+    private static async Task StagingAllowsCommit()
+    {
+        foreach (var route in new[] { DropboxProtocol.UploadSessionStart, DropboxProtocol.UploadSessionAppend }) {
+            var pending = new TaskCompletionSource<HttpResponseMessage>();
+            using var wire = new HttpClient(new ReplyWire((request,_) => Routes.NameOf(request.RequestUri) == route
+                ? pending.Task : Json("""{"metadata":{".tag":"folder","id":"id:f","path_display":"/Folder"}}""")));
+            var provider = Provider(wire);
+            using var source = new MemoryStream();
+            var staging = provider.CallRouteAsync(route,"{}",source,0,null,default);
+            var commit = provider.CreateFoldersAsync(["/Folder"],default);
+            var concurrent = commit.IsCompleted && !staging.IsCompleted;
+            pending.SetResult(await Json("{}"));
+            Check.Require((await staging).Outcome == Outcome.Done && (await commit).Single().Outcome == Outcome.Done && concurrent,
+                "Upload staging held the namespace commit slot");
+        }
+    }
+
+    private static async Task RawReplies()
+    {
+        var log = new Log(); var clock = new TestDoubles.FakeTimeProvider();
+        var calls = 0; var rejected = false;
+        using var wire = new HttpClient(new ReplyWire(async (request,ct) => {
+            calls++;
+            var route = Routes.NameOf(request.RequestUri);
+            if (route == DropboxProtocol.ListFolderLongpoll) {
+                rejected = request.Headers.Authorization == null;
+                return new(HttpStatusCode.BadRequest) { Content = new StringContent("not JSON") };
+            }
+            if (route == DropboxProtocol.Upload) {
+                await request.Content!.CopyToAsync(Stream.Null,ct);
+                return await Json("{}");
+            }
+            if (route == DropboxProtocol.Delete) throw new HttpRequestException("lost reply");
+            if (route == DropboxProtocol.Download) return new(HttpStatusCode.OK) { Content = new ByteArrayContent([1]) { Headers = { ContentLength = 2 } } };
+            if (route == DropboxProtocol.Thumbnails) return await Json(JsonSerializer.Serialize(new {host=request.RequestUri!.Host}));
+            return new(HttpStatusCode.Conflict) { Content = new StringContent("""{"error_summary":"path/not_found/","error":{".tag":"path","path":{".tag":"not_found"}},"other":"private"}""") };
+        }));
+        var scope = BoundApi(wire,clock).CreateAccountScope(log,_=>ValueTask.FromResult<string?>("fixture-access"),"one");
+        var provider = new DropboxProvider(scope,new Dispatcher(scope));
+        Task<(Outcome Outcome,object? Value)> Send(string route) => provider.CallRouteAsync(route,"{}",null,0,null,default);
+        var error = JsonSerializer.SerializeToElement((await Send(DropboxProtocol.ListFolder)).Value);
+        Check.Require(error.GetProperty("status").GetInt32()==409 && error.GetProperty("error").GetProperty("path").GetProperty(".tag").GetString()=="not_found" &&
+            error.GetProperty("error_summary").GetString()=="path/not_found/" && !error.GetRawText().Contains("private") && !error.GetRawText().Contains("fixture-access") &&
+            !error.GetRawText().Contains("Authorization") && log.Waits==0,"read refusal was collapsed, logged, retried or leaked headers");
+        var plain = JsonSerializer.SerializeToElement((await Send(DropboxProtocol.ListFolderLongpoll)).Value);
+        Check.Require(rejected && plain.GetProperty("status").GetInt32()==400 && plain.GetProperty("route").GetString()==DropboxProtocol.ListFolderLongpoll && calls==2,"noauth or non-JSON refusal");
+        Check.Require((await Send(DropboxProtocol.Delete)).Outcome==Outcome.Lost && calls==3,"lost write replayed");
+        Check.Require((await Send(DropboxProtocol.Thumbnails)).Value is JsonElement rpc && rpc.GetProperty("host").GetString()=="content.dropboxapi.com","content RPC misrouted");
+        using var source = new MemoryStream([1,2]);
+        Check.Require((await provider.CallRouteAsync(DropboxProtocol.Upload,"{}",source,Routes.ContentRequestBytes+1,null,default)).Outcome!=Outcome.Done && calls==4 &&
+            (await provider.CallRouteAsync(DropboxProtocol.Upload,"{}",source,1,null,default)).Outcome!=Outcome.Done && calls==5,"upload ignored its size or EOF");
+        Check.Require((await provider.CallRouteAsync(DropboxProtocol.Download,"{}",null,0,Stream.Null,default)).Outcome!=Outcome.Done,"short download succeeded");
+    }
+
+    private static async Task NamespaceCommit(bool cancel,bool raw=false)
     {
         var clock = new TestDoubles.FakeTimeProvider(); DropboxApi a = null!;
         using var stop = new CancellationTokenSource(); int polls = 0, submissions = 0;
@@ -121,10 +205,15 @@ internal static class DropboxApiChecks
         var queued = provider.CreateFoldersAsync(["/Folder"],stop.Token);
         Check.Require((await peer.CreateFoldersAsync(["/Folder"],stop.Token).WaitAsync(TimeSpan.FromSeconds(5))).Single().Outcome == Outcome.Done && !queued.IsCompleted,"unsent Create held the namespace");
         Check.Require(clock.AdvanceToNextTimer() && (await queued).Single().Outcome == Outcome.Done,"paused Create did not resume");
-        var job = provider.DeleteAsync([new("/A","r"),new("/B","s")],stop.Token); var next = peer.CreateFoldersAsync(["/Folder"],default);
+        async Task<bool> Delete() {
+            var expected = cancel ? Outcome.Lost : Outcome.Done;
+            if (!raw) return await provider.DeleteAsync([new("/A","r"),new("/B","s")],stop.Token) is [var x,var y] && x.Outcome==expected && y.Outcome==expected;
+            var result = await provider.CallRouteAsync(DropboxProtocol.DeleteBatch,"{}",null,0,null,stop.Token);
+            return result.Outcome==expected && JsonSerializer.SerializeToElement(result.Value).GetProperty("async_job_id").GetString()=="job";
+        }
+        var job = Delete(); var next = peer.CreateFoldersAsync(["/Folder"],default);
         Check.Require(!next.IsCompleted && !job.IsCompleted && polls == 2 && await b.ForNamespace("two").CommitAsync(_=>Task.FromResult(true),default),"outstanding job did not isolate its namespace");
         if (cancel) stop.Cancel(); else Check.Require(clock.AdvanceToNextTimer(),"missing settlement pause");
-        var expected = cancel ? Outcome.Lost : Outcome.Done;
-        Check.Require(await job is [var x,var y] && x.Outcome == expected && y.Outcome == expected && (await next).Single().Outcome == Outcome.Done && polls == (cancel ? 2 : 3) && submissions == 1,"job replay, overlap or wrong settlement");
+        Check.Require(await job && (await next).Single().Outcome == Outcome.Done && polls == (cancel ? 2 : 3) && submissions == 1,"job replay, overlap or wrong settlement");
     }
 }

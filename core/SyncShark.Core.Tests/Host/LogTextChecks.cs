@@ -26,6 +26,11 @@ internal static class LogTextChecks
             var observed = JsonSerializer.SerializeToElement(RunEvent.Parse(effect), ApiWire.Json);
             Check.Require(observed.GetProperty("isFolder").GetBoolean() && !observed.TryGetProperty("size", out _), "Folder kind lost on the wire");
         }
+        var error = new IOException("a\tb\r\nc\\d", new System.ComponentModel.Win32Exception(LocalErrors.ErrorAccessDenied, "inner\nmessage"));
+        var failure = RunEvent.Parse(LogLine.Of("Failed", "Download", "file", "DownloadIncomplete", "Failed", error));
+        Check.Require(failure.Detail == "DownloadIncomplete; IOException: a\tb\r\nc\\d; Win32Exception: inner\nmessage" &&
+            RunEvent.Parse("Failed\tRecord\tfile\tFailLocalUnreadable\tFailed") is { What: "Record", Detail: "FailLocalUnreadable" },
+            "Error details failed to round trip or a previous failure stopped parsing");
         var card = LogText.Format(move, DateTimeOffset.UnixEpoch);
         Check.Require(card.Contains(Text.Get(TextKey.HumanCardFrom, (TextArg.Path, "old"))) &&
             card.Contains(Text.Get(TextKey.HumanCardTo, (TextArg.Path, "new"))), "move lost its endpoints");

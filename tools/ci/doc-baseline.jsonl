@@ -188,19 +188,6 @@
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:AccountId", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:AccountId.AccountId(string)", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:AccountId.Id", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Actions", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Attempts", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Code", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Count", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.ItemInfo(string?, string?, string?, int?, long?, string[]?, string?, string?, string?, bool?, long?)", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.LastObserved", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.NextRetryMs", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Path", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Residency", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Side", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Text", ""], "value": 1}
-{"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Version", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemSearch", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemSearch.Account", ""], "value": 1}
 {"key": ["SyncShark.Cli", "CS1591", "SyncShark.Cli.Shared.Api:ItemSearch.ItemSearch(string, string, string)", ""], "value": 1}
@@ -468,7 +455,6 @@
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.Find(string):PairDef?", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.Find(string, string):ItemRow?", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.FinishRemovalAsync(string, PendingRemoval, string?, CancellationToken):Task", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.IgnoreAsync(string, string, CancellationToken, bool, string?):Task<bool>", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.ListAsync(CancellationToken):Task<IReadOnlyList<PairDef>>", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.MarkScannedAsync(string, FirstSyncRange, CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.NameNoticesDueAsync(string, CancellationToken):Task", ""], "value": 1}
@@ -493,15 +479,6 @@
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:MoveMatch.MoveMatch(ItemRow, ItemRow, Side)", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:MoveMatch.MovedOn", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:MoveMatch.To", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Notice", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Notice.Argument", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Notice.Error", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Notice.Item", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Notice.NextTryMs", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Notice.Notice(string, string?, string, string?, int, long, ItemRow?)", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Notice.PairId", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Notice.Path", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Notice.Tries", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:RecordKind", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Recorded", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Recorded.Again", ""], "value": 1}
@@ -880,19 +857,6 @@
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:AccountId", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:AccountId.AccountId(string)", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:AccountId.Id", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Actions", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Attempts", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Code", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Count", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.ItemInfo(string?, string?, string?, int?, long?, string[]?, string?, string?, string?, bool?, long?)", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.LastObserved", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.NextRetryMs", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Path", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Residency", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Side", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Text", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Version", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemSearch", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemSearch.Account", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "SyncShark.Cli.Shared.Api:ItemSearch.ItemSearch(string, string, string)", ""], "value": 1}
@@ -1326,9 +1290,6 @@
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Views:HomeNoticeLayoutTests", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Views:HomeNoticeLayoutTests.HomeNoticeLayoutTests(WpfTestApp)", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Views:HomeNoticeLayoutTests.Home_layout_~does_not_gro~w_with_the_n~otice_count():Task", ""], "value": 1}
-{"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Views:HomeWorkingStepsTests", ""], "value": 1}
-{"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Views:HomeWorkingStepsTests.HomeWorkingStepsTests(WpfTestApp)", ""], "value": 1}
-{"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Views:HomeWorkingStepsTests.Home_renders~_the_observe~d_detail_of_~each_working~_step(string):void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Views:NoticeScaleTests", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Views:NoticeScaleTests.NoticeScaleTests(WpfTestApp, ITestOutputHelper)", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Views:NoticeScaleTests.Notices_load~_without_blo~cking_as_one~_flat_list(int):Task", ""], "value": 1}
@@ -1450,19 +1411,6 @@
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:AccountId", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:AccountId.AccountId(string)", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:AccountId.Id", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Actions", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Attempts", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Code", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Count", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.ItemInfo(string?, string?, string?, int?, long?, string[]?, string?, string?, string?, bool?, long?)", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.LastObserved", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.NextRetryMs", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Path", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Residency", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Side", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Text", ""], "value": 1}
-{"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemInfo.Version", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemSearch", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemSearch.Account", ""], "value": 1}
 {"key": ["SyncShark.Host", "CS1591", "SyncShark.Cli.Shared.Api:ItemSearch.ItemSearch(string, string, string)", ""], "value": 1}

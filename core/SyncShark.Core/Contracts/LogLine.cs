@@ -5,8 +5,8 @@ namespace SyncShark.Core.Contracts;
 public static class LogLine
 {
     /// <summary>Records an operation result without adding a successful sync effect to run history.</summary>
-    public static void Result(this ILog? log, string operation, string outcome, string path = "", string detail = "") =>
-        log?.Line(Of("Issue", operation, path, detail, outcome));
+    public static void Result(this ILog? log, string operation, string outcome, string path = "", string detail = "", Exception? error = null) =>
+        log?.Line(Of("Issue", operation, path, detail, outcome, error));
     /// <summary>An operation ended without a confirmed result.</summary>
     public const string Stopped = nameof(Stopped);
     public const string Requested = "Requested", Automatic = "Automatic";
@@ -40,14 +40,27 @@ public static class LogLine
     /// <summary>The optional effect field contains either this item kind or a file byte count.</summary>
     public const string Folder = "Folder";
     /// <summary>One effect line: what was done to the path, its detail and outcome; a folder adds the Folder kind, and a file adds its byte count only when the size is known and not negative.</summary>
-    public static string Effect(string what, string path, string detail, string outcome, long? size, bool isFolder = false)
+    public static string Effect(string what, string path, string detail, string outcome, long? size, bool isFolder = false, Exception? error = null)
     {
-        var line = Of("Effect", what, path, detail, outcome);
+        var line = Of("Effect", what, path, detail, outcome, error);
         if (isFolder) return line + FieldSeparator + Folder;
         return size is >= 0 ? line + FieldSeparator + size.Value.ToString(CultureInfo.InvariantCulture) : line;
     }
     /// <summary>Builds an escaped event payload without the timestamp supplied by the writer.</summary>
-    public static string Of(string kind, string what, string path, string detail, string outcome) => string.Join(FieldSeparator, EscapeField(kind), EscapeField(what), EscapeField(path), EscapeField(detail), EscapeField(outcome));
+    public static string Of(string kind, string what, string path, string detail, string outcome, Exception? error = null)
+    {
+        if (error != null)
+        {
+            var facts = new StringBuilder(detail);
+            for (; error != null; error = error.InnerException)
+            {
+                if (facts.Length != 0) facts.Append(FactSeparator);
+                facts.Append(error.GetType().Name).Append(": ").Append(error.Message);
+            }
+            detail = facts.ToString();
+        }
+        return string.Join(FieldSeparator, EscapeField(kind), EscapeField(what), EscapeField(path), EscapeField(detail), EscapeField(outcome));
+    }
     /// <summary>Escapes backslashes and control characters for lossless storage in one field.</summary>
     public static string EscapeField(string value) => EscapeValue(value, escapeBackslash: true);
 

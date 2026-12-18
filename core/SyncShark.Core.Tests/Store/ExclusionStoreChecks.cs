@@ -19,7 +19,7 @@ internal static class ExclusionStoreChecks
             await using (var db = await Db.OpenAsync(v3, default))
                 Raw(db, SettingsFileChecks.Version4("Pair A", temp.FullName, "") + "ALTER TABLE pair ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1; PRAGMA user_version=3;");
             await using (var db = await Db.OpenAsync(v3, default))
-            using (var c = db.Connect()) Check.Require((long)c.Scalar(SqlKey.Version)! == 6, "Version 3 did not upgrade");
+            using (var c = db.Connect()) Check.Require((long)c.Scalar(SqlKey.Version)! == 7, "Version 3 did not upgrade");
             await Ranges(Path.Combine(temp.FullName, "ranges.db"), temp.FullName);
             await FrozenAndMoves(Path.Combine(temp.FullName, "frozen.db"), temp.FullName);
             await NewDropboxFolder(Path.Combine(temp.FullName, "endpoint.db"), temp.FullName);
@@ -57,7 +57,7 @@ internal static class ExclusionStoreChecks
         await using (var db = await Db.OpenAsync(path, default))
         {
             using var c = db.Connect();
-            Check.Require((long)c.Scalar(SqlKey.Version)! == 6, "Upgrade did not reach version 6");
+            Check.Require((long)c.Scalar(SqlKey.Version)! == 7, "Upgrade did not reach version 7");
             using (var cmd = c.Connection.CreateCommand()) { cmd.CommandText = "SELECT count(*) FROM pragma_table_info('pair') WHERE name='enabled'"; Check.Require((long)cmd.ExecuteScalar()! == 0, "The switched-off column was not dropped"); }
             using (var cmd = c.Connection.CreateCommand()) { cmd.CommandText = "SELECT count(*) FROM pragma_table_info('pair') WHERE name LIKE 'first_sync%'"; Check.Require((long)cmd.ExecuteScalar()! == 0, "First-sync columns were not dropped"); }
             var old = db.Pairs.Find("old")!; var done = db.Pairs.Find("done")!;
@@ -108,6 +108,14 @@ internal static class ExclusionStoreChecks
         await db.Pairs.FinishRemovalAsync("p", new("D", Side.Local, "5"), nameof(TextKey.FailRemovalLeftItems), default);
         notices.Clear(); await foreach (var n in db.Pairs.NoticesAsync("p", default)) notices.Add(n);
         Check.Require(db.Pairs.Find("p")!.Rules.Removals.Count == 0 && notices.Any(n => n is { Path: "D", Error: nameof(TextKey.FailRemovalLeftItems) }), "A refused removal shows its notice on the rule's root");
+        Check.Require(await db.Pairs.IgnoreAsync("p", "d", default, mute:true), "Could not mute the rule root");
+        notices.Clear(); await foreach (var n in db.Pairs.NoticesAsync("p", default)) notices.Add(n);
+        var open = await db.Pairs.NoticeCountsAsync("p", false, default);
+        var hidden = await db.Pairs.NoticeCountsAsync("p", true, default);
+        Check.Require(notices.All(n=>n.Path!="D") && !open!.ContainsKey(nameof(TextKey.InfoAppearedOnPc)) && !open.ContainsKey(nameof(TextKey.FailRemovalLeftItems)) &&
+            hidden![nameof(TextKey.MutedItem)] == 1, "A stored and a derived issue must yield just one marker");
+        Check.Require(await db.Pairs.IgnoreAsync("p", "D", default, false, nameof(TextKey.MutedItem)) &&
+            (await db.Pairs.NoticesAsync("p", default).ToListAsync()).Count(n=>n.Path=="D" && n.IsFolder)==2, "Restore did not show both current folder issues");
         // Rename: a rule root renamed on one side keeps its rule at the old path too; a destination record is kept.
         await db.Write(c => { PairStore.MoveExclusions(c, "p", "N", "M", copy: true); return 0; }, default);
         Check.Require(db.Pairs.Find("p")!.Rules.Exclusions.Select(e => e.Path).Order().SequenceEqual(["D", "M", "N"]), "A one-side rename copies the rule");

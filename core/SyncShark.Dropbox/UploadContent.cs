@@ -83,7 +83,7 @@ public sealed class UploadContent
         catch (Exception e) when (e is InvalidDataException or InvalidOperationException or JsonException or FormatException or KeyNotFoundException) { return DropboxErrors.Unknown; }
     }
 
-    private sealed class Body(Stream source, long count, bool last, ContentHash hash, PairActivitySlot.OperationScope? activity,long offset,bool direct) : HttpContent
+    internal sealed class Body(Stream source, long count, bool last, ContentHash hash, PairActivitySlot.OperationScope? activity,long offset,bool direct) : HttpContent
     {
         public WriteResult? Failure { get; private set; }
         protected override bool TryComputeLength(out long length) { length = count; return true; }

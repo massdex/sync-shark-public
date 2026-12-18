@@ -41,7 +41,7 @@ internal sealed class PairEditorView(ScreenActivity ui)
         render();
     }
 
-    // Tab-row draft actions (gui-0107); a null label keeps the one the layout names.
+    // Tab-row draft actions; a null label keeps the one the layout names.
     private void DraftAction(View root,int id,string glyph,string label,Action tap)
     {
         var button=root.FindViewById<ImageButton>(id);

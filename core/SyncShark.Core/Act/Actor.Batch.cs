@@ -80,7 +80,7 @@ public sealed partial class Actor
                 // After a full disk no download or Keep starts in any part; the ordered part's other steps still run.
                 if(spaceExhausted.IsCancellationRequested && (failed==null || s.Op==Op.Download)) continue;
                 ct.ThrowIfCancellationRequested(); var path=s.Target ?? s.Row.Path;
-                Recorded? completed=null;
+                Recorded? completed=null; Exception? error=null;
                 try
                 {
                     if(!feedsCaughtUp && (s.Op==Op.DeleteRemote || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true || s.Op is Op.MoveRemote or Op.MoveLocal && s.Row.Base?.IsFolder==true || s.Op==Op.Download && s.Row.Local?.IsFolder==true)) { held=true; continue; }
@@ -92,9 +92,9 @@ public sealed partial class Actor
                     else if(op==Op.Download && LocalFacts.IsPointer(s.Row.Local)) Advance(1);
                 }
                 catch(Exception e) when(diskFull(e)) {stopped=true; break;}
-                catch(Exception e) when(!ct.IsCancellationRequested) { completed=Error(s,e,side); }
+                catch(Exception e) when(!ct.IsCancellationRequested) { error=e; completed=Error(s,e,side); }
                 if(completed!=null) {
-                    results.Add(Report(s,side,completed));
+                    results.Add(Report(s,side,completed,error));
                     Advance(1);
                 }
             }
@@ -128,14 +128,14 @@ public sealed partial class Actor
 
     private async Task<Recorded?> Finish(Step s,Task<Task<Recorded>?> start,Side side,Func<Exception,bool> diskFull,CancellationToken ct)
     {
-        Recorded completed;
+        Recorded completed; Exception? error=null;
         try {
             if(await start is not {} placement) return null;
             completed=await placement;
         }
         catch(Exception e) when(diskFull(e)) {return null;}
-        catch(Exception e) when(!ct.IsCancellationRequested) { completed=Error(s,e,side); }
-        var reported=Report(s,side,completed);
+        catch(Exception e) when(!ct.IsCancellationRequested) { error=e; completed=Error(s,e,side); }
+        var reported=Report(s,side,completed,error);
         Advance(1);
         return reported;
     }
@@ -192,8 +192,15 @@ public sealed partial class Actor
         }
     }
 
-    private Recorded Report(Step step,Side side,Recorded record)
+    private Recorded Report(Step step,Side side,Recorded record,Exception? error=null)
     {
+        if (record.Kind == RecordKind.Failed)
+        {
+            log.Line(LogLine.Of(nameof(RecordKind.Failed),step.Op.ToString(),record.Read.Path,record.Note ?? "",nameof(RecordKind.Failed),error));
+            if (record.Note == nameof(TextKey.DownloadIncomplete) &&
+                (error is ItemFailedException ? error.InnerException : error)?.Message is { Length: > 0 } message)
+                return record with { Note = record.Note + '\t' + message };
+        }
         if (record.Kind is not (RecordKind.Synced or RecordKind.Unbase)) return record;
         if (Phase(step.Op) != 0 && record.Note != nameof(TextKey.InfoFolderKept)) log.Line(EffectLine(step.Op,side,record));
         else if (!string.IsNullOrEmpty(record.Note)) log.Result(step.Op.ToString(),record.Note,record.Read.Path);

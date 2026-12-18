@@ -149,9 +149,12 @@ internal static class RemovalChecks
             }
             var kId = SyncShark.Core.LocalFeed.LocalStat.Read(Full("K"))!.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
             Directory.Delete(Full("K"), true); // Hidden from the probe, as an inaccessible folder is on a platform without access.
-            var denied = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base, new Denied(new LocalWrites()), stub, stub, SettingsParser.Load(), new Sink(), TimeProvider.System, () => { });
+            var failures = new List<string>();
+            var denied = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base, new Denied(new LocalWrites()), stub, stub, SettingsParser.Load(), new Loop.RepairChecks.Log(failures.Add), TimeProvider.System, () => { });
             var unread = await denied.RemoveAsync(new("K", Side.Local, kId), false, () => true, default);
             Check.Require(unread == 2, $"An item the local files could not read was counted as removed: left {unread}");
+            Check.Require(failures.SequenceEqual(new[] { "K/a.txt", "K" }.Select(path =>
+                LogLine.Of("Failed", "RemoveAsync", path, "UnauthorizedAccessException: " + path, "Transient"))), "Missing removal error or wrong item");
             // Dropbox: a first page that is empty but has more entries is not empty.
             var more = new Pages(new RemotePage([], "c1", true), new RemotePage([new("/Pair/F/x", new RemoteFacts(false, "x", "r", "h", 1, 1))], "c2", false));
             var remoteActor = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base,new LocalWrites(), more, more, SettingsParser.Load(), new Sink(), TimeProvider.System, () => { });

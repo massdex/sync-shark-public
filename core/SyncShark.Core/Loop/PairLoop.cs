@@ -123,7 +123,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             catch (RemoteReadStoppedException e) when (!ct.IsCancellationRequested)
             {
                 await db.Pairs.SetPairErrorAsync(current.Id, e.Cause.ToString(), ct);
-                log.Line(LogLine.Of("Failed", nameof(PairLoop), current.RemoteRoot, e.Message, nameof(Outcome.Permanent)));
+                log.Line(LogLine.Of("Failed", nameof(TextKey.ReadDropboxFailed), current.RemoteRoot, "", nameof(Outcome.Permanent), e));
                 return;
             }
             catch (Exception e) when (e is not RemoteReadStoppedException) { ct.ThrowIfCancellationRequested(); SessionFailed(e); failures++; failure=e; } // Stop wins over a failure the session would retry.
@@ -160,7 +160,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     // One session's start: binding, cursors and the requested or required Repair. Null when the root is refused.
     private async Task<(IRemoteReader Reader, IRemoteWriter Writer, bool Owned, JournalPosition? Pc, string? Cloud)?> OpenSessionAsync(Exception? feedFailure, CancellationToken ct)
     {
-        rangeRetry.Clear(); interrupted.Clear(); lock (proven) proven.Clear();
+        interrupted.Clear(); lock (proven) proven.Clear();
         if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Observing };
         var opening = Volatile.Read(ref scope);
         current = db.Pairs.Find(current.Id) ?? current;
@@ -200,7 +200,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
     }
     private async Task RefuseRoot(CancellationToken ct,TextKey reason=TextKey.OnlineOnlyForeignRoot) {
         await db.Pairs.SetPairErrorAsync(current.Id, reason.ToString(), ct);
-        log.Line(LogLine.Of("Failed", nameof(PairLoop), current.LocalRoot, Text.Get(reason, (TextArg.Path, current.LocalRoot)), nameof(Outcome.Permanent)));
+        log.Line(LogLine.Of("Failed", nameof(RefuseRoot), current.LocalRoot, Text.Get(reason, (TextArg.Path, current.LocalRoot)), nameof(Outcome.Permanent)));
     }
     private Task ClearAttachedRootNotice(bool owned, CancellationToken ct)
     {
@@ -260,8 +260,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             current = batch.Pair; Volatile.Write(ref scope, batch.Scope);
             // The feed can commit a tombstone page during the snapshot and finish its rename before we return.
             if (cursor != remote.CompletedCursor || await RunRemoval(ActorFor((reader, writer), session.Cancel), sessionToken) || await RunRename(ActorFor((reader, writer), session.Cancel), sessionToken)) continue;
-            var (ranRanges, rangeDueMs) = await ObserveRanges(reader, owned, session);
-            if (ranRanges) continue;
+            if (await ObserveRanges(reader, owned, session)) continue;
             if (batch.Rows.Count != 0)
             {
                 var acting = status with { Phase = PairPhase.Acting, Dirty = batch.Rows.Count };
@@ -274,7 +273,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
                 continue;
             }
             if (await SettleRanges(ct)) continue;
-            if (await Idle(rangeDueMs is long r && (nextDueMs is not long d || r < d) ? r : nextDueMs,feed,onIdle,sessionToken,ct)) head=volume.Head();
+            if (await Idle(nextDueMs,feed,onIdle,sessionToken,ct)) head=volume.Head();
         }
     }
 }

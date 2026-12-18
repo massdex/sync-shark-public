@@ -94,6 +94,7 @@ internal static class NoticeRenameChecks
             return before != null && visible("x:") == null && find(PathNames.Key("x:")) != null;
         }), "The execution lookup reused a stale visible notice");
         await db.Pairs.IgnoreAsync(a.Id, "x:", default, hidden:false);
+        Check.Require(await db.Pairs.IgnoreAsync(a.Id,"x:",default,mute:true), "Mute before manual preview");
         var generation = f.Host.Generation;
         using var app = LogFiles.OpenApp(f.Folder.FullName);
         var logs = new LogFiles().Retained(f.LogFolder, a.Id).Select(r => r.Id).ToHashSet();
@@ -120,6 +121,7 @@ internal static class NoticeRenameChecks
         var unusable = (await Rename(new { pair = a.Id, rows = new[] { Row("y:") }, preview = true, part = ":", replacement = "." })).Single();
         Check.Require(unusable.NewName == "y." && unusable.Outcome == NoticeActionResult.Word(RenameOutcome.Unusable), "A still unusable result was not marked");
 
+        Check.Require(await db.Pairs.IgnoreAsync(a.Id,"x:",default,false,nameof(TextKey.MutedItem)), "Restore after manual preview");
         // Case 15 (listing): Character summaries carry the part as Code and count a name once under each of its parts ("a:b?" under ":" and "?");
         // Group = part lists its rows; the names reason offers Swap.
         async Task<ItemInfo[]> List(object input) => (await Send("item.list", input, instance)).Value is Page<ItemInfo> page ? [.. page.Items] : throw new InvalidDataException("item.list failed");

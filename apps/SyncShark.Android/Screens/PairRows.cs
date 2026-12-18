@@ -60,7 +60,7 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
         private void OpenMenu()
         {
             var popup=ChoiceMenu.Popup(menu); var target=pair;
-            // gui-0073: menu items carry icon + label; Edit opens the pair's folder settings.
+            // Menu items carry icon + label; Edit opens the pair's folder settings.
             foreach(var (action,icon) in new[]{(Resource.String.pair_edit_action,Resource.Drawable.ic_settings),(Resource.String.sync_now,Resource.Drawable.ic_sync),
                 PauseAction.For(target.Definition.Rules.Paused),(Resource.String.show_history,Resource.Drawable.ic_activity)})
                 popup.Menu.Add(0,action,0,action).SetIcon(icon);

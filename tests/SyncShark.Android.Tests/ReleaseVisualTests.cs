@@ -33,6 +33,7 @@ internal static class ReleaseVisualTests
         File.WriteAllText(BatterySetup.Marker(ctx), "");
         using var launch = new Intent(ctx, typeof(Main)).AddFlags(ActivityFlags.NewTask)!;
         var main = (Main)runner.StartActivitySync(launch)!;
+        Exception? bodyFailure = null;
         try {
             var tour = new VisualTour(runner, main, profile);
             await tour.EmptyHome();
@@ -53,14 +54,24 @@ internal static class ReleaseVisualTests
             main = await tour.ActivityWindows(sample.Id, names, "activity");
             if (profile == "dark") await CapturePalettes(sample.Id, names);
         }
+        catch (Exception error) {
+            bodyFailure = error;
+            throw;
+        }
         finally {
-            runner.RunOnMainSync(main.Finish);
-            appearance.Select(original);
-            using var service = new Intent(ctx, typeof(SyncService));
-            if (ctx.StopService(service)) {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
-                await stopped.Task.WaitAsync(timeout.Token);
-                Check.Require(await SyncService.Api.WaitAsync(timeout.Token) == null, "fixture service stopped");
+            try {
+                runner.RunOnMainSync(main.Finish);
+                appearance.Select(original);
+                using var service = new Intent(ctx, typeof(SyncService));
+                if (ctx.StopService(service)) {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+                    await stopped.Task.WaitAsync(timeout.Token);
+                    Check.Require(await SyncService.Api.WaitAsync(timeout.Token) == null, "fixture service stopped");
+                }
+            }
+            catch (Exception cleanup) when (bodyFailure != null) {
+                // Cleanup failure must not replace the body's failure, so surface both.
+                throw new AggregateException(bodyFailure!, cleanup);
             }
         }
 

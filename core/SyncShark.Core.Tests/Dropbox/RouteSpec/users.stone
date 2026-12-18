@@ -16,3 +16,15 @@ route get_space_usage (Void, Res, Err)
         scope = "account_info.read"
         is_preview = false
 
+# Additional declarations reconstructed from the v0.3.95 spec snapshot (docs/design/dropbox-routes.json).
+route features/get_values (Arg, Res, Err)
+    attrs
+        scope = "account_info.read"
+
+route get_account (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route get_account_batch (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"

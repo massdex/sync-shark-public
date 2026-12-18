@@ -56,7 +56,7 @@ internal static class NoticeGroupChecks
         Check.Require(Paths(await List(new { pair = a.Id, view = "ignored", search = "c" })) is ["c/5"], "Search did not filter the Ignored listing by path");
         // Unset optional fields are left out of the frame: an older host rejects unknown fields, and flat rows stay as they were.
         foreach (var unset in new object[] { new ItemList(a.Id, ItemList.Notices), new ItemPath(a.Id, "a/1"), new SetIgnored(a.Id, "a/1", true), new ItemInfo("a/1") })
-            Check.Require(JsonSerializer.SerializeToElement(unset, ApiWire.Json).EnumerateObject().All(p => p.Name is not ("groupBy" or "group" or "search" or "notice" or "count")),
+            Check.Require(JsonSerializer.SerializeToElement(unset, ApiWire.Json).EnumerateObject().All(p => p.Name is not ("groupBy" or "group" or "search" or "notice" or "count" or "mute" or "detail" or "isFolder")),
                 "An unset optional field was sent: " + JsonSerializer.Serialize(unset, ApiWire.Json));
         foreach (var bad in new object[] { new { pair = a.Id, view = "notices", groupBy = "folder" }, new { pair = a.Id, view = "notices", group = "x" },
             new { pair = a.Id, view = "folderKept", path = "x", search = "x" }, new { pair = a.Id, view = "folderKept", path = "x", groupBy = "reason" } })
@@ -65,7 +65,7 @@ internal static class NoticeGroupChecks
         // Case 3: actions come from the host table on rows and group rows alike.
         Check.Require(groups[0].Actions is ["retry", "exclude", "ignore"] && groups[1].Actions is ["rename", "swap", "keepDropboxOnly", "ignore"], "Group rows did not carry their reason's actions");
         var rows = await List(new { pair = a.Id, view = "notices" });
-        Check.Require(rows.Single(r => r.Path == "n").Actions is ["rename", "swap", "keepDropboxOnly", "ignore"] && rows.Single(r => r.Path == "a/1").Actions is ["retry", "exclude", "ignore"], "Rows did not carry their reason's actions");
+        Check.Require(rows.Single(r => r.Path == "n").Actions is ["rename", "swap", "keepDropboxOnly", "ignore", "mute"] && rows.Single(r => r.Path == "a/1").Actions is ["retry", "exclude", "ignore", "mute"], "Rows did not carry their reason's actions");
         Check.Require((await List(new { pair = a.Id, view = "ignored" })).Single().Actions is ["restore"], "An ignored row did not offer Restore only");
 
         var b = await f.AddPaused("B");
@@ -76,9 +76,9 @@ internal static class NoticeGroupChecks
         var bGroups = await List(new { pair = b.Id, view = "notices", groupBy = "reason" });
         var bRows = await List(new { pair = b.Id, view = "notices" });
         Check.Require(bGroups.Single(g => g.Code == "SomethingNew").Actions is ["retry", "ignore"], "An unknown reason lost the default actions");
-        Check.Require(bRows.Single(r => r.Path == "r").Actions is ["retry", "exclude", "ignore", "deleteRefusedVersion"] &&
+        Check.Require(bRows.Single(r => r.Path == "r").Actions is ["retry", "exclude", "ignore", "deleteRefusedVersion", "mute"] &&
             bGroups.Single(g => g.Code == nameof(TextKey.RecycleUnavailable)).Actions is ["retry", "exclude", "ignore"], "Permanently delete left its row or reached the group row");
-        Check.Require(bRows.Single(r => r.Path == "d").Actions is ["syncAgain", "keepNotSynced"] && bGroups.Single(g => g.Code == nameof(TextKey.InfoAppearedOnPc)) is { Count: 1, Actions: ["syncAgain", "keepNotSynced"] },
+        Check.Require(bRows.Single(r => r.Path == "d").Actions is ["syncAgain", "keepNotSynced", "mute"] && bGroups.Single(g => g.Code == nameof(TextKey.InfoAppearedOnPc)) is { Count: 1, Actions: ["syncAgain", "keepNotSynced"] },
             "A derived reason did not list its Save actions or was not counted");
         await db.Pairs.SetPairErrorAsync(b.Id, nameof(TextKey.FailRootUnbound), default);
         bGroups = await List(new { pair = b.Id, view = "notices", groupBy = "reason" });
@@ -101,6 +101,7 @@ internal static class NoticeGroupChecks
         Check.Require((await api.Call("item.retry", new { pair = b.Id, path = "A:" })).Status == ApiResult.Invalid &&
             (await api.Call("item.retry", new { pair = a.Id, path = "a/1" })).Status == ApiResult.Ok, "A call without Notice changed meaning");
 
+        await MuteItems(f, api, db, a, b, List);
         await Batches(f, api);
 
         using var c = db.Connect();
@@ -109,8 +110,42 @@ internal static class NoticeGroupChecks
             using var plan = c.Cmd(key, ("p", a.Id), ("ignored", false), ("reason", "x"), ("after", null), ("search", null));
             plan.CommandText = "EXPLAIN QUERY PLAN " + plan.CommandText;
             using var r = plan.ExecuteReader();
-            Check.Require(r.Read() && r.GetString(3).Contains("INDEX item_notice_reason (pair_id=? AND ignored=?", StringComparison.Ordinal), key + " does not seek the notice reason index: " + r.GetString(3));
+            var steps = new List<string>();
+            while (r.Read()) steps.Add(r.GetString(3));
+            Check.Require(steps.Any(s=>s.Contains("INDEX item_notice_reason (pair_id=? AND ignored=?", StringComparison.Ordinal)) &&
+                steps.Any(s=>s.Contains("INDEX item_notices_muted (pair_id=?", StringComparison.Ordinal)), key + " lost an index seek: " + string.Join("; ",steps));
         }
+    }
+
+    private static async Task MuteItems(HostContractChecks.Fixture f, HostApi api, Db db, PairDef a, PairDef b, Func<object,Task<ItemInfo[]>> List)
+    {
+        var marker = nameof(TextKey.MutedItem);
+        var folderPair = await f.AddPaused("Folder");
+        await NoticeRenameChecks.Seed(db,folderPair,[("Folder",nameof(TextKey.FailLocalInUse),true),("Folder/child",nameof(TextKey.FailLocalInUse),false)]);
+        var folderRows = await List(new ItemList(folderPair.Id,ItemList.Notices));
+        Check.Require(folderRows is [{IsFolder:true},{IsFolder:false}] && await db.Pairs.IgnoreAsync(folderPair.Id,"Folder",default,mute:true) &&
+            (await List(new ItemList(folderPair.Id,ItemList.Notices))) is [{Path:"Folder/child"}],"Folder action changed a descendant or lost its kind");
+        var alreadyIgnored = new SetIgnored(a.Id,"c/5",false,Mute:true);
+        Check.Require((await api.Call("item.setIgnored",alreadyIgnored)).IsOk() &&
+            (await List(new ItemList(a.Id,ItemList.Ignored))) is [{Code:nameof(TextKey.MutedItem)}] &&
+            (await api.Call("item.setIgnored",alreadyIgnored with {Mute=false,Notice=marker})).IsOk() &&
+            (await List(new ItemList(a.Id,ItemList.Ignored))) is [{Code:nameof(TextKey.FailLocalInUse)}],"Restore erased a separate ordinary Ignore");
+        Check.Require((await api.Call("item.setIgnored",alreadyIgnored with {Path="x/4"})).IsOk() &&
+            (await List(new ItemList(a.Id,ItemList.Ignored,Search:"X"))) is [{Path:"x/4",Code:nameof(TextKey.MutedItem)}] &&
+            (await api.Call("item.setIgnored",alreadyIgnored with {Path="x/4",Mute=false,Notice=marker})).IsOk(),"Scope hid an item's Restore");
+        using var app = LogFiles.OpenApp(f.Folder.FullName);
+        var mute = new SetIgnored(b.Id, "a:", false, "stale", Mute:true);
+        Check.Require((await api.Call("item.setIgnored", mute)).IsOk() && (await api.Call("item.setIgnored", mute)).IsOk() &&
+            (await api.Call("item.setIgnored", mute with {Path="missing"})).Status == ApiResult.Absent && Due(db,b.Id,"A:"), "Mute depended on the issue or changed retry");
+        Check.Require(RunLogChecks.ProcessLines(f.Folder.FullName).Count(line=>line.Contains("mute "+b.Id) && line.Contains("a:") && line.EndsWith("\tok",StringComparison.Ordinal))==2,
+            "Mute did not log its own action, pair, path and result once per call");
+        Check.Require((await api.Call("item.setIgnored",mute with {Path="d"})).IsOk() &&
+            (await List(new ItemList(b.Id,ItemList.Ignored,GroupBy:ItemList.ByReason))) is [{Count:2, Text:"Always ignored", Actions:["restore"]}], "Mute summary");
+        var request = new ItemList(b.Id,ItemList.Ignored,GroupBy:ItemList.ByReason,Group:marker);
+        Check.Require((await List(request with {After=PathNames.Key("a:"),Search="D"})) is [{Path:"d", Attempts:null, NextRetryMs:null, Version:null, Detail:null}] &&
+            (await List(request with {View=ItemList.Notices})).Length==0 && (await List(request with {Pair=a.Id})).Length==0, "Marker escaped its pair, cursor or view");
+        Check.Require(ApiExchange.Required<NoticeActionResult>(await api.Call("item.setIgnored",request)).Counts[NoticeActionResult.Done]==2 &&
+            (await List(request)).Length==0 && (await List(new ItemList(b.Id,ItemList.Notices))).Any(r=>r.Path=="d"), "Restore all missed the derived item");
     }
 
     private static async Task Batches(HostContractChecks.Fixture f, HostApi api)

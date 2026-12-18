@@ -239,3 +239,167 @@ route get_temporary_link (Arg, Res, Err)
         style = "rpc"
         scope = "files.content.read"
         is_preview = false
+
+# Additional declarations reconstructed from the v0.3.95 spec snapshot (docs/design/dropbox-routes.json).
+route alpha/get_metadata (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.metadata.read"
+        is_preview = true
+
+route alpha/upload (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
+        host = "content"
+        style = "upload"
+        is_preview = true
+
+route copy (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
+
+route copy_batch (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
+
+route copy_batch/check (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
+
+route copy_reference/get (Arg, Res, Err)
+    attrs
+        scope = "files.content.write"
+
+route copy_reference/save (Arg, Res, Err)
+    attrs
+        scope = "files.content.write"
+
+route create_folder (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
+
+route delete (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
+
+route export (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        host = "content"
+        style = "download"
+        is_preview = true
+
+route get_file_lock_batch (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+
+route get_temporary_upload_link (Arg, Res, Err)
+    attrs
+        scope = "files.content.write"
+
+route get_thumbnail (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        host = "content"
+        style = "download"
+
+route get_thumbnail:2 (Arg, Res, Err)
+    attrs
+        scope = "files.content.read"
+        auth = "app,user"
+        host = "content"
+        style = "download"
+
+route lock_file_batch (Arg, Res, Err)
+    attrs
+        scope = "files.content.write"
+
+route move (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
+
+route move_batch (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
+
+route move_batch/check (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
+
+route paper/create (Arg, Res, Err)
+    attrs
+        scope = "files.content.write"
+        style = "upload"
+        is_preview = true
+
+route paper/update (Arg, Res, Err)
+    attrs
+        scope = "files.content.write"
+        style = "upload"
+        is_preview = true
+
+route properties/add (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.metadata.write"
+
+route properties/overwrite (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.metadata.write"
+
+route properties/update (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.metadata.write"
+
+route save_url (Arg, Res, Err)
+    attrs
+        scope = "files.content.write"
+
+route save_url/check_job_status (Arg, Res, Err)
+    attrs
+        scope = "files.content.write"
+
+route search (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.metadata.read"
+
+route tags/add (Arg, Res, Err)
+    attrs
+        scope = "files.metadata.write"
+        is_preview = true
+
+route tags/get (Arg, Res, Err)
+    attrs
+        scope = "files.metadata.read"
+        is_preview = true
+
+route tags/remove (Arg, Res, Err)
+    attrs
+        scope = "files.metadata.write"
+        is_preview = true
+
+route unlock_file_batch (Arg, Res, Err)
+    attrs
+        scope = "files.content.write"
+
+route upload_session/append (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
+        host = "content"
+        style = "upload"
+
+route upload_session/append_batch (Arg, Res, Err)
+    attrs
+        scope = "files.content.write"
+        host = "content"
+        style = "upload"
+
+route upload_session/finish_batch (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
+
+route upload_session/finish_batch/check (Arg, Res, Err)
+    attrs
+        scope = "files.content.write"
+
+route upload_session/start_batch (Arg, Res, Err)
+    attrs
+        scope = "files.content.write"

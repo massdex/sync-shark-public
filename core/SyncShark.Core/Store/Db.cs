@@ -96,9 +96,9 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
             cmd.ExecuteNonQuery();
             tx.Commit();
         }
-        else if (version is >= 1 and <= 5)
+        else if (version is >= 1 and <= 6)
             Upgrade(c, clock);
-        else if (version != 6)
+        else if (version != 7)
             throw new InvalidDataException(Text.Get(TextKey.UnsupportedStoreVersion, (TextArg.Value, version.ToString())));
         c.Exec(SqlKey.OnlineOnlyIndex);
         c.Exec(SqlKey.NoticeReasonIndex);
@@ -135,7 +135,8 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
         if (version == 3) { c.Exec(SqlKey.MarkFirstSynced); c.Exec(SqlKey.PauseDisabledPairs); version = 4; }
         // The definition columns stay as they are, as the source the settings file is made from; the sync state moves to its own column.
         if (version == 4) { c.Exec(SqlKey.AddStateColumn); version = 5; }
-        if (version == 5) c.Exec(SqlKey.AddDriveTypeColumn);
+        if (version == 5) { c.Exec(SqlKey.AddDriveTypeColumn); version = 6; }
+        if (version == 6) c.Exec(SqlKey.AddNoticeMute);
         tx.Commit();
         c.Transaction = null;
     }

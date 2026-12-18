@@ -5,6 +5,8 @@
 | `files move` | `files move --account <id> --path <source> --id <item-id> --parent <folder> --parent-id <id> --name <leaf> [--copy]` | Move or copy without overwriting. |
 | `files delete` | `files delete --account <id> --path <path> --id <item-id> [--version <rev>] --confirm` | Recoverably delete the selected Dropbox item. |
 | `files link` | `files link --account <id> --path <path>` | Get or create the default shared link for the path. |
+| `dropbox routes` | `dropbox routes [--search <text>]` | List available Dropbox routes from the running host without signing in or contacting Dropbox. |
+| `dropbox api` | `dropbox api --account <id> --route <name> [--body <json\|@absolute-file>] [--in <absolute-file>] [--out <absolute-file>] [--confirm]` | Call Dropbox at the account root (ns:<id>/path where supported). Writes require --confirm, including deletion or replacement. Use --in for uploads, --out for downloads or large JSON replies. Local files are never replaced. |
 | `files download` | `files download --account <id> --path <path> --local <directory> [--version <rev>]` | Download a verified file, revision or folder ZIP without overwriting. |
 | `files upload` | `files upload --account <id> --local <source> --path <destination> [--version <rev>]` | Upload a file or folder; replacing a file requires its captured revision. |
 | `files restore` | `files restore --account <id> --path <path> [--version <rev>] --confirm` | Restore the newest retained deleted file or the selected revision. |
@@ -40,6 +42,7 @@
 | `notices` | `notices --pair <id>` | List current notices for a pair. |
 | `notices ignored` | `notices ignored --pair <id>` | List hidden item notices for a pair. |
 | `notices exclude` | `notices exclude --pair <id> --rel <path> [--keep both\|dropbox]` | Stop syncing the item of this notice, while it still holds the notice; with dropbox, recoverably remove the PC copy. |
+| `notices mute` | `notices mute --pair <id> --rel <path>` | Hide all notices for this item until restored, without stopping sync. |
 | `notices restore` | `notices restore --pair <id> --rel <path>` | Show a hidden notice again. |
 | `notices delete` | `notices delete --pair <id> --rel <path> --version <version>` | Permanently delete only the PC file named by this recycle refusal. |
 | `notices rename` | `notices rename --pair <id> --rel <path> [--name <new name>] [--character <character>] [--swap <replacement>]` | Rename the item in Dropbox so Windows can use its name, with the suggested name unless --name gives one; --swap replaces the refused characters, or only --character, with your own text. Says why when it cannot. |
@@ -71,6 +74,8 @@ First send `{"version":1,"method":"host.get","params":{}}`. An `ok` result's `va
 `activity.page` returns `rows`, `next` and `olderAvailable` in one read. Only an improving previous local day is sent as progress. For the CLI, supply just the JSON `next` object on standard input to `activity` without arguments while `olderAvailable` is true. It returns the next disjoint block, keeping the original period. `next` remains a bookmark even at the end. A partial read prints its page and exits unsuccessfully. Unlike `logs`, this command needs a running host and never starts it.
 
 Every host method that changes state has a CLI command; no action is client-only. Client display preferences (start at sign-in, theme, activity mark style) are per-device looks, not app actions, and stay in each client. Desktop-only interactive browsing: Files streams account folder rows, searches, thumbnails and live folder changes for its visible workspace. `item.stat` reads a specific account item by path or ID and returns the ID, version, size and Dropbox content hash from the same metadata response. These read-only host methods have no CLI aliases.
+
+For a single item, `item.setIgnored` with `mute: true` and `ignored: false` hides current and future notices for that pair and item without changing sync. Restore the `MutedItem` entry with `ignored: false` and its listed `notice` code. Ordinary Ignore continues to hide just the current issue. The optional `detail` on a download notice is for the opened notice, not its list text.
 
 `item.retry` and `item.setIgnored` also accept an `ItemList` directly as `params` for one batch. Supply `pair`, `view`, `groupBy` (`reason` or `character`) and one nonempty `group`, with optional `search` and `after`. Leave `path` null or absent. With `view` set to `notices`, the methods queue retries and hide notices respectively. Set `view` to `ignored` to show notices again; only `item.setIgnored` accepts that value. An `ok` result carries `NoticeActionResult` counts (`done` and `changed`); pass `next` as `after` with the same filter and host instance until `next` is absent or null. `item.list` remains read-only.
 

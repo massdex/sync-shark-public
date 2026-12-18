@@ -1,5 +1,5 @@
 <resources>
-  <!-- gui-0125 inline row fin. -->
+  <!-- Inline row fin size. -->
   <dimen name="inline_fin">16dp</dimen>
   <string name="editor_parent">Up one folder</string>
   <string name="editor_empty">No folders found.</string>

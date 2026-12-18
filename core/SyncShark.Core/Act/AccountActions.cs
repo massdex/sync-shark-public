@@ -1,8 +1,11 @@
+using System.Text.Json;
+
 namespace SyncShark.Core.Act;
 
 /// <summary>Account operations use the existing provider without creating any pair or changing its local state.</summary>
 public sealed class AccountActions(IRemoteReader reader,IRemoteWriter writer,IAccountFiles? files)
 {
+    private const long EmptyInputLength = 0;
     private const string FolderArchiveExtension=".zip"; // Dropbox files/download_zip returns a ZIP archive.
     /// <summary>Exposes file operations for this account without enrolling a pair.</summary>
     public IAccountFiles Files=>files ?? throw new InvalidCastException();
@@ -24,6 +27,42 @@ public sealed class AccountActions(IRemoteReader reader,IRemoteWriter writer,IAc
         return seen.Facts;
     }
 #if WINDOWS
+    /// <summary>Pin selected inputs and publish an output only after the requested operation succeeds.</summary>
+    public static async Task<(Outcome Outcome, object? Value)> RouteFiles(string body, string? input, string? output,
+        bool download, Func<string,Stream?,long,Stream?,Task<(Outcome Outcome,object? Value)>> call, CancellationToken ct)
+    {
+        var options = new JsonDocumentOptions { AllowDuplicateProperties = false };
+        if (body.StartsWith('@')) {
+            var path = PathNames.NormalizeLocalPath(body[1..]);
+            using var directory = new SelectedFiles.DirectoryChain(Path.GetDirectoryName(path)!,SelectedFiles.CheckPickerDirectory);
+            await using var file = SelectedFiles.Source(path,out _);
+            using var document = await JsonDocument.ParseAsync(file,options,ct);
+            body = document.RootElement.GetRawText();
+        } else {
+            using var document = JsonDocument.Parse(body,options);
+            body = document.RootElement.GetRawText();
+        }
+        if (input != null) input = PathNames.NormalizeLocalPath(input);
+        if (output != null) output = PathNames.NormalizeLocalPath(output);
+        using var parent = input == null ? null : new SelectedFiles.DirectoryChain(Path.GetDirectoryName(input)!,SelectedFiles.CheckPickerDirectory);
+        long size = EmptyInputLength;
+        await using var source = input == null ? null : SelectedFiles.Source(input,out size);
+        if (output == null) return await call(body,source,size,null);
+        (Outcome Outcome, object? Value)? result = null;
+        try {
+            var path = await SelectedFiles.Export(Path.GetDirectoryName(output)!,Path.GetFileName(output),async stage => {
+                result = await call(body,source,size,download ? stage : null);
+                if (result.Value.Outcome != Outcome.Done) throw new InvalidDataException();
+                if (!download) await JsonSerializer.SerializeAsync(stage,result.Value.Value,cancellationToken:ct);
+                stage.Flush(true);
+            },ct);
+            return (Outcome.Done, download ? new { path, result = result!.Value.Value } : new { path });
+        } catch (Exception ex) when (result.HasValue && ex is not OutOfMemoryException) {
+            if (result.Value.Outcome != Outcome.Done) return result.Value;
+            throw new ItemFailedException(output,TextKey.DropboxExportFailed,null);
+        }
+    }
+
     /// <summary>Uploads a local selection and reports the outcome of each write.</summary>
     public Task Upload(string source,string to,string? rev,Func<string,string,WriteResult,Task> outcome,CancellationToken ct)=>SelectedFiles.Upload(source,to,rev,writer,outcome,ct);
     /// <summary>Exports a file revision or folder archive and returns its local path.</summary>

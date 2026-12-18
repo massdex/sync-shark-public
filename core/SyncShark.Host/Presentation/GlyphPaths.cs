@@ -22,6 +22,11 @@ public static class GlyphPaths
     /// <summary>The height of the Dropbox logo's original brand canvas.</summary>
     public static double DropboxCanvasHeight => Catalog.Canvas.Height;
 
+    /// <summary>Stop showing notices for one item.</summary>
+    public static string Stop => Named["stop"];
+    /// <summary>Hide the current issue.</summary>
+    public static string Pause => For(TrayState.Paused);
+
     /// <summary>The editor save command.</summary>
     public static string Save => Named["save"];
 

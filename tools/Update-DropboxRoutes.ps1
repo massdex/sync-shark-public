@@ -16,8 +16,10 @@ if (-not $OutputPath) { $OutputPath = $catalogPath }
 $current = Get-Content -LiteralPath $catalogPath -Raw | ConvertFrom-Json
 # Add newly used routes to the catalog first; regeneration verifies only that set against the pinned spec.
 $used = @($current.routes.name)
+$checksByRoute = @{}
 $limitsByRoute = @{}
 foreach ($route in $current.routes) {
+    if ($null -ne $route.check) { $checksByRoute[$route.name] = $route.check }
     if ($null -ne $route.maxEntries) { $limitsByRoute[$route.name] = $route.maxEntries }
 }
 if ($used.Count -eq 0) { throw 'The engine route catalog is empty.' }
@@ -87,6 +89,7 @@ try {
                   elseif ($r.scope -match '\.read$' -or $special -eq 'async-check') { 'read' }
                   else { 'write' }
         $o = [ordered]@{ name = $r.route; host = $r.host; style = $r.style; auth = $r.auth; scope = $r.scope; policy = $policy }
+        if ($checksByRoute.ContainsKey($r.route)) { $o.check = $checksByRoute[$r.route] }
         if ($limitsByRoute.ContainsKey($r.route)) { $o.maxEntries = $limitsByRoute[$r.route] }
         if ($special) { $o.special = $special }
         if ($r.argVoid -eq 'True') { $o.voidArg = $true }

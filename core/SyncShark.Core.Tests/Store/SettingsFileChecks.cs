@@ -13,7 +13,7 @@ internal static class SettingsFileChecks
 
     public static async Task Run()
     {
-        foreach (var check in new Func<string, Task>[] { SurvivesRestart, RepairState, Migration, DriveTypeMigration, Refusals, EngineMove, Remove, FailedSave })
+        foreach (var check in new Func<string, Task>[] { SurvivesRestart, RepairState, Migration, DriveTypeMigration, NoticeMigration, Refusals, EngineMove, Remove, FailedSave })
         {
             var temp = Directory.CreateTempSubdirectory();
             try { await check(temp.FullName); }
@@ -21,9 +21,30 @@ internal static class SettingsFileChecks
         }
     }
 
+    private const string Version6 = "DROP INDEX item_notices_muted; DROP VIEW notice; ALTER TABLE item DROP COLUMN notices_muted; " +
+        "CREATE VIEW notice AS SELECT pair_id,key,path,last_error,tries,next_try FROM item WHERE last_error IS NOT NULL AND ignored=0 " +
+        "UNION ALL SELECT id,NULL,NULL,last_error,0,0 FROM pair WHERE last_error IS NOT NULL; PRAGMA user_version=6;";
+
+    private static async Task NoticeMigration(string root)
+    {
+        var path = Path.Combine(root, "store.db");
+        await using (var old = await Db.OpenAsync(path, default)) {
+            await old.Pairs.AddAsync(Defined("a", root), default);
+            Raw(old, Version6 + "INSERT INTO item(pair_id,key,path,last_error,ignored) VALUES('a','A','a','FailLocalInUse',1),('a','B','b','FailSkipped',0)");
+        }
+        await using (var db = await Db.OpenAsync(path, default)) {
+            Check.Require((await db.Pairs.NoticeCountsAsync("a", true, default))![nameof(TextKey.FailLocalInUse)] == 1 &&
+                await db.Pairs.IgnoreAsync("a", "b", default, mute:true), "Upgrade lost an ignore or failed to add mute");
+        }
+        await using var reopened = await Db.OpenAsync(path, default);
+        var hidden = await reopened.Pairs.NoticeCountsAsync("a", true, default);
+        Check.Require(hidden!.Count == 2 && hidden[nameof(TextKey.MutedItem)] == 1 &&
+            !await reopened.Pairs.NoticesAsync("a",default).AnyAsync(), "Reopening lost the mute or the upgraded view showed it");
+    }
+
     /// <summary>Turns a store made by this version into a version 4 one, whose pair rows hold the given definition and their rules, for
     /// checks that build an older store; the caller sets the older version.</summary>
-    internal static string Version4(string name, string root, string remote) =>
+    internal static string Version4(string name, string root, string remote) => Version6 +
         $"UPDATE pair SET name='{name}', local_root='{root.Replace("'", "''")}', remote_root='{remote}', provider='dropbox', connection_id='account', rules_json=state_json; " +
         "ALTER TABLE pair DROP COLUMN local_drive_type; ALTER TABLE pair DROP COLUMN state_json;";
 
@@ -118,7 +139,7 @@ internal static class SettingsFileChecks
         blocked.Delete();
         await using (var db = await Db.OpenAsync(path, default))
         {
-            using (var c = db.Connect()) Check.Require((long)c.Scalar(SqlKey.Version)! == 6, "The upgrade did not reach version 6");
+            using (var c = db.Connect()) Check.Require((long)c.Scalar(SqlKey.Version)! == 7, "The upgrade did not reach version 7");
             Check.Require(Column(db, "name", "a") == "Pair A" && Column(db, "rules_json", "a").Contains(".tmp"), "The upgrade did not keep the definition columns");
             Check.Require(db.Pairs.Find("a") is {} back && Json(back) == Json(pair), "The upgrade changed the pair");
             Check.Require(!db.FixWindowsNames && Pairs(root).GetProperty("a").GetProperty("name").GetString() == "Pair A", "The upgrade changed the default app setting or did not write the definition");
@@ -137,7 +158,7 @@ internal static class SettingsFileChecks
         var pair = Defined("a", root) with { Roots = roots };
         await using (var old = await Db.OpenAsync(path, default)) {
             await old.Pairs.AddAsync(pair, default);
-            Raw(old, "ALTER TABLE pair DROP COLUMN local_drive_type; PRAGMA user_version=5;");
+            Raw(old, Version6 + "ALTER TABLE pair DROP COLUMN local_drive_type; PRAGMA user_version=5;");
         }
         var settings = System.IO.File.ReadAllText(SettingsPath(root));
         await using var db = await Db.OpenAsync(path, default);

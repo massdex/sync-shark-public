@@ -130,6 +130,24 @@ internal static class NoticeActionsChecks
             (await f.Call(0, "notices", "ignored", "--pair", id)).Contains("notices restore"), "Hide stopped retry or lost the restorable notice");
         await Act(0, "restore");
         Check.Require((await f.Call(0, "notices", "--pair", id)).Contains("notices exclude"), "Restore did not show the notice");
+        const string message = "interrupted τ\tpart\nnext";
+        await Fail(item, nameof(TextKey.DownloadIncomplete) + "\t" + message);
+        var download = ApiExchange.Required<Page<ItemInfo>>(await api.Call("item.list",new ItemList(id,ItemList.Notices))).Items.Single();
+        Check.Require(download.Detail==message && download.Text==Render.Reason(pair,nameof(TextKey.DownloadIncomplete),leaf) &&
+            !(await f.Call(0,"notices","--pair",id)).Contains(message), "Download detail escaped into the list or CLI");
+        var owed = db.Pairs.RepairOwed(id);
+        await Act(0,"mute");
+        await Fail(item, nameof(TextKey.FailLocalInUse));
+        Check.Require(await NoticeCount()==0 && Due() && db.Pairs.RepairOwed(id)==owed && db.Pairs.Find(id)!.Rules.Exclusions.Count==0 &&
+            db.Pairs.VisibleNotice(id,leaf)?.LastError==nameof(TextKey.FailLocalInUse),"Mute affected sync or a new issue escaped it");
+        await Act(0,"restore");
+        Check.Require(await NoticeCount()==1,"Restore did not reveal the current issue");
+        await Act(0,"mute");
+        await db.Base.RecordAsync(id,[new(item,RecordKind.Synced,item.Local,null,null,null,0)],default);
+        Check.Require(await NoticeCount()==0 && (await f.Call(0,"notices","ignored","--pair",id)).Contains("Always ignored"),"Success removed the preference");
+        await Fail(item,nameof(TextKey.FailLocalInUse));
+        Check.Require(await NoticeCount()==0,"New issue after recovery escaped mute");
+        await Act(0,"restore");
         await Act(0, "exclude");
         // Exclude clears the rule root's old notice; the row is never eligible.
         Check.Require(!Due() && !(await f.Call(0, "notices", "--pair", id)).Contains(leaf), "Excluded root kept its old notice or stayed eligible");

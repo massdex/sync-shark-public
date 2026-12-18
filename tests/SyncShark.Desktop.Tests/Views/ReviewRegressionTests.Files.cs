@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -86,12 +87,16 @@ public sealed partial class ReviewRegressionTests
         try{resources[0]=new ResourceDictionary{Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
             vm.Scope("account");vm.SetVisible(true);WithView(new FilesView{DataContext=vm,Background=(System.Windows.Media.Brush)app.FindResource("Canvas"),Foreground=(System.Windows.Media.Brush)app.FindResource("Ink")},view=>{
                 ((ListBox)view.FindName("List")).SelectedIndex=0;
-                var player=(MediaElement)view.FindName("Player");var failed=new TaskCompletionSource<string>();
-                player.MediaFailed+=(_,e)=>failed.TrySetResult(e.ErrorException.Message);
+                var player=(MediaElement)view.FindName("Player");
                 vm.RowActions.Single(a=>a.Label==Massdex.SyncShark.Desktop.Text.DesktopText.Get("FilesPreview")).Command.Execute(null);
-                var frame=new DispatcherFrame();var deadline=failed.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                deadline.GetAwaiter().OnCompleted(()=>frame.Continue=false);Dispatcher.PushFrame(frame);view.UpdateLayout();
-                Assert.Contains(XamlSmokeTests.FindVisualChildren<TextBlock>(view),t=>t.IsVisible && t.Text.Contains(deadline.GetAwaiter().GetResult()));
+                Assert.Equal(url,player.Source?.AbsoluteUri);
+                // WPF constructs these args internally; native decoder failure has no guaranteed delivery time.
+                var error=new InvalidOperationException("Cannot decode clip");
+                player.RaiseEvent((ExceptionRoutedEventArgs)Activator.CreateInstance(typeof(ExceptionRoutedEventArgs),
+                    BindingFlags.Instance | BindingFlags.NonPublic,null,[MediaElement.MediaFailedEvent,player,error],null)!);
+                view.UpdateLayout();
+                Assert.Null(player.Source);
+                Assert.Contains(XamlSmokeTests.FindVisualChildren<TextBlock>(view),t=>t.IsVisible && t.Text==error.Message);
                 FolderChangesRenderTests.PictureFile(view,"FilesVideoFailure",theme);
                 var retry=Assert.Single(Buttons(view),b=>b.IsVisible && Equals(b.Content,Massdex.SyncShark.Desktop.Text.DesktopText.Get("Retry")));
                 retry.Command.Execute(null);

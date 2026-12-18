@@ -202,7 +202,7 @@ internal static partial class CoreLayoutChecks
     {
         if (to == "Contracts" || DriveEdge(from,to,type,name,member,file)) return true;
         if(to=="LocalFeed" && type=="LocalChildren")return (!member || name=="In") && (from=="Act" && file=="SelectedFiles.cs" || from=="Host" && file=="PairChildren.cs");
-        if(to=="Act" && type=="AccountActions")return (from=="Loop" && file=="PairLoop.cs" && (!member || name==".ctor")) || (from=="Host" && file.StartsWith("HostApi.Files",StringComparison.Ordinal) && (!member || name is "Files" or "Stat" or "Root" or "Delete" or "Preview" or "Download" or "Upload"));
+        if(to=="Act" && type=="AccountActions")return (from=="Loop" && file=="PairLoop.cs" && (!member || name==".ctor")) || (from=="Host" && file.StartsWith("HostApi.Files",StringComparison.Ordinal) && (!member || file=="HostApi.Files.Dropbox.cs" && name=="RouteFiles" || name is "Files" or "Stat" or "Root" or "Delete" or "Preview" or "Download" or "Upload"));
         if (to == "LocalFeed" && type == "ReadOplock")
         {
             // Act receives the native proof; only the source factory may hand it to the read stream.
@@ -399,6 +399,8 @@ internal static partial class CoreLayoutChecks
             Allowed("Host", "LocalFeed", "LocalWalk", "WalkAsync", true, "Render.cs") || !Allowed("Host", "LocalFeed", "LocalStat", "Read", true, "Render.cs") ||
             Allowed("Host", "LocalFeed", "LocalStat", "Write", true, "Render.cs")) faults.Add("Online-only module boundaries");
         if (Allowed("Host", "LocalFeed", "LocalChildren", "In", true, "Host.Children.cs")) faults.Add("Pair children ownership");
+        if (Allowed("Host","Act","AccountActions","RouteFiles",true,"HostApi.Files.cs") ||
+            !Allowed("Host","Act","AccountActions","RouteFiles",true,"HostApi.Files.Dropbox.cs")) faults.Add("Dropbox route file ownership");
         if (DriveEdge("DriveMount","Store","Db","OpenAsync",true,"DriveClient.cs") ||
             DriveEdge("Shared","Act","SelectedFiles","Export",true,"DriveProgram.cs") ||
             DriveEdge("Host","Act","DriveImages","KeepFailedSave",true,"HostDrives.Notices.cs")) faults.Add("Drive ownership boundaries");

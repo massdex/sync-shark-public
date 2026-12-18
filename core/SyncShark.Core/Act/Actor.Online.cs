@@ -45,7 +45,7 @@ public sealed partial class Actor
             if(!synced) CloudFiles.CfSetInSyncState(h,true);
         }
         catch(Exception e) when(e is not OutOfMemoryException)
-        { log.Line(LogLine.Of("Effect",nameof(MarkAgreedRoot),pair.LocalRoot,e.Message,"Failed")); }
+        { log.Line(LogLine.Of("Effect",nameof(MarkAgreedRoot),pair.LocalRoot,"","Failed",e)); }
     }
     /// <summary>Restore missing managed names from the last completed local observation before Repair.</summary>
     public async Task RestoreAsync(CancellationToken ct)
@@ -153,7 +153,7 @@ public sealed partial class Actor
         catch(Exception e)
         {
             try { transfer(offset+sent,length-sent,null,e); }
-            finally { log.Line(LogLine.Effect("Fetch",path,e.Message,"Failed",version?.Size)); }
+            finally { log.Line(LogLine.Effect("Fetch",path,"","Failed",version?.Size,error:e)); }
             return false;
         }
     }
@@ -163,7 +163,7 @@ public sealed partial class Actor
     {
         try { SetPin(pair,path,id,excluded ? PinState.Excluded : PinState.Unspecified); }
         catch(Exception e) when(e is not (OutOfMemoryException or OperationCanceledException))
-        { log.Line(LogLine.Of("Effect",nameof(ReconcilePin),path,e.Message,"Failed")); }
+        { log.Line(LogLine.Of("Effect",nameof(ReconcilePin),path,"","Failed",e)); }
     }
 
     /// <summary>Mark the relative file or folder with the requested pin intent.</summary>

@@ -8,7 +8,7 @@ namespace SyncShark.Core.Tests.Act;
 internal static partial class ActorChecks
 {
     // One temporary pair with an open store and a one-byte content digest, shared by the actor timing checks.
-    private static async Task WithPair(Func<PairDef,PathScope,Db,Provider,byte[],string,Task> body)
+    internal static async Task WithPair(Func<PairDef,PathScope,Db,Provider,byte[],string,Task> body)
     {
         var root=Directory.CreateTempSubdirectory();
         try
@@ -57,13 +57,13 @@ internal static partial class ActorChecks
             async Task DownloadEffects()
             {
                 Reset(2);
-                provider.Open=(_,_)=>throw new HttpRequestException();
+                provider.Open=(_,_)=>throw new HttpRequestException("open failed");
                 await actor.RunAsync([new(Op.Download,Row("first"))],true,watch);
                 provider.Open=(_,_)=>throw new HttpRequestException(null,null,System.Net.HttpStatusCode.TooManyRequests);
                 await actor.RunAsync([new(Op.Download,Row("first"))],true,watch);
-                Check.Require(attempts.SequenceEqual([LogLine.Of("Issue","Download","first","","Waiting")]),"Transient lost or shared pause echoed");
+                Check.Require(attempts.SequenceEqual([LogLine.Of("Issue","Download","first","HttpRequestException: open failed","Waiting")]),"Transient lost or shared pause echoed");
                 attempts.Clear();
-                Check.Require(slot.Phase?.ProcessedChanges==2,"Failed downloads did not count once each");
+                Check.Require(slot.Phase?.ProcessedChanges==2 && Row("first") is {Tries:0,LastError:null},"Waiting downloads changed tries, notices or progress");
                 Reset(paths.Length);
                 counted=Signal();
                 var held=Signal();

@@ -95,7 +95,7 @@ public sealed partial class Actor
         catch (Exception e) when (side == Side.Local && (e is DirectoryNotFoundException or FileNotFoundException || e is IOException io && LocalErrors.Missing(io.HResult))) { return Removal(row.Path,Absent,true); }
         catch (Exception e) when (!ct.IsCancellationRequested && side == Side.Local && e is ChangedUnderneathException or ItemFailedException or IOException or UnauthorizedAccessException)
         {
-            log.Line(LogLine.Of(nameof(RecordKind.Failed), nameof(RemoveAsync), row.Path, e.Message, nameof(Outcome.Transient)));
+            log.Line(LogLine.Of(nameof(RecordKind.Failed), nameof(RemoveAsync), row.Path, "", nameof(Outcome.Transient), e));
             return false;
         }
     }

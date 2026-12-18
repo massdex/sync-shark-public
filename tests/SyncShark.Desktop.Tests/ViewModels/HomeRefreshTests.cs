@@ -12,12 +12,13 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 /// <summary>A Home refresh keeps shown values until a complete read replaces them, keeps following live lines, and recovers on the status listener.</summary>
 public sealed class HomeRefreshTests
 {
-    private static readonly DateTimeOffset Start = DateTime.Today.AddHours(1);
     internal static readonly HostInfo Peer = new("peer",ApiWire.Version,[HostMethods.HostWatch],HostInfo.Ready,null,1);
 
     /// <summary>One pair (or two) whose logs, pages and watches each test scripts.</summary>
     internal sealed class Rig
     {
+        // shortcut: only a test spanning local midnight can outlive this day; use a shared clock if Home exposes one.
+        internal readonly DateTimeOffset Start = DateTime.Today.AddHours(1);
         internal PairInfo A = TestHost.Pair("a","Pair A",@"C:\A","/A","account") with {CurrentLog="cur"};
         internal PairInfo B;
         internal readonly ReleasedCommandHost Commands;
@@ -49,14 +50,14 @@ public sealed class HomeRefreshTests
             Pages[log] = q => Task.FromResult(q.After==0 ? Lines(q,0) : Transported(q,Uploads(count,second),from+count).GetAwaiter().GetResult());
             Tails[log].SetResult(new(ApiResult.Ok,new Wake(1,from+count,true)));
         }
+        internal ApiResult Listed(IEnumerable<string> logs) => new(ApiResult.Ok,new Page<RunInfo>([..logs.Select(l=>new RunInfo(l,Start.UtcDateTime,true))],null));
+        internal LogLineInfo[] Uploads(int count,int second) =>
+            [..Enumerable.Range(0,count).Select(n=>new LogLineInfo(Start.AddSeconds(second+n),new(RunEventKind.Effect,"Upload",$"file{second+n}.txt","","ok")))];
+        internal ApiResult Lines(RunLines q,int count,int second=0) => new(ApiResult.Ok,new LinePage(Uploads(count,second),count,null));
+        internal Func<RunLines,Task<ApiResult>> Log(int count,int second) => q => Task.FromResult(Lines(q,count,second));
         internal int WatchesOf(string log) => Watches.Count(w=>w.Log==log);
     }
 
-    internal static ApiResult Listed(IEnumerable<string> logs) => new(ApiResult.Ok,new Page<RunInfo>([..logs.Select(l=>new RunInfo(l,Start.UtcDateTime,true))],null));
-    internal static LogLineInfo[] Uploads(int count,int second) =>
-        [..Enumerable.Range(0,count).Select(n=>new LogLineInfo(Start.AddSeconds(second+n),new(RunEventKind.Effect,"Upload",$"file{second+n}.txt","","ok")))];
-    internal static ApiResult Lines(RunLines q,int count,int second=0) => new(ApiResult.Ok,new LinePage(Uploads(count,second),count,null));
-    internal static Func<RunLines,Task<ApiResult>> Log(int count,int second) => q => Task.FromResult(Lines(q,count,second));
     /// <summary>Serves one page over a real pipe to LiveHost's line reader; like the host, it drops file effects unless the request asks for them.</summary>
     internal static async Task<ApiResult> Transported(RunLines q,LogLineInfo[] lines,long position) {
         var name = Guid.NewGuid().ToString("N"); using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -76,21 +77,21 @@ public sealed class HomeRefreshTests
     /// <summary>Builds the shell and status-listener wiring the live follow tests share, with the two Logs' pages scripted.</summary>
     internal static ShellViewModel Follow(Rig rig, LiveHost live) {
         rig.Reader.StatusHook = _ => Task.FromResult(new StatusRead(new(ApiResult.Ok),Peer,live.ReadPairs(rig.Host.Pairs.ToArray())));
-        rig.Pages["cur"]=Log(2,100); rig.Pages["old"]=Log(8,0);
+        rig.Pages["cur"]=rig.Log(2,100); rig.Pages["old"]=rig.Log(8,0);
         return new ShellViewModel(rig.Reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),live);
     }
 
     /// <summary>T1: a same-scope catch-up (capacity grown past a full list) holds counts and rows until it completes, then swaps once and follows.</summary>
     [Fact]
     public void T1_Same_scope_catch_up_holds_counts_and_rows_until_complete() {
-        var rig = new Rig(); rig.Pages["cur"]=Log(2,100); rig.Pages["old"]=Log(8,0);
+        var rig = new Rig(); rig.Pages["cur"]=rig.Log(2,100); rig.Pages["old"]=rig.Log(8,0);
         rig.Show();
         Assert.Equal(10,rig.Home.Counts[0].Count); Assert.Equal(8,rig.Home.Recent.Count); Assert.Equal(1,rig.WatchesOf("cur"));
         var held=rig.Home.Recent; var gate=new TaskCompletionSource<ApiResult>(); rig.Pages["old"]=_=>gate.Task;
         rig.Home.PreviewCapacity=12;
         Assert.Equal(10,rig.Home.Counts[0].Count); Assert.Same(held,rig.Home.Recent); Assert.False(rig.Home.LoadingCounts); Assert.Equal(1,rig.WatchesOf("cur"));
         Assert.True(rig.Home.RefreshingCounts); Assert.Null(rig.Home.PartialStatus); // G4: the header fin loader, not a note, marks held counts being read again.
-        gate.SetResult(Lines(new("a","old"),8,0));
+        gate.SetResult(rig.Lines(new("a","old"),8,0));
         Assert.Equal(10,rig.Home.Counts[0].Count); Assert.Equal(10,rig.Home.Recent.Count); Assert.Equal(2,rig.WatchesOf("cur"));
         rig.Home.StopHistory();
     }
@@ -116,14 +117,14 @@ public sealed class HomeRefreshTests
         var gate = new TaskCompletionSource<ApiResult>(); rig.ListGate = _ => gate.Task;
         await Fire(); await Fire();
         Assert.Equal(3,rig.Lists); Assert.Null(home.PartialStatus);
-        rig.ListGate = null; gate.SetResult(Listed(rig.Logs));
+        rig.ListGate = null; gate.SetResult(rig.Listed(rig.Logs));
         Assert.Equal(10,home.Counts[0].Count); Assert.Null(home.PartialStatus);
         await Fire(); Assert.Equal(1,rig.WatchesOf("cur")); Assert.Equal(3,rig.Lists);
         // Established counts hold through a new log whose retained history fails, until the listener reads it whole.
-        rig.Logs = ["cur2","cur","old"]; rig.Pages["cur2"]=Log(1,200); rig.Pages["old"]=Unreadable;
+        rig.Logs = ["cur2","cur","old"]; rig.Pages["cur2"]=rig.Log(1,200); rig.Pages["old"]=Unreadable;
         rig.A = rig.A with {CurrentLog="cur2"}; rig.Host.Set(rig.A); await shell.RefreshAsync();
         Assert.Equal(10,home.Counts[0].Count); Assert.NotNull(home.PartialStatus);
-        rig.Pages["old"]=Log(8,0); await Fire();
+        rig.Pages["old"]=rig.Log(8,0); await Fire();
         Assert.Equal(11,home.Counts[0].Count); Assert.Null(home.PartialStatus);
         home.StopHistory();
     }
@@ -148,7 +149,7 @@ public sealed class HomeRefreshTests
         // The same status read restarts the watch, which re-follows Home's display from its cursor and reads only the missing range.
         rig.Watches.Clear(); var after = new TaskCompletionSource<ApiResult>();
         wire.WatchLog = (q,_) => { rig.Watches.Add(q); return q.Log=="cur" && rig.Watches.Count(w=>w.Log=="cur")==1 ? Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(2,4,true))) : after.Task; };
-        rig.Pages["cur"] = q => Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(Uploads(2,300),4,null)));
+        rig.Pages["cur"] = q => Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(rig.Uploads(2,300),4,null)));
         _ = live.WatchDisplays(wire,rig.Reader,2,null,stop.Token);
         Assert.Equal(2,rig.Watches.First(w=>w.Log=="cur").Position);
         var range = Assert.Single(rig.Reads.Skip(reads)); Assert.Equal((2L,4L),(range.After,range.End!.Value));
@@ -159,10 +160,10 @@ public sealed class HomeRefreshTests
     /// <summary>R1: each trigger alone (a new log, a view switch) keeps following live lines into both panels while a retained log fails, without showing a lower prefix.</summary>
     [Theory, InlineData(true), InlineData(false)]
     public void R1_Each_trigger_keeps_following_while_a_retained_log_fails(bool newLog) {
-        var rig = new Rig(); rig.Pages["cur"]=Log(2,100); rig.Pages["old"]=Log(8,0);
+        var rig = new Rig(); rig.Pages["cur"]=rig.Log(2,100); rig.Pages["old"]=rig.Log(8,0);
         rig.Show(); Assert.Equal(10,rig.Home.Counts[0].Count); var held = Titles(rig.Home);
         rig.Pages["old"]=Unreadable;
-        if(newLog) { rig.Logs = ["cur2","cur","old"]; rig.Pages["cur2"]=Log(1,200); rig.A = rig.A with {CurrentLog="cur2"}; rig.Status(rig.A); }
+        if(newLog) { rig.Logs = ["cur2","cur","old"]; rig.Pages["cur2"]=rig.Log(1,200); rig.A = rig.A with {CurrentLog="cur2"}; rig.Status(rig.A); }
         else rig.Home.Show = ActivityFilter.AllActivity;
         string[] shown = newLog ? held : ["file101.txt","file100.txt"];
         Assert.Equal(10,rig.Home.Counts[0].Count); Assert.Equal(shown,Titles(rig.Home)); Assert.NotNull(rig.Home.PartialStatus);
@@ -175,14 +176,14 @@ public sealed class HomeRefreshTests
     /// <summary>T4: a Show change empties only Recent; counts hold through a partial read and swap once when the listener's read completes.</summary>
     [Fact]
     public void T4_Show_change_holds_counts_and_streams_rows() {
-        var rig = new Rig(); rig.Pages["cur"]=Log(2,100); rig.Pages["old"]=Log(8,0);
+        var rig = new Rig(); rig.Pages["cur"]=rig.Log(2,100); rig.Pages["old"]=rig.Log(8,0);
         rig.Show(); Assert.Equal(10,rig.Home.Counts[0].Count);
         var gate = new TaskCompletionSource<ApiResult>(); rig.Pages["old"]=_=>gate.Task;
         rig.Home.Show = ActivityFilter.AllActivity;
         Assert.Equal(10,rig.Home.Counts[0].Count); Assert.False(rig.Home.LoadingCounts); Assert.Equal(2,rig.Home.Recent.Count);
         gate.SetResult(new(ApiResult.Unreadable));
         Assert.Equal(10,rig.Home.Counts[0].Count); Assert.NotNull(rig.Home.PartialStatus);
-        rig.Pages["old"]=Log(8,0); rig.Status(rig.A);
+        rig.Pages["old"]=rig.Log(8,0); rig.Status(rig.A);
         Assert.Equal(10,rig.Home.Counts[0].Count); Assert.Equal(8,rig.Home.Recent.Count); Assert.Null(rig.Home.PartialStatus);
         rig.Home.StopHistory();
     }
@@ -190,13 +191,13 @@ public sealed class HomeRefreshTests
     /// <summary>T5: with an empty projection and established counts, a new log with a failed retained log holds the counts until a complete read.</summary>
     [Fact]
     public void T5_Empty_projection_holds_counts_through_a_partial_read() {
-        var rig = new Rig(); rig.Pages["cur"]=Log(2,100); rig.Pages["old"]=Log(8,0);
+        var rig = new Rig(); rig.Pages["cur"]=rig.Log(2,100); rig.Pages["old"]=rig.Log(8,0);
         rig.Home.Show = ActivityFilter.Runs; rig.Show();
         Assert.Equal(10,rig.Home.Counts[0].Count); Assert.Empty(rig.Home.Recent);
-        rig.Logs = ["cur2","cur","old"]; rig.Pages["cur2"]=Log(1,200); rig.Pages["old"]=Unreadable;
+        rig.Logs = ["cur2","cur","old"]; rig.Pages["cur2"]=rig.Log(1,200); rig.Pages["old"]=Unreadable;
         rig.A = rig.A with {CurrentLog="cur2"}; rig.Status(rig.A);
         Assert.Equal(10,rig.Home.Counts[0].Count); Assert.Empty(rig.Home.Recent); Assert.NotNull(rig.Home.PartialStatus);
-        rig.Pages["old"]=Log(8,0); rig.Status(rig.A);
+        rig.Pages["old"]=rig.Log(8,0); rig.Status(rig.A);
         Assert.Equal(11,rig.Home.Counts[0].Count); Assert.Null(rig.Home.PartialStatus);
         rig.Home.StopHistory();
     }
@@ -237,18 +238,18 @@ public sealed class HomeRefreshTests
     /// <summary>R4: a run's end on the live tail replaces its start after a partial same-scope read kept the shown rows; a later complete read agrees.</summary>
     [Fact]
     public void R4_Tail_end_replaces_the_shown_start_after_a_partial_read() {
-        var run = new RunHistory(RunHistory.Repair,global::SyncShark.Core.Contracts.LogLine.Automatic,Start.AddSeconds(100),RunHistory.Running);
-        LogLineInfo Stage(RunHistory r) => new(Start.AddSeconds(100),RunEvent.Parse(r.Line()));
         var rig = new Rig(capacity:3); rig.Home.Show = ActivityFilter.AllActivity;
+        var run = new RunHistory(RunHistory.Repair,global::SyncShark.Core.Contracts.LogLine.Automatic,rig.Start.AddSeconds(100),RunHistory.Running);
+        LogLineInfo Stage(RunHistory r) => new(rig.Start.AddSeconds(100),RunEvent.Parse(r.Line()));
         int Runs() => rig.Home.Recent.OfType<Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel>().Count(r=>r.Line.Event.Kind==RunEventKind.Stage);
-        rig.Pages["cur"]=q=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([Stage(run)],1,null))); rig.Pages["old"]=Log(2,0);
+        rig.Pages["cur"]=q=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([Stage(run)],1,null))); rig.Pages["old"]=rig.Log(2,0);
         rig.Show(); Assert.Equal(3,rig.Home.Recent.Count); Assert.Equal(1,Runs());
         rig.Pages["old"]=Unreadable; rig.Home.PreviewCapacity = 8; Assert.NotNull(rig.Home.PartialStatus);
-        var ended = Stage(run with {Outcome=RunHistory.Completed}) with {At=Start.AddSeconds(150)};
+        var ended = Stage(run with {Outcome=RunHistory.Completed}) with {At=rig.Start.AddSeconds(150)};
         rig.Pages["cur"]=q=>q.After==0 ? Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([Stage(run)],1,null))) : Task.FromResult(Transported(q,[ended],2).GetAwaiter().GetResult());
         rig.Tails["cur"].SetResult(new(ApiResult.Ok,new Wake(1,2,true)));
         Assert.Equal(1,Runs()); Assert.Equal(3,rig.Home.Recent.Count);
-        rig.Pages["cur"]=q=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([Stage(run),ended],2,null))); rig.Pages["old"]=Log(2,0); rig.Status(rig.A);
+        rig.Pages["cur"]=q=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([Stage(run),ended],2,null))); rig.Pages["old"]=rig.Log(2,0); rig.Status(rig.A);
         Assert.Equal(1,Runs()); Assert.Null(rig.Home.PartialStatus);
         Assert.Equal(RunHistory.Completed,rig.Home.Recent.OfType<Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel>().Single(r=>r.Run!=null).Run!.Outcome);
         rig.Home.StopHistory();
@@ -257,14 +258,14 @@ public sealed class HomeRefreshTests
     /// <summary>R6: a run start cropped out of the fresh partial read, but still shown, is replaced by its end on the live tail.</summary>
     [Fact]
     public void R6_Tail_end_replaces_a_shown_start_the_partial_read_cropped() {
-        var run = new RunHistory(RunHistory.Repair,global::SyncShark.Core.Contracts.LogLine.Automatic,Start.AddSeconds(100),RunHistory.Running);
-        LogLineInfo Stage(RunHistory r,int second) => new(Start.AddSeconds(second),RunEvent.Parse(r.Line()));
         var rig = new Rig(capacity:3); rig.Home.Show = ActivityFilter.AllActivity;
+        var run = new RunHistory(RunHistory.Repair,global::SyncShark.Core.Contracts.LogLine.Automatic,rig.Start.AddSeconds(100),RunHistory.Running);
+        LogLineInfo Stage(RunHistory r,int second) => new(rig.Start.AddSeconds(second),RunEvent.Parse(r.Line()));
         string[] Outcomes() => [..rig.Home.Recent.OfType<Massdex.SyncShark.Desktop.ViewModels.Runs.RunLineRowViewModel>().Where(r=>r.Run!=null).Select(r=>r.Run!.Outcome)];
-        rig.Pages["cur"]=q=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([Stage(run,100)],1,null))); rig.Pages["old"]=Log(2,0);
+        rig.Pages["cur"]=q=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage([Stage(run,100)],1,null))); rig.Pages["old"]=rig.Log(2,0);
         rig.Show(); Assert.Equal([RunHistory.Running],Outcomes());
         // The same run records eight newer effects, so the fresh read at the grown capacity crops its start; the older log fails.
-        LogLineInfo[] fresh = [Stage(run,100),..Uploads(8,110)]; var ended = Stage(run with {Outcome=RunHistory.Completed},150);
+        LogLineInfo[] fresh = [Stage(run,100),..rig.Uploads(8,110)]; var ended = Stage(run with {Outcome=RunHistory.Completed},150);
         rig.Pages["cur"]=q=>q.After==0 ? Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(fresh,9,null))) : Task.FromResult(Transported(q,[ended],10).GetAwaiter().GetResult());
         rig.Pages["old"]=Unreadable; rig.Home.PreviewCapacity = 8; Assert.NotNull(rig.Home.PartialStatus);
         Assert.Equal([RunHistory.Running],Outcomes());
@@ -293,7 +294,7 @@ public sealed class HomeRefreshTests
     /// <summary>T7: a resize reads only when the list may have been cut short; a shrink never reads and a fresh read is bounded by the current capacity.</summary>
     [Fact]
     public void T7_Capacity_reads_only_when_the_list_may_have_been_cut_short() {
-        var rig = new Rig(twoPairs:true); rig.Pages["cur"]=Log(2,100); rig.Pages["old"]=Log(8,0); rig.Pages["bcur"]=Log(6,500);
+        var rig = new Rig(twoPairs:true); rig.Pages["cur"]=rig.Log(2,100); rig.Pages["old"]=rig.Log(8,0); rig.Pages["bcur"]=rig.Log(6,500);
         rig.Show(); var lists = rig.Lists; var held = rig.Home.Recent; Assert.Equal(8,held.Count);
         rig.Home.PreviewCapacity = 4; Assert.Equal(lists,rig.Lists); Assert.Same(held,rig.Home.Recent);
         rig.Home.PreviewCapacity = 8; Assert.Equal(lists,rig.Lists); Assert.Same(held,rig.Home.Recent);
@@ -301,14 +302,14 @@ public sealed class HomeRefreshTests
         rig.Home.SelectedPairId = "a"; held = rig.Home.Recent; Assert.Equal(4,held.Count);
         var gate = new TaskCompletionSource<ApiResult>(); rig.Pages["old"]=_=>gate.Task;
         rig.Home.PreviewCapacity = 10; Assert.Same(held,rig.Home.Recent);
-        gate.SetResult(Lines(new("a","old"),8,0)); Assert.Equal(10,rig.Home.Recent.Count);
+        gate.SetResult(rig.Lines(new("a","old"),8,0)); Assert.Equal(10,rig.Home.Recent.Count);
         rig.Home.StopHistory();
     }
 
     /// <summary>R7: a live page during a shrink keeps enough rows to grow back without restarting history.</summary>
     [Fact]
     public void R7_Tail_during_a_shrink_keeps_following_on_regrowth() {
-        var rig = new Rig(capacity:8); rig.Pages["cur"]=Log(2,100); rig.Pages["old"]=Log(8,0);
+        var rig = new Rig(capacity:8); rig.Pages["cur"]=rig.Log(2,100); rig.Pages["old"]=rig.Log(8,0);
         rig.Show(); Assert.Equal(8,rig.Home.Recent.Count); Assert.Equal(10,rig.Home.Counts[0].Count);
         var lists = rig.Lists;
         rig.Home.PreviewCapacity = 4;
@@ -324,11 +325,11 @@ public sealed class HomeRefreshTests
     /// <summary>R3: a shrink while a fresh read is pending does not read again, and the completed list fits the current capacity.</summary>
     [Fact]
     public void R3_Resize_during_a_pending_read_publishes_the_current_bound() {
-        var rig = new Rig(); rig.Pages["cur"]=Log(6,100); var gate = new TaskCompletionSource<ApiResult>(); rig.Pages["old"]=_=>gate.Task;
+        var rig = new Rig(); rig.Pages["cur"]=rig.Log(6,100); var gate = new TaskCompletionSource<ApiResult>(); rig.Pages["old"]=_=>gate.Task;
         rig.Show(); Assert.Equal(6,rig.Home.Recent.Count); var lists = rig.Lists;
         Assert.True(rig.Home.Reading); Assert.False(rig.Home.RefreshingCounts); // A first read's streamed prefix holds nothing earlier.
         rig.Home.PreviewCapacity = 4; Assert.Equal(lists,rig.Lists);
-        gate.SetResult(Lines(new("a","old"),0));
+        gate.SetResult(rig.Lines(new("a","old"),0));
         Assert.Equal(lists,rig.Lists); Assert.Equal(4,rig.Home.Recent.Count); Assert.Equal(6,rig.Home.Counts[0].Count);
         Assert.Equal(["file105.txt","file104.txt","file103.txt","file102.txt"],Titles(rig.Home));
         rig.Home.StopHistory();
@@ -337,17 +338,17 @@ public sealed class HomeRefreshTests
     /// <summary>H1: a grow while a same-scope read runs reads again, because that read kept only the smaller capacity even though more rows are still shown.</summary>
     [Fact]
     public void H1_Grow_during_a_running_read_reads_again() {
-        var rig = new Rig(); rig.Pages["cur"]=Log(2,100); rig.Pages["old"]=Log(8,0);
+        var rig = new Rig(); rig.Pages["cur"]=rig.Log(2,100); rig.Pages["old"]=rig.Log(8,0);
         rig.Show(); Assert.Equal(8,rig.Home.Recent.Count);
         rig.Home.PreviewCapacity = 4; Assert.Equal(8,rig.Home.Recent.Count);
         var gate = new TaskCompletionSource<ApiResult>(); rig.Pages["old"]=_=>gate.Task;
-        rig.Logs = ["cur2","cur","old"]; rig.Pages["cur2"]=Log(8,200); rig.A = rig.A with {CurrentLog="cur2"}; rig.Status(rig.A);
+        rig.Logs = ["cur2","cur","old"]; rig.Pages["cur2"]=rig.Log(8,200); rig.A = rig.A with {CurrentLog="cur2"}; rig.Status(rig.A);
         // The new read gets its own reply: two awaits on one pending page may resume on another thread, after the assertion.
-        var lists = rig.Lists; rig.Pages["old"]=Log(0,0); rig.Home.PreviewCapacity = 8;
+        var lists = rig.Lists; rig.Pages["old"]=rig.Log(0,0); rig.Home.PreviewCapacity = 8;
         Assert.Equal(lists+1,rig.Lists);
         string[] full = ["file207.txt","file206.txt","file205.txt","file204.txt","file203.txt","file202.txt","file201.txt","file200.txt"];
         Assert.Equal(full,Titles(rig.Home));
-        gate.SetResult(Lines(new("a","old"),0)); Assert.Equal(full,Titles(rig.Home));
+        gate.SetResult(rig.Lines(new("a","old"),0)); Assert.Equal(full,Titles(rig.Home));
         rig.Home.StopHistory();
     }
 }

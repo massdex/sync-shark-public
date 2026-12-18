@@ -83,6 +83,7 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
             await Successor(before);
         }
         await OpeningEdit(); await TakeRace(); await FailedWrites(); await BlockedJournal();
+        await FailedRangeRetriesWithSession();
         await FirstSyncWalk();
         await FirstSyncFeedDeletes();
         foreach (var point in new[] { "accepted", "listing", "merge", "backoff", "clear", "reset", "walk" }) await Restart(point);
@@ -93,6 +94,32 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
         var cloud = new FakeDropbox(new FakeTimeProvider()) { ServerOffset = TimeSpan.Zero };
         var pair = await RepairChecks.Bound(Directory.CreateDirectory(pc.At("pair")).FullName, cloud);
         return (cloud, pair with { Rules = pair.Rules with { FirstSyncs = [new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes)] } });
+    }
+
+    private static async Task FailedRangeRetriesWithSession()
+    {
+        using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
+        const string folder = "folder";
+        Directory.CreateDirectory(Path.Combine(pair.LocalRoot, folder));
+        cloud.User.CreateFolder(pair.RemoteRoot + "/" + folder);
+        var rules = pair.Rules with { FirstSyncs = [new(folder, FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything)] };
+        await using var f = await Open(pc, cloud, pair with { Rules = rules });
+        f.volume.Walks = 0; // Fail the first scoped walk.
+        var advanced = false; var reattached = false;
+        await f.Drive(() => {
+            if (!advanced && f.loop.Activity?.Kind == PairActivityKind.WaitForRetry)
+            {
+                Check.Require(!f.loop.Status.ObservationAttached && f.volume.Walks == 1 &&
+                    f.db.Pairs.Find(pair.Id)!.Rules.FirstSyncs is [{ Scanned: false }],
+                    "A failed range must wait for the session, not a separate range deadline");
+                f.onAttached = () => reattached = true;
+                advanced = f.time.AdvanceToNextTimer();
+            }
+            return f.loop.Status.Phase == PairPhase.Idle;
+        });
+        Check.Require(advanced && reattached && f.loop.Status.Phase == PairPhase.Idle && f.volume.Walks == 2 &&
+            f.starts.Count == 0 && f.db.Pairs.Find(pair.Id)!.Rules.FirstSyncs.Count == 0 && !f.time.AdvanceToNextTimer(),
+            "One session retry must settle the range without a whole Repair or another deadline");
     }
 
     private static async Task FirstSyncWalk()

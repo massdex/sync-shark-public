@@ -101,8 +101,7 @@ internal sealed class Notices(ScreenActivity ui)
     private async Task<(List<NoticeRows.Target> Rows,List<NoticeRows.Target> Reasons,List<NoticeRows.Target> Parts,(string Pair,string After)? Next)>
         Read(IEnumerable<PairInfo> owners,(string Pair,string After)? cursor,CancellationTokenSource refresh)
     {
-        var token=refresh?.Token ?? default;
-        var host=refresh==null?ui.Host:new ScreenHost(token);
+        var host=refresh==null?ui.Host:new ScreenHost(refresh.Token);
         Task<List<ItemInfo>> All(ItemList input) => host.Rows<ItemInfo>(ScreenHost.Method(nameof(ItemList)),after=>input with { After=after });
         var reasons=new List<NoticeRows.Target>();
         var parts=new List<NoticeRows.Target>();
@@ -113,7 +112,6 @@ internal sealed class Notices(ScreenActivity ui)
             if(!overlay.IsShowing)break;
             var id=owner.Definition.Id;
             var summary=await All(NoticeFilter.Summary(id,hidden,search));
-            token.ThrowIfCancellationRequested();
             // Pair errors have no item key, so the host's item-only reason index omits them.
             var error=!hidden && search==null && owner.Definition.LastError is {} code
                 ? new ItemInfo(null,code,owner.ProblemText) : null;
@@ -121,7 +119,6 @@ internal sealed class Notices(ScreenActivity ui)
             reasons.AddRange(summary.Select(item=>new NoticeRows.Target(owner,item)));
             if(filter.ReadsCharacters) {
                 var characters=await All(NoticeFilter.CharacterSummary(id,hidden,search));
-                token.ThrowIfCancellationRequested();
                 parts.AddRange(NoticeFilter.WindowsParts(characters).Select(item=>new NoticeRows.Target(owner,item)));
             }
             if(pending!=null && pending!=id || continuation!=null)continue;
@@ -131,10 +128,9 @@ internal sealed class Notices(ScreenActivity ui)
             var after=cursor?.Pair==id?cursor?.After:null;
             if(error!=null && filter.Reason==error.Code && after==null)rows.Add(new(owner,error));
             var query=filter.Page(id,hidden,after,search);
-            var page=ScreenHost.Value<Page<ItemInfo>>(await host.Call(ScreenHost.Method(nameof(ItemList)),query));
-            token.ThrowIfCancellationRequested();
-            rows.AddRange(page.Items.Select(item=>new NoticeRows.Target(owner,item)));
-            if(page.Next!=null)continuation=(id,page.Next);
+            var reply=ScreenHost.Value<Page<ItemInfo>>(await host.Call(ScreenHost.Method(nameof(ItemList)),query));
+            rows.AddRange(reply.Items.Select(item=>new NoticeRows.Target(owner,item)));
+            if(reply.Next!=null)continuation=(id,reply.Next);
         }
         return (rows,reasons,parts,continuation);
     }

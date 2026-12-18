@@ -13,6 +13,8 @@ public static class NoticeOffer
         Exclude = JsonNamingPolicy.CamelCase.ConvertName(nameof(Exclude)), KeepDropboxOnly = JsonNamingPolicy.CamelCase.ConvertName(nameof(KeepDropboxOnly)),
         SyncAgain = JsonNamingPolicy.CamelCase.ConvertName(nameof(SyncAgain)), KeepNotSynced = JsonNamingPolicy.CamelCase.ConvertName(nameof(KeepNotSynced)),
         Rename = JsonNamingPolicy.CamelCase.ConvertName(nameof(Rename)), Swap = JsonNamingPolicy.CamelCase.ConvertName(nameof(Swap));
+    /// <summary>Hide every issue on this one item until restored.</summary>
+    public static readonly string Mute = JsonNamingPolicy.CamelCase.ConvertName(nameof(Mute));
     // The action is the wire name of the command that performs it, so it is derived from that command's input record.
     public static readonly string DeleteRefusedVersion = JsonNamingPolicy.CamelCase.ConvertName(nameof(SyncShark.Cli.Shared.Api.DeleteRefusedVersion));
 

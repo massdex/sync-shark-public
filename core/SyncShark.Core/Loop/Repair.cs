@@ -130,7 +130,7 @@ public sealed class Repair
         catch (InsufficientSpaceException) { scans.Cancel(); throw; }
         catch (Exception e) when (!ct.IsCancellationRequested && e is not NotImplementedException)
         {
-            log.Line(LogLine.Of("Failed", nameof(TextKey.ReadDropboxFailed), range, string.Concat(e.GetType().Name, ": ", e.Message), ""));
+            log.Line(LogLine.Of("Failed", nameof(TextKey.ReadDropboxFailed), range, "", "", e));
             if (e is RemoteReadStoppedException) throw;
             return false;
         }

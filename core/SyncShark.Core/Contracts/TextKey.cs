@@ -18,6 +18,8 @@ public enum TextKey
     NoticeDeleteRefused,
     NoticeDeleteAction,
     NoticeRetryRefusal,
+    /// <summary>Ignored-list caption for an item muted independently of its current issue.</summary>
+    MutedItem,
     NoticeItemActions,
     NoticePathRequired,
     NoticeRestoreAction,
@@ -314,4 +316,12 @@ public enum TextKey
     UpdateCleanup,
     /// <summary>The saved root is back and its notice has cleared.</summary>
     StageRootNoticeCleared,
+    /// <summary>A Dropbox write requires explicit confirmation.</summary>
+    DropboxConfirm,
+    /// <summary>Verify an uncertain Dropbox effect before another submission.</summary>
+    DropboxVerify,
+    /// <summary>Only the local export failed.</summary>
+    DropboxExportFailed,
+    /// <summary>The request exceeds the Dropbox route's batch limit.</summary>
+    DropboxBatchTooLarge,
 }

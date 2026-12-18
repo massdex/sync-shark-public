@@ -73,6 +73,10 @@ public enum ClientKey
     ThemeChoice, RepairNow, DisconnectAction, IgnoredRows, GeneralTab, AppearanceRow,
     ThemeHint, PreferenceUnreadable, RecentActivityHeading, ActivitySequence, NoticeReason, NoticeAttempts, NoticeNextRetry,
     NoticeVersion, FolderTab, StatusTab, WorkspaceMenu, NoticeRetry, NoticeIgnore,
+    /// <summary>Hide all issues on the listed file.</summary>
+    NoticeMuteFile,
+    /// <summary>Hide all issues on the listed folder, not its descendants.</summary>
+    NoticeMuteFolder,
     NoticeExclude, NoticeDelete, DeleteConfirmation, CancelSafe, SelectedPairLabel, InvalidPairFields,
     RemoveCloudCopies, RemoveDownload, RemoveNow, RemoveConfig, ConfirmKeepRoots, ConfirmResetRoots,
     StatusIconStyleTitle, RelativePathTitle, RulesTitle, DropboxFolderBrowserTitle,

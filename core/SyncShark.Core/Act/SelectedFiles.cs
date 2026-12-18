@@ -8,7 +8,7 @@ namespace SyncShark.Core.Act;
 public static partial class SelectedFiles
 {
     // Picker targets may include resident cloud directories; private mount paths must be ordinary directories.
-    private static void CheckPickerDirectory(SafeFileHandle h,string path) {
+    internal static void CheckPickerDirectory(SafeFileHandle h,string path) {
         if (LocalNative.Facts(h) is not {IsFolder:true,Size:>=0}) throw new ChangedUnderneathException(path);
     }
 
@@ -44,6 +44,15 @@ public static partial class SelectedFiles
             try {stage.Publish(parent.Last,leaf);return Path.Combine(directory,leaf);}
             catch(IOException e) when((e.HResult & ushort.MaxValue) is 80 or 183) { } // Win32 FILE_EXISTS / ALREADY_EXISTS.
         }
+    }
+
+    internal static LocalReadStream Source(string path, out long size)
+    {
+        using var held = LocalNative.Open(path,LocalNative.ReadAttributes,FileShare.ReadWrite);
+        if (LocalStat.Read(path) is not { IsFolder:false, Size:>=0 } facts || LocalNative.Info(held).Links != 1)
+            throw new InvalidDataException();
+        size = facts.Size;
+        return LocalWrites.SourceFile(path,facts);
     }
 
     /// <summary>Hold the directory while enumerating and the version while uploading. A failed parent never schedules children.</summary>

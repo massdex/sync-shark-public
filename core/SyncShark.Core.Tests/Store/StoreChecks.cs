@@ -43,7 +43,7 @@ internal static class StoreChecks
                 await Recording(db, pair.Id);
                 await EarlyEcho(db, pair.Id);
                 await PreviewSnapshot(db, pair.Id);
-                UnreadAncestorLookups(db, pair.Id);
+                LookupPlans(db, pair.Id);
                 await MoveRules(db, pair.Id);
                 await FolderReplacement(db, pair.Id);
                 await TombstoneChecks.Run(db, pair);
@@ -95,10 +95,11 @@ internal static class StoreChecks
                 Check.Require(plan.Read() && plan.GetString(3).Contains("SEARCH item USING INDEX item_online_only (pair_id=? AND key>?)", StringComparison.Ordinal) && !plan.Read(),
                     "Online-only list must seek the candidate index in key order on an upgraded store");
             cmd.Parameters.Clear();
-            cmd.CommandText = SettingsFileChecks.Version4("Cloud", root, "") + "DROP INDEX item_online_only; ALTER TABLE item DROP COLUMN local_cloud; DROP INDEX item_due; ALTER TABLE pair ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)); ALTER TABLE pair ADD COLUMN first_sync_policy TEXT NOT NULL DEFAULT 'NewestWins'; ALTER TABLE pair ADD COLUMN first_sync_done INTEGER NOT NULL DEFAULT 1 CHECK (first_sync_done IN (0, 1)); PRAGMA user_version=1";
+            cmd.CommandText = SettingsFileChecks.Version4("Cloud", root, "") + "DROP INDEX item_online_only; ALTER TABLE item DROP COLUMN local_cloud; DROP INDEX item_due; DROP INDEX item_remote_id; ALTER TABLE pair ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)); ALTER TABLE pair ADD COLUMN first_sync_policy TEXT NOT NULL DEFAULT 'NewestWins'; ALTER TABLE pair ADD COLUMN first_sync_done INTEGER NOT NULL DEFAULT 1 CHECK (first_sync_done IN (0, 1)); PRAGMA user_version=1";
             cmd.ExecuteNonQuery();
         }
         await using var db = await Db.OpenAsync(path, default);
+        LookupPlans(db, p);
         var original = (await Row(db, p, "file"))!;
         Check.Require(original.Local == resident, "Upgrade changed existing PC facts");
         var o = db.Observed;
@@ -156,6 +157,16 @@ internal static class StoreChecks
             await using var page = rows.GetAsyncEnumerator();
             Check.Require(await page.MoveNextAsync() && page.Current.Path == supplementary,"Resume must follow SQLite key order across the BMP boundary");
         }
+        await Local(db,p,"muted",resident);
+        Check.Require(await db.Pairs.IgnoreAsync(p,"MUTED",default,mute:true),"Mute on a healthy item");
+        var muted = (await Row(db,p,"muted"))!;
+        await db.Base.RecordAsync(p,[new(muted,RecordKind.Synced,resident,null,"Muted",null,0)],default);
+        Check.Require((await db.Pairs.NoticesAsync(p,default,true,search:"MUTED").SingleAsync()).Path=="Muted", "Case-only rename lost mute");
+        await Local(db,p,"Muted",null);
+        await db.Base.RecordAsync(p,[new((await Row(db,p,"Muted"))!,RecordKind.Synced,null,null,null,null,0)],default);
+        Check.Require(await Row(db,p,"Muted")==null,"Mute prevented pruning");
+        await Local(db,p,"Muted",resident);
+        Check.Require(!await db.Pairs.NoticesAsync(p,default,true,search:"MUTED").AnyAsync(),"A recreated item inherited mute");
         await CloudMove(db, p, pointer, remote, false);
         await CloudMove(db, p, resident with { Cloud = LocalFacts.Pinned }, remote, true);
     }
@@ -184,8 +195,14 @@ internal static class StoreChecks
         }
         var source = (await Row(db, p, from))!;
         var target = (await Row(db, p, to))!;
+        Check.Require(await db.Pairs.IgnoreAsync(p, pcMoved ? to : from, default, mute:true) &&
+            await db.Pairs.IgnoreAsync(p, from + "/child", default, mute:true), "Move mute setup");
         await db.Base.RecordAsync(p, [new(source, RecordKind.Synced, folder, remoteFolder, to, null, 0, target)], default);
         var child = await Row(db, p, to + "/child");
+        var marked = new List<string?>();
+        await foreach (var entry in db.Pairs.NoticesAsync(p, default, true, search:to)) marked.Add(entry.Path);
+        Check.Require(marked.SequenceEqual([to, to + "/child"]) && !await db.Pairs.IgnoreAsync(p, from, default, false, nameof(TextKey.MutedItem)),
+            "A move lost a mute or left it at the source");
         Check.Require(await Row(db, p, from + "/child") == null && child?.Local == file && child.Base?.RemoteRev == remote.Rev,
             "Folder rekey lost the child's observed representation or base");
     }
@@ -462,13 +479,15 @@ internal static class StoreChecks
         Check.Require(late == null && db.Pairs.Find(p, PathNames.Key("snap-b.txt")) != null, "A preview read a row committed after its snapshot began");
     }
 
-    // Missing rows and ignored failures look up each candidate's unread ancestors by key; a probe that scans or disappears fails.
-    private static void UnreadAncestorLookups(Db db, string p)
+    // Arrival probes must seek by identity, not scan all due rows for every departure.
+    private static void LookupPlans(Db db, string p)
     {
         using var c = db.Connect();
         ObservedStore.Scope(c, p);
         c.Exec(SqlKey.CreateTemp);
         foreach (var (key, lookup) in new[] { (SqlKey.MissingLocal, "SEARCH u USING INDEX local_key (key=?)"), (SqlKey.MissingRemote, "SEARCH u USING INDEX remote_key (key=?)"),
+            (SqlKey.DueLocalArrival, "SEARCH item USING INDEX item_local_id (pair_id=? AND local_file_id=?)"),
+            (SqlKey.DueRemoteArrival, "SEARCH item USING INDEX item_remote_id (pair_id=? AND remote_id=?)"),
             (SqlKey.RetireIgnoredFailures, "SEARCH u USING INDEX sqlite_autoindex_item_1 (pair_id=? AND key=?)") })
         {
             using var plan = c.Connection.CreateCommand();
@@ -477,7 +496,7 @@ internal static class StoreChecks
             using var steps = plan.ExecuteReader();
             var detail = new List<string>();
             while (steps.Read()) detail.Add(steps.GetString(steps.GetOrdinal("detail")));
-            Check.Require(detail.Contains(lookup), $"{key} does not look up unread ancestors by key: {string.Join(" | ", detail)}");
+            Check.Require(detail.Contains(lookup), $"{key} did not use {lookup}: {string.Join(" | ", detail)}");
         }
     }
 
