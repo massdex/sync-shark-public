@@ -1,0 +1,4 @@
+<resources>
+  <item name="save_pair" type="id" />
+  <item name="discard_pair" type="id" />
+</resources>
