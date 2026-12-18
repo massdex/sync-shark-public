@@ -1,0 +1,14 @@
+global using System;
+global using System.Collections.Generic;
+global using System.IO;
+global using System.Linq;
+global using System.Threading;
+global using System.Threading.Tasks;
+global using SyncShark.Cli.Shared.Api;
+global using TextKey = SyncShark.Core.Contracts.TextKey;
+global using LogLine = SyncShark.Core.Contracts.LogLine;
+global using PairDef = SyncShark.Core.Contracts.PairDef;
+global using IgnoreRule = SyncShark.Core.Contracts.IgnoreRule;
+global using IgnoreRuleKind = SyncShark.Core.Contracts.IgnoreRule.KindName;
+global using StatusRead = Massdex.SyncShark.Desktop.Host.Contracts.StatusRead;
+global using SyncShark.Host.Presentation;
