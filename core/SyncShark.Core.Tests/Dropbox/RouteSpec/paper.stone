@@ -1,0 +1,73 @@
+namespace paper
+
+# Additional declarations reconstructed from the v0.3.95 spec snapshot (docs/design/dropbox-routes.json).
+route docs/archive (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
+
+route docs/create (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
+        style = "upload"
+
+route docs/download (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.read"
+        style = "download"
+
+route docs/folder_users/list (Arg, Res, Err) deprecated
+    attrs
+        scope = "sharing.read"
+
+route docs/folder_users/list/continue (Arg, Res, Err) deprecated
+    attrs
+        scope = "sharing.read"
+
+route docs/get_folder_info (Arg, Res, Err) deprecated
+    attrs
+        scope = "sharing.read"
+
+route docs/get_metadata (Arg, Res, Err)
+    attrs
+        scope = "files.metadata.read"
+
+route docs/list (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.metadata.read"
+
+route docs/list/continue (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.metadata.read"
+
+route docs/sharing_policy/get (Arg, Res, Err) deprecated
+    attrs
+        scope = "sharing.read"
+
+route docs/sharing_policy/set (Arg, Res, Err) deprecated
+    attrs
+        scope = "sharing.write"
+
+route docs/update (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
+        style = "upload"
+
+route docs/users/add (Arg, Res, Err) deprecated
+    attrs
+        scope = "sharing.write"
+
+route docs/users/list (Arg, Res, Err) deprecated
+    attrs
+        scope = "sharing.read"
+
+route docs/users/list/continue (Arg, Res, Err) deprecated
+    attrs
+        scope = "sharing.read"
+
+route docs/users/remove (Arg, Res, Err) deprecated
+    attrs
+        scope = "sharing.write"
+
+route folders/create (Arg, Res, Err) deprecated
+    attrs
+        scope = "files.content.write"
