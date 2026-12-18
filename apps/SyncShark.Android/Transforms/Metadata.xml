@@ -1,0 +1,11 @@
+<metadata>
+  <!-- Bind only the OAuth entry points. The APK still contains the complete Java SDK. -->
+  <remove-node path="/api/package[starts-with(@name,'com.dropbox.') and not(@name='com.dropbox.core' or @name='com.dropbox.core.android' or @name='com.dropbox.core.oauth')]" />
+  <remove-node path="/api/package[@name='com.dropbox.core']/*[not(@name='DbxRequestConfig')]" />
+  <remove-node path="/api/package[@name='com.dropbox.core']/class/*[not(self::constructor and count(parameter)=1)]" />
+  <remove-node path="/api/package[@name='com.dropbox.core.android']/*[not(@name='Auth')]" />
+  <remove-node path="/api/package[@name='com.dropbox.core.android']/class/*[not(@name='getDbxCredential' or @name='getScope' or (@name='startOAuth2PKCE' and starts-with(parameter[4]/@type,'java.util.Collection') and count(parameter)=4))]" />
+  <remove-node path="/api/package[@name='com.dropbox.core.oauth']/*[not(@name='DbxCredential')]" />
+  <remove-node path="/api/package[@name='com.dropbox.core.oauth']/class/*[not(@name='getAccessToken' or @name='getExpiresAt' or @name='getRefreshToken')]" />
+  <attr path="/api/package[@name='com.dropbox.core.android']/class[@name='Auth']/method[@name='startOAuth2PKCE']" name="managedName">StartPkce</attr>
+</metadata>

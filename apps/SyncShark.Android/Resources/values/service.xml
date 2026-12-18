@@ -1,0 +1,9 @@
+<resources>
+  <string name="notification_reason">Sync Shark keeps syncing when you leave the app. Allow its quiet notification to see when it is running.</string>
+  <string name="continue_setup">Continue</string>
+  <string name="not_now">Not now</string>
+  <string name="notification_settings">Notification settings</string>
+  <string name="background_setup">Background setup</string>
+  <string name="manual_launch_steps">In Settings → Battery → App launch, select Sync Shark → Manage manually. Enable Auto-launch, Secondary launch and Run in background.</string>
+  <string name="sign_in_offline">No internet connection. Connect to the internet to sign in to Dropbox.</string>
+</resources>
