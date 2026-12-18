@@ -1,0 +1,81 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>30</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>io.massdex.syncshark</ApplicationId>
+    <AndroidPackageFormats>apk</AndroidPackageFormats>
+    <!-- Alternate Maven Central host; the SDK default repo1.maven.org failed to serve the phone build. -->
+    <MavenCentralRepository>https://repo.maven.apache.org/maven2</MavenCentralRepository>
+  </PropertyGroup>
+  <!-- The emulator builds this same app and resource table, with an isolated install and the cases assembly's friend identity. -->
+  <PropertyGroup Condition="'$(SyncSharkInstrumented)' == 'true'">
+    <ApplicationId>io.massdex.syncshark.tests</ApplicationId>
+    <AssemblyName>SyncShark.Android.Tests</AssemblyName>
+    <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/packages.instrumented.lock.json</NuGetLockFilePath>
+    <RootNamespace>SyncShark.Android</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SyncSharkInstrumented)' == 'true'">
+    <Compile Include="../../tests/SyncShark.Android.Tests/*.cs" LinkBase="Tests" />
+    <Compile Include="../../core/SyncShark.Core.Tests/TestDoubles/PortableNames.cs" LinkBase="Tests" />
+    <ProjectReference Include="../../core/SyncShark.Cases.Tests/SyncShark.Cases.Tests.csproj" />
+    <Using Include="SyncShark.Core.Contracts;SyncShark.Core.Tests;SyncShark.Core.Tests.Fakes;Android.Content" />
+  </ItemGroup>
+  <Target Name="CheckReleaseExcludesInstrumentation" BeforeTargets="CoreCompile" Condition="'$(Configuration)' == 'Release' and '$(SyncSharkInstrumented)' != 'true'">
+    <PropertyGroup>
+      <_TestRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '../../tests/SyncShark.Android.Tests'))</_TestRoot>
+      <_PathComparison>Ordinal</_PathComparison>
+      <_PathComparison Condition="$([MSBuild]::IsOSPlatform('Windows'))">OrdinalIgnoreCase</_PathComparison>
+    </PropertyGroup>
+    <ItemGroup>
+      <_TestSource Include="@(Compile)" Condition="$([System.String]::Copy('%(Compile.FullPath)').StartsWith('$(_TestRoot)', System.StringComparison.$(_PathComparison)))" />
+    </ItemGroup>
+    <Error Condition="'$(ApplicationId)' != 'io.massdex.syncshark' or '@(_TestSource)' != '' or @(ProjectReference->AnyHaveMetadataValue('Filename','SyncShark.Cases.Tests'))" Text="Instrumentation must not ship in the product APK." />
+  </Target>
+  <ItemGroup>
+    <Compile Include="../../core/SyncShark.Cli/Shared/Update/Portable/ReleaseMetadata.cs" Link="Update/ReleaseMetadata.cs" />
+    <ProjectReference Include="../../core/SyncShark.Core/SyncShark.Core.csproj" />
+    <ProjectReference Include="../../core/SyncShark.Dropbox/SyncShark.Dropbox.csproj" />
+    <ProjectReference Include="../../core/SyncShark.Host/SyncShark.Host.csproj" />
+  </ItemGroup>
+  <PropertyGroup>
+    <AndroidManifestPlaceholders>$(AndroidManifestPlaceholders);dropboxKey=$(DropboxAppKey)</AndroidManifestPlaceholders>
+  </PropertyGroup>
+  <Target Name="RequireDropboxAppKey" BeforeTargets="PrepareForPublish;SignAndroidPackage" Condition="'$(AndroidKeyStore)' == 'true' and '$(DropboxAppKey)' == ''">
+    <Error Text="Supply DropboxAppKey for the registered Dropbox application." />
+  </Target>
+  <!-- Sign-in must use the SDK's browser page. The SDK opens the Dropbox app whenever an
+       AUTHENTICATE_V2 intent for com.dropbox.android resolves (dropbox-sdk-java v8.0.2 DbxOfficialAppConnector.getDropboxAppPackage),
+       and on Android 11+ only a queries package or intent entry or QUERY_ALL_PACKAGES makes that app visible. The browser
+       page returns through the SDK's exported AuthActivity on db-<app key>://1/connect; DEFAULT is required because
+       the browser resolves that return with MATCH_DEFAULT_ONLY. The final merged manifest is read,
+       so library manifests count; a build without an app key has no sign-in return to check. -->
+  <Target Name="CheckBrowserSignIn" AfterTargets="_ManifestMerger" Condition="'$(DropboxAppKey)' != ''">
+    <PropertyGroup>
+      <_AndroidNamespace>&lt;Namespace Prefix="a" Uri="http://schemas.android.com/apk/res/android" /&gt;</_AndroidNamespace>
+    </PropertyGroup>
+    <XmlPeek XmlInputPath="$(IntermediateOutputPath)android/AndroidManifest.xml" Namespaces="$(_AndroidNamespace)"
+             Query="/manifest/queries/package/@a:name[. = 'com.dropbox.android'] | /manifest/queries/intent/action/@a:name[. = 'com.dropbox.android.AUTHENTICATE_V2'] | /manifest/*/@a:name[. = 'android.permission.QUERY_ALL_PACKAGES']">
+      <Output TaskParameter="Result" ItemName="_DropboxAppVisibility" />
+    </XmlPeek>
+    <XmlPeek XmlInputPath="$(IntermediateOutputPath)android/AndroidManifest.xml" Namespaces="$(_AndroidNamespace)"
+             Query="/manifest/application/activity[@a:name = 'com.dropbox.core.android.AuthActivity' and @a:exported = 'true']/intent-filter[action/@a:name = 'android.intent.action.VIEW' and category/@a:name = 'android.intent.category.BROWSABLE' and category/@a:name = 'android.intent.category.DEFAULT']/data[@a:host = '1' and @a:path = '/connect']/@a:scheme">
+      <Output TaskParameter="Result" ItemName="_SignInReturn" />
+    </XmlPeek>
+    <Error Condition="'@(_DropboxAppVisibility)' != ''" Text="The merged manifest makes the Dropbox app visible (@(_DropboxAppVisibility)), so sign-in would open it instead of the browser page." />
+    <Error Condition="'@(_SignInReturn)' != 'db-$(DropboxAppKey)'" Text="The merged manifest has no single exported AuthActivity VIEW/BROWSABLE/DEFAULT return on db-&lt;DropboxAppKey&gt;://1/connect." />
+  </Target>
+  <!-- Maven items do not resolve transitives; these are the dependencies of the two SDK POMs. -->
+  <ItemGroup>
+    <AndroidMavenLibrary Include="com.dropbox.core:dropbox-android-sdk" Version="8.0.2" Bind="true" Repository="$(MavenCentralRepository)" />
+    <AndroidMavenLibrary Include="com.dropbox.core:dropbox-core-sdk" Version="8.0.2" Bind="true" Repository="$(MavenCentralRepository)" />
+    <AndroidMavenLibrary Include="com.fasterxml.jackson.core:jackson-core" Version="2.15.0" Bind="false" Repository="$(MavenCentralRepository)" />
+    <AndroidMavenLibrary Include="com.google.code.findbugs:jsr305" Version="3.0.2" Bind="false" Repository="$(MavenCentralRepository)" />
+    <!-- Dropbox Android requests Kotlin 2.4.0. Its NuGet binding supplies the one stdlib jar and the
+         annotations binding (Java 26.1.0) instead of also packaging Kotlin’s legacy annotations 13.0 jar. -->
+    <PackageReference Include="Xamarin.Google.Android.Material" Version="1.14.0.1" />
+    <PackageReference Include="Xamarin.Kotlin.StdLib" Version="2.4.0.1" JavaArtifact="org.jetbrains.kotlin:kotlin-stdlib:2.4.0" />
+  </ItemGroup>
+</Project>
