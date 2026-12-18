@@ -10,6 +10,11 @@ public static class HostClientChecks
     {
         var result = await new HostClient(Guid.NewGuid().ToString("N")).SendAsync(cli::SyncShark.Cli.Shared.CliSyntax.Parse(["status"])!, TextWriter.Null, TextWriter.Null, default);
         Check.Require(result.ExitCode is null && !result.ReceivedExit, "An absent host did not return definite pre-send absence");
+        foreach (string[] words in new string[][] { ["dropbox","routes"], ["dropbox","api","--account","a","--route","files/download"] }) {
+            var invocation = cli::SyncShark.Cli.Shared.CliSyntax.Parse(words)!;
+            Check.Require(await cli::SyncShark.Cli.Cli.ResolveSend(invocation,(null,false),TextWriter.Null,_=>throw new InvalidOperationException(),
+                _=>throw new InvalidOperationException(),default) == cli::SyncShark.Cli.Shared.CliSyntax.HostAbsentExitCode,"Dropbox preview started a host");
+        }
         foreach (var busy in new[] { true, false }) {
             var name = Guid.NewGuid().ToString("N");
             using var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);

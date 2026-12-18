@@ -8,6 +8,7 @@ namespace SyncShark.Dropbox;
 /// <summary>Reads the embedded Dropbox route catalog and answers its fixed limits and per-route facts.</summary>
 public static class Routes
 {
+    private const string OkStatusPlaceholder = "{OkStatus}";
     // IEC unit: 1 MiB = 2^20 bytes.
     private const long BytesPerMiB = 1024L * 1024L;
 
@@ -22,9 +23,32 @@ public static class Routes
     /// <summary>A named Dropbox route behaviour the typed callers handle instead of a raw caller.</summary>
     public enum Special { Continue, AsyncCheck, UploadSession, Longpoll }
 
+    /// <summary>Only catalog entries, never sign-in endpoints, are callable by name.</summary>
+    public static bool Admits(string name) => Embedded.Value.ByName.TryGetValue(name, out var info) && info.RoutePolicy != Policy.Denied;
+
+    /// <summary>Returns the local catalog projection without consulting a connected account.</summary>
+    public static object List(string? search)
+    {
+        var catalog = Embedded.Value;
+        var rows = catalog.ByName.Values.Where(r => search == null || r.Name.Contains(search, StringComparison.OrdinalIgnoreCase))
+            .Select(r => new { name = r.Name, style = r.RouteStyle.ToString().ToLowerInvariant(), policy = r.RoutePolicy.ToString().ToLowerInvariant(),
+                special = r.SpecialName, deprecated = r.Deprecated, preview = r.Preview }).ToArray();
+        return new { specCommit = catalog.SpecCommit, count = rows.Length, rows };
+    }
+
+    internal static string? CheckOf(string name) => Info(name).Check;
+
     /// <summary>The maximum ordered members of this batch route, from its provider definition.</summary>
     public static int MaxEntries(string route) =>
         Info(route).MaxEntries ?? throw new ArgumentException(null, nameof(route));
+
+    internal static bool ExceedsBatchLimit(string route, string argument)
+    {
+        if (Info(route).MaxEntries is not int limit || route == DropboxProtocol.Search) return false;
+        using var body = JsonDocument.Parse(argument);
+        var entries = DropboxErrors.Field(body.RootElement, route == DropboxProtocol.CreateFolderBatch ? DropboxProtocol.Paths : DropboxProtocol.Entries);
+        return entries.ValueKind == JsonValueKind.Array && entries.GetArrayLength() > limit;
+    }
 
     /// <summary>The content request limit in bytes, converted from the catalog's MiB value.</summary>
     public static long ContentRequestBytes => Embedded.Value.ContentRequestBytes;
@@ -131,7 +155,10 @@ public static class Routes
         var voidArg = item.TryGetProperty("voidArg", out var voidElement) && voidElement.GetBoolean();
         var maxEntries = item.TryGetProperty("maxEntries", out var maxElement) ? maxElement.GetInt32() : (int?)null;
         var endpoint = new Uri(hostBase + name, UriKind.Absolute);
-        return new RouteInfo(name, style, policy, special, noAuth, voidArg, maxEntries, endpoint);
+        return new RouteInfo(name, style, policy, special, noAuth, voidArg, maxEntries, endpoint,
+            item.TryGetProperty("check", out var check) ? check.GetString() : null,
+            item.TryGetProperty("deprecated", out var deprecated) && deprecated.GetBoolean(),
+            item.TryGetProperty("preview", out var preview) && preview.GetBoolean(), specialElement.ValueKind == JsonValueKind.String ? specialElement.GetString() : null);
     }
 
     private static Catalog Load()
@@ -155,17 +182,17 @@ public static class Routes
         var loopback = root.GetProperty("loopback");
         // RFC 9112 §2.3 defines the HTTP version token; RFC 9110 §15.3.1 defines 200 OK.
         var head = loopback.GetProperty("responseHead").GetString() ?? throw new InvalidDataException(ResourceNames.Routes);
-        return new Catalog(byName, nameByEndpoint,
+        return new Catalog(root.GetProperty("specCommit").GetString()!, byName, nameByEndpoint,
             limits.GetProperty("contentRequestMiB").GetInt64() * BytesPerMiB,
             limits.GetProperty("relocationFiles").GetInt32(),
             loopback.GetProperty("httpVersion").GetString() ?? throw new InvalidDataException(ResourceNames.Routes),
-            head.Replace("{OkStatus}", ((int)HttpStatusCode.OK).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+            head.Replace(OkStatusPlaceholder, ((int)HttpStatusCode.OK).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
     }
 
     private sealed record RouteInfo(string Name, Style RouteStyle, Policy RoutePolicy, Special? RouteSpecial, bool NoAuth,
-        bool VoidArg, int? MaxEntries, Uri Endpoint);
+        bool VoidArg, int? MaxEntries, Uri Endpoint, string? Check, bool Deprecated, bool Preview, string? SpecialName);
 
-    private sealed record Catalog(IReadOnlyDictionary<string, RouteInfo> ByName,
+    private sealed record Catalog(string SpecCommit, IReadOnlyDictionary<string, RouteInfo> ByName,
         IReadOnlyDictionary<Uri, string> NameByEndpoint, long ContentRequestBytes, int RelocationFiles,
         string LoopbackHttpVersion, string LoopbackResponseHead);
 }

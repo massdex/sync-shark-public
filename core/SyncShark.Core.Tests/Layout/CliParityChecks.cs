@@ -17,6 +17,11 @@ public static class CliParityChecks
         using var catalog = JsonDocument.Parse(stream);
         var rows = catalog.RootElement.GetProperty("commands").EnumerateArray().Select(x =>
             (Name: x.GetProperty("command").GetString()!, Usage: x.GetProperty("usage").GetString()!)).ToArray();
+        string[] api = ["dropbox","api","--account","a","--route","files/delete_v2"];
+        Check.Require(CliSyntax.Parse(api) is { IsPreview:true } dry && await Sends(dry,"dropbox.api") &&
+            CliSyntax.Parse([..api,"--confirm"]) is { IsPreview:false } send && await Sends(send,"dropbox.api") &&
+            CliSyntax.Parse(["dropbox","routes","--search","files"]) is {} list && CliSyntax.IsRead(list.CommandKey) && await Sends(list,"dropbox.routes") &&
+            CliCatalogResource.ChangingMethods(catalog.RootElement).Contains("dropbox.api"),"Dropbox action, preview or route listing was misrouted");
         Check.Require(CliSyntax.Parse(["activity","--pair","p","--account","a","--search","hit"]) is {} activity &&
             CliSyntax.IsRead(activity.CommandKey) && CliSyntax.Method(activity.CommandKey) == "activity.page" &&
             CliSyntax.Parse(["activity","--confirm"]) == null && await Sends(activity,"activity.page"),"Activity was not a single host read");
@@ -46,7 +51,7 @@ public static class CliParityChecks
         Check.Require(await Unrouted(readOnly.RootElement) != null, "Rename passed as a client-only read");
         foreach (var row in rows)
             Check.Require(document.Count(line => line.StartsWith($"| `{row.Name}` | `{row.Usage.Replace("|", "\\|")}` |", StringComparison.Ordinal)) == 1, row.Name);
-        foreach (var verb in new[] { "restore", "exclude", "delete", "rename" })
+        foreach (var verb in new[] { "mute", "restore", "exclude", "delete", "rename" })
             Check.Require(cli::SyncShark.Cli.Shared.CliSyntax.Parse(["notices", verb, "--pair", "p"]) == null,
                 $"Notice {verb} accepted an unspecified path");
         Check.Require(cli::SyncShark.Cli.Shared.CliSyntax.Parse(["notices", "delete", "--pair", "p", "--rel", "x"]) == null,
@@ -131,8 +136,16 @@ public static class CliParityChecks
         bool exclude = invocation.CommandKey is CommandKeys.NoticesExclude or CommandKeys.NoticesKeepDropboxAll;
         ApiResult Reply(ApiCall call) {
             if (call.Method == method) {
+                if (invocation.CommandKey == CommandKeys.MuteNotice) Check.Require(ApiWire.Input<SetIgnored>(call.Params) is {Mute:true,Ignored:false,Notice:null},"Mute must not depend on a notice");
+                if (invocation.CommandKey == CommandKeys.RestoreNotice) Check.Require(ApiWire.Input<SetIgnored>(call.Params) is {Mute:false,Ignored:false,Notice:Sample},"Restore omitted the listed reason");
                 bool preview = call.Params.TryGetProperty("preview", out var flag) && flag.GetBoolean();
                 previews.Add(preview);
+                if (invocation.CommandKey == CommandKeys.DropboxApi) {
+                    var request = ApiWire.Input<DropboxCall>(call.Params);
+                    Check.Require(request.Preview == invocation.IsPreview && request.Route == invocation.Value(OptionKeys.Route),"wrong Dropbox frame");
+                    return new(ApiResult.Failed,new {route=request.Route,status=409,error_summary="sample",error=new {detail="nested"}});
+                }
+                if (invocation.CommandKey == CommandKeys.DropboxRoutes) return new(ApiResult.Ok,new {count=1});
                 if (invocation.CommandKey == CommandKeys.Activity) {
                     var request = ApiWire.Input<ActivityRequest>(call.Params);
                     Check.Require(request is { Action: ActivityRead.Open, Pair: "p", Account: "a", Query.Search: "hit" } &&
@@ -164,6 +177,10 @@ public static class CliParityChecks
         using var error = new StringWriter();
         var exit = await new cli::SyncShark.Cli.CliExchange(client,invocation,output,error,default).Run();
         client.Dispose(); await serving;
+        if (invocation.CommandKey == CommandKeys.DropboxApi)
+            return previews.SequenceEqual([invocation.IsPreview]) && exit.ExitCode == CliSyntax.TransientExitCode && output.ToString().Length == 0 &&
+                JsonDocument.Parse(error.ToString()).RootElement.GetProperty("error").GetProperty("detail").GetString() == "nested";
+        if (invocation.CommandKey == CommandKeys.DropboxRoutes) return previews is [false] && output.ToString().Contains("count");
         if (invocation.CommandKey == CommandKeys.Activity)
             return previews is [false] && exit.ExitCode == CliSyntax.TransientExitCode && error.ToString().Trim() == ApiResult.Unreadable &&
                 JsonSerializer.Deserialize<ActivityPage>(output.ToString(),ApiWire.Json) is { Rows.Length: 0, Next.Action: ActivityRead.Older, OlderAvailable: false };

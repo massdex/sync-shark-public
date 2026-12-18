@@ -29,6 +29,9 @@ public static class CliChecks
 
         Check.Require(CliSyntax.Parse(["update", "--confirm", "--confirm"]) == null &&
             CliSyntax.Parse(["update", "--pair", "p"]) == null, "Update accepted an extra option");
+        Check.Require(CliSyntax.Parse(["dropbox","api","--route","files/download"]) == null &&
+            CliSyntax.Parse(["dropbox","api","--account","a","--route","files/upload","--token","x"]) == null &&
+            CliSyntax.Parse(["dropbox","routes","--confirm"]) == null,"Dropbox commands accepted an incomplete request or extra flag");
         await Update();
 
         // Parsing is catalogue-driven: a full invocation keeps its option values and flags.

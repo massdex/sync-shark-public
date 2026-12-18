@@ -114,8 +114,12 @@ public sealed partial class HostApi
         var hidden = input.View switch { ItemList.Notices => false, ItemList.Ignored => true, _ => throw new ArgumentException(nameof(input.View)) };
         var byPart = input.GroupBy == ItemList.ByCharacter;
         ItemInfo Row(Notice n) {
+            if (n.Error == nameof(TextKey.MutedItem)) return new(n.Path,n.Error,Render.Reason(n,pair),Actions:[NoticeOffer.Restore]);
             var version = !hidden && RecycleRefusal.BoundHash(pair,n.Item,n.Argument) != null ? n.Argument : null;
-            return new(n.Path,n.Error,Render.Reason(n,pair),n.Tries,n.NextTryMs,n.Path == null ? [] : NoticeActions.For(n.Error,hidden,version),version);
+            var actions = n.Path == null ? [] : NoticeActions.For(n.Error,hidden,version);
+            var detail = n.Error == nameof(TextKey.DownloadIncomplete) ? n.Argument : null;
+            return new(n.Path,n.Error,Render.Reason(pair,n.Error,n.Path,detail == null ? n.Argument : null),n.Tries,n.NextTryMs,
+                !hidden && !string.IsNullOrEmpty(n.Path) ? [..actions,NoticeOffer.Mute] : actions,version,Detail:detail,IsFolder:n.IsFolder);
         }
         if (input.GroupBy != null && input.Group == null) {
             // One row per group; the page key is the reason, or the part By Character.

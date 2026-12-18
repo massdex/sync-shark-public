@@ -43,6 +43,7 @@ internal static class NoticeStateActionChecks
         await db.Base.RecordAsync(a.Id, [new(cleared, RecordKind.Failed, cleared.Local, cleared.Remote, null, null, long.MaxValue)], default);
         Check.Require(db.Pairs.Find(a.Id, PathNames.Key("a"))!.LastError == null, "Setup: A's notice did not clear");
         await Seed(db, a, [("c", inUse, false)]);
+        Check.Require(await db.Pairs.IgnoreAsync(a.Id,"b",default,mute:true), "Mute after state preview");
         var done = await Confirm(new { id = a.Id, rows = shown.Select(o => new { path = o.Path, state = "both", notice = inUse, outcome = o.Outcome }) });
         Check.Require(done.Counts.OrderBy(c => c.Key).SequenceEqual([new(NoticeActionResult.Changed, 1L), new(NoticeActionResult.Done, 1L)]) && done.FirstNotDone == NoticeActionResult.Changed,
             "Confirm did not count B done and A changed");

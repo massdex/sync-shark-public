@@ -2,5 +2,5 @@ namespace SyncShark.Core.Tests;
 
 public static class SchemaPin
 {
-    public const string Sha256 = "b32ab09b84c65a70b3661f2dcaf6df7397b4f15fff4aa6173630ddf0a3d76109";
+    public const string Sha256 = "169ff9bcbda3aedb3a05b7c4cf4bb6faa17fdcb4fc6d8a2b16843cf13e527110";
 }

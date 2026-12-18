@@ -105,7 +105,7 @@ internal static class RenameTurnCheck
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(90)); var ct = stop.Token;
         await using var db = await Db.OpenAsync(pc.At("auto.db"), ct, clock); await db.Pairs.AddAsync(pair, ct);
         var app = false; var failures = 0;
-        var log = new RepairChecks.Log(line => { if (line.StartsWith("Failed\tRecord\tc:.txt\t", StringComparison.Ordinal)) Interlocked.Increment(ref failures); });
+        var log = new RepairChecks.Log(line => { if (line.StartsWith("Failed\tDownload\tc:.txt\t", StringComparison.Ordinal)) Interlocked.Increment(ref failures); });
         await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log);
         var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (cloud, cloud), SettingsParser.Load(), log, clock, fixNamesApp: () => Volatile.Read(ref app));
         var pump = volume.RunAsync(ct); var running = loop.RunAsync(ct);
@@ -122,6 +122,7 @@ internal static class RenameTurnCheck
             await until(() => db.Pairs.VisibleNotice(pair.Id, "s.txt") != null && Quiet());
             Check.Require(await At("s:.txt") != null && await At("o:.txt") != null, "A pair set Off renamed in Dropbox");
             // Off to As in Settings with app On: the existing name notices are made due and renamed through the manual route.
+            Check.Require(await db.Pairs.IgnoreAsync(pair.Id,"o:.txt",ct,mute:true), "Mute before automatic rename");
             await Choose(null); var before = failures; await db.Pairs.NameNoticesDueAsync(pair.Id, ct); loop.Wake();
             await until(() => File.Exists(pc.At("pair/o_.txt")) && File.Exists(pc.At("pair/s_.txt")) && !File.Exists(pc.At("pair/s.txt")) && Quiet());
             Check.Require(File.ReadAllBytes(pc.At("pair/s_.txt")) is [3] && db.Pairs.VisibleNotice(pair.Id, "s.txt") == null && db.Pairs.VisibleNotice(pair.Id, "o:.txt") == null,

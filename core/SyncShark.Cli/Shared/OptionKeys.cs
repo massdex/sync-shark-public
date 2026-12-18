@@ -14,6 +14,14 @@ public static class OptionKeys
     public const string SyncSharkValue = "sync-shark";
     public const string OnlineOnlyValue = "online-only";
     public const string LocalValue = "local";
+    /// <summary>Catalog name of the Dropbox route.</summary>
+    public const string Route = nameof(Route);
+    /// <summary>JSON argument or an absolute file prefixed with @.</summary>
+    public const string Body = nameof(Body);
+    /// <summary>Upload source file.</summary>
+    public const string In = nameof(In);
+    /// <summary>Non-replacing export destination.</summary>
+    public const string Out = nameof(Out);
     public const string Account = nameof(Account);
     public const string Choice = nameof(Choice);
     public const string FirstSync = nameof(FirstSync);

@@ -16,6 +16,9 @@ public sealed record HomeActivityCard(
     double Percent=0,
     string? ProgressName=null)
 {
+    /// <summary>Leaf-first alternative for narrow displays; Note retains the full item path.</summary>
+    public string? CompactNote { get; init; }
+
     /// <summary>
     /// Builds the card for one observed operation of the pair at the given time. <paramref name="localName"/> is the
     /// client's word for its own side (Desktop "This PC") and <paramref name="device"/> its device noun (Desktop "PC").
@@ -37,11 +40,17 @@ public sealed record HomeActivityCard(
         if(a.RepairFolder!=null) { var folder=ClientText.Format(ClientKey.HomeRepairFolder,a.RepairFolder); read=read==null?folder:ClientText.Format(ClientKey.HomeDetailPair,folder,read); }
         if(a.PlannedChanges!=null && a.Kind is not (K.Record or K.Apply or K.FinishUpload)) { note=title; title=ClientText.Format(ClientKey.HomeApplyCount,a.PlannedChanges); }
         if(a.Kind==K.Download && a.FileSize is >=0) note=ClientText.Format(ClientKey.HomeDetailPair,note,ClientText.Format(ClientKey.HomeFileSize,ClientText.FormatSize((ulong)a.FileSize)));
+        string? compactNote=null;
         if(path is {Length:>0} && (scan || wait || a.Kind is K.Compare or K.Record)) {
-            var item=ClientText.Format(ClientKey.HomeCurrentItem,path);
-            note=wait && note!=null?ClientText.Format(ClientKey.HomeDetailPair,item,note):item;
+            var suffix=wait?note:null;
+            string Item(string value) {
+                var item=ClientText.Format(ClientKey.HomeCurrentItem,value);
+                return suffix==null?item:ClientText.Format(ClientKey.HomeDetailPair,item,suffix);
+            }
+            if(named && name!=path) compactNote=Item(name!);
+            note=Item(path);
         }
-        var card=new HomeActivityCard(title,mark,read,Endpoint(ClientKey.HomeWriting,a.WriteSide,a.WritePath,localName),note,Progress(a));
+        var card=new HomeActivityCard(title,mark,read,Endpoint(ClientKey.HomeWriting,a.WriteSide,a.WritePath,localName),note,Progress(a)) {CompactNote=compactNote};
         if((a.Kind!=K.Upload && !(a.Kind==K.FinishUpload && named)) || a.BytesDone is not long done || a.BytesTotal is not long total || total<=0 || done<0 || done>total) return card;
         var fraction=(double)done/total;
         return card with {Percent=100*fraction,Bytes=ClientText.Format(ClientKey.HomeBytes,fraction,ClientText.FormatSize((ulong)done),ClientText.FormatSize((ulong)total)),ProgressName=ClientText.Format(ClientKey.HomeTransferProgress,name)};

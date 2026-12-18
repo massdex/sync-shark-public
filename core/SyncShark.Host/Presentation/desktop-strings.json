@@ -473,6 +473,8 @@
   "WorkspaceMenu": "Toggle sidebar",
   "NoticeRetry": "Retry",
   "NoticeIgnore": "Ignore",
+  "NoticeMuteFile": "Always ignore this file",
+  "NoticeMuteFolder": "Always ignore this folder",
   "NoticeExclude": "Exclude",
   "NoticeDelete": "Delete permanently",
   "DeleteConfirmation": "Permanently delete the PC copy for pair {0} at {1}? This cannot be undone.",

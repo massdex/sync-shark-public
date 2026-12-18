@@ -41,5 +41,19 @@ internal static class NoticeGroupCliChecks
         await f.Call(0, "notices", "restore-all", "--pair", a.Id, "--confirm");
         Check.Require(new[] { "u1", "u2", "u:", "v" }.All(p => db.Pairs.VisibleNotice(a.Id, p) != null), "notices restore-all --confirm did not show every hidden notice again");
         Check.Require((await f.Call(1, "notices", "restore-all", "--pair", a.Id)).TrimEnd() == Text.Get(TextKey.NoticeGroupNone), "An empty set was not reported");
+        await f.Call(2,"notices","mute","--pair",a.Id,"--rel","missing");
+        await f.Call(2,"notices","mute","--pair",a.Id,"--rel","../outside");
+        var row = db.Pairs.Find(a.Id,PathNames.Key("u:"))!;
+        await db.Base.RecordAsync(a.Id,[new(row,RecordKind.Synced,row.Local,row.Remote,null,null,0)],default);
+        await f.Call(0,"notices","mute","--pair",a.Id,"--rel","U:");
+        Check.Require((await f.Call(0,"notices","ignored","--pair",a.Id)).Contains("u:: Always ignored"),"Mute after recovery lost its marker");
+        await f.Call(0,"notices","restore","--pair",a.Id,"--rel","u:");
+        Check.Require((await f.Call(0,"notices","ignored","--pair",a.Id)).Length==0 && db.Pairs.Find(a.Id,row.Key)!.LastError==null,"Restore replayed a cleared issue");
+        await f.Call(0,"notices","mute","--pair",a.Id,"--rel","u1");
+        await f.Call(0,"ignore","--pair",a.Id,"--rel","u2");
+        await f.Call(0,"notices","mute","--pair",a.Id,"--rel","v");
+        await f.Call(0,"notices","restore-all","--pair",a.Id,"--search","u","--confirm");
+        Check.Require((await db.Pairs.NoticeCountsAsync(a.Id,true,default))!.Single().Value==1 &&
+            (await f.Call(0,"notices","ignored","--pair",a.Id)).Contains("v: Always ignored"),"Mixed Restore all crossed its search or left a matching entry");
     }
 }

@@ -14,7 +14,7 @@ internal sealed class NoticeRows(ScreenActivity ui,Notices notices,NoticeActions
         if(!notices.RowsReady || notices.working)return;
         var item=target.Item;
         DetailSheet.Confirmation(ui).SetTitle(target.Title)
-            .SetMessage(string.Join(Environment.NewLine,new[]{target.Pair.Definition.Name,item.Path,item.Text,item.Version}.Where(s=>!string.IsNullOrEmpty(s))))
+            .SetMessage(string.Join(Environment.NewLine,new[]{item.Code==nameof(global::SyncShark.Core.Contracts.TextKey.MutedItem)?null:target.Pair.Definition.Name,item.Path,item.Text,item.Detail,item.Version}.Where(s=>!string.IsNullOrEmpty(s))))
             .SetPositiveButton(Resource.String.close,(_,_)=>{}).Show();
     })
 {

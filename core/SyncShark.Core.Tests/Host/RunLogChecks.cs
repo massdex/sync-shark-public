@@ -55,7 +55,13 @@ internal static class RunLogChecks
             log.Line(LogLine.Of(nameof(RunEventKind.Stage),nameof(TextKey.StageRepair),"",LogLine.Requested,LogLine.InProgressOutcome));
             log.Line(LogLine.Of("Issue",nameof(Op.Upload),"file","","Refused"));
             log.Line(LogLine.Effect(nameof(Op.Upload),"file","",nameof(Side.Remote),1));
-            log.Line(LogLine.Of(nameof(RunEventKind.Failed),nameof(Op.Download),"other","",""));
+            await Act.ActorChecks.WithPair(async (pair,scope,db,provider,bytes,digest) => {
+                await db.Observed.ApplyRemoteAsync(pair.Id,[new("other",new(false,"id","rev",digest,bytes.Length,1))],null,default);
+                provider.Open=(_,_)=>throw new IOException("interrupted");
+                var actor = new SyncShark.Core.Act.Actor(pair,()=>scope,db.Observed,db.Base,new SyncShark.Core.Act.LocalWrites(),provider,provider,
+                    SettingsParser.Load(),log,TimeProvider.System,()=>{});
+                await actor.RunAsync([new(Op.Download,db.Pairs.Find(pair.Id,PathNames.Key("other"))!)],true,default);
+            });
             log.Line(LogLine.Of(nameof(RunEventKind.Stage),nameof(TextKey.StageRepair),"","local=1; remote=1",LogLine.EndedOutcome));
             log.Line(LogLine.Effect(nameof(Op.Download),"file","",nameof(Side.Local),1));
             log.Line(LogLine.Effect(nameof(Op.DeleteRemote),"file","",nameof(Side.Remote),1));

@@ -15,3 +15,172 @@ route create_shared_link_with_settings (Arg, Res, Err)
         style = "rpc"
         scope = "sharing.write"
         is_preview = false
+
+# Additional declarations reconstructed from the v0.3.95 spec snapshot (docs/design/dropbox-routes.json).
+route add_file_member (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route add_folder_member (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route check_job_status (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route check_remove_member_job_status (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route check_share_job_status (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route create_shared_link (Arg, Res, Err) deprecated
+    attrs
+        scope = "sharing.write"
+
+route get_file_metadata (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route get_file_metadata/batch (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route get_folder_metadata (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route get_shared_link_file (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+        auth = "app,user"
+        host = "content"
+        style = "download"
+
+route get_shared_link_metadata (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+        auth = "app,user"
+
+route get_shared_links (Arg, Res, Err) deprecated
+    attrs
+        scope = "sharing.read"
+
+route list_file_members (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route list_file_members/batch (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route list_file_members/continue (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route list_folder_members (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route list_folder_members/continue (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route list_folders (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route list_folders/continue (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route list_mountable_folders (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route list_mountable_folders/continue (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route list_received_files (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route list_received_files/continue (Arg, Res, Err)
+    attrs
+        scope = "sharing.read"
+
+route modify_shared_link_settings (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route mount_folder (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route relinquish_file_membership (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route relinquish_folder_membership (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route remove_file_member (Arg, Res, Err) deprecated
+    attrs
+        scope = "sharing.write"
+
+route remove_file_member_2 (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route remove_folder_member (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route revoke_shared_link (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route set_access_inheritance (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route share_folder (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route transfer_folder (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route unmount_folder (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route unshare_file (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route unshare_folder (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route update_file_member (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route update_file_policy (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route update_folder_member (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"
+
+route update_folder_policy (Arg, Res, Err)
+    attrs
+        scope = "sharing.write"

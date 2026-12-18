@@ -139,6 +139,7 @@ public static class DropboxProtocol
     public const string TagInProgress = "in_progress";
     public const string TagOther = "other";
     public const string Entries = "entries";
+    internal const string Paths = "paths";
     public const string Cursor = "cursor";
     public const string HasMore = "has_more";
     public const string Metadata = "metadata";

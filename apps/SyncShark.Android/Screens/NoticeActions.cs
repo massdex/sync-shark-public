@@ -15,7 +15,7 @@ namespace SyncShark.Android.Screens;
 internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
 {
     internal sealed record Choice(string Word, ClientKey Label, string State = null, ClientKey? Effect = null);
-    private static readonly Choice[] Choices = [new(NoticeOffer.Retry,ClientKey.NoticeRetry), new(NoticeOffer.Ignore,ClientKey.NoticeIgnore), new(NoticeOffer.Restore,ClientKey.NoticeUnhide),
+    private static readonly Choice[] Choices = [new(NoticeOffer.Retry,ClientKey.NoticeRetry), new(NoticeOffer.Ignore,ClientKey.NoticeIgnore), new(NoticeOffer.Mute,ClientKey.NoticeMuteFile), new(NoticeOffer.Restore,ClientKey.NoticeUnhide),
         new(NoticeOffer.Rename,ClientKey.RenameTitle), new(NoticeOffer.Swap,ClientKey.SwapCharacter), new(NoticeOffer.DeleteRefusedVersion,ClientKey.NoticeDelete),
         new(NoticeOffer.Exclude,ClientKey.NoticeExclude,FolderStateChange.NotSynced,ClientKey.FolderKeepBoth), new(NoticeOffer.KeepNotSynced,ClientKey.KeepNotSynced,FolderStateChange.NotSynced,ClientKey.FolderKeepBoth),
         new(NoticeOffer.KeepDropboxOnly,ClientKey.NoticeKeepDropboxOnly,FolderStateChange.DropboxOnly,ClientKey.NoticeKeptDropboxOnly), new(NoticeOffer.SyncAgain,ClientKey.NoticeSyncAgain,FolderStateChange.Synced,ClientKey.FolderSynced)];
@@ -23,7 +23,8 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
     internal Choice[] Offered(Target target)
     {
         if(target!=null)return NoticeFilter.OffersRootChoices(target.Item,notices.hidden)?Roots:
-            Choices.Where(c=>NoticeOffer.Row(target.Item,notices.hidden,c.Word)).ToArray();
+            Choices.Where(c=>NoticeOffer.Row(target.Item,notices.hidden,c.Word))
+                .Select(c=>c.Word==NoticeOffer.Mute && target.Item.IsFolder ? c with {Label=ClientKey.NoticeMuteFolder} : c).ToArray();
         var summaries=notices.scope.Select(t=>t.Item).ToArray();
         return Choices.Where(c=>c.Word!=NoticeOffer.DeleteRefusedVersion && c.Word!=NoticeOffer.SyncAgain &&
             (c.State!=null || IsRename(c)?NoticeOffer.OneSet(summaries,c.Word):NoticeOffer.Set(summaries,c.Word))).ToArray();
@@ -40,7 +41,12 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
                 ClientKey.ConfirmResetRoots=>ui.GetString(Resource.String.reset_roots),
                 _=>T(offered[i].Label)
             });
-            popup.Menu.Add(0,i,0,title);
+            var entry=popup.Menu.Add(0,i,0,title);
+            var word=offered[i].Word;
+            if(item!=null && (word==NoticeOffer.Mute || word==NoticeOffer.Ignore)) {
+                entry.SetIcon(ActivityIcon.Draw(ui,null,ui.Appearance.Badges,word==NoticeOffer.Mute?GlyphPaths.Stop:GlyphPaths.Pause,Resource.Dimension.shell_icon_size));
+                popup.SetForceShowIcon(true);
+            }
         }
         popup.MenuItemClick+=(_,e)=>{e.Handled=true;ui.Run(()=>Busy(()=>Action(item,offered[e.Item.ItemId])));};
         popup.Show();
@@ -102,7 +108,7 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
                 return;
             }
             var reply=c.Word==NoticeOffer.Retry?await ui.Host.Request(method,new ItemPath(id,item.Path,item.Code)):
-                await ui.Host.Request(method,new SetIgnored(id,item.Path,c.Word==NoticeOffer.Ignore,item.Code));
+                await ui.Host.Request(method,new SetIgnored(id,item.Path,c.Word==NoticeOffer.Ignore,item.Code,Mute:c.Word==NoticeOffer.Mute));
             await notices.Load(result:reply.IsOk()?null:ScreenHost.Failure(reply));
         }
     }

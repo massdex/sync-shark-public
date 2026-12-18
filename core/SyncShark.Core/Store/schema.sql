@@ -71,6 +71,7 @@ CREATE TABLE item (
   next_try             INTEGER NOT NULL DEFAULT 0,   -- Unix milliseconds; 0 = due now; 9223372036854775807 = wait for observation
   last_error           TEXT,                         -- TextKey name [TAB argument]; Fail* = failure, Info* = after-success notice
   ignored              INTEGER NOT NULL DEFAULT 0 CHECK (ignored IN (0, 1)),
+  notices_muted        INTEGER NOT NULL DEFAULT 0 CHECK (notices_muted IN (0, 1)),
   PRIMARY KEY (pair_id, key)
 );
 
@@ -84,9 +85,9 @@ CREATE INDEX item_notice         ON item (pair_id)                     WHERE las
 
 -- Notices are a view, not stored state.
 CREATE VIEW notice AS
-  SELECT pair_id, key, path, last_error, tries, next_try FROM item WHERE last_error IS NOT NULL AND ignored = 0
+  SELECT pair_id, key, path, last_error, tries, next_try, CASE WHEN local_exists THEN local_is_folder WHEN remote_exists THEN remote_is_folder ELSE base_is_folder END AS is_folder FROM item WHERE last_error IS NOT NULL AND ignored = 0 AND notices_muted = 0
   UNION ALL
-  SELECT id, NULL, NULL, last_error, 0, 0 FROM pair WHERE last_error IS NOT NULL;
+  SELECT id, NULL, NULL, last_error, 0, 0, 0 FROM pair WHERE last_error IS NOT NULL;
 
 -- First-sync deleted names. NOT created here: a Respect deletes range Repair runs
 --   CREATE TABLE IF NOT EXISTS first_sync_deleted (
@@ -97,4 +98,4 @@ CREATE VIEW notice AS
 -- and a settling range deletes the names it owns, then runs DROP TABLE first_sync_deleted
 -- when no pair has a pending first sync (state_json $.firstSyncs).
 
-PRAGMA user_version = 6;
+PRAGMA user_version = 7;

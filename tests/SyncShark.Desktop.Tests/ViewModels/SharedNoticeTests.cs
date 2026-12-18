@@ -10,8 +10,12 @@ public sealed class SharedNoticeTests
     [Fact]
     public void Row_offers_follow_visibility_and_the_set_offers_only_what_every_summary_allows()
     {
-        var item = new ItemInfo("a", nameof(TextKey.FailNameForbidden), Actions: [NoticeOffer.Retry, NoticeOffer.Ignore, NoticeOffer.Restore, NoticeOffer.DeleteRefusedVersion]);
+        var item = new ItemInfo("a", nameof(TextKey.FailNameForbidden), Actions: [NoticeOffer.Retry, NoticeOffer.Ignore, NoticeOffer.Mute, NoticeOffer.Restore, NoticeOffer.DeleteRefusedVersion]);
         Assert.True(NoticeOffer.Row(item, false, NoticeOffer.Ignore));
+        Assert.True(NoticeOffer.Row(item, false, NoticeOffer.Mute));
+        Assert.False(NoticeOffer.Row(item, true, NoticeOffer.Mute));
+        Assert.False(NoticeOffer.Row(item with { Path="" }, false, NoticeOffer.Mute));
+        Assert.Equal("Always ignored (1)",NoticeFilter.ReasonLabel(new(null,nameof(TextKey.MutedItem),"Always ignored",Count:1),"phone","bin"));
         Assert.False(NoticeOffer.Row(item, true, NoticeOffer.Ignore));
         Assert.True(NoticeOffer.Row(item, true, NoticeOffer.Restore));
         Assert.False(NoticeOffer.Row(item, false, NoticeOffer.Restore));

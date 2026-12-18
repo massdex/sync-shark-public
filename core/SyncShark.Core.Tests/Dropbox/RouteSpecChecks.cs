@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using SyncShark.Dropbox;
 
 namespace SyncShark.Core.Tests.Dropbox;
 
@@ -23,6 +24,7 @@ internal static class RouteSpecChecks
             var input = JsonNode.Parse(File.ReadAllText(Path.Combine(root, "core", "SyncShark.Dropbox", "dropbox-routes.json")))!;
             var generated = JsonNode.Parse(File.ReadAllText(output))!;
             Check.Require(input["loopback"] is not null && JsonNode.DeepEquals(input["loopback"], generated["loopback"]), "route generator dropped or changed the loopback object");
+            Check.Require(JsonNode.DeepEquals(input["limits"],generated["limits"]),"route limits changed");
             CheckRoutes(input["routes"]!.AsArray(), generated["routes"]!.AsArray());
         }
         finally
@@ -35,6 +37,19 @@ internal static class RouteSpecChecks
     {
         var routes = generated.ToDictionary(row => (string)row!["name"]!, row => row!);
         Check.Require(routes.Keys.ToHashSet().SetEquals(used.Select(row => (string)row!["name"]!)), "generated route membership changed");
+        static bool Granted(JsonNode row) => SignIn.RequiredScopes.Contains((string?)row["scope"],StringComparer.Ordinal);
+        bool Matches(JsonNode row) => JsonNode.DeepEquals(row,routes[(string)row["name"]!]);
+        // v0.3.95 spec snapshot: 177 rows less the denied revoke and 17 rows outside this grant.
+        Check.Require(used.Count == 159 && routes.Count == used.Count && used.All(r => Granted(r!) && Matches(r!)),
+            "catalog changed a route attribute, duplicated a route or escaped the sign-in grant");
+        foreach (var row in used.Where(row => row!["check"] != null))
+            Check.Require((string?)routes[(string)row!["check"]!]["special"] == "async-check", "invalid job check");
+        var mutant = used[0]!.DeepClone();
+        mutant["scope"] = "files.permanent_delete";
+        Check.Require(!Granted(mutant),"an out-of-grant route passed");
+        mutant = used[0]!.DeepClone();
+        mutant["host"] = "other";
+        Check.Require(!Matches(mutant),"a changed host passed");
         foreach (var (name, host, style, auth, scope, policy, special, voidArg) in new[]
         {
             ("files/delete_v2", "api", "rpc", "user", "files.content.write", "write", (string?)null, false),

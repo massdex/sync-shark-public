@@ -1,56 +1,117 @@
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Media;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels.Home;
 using Massdex.SyncShark.Desktop.Views.Home;
 using SyncShark.Core.Contracts;
+using static Massdex.SyncShark.Desktop.Tests.Views.XamlSmokeTests;
 using K = SyncShark.Core.Contracts.PairActivityKind;
 
 namespace Massdex.SyncShark.Desktop.Tests.Views;
 
+/// <summary>Checks the live Home card as one mounted view moves between operation steps.</summary>
 [Collection(nameof(WpfCollection))]
 public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
 {
-    [Theory, InlineData("Light"), InlineData("Dark")]
-    public void Home_renders_the_observed_detail_of_each_working_step(string theme) => wpf.Run(app => {
+    /// <summary>Live text changes, including overflow, must not move the following panels.</summary>
+    [Theory, InlineData("Light",840), InlineData("Dark",840), InlineData("Light",544), InlineData("Dark",544)]
+    public void Home_renders_the_observed_detail_of_each_working_step(string theme,int width) => wpf.Run(app => {
         var resources=app.Resources.MergedDictionaries; var previous=resources[0];
         resources[0]=new ResourceDictionary {Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
+        var pair=TestHost.Pair("a","Pair A",@"C:\Pair","/Pair","account") with {CurrentLog="sample"};
+        var second=pair with {Definition=pair.Definition with {Id="b",Name="Pair B"},Activity=new(K.ReadFile,ReadPath:"Archive.txt")};
+        var third=second with {Definition=second.Definition with {Id="c",Name="Pair C"},Activity=new(K.ReadFile,ReadPath:"Last.txt")};
+        var host=new StatusPairsHost(new([pair,second,third])); host.Set(pair);
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{});
+        var view=new HomeView {DataContext=home,Width=width,Height=600,FontFamily=new FontFamily("Segoe UI"),FontSize=13,
+            UseLayoutRounding=true,Background=(Brush)app.FindResource("Canvas"),Foreground=(Brush)app.FindResource("Ink")};
+        var page=(Grid)((ScrollViewer)view.Content).Content;
+        var card=(Border)page.Children[1]; var following=page.Children[2];
+        var viewport=Assert.IsType<ScrollViewer>(card.Child);
+        var headline=(TextBlock)view.FindName("LiveHeadline");
+        var upload=new PairActivityInfo(K.Upload,Side.Local,Side.Remote,"Notes/Plan.txt","Notes/Plan.txt",8,3,512,1024,PlannedChanges:12,ProcessedChanges:2);
+        var wait=new PairActivityInfo(K.WaitForObservations,Side.Remote);
+        var deep=string.Concat(Enumerable.Repeat("Reference material/Quarterly reports/",5));
+        (Size Size,double Y)? initial=null;
         try {
-            Render("pc",new(K.ReadLocal,ReadPath:"Notes/Budget.txt",ItemCount:48),"Checking PC changes: 48 items","Item: Notes/Budget.txt");
-            Render("dropbox",new(K.CheckRemote,ReadPath:"Reports/April.pdf",DropboxPage:3),"Checking Dropbox changes: page 3","Item: Reports/April.pdf");
-            Render("compare",new(K.Compare,ReadPath:"Images/Cover.png",ItemCount:18),"Comparing 18 items","Item: Images/Cover.png");
+            Render("idle",new(K.Idle));
+            Render("remote",wait,"Waiting for Dropbox changes to be read");
+            Render("page",new(K.CheckRemote,DropboxPage:3),"Checking Dropbox changes: page 3");
+            Render("pc",new(K.ReadLocal,ReadPath:"Notes/Budget.txt",ItemCount:48),"Checking PC changes: 48 items","Item: Budget.txt");
+            foreach(var leaf in new[]{"Budget.txt","Plan.txt"})
+                Render("scan-"+leaf,new(K.ReadLocal,ReadPath:deep+leaf,ItemCount:48),"Item: "+leaf);
+            Render("dropbox",new(K.CheckRemote,ReadPath:"Reports/April.pdf",DropboxPage:3),"Checking Dropbox changes: page 3","Item: April.pdf");
+            Render("compare",new(K.Compare,ReadPath:"Images/Cover.png",ItemCount:18),"Comparing 18 items","Item: Cover.png");
             Render("plan",new(K.Apply,PlannedChanges:12,ProcessedChanges:0),"Applying 12 changes","0 of 12 processed");
-            Render("apply",new(K.Upload,Side.Local,Side.Remote,"Notes/Plan.txt","Notes/Plan.txt",8,3,512,1024,PlannedChanges:12,ProcessedChanges:2),"Applying 12 changes","Uploading Plan.txt","Notes/Plan.txt","3 of 8","2 of 12 processed","512");
-            Render("save",new(K.Record,WritePath:"Notes/Plan.txt",ItemCount:7),"Saving 7 results","Item: Notes/Plan.txt");
-            Render("wait",new(K.WaitForDropbox,ReadPath:"Contracts/Offer.pdf",RetryAtUtc:DateTimeOffset.UtcNow.AddMinutes(1)),"Waiting: Dropbox rate limit","Retry in","Contracts/Offer.pdf");
-            Render("repair",new(K.ReadBoth,ReadPath:"Documents/Archive",ItemCount:64,DropboxPage:4,RepairFolder:"Documents"),"Repairing Documents","64 items","page 4","Item: Documents/Archive");
+            Render("apply",upload,"Applying 12 changes","Uploading Plan.txt","Notes/Plan.txt","3 of 8","2 of 12 processed","512","This PC","Dropbox");
+            Render("next",upload with {ProcessedChanges=3},"3 of 12 processed");
+            Render("save",new(K.Record,WritePath:"Notes/Plan.txt",ItemCount:7),"Saving 7 results","Item: Plan.txt");
+            Render("wait",new(K.WaitForDropbox,ReadPath:"Contracts/Offer.pdf",RetryAtUtc:DateTimeOffset.UtcNow.AddMinutes(1)),"Waiting: Dropbox rate limit","Retry in","Item: Offer.pdf");
+            Render("repair",new(K.ReadBoth,ReadPath:"Documents/Archive",ItemCount:64,DropboxPage:4,RepairFolder:"Documents"),"Repairing Documents","64 items","page 4","Item: Archive");
+            Render("off",null); Assert.Equal("Off",headline.Text);
+            Render("paused",null,"Paused"); Render("empty",null);
             Render("all",new(K.ReadFile,ReadPath:"Notes/Plan.txt"),"Pair A","Reading Plan.txt","Pair B","Reading Archive.txt");
-            Render("off",null);
-        } finally { resources[0]=previous; }
+            Render("overflow",upload,"Pair B","Pair C","Reading Last.txt");
+            Assert.True(viewport.Focusable); Assert.True(viewport.ScrollableHeight>0);
+            System.Windows.Controls.Primitives.ScrollBar.PageDownCommand.Execute(null,viewport); Layout();
+            Assert.True(viewport.VerticalOffset>0);
+            viewport.ScrollToBottom(); Layout(); Assert.Equal(viewport.ScrollableHeight,viewport.VerticalOffset);
+            var last=FindVisualChildren<TextBlock>(card).Single(t=>t.Text=="Reading Last.txt");
+            Assert.InRange(last.TranslatePoint(new(),viewport).Y,0,viewport.ViewportHeight-last.ActualHeight);
+            Render("again",wait,"Waiting for Dropbox changes to be read"); Assert.Equal(0,viewport.VerticalOffset);
+            home.TogglePause.Execute(null); Assert.NotEmpty(home.Output);
+            home.ErrorMessage=string.Join(Environment.NewLine,Enumerable.Repeat("Connection interrupted",12));
+            Layout(); Assert.True(viewport.ScrollableHeight>0);
+            Assert.Contains(home.Output,VisibleText(card)); Assert.Contains(home.ErrorMessage,VisibleText(card));
+        } finally { home.ShowActivity(false); home.StopHistory(); resources[0]=previous; }
 
+        void Layout() {
+            view.Measure(new Size(width,view.Height)); view.Arrange(new Rect(0,0,width,view.Height)); view.UpdateLayout();
+            var bounds=(card.RenderSize,following.TranslatePoint(new(),view).Y);
+            initial??=bounds; Assert.Equal(initial.Value,bounds);
+        }
         void Render(string step,PairActivityInfo? activity,params string[] details) {
-            var pair=TestHost.Pair("a","Pair A",@"C:\Pair","/Pair","account") with {Running=activity!=null,CurrentLog=activity==null?null:"sample",Activity=activity};
-            var second=pair with {Definition=pair.Definition with {Id="b",Name="Pair B"},Activity=new(K.ReadFile,ReadPath:"Archive.txt")};
-            PairInfo[] pairs=step=="all" ? [pair,second] : [pair];
-            var home=new HomeViewModel(new Desktop.Host.Fake.ReleasedCommandHost(pairs),_ => Task.CompletedTask,_=>{},_=>{});
-            home.ApplyStatus(new(new(ApiResult.Ok),new("sample",ApiWire.Version,["pair.get"],HostInfo.Ready,null,1),pairs),false);
-            if(step=="all") home.SelectedPairId=string.Empty;
-            home.ShowActivity(true);
-            var view=new HomeView {DataContext=home,Width=840,Height=600,Background=(Brush)app.FindResource("Canvas"),Foreground=(Brush)app.FindResource("Ink")};
-            view.Measure(new Size(view.Width,view.Height)); view.Arrange(new Rect(0,0,view.Width,view.Height)); view.UpdateLayout();
-            var text=string.Join("\n",VisibleText(view));
+            var current=pair with {Running=activity!=null,CurrentLog=activity==null?null:"sample",Activity=activity,Notices=activity?.Kind==K.Upload?1:0};
+            if(step=="paused") current=current with {Definition=pair.Definition with {Rules=pair.Definition.Rules with {Paused=true}}};
+            bool all=step is "all" or "overflow";
+            PairInfo[] pairs=step switch { "empty"=>[], "all"=>[current,second], "overflow"=>[current,second,third], _=>[current] };
+            host.Set(pairs); home.ApplyStatus(new(new(ApiResult.Ok),new("sample",ApiWire.Version,["pair.get"],HostInfo.Ready,null,1),pairs),false);
+            home.SelectedPairId=all ? string.Empty : pair.Definition.Id;
+            home.ShowActivity(true); Layout();
+            var text=string.Join("\n",VisibleText(card));
             foreach(var detail in details) Assert.Contains(detail,text);
-            if(Environment.GetEnvironmentVariable("SYNC_SHARK_HOME_SCREENSHOTS") is {} directory) {
-                WpfPng.Save(view, (int)view.Width, (int)view.Height, directory, $"Home-{theme}-{step}.png");
+            Assert.Equal(TextWrapping.NoWrap,headline.TextWrapping); Assert.Equal(headline.Text,headline.ToolTip);
+            Assert.Equal(TextTrimming.CharacterEllipsis,headline.TextTrimming);
+            if(home.Card?.Note is {} note) {
+                var line=FindVisualChildren<TextBlock>(card).Single(t=>t.Name=="ItemNote");
+                Assert.Equal(note,line.ToolTip); Assert.Equal(note,AutomationProperties.GetName(line));
+                Assert.Equal(TextTrimming.CharacterEllipsis,line.TextTrimming);
+                if(note.StartsWith("Item:",StringComparison.Ordinal)) {
+                    var path=activity!.ReadPath??activity.WritePath!;
+                    Assert.StartsWith("Item: "+path,note);
+                    Assert.Equal(note.Replace(path,PathNames.Name(path),StringComparison.Ordinal),line.Text);
+                }
             }
-            if(activity==null) Assert.Equal("Off",((System.Windows.Controls.TextBlock)view.FindName("LiveHeadline")).Text);
-            home.ShowActivity(false); home.StopHistory();
+            if(!all && activity?.Kind==K.Upload) {
+                var link=FindVisualChildren<Button>(card).Single(b=>b.Command==home.NoticesPage);
+                // The offscreen fixture cannot activate a window; reserve LinkButton's keyboard-focus chrome.
+                link.BorderThickness=new Thickness(2); Layout();
+                Assert.True(link.IsEnabled); Assert.Equal("1 open notice",link.Content);
+                var bar=FindVisualChildren<ProgressBar>(card).Single(p=>p.Name=="TransferProgress");
+                Assert.Equal(50,bar.Value); Assert.Equal(0,viewport.VerticalOffset); Assert.Equal(0,viewport.ScrollableHeight);
+                Assert.True(bar.ActualHeight>0 && link.ActualHeight>0);
+                Assert.True(link.TranslatePoint(new(0,link.ActualHeight),viewport).Y<=viewport.ViewportHeight);
+            }
+            if(Environment.GetEnvironmentVariable("SYNC_SHARK_HOME_SCREENSHOTS") is {} directory)
+                WpfPng.Save(view,width,(int)view.Height,directory,$"Home-{theme}-{width}-{step}.png");
         }
     });
 
     private static IEnumerable<string> VisibleText(DependencyObject parent) {
         if(parent is UIElement {Visibility:not Visibility.Visible}) yield break;
-        if(parent is System.Windows.Controls.TextBlock block) yield return block.Text;
+        if(parent is TextBlock block) yield return block.Text;
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++)
             foreach(var text in VisibleText(VisualTreeHelper.GetChild(parent,i))) yield return text;
     }

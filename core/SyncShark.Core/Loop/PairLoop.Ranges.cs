@@ -42,8 +42,7 @@ public sealed partial class PairLoop
         return pc == null ? Cause(nameof(IObservedStore.LocalCursorAsync)) : cloud == null ? Cause(nameof(IObservedStore.RemoteCursorAsync))
             : first ? Cause(nameof(FirstSyncRange)) : request?.Cause ?? lost ?? Cause(nameof(ILocalObserver.WalksEveryStart));
     }
-    // Failed range Repairs waiting for their retry, and removals found at session start (finished item by item).
-    private readonly Dictionary<FirstSyncRange, (int Failures, DateTimeOffset Due)> rangeRetry = [];
+    // Removals found at session start are finished item by item.
     private readonly HashSet<PendingRemoval> interrupted = [];
     // Removals whose Save proved, before hiding the folder, that every observation was caught up; only these may go in one step.
     private readonly HashSet<PendingRemoval> proven = [];
@@ -118,33 +117,23 @@ public sealed partial class PairLoop
     {
         if (!result.LocalComplete || listRemote && !result.RemoteComplete) throw new IOException(result.LocalComplete ? nameof(TextKey.ReadDropboxFailed) : nameof(TextKey.ReadLocalFailed));
     }
-    // One Repair per pending range not yet observed this session, never through the single repair slot; a failure waits for its own retry.
-    private async Task<(bool Ran, long? NextMs)> ObserveRanges(IRemoteReader reader, bool owned, CancellationTokenSource session)
+    // A failed scan leaves the range unscanned for the next session.
+    private async Task<bool> ObserveRanges(IRemoteReader reader, bool owned, CancellationTokenSource session)
     {
-        bool ran = false; long? next = null; var ct = session.Token;
+        var ran = false; var ct = session.Token;
         foreach (var range in current.Rules.FirstSyncs)
         {
-            var key = PathNames.Key(range.Path); var now = clock.GetUtcNow();
             if (range.Scanned) continue;
-            if (rangeRetry.TryGetValue(range, out var wait) && wait.Due > now) { next = Math.Min(next ?? long.MaxValue, wait.Due.ToUnixTimeMilliseconds()); continue; }
+            var key = PathNames.Key(range.Path);
             ran = true;
-            try
-            {
-                var result = await RangeRepair(key, range, reader, owned, false, Cause(nameof(FirstSyncRange)), ct);
-                // Without a journal the attachment continues from what it had recorded, or the walk's start if earlier, so nothing it held is skipped.
-                if (volume.WalksEveryStart && await db.Observed.LocalCursorAsync(current.Id, ct) is var done)
-                    await AttachAsync(done is { } d && d.JournalId == result.LocalStart.JournalId && d.NextUsn < result.LocalStart.NextUsn ? d : result.LocalStart, session, owned, ct);
-                RequireComplete(result, true);
-                await db.Pairs.MarkScannedAsync(current.Id, range, ct); rangeRetry.Remove(range);
-            }
-            catch (Exception e) when (!ct.IsCancellationRequested && e is not (RemoteReadStoppedException or InsufficientSpaceException) && LocalErrors.RootStop(e) == null)
-            {
-                var failures = wait.Failures + 1;
-                rangeRetry[range] = (failures, now + settings.Backoff.RetryDelay(failures));
-                log.Line(LogLine.Of("Wait", nameof(Repair), range.Path, e.Message, nameof(Outcome.Transient)));
-            }
+            var result = await RangeRepair(key, range, reader, owned, false, Cause(nameof(FirstSyncRange)), ct);
+            // Without a journal the attachment continues from what it had recorded, or the walk's start if earlier, so nothing it held is skipped.
+            if (volume.WalksEveryStart && await db.Observed.LocalCursorAsync(current.Id, ct) is var done)
+                await AttachAsync(done is { } d && d.JournalId == result.LocalStart.JournalId && d.NextUsn < result.LocalStart.NextUsn ? d : result.LocalStart, session, owned, ct);
+            RequireComplete(result, true);
+            await db.Pairs.MarkScannedAsync(current.Id, range, ct);
         }
-        return (ran, next);
+        return ran;
     }
     // Records the pair's local changes from start; a lost observation restarts the session (with a Repair where a journal can lose history).
     private async Task AttachAsync(JournalPosition start, CancellationTokenSource session, bool owned, CancellationToken ct)
@@ -171,7 +160,7 @@ public sealed partial class PairLoop
             if (await db.Pairs.SettleAsync(current.Id, range, ct)) { settled = true; appLog.Result(nameof(SettleRanges),nameof(Outcome.Done),range.Path,current.Id); }
         return settled;
     }
-    // The between-batch wait: sleeps until the next due range, batch, feed event or request, then reports whether the head must be re-read.
+    // The between-batch wait: sleeps until the next due item, feed event or request, then reports whether the head must be re-read.
     private async Task<bool> Idle(long? due,Task feed,Action onIdle,CancellationToken sessionToken,CancellationToken ct)
     {
         var retry = due is long msDue && msDue != long.MaxValue ? DateTimeOffset.FromUnixTimeMilliseconds(msDue) : (DateTimeOffset?)null;

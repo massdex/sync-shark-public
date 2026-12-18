@@ -10,6 +10,34 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.99
+
+### Added
+
+- On Windows, use `dropbox routes` to list supported Dropbox API calls and `dropbox api` to run one from the command line with a connected account. Calls share Sync Shark's rate limits and batching rules. Writes require `--confirm`, and local exports never overwrite an existing file.
+- Open a notice's menu and choose “Always ignore this file” or “Always ignore this folder” (stop icon). This hides all notices for that item without stopping sync. Restore one item or restore all to see notices again.
+
+### Changed
+
+- Open a failed download notice to see the full error message.
+
+### Internal
+
+- Moved folder pair status updates into shared code.
+- The Android visual tour now reports the original failure even if cleanup also fails.
+
+## 0.4.98
+
+### Changed
+
+- When a newly added folder's first scan fails, Sync Shark retries it together with the rest of the folder pair instead of on its own separate timer.
+
+### Fixed
+
+- Renaming or moving a large folder is now applied quickly on the other side instead of stalling the whole folder pair.
+- When a file fails to sync, the log now records what Sync Shark was doing and the actual error. A failed download is no longer reported as an unreadable file on this PC.
+- On Windows, the Home status card keeps one size and shows the current file's name, with its full path on hover, so the page no longer jumps while Sync Shark works.
+
 ## 0.4.97
 
 ### Changed

@@ -143,7 +143,7 @@ internal static class SignInChecks
         finally { store.Remove(id); }
     }
 
-    private static async Task RejectedBearerAsync()
+    private static async Task RejectedBearerAsync(bool passthrough)
     {
         var store = new CredentialStoreChecks.Vault().Store(); var id = Connections.CreateConnectionId(FixtureAccount);
         store.Save(id, "retained");
@@ -174,7 +174,11 @@ internal static class SignInChecks
             catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Unauthorized) { }
         }
         var delayed = Call(); await await Task.WhenAny(entered.Task, delayed);
-        await Rejected(Call()); await Call();
+        if (passthrough) {
+            var raw = await new DropboxProvider(bound,new Dispatcher(bound)).CallRouteAsync(DropboxProtocol.GetMetadata,"{}",null,0,null,default);
+            Check.Require(raw.Outcome!=Outcome.Done && JsonSerializer.SerializeToElement(raw.Value).GetProperty("status").GetInt32()==401,"raw 401 was lost or replayed");
+        } else await Rejected(Call());
+        await Call();
         held.SetResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)); await Rejected(delayed);
         await bound.LongpollAsync("cursor", default); await Call();
         Check.Require(polls == 2 && requests == 4 && refreshes == 2 && verified == 2, "Stale or anonymous refusal disturbed the verified cache");
@@ -187,7 +191,8 @@ internal static class SignInChecks
         await VerifiedRoundTripAsync();
         await SignInChecks.RetainedIdentityGuardAsync();
         await SignInChecks.ContradictoryRefreshAsync();
-        await RejectedBearerAsync();
+        await RejectedBearerAsync(false);
+        await RejectedBearerAsync(true);
         await IdlePreconnectAsync(default);
         await CallbackFramingAsync(default);
         await SignInChecks.LargeProviderReplyAsync();

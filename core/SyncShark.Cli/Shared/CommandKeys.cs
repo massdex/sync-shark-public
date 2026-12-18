@@ -13,6 +13,10 @@ public static class CommandKeys
     public const string FilesMove = nameof(FilesMove);
     public const string FilesDelete = nameof(FilesDelete);
     public const string FilesLink = nameof(FilesLink);
+    /// <summary>List the embedded Dropbox catalog.</summary>
+    public const string DropboxRoutes = nameof(DropboxRoutes);
+    /// <summary>Call one Dropbox route.</summary>
+    public const string DropboxApi = nameof(DropboxApi);
     public const string FilesDownload = nameof(FilesDownload);
     public const string FilesUpload = nameof(FilesUpload);
     public const string FilesRestore = nameof(FilesRestore);
@@ -43,6 +47,8 @@ public static class CommandKeys
     public const string Repair = nameof(Repair);
     public const string Notices = nameof(Notices);
     public const string IgnoredNotices = nameof(IgnoredNotices);
+    /// <summary>Hide all notices for the named item.</summary>
+    public const string MuteNotice = nameof(MuteNotice);
     public const string RestoreNotice = nameof(RestoreNotice);
     public const string DeleteNotice = nameof(DeleteNotice);
     public const string NoticesRename = nameof(NoticesRename);

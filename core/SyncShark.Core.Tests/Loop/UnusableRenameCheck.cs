@@ -45,7 +45,7 @@ internal static class UnusableRenameCheck
         var effects = new ConcurrentQueue<string>(); var failures = 0;
         var log = new RepairChecks.Log(line => {
             if (line.StartsWith("Effect\t", StringComparison.Ordinal)) effects.Enqueue(line.Split('\t')[1]);
-            if (line.StartsWith($"Failed\tRecord\t{old}\t", StringComparison.Ordinal)) Interlocked.Increment(ref failures);
+            if (line.StartsWith($"Failed\tMoveLocal\t{old}\t", StringComparison.Ordinal)) Interlocked.Increment(ref failures);
         });
         await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log);
         var (loop, work, until) = RepairChecks.Start(pair, db, volume, cloud, log, clock, ct);

@@ -51,12 +51,21 @@ internal sealed partial class CliExchange
         if (!result.IsOk()) throw new Unsuccessful(result);
     }
     private async Task Read() {
+        if (Key == CommandKeys.DropboxRoutes) {
+            var routes = await Call(Key,new DropboxRoutes(cmd.Value(OptionKeys.Search)));
+            await output.WriteLineAsync(Value<JsonElement>(routes).GetRawText());
+            return;
+        }
         if (Key == Activity) { await ReadActivity(); return; }
         if(Key==DrivesList) {
             var rows=Value<DriveStateRow[]>(await Call(Key,new Empty())); var ready=await DriveProgram.RuntimeReady(DriveProgram.Run);
             await output.WriteLineAsync(JsonSerializer.Serialize(rows.Select(row=>row with {RuntimeReady=ready}),ApiWire.Json)); return;
         }
         if(Key==FailedSaveNotices){await output.WriteLineAsync(Value<JsonElement>(await Call(Key,new Empty())).GetRawText());return;}
+        await ReadPairs();
+    }
+
+    private async Task ReadPairs() {
         bool any = false, diskFull = false;
         await foreach (var info in Pairs()) {
             any = true; var pair = info.Definition;

@@ -8,10 +8,59 @@ namespace SyncShark.Core.Tests.Dropbox;
 
 internal static class AccountFilesChecks
 {
+    private static async Task RouteFiles(HostApi api,string account,HostContractChecks.Fixture fixture,List<string> calls)
+    {
+        const string method = "dropbox.api";
+        var generation = fixture.Host.Generation;
+        var list = await api.Call("dropbox.routes",new DropboxRoutes("TEMPORARY_LINK"));
+        var dry = new DropboxCall("absent",DropboxProtocol.Upload,true,"@missing");
+        Check.Require(list.Value is JsonElement rows && rows.GetProperty("count").GetInt32()==1 &&
+            (await api.Call(method,dry)).Refusal==TextKey.DropboxConfirm &&
+            (await api.Call(method,new {account,route=DropboxProtocol.Delete})).Status==ApiResult.Invalid &&
+            (await api.Call(method,new DropboxCall(account,DropboxProtocol.Upload,false,In:"relative"))).Status==ApiResult.Invalid &&
+            (await api.Call(method,new DropboxCall(account,"oauth2/token",false))).Status==ApiResult.Invalid &&
+            (await api.Call(method,new DropboxCall(account,DropboxProtocol.Download,true))).Status==ApiResult.Invalid &&
+            (await api.Call(method,new DropboxCall(account,DropboxProtocol.GetMetadata,true,"""{"a":1,"a":2}"""))).Status==ApiResult.Invalid &&
+            (await api.Call(ApiWire.CallFrame(method,dry,"stale"),default)).Status==ApiResult.Stale && fixture.Providers==0 && calls.Count==0,
+            "Invalid or unconfirmed route touched a provider");
+        foreach (var route in new[] { DropboxProtocol.DeleteBatch, DropboxProtocol.CreateFolderBatch, DropboxProtocol.Thumbnails }) {
+            var items = Enumerable.Repeat("/File",Routes.MaxEntries(route)+1);
+            var body = route == DropboxProtocol.CreateFolderBatch ? JsonSerializer.Serialize(new { paths = items }) :
+                JsonSerializer.Serialize(new { entries = items.Select(path => new { path }) });
+            var result = await api.Call(method,new DropboxCall(account,route,false,body));
+            Check.Require(result.Status == ApiResult.Refused && result.ShownReason() == Text.Get(TextKey.DropboxBatchTooLarge) && calls.Count == 0,
+                "Oversized batch was sent, split or refused without a reason");
+        }
+        var read = new DropboxCall(account,DropboxProtocol.TemporaryLink,true);
+        Check.Require((await api.Call(method,read)).IsOk() && fixture.Host.Generation==generation && calls.SequenceEqual([DropboxProtocol.TemporaryLink]),
+            "Read needed confirmation, notified a watcher or did extra work");
+        var path=Path.Combine(fixture.Folder.FullName,"chosen.txt");
+        await File.WriteAllTextAsync(path,"{}");
+        var upload=await api.Call(method,new DropboxCall(account,DropboxProtocol.Upload,false,"@"+path,In:path));
+        var download=await api.Call(method,new DropboxCall(account,"files/get_thumbnail_v2",true,Out:path));
+        var export=await api.Call(method,read with {Out=path});
+        Check.Require(upload.Value is JsonElement sent && sent.GetProperty("content").GetString()=="{}" &&
+            download.Value is JsonElement saved && saved.GetProperty("result").GetProperty("bytes").GetInt64()==5 &&
+            ContentHash.IsValid(saved.GetProperty("result").GetProperty("contentHash").GetString()!) &&
+            saved.GetProperty("result").GetProperty("metadata").GetProperty("content_hash").GetString()=="source" &&
+            await File.ReadAllTextAsync(saved.GetProperty("path").GetString()!)=="image" && await File.ReadAllTextAsync(path)=="{}" &&
+            export.Value is JsonElement output && (await File.ReadAllTextAsync(output.GetProperty("path").GetString()!)).Contains("video"),
+            "Upload, thumbnail digest, collision or RPC export failed");
+    }
+
     internal static async Task Run(){
         var calls=new List<string>();
         using var http=new HttpClient(new ReplyWire(async(request,ct)=>{
             var route=Routes.NameOf(request.RequestUri)!;calls.Add(route);
+            if (route == "files/get_thumbnail_v2") {
+                var response = await Json("image");
+                response.Headers.Add("Dropbox-API-Result","""{"content_hash":"source"}""");
+                return response;
+            }
+            if (route == DropboxProtocol.Upload) {
+                var content = await request.Content!.ReadAsStringAsync(ct);
+                return await Json(JsonSerializer.Serialize(new { content }));
+            }
             using var doc=JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));var arg=doc.RootElement;
             if(route==DropboxProtocol.GetMetadata){
                 var id=arg.GetProperty("path").GetString();
@@ -36,10 +85,14 @@ internal static class AccountFilesChecks
         await using (var limited = new HostContractChecks.Fixture(_ => provider)) {
             await limited.Start();
             var readOnly = new HostApi(limited.Host, commands);
+            Check.Require((await readOnly.Call("dropbox.api",new DropboxCall(account,DropboxProtocol.GetMetadata,true))).Status==ApiResult.Unsupported,
+                "raw route fell back to reader");
             var unsupported = await readOnly.Call("item.revisions", new ItemRevisions(account, "File"));
             Check.Require(unsupported.Status == ApiResult.Failed && unsupported.Reason?.StartsWith(nameof(InvalidCastException), StringComparison.Ordinal) == true &&
                 calls.Count == 0, "The reader supplied an undeclared account capability");
         }
+        await RouteFiles(api,account,fixture,calls);
+        calls.Clear();
         var outcomes=new List<ItemOutcome>();
         Task<ApiResult> Move(string parent,string id,string leaf,bool copy=false)=>api.Call("item.move",new ItemMove(account,[new(new("File","id:chosen"),new(parent,id),leaf)],copy),default,row=>{outcomes.Add(row.Deserialize<ItemOutcome>(ApiWire.Json)!);return Task.CompletedTask;});
         Check.Require((await Move("","ns:43","Leaf")).Status==ApiResult.Partial && calls.Count==0,"Unbound root admitted a mutation");

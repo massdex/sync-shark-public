@@ -46,6 +46,14 @@ public static partial class SelectedFiles
         }
     }
 
+    internal static LocalReadStream Source(string path, out long size)
+    {
+        if (LocalStat.Read(path) is not { IsFolder:false, Size:>=0 } facts || facts.Cloud.HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException();
+        size = facts.Size;
+        return LocalWrites.SourceFile(path,facts);
+    }
+
     /// <summary>Hold the directory while enumerating and the version while uploading. A failed parent never schedules children.</summary>
     public static async Task Upload(string source,string to,string? rev,IRemoteWriter writer,
         Func<string,string,WriteResult,Task> settled,CancellationToken ct)

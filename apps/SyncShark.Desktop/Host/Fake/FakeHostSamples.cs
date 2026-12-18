@@ -51,14 +51,14 @@ internal static class FakeHostSamples
     }
 
     private static ItemInfo Notice(string path, string reason, string fix) =>
-        new(path, Text: reason + Environment.NewLine + fix, Actions: [NoticeOffer.Retry, NoticeOffer.Ignore]);
+        new(path, Text: reason + Environment.NewLine + fix, Actions: [NoticeOffer.Retry, NoticeOffer.Ignore, NoticeOffer.Mute]);
 
     // A refused deletion whose version can be deleted, shown beside each pair's other notices.
     private static ItemInfo Refusal()
     {
         var path = FakeStrings.Get("SampleRefusalPath");
         return new(path, Text: FakeStrings.Get("RecycleUnavailable").Replace("{Path}", path),
-            Actions: [NoticeOffer.Retry, NoticeOffer.Ignore, NoticeOffer.DeleteRefusedVersion], Version: Guid.NewGuid().ToString("N"));
+            Actions: [NoticeOffer.Retry, NoticeOffer.Ignore, NoticeOffer.DeleteRefusedVersion, NoticeOffer.Mute], Version: Guid.NewGuid().ToString("N"));
     }
 
     private static FakeRunState CreateDesignAutoSync()

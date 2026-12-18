@@ -41,7 +41,7 @@ internal sealed class HostDispatch(Host host)
                 result = await handler(input,progress,ct);
             }
             // A preview changes nothing, so it does not make watchers reload.
-            if (act && input is not (EmptyBin { Preview: true } or ItemRename { Preview: true } or SetExclusion { Preview: true }) && result.Status is ApiResult.Ok or ApiResult.Partial) host.Changed(); return result;
+            if (act && input is not (DropboxCall { Preview: true } or EmptyBin { Preview: true } or ItemRename { Preview: true } or SetExclusion { Preview: true }) && result.Status is ApiResult.Ok or ApiResult.Partial) host.Changed(); return result;
         }));
     }
     private static Dictionary<string,JsonElement> Catalog() {
@@ -101,7 +101,7 @@ internal sealed class HostDispatch(Host host)
         string variant = input switch {
             string local => local, DriveSet d => d.Preference == null ? CommandKeys.DrivesDisable : CommandKeys.DrivesEnable,
             ItemMove {Copy:true} => OptionKeys.CopyFile, SetPaused p => p.Paused ? CommandKeys.Pause : CommandKeys.Resume,
-            SetIgnored i => i.Ignored ? NoticeOffer.Ignore : NoticeOffer.Restore, Pin p => p.Pinned ? CommandKeys.KeepOnThisPc : CommandKeys.MakeOnlineOnly,
+            SetIgnored i => i.Mute ? NoticeOffer.Mute : i.Ignored ? NoticeOffer.Ignore : NoticeOffer.Restore, Pin p => p.Pinned ? CommandKeys.KeepOnThisPc : CommandKeys.MakeOnlineOnly,
             ItemRename or SetExclusion => OptionKeys.Confirm, AcceptRoots r when r.ValidChoice() => r.Choice,
             RemovePair {Choice: OptionKeys.DownloadValue or OptionKeys.NowValue or OptionKeys.CancelValue} r => r.Choice,
             AddPair { FirstSync: OptionKeys.PcValue or OptionKeys.DropboxValue or OptionKeys.NewestValue } a => a.FirstSync,
@@ -112,7 +112,7 @@ internal sealed class HostDispatch(Host host)
         var (pair,path) = input switch { ItemPath i => (i.Pair,i.Path), SetIgnored i => (i.Pair,i.Path), Pin i => (i.Pair,i.Path),
             DeleteRefusedVersion i => (i.Pair,i.Path), _ => ("","") };
         if (reply.Status is ApiResult.Invalid or ApiResult.NotReady or ApiResult.Unsupported || !Guid.TryParseExact(pair,ResourceNames.IdFormat,out _)) (pair,path)=("","");
-        else try { path = HostApi.NoticePath(path,input switch { ItemPath i => i.Notice, SetIgnored i => i.Notice, _ => null }); }
+        else try { path = HostApi.NoticePath(path,input switch { ItemPath i => i.Notice, SetIgnored i => i.Notice, _ => null },input is SetIgnored { Mute:true }); }
         catch (ArgumentException) { path = ""; }
         LogFiles.Result(key,reply.Status,path,string.Join(" ", new[]{variant,pair,reply.Refusal?.ToString()}.Where(v=>!string.IsNullOrEmpty(v))));
     }

@@ -212,6 +212,33 @@ internal static class ScreensTests
         });
     }
 
+    private static async Task MuteItem(Instrumentation runner,Main main,TestHost host,Notices sheet,string id)
+    {
+        const string leaf="example.txt", message="Connection lost";
+        await RecordNotice(host,id,leaf);
+        var row=host.Store.Pairs.Find(id,PathNames.Key(leaf))!;
+        await host.Store.Base.RecordAsync(id,[new(row,RecordKind.Failed,row.Local,null,null,nameof(TextKey.DownloadIncomplete)+"\t"+message,long.MaxValue)],default);
+        await RefreshPairs(runner,main); sheet.pair=main.Pairs.Single(p=>p.Definition.Id==id);
+        await OnScreen(runner,sheet.Show,"Mute action"); var list=Items(sheet);
+        await UiWait.Rendered(runner,main,()=>Shows(list,leaf) && sheet.RowsReady);
+        runner.RunOnMainSync(()=>{
+            var actions=new Screens.NoticeActions(main,sheet);
+            Check.Require(!actions.Offered(null!).Any(c=>c.Word==NoticeOffer.Mute) && GlyphPaths.Stop!=GlyphPaths.Pause &&
+                actions.Offered(new(sheet.pair,new(leaf,Actions:[NoticeOffer.Mute],IsFolder:true))).Single().Label==ClientKey.NoticeMuteFolder,
+                "Mute belongs only to the file or folder row");
+            Check.Require(!UiWait.Tree(list).OfType<TextView>().Any(v=>v.Text?.Contains(message)==true),"Detail on notice row");
+            ((ViewGroup)list.GetChildAt(0)!).GetChildAt(0)!.PerformClick();
+        });
+        await UiWait.Rendered(runner,main,()=>Visible().OfType<TextView>().Any(v=>v.Text?.EndsWith(message,StringComparison.Ordinal)==true));
+        runner.RunOnMainSync(()=>ClickDialog(global::Android.Resource.Id.Button1));
+        ShellNavigationTests.Pick(runner,()=>list.GetChildAt(0)!.FindViewById(Resource.Id.activity_menu),Notices.T(ClientKey.NoticeMuteFile));
+        await UiWait.Rendered(runner,main,()=>sheet.RowsReady && !sheet.working && list.Count==0);
+        await OnScreen(runner,async ()=>{sheet.hidden=true;await sheet.Load();},"Ignored after mute");
+        await UiWait.Rendered(runner,main,()=>Shows(list,"Always ignored") && Shows(list,leaf));
+        ShellNavigationTests.Pick(runner,()=>list.GetChildAt(0)!.FindViewById(Resource.Id.activity_menu),Notices.T(ClientKey.NoticeUnhide));
+        await UiWait.Rendered(runner,main,()=>sheet.RowsReady && !sheet.working && list.Count==0);
+    }
+
     private static async Task ChangedMenu(Instrumentation runner,Main main,TestHost host,Notices sheet,string id)
     {
         const string b="extra";
@@ -411,6 +438,7 @@ internal static class ScreensTests
         await Scenario("A2/A3 result",s=>NoticePages(runner,main,host,s,id,true));
         foreach(var action in new[]{ClientKey.NoticeRetry,ClientKey.NoticeIgnore,ClientKey.NoticeUnhide})
             await Scenario("A3 "+action,s=>Consent(runner,main,host,s,id,action));
+        await Scenario("Mute item",s=>MuteItem(runner,main,host,s,id));
         await Scenario("A3 popup",s=>ChangedMenu(runner,main,host,s,id));
         await Scenario("A3 vanished",s=>Consent(runner,main,host,s,id,ClientKey.NoticeIgnore,vanish:true));
         await Scenario("A4 cancel",s=>Consent(runner,main,host,s,id,ClientKey.NoticeIgnore,cancel:true));

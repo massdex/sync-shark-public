@@ -63,6 +63,28 @@ public sealed class NoticeActionRenderTests(WpfTestApp wpf)
         inner.Present = true; vm.ApplyPairs(true); await vm.Load; Picture(vm,theme,"reconnected","2 open for this pair");
     });
 
+    /// <summary>Only the row menu offers the stop action; Restore all brings back the current issue.</summary>
+    [Theory, InlineData("Light"), InlineData("Dark")]
+    public Task Mute_is_an_item_action(string theme) => OnDispatcher(async () => {
+        var host = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);
+        var item = new ItemInfo("Notes/example.txt",nameof(TextKey.DownloadIncomplete),"Incomplete",Actions:["ignore","mute"],Detail:"Connection lost");
+        host.Items("p").Add((item,false));
+        var vm = new NoticesViewModel(host,new RecordingDialogService()); vm.Refresh(); await vm.Load;
+        var row = Assert.Single(vm.ActivityRows);
+        Assert.False(vm.Mute.CanExecute(vm.Choices)); Assert.True(vm.Mute.CanExecute(row.Target));
+        Assert.Equal(("Always ignore this file","stop","pause"),(row.Mute.Label,row.Mute.Icon,NoticeActionDisplay.Ignore.Icon));
+        Assert.Equal("Always ignore this folder",(row with { Target=row.Target with { Item=item with { IsFolder=true } } }).Mute.Label);
+        Assert.DoesNotContain(item.Detail!,row.Subtitle!); vm.Row=item; Picture(vm,theme,"download",item.Detail);
+        await vm.Mute.ExecuteAsync(row.Target); await vm.Load;
+        Assert.Empty(vm.ActivityRows); Assert.Equal(0,host.Pairs.Single().Notices);
+        vm.Ignored=true; await vm.Load; var marker=Assert.Single(vm.ActivityRows);
+        Assert.Equal(new[]{item.Path,"Always ignored"},marker.DetailFields.Select(f=>f.Value));
+        Assert.False(vm.Mute.CanExecute(marker.Target)); Assert.True(vm.Restore.CanExecute(marker.Target));
+        vm.Row=marker.Target.Item; Picture(vm,theme,"muted","Always ignored");
+        await vm.Restore.ExecuteAsync(vm.Choices); await vm.Load;
+        vm.Ignored=false; await vm.Load; Assert.Equal(item,Assert.Single(vm.ActivityRows).Target.Item);
+    });
+
     private Task OnDispatcher(Func<Task> exercise) {
         Task run=Task.CompletedTask; wpf.Run(_ => run=exercise()); return run;
     }

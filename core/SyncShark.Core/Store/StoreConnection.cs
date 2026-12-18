@@ -100,13 +100,13 @@ internal sealed class StoreConnection : IDisposable
     internal IEnumerable<Notice> Appeared(PairDef pair)
     {
         foreach (var rule in pair.Rules.Exclusions)
-            if (rule.Kept != Kept.Both && Find(pair.Id, PathNames.Key(rule.Path)) is { } root && rule.AppearanceReason(root) is {} reason)
-                yield return new(pair.Id, rule.Path, reason, null, 0, 0, root);
+            if (rule.Kept != Kept.Both && Rows(SqlKey.UnmutedRow, Row, ("p", pair.Id), ("k", PathNames.Key(rule.Path))).SingleOrDefault() is { } root && rule.AppearanceReason(root) is {} reason)
+                yield return new(pair.Id, rule.Path, reason, null, 0, 0, root, root.Local?.IsFolder ?? root.Remote?.IsFolder ?? root.Base?.IsFolder ?? false);
     }
     internal static Notice ReadNotice(SqliteDataReader r)
     {
         var parts = r.GetString(2).Split('\t', 2);
-        return new Notice(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), parts[0], parts.ElementAtOrDefault(1), r.GetInt32(3), r.GetInt64(4));
+        return new Notice(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), parts[0], parts.ElementAtOrDefault(1), r.GetInt32(3), r.GetInt64(4), IsFolder: Num(r, "is_folder") == 1);
     }
     internal ItemRow? Find(string p, string k) => Rows(SqlKey.ReadRow, Row, ("p", p), ("k", k)).SingleOrDefault();
     internal ItemRow? VisibleNotice(string pairId, string path) =>

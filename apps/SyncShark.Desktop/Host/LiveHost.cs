@@ -212,19 +212,14 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
         foreach(var (log,display) in home)
             if(log==target) readers.Add(display); else _=LogReader.WatchLog(host,source,generation,log,[display],ct,followActivity:supportsActivityWatch ? false : null);
         async Task<Action?> OnWake(Wake wake) {
-            if(wake.LastStatusChange is not {} status || status>generation) return ()=>Changed?.Invoke();
+            if(PairStatusUpdates.NeedsFullStatus(wake,generation)) return ()=>Changed?.Invoke();
             Exception? error=null; IReadOnlyList<PairInfo> rows=[];
             try {
                 if(wake.LivePairs is {} livePairs) {
-                    rows=Pairs.Select(p=>{ var live=livePairs.GetValueOrDefault(p.Definition.Id);
-                        return p with {Activity=live?.Activity,Phase=live?.Phase,Running=live!=null,ObservationAttached=live?.ObservationAttached ?? false};
-                    }).ToArray();
+                    rows=PairStatusUpdates.MergeLive(Pairs,livePairs);
                 } else {
                     var page=await Pages<PairInfo,PageFrom>(HostMethods.PairList,a=>new(a,DefinitionOnly:true),ct,host);
-                    var byId=page.ToDictionary(p=>p.Definition.Id);
-                    rows=Pairs.Select(p=>byId.TryGetValue(p.Definition.Id,out var live) ? p with {
-                        Activity=live.Activity, Phase=live.Phase, Running=live.Running,
-                        HoldReason=live.HoldReason, ObservationAttached=live.ObservationAttached } : p).ToArray();
+                    rows=PairStatusUpdates.MergeLight(Pairs,page);
                 }
                 ct.ThrowIfCancellationRequested();
                 if(!ReferenceEquals(info,fullInfo)) return null;

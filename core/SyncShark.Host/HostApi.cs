@@ -21,6 +21,7 @@ public sealed partial class HostApi
         dispatch.BindProgress<FolderChildren>("FolderChildren", Children);
         dispatch.BindProgress<CreateFolder>(nameof(CreateFolder),(p,_,ct)=>Create(p,ct),body=>CreateLocal(ApiWire.Input<CreateLocalFolder>(body)));
         BindReads();
+        BindDropbox();
         BindFiles();
         dispatch.Bind<Empty>(HostDispatch.HostGet, (_,_) => { var generation = host.Generation; return Task.FromResult(new ApiResult(ApiResult.Ok, new HostInfo(instance, ApiWire.Version, dispatch.Methods, host.StartupState, host.Refusal,generation,host.AppSettings) {SupportsActivityWatch=true})); });
         dispatch.Bind<EmptyBin>(CommandKeys.BinEmpty, EmptyPrivateBin);
@@ -35,7 +36,7 @@ public sealed partial class HostApi
         dispatch.Bind<AcceptRoots>("PairAcceptRoots", Roots);
         dispatch.BindProgress<ItemPath>("ItemRetry", (p,_,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Retry(p.Pair,NoticePath(p.Path,p.Notice),ct,p.Notice) ? ApiResult.Ok : ApiResult.Absent); },ct),
             noticeBatch: (method,p,ct) => ApplyNoticeBatch(method, p, retry: true, ct));
-        dispatch.BindProgress<SetIgnored>("ItemSetIgnored", (p,_,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Store!.Pairs.IgnoreAsync(p.Pair,NoticePath(p.Path,p.Notice),ct,p.Ignored,p.Notice) ? ApiResult.Ok : ApiResult.Absent); },ct),
+        dispatch.BindProgress<SetIgnored>("ItemSetIgnored", (p,_,ct) => Mutate(async () => { await Pair(p.Pair,ct); return new(await host.Store!.Pairs.IgnoreAsync(p.Pair,NoticePath(p.Path,p.Notice,p.Mute),ct,p.Ignored,p.Notice,p.Mute) ? ApiResult.Ok : ApiResult.Absent); },ct),
             noticeBatch: (method,p,ct) => ApplyNoticeBatch(method, p, retry: false, ct));
         dispatch.Bind<Pin>("ItemPin", (p,ct) => Mutate(async () => { host.Pin(await Pair(p.Pair,ct),PathNames.NormalizeCommandPath(p.Path),p.Pinned); return new(ApiResult.Ok); },ct));
         dispatch.Bind<DeleteRefusedVersion>("ItemDeleteRefusedVersion", Delete);
@@ -50,7 +51,7 @@ public sealed partial class HostApi
         dispatch.CheckCatalog();
     }
     // A notice action names its row by the stored inventory path, which a command path may refuse (a top-level drive-like name).
-    internal static string NoticePath(string path,string? notice) => notice == null ? PathNames.NormalizeCommandPath(path) : PathNames.NormalizeInventoryPath(path);
+    internal static string NoticePath(string path,string? notice,bool mute = false) => notice == null ? PathNames.NormalizeCommandPath(path,allowDriveName:mute) : PathNames.NormalizeInventoryPath(path);
     private void BindReads() {
         dispatch.BindProgress<ItemSearch>(nameof(ItemSearch), Search);
         dispatch.BindProgress<FolderChanges>(nameof(FolderChanges), Changes);

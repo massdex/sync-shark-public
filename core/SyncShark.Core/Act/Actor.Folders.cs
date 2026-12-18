@@ -171,14 +171,15 @@ public sealed partial class Actor
         if(side==Side.Remote) await RemoteBatch(children.Where(c=>!Folder(c)).ToList(),batch,ct,admitted:true);
         foreach(var child in children.Where(c=>side==Side.Local || Folder(c)))
         {
+            Exception? error=null;
             try {batch.Add(await One(child,caught,ct,diskFull,childOfRemoval:true,loser:loser));}
             catch(Exception e) when(diskFull(e))
             {
                 try { await Record(batch,ct); }
                 finally { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e); }
             }
-            catch(Exception e) when(!ct.IsCancellationRequested) {batch.Add(Error(child,e,side));}
-            Report(child,side,batch[^1]);
+            catch(Exception e) when(!ct.IsCancellationRequested) {error=e; batch.Add(Error(child,e,side));}
+            Report(child,side,batch[^1],error);
         }
         await Record(batch,ct);
         if(batch.Any(x=>x.Kind==RecordKind.Failed && x.Note==nameof(TextKey.RecycleFailed))) return Status(s,RecordKind.Failed,nameof(TextKey.RecycleFailed));

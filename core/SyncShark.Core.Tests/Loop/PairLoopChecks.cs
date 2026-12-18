@@ -175,7 +175,9 @@ internal static class PairLoopChecks
     private static async Task VanishedListingStartsNoRepair(bool missingRoot)
     {
         var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock); var (pair, cloud) = await RepairChecks.Bound(pc);
-        var log = RepairLog(out var repairs);
+        var stages = RepairLog(out var repairs);
+        var failures = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var log = new RepairChecks.Log(line => { stages.Line(line); if (line.StartsWith("Failed\t", StringComparison.Ordinal)) failures.Enqueue(line); });
         await using var db = await Db.OpenAsync(pc.At("vanished.db"), default, clock); await db.Pairs.AddAsync(pair, default);
         await using var volume = new VolumeFeed(pair.LocalRoot, db.Observed, log);
         await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
@@ -198,7 +200,8 @@ internal static class PairLoopChecks
             if (running.IsCompleted) await running;
             Check.Require(reader.Calls[nameof(reader.RootIdAsync)] == 1, "A vanished listing did not verify the root once");
             if (missingRoot)
-                Check.Require(running.IsCompletedSuccessfully && cursors.Count == 1 && db.Pairs.Find(pair.Id)!.LastError == nameof(TextKey.FailRootChanged),
+                Check.Require(running.IsCompletedSuccessfully && cursors.Count == 1 && db.Pairs.Find(pair.Id)!.LastError == nameof(TextKey.FailRootChanged) &&
+                    failures.SequenceEqual([LogLine.Of("Failed", "ReadDropboxFailed", pair.RemoteRoot, "RemoteReadStoppedException: " + Text.Get(TextKey.FailRootChanged), "Permanent")]),
                     "Missing Dropbox root did not stop with a root-change notice");
             else
                 Check.Require(!running.IsCompleted && cursors.Take(2).SequenceEqual([saved, saved]), "Transient listing failure did not resume the saved cursor");
@@ -595,7 +598,8 @@ internal static class PairLoopChecks
         var root = pair.LocalRoot;
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), default);
         await db.Pairs.AddAsync(pair, default);
-        var log = new RepairChecks.Log();
+        var refusals = new List<string>();
+        var log = new RepairChecks.Log(line => { if (line.StartsWith("Failed\t", StringComparison.Ordinal)) refusals.Add(line); });
         await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log);
         foreach (var eligible in new[] { false, true })
         foreach (var binding in new bool?[] { null, false, true })
@@ -620,6 +624,8 @@ internal static class PairLoopChecks
                 (await db.Pairs.ListAsync(default)).Single().LastError == (eligible && binding == false ? nameof(TextKey.OnlineOnlyForeignRoot) : null),
                 $"Wrong transition or cursor: eligible={eligible}, binding={binding}");
         }
+        Check.Require(refusals.SequenceEqual([LogLine.Of("Failed","RefuseRoot",root,Text.Get(TextKey.OnlineOnlyForeignRoot,(TextArg.Path,root)),"Permanent")]),
+            "Root refusal lost its reason or invented an exception");
     }
 
     internal static async Task OnlineRecovery()

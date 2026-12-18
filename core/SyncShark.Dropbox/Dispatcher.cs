@@ -41,6 +41,15 @@ public sealed class Dispatcher(DropboxApi scope)
         return results;
     }
 
+    internal async Task<JsonElement> SettleAsync(string check, string job, CancellationToken ct, Action<object>? refused = null)
+    {
+        var arg = JsonSerializer.Serialize(new { async_job_id = job });
+        JsonElement body;
+        do { body = await scope.CallJsonAsync(check, arg, static reply => reply, ct, retryFeed:false, refused:refused); }
+        while (DropboxErrors.Union(body) == TagInProgress);
+        return body;
+    }
+
     private async Task<IReadOnlyList<WriteResult>> Groups<T>(IReadOnlyList<T> items, string single, string batch, string check,
         Func<T,string> path, Func<T, object> one, Func<T[], object> many, Func<T, JsonElement, WriteResult> success, CancellationToken ct)
     {
@@ -58,10 +67,7 @@ public sealed class Dispatcher(DropboxApi scope)
                 try {
                     if (solo) return (Rows: (IReadOnlyList<WriteResult>)[success(rows[0], body.GetProperty(Metadata))], Failure: (WriteResult?)null);
                     if (DropboxErrors.Union(body) == AsyncJobId)
-                    {
-                        var arg = JsonSerializer.Serialize(new { async_job_id = DropboxEntries.Required(body, AsyncJobId) });
-                        do { body = await scope.CallJsonAsync(check, arg, token); } while (DropboxErrors.Union(body) == TagInProgress);
-                    }
+                        body = await SettleAsync(check, DropboxEntries.Required(body, AsyncJobId), token);
                     return (Rows: DropboxReplyShapes.Batch(batch, body, rows.Length, (i, m) => success(rows[i], m)), Failure: (WriteResult?)null);
                 } catch (OperationCanceledException) when(token.IsCancellationRequested){return (Rows:(IReadOnlyList<WriteResult>?)null,Failure:DropboxErrors.Unknown);}
                 catch (Exception e) when (!token.IsCancellationRequested && e is IOException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException or HttpRequestException)

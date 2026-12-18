@@ -5,6 +5,9 @@ public static class Text
 {
     private static readonly Lazy<IReadOnlyDictionary<TextKey, string>> Templates = new(Load);
 
+    /// <summary>Wire reason for an item muted across issues, distinct from its translated caption.</summary>
+    public static readonly string MutedItemCode = nameof(TextKey.MutedItem);
+
     /// <summary>Fills the template for key with the supplied named values.</summary>
     public static string Get(TextKey key, params (TextArg Name, string Value)[] values) =>
         CliCatalogResource.Fill(Templates.Value[key], values.Select(v => (v.Name.ToString(), v.Value)).ToArray());

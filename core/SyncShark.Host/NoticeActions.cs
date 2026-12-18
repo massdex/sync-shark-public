@@ -9,7 +9,7 @@ internal static class NoticeActions
 {
     private static readonly string[] Default = [Retry, Ignore], IgnoreOnly = [Ignore], RetryExclude = [Retry, Exclude, Ignore], ExcludeOnly = [Exclude, Ignore];
     // No Retry where the note waits for the item's own next observation or the decision gives the same answer on the same state;
-    // derived notices store nothing, so they offer only the Save that settles them.
+    // derived issues have no stored error to Ignore. Mute applies to the item, not the issue.
     private static readonly FrozenDictionary<string, string[]> Table = new Dictionary<string, string[]>
     {
         [nameof(TextKey.FailNameForbidden)] = [NoticeOffer.Rename, Swap, KeepDropboxOnly, Ignore], [nameof(TextKey.FailSkipped)] = ExcludeOnly,

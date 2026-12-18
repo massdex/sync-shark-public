@@ -1,4 +1,5 @@
 using static System.Net.HttpStatusCode;
+using SyncShark.Cli.Shared;
 using Microsoft.Win32.SafeHandles;
 using System.Security.Cryptography;
 using SyncShark.Core.Act;
@@ -96,6 +97,9 @@ internal static partial class ActorChecks
         byte[] bytes = [1, 2, 3], old = [4], arrival = [5];
         using var hash = reader.NewHash(); hash.Append(bytes);
         var source = new RemoteFacts(false, "id", "revision", hash.Finish(), bytes.Length, 1);
+        var events = new System.Collections.Concurrent.ConcurrentQueue<RunEvent>();
+        var capture = new Loop.RepairChecks.Log(line => events.Enqueue(RunEvent.Parse(line)));
+        var tracing = new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,new LocalWrites(),reader,reader,SettingsParser.Load(),capture,clock,()=>{});
         foreach (var action in new[] { "rename", "recycle", "replacement", "case", "late", "late-form", "interrupt", "corrupt", "unchanged", "replace-form" })
         {
             var parent = Directory.CreateDirectory(Path.Combine(pair.LocalRoot, action)).FullName;
@@ -120,7 +124,8 @@ internal static partial class ActorChecks
                     case "interrupt": throw new IOException("body interrupted");
                 }
             };
-            await actor.RunAsync([new(Op.Download,row)],true,default);
+            events.Clear();
+            await tracing.RunAsync([new(Op.Download,row)],true,default);
             Check.Require(observedDownload && activity.Operation==null && paused && !Directory.EnumerateFiles(pair.LocalRoot).Any(p => StageNames.IsStage(Path.GetFileName(p))),action + ": body not gated or stage leaked");
             var result = c.Find(pair.Id,row.Key)!;
             if (alternate) Check.Require(!File.Exists(Path.Combine(pair.LocalRoot, path)), "A composed duplicate was created");
@@ -129,6 +134,13 @@ internal static partial class ActorChecks
                 Check.Require(new RecycleBinReader().RecoveredVersions(parent).Contains(VersionLedger.Id(old)),"Old leaf not recoverable");
             } else {
                 Check.Require(result.Base == null && result.Tries > 0, action + ": stale transfer recorded or not due for retry");
+                if (action == "interrupt") {
+                    var attempt = events.Where(e => e.Kind != RunEventKind.Stage).Single();
+                    Check.Require(attempt == new RunEvent(RunEventKind.Failed,"Download",path,"DownloadIncomplete; IOException: body interrupted","Failed") &&
+                        result.LastError == "DownloadIncomplete\tbody interrupted" && result.Tries == row.Tries + 1, "Interrupted download lost the cause or counted twice");
+                    Check.Require(new RunHistory(RunHistory.AutoSync,LogLine.Automatic,clock.GetUtcNow(),RunHistory.Running).Count(attempt) is {Failed:1,Downloads:0},
+                        "A failed download counted as an effect");
+                }
                 if (action is "rename" or "recycle") Check.Require(!Directory.Exists(parent),"Recreated old path");
                 if (action == "rename") Check.Require(File.ReadAllBytes(Path.Combine(moved,"leaf")).SequenceEqual(old),"Touched moved leaf");
                 if (action == "replacement") Check.Require(!File.Exists(leaf),"Published into replacement");
@@ -284,8 +296,78 @@ internal static partial class ActorChecks
             relists == 0 && Directory.EnumerateFiles(pair.LocalRoot).Count() == 3, "The first spelling did not settle the original revision");
     }
 
+    private sealed class UnreadableSource : TestDoubles.PortableNames
+    {
+        public override LocalReadStream Source(PairDef pair,string path,LocalFacts? expected) => path switch {
+            "open" => throw new IOException("source unavailable"),
+            "read" => new(new Fakes.GatedBody([1],()=>throw new IOException("source interrupted"))),
+            _ => base.Source(pair,path,expected) };
+    }
+
+    private static Task FailureDetails() => WithPair(async (pair,scope,db,provider,bytes,digest) => {
+        var events = new System.Collections.Concurrent.ConcurrentQueue<RunEvent>();
+        var log = new Loop.RepairChecks.Log(line => { if (line.StartsWith("Failed\t",StringComparison.Ordinal)) events.Enqueue(RunEvent.Parse(line)); });
+        var actor = new Actor(pair,()=>scope,db.Observed,db.Base,new UnreadableSource(),provider,provider,SettingsParser.Load(),log,TimeProvider.System,()=>{});
+        ItemRow Row(string path) => db.Pairs.Find(pair.Id,PathNames.Key(path))!;
+        var source = new RemoteFacts(false,"id","rev",digest,bytes.Length,1);
+        const string body = "missing/body";
+        string[] paths = [body,"lock","invalid"];
+        await db.Observed.ApplyRemoteAsync(pair.Id,paths.Select(p=>new RemoteSeen(p,source with {Id=p,Rev=p=="invalid"?null:source.Rev})).ToArray(),null,default);
+        await actor.RunAsync([new(Op.Fail,Row(body),Note:nameof(TextKey.FailLocalUnreadable))],true,default);
+        Check.Require(events.Single() == new RunEvent(RunEventKind.Failed,"Fail",body,"FailLocalUnreadable","Failed") &&
+            await db.Pairs.IgnoreAsync(pair.Id,body,default),"Decision failed to retain its bare reason");
+        events.Clear();
+        provider.Open=(path,_)=>Task.FromResult<Stream>(new Fakes.GatedBody(bytes,()=> {
+            if(path=="/lock") throw new IOException("locked",LocalErrors.SharingViolationHResult);
+            var error = new HttpRequestException("body dropped");
+            error.Data[typeof(WriteResult)] = new WriteResult(Outcome.Transient,null,null,null);
+            throw error;
+        }));
+        await actor.RunAsync([new(Op.Download,Row(body)),new(Op.Download,Row("lock")),new(Op.Download,Row("invalid"))],true,default);
+        Check.Require(events.Count==3 && events.Single(e=>e.Path==body)==new RunEvent(RunEventKind.Failed,"Download",body,"DownloadIncomplete; HttpRequestException: body dropped","Failed") &&
+            events.Single(e=>e.Path=="lock").Detail=="FailLocalInUse; IOException: locked" && events.Single(e=>e.Path=="invalid").Detail=="FailRemoteUnreadable" &&
+            db.Pairs.VisibleNotice(pair.Id,body) is {Tries:2,LastError:"DownloadIncomplete\tbody dropped"} && await db.Pairs.IgnoreAsync(pair.Id,body,default),
+            "A body failure waited, hid a changed cause or leaked into another download");
+        await actor.RunAsync([new(Op.Download,Row(body))],true,default);
+        Check.Require(Row(body).Tries==3 && db.Pairs.VisibleNotice(pair.Id,body)==null,"Repeating a cause reset Ignore or lost a try");
+        const string detail = "déconnecté\tpart\nnext";
+        foreach (var message in new[] { detail, "", null }) {
+            provider.Open=(_,_)=>Task.FromResult<Stream>(new Fakes.GatedBody(bytes,()=>throw new ItemFailedException(body,TextKey.DownloadIncomplete,
+                message==null ? null : new IOException(message))));
+            events.Clear();
+            await actor.RunAsync([new(Op.Download,Row(body))],true,default);
+            Check.Require(events.Count==1 && db.Pairs.VisibleNotice(pair.Id,body)?.LastError == (string.IsNullOrEmpty(message) ? nameof(TextKey.DownloadIncomplete) : "DownloadIncomplete\t"+message),
+                "Changed issue stayed hidden, wrapper leaked or detail was lost");
+        }
+        provider.Open=null; provider.DownloadBytes=[];
+        await actor.RunAsync([new(Op.Download,Row(body))],true,default);
+        Check.Require(Row(body).LastError==nameof(TextKey.DownloadIncomplete) && Row("lock").LastError==nameof(TextKey.FailLocalInUse),"Length mismatch or lock acquired a message");
+        Check.Require(await db.Pairs.IgnoreAsync(pair.Id,body,default,mute:true),"Mute before retry");
+        provider.DownloadBytes=bytes;
+        await actor.RunAsync([new(Op.Download,Row(body))],true,default);
+        Check.Require(Row(body) is {Tries:0,LastError:null,Base:not null} && File.ReadAllBytes(Path.Combine(pair.LocalRoot,body)).SequenceEqual(bytes),"Retry did not recover");
+        Check.Require((await db.Pairs.NoticeCountsAsync(pair.Id,true,default))![nameof(TextKey.MutedItem)]==1,"Recovery lost the preference");
+        events.Clear();
+        provider.CreateParent=Outcome.Permanent;
+        await db.Observed.ApplyLocalAsync(pair.Id,[new("reply",new(true,1,0,1))],null,default);
+        await actor.RunAsync([new(Op.CreateRemoteFolder,Row("reply"))],true,default);
+        Check.Require(events.Single()==new RunEvent(RunEventKind.Failed,"CreateRemoteFolder","reply","FailRemoteUnreadable","Failed"),"Permanent reply lost its operation");
+        events.Clear();
+        await db.Observed.ApplyLocalAsync(pair.Id,[new("open",new(false,1,1,1)),new("read",new(false,2,1,1))],null,default);
+        await actor.PrepareAsync([new(Op.NeedHash,Row("open"))],default);
+        provider.Upload=async item=> { await item.Content.CopyToAsync(Stream.Null); return new(Outcome.Done,source,null,null); };
+        await actor.RunAsync([new(Op.Upload,Row("open")),new(Op.Upload,Row("read"))],true,default);
+        Check.Require(events.SequenceEqual([
+            new RunEvent(RunEventKind.Failed,"NeedHash","open","FailLocalUnreadable; IOException: source unavailable","Failed"),
+            new RunEvent(RunEventKind.Failed,"Upload","open","FailLocalUnreadable; IOException: source unavailable","Failed"),
+            new RunEvent(RunEventKind.Failed,"Upload","read","FailLocalUnreadable; IOException: source interrupted","Failed")]) &&
+            Row("open") is {Tries:2,LastError:nameof(TextKey.FailLocalUnreadable)} && Row("read") is {Tries:1,LastError:nameof(TextKey.FailLocalUnreadable)},
+            "Local source error was lost, relabelled or counted twice");
+    });
+
     public static async Task Run()
     {
+        await FailureDetails();
         await TwinUploads();
         var dir=Directory.CreateTempSubdirectory();
         try
@@ -463,7 +545,16 @@ internal static partial class ActorChecks
         {
             var pair=LocalWalkChecks.Pair(dir.FullName); var provider=new Provider();
             // No stores: a fetch while paused has only the callback identity and the remote reader.
-            var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),null!,null!,new LocalWrites(),provider,provider,SettingsParser.Load(),new Sink(),TimeProvider.System,()=>{});
+            var fetches = new List<string>();
+            var log = new Loop.RepairChecks.Log(fetches.Add);
+            var roots = pair.Roots!;
+            Actor.MarkAgreedRoot(pair with {Roots=roots with {VolumeSerial=~roots.VolumeSerial}},log);
+            Actor.ReconcilePin(pair,"missing",0,true,log);
+            Check.Require(fetches.Select(RunEvent.Parse).ToArray() is
+                [{What:"MarkAgreedRoot",Outcome:"Failed",Detail:var mark},{What:"ReconcilePin",Outcome:"Failed",Detail:var pin}] &&
+                mark.StartsWith("ChangedUnderneathException: ",StringComparison.Ordinal) && pin.Contains("Exception: ",StringComparison.Ordinal),
+                "Explorer status failures lost their exception types");
+            var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),null!,null!,new LocalWrites(),provider,provider,SettingsParser.Load(),log,TimeProvider.System,()=>{});
             byte[] original=[1,2,3,4]; using var hash=provider.NewHash(); hash.Append(original);
             var first=new RemoteFacts(false,"id","first",hash.Finish(),original.Length,1); provider.History.Add(first.Rev!,original);
             // T8: no prefix can reach the destination from an unverified stage, even when the requested range is good.
@@ -478,11 +569,14 @@ internal static partial class ActorChecks
                     partial=progress.SequenceEqual([(first.Size,1L)]) && output.Count==0;
                     if(cancel) stop.Cancel();
                 };
-                await actor.TransferAsync("file",(first.Rev!,first.Hash!,first.Size),body==null?1:0,body==null?2:1,(at,n,b,_)=>
+                fetches.Clear(); Exception? failure=null;
+                await actor.TransferAsync("file",(first.Rev!,first.Hash!,first.Size),body==null?1:0,body==null?2:1,(at,n,b,error)=>
                 {
-                    if(b==null) failed=true;
+                    if(b==null) { failed=true; failure=error; }
                     else { start??=at; stagedAtTransfer??=progress.LastOrDefault().Completed; output.AddRange(b.Take((int)n)); }
                 },stop.Token,(total,completed)=>progress.Add((total,completed)));
+                if (failed) Check.Require(failure != null && fetches.SequenceEqual([LogLine.Effect("Fetch","file",failure.GetType().Name + ": " + failure.Message,"Failed",first.Size)]),
+                    "Failed fetch lost its exception or file size");
                 Check.Require(partial,"First staged byte was not reported before the next read, or data was transferred early");
                 Check.Require(progress.All(p=>p.Total==first.Size) && progress[^1].Completed==(cancel?1:(body??original).Length),"Incorrect staging progress");
                 Check.Require(body!=null || cancel ? failed && output.Count==0 : !failed && start==1 && stagedAtTransfer==first.Size && output.SequenceEqual(original[1..3]),
@@ -509,7 +603,12 @@ internal static partial class ActorChecks
         var effects=new System.Collections.Concurrent.ConcurrentQueue<string>();
         var logPath=activityFolder==null ? null : new SyncShark.Cli.Shared.LogFiles().Resolve(activityFolder,pair.Id,"fixture")!;
         using var runLog=logPath==null ? null : new SyncShark.Host.RunLog(new SyncShark.Cli.Shared.LogFiles(),logPath,SettingsParser.Load().LogBufferCharacters);
-        var log = new Loop.RepairChecks.Log(line => { runLog?.Line(line); if (line.StartsWith("Effect	",StringComparison.Ordinal)) effects.Enqueue(line); });
+        var issues = new System.Collections.Concurrent.ConcurrentQueue<RunEvent>();
+        var log = new Loop.RepairChecks.Log(line => {
+            runLog?.Line(line);
+            if (line.StartsWith("Effect\t",StringComparison.Ordinal)) effects.Enqueue(line);
+            else if (line.StartsWith("Failed\t",StringComparison.Ordinal) || line.StartsWith("Issue\t",StringComparison.Ordinal)) issues.Enqueue(RunEvent.Parse(line));
+        });
         var settings=SettingsParser.Load();
         var provider=new Provider(); var actor=new Actor(pair,()=>scope,db.Observed,db.Base,new LocalWrites(),provider,provider,settings,log,TimeProvider.System,()=>{});
         await db.Pairs.AddAsync(pair,default);
@@ -770,7 +869,11 @@ internal static partial class ActorChecks
                         await Observe(resident,null);
                         if(folder=="locked")
                         {
+                            issues.Clear();
                             using(var locked=File.Open(Full(resident),FileMode.Open,FileAccess.Read,FileShare.Read)) await Run(Op.Download,folder);
+                            Check.Require(issues.Where(e=>e.Kind==RunEventKind.Failed).Select(e=>(e.What,e.Path)).SequenceEqual([("DeleteLocal",resident),("Download",folder)]) &&
+                                issues.Count(e=>e==new RunEvent(RunEventKind.Issue,"DeleteLocal",folder,"RecycleFailed","Failed"))==1,
+                                "Nested replacement counted an intermediate deletion or lost a child failure");
                             Check.Require(Row(folder).LastError==nameof(TextKey.RecycleFailed) && Directory.Exists(Full(folder)) && File.ReadAllBytes(Full(resident)).SequenceEqual(original),"Failed child recycle lost its bytes or the parent failure reason");
                             await Run(Op.Download,folder);
                             Check.Require(File.Exists(Full(folder)) && File.ReadAllBytes(Full(folder)).SequenceEqual(replacement),"Unlocked folder did not converge on retry");

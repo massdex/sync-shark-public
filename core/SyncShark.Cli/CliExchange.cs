@@ -42,7 +42,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
             }
             if (Key == HostStart) { LogFiles.Result(Key,ApiResult.Ok); return (SuccessExitCode,true); }
             if (IsRead(Key)) { await Read(); return (SuccessExitCode,true); }
-            if (Key is NoticesRename or NoticesExclude && (notice = await FindNotice()) == null) { LogFiles.Result(Key,ApiResult.Absent); return (UsageExitCode,true); }
+            if (Key is NoticesRename or NoticesExclude or RestoreNotice && (notice = await FindNotice()) == null) { LogFiles.Result(Key,ApiResult.Absent); return (UsageExitCode,true); }
             if (Key is NoticesRename or NoticesRenameAll or NoticesExclude or NoticesKeepDropboxAll) {
                 if (!cmd.IsPreview) LogFiles.Start(Key);
                 try { return (Key is NoticesRename or NoticesRenameAll ? await Rename() : await Exclude(),true); }
@@ -63,14 +63,23 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
             await RenderResult(r);
             return (r.Status == ApiResult.Failed ? TransientExitCode : SuccessExitCode,true);
         } catch (Unsuccessful failure) {
-            var r = failure.Result;
-            var reason = r.ShownReason() ?? (r.Status,Key) switch {
-                (ApiResult.Stale,CommandKeys.DeleteNotice) => Text.Get(TextKey.NoticeDeleteRefused,(TextArg.Path,PathNames.NormalizeCommandPath(Rel))),
-                (ApiResult.Absent,Retry or Ignore or RestoreNotice) => Text.Get(TextKey.ItemNotFound,(TextArg.Path,PathNames.NormalizeCommandPath(Rel))),
-                (ApiResult.Absent,_) when Id != null => Text.Get(TextKey.PairUnknown,(TextArg.Pair,Id)), _ => r.Status };
-            if (!(Key == Repair && r.Reason == RepairPair.MemberEnded)) await error.WriteLineAsync(reason);
-            return (r.Status is ApiResult.Invalid or ApiResult.Conflict or ApiResult.Refused or ApiResult.Absent || r.Status == ApiResult.Stale && Key == CommandKeys.DeleteNotice ? UsageExitCode : TransientExitCode,r.Status != ApiResult.Unknown);
+            return await WriteFailure(failure.Result);
         } catch (InvalidDataException e) { if (!cmd.IsPreview && !IsRead(Key)) LogFiles.Result(Key,ApiResult.Invalid); await error.WriteLineAsync(e.Message); return (UsageExitCode,true); }
+    }
+
+    private async Task<(int? ExitCode,bool ReceivedExit)> WriteFailure(ApiResult r) {
+        if (Key == DropboxApi) {
+            if (r.Value is JsonElement evidence) await error.WriteLineAsync(evidence.GetRawText());
+            if (r.Status is ApiResult.Unknown or ApiResult.Unrepresentable) await error.WriteLineAsync(Text.Get(TextKey.DropboxVerify));
+            else if (r.Value == null || r.Refusal != null) await error.WriteLineAsync(r.ShownReason() ?? r.Status);
+            return (r.Status is ApiResult.Invalid or ApiResult.Absent or ApiResult.Refused ? UsageExitCode : TransientExitCode, r.Status != ApiResult.Unknown);
+        }
+        var reason = r.ShownReason() ?? (r.Status,Key) switch {
+            (ApiResult.Stale,CommandKeys.DeleteNotice) => Text.Get(TextKey.NoticeDeleteRefused,(TextArg.Path,PathNames.NormalizeCommandPath(Rel))),
+            (ApiResult.Absent,Retry or Ignore or MuteNotice or RestoreNotice) => Text.Get(TextKey.ItemNotFound,(TextArg.Path,PathNames.NormalizeCommandPath(Rel,allowDriveName:Key is MuteNotice or RestoreNotice))),
+            (ApiResult.Absent,_) when Id != null => Text.Get(TextKey.PairUnknown,(TextArg.Pair,Id)), _ => r.Status };
+        if (!(Key == Repair && r.Reason == RepairPair.MemberEnded)) await error.WriteLineAsync(reason);
+        return (r.Status is ApiResult.Invalid or ApiResult.Conflict or ApiResult.Refused or ApiResult.Absent || r.Status == ApiResult.Stale && Key == CommandKeys.DeleteNotice ? UsageExitCode : TransientExitCode,r.Status != ApiResult.Unknown);
     }
 
     private async Task SendSelection(IFileSelection selection)
@@ -93,6 +102,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
     private object Input() {
         string V(string option) => cmd.Value(option)!;
         return Key switch {
+            DropboxApi => new DropboxCall(V(OptionKeys.Account),V(OptionKeys.Route),cmd.IsPreview,cmd.Value(OptionKeys.Body),cmd.Value(OptionKeys.In),cmd.Value(OptionKeys.Out)),
             BinEmpty => new EmptyBin(Preview: !cmd.Flag(OptionKeys.Confirm)),
             HostStop or AccountsConnect => new Empty(), AccountsDisconnect => new AccountId(V(OptionKeys.Account)),
             PairsAdd => new AddPair(V(OptionKeys.Name),V(OptionKeys.Local),V(OptionKeys.Path),V(OptionKeys.Account),cmd.Value(OptionKeys.FirstSync),cmd.Value(OptionKeys.OneSide)),
@@ -116,7 +126,8 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
             PairsExclude => new SetExclusion(Id,[new(Rel,cmd.Value(OptionKeys.Keep) ?? FolderStateChange.NotSynced)]),
             PairsInclude => new SetExclusion(Id,[new(Rel,FolderStateChange.Synced,cmd.Value(OptionKeys.Differs),cmd.Value(OptionKeys.OneSide))]),
             MakeOnlineOnly or KeepOnThisPc => new Pin(Id,Rel,Key==KeepOnThisPc), Pause or Resume => new SetPaused(Key==Pause,cmd.Value(OptionKeys.Pair),PauseChoice.ResumeAt(cmd.Value(OptionKeys.For))),
-            Retry => new ItemPath(Id,Rel), Ignore or RestoreNotice => new SetIgnored(Id,Rel,Key==Ignore),
+            Retry => new ItemPath(Id,Rel), Ignore or MuteNotice => new SetIgnored(Id,Rel,Key==Ignore,Mute:Key==MuteNotice),
+            RestoreNotice => new SetIgnored(Id,notice!.Path!,false,notice.Code),
             CommandKeys.DeleteNotice => new DeleteRefusedVersion(Id,Rel,V(OptionKeys.Version)), Repair => new RepairPair(Id,cmd.Flag(OptionKeys.ShowFiles)),
             _ => throw new InvalidDataException(Key)
         };
@@ -127,7 +138,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
         try { relative = PathNames.NormalizeCommandPath(Rel, allowDriveName: true); }
         catch (ArgumentException e) { await error.WriteLineAsync(e.Message); return null; }
         var key = PathNames.Key(relative);
-        await foreach (var item in Pages<ItemInfo>(Notices,a => new ItemList(Id,ItemList.Notices,a,Search:relative)))
+        await foreach (var item in Pages<ItemInfo>(Notices,a => new ItemList(Id,Key == RestoreNotice ? ItemList.Ignored : ItemList.Notices,a,Search:relative)))
             if (item.Path is {} path && PathNames.Key(path) == key) return item;
         await error.WriteLineAsync(Text.Get(TextKey.ItemNotFound,(TextArg.Path,Rel)));
         return null;
@@ -210,6 +221,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
     }
     private async Task RenderResult(ApiResult r) {
         switch (Key) {
+            case DropboxApi: await output.WriteLineAsync(JsonSerializer.Serialize(r.Value,ApiWire.Json)); break;
             case BinEmpty when !cmd.Flag(OptionKeys.Confirm): await output.WriteLineAsync(CliSyntax.Effect(Key)); break;
             case FoldersCreate: await output.WriteLineAsync(Value<string>(r)); break;
             case FoldersCreateLocal:

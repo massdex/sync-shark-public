@@ -1,4 +1,8 @@
 {
+  "DropboxBatchTooLarge": "This Dropbox batch has too many entries. Send fewer entries per request.",
+  "DropboxConfirm": "This Dropbox write requires --confirm.",
+  "DropboxVerify": "The Dropbox result is unknown. Verify the effect before submitting another request.",
+  "DropboxExportFailed": "Dropbox succeeded but the local export failed. Do not repeat the operation.",
   "UpdateCleanup": "Could not clean up the failed update download: {Message}",
   "UpdateAvailable": "Version {Value} is available.",
   "UpdateCurrent": "You are up to date.",
@@ -100,7 +104,8 @@
   "OutcomeUnconfirmed": "Dropbox did not confirm the rename; if it happened, the notice clears by itself",
   "NoticeKeepPcRefused": "A notice cannot keep an item only on this {0}. Use --keep both or --keep dropbox.",
   "NoticePathRequired": "{Value} requires --rel <path>.",
-  "NoticeItemActions": "Actions: retry or ignore --pair <id> --rel <path>; to stop syncing, notices exclude --pair <id> --rel <path>.",
+  "MutedItem": "Always ignored",
+  "NoticeItemActions": "Actions: retry or ignore --pair <id> --rel <path>; to hide all notices for this item, notices mute --pair <id> --rel <path>; to stop syncing, notices exclude --pair <id> --rel <path>.",
   "NoticeRetryRefusal": "Retry the item to check whether a file can be permanently deleted.",
   "NoticeDeleteAction": "Permanently delete the kept {0} file: notices delete --pair {Pair} --rel <path> --version {Value}",
   "RecycleFailed": "Could not move {Path} to the {1}. {Message}",
