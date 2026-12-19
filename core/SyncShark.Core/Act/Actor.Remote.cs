@@ -1,0 +1,140 @@
+using static SyncShark.Core.Contracts.PairActivitySlot;
+using SyncShark.Core.Store;
+
+namespace SyncShark.Core.Act;
+
+public sealed partial class Actor
+{
+    // One action batch holds execution results until store recording; order and cancellation apply to the same steps.
+    private async Task RemoteBatch(List<Step> steps,List<Recorded> results,CancellationToken ct,bool ownedRoot=false,bool admitted=false,Dictionary<Step,WriteResult?>? received=null)
+    {
+        if(steps.Count==0) return;
+        var working=new List<WorkingFile?>();
+        var op=steps[0].Op;
+        var sent=new List<Step>();
+        var uploads=new List<UploadItem>();
+        var paths=new List<string>();
+        var moves=new List<MoveItem>();
+        var deletes=new List<DeleteItem>();
+        try
+        {
+            foreach(var s in steps)
+            {
+                ct.ThrowIfCancellationRequested();
+                var r=s.Row;
+                try
+                {
+                    PrepareRemote(s,r,op,admitted,results,sent,working,uploads,paths,moves,deletes,nameof(steps));
+                }
+                catch(Exception e) when(!ct.IsCancellationRequested)
+                {
+                    if(received!=null) {
+                        received[s]=new(Outcome.Permanent,null,null,null);
+                        continue;
+                    }
+                    var side=op==Op.Upload?Side.Local:Side.Remote;
+                    results.Add(Report(s,side,Error(s,e,side),e));
+                }
+            }
+            if(sent.Count==0) return;
+            await Submit(sent,working,uploads,paths,moves,deletes,results,ct,ownedRoot,received);
+        }
+        finally {
+            foreach(var file in working) file?.Dispose();
+            foreach(var u in uploads) u.Content.Dispose();
+        }
+    }
+    private void PrepareRemote(Step s,ItemRow r,Op op,bool admitted,List<Recorded> results,List<Step> sent,List<WorkingFile?> working,
+        List<UploadItem> uploads,List<string> paths,List<MoveItem> moves,List<DeleteItem> deletes,string parameter)
+    {
+        var destination=On(r,Side.Remote);
+        var path=Remote(destination);
+        WorkingFile? file=null;
+        switch(op)
+        {
+            case Op.Upload:
+                if(r.Remote is {Rev:null} || r.Remote?.IsFolder==true) {
+                    results.Add(Status(s,RecordKind.Refused));
+                    return;
+                }
+                var source=On(r,Side.Local);
+                uploads.Add(new(files.Source(pair,source,r.Local),path,r.Remote?.Rev,r.Local!,source,destination,file=new()));
+                break;
+            case Op.DeleteRemote:
+                if(!(admitted || MayDelete(r,Side.Remote)) || r.Remote is not {IsFolder:false,Rev:not null}) {
+                    results.Add(Status(s,RecordKind.Refused));
+                    return;
+                }
+                deletes.Add(new(path,r.Remote.Rev));
+                break;
+            case Op.CreateRemoteFolder:
+                paths.Add(path);
+                break;
+            case Op.MoveRemote: case Op.RenameCaseRemote: case Op.RenameRemote:
+                moves.Add(new(path,Remote(s.Target!),op==Op.RenameRemote ? r.Remote!.Id : null));
+                break;
+            default: throw new ArgumentOutOfRangeException(parameter);
+        }
+        working.Add(file);
+        sent.Add(s);
+    }
+    private static IDisposable? Submitted(Op op,List<Step> sent) {
+        if(op==Op.Upload) return null;
+        var kind=op.IsMove()?PairActivityKind.Move:op==Op.DeleteRemote?PairActivityKind.Delete:PairActivityKind.CreateFolder;
+        var path=sent.Count==1?On(sent[0].Row,Side.Remote):null;
+        return Show(new(kind,kind==PairActivityKind.Move?Side.Remote:null,Side.Remote,
+            kind==PairActivityKind.Move?path:null,kind==PairActivityKind.Move?(sent.Count==1?sent[0].Target:null):path,ItemCount:sent.Count) {
+                IsFolder=sent.Count==1 && kind is PairActivityKind.Move or PairActivityKind.Delete ? sent[0].Row.Remote?.IsFolder : null,
+                Reason=sent.Count==1 && op is Op.MoveRemote or Op.RenameCaseRemote ? Text.Get(TextKey.ReasonChangedLocal) : null });
+    }
+    private async Task Submit(List<Step> sent,List<WorkingFile?> working,List<UploadItem> uploads,List<string> paths,List<MoveItem> moves,List<DeleteItem> deletes,List<Recorded> results,CancellationToken ct,bool ownedRoot,Dictionary<Step,WriteResult?>? received)
+    {
+        var op=sent[0].Op;
+        IReadOnlyList<WriteResult> replies;
+        try
+        {
+            using var group=Submitted(op,sent);
+            if(received==null && (op.IsMove() || op==Op.DeleteRemote))
+                for(int i=0;i<sent.Count;i++)
+                    if(sent[i].Row.Remote?.IsFolder==false) {
+                        WorkingFile file=new();
+                        working[i]=file;
+                        var path=On(sent[i].Row,Side.Remote);
+                        file.Start(op,sent[i].Target ?? path,op.IsMove()?path:null);
+                    }
+            replies=op switch {Op.Upload=>await writer.UploadAsync(uploads,ct),Op.DeleteRemote=>await writer.DeleteAsync(deletes,ct),Op.MoveRemote or Op.RenameCaseRemote or Op.RenameRemote=>await writer.MoveAsync(moves,ct),_=>await writer.CreateFoldersAsync(paths,ct)};
+            if(ct.IsCancellationRequested) {
+                if(replies.Any(r => r.Outcome==Outcome.Lost)) Relist();
+                ct.ThrowIfCancellationRequested();
+            }
+            if(replies.Count!=sent.Count) throw new InvalidDataException();
+        }
+        catch(Exception) when(!ct.IsCancellationRequested) { replies=[]; }
+        RecordReplies(op,sent,working,uploads,results,replies,ownedRoot,received);
+    }
+    private void RecordReplies(Op op,List<Step> sent,List<WorkingFile?> working,List<UploadItem> uploads,List<Recorded> results,
+        IReadOnlyList<WriteResult> replies,bool ownedRoot,Dictionary<Step,WriteResult?>? received)
+    {
+        for(int i=0;i<sent.Count;i++)
+        {
+            var s=sent[i];
+            // The feed settles a Dropbox rename; until then its row backs off and the caller gets the actual reply.
+            if(received!=null) {
+                received[s]=replies.Count==0?null:replies[i];
+                if(replies.Count!=0 && replies[i].Outcome==Outcome.Done) results.Add(Status(s,RecordKind.Refused));
+                continue;
+            }
+            var failure=op==Op.Upload ? ((LocalReadStream)uploads[i].Content).Failure : null;
+            if(failure!=null) results.Add(Error(s,failure,Side.Local));
+            else if(replies.Count==0) results.Add(Status(s,RecordKind.Lost));
+            else if(replies[i].Outcome!=Outcome.Done) results.Add(RemoteError(s,replies[i]));
+            else if(op==Op.DeleteRemote) results.Add(Deleted(s,Side.Remote));
+            else if(replies[i].Facts==null) results.Add(Status(s,RecordKind.Lost));
+            else if(op is Op.Upload or Op.CreateRemoteFolder) results.Add(Settle(s,ownedRoot,On(s.Row,Side.Local),s.Row.Local,replies[i].Facts));
+            else results.Add(Done(s,s.Other?.Local ?? s.Row.Local,replies[i].Facts,s.Target));
+            Report(s,Side.Remote,results[^1],failure);
+            working[i]?.Dispose();
+            working[i]=null;
+        }
+    }
+}
