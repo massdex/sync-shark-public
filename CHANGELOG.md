@@ -10,6 +10,23 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.105
+
+### Changed
+
+- The Home status card is about 11% shorter. It stays the same height as the status changes and fits without a scrollbar in normal use at any Windows display scale.
+- The status fin on Home is about 10% larger.
+- Pairs in the sidebar now uses the same link icon as the pair name on Home.
+
+### Fixed
+
+- The tray icon now matches the Home fin: orange while syncing, even with open notices, and red when idle with open notices or when a pair fails.
+- On Android, the Home fin now matches Windows: orange while the selected pair syncs, even with open notices, and red when the pair is idle with open notices or fails.
+
+### Removed
+
+- The Home status card no longer has a details (>) button or a list of completed items. You can still find completed items in Activity.
+
 ## 0.4.104
 
 ### Changed

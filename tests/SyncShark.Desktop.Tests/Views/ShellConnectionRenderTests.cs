@@ -25,6 +25,7 @@ public sealed class ShellConnectionRenderTests(WpfTestApp wpf)
             resources[0] = new ResourceDictionary { Source = new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
             Assert.True(shell.LoadAsync().IsCompletedSuccessfully);
             var files = shell.Navigation.Single(n => n.ViewModel is FilesViewModel);
+            Assert.Equal("link", shell.Navigation.Single(n => n.ViewModel == shell.PairsPage).IconName);
             if (selectFiles) shell.SelectedNavigation = files;
             window.Show();
             Capture("Connected");

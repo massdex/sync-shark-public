@@ -4,7 +4,7 @@
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
       <h:PageHeader Title="{text:Text Key=HomePage}" Margin="{StaticResource HomeHeaderMargin}"><h:PageHeader.Actions><StackPanel Orientation="Horizontal"><!-- PageLoading's fin and bar, compact: shown while Home reads again with its earlier counts held. --><ContentControl Template="{StaticResource LoadingMark}" Tag="{StaticResource CompactLoadingFinSize}" Focusable="False" Margin="{StaticResource HomeActionMargin}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="{text:Text Key=LoadingRows}" Visibility="{Binding RefreshingCounts,Converter={StaticResource BooleanToVisibilityConverter}}"/>          <ComboBox Style="{StaticResource HomePairPicker}" IsSynchronizedWithCurrentItem="True" Tag="folder" Margin="{StaticResource HomeActionMargin}" AutomationProperties.Name="{text:Text Key=SelectedPairLabel}" ItemsSource="{Binding PairOptions}" DisplayMemberPath="Name" SelectedValuePath="PairId" SelectedValue="{Binding SelectedPairId,Mode=TwoWay}"/></StackPanel></h:PageHeader.Actions></h:PageHeader>
       <Border Grid.Row="1" Style="{StaticResource Card}">
-      <!-- Keep the released 148 DIP viewport: three lines peak at 104 DIP (Segoe UI 13, 100–200%); centre them and scroll extra rows. -->
+      <!-- gui-0225: All pairs rows 32 + 23 + 36 + 35 DIP, rounded up per row to pixels at 100-250% in 25% steps, need at most 127 whole DIP. -->
       <ScrollViewer Height="{StaticResource HomeStatusContentHeight}" Focusable="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><Grid MinHeight="{StaticResource HomeStatusContentHeight}"><StackPanel VerticalAlignment="Center">
         <DockPanel><WrapPanel Visibility="{Binding SinglePair,Converter={StaticResource BooleanToVisibilityConverter}}" DockPanel.Dock="Right" VerticalAlignment="Top">
           <g:OverflowMenuButton Style="{StaticResource IconButton}" ToolTip="{Binding PauseLabel}" AutomationProperties.Name="{Binding PauseLabel}" Visibility="{Binding Selected.Definition.Rules.Paused,Converter={StaticResource InverseBoolToVisibility}}" ><g:CommandGlyph IconName="pause"/>
@@ -14,14 +14,7 @@
           <Button DockPanel.Dock="Right" VerticalAlignment="Top" Style="{StaticResource IconButton}" Command="{Binding NoticesPage}" ToolTip="{Binding NoticeCountText}" Visibility="{Binding NoticeCountText,Converter={StaticResource StringNotEmptyToVisibility}}">
             <g:CommandGlyph IconName="attention" Foreground="{DynamicResource AttentionBrush}"/>
           </Button>
-          <ToggleButton x:Name="Details" Style="{StaticResource IconButton}" ToolTip="{Binding Tag,ElementName=DisclosureGlyph}" DockPanel.Dock="Right" VerticalAlignment="Top" Visibility="{Binding HasItems,ElementName=CompletedRows,Converter={StaticResource BooleanToVisibilityConverter}}">
-            <g:CommandGlyph x:Name="DisclosureGlyph"><g:CommandGlyph.Style><Style TargetType="g:CommandGlyph">
-              <Setter Property="Tag" Value="{text:Text Key=HomeShowDetails}"/>
-              <Setter Property="IconName" Value="right"/>
-              <Style.Triggers><DataTrigger Binding="{Binding IsChecked,ElementName=Details}" Value="True"><Setter Property="IconName" Value="down"/><Setter Property="Tag" Value="{text:Text Key=HomeHideDetails}"/></DataTrigger></Style.Triggers>
-            </Style></g:CommandGlyph.Style></g:CommandGlyph>
-          </ToggleButton>
-          <DockPanel><ContentPresenter Focusable="False" IsHitTestVisible="False" DockPanel.Dock="Left" VerticalAlignment="Center" Width="{StaticResource HomeFinSize}" Height="{StaticResource HomeFinSize}" Margin="{StaticResource HomeFinMargin}" Content="{Binding State}" ContentTemplate="{StaticResource StatusMark}"/><StackPanel><TextBlock VerticalAlignment="Center" Style="{StaticResource PageTitle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding PairState}" x:Name="LiveHeadline" Text="{Binding PairState}"/>
+          <DockPanel><ContentPresenter Focusable="False" IsHitTestVisible="False" DockPanel.Dock="Left" VerticalAlignment="Center" Width="{StaticResource BrandFinSize}" Height="{StaticResource BrandFinSize}" Margin="{StaticResource HomeFinMargin}" Content="{Binding State}" ContentTemplate="{StaticResource StatusMark}"/><StackPanel><TextBlock VerticalAlignment="Center" Style="{StaticResource PageTitle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding PairState}" x:Name="LiveHeadline" Text="{Binding PairState}"/>
           <DockPanel>
           <DockPanel.Resources>
             <DataTemplate x:Key="Endpoint">
@@ -69,16 +62,7 @@
           </DataTemplate.Triggers>
           </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
           </DockPanel>
-        <TextBlock Visibility="{Binding Selected.ProblemText,Converter={StaticResource StringNotEmptyToVisibility}}" Text="{Binding Selected.ProblemText}" TextWrapping="Wrap"/>
-          <StackPanel Visibility="{Binding IsChecked,ElementName=Details,Converter={StaticResource BooleanToVisibilityConverter}}">
-            <TextBlock FontWeight="SemiBold" Text="{text:Text Key=HomeCompleted}" Visibility="{Binding HasItems,ElementName=CompletedRows,Converter={StaticResource BooleanToVisibilityConverter}}"/>
-            <ItemsControl x:Name="CompletedRows" Focusable="False" ItemsSource="{Binding Completed}"><ItemsControl.ItemTemplate><DataTemplate>
-              <DockPanel ToolTip="{Binding RowToolTip}" AutomationProperties.Name="{Binding RowToolTip}">
-                <TextBlock Text="{Binding PairName}" ToolTip="{Binding PairName}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="{StaticResource CompletedPairMargin}" Visibility="{Binding DataContext.SinglePair,RelativeSource={RelativeSource AncestorType=ItemsControl},Converter={StaticResource InverseBoolToVisibility}}"/>
-                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-              </DockPanel>
-            </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
-          </StackPanel>
+        <TextBlock Visibility="{Binding Selected.ProblemText,Converter={StaticResource StringNotEmptyToVisibility},FallbackValue=Collapsed}" Text="{Binding Selected.ProblemText}" TextWrapping="Wrap"/>
         </StackPanel></DockPanel></DockPanel>
         <TextBlock Visibility="{Binding Output,Converter={StaticResource StringNotEmptyToVisibility}}" x:Name="CommandFeedback" Text="{Binding Output}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
         <TextBlock Visibility="{Binding HasError,Converter={StaticResource BooleanToVisibilityConverter}}" Text="{Binding ErrorMessage}" Style="{StaticResource ErrorText}"/>

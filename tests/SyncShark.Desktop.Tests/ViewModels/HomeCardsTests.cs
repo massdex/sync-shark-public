@@ -11,13 +11,26 @@ namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
 
 public sealed class HomeCardsTests
 {
+    /// <summary>Open notices yield to work, but a failed pair still turns both fins red.</summary>
+    [Theory, InlineData(K.Upload,false,TrayState.Working), InlineData(K.Idle,false,TrayState.NeedsAttention), InlineData(K.Upload,true,TrayState.NeedsAttention)]
+    public void Tray_matches_the_Home_fin(K kind,bool failed,TrayState expected) {
+        var pair=TestSupport.TestHost.Pair("a","Pair A",@"C:\Pair","/Pair","account") with {CurrentLog="run",Activity=new(kind),Notices=1,ProblemText=failed?"Failed":null};
+        var host=new TestSupport.StatusPairsHost(new([pair])); host.Set(pair);
+        var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{});
+        var status=new StatusRead(new(ApiResult.Ok),new("peer",ApiWire.Version,[],HostInfo.Ready,null,1),[pair]);
+        home.ApplyStatus(status,false); home.ShowActivity(true);
+        Assert.Equal(expected,home.State);
+        Assert.Equal(home.State,TrayStateMapper.Map(status,false));
+        home.ShowActivity(false);
+    }
+
     [Fact]
     public void Card_reports_observed_endpoints_and_only_measured_upload_bytes() {
         var p=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account") with { Notices=1 };
         var now=DateTimeOffset.UnixEpoch; var pc=ClientText.Get("ThisPc"); var device=ClientText.Get("PcNoun");
         var operation=new PairActivityInfo(PairActivityKind.Upload,Side.Local,Side.Remote,"Folder/File.txt","folder/File.txt",12,3,9L<<20,20L<<20);
         var card=HomeActivityCard.From(operation,p,now,pc,device);
-        Assert.Equal("Uploading File.txt",card.Headline); Assert.Equal(TrayState.NeedsAttention,card.Mark);
+        Assert.Equal("Uploading File.txt",card.Headline); Assert.Equal(TrayState.Working,PairStateMapper.Map([p with {Activity=operation}]));
         Assert.Equal("Operation: Upload (This PC -> Dropbox)",card.Operation);
         Assert.Equal("File: Folder/File.txt -> folder/File.txt",card.Note);
         Assert.Equal(45,card.Percent); Assert.Contains(ClientText.FormatSize(9UL<<20),card.ProgressText); Assert.Equal("Contents: File 3 of 12 in this upload batch",card.Contents);
@@ -79,9 +92,11 @@ public sealed class HomeCardsTests
     public void Idle_card_is_green_only_while_the_watcher_is_attached() {
         var p=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account"); var idle=new PairActivityInfo(PairActivityKind.Idle);
         var now=DateTimeOffset.UnixEpoch; var pc=ClientText.Get("ThisPc"); var device=ClientText.Get("PcNoun");
-        Assert.Equal(TrayState.Watching,HomeActivityCard.From(idle,p,now,pc,device).Mark);
-        var detached=HomeActivityCard.From(idle,p with {ObservationAttached=false},now,pc,device);
-        Assert.Equal(TrayState.Off,detached.Mark); Assert.Equal(ClientText.Get("Off"),detached.Headline);
+        Assert.Equal(TrayState.Watching,PairStateMapper.Map([p with {Activity=idle}]));
+        Assert.Equal(ClientText.Get("HomeWatching"),HomeActivityCard.From(idle,p,now,pc,device).Headline);
+        var detached=p with {ObservationAttached=false,Activity=idle};
+        Assert.Equal(TrayState.Off,PairStateMapper.Map([detached]));
+        Assert.Equal(ClientText.Get("Off"),HomeActivityCard.From(idle,detached,now,pc,device).Headline);
     }
 
     [Fact]

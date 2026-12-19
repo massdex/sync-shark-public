@@ -998,7 +998,6 @@
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:TrayStateMapperTests.An_unreachab~le_host_is_u~navailable(HostReachability):void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:TrayStateMapperTests.Every_pair_paused_is_paused():void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:TrayStateMapperTests.Live_activit~y_refines_th~e_coarse_idl~e_phase(PairActivityKind, TrayState):void", ""], "value": 1}
-{"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:TrayStateMapperTests.Needs_attention_outranks_working():void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:TrayStateMapperTests.No_pairs_is_off():void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:TrayStateMapperTests.Starting_win~s_over_every~_other_state():void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:TrayStateMapperTests.Status_and_c~ounts_use_on~ly_the_displ~ayed_pairs():void", ""], "value": 1}

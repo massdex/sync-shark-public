@@ -19,8 +19,10 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
 {
     /// <summary>Live text changes, including overflow, must not move the following panels.</summary>
-    [Theory, InlineData("Light",840), InlineData("Dark",840), InlineData("Light",544), InlineData("Dark",544)]
-    public void Home_renders_the_observed_detail_of_each_working_step(string theme,int width) => wpf.Run(app => {
+    // Desktop content width: ShellWidth minus ExpandedRailColumn.
+    [Theory, InlineData("Light",1044), InlineData("Dark",1044), InlineData("Light",840), InlineData("Dark",840), InlineData("Light",544), InlineData("Dark",544)]
+    [InlineData("Light",1044,1.75)]
+    public void Home_renders_the_observed_detail_of_each_working_step(string theme,int width,double? dpi=null) => wpf.Run(app => {
         var resources=app.Resources.MergedDictionaries; var previous=resources[0];
         resources[0]=new ResourceDictionary {Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
         var pair=TestHost.Pair("a","Pair A",@"C:\Pair","/Pair","account") with {CurrentLog="sample"};
@@ -34,6 +36,7 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
         var home=new HomeViewModel(host,_=>Task.CompletedTask,_=>{},_=>{},reader:reader);
         var view=new HomeView {DataContext=home,Width=width,Height=600,FontFamily=new FontFamily("Segoe UI"),FontSize=13,
             UseLayoutRounding=true,Background=(Brush)app.FindResource("Canvas"),Foreground=(Brush)app.FindResource("Ink")};
+        if(dpi is double factor) VisualTreeHelper.SetRootDpi(view,new DpiScale(factor,factor));
         var page=(Grid)((ScrollViewer)view.Content).Content;
         var card=(Border)page.Children[1]; var following=page.Children[2];
         var viewport=Assert.IsType<ScrollViewer>(card.Child);
@@ -43,6 +46,11 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
         var deep=string.Concat(Enumerable.Repeat("Reference material/Quarterly reports/",5));
         (Size Size,double Y)? initial=null;
         try {
+            Render("all-idle",new(K.Idle),"Watching");
+            Render("all-idle-notices",new(K.Idle));
+            Render("all-paused",null,"Paused");
+            Render("all-apply",upload,"Uploading 8 files","2 of 12");
+            Assert.Equal(0,viewport.ScrollableHeight);
             Render("idle",new(K.Idle));
             Render("delete",new(K.Delete,WriteSide:Side.Remote,ItemCount:4,PlannedChanges:12,ProcessedChanges:5),"Removing 4 items","Dropbox");
             Assert.Contains("5 of 12",VisibleText(card));
@@ -82,26 +90,18 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
             Assert.True(viewport.VerticalOffset>0);
             viewport.ScrollToBottom(); Layout(); Assert.Equal(viewport.ScrollableHeight,viewport.VerticalOffset);
             var last=FindVisualChildren<TextBlock>(card).Single(t=>t.Text=="Pair C");
-            Assert.InRange(last.TranslatePoint(new(),viewport).Y,0,viewport.ViewportHeight-last.ActualHeight);
+            // Compare rendered edges: fractional DPI can put the same pixel a few ULPs apart in DIPs.
+            var scale=VisualTreeHelper.GetDpi(viewport).DpiScaleY;
+            var top=last.TranslatePoint(new(),viewport).Y;
+            Assert.InRange(Math.Round(top*scale),0,Math.Round(viewport.ViewportHeight*scale)-Math.Round(last.ActualHeight*scale));
             Render("again",wait,"Waiting for Dropbox changes to be read"); Assert.Equal(0,viewport.VerticalOffset);
             // WPF retains the overflow step's ScrollToBottom request even when the shorter card clamps its offset to zero.
             viewport.ScrollToTop(); Layout();
-            var toggle=(ToggleButton)view.FindName("Details"); Assert.Equal(Visibility.Collapsed,toggle.Visibility);
             reader.ReadPageHook=(_,_)=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(HomeRefreshTests.CompletedLines(today),4,null)));
             home.Reload(); Layout();
-            Assert.True(toggle.Focusable); Assert.False(toggle.IsChecked); Assert.Equal(Visibility.Visible,toggle.Visibility);
-            Assert.Equal("Show details",AutomationProperties.GetName(toggle));
-            upload=upload with {Reason="This file is missing on Dropbox"};
-            Render("collapsed",upload,"Uploading 8 files");
-            toggle.IsChecked=true;
-            Render("expanded",upload,"Completed","Archive","Plan.txt");
-            Assert.Equal(0,viewport.VerticalOffset);
-            Render("tick",upload with {ProcessedChanges=4},"Completed","4 of 12");
-            Assert.Equal(0,viewport.VerticalOffset);
-            Assert.True(toggle.IsChecked); Assert.Equal("Hide details",AutomationProperties.GetName(toggle));
-            var rows=(ItemsControl)view.FindName("CompletedRows");
-            Assert.Equal(["Archive","Docs/Plan.txt"],FindVisualChildren<DockPanel>(rows).Where(x=>x.ToolTip!=null).Select(x=>AutomationProperties.GetName(x)));
-            toggle.IsChecked=false;
+            Render("completed",upload with {Reason="This file is missing on Dropbox"},"Uploading 8 files");
+            Assert.Contains("New folder synced to PC",VisibleText(view.RecentList));
+            Assert.Empty(FindVisualChildren<ToggleButton>(card));
             home.TogglePause.Execute(null); Assert.NotEmpty(home.Output);
             home.ErrorMessage=string.Join(Environment.NewLine,Enumerable.Repeat("Connection interrupted",12));
             Layout(); Assert.True(viewport.ScrollableHeight>0);
@@ -114,10 +114,11 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
             initial??=bounds; Assert.Equal(initial.Value,bounds);
         }
         void Render(string step,PairActivityInfo? activity,params string[] details) {
-            var current=pair with {Running=activity!=null,CurrentLog=activity==null?null:"sample",Activity=activity,Notices=step is "delete" or "idle-notices"?6:step=="replay"?28:activity?.Kind==K.Upload?1:0};
-            if(step=="paused") current=current with {Definition=pair.Definition with {Rules=pair.Definition.Rules with {Paused=true}}};
-            bool all=step is "all" or "overflow";
-            PairInfo[] pairs=step switch { "empty"=>[], "all"=>[current,second], "overflow"=>[current,second,third], _=>[current] };
+            var current=pair with {Running=activity!=null,CurrentLog=activity==null?null:"sample",Activity=activity,Notices=step is "delete" or "idle-notices" or "all-idle-notices"?6:step=="replay"?28:activity?.Kind==K.Upload?1:0};
+            if(step is "paused" or "all-paused") current=current with {Definition=pair.Definition with {Rules=pair.Definition.Rules with {Paused=true}}};
+            bool all=step is "all" or "overflow" || step.StartsWith("all-",StringComparison.Ordinal);
+            PairInfo[] pairs=step switch { "empty"=>[], "all"=>[current,second], "overflow"=>[current,second,third],
+                _ when all=>[current,second with {Running=current.Running,Activity=null,CurrentLog=null,Definition=second.Definition with {Rules=current.Definition.Rules}}], _=>[current] };
             host.Set(pairs); home.ApplyStatus(new(new(ApiResult.Ok),new("sample",ApiWire.Version,["pair.get"],HostInfo.Ready,null,1),pairs),false);
             home.SelectedPairId=all ? string.Empty : pair.Definition.Id;
             home.ShowActivity(true); Layout();
@@ -148,7 +149,7 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
                 Assert.Same(app.FindResource("IconButton"),link.Style);
                 Assert.Equal("attention",Assert.IsType<CommandGlyph>(link.Content).IconName);
             }
-            if(!all && activity?.Kind==K.Upload && step is not ("expanded" or "tick")) {
+            if(!all && activity?.Kind==K.Upload) {
                 var icons=FindVisualChildren<CommandGlyph>(card);
                 Assert.Contains(icons,g=>g.IconName=="link");
                 var arrow=icons.Single(g=>g.Name=="Arrow");
@@ -159,7 +160,7 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
                 Assert.True(bar.ActualHeight>0 && link.ActualHeight>0);
                 Assert.True(link.TranslatePoint(new(0,link.ActualHeight),viewport).Y<=viewport.ViewportHeight);
             }
-            if(Environment.GetEnvironmentVariable("SYNC_SHARK_HOME_SCREENSHOTS") is {} directory)
+            if(dpi is null && Environment.GetEnvironmentVariable("SYNC_SHARK_HOME_SCREENSHOTS") is {} directory)
                 WpfPng.Save(view,width,(int)view.Height,directory,$"Home-{theme}-{width}-{step}.png");
         }
     });

@@ -33,13 +33,21 @@ public sealed class TrayStateMapperTests
         Assert.Equal(text, PairStateMapper.StateText(state, pair));
     }
 
+    /// <summary>The tray shows the first active operation ahead of open notices, but a failure takes priority.</summary>
     [Fact]
-    public void Needs_attention_outranks_working()
+    public void Working_outranks_another_pairs_notices_but_not_failure()
     {
         var status = MakeStatus(HostReachability.Ok, false, false,
             SyncState.Working, SyncState.NeedsAttention);
 
-        Assert.Equal(TrayState.NeedsAttention, TrayStateMapper.Map(status, false));
+        Assert.Equal(TrayState.Working, TrayStateMapper.Map(status, false));
+        var failed = status.Pairs[1] with { ProblemText = "Failed" };
+        Assert.Equal(TrayState.NeedsAttention, TrayStateMapper.Map(status with { Pairs = [status.Pairs[0], failed] }, false));
+
+        var upload = status.Pairs[0] with { Activity = new(global::SyncShark.Core.Contracts.PairActivityKind.Upload) };
+        var waiting = status.Pairs[1] with { Running = true, Notices = 0, Activity = new(global::SyncShark.Core.Contracts.PairActivityKind.WaitForDropbox) };
+        Assert.Equal(TrayState.Working, TrayStateMapper.Map(status with { Pairs = [upload, waiting] }, false));
+        Assert.Equal(TrayState.Waiting, TrayStateMapper.Map(status with { Pairs = [waiting, upload] }, false));
     }
 
     [Fact]
@@ -145,7 +153,7 @@ public sealed class TrayStateMapperTests
             SyncState.Working, SyncState.Watching, SyncState.Paused);
         var diskFull = status.Pairs[1] with { Phase = "DiskFull" };
         var unknown = status.Pairs[2] with { Notices = null };
-        Assert.Equal(TrayState.NeedsAttention, TrayStateMapper.Map(status, false));
+        Assert.Equal(TrayState.Working, TrayStateMapper.Map(status, false));
         Assert.Equal(TrayState.Working, TrayStateMapper.Map(status, false, [status.Pairs[1]]));
         Assert.Equal(TrayState.NeedsAttention, TrayStateMapper.Map(status, false, [diskFull]));
         Assert.Equal(TrayState.Watching, TrayStateMapper.Map(status, false, [status.Pairs[2]]));

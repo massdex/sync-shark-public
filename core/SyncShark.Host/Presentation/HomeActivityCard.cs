@@ -8,7 +8,6 @@ namespace SyncShark.Host.Presentation;
 /// <summary>Projects one observed operation into accessible Home text, never a history entry.</summary>
 public sealed record HomeActivityCard(
     string Headline,
-    TrayState Mark,
     string? Operation=null,
     string? Note=null,
     string? Contents=null,
@@ -27,20 +26,19 @@ public sealed record HomeActivityCard(
     /// client's word for its own side (Desktop "This PC") and <paramref name="device"/> its device noun (Desktop "PC").
     /// </summary>
     public static HomeActivityCard From(PairActivityInfo a,PairInfo pair,DateTimeOffset now,string localName,string device,bool summary=false) {
-        var mark=pair.Notices>0 && (!summary || a.Kind==K.Idle)?TrayState.NeedsAttention:a.Kind==K.Idle && !PairStateMapper.Watched(pair)?TrayState.Off:PairStateMapper.ActivityState(a.Kind);
         var path=a.ReadPath is {Length:>0}?a.ReadPath:a.WritePath;
         var name=path is {Length:>0}?PathNames.Name(path):null;
         bool both=a.ReadPath is {Length:>0} && a.WritePath is {Length:>0};
         bool rename=a.Kind==K.Move && both && PathNames.Same(PathNames.Parent(a.ReadPath!),PathNames.Parent(a.WritePath!));
-        var (headline,operation)=Title(a,pair,mark,summary?Quantity(a):name,rename,localName,device,summary);
-        if(a.Kind is K.Idle or K.Starting) return new(headline,mark);
+        var (headline,operation)=Title(a,pair,summary?Quantity(a):name,rename,localName,device,summary);
+        if(a.Kind is K.Idle or K.Starting) return new(headline);
         if(summary) {
             var source=a.Kind switch {
                 K.Upload or K.FinishUpload or K.ReadLocal or K.FreeSpace or K.PlaceOnline=>Side.Local,
                 K.Download or K.CheckRemote or K.WaitForDropbox=>Side.Remote,
                 _=>a.WriteSide??a.ReadSide };
             var target=a.Kind switch { K.Upload or K.FinishUpload=>(Side?)Side.Remote,K.Download=>Side.Local,_=>null };
-            var row=new HomeActivityCard(headline,mark,operation) {Source=source,Destination=target};
+            var row=new HomeActivityCard(headline,operation) {Source=source,Destination=target};
             return Progress(row,a,now,device,name,summary);
         }
         string? note=null;
@@ -58,7 +56,7 @@ public sealed record HomeActivityCard(
             K.WaitForRetry=>a.WaitReason,
             K.Apply or K.WaitForObservations=>null,
             _=>a.Reason };
-        var card=new HomeActivityCard(headline,mark,Line(ClientKey.ActivityOperation,operation),note,Reason:Line(ClientKey.NoticeReason,reason));
+        var card=new HomeActivityCard(headline,Line(ClientKey.ActivityOperation,operation),note,Reason:Line(ClientKey.NoticeReason,reason));
         return Progress(card,a,now,device,name,summary);
     }
 
@@ -73,14 +71,16 @@ public sealed record HomeActivityCard(
             _=>null };
     }
 
-    private static (string,string?) Title(PairActivityInfo a,PairInfo pair,TrayState mark,string? name,bool rename,string localName,string device,bool summary) {
+    private static (string,string?) Title(PairActivityInfo a,PairInfo pair,string? name,bool rename,string localName,string device,bool summary) {
         var named=name is {Length:>0};
         var side=a.Kind is K.ReadFile or K.WaitForRetry or K.WaitForObservations?a.ReadSide:a.WriteSide;
         var endpoint=side==null?null:SideName(side,localName);
         var remote=Get(ClientKey.Dropbox);
         var folder=a.RepairFolder;
         (string title,ClientKey? verb,string? target) action=a.Kind switch {
-            K.Idle=>(mark!=TrayState.Watching?PairStateMapper.StateText(mark):Get(pair.Notices==0 && pair.Definition.FirstSyncDone?ClientKey.HomeIdle:ClientKey.HomeWatching), (ClientKey?)null,null),
+            K.Idle=>(PairStateMapper.Map([pair]) switch {
+                TrayState.Watching=>Get(pair.Notices==0 && pair.Definition.FirstSyncDone?ClientKey.HomeIdle:ClientKey.HomeWatching),
+                var state=>PairStateMapper.StateText(state) }, (ClientKey?)null,null),
             K.Starting=>(Get(ClientKey.HomeStarting),null,null),
             K.CheckRemote=>(Get(ClientKey.HomeCheckRemote),ClientKey.HomeReadAction,remote),
             K.ReadLocal=>(Format(ClientKey.HomeReadLocal,device),ClientKey.HomeReadAction,localName),

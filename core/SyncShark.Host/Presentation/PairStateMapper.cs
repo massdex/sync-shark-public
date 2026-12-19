@@ -11,14 +11,17 @@ public static class PairStateMapper
     public static TrayState Map(IReadOnlyList<PairInfo> pairs)
     {
         // A full disk stops the pair until the user frees space: it needs the user, it is not a Dropbox wait.
-        if (pairs.Any(p => p.Notices > 0 || p.ProblemText != null || p.Definition.LastError != null || p.Running && p.Phase == nameof(PairPhase.DiskFull)))
+        if (pairs.Any(p => p.ProblemText != null || p.Definition.LastError != null || p.Running && p.Phase == nameof(PairPhase.DiskFull)))
             return TrayState.NeedsAttention;
         if (pairs.Count == 0) return TrayState.Off;
+        // Home shows the first live operation in picker order. Open notices take over when work stops.
+        foreach (var pair in pairs)
+            if (pair.Running && !pair.Definition.Rules.Paused && pair.Activity is { Kind: not K.Idle } activity)
+                return ActivityState(activity.Kind);
+        if (pairs.Any(p => p.Running && !p.Definition.Rules.Paused && p.Activity == null && p.Phase is not (null or nameof(PairPhase.Idle)))) return TrayState.Working;
+        if (pairs.Any(p => p.Notices > 0)) return TrayState.NeedsAttention;
         if (AllPaused(pairs)) return TrayState.Paused;
-        if (pairs.Any(p => p.Running ? p.Activity != null && ActivityState(p.Activity.Kind) == TrayState.Waiting
-                                     : !p.Definition.Rules.Paused && p.HoldReason != null)) return TrayState.Waiting;
-        if (pairs.Any(p => p.Running && (p.Activity is {} a ? ActivityState(a.Kind) == TrayState.Working : p.Phase is not (null or nameof(PairPhase.Idle))))) return TrayState.Working;
-        if (pairs.Any(p => p.Running && p.Activity?.Kind == K.Starting)) return TrayState.Starting;
+        if (pairs.Any(p => !p.Running && !p.Definition.Rules.Paused && p.HoldReason != null)) return TrayState.Waiting;
         if (pairs.Any(p => p.Notices == null)) return TrayState.Unreachable;
         return pairs.All(Watched) ? TrayState.Watching : TrayState.Off;
     }

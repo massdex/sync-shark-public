@@ -16,7 +16,6 @@ public sealed partial class HomeViewModel
     public HomeActivityCard? Card { get=>card; private set {
         var old=card; if(!SetProperty(ref card,value)) return;
         if(old?.Headline!=value?.Headline) OnPropertyChanged(nameof(PairState));
-        if(old?.Mark!=value?.Mark) OnPropertyChanged(nameof(State));
     } }
     internal void RefreshActivity() {
         displayed=host.Pairs.Where(p=>selectedId==string.Empty || p.Definition.Id==selectedId).ToArray();

@@ -56,9 +56,6 @@ public sealed partial class HomeViewModel : ViewModelBase
         foreach(var count in Counts) count.Count=counts?[count.Category] ?? 0;
         SetProperty(ref hasCounts, counts != null, nameof(LoadingCounts));
     }
-    /// <summary>Completed items in the current Activity preview, in display order.</summary>
-    public IEnumerable<Runs.RunLineRowViewModel> Completed => Recent.OfType<Runs.RunLineRowViewModel>()
-        .Where(r=>r.IsCompletedEffect && r.Line.Event.Path.Length!=0);
     public IReadOnlyList<object> Recent { get; private set; } = [];
     public AsyncRelayCommand OpenCount { get; }
     public AsyncRelayCommand TogglePause { get; }
@@ -97,9 +94,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         1 => DesktopText.Get("OneOpenNotice"), > 1 and var count => DesktopText.Format("OpenNoticeCount",count), _ => null };
     /// <summary>Reports the selected pair's known configuration and notice state, not an inferred transfer outcome.</summary>
     public string PairState => Card?.Headline ?? PairStateMapper.StateText(State, Selected);
-    public TrayState State => Card?.Mark ?? Operations.Select(row=>row.Value.Mark)
-        .FirstOrDefault(mark=>mark is TrayState.Working or TrayState.Waiting or TrayState.Starting,Coarse);
-    private TrayState Coarse => TrayStateMapper.Map(status,starting,displayed);
+    public TrayState State => TrayStateMapper.Map(status,starting,displayed);
     public void ApplyStatus(StatusRead value,bool isStarting,bool refreshNotices=false) {
         if(status.Host?.Instance!=value.Host?.Instance) sampling?.Cancel();
         status=value;
@@ -164,7 +159,6 @@ public sealed partial class HomeViewModel : ViewModelBase
             moreWork=false;
             Recent=[];
             OnPropertyChanged(nameof(Recent));
-            OnPropertyChanged(nameof(Completed));
         }
         SetProperty(ref streamCounts,!hasCounts,nameof(RefreshingCounts)); Progress=DesktopText.Get("HomeCounting");
         FollowFiles();
@@ -265,7 +259,6 @@ public sealed partial class HomeViewModel : ViewModelBase
         if(!next.SequenceEqual(Recent)) {
             Recent=next;
             OnPropertyChanged(nameof(Recent));
-            OnPropertyChanged(nameof(Completed));
         }
     }
 }

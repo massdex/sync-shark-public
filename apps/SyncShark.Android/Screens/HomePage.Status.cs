@@ -38,7 +38,7 @@ internal sealed partial class HomePage
     {
         var pair=Pair;var state=PairStateMapper.Map(pair==null?shown:[pair]);
         var card=pair!=null && PairStateMapper.ShowsActivity(pair) && pair.Activity is {} a?HomeActivityCard.From(a,pair,DateTimeOffset.UtcNow,ui.GetString(Resource.String.this_phone),DeviceWords.Device):null;
-        var visual=(card?.Mark??state,ui.Appearance.Badges);
+        var visual=(state,ui.Appearance.Badges);
         if(paintedMark!=visual){mark.SetImageDrawable(ActivityIcon.Draw(ui,visual.Item1,visual.Item2));paintedMark=visual;}
         bool empty=shown.Count==0;
         mark.Visibility=picker.Visibility=empty?ViewStates.Gone:ViewStates.Visible;
