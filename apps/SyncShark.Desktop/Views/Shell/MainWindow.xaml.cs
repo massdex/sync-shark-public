@@ -20,8 +20,9 @@ public partial class MainWindow : Window
     private void MaximizeWindow(object sender, RoutedEventArgs e) { if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this); else SystemCommands.MaximizeWindow(this); }
     private void CloseWindow(object sender, RoutedEventArgs e) => Close();
     private void ToggleSidebar(object sender, RoutedEventArgs e) {
-        bool collapse = Sidebar.ActualWidth > 60;
-        Sidebar.Width = new GridLength(collapse ? 58 : 196);
+        var collapsed = (GridLength)FindResource("CollapsedRailColumn");
+        bool collapse = Sidebar.Width.Value > collapsed.Value;
+        Sidebar.Width = collapse ? collapsed : (GridLength)FindResource("ExpandedRailColumn");
         Rail.Tag = collapse ? Visibility.Collapsed : Visibility.Visible;
     }
 

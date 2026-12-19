@@ -130,9 +130,12 @@ internal static class ShellNavigationTests
                 route.GetStringArray(nameof(HistoryPage.Operations))!.SequenceEqual([nameof(ClientKey.FilterUpload)]),"all pairs, today, uploads only");
         });
         runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_home);
-        Swipe(runner,main.FindViewById(Resource.Id.peer_frame)!, FoundationTests.Neighbours);
+        var frame=main.FindViewById<FrameLayout>(Resource.Id.peer_frame)!;
+        await UiWait.Rendered(runner,main,()=>main.HasWindowFocus && frame.IsLaidOut && !frame.IsLayoutRequested &&
+            frame.GetChildAt(0) is NavigationPager { ScrollX: 0 });
+        Swipe(runner,frame,FoundationTests.Neighbours);
         await UiWait.Rendered(runner,main,()=>main.Navigation.SelectedItemId==Resource.Id.tab_pairs &&
-            main.FindViewById<FrameLayout>(Resource.Id.peer_frame)!.GetChildAt(0) is NavigationPager pager && pager.ScrollX==pager.Width,"Home to Pairs swipe");
+            frame.GetChildAt(0) is NavigationPager pager && pager.ScrollX==pager.Width,"Home to Pairs swipe");
     }
     private static async Task HomeScopeLink(Instrumentation runner,Main main)
     {

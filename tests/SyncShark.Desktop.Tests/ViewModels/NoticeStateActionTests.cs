@@ -137,7 +137,7 @@ public class NoticeStateActionTests
         foreach (var name in new[] { "m", "n" }) inner.Items("p").Add((new(name,"FailNameForbidden","Name.",Actions:["keepDropboxOnly","ignore"]),false));
         var host = new SavingHost(inner); var dialogs = new RecordingDialogService();
         var vm = new NoticesViewModel(host,dialogs);
-        vm.Refresh(); await vm.Load;
+        vm.SelectedPairId="p"; await vm.Load;
         return (vm, host, dialogs);
     }
     private static async Task Choose(NoticesViewModel vm,string label) { vm.Choices.Reasons.Single(c => c.Label.StartsWith(label,StringComparison.Ordinal)).Selected = true; await vm.Load; }

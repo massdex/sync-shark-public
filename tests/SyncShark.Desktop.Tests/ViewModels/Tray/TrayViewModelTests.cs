@@ -85,16 +85,15 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         tray.ClearFilters.Execute(null); Assert.NotEmpty(tray.Activity.Cast<object>()); Assert.False(tray.FilterActive);
     }
 
+    /// <summary>The tray retains the pair's Repair outcome independently of the Home card.</summary>
     [Fact]
-    public async Task Each_pair_row_tells_the_same_story_as_Home()
+    public async Task Each_pair_row_shows_its_own_repair_and_state()
     {
-        var (host, viewModel) = await CreateAsync();
-        var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host.Commands, _ => Task.CompletedTask, _ => {}, _ => {});
-
+        var (_, viewModel) = await CreateAsync();
         var team = viewModel.Pairs.Single(pair => pair.PairId == TestHost.TeamPairId);
         Assert.Null(team.Status.LastSuccessfulFullEnd);
-        home.SelectedPairId = team.PairId;
-        Assert.Equal(home.LastRepair, team.LastRepairLine);
+        Assert.Equal(DesktopText.Format("HomeLastFullRepair", team.Status.Definition.Name,
+            RunLineText.LocalTime(team.Status.LastEndedFull!.EndTime), DesktopText.Get("RunOutcomeFailed")), team.LastRepairLine);
         Assert.Contains(DesktopText.Get("RunOutcomeFailed"), team.LastRepairLine);
         Assert.Equal(DesktopText.Get("NoRepairYet"),new TrayPairItem(team.Status with {LastEndedFull=null, HistoryReadable=true}, TrayState.Watching).LastRepairLine);
         Assert.Equal(DesktopText.Get("Unavailable"), new TrayPairItem(team.Status with { Notices = null }, TrayState.Watching).NoticeText);

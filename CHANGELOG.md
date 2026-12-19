@@ -10,6 +10,30 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.104
+
+### Changed
+
+- The Home status card shows the operation and item count in the title. An arrow between This PC and Dropbox shows the transfer direction, and a link icon marks the pair name. Progress reads “3 of 8” next to the bar.
+- A red Notices icon appears beside Pause only when there are open notices. Select it to see notices for the pair or pairs shown on Home.
+- Notices opens on All pairs from the sidebar. You can filter the list to one pair.
+- Pairs now has its own icon so it is easier to tell apart from Files.
+- Press Escape or click outside a row’s detail panel to close it.
+
+### Fixed
+
+- Activity dates now use the regional format you chose in Windows.
+
+### Removed
+
+- The Repair button is no longer on Home. You can still start a Repair from Pairs.
+- The Changes card on Home no longer shows the last full Repair. You can still find it in Activity.
+
+### Internal
+
+- Desktop layout sizes now come from one shared file.
+- The Android swipe test waits for navigation back to Home to finish before swiping to Pairs.
+
 ## 0.4.103
 
 ### Added

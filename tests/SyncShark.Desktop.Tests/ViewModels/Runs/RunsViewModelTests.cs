@@ -108,6 +108,27 @@ public sealed class RunsViewModelTests
         Assert.DoesNotContain(vm.Runs,r=>r.Line==stale);
     }
 
+    /// <summary>Closing the panel leaves the run selected without reopening it on a pair rename.</summary>
+    [Fact]
+    public async Task Dismissed_run_detail_stays_closed_when_events_render_again()
+    {
+        var host = TestHost.CreateHost();
+        var pair = TestHost.Pair(await TestHost.ReadStatusAsync(host), TestHost.DesignPairId);
+        using var vm = new RunsViewModel(host, new SynchronousDispatcher(), host) { Show = "Runs" };
+        await vm.ApplyPairsAsync([pair], true, requestedPair: pair.Definition.Id);
+        var run = vm.Runs.First(row => row.Run?.Kind == RunHistory.AutoSync);
+        await run.ShowEvents!.ExecuteAsync();
+        Assert.Same(run, vm.Detail);
+
+        vm.Detail = null;
+        var renamed = pair.Definition with { Name = "Renamed pair" };
+        await vm.ApplyPairsAsync([pair with { Definition = renamed }], true);
+
+        Assert.Equal(renamed.Name, vm.Runs.First().PairName);
+        Assert.Null(vm.Detail);
+        Assert.Contains(run.Line.Log!, vm.PeriodText);
+    }
+
     [Theory]
     [InlineData(RunHistory.AutoSync)]
     [InlineData(RunHistory.Repair)]

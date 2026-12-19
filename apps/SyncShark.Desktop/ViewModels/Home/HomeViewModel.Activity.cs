@@ -10,7 +10,7 @@ public sealed partial class HomeViewModel
     private bool shownHome;
     private Dictionary<string,string> headlines = [];
     internal event Action<string>? Announce;
-    /// <summary>The observed operations in picker order. In All pairs, each operation carries its pair label.</summary>
+    /// <summary>The observed operations in picker order. Each operation carries its pair label.</summary>
     public IReadOnlyList<KeyValuePair<string,HomeActivityCard>> Operations { get; private set; } = [];
     private HomeActivityCard? card;
     public HomeActivityCard? Card { get=>card; private set {
@@ -19,11 +19,7 @@ public sealed partial class HomeViewModel
         if(old?.Mark!=value?.Mark) OnPropertyChanged(nameof(State));
     } }
     internal void RefreshActivity() {
-        var before=Selected;
         displayed=host.Pairs.Where(p=>selectedId==string.Empty || p.Definition.Id==selectedId).ToArray();
-        if (before?.Activity?.RepairFolder != Selected?.Activity?.RepairFolder || before?.CanCancelRepair != Selected?.CanCancelRepair) {
-            OnPropertyChanged(nameof(Selected)); Sync.RaiseCanExecuteChanged();
-        }
         FollowFiles();
         UpdateActivity(); OnPropertyChanged(nameof(PairState)); OnPropertyChanged(nameof(State));
     }
@@ -48,9 +44,9 @@ public sealed partial class HomeViewModel
         if(visible) foreach(var pair in displayed) {
             string? headline=null;
             if(pair is { Running:true, CurrentLog:not null, Activity:{} activity } && PairStateMapper.ShowsActivity(pair)) {
-                var operation=HomeActivityCard.From(activity,pair,now,DesktopText.Get("ThisPc"),DesktopText.Device);
+                var operation=HomeActivityCard.From(activity,pair,now,DesktopText.Get("ThisPc"),DesktopText.Device,summary:true);
                 headline=operation.Headline;
-                cards.Add(new(SinglePair ? string.Empty : pair.Definition.Name,operation));
+                cards.Add(new(pair.Definition.Name,operation));
                 ticking |= activity is { Kind:PairActivityKind.WaitForRetry or PairActivityKind.WaitForDropbox,RetryAtUtc:{} due } && due>now;
             }
             headline ??= PairStateMapper.StateText(TrayStateMapper.Map(status,starting,[pair]),pair);

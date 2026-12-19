@@ -29,15 +29,12 @@ public sealed class CommandGlyph : ContentControl
     /// <summary>The file name for a Windows association icon.</summary>
     public string? FileName { get => (string?)GetValue(FileNameProperty); set => SetValue(FileNameProperty, value); }
 
-    static CommandGlyph()
-    {
-        WidthProperty.OverrideMetadata(typeof(CommandGlyph), new FrameworkPropertyMetadata(18d));
-        HeightProperty.OverrideMetadata(typeof(CommandGlyph), new FrameworkPropertyMetadata(18d));
-    }
-
     /// <summary>Creates the glyph control.</summary>
     public CommandGlyph()
     {
+        var size = FindResource("GlyphSize");
+        SetCurrentValue(WidthProperty, size);
+        SetCurrentValue(HeightProperty, size);
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         VerticalContentAlignment = VerticalAlignment.Stretch;
         VerticalAlignment = VerticalAlignment.Center;

@@ -11,10 +11,18 @@ public sealed class NoticeChoices(Action changed) : ObservableObject
     public IReadOnlyList<ActivityChoice> Characters { get; private set; } = [];
     public bool HasCharacters => Characters.Count != 0;
 
-    internal void Clear() { Filter.Clear(); Rebuild(); }
+    internal NoticeTarget[] Scope { get; private set; } = [];
+    internal void Clear() { Scope=[]; Filter.Clear(); Rebuild(); }
 
     /// <summary>Shows the host's reason and character summaries; see <see cref="NoticeFilter.Show"/>.</summary>
-    internal void Show(ItemInfo[] reasonRows, ItemInfo[] partRows) { Filter.Show(reasonRows, partRows); Rebuild(); }
+    internal void Show(List<NoticeTarget> reasons, List<NoticeTarget> parts) {
+        // Combine labels, never action targets: the same reason can occur on several pairs.
+        static ItemInfo[] Totals(List<NoticeTarget> targets) => [.. targets.GroupBy(t=>t.Item.Code,t=>t.Item)
+            .Select(group=>group.First() with {Count=NoticeOffer.Count(group)})];
+        Filter.Show(Totals(reasons),Totals(parts));
+        Scope=[.. (Filter.Part==null ? reasons : parts).Where(t=>Filter.Group==null || t.Item.Code==Filter.Group)];
+        Rebuild();
+    }
 
     private void Rebuild()
     {

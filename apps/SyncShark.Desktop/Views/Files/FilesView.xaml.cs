@@ -13,13 +13,17 @@ public partial class FilesView : UserControl
     private FilesViewModel Model => attached ?? (FilesViewModel)DataContext;
     private IReadOnlyList<FilesRow>? displayed;
     private bool updating; private int columns; private FilesRow? anchor;
-    public FilesView(){InitializeComponent();ThumbnailFailure.Tag=new Presentation.AsyncRelayCommand(_=>LoadImages());}
+    public FilesView(){InitializeComponent();Shared.DetailDismissal.Attach(this, Panel, ClearSelection);ThumbnailFailure.Tag=new Presentation.AsyncRelayCommand(_=>LoadImages());}
     private void Attach(object sender,RoutedEventArgs e){if(DataContext is not FilesViewModel vm)return;attached=vm;Model.PropertyChanged+=Changed;UpdateRows();}
     private void Detach(object sender,RoutedEventArgs e){if(attached==null)return;attached.PropertyChanged-=Changed;ClearPreview();CancelImages();attached=null;}
     private void Changed(object? sender,PropertyChangedEventArgs e){switch(e.PropertyName){case nameof(Model.Pdf):case nameof(Model.Video):RenderMedia();break;case nameof(Model.Rows):case nameof(Model.Grid):UpdateRows();break;case nameof(Model.Crumbs):CancelImages();break;case nameof(Model.Visible):if(Model.Visible)QueueImages();else CancelImages();break;}}
     private void BodySize(object sender,SizeChangedEventArgs e){if(DataContext is not FilesViewModel)return;System.Windows.Controls.Grid.SetColumn(Panel,Body.ActualWidth<Panel.DesiredSize.Width+Headings.DesiredSize.Width?0:1);if(Model.Grid && columns!=Columns())UpdateRows();}
-    private int Columns()=>Math.Max(1,(int)((ContentPane.ActualWidth-SystemParameters.VerticalScrollBarWidth)/TileWidth));
-    public const double TileWidth=128; // Tile width in DIPs; the same value drives wrapping on resize.
+    private int Columns()
+    {
+        var tileWidth = (double)FindResource("TileWidth");
+        var columnsThatFit = (int)((ContentPane.ActualWidth - SystemParameters.VerticalScrollBarWidth) / tileWidth);
+        return columnsThatFit > 0 ? columnsThatFit : 1;
+    }
     private void UpdateRows(){if(DataContext is not FilesViewModel || updating)return;updating=true;try{columns=Columns();List.Visibility=Headings.Visibility=Model.Grid?Visibility.Collapsed:Visibility.Visible; Bands.Visibility=Model.Grid?Visibility.Visible:Visibility.Collapsed;
         var control=Model.Grid?Bands:List;
         var scroll=ReferenceEquals(displayed,Model.Rows) && control.Items.Count>0 ? ScrollHost(control) : null;

@@ -17,22 +17,33 @@ public sealed record HomeActivityCard(
     double Percent=0,
     string? ProgressName=null)
 {
-    /// <summary>Leaf-first alternative for narrow displays; Note retains the full item path.</summary>
-    public string? CompactNote { get; init; }
+    /// <summary>The side a transfer starts on, or the only side an operation affects.</summary>
+    public Side? Source { get; init; }
+    /// <summary>Only a transfer has a second endpoint.</summary>
+    public Side? Destination { get; init; }
 
     /// <summary>
     /// Builds the card for one observed operation of the pair at the given time. <paramref name="localName"/> is the
     /// client's word for its own side (Desktop "This PC") and <paramref name="device"/> its device noun (Desktop "PC").
     /// </summary>
-    public static HomeActivityCard From(PairActivityInfo a,PairInfo pair,DateTimeOffset now,string localName,string device) {
-        var mark=pair.Notices>0?TrayState.NeedsAttention:a.Kind==K.Idle && !PairStateMapper.Watched(pair)?TrayState.Off:PairStateMapper.ActivityState(a.Kind);
+    public static HomeActivityCard From(PairActivityInfo a,PairInfo pair,DateTimeOffset now,string localName,string device,bool summary=false) {
+        var mark=pair.Notices>0 && (!summary || a.Kind==K.Idle)?TrayState.NeedsAttention:a.Kind==K.Idle && !PairStateMapper.Watched(pair)?TrayState.Off:PairStateMapper.ActivityState(a.Kind);
         var path=a.ReadPath is {Length:>0}?a.ReadPath:a.WritePath;
         var name=path is {Length:>0}?PathNames.Name(path):null;
         bool both=a.ReadPath is {Length:>0} && a.WritePath is {Length:>0};
         bool rename=a.Kind==K.Move && both && PathNames.Same(PathNames.Parent(a.ReadPath!),PathNames.Parent(a.WritePath!));
-        var (headline,operation)=Title(a,pair,mark,name,rename,localName,device);
+        var (headline,operation)=Title(a,pair,mark,summary?Quantity(a):name,rename,localName,device,summary);
         if(a.Kind is K.Idle or K.Starting) return new(headline,mark);
-        string? note=null,compact=null;
+        if(summary) {
+            var source=a.Kind switch {
+                K.Upload or K.FinishUpload or K.ReadLocal or K.FreeSpace or K.PlaceOnline=>Side.Local,
+                K.Download or K.CheckRemote or K.WaitForDropbox=>Side.Remote,
+                _=>a.WriteSide??a.ReadSide };
+            var target=a.Kind switch { K.Upload or K.FinishUpload=>(Side?)Side.Remote,K.Download=>Side.Local,_=>null };
+            var row=new HomeActivityCard(headline,mark,operation) {Source=source,Destination=target};
+            return Progress(row,a,now,device,name,summary);
+        }
+        string? note=null;
         if(name!=null && a.Kind!=K.Apply) {
             var label=a.Kind switch {
                 K.CreateFolder=>ClientKey.FilesFolder,
@@ -41,19 +52,28 @@ public sealed record HomeActivityCard(
                 _=>ClientKey.HomeCurrentItem };
             bool arrow=both && (a.Kind==K.Move || a.Kind is K.Upload or K.FinishUpload or K.Download && a.ReadPath!=a.WritePath);
             note=Line(label,arrow?Text.Get(TextKey.NoticeRenameLine,(TextArg.Path,a.ReadPath!),(TextArg.Value,a.WritePath!)):path);
-            if(rename) compact=Line(label,Text.Get(TextKey.NoticeRenameLine,(TextArg.Path,name),(TextArg.Value,PathNames.Name(a.WritePath!))));
-            else if(a.Kind!=K.Move && (arrow || path!=name)) compact=Line(label,name);
         }
         string? reason=a.Kind switch {
             K.WaitForDropbox=>Join(Get(ClientKey.HomeWaitForDropbox),a.ReadSide==Side.Local?Get(ClientKey.HomeScanContinues):null),
             K.WaitForRetry=>a.WaitReason,
             K.Apply or K.WaitForObservations=>null,
             _=>a.Reason };
-        var card=new HomeActivityCard(headline,mark,Line(ClientKey.ActivityOperation,operation),note,Reason:Line(ClientKey.NoticeReason,reason)) {CompactNote=compact};
-        return Progress(card,a,now,device,name);
+        var card=new HomeActivityCard(headline,mark,Line(ClientKey.ActivityOperation,operation),note,Reason:Line(ClientKey.NoticeReason,reason));
+        return Progress(card,a,now,device,name,summary);
     }
 
-    private static (string,string?) Title(PairActivityInfo a,PairInfo pair,TrayState mark,string? name,bool rename,string localName,string device) {
+    private static string? Quantity(PairActivityInfo a) {
+        // A single-file operation has no batch count; the plan can include unrelated operations.
+        var count=a.ItemCount??1;
+        return a.Kind switch {
+            K.Upload or K.FinishUpload or K.Download or K.ReadFile or K.FreeSpace or K.PlaceOnline=>
+                Format(count==1?ClientKey.HomeOneFile:ClientKey.HomeFileCount,count),
+            K.CreateFolder=>Format(count==1?ClientKey.HomeOneFolder:ClientKey.HomeFolderCount,count),
+            K.Move or K.Delete=>Format(count==1?ClientKey.HomeOneItem:ClientKey.NoticeItemCount,count),
+            _=>null };
+    }
+
+    private static (string,string?) Title(PairActivityInfo a,PairInfo pair,TrayState mark,string? name,bool rename,string localName,string device,bool summary) {
         var named=name is {Length:>0};
         var side=a.Kind is K.ReadFile or K.WaitForRetry or K.WaitForObservations?a.ReadSide:a.WriteSide;
         var endpoint=side==null?null:SideName(side,localName);
@@ -71,7 +91,7 @@ public sealed record HomeActivityCard(
             K.Upload=>(Format(named?ClientKey.HomeUploadFile:ClientKey.HomeUpload,name),ClientKey.FilterUpload,Text.Get(TextKey.HumanDirectionUpload)),
             K.Download=>(Format(named?ClientKey.HomeDownloadFile:ClientKey.HomeDownload,name),ClientKey.FilterDownload,Text.Get(TextKey.HumanDirectionDownload)),
             K.FinishUpload=>(Format(named?ClientKey.HomeFinishUploadFile:ClientKey.HomeFinishUpload,name),ClientKey.HomeFinishAction,remote),
-            K.CreateFolder=>(Format(named?ClientKey.HomeCreateFolderFile:ClientKey.HomeCreateFolder,name),ClientKey.HomeCreateAction,endpoint),
+            K.CreateFolder=>(Format(summary?ClientKey.HomeCreateCount:named?ClientKey.HomeCreateFolderFile:ClientKey.HomeCreateFolder,name),ClientKey.HomeCreateAction,endpoint),
             K.Move=>(Format(rename?ClientKey.HomeRenameFile:named?ClientKey.HomeMoveFile:ClientKey.HomeMove,name),rename?ClientKey.Rename:ClientKey.FilterMove,endpoint),
             K.Delete=>(Format(named?ClientKey.HomeDeleteFile:ClientKey.HomeDelete,name),ClientKey.FilesDelete,endpoint),
             K.FreeSpace=>(Format(named?ClientKey.HomeFreeSpaceFile:ClientKey.HomeFreeSpace,name),ClientKey.HomeFreeAction,localName),
@@ -88,13 +108,13 @@ public sealed record HomeActivityCard(
         return (title,verb==null?null:target==null?Get(verb.Value):Format(ClientKey.HomeOperation,Get(verb.Value),target));
     }
 
-    private static HomeActivityCard Progress(HomeActivityCard card,PairActivityInfo a,DateTimeOffset now,string device,string? name) {
+    private static HomeActivityCard Progress(HomeActivityCard card,PairActivityInfo a,DateTimeOffset now,string device,string? name,bool summary) {
         if(a.Kind is K.WaitForDropbox or K.WaitForRetry) {
             var seconds=a.RetryAtUtc is {} at?Math.Ceiling((at-now).TotalSeconds):0;
             return card with {ProgressText=seconds>0?Format(ClientKey.HomeRetryIn,seconds):null};
         }
         var count=a.ItemCount;
-        var contents=a.Kind switch {
+        var contents=summary?null:a.Kind switch {
             K.ReadLocal or K.ReadBoth when a.RepairFolder==null && count>=0=>Format(ClientKey.HomeJournal,count),
             K.Compare when count>=0=>Format(a.RepairFolder==null?ClientKey.HomeCompareCount:ClientKey.HomeScanRows,count),
             K.Download when a.FileSize>=0=>Format(ClientKey.HomeFileSize,FormatSize((ulong)a.FileSize)),
@@ -112,15 +132,18 @@ public sealed record HomeActivityCard(
             var fraction=plan>=0 && total>0 && plan<=total;
             if(plan>=0) progress=fraction?Format(ClientKey.HomePlanProgress,plan,total):Format(ClientKey.HomeProcessed,plan);
             bool transfer=name!=null && a.Kind is K.Upload or K.FinishUpload;
-            if(transfer && a.BytesDone is long done && done>=0 && a.BytesTotal is long size && size>0 && done<=size) {
+            if(transfer && !(summary && fraction) && a.BytesDone is long done && done>=0 && a.BytesTotal is long size && size>0 && done<=size) {
                 contents=Join(contents,progress);
-                progress=Format(ClientKey.HomeBytes,FormatSize((ulong)done),FormatSize((ulong)size));
-                automation=Format(ClientKey.HomeTransferProgress,name); percent=100*((double)done/size);
+                progress=Format(summary?ClientKey.HomeTransferCount:ClientKey.HomeBytes,FormatSize((ulong)done),FormatSize((ulong)size));
+                automation=Format(ClientKey.HomeTransferProgress,name);
+                percent=100*((double)done/size);
             } else if(fraction) {
-                automation=progress; percent=100*((double)plan!.Value/total!.Value);
+                automation=progress;
+                if(summary) progress=Format(ClientKey.HomeFraction,plan,total);
+                percent=100*((double)plan!.Value/total!.Value);
             } else if(transfer && a.BytesDone>=0) progress=Format(ClientKey.HomeUploaded,FormatSize((ulong)a.BytesDone));
         }
-        return card with {Contents=Line(ClientKey.HomeContents,contents),ProgressText=Line(ClientKey.HomeProgress,progress),Percent=percent,ProgressName=automation};
+        return card with {Contents=Line(ClientKey.HomeContents,contents),ProgressText=summary?progress:Line(ClientKey.HomeProgress,progress),Percent=percent,ProgressName=automation};
     }
 
     private static string? Line(ClientKey label,string? value) => string.IsNullOrEmpty(value)?null:Format(ClientKey.HomeLine,Get(label),value);

@@ -17,6 +17,7 @@ public partial class RunsView : UserControl
     public RunsView()
     {
         InitializeComponent();
+        Shared.DetailDismissal.Attach(this, Panel, () => ((RunsViewModel)DataContext).Detail = null);
         ((INotifyCollectionChanged)HistoryList.Items).CollectionChanged += (_, e) => KeepReadingPosition(e.Action);
         HistoryList.PreviewMouseWheel += TrackViewport;
         HistoryList.PreviewKeyDown += TrackViewport;

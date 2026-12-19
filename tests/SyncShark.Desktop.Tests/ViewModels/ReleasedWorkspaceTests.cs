@@ -202,7 +202,7 @@ public class ReleasedWorkspaceTests
         var host = new ReleasedCommandHost(new[] { pair });
         host.Items(pair.Definition.Id).Add(TestHost.Notice("visible", "a", null)); host.Items(pair.Definition.Id).Add(TestHost.Notice("hidden", "b", null, true));
         var home = new Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel(host, _ => Task.CompletedTask, _ => {}, _ => {});
-        Assert.Equal("1 open notice", home.NoticeCountText);
+        Assert.Equal("1 notice", home.NoticeCountText);
         var changes = new List<string?>(); home.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
         await host.Call("item.setIgnored",new SetIgnored(pair.Definition.Id,"a",true)); home.Refresh();
         Assert.Null(home.NoticeCountText); Assert.Contains(nameof(home.NoticeCountText),changes);
@@ -221,7 +221,7 @@ public class ReleasedWorkspaceTests
     public void Cancelling_notice_confirmation_only_previews_and_never_changes_rules()
     {
         var host = new ReleasedCommandHost(new[] {pair}); host.Items(pair.Definition.Id).Add(TestHost.Notice("visible","doc/a",null));
-        var vm = new NoticesViewModel(host,dialogs) {Row=host.Items(pair.Definition.Id)[0].Item}; dialogs.ConfirmResult=false; var before=host.Sends; vm.Exclude.Execute(null);
+        var vm = new NoticesViewModel(host,dialogs); vm.ShowVisible(pair); vm.Row=host.Items(pair.Definition.Id)[0].Item; dialogs.ConfirmResult=false; var before=host.Sends; vm.Exclude.Execute(null);
         Assert.Equal(before+1,host.Sends); Assert.Null(vm.ErrorMessage); Assert.Empty(host.Pairs.Single().Definition.Rules.Exclusions);
     }
 
@@ -258,7 +258,7 @@ public class ReleasedWorkspaceTests
         var host = new ReleasedCommandHost([pair,TestHost.Pair("b","Pair B",@"C:\B","/B","account")]);
         foreach (var path in new[] { "a", "b" }) host.Items("p").Add(TestHost.Notice(path,path,null));
         host.Items("b").Add(TestHost.Notice("B","a",null));
-        var vm = new NoticesViewModel(host,dialogs); vm.Refresh(); await vm.Load;
+        var vm = new NoticesViewModel(host,dialogs); vm.SelectedPairId=pair.Definition.Id; await vm.Load;
         await vm.Ignore.ExecuteAsync(vm.Choices); await vm.Load;
         Assert.Empty(vm.Rows); Assert.Equal("2 ignored · 0 open for this pair",vm.ActionText);
         vm.Ignored = true; await vm.Load; Assert.Null(vm.ActionText);
@@ -271,7 +271,7 @@ public class ReleasedWorkspaceTests
     public async Task Successful_notice_read_clears_only_the_read_error()
     {
         var host=new ReleasedCommandHost([pair]); host.Items(pair.Definition.Id).Add(TestHost.Notice("notice","file",null));
-        var vm=new NoticesViewModel(host,dialogs){Row=host.Items(pair.Definition.Id)[0].Item};
+        var vm = new NoticesViewModel(host,dialogs); vm.ShowVisible(pair); vm.Row=host.Items(pair.Definition.Id)[0].Item;
         vm.Ignore.Execute(null); Assert.Null(vm.ErrorMessage);
         vm.Ignored=true; await vm.Load; Assert.Single(vm.Rows);
         vm.Row=vm.Rows.Single(); host.Present=false; await vm.Restore.ExecuteAsync();
@@ -284,7 +284,7 @@ public class ReleasedWorkspaceTests
     public async Task Notice_and_editor_share_confirmed_changes_without_touching_other_rules()
     {
         var host = new ReleasedCommandHost([pair]); host.Items(pair.Definition.Id).Add(TestHost.Notice("unchanged notice", "doc/a", null)); await host.Call("pair.setExclusion",new SetExclusion(pair.Definition.Id,[new("keep",FolderStateChange.NotSynced)])); var editor = Editor(host);
-        var notices = new NoticesViewModel(host, dialogs) { Row = host.Items(pair.Definition.Id)[0].Item };
+        var notices = new NoticesViewModel(host,dialogs); notices.ShowVisible(pair); notices.Row=host.Items(pair.Definition.Id)[0].Item;
         await notices.Exclude.ExecuteAsync(); Assert.Contains(host.Pairs.Single().Definition.Rules.Exclusions,e=>e.Path=="doc/a"); editor.Refresh(); await editor.LoadExclusions(); Assert.Contains(editor.ExcludedPaths,row=>row.Title=="doc/a");
         await editor.SetIncluded(pair.Definition,"local","doc/a",true); await editor.SetIncluded(pair.Definition,"remote","doc/a",true); Assert.Equal(2,host.Pairs.Single().Definition.Rules.Exclusions.Count);
         await editor.Save.ExecuteAsync(); Assert.Equal("keep",Assert.Single(host.Pairs.Single().Definition.Rules.Exclusions).Path); Assert.Single(host.Items(pair.Definition.Id));
@@ -292,7 +292,7 @@ public class ReleasedWorkspaceTests
     [Fact]
     public async Task Pathless_or_hidden_rows_cannot_delete_and_cancel_sends_nothing()
     {
-        var host = new ReleasedCommandHost(new[] { pair }); var notices = new NoticesViewModel(host, dialogs);
+        var host = new ReleasedCommandHost(new[] { pair }); var notices = new NoticesViewModel(host, dialogs); notices.ShowVisible(pair);
         host.Items(pair.Definition.Id).Add(TestHost.Notice("pair problem",null,null)); notices.Row = host.Items(pair.Definition.Id)[0].Item; Assert.False(notices.Retry.CanExecute(null));
         host.Items(pair.Definition.Id).Add(TestHost.Notice("versioned","file","opaque")); notices.Row = host.Items(pair.Definition.Id)[1].Item; dialogs.ConfirmResult = false;
         var before = host.Sends; notices.Delete.Execute(null); Assert.Equal(before,host.Sends); Assert.Equal(2,host.Items(pair.Definition.Id).Count);
@@ -303,7 +303,7 @@ public class ReleasedWorkspaceTests
     [Fact]
     public void Lost_delete_is_sent_once_and_not_replayed_on_refresh()
     {
-        var host = new ReleasedCommandHost(new[] {pair}); host.Items(pair.Definition.Id).Add(TestHost.Notice("refusal","file","v1")); var n = new NoticesViewModel(host,dialogs) { Row=host.Items(pair.Definition.Id)[0].Item };
+        var host = new ReleasedCommandHost(new[] {pair}); host.Items(pair.Definition.Id).Add(TestHost.Notice("refusal","file","v1")); var n = new NoticesViewModel(host,dialogs); n.ShowVisible(pair); n.Row=host.Items(pair.Definition.Id)[0].Item;
         host.LoseNextReply=true; var before=host.Sends; n.Delete.Execute(null); Assert.Equal(before+1,host.Sends); Assert.Empty(host.Items(pair.Definition.Id)); Assert.Contains("Result unknown",n.ErrorMessage);
     }
     [Theory]

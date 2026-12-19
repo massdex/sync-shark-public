@@ -409,11 +409,11 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
         try {
             window.Show(); Assert.Contains("Pair A:",Assert.Single(heard)); heard.Clear();
             window.Hide(); window.Show(); Assert.Empty(heard);
-            window.Hide(); host.Set(a,b with {Activity=b.Activity! with {ReadPath="Two.txt"}}); home.RefreshActivity(); Assert.Empty(heard);
-            window.Show(); Assert.Equal("Pair B: Reading Two.txt",Assert.Single(heard)); heard.Clear();
+            window.Hide(); host.Set(a,b with {Activity=b.Activity! with {Kind=global::SyncShark.Core.Contracts.PairActivityKind.Upload,ReadPath="Two.txt"}}); home.RefreshActivity(); Assert.Empty(heard);
+            window.Show(); Assert.Equal("Pair B: Uploading 1 file",Assert.Single(heard)); heard.Clear();
             window.Content=null; window.UpdateLayout(); host.Set(a,b); home.RefreshActivity(); Assert.Empty(heard);
             window.Content=new Massdex.SyncShark.Desktop.Views.Home.HomeView(heard.Add) {DataContext=home}; window.UpdateLayout();
-            Assert.Equal("Pair B: Reading One.txt",Assert.Single(heard));
+            Assert.Equal("Pair B: Reading 1 file",Assert.Single(heard));
         } finally { window.Hide(); window.Close(); }
     });
 
@@ -525,10 +525,10 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             void Apply(params PairInfo[] rows) { host.Set(rows); home.ApplyStatus(status,false); win.UpdateLayout(); }
             Apply(a,b); a=a with {Activity=a.Activity! with {ReadPath="Latest.txt"}}; Apply(a,b);
             Assert.Same(first,picker.SelectedItem); Assert.Same(options,picker.ItemsSource); Assert.Same(host.Pairs.First(),home.Selected);
-            Assert.Equal("Reading Latest.txt",home.PairState); picker.SelectedValue="b"; Assert.Equal("b",home.SelectedPairId);
+            Assert.Equal("Reading 1 file",home.PairState); Assert.Equal("Latest.txt",home.Selected!.Activity!.ReadPath); picker.SelectedValue="b"; Assert.Equal("b",home.SelectedPairId);
             home.NoticesPage.Execute(null); Assert.Equal("b",noticeTarget);
-            Assert.Equal("Reading Other.txt",home.PairState); Assert.NotNull(home.NoticeCountText); Assert.Equal("b",Assert.IsType<PairOption>(picker.SelectedItem).PairId);
-            picker.SelectedValue="a"; Assert.Equal("Reading Latest.txt",home.PairState); Assert.Null(home.NoticeCountText); Assert.Same(first,picker.SelectedItem);
+            Assert.Equal("Other.txt",home.Selected!.Activity!.ReadPath); Assert.NotNull(home.NoticeCountText); Assert.Equal("b",Assert.IsType<PairOption>(picker.SelectedItem).PairId);
+            picker.SelectedValue="a"; Assert.Equal("Latest.txt",home.Selected!.Activity!.ReadPath); Assert.Null(home.NoticeCountText); Assert.Same(first,picker.SelectedItem);
             a=a with {ProblemText="Check connection"}; Apply(a,b); Assert.Equal(a.ProblemText,home.Selected!.ProblemText); Assert.Equal(0,publishes); Assert.Same(options,picker.ItemsSource);
             a=a with {Definition=a.Definition with {Name="Updated pair"}}; Apply(a,b); Assert.Equal(1,publishes); Assert.Equal("a",picker.SelectedValue); Assert.Equal("Updated pair",Assert.IsType<PairOption>(picker.SelectedItem).Name);
             picker.SelectedValue=string.Empty; win.UpdateLayout(); Assert.Equal(DesktopText.Get("ActivityAllPairs"),picker.ToolTip);
@@ -575,6 +575,8 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             try {
                 main.Show(); shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel);
                 var page=Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel>(shell.CurrentViewModel); await page.Load;
+                Assert.Equal(PairOption.All.PairId,page.SelectedPairId);
+                page.SelectedPairId="a"; await page.Load;
                 var calls=new System.Collections.Concurrent.ConcurrentQueue<string>(); var held=new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
                 host.BeforeItems=(q,ct)=>{calls.Enqueue(q.Pair); return q.Pair=="a" && q.GroupBy==null && held.TrySetResult(ct) ? release.Task : Task.CompletedTask;};
                 page.Refresh(); var original=page.Load; var token=await held.Task.WaitAsync(TimeSpan.FromSeconds(10)); var before=calls.Count;
@@ -584,7 +586,11 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
                 Assert.Contains(picker.Items.Cast<PairOption>(),p=>p.PairId=="b"); Assert.Equal("a",picker.SelectedValue);
                 Assert.False(token.IsCancellationRequested); Assert.Same(original,page.Load); Assert.False(original.IsCompleted);
                 release.TrySetResult(); await original; Assert.Contains(page.Rows,row=>row.Path=="Child"); Assert.Equal(before,calls.Count);
-                picker.SelectedIndex=1; await page.Load; Assert.Equal("b",page.SelectedPairId); Assert.Equal("b",calls.Last());
+                Assert.Same(PairOption.All,picker.Items[0]);
+                picker.SelectedValue="b"; await page.Load; Assert.Equal("b",page.SelectedPairId); Assert.Equal("b",calls.Last());
+                picker.SelectedValue=PairOption.All.PairId; await page.Load;
+                Assert.Equal(string.Empty,page.SelectedPairId); Assert.Equal("a",Assert.Single(page.ActivityRows).Target.PairId);
+                picker.SelectedValue="b"; await page.Load;
                 before=calls.Count; b=b with {Notices=2}; host.Set(a,b); await shell.RefreshAsync(); await page.Load; Assert.True(calls.Count>before);
                 before=calls.Count; b=b with {Definition=b.Definition with {Rules=b.Definition.Rules with {Exclusions=[new("Parent")]}}};
                 host.Set(a,b); await shell.RefreshAsync(); await page.Load; Assert.True(calls.Count>before);

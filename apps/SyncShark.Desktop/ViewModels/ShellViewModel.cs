@@ -73,7 +73,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         PairsPage = pairs;
         Tray = new TrayViewModel(host, dispatcher, released, OpenMainWindow, OpenRuns, OpenPairFromTray,
             () => QuitRequested?.Invoke(), PairsPage.ResolveDraft,fixture) {External=external};
-        Navigation = new() { runsItem, new(DesktopText.Get("Pairs"), "folder", pairs) };
+        Navigation = new() { runsItem, new(DesktopText.Get("Pairs"), NavGlyph.pairs.ToString(), pairs) };
         Runs.OpenPair = id => OpenPair(id);
         var home = homePage = CreateHome(scoped,notices,external,host,released);
         Navigation.Insert(0, new(DesktopText.Get("HomePage"), NavGlyph.home.ToString(), home));

@@ -382,7 +382,6 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
 
     private void Render(ActivityPage active,HistoryRow[]? work=null)
     {
-        var prior = Detail;
         DateTime? day = null;
         var pairs = PairOptions.ToDictionary(p => p.PairId);
         var definitions = facts.ToDictionary(p => p.Definition.Id, p => p.Definition);
@@ -410,8 +409,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
             vm.Heading = day != vm.Day ? vm.Day : null;
             day = vm.Day;
         }
-        if (marker != null) Detail = marker;
-        else if (prior != null && !rendered.Contains(prior)) Detail = null;
+        if (Detail is { } selected && selected != marker && !rendered.Contains(selected)) Detail = null;
         previousDay = active.Next.PreviousDay;
         HasOlder = previousDay.HasValue;
         RunsEmptyState = retryRequest != null || active.Next.Positions!.Any(p => p.Fault != null)
@@ -422,7 +420,9 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         Choices.Clear();pathScope=null;OnPropertyChanged(nameof(ScopeText));marker=row;search="";show=ActivityFilter.AllActivity;OperationCategory=null;
         selectedPair=PairOptions.FirstOrDefault(p=>p.PairId==row.Line.Pair);
         OnPropertyChanged(nameof(FilterActive));OnPropertyChanged(nameof(Search));OnPropertyChanged(nameof(Show));OnPropertyChanged(nameof(SelectedPair));SyncNowCommand.RaiseCanExecuteChanged();
-        return Load();
+        var load = Load();
+        Detail = row;
+        return load;
     }
     private void Publish(){OnPropertyChanged(nameof(Reading));OnPropertyChanged(nameof(Detail));OnPropertyChanged(nameof(PeriodText));OnPropertyChanged(nameof(RunsEmptyState));OnPropertyChanged(nameof(HeaderStatus));OnPropertyChanged(nameof(ReadError));OnPropertyChanged(nameof(PreviousDay));OnPropertyChanged(nameof(HasOlder));Retry.RaiseCanExecuteChanged();Previous.RaiseCanExecuteChanged();}
     public void Dispose(){StopHistory();if(host is LiveHost live)live.FollowChanged-=NotifyFollowing;}

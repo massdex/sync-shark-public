@@ -32,8 +32,7 @@ public sealed partial class ReviewRegressionTests
                     FolderChangesRenderTests.PictureFile(view,name+(cancel?"-user":"-protected"),theme);
                 }
                 WithView(new Desktop.Views.Home.HomeView {DataContext=home},view=>{
-                    var button=Buttons(view).Single(b=>b.Command==home.Sync);
-                    Assert.Equal(cancel,button.IsEnabled); Assert.Equal(cancel?"Cancel":"Sync Now",button.ToolTip);
+                    Assert.DoesNotContain(Buttons(view), b => b.Style == app.FindResource("RepairAction"));
                     Picture(view,"Home");
                 });
                 home.ShowActivity(false);

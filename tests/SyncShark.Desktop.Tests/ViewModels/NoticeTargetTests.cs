@@ -284,7 +284,7 @@ public class NoticeTargetTests
         snapshot.Set(page.Pair! with { Notices = null });
         bool shown = true;
         var vm = new NoticesViewModel(snapshot,new RecordingDialogService()) { IsShown = () => shown };
-        vm.Refresh(); await vm.Load; await Choose(vm,"Open in another app");
+        vm.SelectedPairId="p"; await vm.Load; await Choose(vm,"Open in another app");
         var prior = vm.Load; shown = false;
         await vm.Ignore.ExecuteAsync(vm.Choices); vm.ApplyPairs(false);
         Assert.Same(prior,vm.Load); Assert.Equal("4 ignored",vm.ActionText);
@@ -313,11 +313,41 @@ public class NoticeTargetTests
         inner.Items("p").Add((new("d","InfoAppearedOnPc","Appeared.",Actions:["syncAgain","keepNotSynced"]),false));
         var host = new PagedHost(inner);
         var vm = new NoticesViewModel(host,new RecordingDialogService()) { IsShown = () => inner.Present };
-        vm.Refresh(); await vm.Load;
+        vm.SelectedPairId="p"; await vm.Load;
         return (vm,host);
     }
     private static string[] Paths(NoticesViewModel vm) => [.. vm.ActivityRows.Select(r => r.Target.Item.Path!)];
     private static async Task Choose(NoticesViewModel vm,string label) { vm.Choices.Reasons.Single(c => c.Label.StartsWith(label,StringComparison.Ordinal)).Selected = true; await vm.Load; }
+
+    /// <summary>Identical paths on different pairs keep separate actions, summaries and page cursors.</summary>
+    [Fact]
+    public async Task All_pairs_keep_the_owner_of_each_notice_and_batch()
+    {
+        var inner = new ReleasedCommandHost([TestHost.Pair("a","Pair A",@"C:\A","/A","account"),TestHost.Pair("b","Pair B",@"C:\B","/B","account")]);
+        foreach (var path in new[] { "first", "same", "third" }) inner.Items("a").Add(TestHost.Notice("Busy",path,null));
+        inner.Items("b").Add(TestHost.Notice("Busy","same",null));
+        var host = new PagedHost(inner);
+        var vm = new NoticesViewModel(host,new RecordingDialogService());
+        vm.Refresh();
+        await vm.Load;
+        Assert.Equal("Busy (4)",Assert.Single(vm.Choices.Reasons).Label);
+        Assert.True(vm.MorePages); await vm.NextPage.ExecuteAsync(); await vm.Load;
+        Assert.Equal([("a","third"),("b","same")],vm.ActivityRows.Select(r=>(r.Target.PairId,r.Target.Item.Path!)));
+        vm.Search="same"; await vm.Load;
+        Assert.Equal("Retry all 2",vm.RetryLabel);
+        await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load;
+        Assert.Equal(["a","b"],host.Batches.Select(q=>q.Pair));
+        await vm.Ignore.ExecuteAsync(vm.ActivityRows.Last().Target); await vm.Load;
+        Assert.Equal("a",Assert.Single(vm.ActivityRows).Target.PairId);
+        Assert.True(Assert.Single(inner.Items("b")).Hidden);
+        vm.Ignored=true; await vm.Load; Assert.Equal("b",Assert.Single(vm.ActivityRows).Target.PairId);
+        await vm.Restore.ExecuteAsync(vm.ActivityRows.Single().Target); await vm.Load;
+        vm.Ignored=false; await vm.Load;
+        await vm.Mute.ExecuteAsync(vm.ActivityRows.Last().Target); await vm.Load;
+        Assert.Equal("a",Assert.Single(vm.ActivityRows).Target.PairId);
+        vm.Ignored=true; await vm.Load; Assert.Equal("b",Assert.Single(vm.ActivityRows).Target.PairId);
+        vm.SelectedPairId="a"; await vm.Load; Assert.Empty(vm.ActivityRows);
+    }
 
     // Two rows per group page and per ungrouped page, so one group or the list spans pages; records every request and can hold, fail or watch group page reads.
     private sealed class PagedHost(ReleasedCommandHost inner) : ForwardingHost(inner), IStructuredHost
@@ -373,7 +403,7 @@ public class NoticeTargetTests
         var refused = TestHost.Notice("refused","same","old");
         host.Items("a").Add(refused);
         host.Items("b").Add(TestHost.Notice("replacement","same","new"));
-        vm.Row = refused.Item1;
+        vm.ShowVisible(a); vm.Row = refused.Item1;
         var target = new NoticeTarget("b","Pair B",refused.Item1,false);
         await vm.Delete.ExecuteAsync(target);
         Assert.Equal("old",Assert.Single(host.Items("a")).Item.Version);

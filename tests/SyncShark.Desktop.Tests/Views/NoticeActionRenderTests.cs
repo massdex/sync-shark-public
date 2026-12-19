@@ -49,7 +49,7 @@ public sealed class NoticeActionRenderTests(WpfTestApp wpf)
         inner.Items("p").Add(TestHost.Notice("Hidden","Notes/three.txt",null,true));
         var host = new NoticeHost(inner);
         var vm = new NoticesViewModel(host,new RecordingDialogService()) { IsShown = () => inner.Present };
-        vm.Ignored = true; await vm.Load; Picture(vm,theme,"ignored","three.txt");
+        vm.ShowVisible(inner.Pairs.Single()); vm.Ignored = true; await vm.Load; Picture(vm,theme,"ignored","three.txt");
         vm.Ignored = false; vm.Search = "Notes"; await vm.Load; Picture(vm,theme,"filtered","one.txt");
         var pending = vm.Retry.ExecuteAsync(vm.Choices);
         Picture(vm,theme,"first","Retry in progress",true); host.First.SetResult();
@@ -74,13 +74,13 @@ public sealed class NoticeActionRenderTests(WpfTestApp wpf)
         Assert.False(vm.Mute.CanExecute(vm.Choices)); Assert.True(vm.Mute.CanExecute(row.Target));
         Assert.Equal(("Always ignore this file","stop","pause"),(row.Mute.Label,row.Mute.Icon,NoticeActionDisplay.Ignore.Icon));
         Assert.Equal("Always ignore this folder",(row with { Target=row.Target with { Item=item with { IsFolder=true } } }).Mute.Label);
-        Assert.DoesNotContain(item.Detail!,row.Subtitle!); vm.Row=item; Picture(vm,theme,"download",item.Detail);
+        Assert.DoesNotContain(item.Detail!,row.Subtitle!); vm.Detail=row; Picture(vm,theme,"download",item.Detail);
         await vm.Mute.ExecuteAsync(row.Target); await vm.Load;
         Assert.Empty(vm.ActivityRows); Assert.Equal(0,host.Pairs.Single().Notices);
         vm.Ignored=true; await vm.Load; var marker=Assert.Single(vm.ActivityRows);
         Assert.Equal(new[]{item.Path,"Always ignored"},marker.DetailFields.Select(f=>f.Value));
         Assert.False(vm.Mute.CanExecute(marker.Target)); Assert.True(vm.Restore.CanExecute(marker.Target));
-        vm.Row=marker.Target.Item; Picture(vm,theme,"muted","Always ignored");
+        vm.Detail=marker; Picture(vm,theme,"muted","Always ignored");
         await vm.Restore.ExecuteAsync(vm.Choices); await vm.Load;
         vm.Ignored=false; await vm.Load; Assert.Equal(item,Assert.Single(vm.ActivityRows).Target.Item);
     });

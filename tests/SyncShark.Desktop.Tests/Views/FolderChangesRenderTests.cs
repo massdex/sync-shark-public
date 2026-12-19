@@ -21,7 +21,7 @@ public sealed class FolderChangesRenderTests(WpfTestApp wpf)
         var vm=new PairsViewModel(host,dialogs,external,new(host,external)); await vm.LoadExclusions();
         var form=new FolderSave(host,"p",[new("Photos",Both,Synced),new("Archive",Synced,Dropbox)]); await form.Preview(); Assert.True(form.Ready);
         var notice=new ItemInfo("Photos",Text:"Photos is on this PC while the folder is set to Only in Dropbox. Sync Shark is not syncing it.",Code:nameof(global::SyncShark.Core.Contracts.TextKey.InfoAppearedOnPc),Actions:["retry","ignore"]);
-        host.Items("p").Add((notice,false)); var notices=new NoticesViewModel(host,dialogs); notices.Refresh(); await notices.Load; notices.Row=notice;
+        host.Items("p").Add((notice,false)); var notices=new NoticesViewModel(host,dialogs); notices.Refresh(); await notices.Load; notices.Detail=Assert.Single(notices.ActivityRows);
         const string reason="Windows cannot use this name. Rename it in Dropbox to sync it.";
         foreach (var path in new[] { "Photos/Spring/example?.txt", "Photos/Winter/report?.txt" })
             host.Items("p").Add((new(path, Text:reason, Actions:["retry","ignore"]),false));

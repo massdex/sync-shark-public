@@ -1,4 +1,5 @@
 using Massdex.SyncShark.Desktop.Views.Runs;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -17,6 +18,27 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 [Collection(nameof(WpfCollection))]
 public sealed class ActivityEventRenderTests(WpfTestApp wpf)
 {
+    /// <summary>Load fresh templates so earlier renders cannot supply a cached culture.</summary>
+    [Theory, InlineData("ActivityHistoryItem"), InlineData("ActivityDayGroup"), InlineData("HistoryFilter")]
+    public void Activity_dates_follow_the_user_culture(string key) => wpf.Run(_ => {
+        var prior=CultureInfo.CurrentCulture;
+        try {
+            CultureInfo.CurrentCulture=new CultureInfo("en-GB",false);
+            var day=new DateTime(2026,12,6);
+            var row=new { Heading=day, Name=day, PreviousDay=day, HasOlder=true };
+            var path=key=="ActivityHistoryItem" ? "Themes/Workspace" : "Views/Shared/ActivityFilter";
+            var resources=new ResourceDictionary { Source=new Uri($"/Sync Shark Desktop;component/{path}.xaml",UriKind.Relative) };
+            FrameworkElement view=resources[key] switch {
+                Style style => new ListBoxItem { Style=style, DataContext=row },
+                GroupStyle group => new ContentPresenter { Content=row, ContentTemplate=group.HeaderTemplate },
+                DataTemplate filter => new ContentPresenter { Content=row, ContentTemplate=filter },
+                _ => throw new InvalidOperationException(key)
+            };
+            view.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+            Assert.Contains(XamlSmokeTests.FindVisualChildren<TextBlock>(view),t=>t.Text=="06/12/2026");
+        } finally { CultureInfo.CurrentCulture=prior; }
+    });
+
     private void Render(string theme, Action<App> render) => wpf.Run(app => {
         var resources = app.Resources.MergedDictionaries;
         var prior = resources[0];

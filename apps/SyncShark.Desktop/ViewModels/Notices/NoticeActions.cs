@@ -13,16 +13,15 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
     private bool RowAllows(object? parameter,string word) => !Applying && Target(parameter) is {} t && NoticeOffer.Row(t.Item,t.Hidden,word);
     // Summaries still loading or failed for the current filter are not the filtered set.
     private bool Settled => !Applying && !view.Reading && view.ReadError == null;
-    private bool SetAllows(string word) => Settled && NoticeOffer.Set(view.Choices.Filter.Scope,word);
-    private bool OneGroupAllows(string word) => Settled && NoticeOffer.OneSet(view.Choices.Filter.Scope,word);
-    private static NoticeTarget SetTarget(PairInfo owner,ItemInfo item,bool hidden) => new(owner.Definition.Id,owner.Definition.Name,item,hidden);
+    private bool SetAllows(string word) => Settled && NoticeOffer.Set([.. view.Choices.Scope.Select(t=>t.Item)],word);
+    private bool OneGroupAllows(string word) => Settled && view.Choices.Scope is [var target] && NoticeOffer.OneSet([target.Item],word);
 
     internal AsyncRelayCommand Action(string word, Func<NoticeTarget,Task<ApiResult>?> send, bool set = true) => view.Bind(async parameter =>
     {
         if (parameter is NoticeChoices chosen)
         {
             if (view.SelectedPairId is not {} id) return;
-            var pages = chosen.Filter.Scope.Select(summary => chosen.Filter.SetPage(id,view.Ignored,summary,view.HostSearch)).ToArray();
+            var pages = chosen.Scope.Select(t => chosen.Filter.SetPage(t.PairId,t.Hidden,t.Item,view.HostSearch)).ToArray();
             var (method,label,done) = word == NoticeOffer.Retry ? (HostMethods.ItemRetry,NoticeActionDisplay.Retry.Label,ClientKey.NoticeRetryQueued)
                 : word == NoticeOffer.Ignore ? (HostMethods.ItemSetIgnored,NoticeActionDisplay.Ignore.Label,ClientKey.NoticeIgnored)
                 : (HostMethods.ItemSetIgnored,NoticeActionDisplay.Restore.Label,ClientKey.NoticeRestored);
@@ -100,9 +99,8 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
     // An accepted Confirm can still report refused rows.
     private static string? Result(string pairName,ApiResult reply,bool rename) => reply.IsOk() && HostOutcomeText.Data<NoticeActionResult>(reply) is { FirstNotDone: not null } result
         ? NoticePreview.Result(result,rename,Text.DesktopText.Device) : HostOutcomeText.Failure(pairName,reply);
-    // The filtered set's one summary as a target of the shown pair, or one row.
-    private (ItemInfo? Set,NoticeTarget? Owner) Targets(object? parameter) => parameter is NoticeChoices { Filter.Scope: [var one] } && view.Pair is {} owner
-        ? (one,SetTarget(owner,one,view.Ignored)) : (null,Target(parameter));
+    private (ItemInfo? Set,NoticeTarget? Owner) Targets(object? parameter) => parameter is NoticeChoices { Scope: [var one] }
+        ? (one.Item,one) : (null,Target(parameter));
 
     // Rename in Dropbox and Swap character: the filtered set, or one row. The small box opens at once and its first preview fills it; Confirm
     // sends the lines the last preview admitted. Swap replaces the chosen character, or with none chosen every character Windows refuses.
@@ -123,7 +121,7 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
 
     private async Task ConfirmAction(NoticeTarget owner,ItemInfo? set,string method,string title,ClientKey done,Func<Task<object[]>> confirm)
     {
-        if (set != null) { await ApplySet(owner.PairId,method,title,done,confirm); return; }
+        if (set != null) { await ApplySet(view.SelectedPairId ?? owner.PairId,method,title,done,confirm); return; }
         view.Done = null;
         try {
             ApiResult reply;

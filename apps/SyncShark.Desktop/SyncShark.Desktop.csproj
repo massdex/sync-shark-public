@@ -41,6 +41,7 @@
     <Resource Include="Assets\SyncShark.ico" />
     <Resource Include="Assets\SyncShark-64.png" />
     <EmbeddedResource Include="../../core/SyncShark.Host/Presentation/desktop-strings.json" LogicalName="SyncShark.DesktopStrings.json" />
+    <EmbeddedResource Include="../../core/SyncShark.Core/desktop-sizes.json" LogicalName="SyncShark.DesktopSizes.json" />
     <EmbeddedResource Include="Host\Fake\fake-strings.json" />
   </ItemGroup>
   <PropertyGroup>

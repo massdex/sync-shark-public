@@ -4,19 +4,19 @@
     <local:PairHeaderConverter x:Key="PairHeader"/>
     </ResourceDictionary>
   </UserControl.Resources>
-  <Grid Margin="20">
+  <Grid Margin="{StaticResource PageMargin}">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
       <RowDefinition/>
     </Grid.RowDefinitions>
-    <h:PageHeader Title="{text:Text Key=Pairs}" Margin="0,0,0,14" FilterActive="{Binding FilterActive}" SearchLabel="{text:Text Key=PairSearch}"><h:PageHeader.Actions><StackPanel Orientation="Horizontal"><Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=AddPair}" Command="{Binding Add}" ><g:CommandGlyph IconName="add"/></Button><Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=SyncAllNow}" Command="{Binding SyncAll}" ><g:CommandGlyph IconName="sync"/></Button></StackPanel></h:PageHeader.Actions></h:PageHeader>
+    <h:PageHeader Title="{text:Text Key=Pairs}" Margin="{StaticResource PairsHeaderMargin}" FilterActive="{Binding FilterActive}" SearchLabel="{text:Text Key=PairSearch}"><h:PageHeader.Actions><StackPanel Orientation="Horizontal"><Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=AddPair}" Command="{Binding Add}" ><g:CommandGlyph IconName="add"/></Button><Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=SyncAllNow}" Command="{Binding SyncAll}" ><g:CommandGlyph IconName="sync"/></Button></StackPanel></h:PageHeader.Actions></h:PageHeader>
     <TextBlock Grid.Row="1" x:Name="PageError" AutomationProperties.LiveSetting="Polite" Text="{Binding ErrorMessage}" Style="{StaticResource ErrorText}" Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
     <ListBox Style="{StaticResource PairCards}" AutomationProperties.HelpText="{text:Text Key=EmptyPairs}" Grid.Row="2" Background="Transparent" Foreground="{DynamicResource Ink}" BorderThickness="0" ItemsSource="{Binding Pairs}" SelectedItem="{Binding SelectedRow}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel">
 
       <ListBox.ItemTemplate>
         <DataTemplate>
-          <Border DataContext="{Binding Facts}" Background="{DynamicResource RaisedSurface}" Padding="12,8" Margin="0,0,0,1"><Border.Style><Style TargetType="Border"><Setter Property="BorderThickness" Value="0"/><Style.Triggers><DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter Property="BorderThickness" Value="1,0,0,0"/><Setter Property="BorderBrush" Value="{DynamicResource FocusBrush}"/></DataTrigger></Style.Triggers></Style></Border.Style>
+          <Border DataContext="{Binding Facts}" Background="{DynamicResource RaisedSurface}" Padding="{StaticResource PairCardPadding}" Margin="{StaticResource PairCardMargin}"><Border.Style><Style TargetType="Border"><Setter Property="BorderThickness" Value="0"/><Style.Triggers><DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter Property="BorderThickness" Value="{StaticResource SelectedPairBorder}"/><Setter Property="BorderBrush" Value="{DynamicResource FocusBrush}"/></DataTrigger></Style.Triggers></Style></Border.Style>
             <StackPanel>
               <DockPanel x:Name="HeaderRow">
                 <Button DockPanel.Dock="Right" IsEnabled="{Binding DataContext.IsSaved,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Style="{StaticResource IconButton}" ToolTip="{Binding DataContext.SaveFirst,RelativeSource={RelativeSource AncestorType=ListBoxItem},TargetNullValue={text:Text Key=PairMenu}}" AutomationProperties.Name="{text:Text Key=PairMenu}" Click="OpenActions" ContextMenuOpening="OpenActions"><g:CommandGlyph IconName="more"/>
@@ -42,7 +42,7 @@
                   <h:InlineNameBox x:Name="NameBox" Visibility="Collapsed" VerticalAlignment="Center" IsEnabled="{Binding DataContext.EditsAllowed,RelativeSource={RelativeSource AncestorType=ListBox}}" AutomationProperties.Name="{text:Text Key=Name}" Text="{Binding DataContext.NameDraft,RelativeSource={RelativeSource AncestorType=ListBox},UpdateSourceTrigger=PropertyChanged}" Commit="{Binding DataContext.Rename,RelativeSource={RelativeSource AncestorType=ListBox}}" Cancel="{Binding DataContext.CancelRename,RelativeSource={RelativeSource AncestorType=ListBox}}"/>
                 </Grid>
               </DockPanel>
-              <local:PairEditor Margin="0,10,0,0" DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ListBox}}" Visibility="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem},Converter={StaticResource BooleanToVisibilityConverter}}"/>
+              <local:PairEditor Margin="{StaticResource PairEditorMargin}" DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ListBox}}" Visibility="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem},Converter={StaticResource BooleanToVisibilityConverter}}"/>
             </StackPanel>
           </Border>
           <DataTemplate.Triggers><DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="PairChevron" Property="IconName" Value="down"/></DataTrigger>

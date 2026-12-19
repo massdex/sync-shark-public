@@ -77,8 +77,8 @@ public sealed partial class HomeViewModel : ViewModelBase
         TogglePause=Bind(duration=>PausePair(Selected?.Definition.Rules.Paused != true, duration), _=>Selected!=null);
         var pairs=host.Pairs; var first=pairs.FirstOrDefault(); selectedId=first?.Definition.Id; displayed=first==null ? [] : [first]; PairOptions=Runs.PairOption.For([],pairs,SelectedPairId,true);
         countdown.Tick+=(_,_)=>UpdateActivity();
-        Sync = SyncAllCoordinator.PairAction(host,target=>target as PairInfo ?? Selected,text=>Output=text,canStart:()=>!Sync!.IsExecuting);
-        RunsPage = Command(() => { if (openActivity != null) openActivity(SelectedPairId,Show,Period,null); else openRuns(SelectedPairId); }); NoticesPage = Command(() => openNotices(SelectedPairId),()=>SinglePair);
+        RunsPage = Command(() => { if (openActivity != null) openActivity(SelectedPairId,Show,Period,null); else openRuns(SelectedPairId); });
+        NoticesPage = Command(() => openNotices(SelectedPairId));
     }
     /// <summary>The choices shown in the pair picker.</summary>
     public IReadOnlyList<Runs.PairOption> PairOptions { get; private set; }
@@ -92,12 +92,13 @@ public sealed partial class HomeViewModel : ViewModelBase
             selectedId=value; RefreshSelection(host.Pairs,true);
         }
     }
-    /// <summary>The selected pair's open-notice count in words.</summary>
+    /// <summary>The displayed pairs' open-notice count in words.</summary>
     public string? NoticeCountText => displayed.Sum(p=>p.Notices) switch {
         1 => DesktopText.Get("OneOpenNotice"), > 1 and var count => DesktopText.Format("OpenNoticeCount",count), _ => null };
     /// <summary>Reports the selected pair's known configuration and notice state, not an inferred transfer outcome.</summary>
     public string PairState => Card?.Headline ?? PairStateMapper.StateText(State, Selected);
-    public TrayState State => Card?.Mark ?? Coarse;
+    public TrayState State => Card?.Mark ?? Operations.Select(row=>row.Value.Mark)
+        .FirstOrDefault(mark=>mark is TrayState.Working or TrayState.Waiting or TrayState.Starting,Coarse);
     private TrayState Coarse => TrayStateMapper.Map(status,starting,displayed);
     public void ApplyStatus(StatusRead value,bool isStarting,bool refreshNotices=false) {
         if(status.Host?.Instance!=value.Host?.Instance) sampling?.Cancel();
@@ -105,20 +106,11 @@ public sealed partial class HomeViewModel : ViewModelBase
         starting=isStarting;
         Refresh(refreshNotices);
     }
-    public string LastRepair {
-        get {
-            var owner=Selected ?? displayed.MaxBy(p=>p.LastEndedFull?.EndTime);
-            return owner==null || !SinglePair && displayed.Any(p=>!p.HistoryReadable)
-                ? DesktopText.Get("NotAvailableYet") : RunLineText.LastRepair(owner);
-        }
-    }
     /// <summary>The returned command text displayed on this page.</summary>
     public string Output { get => output; private set => SetProperty(ref output, value); }
-    /// <summary>Requests a terminal Repair for the selected pair.</summary>
-    public AsyncRelayCommand Sync { get; }
     /// <summary>Opens the Runs page for the selected pair.</summary>
     public AsyncRelayCommand RunsPage { get; }
-    /// <summary>Opens the selected pair's notices.</summary>
+    /// <summary>Opens Notices with the same pair filter as Home.</summary>
     public AsyncRelayCommand NoticesPage { get; }
     /// <summary>Refreshes the page's displayed values after a command or selection change.</summary>
     public void Refresh(bool refreshNotices=false) {
@@ -145,7 +137,7 @@ public sealed partial class HomeViewModel : ViewModelBase
             FollowFiles();
         }
     }
-    private void NotifySelectedFacts() { UpdateActivity(); OnPropertyChanged(nameof(NoticeCountText)); OnPropertyChanged(nameof(PairState)); OnPropertyChanged(nameof(State)); OnPropertyChanged(nameof(LastRepair)); OnPropertyChanged(nameof(PauseLabel)); TogglePause.RaiseCanExecuteChanged(); Sync.RaiseCanExecuteChanged(); NoticesPage.RaiseCanExecuteChanged(); }
+    private void NotifySelectedFacts() { UpdateActivity(); OnPropertyChanged(nameof(NoticeCountText)); OnPropertyChanged(nameof(PairState)); OnPropertyChanged(nameof(State)); OnPropertyChanged(nameof(PauseLabel)); TogglePause.RaiseCanExecuteChanged(); }
     private async Task PausePair(bool paused, object? duration=null) { if (Selected is {} p) { Output = await SyncAllCoordinator.Pause(host,p,paused,duration); Refresh(); } }
 
     private Action? resume;

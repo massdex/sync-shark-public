@@ -411,13 +411,14 @@ public sealed class ShellViewModelTests
     {
         using var shell = CreateAccountShell(out var proxy, out var accounts);
         var host = (FakeHostClient)proxy.Inner;
-        var rows = host.Commands.Items(host.Commands.Pairs.First().Definition.Id);
+        var id = host.Commands.Pairs.First().Definition.Id;
+        var rows = host.Commands.Items(id);
         rows.Clear();
         rows.Add(TestHost.Notice("Busy", "old.txt", null));
         await shell.LoadAsync();
         shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel is Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel);
         var notices = Assert.IsType<Massdex.SyncShark.Desktop.ViewModels.Notices.NoticesViewModel>(shell.CurrentViewModel);
-        await notices.Load;
+        notices.SelectedPairId=id; await notices.Load;
         Assert.Equal("old.txt", Assert.Single(notices.Rows).Path);
         var before = accounts.NoticePages;
         if (!lostReply) {

@@ -677,7 +677,6 @@
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Home:HomeCount.Label:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Home:HomeViewModel.ApplyStatus(StatusRead, bool, bool):void", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Home:HomeViewModel.Card:HomeActivityCard?", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Home:HomeViewModel.LastRepair:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Home:HomeViewModel.OpenCount:AsyncRelayCommand", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Home:HomeViewModel.PauseLabel:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Home:HomeViewModel.Period:string", ""], "value": 1}
@@ -712,7 +711,6 @@
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Notices:NoticesViewModel.RefreshRead:AsyncRelayCommand", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Notices:NoticesViewModel.RestoreLabel:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Notices:NoticesViewModel.RetryLabel:string", ""], "value": 1}
-{"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Notices:NoticesViewModel.SelectedRow:object?", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Notices:NoticesViewModel.SyncAgain:AsyncRelayCommand", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Notices:RenameForm.ClashText:string", ""], "value": 1}
 {"key": ["SyncShark.Desktop", "CS1591", "Massdex.SyncShark.Desktop.ViewModels.Notices:RenameForm.ConfirmText:string", ""], "value": 1}
@@ -1132,7 +1130,6 @@
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Tray:TrayViewModelTests.An_unreachab~le_host_is_r~ed_and_disab~les_the_acti~ons():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Tray:TrayViewModelTests.Bell_hides_o~nly_for_know~n_zero_and_r~eturns_to_ac~tivity():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Tray:TrayViewModelTests.Clearing_the~_tray_notice~_filter_keep~s_the_hidden~_Activity_ch~oices():Task", ""], "value": 1}
-{"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Tray:TrayViewModelTests.Each_pair_ro~w_tells_the_~same_story_a~s_Home():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Tray:TrayViewModelTests.Live_fixture~_switches_ru~ns_then_disp~lays_the_fin~ished_repair~_from_histor~y():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Tray:TrayViewModelTests.Pause_everyt~hing_records~_the_outcome~_in_the_menu~_line():Task", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.ViewModels.Tray:TrayViewModelTests.Retained_row~s_use_the_ev~ent_day_and_~filter_by_pa~th():Task", ""], "value": 1}

@@ -1,4 +1,5 @@
 using System.Windows;
+using Massdex.SyncShark.Desktop.Presentation;
 using System.Windows.Controls.Primitives;
 using Massdex.SyncShark.Desktop.Tests.ViewModels;
 using System.Windows.Automation;
@@ -43,37 +44,44 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
         (Size Size,double Y)? initial=null;
         try {
             Render("idle",new(K.Idle));
+            Render("delete",new(K.Delete,WriteSide:Side.Remote,ItemCount:4,PlannedChanges:12,ProcessedChanges:5),"Removing 4 items","Dropbox");
+            Assert.Contains("5 of 12",VisibleText(card));
+            Assert.Equal(TrayState.Working,home.State);
+            Render("idle-notices",new(K.Idle));
+            Assert.Equal(TrayState.NeedsAttention,home.State);
             Render("remote",wait,"Waiting for Dropbox changes to be read");
-            Render("page",new(K.CheckRemote,DropboxPage:3),"Checking Dropbox changes","Progress: Dropbox page 3");
-            Render("pc",new(K.ReadLocal,ReadPath:"Notes/Budget.txt",ItemCount:48),"Checking PC changes","Contents: 48 items in this journal batch","Item: Budget.txt");
+            Render("page",new(K.CheckRemote,DropboxPage:3),"Checking Dropbox changes","Dropbox page 3");
+            Render("pc",new(K.ReadLocal,ReadPath:"Notes/Budget.txt",ItemCount:48),"Checking PC changes","Pair A");
             foreach(var leaf in new[]{"Budget.txt","Plan.txt"})
-                Render("scan-"+leaf,new(K.ReadLocal,ReadPath:deep+leaf,ItemCount:48),"Item: "+leaf);
-            Render("dropbox",new(K.CheckRemote,ReadPath:"Reports/April.pdf",DropboxPage:3),"Checking Dropbox changes","Progress: Dropbox page 3","Item: April.pdf");
-            Render("compare",new(K.Compare,ReadPath:"Images/Cover.png",ItemCount:18),"Comparing changes","Contents: 18 items to compare","Item: Cover.png");
-            Render("plan",new(K.Apply,PlannedChanges:12,ProcessedChanges:0),"Processing this batch","Progress: 0 of 12 plan items processed");
-            Render("apply",upload,"Uploading Plan.txt","File: Plan.txt","3 of 8","2 of 12 plan items processed","512","This PC","Dropbox");
-            Render("next",upload with {ProcessedChanges=3},"3 of 12 plan items processed");
-            Render("save",new(K.Record,WritePath:"Notes/Plan.txt",ItemCount:7),"Saving sync results","Contents: 7 results in this save","Item: Plan.txt");
-            Render("wait",new(K.WaitForDropbox,ReadPath:"Contracts/Offer.pdf",RetryAtUtc:DateTimeOffset.UtcNow.AddMinutes(1)),"Waiting for Dropbox to accept requests","Reason: Dropbox rate limit","Retry in","Item: Offer.pdf");
-            Render("repair",new(K.ReadBoth,ReadPath:"Documents/Archive",ItemCount:64,DropboxPage:4,RepairFolder:"Documents"),"Repairing Documents","64 PC items seen; Dropbox page 4","Item: Archive");
-            Render("replay",new(K.Apply,PlannedChanges:1000,ProcessedChanges:453),"Processing this batch","28 open notices");
-            Render("download",new(K.Download,ReadPath:"Files/Plan.txt",FileSize:512),"Contents: File size: 512 B");
-            Render("group",new(K.FinishUpload,ItemCount:3),"Contents: 3 files in this request");
+                Render("scan-"+leaf,new(K.ReadLocal,ReadPath:deep+leaf,ItemCount:48),"Checking PC changes");
+            Render("dropbox",new(K.CheckRemote,ReadPath:"Reports/April.pdf",DropboxPage:3),"Checking Dropbox changes","Dropbox page 3");
+            Render("compare",new(K.Compare,ReadPath:"Images/Cover.png",ItemCount:18),"Comparing changes");
+            Render("plan",new(K.Apply,PlannedChanges:12,ProcessedChanges:0),"Processing this batch","0 of 12");
+            Render("apply",upload,"Uploading 8 files","2 of 12","This PC","Dropbox","Pair A");
+            Render("next",upload with {ProcessedChanges=3},"3 of 12");
+            Render("save",new(K.Record,WritePath:"Notes/Plan.txt",ItemCount:7),"Saving sync results");
+            Render("wait",new(K.WaitForDropbox,ReadPath:"Contracts/Offer.pdf",RetryAtUtc:DateTimeOffset.UtcNow.AddMinutes(1)),"Waiting for Dropbox to accept requests","Retry in");
+            Render("repair",new(K.ReadBoth,ReadPath:"Documents/Archive",ItemCount:64,DropboxPage:4,RepairFolder:"Documents"),"Repairing Documents","64 PC items seen; Dropbox page 4");
+            Render("replay",new(K.Apply,PlannedChanges:1000,ProcessedChanges:453),"Processing this batch");
+            Render("download",new(K.Download,ReadPath:"Files/Plan.txt",FileSize:512),"Downloading 1 file","Dropbox","This PC");
+            Render("group",new(K.FinishUpload,ItemCount:3),"Finishing upload of 3 files");
             foreach(bool folder in new[]{false,true}) {
                 var move=new PairActivityInfo(K.Move,Side.Remote,Side.Remote,"A/Reports","A/Archive") {IsFolder=folder,Reason="Changed on This PC"};
-                Render(folder?"folder-rename":"file-rename",move,"Renaming Reports","Reports -> Archive","Reason: Changed on This PC");
-                Render(folder?"folder-move":"file-move",move with {WritePath="B/Reports"},"Moving Reports","A/Reports -> B/Reports");
+                Render(folder?"folder-rename":"file-rename",move,"Renaming 1 item","Dropbox");
+                Render(folder?"folder-move":"file-move",move with {WritePath="B/Reports"},"Moving 1 item","Dropbox");
             }
-            Render("running",new(K.Apply,ProcessedChanges:27),"Progress: 27 plan items processed");
+            Render("running",new(K.Apply,ProcessedChanges:27),"27 plan items processed");
             Render("off",null); Assert.Equal("Off",headline.Text);
             Render("paused",null,"Paused"); Render("empty",null);
-            Render("all",new(K.ReadFile,ReadPath:"Notes/Plan.txt"),"Pair A","Reading Plan.txt","Pair B","Reading Archive.txt");
-            Render("overflow",upload,"Pair B","Pair C","Reading Last.txt");
+            Render("all",new(K.ReadFile,ReadPath:"Notes/Plan.txt"),"Pair A","Reading 1 file","Pair B");
+            var external=FindVisualChildren<Button>(following).Single(b=>b.Command==home.NoticesPage);
+            Assert.Equal(Visibility.Visible,external.Visibility); Assert.True(external.IsEnabled);
+            Render("overflow",upload,"Pair B","Pair C","Reading 1 file");
             Assert.True(viewport.Focusable); Assert.True(viewport.ScrollableHeight>0);
             System.Windows.Controls.Primitives.ScrollBar.PageDownCommand.Execute(null,viewport); Layout();
             Assert.True(viewport.VerticalOffset>0);
             viewport.ScrollToBottom(); Layout(); Assert.Equal(viewport.ScrollableHeight,viewport.VerticalOffset);
-            var last=FindVisualChildren<TextBlock>(card).Single(t=>t.Text=="Reading Last.txt");
+            var last=FindVisualChildren<TextBlock>(card).Single(t=>t.Text=="Pair C");
             Assert.InRange(last.TranslatePoint(new(),viewport).Y,0,viewport.ViewportHeight-last.ActualHeight);
             Render("again",wait,"Waiting for Dropbox changes to be read"); Assert.Equal(0,viewport.VerticalOffset);
             // WPF retains the overflow step's ScrollToBottom request even when the shorter card clamps its offset to zero.
@@ -84,11 +92,11 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
             Assert.True(toggle.Focusable); Assert.False(toggle.IsChecked); Assert.Equal(Visibility.Visible,toggle.Visibility);
             Assert.Equal("Show details",AutomationProperties.GetName(toggle));
             upload=upload with {Reason="This file is missing on Dropbox"};
-            Render("collapsed",upload,"Reason: This file is missing on Dropbox");
+            Render("collapsed",upload,"Uploading 8 files");
             toggle.IsChecked=true;
             Render("expanded",upload,"Completed","Archive","Plan.txt");
             Assert.Equal(0,viewport.VerticalOffset);
-            Render("tick",upload with {ProcessedChanges=4},"Completed","4 of 12 plan items processed");
+            Render("tick",upload with {ProcessedChanges=4},"Completed","4 of 12");
             Assert.Equal(0,viewport.VerticalOffset);
             Assert.True(toggle.IsChecked); Assert.Equal("Hide details",AutomationProperties.GetName(toggle));
             var rows=(ItemsControl)view.FindName("CompletedRows");
@@ -106,7 +114,7 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
             initial??=bounds; Assert.Equal(initial.Value,bounds);
         }
         void Render(string step,PairActivityInfo? activity,params string[] details) {
-            var current=pair with {Running=activity!=null,CurrentLog=activity==null?null:"sample",Activity=activity,Notices=step=="replay"?28:activity?.Kind==K.Upload?1:0};
+            var current=pair with {Running=activity!=null,CurrentLog=activity==null?null:"sample",Activity=activity,Notices=step is "delete" or "idle-notices"?6:step=="replay"?28:activity?.Kind==K.Upload?1:0};
             if(step=="paused") current=current with {Definition=pair.Definition with {Rules=pair.Definition.Rules with {Paused=true}}};
             bool all=step is "all" or "overflow";
             PairInfo[] pairs=step switch { "empty"=>[], "all"=>[current,second], "overflow"=>[current,second,third], _=>[current] };
@@ -117,34 +125,37 @@ public sealed class HomeWorkingStepsTests(WpfTestApp wpf)
             foreach(var detail in details) Assert.Contains(detail,text);
             Assert.Equal(TextWrapping.NoWrap,headline.TextWrapping); Assert.Equal(headline.Text,headline.ToolTip);
             Assert.Equal(TextTrimming.CharacterEllipsis,headline.TextTrimming);
-            if(home.Card?.Note is {} note) {
-                var line=FindVisualChildren<TextBlock>(card).Single(t=>t.Name=="ItemNote");
-                Assert.Equal(note,line.ToolTip); Assert.Equal(note,AutomationProperties.GetName(line));
-                Assert.Equal(TextTrimming.CharacterEllipsis,line.TextTrimming);
-                if(note.StartsWith("Item:",StringComparison.Ordinal)) {
-                    var path=activity!.ReadPath??activity.WritePath!;
-                    Assert.StartsWith("Item: "+path,note);
-                    Assert.Equal(note.Replace(path,PathNames.Name(path),StringComparison.Ordinal),line.Text);
-                }
-            }
+            Assert.DoesNotContain("File:",text);
+            Assert.DoesNotContain("Contents:",text);
+            Assert.DoesNotContain("Reason:",text);
             if(home.Card is {} projected) {
                 var meter=FindVisualChildren<ProgressBar>(card).Single(p=>p.Name=="TransferProgress");
                 Assert.Equal(projected.ProgressName!=null,meter.Visibility==Visibility.Visible);
-                var lines=new[]{projected.Operation,projected.CompactNote??projected.Note,projected.Contents,projected.Reason,projected.ProgressText}.OfType<string>();
-                var offset=-1;
-                foreach(var line in lines) {offset=text.IndexOf(line,offset+1,StringComparison.Ordinal); Assert.True(offset>=0,line);}
                 if(projected.ProgressName!=null) {
                     var count=FindVisualChildren<TextBlock>(card).Single(t=>t.Text==projected.ProgressText);
-                    Assert.True(count.TranslatePoint(new(),meter).Y>=meter.ActualHeight);
+                    Assert.True(count.TranslatePoint(new(),meter).X>=meter.ActualWidth);
+                    Assert.InRange(meter.TranslatePoint(new(),count).Y,0,count.ActualHeight);
                 }
             }
+            var link=FindVisualChildren<Button>(card).Single(b=>b.Command==home.NoticesPage);
+            Assert.Equal(current.Notices>0 ? Visibility.Visible : Visibility.Collapsed,link.Visibility);
+            if(current.Notices>0) {
+                var label=current.Notices==1 ? "1 notice" : $"{current.Notices} notices";
+                Assert.DoesNotContain(label,text);
+                Assert.Equal(label,link.ToolTip);
+                Assert.Equal(label,AutomationProperties.GetName(link));
+                Assert.True(link.IsEnabled);
+                Assert.Same(app.FindResource("IconButton"),link.Style);
+                Assert.Equal("attention",Assert.IsType<CommandGlyph>(link.Content).IconName);
+            }
             if(!all && activity?.Kind==K.Upload && step is not ("expanded" or "tick")) {
-                var link=FindVisualChildren<Button>(card).Single(b=>b.Command==home.NoticesPage);
-                // The offscreen fixture cannot activate a window; reserve LinkButton's keyboard-focus chrome.
-                link.BorderThickness=new Thickness(2); Layout();
-                Assert.True(link.IsEnabled); Assert.Equal("1 open notice",link.Content);
+                var icons=FindVisualChildren<CommandGlyph>(card);
+                Assert.Contains(icons,g=>g.IconName=="link");
+                var arrow=icons.Single(g=>g.Name=="Arrow");
+                Assert.Equal("FilterUpload",arrow.IconName);
+                Assert.Equal(90,Assert.IsType<RotateTransform>(arrow.LayoutTransform).Angle);
                 var bar=FindVisualChildren<ProgressBar>(card).Single(p=>p.Name=="TransferProgress");
-                Assert.Equal(50,bar.Value); Assert.Equal(0,viewport.VerticalOffset); Assert.Equal(0,viewport.ScrollableHeight);
+                Assert.Equal(100*((double)activity.ProcessedChanges!.Value/activity.PlannedChanges!.Value),bar.Value); Assert.Equal(0,viewport.VerticalOffset); Assert.Equal(0,viewport.ScrollableHeight);
                 Assert.True(bar.ActualHeight>0 && link.ActualHeight>0);
                 Assert.True(link.TranslatePoint(new(0,link.ActualHeight),viewport).Y<=viewport.ViewportHeight);
             }

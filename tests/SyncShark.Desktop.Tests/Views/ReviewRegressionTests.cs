@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Input;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.Services;
@@ -46,6 +47,16 @@ public sealed partial class ReviewRegressionTests(WpfTestApp wpf)
             list.SelectedIndex = 0; view.UpdateLayout();
             Assert.Equal(new[] { "Documents", "Pair issue" }, vm.Detail!.DetailFields.Select(f => f.Value));
             list.UnselectAll(); view.UpdateLayout(); Assert.False(panel.IsVisible);
+            list.SelectedIndex = 1; view.UpdateLayout();
+            void Click(UIElement target) => target.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,
+                Environment.TickCount, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseDownEvent });
+            Click(panel); Assert.Same(list.SelectedItem, vm.Detail); Assert.True(panel.IsVisible);
+            Click(Window.GetWindow(view)!); view.UpdateLayout();
+            Assert.Null(list.SelectedItem); Assert.False(panel.IsVisible);
+            list.SelectedIndex = 1; view.UpdateLayout(); Assert.True(panel.IsVisible);
+            panel.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(panel)!,
+                Environment.TickCount, Key.Escape) { RoutedEvent = UIElement.PreviewKeyDownEvent });
+            view.UpdateLayout(); Assert.Null(list.SelectedItem); Assert.False(panel.IsVisible);
         }));
     }
 
