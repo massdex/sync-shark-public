@@ -1,0 +1,111 @@
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:core="clr-namespace:SyncShark.Core.Contracts;assembly=SyncShark.Core" xmlns:h="clr-namespace:Massdex.SyncShark.Desktop.Views.Shared" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:text="clr-namespace:Massdex.SyncShark.Desktop.Text" x:Class="Massdex.SyncShark.Desktop.Views.Home.HomeView">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <Grid Margin="{StaticResource HomeMargin}">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <h:PageHeader Title="{text:Text Key=HomePage}" Margin="{StaticResource HomeHeaderMargin}"><h:PageHeader.Actions><StackPanel Orientation="Horizontal"><!-- PageLoading's fin and bar, compact: shown while Home reads again with its earlier counts held. --><ContentControl Template="{StaticResource LoadingMark}" Tag="{StaticResource CompactLoadingFinSize}" Focusable="False" Margin="{StaticResource HomeActionMargin}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="{text:Text Key=LoadingRows}" Visibility="{Binding RefreshingCounts,Converter={StaticResource BooleanToVisibilityConverter}}"/>          <ComboBox Style="{StaticResource HomePairPicker}" IsSynchronizedWithCurrentItem="True" Tag="folder" Margin="{StaticResource HomeActionMargin}" AutomationProperties.Name="{text:Text Key=SelectedPairLabel}" ItemsSource="{Binding PairOptions}" DisplayMemberPath="Name" SelectedValuePath="PairId" SelectedValue="{Binding SelectedPairId,Mode=TwoWay}"/></StackPanel></h:PageHeader.Actions></h:PageHeader>
+      <Border Grid.Row="1" Style="{StaticResource Card}">
+      <!-- Keep the released 148 DIP viewport: three lines peak at 104 DIP (Segoe UI 13, 100–200%); centre them and scroll extra rows. -->
+      <ScrollViewer Height="{StaticResource HomeStatusContentHeight}" Focusable="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><Grid MinHeight="{StaticResource HomeStatusContentHeight}"><StackPanel VerticalAlignment="Center">
+        <DockPanel><WrapPanel Visibility="{Binding SinglePair,Converter={StaticResource BooleanToVisibilityConverter}}" DockPanel.Dock="Right" VerticalAlignment="Top">
+          <g:OverflowMenuButton Style="{StaticResource IconButton}" ToolTip="{Binding PauseLabel}" AutomationProperties.Name="{Binding PauseLabel}" Visibility="{Binding Selected.Definition.Rules.Paused,Converter={StaticResource InverseBoolToVisibility}}" ><g:CommandGlyph IconName="pause"/>
+            <g:OverflowMenuButton.ContextMenu><ContextMenu Style="{StaticResource WorkspaceMenu}" DataContext="{Binding PlacementTarget.DataContext,RelativeSource={RelativeSource Self}}" Tag="{Binding TogglePause}" ItemsSource="{x:Static g:WorkspaceMenuItem.PauseChoices}"/></g:OverflowMenuButton.ContextMenu>
+          </g:OverflowMenuButton>
+          <Button Style="{StaticResource IconButton}" ToolTip="{Binding PauseLabel}" AutomationProperties.Name="{Binding PauseLabel}" Command="{Binding TogglePause}" Visibility="{Binding Selected.Definition.Rules.Paused,Converter={StaticResource BooleanToVisibilityConverter}}" ><g:CommandGlyph IconName="play"/></Button></WrapPanel>
+          <Button DockPanel.Dock="Right" VerticalAlignment="Top" Style="{StaticResource IconButton}" Command="{Binding NoticesPage}" ToolTip="{Binding NoticeCountText}" Visibility="{Binding NoticeCountText,Converter={StaticResource StringNotEmptyToVisibility}}">
+            <g:CommandGlyph IconName="attention" Foreground="{DynamicResource AttentionBrush}"/>
+          </Button>
+          <ToggleButton x:Name="Details" Style="{StaticResource IconButton}" ToolTip="{Binding Tag,ElementName=DisclosureGlyph}" DockPanel.Dock="Right" VerticalAlignment="Top" Visibility="{Binding HasItems,ElementName=CompletedRows,Converter={StaticResource BooleanToVisibilityConverter}}">
+            <g:CommandGlyph x:Name="DisclosureGlyph"><g:CommandGlyph.Style><Style TargetType="g:CommandGlyph">
+              <Setter Property="Tag" Value="{text:Text Key=HomeShowDetails}"/>
+              <Setter Property="IconName" Value="right"/>
+              <Style.Triggers><DataTrigger Binding="{Binding IsChecked,ElementName=Details}" Value="True"><Setter Property="IconName" Value="down"/><Setter Property="Tag" Value="{text:Text Key=HomeHideDetails}"/></DataTrigger></Style.Triggers>
+            </Style></g:CommandGlyph.Style></g:CommandGlyph>
+          </ToggleButton>
+          <DockPanel><ContentPresenter Focusable="False" IsHitTestVisible="False" DockPanel.Dock="Left" VerticalAlignment="Center" Width="{StaticResource HomeFinSize}" Height="{StaticResource HomeFinSize}" Margin="{StaticResource HomeFinMargin}" Content="{Binding State}" ContentTemplate="{StaticResource StatusMark}"/><StackPanel><TextBlock VerticalAlignment="Center" Style="{StaticResource PageTitle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding PairState}" x:Name="LiveHeadline" Text="{Binding PairState}"/>
+          <DockPanel>
+          <DockPanel.Resources>
+            <DataTemplate x:Key="Endpoint">
+              <StackPanel Orientation="Horizontal">
+                <g:CommandGlyph x:Name="Icon" IconName="computer" Margin="{StaticResource SearchIconMargin}"/>
+                <TextBlock x:Name="Label" Text="{text:Text Key=ThisPc}" VerticalAlignment="Center"/>
+              </StackPanel>
+              <DataTemplate.Triggers><DataTrigger Binding="{Binding}" Value="{x:Static core:Side.Remote}">
+                <Setter TargetName="Icon" Property="IconName" Value="dropbox"/>
+                <Setter TargetName="Label" Property="Text" Value="{text:Text Key=Dropbox}"/>
+              </DataTrigger></DataTemplate.Triggers>
+            </DataTemplate>
+          </DockPanel.Resources>
+          <ItemsControl ItemsSource="{Binding Operations}" Focusable="False"><ItemsControl.ItemTemplate><DataTemplate>
+          <DataTemplate.Resources>
+            <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+              <Setter Property="TextWrapping" Value="NoWrap"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+              <Setter Property="ToolTip" Value="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+            </Style>
+          </DataTemplate.Resources>
+          <StackPanel>
+            <TextBlock Style="{StaticResource SectionTitle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Value.Headline}" Text="{Binding Value.Headline}" Visibility="{Binding DataContext.SinglePair,RelativeSource={RelativeSource AncestorType=ItemsControl},Converter={StaticResource InverseBoolToVisibility}}"/>
+            <DockPanel Margin="{StaticResource HomeCardsMargin}">
+              <StackPanel x:Name="Direction" Orientation="Horizontal" ToolTip="{Binding Value.Operation}" AutomationProperties.Name="{Binding Value.Operation}" Margin="{StaticResource HomeFinMargin}">
+                <ContentPresenter Content="{Binding Value.Source}" ContentTemplate="{StaticResource Endpoint}"/>
+                <g:CommandGlyph x:Name="Arrow" IconName="FilterUpload" Margin="{StaticResource CompletedIconMargin}">
+                  <g:CommandGlyph.LayoutTransform><RotateTransform Angle="90"/></g:CommandGlyph.LayoutTransform>
+                </g:CommandGlyph>
+                <ContentPresenter x:Name="Destination" Content="{Binding Value.Destination}" ContentTemplate="{StaticResource Endpoint}"/>
+              </StackPanel>
+              <g:CommandGlyph IconName="link" Margin="{StaticResource SearchIconMargin}"/>
+              <TextBlock VerticalAlignment="Center" Text="{Binding Key}"/>
+            </DockPanel>
+            <DockPanel Margin="{StaticResource HomeCardsMargin}" Visibility="{Binding Value.ProgressText,Converter={StaticResource StringNotEmptyToVisibility}}">
+              <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip="{Binding Value.ProgressName}" Text="{Binding Value.ProgressText}"/>
+              <ProgressBar Focusable="False" x:Name="TransferProgress" VerticalAlignment="Center" Margin="{StaticResource ActivityIconMargin}" Height="{StaticResource HomeProgressHeight}" Value="{Binding Value.Percent,Mode=OneWay}" AutomationProperties.Name="{Binding Value.ProgressName}" Visibility="{Binding Value.ProgressName,Converter={StaticResource StringNotEmptyToVisibility}}"/>
+            </DockPanel>
+          </StackPanel>
+          <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding Value.Source}" Value="{x:Null}"><Setter TargetName="Direction" Property="Visibility" Value="Collapsed"/></DataTrigger>
+            <DataTrigger Binding="{Binding Value.Destination}" Value="{x:Null}">
+              <Setter TargetName="Arrow" Property="Visibility" Value="Collapsed"/>
+              <Setter TargetName="Destination" Property="Visibility" Value="Collapsed"/>
+            </DataTrigger>
+          </DataTemplate.Triggers>
+          </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+          </DockPanel>
+        <TextBlock Visibility="{Binding Selected.ProblemText,Converter={StaticResource StringNotEmptyToVisibility}}" Text="{Binding Selected.ProblemText}" TextWrapping="Wrap"/>
+          <StackPanel Visibility="{Binding IsChecked,ElementName=Details,Converter={StaticResource BooleanToVisibilityConverter}}">
+            <TextBlock FontWeight="SemiBold" Text="{text:Text Key=HomeCompleted}" Visibility="{Binding HasItems,ElementName=CompletedRows,Converter={StaticResource BooleanToVisibilityConverter}}"/>
+            <ItemsControl x:Name="CompletedRows" Focusable="False" ItemsSource="{Binding Completed}"><ItemsControl.ItemTemplate><DataTemplate>
+              <DockPanel ToolTip="{Binding RowToolTip}" AutomationProperties.Name="{Binding RowToolTip}">
+                <TextBlock Text="{Binding PairName}" ToolTip="{Binding PairName}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="{StaticResource CompletedPairMargin}" Visibility="{Binding DataContext.SinglePair,RelativeSource={RelativeSource AncestorType=ItemsControl},Converter={StaticResource InverseBoolToVisibility}}"/>
+                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+              </DockPanel>
+            </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+          </StackPanel>
+        </StackPanel></DockPanel></DockPanel>
+        <TextBlock Visibility="{Binding Output,Converter={StaticResource StringNotEmptyToVisibility}}" x:Name="CommandFeedback" Text="{Binding Output}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        <TextBlock Visibility="{Binding HasError,Converter={StaticResource BooleanToVisibilityConverter}}" Text="{Binding ErrorMessage}" Style="{StaticResource ErrorText}"/>
+      </StackPanel></Grid></ScrollViewer></Border>
+      <Grid Grid.Row="2" Margin="{StaticResource HomeCardsMargin}"><Grid.ColumnDefinitions><ColumnDefinition Width="7*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
+        <Border Style="{StaticResource Card}" Margin="{StaticResource RecentActivityMargin}"><DockPanel>
+          <DockPanel DockPanel.Dock="Top"><Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" ToolTip="{text:Text Key=ViewAllActivity}" Command="{Binding RunsPage}"><g:CommandGlyph IconName="external"/></Button><ComboBox DockPanel.Dock="Right" Style="{StaticResource IconPicker}" Tag="filter" ToolTip="{Binding SelectedItem.Content,RelativeSource={RelativeSource Self}}" AutomationProperties.Name="{text:Text Key=ActivityShow}" ItemsSource="{StaticResource ShowChoices}" SelectedValuePath="Tag" SelectedValue="{Binding Show}"/><TextBlock Style="{StaticResource SectionTitle}" TextWrapping="Wrap" Text="{text:Text Key=ActivityTab}"/></DockPanel>
+
+          <Canvas MinHeight="{StaticResource ActivityPreviewMinHeight}" x:Name="PreviewSpace" ClipToBounds="True"><ListBox AutomationProperties.HelpText="{text:Text Key=ActivityNoMatch}" Tag="{Binding Reading}" Style="{StaticResource ActivityRows}" x:Name="RecentList" SizeChanged="MeasurePreview" DataContextChanged="PreviewChanged" Width="{Binding ActualWidth,ElementName=PreviewSpace}" Height="{Binding ActualHeight,ElementName=PreviewSpace}" ItemsSource="{Binding Recent}" ItemTemplate="{StaticResource ActivityRow}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"></ListBox></Canvas>
+        </DockPanel></Border>
+        <DockPanel Grid.Column="1"><Border DockPanel.Dock="Top" Style="{StaticResource Card}"><StackPanel>
+          <DockPanel><ComboBox DockPanel.Dock="Right" Style="{StaticResource IconPicker}" Tag="history" ToolTip="{Binding SelectedItem.Content,RelativeSource={RelativeSource Self}}" AutomationProperties.Name="{text:Text Key=ActivityPeriod}" ItemsSource="{StaticResource PeriodChoices}" SelectedValuePath="Tag" SelectedValue="{Binding Period}"/>
+            <TextBlock Style="{StaticResource SectionTitle}" Text="{text:Text Key=HomeChanges}"/><TextBlock Margin="{StaticResource ChangesHintMargin}" VerticalAlignment="Center" Visibility="{Binding PartialStatus,Converter={StaticResource StringNotEmptyToVisibility}}" Text="{Binding PartialStatus}" AutomationProperties.LiveSetting="Polite"/></DockPanel>
+          <Grid>
+            <ItemsControl Focusable="False" ItemsSource="{Binding Counts}"><ItemsControl.Style><Style TargetType="ItemsControl"><Style.Triggers><DataTrigger Binding="{Binding LoadingCounts}" Value="True"><Setter Property="Visibility" Value="Hidden"/></DataTrigger></Style.Triggers></Style></ItemsControl.Style><ItemsControl.ItemTemplate><DataTemplate>
+              <Button Style="{StaticResource LinkButton}" HorizontalContentAlignment="Stretch" Command="{Binding DataContext.OpenCount,RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding Category}" ToolTip="{Binding Label}"><DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Count}"/><TextBlock Text="{Binding Label}"/></DockPanel></Button>
+            </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+            <Control Template="{StaticResource LoadingRows}" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="{Binding LoadingCounts,Converter={StaticResource BooleanToVisibilityConverter}}"/>
+          </Grid>
+        </StackPanel></Border>
+        <Border Margin="{StaticResource NoticesCardMargin}" Style="{StaticResource Card}"><DockPanel>
+          <DockPanel DockPanel.Dock="Top"><Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" ToolTip="{text:Text Key=ViewAllNotices}" Command="{Binding NoticesPage}"><g:CommandGlyph IconName="external"/></Button><TextBlock Style="{StaticResource SectionTitle}" Text="{text:Text Key=NoticesPage}"/></DockPanel>
+          <DockPanel DataContext="{Binding Notices}"><StackPanel DockPanel.Dock="Bottom"><ContentControl Content="{Binding ReadError}" Tag="{Binding RefreshRead}" Style="{StaticResource ReadFailureHost}"/><TextBlock AutomationProperties.LiveSetting="Polite" Text="{Binding ErrorMessage}" TextWrapping="Wrap"/></StackPanel>
+          <!-- Same host as RecentList: the Canvas adds no height, so the list gets the space left and builds only visible rows. -->
+          <Canvas x:Name="NoticeSpace" ClipToBounds="True"><ListBox x:Name="NoticeList" AutomationProperties.HelpText="{text:Text Key=EmptyNotices}" Tag="{Binding Reading}" Style="{StaticResource ActivityRows}" Width="{Binding ActualWidth,ElementName=NoticeSpace}" Height="{Binding ActualHeight,ElementName=NoticeSpace}" ItemsSource="{Binding ActivityRows}" SelectedItem="{Binding Detail}" ItemTemplate="{StaticResource ActivityRow}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/></Canvas></DockPanel>
+        </DockPanel></Border></DockPanel>
+      </Grid>
+    </Grid>
+  </ScrollViewer>
+</UserControl>
