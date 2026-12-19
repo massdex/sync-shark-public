@@ -2,6 +2,7 @@ using System.IO.Pipes;
 using System.Text.Json;
 using Massdex.SyncShark.Desktop.Host;
 using SyncShark.Cli.Shared;
+using SyncShark.Core.Contracts;
 
 namespace Massdex.SyncShark.Desktop.Tests.Host;
 
@@ -12,6 +13,101 @@ public sealed class ActivityReaderTests
     private static ActivityQuery Query(string search="")=>new(Today.AddDays(-6),Today.AddDays(1),ActivityFilter.AllActivity,search,new HashSet<string>(),new HashSet<FileGroup>());
     private static LogLineInfo File(int hour,string text="same")=>new(Today.AddHours(hour),new(RunEventKind.Effect,"Upload",text,"","Remote"));
     private static LogLineInfo Marker(RunHistory run,int hour,bool open=false)=>new(Today.AddHours(hour),RunEvent.Parse(run.Line()),Open:open);
+    /// <summary>Progress seeks by start ordinal, samples only visible bytes and never borrows physical keys.</summary>
+    [Theory,InlineData(0),InlineData(3),InlineData(4),InlineData(5),InlineData(97),InlineData(100),InlineData(101),InlineData(500)]
+    public void Executing_prefix_is_bounded_and_reversible(int count) {
+        var prior=PairActivitySlot.Current.Value;
+        int wakes=0;
+        var slot=PairActivitySlot.Current.Value=new(()=>wakes++);
+        try {
+            StartUploads(count);
+            var q=new ActivityRequest(ActivityRead.Progress,Query(),Take:100,First:1,Count:2);
+            ApiResult Read(ActivityRequest request)=>ActivityReader.ReadProgress(request,[(Pair("p").Definition,"A",slot.Files)],100,"PC","bin",default);
+            ActivityPage Page(ActivityRequest request)=>Assert.IsType<ActivityPage>(Read(request).Value);
+            var page=Page(q);
+            Assert.Equal(Math.Min(count,100),page.Rows.Length);
+            Assert.Equal(count>100,page.OlderAvailable);
+            Assert.All(page.Rows,(r,i)=>{
+                Assert.True(r.Line.IsWorking);
+                Assert.Equal(i is 1 or 2,r.Line.BytesDone.HasValue);
+                Assert.Equal($"item-{count-1-i}.txt",r.Line.Event.Path);
+            });
+            var row=new HistoryRow(new(1,"p","A",Today,File(1).Event),null,"p");
+            var home=ActivityReader.Display(page.Rows,[row],4,page.OlderAvailable);
+            Assert.Equal(Math.Min(count+1,4),home.Length);
+            Assert.Equal(count<4,home.Contains(row));
+            Assert.Equal(0,wakes);
+            Assert.Equal(ApiResult.Invalid,Read(q with {First=int.MaxValue,Count=int.MaxValue}).Status);
+            Assert.Equal(ApiResult.Invalid,Read(q with {Positions=[]}).Status);
+            Assert.Equal(ApiResult.Invalid,Read(q with {Move=1}).Status);
+            Assert.Empty(Page(q with {Query=Query("no-such-file")}).Rows);
+            if(count<=100)return;
+            var down=Page(q with {Before=page.Rows[89].Line.Sequence,Move=90});
+            Assert.Equal(page.Rows.Skip(90).Select(r=>r.Line.DisplayKey),down.Rows.Take(10).Select(r=>r.Line.DisplayKey));
+            Assert.Equal(page.Rows,Page(down.Next with {Move=-90}).Rows);
+            slot.Files.Single(f=>f.Sequence==down.Next.Before).Dispose();
+            using var arrival=new PairActivitySlot.WorkingFile();
+            arrival.Start(Op.Download,"new");
+            Assert.Equal(down.Rows,Page(down.Next).Rows);
+            Assert.Equal("new",Page(down.Next with {Move=-100}).Rows[0].Line.Event.Path);
+        } finally {PairActivitySlot.Current.Value=prior;}
+    }
+    private static void StartUploads(int count) {
+        for(int i=0;i<count;i++) {
+            var file=new PairActivitySlot.WorkingFile();
+            file.Start(Op.Upload,$"item-{i}.txt",total:10);
+            file.Update(i%10);
+        }
+    }
+    /// <summary>Escape-heavy paths split the page without jumping across the upward seam.</summary>
+    [Fact]
+    public void Working_frames_pack_from_the_nearest_displaced_file() {
+        var previous=PairActivitySlot.Current.Value;
+        var slot=PairActivitySlot.Current.Value=new();
+        try {
+            var path=new string('界',PipeFrame.MaximumPayload/8);
+            for(int i=0;i<3;i++) new PairActivitySlot.WorkingFile().Start(Op.DeleteLocal,path+i);
+            var q=new ActivityRequest(ActivityRead.Progress,Query(),Take:3,First:0,Count:1);
+            ActivityPage Read(ActivityRequest r)=>Assert.IsType<ActivityPage>(ActivityReader.ReadProgress(r,[(Pair("p").Definition,"A",slot.Files)],3,"PC","bin",default).Value);
+            var first=Read(q);
+            Assert.True(first.OlderAvailable);
+            var second=Read(q with {Before=Assert.Single(first.Rows).Line.Sequence,Move=1});
+            var last=Read(q with {Before=Assert.Single(second.Rows).Line.Sequence,Move=1});
+            Assert.Equal(second.Rows,Read(last.Next with {Move=-2}).Rows);
+            Assert.Equal(first.Rows,Read(second.Next with {Move=-1}).Rows);
+        } finally {PairActivitySlot.Current.Value=previous;}
+    }
+    /// <summary>A pending exchange cannot repaint a retired log, an idle pair or a hidden screen.</summary>
+    [Fact]
+    public async Task Progress_uses_one_visible_lifetime() {
+        var pair=Pair("p") with {Running=true,CurrentLog="A",Activity=new(PairActivityKind.Upload)};
+        var pending=new TaskCompletionSource<ApiResult>();
+        using var owner=new CancellationTokenSource();
+        ActivityRequest q=new(ActivityRead.Open,Query());
+        HistoryRow[] display=[];
+        CancellationTokenSource? life=null;
+        int calls=0,failures=0,paints=0;
+        Task<bool> Start()=>ActivityReader.FollowProgress(ref life,owner.Token,()=>(q,[pair],4,1,2,display,null,false),(_,request,ct)=>{
+            Assert.Equal((ActivityRead.Progress,4,1,2),(request.Action,request.Take!.Value,request.First!.Value,request.Count!.Value));
+            calls++;
+            return pending.Task.WaitAsync(ct);
+        },(_,_,_)=>paints++,()=>failures++);
+        var read=Start();
+        Assert.False(await Start());
+        Assert.Equal(1,calls);
+        pair=pair with {CurrentLog="B"};
+        pending.SetResult(new(ApiResult.Unreadable));
+        Assert.False(await read);
+        pair=pair with {Activity=new(PairActivityKind.Idle)};
+        Assert.False(await Start());
+        Assert.Equal(1,calls);
+        pair=pair with {Activity=new(PairActivityKind.Upload)};
+        pending=new();
+        read=Start();
+        owner.Cancel();
+        Assert.False(await read);
+        Assert.Equal((2,0,0),(calls,paints,failures));
+    }
     private sealed class Wire(int limit=2):IAsyncDisposable {
         private readonly string name=Guid.NewGuid().ToString("N");
         private readonly CancellationTokenSource stop=new(TimeSpan.FromSeconds(30));

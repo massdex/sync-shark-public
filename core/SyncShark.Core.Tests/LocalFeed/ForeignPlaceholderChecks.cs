@@ -104,7 +104,7 @@ internal static class ForeignPlaceholderChecks
         ItemRow Row(string name) => read.Find(pair.Id, PathNames.Key(name))!;
         var scope = new PathScope(pair, DriveType.Fixed);
         var log = new RepairChecks.Log();
-        var actor = new Actor(pair, () => scope, db.Observed, db.Base,new LocalWrites(), account, account, SettingsParser.Load(), log, TimeProvider.System, () => {});
+        var actor = new Actor(pair, () => scope, db.Observed, db.Base,Convergence.PcUser.Device(), account, account, SettingsParser.Load(), log, TimeProvider.System, () => {});
         async Task AgreementCheck(string name,string path,byte[] bytes)
         {
             using (var h=LocalNative.Open(path,LocalNative.MarkAccess,FileShare.ReadWrite)) CloudFiles.CfSetInSyncState(h,false);
@@ -145,7 +145,7 @@ internal static class ForeignPlaceholderChecks
                     var runLog=new RepairChecks.Log(line=>{ if(line.StartsWith("Wait"+LogLine.FieldSeparator,StringComparison.Ordinal)) stop.Cancel(); });
                     await using var volume=new VolumeFeed(Path.GetPathRoot(root)!,db.Observed,runLog);
                     SyncShark.Core.Loop.PairLoop? loop=null;
-                    loop=new(pair,db,volume,new LocalWrites(),_=>(account,account),SettingsParser.Load(),runLog,TimeProvider.System,
+                    loop=new(pair,db,volume,Convergence.PcUser.Device(),_=>(account,account),SettingsParser.Load(),runLog,TimeProvider.System,
                         ()=>(true,CloudFiles.Binding(root,pair.Id)),(_,_)=>Task.CompletedTask,()=>{ if(loop!.Status.LastRepairEnd!=null) stop.Cancel(); });
                     try { await loop.RunAsync(stop.Token); } catch(OperationCanceledException) when(stop.IsCancellationRequested) { }
                     CloudFiles.CfGetPlaceholderInfo(h,out var synced);

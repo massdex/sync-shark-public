@@ -81,5 +81,15 @@ internal static class PairCardTests
         row.Layout(0,0,width,row.MeasuredHeight);var detail=row.FindViewById<TextView>(Resource.Id.row_detail)!;
         Check.Require(detail.Text==ClientText.Get(ClientKey.EffectDeleteRemote) && detail.MaxLines>1 &&
             Enumerable.Range(0,detail.LineCount).All(i=>detail.Layout!.GetEllipsisCount(i)==0),nameof(ActivityType));
+        var work=line with {At=null,Event=line.Event with {What=nameof(Op.Upload),Outcome=LogLine.InProgressOutcome,Size=2200000},BytesDone=1200000};
+        rows.Update(list,[new(work,null,"pair")]);
+        row=rows.GetView(0,row,list);
+        var bar=row.FindViewById<ProgressBar>(Resource.Id.row_progress)!;
+        Check.Require(!bar.Indeterminate && bar.Visibility==ViewStates.Visible && row.FindViewById<TextView>(Resource.Id.row_size)!.Text==RunLineText.Size(work)
+            && row.FindViewById(Resource.Id.activity_menu)!.Visibility==ViewStates.Gone && row.FindViewById(Resource.Id.row_working)!.Visibility==ViewStates.Visible,nameof(ActivityType));
+        rows.Update(list,[new(line,null,"pair")]);
+        row=rows.GetView(0,row,list);
+        Check.Require(bar.Visibility==ViewStates.Gone && row.FindViewById(Resource.Id.row_completed)!.Visibility==ViewStates.Visible &&
+            row.FindViewById(Resource.Id.activity_menu)!.Visibility==ViewStates.Visible,nameof(ActivityType));
     }
 }

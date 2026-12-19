@@ -5,6 +5,8 @@ namespace SyncShark.Cli.Shared.Api;
 /// <summary>The shared activity filter: its Show and Period choices, defaults and which lines a period holds.</summary>
 public static class ActivityFilter
 {
+    /// <summary>Visible file progress is sampled about once a second.</summary>
+    public static readonly TimeSpan ProgressPeriod = TimeSpan.FromTicks(TimeSpan.TicksPerSecond);
     /// <summary>Show individual file effects.</summary>
     public const string FileChanges = "FileChanges";
     /// <summary>Show run rows only.</summary>

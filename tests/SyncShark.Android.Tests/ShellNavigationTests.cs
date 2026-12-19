@@ -115,7 +115,7 @@ internal static class ShellNavigationTests
             UiWait.Tree(main.Page).OfType<TextView>().Any(v=>v.Text==EventFile),"all-pairs upload count");
         runner.RunOnMainSync(()=>{
             var headings=UiWait.Tree(main.Page).OfType<TextView>().Where(v=>v.Id==Resource.Id.home_heading).Select(v=>v.Text);
-            Check.Require(headings.SequenceEqual([main.GetString(Resource.String.home_sync_status),ClientText.Get(ClientKey.RecentActivityHeading),ClientText.Get(ClientKey.HomeChanges),main.GetString(Resource.String.health_title)]),"Home card order");
+            Check.Require(headings.SequenceEqual([main.GetString(Resource.String.home_sync_status),ClientText.Get(ClientKey.ActivityTab),ClientText.Get(ClientKey.HomeChanges),main.GetString(Resource.String.health_title)]),"Home card order");
             var toggle=main.Page.FindViewById(Resource.Id.home_health_toggle)!;
             var check=HealthChecks.Read(main).First().Text(main);
             var detail=UiWait.Tree(main.Page).OfType<TextView>().Single(t=>t.Id==Resource.Id.row_detail && t.Text==check);

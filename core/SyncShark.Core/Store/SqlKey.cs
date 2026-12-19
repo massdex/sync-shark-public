@@ -2,6 +2,7 @@ namespace SyncShark.Core.Store;
 internal enum SqlKey
 {
     Version,
+    RecoveryTable, SaveRecovery, FindRecovery, PruneRecovery,
     Wal,
     DueIndexSql,
     DueIndexUpgrade,
@@ -109,7 +110,7 @@ internal enum SqlKey
     Failed,
     ExportOnly,
     Split,
-    MovingDescendant,
+    MappedKey, MovingDescendant, MoveGap,
     LocalAsBase,
     SeedMove,
     MoveDescendant,
@@ -125,7 +126,6 @@ internal enum SqlKey
     DropFirstSyncColumns,
     MarkFirstSynced,
     PauseDisabledPairs,
-    PairDefinitions,
     AddStateColumn,
     ClearBase,
     MarkDue,
@@ -134,5 +134,10 @@ internal enum SqlKey
     FolderCounts,
     SetNotice,
     ClearNotice,
-    RemovalTargets
+    RemovalTargets,
+    DurableCommit,
+    CreateSettingsSave,
+    SettingsSaveTimestamp,
+    SetSettingsSaveTimestamp,
+    HasLegacyDefinitions
 }

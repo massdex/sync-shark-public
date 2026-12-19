@@ -56,8 +56,12 @@ internal sealed class FakeRunService
             var reply = await ListLogsAsync(list, token);
             foreach (var row in (ApiExchange.Optional<Page<RunInfo>>(reply) ?? throw new IOException(reply.Status)).Items) yield return (row.Log, row);
         }
-        return ActivityReader.ReadPage(request, pairs, Logs, ReadPageAsync,
-            global::SyncShark.Core.Contracts.SettingsParser.Load().StoragePageSize,
+        int capacity=global::SyncShark.Core.Contracts.SettingsParser.Load().StoragePageSize;
+        if(request.Action==ActivityRead.Progress) lock(_state.Gate)
+            return Task.FromResult(ActivityReader.ReadProgress(request,pairs.Where(p=>p.CurrentLog!=null && _state.Runs.ContainsKey(p.CurrentLog))
+                .Select(p=>(p.Definition,p.CurrentLog!,_state.Runs[p.CurrentLog!].Activity.Files)),capacity,
+                global::SyncShark.Core.Contracts.DeviceWords.Device,global::SyncShark.Core.Contracts.DeviceWords.Bin,ct));
+        return ActivityReader.ReadPage(request, pairs, Logs, ReadPageAsync,capacity,
             global::SyncShark.Core.Contracts.DeviceWords.Device, global::SyncShark.Core.Contracts.DeviceWords.Bin, progress, ct);
     }
 

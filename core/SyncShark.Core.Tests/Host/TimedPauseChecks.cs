@@ -32,16 +32,14 @@ internal static class TimedPauseChecks
         await f.Host.Pause(f.Host.Store!.Pairs.Find(a.Id), true, default, due);
         await f.Host.Pause(f.Host.Store.Pairs.Find(b.Id), true, default);
         var blocked = Directory.CreateDirectory(Path.Combine(f.Folder.FullName, ResourceNames.SettingsFile + ".new"));
+        try { await f.Host.Pause(null, false, default); throw new InvalidOperationException("Resume All unexpectedly succeeded"); }
+        catch (ItemFailedException e) when (e.Cause == TextKey.SettingsSaveFailed) { }
+        Check.Require(f.Host.Store.Pairs.Find(a.Id)!.Rules.ResumeAt == due && f.Host.Store.Pairs.Find(b.Id)!.Rules is { Paused: true, ResumeAt: null }
+            && f.Host.Progress(a.Id) == null && f.Host.Progress(b.Id) == null, "Failed Resume All changed a deadline or launched a runner");
+        blocked.Delete(); await f.Restart();
+        Check.Require((await f.Host.List(default)).All(p => p.Rules.Paused), "Shutdown or startup retried Resume All");
         await f.Host.Pause(null, false, default);
-        Check.Require((await f.Host.List(default)).All(p => !p.Rules.Paused && p.Rules.ResumeAt == null && f.Host.Progress(p.Id) != null),
-            "Failed settings replacement stranded a mixed Resume All pair");
-        using var persisted = new FileSystemWatcher(f.Folder.FullName) { EnableRaisingEvents = true };
-        var replaced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        persisted.Renamed += (_, e) => { if (e.Name == ResourceNames.SettingsFile) replaced.TrySetResult(); };
-        blocked.Delete();
-        await replaced.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        await f.Restart();
-        Check.Require(f.Host.Progress(a.Id) != null && f.Host.Progress(b.Id) != null, "Resume All did not survive the retry");
+        Check.Require(f.Host.Progress(a.Id) != null && f.Host.Progress(b.Id) != null, "Explicit Resume All did not launch both pairs");
 
         async Task WaitForResume() {
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));

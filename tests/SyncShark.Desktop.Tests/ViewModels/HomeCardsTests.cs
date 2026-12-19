@@ -2,6 +2,7 @@ using Massdex.SyncShark.Desktop.ViewModels;
 using Massdex.SyncShark.Desktop.ViewModels.Home;
 using SyncShark.Cli.Shared;
 using SyncShark.Core.Contracts;
+using K = SyncShark.Core.Contracts.PairActivityKind;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.Services;
@@ -17,22 +18,60 @@ public sealed class HomeCardsTests
         var operation=new PairActivityInfo(PairActivityKind.Upload,Side.Local,Side.Remote,"Folder/File.txt","folder/File.txt",12,3,9L<<20,20L<<20);
         var card=HomeActivityCard.From(operation,p,now,pc,device);
         Assert.Equal("Uploading File.txt",card.Headline); Assert.Equal(TrayState.NeedsAttention,card.Mark);
-        Assert.EndsWith("This PC · Folder/File.txt",card.Read); Assert.EndsWith("Dropbox · folder/File.txt",card.Write);
-        Assert.Equal(45,card.Percent); Assert.Contains(ClientText.FormatSize(9UL<<20),card.Bytes); Assert.Contains("3 of 12",card.Batch);
-        var finish=HomeActivityCard.From(operation with {Kind=PairActivityKind.FinishUpload,BytesDone=operation.BytesTotal,PlannedChanges=12},p,now,pc,device);
-        Assert.Equal("Finishing upload of File.txt",finish.Headline); Assert.Equal(100,finish.Percent); Assert.NotNull(finish.Bytes);
-        Assert.Null(HomeActivityCard.From(new(PairActivityKind.FinishUpload,ItemCount:2),p,now,pc,device).Bytes);
-        var download=HomeActivityCard.From(new(PairActivityKind.Download,Side.Remote,Side.Local,"File.txt","File.txt",FileSize:512),p,now,pc,device);
-        Assert.Contains("File size: 512 B",download.Note); Assert.Null(download.Bytes); Assert.Null(download.ProgressName);
-        Assert.Null(HomeActivityCard.From(operation with {Kind=PairActivityKind.Download},p,now,pc,device).Bytes);
-        var wait=HomeActivityCard.From(new(PairActivityKind.WaitForDropbox,RetryAtUtc:now.AddSeconds(30)),p,now,pc,device);
-        Assert.Contains("Retry in 30 s",wait.Note); Assert.Null(wait.Bytes); Assert.Null(wait.Read);
-        Assert.DoesNotContain("Retry in",HomeActivityCard.From(new(PairActivityKind.WaitForDropbox,RetryAtUtc:now),p,now,pc,device).Note);
-        Assert.Equal("Applying 0 changes",HomeActivityCard.From(new(PairActivityKind.Apply,PlannedChanges:0),p,now,pc,device).Headline);
-        var retry=HomeActivityCard.From(new(PairActivityKind.WaitForRetry,RetryAtUtc:now.AddSeconds(4),WaitReason:"Connection interrupted"),p,now,pc,device);
-        Assert.Contains("Connection interrupted",retry.Headline); Assert.Equal("Retry in 4 s",retry.Note);
-        Assert.Null(HomeActivityCard.From(new(PairActivityKind.WaitForObservations,ReadSide:Side.Remote),p,now,pc,device).Note);
-        Assert.Equal("Needs attention",HomeActivityCard.From(new(PairActivityKind.Idle),p,now,pc,device).Headline,StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("Operation: Upload (This PC -> Dropbox)",card.Operation);
+        Assert.Equal("File: Folder/File.txt -> folder/File.txt",card.Note); Assert.Equal("File: File.txt",card.CompactNote);
+        Assert.Equal(45,card.Percent); Assert.Contains(ClientText.FormatSize(9UL<<20),card.ProgressText); Assert.Equal("Contents: File 3 of 12 in this upload batch",card.Contents);
+        HomeActivityCard Card(PairActivityInfo fact) => HomeActivityCard.From(fact,p,now,pc,device);
+        var finish=Card(operation with {Kind=K.FinishUpload,BytesDone=operation.BytesTotal,PlannedChanges=12,ProcessedChanges=2});
+        Assert.Equal("Finishing upload of File.txt",finish.Headline); Assert.Equal(100,finish.Percent); Assert.Contains("; 2 of 12 plan items processed",finish.Contents);
+        var group=Card(new(K.FinishUpload,ItemCount:2)); Assert.Null(group.ProgressName); Assert.Equal("Contents: 2 files in this request",group.Contents);
+        var download=Card(new(K.Download,Side.Remote,Side.Local,"File.txt","File.txt",FileSize:512));
+        Assert.Equal("Contents: File size: 512 B",download.Contents); Assert.Null(download.ProgressText); Assert.Null(download.ProgressName);
+        Assert.Null(Card(operation with {Kind=K.Download}).ProgressName);
+        var wait=Card(new(K.WaitForDropbox,Side.Local,RetryAtUtc:now.AddSeconds(30)));
+        Assert.Equal("Retry in 30 s",wait.ProgressText); Assert.Null(wait.ProgressName); Assert.Equal("Reason: Dropbox rate limit; the local scan is still running",wait.Reason);
+        Assert.Null(Card(new(K.WaitForDropbox,RetryAtUtc:now)).ProgressText);
+        Assert.Equal("Processing this batch",Card(new(K.Apply,PlannedChanges:0)).Headline);
+        var retry=Card(new(K.WaitForRetry,RetryAtUtc:now.AddSeconds(4),WaitReason:"Connection interrupted"));
+        Assert.Equal("Reason: Connection interrupted",retry.Reason); Assert.Equal("Retry in 4 s",retry.ProgressText);
+        Assert.Null(Card(new(K.WaitForObservations,ReadSide:Side.Remote)).Note);
+        Assert.Equal("Needs attention",Card(new(K.Idle)).Headline,StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Plan work never replaces the observed verb or pretends to measure file bytes.</summary>
+    [Fact]
+    public void Fractions_require_a_real_total_and_the_matching_numerator() {
+        var pair=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account");
+        HomeActivityCard Card(PairActivityInfo fact) => HomeActivityCard.From(fact,pair,DateTimeOffset.UnixEpoch,"This PC","PC");
+        var plan=new PairActivityInfo(K.Apply,PlannedChanges:1000,ProcessedChanges:453);
+        Assert.Equal($"Progress: 453 of {1000:N0} plan items processed",Card(plan).ProgressText);
+        Assert.Equal("Operation: Process plan",Card(plan).Operation);
+        var upload=plan with {Kind=K.Upload,ReadPath="a",BytesDone=0,BytesTotal=10};
+        var zero=Card(upload); Assert.Equal(0,zero.Percent); Assert.NotNull(zero.ProgressName); Assert.Equal("Uploading a",zero.Headline);
+        Assert.Equal("Progress: 0 B of 10 B for this file",zero.ProgressText);
+        foreach(var total in new long?[]{null,-1,0,1}) {
+            var running=Card(plan with {PlannedChanges=total}); Assert.Null(running.ProgressName); Assert.Equal("Progress: 453 plan items processed",running.ProgressText);
+            var invalid=upload with {BytesDone=2,BytesTotal=total}; Assert.Equal(Card(plan).ProgressText,Card(invalid).ProgressText);
+            var bytes=Card(invalid with {ProcessedChanges=null}); Assert.Null(bytes.ProgressName); Assert.Equal("Progress: 2 B uploaded",bytes.ProgressText);
+        }
+        Assert.Null(Card(plan with {ProcessedChanges=-1}).ProgressText);
+        Assert.Null(Card(upload with {BytesDone=-1,ProcessedChanges=null}).ProgressName);
+        Assert.Null(Card(plan with {Kind=K.Record,ItemCount=7}).ProgressName);
+        Assert.Equal("Saving sync results",Card(plan with {Kind=K.Record}).Headline);
+        Assert.Null(Card(new(K.Upload,ReadPath:"a",ItemIndex:2,ItemCount:3)).ProgressName);
+    }
+
+    /// <summary>Only moves within a parent have a leaf-only rename line.</summary>
+    [Theory, InlineData("A/X","a/x",true,"Folder: X -> x"), InlineData("X","Y",false,"File: X -> Y"),
+     InlineData("X","A/X",null,null), InlineData("A/X","B/X",true,null)]
+    public void Move_preserves_both_paths(string oldPath,string target,bool? folder,string? compact) {
+        var pair=TestSupport.TestHost.Pair("A","Pair A",@"C:\Pair","/Pair","account");
+        var fact=new PairActivityInfo(K.Move,Side.Remote,Side.Remote,oldPath,target) {IsFolder=folder,Reason="Changed on This PC"};
+        var card=HomeActivityCard.From(fact,pair,DateTimeOffset.UnixEpoch,"This PC","PC");
+        Assert.Equal(compact==null?"Moving X":"Renaming X",card.Headline);
+        Assert.Equal(compact==null?"Operation: Move (Dropbox)":"Operation: Rename (Dropbox)",card.Operation);
+        Assert.Equal((folder==null?"Item":folder.Value?"Folder":"File")+": "+oldPath+" -> "+target,card.Note);
+        Assert.Equal(compact,card.CompactNote); Assert.Null(card.Contents); Assert.Equal("Reason: Changed on This PC",card.Reason);
     }
 
     /// <summary>An idle pair without an attached watcher must show Off rather than imply it is watching.</summary>
@@ -51,14 +90,23 @@ public sealed class HomeCardsTests
         var now=DateTimeOffset.UnixEpoch;
         var folders=new PairActivityInfo(PairActivityKind.CreateFolder,WriteSide:Side.Local,ItemCount:2);
         var both=new PairActivityInfo(PairActivityKind.ReadBoth);
-        Assert.Equal("Creating 2 folders on This PC",HomeActivityCard.From(folders,p,now,ClientText.Get("ThisPc"),"PC").Headline);
-        Assert.Equal("Reading metadata · This PC and Dropbox",HomeActivityCard.From(both,p,now,ClientText.Get("ThisPc"),"PC").Read);
-        Assert.Equal("Creating 2 folders on Phone",HomeActivityCard.From(folders,p,now,"Phone","phone").Headline);
-        Assert.Equal("Reading metadata · Phone and Dropbox",HomeActivityCard.From(both,p,now,"Phone","phone").Read);
-        Assert.Equal("Writing · Phone",HomeActivityCard.From(folders,p,now,"Phone","phone").Write);
-        var counted=new PairActivityInfo(PairActivityKind.ReadBoth,ItemCount:5,DropboxPage:2);
-        Assert.Equal("Checking PC changes: 5 items",HomeActivityCard.From(counted with {Kind=PairActivityKind.ReadLocal},p,now,ClientText.Get("ThisPc"),ClientText.Get("PcNoun")).Headline);
-        Assert.Equal("Checking phone changes: 5 items · Checking Dropbox changes: page 2",HomeActivityCard.From(counted,p,now,"Phone","phone").Read);
+        HomeActivityCard Phone(PairActivityInfo a)=>HomeActivityCard.From(a,p,now,"Phone","phone");
+        Assert.Equal("Operation: Create folder (This PC)",HomeActivityCard.From(folders,p,now,ClientText.Get("ThisPc"),"PC").Operation);
+        Assert.Equal("Operation: Read (This PC and Dropbox)",HomeActivityCard.From(both,p,now,ClientText.Get("ThisPc"),"PC").Operation);
+        Assert.Equal("Contents: 2 folders in this request",Phone(folders).Contents);
+        Assert.Equal("Operation: Create folder (Phone)",Phone(folders).Operation);
+        Assert.Equal("Operation: Read (Phone and Dropbox)",Phone(both).Operation);
+        var counted=both with {ItemCount=5,DropboxPage=2};
+        Assert.Equal("Checking phone and Dropbox changes",Phone(counted).Headline);
+        Assert.Equal("Contents: 5 items in this journal batch",Phone(counted).Contents);
+        Assert.Equal("Progress: 5 phone items seen; Dropbox page 2",Phone(counted with {RepairFolder=""}).ProgressText);
+        Assert.Equal("Comparing results for this pair",Phone(counted with {Kind=K.Compare,RepairFolder=""}).Headline);
+        Assert.Equal("Operation: Free space (Phone)",Phone(new(K.FreeSpace)).Operation);
+        Assert.Null(Phone(new(K.PlaceOnline)).Reason); Assert.Equal("Preparing sync",Phone(new(K.Starting)).Headline);
+        Assert.Equal("Moving items",Phone(new(K.Move,ItemCount:3)).Headline);
+        Assert.Equal("Item: Old",Phone(new(K.Move,ReadPath:"Old")).Note);
+        Assert.Equal("File: x",Phone(new(K.Delete,WritePath:"x") {IsFolder=false}).Note);
+        Assert.Equal("Waiting for changes",Phone(new(K.WaitForObservations)).Headline);
     }
 
     [Fact]
@@ -98,12 +146,12 @@ public sealed class HomeCardsTests
         Refresh(new(PairActivityKind.WaitForRetry,RetryAtUtc:due));
         Assert.True(home.CountdownEnabled);
         await home.Notices.Load; var sends=host.Sends; announcements=0;
-        home.UpdateActivity(due.AddSeconds(-2)); Assert.Equal("Retry in 2 s",home.Card?.Note);
-        home.UpdateActivity(due.AddSeconds(-1)); Assert.Equal("Retry in 1 s",home.Card?.Note);
-        var headline=home.PairState; home.UpdateActivity(due); Assert.Null(home.Card?.Note); Assert.Equal(headline,home.PairState); Assert.False(home.CountdownEnabled);
+        home.UpdateActivity(due.AddSeconds(-2)); Assert.Equal("Retry in 2 s",home.Card?.ProgressText);
+        home.UpdateActivity(due.AddSeconds(-1)); Assert.Equal("Retry in 1 s",home.Card?.ProgressText);
+        var headline=home.PairState; home.UpdateActivity(due); Assert.Null(home.Card?.ProgressText); Assert.Equal(headline,home.PairState); Assert.False(home.CountdownEnabled);
         Assert.Equal(sends,host.Sends); Assert.Equal(0,announcements);
         Refresh(new(PairActivityKind.WaitForRetry,RetryAtUtc:due.AddSeconds(2))); home.UpdateActivity(due);
-        Assert.Equal("Retry in 2 s",home.Card?.Note);
+        Assert.Equal("Retry in 2 s",home.Card?.ProgressText);
         Assert.True(home.CountdownEnabled);
         home.ShowActivity(false); Assert.Null(home.Card); Assert.False(home.CountdownEnabled);
         state.Pairs[id]=pair with {Activity=new(PairActivityKind.ReadFile,ReadPath:"Hidden.txt")}; home.RefreshActivity();

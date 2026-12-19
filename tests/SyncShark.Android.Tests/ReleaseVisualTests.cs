@@ -159,6 +159,7 @@ internal static class ReleaseVisualTests
             if (scroller != null) ScrollToTop(scroller);
             var shown = await Settled(name, ready);
             try {
+                scroller = Scroller();
                 for (int page = 1; ; page++) {
                     Save(shown, page == 1 ? name : $"{name}-{page}");
                     if (scroller == null || !ScrollPage(scroller, PageStep(scroller), out var position)) return;
@@ -229,7 +230,7 @@ internal static class ReleaseVisualTests
                 var root = Top;
                 if (root == null) return;
                 var candidates = root == main.Window!.DecorView && main.Page.Parent is View parent ? Views.Concat([parent]) : Views;
-                found = candidates.Where(v => v.IsShown && (v.CanScrollVertically(1) || v.CanScrollVertically(-1))).MaxBy(v => v.Height);
+                found = candidates.Where(v => v.IsShown && v.Height > 0 && (v.CanScrollVertically(1) || v.CanScrollVertically(-1))).MaxBy(v => v.Height);
             });
             return found;
         }
@@ -483,11 +484,7 @@ internal static class ReleaseVisualTests
             await Tap(PairMenu, "pair options");
             var edit = main.GetString(Resource.String.pair_edit_action);
             await Capture("pair-overflow", () => Text(edit) != null);
-            var monitor = runner.AddMonitor(Java.Lang.Class.FromType(typeof(PairActivity)).Name!, null, false)!;
-            try {
-                await Tap(() => Text(edit), edit);
-                page = runner.WaitForMonitorWithTimeout(monitor, (long)TimeSpan.FromSeconds(EngineSettings.QuietSeconds).TotalMilliseconds) as PairActivity ?? throw new TimeoutException(edit);
-            } finally { runner.RemoveMonitor(monitor); }
+            page = await UiWait.Opened<PairActivity>(runner, openAsync: () => Tap(() => Text(edit), edit));
             await Capture("edit-folders", () => Id(Resource.Id.editor_input) != null && Named(main.GetString(Resource.String.expand_dropbox)) != null);
             await Tap(() => Views.OfType<ImageButton>().FirstOrDefault(v => v.TooltipText == ClientText.Get(ClientKey.Account) || v.ContentDescription == "pair"), "account selector");
             await Capture("account-selector", () => Text(main.GetString(Resource.String.editor_add_account)) != null); Back();

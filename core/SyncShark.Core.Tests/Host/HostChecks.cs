@@ -83,11 +83,11 @@ internal static class HostChecks
         using (var writer = File.Open(held, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { writer.Write(second); await f.Restart(); }
         Check.Require(!File.Exists(own) && File.Exists(held) && keep.All(File.Exists), "Pair start swept the wrong files");
         var bin = new RecycleBinReader();
-        Check.Require(bin.RecoveredVersions(pc.Root).Contains(VersionLedger.Id(first)), "Pair start did not preserve the staged bytes in the Recycle Bin");
+        Check.Require(bin.RecoveredVersions(pc.Root).Contains(VersionLedger.Id(first)), "Pair start did not preserve the staged bytes in the private recovery bin");
         Check.Require(StageNames.IsStage(Path.GetFileName(other)) && StageNames.IsStage(Path.GetFileName(old)) && !StageNames.IsStage(Path.GetFileName(ordinary)), "Stage grammar changed");
         await f.Host.Remove(pair.Id, "now", default);
         Check.Require(!File.Exists(held) && keep.All(File.Exists), "Pair removal swept the wrong files");
-        Check.Require(bin.RecoveredVersions(pc.Root).Contains(VersionLedger.Id(second)), "Pair removal did not preserve the staged bytes in the Recycle Bin");
+        Check.Require(bin.RecoveredVersions(pc.Root).Contains(VersionLedger.Id(second)), "Pair removal did not preserve the staged bytes in the private recovery bin");
     }
 
     private static async Task DriveRestored()

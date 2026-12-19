@@ -15,7 +15,7 @@ internal static class ActivityStatusChecks
         var pair=new PairDef(ids[0],"Pair A",Directory.CreateDirectory(pc.At("pair")).FullName,"/Pair","fixture","account",new([],[]),null,null);
         var entered=new TaskCompletionSource<PairActivitySlot>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release=new ManualResetEventSlim(); using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var host=new SyncShark.Host.Host(_=>{ entered.TrySetResult(PairActivitySlot.Current.Value!); release.Wait(deadline.Token); throw new OperationCanceledException(); }) { PublishTopology = _=>{} };
+        var host=new SyncShark.Host.Host(_=>{ entered.TrySetResult(PairActivitySlot.Current.Value!); release.Wait(deadline.Token); throw new OperationCanceledException(); }, Convergence.PcUser.Device(), (root, store) => new SyncShark.Core.LocalFeed.VolumeFeed(root, store, new SyncShark.Host.Host.DiagnosticLog())) { PublishTopology = _=>{} };
         var db=await Db.OpenAsync(path,deadline.Token); host.Attach(db,null,path,logs,()=>{});
         try {
             // Start with no pairs: no volume trim or shell registration; launch just this disposable member.
@@ -25,7 +25,7 @@ internal static class ActivityStatusChecks
                 new ApiCall(ApiWire.Version,method,JsonSerializer.SerializeToElement(input,ApiWire.Json),instance)),deadline.Token);
             var hello=(HostInfo)(await Call("host.get",new Empty())).Value!;
             Task<ApiResult> Get(bool light)=>Call("pair.get",new PairId(pair.Id,light),hello.Instance);
-            var fact=new PairActivityInfo(PairActivityKind.Upload,Side.Local,Side.Remote,"Dir/Item","Dir/Item",ItemCount:2,ItemIndex:1);
+            var fact=new PairActivityInfo(PairActivityKind.Upload,Side.Local,Side.Remote,"Dir/Item","Dir/Item",ItemCount:2,ItemIndex:1) {Reason=Text.Get(TextKey.ReasonAddRemote)};
             Check.Require(hello.SupportsActivityWatch,"Host did not advertise the optional watch fields");
             Task<ApiResult> WatchFrom(long generation)=>Call("host.watch",new Watch(generation){FollowActivity=true},hello.Instance);
             async Task<long> Generation() => ((HostInfo)(await Call("host.get",new Empty())).Value!).Generation;
@@ -33,6 +33,16 @@ internal static class ActivityStatusChecks
             using var upload=slot.Enter(fact);
             Check.Require((await held).Value is Wake started && started.Generation>hello.Generation && started.LastStatusChange<=hello.Generation && started.LivePairs?[pair.Id] is {} live && live.Activity==fact && live.Phase==host.Progress(pair.Id)!.Phase.ToString(),"Operation start did not wake the held watch");
             var log=host.CurrentLog(pair.Id)!; var position=log.Snapshot.Position;
+            var previous=PairActivitySlot.Current.Value;
+            var generationBefore=await Generation();
+            try {
+                PairActivitySlot.Current.Value=slot;
+                using var file=new PairActivitySlot.WorkingFile();
+                file.Start(Op.Upload,"Dir/Item",total:20);
+                file.Update(9);
+                Check.Require(slot.Files is [{Done:9,Total:20}] && slot.Operation==fact && await Generation()==generationBefore,"File sampling changed the watched operation");
+            } finally {PairActivitySlot.Current.Value=previous;}
+            Check.Require(slot.Files.Length==0 && await Generation()==generationBefore,"File exit woke the host");
             var cursorOnly=new Watch(hello.Generation,pair.Id,log.Id,position){FollowActivity=false};
             var tail=host.Watch(cursorOnly,deadline.Token);
             Check.Require(!tail.IsCompleted,"Log watch reconnected on an activity-only change with no cursor movement");
@@ -54,10 +64,11 @@ internal static class ActivityStatusChecks
             Check.Require((await held).Value is Wake progress && progress.Generation>cursor &&
                 progress.LivePairs?[pair.Id].Activity== (fact with {PlannedChanges=2,ProcessedChanges=1}),"Count-only wake lost the transfer or its ordinal");
             cursor=await Generation();
-            using var next=slot.Enter(new(PairActivityKind.Download,ReadPath:"Dir/Next"));
+            using var next=slot.Enter(new(PairActivityKind.Delete,WritePath:"Dir/Next") {IsFolder=true});
             upload.Dispose();
             Check.Require((await WatchFrom(cursor)).Value is Wake revealed && revealed.Generation>cursor &&
-                ((PairInfo)(await Get(true)).Value!).Activity?.ReadPath=="Dir/Next","Transition between read and re-arm was lost");
+                revealed.LivePairs?[pair.Id].Activity is {IsFolder:true,WritePath:"Dir/Next"} &&
+                ((PairInfo)(await Get(true)).Value!).Activity is {IsFolder:true,WritePath:"Dir/Next"},"Transition between read and re-arm was lost");
             next.Dispose();
             var due=DateTimeOffset.UnixEpoch; slot.SetPhase(PairActivityKind.WaitForRetry,due:due);
             cursor=await Generation(); held=WatchFrom(cursor); slot.SetPhase(PairActivityKind.WaitForRetry,due:due);

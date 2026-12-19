@@ -12,14 +12,17 @@ public interface IPairStore
     Task<PendingRepair?> SetRepairOwedAsync(string pairId, Func<PendingRepair?> pending, bool clear, CancellationToken ct, Action<PendingRepair?>? take = null);
     ItemRow? Find(string pairId,string key);
     IAsyncEnumerable<PairDef> After(string after,CancellationToken ct);
-    Task AddAsync(PairDef pair, CancellationToken ct);
-    Task RemoveAsync(string pairId, CancellationToken ct);
+    /// <summary>Adds a pair and invalidates affected local cursors in the same transaction.</summary>
+    Task AddAsync(PairDef pair, CancellationToken ct, IEnumerable<string>? invalidate = null);
+    /// <summary>Removes a pair and invalidates affected local cursors in the same transaction.</summary>
+    Task RemoveAsync(string pairId, CancellationToken ct, IEnumerable<string>? invalidate = null);
     /// <summary>Edit the writer's current rules. Only a change saves; a null pending result keeps existing debt. A live edit publishes the folded request after commit.</summary>
     Task SetRulesAsync(string pairId, Func<PairRules, PairRules> edit, CancellationToken ct, Func<PairDef, PendingRepair?>? pending = null, Action<PendingRepair?>? publish = null);
     Task SetNameAsync(string pairId, string name, CancellationToken ct);
     Task SetDropboxIconAsync(string pairId, bool dropbox, CancellationToken ct);
     Task SetPausedAsync(IEnumerable<string> pairIds, bool paused, CancellationToken ct, DateTimeOffset? resumeAt = null);
-    Task AcceptRootsAsync(PairDef target, RootIds roots, FirstSyncRange? first, CancellationToken ct);
+    /// <summary>Accepts the confirmed mapping and invalidates affected local cursors atomically.</summary>
+    Task AcceptRootsAsync(PairDef target, RootIds roots, FirstSyncRange? first, CancellationToken ct, IEnumerable<string>? invalidate = null);
     /// <summary>Fills the missing drive type only if the same roots are still bound.</summary>
     Task<bool> SeedDriveTypeAsync(string pairId, RootIds roots, DriveType type, CancellationToken ct);
     Task SetPairErrorAsync(string pairId, string? error, CancellationToken ct);
@@ -42,7 +45,6 @@ public interface IPairStore
     /// <summary>Find rows and visible notices on one connection. Lookups read live until Load starts a preview snapshot, batching its keys and reading each further key once.</summary>
     T Lookup<T>(string pairId, Func<Func<string, ItemRow?>, Func<string, ItemRow?>, Action<IEnumerable<string>>, T> read);
     Task<bool> WithVisibleNoticeAsync(string pairId, string path, Action<PairDef, ItemRow> action, CancellationToken ct);
-    Task NameNoticesDueAsync(string pairId, CancellationToken ct);
     /// <summary>Hide or restore one issue, or mute the item regardless of its current issue.</summary>
     /// <param name="pairId">Pair owning the item.</param>
     /// <param name="path">Pair-relative item path.</param>

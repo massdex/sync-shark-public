@@ -33,33 +33,34 @@ public interface ILocalFiles
     LocalFacts Move(PairDef pair, string from, string to, LocalFacts? expected, bool caseOnly);
 
     /// <summary>Moves the item that matches <paramref name="expected"/> into the bin. Throws <see cref="ItemFailedException"/> (RecycleFailed) and keeps
-    /// the item when its bytes cannot be kept there; <paramref name="newHash"/> lets a refusal name the refused content.</summary>
-    Task Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null);
+    /// the item when its bytes cannot be kept there; <paramref name="newHash"/> lets a refusal name the refused content. Returns the entry and actual leaf, or null for no payload.</summary>
+    Task<(string Entry, string Path)?> Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null);
+
+    /// <summary>Installs a verified private copy, or returns null before installation if the copy is unusable. Installation errors propagate.</summary>
+    Task<LocalFacts?> TryRestore(PairDef pair, string path, RemoteFacts source, LocalFacts? expected,
+        (string Entry, string Path) copy, Func<IContentHash> newHash, Func<Task<bool>> replacing, CancellationToken ct);
 
     /// <summary>Writes the verified body to a download stage, then installs it at the path: over the file that still matches
     /// <paramref name="expected"/> after recycling it, over a folder only when <paramref name="replacing"/> removed it, or into a free name.
     /// <paramref name="replacing"/> runs once the body is staged and the existing target is checked, just before it is removed; for a folder, false keeps it.
     /// An occupied or changed target keeps the target and discards the stage.</summary>
     Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body,
-        IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null);
+        IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null, Action<long>? progress = null);
 
     /// <summary>Checks a proposed root without opening it for identity verification.</summary>
     bool RootExists(string path);
 
-    /// <summary>Reads the old Desktop choice, or returns null when there is no file to import.</summary>
-    Task<string?> ReadDesktopFixNamesAsync(string file, CancellationToken ct);
-
-    /// <summary>Removes the old Desktop choice after the host has saved it durably.</summary>
-    void DeleteDesktopFixNames(string file);
-
     /// <summary>The local root's identity as stored in <see cref="RootIds"/>: its volume and the folder's file id, plus the drive type where available.</summary>
     (long Volume, string FileId, DriveType? Type) RootIdentity(string path);
 
-    /// <summary>Removes bin entries older than the retention for the volumes holding these pair roots.</summary>
-    Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct);
+    /// <summary>Trims expired entries and returns names of entries still present in accessible private bins.</summary>
+    Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct);
 
-    /// <summary>The operation that permanently empties this platform's private bin, or null if it has none.</summary>
-    Func<CancellationToken, Task>? EmptyBin => null;
+    /// <summary>Permanently empties accessible private bins and returns names of entries still present; null if unsupported.</summary>
+    Func<IEnumerable<string>, CancellationToken, Task<IReadOnlySet<string>>>? EmptyBin => null;
+
+    /// <summary>Logical bytes in accessible private bins, without removing anything.</summary>
+    Task<long> BinSizeAsync(IEnumerable<string> pairRoots, CancellationToken ct);
 
     /// <summary>Whether this pair's download stage may be moved to the bin now because no writer can still be using it.
     /// The default answers no and leaves every stage in place.</summary>

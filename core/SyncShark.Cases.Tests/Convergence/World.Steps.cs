@@ -16,6 +16,7 @@ public sealed partial class World
         private async Task Step(CaseStep s)
         {
             ct.ThrowIfCancellationRequested();
+            clock.AdvanceSave();
             if (s is AddPair a)
                 await Add(a.Configuration);
             else

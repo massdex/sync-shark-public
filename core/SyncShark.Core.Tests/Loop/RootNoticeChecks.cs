@@ -135,7 +135,7 @@ internal static class RootNoticeChecks
         if (!walk) await db.Observed.ApplyLocalAsync(pair.Id, [], volume.Head(), default);
         await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
         var reader = new PairLoopChecks.Reader(cloud);
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (reader, cloud), SettingsParser.Load(), log,
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (reader, cloud), SettingsParser.Load(), log,
             new FakeTimeProvider(), () => owned ? (true, true) : (false, null), (_, _) => Task.CompletedTask);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await Drive(loop, volume, stop, () => loop.Status.Phase == PairPhase.Idle);
@@ -171,7 +171,7 @@ internal static class RootNoticeChecks
         else await db.Observed.ApplyRemoteAsync(pair.Id, [], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
         if (failure == "write") SettingsFileChecks.Raw(db,
             "CREATE TRIGGER reject BEFORE UPDATE OF last_error ON pair BEGIN SELECT RAISE(ABORT,'blocked'); END");
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (cloud, cloud), SettingsParser.Load(), log, new FakeTimeProvider());
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, new FakeTimeProvider());
         await Drive(loop, volume, stop, () => loop.Activity?.Kind == PairActivityKind.WaitForRetry || loop.Status.Phase == PairPhase.Idle);
         Check.Require(attaching == (failure is not ("walk" or "listing")) && clears.IsEmpty && db.Pairs.Find(pair.Id)!.LastError == Denied &&
             (failure == "cancel" || loop.Activity?.Kind == PairActivityKind.WaitForRetry), $"Lost denial or retry during {failure}");

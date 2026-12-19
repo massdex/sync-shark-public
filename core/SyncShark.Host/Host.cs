@@ -45,10 +45,9 @@ public sealed partial class Host
     private readonly LogFiles files = new();
     private readonly Dictionary<string, SyncRoot> roots = [];
     private volatile IReadOnlyList<PairDef> topology = [];
+    internal IEnumerable<string> BinRoots => topology.Select(p => p.LocalRoot);
     internal string StartupState => stopped ? HostInfo.Stopping : Refusal != null ? ApiResult.Refused : started ? HostInfo.Ready : HostInfo.Starting;
     private readonly Dictionary<string, CancellationTokenSource> pauseWaits = [];
-    private PeriodicTimer? settingsTick;
-    private Task settingsWrites = Task.CompletedTask;
     private volatile bool started, stopped;
     internal readonly SemaphoreSlim Gate = new(1);
     internal EngineSettings Settings { get; }
@@ -63,9 +62,9 @@ public sealed partial class Host
     internal IDrivePreferences? DrivePreferences => Store;
     internal bool FixWindowsNames => Store?.FixWindowsNames == true;
     internal PairLoop? Loop(string id) => members.GetValueOrDefault(id)?.Loop;
-    /// <summary>Attaches the store; <paramref name="desktopFixNames"/> is the Desktop's old app fix-names file, taken once as the store opens.</summary>
-    public void Attach(Db? store, string? refusal, string databasePath, string logDirectory, Action stopIntake, string? desktopFixNames = null)
-        => (Store, Refusal, database, Logs, StopIntake, Names.DesktopFixNames) = (store, refusal, databasePath, logDirectory, stopIntake, desktopFixNames);
+    /// <summary>Attaches the store and its logs.</summary>
+    public void Attach(Db? store, string? refusal, string databasePath, string logDirectory, Action stopIntake)
+        => (Store, Refusal, database, Logs, StopIntake) = (store, refusal, databasePath, logDirectory, stopIntake);
 
     /// <summary>Opens the existing database in the app data folder, or records why it cannot be opened, then attaches it with that folder's logs.
     /// A settings file with no database yet opens the store too, so its app settings apply and a file that cannot be used refuses the start.</summary>
@@ -75,7 +74,7 @@ public sealed partial class Host
         (Db? existing, string? refusal) = (null, null);
         try { existing = await Db.OpenExistingAsync(path, local, ct, new DiagnosticLog()); }
         catch (Exception e) when (e is not (NotImplementedException or OperationCanceledException or OutOfMemoryException)) { refusal = e.Message; LogFiles.Result(nameof(AttachAsync), RunLog.FailureTag(e)); }
-        Attach(existing, refusal, path, ResourceNames.LogDirectory(dataFolder), stopIntake, Path.Combine(dataFolder, HostNames.DesktopFolder, HostNames.DesktopFixNamesFile));
+        Attach(existing, refusal, path, ResourceNames.LogDirectory(dataFolder), stopIntake);
     }
 
     internal Task<IReadOnlyList<PairDef>> List(CancellationToken ct) => Store?.Pairs.ListAsync(ct) ?? Task.FromResult<IReadOnlyList<PairDef>>([]);
@@ -91,21 +90,18 @@ public sealed partial class Host
     {
         if (started || stopped) return;
         if (Refusal != null) { LogFiles.Result(nameof(StartAsync),ApiResult.Refused); return; }
-        await Names.ImportDesktopFixNames(ct);
         var pairs = await List(ct);
         files.Prune(Logs, TimeSpan.FromDays(Settings.LogRetentionDays), Settings.Clock.GetUtcNow(),
             e => new DiagnosticLog().Line(RunLog.FailureTag(e)), LogFiles.App);
         SetTopology(pairs);
         foreach (var pair in pairs) { await Launch(pair, ct); ScheduleResume(pair); }
-        settingsTick = new(Settings.Backoff.RetryDelay(0), Settings.Clock);
-        settingsWrites = RetrySettings(settingsTick);
         started = true; Changed(); LogFiles.Result(nameof(StartAsync), HostInfo.Ready);
-        await local.TrimBinAsync(pairs.Select(p => p.LocalRoot), Settings.Clock, ct);
-    }
-    private async Task RetrySettings(PeriodicTimer tick)
-    {
-        while (await tick.WaitForNextTickAsync())
-            if (Store is {} store) await store.RetrySettingsAsync();
+        try
+        {
+            var entries = await local.TrimBinAsync(BinRoots, Settings.Clock, ct);
+            if (Store != null) await Store.PruneRecoveryAsync(entries, ct);
+        }
+        catch (Exception error) when (error is ItemFailedException or InsufficientSpaceException || LocalErrors.IsFileFailure(error)) { LogFiles.Result(nameof(ILocalFiles.TrimBinAsync), error.Message); }
     }
     internal Action<IReadOnlyList<PairDef>> PublishTopology { private get; init; } =
 #if WINDOWS
@@ -153,7 +149,7 @@ public sealed partial class Host
             var (roots, type) = await ReadRoots(pair,ct);
             pair = pair with { Roots = roots, LocalDriveType = type };
         }
-        await Change(await List(ct), pair, false, false, () => store.Pairs.AddAsync(pair, ct), ct);
+        await Change(await List(ct), pair, false, false, ids => store.Pairs.AddAsync(pair, ct, ids), ct);
         ActionStage(pair.Id, TextKey.StagePairAdded);
         ScheduleResume(pair);
     }
@@ -173,7 +169,7 @@ public sealed partial class Host
         var before = await List(ct);
         var pair = before.Single(p => p.Id == id);
         if (choice == null && BoundIfAvailable(pair)) return new(SyncShark.Cli.Shared.Api.Removal.NeedsChoice,[OptionKeys.DownloadValue,OptionKeys.NowValue,OptionKeys.CancelValue]);
-        await Change(before, pair, true, true, () => Store!.Pairs.RemoveAsync(id, ct), ct, now: choice == OptionKeys.NowValue, requireChoice: choice == null);
+        await Change(before, pair, true, true, ids => Store!.Pairs.RemoveAsync(id, ct, ids), ct, now: choice == OptionKeys.NowValue, requireChoice: choice == null);
         await Sweep(pair, CancellationToken.None);
         CancelResume(id);
         RunReader.Evict(id);
@@ -206,18 +202,18 @@ public sealed partial class Host
     {
         var (ids, type) = sample;
         var updated = pair with { Roots = ids, LastError = null, LocalDriveType = pair.Roots == ids ? pair.LocalDriveType : type };
-        await Change(await List(ct), updated, false, first != null || pair.Roots != ids, () => Store!.Pairs.AcceptRootsAsync(updated, ids, first, ct), ct);
+        await Change(await List(ct), updated, false, first != null || pair.Roots != ids, invalidate => Store!.Pairs.AcceptRootsAsync(updated, ids, first, ct, invalidate), ct);
     }
 
     // Drain the old sessions first; keep every registration until every required physical walk has succeeded.
     private async Task Change(IReadOnlyList<PairDef> before, PairDef target, bool remove, bool reset,
-        Func<Task> commit, CancellationToken ct, bool now = false, bool requireChoice = false)
+        Func<IEnumerable<string>, Task> commit, CancellationToken ct, bool now = false, bool requireChoice = false)
     {
         var after = before.Where(p => p.Id != target.Id).ToList();
         if (!remove) after.Add(target);
         var prior = SyncRoot.Paths(before); var next = SyncRoot.Paths(after);
         var affected = before.Where(p => p.Id == target.Id || EligibleRoot(p.Id, prior) != EligibleRoot(p.Id, next)).ToArray();
-        var restart = affected.Where(p => members.ContainsKey(p.Id)).Select(p => p.Id).ToHashSet();
+        var restart = affected.Where(p => LiveMember(p.Id) != null).Select(p => p.Id).ToHashSet();
         bool committed = false;
         try {
             await Task.WhenAll(affected.Select(p => Cancel(p.Id)));
@@ -236,10 +232,10 @@ public sealed partial class Host
 #endif
             }
             if (!remove && (await ReadRoots(target,ct)).Roots != target.Roots) throw new InvalidDataException(nameof(target.Roots));
-            foreach (var (_, root) in owned) {
-                await root.Entry.ForgetLocalCursorAsync(ct); root.Unregister();
-            }
-            await commit(); committed = true; SetTopology(after);
+            await commit(owned.Select(item => item.Id));
+            committed = true;
+            SetTopology(after);
+            foreach (var (_, root) in owned) root.Unregister();
             if (remove || reset) { if (roots.Remove(target.Id, out var root)) root.Disconnect(); }
             // An unpaused pair always has a loop: Launch skips a paused one, and a moved pair may have had none (its account was disconnected).
             if (!remove) restart.Add(target.Id);
@@ -275,10 +271,8 @@ public sealed partial class Host
         try {
             if (stopped) return;
             stopped = true; Changed();
-            settingsTick?.Dispose(); await settingsWrites;
             foreach (var id in pauseWaits.Keys.ToArray()) CancelResume(id);
-            try { await Task.WhenAll(members.Keys.ToArray().Select(id => Cancel(id, ShutdownReason)));
-                if (Store != null) await Store.RetrySettingsAsync(); }
+            try { await Task.WhenAll(members.Keys.ToArray().Select(id => Cancel(id, ShutdownReason))); }
             finally { try { foreach (var root in roots.Values) root.Disconnect();
                     await Task.WhenAll(feeds.Values.Select(f => f.DisposeAsync().AsTask())); }
                 finally { if (Store != null) await Store.DisposeAsync(); Store = null; } }

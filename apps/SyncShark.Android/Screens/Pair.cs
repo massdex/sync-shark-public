@@ -132,7 +132,14 @@ internal sealed partial class Pair(ScreenActivity ui)
     {
         if (busy) return; busy = true;
         ui.Window.AddFlags(global::Android.Views.WindowManagerFlags.NotTouchable);
-        ui.Run(async () => { try { await action(); } finally { busy = false; if (Alive) ui.Window.ClearFlags(global::Android.Views.WindowManagerFlags.NotTouchable); } });
+        ui.Run(async () => {
+            try { await action(); }
+            catch (ItemFailedException e) when (e.Cause == TextKey.SettingsSaveFailed) {
+                var submitted = (saved, draft, name, ignores, form.Section);
+                ui.TryAgain(() => { if (Alive && submitted == (saved, draft, name, ignores, form.Section)) Start(action); });
+            }
+            finally { busy = false; if (Alive) ui.Window.ClearFlags(global::Android.Views.WindowManagerFlags.NotTouchable); }
+        });
     }
     internal void Leave() => Leave(ui.Finish);
     internal void Leave(Action destination)

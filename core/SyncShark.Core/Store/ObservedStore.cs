@@ -149,6 +149,17 @@ internal sealed partial class ObservedStore(Db db) : IObservedStore, IDisposable
         };
     }
 
+    public Task<(string Entry, string Path)?> RecoveryAsync(string id, string hash, string after, CancellationToken ct)
+    {
+        lock (lookupLock)
+        {
+            ct.ThrowIfCancellationRequested();
+            using var cmd = Lookup.Cmd(SqlKey.FindRecovery, ("id", id), ("hash", hash), ("after", after));
+            using var row = cmd.ExecuteReader();
+            return Task.FromResult<(string, string)?>(row.Read() ? ((string)row["entry"], (string)row["relative_path"]) : null);
+        }
+    }
+
     public Task ForgetLocalCursorAsync(string pairId, CancellationToken ct) => db.Write(c => c.Exec(SqlKey.ForgetLocalCursor, ("p", pairId)), ct);
     public Task<bool?> PinnedAncestorAsync(string pairId, string key, CancellationToken ct)
     {

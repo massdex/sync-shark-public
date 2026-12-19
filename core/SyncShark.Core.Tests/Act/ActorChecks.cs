@@ -1,4 +1,5 @@
 using static System.Net.HttpStatusCode;
+using System.Collections.Concurrent;
 using SyncShark.Cli.Shared;
 using Microsoft.Win32.SafeHandles;
 using System.Security.Cryptography;
@@ -21,6 +22,13 @@ internal static partial class ActorChecks
         internal Outcome DeleteOutcome = Outcome.Changed;
         public int UploadBatchMaximum => throw new InvalidOperationException();
         internal int Downloads { get; private set; }
+        internal Func<CancellationToken,Task>? AdmitRestore;
+        async Task<T> IRemoteReader.WithTransferAsync<T>(Func<Task<T>> work, CancellationToken ct)
+        {
+            if (AdmitRestore != null) await AdmitRestore(ct);
+            ct.ThrowIfCancellationRequested();
+            return await work();
+        }
         internal byte[]? DownloadBytes;
         internal Action? Paused;
         internal Func<string,string,Task<Stream>>? Open;
@@ -89,8 +97,8 @@ internal static partial class ActorChecks
         var original=RandomNumberGenerator.GetBytes(32); File.WriteAllBytes(target.Full,original);
         var winner=RandomNumberGenerator.GetBytes(32); using var hash=new SyncShark.Dropbox.ContentHash(); hash.Append(winner);
         using var incoming=new MemoryStream(winner); using var verify=new SyncShark.Dropbox.ContentHash();
-        await new LocalWrites().Place(pair,name,new(false,"id","rev",hash.Finish(),winner.Length,1),LocalStat.Read(target.Full),incoming,verify,()=>Task.FromResult(false),default);
-        Check.Require(File.ReadAllBytes(target.Full).SequenceEqual(winner) && new RecycleBinReader().RecoveredVersions(pc.Root).Contains(VersionLedger.Id(original)),"Long-path replacement did not preserve original bytes in the shell Recycle Bin");
+        await PcUser.Device().Place(pair,name,new(false,"id","rev",hash.Finish(),winner.Length,1),LocalStat.Read(target.Full),incoming,verify,()=>Task.FromResult(false),default);
+        Check.Require(File.ReadAllBytes(target.Full).SequenceEqual(winner) && new RecycleBinReader().RecoveredVersions(pc.Root).Contains(VersionLedger.Id(original)),"Long-path replacement did not preserve original bytes in the private recovery bin");
     }
     private static async Task DownloadRaces(PairDef pair, Provider reader, Actor actor, Db db, TimeProvider clock)
     {
@@ -99,7 +107,7 @@ internal static partial class ActorChecks
         var source = new RemoteFacts(false, "id", "revision", hash.Finish(), bytes.Length, 1);
         var events = new System.Collections.Concurrent.ConcurrentQueue<RunEvent>();
         var capture = new Loop.RepairChecks.Log(line => events.Enqueue(RunEvent.Parse(line)));
-        var tracing = new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,new LocalWrites(),reader,reader,SettingsParser.Load(),capture,clock,()=>{});
+        var tracing = new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,PcUser.Device(),reader,reader,SettingsParser.Load(),capture,clock,()=>{});
         foreach (var action in new[] { "rename", "recycle", "replacement", "case", "late", "late-form", "interrupt", "corrupt", "unchanged", "replace-form" })
         {
             var parent = Directory.CreateDirectory(Path.Combine(pair.LocalRoot, action)).FullName;
@@ -113,7 +121,9 @@ internal static partial class ActorChecks
             reader.DownloadBytes = action == "corrupt" ? [3, 2, 1] : bytes;
             var activity=PairActivitySlot.Current.Value=new(); bool observedDownload=false,paused=false;
             reader.Paused = () => {
-                paused = true; lock(activity) observedDownload=activity.Operation is {Kind:PairActivityKind.Download,ReadSide:Side.Remote,WriteSide:Side.Local,BytesTotal:null} op && op.ReadPath==path && op.WritePath==path;
+                paused = true; lock(activity) observedDownload=activity.Operation is {Kind:PairActivityKind.Download,ReadSide:Side.Remote,WriteSide:Side.Local,BytesTotal:null} op && op.ReadPath==path && op.WritePath==path &&
+                    op.Reason==Text.Get(row.Local==null?TextKey.ReasonAddLocal:TextKey.ReasonUpdateLocal);
+                Check.Require(activity.Files is [{Operation:Op.Download} work] && work.Path==path && work.Total==source.Size,"Executing download missing");
                 Check.Require(activity.Operation?.FileSize==source.Size,"Download metadata size was not available while the body was paused");
                 switch (action) {
                     case "rename": Directory.Move(parent,moved); break;
@@ -126,7 +136,7 @@ internal static partial class ActorChecks
             };
             events.Clear();
             await tracing.RunAsync([new(Op.Download,row)],true,default);
-            Check.Require(observedDownload && activity.Operation==null && paused && !Directory.EnumerateFiles(pair.LocalRoot).Any(p => StageNames.IsStage(Path.GetFileName(p))),action + ": body not gated or stage leaked");
+            Check.Require(activity.Files.Length==0 && observedDownload && activity.Operation==null && paused && !Directory.EnumerateFiles(pair.LocalRoot).Any(p => StageNames.IsStage(Path.GetFileName(p))),action + ": body not gated or stage leaked");
             var result = c.Find(pair.Id,row.Key)!;
             if (alternate) Check.Require(!File.Exists(Path.Combine(pair.LocalRoot, path)), "A composed duplicate was created");
             if (action is "unchanged" or "replace-form") {
@@ -166,8 +176,10 @@ internal static partial class ActorChecks
         var log=new Loop.RepairChecks.Log(line=>{
             if(line==LogLine.Effect(nameof(Op.Download),"F/good","",nameof(Side.Local),bytes.Length)) placed.TrySetResult();
         });
-        var logging=new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,new LocalWrites(),reader,reader,SettingsParser.Load(),log,clock,()=>{});
+        var logging=new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,PcUser.Device(),reader,reader,SettingsParser.Load(),log,clock,()=>{});
+        var opened=new ConcurrentQueue<string>();
         reader.Open=async (path,_)=>{
+            opened.Enqueue(path);
             if(path=="/A") return new HeldBody(bytes,a,release.Task);
             if(path=="/B") return new HeldBody(bytes,b,release.Task);
             if(path=="/F/full") {
@@ -187,7 +199,10 @@ internal static partial class ActorChecks
         finally { release.TrySetResult(); }
         try { await run; throw new InvalidDataException("Disk full did not stop the batch"); }
         catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==112) { }
+        Check.Require(progress.Files.Length==0,"Abandoned download still visible");
         Check.Require(progress.Phase?.ProcessedChanges==steps.Length-2,"Full disk or cancelled admission counted as completed");
+        Check.Require(opened.Order().SequenceEqual(new[]{"/F/good","/F/full","/A","/B"}.Order()) && progress.Read()?.Kind==PairActivityKind.Apply,
+            "Full disk repeated or opened skipped work, or left a transfer visible after drain");
         progress.Phase=null;
         var due=DueBatch.Read(db, pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),int.MaxValue,default).Batch.Rows;
         var recovered=new RecycleBinReader().RecoveredVersions(pair.LocalRoot).ToHashSet();
@@ -225,7 +240,7 @@ internal static partial class ActorChecks
         var blocked = false;
         using var input = new MemoryStream(bytes); using var verify = reader.NewHash();
         try {
-            await new LocalWrites().Place(pair,"guarded/folder",source,LocalStat.Read(folder),input,verify,() => {
+            await PcUser.Device().Place(pair,"guarded/folder",source,LocalStat.Read(folder),input,verify,() => {
                 try { Directory.Move(guarded,guarded + "-moved"); }
                 catch (IOException ex) when (LocalErrors.Cause(ex,TextKey.FailLocalUnreadable)==TextKey.FailLocalInUse) { blocked = true; }
                 return Task.FromResult(false);
@@ -244,7 +259,7 @@ internal static partial class ActorChecks
         {
             using var http=new HttpClient(new Dropbox.DropboxProviderChecks.ReplyWire((_,_)=>code is null ? throw new TimeoutException() :
                 Task.FromResult(new HttpResponseMessage(code.Value){Content=new StringContent("""{".tag":"deleted","path_display":"/folder/keep"}""")})));
-            var actor=new Actor(pair,()=>scope,db.Observed,db.Base,new LocalWrites(),Dropbox.DropboxProviderChecks.Provider(http),writer,SettingsParser.Load(),new Sink(),clock,()=>{});
+            var actor=new Actor(pair,()=>scope,db.Observed,db.Base,PcUser.Device(),Dropbox.DropboxProviderChecks.Provider(http),writer,SettingsParser.Load(),new Sink(),clock,()=>{});
             await actor.RunAsync([new(Op.DeleteRemote,db.Pairs.Find(pair.Id,row.Key)!)],true,default);
             Check.Require(code==OK ? writer.Deletes.SequenceEqual([new DeleteItem("/folder",null)]) : writer.Deletes.Count==0 &&
                 (code==Forbidden ? db.Pairs.VisibleNotice(pair.Id,row.Path)!=null : db.Pairs.Find(pair.Id,row.Key) is {LastError:null,Tries:0} &&
@@ -267,7 +282,7 @@ internal static partial class ActorChecks
         var first = Put(composed, 1); var second = Put(decomposed, 2);
         var cloud = new Fakes.FakeDropbox(clock); var remote = cloud.User.Create("/" + composed, [3]);
         var relists = 0;
-        var actor = new Actor(pair, () => new PathScope(pair, DriveType.Fixed), db.Observed, db.Base, new LocalWrites(), cloud, cloud,
+        var actor = new Actor(pair, () => new PathScope(pair, DriveType.Fixed), db.Observed, db.Base, PcUser.Device(), cloud, cloud,
             SettingsParser.Load(), new Sink(), clock, () => relists++);
         ItemRow Current() => db.Pairs.Find(pair.Id, PathNames.Key(composed))!;
         async Task Stage(LocalSeen left, LocalSeen right)
@@ -367,6 +382,7 @@ internal static partial class ActorChecks
 
     public static async Task Run()
     {
+        await Recovery();
         await FailureDetails();
         await TwinUploads();
         var dir=Directory.CreateTempSubdirectory();
@@ -380,7 +396,7 @@ internal static partial class ActorChecks
             var settings=SettingsParser.Load();
             settings=settings with { Backoff=settings.Backoff with { BackoffJitter=0 } };
             bool relist=false;
-            var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,new LocalWrites(),writer,writer,settings,new Sink(),clock,()=>relist=true);
+            var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,PcUser.Device(),writer,writer,settings,new Sink(),clock,()=>relist=true);
             var current=new RemoteFacts(false,"id","current","hash",1,1);
             await db.Observed.ApplyRemoteAsync(pair.Id,[new("CON",current)],null,default);
             var forbidden=DueBatch.Read(db, pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),1,default).Batch.Rows.Single();
@@ -392,7 +408,21 @@ internal static partial class ActorChecks
             await db.Observed.ApplyRemoteAsync(pair.Id,[new("file",current)],null,default);
             var row=new ItemRow(PathNames.Key("file"),"file",null,"file",null,current,new(false,null,null,null,"id","previous","hash",1,1),0,null);
             var noBase=row with {Key="other",Path="other",RemoteName="other",Base=null};
-            await actor.RunAsync([new(Op.DeleteRemote,row)],false,default);
+            var directory=Directory.CreateDirectory(Path.Combine(dir.FullName,"held"));
+            var following=Path.Combine(dir.FullName,"following"); File.WriteAllText(following,"original");
+            var actual=LocalStat.Read(following)!;
+            var stale=new ItemRow(PathNames.Key("following"),"following","following",null,actual with {Size=actual.Size+1},null,row.Base,0,null);
+            var local=new ItemRow(PathNames.Key("held"),"held","held",null,LocalStat.Read(directory.FullName),null,new(true,null,null,null,null,null,null,null,null),0,null);
+            var previous=PairActivitySlot.Current.Value;
+            var attempted=new List<string?>();
+            var slot=PairActivitySlot.Current.Value=new(()=>{
+                if(PairActivitySlot.Current.Value?.Operation is {Kind:PairActivityKind.Delete,IsFolder:false} delete) attempted.Add(delete.WritePath);
+            }) {Phase=new(PairActivityKind.Apply,PlannedChanges:3,ProcessedChanges:0)};
+            try {
+                var held=await actor.RunAsync([new(Op.DeleteRemote,row),new(Op.DeleteLocal,local),new(Op.DeleteLocal,stale)],false,default);
+                Check.Require(held && attempted.SequenceEqual(["following"]) && Directory.Exists(directory.FullName) && File.ReadAllText(following)=="original" && slot.Read() is {Kind:PairActivityKind.Apply,ProcessedChanges:1,PlannedChanges:3},
+                    "Held deletes must leave both sides intact and count the following refusal exactly once");
+            } finally { PairActivitySlot.Current.Value=previous; }
             Check.Require(writer.Deletes.Count==0,"Mirrored a PC absence before the journal observed the completed write");
             await actor.RunAsync([new(Op.DeleteRemote,row),new(Op.DeleteRemote,noBase)],true,default);
             Check.Require(writer.Deletes.SequenceEqual([new DeleteItem("/file","current")]),"A delete used a stale revision or had no base");
@@ -429,30 +459,18 @@ internal static partial class ActorChecks
             await actor.RunAsync([new(Op.MoveRemote,row,"next",Other:noBase with {Key="next",Path="next"})],true,default);
             Check.Require(DueBatch.Read(db, pair.Id,clock.GetUtcNow().ToUnixTimeMilliseconds(),1,default).Batch.Rows.Single().Key==row.Key,"An oversized move must leave the source due for replanning");
             var path=Path.Combine(dir.FullName,"leaf"); var bytes=RandomNumberGenerator.GetBytes(32); await File.WriteAllBytesAsync(path,bytes);
-            var full = unchecked((int)0x80070070); var handleFull = unchecked((int)0x80070027);
-            int other = new UnauthorizedAccessException().HResult;
-            foreach (var (item,operation,finish) in new[] { (full,other,0), (0,handleFull,0), (other,0,full) }) {
-                var sink = new DeleteSink(path); var callbacks = (IFileOperationProgressSink)sink;
-                callbacks.PostDeleteItem(0,IntPtr.Zero,item,IntPtr.Zero); callbacks.FinishOperations(finish);
-                try { sink.Succeeded(operation); throw new InvalidDataException("Shell lost explicit disk full"); }
-                catch (System.Runtime.InteropServices.COMException e) when (e.HResult == (operation == handleFull ? handleFull : full)) { }
-            }
-            var veto = new DeleteSink(path);
-            Check.Require(!veto.Succeeded(other) && veto.Succeeded(0), "Ordinary Shell results changed");
-            Check.Require(((IFileOperationProgressSink)veto).PreDeleteItem(0,IntPtr.Zero) < 0, "Shell delete without recycling must be vetoed");
-            try { veto.Succeeded(full); throw new InvalidDataException("Shell lost its recycle veto"); }
-            catch (ItemFailedException ex) when (ex.Cause == TextKey.RecycleUnavailable) { }
-            // The fixture is a fixed-drive path backed by a volume where the shell refuses recycling.
-            if (Environment.GetEnvironmentVariable("SYNCSHARK_TEST_NO_RECYCLE_ROOT") is { Length: > 0 } scratch)
+            // A regular file at the private root prevents custody before any rename.
             {
-                var root = Directory.CreateDirectory(Path.Combine(scratch, Guid.NewGuid().ToString("N")));
+                var root = Directory.CreateTempSubdirectory();
+                var blocked = Path.Combine(root.FullName, "blocked"); File.WriteAllText(blocked, "keep");
                 try
                 {
                     var vetoPair = LocalWalkChecks.Pair(root.FullName) with { Id = "veto", Rules = new([], [], FirstSyncs: [new FirstSyncRange("",FirstRunPolicy.NewestWins,OneSidePolicy.RespectDeletes)]) };
                     var leaf = Path.Combine(root.FullName,"leaf"); await File.WriteAllBytesAsync(leaf,bytes);
+                    clock.AdvanceSave();
                     await db.Pairs.AddAsync(vetoPair,default);
                     await db.Observed.ApplyLocalAsync(vetoPair.Id,[new("leaf",LocalStat.Read(leaf))],null,default);
-                    var vetoActor = new Actor(vetoPair,()=>new(vetoPair,DriveType.Fixed),db.Observed,db.Base,new LocalWrites(),writer,writer,settings,new Sink(),clock,()=>{});
+                    var vetoActor = new Actor(vetoPair,()=>new(vetoPair,DriveType.Fixed),db.Observed,db.Base,new LocalWrites { RecoveryRoot = blocked },writer,writer,settings,new Sink(),clock,()=>{});
                     using var refusedHash = writer.NewHash(); refusedHash.Append(bytes); var refused = refusedHash.Finish();
                     foreach (var op in new[] { Op.DeleteLocal, Op.Download }) {
                         if (op == Op.Download) {
@@ -464,10 +482,10 @@ internal static partial class ActorChecks
                         var count = 0;
                         await foreach (var n in db.Pairs.NoticesAsync(vetoPair.Id,default)) {
                             Check.Require(RecycleRefusal.BoundHash(vetoPair,n.Item,n.Argument) == refused, "Refusal bound the wrong bytes");
-                            count++; Check.Require(SyncShark.Host.Render.Reason(n,vetoPair).Contains("the Recycle Bin is not available"), "Missing shell veto reason");
+                            count++; Check.Require(SyncShark.Host.Render.Reason(n,vetoPair).Contains("the private recovery bin is not available"), "Missing custody refusal reason");
                         }
                         Check.Require(count == 1 && (await File.ReadAllBytesAsync(leaf)).SequenceEqual(bytes),
-                            "Shell veto did not keep the original and report why");
+                            "Custody refusal did not keep the original and report why");
                     }
                 }
                 finally { root.Delete(true); }
@@ -475,11 +493,11 @@ internal static partial class ActorChecks
             var stat=LocalStat.Read(path)!;
             using(var target=new LocalWrites.Target(pair,"leaf"))
             {
-                try {await LocalWrites.Recycle(target,stat with {Size=stat.Size+1},default); throw new InvalidDataException("Accepted a stale recycle");}
+                try {await ((ILocalFiles)PcUser.Device()).Recycle(pair,"leaf",stat with {Size=stat.Size+1},default); throw new InvalidDataException("Accepted a stale recycle");}
                 catch(ChangedUnderneathException) { }
                 Check.Require((await File.ReadAllBytesAsync(path)).SequenceEqual(bytes),"A refused recycle changed the file");
                 using var bad=new MemoryStream(bytes); using var hash=new SyncShark.Dropbox.ContentHash();
-                try {await new LocalWrites().Place(pair,"leaf",current,stat,bad,hash,()=>Task.FromResult(false),default); throw new InvalidDataException("Accepted a corrupt stage");}
+                try {await PcUser.Device().Place(pair,"leaf",current,stat,bad,hash,()=>Task.FromResult(false),default); throw new InvalidDataException("Accepted a corrupt stage");}
                 catch(ItemFailedException e) when(e.Cause==TextKey.DownloadIncomplete) { }
                 Check.Require((await File.ReadAllBytesAsync(path)).SequenceEqual(bytes) && !Directory.EnumerateFiles(dir.FullName).Any(p=>StageNames.IsStage(Path.GetFileName(p))),"A rejected download lost its target or stage");
             }
@@ -507,6 +525,7 @@ internal static partial class ActorChecks
             writer.Upload=null; writer.Move=null;
             await DownloadRaces(pair,writer,actor,db,clock);
             await VerifiedRanges();
+            clock.AdvanceSave();
             await OnlineOnly(db);
             using var folder=new LocalWrites.Target(pair,"folder");
             using var renamed=new LocalWrites.Target(pair,"renamed");
@@ -521,7 +540,7 @@ internal static partial class ActorChecks
             File.Delete(Path.Combine(renamed.Full,"child"));
             if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted")
             {
-                await LocalWrites.Recycle(renamed,expected,default);
+                await ((ILocalFiles)PcUser.Device()).Recycle(pair,"renamed",expected,default);
                 Check.Require(!Directory.Exists(renamed.Full),"Removing a child prevented folder recycle");
                 await db.Observed.ApplyLocalAsync(pair.Id,[new("leaf",LocalStat.Read(path))],null,default);
                 using var oldLeafHash=writer.NewHash(); oldLeafHash.Append(bytes);
@@ -554,7 +573,7 @@ internal static partial class ActorChecks
                 [{What:"MarkAgreedRoot",Outcome:"Failed",Detail:var mark},{What:"ReconcilePin",Outcome:"Failed",Detail:var pin}] &&
                 mark.StartsWith("ChangedUnderneathException: ",StringComparison.Ordinal) && pin.Contains("Exception: ",StringComparison.Ordinal),
                 "Explorer status failures lost their exception types");
-            var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),null!,null!,new LocalWrites(),provider,provider,SettingsParser.Load(),log,TimeProvider.System,()=>{});
+            var actor=new Actor(pair,()=>new(pair,DriveType.Fixed),null!,null!,PcUser.Device(),provider,provider,SettingsParser.Load(),log,TimeProvider.System,()=>{});
             byte[] original=[1,2,3,4]; using var hash=provider.NewHash(); hash.Append(original);
             var first=new RemoteFacts(false,"id","first",hash.Finish(),original.Length,1); provider.History.Add(first.Rev!,original);
             // T8: no prefix can reach the destination from an unverified stage, even when the requested range is good.
@@ -610,7 +629,7 @@ internal static partial class ActorChecks
             else if (line.StartsWith("Failed\t",StringComparison.Ordinal) || line.StartsWith("Issue\t",StringComparison.Ordinal)) issues.Enqueue(RunEvent.Parse(line));
         });
         var settings=SettingsParser.Load();
-        var provider=new Provider(); var actor=new Actor(pair,()=>scope,db.Observed,db.Base,new LocalWrites(),provider,provider,settings,log,TimeProvider.System,()=>{});
+        var provider=new Provider(); var actor=new Actor(pair,()=>scope,db.Observed,db.Base,PcUser.Device(),provider,provider,settings,log,TimeProvider.System,()=>{});
         await db.Pairs.AddAsync(pair,default);
         using var read=db.Connect();
         string Full(string path)=>Path.Combine(dir.FullName,path);
@@ -634,7 +653,7 @@ internal static partial class ActorChecks
         bool Ticked(string path) { using var h=Track(path); CloudFiles.CfGetPlaceholderInfo(h,out var synced); return synced; }
         bool InBin(SafeFileHandle held,byte[] expected)
         {
-            var path=LocalNative.FinalPath(held); var bin=Path.Combine(Path.GetPathRoot(dir.FullName)!,ResourceNames.WindowsBinFolder);
+            var path=LocalNative.FinalPath(held); var bin=PcUser.Bin;
             return PathNames.RelativeUnderLocalRoot(bin,path)!=null && File.ReadAllBytes(path).SequenceEqual(expected);
         }
         byte[] original=[1,2,3,4], replacement=[8,7,6,5,4];
@@ -837,7 +856,7 @@ internal static partial class ActorChecks
                     Check.Require(File.ReadAllBytes(Full(opened)).SequenceEqual(replacement),"Open did not hydrate the decided bytes");
                     using var openedHandle=Track(opened); await Observe(opened,null); await Run(Op.DeleteLocal,opened);
                     Check.Require(effects.Single(line=>line.StartsWith("Effect	DeleteLocal	opened	",StringComparison.Ordinal)).Split(LogLine.FieldSeparator) is [_,_,_,_,"Local","5"], "Delete did not log the five removed bytes");
-                    Check.Require(!File.Exists(Full(opened)) && InBin(openedHandle,replacement),"Opened placeholder did not reach the Recycle Bin intact");
+                    Check.Require(!File.Exists(Full(opened)) && InBin(openedHandle,replacement),"Opened placeholder did not reach the private recovery bin intact");
 
                     const string ranged="partial"; await Observe(ranged,partial); await Run(Op.PlaceOnline,ranged);
                     interrupt=true;
@@ -850,7 +869,7 @@ internal static partial class ActorChecks
                     try { await Run(Op.DeleteLocal,ranged); throw new InvalidOperationException("Full volume did not stop recycle"); }
                     catch(Exception e) when(InsufficientSpaceException.IsDiskFull(e)) { }
                     provider.Open=null; await Run(Op.DeleteLocal,ranged);
-                    Check.Require(!File.Exists(Full(ranged)) && InBin(rangeHandle,partialBytes),"Partly resident version did not reach the Recycle Bin intact");
+                    Check.Require(!File.Exists(Full(ranged)) && InBin(rangeHandle,partialBytes),"Partly resident version did not reach the private recovery bin intact");
 
                     foreach(var folder in new[]{"replace","locked"})
                     {

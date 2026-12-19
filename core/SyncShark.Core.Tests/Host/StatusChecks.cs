@@ -21,7 +21,7 @@ internal static class StatusChecks
         }
         var history = await files.History(logs,p.Id,f.Host.Settings.LogReadBufferBytes,default);
         Check.Require(history.Latest?.StartTime == now.AddMinutes(-1) && history.Latest.EndTime == now, "History must preserve both Repair marker times");
-        var restarted = new SyncShark.Host.Host(_ => throw new InvalidOperationException());
+        var restarted = new SyncShark.Host.Host(_ => throw new InvalidOperationException(), Convergence.PcUser.Device(), (root, store) => new SyncShark.Core.LocalFeed.VolumeFeed(root, store, new SyncShark.Host.Host.DiagnosticLog()));
         restarted.Attach(f.Host.Store, null, f.PathToStore, logs, () => {});
         using (File.Open(log, FileMode.Open, FileAccess.Read, FileShare.None))
             Check.Require((await restarted.RunReader.History(p.Id, default)).Success == null, "Locked history was reported as readable");

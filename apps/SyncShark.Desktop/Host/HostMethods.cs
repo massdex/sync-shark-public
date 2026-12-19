@@ -24,6 +24,7 @@ internal static class HostMethods
     internal static string ItemDeleteRefusedVersion {get;}=Catalog[nameof(ItemDeleteRefusedVersion)];
     internal static string PairAdd {get;}=Catalog[nameof(PairAdd)];
     internal static string PairRemove {get;}=Catalog[nameof(PairRemove)];
+    internal static string PairCancelRepair {get;}=Catalog[nameof(PairCancelRepair)];
     internal static string PairRepair {get;}=Catalog[nameof(PairRepair)];
     internal static string PairAcceptRoots {get;}=Catalog[nameof(PairAcceptRoots)];
     internal static string PairSetPaused {get;}=Catalog[nameof(PairSetPaused)];

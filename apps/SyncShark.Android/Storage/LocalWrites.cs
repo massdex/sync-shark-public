@@ -184,11 +184,24 @@ public sealed class LocalWrites(Context context, EngineSettings settings, ILog? 
         return Target(pair, target.Path, exact: true).Facts is {} moved && moved.FileId == expected.FileId ? moved : throw new ChangedUnderneathException(to);
     }
 
-    public Task Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null) =>
+    /// <inheritdoc/>
+    public Task<(string Entry, string Path)?> Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null) =>
         Bin.KeepAsync(pair, path, expected, ct);
 
+    /// <inheritdoc/>
+    public async Task<LocalFacts?> TryRestore(PairDef pair, string path, RemoteFacts source, LocalFacts? expected,
+        (string Entry, string Path) copy, Func<IContentHash> newHash, Func<Task<bool>> replacing, CancellationToken ct)
+    {
+        using var body = await Bin.OpenAsync(copy, ct);
+        if (body == null) return null;
+        using var hash = newHash();
+        try { return await Place(pair, path, source, expected, body, hash, replacing, ct, newHash); }
+        catch (Exception e) when (body.Failure == e || e is ItemFailedException { Cause: TextKey.DownloadIncomplete or TextKey.DownloadHashMismatch }) { return null; }
+    }
+
+    /// <inheritdoc/>
     public async Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body,
-        IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null)
+        IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null, Action<long>? progress = null)
     {
         var selected = Target(pair, path, parents: true).Path;
         string target = Path.Combine(pair.LocalRoot, selected), stage = StageNames.For(pair);
@@ -201,7 +214,7 @@ public sealed class LocalWrites(Context context, EngineSettings settings, ILog? 
             var installed = false;
             try
             {
-                await ContentDigest.VerifyBody(path, source.Size, source.Hash!, body, hash, output, ct);
+                await ContentDigest.VerifyBody(path, source.Size, source.Hash!, body, hash, output, ct, () => progress?.Invoke(output.Position));
                 File.SetLastWriteTimeUtc(output.SafeFileHandle, DateTimeOffset.FromUnixTimeSeconds(source.Modified).UtcDateTime);
                 Check(Target(pair, path), selected, expected);
                 using var current = Os.Lstat(parent)!;
@@ -236,15 +249,13 @@ public sealed class LocalWrites(Context context, EngineSettings settings, ILog? 
         return (volume, file, null);
     }
 
-    Task<string?> ILocalFiles.ReadDesktopFixNamesAsync(string file, CancellationToken ct) =>
-        Core.Act.LocalFileReads.ReadDesktopFixNamesAsync(file, ct);
-
-    void ILocalFiles.DeleteDesktopFixNames(string file) => File.Delete(file);
+    /// <inheritdoc/>
+    public Func<IEnumerable<string>, CancellationToken, Task<IReadOnlySet<string>>> EmptyBin => (_,ct) => Bin.EmptyAsync(ct);
+    /// <inheritdoc/>
+    public Task<long> BinSizeAsync(IEnumerable<string> pairRoots, CancellationToken ct) => Bin.SizeAsync(ct);
 
     /// <inheritdoc/>
-    public Func<CancellationToken, Task> EmptyBin => Bin.EmptyAsync;
-
-    public Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => Bin.TrimAsync(clock, ct);
+    public Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => Bin.TrimAsync(clock, ct);
     // The host has drained this pair's transfers; Android cannot check other apps' open handles.
     bool ILocalFiles.MayMoveStage(PairDef pair, string path) => true;
 }

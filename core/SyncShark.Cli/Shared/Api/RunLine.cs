@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using SyncShark.Cli.Shared;
+using SyncShark.Core.Contracts;
 
 namespace SyncShark.Cli.Shared.Api;
 
@@ -7,6 +8,19 @@ namespace SyncShark.Cli.Shared.Api;
 [method: JsonConstructor]
 public sealed record RunLine(long Sequence, string? Pair, string? Log, DateTimeOffset? At, RunEvent Event)
 {
+    /// <summary>A projected file has no physical log position.</summary>
+    [JsonIgnore] public bool IsWorking => RecordStart == null && RecordEnd == null && Event.IsWorking;
+    /// <summary>Stable identity across recorded and executing rows.</summary>
+    [JsonIgnore] public (bool,string?,string?,long) DisplayKey => (IsWorking,Pair,Log,Sequence);
+    /// <summary>Measured progress for a visible transfer only.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public long? BytesDone { get; init; }
+    /// <summary>Measured portion of the file; absent for unknown or empty bodies.</summary>
+    [JsonIgnore] public double? Fraction => IsWorking && Event.Size is > 0 and {} total && BytesDone is >= 0 and {} done && done <= total ? (double)done / total : null;
+    /// <summary>Project an executing file without writing a log record.</summary>
+    public static RunLine Working(string pair,string log,PairActivitySlot.WorkingFile file) =>
+        new(file.Sequence,pair,log,null,RunEvent.Parse(LogLine.Of(nameof(RunEventKind.Effect),file.Operation.ToString(),
+            file.Path,file.Previous ?? "",LogLine.InProgressOutcome)) with { Size=file.Total });
+
     /// <summary>Build a display line without a physical log position.</summary>
     public RunLine(long Sequence, string Text, bool IsPerFile = false)
         : this(Sequence, null, null, null, new(IsPerFile ? RunEventKind.Effect : RunEventKind.Stage, Text, "", "", "")) { }

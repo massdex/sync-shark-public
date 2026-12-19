@@ -6,6 +6,8 @@ public sealed class FakeTimeProvider : TimeProvider
     private readonly List<Timer> pending = [];
     private static readonly DateTimeOffset Epoch = new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private long ticks;
+    /// <summary>Separate successive fixture saves at the precision of a UTC stamp without firing a timer.</summary>
+    public void AdvanceSave() { lock (pending) ticks++; }
     public override DateTimeOffset GetUtcNow() => Epoch.AddTicks(GetTimestamp());
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
     public override long GetTimestamp() { lock (pending) return ticks; }

@@ -55,6 +55,9 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
                     var (result,stop) = await NoticePreview.Batch(method,input,
                         async () => reply = await Task.Run(() => send(method,input,CancellationToken.None)),HostOutcomeText.Display);
                     sent = true;
+                    if (result == null && reply != null && method == HostMethods.PairSetExclusion && HostOutcomeText.TryAgain(reply, dialogs)) {
+                        if (await prepare() is [var fresh]) { input = fresh; continue; }
+                    }
                     if (result == null) { stopped = reply == null || reply.IsOk() ? LogFiles.Unconfirmed : reply.Status; ShowResult(id, totals, done, stop); return; }
                     firstWord ??= result.FirstNotDone;
                     foreach (var (word,count) in result.Counts) totals[word] = totals.GetValueOrDefault(word) + count;
@@ -123,8 +126,11 @@ internal sealed class NoticeActions(NoticesViewModel view, IStructuredHost host,
         if (set != null) { await ApplySet(owner.PairId,method,title,done,confirm); return; }
         view.Done = null;
         try {
-            if (await confirm() is not [var input]) return;
-            var reply = await Task.Run(() => host.Call(method,input));
+            ApiResult reply;
+            do {
+                if (await confirm() is not [var input]) return;
+                reply = await Task.Run(() => host.Call(method,input));
+            } while (method == HostMethods.PairSetExclusion && HostOutcomeText.TryAgain(reply, dialogs));
             view.ErrorMessage = Result(owner.PairName,reply,done == ClientKey.RenameDoneCount);
             view.Refresh();
         } catch (InvalidDataException) { view.ErrorMessage = ClientText.Get(ClientKey.NoticeSelectFewer); }

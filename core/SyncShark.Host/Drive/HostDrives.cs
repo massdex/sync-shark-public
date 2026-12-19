@@ -45,7 +45,7 @@ internal sealed partial class HostDrives(Host host)
     internal async Task<string?> DisconnectDrive(string account,Func<Task<string?>> revoke,CancellationToken ct) {
         var slot=DriveSlot(account); await slot.Gate.WaitAsync(ct);
         try {
-            await StopChild(slot); await SaveDrive(account,null,ct); return await revoke();
+            await SaveDrive(account,null,ct); await StopChild(slot); return await revoke();
         } finally { slot.Gate.Release(); }
     }
     internal async Task<ApiResult> ConfigureDrive(string account,DrivePreference? preference,bool persist,CancellationToken ct) {
@@ -56,19 +56,21 @@ internal sealed partial class HostDrives(Host host)
                 if(endingDrives && preference!=null) return new(ApiResult.NotReady);
                 preference=preference?.Validate();
                 if(preference!=null && driveApi?.Connected(account)!=true) return new(ApiResult.Absent);
-                if(persist && preference!=null && slot.Child is not {Mounted:true,Draining:false}) {
-                    lock(children) RequireFreeLetter(slot,preference.Letter); // Reject an occupied letter before the system install.
-                    await EnsureDriveSupport(DriveProgram.Run,ct);
+                var setup = persist && preference!=null && slot.Child is not {Mounted:true,Draining:false};
+                if(setup) {
+                    lock(children) RequireFreeLetter(slot,preference!.Letter);
                 }
                 if(persist) await SaveDrive(account,preference,ct);
                 else if(preference!=null) ExplorerIntegration.DriveTitle(account,preference);
+                if(setup) await EnsureDriveSupport(DriveProgram.Run,ct);
                 slot.Error=null;
                 if(slot.Child is {} live && !live.Draining && preference?.Letter==live.Letter) launched=live;
                 else { await StopChild(slot); if(preference!=null) launched=LaunchChild(slot,account,preference); }
             } finally {slot.Gate.Release();}
             if(launched!=null) await launched.Ready.Task.WaitAsync(ct);
             return new(ApiResult.Ok,DriveState(account));
-        } catch(Exception e) when(e is not (OperationCanceledException or OutOfMemoryException)) {
+        } catch(ItemFailedException e) when(e.Cause is TextKey.SettingsSaveFailed or TextKey.RequestFailed) { throw; }
+        catch(Exception e) when(e is not (OperationCanceledException or OutOfMemoryException)) {
             lock(children) if(slot.Child==launched) slot.Error=e.GetBaseException().Message;
             return new(ApiResult.Failed,DriveState(account),e.GetBaseException().Message);
         }

@@ -51,10 +51,15 @@ internal static class ActionStageChecks
         var db = await SyncShark.Core.Store.Db.OpenAsync(f.PathToStore, f.Host.LocalFiles, default, new Loop.RepairChecks.Log(_ => stop.Cancel()));
         f.Host.Attach(db, null, f.PathToStore, f.LogFolder, () => { }); await f.Host.StartAsync(default);
         var pair = await f.AddPaused("Pair A");
-        // A denied settings-file replacement logs after the store commits but before the runner launches.
-        using (File.OpenRead(Path.Combine(f.Folder.FullName, ResourceNames.SettingsFile))) await f.Host.Pause(pair, false, stop.Token);
-        Check.Require(stop.IsCancellationRequested && !db.Pairs.Find(pair.Id)!.Rules.Paused && f.Host.CurrentLog(pair.Id) != null,
-            "Caller cancellation stranded a committed Resume");
+        using (File.OpenRead(Path.Combine(f.Folder.FullName, ResourceNames.SettingsFile)))
+        {
+            try { await f.Host.Pause(pair, false, stop.Token); throw new InvalidOperationException("Denied replacement succeeded"); }
+            catch (ItemFailedException e) when (e.Cause == TextKey.SettingsSaveFailed) { }
+        }
+        Check.Require(stop.IsCancellationRequested && db.Pairs.Find(pair.Id)!.Rules.Paused && f.Host.CurrentLog(pair.Id) == null,
+            "A failed Resume started the runner");
+        await f.Host.Pause(pair, false, default);
+        Check.Require(!db.Pairs.Find(pair.Id)!.Rules.Paused && f.Host.CurrentLog(pair.Id) != null, "Explicit Resume did not launch");
     }
 
     public static async Task NotifyCommittedResume()

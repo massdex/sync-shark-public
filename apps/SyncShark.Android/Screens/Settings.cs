@@ -72,18 +72,16 @@ internal sealed class Settings(Main ui)
         ui.Run(ReadSize, token);
         var host = new ScreenHost(token);
         var method = ScreenHost.Method(CommandKeys.BinEmpty);
-        ActionRow(Resource.String.empty_bin, () => ui.Run(async () => {
-            await host.Call(method, new EmptyBin(Preview: true));
-            if (token.IsCancellationRequested) return;
+        ActionRow(Resource.String.empty_bin, () => {
             var dialog = DetailSheet.Confirmation(ui).SetTitle(Resource.String.empty_question).SetMessage(Resource.String.empty_warning)
                 .SetNegativeButton(Resource.String.cancel, (_,_) => {})
                 .SetPositiveButton(Resource.String.empty, (_,_) => ui.Run(async () => {
                     token.ThrowIfCancellationRequested();
-                    await host.Call(method, new EmptyBin(Preview: false));
-                    await ReadSize();
+                    try { await host.Call(method, new EmptyBin(Preview: false)); }
+                    finally { await ReadSize(); }
                 }, token)).Show();
             DetailSheet.Destructive(dialog.FindViewById<Button>(global::Android.Resource.Id.Button1));
-        }, token));
+        });
     }
     private static string TitleCase(string words) => string.Join(' ',words.Split(' ').Select(word=>string.Join('-',word.Split('-').Select(part=>part.Length==0?part:char.ToUpperInvariant(part[0])+part[1..]))));
     internal static Task<ApiResult> Connect(ScreenActivity ui)

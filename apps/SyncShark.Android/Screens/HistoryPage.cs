@@ -24,14 +24,15 @@ internal sealed class HistoryPage
     internal void Target(string pair,string path,bool folder)
     {
         Stop();
-        memory.Reading = memory.ParentReading = default;
+        memory.Reset();
+        memory.ParentReading=default;
         Run=null; LastDay=null; Show=ActivityFilter.DefaultShow; Period=ActivityFilter.Retention; PairId=pair;
         scope=string.IsNullOrEmpty(path)?null:new HistoryPath(path,folder); Search=folder?string.Empty:path ?? string.Empty;
         Operations.Clear(); Types.Clear();
     }
     internal HashSet<string> Operations = []; internal HashSet<FileGroup> Types = [];
     // Snapshot.Items supplies a real list, including for a known empty selection.
-    internal IReadOnlyList<PairInfo> Pairs = Array.Empty<PairInfo>();
+    internal IReadOnlyList<PairInfo> Pairs => memory.Pairs;
     internal readonly HistoryMemory memory;
     internal DateTime? LastDay;
     internal Bundle Run { get; private set; }
@@ -64,7 +65,42 @@ internal sealed class HistoryPage
         screen?.Saved();
         visible?.Cancel(); visible?.Dispose(); visible = null; screen = null;
     }
-    internal void HostChanged(long value) => screen?.HostChanged(value);
+    internal void HostChanged() {
+        if(ui.Snapshot.Items is not {} pairs) {
+            bool attached=screen!=null;
+            Stop();
+            memory.Reset();
+            memory.ParentReading=default;
+            memory.Pairs=[];
+            if(attached) Open();
+            return;
+        }
+        var selected=Run?.GetString(nameof(RunLines.Pair))??PairId;
+        var (since,until)=ActivityFilter.Bounds(LastDay??DateTime.Today,Days);
+        var run=Run==null?null:System.Text.Json.JsonSerializer.Deserialize<RunHistory>(Run.GetString(nameof(RunHistory)));
+        long? end=Run?.ContainsKey(nameof(RunLines.End))==true?Run.GetLong(nameof(RunLines.End)):null;
+        var request=new ActivityRequest(ActivityRead.Open,new(since,until,Show,Search,[..Operations],[..Types],Scope,Span:run,SpanEnd:end),Pair:selected,DetailLog:Run?.GetString(nameof(RunLines.Log)));
+        bool Changed(string id,bool logs) {
+            IEnumerable<(string,string,string)> Members(IEnumerable<PairInfo> rows)=>rows.Where(p=>id==null || p.Definition.Id==id)
+                .Select(p=>(p.Definition.Id,p.Definition.ConnectionId,logs?p.CurrentLog:null));
+            return memory.Instance!=ui.Snapshot.Instance || !Members(Pairs).ToHashSet().SetEquals(Members(pairs));
+        }
+        if(HasDetail && Changed(PairId,screen==null)) memory.ParentReading=default;
+        bool same=ActivityReader.SameSelection(memory.Selection??memory.Reading.Page?.Next,request) && !Changed(selected,false);
+        bool open=!same || screen==null && Changed(selected,true);
+        memory.Pairs=pairs;
+        memory.Instance=ui.Snapshot.Instance;
+        if(open) {
+            bool replace=screen!=null && (memory.Selection!=null || memory.Reading.Page!=null);
+            if(replace) Stop();
+            memory.Open(request,same);
+            if(replace) {
+                Open();
+                return;
+            }
+        }
+        screen?.HostChanged(ui.Snapshot.Generation.Value);
+    }
     internal void Preview() => new ActivityScreen(ui,this,CancellationToken.None).BuildView();
     internal void Resume() { if (visible == null) Open(); }
     internal void Open()
@@ -72,11 +108,15 @@ internal sealed class HistoryPage
         Stop(); visible = CancellationTokenSource.CreateLinkedTokenSource(ui.Token);
         var token = visible.Token;
         screen = new ActivityScreen(ui,this,token);
-        screen.Open();
+        screen.BuildView();
+        if(ui.Snapshot.Items!=null && ui.Snapshot.Generation!=null) HostChanged();
     }
     internal void DrillDown(RunLine line, RunHistory run)
     {
-        Stop(); memory.ParentReading = memory.Reading; memory.Reading = default;
+        Stop();
+        memory.ParentReading = memory.Reading;
+        memory.ParentReading.Before=null;
+        memory.Reset();
         Run = new Bundle(); Run.PutString(nameof(RunLines.Pair),line.Pair); Run.PutString(nameof(RunLines.Log),line.Log);
         Run.PutString(nameof(RunHistory),System.Text.Json.JsonSerializer.Serialize(run));
         if (run.Outcome is not (RunHistory.Running or RunHistory.Unexpected) && line.RecordEnd is {} end) Run.PutLong(nameof(RunLines.End),end);
@@ -87,12 +127,18 @@ internal sealed class HistoryPage
     {
         Stop();
         Run = null;
+        memory.Reset();
         memory.Reading = memory.ParentReading;
         memory.ParentReading = default;
         Open();
         ui.UpdateNavigation();
     }
-    internal void Changed() { Stop(); memory.Reading = default; Open(); ui.UpdateNavigation(); }
+    internal void Changed() {
+        Stop();
+        memory.Reset();
+        Open();
+        ui.UpdateNavigation();
+    }
     internal void Clear()
     {
         LastDay=null; Show = ActivityFilter.DefaultShow; Period = ActivityFilter.DefaultPeriod; PairId = null; scope=null; Search = string.Empty;

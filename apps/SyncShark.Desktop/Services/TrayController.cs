@@ -193,8 +193,9 @@ public sealed class TrayController : IDisposable
             root.Items.Add(Info(pair.LastRepairLine, "history"));
             root.Items.Add(Info(pair.WaitingText, "history"));
             root.Items.Add(Info(pair.NoticeText, "attention"));
-            var repair = WorkspaceMenuItem.Entry(DesktopText.Get("RunKindRepair"), "sync", model.SyncNowPair, pair);
-            repair.IsEnabled = model.CanAct; repair.ToolTip = model.DisabledReason;
+            var cancel = pair.Status.CanCancelRepair;
+            var repair = WorkspaceMenuItem.Entry(DesktopText.Get(cancel ? "Cancel" : "RunKindRepair"), cancel ? "close" : "sync", model.SyncNowPair, pair);
+            if (!cancel) repair.ToolTip = model.DisabledReason;
             root.Items.Add(repair);
             menu.Items.Add(root);
         }

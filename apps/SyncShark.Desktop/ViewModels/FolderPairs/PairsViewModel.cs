@@ -50,7 +50,7 @@ public sealed partial class PairsViewModel : ViewModelBase
         AddRule = Command(()=>{ Draft=PairDraft.IgnoreText(PairDraft.Ignores(Draft,RuleInput)); RuleInput=""; ClearError(); });
         Save=Command(()=>SaveOnce()); Discard=Command(()=>{ if(saving!=null) return; if(Selected is {} p && PairDraft.IsUnsaved(p.Definition)) { Open(null); return; } ClearFolderDraft(); Draft=baseline; RuleInput=""; if(SelectedRow is {} row) row.PendingName=null; RenameRow(null); if(moving!=null || projectUnchanged || selectionError) { moving=null; LoadTrees(selected); OnPropertyChanged(nameof(Account)); OnPropertyChanged(nameof(EditsAllowed)); } });
         TogglePause=Bind(target=>(target as PairInfo??Selected) is {} p ? PausePair(p,!p.Definition.Rules.Paused) : Task.CompletedTask,_=>true);
-        Sync=Bind(async target=>{ if((target as PairInfo??Selected) is {} p && await ResolveDraft()) ErrorMessage=await SyncAllCoordinator.Repair(host,p.Definition.Id,p.Definition.Name,failuresOnly:true); },_=>true);
+        Sync=SyncAllCoordinator.PairAction(host,target=>target as PairInfo ?? SelectedRow?.Facts,text=>ErrorMessage=text,()=>ResolveDraft(),canStart:()=>!Sync!.IsExecuting,failuresOnly:true);
         Pause=Bind(value=>value is ValueTuple<PairInfo,string?> item ? PausePair(item.Item1,true,item.Item2) : PausePair(Selected,true),_=>true);
         Resume=Bind(value=>PausePair(value as PairInfo??Selected,false),_=>true);
         OpenLocal = Command(value => { if ((value as PairInfo??Selected) is {} p) external.OpenLocalFolder(p.Definition.LocalRoot); });
@@ -75,6 +75,9 @@ public sealed partial class PairsViewModel : ViewModelBase
             var answer=dialogs.Choose(new(DesktopText.Get("Remove"),p.Definition.Name+Environment.NewLine+DesktopText.Get("RemoveCloudCopies"),DesktopText.Get("RemoveDownload"),DesktopText.Get("Cancel"),false,DesktopText.Get("RemoveNow"), IsAlternateDestructive: true));
             if(answer==null) return;
             result=await host.Call(HostMethods.PairRemove,new RemovePair(p.Definition.Id,answer.Value?"download":"now"));
+        }
+        if (HostOutcomeText.TryAgain(result,dialogs) && host.Pairs.FirstOrDefault(row => row.Definition.Id == p.Definition.Id) is {} current) {
+            await RemovePairAsync(current); return;
         }
         if(result.IsOk() && Selected?.Definition.Id==p.Definition.Id) await SelectAsync(null);
         if(result.IsOk()) Refresh(false); ErrorMessage=HostOutcomeText.Failure(p.Definition.Name,result); } }
@@ -156,7 +159,11 @@ public sealed partial class PairsViewModel : ViewModelBase
         if (PairDraft.IsUnsaved(p.Definition) || string.IsNullOrWhiteSpace(name) || name == p.Definition.Name) { DropTypedName(row); return true; }
         var result = await host.Call(HostMethods.For<PairUpdate>(),new PairUpdate(p.Definition.Id,Name:name));
         ErrorMessage = HostOutcomeText.Failure(p.Definition.Name,result);
-        if (!result.IsOk() || HostOutcomeText.Data<PairDef>(result) is not {} saved) return false;
+        if (!result.IsOk() || HostOutcomeText.Data<PairDef>(result) is not {} saved) {
+            if (renaming == row) RenameRow(null);
+            if (row.PendingName == name && Pairs.Contains(row) && HostOutcomeText.TryAgain(result,dialogs)) return await SendName(row);
+            return false;
+        }
         row.Facts = row.Facts with { Definition = saved };
         if (Selected is {} current && current.Definition.Id == saved.Id) { selected = current with { Definition = saved }; OnPropertyChanged(nameof(Selected)); }
         if (row.PendingName == name) DropTypedName(row); else OnPropertyChanged(nameof(NameDraft));

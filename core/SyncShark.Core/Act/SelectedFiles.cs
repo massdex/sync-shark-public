@@ -48,8 +48,7 @@ public static partial class SelectedFiles
 
     internal static LocalReadStream Source(string path, out long size)
     {
-        using var held = LocalNative.Open(path,LocalNative.ReadAttributes,FileShare.ReadWrite);
-        if (LocalStat.Read(path) is not { IsFolder:false, Size:>=0 } facts || LocalNative.Info(held).Links != 1)
+        if (LocalStat.Read(path) is not { IsFolder:false, Size:>=0 } facts)
             throw new InvalidDataException();
         size = facts.Size;
         return LocalWrites.SourceFile(path,facts);

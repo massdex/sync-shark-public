@@ -12,8 +12,8 @@ using Massdex.SyncShark.Desktop.ViewModels.SyncAll;
 namespace Massdex.SyncShark.Desktop.ViewModels.Tray;
 
 /// <summary>
-/// The tray's one state derivation, its pair rows and its actions. It reads the same host status and run
-/// values the window uses, and never watches a timer: the host signal drives every re-read (design 2.2 R1-R5).
+/// Host signals drive tray status and pair updates. While the flyout is open, its Activity
+/// list also follows working files on the shared Activity progress interval.
 /// </summary>
 public sealed partial class TrayViewModel : ViewModelBase, IDisposable
 {
@@ -33,7 +33,7 @@ public sealed partial class TrayViewModel : ViewModelBase, IDisposable
     {
         HasFixtureData=fixture;
         openPairById = openPair;
-        feed = new(this, host, dispatcher);
+        feed = new(this, host, dispatcher, released);
         ToggleNotices = Command(() => { ShowingNotices = !ShowingNotices; feed.RefreshFeed(); });
         Choices = new(() => { OnPropertyChanged(nameof(FilterActive)); ApplyFilter(); });
         // Notices offer only the search and the pair, so clearing them leaves the hidden Activity choices as they were.
@@ -49,7 +49,8 @@ public sealed partial class TrayViewModel : ViewModelBase, IDisposable
         OpenSyncSharkCommand = Command(openMain);
         OpenRunsCommand = Command(openRuns);
         QuitCommand = Command(async () => { if(resolveDraft==null || await resolveDraft()) quit(); });
-        SyncNowPair = Bind(async value => { if (value is TrayPairItem pair && (resolveDraft==null || await resolveDraft())) RecordOutcome(await SyncAllCoordinator.Repair(_released!,pair.PairId,pair.Name)); }, value => value is TrayPairItem && CanAct);
+        SyncNowPair = released == null ? Bind(_=>Task.CompletedTask,_=>false) :
+            SyncAllCoordinator.PairAction(released,value=>(value as TrayPairItem)?.Status,RecordOutcome,resolveDraft,()=>HostUsable && !IsStarting,()=>CanAct);
         foreach (var changing in new[] { SyncNowPair, PauseResumeCommand, SyncAllCommand })
             changing.CanExecuteChanged += (_, _) => UpdateCanAct();
         if (host != null) host.LiveLinesReceived += feed.OnLiveLinesReceived;
@@ -224,6 +225,7 @@ public sealed partial class TrayViewModel : ViewModelBase, IDisposable
     {
         IsStarting = true;
         ApplyState(TrayState.Starting);
+        feed.FollowFiles();
     }
 
     /// <summary>Applies one status read and the pairs the shell's account scope shows (all pairs by default); the effective host usability gates every mutation.</summary>
@@ -244,6 +246,7 @@ public sealed partial class TrayViewModel : ViewModelBase, IDisposable
         refresh |= (state == TrayState.Updating) != (State == TrayState.Updating);
         ApplyState(!hostUsable && state == TrayState.Watching ? TrayState.Unreachable : state, status.Pairs);
         if (feed.Open && (refresh || oldCount != NoticeCount && (ShowingNotices || !BellVisible))) feed.RefreshFeed();
+        else feed.FollowFiles();
         OnPropertyChanged(nameof(GlobalPaused));
         OnPropertyChanged(nameof(PauseResumeText));
         OnPropertyChanged(nameof(PauseResumeGlyph));
@@ -289,6 +292,7 @@ public sealed partial class TrayViewModel : ViewModelBase, IDisposable
 
     private void RaiseCommandStates()
     {
+        SyncNowPair.RaiseCanExecuteChanged();
         PauseResumeCommand.RaiseCanExecuteChanged();
         SyncAllCommand.RaiseCanExecuteChanged();
     }

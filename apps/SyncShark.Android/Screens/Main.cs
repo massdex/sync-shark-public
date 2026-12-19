@@ -134,7 +134,7 @@ public sealed class Main : ScreenActivity
     {
         base.PairsChanged(); PaintLogo(); pairsPage?.Update();
         if (started && peer==Resource.Id.tab_home) home.Update();
-        if (peer == Resource.Id.tab_activity && Snapshot.Generation is {} generation) history.HostChanged(generation);
+        history.HostChanged();
     }
     protected override void OnStop()
     {
@@ -201,7 +201,7 @@ public sealed class Main : ScreenActivity
     internal void Command(PairInfo pair, bool sync, bool chooseDuration = true)
     {
         var pause = !pair.Definition.Rules.Paused;
-        var action = GetString(sync ? Resource.String.sync_now : pause ? Resource.String.pause : Resource.String.resume);
+        var action = GetString(sync ? pair.CanCancelRepair ? Resource.String.cancel : Resource.String.sync_now : pause ? Resource.String.pause : Resource.String.resume);
         if (!sync && pause && chooseDuration) {
             var choices = PauseChoice.All;
             DetailSheet.Confirmation(this).SetTitle(string.Format(GetString(Resource.String.pair_action), pair.Definition.Name, action))
@@ -212,13 +212,20 @@ public sealed class Main : ScreenActivity
         void Submit(DateTimeOffset? resumeAt) => Run(async () => {
             ApiResult result = null;
             try {
-                result = sync ? await Host.Request(ScreenHost.Method(CommandKeys.Repair), new RepairPair(pair.Definition.Id))
+                result = sync ? await Host.Repair(pair.Definition.Id,pair.CanCancelRepair)
                     : await Host.Request(ScreenHost.Method(CommandKeys.Pause), new SetPaused(pause, pair.Definition.Id, resumeAt));
             } finally {
                 if (!chooseDuration && result?.IsOk() != true && started && !IsFinishing && !IsDestroyed) Snapshot.Refresh();
             }
             if (IsFinishing || IsDestroyed) return;
-            Message(ScreenHost.DisplayRefusal(result) ?? string.Format(GetString(result.IsOk() ? Resource.String.pair_command_done : Resource.String.pair_command_unknown), pair.Definition.Name, action));
+            if (!sync && result is { Status: ApiResult.Failed, Refusal: global::SyncShark.Core.Contracts.TextKey.SettingsSaveFailed }) {
+                TryAgain(() => {
+                    if (Pairs.FirstOrDefault(p => p.Definition.Id == pair.Definition.Id) is {} current && current.Definition.Rules.Paused != pause)
+                        Command(current, false, chooseDuration);
+                });
+                return;
+            }
+            Message(result.Status == ApiResult.Cancelled ? ClientText.Get(ClientKey.RunOutcomeStopped) : ScreenHost.DisplayRefusal(result) ?? string.Format(GetString(result.IsOk() ? Resource.String.pair_command_done : Resource.String.pair_command_unknown), pair.Definition.Name, action));
         });
     }
 }

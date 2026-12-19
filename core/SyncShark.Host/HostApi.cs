@@ -48,6 +48,7 @@ public sealed partial class HostApi
         dispatch.Bind<RemovePair>("PairRemove", Remove);
         dispatch.Bind<AddPair>("PairAdd",async (p,ct) => string.IsNullOrWhiteSpace(p.Name) ? new(ApiResult.Invalid,Refusal:TextKey.PairNameRequired) : await commands.Add(host,p,ct));
         dispatch.BindProgress<RepairPair>("PairRepair",Repair);
+        dispatch.Bind<PairId>("PairCancelRepair",CancelRepair);
         dispatch.CheckCatalog();
     }
     // A notice action names its row by the stored inventory path, which a command path may refuse (a top-level drive-like name).
@@ -76,7 +77,7 @@ public sealed partial class HostApi
                 return after = r with { FixWindowsNames = choice };
             },ct);
             var app = host.FixWindowsNames;
-            if (before?.FixesNames(app) == false && after!.FixesNames(app)) await host.Names.NameNoticesDue(pair,ct);
+            if (before?.FixesNames(app) == false && after!.FixesNames(app)) host.Loop(pair.Id)?.Wake();
         }
         else if (p.Name != null || p.DropboxIcon.HasValue) {
             if (p.Name is {} name) {
@@ -132,6 +133,16 @@ public sealed partial class HostApi
         if (host.Store!.Pairs.VisibleNotice(p.Pair,path) is not {} row) return new(ApiResult.Stale);
         try { await Commands.DeleteNotice(host,pair,row,p.Version,ct); return new(ApiResult.Ok); } catch (InvalidDataException e) { return new(ApiResult.Stale,Reason:e.Message); }
     }
+    private async Task<ApiResult> CancelRepair(PairId p,CancellationToken ct) {
+        Task<bool>? settlement;
+        await host.Gate.WaitAsync(ct);
+        try {
+            if (host.StartupState != HostInfo.Ready) return new(ApiResult.NotReady,Reason:host.Refusal);
+            await Pair(p.Id,ct);
+            settlement = host.Loop(p.Id)?.CancelRepair();
+        } finally { host.Gate.Release(); }
+        return new(settlement == null ? ApiResult.Stale : await settlement ? ApiResult.Ok : ApiResult.Failed);
+    }
     private async Task<ApiResult> Repair(RepairPair p,Func<object?,Task> progress,CancellationToken ct) {
         Task<RunEvent?>? waiting = null;
         var acceptance = Task.CompletedTask;
@@ -141,12 +152,13 @@ public sealed partial class HostApi
             var pair = await Pair(p.Id,ct);
             if (pair.LastError == nameof(TextKey.FailDriveRestored)) return new(ApiResult.Refused,Reason:Text.Get(TextKey.FailDriveRestored));
             if (!pair.Rules.Paused) await host.Launch(pair,ct,requested:true,onRunner:(log,loop) =>
-                waiting = new LiveOutput().FollowAsync(log,() => { loop.RequestRepair(); return acceptance = loop.SaveRepairAsync(ct); },p.ShowFiles,e=>progress(e),host.Settings,log.Ended,ct));
+                waiting = new LiveOutput().FollowAsync(log,() => { loop.RequestRepair(userOnly:true); return acceptance = loop.SaveRepairAsync(ct); },p.ShowFiles,e=>progress(e),host.Settings,log.Ended,ct));
             if (waiting == null) return new(ApiResult.Refused,Reason:(pair.Rules.Paused ? null : host.HoldReason) ?? Render.Reason(pair));
             try { await acceptance; }
             catch { await waiting; throw; }
         } finally { host.Gate.Release(); }
         var end = await waiting;
+        if (end is { FullRepair: true, Detail: LogLine.Stopped }) return new(ApiResult.Cancelled,end);
         if (end is {} terminal) return new(terminal.SuccessfulRepairEnd ? ApiResult.Ok : ApiResult.Failed,terminal);
         await host.Gate.WaitAsync(ct);
         try {
@@ -154,14 +166,20 @@ public sealed partial class HostApi
                 ? new(ApiResult.Refused,Reason:Render.Reason(pair,error)) : new(ApiResult.Failed,Reason:RepairPair.MemberEnded);
         } finally { host.Gate.Release(); }
     }
-    private Task<ApiResult> EmptyPrivateBin(EmptyBin request,CancellationToken ct) => Mutate(async () => {
+    private async Task<ApiResult> EmptyPrivateBin(EmptyBin request,CancellationToken ct)
+    {
         if (host.LocalFiles.EmptyBin is not {} empty) return new(ApiResult.Unsupported);
-        if (request.Preview) return new(ApiResult.Ok);
-        try { await empty(ct); }
-        // The port may have removed entries before it observed cancellation or a file error.
-        catch (Exception e) when (e is OperationCanceledException || LocalErrors.IsFileFailure(e)) { return new(ApiResult.Unknown); }
-        return new(ApiResult.Ok);
-    },ct);
+        if (request.Preview) return new(ApiResult.Ok, await host.LocalFiles.BinSizeAsync(host.BinRoots, ct));
+        return await Mutate(async () => {
+            try {
+                var entries = await empty(host.BinRoots, ct);
+                if (host.Store is {} db) await db.PruneRecoveryAsync(entries, ct);
+                return new(ApiResult.Ok);
+            }
+            // Some entries may already be gone. Never repeat the operation automatically.
+            catch (Exception e) when (e is OperationCanceledException or ItemFailedException or InsufficientSpaceException || LocalErrors.IsFileFailure(e)) { return new(ApiResult.Unknown); }
+        },ct);
+    }
     private Task<PairDef> Pair(string id,CancellationToken ct) { ct.ThrowIfCancellationRequested(); return Task.FromResult(host.Store?.Pairs.Find(id) ?? throw new KeyNotFoundException(Text.Get(TextKey.PairUnknown,(TextArg.Pair,id)))); }
     private async Task<ApiResult> Mutate(Func<Task<ApiResult>> apply,CancellationToken ct) {
         await host.Gate.WaitAsync(ct);

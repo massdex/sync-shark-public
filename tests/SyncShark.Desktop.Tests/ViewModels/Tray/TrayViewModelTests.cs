@@ -21,7 +21,7 @@ public sealed class TrayViewModelTests(WpfTestApp wpf)
         var (host, tray) = await CreateAsync();
         var status = await TestHost.ReadStatusAsync(host);
         var pair = TestHost.Pair("id", "Pair A", @"C:\Pair", "/Pair", "account") with {
-            Activity = new(global::SyncShark.Core.Contracts.PairActivityKind.Upload, ReadPath: "Reports/Example.txt") };
+            Activity = new(global::SyncShark.Core.Contracts.PairActivityKind.Upload, ReadPath: "Reports/Example.txt", PlannedChanges: 12, ProcessedChanges: 2) };
         tray.ApplyStatus(status with {Pairs = [pair]}, false, true, []);
         Assert.Equal("Sync Shark - Uploading Example.txt", tray.Tooltip);
         tray.ApplyStatus(status with {Pairs = [pair with {Activity=null, Phase="Acting"}]}, false, true);

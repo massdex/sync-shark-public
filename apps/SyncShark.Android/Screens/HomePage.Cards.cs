@@ -48,7 +48,7 @@ internal sealed partial class HomePage
         detail.SetPadding(0,Px(Resource.Dimension.home_detail_gap),0,0);return row;
     }
     // Reserve one third of the available window height for the history preview, with at least one row.
-    private int PreviewCapacity {
+    internal int PreviewCapacity {
         get {
             int height=ui.Page.RootView.Height;
             if(height==0)height=ui.Resources.DisplayMetrics.HeightPixels;
@@ -57,16 +57,28 @@ internal sealed partial class HomePage
     }
     private void BuildRecent()
     {
-        var body=Card(T(ClientKey.RecentActivityHeading),Resource.Id.home_open_recent,Resource.Drawable.ic_chevron,out var open);
+        var body=Card(T(ClientKey.ActivityTab),Resource.Id.home_open_recent,Resource.Drawable.ic_chevron,out var open);
         Name(open,T(ClientKey.ViewAllActivity));open.Click+=(_,_)=>ui.PairHistory(selected);
         recentState=ui.Label(string.Empty,body);var column=Column(body);
-        recent=new(column,e=>(e.Line.Pair,e.Line.Log,e.Line.Sequence),_=>{var row=HomeRow(column);var info=(ViewGroup)row.FindViewById(Resource.Id.row_title).Parent;
-            ui.LayoutInflater.Inflate(Resource.Layout.activity_pair,info,true);TrailingText(row);return row;},(row,e)=>{
+        recent=new(column,e=>e.Line.DisplayKey,e=>{
+            var row=HomeRow(column);
+            var info=(ViewGroup)row.FindViewById(Resource.Id.row_title).Parent;
+            ui.LayoutInflater.Inflate(Resource.Layout.activity_pair,info,true);
+            if(e.Line.IsWorking) ui.LayoutInflater.Inflate(Resource.Layout.activity_row,ListRow.Trailing(row),true);
+            else TrailingText(row);
+            return row;
+        },(row,e)=>{
+            if(e.Line.IsWorking && row.FindViewById<TextView>(Resource.Id.activity_pair).Text==e.PairName) {
+                ActivityRows.Metadata(row,e);
+                return;
+            }
             var title=RunLineText.Title(e.Line,e.Run);
             var detail=RunLineText.Subtitle(e.Line,e.Run,DeviceWords.Device,DeviceWords.Bin);
             var icon=ActivityIcon.Draw(ui,null,ui.Appearance.Badges,ActivityIcon.ItemPath(e.Line));
             ListRow.Bind(row,icon,title,detail);row.FindViewById<TextView>(Resource.Id.row_detail).SetSingleLine(false);
-            row.FindViewById<TextView>(Resource.Id.activity_pair).Text=e.PairName;((TextView)ListRow.Trailing(row).GetChildAt(0)).Text=e.Line.At?.LocalDateTime.ToShortTimeString();
+            row.FindViewById<TextView>(Resource.Id.activity_pair).Text=e.PairName;
+            if(e.Line.IsWorking) ActivityRows.Metadata(row,e);
+            else ((TextView)ListRow.Trailing(row).GetChildAt(0)).Text=e.Line.At?.LocalDateTime.ToShortTimeString();
         });
     }
 }

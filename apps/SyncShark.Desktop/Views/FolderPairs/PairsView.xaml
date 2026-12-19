@@ -24,7 +24,7 @@
                     <g:WorkspaceMenuItem Header="{text:Text Key=ThisPc}"><MenuItem.Icon><g:CommandGlyph IconName="computer"/></MenuItem.Icon><g:WorkspaceMenuItem Header="{text:Text Key=OpenLocalFolder}" Command="{Binding OpenLocal}"><MenuItem.Icon><g:CommandGlyph IconName="external"/></MenuItem.Icon></g:WorkspaceMenuItem><g:WorkspaceMenuItem Header="{text:Text Key=CopyLocalPath}" Command="{Binding CopyLocal}"><MenuItem.Icon><g:CommandGlyph IconName="copy"/></MenuItem.Icon></g:WorkspaceMenuItem></g:WorkspaceMenuItem>
                     <g:WorkspaceMenuItem Header="{text:Text Key=Dropbox}"><MenuItem.Icon><g:CommandGlyph IconName="dropbox"/></MenuItem.Icon><g:WorkspaceMenuItem Header="{text:Text Key=OpenRemoteFolder}" Command="{Binding OpenRemote}"><MenuItem.Icon><g:CommandGlyph IconName="external"/></MenuItem.Icon></g:WorkspaceMenuItem><g:WorkspaceMenuItem Header="{text:Text Key=CopyRemoteLink}" Command="{Binding CopyRemote}"><MenuItem.Icon><g:CommandGlyph IconName="copy"/></MenuItem.Icon></g:WorkspaceMenuItem></g:WorkspaceMenuItem>
                     <Separator/>
-                    <g:WorkspaceMenuItem Header="{text:Text Key=RepairNow}" Command="{Binding Sync}"><MenuItem.Icon><g:CommandGlyph IconName="sync"/></MenuItem.Icon></g:WorkspaceMenuItem>
+                    <g:WorkspaceMenuItem x:Name="Sync" Header="{text:Text Key=RepairNow}" Command="{Binding Sync}"><MenuItem.Icon><g:CommandGlyph x:Name="RepairGlyph" IconName="sync"/></MenuItem.Icon></g:WorkspaceMenuItem>
                     <g:WorkspaceMenuItem Header="{text:Text Key=PauseSync}" Visibility="{Binding CanPause,Converter={StaticResource BooleanToVisibilityConverter}}" Tag="{Binding Pause}" ItemsSource="{x:Static g:WorkspaceMenuItem.PauseChoices}"><MenuItem.Icon><g:CommandGlyph IconName="pause"/></MenuItem.Icon></g:WorkspaceMenuItem>
                     <g:WorkspaceMenuItem Header="{text:Text Key=ResumeSync}" Command="{Binding Resume}" Visibility="{Binding Selected.Definition.Rules.Paused,Converter={StaticResource BooleanToVisibilityConverter}}"><MenuItem.Icon><g:CommandGlyph IconName="play"/></MenuItem.Icon></g:WorkspaceMenuItem>
                     <Separator/>
@@ -46,6 +46,7 @@
             </StackPanel>
           </Border>
           <DataTemplate.Triggers><DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="PairChevron" Property="IconName" Value="down"/></DataTrigger>
+            <DataTrigger Binding="{Binding Facts.CanCancelRepair}" Value="True"><Setter TargetName="RepairGlyph" Property="IconName" Value="close"/></DataTrigger>
             <Trigger SourceName="HeaderRow" Property="IsMouseOver" Value="True"><Setter TargetName="Pencil" Property="Visibility" Value="Visible"/></Trigger>
             <DataTrigger Binding="{Binding DataContext.IsRenaming,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="Header" Property="Visibility" Value="Collapsed"/><Setter TargetName="NameBox" Property="Visibility" Value="Visible"/></DataTrigger></DataTemplate.Triggers>
         </DataTemplate>

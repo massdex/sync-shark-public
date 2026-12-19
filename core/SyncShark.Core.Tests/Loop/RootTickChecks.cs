@@ -41,7 +41,7 @@ internal static class RootTickChecks
                 using var stop = new CancellationTokenSource();
                 await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log);
                 PairLoop? loop = null;
-                loop = new(pair, db, volume, new LocalWrites(), _ => (account, account), SettingsParser.Load(), log, TimeProvider.System,
+                loop = new(pair, db, volume, Convergence.PcUser.Device(), _ => (account, account), SettingsParser.Load(), log, TimeProvider.System,
                     () => (true, CloudFiles.Binding(root, pair.Id)), (_, _) => Task.CompletedTask, () => {
                         if (loop!.Status.Phase == PairPhase.Repairing) repairing = true;
                         else if (repairing && loop!.Status.Phase == PairPhase.Observing) { finished = true; stop.Cancel(); }

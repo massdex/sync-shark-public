@@ -23,7 +23,6 @@ internal static class HostContractChecks
         public Commands Commands { get; set; } = new();
         public bool Stopping { get; private set; }
         public int Providers { get; private set; }
-        public string? DesktopFixNames { get; set; }
         private readonly string databaseName;
         public string PathToStore => Path.Combine(Folder.FullName, databaseName);
         public readonly string DriveImageRoot;
@@ -33,7 +32,7 @@ internal static class HostContractChecks
             Cloud = cloud ?? new(TimeProvider.System);
             (IRemoteReader, IRemoteWriter, IAccountFiles?) Provider(string _) { Providers++; return (reader?.Invoke(Cloud) ?? Cloud, Cloud, accountFiles); }
             DriveImageRoot = Folder.CreateSubdirectory("Drive images").FullName;
-            var windows = new SyncShark.Core.Act.LocalWrites { DriveImageRoot = DriveImageRoot };
+            var windows = new SyncShark.Core.Act.LocalWrites { DriveImageRoot = DriveImageRoot, RecoveryRoot = Convergence.PcUser.Bin };
             var files = wrapLocal?.Invoke(windows) ?? windows;
             createHost = () => new Server(Provider, files, observe ?? ((root, store) => new VolumeFeed(root, store, new Server.DiagnosticLog()))) {
                 PublishTopology = _ => { }, EligibleRoot = registerShellRoots ? SyncRoot.Eligible : (_,_) => false
@@ -48,7 +47,7 @@ internal static class HostContractChecks
             string? refusal = null;
             try { if (File.Exists(PathToStore)) db = await Db.OpenAsync(PathToStore, Host.LocalFiles, default); }
             catch (InvalidDataException e) { refusal = e.Message; }
-            Host.Attach(db, refusal, PathToStore, LogFolder, () => Stopping = true, DesktopFixNames);
+            Host.Attach(db, refusal, PathToStore, LogFolder, () => Stopping = true);
             if (refusal == null) await Host.StartAsync(default);
         }
         public async Task<string> Call(int expected, params string[] args)
@@ -127,7 +126,11 @@ internal static class HostContractChecks
             "A chosen PC folder was not listed without a pair");
         Check.Require((await List("Chosen")).Status == ApiResult.Invalid, "A relative PC folder was listed without a pair");
         await api.Call("item.rename",new ItemRename("missing",[],Preview:true));
-        await api.Call("bin.empty",new EmptyBin(true));
+        await f.Host.Gate.WaitAsync();
+        try {
+            var preview = await api.Call("bin.empty",new EmptyBin(true));
+            Check.Require(preview.IsOk() && ApiExchange.Optional<long?>(preview) >= 0, "No private size without pairs");
+        } finally { f.Host.Gate.Release(); }
         var folder = ResourceNames.LogDirectory(f.Folder.FullName);
         Check.Require(!Directory.Exists(folder),"Reads or previews created process history");
         var generation=f.Host.Generation;
@@ -208,6 +211,27 @@ internal static class HostContractChecks
         } finally { await host.StopAsync(default); }
     }
 
+    private static async Task CancelRepair()
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds)); var ct = stop.Token;
+        var clock = new FakeTimeProvider(); var cloud = new FakeDropbox(clock);
+        await using var f = new Fixture(cloud:cloud,databaseName:"fixture.db");
+        await f.Start(); var pair = await f.Add("Cancel"); var id = pair.Id;
+        var api = new HostApi(f.Host,f.Commands);
+        while (f.Host.Progress(id)?.Phase != PairPhase.Idle) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
+        cloud.Faults.Add(new(nameof(cloud.ListAsync),0,1,FaultKind.RateLimited));
+        var started = api.Call("pair.repair",new RepairPair(id),ct);
+        while (cloud.Faults.PendingCount != 0 && !started.IsCompleted) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
+        foreach (var light in new[]{true,false}) {
+            var row = ApiExchange.Required<PairInfo>(await api.Call("pair.get",new PairId(id,light),ct));
+            Check.Require(row.CanCancelRepair && row.Phase == nameof(PairPhase.Repairing), "A client missed the running user scan");
+        }
+        Check.Require(await FixtureCommand.Run(["cancel-repair","--pair",id],api,TextWriter.Null,TextWriter.Null,ct)==0 &&
+            (await started).Status == ApiResult.Cancelled && f.Host.Store!.Pairs.RepairOwed(id)==null &&
+            (await api.Call("pair.cancelRepair",new PairId(id),ct)).Status == ApiResult.Stale,
+            "Cancel did not settle exactly one request and release its waiter");
+    }
+
     private static async Task RepairAcceptance()
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var ct = stop.Token;
@@ -237,10 +261,12 @@ internal static class HostContractChecks
             await host.Rules(stopping, r => r with { NewFilesOnlineOnly = true }, ct);
         } finally { release.TrySetResult(); detach.TrySetResult(); await writer; }
         await hold; await press;
-        Check.Require(db.Pairs.RepairOwed(id) is { Requested: true }, "Replacement could miss the accepted request");
+        Check.Require(db.Pairs.RepairOwed(id) is { Requested: true, UserOnly: true }, "Replacement could miss the accepted request");
         await host.SetRunnersHeldAsync(false, ct);
         while (host.Progress(id)?.Phase != PairPhase.Idle) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
         Check.Require(host.Progress(id)?.LastRepairEnd != null && db.Pairs.RepairOwed(id) == null, "Replacement did not finish accepted work");
+        Check.Require((await api.Call("pair.cancelRepair",new PairId(id),ct)).Status == ApiResult.Stale,
+            "Cancel after a completed merge must not start or stop a runner");
         await host.SetRunnersHeldAsync(true, ct);
         Check.Require((await api.Call("pair.repair", new RepairPair(id), ct)).Status == ApiResult.Refused && db.Pairs.RepairOwed(id) == null,
             "Policy refusal saved a request");
@@ -281,7 +307,7 @@ internal static class HostContractChecks
         if (networkFirst) await host.SetRunnersHeldAsync(false, ct);
         else if (network && paused) await f.Call(0, "resume", "--pair", id);
         await using (var reopened = await Db.OpenAsync(f.PathToStore, ct))
-            Check.Require(host.Loop(id) == null && !File.Exists(path) && db.Pairs.RepairOwed(id) is { Requested: true } owed &&
+            Check.Require(host.Loop(id) == null && !File.Exists(path) && db.Pairs.RepairOwed(id) is { Requested: true, UserOnly: false } owed &&
                 reopened.Pairs.RepairOwed(id) == owed && db.Pairs.RepairOwed(other.Id) == null, "A hold lost or misdirected the request or let the pair run");
         if (!network) Check.Require((await api.Call("pair.setPaused", new SetPaused(true, id, DateTimeOffset.UtcNow), ct)).IsOk(), "Timed pause failed");
         else if (networkFirst) await f.Call(0, "resume", "--pair", id);
@@ -457,16 +483,22 @@ internal static class HostContractChecks
             (await f.Cloud.ReadOneAsync("/unsent",default)).Facts==null,"A broken send lost settled rows, exposed source, reported success or submitted another group");
     }
 
+    private sealed class FullBin : PortableNames, ILocalFiles
+    {
+        Task<IReadOnlySet<string>> ILocalFiles.TrimBinAsync(IEnumerable<string> roots, TimeProvider clock, CancellationToken ct) =>
+            throw new InsufficientSpaceException(new IOException());
+    }
+
     private static async Task InterruptedBin(bool withStore)
     {
         using var stop = new CancellationTokenSource();
         var retained = new Queue<string>(["first", "second", "third"]);
-        var files = new PortableNames { EmptyBin = ct => {
+        var files = new PortableNames { EmptyBin = (_,ct) => {
             retained.Dequeue();
             if (withStore) throw new IOException();
             stop.Cancel();
             ct.ThrowIfCancellationRequested();
-            return Task.CompletedTask;
+            return Task.FromResult<IReadOnlySet<string>>(new HashSet<string>());
         } };
         await using var f = new Fixture(wrapLocal: _ => files);
         if (withStore) await using (await Db.OpenAsync(f.PathToStore,default)) { }
@@ -524,22 +556,29 @@ internal static class HostContractChecks
         await RefusedCatalog();
         await BrokenUploadDelivery();
         await RepairAcceptance();
+        await CancelRepair();
         await HeldIgnore(network: true, paused: false);
         await HeldIgnore(network: false, paused: true);
         await HeldIgnore(network: true, paused: true);
         await HeldIgnore(network: true, paused: true, networkFirst: true);
         await EndedMemberRules();
         await DriveTypes();
-        await using (var failing = new Fixture(wrapLocal: _ => new PortableNames { EmptyBin = ct => throw new NotSupportedException() })) {
+        await using (var failing = new Fixture(wrapLocal: _ => new PortableNames { EmptyBin = (_,ct) => throw new NotSupportedException() })) {
             await failing.Start();
             var api = new HostApi(failing.Host,failing.Commands);
             Check.Require((await api.Call("bin.empty",new EmptyBin(true))).Status == ApiResult.Ok &&
                 (await api.Call("bin.empty",new EmptyBin(false))).Status == ApiResult.Failed,
                 "A failing supported bin action is not an absent capability");
         }
+        await using (var full = new Fixture(wrapLocal: _ => new FullBin { EmptyBin = (_,_) => throw new InsufficientSpaceException(new IOException()) })) {
+            await full.Start();
+            var api = new HostApi(full.Host,full.Commands);
+            Check.Require((await api.Call("bin.empty",new EmptyBin(false))).Status == ApiResult.Unknown,
+                "A full volume prevented startup or reported a definite Empty result");
+        }
         await InterruptedBin(withStore:false);
         await InterruptedBin(withStore:true);
-        await using (var fresh = new Fixture()) {
+        await using (var fresh = new Fixture(wrapLocal: files => new PortableNames(files))) {
             await fresh.Start();
             var api = new HostApi(fresh.Host,fresh.Commands);
             Task<ApiResult> Call(string method,object input,string? instance = null,Func<object?,Task>? progress = null) => api.Call(ApiWire.Frame(PipeFrame.Call,

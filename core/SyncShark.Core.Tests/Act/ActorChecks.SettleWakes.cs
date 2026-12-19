@@ -23,10 +23,11 @@ internal static partial class ActorChecks
             foreach(var p in paths) File.WriteAllBytes(Path.Combine(pair.LocalRoot,p),bytes);
             await db.Observed.ApplyLocalAsync(pair.Id,paths.Select(p=>new LocalSeen(p,LocalStat.Read(Path.Combine(pair.LocalRoot,p)))).ToArray(),null,default);
             await db.Observed.ApplyRemoteAsync(pair.Id,paths.Select(p=>new RemoteSeen(p,new RemoteFacts(false,p,"rev",digest,bytes.Length,1))).ToArray(),null,default);
-            var actor=new Actor(pair,()=>scope,db.Observed,db.Base,new LocalWrites(),provider,provider,SettingsParser.Load(),new Sink(),TimeProvider.System,()=>{});
+            var actor=new Actor(pair,()=>scope,db.Observed,db.Base,Convergence.PcUser.Device(),provider,provider,SettingsParser.Load(),new Sink(),TimeProvider.System,()=>{});
             int wakes=0; PairActivitySlot.Current.Value=new(()=>Interlocked.Increment(ref wakes)) {Phase=new(PairActivityKind.Apply)};
             var start=Volatile.Read(ref wakes);
             await actor.RunAsync(paths.Select(p=>new Step(Op.Record,db.Pairs.Find(pair.Id,PathNames.Key(p))!)).ToArray(),true,default,ownedRoot:true);
+            Check.Require(PairActivitySlot.Current.Value.Read() is {Kind:PairActivityKind.Apply,Reason:null,ReadPath:null,WritePath:null},"Settling leaked an operation or a reason");
             PairActivitySlot.Current.Value=null;
             woke=Volatile.Read(ref wakes)-start;
         });

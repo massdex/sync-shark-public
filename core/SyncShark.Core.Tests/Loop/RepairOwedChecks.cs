@@ -37,7 +37,7 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
             onLine?.Invoke(fields);
         });
         volume = new(new VolumeFeed(pair.LocalRoot, db.Observed, log), db.Observed, _ => { }, () => onFault?.Invoke()) { Walks = 1, WalksEveryStart = walk };
-        loop = new(pair, db, volume, new LocalWrites(), _ => (reader, cloud), SettingsParser.Load(), log, clock, statusChanged: Completed);
+        loop = new(pair, db, volume, PcUser.Device(), _ => (reader, cloud), SettingsParser.Load(), log, clock, statusChanged: Completed);
     }
     private void Completed()
     {
@@ -49,6 +49,7 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
         var clock = new FakeTimeProvider(); var db = await Db.OpenAsync(pc.At("fixture.db"), default, clock);
         if (seed != null) {
             await db.Pairs.AddAsync(seed with { Rules = seed.Rules with { FirstSynced = true } }, default);
+            clock.AdvanceSave();
             await db.Observed.ApplyLocalAsync(seed.Id, [], new JournalPosition(0, 0), default);
             await db.Observed.ApplyRemoteAsync(seed.Id, [], cloud.Snapshot(seed.RemoteRoot).Cursor, default);
         }
@@ -76,6 +77,12 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
     }
     public static async Task Run()
     {
+        var legacy = System.Text.Json.JsonSerializer.Deserialize<PendingRepair>("""{"requested":true,"cause":"first"}""",System.Text.Json.JsonSerializerOptions.Web)!;
+        var user = PairLoop.Fold(null,true,"first",true);
+        Check.Require(legacy == user with { UserOnly = false } && user.UserOnly && PairLoop.Fold(user,true,null,true) == user &&
+            PairLoop.Fold(user,false,"automatic") == legacy && PairLoop.Fold(legacy,true,"later",true) == legacy &&
+            PairLoop.Fold(user,true,null) == legacy, "Only exclusively user requests may be cancelled");
+        await CancelScan();
         foreach (var point in new[] { "missing", "ordinary", "before", "after", "restart" }) await InterruptedRepair(point);
         foreach (var online in new[] { false, true }) await AfterReplacement(online);
         foreach (var before in new[] { false, true }) {
@@ -83,6 +90,7 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
             await Successor(before);
         }
         await OpeningEdit(); await TakeRace(); await FailedWrites(); await BlockedJournal();
+        await IgnoredRangeStaysPending();
         await FailedRangeRetriesWithSession();
         await FirstSyncWalk();
         await FirstSyncFeedDeletes();
@@ -94,6 +102,23 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
         var cloud = new FakeDropbox(new FakeTimeProvider()) { ServerOffset = TimeSpan.Zero };
         var pair = await RepairChecks.Bound(Directory.CreateDirectory(pc.At("pair")).FullName, cloud);
         return (cloud, pair with { Rules = pair.Rules with { FirstSyncs = [new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes)] } });
+    }
+
+    private static async Task IgnoredRangeStaysPending()
+    {
+        using var pc = new PcUser();
+        var (pair, cloud) = await RepairChecks.Bound(pc);
+        var range = new FirstSyncRange("folder", FirstRunPolicy.LocalWins, OneSidePolicy.MatchExactly);
+        Directory.CreateDirectory(Path.Combine(pair.LocalRoot, range.Path));
+        var rules = pair.Rules with { FirstSyncs = [range], Ignores = [new(IgnoreRule.KindName.FolderName, range.Path)] };
+        await using var f = await Open(pc, cloud, pair with { Rules = rules });
+        await f.Drive(() => f.loop.Status.Phase == PairPhase.Idle || f.loop.Activity?.Kind == PairActivityKind.WaitForRetry);
+        Check.Require(f.loop.Status.Phase == PairPhase.Idle && f.db.Pairs.Find(pair.Id)!.Rules.FirstSyncs.SequenceEqual([range]),
+            "An ignored folder must not block the pair or count as scanned");
+        await f.loop.UpdateRulesAsync(r => r with { Ignores = [] }, default);
+        var saved = f.db.Pairs.Find(pair.Id)!.Rules;
+        Check.Require(saved.Ignores.Count == 0 && saved.FirstSyncs.SequenceEqual([range]),
+            "Removing the ignore must preserve the pending folder and both first-sync choices");
     }
 
     private static async Task FailedRangeRetriesWithSession()
@@ -122,6 +147,29 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
             "One session retry must settle the range without a whole Repair or another deadline");
     }
 
+    private static async Task CancelScan()
+    {
+        using var pc = new PcUser(); var (pair, cloud) = await RepairChecks.Bound(pc);
+        cloud.User.Create(pair.RemoteRoot + "/remote",[1]);
+        await using (var f = await Open(pc,cloud,pair)) {
+            var cursor = await f.db.Observed.RemoteCursorAsync(pair.Id,default);
+            f.loop.RequestRepair(userOnly:true); await f.loop.SaveRepairAsync(default);
+            Task<bool>? claimed = null; var stopped = false; var duplicate = false;
+            f.onLine = fields => {
+                if (fields is ["Stage", nameof(TextKey.StageDropboxPages), ..] && f.loop.Status.CanCancelRepair) {
+                    claimed = f.loop.CancelRepair();
+                    duplicate = f.loop.CancelRepair() != null || f.loop.Status.CanCancelRepair;
+                }
+                if (fields is ["Stage", nameof(TextKey.StageRepair), "", LogLine.Stopped, LogLine.EndedOutcome]) stopped = true;
+            };
+            await f.Drive();
+            Check.Require(claimed != null && await claimed && stopped && !duplicate && f.Owed == null && f.loop.Status.LastRepairEnd == null &&
+                f.loop.Status.Phase == PairPhase.Idle && f.db.Pairs.Find(pair.Id,PathNames.Key("remote")) == null && !File.Exists(pc.At("pair/remote")) &&
+                await f.db.Observed.RemoteCursorAsync(pair.Id,default) == cursor, "Cancel merged a staged page, kept the request or stopped the member");
+        }
+        await using var next = await Open(pc,cloud); await next.Complete(null);
+    }
+
     private static async Task FirstSyncWalk()
     {
         using var pc = new PcUser();
@@ -136,6 +184,18 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
             Check.Require(f.db.Pairs.Find(pair.Id)!.Rules.FirstSyncs is [{ Scanned: true }] &&
                 f.db.Pairs.Find(pair.Id, key) is { Local: not null, Remote: null, Base: null } &&
                 await f.db.Observed.IsDeletedNameAsync(pair.Id, key, default), "First scan missed the deletion");
+        }
+        await using (var pending = await Open(pc,cloud)) {
+            pending.loop.RequestRepair(userOnly:true);
+            var protectedScan = false;
+            pending.onLine = fields => {
+                if (fields is ["Stage", nameof(TextKey.StageDropboxPages), ..])
+                    protectedScan = !pending.loop.Status.CanCancelRepair && pending.loop.CancelRepair() == null;
+            };
+            pending.onAttached = pending.stop.Cancel;
+            await pending.Drive();
+            Check.Require(protectedScan && await pending.db.Observed.IsDeletedNameAsync(pair.Id,PathNames.Key(FileName),default),
+                "A scanned but unsettled first sync exposed Cancel or lost deletion history");
         }
         await using var next = await Open(pc, cloud, walk: true);
         await next.Drive();
@@ -255,8 +315,8 @@ internal sealed class RepairOwedChecks : IAsyncDisposable
                 var path = SettingsFile.PathFor(pc.At("fixture.db"));
                 if (!File.Exists(path + ".new")) return;
                 rules.Read = null;
-                Check.Require(SettingsFile.Read(path)!.Pairs[pair.Id].Ignores.Count == 0 && f.Owed == expected,
-                    "The old file did not coexist with the committed request before replacement");
+                Check.Require(SettingsFile.Read(path)!.Pairs[pair.Id].Ignores.Count == 0 && f.Owed == null,
+                    "The staged request became visible before replacement");
                 Automatic();
             };
             await f.loop.UpdateRulesAsync(r => r with { Ignores = rules }, default);

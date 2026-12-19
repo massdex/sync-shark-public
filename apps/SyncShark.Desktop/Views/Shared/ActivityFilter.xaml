@@ -66,6 +66,16 @@
     </Grid></StackPanel>
   </DataTemplate>
   <GroupStyle x:Key="ActivityDayGroup">
-    <GroupStyle.HeaderTemplate><DataTemplate><TextBlock Margin="0,8,0,4" FontWeight="SemiBold" Text="{Binding Name, StringFormat=d}"/></DataTemplate></GroupStyle.HeaderTemplate>
+    <GroupStyle.HeaderTemplate>
+      <DataTemplate>
+        <TextBlock x:Name="Day" Margin="0,8,0,4" FontWeight="SemiBold"
+                   Text="{Binding Name, StringFormat=d}"/>
+        <DataTemplate.Triggers>
+          <DataTrigger Binding="{Binding Name}" Value="{x:Null}">
+            <Setter TargetName="Day" Property="Visibility" Value="Collapsed"/>
+          </DataTrigger>
+        </DataTemplate.Triggers>
+      </DataTemplate>
+    </GroupStyle.HeaderTemplate>
   </GroupStyle>
 </ResourceDictionary>

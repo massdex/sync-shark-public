@@ -187,17 +187,18 @@ public sealed partial class Actor
     }
 
     // Runs one Release inside the provider's transfer pool, like a download; a full disk stops releases not yet admitted.
-    private async Task<Task<Recorded>?> PooledRelease(Step s,CancellationToken ct,CancellationToken spaceExhausted)
+    private async Task<Task<Recorded>?> PooledRelease(Step s,PairActivitySlot.WorkingFile work,CancellationToken ct,CancellationToken spaceExhausted)
     {
         using var opening=CancellationTokenSource.CreateLinkedTokenSource(ct,spaceExhausted);
-        try { return Task.FromResult(await reader.WithTransferAsync(()=>Release(s,ct),opening.Token)); }
+        try { return Task.FromResult(await reader.WithTransferAsync(()=>Release(s,work,ct),opening.Token)); }
         catch(OperationCanceledException) when(spaceExhausted.IsCancellationRequested && !ct.IsCancellationRequested) { return null; }
         catch(Exception e) when(!ct.IsCancellationRequested && !InsufficientSpaceException.IsDiskFull(e)) { return Task.FromResult(Status(s,RecordKind.Refused)); }
     }
 
-    private async Task<Recorded> Release(Step s,CancellationToken ct)
+    private async Task<Recorded> Release(Step s,PairActivitySlot.WorkingFile work,CancellationToken ct)
     {
         var row=s.Row; var path=On(row,Side.Local);
+        work.Start(s.Op,path);
         using var activity=PairActivitySlot.Show(new(PairActivityKind.FreeSpace,WriteSide:Side.Local,WritePath:path));
         var fresh=(await reader.ReadOneAsync(Remote(On(row,Side.Remote)),ct)).Facts;
         var v=Version(fresh,path);

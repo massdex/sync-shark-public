@@ -26,19 +26,10 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         windowShown=shown;
         var page=shown && !_disposed ? CurrentViewModel : null;
         homePage.ShowActivity(page==homePage);
+        Runs.SetVisible(page==Runs);
         filesPage.SetVisible(page==filesPage && filesItem.IsEnabled);
     }
     private readonly Notices.NoticesViewModel noticesPage;
-    private sealed class AccountHost(IStructuredHost source, Func<string> account) : IStructuredHost
-    {
-        public string? UnavailableReason => source.UnavailableReason;
-        /// <inheritdoc/>
-        public Func<string, object, CancellationToken, Task<ApiResult>> BindNoticeAction() => source.BindNoticeAction();
-        public event Action? Changed { add => source.Changed += value; remove => source.Changed -= value; }
-        public IReadOnlyCollection<PairInfo> Pairs => InAccount(source.Pairs, account());
-        public Task<ApiResult> StreamAsync<T>(string method,T input,Func<System.Text.Json.JsonElement,Task> output,CancellationToken ct) => source.StreamAsync(method,input,output,ct);
-        public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) => source.Call(method,input,ct);
-    }
     private readonly IHostClient _host;
     private readonly IStructuredHost releaseHost;
     private readonly IUiDispatcher _dispatcher;
@@ -65,50 +56,85 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
     public ShellViewModel(IHostClient host, IUiDispatcher dispatcher, IDialogService dialogs,
         IExternalActions external, IStructuredHost released, ThemeService? themes = null, bool fixture=false)
     {
-        _host = host; releaseHost = released;
+        _host = host;
+        releaseHost = released;
         _dispatcher = dispatcher;
         _statusFreshness = new FreshnessGate(dispatcher);
         Runs = new RunsViewModel(host, dispatcher, released,fixture) { External = external, Account = () => SelectedAccountId };
+        Runs.SetVisible(false);
         var runsItem = new NavigationItem(DesktopText.Get("ActivityTab"), "activity", Runs);
         var scoped = new AccountHost(released, () => SelectedAccountId);
         var notices = noticesPage = new Notices.NoticesViewModel(scoped, dialogs, external) { IsShown = () => _hostUsable && CurrentViewModel == noticesPage && releaseHost.UnavailableReason == null };
-        // One read: navigating to the page refreshes it; when it is already shown, refresh it here.
-        void OpenNotices(string? id) { notices.ShowVisible(released.Pairs.FirstOrDefault(p => p.Definition.Id == id)); if (_hostUsable && CurrentViewModel == notices) notices.Refresh(); else SelectView(notices); }
         var connections = Accounts = new Connections.ConnectionsViewModel(released, external, () => SelectedAccountId);
         filesPage=new(released,Accounts,external,()=>SelectView(connections),()=>SelectedAccountId=string.Empty,dialogs);
         filesItem=new(DesktopText.Get("FilesTab"),"folder",filesPage);
-        Accounts.PropertyChanged += (_, e) =>
-        {
-            if(e.PropertyName is nameof(Accounts.Rows) or nameof(Accounts.ReadFailure) or nameof(Accounts.Reading))filesPage.AccountsChanged();
-            if (e.PropertyName != nameof(Accounts.Names)) return;
-            if (!Accounts.Names.ContainsKey(SelectedAccountId)) SelectedAccountId = string.Empty;
-            OnPropertyChanged(nameof(AccountOptions));
-            OnPropertyChanged(nameof(SelectedAccountId));
-        };
+        Accounts.PropertyChanged += AccountsChanged;
         var pairs = new PairsViewModel(scoped, dialogs, external, connections, () => released.Pairs);
         PairsPage = pairs;
         Tray = new TrayViewModel(host, dispatcher, released, OpenMainWindow, OpenRuns, OpenPairFromTray,
             () => QuitRequested?.Invoke(), PairsPage.ResolveDraft,fixture) {External=external};
         Navigation = new() { runsItem, new(DesktopText.Get("Pairs"), "folder", pairs) };
         Runs.OpenPair = id => OpenPair(id);
-        var home = homePage = new Home.HomeViewModel(scoped, id => OpenPair(id), id => { SelectView(Runs, id); }, OpenNotices, (id, show, period, kind) => { Runs.SetHomeFilters(show, period, kind); SelectView(Runs, id ?? PairOption.All.PairId); }, reader: host) {External=external, Live=released as LiveHost};
+        var home = homePage = CreateHome(scoped,notices,external,host,released);
         Navigation.Insert(0, new(DesktopText.Get("HomePage"), NavGlyph.home.ToString(), home));
         Navigation.Add(new(DesktopText.Get("NoticesPage"), NavGlyph.attention.ToString(), notices));
         Navigation.Add(new(DesktopText.Get("ConnectionsPage"), NavGlyph.cloud.ToString(), connections));
-        if (themes != null) Navigation.Add(new(DesktopText.Get("SettingsPage"), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes, external, released, connections)));
-        _selectedNavigation = Navigation[0]; _currentViewModel = home; home.Refresh();
-        navigate = Bind(async item => {
-            var (value,pairId)=item is ValueTuple<NavigationItem,string> request ? request : ((NavigationItem)item!,null);
-            await Navigate(value,pairId,null);
-        },item => item is NavigationItem or ValueTuple<NavigationItem,string>);
+        if (themes != null) Navigation.Add(new(DesktopText.Get("SettingsPage"), NavGlyph.settings.ToString(), new Settings.SettingsViewModel(themes, external, released, connections, dialogs)));
+        _selectedNavigation = Navigation[0];
+        _currentViewModel = home;
+        home.Refresh();
+        navigate = Bind(NavigateItem,item => item is NavigationItem or ValueTuple<NavigationItem,string>);
         HideWindow = Bind(async hide => { if (await PairsPage.ResolveDraft()) ((Action)hide!)(); },hide=>hide is Action);
-        Tray.Account = () => SelectedAccountId.Length == 0 ? null : AccountName.Label(Accounts.Names, SelectedAccountId);
-        Tray.ConnectionsPage = Command(() => { SelectView(connections); ShowWindowRequested?.Invoke(); });
-        if (Settings is {} settings) Tray.SettingsPage = Command(() => { SelectView(settings); ShowWindowRequested?.Invoke(); });
+        BindTray(connections);
         StartHostCommand = Command(async () => await StartHostInternalAsync(),
             () => !IsStarting && ShowStartButton);
         CheckAgainCommand = Command(() => RefreshAsync(true), () => !IsStarting);
         ListenToHost();
+    }
+
+    private async Task NavigateItem(object? item)
+    {
+        var (value,pairId)=item is ValueTuple<NavigationItem,string> request ? request : ((NavigationItem)item!,null);
+        await Navigate(value,pairId,null);
+    }
+
+    private Home.HomeViewModel CreateHome(AccountHost scoped, Notices.NoticesViewModel notices, IExternalActions external,
+        IHostClient host, IStructuredHost released)
+    {
+        // One read: navigating to the page refreshes it; when it is already shown, refresh it here.
+        void OpenNotices(string? id) {
+            notices.ShowVisible(released.Pairs.FirstOrDefault(p => p.Definition.Id == id));
+            if (_hostUsable && CurrentViewModel == notices) notices.Refresh();
+            else SelectView(notices);
+        }
+        return new Home.HomeViewModel(scoped, id => OpenPair(id), id => {
+            SelectView(Runs, id);
+        }, OpenNotices, (id, show, period, kind) => {
+            Runs.SetHomeFilters(show, period, kind);
+            SelectView(Runs, id ?? PairOption.All.PairId);
+        }, reader: host) {Account=()=>SelectedAccountId, External=external, Live=released as LiveHost};
+    }
+
+    private void BindTray(Connections.ConnectionsViewModel connections)
+    {
+        Tray.Account = () => SelectedAccountId.Length == 0 ? null : AccountName.Label(Accounts.Names, SelectedAccountId);
+        Tray.ConnectionsPage = Command(() => {
+            SelectView(connections);
+            ShowWindowRequested?.Invoke();
+        });
+        if (Settings is {} settings) Tray.SettingsPage = Command(() => {
+            SelectView(settings);
+            ShowWindowRequested?.Invoke();
+        });
+    }
+
+    private void AccountsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if(e.PropertyName is nameof(Accounts.Rows) or nameof(Accounts.ReadFailure) or nameof(Accounts.Reading))filesPage.AccountsChanged();
+        if (e.PropertyName != nameof(Accounts.Names)) return;
+        if (!Accounts.Names.ContainsKey(SelectedAccountId)) SelectedAccountId = string.Empty;
+        OnPropertyChanged(nameof(AccountOptions));
+        OnPropertyChanged(nameof(SelectedAccountId));
     }
 
     /// <summary>Raised when the tray asks for the window to come forward.</summary>
@@ -161,16 +187,13 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         if (_hostUsable && CurrentViewModel == noticesPage) noticesPage.Refresh();
         PairsPage.Refresh(false);
         Runs.OperationCategory = null;
-        if (readActivity && CurrentViewModel == Runs) _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true);
+        if (readActivity) _ = Runs.ApplyPairsAsync(ScopedPairs, _hostUsable && !IsStarting, true);
     }
     // The tray shows the chosen account's pairs.
     private void ApplyTrayStatus(StatusRead status, bool hostUsable) => Tray.ApplyStatus(status, IsStarting, hostUsable, ScopedPairs);
     /// <summary>Connected accounts keyed by ID, independent of the pair or account selected for an action.</summary>
     public IEnumerable<KeyValuePair<string,string>> AccountOptions => Accounts.Names.Prepend(new(string.Empty, DesktopText.Get("AllAccounts")));
-    private IReadOnlyCollection<PairInfo> ScopedPairs => InAccount(StatusPairs, SelectedAccountId);
-    // The empty account ID is every account's scope.
-    private static IReadOnlyCollection<PairInfo> InAccount(IReadOnlyCollection<PairInfo> pairs, string account) =>
-        account.Length == 0 ? pairs : pairs.Where(p => p.Definition.ConnectionId == account).ToArray();
+    private IReadOnlyCollection<PairInfo> ScopedPairs => AccountHost.InAccount(StatusPairs, SelectedAccountId);
     /// <summary>Resolve edits before hiding the window.</summary>
     public AsyncRelayCommand HideWindow { get; }
 
@@ -395,6 +418,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         var connection = HostConnectionStateMapper.Map(status);
         var wasUsable = _hostUsable;
         _hostUsable = HostConnectionStateMapper.IsUsable(connection);
+        bool replaced=lastStatus.Host?.Instance!=status.Host?.Instance;
         lastStatus = status;
         var filesChanged = ApplyFilesCapability(status, connection);
         IsConnecting = false;
@@ -405,7 +429,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         Settings?.ApplyStatus(status);
         if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting, refreshHistory);
         ApplyTrayStatus(status with { Pairs = StatusPairs }, _hostUsable);
-        if(CurrentViewModel==Runs || Runs.CanAct && (!_hostUsable || IsStarting)) _=Runs.ApplyPairsAsync(ScopedPairs,_hostUsable && !IsStarting,refreshHistory);
+        _=Runs.ApplyPairsAsync(ScopedPairs,_hostUsable && !IsStarting,refreshHistory,replace:replaced);
         OnPropertyChanged(nameof(ActivityRetryVisible));
 
         if (_pendingStartResult is { } pending && HostConnectionStateMapper.StartAnswerStands(pending.Status, connection)) {
@@ -419,24 +443,7 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         }
 
         if (connection is not (HostConnectionState.Connected or HostConnectionState.StartupRefused)) {
-            ShowConnectionPanel = true;
-            ShowStartButton = connection == HostConnectionState.NotRunning;
-            ShowCheckAgainButton = connection == HostConnectionState.NoAnswer;
-            ConnectionTitle = connection switch
-            {
-                HostConnectionState.Updating => DesktopText.Get("UpdateInProgress"),
-                HostConnectionState.NotRunning => DesktopText.Get("HostNotRunningHeading"),
-                HostConnectionState.NoAnswer => DesktopText.Get("HostUnavailableHeading"),
-                HostConnectionState.NotTrusted => DesktopText.Get("HostNotTrustedHeading"),
-                _ => DesktopText.Get("HostUnavailableHeading"),
-            };
-            ConnectionDetail = connection switch
-            {
-                HostConnectionState.NotRunning => DesktopText.Get("ConnectionNotRunningDetail"),
-                HostConnectionState.NoAnswer => status.Host?.State == HostInfo.Starting ? DesktopText.Get("StartingHint") : DesktopText.Get("ConnectionNoAnswerDetail"),
-                _ => null,
-            };
-            BannerText = null;
+            ShowNotConnected(status, connection);
             return;
         }
 
@@ -444,6 +451,28 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
         ShowStartButton = false;
         ShowCheckAgainButton = false;
         BannerText = status.Host?.Reason;
+    }
+
+    private void ShowNotConnected(StatusRead status, HostConnectionState connection)
+    {
+        ShowConnectionPanel = true;
+        ShowStartButton = connection == HostConnectionState.NotRunning;
+        ShowCheckAgainButton = connection == HostConnectionState.NoAnswer;
+        ConnectionTitle = connection switch
+        {
+            HostConnectionState.Updating => DesktopText.Get("UpdateInProgress"),
+            HostConnectionState.NotRunning => DesktopText.Get("HostNotRunningHeading"),
+            HostConnectionState.NoAnswer => DesktopText.Get("HostUnavailableHeading"),
+            HostConnectionState.NotTrusted => DesktopText.Get("HostNotTrustedHeading"),
+            _ => DesktopText.Get("HostUnavailableHeading"),
+        };
+        ConnectionDetail = connection switch
+        {
+            HostConnectionState.NotRunning => DesktopText.Get("ConnectionNotRunningDetail"),
+            HostConnectionState.NoAnswer => status.Host?.State == HostInfo.Starting ? DesktopText.Get("StartingHint") : DesktopText.Get("ConnectionNoAnswerDetail"),
+            _ => null,
+        };
+        BannerText = null;
     }
 
     private void InteractionChanged()
@@ -549,12 +578,11 @@ public sealed partial class ShellViewModel : ViewModelBase, IWorkspace
             CurrentViewModel = value.ViewModel;
             OnPropertyChanged(nameof(ActivityRetryVisible));
             if (CurrentViewModel == homePage) homePage.ApplyStatus(lastStatus, IsStarting,refreshNotices:true);
-            WindowShown(windowShown);
             if (_hostUsable && CurrentViewModel == noticesPage) noticesPage.Refresh();
             if (CurrentViewModel == Runs) {
-                _=Runs.ApplyPairsAsync(ScopedPairs,_hostUsable && !IsStarting,pairId!=null || scope!=null,pairId,scope,keepRows:pairId==null && scope==null);
-                Runs.SetVisible(true);
+                _=Runs.ApplyPairsAsync(ScopedPairs,_hostUsable && !IsStarting,false,pairId,scope);
             }
+            WindowShown(windowShown);
             if (CurrentViewModel == Accounts) await Accounts.LoadAccounts();
         }
         return true;

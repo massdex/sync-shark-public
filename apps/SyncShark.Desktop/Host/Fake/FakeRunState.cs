@@ -23,6 +23,7 @@ internal sealed class FakeRunState
         Append(RunEvent.Parse(summary.Line()));
     }
 
+    internal global::SyncShark.Core.Contracts.PairActivitySlot Activity { get; } = new();
     internal string RunId { get; }
 
     internal string PairId { get; }

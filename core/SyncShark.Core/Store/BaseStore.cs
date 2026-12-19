@@ -13,12 +13,22 @@ internal sealed class BaseStore(Db db) : IBaseStore
         var scope = ObservedStore.Scope(c, pairId);
         var slot=PairActivitySlot.Current.Value;
         using var saving=slot?.Enter(new(PairActivityKind.Record,ItemCount:results.Count,WritePath:results.Count==1?results[0].Read.Path:null));
+        using var save = results.Any(r => r is { Recovery: not null, Read.Remote: null }) ? c.Cmd(SqlKey.SaveRecovery,
+            ("id", null), ("hash", null), ("entry", null), ("path", null)) : null;
         foreach (var result in results)
         {
             ct.ThrowIfCancellationRequested();
             using var item=slot?.At(PairActivityKind.Record,result.Read.Path);
             // Not recorded: any result below a rule root, and a move whose source or destination is at or under a rule.
             if (scope.HidesKey(Side.Remote, result.Read.Key) || result.Other is { } to && (scope.CoversKey(Side.Remote, to.Key) || scope.CoversKey(Side.Remote, result.Read.Key))) continue;
+            if (result is { Recovery: {} copy, Read: { Remote: null, Local.IsFolder: false,
+                Base: { IsFolder: false, RemoteId: { Length: > 0 } id, RemoteHash: { Length: > 0 } hash } } })
+            {
+                var values = save!.Parameters;
+                values["$id"].Value = id; values["$hash"].Value = hash;
+                values["$entry"].Value = copy.Entry; values["$path"].Value = copy.Path;
+                save.ExecuteNonQuery();
+            }
             // A rule root is never decided, so a result there comes from an effect begun before the Save: it records its facts but no note.
             Record(c, pairId, scope.IsRuleRoot(result.Read.Key) ? result with { Note = null } : result, ct);
             if (result is { Kind: RecordKind.Synced, Other: { } moved, Read.Base.IsFolder: true }) MoveDescendants(c, pairId, result.Read, moved);

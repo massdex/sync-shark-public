@@ -130,7 +130,7 @@ public sealed class ShellViewModelTests
 
     /// <summary>An unchanged status refresh must not reopen Activity.</summary>
     [Fact]
-    public async Task Activity_opens_on_navigation_and_explicit_refresh_not_an_unchanged_status()
+    public async Task Activity_opens_at_start_and_explicit_refresh_not_navigation_or_unchanged_status()
     {
         var host = TestHost.CreateHost(); var reader = new TestHostProxy(host);
         using var shell = new ShellViewModel(reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),reader);
@@ -138,7 +138,8 @@ public sealed class ShellViewModelTests
         var homeReads = reader.ActivityCalls.Count;
         shell.SelectedNavigation = shell.Navigation.Single(n => n.ViewModel == shell.Runs);
         var activityReads = reader.ActivityCalls.Count;
-        Assert.True(activityReads > homeReads);
+        Assert.Equal(1,homeReads);
+        Assert.Equal(homeReads,activityReads);
         await shell.RefreshAsync(); Assert.Equal(activityReads, reader.ActivityCalls.Count);
         await shell.RefreshAsync(true); Assert.True(reader.ActivityCalls.Count > activityReads);
     }
@@ -205,7 +206,7 @@ public sealed class ShellViewModelTests
         Assert.Equal(all ? null : TestHost.DesignPairId, Assert.Single(reader.ActivityCalls).Pair);
     }
 
-    /// <summary>When the current log changes off screen, keep earlier rows and prime the new log once.</summary>
+    /// <summary>A hidden rotation warms both logs before navigation, without a growth or click read.</summary>
     [Fact]
     public async Task Activity_return_merges_a_log_rotated_while_hidden()
     {
@@ -214,11 +215,12 @@ public sealed class ShellViewModelTests
         var status = await host.GetStatusAsync(default);
         var pair = TestHost.Pair(status,TestHost.DesignPairId) with { CurrentLog = "first" };
         reader.StatusHook = _ => Task.FromResult(status with { Pairs = [pair] });
+        var logs = new List<string> { "first" };
         var reads = new List<string>();
         reader.ActivityRequestHook = (q, _) => {
-            var log = q.Growth?.Log ?? "first";
+            var log = q.Growth?.Log ?? pair.CurrentLog!;
             reads.Add(log);
-            var ids = reads.AsEnumerable().Reverse().ToArray();
+            var ids = logs.AsEnumerable().Reverse().ToArray();
             var rows = ids.Select(id => new HistoryRow(new(1, pair.Definition.Id, id, DateTimeOffset.Now,
                 new(global::SyncShark.Cli.Shared.RunEventKind.Effect, "Upload", id, "", "Remote")) { RecordStart = 0, RecordEnd = 1 }, null, pair.Definition.Name));
             var next = q with { Action = ActivityRead.Older, Growth = null,
@@ -228,14 +230,17 @@ public sealed class ShellViewModelTests
         };
         using var shell = new ShellViewModel(reader,new SynchronousDispatcher(),new RecordingDialogService(),new RecordingExternalActions(),reader);
         await shell.LoadAsync();
+        shell.WindowShown(true);
         var home = shell.SelectedNavigation;
         var activity = shell.Navigation.Single(n => n.ViewModel == shell.Runs);
         shell.SelectedNavigation = activity;
         Assert.Equal("first",Assert.Single(shell.Runs.Runs).Line.Log);
         shell.SelectedNavigation = home;
+        logs.Add("second");
         pair = pair with { CurrentLog = "second" };
         await shell.RefreshAsync();
         shell.SelectedNavigation = activity;
+        Assert.Equal([ActivityRead.Open,ActivityRead.Open],reader.ActivityCalls.Select(q=>q.Action));
         Assert.Equal(["first","second"],reads);
         Assert.Equal(["first","second"],shell.Runs.Runs.Select(row => row.Line.Log).Order());
         Assert.False(shell.Runs.Snapshot);
@@ -257,7 +262,9 @@ public sealed class ShellViewModelTests
         home.PreviewCapacity=1; Assert.Empty(started); Assert.Equal(0,reader.HistoryReads); shell.WindowShown(true);
         var leaving=Assert.Single(started); var solo=new List<bool>(); reader.ActivityRequestHook=(q,ct)=>{solo.Add(leaving.IsCancellationRequested);return host.Call(HostMethods.For<ActivityRequest>(),q,ct);};
         shell.SelectedNavigation=shell.Navigation.Single(n=>n.ViewModel==shell.Runs);
-        Assert.NotEmpty(solo); Assert.All(solo,Assert.True); reader.ActivityRequestHook=null;
+        Assert.True(leaving.IsCancellationRequested);
+        Assert.Empty(solo);
+        reader.ActivityRequestHook=null;
         await shell.RefreshAsync(); shell.SelectedNavigation=entry;
         Assert.False(started[^1].IsCancellationRequested);
         page.SetResult(new(ApiResult.Ok,new LinePage([new(DateTimeOffset.Now,new(global::SyncShark.Cli.Shared.RunEventKind.Effect,"Upload","entry","","Remote"))],1,null)));
@@ -357,7 +364,7 @@ public sealed class ShellViewModelTests
         using var shell = new ShellViewModel(host, new SynchronousDispatcher(), new RecordingDialogService(), new RecordingExternalActions(), host.Commands);
         await shell.LoadAsync(); Assert.Equal(0, host.Commands.Sends); Assert.True(shell.ShowStartButton);
         await shell.StartHostCommand.ExecuteAsync(); Assert.True(host.Commands.Present); Assert.True(shell.IsInteractionEnabled);
-        Assert.Equal(1, host.Commands.Sends); // the one account read once the started host is usable
+        Assert.Equal(2, host.Commands.Sends); // One account read and one warm Activity Open, only after the host is usable.
     }
 
     /// <summary>Accounts are read once at cold open and once each time the host becomes usable again, never on a plain reread.</summary>

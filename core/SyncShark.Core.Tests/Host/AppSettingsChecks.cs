@@ -15,8 +15,7 @@ internal static class AppSettingsChecks
         await DrivePreferencesSurvive();
         await UnreadableFileRefuses();
         await SettingsWithoutDatabase();
-        await DesktopFileImported();
-        await ImportMakesNamesDue();
+        await SaveMakesNamesDue();
     }
 
     private static async Task DrivePreferencesSurvive()
@@ -32,63 +31,26 @@ internal static class AppSettingsChecks
         Check.Require((await Saved(f)).Drives is {Count:1} other && other.ContainsKey("B"), "Disabling A changed B");
     }
 
-    // A store from before the host saved the choice, with a names notice waiting for its next observation: importing On makes it due,
-    // as turning the setting on does.
-    private static async Task ImportMakesNamesDue()
+    private static async Task SaveMakesNamesDue()
     {
         await using var f = new HostContractChecks.Fixture(); await f.Start();
         var pair = await f.AddPaused("A"); var db = f.Host.Store!;
         await NoticeRenameChecks.Seed(db, pair, [("a:b", nameof(TextKey.FailNameForbidden), false)]);
         bool Due() => SyncShark.Core.Store.DueBatch.Read(f.Host.Store!, pair.Id, long.MaxValue - 1, 10, default).Batch.Rows.Any(r => r.Path == "a:b");
         Check.Require(!Due(), "Setup: the names notice was due");
-        var file = Path.Combine(f.Folder.FullName, "fix-windows-names.txt"); f.DesktopFixNames = file;
+        var file = Path.Combine(f.Folder.FullName, "fix-windows-names.txt");
         await File.WriteAllTextAsync(file, bool.TrueString); await f.Restart();
-        Check.Require((await Saved(f)).FixWindowsNames && Due() && !File.Exists(file), "Importing On did not make the waiting names notice due");
-    }
-
-    private static async Task LocalReads(ILocalFiles files, string root, string file)
-    {
-        foreach (var member in new[] { nameof(ILocalFiles.RootExists), nameof(ILocalFiles.ReadDesktopFixNamesAsync) })
-            Check.Require(typeof(ILocalFiles).GetMethod(member) is { IsAbstract: true }, $"The adapter must implement {member}");
-
-        var missing = Path.Combine(root, "missing");
-        Check.Require(files.RootExists(root) && !files.RootExists(missing) && !files.RootExists(file),
-            "Only an existing directory is a root");
-        Check.Require(await files.ReadDesktopFixNamesAsync(file, default) == "invalid", "The choice must be read verbatim");
-        using var cancelled = new CancellationTokenSource();
-        cancelled.Cancel();
-        Check.Require(await files.ReadDesktopFixNamesAsync(missing, cancelled.Token) is null, "An absent choice needs no read");
-        try
-        {
-            await files.ReadDesktopFixNamesAsync(file, cancelled.Token);
-            throw new InvalidOperationException("Cancelled legacy read completed");
-        }
-        catch (OperationCanceledException e) when (e.CancellationToken == cancelled.Token) { }
-    }
-
-    // The Desktop's old fix-names file, the latest choice the Desktop made, is taken at start into the settings file, then removed; the
-    // saved choice stays after the next restart.
-    private static async Task DesktopFileImported()
-    {
-        await using var f = new HostContractChecks.Fixture();
-        var file = Path.Combine(f.Folder.FullName, "fix-windows-names.txt"); f.DesktopFixNames = file;
-        await File.WriteAllTextAsync(file, "invalid"); await f.Start();
-        Check.Require(!f.Host.FixWindowsNames && await File.ReadAllTextAsync(file) == "invalid", "Invalid legacy choice was consumed");
-        await LocalReads(f.Host.LocalFiles, f.Folder.FullName, file);
+        Check.Require(!(await Saved(f)).FixWindowsNames && !Due() && File.Exists(file), "Startup imported a legacy choice");
+        Check.Require(f.Host.LocalFiles.RootExists(f.Folder.FullName) && !f.Host.LocalFiles.RootExists(file), "Only an existing directory is a root");
         var blocked = Directory.CreateDirectory(SettingsFile(f) + ".new");
-        var lines = new List<string>();
-        global::SyncShark.Host.Host.DiagnosticLog.PairLog.Value = new Loop.RepairChecks.Log(lines.Add);
-        await File.WriteAllTextAsync(file, bool.TrueString); await f.Restart();
-        Check.Require(lines.Any(line => line.Contains("\tSaveSettings\t") && !line.Contains(f.Folder.FullName)) && !File.Exists(SettingsFile(f)) && await File.ReadAllTextAsync(file) == bool.TrueString,
-            "A failed settings replacement lost the import source or its diagnostic");
-        await f.Host.StopAsync(default);
-        blocked.Delete();
-        await f.Restart();
-        Check.Require((await Saved(f)).FixWindowsNames && !File.Exists(file) && File.Exists(SettingsFile(f)), "The file's choice was not taken into the settings file, or the file stayed");
-        await f.Restart();
-        Check.Require((await Saved(f)).FixWindowsNames, "The imported choice did not survive a restart");
-        await File.WriteAllTextAsync(file, bool.FalseString); await f.Restart();
-        Check.Require(!(await Saved(f)).FixWindowsNames && !File.Exists(file), "A file the Desktop wrote later was not taken, or stayed");
+        var result = await new HostApi(f.Host, f.Commands).Call("host.setSettings", new HostSettings(true));
+        Check.Require(result is { Status: ApiResult.Failed, Refusal: TextKey.SettingsSaveFailed } && result.Reason == Text.Get(TextKey.SettingsSaveFailed)
+            && !f.Host.FixWindowsNames && !Due(), "Failed save changed the choice, woke notices or lost its error");
+        blocked.Delete(); await f.Restart();
+        Check.Require(!f.Host.FixWindowsNames && !Due(), "Restart retried a failed save");
+        await f.Call(0, "settings", "fix-names", "--choice", "on");
+        Check.Require((await Saved(f)).FixWindowsNames && Due() && await File.ReadAllTextAsync(file) == bool.TrueString,
+            "Explicit save did not make the waiting names notice due or touched the legacy file");
     }
 
     // The setting is made on and off through the CLI, then read back after a restart, which reads only the settings file.

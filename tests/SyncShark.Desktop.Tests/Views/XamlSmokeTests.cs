@@ -552,9 +552,9 @@ public sealed partial class XamlSmokeTests(WpfTestApp wpf, Xunit.Abstractions.IT
             home.ShowActivity(true);
             try {
                 // Paint a different remaining time; only the real Tick handler can replace it now.
-                home.UpdateActivity(due.AddSeconds(-1)); var before=home.Card!.Note;
+                home.UpdateActivity(due.AddSeconds(-1)); var before=home.Card!.ProgressText;
                 var repaint=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                home.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(home.Card) && home.Card?.Note!=before) repaint.TrySetResult();};
+                home.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(home.Card) && home.Card?.ProgressText!=before) repaint.TrySetResult();};
                 await repaint.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 Assert.True(home.CountdownEnabled);
             } finally { home.ShowActivity(false); }

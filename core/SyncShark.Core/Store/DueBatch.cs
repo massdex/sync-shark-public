@@ -4,6 +4,18 @@ namespace SyncShark.Core.Store;
 
 public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMatch> Moves, PairDef Pair, PathScope Scope)
 {
+    internal static bool Covered(Db db, PairDef pair, MoveMatch move, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            using var c = db.Connect();
+            ObservedStore.Scope(c, pair);
+            return c.Scalar(SqlKey.MoveGap, ("p", pair.Id), ("k", move.From.Key), ("to", move.To.Key)) == null;
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested && (e is Microsoft.Data.Sqlite.SqliteException or InsufficientSpaceException || LocalErrors.IsFileFailure(e))) { return false; } // Unproven coverage leaves ordinary sync in charge.
+    }
+
     internal static (DueBatch Batch, long? NextDueMs) Read(Db db, string pairId, long nowMs, int limit, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

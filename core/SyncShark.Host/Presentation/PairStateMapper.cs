@@ -23,6 +23,9 @@ public static class PairStateMapper
         return pairs.All(Watched) ? TrayState.Watching : TrayState.Off;
     }
 
+    /// <summary>Only an idle Repair action can start a scan; a live user scan offers Cancel instead.</summary>
+    public static bool CanStartRepair(PairInfo pair) => !pair.CanCancelRepair && pair.Phase != PairPhase.Repairing.ToString() && pair.Activity?.RepairFolder == null;
+
     /// <summary>Whether a pair allows green: paused, or its runner is up with its watcher attached; a stopped runner or detached watcher is not watching.</summary>
     public static bool Watched(PairInfo pair) => pair.Definition.Rules.Paused || pair.Running && pair.ObservationAttached == true;
 

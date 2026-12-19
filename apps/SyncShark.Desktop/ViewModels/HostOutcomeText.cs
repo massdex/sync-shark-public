@@ -5,6 +5,9 @@ namespace Massdex.SyncShark.Desktop.ViewModels;
 /// <summary>Turns a host reply's outcome into the sentence the Desktop shows.</summary>
 public static class HostOutcomeText
 {
+    internal static bool SaveFailed(ApiResult result) => result is { Status: ApiResult.Failed, Refusal: TextKey.SettingsSaveFailed };
+    internal static bool TryAgain(ApiResult result, Services.IDialogService dialogs) => SaveFailed(result) &&
+        dialogs.Confirm(new(ClientText.Get(ClientKey.SettingsPage), Display(result), ClientText.Get(ClientKey.TryAgain), ClientText.Get(ClientKey.CancelSafe), false));
     internal static string ForPair(string name,string text) => name + ": " + text;
     internal static string ForPair(string? name,ApiResult result)
     {

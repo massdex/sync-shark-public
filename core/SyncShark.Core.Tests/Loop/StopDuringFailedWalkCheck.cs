@@ -30,7 +30,7 @@ internal static class StopDuringFailedWalkCheck
             if (!stopFirst && !stopped && line.Split(LogLine.FieldSeparator) is ["Stage", nameof(TextKey.StageRepair), _, _, LogLine.EndedOutcome]) Stop();
         });
         await using var volume = new PairLoopChecks.JournalFree(new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log), db.Observed, _ => { }, stopFirst ? Stop : null);
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (cloud, cloud), SettingsParser.Load(), log, clock);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, clock);
         Exception? ended = null;
         try { await loop.RunAsync(stop.Token); } catch (Exception e) { ended = e; }
         Check.Require(stopped && volume.Walks == 1, $"The stop did not meet the failed first walk (stop first: {stopFirst})");

@@ -30,6 +30,7 @@
     {"key": "PairRemove", "method": "pair.remove", "kind": "act", "cli": ["PairsRemove"]},
     {"key": "PairList", "method": "pair.list", "kind": "read", "cli": ["PairsList"]},
     {"key": "ItemList", "method": "item.list", "kind": "read", "cli": ["Notices", "IgnoredNotices", "OnlineOnlyList"]},
+    {"key": "PairCancelRepair", "method": "pair.cancelRepair", "kind": "act", "cli": ["CancelRepair"]},
     {"key": "PairRepair", "method": "pair.repair", "kind": "act", "cli": ["Repair"]},
     {"key": "HostGet", "method": "host.get", "kind": "read", "cli": ["Status"]},
     {"key": "BinEmpty", "method": "bin.empty", "kind": "act", "cli": ["BinEmpty"]},
@@ -254,6 +255,13 @@
         "Pair",
         "ShowFiles"
       ]
+    },
+    {
+      "command": "cancel-repair",
+      "usage": "cancel-repair --pair <id>",
+      "effect": "Cancel a Repair you started before saving begins.",
+      "key": "CancelRepair",
+      "options": ["Pair"]
     },
     {
       "command": "notices",

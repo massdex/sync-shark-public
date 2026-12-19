@@ -10,6 +10,45 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.103
+
+### Added
+
+- Home and the Activity tab now show files in progress above completed changes. When byte counts are available, each row shows the amount transferred, the total size and a progress bar.
+- The tray's Activity list shows files in progress the same way, with the transferred amount and a progress bar when byte counts are available.
+
+### Changed
+
+- The Sync and Pause icons are now drawn at the same size as the Stop icon.
+- The Home card 'Recent Activity' is now called 'Activity'.
+- The Keep not synced icon is now drawn at the same size as the Sync icon.
+
+### Fixed
+
+- If an ignore rule hides a folder you selected for Sync again, the rest of the pair keeps syncing. When you remove the rule, Sync Shark uses the first-sync choices you made for that folder.
+
+## 0.4.102
+
+### Added
+
+- To stop a Repair you started, select Cancel on the folder pair or run `cancel-repair --pair <id>`. You cannot cancel automatic Repairs, unsettled first syncs or scans that have started saving their results.
+
+### Changed
+
+- On Windows, Sync Shark now keeps files it removes or replaces in a private recovery bin on the same drive instead of the Windows Recycle Bin. Files stay there for 30 days by default. In Settings, you can check the bin's size or empty it.
+- On Windows, the Home status card shows what Sync Shark is doing, why and how far it has progressed. Expand the card to see recently completed items.
+
+### Fixed
+
+- When you rename or move a folder on Dropbox, Sync Shark checks which files have arrived at the new location before moving the whole folder on your device.
+- When a file returns on Dropbox, Sync Shark can restore a verified copy from the recovery bin instead of downloading it again.
+- If a settings change fails to save, Sync Shark keeps your previous settings and shows an error. It retries folder moves during normal sync and restores the matching settings file at startup after an interrupted save.
+- On Windows, Dropbox API commands now accept hard-linked files stored on this PC as request or upload files.
+
+### Removed
+
+- Startup no longer imports legacy pair definitions or the old desktop name-fixing preference.
+
 ## 0.4.101
 
 ### Fixed

@@ -26,7 +26,7 @@ internal static class DriveDownloadChecks
                 return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK){Content=new ByteArrayContent(content),Headers={{"Dropbox-API-Result",metadata}}});
             }));
             var scope=DropboxProviderChecks.BoundApi(http,TimeProvider.System); var provider=new DropboxProvider(scope,new Dispatcher(scope));
-            var host=new Server(_=>(provider,provider,provider)){PublishTopology=_=>{}};
+            var host=new Server(_=>(provider,provider,provider), Convergence.PcUser.Device(), (root, store) => new SyncShark.Core.LocalFeed.VolumeFeed(root, store, new SyncShark.Host.Host.DiagnosticLog())){PublishTopology=_=>{}};
             var root=run.FullName; var commands=new Commands(root,scope,new CredentialStoreChecks.Vault().Store());
             var account=Connections.CreateConnectionId("fixture-account"); commands.Connections.SetConnected(root,ref root,account,true);
             host.Attach(null,null,Path.Combine(root,"unused"),Path.Combine(root,"logs"),()=>{});

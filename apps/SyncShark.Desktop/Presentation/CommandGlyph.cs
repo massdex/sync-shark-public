@@ -18,7 +18,7 @@ public sealed class CommandGlyph : ContentControl
         new PropertyMetadata("info", (owner, change) =>
             ((CommandGlyph)owner).SetIcon(change.NewValue?.ToString() ?? "info")));
 
-    /// <summary>Glyph names other types pass in code: each spells a <see cref="GeometryFor"/> case.</summary>
+    /// <summary>Glyph names other types pass to <see cref="GeometryFor"/>.</summary>
     internal const string BrokenSync = "brokenSync", Paste = "Paste";
 
     /// <summary>Only file rows supply this name; Windows resolves its icon without opening the file.</summary>
@@ -76,7 +76,6 @@ public sealed class CommandGlyph : ContentControl
             "activity" => "M2,12 H6 L9,4 14,20 17,12 H22",
             "folder" => GlyphPaths.For(FileGroup.Folders),
             "cloud" => "M6,19 H18 C24,19 24,10 18,10 C18,2 6,2 6,10 C0,10 0,19 6,19 Z",
-            BrokenSync => "M4,4 L20,20 M3,10 A9,9 0 0 1 5,6 M10,3 A9,9 0 0 1 19,5 L21,8 M21,2 V8 H15 M21,14 A9,9 0 0 1 19,18 M14,21 A9,9 0 0 1 5,19 L3,16 M3,22 V16 H9",
             "play" => "M7,3 L21,12 7,21 Z",
             "minimize" => "M4,16 H20",
             "maximize" => "M4,4 H20 V20 H4 Z",

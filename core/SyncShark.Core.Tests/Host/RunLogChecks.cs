@@ -58,7 +58,7 @@ internal static class RunLogChecks
             await Act.ActorChecks.WithPair(async (pair,scope,db,provider,bytes,digest) => {
                 await db.Observed.ApplyRemoteAsync(pair.Id,[new("other",new(false,"id","rev",digest,bytes.Length,1))],null,default);
                 provider.Open=(_,_)=>throw new IOException("interrupted");
-                var actor = new SyncShark.Core.Act.Actor(pair,()=>scope,db.Observed,db.Base,new SyncShark.Core.Act.LocalWrites(),provider,provider,
+                var actor = new SyncShark.Core.Act.Actor(pair,()=>scope,db.Observed,db.Base,Convergence.PcUser.Device(),provider,provider,
                     SettingsParser.Load(),log,TimeProvider.System,()=>{});
                 await actor.RunAsync([new(Op.Download,db.Pairs.Find(pair.Id,PathNames.Key("other"))!)],true,default);
             });

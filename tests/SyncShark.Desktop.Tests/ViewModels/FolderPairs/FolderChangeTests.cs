@@ -49,7 +49,7 @@ public sealed class FolderChangeTests
         if(start==expected) { Assert.Null(row); return; }
         Assert.NotNull(row); Assert.Equal(expected,row.Outcome.Value); Assert.Equal(start==Both.Value && expected==Synced.Value,row.ShowChoices);
         if(expected==Synced.Value && start!=Both.Value) Assert.Equal(start==Pc.Value?"Copy from this PC to Dropbox.":"Copy from Dropbox to this PC.",row.Explanation);
-        if(expected==Dropbox.Value) Assert.Contains("Recycle Bin",row.Explanation);
+        if(expected==Dropbox.Value) Assert.Contains("private recovery bin",row.Explanation);
         if(start==Both.Value && expected==Pc.Value) {
             Assert.Contains("Remove from Dropbox",row.Explanation); row.Outcome=Synced; Assert.True(row.ShowChoices);
             Assert.Equal(FirstRunPolicy.NewestWins,row.Choices.Differs.Rule); Assert.Equal(FolderStateChange.Respect,row.Choices.OneSide.Value);
@@ -110,12 +110,12 @@ public sealed class FolderChangeTests
         var choices=row.Choices; Assert.Equal(FolderStateChange.Respect,choices.OneSide.Value);
         // The engine refuses Newest wins with Match exactly; its reason replaces the effect while the choice is made, and the choice stays.
         choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.DropboxWins);
-        var match=choices.OneSideOptions.Single(o=>o.Value==FolderStateChange.Match); choices.OneSide=match; Assert.Equal("For items with no sync record, move PC-only items to the Recycle Bin and copy Dropbox-only items to this PC.",choices.OneSideEffect);
+        var match=choices.OneSideOptions.Single(o=>o.Value==FolderStateChange.Match); choices.OneSide=match; Assert.Equal("For items with no sync record, move PC-only items to the private recovery bin and copy Dropbox-only items to this PC.",choices.OneSideEffect);
         choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.NewestWins); Assert.Equal(match,choices.OneSide);
         Assert.Equal(global::SyncShark.Core.Contracts.Text.Get(global::SyncShark.Core.Contracts.TextKey.MatchNeedsWinner),choices.OneSideEffect);
         choices.Differs=choices.DiffersOptions.Single(o=>o.Rule==FirstRunPolicy.LocalWins); Assert.Equal("For items with no sync record, delete Dropbox-only items from Dropbox and copy PC-only items to Dropbox.",choices.OneSideEffect);
         row.Outcome=Dropbox; row.ApplyPreview(new("Photos","synced","synced",false,"dropbox",FolderStateOutcome.RemovePc,2,1000,FolderStateOutcome.Current,["synced","pc","dropbox","both"],["Photos/Child"]));
-        Assert.False(row.ShowChoices); Assert.Contains("Recycle Bin",row.Explanation); Assert.DoesNotContain("Last known",row.Counts); Assert.Contains("Photos/Child",row.Nested);
+        Assert.False(row.ShowChoices); Assert.Contains("private recovery bin",row.Explanation); Assert.DoesNotContain("Last known",row.Counts); Assert.Contains("Photos/Child",row.Nested);
     }
     [Theory, InlineData(FolderStateChange.PcOnly,FolderStateOutcome.RemoveDropbox), InlineData(FolderStateChange.DropboxOnly,FolderStateOutcome.RemovePc)]
     public void Known_counts_label_files_to_remove_in_either_direction(string state,string outcome) {

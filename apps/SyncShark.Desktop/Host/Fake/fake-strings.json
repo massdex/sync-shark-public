@@ -29,7 +29,7 @@
   "PairMissing": "The pair is no longer there.",
   "RepairBlocked": "Repair is blocked until the open notice is answered.",
   "NoRun": "The fake host has no run {0}.",
-  "RecycleUnavailable": "Kept {Path}: the Recycle Bin is not available for it.",
+  "RecycleUnavailable": "Kept {Path}: the private recovery bin is not available for it.",
   "SampleRefusalPath": "drafts/kept.txt",
   "SampleBothChanged": "Both copies changed.",
   "SampleReviewVersions": "Review the two versions.",

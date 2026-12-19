@@ -50,9 +50,13 @@ public sealed class HealthActivity : ScreenActivity
             var row=ListRow.Create(Page);
             row.FindViewById<TextView>(Resource.Id.row_detail).SetMaxLines(int.MaxValue);
             var fix=new Google.Android.Material.Button.MaterialButton(this){Text=GetString(Resource.String.health_fix)};
-            fix.Click+=(_,_)=>Fix(c.Kind,c.PairId); ListRow.Trailing(row).AddView(fix); return row;
+            fix.Click+=(_,_)=>Fix(c.Kind,c.PairId,fix.Selected); ListRow.Trailing(row).AddView(fix); return row;
         },(row,c)=>{
             ListRow.Bind(row,Resource.Drawable.ic_activity,GetString(c.Level),c.Text(this));
+            var fix=(Button)ListRow.Trailing(row).GetChildAt(0);
+            fix.Selected=c.CanCancel;
+            fix.Text=GetString(c.CanCancel ? Resource.String.cancel : Resource.String.health_fix);
+            fix.Enabled=c.CanCancel || c.CanStart;
             ListRow.Trailing(row).Visibility=c.CanFix?ViewStates.Visible:ViewStates.Gone;
         });
         Button(GetString(Resource.String.health_repair),()=>Repair(null));
@@ -61,10 +65,14 @@ public sealed class HealthActivity : ScreenActivity
             clipboard.PrimaryClip=ClipData.NewPlainText(GetString(Resource.String.health_title),HealthChecks.Report(this,displayed));
         });
     }
-    private void Fix(HealthChecks.Check action,string pairId)
+    private void Fix(HealthChecks.Check action,string pairId,bool cancel)
     {
         if(action==HealthChecks.Check.Notifications) BatterySetup.FixNotifications(this);
         else if(action==HealthChecks.Check.ManualLaunch) BatterySetup.ShowGuidance(this);
+        else if(action==HealthChecks.Check.Pairs && cancel) Run(async()=>{
+            var result=await Host.Repair(pairId,true);
+            if(!result.IsOk()) Message(ScreenHost.Failure(result));
+        });
         else if(action==HealthChecks.Check.Pairs) Repair(pairId);
         else if(action==HealthChecks.Check.Account) {
             SetResult(Result.Ok,new Intent().PutExtra(Main.PeerResult,Resource.Id.tab_settings)); Finish();
@@ -84,7 +92,7 @@ public sealed class HealthActivity : ScreenActivity
         if(eligible.Length==0) { Message(GetString(Resource.String.health_no_repair)); return; }
         var done=0;
         foreach(var pair in eligible) {
-            var result=await Host.Request(ScreenHost.Method(CommandKeys.Repair),new RepairPair(pair));
+            var result=await Host.Repair(pair,false);
             if(result.IsOk()) done++;
         }
         if(!IsDestroyed && !IsFinishing) Message(string.Format(GetString(Resource.String.health_repair_result),done,eligible.Length));

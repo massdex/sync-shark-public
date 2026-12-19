@@ -14,6 +14,31 @@ public sealed class HomeRefreshTests
 {
     internal static readonly HostInfo Peer = new("peer",ApiWire.Version,[HostMethods.HostWatch],HostInfo.Ready,null,1);
 
+    internal static LogLineInfo[] CompletedLines(DateTimeOffset start) => [
+        new(start,new(RunEventKind.Effect,"Upload","Docs/Plan.txt","","Remote")),
+        new(start.AddSeconds(1),new(RunEventKind.Effect,"Download","Failed.txt","","Failed")),
+        new(start.AddSeconds(2),new(RunEventKind.Effect,"DeleteRemote","Held.txt","","Waiting")),
+        new(start.AddSeconds(3),new(RunEventKind.Effect,"CreateLocalFolder","Archive","","Local") {IsFolder=true})];
+
+    /// <summary>Disclosure reuses the selected history rows without another watch or read.</summary>
+    [Fact]
+    public void Completed_follows_the_visible_history_scope() {
+        var rig=new Rig(twoPairs:true); var home=rig.Home;
+        rig.Pages["cur"]=_=>Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(CompletedLines(rig.Start),4,null)));
+        rig.Show(); home.SelectedPairId="a";
+        var before=(rig.Reads.Count,rig.Watches.Count);
+        Assert.Equal(["Archive","Docs/Plan.txt"],home.Completed.Select(row=>row.RowToolTip));
+        Assert.Same(home.Recent[0],home.Completed.First()); Assert.Same(home.Recent[^1],home.Completed.Last());
+        Assert.Equal(before,(rig.Reads.Count,rig.Watches.Count));
+        home.Show=ActivityFilter.Runs; Assert.Empty(home.Completed);
+        home.Show=ActivityFilter.AllActivity; Assert.Equal(2,home.Completed.Count());
+        home.SelectedPairId="b"; Assert.Empty(home.Completed);
+        home.SelectedPairId="a"; rig.Pages["old"]=Unreadable; home.Period=ActivityFilter.SevenDays;
+        Assert.NotNull(home.PartialStatus); Assert.Equal(2,home.Completed.Count());
+        home.StopHistory();
+        var empty=new Rig(0); empty.Pages["cur"]=rig.Pages["cur"]; empty.Show(); Assert.Empty(empty.Home.Completed); empty.Home.StopHistory();
+    }
+
     /// <summary>One pair (or two) whose logs, pages and watches each test scripts.</summary>
     internal sealed class Rig
     {
@@ -135,7 +160,8 @@ public sealed class HomeRefreshTests
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10)); using var stop = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
         var rig = new Rig(); using var live = new LiveHost(); var wire = rig.Host;
         using var shell = Follow(rig, live);
-        await shell.RefreshAsync(); shell.WindowShown(true); var home = Assert.IsType<HomeViewModel>(shell.CurrentViewModel);
+        await shell.RefreshAsync(); var home = Assert.IsType<HomeViewModel>(shell.CurrentViewModel);
+        home.PreviewCapacity=rig.Home.PreviewCapacity; shell.WindowShown(true);
         Assert.Equal(10,home.Counts[0].Count); Assert.Null(home.PartialStatus);
         // The running watch: Home's registered display loses its log, and a status change wakes the listener.
         var lost = new TaskCompletionSource<ApiResult>();
@@ -149,11 +175,12 @@ public sealed class HomeRefreshTests
         // The same status read restarts the watch, which re-follows Home's display from its cursor and reads only the missing range.
         rig.Watches.Clear(); var after = new TaskCompletionSource<ApiResult>();
         wire.WatchLog = (q,_) => { rig.Watches.Add(q); return q.Log=="cur" && rig.Watches.Count(w=>w.Log=="cur")==1 ? Task.FromResult(new ApiResult(ApiResult.Ok,new Wake(2,4,true))) : after.Task; };
-        rig.Pages["cur"] = q => Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(rig.Uploads(2,300),4,null)));
+        rig.Pages["cur"] = q => Task.FromResult(new ApiResult(ApiResult.Ok,new LinePage(rig.Uploads(2,300).Select(l=>l with {Event=l.Event with {Outcome="Remote"}}).ToArray(),4,null)));
         _ = live.WatchDisplays(wire,rig.Reader,2,null,stop.Token);
         Assert.Equal(2,rig.Watches.First(w=>w.Log=="cur").Position);
         var range = Assert.Single(rig.Reads.Skip(reads)); Assert.Equal((2L,4L),(range.After,range.End!.Value));
         Assert.Equal(lists,rig.Lists); Assert.Equal(12,home.Counts[0].Count); Assert.Null(home.PartialStatus);
+        Assert.Equal(["file301.txt","file300.txt"],home.Completed.Select(row=>row.Title));
         stop.Cancel(); home.StopHistory();
     }
 

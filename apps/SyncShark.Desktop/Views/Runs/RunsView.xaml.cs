@@ -26,8 +26,13 @@ public partial class RunsView : UserControl
 
     private void TrackViewport(object? sender, RoutedEventArgs e)
     {
-        if (e is ScrollChangedEventArgs && e.OriginalSource is ScrollViewer viewer && viewer.TemplatedParent == HistoryList)
+        if (e is ScrollChangedEventArgs && e.OriginalSource is ScrollViewer viewer &&
+            viewer.TemplatedParent == HistoryList)
+        {
             viewport = viewer;
+            if (restorePosition == null && DataContext is RunsViewModel model)
+                VisibleRows(viewer, model);
+        }
         // Layout, ScrollIntoView and restoration also raise ScrollChanged, but never express an outward gesture.
         if (e is ScrollChangedEventArgs || viewport is not { } scroll || restorePosition != null ||
             DataContext is not RunsViewModel { Reading: false } vm || vm.Runs.Count == 0) return;
@@ -62,18 +67,7 @@ public partial class RunsView : UserControl
         }
         if (restorePosition != null || viewport is not { } scroll || DataContext is not RunsViewModel vm ||
             delta == 0 && scroll.VerticalOffset == 0) return;
-        // Save physical keys, not recycled containers or row bodies. Group headings contribute to the measured Y.
-        static HistoryKey KeyOf(RunLineRowViewModel row) => new(row.Line.Pair!, row.Line.Log!, row.Line.RecordStart!.Value, row.Line.RecordEnd!.Value);
-        var visible = new Dictionary<HistoryKey,double>();
-        int first = HistoryList.Items.Count, last = -1;
-        for (int i = 0; i < HistoryList.Items.Count; i++) {
-            if (HistoryList.ItemContainerGenerator.ContainerFromIndex(i) is not ListBoxItem { Content: RunLineRowViewModel row } item) continue;
-            var y = item.TranslatePoint(new Point(), scroll).Y;
-            if (y >= scroll.ViewportHeight || y + item.ActualHeight <= 0) continue;
-            visible[KeyOf(row)] = y;
-            first = Math.Min(first, i);
-            last = i;
-        }
+        var (visible, first, last) = VisibleRows(scroll, vm);
         if (visible.Count == 0) return;
         if (delta != 0) {
             var move = delta > 0 ? ActivityRead.Older : ActivityRead.Newer;
@@ -86,7 +80,7 @@ public partial class RunsView : UserControl
         restorePosition = Dispatcher.InvokeAsync(() => {
             restorePosition = null;
             if (viewport != scroll || DataContext != vm) return;
-            var anchor = vm.Runs.FirstOrDefault(row => visible.ContainsKey(KeyOf(row)));
+            var anchor = vm.Runs.FirstOrDefault(row => visible.ContainsKey(row.Line.DisplayKey));
             if (anchor == null) {
                 if (delta > 0) scroll.ScrollToTop();
                 if (delta < 0) scroll.ScrollToBottom();
@@ -98,8 +92,33 @@ public partial class RunsView : UserControl
                 HistoryList.UpdateLayout();
             }
             if (generator.ContainerFromItem(anchor) is ListBoxItem current)
-                scroll.ScrollToVerticalOffset(scroll.VerticalOffset + current.TranslatePoint(new Point(), scroll).Y - visible[KeyOf(anchor)]);
+                scroll.ScrollToVerticalOffset(scroll.VerticalOffset + current.TranslatePoint(new Point(), scroll).Y - visible[anchor.Line.DisplayKey]);
         }, DispatcherPriority.ContextIdle);
+    }
+
+    // Rows on screen by display key and offset; the shown index range also goes to the view model.
+    private (Dictionary<(bool, string?, string?, long), double> Visible, int First, int Last)
+        VisibleRows(ScrollViewer scroll, RunsViewModel vm) =>
+        VisibleRows(HistoryList, scroll, ref vm.Viewport);
+
+    internal static (Dictionary<(bool, string?, string?, long), double> Visible,
+        int First, int Last)
+        VisibleRows(ListBox list, ScrollViewer scroll, ref (int First, int Count) viewport)
+    {
+        var visible = new Dictionary<(bool,string?,string?,long),double>();
+        int first = list.Items.Count, last = -1;
+        for (int i = 0; i < list.Items.Count; i++) {
+            if (list.ItemContainerGenerator.ContainerFromIndex(i) is not
+                ListBoxItem { Content: RunLineRowViewModel row } item) continue;
+            var y = item.TranslatePoint(new Point(), scroll).Y;
+            if (y >= scroll.ViewportHeight || y + item.ActualHeight <= 0) continue;
+            visible[row.Line.DisplayKey] = y;
+            first = Math.Min(first, i);
+            last = i;
+        }
+        if (visible.Count != 0)
+            viewport = (first, last - first + 1);
+        return (visible, first, last);
     }
 
     private void FocusDetails(object sender,System.Windows.Input.KeyEventArgs e)

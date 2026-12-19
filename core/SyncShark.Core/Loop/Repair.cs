@@ -19,7 +19,7 @@ public sealed class Repair
     // Without listRemote only the local side is walked and merged; the Dropbox cursor continues.
     /// <summary>Runs one repair over the selected scope and returns the completeness flags and dirty-row count.</summary>
     public static async Task<RepairResult> RunAsync(PairDef pair, PathScope scope, ILocalObserver volume, IObservedStore store,
-        IRemoteReader reader, bool firstSync, string? rangePath, ILog log, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null, bool requested = false, bool listRemote = true, ObservationTrace? trace = null)
+        IRemoteReader reader, bool firstSync, string? rangePath, ILog log, CancellationToken ct, bool owned = false, Action<string,long,bool>? reconcile = null, bool requested = false, bool listRemote = true, ObservationTrace? trace = null, Func<bool>? retire = null)
     {
         var scan = new Repair();
         var range = PathNames.Composed(rangePath ?? "");
@@ -43,15 +43,26 @@ public sealed class Repair
 #if WINDOWS
             if (owned && local) local = CloudFiles.Binding(pair.LocalRoot, pair.Id) == true;
 #endif
-            if(slot!=null) lock(slot) slot.Phase=new(PairActivityKind.Compare,ItemCount:scan.localRows+scan.remoteRows);
+            if (slot != null) scan.BeginCompare(slot,retire,ct);
             merge.Start(); dirtied = await session.MergeAsync(local, remote, ct); merge.Stop();
             return new(local, remote, dirtied, scan.start, scan.cursor);
         }
         catch { local = remote = false; throw; }
         finally
         {
+            var stopped = retire?.Invoke() == true;
             if(slot!=null) lock(slot) slot.RepairFolder=null;
-            scan.LogEnd(log,range,dirtied,local,listRemote ? remote : null,merge);
+            if (stopped) log.Line(LogLine.Of("Stage", nameof(TextKey.StageRepair), range, LogLine.Stopped, LogLine.EndedOutcome));
+            else scan.LogEnd(log,range,dirtied,local,listRemote ? remote : null,merge);
+        }
+    }
+
+    private void BeginCompare(PairActivitySlot slot,Func<bool>? retire,CancellationToken ct)
+    {
+        lock (slot) {
+            // CancelAsync marks the parent synchronously, but the linked scan token can still lag it.
+            if (retire?.Invoke() == true) throw new OperationCanceledException(ct);
+            slot.Phase = new(PairActivityKind.Compare,ItemCount:localRows+remoteRows);
         }
     }
 

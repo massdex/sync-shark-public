@@ -59,7 +59,7 @@ internal static class FolderMoveBoundaryCheck
             if (line.StartsWith("Effect\tMoveLocal\t", StringComparison.Ordinal)) gate.Tombstone.Task.WaitAsync(ct).GetAwaiter().GetResult();
         });
         await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, observed, log);
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (cloud, cloud), SettingsParser.Load(), log, clock);
+        var loop = new PairLoop(pair, db, volume, PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, clock);
         var pump = volume.RunAsync(ct); var running = loop.RunAsync(ct);
         async Task Settle() {
             while (loop.Status.Phase != PairPhase.Idle || await db.Observed.NextDueAsync(pair.Id, ct) != null) {

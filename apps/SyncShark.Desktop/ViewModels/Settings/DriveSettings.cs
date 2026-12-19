@@ -74,7 +74,9 @@ public sealed class DriveSettings : ViewModelBase
         var account=Selected.Account;
         ClearError(); progress=ClientText.Get(enable ? ClientKey.DriveSettingUp : ClientKey.DriveTurningOff); NotifyState();
         try {
-            var reply=await host.Call(HostMethods.For<DriveSet>(),new DriveSet(account,pref));
+            ApiResult reply;
+            do { reply=await host.Call(HostMethods.For<DriveSet>(),new DriveSet(account,pref)); }
+            while (Selected?.Account == account && HostOutcomeText.TryAgain(reply, new Services.WpfDialogService()) && Selected?.Account == account);
             changeVersion++;
             var failure=reply.IsOk() ? null : HostOutcomeText.Display(reply);
             if(HostOutcomeText.Data<DriveStateRow>(reply) is {} row && row.Account==account)

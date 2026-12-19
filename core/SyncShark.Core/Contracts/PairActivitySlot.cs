@@ -6,6 +6,47 @@ public sealed partial class PairActivitySlot(Action? statusChanged = null)
     /// <summary>The slot associated with the current asynchronous flow, if any.</summary>
     public static AsyncLocal<PairActivitySlot?> Current { get; } = new();
 
+    internal volatile Func<Task<bool>>? CancelRepair;
+    private readonly HashSet<WorkingFile> files = [];
+    /// <summary>Capture executing files without waking the pair status watcher.</summary>
+    public WorkingFile[] Files { get { lock(this) return [.. files]; } }
+
+    /// <summary>One admitted file effect, from first execution through result reporting.</summary>
+    public sealed class WorkingFile : IDisposable
+    {
+        private static long ordinal;
+        private long done;
+        private PairActivitySlot? slot;
+        /// <summary>Process-wide start order.</summary>
+        public long Sequence { get; private set; }
+        /// <summary>Operation being attempted.</summary>
+        public Op Operation { get; private set; }
+        /// <summary>Relative destination.</summary>
+        public string Path { get; private set; } = "";
+        /// <summary>Relative source of a move.</summary>
+        public string? Previous { get; private set; }
+        /// <summary>Validated body size, when measured.</summary>
+        public long? Total { get; private set; }
+        /// <summary>Latest absolute post-write position.</summary>
+        public long Done => Interlocked.Read(ref done);
+        /// <summary>Register only after admission to the operation.</summary>
+        public void Start(Op operation,string path,string? previous=null,long? total=null) {
+            if(Current.Value is not {} owner) return;
+            slot=owner;
+            Operation=operation;
+            Path=path;
+            Previous=previous;
+            Total=total;
+            lock(owner) {
+                Sequence=Interlocked.Increment(ref ordinal);
+                owner.files.Add(this);
+            }
+        }
+        /// <summary>Publish a completed write without a status generation.</summary>
+        public void Update(long position) => Interlocked.Exchange(ref done,position);
+        /// <summary>Forget the file after reporting or abandonment.</summary>
+        public void Dispose() { if(slot is {} owner) lock(owner) owner.files.Remove(this); }
+    }
     private PairActivityInfo? phase, wait;
     private long remoteReads;
     internal string? ItemPath { get; private set; }

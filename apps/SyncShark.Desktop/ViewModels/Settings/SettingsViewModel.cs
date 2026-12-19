@@ -11,18 +11,25 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Settings;
 public sealed class SettingsViewModel : ViewModelBase
 {
     /// <summary>Connect the preference editors to their saved values.</summary>
-    public SettingsViewModel(ThemeService themes, IExternalActions external, IStructuredHost? host = null, Connections.ConnectionsViewModel? accounts = null) : this(themes, external, WpfExternalActions.RunKey, host, accounts: accounts) { }
+    public SettingsViewModel(ThemeService themes, IExternalActions external, IStructuredHost? host = null, Connections.ConnectionsViewModel? accounts = null, IDialogService? dialogs = null) : this(themes, external, WpfExternalActions.RunKey, host, accounts: accounts, dialogs: dialogs) { }
 
-    internal SettingsViewModel(ThemeService themes, IExternalActions external, string runKey, IStructuredHost? host = null, ReleaseUpdates? updates = null, Connections.ConnectionsViewModel? accounts = null)
+    internal SettingsViewModel(ThemeService themes, IExternalActions external, string runKey, IStructuredHost? host = null, ReleaseUpdates? updates = null, Connections.ConnectionsViewModel? accounts = null, IDialogService? dialogs = null)
     {
         // The host saves the app setting: the row shows the value of the last status read and saves through host.setSettings; a refusal stays on the row.
         Drives = new(host, accounts);
+        BinAction = new(action => host == null ? Task.CompletedTask : RunBinAction(host, dialogs, action),
+            _ => host != null, error => BinError = error.Message);
         FixWindowsNames = new(() => fixWindowsNames, async value => {
             if (host == null) return;
+            CanTryAgain = false;
             var reply = await host.Call(HostMethods.HostSetSettings, new HostSettings(FixWindowsNames: value));
-            if (!reply.IsOk()) throw new InvalidOperationException(HostOutcomeText.Display(reply));
+            if (!reply.IsOk()) {
+                CanTryAgain = HostOutcomeText.SaveFailed(reply) && value != fixWindowsNames;
+                throw new InvalidOperationException(HostOutcomeText.Display(reply));
+            }
             fixWindowsNames = value;
         });
+        TryAgain = Command(() => { if (CanTryAgain) FixWindowsNames.Value = !fixWindowsNames; });
         StartWithWindows = new(nameof(StartWithWindows), () => WpfExternalActions.StartsWithWindows(runKey), value => WpfExternalActions.SetStartWithWindows(value, runKey));
         IconStyle = new(nameof(IconStyle), themes.ReadIconStyle, themes.SelectIcons, () => themes.IconStyle);
         Choice = new(nameof(Choice), themes.ReadPreference, themes.Select, () => themes.Preference);
@@ -41,6 +48,28 @@ public sealed class SettingsViewModel : ViewModelBase
             finally { EndUpdate(); }
         }, () => !updateBusy && offer != null);
         OpenInstalledApps = Command<string>(link => { external.OpenLink(link); ClearError(); });
+    }
+
+    private async Task RunBinAction(IStructuredHost host, IDialogService? dialogs, object? action)
+    {
+        BinError = null;
+        var method = HostMethods.Named(CommandKeys.BinEmpty);
+        await MeasureBin(host, method);
+        if (action == null || dialogs?.Confirm(new(ClientText.Get(ClientKey.EmptyBinNow), ClientText.Get(ClientKey.EmptyBinWarning),
+            ClientText.Get(ClientKey.EmptyBinNow), ClientText.Get(ClientKey.CancelSafe), true)) != true) return;
+        try {
+            var reply = await host.Call(method, new EmptyBin(false));
+            if (!reply.IsOk()) BinError = HostOutcomeText.Display(reply);
+        } finally { await MeasureBin(host, method); }
+    }
+
+    private async Task MeasureBin(IStructuredHost host, string method)
+    {
+        var result = await host.Call(method, new EmptyBin(true));
+        BinSize = result.IsOk() && ApiExchange.Optional<long?>(result) is {} bytes
+            ? ClientText.Format(ClientKey.BinBytes, bytes) : null;
+        OnPropertyChanged(nameof(BinSize));
+        if (BinSize == null) throw new InvalidOperationException(result.IsOk() ? ClientText.Get(ClientKey.SyncSharkDidNotComplete) : HostOutcomeText.Display(result));
     }
 
     private async Task CheckForUpdatesAsync(ReleaseUpdates updates, bool automatic)
@@ -79,6 +108,16 @@ public sealed class SettingsViewModel : ViewModelBase
         OnPropertyChanged(nameof(DiagnosticsText));
     }
 
+    /// <summary>Previews retained bytes or asks before emptying the private bin.</summary>
+    public AsyncRelayCommand BinAction { get; }
+    private string? binError;
+    /// <summary>Failure specific to the bin action, not other Settings tabs.</summary>
+    public string? BinError { get => binError; private set => SetProperty(ref binError, value); }
+    /// <summary>Last measured logical size of retained files.</summary>
+    public string? BinSize { get; private set; }
+    /// <summary>Where to copy files out before startup expires them.</summary>
+    public string BinHint => ClientText.Format(ClientKey.BinLocation, global::SyncShark.Core.Contracts.SettingsParser.Load().RecycleBinTrimDays);
+
     /// <summary>Copies retained logs to a fresh text file in Downloads without contacting the host.</summary>
     public AsyncRelayCommand ExportDiagnostics { get; }
     /// <summary>The saved location or the reason the export failed.</summary>
@@ -99,11 +138,17 @@ public sealed class SettingsViewModel : ViewModelBase
     }
     /// <summary>Settings and commands for mounting connected account drives.</summary>
     public DriveSettings Drives {get;}
+    /// <summary>Reapply the declined choice to the current setting only.</summary>
+    public AsyncRelayCommand TryAgain { get; }
+    private bool canTryAgain;
+    /// <summary>Only a definite refusal can offer another attempt.</summary>
+    public bool CanTryAgain { get => canTryAgain; private set => SetProperty(ref canTryAgain, value); }
     private bool fixWindowsNames;
     /// <summary>Shows the app settings of a status read; a host with no store yet reports none, and the row keeps its value.</summary>
     internal void ApplyStatus(StatusRead status)
     {
         if (status.Host?.Settings is not { } settings) return;
+        if (fixWindowsNames != settings.FixWindowsNames) CanTryAgain = false;
         fixWindowsNames = settings.FixWindowsNames; FixWindowsNames.Reload();
     }
     /// <summary>The version and source revision stamped into this running Desktop build.</summary>

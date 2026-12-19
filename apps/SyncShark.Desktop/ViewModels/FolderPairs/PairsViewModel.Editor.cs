@@ -39,6 +39,8 @@ public sealed partial class PairsViewModel
         var reply=to==null ? await host.Call(HostMethods.PairAcceptRoots,request) : await SaveScope(d,(rows,preview)=>host.Call(HostMethods.PairAcceptRoots,request with {Rows=rows,Preview=preview}));
         if(reply==null) return false;
         ErrorMessage=HostOutcomeText.Failure(d.Name,reply);
+        if ((to == null || Selected?.Definition.Id == p.Definition.Id && moving == to) && HostOutcomeText.TryAgain(reply, dialogs))
+            return await AcceptRoots(p,choice,to);
         if(!reply.IsOk()) return false;
         if(ReferenceEquals(choices,restartChoices)) { restartChoices=new(); OnPropertyChanged(nameof(EditorChoices)); }
         if(to==null) return true;
@@ -73,6 +75,7 @@ public sealed partial class PairsViewModel
         var reply=await SaveScope(d,(rows,preview)=>host.Call(HostMethods.PairAdd,request with {Rows=rows,Preview=preview}));
         if(reply==null) return false;
         ErrorMessage=HostOutcomeText.Failure(name,reply);
+        if (selected?.Definition == d && submitted == (Draft,RuleInput) && HostOutcomeText.TryAgain(reply,dialogs)) return await Create(pair);
         if(!reply.IsOk() || HostOutcomeText.Data<PairDef>(reply) is not {} created || selected is not {} open || open.Definition!=d || submitted!=(Draft,RuleInput)) return false;
         // The open card becomes the created pair; its first launch already has its scope. Its choices were used up by this action.
         selected=host.Pairs.FirstOrDefault(p=>p.Definition.Id==created.Id) ?? open with {Definition=created};
@@ -146,6 +149,7 @@ public sealed partial class PairsViewModel
             var reply=await host.Call(HostMethods.For<PairUpdate>(),edit);
             if (Selected?.Definition.Id != p.Definition.Id || submitted!=(Draft,RuleInput,baseline)) return false;
             ErrorMessage=HostOutcomeText.Failure(p.Definition.Name,reply);
+            if(HostOutcomeText.TryAgain(reply,dialogs)) return await SaveIgnores(p);
             if (!reply.IsOk() || HostOutcomeText.Data<PairDef>(reply) is not {} saved) return false;
             baseline=PairDraft.IgnoreText(saved.Rules.Ignores);
         }

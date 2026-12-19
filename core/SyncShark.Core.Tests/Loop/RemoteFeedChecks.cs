@@ -49,7 +49,7 @@ internal static class RemoteFeedChecks
             return await cloud.ContinueAsync(at, token);
         });
         var clock = new SnapshotClock();
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (reader, cloud), SettingsParser.Load(), log, clock);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (reader, cloud), SettingsParser.Load(), log, clock);
         var running = Task.Run(() => loop.RunAsync(ct));
         try {
             while (loop.Status.Phase != PairPhase.Idle) { ct.ThrowIfCancellationRequested(); if (running.IsCompleted) await running; await Task.Yield(); }

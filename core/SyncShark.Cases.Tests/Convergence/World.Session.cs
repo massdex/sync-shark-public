@@ -201,6 +201,7 @@ public sealed partial class World
                 account.SeedDeletion(PathNames.RootedDropboxPath(remote, path), record);
             var (roots, _) = await SyncShark.Host.Host.ReadRootsAsync(pc.Files, pc.At(root), remote, account, ct);
             var def = new PairDef(start.Pair, start.Pair, pc.At(root), remote, account.Provider, start.Pair, (start.Rules ?? new([], [])) is var r && start.FirstSyncDone ? r : r with { FirstSyncs = [new("", start.Policy, OneSidePolicy.RespectDeletes)] }, roots, null);
+            clock.AdvanceSave();
             await db.Pairs.AddAsync(def, ct);
             if (start.BaseRows is { } rows)
                 foreach (var (path, basis) in rows)

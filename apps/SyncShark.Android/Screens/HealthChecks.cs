@@ -12,7 +12,7 @@ namespace SyncShark.Android.Screens;
 internal static class HealthChecks
 {
     internal enum Check { Notifications, Battery, ManualLaunch, Storage, Account, Network, Pairs }
-    internal sealed record Row(Check Kind,int Level,int Detail,bool CanFix=false,int PairNumber=0,DateTimeOffset? LastSync=null,string PairId=null)
+    internal sealed record Row(Check Kind,int Level,int Detail,bool CanFix=false,int PairNumber=0,DateTimeOffset? LastSync=null,string PairId=null,bool CanCancel=false,bool CanStart=true)
     {
         internal string Text(Context context) => PairNumber==0?context.GetString(Detail):string.Format(context.GetString(Resource.String.health_pair),
             PairNumber,context.GetString(Detail),LastSync?.ToLocalTime().ToString("g") ?? context.GetString(Resource.String.health_no_sync));
@@ -58,7 +58,7 @@ internal static class HealthChecks
             state=pair.ObservationAttached==false?Resource.String.health_watcher_missing:Resource.String.health_watcher_unknown;
         bool repair=state==Resource.String.health_stopped || state==Resource.String.health_watcher_missing;
         var level=repair?Resource.String.health_problem:state==Resource.String.health_network_hold || state==Resource.String.health_watcher_unknown?Resource.String.health_warning:Resource.String.health_ok;
-        rows.Add(new(Check.Pairs,level,state,repair,index,pair.LastSuccessfulFullEnd,pair.Definition.Id));
+        rows.Add(new(Check.Pairs,level,state,repair || pair.CanCancelRepair,index,pair.LastSuccessfulFullEnd,pair.Definition.Id,pair.CanCancelRepair,SyncShark.Host.Presentation.PairStateMapper.CanStartRepair(pair)));
     }
 
     internal static string Report(Context context,IEnumerable<Row> checks) => string.Join(Environment.NewLine,

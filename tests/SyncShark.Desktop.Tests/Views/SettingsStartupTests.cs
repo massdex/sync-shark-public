@@ -17,6 +17,24 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 [Collection(nameof(WpfCollection))]
 public sealed class SettingsStartupTests(WpfTestApp wpf)
 {
+    /// <summary>Only confirmation empties the bin, then Settings refreshes the size.</summary>
+    [Fact]
+    public void Bin_preview_and_cancellation_never_empty_and_confirmation_remeasures() => wpf.Run(app =>
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        using var themes = new ThemeService(app, Path.Combine(directory.FullName, "theme.txt"));
+        var host = new Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost([]);
+        var dialogs = new RecordingDialogService { ConfirmResult = false };
+        var settings = new SettingsViewModel(themes, new RecordingExternalActions(), host, dialogs: dialogs);
+        settings.BinAction.Execute(null);
+        Assert.Equal(1, host.Sends); Assert.Empty(dialogs.Confirmations); Assert.NotNull(settings.BinSize);
+        settings.BinAction.Execute("empty");
+        Assert.True(Assert.Single(dialogs.Confirmations).IsDestructive); Assert.Equal(2, host.Sends);
+        dialogs.ConfirmResult = true; settings.BinAction.Execute("empty");
+        Assert.Equal(5, host.Sends); Assert.Null(settings.ErrorMessage);
+        directory.Delete(true);
+    });
+
     [Fact]
     public void The_rename_setting_is_read_from_the_host_and_saved_by_it() => wpf.Run(app =>
     {

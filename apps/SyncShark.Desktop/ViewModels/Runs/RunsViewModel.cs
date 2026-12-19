@@ -19,10 +19,10 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         get => operationCategory;
         set { if (operationCategory != value) { operationCategory = value; OnPropertyChanged(nameof(FilterActive)); } }
     }
-    /// <summary>Takes Home's filters all at once and stops the current read; the navigation that follows reads once with them.</summary>
+    /// <summary>Takes Home's filters together; navigation compares them with the current selection.</summary>
     internal void SetHomeFilters(string show, string period, int? category)
     {
-        StopHistory(); Choices.Clear();
+        Choices.Clear();
         this.show = show; this.period = period; search = ""; pathScope = null; marker = null; lastDay = null; operationCategory = category;
         foreach (var name in new[] { nameof(Show), nameof(Period), nameof(Search), nameof(ScopeText), nameof(FilterActive) }) OnPropertyChanged(name);
     }
@@ -41,7 +41,11 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     private string show=ActivityFilter.DefaultShow, period=ActivityFilter.DefaultPeriod, search="";
     private RunLineRowViewModel? detail, marker;
     private DateTime? lastDay;
-    private DateTime readEnd;
+    private CancellationTokenSource? sampling;
+    internal (int First,int Count) Viewport;
+    private HistoryRow[] display=[];
+    private long? before;
+    private bool moreWork;
     private readonly IStructuredHost commands;
     private ActivityPage? page;
     private List<HistoryKey> above = [];
@@ -58,7 +62,9 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ErrorMessage)) OnPropertyChanged(nameof(HeaderStatus)); };
         this.host=host; gate=new(dispatcher); this.fixture=fixture; this.commands=commands;
         if(host is LiveHost live) live.FollowChanged+=NotifyFollowing;
-        SyncNowCommand=Command(async()=>{if(SelectedPair is {} p && p!=PairOption.All){ActionMessage=await SyncAll.SyncAllCoordinator.Repair(commands,p.PairId,p.Name); OnPropertyChanged(nameof(ActionMessage));}},()=>CanAct && SelectedPair!=null && SelectedPair!=PairOption.All);
+        SyncNowCommand=SyncAll.SyncAllCoordinator.PairAction(commands,target=>target as PairInfo ?? RepairTarget,text=>{ActionMessage=text; OnPropertyChanged(nameof(ActionMessage));},
+            available:()=>CanAct,canStart:()=>!SyncNowCommand!.IsExecuting);
+        SyncNowCommand.CanExecuteChanged+=(_,_)=>OnPropertyChanged(nameof(RepairTarget));
         Choices = new(Changed);
         ClearFilters=Command(()=>{Choices.Clear(); search=""; show=ActivityFilter.DefaultShow; period=ActivityFilter.DefaultPeriod; selectedPair=PairOptions.FirstOrDefault(); pathScope=null;marker=null;
             foreach(var name in new[]{nameof(Search),nameof(Show),nameof(Period),nameof(SelectedPair)}) OnPropertyChanged(name);
@@ -69,6 +75,8 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         Previous=Command(()=>{lastDay=previousDay;return Load();},()=>CanAct && marker==null && HasOlder);
         Reset=Command(()=>{OperationCategory=null;marker=null;lastDay=null;return Load();},()=>CanAct);
     }
+    /// <summary>The shown pair's live Repair action; the aggregate has none.</summary>
+    public PairInfo? RepairTarget => facts.FirstOrDefault(p=>p.Definition.Id==SelectedPair?.PairId);
     public AsyncRelayCommand SyncNowCommand {get;}
     public AsyncRelayCommand ClearFilters {get;}
     public AsyncRelayCommand Retry {get;}
@@ -95,8 +103,9 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         if (visible == value) return;
         visible = value;
         if (!visible) {
-            if (Reading && page == null) retryRequest = null;
-            StopHistory();
+            sampling?.Cancel();
+            if (page!=null && Reading) StopHistory();
+            else Follow();
         }
         else if (page == null && CanAct && !Reading && retryRequest == null) _ = Load();
         else if (!Reading) _ = Arm();
@@ -116,6 +125,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
 
     private void StopHistory()
     {
+        sampling?.Cancel();
         gate.Advance();
         pending = null;
         Follow();
@@ -131,20 +141,20 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
     public string Period {get=>period;set{if(value!=null && SetProperty(ref period,value)){marker=null;Changed();}}}
     public string Search {get=>search;set{var scoped=pathScope!=null;pathScope=null;if(SetProperty(ref search,value??"") || scoped)Changed();}}
     private (DateTime Since, DateTime Until) Bounds => ActivityFilter.Bounds(lastDay??DateTime.Today, Period == ActivityFilter.Retention ? RetentionDays : ActivityFilter.Days(Period));
-    public RunLineRowViewModel? Detail {get=>detail;set=>SetProperty(ref detail,value);}
+    public RunLineRowViewModel? Detail {get=>detail;set=>SetProperty(ref detail,value?.Line.IsWorking==true?null:value);}
     private void Changed(){OnPropertyChanged(nameof(ScopeText));OperationCategory=null;OnPropertyChanged(nameof(FilterActive));lastDay=null;_=Load();}
     public void SelectPair(string pairId){if(PairOptions.FirstOrDefault(p=>p.PairId==pairId) is {} p)SelectedPair=p;}
-    internal Task ApplyPairsAsync(IReadOnlyCollection<PairInfo> pairs,bool usable,bool refresh=false,string? requestedPair=null, (string Path,bool Folder)? scope=null,bool keepRows=false)
+    internal Task ApplyPairsAsync(IReadOnlyCollection<PairInfo> pairs,bool usable,bool refresh=false,string? requestedPair=null, (string Path,bool Folder)? scope=null,bool keepRows=false,bool replace=false)
     {
         if (!usable) OperationCategory=null;
         var options=usable ? pairs.Select(p=>new PairOption(p.Definition.Id,p.Definition.Name,fixture)).Prepend(PairOption.All).ToArray() : [];
-        var account = Account();
-        var current = page?.Next ?? retryRequest;
-        bool changed = CanAct != usable || usable && readEnd != Bounds.Until ||
-            current != null && (current.Account ?? string.Empty) != account ||
-            !facts.Select(p => p.Definition.Id).SequenceEqual(pairs.Select(p => p.Definition.Id));
+        var current = retryRequest?.Action==ActivityRead.Open ? retryRequest : page?.Next;
+        var targetPair=requestedPair??selectedPair?.PairId;
+        IEnumerable<(string,string,string?)> Members(IEnumerable<PairInfo> items,bool logs) => items.Where(p=>string.IsNullOrEmpty(targetPair)||p.Definition.Id==targetPair)
+            .Select(p=>(p.Definition.Id,p.Definition.ConnectionId,logs?p.CurrentLog:null));
+        bool changed=replace || CanAct!=usable || !Members(facts,false).ToHashSet().SetEquals(Members(pairs,false));
         bool relabel = !PairOptions.SequenceEqual(options);
-        bool rotated = !changed && facts.Zip(pairs).Any(x => x.First.CurrentLog != x.Second.CurrentLog);
+        bool rotated = !changed && !Members(facts,true).ToHashSet().SetEquals(Members(pairs,true));
         facts=pairs;CanAct=usable;OnPropertyChanged(nameof(CanAct));OnPropertyChanged(nameof(Unavailable));
         if(relabel){PairOptions=options;OnPropertyChanged(nameof(PairOptions));}
         var pair=options.FirstOrDefault(p=>p.PairId==(requestedPair??selectedPair?.PairId))??options.FirstOrDefault();
@@ -157,11 +167,13 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         }
         if(scope is {} target)SetPathScope(target.Path,target.Folder);
         SyncNowCommand.RaiseCanExecuteChanged();Retry.RaiseCanExecuteChanged();Reset.RaiseCanExecuteChanged();
-        if (changed || scope != null || refresh && !Reading && marker == null)
-            return Load(keepRows && !changed);
+        bool same=usable && ActivityReader.SameSelection(current,Selection());
+        if(changed || usable && (!same || !visible && rotated || refresh && marker==null))
+            return Load((keepRows || rotated || refresh) && same && !changed);
         if (page != null && !Reading) {
             if (relabel) Render(page);
             if (visible && (rotated || relabel)) return Arm();
+            if(visible && above.Count==0) _=Progress();
         }
         return Task.CompletedTask;
     }
@@ -178,30 +190,53 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         previousDay = null;
         HasOlder = false;
         if (!keepRows) rendered.Clear();
-        var (start, end) = Bounds;
-        readEnd = end;
+        display=[];
+        before=null;
+        moreWork=false;
         if (!CanAct) {
             Detail = null;
             RunsEmptyState = null;
             Publish();
             return Task.CompletedTask;
         }
+        return ReadPage(Selection());
+    }
+    private ActivityRequest Selection() {
+        var (start,end)=Bounds;
         var query = new ActivityQuery(start, end, show, search, [..Choices.SelectedOperations], [..Choices.SelectedTypes],
             pathScope, OperationCategory, marker?.Run,
             marker?.Run?.Outcome is global::SyncShark.Cli.Shared.RunHistory.Running or global::SyncShark.Cli.Shared.RunHistory.Unexpected
                 ? null : marker?.Line.RecordEnd);
         var account = Account();
-        return ReadPage(new(ActivityRead.Open, query, account.Length == 0 ? null : account,
-            selectedPair == PairOption.All ? null : selectedPair?.PairId, marker?.Line.Log));
+        return new(ActivityRead.Open, query, account.Length == 0 ? null : account,
+            selectedPair == PairOption.All ? null : selectedPair?.PairId, marker?.Line.Log);
     }
 
     internal Task<bool> Scroll(ActivityRead direction, int demand)
     {
         if (!visible || Reading || page == null || demand <= 0 ||
-            (direction == ActivityRead.Older ? !page.OlderAvailable || page.Rows.Length == 0 : above.Count == 0))
+            !ActivityReader.CanScroll(page,display,moreWork,before,above.Count,direction==ActivityRead.Older))
             return Task.FromResult(false);
-        return ReadPage(ActivityReader.ScrollRequest(page.Next, direction, demand, above));
+        var request=ActivityReader.ScrollRequest(page.Next,direction,demand,above,display,before);
+        return request.Action==ActivityRead.Progress ? Progress(request) : ReadPage(request);
     }
+    private Task<bool> Progress(ActivityRequest? move=null) => ActivityReader.FollowProgress(ref sampling,gate.Token,
+        ()=> (visible && above.Count==0 ? page?.Next:null,facts,DisplayLimit,Viewport.First,Viewport.Count,display,before,moreWork),commands.Call,
+        (work,boundary,more)=> {
+            bool moved=before!=boundary, same=more==moreWork && display.TakeWhile(r=>r.Line.IsWorking).Select(r=>r.Line.DisplayKey).SequenceEqual(work.Select(r=>r.Line.DisplayKey));
+            before=boundary;
+            moreWork=more;
+            if(same && RunsEmptyState!=ClientText.Get(ClientKey.ActivityUnreadable)) {
+                for(int i=0;i<work.Length;i++) {
+                    display[i]=work[i];
+                    rendered[i].UpdateProgress(work[i].Line);
+                }
+            } else if(page!=null) Render(page,work);
+            if(moved && !Reading) _=Arm();
+        },()=>{
+            RunsEmptyState=ClientText.Get(ClientKey.ActivityUnreadable);
+            Publish();
+        },move);
 
     // Progress, cancellation and acceptance share a generation so an old read cannot update the new selection.
     private async Task<bool> ReadPage(ActivityRequest request, CancellationToken watch = default, bool closed = false)
@@ -210,6 +245,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         var generation = gate.Generation;
         using var scope = CancellationTokenSource.CreateLinkedTokenSource(watch, gate.Token);
         pending = scope;
+        if(request.Prefix!=null) sampling?.Cancel();
         if (!watch.CanBeCanceled) Follow();
         if (request.Action == ActivityRead.Open) {
             retryRequest = request;
@@ -222,17 +258,7 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
             HasOlder = true;
             Publish();
         });
-        ApiResult? result = null;
-        ActivityPage? received = null;
-        try {
-            result = await commands.StreamAsync(HostMethods.For<ActivityRequest>(), request, Earlier, scope.Token);
-            if (result.IsOk() || result.Status == ApiResult.Faults.Partial)
-                received = ApiExchange.Optional<ActivityPage>(result);
-        } catch (OperationCanceledException) when (scope.IsCancellationRequested) {
-            // Cancellation never accepts even a partially received window.
-        } catch (Exception error) when (error is IOException or InvalidDataException or TimeoutException or System.Text.Json.JsonException) {
-            result = new(ApiResult.Faults.Unavailable, Reason: error.Message);
-        }
+        var (result, received) = await Fetch(request, Earlier, scope.Token);
         bool accepted = false;
         Task follow = Task.CompletedTask;
         await gate.FinishReadAsync(generation, () => {
@@ -253,6 +279,22 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         return accepted && gate.IsCurrent(generation);
     }
 
+    private async Task<(ApiResult? Result, ActivityPage? Page)> Fetch(ActivityRequest request, Func<System.Text.Json.JsonElement,Task> earlier, CancellationToken token)
+    {
+        ApiResult? result = null;
+        ActivityPage? received = null;
+        try {
+            result = await commands.StreamAsync(HostMethods.For<ActivityRequest>(), request, earlier, token);
+            if (result.IsOk() || result.Status == ApiResult.Faults.Partial)
+                received = ApiExchange.Optional<ActivityPage>(result);
+        } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+            // Cancellation never accepts even a partially received window.
+        } catch (Exception error) when (error is IOException or InvalidDataException or TimeoutException or System.Text.Json.JsonException) {
+            result = new(ApiResult.Faults.Unavailable, Reason: error.Message);
+        }
+        return (result, received);
+    }
+
     private bool AcceptPage(ActivityRequest sent, ActivityPage? received, ApiResult? result, bool closed)
     {
         bool listing = retryRequest?.Action == ActivityRead.Open && sent.Action != ActivityRead.Open;
@@ -262,13 +304,20 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
             Publish();
             return false;
         }
-        if (sent.Action == ActivityRead.Open) above = [];
+        if (sent.Action == ActivityRead.Open) {
+            above = [];
+            before=null;
+        }
         if (!listing) retryRequest = sent.Action == ActivityRead.Open && result?.Reason != null ? sent : null;
         if (closed && sent.Growth is { } growth) {
             var positions = received.Next.Positions!;
             var index = Array.FindIndex(positions, p => p.Pair == growth.Pair && p.Log == growth.Log);
             if (index >= 0 && positions[index].Forward == growth.End && positions[index].Fault == null)
                 positions[index] = positions[index] with { Closed = true };
+        }
+        if(above.Count!=0 || sent.Action==ActivityRead.Open) {
+            display=[];
+            moreWork=false;
         }
         page = received;
         ClearError();
@@ -283,7 +332,8 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         var positions = page?.Next.Positions;
         var live = host as LiveHost;
         var generation = gate.Generation;
-        if (!visible || positions == null || above.Count != 0 || marker != null || lastDay != null ||
+        if(visible && positions!=null && above.Count==0) _=Progress();
+        if (!visible || positions == null || before!=null || above.Count != 0 || marker != null || lastDay != null ||
             retryRequest is { Growth: not null } or { Action: ActivityRead.Retry } or { Action: ActivityRead.Newer, Prefix: null }) {
             Follow(delivering: delivering);
             return;
@@ -305,53 +355,55 @@ public sealed class RunsViewModel : ViewModelBase, IDisposable
         }
         if (!delivering && appendHandler != null) Follow();
         followingPair = PairOptions.First(p => p.PairId == pos.Pair).Name;
-        async Task Receive(Wake wake, CancellationToken ct) {
-            if (ct.IsCancellationRequested || !gate.IsCurrent(generation) || Reading || page == null) return;
-            if (wake.Fault != null || wake.Position is not { } end || end < pos.Forward) {
-                retryRequest = page.Next with { Action = ActivityRead.Newer };
-                RunsEmptyState = ClientText.Get(ClientKey.ActivityUnreadable);
-                Publish();
-                await Arm(ct);
-            } else if (end > pos.Forward) {
-                await ReadPage(page.Next with { Action = ActivityRead.Newer, Growth = new(pos.Pair, pos.Log, end) }, ct, wake.Closed);
-            } else if (wake.Closed) {
-                positions[Array.IndexOf(positions, pos)] = pos with { Closed = true };
-                await Arm(ct);
-            }
-        }
         appendHandler = (_, e) => {
             if (e.RunId == pos.Log) gate.Apply(generation, e, a => {
                 if (!visible || page?.Next.Positions != positions || above.Count != 0) return;
-                _ = Receive(new(generation, a.Position ?? a.Lines.LastOrDefault()?.RecordEnd, true) { Closed = a.Closed, Fault = a.Error }, default);
+                _ = Receive(new(generation, a.Position ?? a.Lines.LastOrDefault()?.RecordEnd, true) { Closed = a.Closed, Fault = a.Error }, default, generation, positions, pos);
             });
         };
         live?.History.Select(pos.Log, pos.Forward, 0);
-        Follow(Receive, delivering);
+        Follow((wake, ct) => Receive(wake, ct, generation, positions, pos), delivering);
     }
 
-    private void Render(ActivityPage active)
+    private async Task Receive(Wake wake, CancellationToken ct, long generation, HistoryPosition[] positions, HistoryPosition pos) {
+        if (ct.IsCancellationRequested || !gate.IsCurrent(generation) || Reading || page == null) return;
+        if (wake.Fault != null || wake.Position is not { } end || end < pos.Forward) {
+            retryRequest = page.Next with { Action = ActivityRead.Newer };
+            RunsEmptyState = ClientText.Get(ClientKey.ActivityUnreadable);
+            Publish();
+            await Arm(ct);
+        } else if (end > pos.Forward) {
+            await ReadPage(page.Next with { Action = ActivityRead.Newer, Growth = new(pos.Pair, pos.Log, end) }, ct, wake.Closed);
+        } else if (wake.Closed) {
+            positions[Array.IndexOf(positions, pos)] = pos with { Closed = true };
+            await Arm(ct);
+        }
+    }
+
+    private void Render(ActivityPage active,HistoryRow[]? work=null)
     {
         var prior = Detail;
         DateTime? day = null;
         var pairs = PairOptions.ToDictionary(p => p.PairId);
         var definitions = facts.ToDictionary(p => p.Definition.Id, p => p.Definition);
-        static (string?,string?,long?) Key(RunLine line) => (line.Pair, line.Log, line.RecordEnd);
-        var current = active.Rows.ToDictionary(r => Key(r.Line));
+        display=ActivityReader.Display(work??display,active.Rows,DisplayLimit,moreWork);
+        var current = display.ToDictionary(r => r.Line.DisplayKey);
         for (int i = rendered.Count - 1; i >= 0; i--) {
             var old = rendered[i];
-            if (!current.TryGetValue(Key(old.Line), out var row) || old.Run != row.Run || old.PairName != pairs[old.Line.Pair!].Name)
+            if (!current.TryGetValue(old.Line.DisplayKey, out var row) || old.Run != row.Run || old.PairName != pairs[old.Line.Pair!].Name)
                 rendered.RemoveAt(i);
         }
-        var kept = rendered.ToDictionary(row => Key(row.Line));
-        for (int i = 0; i < active.Rows.Length; i++) {
-            var row = active.Rows[i];
-            if (kept.TryGetValue(Key(row.Line), out var vm)) {
+        var kept = rendered.ToDictionary(row => row.Line.DisplayKey);
+        for (int i = 0; i < display.Length; i++) {
+            var row = display[i];
+            if (kept.TryGetValue(row.Line.DisplayKey, out var vm)) {
+                vm.UpdateProgress(row.Line);
                 if (rendered[i] != vm) rendered.Move(rendered.IndexOf(vm), i);
             } else {
                 var pair = pairs[row.Line.Pair!];
                 vm = new(row.Line, pair, row.Run);
                 if (row.Run != null) vm.ShowEvents = Command(() => ShowRunEvents(vm));
-                vm.OpenPairCommand = Command(() => OpenPair!(pair.PairId), () => OpenPair != null);
+                if(!row.Line.IsWorking) vm.OpenPairCommand = Command(() => OpenPair!(pair.PairId), () => OpenPair != null);
                 vm.WithPathActions(definitions.GetValueOrDefault(pair.PairId), External);
                 rendered.Insert(i, vm);
             }

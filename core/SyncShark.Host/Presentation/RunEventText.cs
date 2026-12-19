@@ -12,7 +12,8 @@ public static class RunEventText
         item.Kind == RunEventKind.Effect && item.Outcome is nameof(Side.Local) or nameof(Side.Remote);
 
     /// <summary>Whether the event is a completed move that names its previous path.</summary>
-    public static bool HasMovePaths(RunEvent item) => IsCompletedEffect(item) && item.Path.Length != 0 && item.Detail.Length != 0 &&
+    public static bool HasMovePaths(RunEvent item) => IsCompletedEffect(item) && MovePaths(item);
+    private static bool MovePaths(RunEvent item) => item.Path.Length != 0 && item.Detail.Length != 0 &&
         MoveOperation.IsMove(item.What);
 
     private static string FailureKey(RunEvent item) => nameof(RunEventKind.Failed) + item.What;
@@ -39,7 +40,7 @@ public static class RunEventText
     public static string DisplayOperation(RunEvent item)
     {
         var op = item.What;
-        if (HasMovePaths(item) && PathNames.Same(PathNames.Parent(item.Path), PathNames.Parent(item.Detail)))
+        if ((IsCompletedEffect(item) || item.IsWorking) && MovePaths(item) && PathNames.Same(PathNames.Parent(item.Path), PathNames.Parent(item.Detail)))
             op = op is nameof(Op.MoveLocal) or nameof(Op.RenameCaseLocal) ? nameof(Op.RenameCaseLocal) : nameof(Op.RenameCaseRemote);
         return op;
     }

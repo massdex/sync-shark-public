@@ -23,6 +23,7 @@ public sealed class DriveSettingsTests
         internal readonly List<DriveSet> Changes=[];
         internal Task<DriveStateRow[]>? NextList;
         public async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default) {
+            if(input is HostSettings) return await SetReply.Task;
             if(input is DriveSet change) { Changes.Add(change); return await SetReply.Task; }
             if(input is Empty && method==HostMethods.DriveList) {
                 var held=NextList; NextList=null;

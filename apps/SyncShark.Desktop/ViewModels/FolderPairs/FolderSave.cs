@@ -49,7 +49,7 @@ public sealed class FolderSave : ViewModelBase
             if(!dialogs.ConfirmFolders(form) || !form.Ready) return null;
             var batch=form.Batch(false);
             var reply=await form.send(batch);
-            if(submit==null && reply.Reason==ApiResult.Stale) { form.siblings=null; await form.Preview(); if(form.Ready) continue; return reply; }
+            if(submit==null && (HostOutcomeText.TryAgain(reply,dialogs) || reply.Reason==ApiResult.Stale)) { form.siblings=null; await form.Preview(); if(form.Ready) continue; return reply; }
             return submit==null && FolderChangeText.LocalOnlyFailure(reply,batch,HostOutcomeText.Display(reply),DesktopText.Device) is {} failure ? reply with { Reason=failure } : reply;
         }
     }

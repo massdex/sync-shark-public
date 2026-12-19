@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,7 +16,7 @@ public sealed class PrivateBin(string dataRoot, int retentionDays)
     // Trim cannot remove a copy between the flush and removal of its original.
     private static readonly SemaphoreSlim custody = new(1, 1);
 
-    internal async Task KeepAsync(PairDef pair, string path, LocalFacts expected, CancellationToken ct, string? selected = null)
+    internal async Task<(string Entry, string Path)?> KeepAsync(PairDef pair, string path, LocalFacts expected, CancellationToken ct, string? selected = null)
     {
         await custody.WaitAsync(ct);
         try
@@ -24,7 +25,9 @@ public sealed class PrivateBin(string dataRoot, int retentionDays)
             var entry = Directory.CreateDirectory(Path.Combine(root, ResourceNames.NewId()));
             ct.ThrowIfCancellationRequested();
             if (selected != null) item = LocalWrites.Target(pair, selected, exact: true);
-            await KeepItem(pair, item, expected, Path.Combine(entry.FullName, PathNames.Name(item.Path)), ct);
+            var leaf = PathNames.Name(item.Path);
+            await KeepItem(pair, item, expected, Path.Combine(entry.FullName, leaf), ct);
+            return (entry.Name, leaf);
         }
         catch (Exception e) when (LocalWrites.FullVolume(e)) { throw new InsufficientSpaceException(e); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or global::Android.Systems.ErrnoException)
@@ -87,6 +90,26 @@ public sealed class PrivateBin(string dataRoot, int retentionDays)
         File.Delete(held);
     }
 
+    internal async Task<LocalReadStream?> OpenAsync((string Entry, string Path) copy, CancellationToken ct)
+    {
+        if (copy.Entry.Length != ResourceNames.IdLength || !Guid.TryParseExact(copy.Entry, ResourceNames.IdFormat, out _)) return null;
+        await custody.WaitAsync(ct);
+        try
+        {
+            var path = root;
+            foreach (var part in PathNames.NormalizeInventoryPath(copy.Path).Split('/').Prepend(copy.Entry))
+            {
+                if (LocalInventory.Read(path) is not { IsFolder: true, Size: >= 0 }) return null;
+                var selected = Path.Combine(path, part);
+                path = !global::System.Text.Ascii.IsValid(part) && LocalInventory.Read(selected) == null &&
+                    PathNames.Alternate(part, static name => LocalWrites.CheckedParts(name)) is {} other ? Path.Combine(path, other) : selected;
+            }
+            return LocalInventory.Read(path) is { IsFolder: false, Size: >= 0 } ? new LocalReadStream(File.OpenRead(path)) : null;
+        }
+        catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is ArgumentException or global::Android.Systems.ErrnoException) { return null; }
+        finally { custody.Release(); }
+    }
+
     public async Task<long> SizeAsync(CancellationToken ct)
     {
         await custody.WaitAsync(ct);
@@ -102,20 +125,23 @@ public sealed class PrivateBin(string dataRoot, int retentionDays)
         finally { custody.Release(); }
     }
 
-    internal Task EmptyAsync(CancellationToken ct) => ClearAsync(null, ct);
-    internal Task TrimAsync(TimeProvider clock, CancellationToken ct) => ClearAsync(clock.GetUtcNow().UtcDateTime.AddDays(-retentionDays), ct);
+    internal Task<IReadOnlySet<string>> EmptyAsync(CancellationToken ct) => ClearAsync(null, ct);
+    internal Task<IReadOnlySet<string>> TrimAsync(TimeProvider clock, CancellationToken ct) => ClearAsync(clock.GetUtcNow().UtcDateTime.AddDays(-retentionDays), ct);
 
-    private async Task ClearAsync(DateTime? cutoff, CancellationToken ct)
+    private async Task<IReadOnlySet<string>> ClearAsync(DateTime? cutoff, CancellationToken ct)
     {
         await custody.WaitAsync(ct);
         try
         {
-            if (!Directory.Exists(root)) return;
+            var retained = new HashSet<string>();
+            if (!Directory.Exists(root)) return retained;
             foreach (var entry in Directory.GetDirectories(root))
             {
                 ct.ThrowIfCancellationRequested();
                 if (cutoff == null || Directory.GetLastWriteTimeUtc(entry) < cutoff) Directory.Delete(entry, recursive: true);
+                else retained.Add(Path.GetFileName(entry));
             }
+            return retained;
         }
         finally { custody.Release(); }
     }

@@ -23,7 +23,7 @@ public sealed class DesktopTextTests
         { "Effect", "Upload", "Remote", "Uploaded to Dropbox" },
         { "Effect", "Download", "Local", "Downloaded to PC" },
         { "Effect", "DeleteRemote", "Remote", "Deletion synced to Dropbox" },
-        { "Effect", "DeleteLocal", "Local", "Deletion synced to PC (in Recycle Bin)" },
+        { "Effect", "DeleteLocal", "Local", "Deletion synced to PC (in private recovery bin)" },
         { "Effect", "PlaceOnline", "Local", "Made online-only on PC" },
         { "Effect", "Keep", "Local", "Kept on this PC" },
         { "Effect", "Release", "Local", "Freed space on PC (still on Dropbox)" },

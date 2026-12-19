@@ -27,7 +27,7 @@ internal sealed partial class HomePage
             if(x.Kind==HomeFactKind.Path) PathLabel.Show(value,x.Value); else value.Text=x.Value;
         });
         actions=new LinearLayout(ui);body.AddView(actions);
-        PairAction(Resource.Drawable.ic_sync,Resource.String.sync_now,true);pause=PairAction(Resource.Drawable.ic_pause,Resource.String.home_pause,false);
+        repair=PairAction(Resource.Drawable.ic_sync,Resource.String.sync_now,true);pause=PairAction(Resource.Drawable.ic_pause,Resource.String.home_pause,false);
     }
     private Google.Android.Material.Button.MaterialButton PairAction(int icon,int label,bool sync)
     {
@@ -51,12 +51,15 @@ internal sealed partial class HomePage
         if(pair==null){rows.AddRange(shown.GroupBy(p=>PairStateMapper.StateText(PairStateMapper.Map([p]),p)).Select(g=>new HomeFact(HomeFactKind.Text,g.Key,g.Count().ToString())));
         }
         else { AddPairFacts(rows,pair,card);var (label,icon)=PauseAction.For(pair.Definition.Rules.Paused);
+            repair.Enabled=pair.CanCancelRepair || PairStateMapper.CanStartRepair(pair);
+            repair.SetIconResource(pair.CanCancelRepair ? global::Android.Resource.Drawable.IcMenuCloseClearCancel : Resource.Drawable.ic_sync);
+            Name(repair,ui.GetString(pair.CanCancelRepair ? Resource.String.cancel : Resource.String.sync_now));
             pause.SetIconResource(icon);Name(pause,ui.GetString(label)); }
         facts.Update(rows);
     }
     private void AddPairFacts(List<HomeFact> rows,PairInfo pair,HomeActivityCard card)
     {
-        foreach(var text in new[]{card?.Read,card?.Write,card?.Note,card?.Batch,card?.Bytes}.Where(t=>!string.IsNullOrEmpty(t)).Distinct())rows.Add(new HomeFact(HomeFactKind.Text,text,string.Empty));
+        foreach(var text in new[]{card?.Operation,card?.Note,card?.Contents,card?.Reason,card?.ProgressText}.Where(t=>!string.IsNullOrEmpty(t)).Distinct())rows.Add(new HomeFact(HomeFactKind.Text,text,string.Empty));
         rows.Add(new HomeFact(HomeFactKind.Path,ui.GetString(Resource.String.editor_phone_folder),pair.Definition.LocalRoot));
         rows.Add(new HomeFact(HomeFactKind.Text,ui.GetString(Resource.String.editor_dropbox_folder),pair.Definition.RemoteRoot));
         rows.Add(new HomeFact(HomeFactKind.Text,ui.GetString(Resource.String.home_last_sync),pair.LastSuccessfulFullEnd?.ToLocalTime().ToString("g")??ui.GetString(Resource.String.health_no_sync)));

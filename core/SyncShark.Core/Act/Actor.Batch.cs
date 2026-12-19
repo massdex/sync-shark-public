@@ -1,9 +1,12 @@
+using static System.Globalization.CultureInfo;
+using System.Diagnostics;
 using SyncShark.Core.Store;
 
 namespace SyncShark.Core.Act;
 
 public sealed partial class Actor
 {
+    private static Side Destination(Op op) => op is Op.Upload or Op.MoveRemote or Op.RenameCaseRemote or Op.RenameRemote or Op.DeleteRemote or Op.CreateRemoteFolder ? Side.Remote : Side.Local;
     private static int Phase(Op op) => op switch {
         Op.CreateLocalFolder or Op.CreateRemoteFolder=>1,Op.Upload=>2,_ when op.IsMove()=>3,
         Op.DeleteLocal or Op.DeleteRemote=>4,Op.Download or Op.Release or Op.PlaceOnline=>5,_=>0 };
@@ -80,6 +83,7 @@ public sealed partial class Actor
                 // After a full disk no download or Keep starts in any part; the ordered part's other steps still run.
                 if(spaceExhausted.IsCancellationRequested && (failed==null || s.Op==Op.Download)) continue;
                 ct.ThrowIfCancellationRequested(); var path=s.Target ?? s.Row.Path;
+                using var file=new PairActivitySlot.WorkingFile();
                 Recorded? completed=null; Exception? error=null;
                 try
                 {
@@ -87,16 +91,15 @@ public sealed partial class Actor
                     if((failed!=null && PathNames.Ancestors(path).Any(a=>failed.Contains((side,PathNames.Key(a))))) || Excluded(s)) completed=Status(s,RecordKind.Waiting);
                     else if(side==Side.Remote && !(s.Op==Op.DeleteRemote && s.Row.Remote?.IsFolder==true)) remote.Add(s);
                     else if(placements!=null && (op==Op.Release || !LocalFacts.IsPointer(s.Row.Local) && InFolder(folders,On(s.Row,Side.Local))))
-                        placements.Add(Finish(s,ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,spaceExhausted),side,diskFull,ct));
-                    else if(await ApplyLocal(s,feedsCaughtUp,ownedRoot,ct,diskFull,failed!=null && op==Op.Release ? default : spaceExhausted) is {} effect) completed=await effect;
+                        placements.Add(Finish(s,feedsCaughtUp,ownedRoot,spaceExhausted,side,diskFull,ct));
+                    else if(await ApplyLocal(s,file,feedsCaughtUp,ownedRoot,ct,diskFull,failed!=null && op==Op.Release ? default : spaceExhausted) is {} effect) completed=await effect;
                     else if(op==Op.Download && LocalFacts.IsPointer(s.Row.Local)) Advance(1);
                 }
                 catch(Exception e) when(diskFull(e)) {stopped=true; break;}
                 catch(Exception e) when(!ct.IsCancellationRequested) { error=e; completed=Error(s,e,side); }
-                if(completed!=null) {
-                    results.Add(Report(s,side,completed,error));
-                    Advance(1);
-                }
+                if(completed==null) continue;
+                results.Add(Report(s,side,completed,error));
+                Advance(1);
             }
         }
         finally { if(placements!=null) await Drain(placements,results); }
@@ -126,11 +129,12 @@ public sealed partial class Actor
                 slot.Phase=plan with {ProcessedChanges=done+count};
     }
 
-    private async Task<Recorded?> Finish(Step s,Task<Task<Recorded>?> start,Side side,Func<Exception,bool> diskFull,CancellationToken ct)
+    private async Task<Recorded?> Finish(Step s,bool caught,bool ownedRoot,CancellationToken spaceExhausted,Side side,Func<Exception,bool> diskFull,CancellationToken ct)
     {
+        using var file=new PairActivitySlot.WorkingFile();
         Recorded completed; Exception? error=null;
         try {
-            if(await start is not {} placement) return null;
+            if(await ApplyLocal(s,file,caught,ownedRoot,ct,diskFull,spaceExhausted) is not {} placement) return null;
             completed=await placement;
         }
         catch(Exception e) when(diskFull(e)) {return null;}
@@ -209,6 +213,8 @@ public sealed partial class Actor
 
     internal static string EffectLine(Op op,Side side,Recorded record)
     {
+        if (op == Op.Download && record.Recovery is {} copy)
+            return LogLine.Effect(nameof(Op.MoveLocal), record.Read.Path, copy.Path, nameof(Side.Local), record.Local?.Size, false);
         // A deletion has no resulting file; its size belongs to the removed side before the effect.
         var local = op == Op.DeleteLocal ? record.Read.Local : record.Local;
         var remote = op == Op.DeleteRemote ? record.Read.Remote : record.Remote;
@@ -216,6 +222,22 @@ public sealed partial class Actor
         return LogLine.Effect(op.ToString(),record.NewPath ?? record.Read.Path,record.NewPath == null ? record.Note ?? "" : On(record.Read,side),side.ToString(),size,folder == true);
     }
 
+    private System.Collections.Concurrent.ConcurrentQueue<ItemRow>? named;
+    private async Task Record(List<Recorded> batch,CancellationToken ct)
+    {
+        if(batch.Count==0) return;
+        var start=Stopwatch.GetTimestamp();
+        await store.RecordAsync(pair.Id,batch,ct);
+        if(named!=null) foreach(var r in batch) if(r.Kind==RecordKind.Failed && r.Note?.Split('\t',2)[0]==nameof(TextKey.FailNameForbidden)) named.Enqueue(r.Read with {LastError=r.Note});
+        foreach (var record in batch)
+            if (record.Note != null && record.Kind is RecordKind.Refused or RecordKind.Lost or RecordKind.Split or RecordKind.ExportOnly or RecordKind.Waiting)
+                log.Result(record.Note, record.Kind.ToString(), record.Read.Path);
+        // The move reply names the folder, not the revisions or missing names beneath it.
+        if(batch.Any(r=>r.Kind==RecordKind.Lost || r is {Kind:RecordKind.Synced,Other:not null,Read:{Remote:not null,Base.IsFolder:true}})) Relist();
+        log.Line(LogLine.Of("Stage","RecordAsync","",Text.Get(TextKey.RecordStageDetail,
+            (TextArg.Count, batch.Count.ToString(InvariantCulture)),
+            (TextArg.Elapsed, Stopwatch.GetElapsedTime(start).TotalMilliseconds.ToString("F0", InvariantCulture))),LogLine.EndedOutcome));
+    }
     private Task RecordGroup(List<Recorded> results,bool ownedRoot,CancellationToken ct)
     {
         if(ownedRoot) for(int i=0;i<results.Count;i++)

@@ -34,7 +34,7 @@ internal static class LocalWalkChecks
     {
         using var pc = new Convergence.PcUser();
         var pair = Pair(pc.Root);
-        ILocalFiles files = new SyncShark.Core.Act.LocalWrites();
+        ILocalFiles files = Convergence.PcUser.Device();
         const string parent = "re\u0301sume\u0301/Café", name = "résumé/Café/piñata", leaf = "pin\u0303ata";
         var dir = Directory.CreateDirectory(pc.At(parent));
         var original = Path.Combine(dir.FullName, leaf);

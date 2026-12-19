@@ -28,7 +28,7 @@ internal static class StageSweepChecks
             catch(OperationCanceledException){} Check.Require(!File.Exists(Path.Combine(pc.Root,"Cancelled")) && !Directory.EnumerateFiles(pc.Root).Any(f=>StageNames.IsStage(Path.GetFileName(f))),"Cancelled export leaked a stage or a final file");
         }
         var stage = StageNames.For(pair); File.WriteAllText(stage, "fixture");
-        var bin = new NoRoomBin(new LocalWrites());
+        var bin = new NoRoomBin(PcUser.Device());
         var logged = new List<string>();
         await StageSweep.RecycleAsync(bin, pair, default, new Loop.RepairChecks.Log(logged.Add));
         Check.Require(logged.Single()==LogLine.Of("Issue",nameof(StageSweep.RecycleAsync),Path.GetFileName(stage),pair.Id,nameof(InsufficientSpaceException)),"Stage refusal lost its typed result");
@@ -42,7 +42,7 @@ internal static class StageSweepChecks
         public readonly List<string> Recycled = [];
         public LocalFacts? Read(PairDef pair, string path) => files.Read(pair, path);
         public bool MayMoveStage(PairDef pair, string path) => true;
-        public Task Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null)
+        public Task<(string Entry, string Path)?> Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null)
         {
             Recycled.Add(path);
             throw new InsufficientSpaceException(new IOException("full"));
@@ -55,11 +55,11 @@ internal static class StageSweepChecks
         public LocalFacts Folder(PairDef pair, string path, LocalFacts? expected) => throw new NotSupportedException();
         public LocalFacts Move(PairDef pair, string from, string to, LocalFacts? expected, bool caseOnly) => throw new NotSupportedException();
         public Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body, IContentHash hash,
-            Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null) => throw new NotSupportedException();
+            Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null, Action<long>? progress = null) => throw new NotSupportedException();
         public bool RootExists(string path) => files.RootExists(path);
-        public Task<string?> ReadDesktopFixNamesAsync(string file, CancellationToken ct) => files.ReadDesktopFixNamesAsync(file, ct);
-        public void DeleteDesktopFixNames(string file) => files.DeleteDesktopFixNames(file);
         public (long Volume, string FileId, DriveType? Type) RootIdentity(string path) => throw new NotSupportedException();
-        public Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => throw new NotSupportedException();
+        public Task<long> BinSizeAsync(IEnumerable<string> roots, CancellationToken ct) => throw new NotSupportedException();
+        public Task<LocalFacts?> TryRestore(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, (string Entry, string Path) copy, Func<IContentHash> newHash, Func<Task<bool>> replacing, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => throw new NotSupportedException();
     }
 }

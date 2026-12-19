@@ -23,6 +23,8 @@ public static class ResourceNames
     public static string DatabasePath(string localAppData) => Path.Combine(localAppData,ProductFolder,EngineFolder,DatabaseFile);
     /// <summary>Absolute log directory under the same product root.</summary>
     public static string LogDirectory(string localAppData) => Path.Combine(localAppData,ProductFolder,LogsFolder);
+    internal static string RecoveryRoot(string localAppData) => Path.Combine(localAppData, ProductFolder, "Recovery");
+    internal const string VolumeBinPrefix = "SyncShark-Recovery-";
     public const string RootBinFolder = "Recycle Bin";
     public const string WindowsBinFolder = "$Recycle.Bin";
     public const string Cli = "SyncShark.EngineCli.json";
@@ -32,6 +34,8 @@ public static class ResourceNames
     public const string DatabaseFile = "core-v1.db";
     /// <summary>The host's app-wide settings, beside the database.</summary>
     public const string SettingsFile = "settings.json";
+    internal const string SettingsPreviousSuffix = ".previous";
+    internal const string SettingsTemporarySuffix = ".new";
     public const string HostReadyArgument = "--notify-ready";
     /// <summary>Exclusive installer claim under the product root.</summary>
     public const string SetupLockFile = "setup.lock";

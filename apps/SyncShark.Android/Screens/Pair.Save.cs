@@ -114,7 +114,8 @@ internal sealed partial class Pair
     private bool IgnoreReply(ApiResult reply)
     {
         if (reply.IsOk()) return true;
-        if (reply.Refusal is not (TextKey.InvalidIgnoreValue or TextKey.UnsupportedIgnoreKind)) throw new WarningException(ScreenHost.DisplayRefusal(reply) ?? ui.GetString(Resource.String.request_not_completed));
+        ScreenHost.CheckSave(reply);
+        if (reply.Refusal is not (TextKey.InvalidIgnoreValue or TextKey.UnsupportedIgnoreKind)) throw new WarningException(ScreenHost.Failure(reply));
         ShowError(1,ScreenHost.DisplayRefusal(reply),ignore:true); return false;
     }
     private async Task<bool> SaveIgnores()
@@ -146,6 +147,7 @@ internal sealed partial class Pair
             if (choice == 0) return;
             reply = await ui.Host.Request(ScreenHost.Method(CommandKeys.PairsRemove),new RemovePair(saved.Id,choice == 1 ? OptionKeys.DownloadValue : OptionKeys.NowValue));
         }
-        if (reply.IsOk()) ui.Finish(); else ui.Message(ScreenHost.DisplayRefusal(reply) ?? ui.GetString(Resource.String.request_not_completed));
+        if (reply.IsOk()) ui.Finish();
+        else { ScreenHost.CheckSave(reply); ui.Message(ScreenHost.Failure(reply)); }
     });
 }

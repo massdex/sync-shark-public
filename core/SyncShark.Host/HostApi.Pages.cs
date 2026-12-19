@@ -25,13 +25,14 @@ public sealed partial class HostApi
         await TryInfo(pair,definitionOnly,ct) ?? throw new KeyNotFoundException(Text.Get(TextKey.PairUnknown,(TextArg.Pair,pair.Id)));
     private async Task<PairInfo?> TryInfo(PairDef pair,bool definitionOnly,CancellationToken ct) {
         var (status,log,activity)=host.LivePair(pair.Id); var phase=status?.Phase.ToString(); var attached=status?.ObservationAttached ?? false;
-        if (definitionOnly) return Fit(new(pair,phase != null,phase,null,null,CurrentLog:log?.Id,Activity:activity,HoldReason:host.HoldReason,ObservationAttached:attached));
+        var canCancel = status?.CanCancelRepair == true;
+        if (definitionOnly) return Fit(new(pair,phase != null,phase,null,null,CurrentLog:log?.Id,Activity:activity,HoldReason:host.HoldReason,ObservationAttached:attached,CanCancelRepair:canCancel));
         // The store groups item and derived notices; a pair-level error has no item key.
         if (await host.Store!.Pairs.NoticeCountsAsync(pair.Id,false,ct) is not {} counts) return null;
         var notices = counts.Values.Sum() + (pair.LastError == null ? 0 : 1);
         var history = await host.RunReader.History(pair.Id,ct);
         return Fit(new(pair,phase != null,phase,notices,history.Success,log?.Snapshot.Full,history.Latest,history.Complete,
-            pair.LastError is {} error ? Render.Reason(pair,error) : null,log?.Id,activity,host.HoldReason,attached));
+            pair.LastError is {} error ? Render.Reason(pair,error) : null,log?.Id,activity,host.HoldReason,attached,canCancel));
     }
     private static PairInfo Fit(PairInfo row) {
         if(row.Activity is not {} a) return row;
@@ -46,11 +47,13 @@ public sealed partial class HostApi
             if (await TryInfo(pair,input.DefinitionOnly,ct) is {} row) yield return (pair.Id,row);
     }
     private async Task<ApiResult> ReadActivity(ActivityRequest request, Func<object?,Task> progress, CancellationToken ct) {
+        if(request.Action==ActivityRead.Progress) return Presentation.ActivityReader.ReadProgress(request,
+            host.WorkingFiles(request),host.Settings.StoragePageSize,DeviceWords.Device,DeviceWords.Bin,ct);
         async Task<List<PairInfo>> Selected() {
             var result = new List<PairInfo>();
             if (host.Store is not {} store) return result;
             void Add(PairDef pair) {
-                if (!string.IsNullOrEmpty(request.Account) && request.Account != pair.ConnectionId) return;
+                if (!Presentation.ActivityReader.Selected(request,pair)) return;
                 result.Add(new(pair,false,null,null,null,CurrentLog:host.CurrentLog(pair.Id)?.Id));
             }
             if (request.Pair is {} id) {

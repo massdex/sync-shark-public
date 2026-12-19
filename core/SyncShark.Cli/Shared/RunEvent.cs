@@ -6,6 +6,8 @@ namespace SyncShark.Cli.Shared;
 /// <summary>A recorded event, with a byte count when the engine knew the file size.</summary>
 public readonly record struct RunEvent(RunEventKind Kind, string What, string Path, string Detail, string Outcome)
 {
+    /// <summary>An effect still awaiting confirmation.</summary>
+    [JsonIgnore] public bool IsWorking => Kind == RunEventKind.Effect && Outcome == LogLine.InProgressOutcome;
     /// <summary>File byte count, omitted when not recorded.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? Size { get; init; }

@@ -23,7 +23,7 @@ public static class StageSweep
                     await local.Recycle(pair, name, expected, ct);
                     log.Result(nameof(RecycleAsync), nameof(Outcome.Done), name, pair.Id);
                 }
-                catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException or ItemFailedException or InsufficientSpaceException or System.Runtime.InteropServices.COMException) { log.Result(nameof(RecycleAsync), e.GetType().Name, name, pair.Id); } // Busy, replaced, not recyclable or no room to keep it: leave it in place.
+                catch (Exception e) when (LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException or ItemFailedException or InsufficientSpaceException) { log.Result(nameof(RecycleAsync), e.GetType().Name, name, pair.Id); } // Busy, replaced, not recyclable or no room to keep it: leave it in place.
             }
         }
         catch (Exception e) when (e is ChangedUnderneathException || LocalErrors.IsFileFailure(e)) { } // Missing or inaccessible root.

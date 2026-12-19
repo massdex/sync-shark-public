@@ -155,10 +155,24 @@ public abstract class ScreenActivity : AppCompatActivity
         message.Visibility = string.IsNullOrEmpty(text) ? ViewStates.Gone : ViewStates.Visible;
     }
 
+    internal void TryAgain(Action attempt)
+    {
+        if (IsFinishing || IsDestroyed) return;
+        var page = Page;
+        DetailSheet.Confirmation(this).SetMessage(global::SyncShark.Core.Contracts.Text.Get(global::SyncShark.Core.Contracts.TextKey.SettingsSaveFailed))
+            .SetNegativeButton(Resource.String.cancel, (_, _) => { })
+            .SetPositiveButton(ClientText.Get(ClientKey.TryAgain), (_, _) => {
+                if (!IsFinishing && !IsDestroyed && Page == page) attempt();
+            }).Show();
+    }
+
     internal async void Run(Func<Task> work, CancellationToken scope = default)
     {
         try { await work(); }
         catch (System.OperationCanceledException) when (lifetime.IsCancellationRequested || scope.IsCancellationRequested) { }
+        catch (global::SyncShark.Core.Contracts.ItemFailedException e) when (e.Cause == global::SyncShark.Core.Contracts.TextKey.SettingsSaveFailed) {
+            if (!scope.IsCancellationRequested) Message(e.Message);
+        }
         catch (Exception e) when (e is WarningException or JsonException or InvalidOperationException or IOException or UnauthorizedAccessException) {
             if (IsDestroyed || IsFinishing || scope.IsCancellationRequested) return;
             Message(e switch {

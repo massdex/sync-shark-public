@@ -3,7 +3,7 @@ using SyncShark.Core.LocalFeed;
 
 namespace SyncShark.Core.Act;
 
-/// <summary>The Windows local files: held parent handles, the Windows Recycle Bin and exclusive download stages.</summary>
+/// <summary>The Windows local files: held parent handles, private recovery and exclusive download stages.</summary>
 public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISelectedFolders
 {
     LocalFacts ISelectedFolders.CreateChild(string directory,string name) => SelectedFiles.CreateChild(directory,name);
@@ -16,12 +16,8 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
         catch (Exception e) when (LocalErrors.IsFileFailure(e)) { return false; } // Busy or gone: leave it in place.
     }
 
+    internal string? RecoveryRoot { private get; init; }
     internal string? DriveImageRoot { private get; init; }
-
-    Task<string?> ILocalFiles.ReadDesktopFixNamesAsync(string file, CancellationToken ct) =>
-        LocalFileReads.ReadDesktopFixNamesAsync(file, ct);
-
-    void ILocalFiles.DeleteDesktopFixNames(string file) => File.Delete(file);
 
     bool ILocalFiles.RootExists(string path) => LocalFileReads.RootExists(path);
 
@@ -34,8 +30,15 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
         return (unchecked((long)local.VolumeSerialNumber), file, type);
     }
 
-    /// <summary>Trims Sync Shark's own bin on volumes without a Windows Recycle Bin.</summary>
-    public Task TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => RecycleBin.TrimAsync(pairRoots, clock, ct, appLog);
+    /// <inheritdoc/>
+    public Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) =>
+        Task.Run(() => RecycleBin.Visit(pairRoots, RecoveryRoot, clock.GetUtcNow().UtcDateTime.AddDays(-SettingsParser.Load().RecycleBinTrimDays), false, ct, appLog).Entries, ct);
+    /// <inheritdoc/>
+    public Func<IEnumerable<string>, CancellationToken, Task<IReadOnlySet<string>>> EmptyBin => (roots, ct) =>
+        Task.Run(() => RecycleBin.Visit(roots, RecoveryRoot, null, false, ct, appLog).Entries, ct);
+    /// <inheritdoc/>
+    public Task<long> BinSizeAsync(IEnumerable<string> pairRoots, CancellationToken ct) =>
+        Task.Run(() => RecycleBin.Visit(pairRoots, RecoveryRoot, null, true, ct, appLog).Bytes, ct);
 
     internal static void CheckName(string path)
     {
@@ -78,10 +81,10 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
         return Move(source, destination, expected, caseOnly);
     }
 
-    async Task ILocalFiles.Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash)
+    async Task<(string Entry, string Path)?> ILocalFiles.Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash)
     {
         using var target = new Target(pair, PathNames.Composed(path));
-        await Recycle(target, expected, ct, newHash);
+        return await RecycleBin.RecycleAsync(target, expected, ct, newHash, RecoveryRoot);
     }
 
     // Hold the bound root and each non-link parent without delete sharing until the leaf operation finishes.
@@ -89,7 +92,6 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
     {
         private readonly Stack<SafeFileHandle> parents = new();
         internal string Full { get; private set; }
-        internal DriveType? LocalDriveType { get; }
         internal SafeFileHandle Parent => parents.Peek();
         internal Target(PairDef pair, string path, bool createParents = false, List<HeldInfo>? ancestry = null)
         {
@@ -97,7 +99,6 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
             Full = pair.LocalRoot;
             var root = pair.Roots ?? throw new ItemFailedException(path, TextKey.FailRootUnbound, null);
             parents.Push(DriveIdentity.Open(pair.LocalRoot, expectedRoot: LocalWalk.Expected(root)));
-            LocalDriveType = pair.LocalDriveType;
             try
             {
                 var parts = path.Split('/');
@@ -186,11 +187,6 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
         return LocalStat.Read(t.Full) is { IsFolder: true, Size: >= 0 } facts ? facts : throw new ChangedUnderneathException(t.Full);
     }
 
-    internal static async Task Recycle(Target t, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null)
-    {
-        if (!await RecycleBin.RecycleAsync(t, expected, ct, newHash)) throw new ItemFailedException(t.Full, TextKey.RecycleFailed, null);
-    }
-
     internal static LocalFacts Move(Target from, Target to, LocalFacts? expected, bool caseOnly)
     {
         using var source = from.Open(LocalNative.ReadAttributes | LocalNative.DeleteAccess, FileShare.Read);
@@ -220,7 +216,7 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
 
     /// <summary>Stages exclusively beside the pair root, then renames the stage over the checked target under its held parents.</summary>
     public async Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body,
-        IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null)
+        IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null, Action<long>? progress = null)
     {
         path = PathNames.Composed(path);
         var before = new List<HeldInfo>();
@@ -234,23 +230,49 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
         }
         using (stage)
         {
-            await ContentDigest.VerifyBody(path, source.Size, source.Hash!, body, hash, stage.File, ct);
-            File.SetLastWriteTimeUtc(stage.Handle, DateTimeOffset.FromUnixTimeSeconds(source.Modified).UtcDateTime);
-            var after = new List<HeldInfo>();
-            using var target = new Target(pair, path, ancestry: after);
-            if (!before.Select(i => i.Identity).SequenceEqual(after.Select(i => i.Identity)) || spelling != LocalNative.FinalPath(target.Parent)) throw new ChangedUnderneathException(path);
-            if (expected != null)
-            {
-                Check(target, expected);
-                var removed = await replacing();
-                if (expected.IsFolder && !removed) throw new ItemFailedException(target.Full, TextKey.FailKindDiffers, null);
-            }
-            ct.ThrowIfCancellationRequested();
-            if (expected is { IsFolder:false }) { await Recycle(target, expected, ct, newHash); appLog.Result(nameof(Recycle), nameof(Outcome.Done), path, pair.Id); }
-            else if (expected == null) Check(target, null);
-            else if (LocalStat.Read(target.Full) != null) throw new ChangedUnderneathException(path);
-            stage.Publish(target.Parent, Path.GetFileName(target.Full));
-            return LocalNative.Facts(stage.Handle);
+            await ContentDigest.VerifyBody(path, source.Size, source.Hash!, body, hash, stage.File, ct, () => progress?.Invoke(stage.File.Position));
+            return await Install(pair,path,source,expected,replacing,ct,newHash,before,spelling,stage.Handle,stage.Publish);
         }
+    }
+
+    /// <inheritdoc/>
+    public async Task<LocalFacts?> TryRestore(PairDef pair, string path, RemoteFacts source, LocalFacts? expected,
+        (string Entry, string Path) copy, Func<IContentHash> newHash, Func<Task<bool>> replacing, CancellationToken ct)
+    {
+        path = PathNames.Composed(path);
+        var before = new List<HeldInfo>();
+        string spelling;
+        FileStream? file;
+        using (var initial = new Target(pair, path, true, before))
+        {
+            spelling = LocalNative.FinalPath(initial.Parent);
+            file = await RecycleBin.Verified(initial.Parent, RecoveryRoot, copy, source, newHash, ct);
+        }
+        if (file == null) return null;
+        using (file)
+            return await Install(pair,path,source,expected,replacing,ct,newHash,before,spelling,file.SafeFileHandle,
+                (parent, name) => NativeWrites.Rename(file.SafeFileHandle, parent, name));
+    }
+
+    private async Task<LocalFacts> Install(PairDef pair, string path, RemoteFacts source, LocalFacts? expected,
+        Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash, List<HeldInfo> before,
+        string spelling, SafeFileHandle handle, Action<SafeFileHandle, string> publish)
+    {
+        File.SetLastWriteTimeUtc(handle, DateTimeOffset.FromUnixTimeSeconds(source.Modified).UtcDateTime);
+        var after = new List<HeldInfo>();
+        using var target = new Target(pair, path, ancestry: after);
+        if (!before.Select(i => i.Identity).SequenceEqual(after.Select(i => i.Identity)) || spelling != LocalNative.FinalPath(target.Parent)) throw new ChangedUnderneathException(path);
+        if (expected != null)
+        {
+            Check(target, expected);
+            var removed = await replacing();
+            if (expected.IsFolder && !removed) throw new ItemFailedException(target.Full, TextKey.FailKindDiffers, null);
+        }
+        ct.ThrowIfCancellationRequested();
+        if (expected is { IsFolder:false }) { await RecycleBin.RecycleAsync(target, expected, ct, newHash, RecoveryRoot); appLog.Result(nameof(ILocalFiles.Recycle), nameof(Outcome.Done), path, pair.Id); }
+        else if (expected == null) Check(target, null);
+        else if (LocalStat.Read(target.Full) != null) throw new ChangedUnderneathException(path);
+        publish(target.Parent, Path.GetFileName(target.Full));
+        return LocalNative.Facts(handle);
     }
 }

@@ -133,6 +133,7 @@ internal static partial class CoreLayoutChecks
         {
             if (node is MethodDeclarationSyntax decl && model.GetDeclaredSymbol(decl) is IMethodSymbol method && method.GetDllImportData() is {} import &&
                 (module == "Contracts" || (IsCloudImport(method, import) && !(module == "LocalFeed" && file == "CloudFiles.cs" && method.ContainingType.Name == "CloudFiles" && CloudEntry(Entry(method, import)) != "")) || WriteEntry(Entry(method, import)) && (module != "Act" || file != "NativeWrites.cs") &&
+                !(module == "Store" && file == "SettingsFile.cs" && method.ContainingType.Name == "SettingsFile" && method.DeclaredAccessibility == Accessibility.Private && Entry(method, import) == "MoveFileExW") &&
                 !(setup && InstallerImport(method, import)))) yield return "C3 native declaration";
             if (node is InvocationExpressionSyntax call && model.GetOperation(call) is IInvocationOperation invoke && !SafeNative(model, invoke, file, installer)) yield return "C3 native arguments";
             if (node is not (SimpleNameSyntax or BaseObjectCreationExpressionSyntax)) continue;
@@ -193,6 +194,7 @@ internal static partial class CoreLayoutChecks
     };
     private static bool Observed(string module, string name) => name switch
     {
+        "RecoveryAsync" => module == "Act",
         "ApplyRemoteAsync" => module == "RemoteFeed", "ApplyLocalAsync" => module == "LocalFeed",
         "ForgetLocalCursorAsync" or "PinnedAncestorAsync" => module == "Loop", "OnlineOnlyListAsync" => module == "Host",
         "OpenRepairAsync" => module == "Repair", _ => true
@@ -200,6 +202,11 @@ internal static partial class CoreLayoutChecks
 
     private static bool Allowed(string from, string to, string type, string name, bool member, string file, SyntaxNode? site = null)
     {
+        if (from == "Act" && to == "LocalFeed" && file == "RecycleBin.cs")
+        {
+            if (type == "IdentityPaths") return !member || name == "FinalPath";
+            if (type == "DirectoryIdentity") return !member || name == "VolumeSerialNumber";
+        }
         if (to == "Contracts" || DriveEdge(from,to,type,name,member,file)) return true;
         if(to=="LocalFeed" && type=="LocalChildren")return (!member || name=="In") && (from=="Act" && file=="SelectedFiles.cs" || from=="Host" && file=="PairChildren.cs");
         if(to=="Act" && type=="AccountActions")return (from=="Loop" && file=="PairLoop.cs" && (!member || name==".ctor")) || (from=="Host" && file.StartsWith("HostApi.Files",StringComparison.Ordinal) && (!member || file=="HostApi.Files.Dropbox.cs" && name=="RouteFiles" || name is "Files" or "Stat" or "Root" or "Delete" or "Preview" or "Download" or "Upload"));
@@ -221,7 +228,7 @@ internal static partial class CoreLayoutChecks
             "Repair" => to == "Store" && type == "IRepairSession",
             "Loop" => to is "Repair" or "RemoteFeed" || to == "Decide" && type is "Decider" or "DecideInput" or "RenameChecks" || to == "Act" && type == "Actor" || to == "Store" && (type is "Db" or "IPairStore" or "DueBatch" or "MoveMatch" or "DirtyKey" or "RecordKind" || type == "IBaseStore" && !member),
             "Import" => to == "Store" && (type == "IBaseStore" && (!member || name == "ImportAsync") || type == "SqlKey" || type == "Sql" && (!member || name == "Get")),
-            "Host" => to is "Dropbox" or "Import" or "Shared" || to == "Decide" && type == "RenameChecks" || to == "Loop" && type is "PairLoop" or "PairStatus" || to == "Act" && (type == "LocalWrites" && file == "Host.cs" && (!member || name == ".ctor") || type == "RecycleRefusal" && (!member || (file, name) is ("Commands.cs", "Delete") or ("Render.cs", "BoundHash") or ("HostApi.Pages.cs", "BoundHash")) || type == "StageSweep" && file == "Host.cs" && (!member || name == "RecycleAsync")) || to == "LocalFeed" && type == "VolumeFeed" || to == "Store" && (type == "Db" && (!member || name is "OpenAsync" or "DisposeAsync" or "Base" or "Pairs" or "Observed" or "FixWindowsNames" or "SetFixWindowsNamesAsync" or "OpenExistingAsync" or "RetrySettingsAsync") || type is "IPairStore" or "Notice"),
+            "Host" => to is "Dropbox" or "Import" or "Shared" || to == "Decide" && type == "RenameChecks" || to == "Loop" && type is "PairLoop" or "PairStatus" || to == "Act" && (type == "LocalWrites" && file == "Host.cs" && (!member || name == ".ctor") || type == "RecycleRefusal" && (!member || (file, name) is ("Commands.cs", "Delete") or ("Render.cs", "BoundHash") or ("HostApi.Pages.cs", "BoundHash")) || type == "StageSweep" && file == "Host.cs" && (!member || name == "RecycleAsync")) || to == "LocalFeed" && type == "VolumeFeed" || to == "Store" && (type == "Db" && (!member || name is "OpenAsync" or "DisposeAsync" or "Base" or "Pairs" or "Observed" or "FixWindowsNames" or "SetFixWindowsNamesAsync" or "OpenExistingAsync" || name == "PruneRecoveryAsync" && file is "Host.cs" or "HostApi.cs") || type is "IPairStore" or "Notice"),
             "Cli" => to == "Shared", _ => false
         };
     }

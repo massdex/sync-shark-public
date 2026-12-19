@@ -7,7 +7,7 @@ namespace SyncShark.Core.Loop;
 internal static class BatchPlanner
 {
     private static bool Unread(ItemRow r) => r.Local?.Size == -1 || r.Remote?.Size < 0;
-    private static async Task PlanMoves(Actor actor, PathScope scope, IReadOnlyList<MoveMatch> moves, Dictionary<string,ItemRow> rows, List<Step> steps, Dictionary<string,string> notes, CancellationToken ct)
+    private static async Task PlanMoves(Actor actor, Db db, PairDef pair, PathScope scope, IReadOnlyList<MoveMatch> moves, Dictionary<string,ItemRow> rows, List<Step> steps, Dictionary<string,string> notes, CancellationToken ct)
     {
         bool Outside(ItemRow r) => scope.Excludes(r.Path, r.Path, r.Local?.IsFolder ?? r.Remote?.IsFolder ?? false);
         foreach (var group in moves.GroupBy(m => m.From.Key).OrderBy(g => g.Key, StringComparer.Ordinal))
@@ -22,6 +22,8 @@ internal static class BatchPlanner
                 // Dropbox and Windows move a folder with its current contents, so one folder move is mirrored only while the other side's subtree is unchanged.
                 if (move != null && m.From.Base?.IsFolder == true)
                 {
+                    // An unusable new name must still reach the paired move refusal, never a deletion.
+                    if (move.Op == Op.MoveLocal && !DueBatch.Covered(db, pair, m, ct) && actor.CanName(m.To.Path)) continue;
                     var whole = await actor.MovesWhole(m.From,m.To, m.MovedOn == Side.Local ? Side.Remote : Side.Local, ct);
                     if (whole == null) { rows.Remove(m.From.Key); rows.Remove(m.To.Key); }
                     if (whole != true) continue;
@@ -57,7 +59,7 @@ internal static class BatchPlanner
         var rows = batch.Rows.ToDictionary(r => r.Key); var notes = new Dictionary<string,string>();
         var steps = new List<Step>();
         loop.BeginDecisionTrace(batch);
-        await PlanMoves(actor, batch.Scope, batch.Moves, rows, steps, notes, ct);
+        await PlanMoves(actor, db, batch.Pair, batch.Scope, batch.Moves, rows, steps, notes, ct);
         var inputs = new Dictionary<string,DecideInput>();
         int ancestorReads = 0;
         foreach (var r in rows.Values)

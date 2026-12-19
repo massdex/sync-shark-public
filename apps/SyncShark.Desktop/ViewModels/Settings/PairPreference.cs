@@ -14,7 +14,10 @@ public sealed class PairPreference<T> : ViewModelBase where T : notnull
         this.read=read; Choices=choices ?? new Dictionary<T,string>();
         save=Bind(async value=>{
             if(pair is not {} target || value is not T choice) return;
-            var result=await host.Call(HostMethods.For<PairUpdate>(),update(target.Definition.Id,choice));
+            ApiResult result;
+            do { result=await host.Call(HostMethods.For<PairUpdate>(),update(target.Definition.Id,choice)); }
+            while (pair?.Definition.Id == target.Definition.Id && HostOutcomeText.TryAgain(result, new Services.WpfDialogService()) &&
+                pair?.Definition.Id == target.Definition.Id && EqualityComparer<T>.Default.Equals(Value,read(target.Definition.Rules)));
             // A reply for a pair that is no longer open belongs to neither this row nor its value.
             if(pair?.Definition.Id==target.Definition.Id) {
                 ErrorMessage=result.IsOk()?null:HostOutcomeText.ForPair(target.Definition.Name,result);

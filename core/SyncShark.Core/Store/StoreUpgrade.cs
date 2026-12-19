@@ -8,8 +8,6 @@ internal static class StoreUpgrade
 {
     // Column positions in the pairs-to-migrate result.
     private const int IdColumn = 0, RulesColumn = 1, PolicyColumn = 2, DoneColumn = 3;
-    // Column positions in the pair-definitions result.
-    private const int NameColumn = 1, LocalColumn = 2, RemoteColumn = 3, ProviderColumn = 4, ConnectionColumn = 5, SplitRulesColumn = 6;
     internal static void ToVersion3(StoreConnection c, DateTimeOffset now)
     {
         var pairs = c.Rows(SqlKey.PairsToMigrate, r => (Id: r.GetString(IdColumn), Rules: r.GetString(RulesColumn), Policy: r.GetString(PolicyColumn), Done: r.GetBoolean(DoneColumn)));
@@ -25,11 +23,4 @@ internal static class StoreUpgrade
         }
         c.Exec(SqlKey.DropFirstSyncColumns);
     }
-
-    /// <summary>The settings made from the pair definitions the database kept from before version 5. Nothing
-    /// in the database changes.</summary>
-    internal static SettingsFile Definitions(StoreConnection c) =>
-        c.Rows(SqlKey.PairDefinitions, r => new PairDef(r.GetString(IdColumn), r.GetString(NameColumn), r.GetString(LocalColumn), r.GetString(RemoteColumn),
-            r.GetString(ProviderColumn), r.GetString(ConnectionColumn), JsonSerializer.Deserialize<PairRules>(r.GetString(SplitRulesColumn), PairStore.Json) ?? throw new InvalidDataException(r.GetString(IdColumn)), null, null))
-        .Aggregate(SettingsFile.Empty, (settings, pair) => settings.With(pair.Id, PairStore.Definition(pair)));
 }

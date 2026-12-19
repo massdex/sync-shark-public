@@ -40,7 +40,7 @@ internal static class RenameTurnCheck
         var settings = SettingsParser.Load();
         settings = settings with { Backoff = settings.Backoff with { BackoffJitter = 0 } };
         var retryAt = (clock.GetUtcNow() + settings.Backoff.RetryDelay(Row(paths[0]).Tries + 1)).ToUnixTimeMilliseconds();
-        var actor = new Actor(pair, () => scope, db.Observed, db.Base, new LocalWrites(), cloud, cloud, settings, new RepairChecks.Log(), clock, () => { });
+        var actor = new Actor(pair, () => scope, db.Observed, db.Base, PcUser.Device(), cloud, cloud, settings, new RepairChecks.Log(), clock, () => { });
         cloud.Faults.Add(new(nameof(FakeDropbox.MoveAsync), 1, 1, FaultKind.Changed));
         var outcomes = await actor.RenameAsync([.. paths.Select(p => new Step(Op.RenameRemote, Row(p), PathNames.WindowsName(p, "_")))], default);
         Check.Require(outcomes.SequenceEqual([RenameOutcome.Done, RenameOutcome.Changed, RenameOutcome.Done, RenameOutcome.Changed]),
@@ -107,30 +107,30 @@ internal static class RenameTurnCheck
         var app = false; var failures = 0;
         var log = new RepairChecks.Log(line => { if (line.StartsWith("Failed\tDownload\tc:.txt\t", StringComparison.Ordinal)) Interlocked.Increment(ref failures); });
         await using var volume = new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log);
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (cloud, cloud), SettingsParser.Load(), log, clock, fixNamesApp: () => Volatile.Read(ref app));
+        var loop = new PairLoop(pair, db, volume, PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, clock, fixNamesApp: () => Volatile.Read(ref app));
         var pump = volume.RunAsync(ct); var running = loop.RunAsync(ct);
         var until = RepairChecks.Until(pump, running, ct);
         bool Quiet() => loop.Status.Phase == PairPhase.Idle && DueBatch.Read(db, pair.Id, db.NowMs, int.MaxValue, ct).Batch.Rows.Count == 0;
-        async Task Choose(bool? fix) { await db.Pairs.SetRulesAsync(pair.Id, r => r with { FixWindowsNames = fix }, ct); }
+        async Task Choose(bool? fix) { clock.AdvanceSave(); await db.Pairs.SetRulesAsync(pair.Id, r => r with { FixWindowsNames = fix }, ct); }
         async Task<RemoteFacts?> At(string p) => (await cloud.ReadOneAsync("/Parent/" + p, ct)).Facts;
         try {
             await until(() => db.Pairs.VisibleNotice(pair.Id, "o:.txt") != null && db.Pairs.VisibleNotice(pair.Id, "c:.txt") != null &&
                 db.Pairs.Find(pair.Id, PathNames.Key("s.txt"))?.Base != null && Quiet());
             // Pair Off overrides app On: a paired Dropbox rename to an unusable name stays a notice.
-            await Choose(false); Volatile.Write(ref app, true);
+            await Choose(false); clock.AdvanceSave(); await db.SetFixWindowsNamesAsync(true, ct); Volatile.Write(ref app, true);
             cloud.User.Move("/Parent/s.txt", "/Parent/s:.txt");
             await until(() => db.Pairs.VisibleNotice(pair.Id, "s.txt") != null && Quiet());
             Check.Require(await At("s:.txt") != null && await At("o:.txt") != null, "A pair set Off renamed in Dropbox");
             // Off to As in Settings with app On: the existing name notices are made due and renamed through the manual route.
             Check.Require(await db.Pairs.IgnoreAsync(pair.Id,"o:.txt",ct,mute:true), "Mute before automatic rename");
-            await Choose(null); var before = failures; await db.Pairs.NameNoticesDueAsync(pair.Id, ct); loop.Wake();
+            var before = failures; await Choose(null); loop.Wake();
             await until(() => File.Exists(pc.At("pair/o_.txt")) && File.Exists(pc.At("pair/s_.txt")) && !File.Exists(pc.At("pair/s.txt")) && Quiet());
             Check.Require(File.ReadAllBytes(pc.At("pair/s_.txt")) is [3] && db.Pairs.VisibleNotice(pair.Id, "s.txt") == null && db.Pairs.VisibleNotice(pair.Id, "o:.txt") == null,
                 "The automatic renames did not complete on this PC");
             Check.Require(await At("c:.txt") != null && File.ReadAllBytes(pc.At("pair/c_.txt")) is [4] && db.Pairs.VisibleNotice(pair.Id, "c:.txt") != null && failures == before + 1,
                 $"A clash with a recorded PC-only file was renamed, lost its notice or looped ({failures - before} failures)");
             // App Off, pair On: a new unusable name is renamed by the pair's own choice.
-            Volatile.Write(ref app, false); await Choose(true);
+            clock.AdvanceSave(); await db.SetFixWindowsNamesAsync(false, ct); Volatile.Write(ref app, false); await Choose(true);
             cloud.User.Create("/Parent/p:.txt", [5]);
             await until(() => File.Exists(pc.At("pair/p_.txt")) && Quiet());
             Check.Require(await At("p:.txt") == null, "A pair set On did not rename while the app setting was off");

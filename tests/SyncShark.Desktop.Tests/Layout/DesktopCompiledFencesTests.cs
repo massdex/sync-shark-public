@@ -96,6 +96,7 @@ public sealed class DesktopCompiledFencesTests
         ["Massdex.SyncShark.Desktop.ViewModels.FreshnessGate.ReadLogsAsync"] = ["malformed"],
         ["Massdex.SyncShark.Desktop.ViewModels.Home.HomeViewModel..ctor"] = ["unavailable"],
         ["Massdex.SyncShark.Desktop.ViewModels.HostConnectionStateMapper.Map"] = ["notRunning", "notTrusted", "refused", "unsupported"],
+        ["Massdex.SyncShark.Desktop.ViewModels.HostOutcomeText.SaveFailed"] = ["failed"],
         ["Massdex.SyncShark.Desktop.ViewModels.HostOutcomeText.ForPair"] = [": ", "notRunning", "notTrusted", "ok", "unavailable"],
         ["Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeActionDisplay..cctor"] = ["brokenSync", "delete", "folder", "pause", "play", "sync"],
         ["Massdex.SyncShark.Desktop.ViewModels.Notices.NoticeQuery.ReadFailure"] = ["notReady", "notRunning", "notTrusted", "unavailable", "unsupported"],
@@ -244,7 +245,7 @@ public sealed class DesktopCompiledFencesTests
             .Concat(Directory.EnumerateFiles(Path.Combine(app, "..", "SyncShark.Android"), "*.cs", SearchOption.AllDirectories).Where(AuthoredSource)))
             used.UnionWith(TypedClientKeys(File.ReadAllText(file)));
         // ActionText prefixes operation names; the settings and ignore-rule views look up enum names directly.
-        used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.Op>().Select(op => "Effect" + op));
+        used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.Op>().SelectMany(op => new[] { "Effect" + op, "Active" + op }));
         foreach (var entry in Text.DesktopTextTests.AuditedOperations)
             used.Add((entry[2] is "Failed" ? "Failed" : (string)entry[0]) + (string)entry[1]);
         used.UnionWith(global::SyncShark.Cli.Shared.Api.PauseChoice.All.Select(choice => choice.TextKey));

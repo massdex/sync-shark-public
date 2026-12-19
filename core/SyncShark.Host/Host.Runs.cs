@@ -86,6 +86,11 @@ public sealed partial class Host
         using var log = new RunLog(files, files.Resolve(Logs, id, run)!, Settings.LogBufferCharacters, run, Changed);
         log.Line(line);
     }
+    internal IEnumerable<(PairDef Pair,string Log,PairActivitySlot.WorkingFile[] Files)> WorkingFiles(ActivityRequest request) {
+        foreach(var pair in topology)
+            if(Presentation.ActivityReader.Selected(request,pair) && LiveMember(pair.Id) is {} member)
+                yield return (pair,member.Log.Id,member.Loop.Files);
+    }
     private Member? LiveMember(string id) =>
         members.TryGetValue(id,out var m) && !m.Stop.IsCancellationRequested && !m.Running.IsCompleted ? m : null;
     internal (PairStatus? Status,RunLog? Log,PairActivityInfo? Activity) LivePair(string id) =>

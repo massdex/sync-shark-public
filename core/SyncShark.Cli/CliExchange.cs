@@ -126,6 +126,7 @@ internal sealed partial class CliExchange(Stream pipe, CliInvocation cmd, TextWr
             PairsExclude => new SetExclusion(Id,[new(Rel,cmd.Value(OptionKeys.Keep) ?? FolderStateChange.NotSynced)]),
             PairsInclude => new SetExclusion(Id,[new(Rel,FolderStateChange.Synced,cmd.Value(OptionKeys.Differs),cmd.Value(OptionKeys.OneSide))]),
             MakeOnlineOnly or KeepOnThisPc => new Pin(Id,Rel,Key==KeepOnThisPc), Pause or Resume => new SetPaused(Key==Pause,cmd.Value(OptionKeys.Pair),PauseChoice.ResumeAt(cmd.Value(OptionKeys.For))),
+            CancelRepair => new PairId(Id),
             Retry => new ItemPath(Id,Rel), Ignore or MuteNotice => new SetIgnored(Id,Rel,Key==Ignore,Mute:Key==MuteNotice),
             RestoreNotice => new SetIgnored(Id,notice!.Path!,false,notice.Code),
             CommandKeys.DeleteNotice => new DeleteRefusedVersion(Id,Rel,V(OptionKeys.Version)), Repair => new RepairPair(Id,cmd.Flag(OptionKeys.ShowFiles)),

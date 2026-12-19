@@ -8,11 +8,19 @@ namespace SyncShark.Core.Act;
 public static partial class DriveImages
 {
     public static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),ResourceNames.ProductFolder,"Drive images");
-    private static DirectoryInfo EnsureRoot() {
+    private static SecurityIdentifier CurrentUser() {
         using var identity=WindowsIdentity.GetCurrent();
-        var sid=identity.User ?? throw new UnauthorizedAccessException();
+        return identity.User ?? throw new UnauthorizedAccessException();
+    }
+    internal static readonly SecurityIdentifier User = CurrentUser();
+    internal static DirectorySecurity PrivateAccess() {
+        var sid=User;
         var acl=new DirectorySecurity(); acl.SetAccessRuleProtection(true,false); acl.SetOwner(sid);
         acl.AddAccessRule(new(sid,FileSystemRights.FullControl,InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
+        return acl;
+    }
+    private static DirectoryInfo EnsureRoot() {
+        var acl=PrivateAccess();
         var dir=new DirectoryInfo(Root);
         Directory.CreateDirectory(dir.Parent!.FullName);
         using var parent=new SelectedFiles.DirectoryChain(dir.Parent.FullName);

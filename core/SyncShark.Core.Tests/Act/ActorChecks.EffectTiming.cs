@@ -31,7 +31,7 @@ internal static partial class ActorChecks
             string Line(Op op,string path)=>LogLine.Effect(op.ToString(),path,"",op==Op.Upload?"Remote":"Local",bytes.Length);
             var log=new Loop.RepairChecks.Log(line=>{ if(line.StartsWith("Effect\t",StringComparison.Ordinal)) rows.Enqueue(line); if(line==Line(Op.Download,paths[0])) firstDone.TrySetResult(); });
             var attempts = new ConcurrentQueue<string>();
-            var actor=new Actor(pair,()=>scope,db.Observed,db.Base,new LocalWrites(),provider,provider,SettingsParser.Load(),new Loop.RepairChecks.Log(line=>{log.Line(line);if(line.StartsWith("Issue\t",StringComparison.Ordinal))attempts.Enqueue(line);}),TimeProvider.System,()=>{});
+            var actor=new Actor(pair,()=>scope,db.Observed,db.Base,Convergence.PcUser.Device(),provider,provider,SettingsParser.Load(),new Loop.RepairChecks.Log(line=>{log.Line(line);if(line.StartsWith("Issue\t",StringComparison.Ordinal))attempts.Enqueue(line);}),TimeProvider.System,()=>{});
             ItemRow Row(string path)=>db.Pairs.Find(pair.Id,PathNames.Key(path))!;
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30)); var watch=timeout.Token;
             var previous=PairActivitySlot.Current.Value;
@@ -72,14 +72,15 @@ internal static partial class ActorChecks
                 var run=actor.RunAsync(paths.Select(p=>new Step(Op.Download,Row(p))).ToArray(),true,watch);
                 try {
                     await Task.WhenAll(held.Task,firstDone.Task,counted.Task).WaitAsync(watch);
-                    Check.Require(slot.Read() is {ProcessedChanges:1,PlannedChanges:2},"Held download did not show first completion");
+                    Check.Require(slot.Files.Any(f=>f.Path==paths[1] && f.Total==bytes.Length),"Held download lost its file");
+                    Check.Require(slot.Read() is {ProcessedChanges:1,PlannedChanges:2,ReadPath:"second"} active && active.Reason==Text.Get(TextKey.ReasonAddLocal),"Held download did not show first completion");
                     Check.Require(!run.IsCompleted && rows.SequenceEqual([Line(Op.Download,paths[0])]) && paths.All(p=>Row(p).Base==null),"First placement must be visible before its batch records; pending placement must not be visible");
                 }
                 finally {
                     release.TrySetResult();
                     await run;
                 }
-                Check.Require(slot.Read() is {ProcessedChanges:2,PlannedChanges:2} && counts.SequenceEqual([1L,2L]),"Download group counted twice");
+                Check.Require(slot.Files.Length==0 && slot.Read() is {ProcessedChanges:2,PlannedChanges:2} && counts.SequenceEqual([1L,2L]),"Download group counted twice");
                 Check.Require(rows.SequenceEqual(paths.Select(p=>Line(Op.Download,p))) && paths.All(p=>Row(p).Base!=null),"Expected one effect per installed download");
             }
 
@@ -90,6 +91,8 @@ internal static partial class ActorChecks
                 var pending=Signal();
                 var commit=Signal();
                 provider.Upload=async item=>{
+                    item.File!.Start(Op.Upload,item.RemoteRelativePath!,total:item.Source.Size);
+                    item.File.Update(item.Source.Size);
                     if(item.RemotePath=="/second") {
                         pending.TrySetResult();
                         await commit.Task.WaitAsync(watch);
@@ -99,6 +102,7 @@ internal static partial class ActorChecks
                 var run=actor.RunAsync(paths.Select(p=>new Step(Op.Upload,Row(p))).ToArray(),true,watch);
                 try {
                     await pending.Task.WaitAsync(watch);
+                    Check.Require(slot.Files.Length==paths.Length && slot.Files.All(f=>f.Done==bytes.Length),"Staged upload disappeared before commit");
                     Check.Require(rows.IsEmpty,"Uncommitted upload produced an effect");
                     Check.Require(slot.Phase?.ProcessedChanges==0,"Upload counted before the batch returned");
                 }
@@ -106,7 +110,7 @@ internal static partial class ActorChecks
                     commit.TrySetResult();
                     await run;
                 }
-                Check.Require(counts.SequenceEqual([2L]),"Upload did not publish one returned batch delta");
+                Check.Require(slot.Files.Length==0 && counts.SequenceEqual([2L]),"Upload did not publish one returned batch delta");
                 Check.Require(rows.SequenceEqual(paths.Select(p=>Line(Op.Upload,p))),"Expected one effect per confirmed upload");
                 Reset(4);
                 provider.Upload=_=>Task.FromResult(new WriteResult(Outcome.Changed,null,null,null));
@@ -151,7 +155,7 @@ internal static partial class ActorChecks
                     throw new InvalidDataException("Cancelled download succeeded");
                 }
                 catch(OperationCanceledException) when(cancel.IsCancellationRequested) { }
-                Check.Require(slot.Phase?.ProcessedChanges==0,"Cancelled admission advanced the new plan");
+                Check.Require(slot.Files.Length==0 && slot.Phase?.ProcessedChanges==0,"Cancelled admission advanced the new plan");
             }
         });
 }

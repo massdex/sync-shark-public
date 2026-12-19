@@ -36,11 +36,23 @@ internal static class PairActivityContractChecks
             legacy.RootElement.Deserialize<PairInfo>(ApiExchange.Reply) is { Activity: null },
             "A status without activity must keep the legacy reply shape");
 
+        var query=new ActivityQuery(DateTime.Today,DateTime.Today.AddDays(1),ActivityFilter.FileChanges,"",[],[]);
+        using var request=JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(new ActivityRequest(ActivityRead.Open,query),ApiWire.Json));
+        Check.Require(request.RootElement.EnumerateObject().Select(p=>p.Name).SequenceEqual(["action","query"]),"Progress changed the ordinary history request");
+        var line=new RunLine(1,"entry");
+        using var recorded=JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(line,ApiWire.Json));
+        Check.Require(!recorded.RootElement.TryGetProperty("bytesDone",out _) && !recorded.RootElement.TryGetProperty("displayKey",out _),"Progress leaked into recorded lines");
         var retry = DateTimeOffset.UnixEpoch.AddSeconds(30);
         var activity = new PairActivityInfo(PairActivityKind.Upload, Side.Local, Side.Remote, "Report.txt", "report.txt",
             ItemCount: 12, ItemIndex: 3, BytesDone: 9, BytesTotal: 20);
         CheckWire(pair with { Activity = activity }, activity,
             """{"kind":"Upload","readSide":"Local","writeSide":"Remote","readPath":"Report.txt","writePath":"report.txt","itemCount":12,"itemIndex":3,"bytesDone":9,"bytesTotal":20}""");
+        var move=new PairActivityInfo(PairActivityKind.Move,Side.Local,Side.Local,"A","B") {IsFolder=false,Reason="Changed on Dropbox"};
+        CheckWire(pair with {Activity=move},move,"""{"isFolder":false,"reason":"Changed on Dropbox"}""");
+        using var prior=JsonDocument.Parse("""{"kind":"Move","future":true}""");
+        Check.Require(prior.RootElement.Deserialize<PairActivityInfo>(ApiExchange.Reply) is {Kind:PairActivityKind.Move,IsFolder:null,Reason:null},"Unknown reply field or legacy activity broke status");
+        try { ApiWire.Input<Empty>(prior.RootElement); throw new InvalidDataException("Unknown request fields were accepted"); }
+        catch(JsonException) { }
         var wait = new PairActivityInfo(PairActivityKind.WaitForDropbox, RetryAtUtc: retry);
         CheckWire(pair with { Activity = wait }, wait,
             """{"kind":"WaitForDropbox","retryAtUtc":"1970-01-01T00:00:30+00:00"}""");
@@ -138,6 +150,8 @@ internal static class PairActivityContractChecks
         using var wire = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(pair, ApiWire.Json));
         using var fixture = JsonDocument.Parse(expectedJson);
         var actual = wire.RootElement.GetProperty("activity");
+        if(expected.Reason==null && expected.IsFolder==null)
+            Check.Require(!actual.TryGetProperty("reason",out _) && !actual.TryGetProperty("isFolder",out _),"Absent item facts changed legacy replies");
         foreach (var field in fixture.RootElement.EnumerateObject())
             Check.Require(actual.GetProperty(field.Name).GetRawText() == field.Value.GetRawText(), "Unexpected wire value: " + field.Name);
         Check.Require(wire.RootElement.Deserialize<PairInfo>(ApiExchange.Reply)?.Activity == expected,

@@ -44,6 +44,7 @@ public static class CommandKeys
     public const string Status = nameof(Status);
     public const string Pause = nameof(Pause);
     public const string Resume = nameof(Resume);
+    public const string CancelRepair = nameof(CancelRepair);
     public const string Repair = nameof(Repair);
     public const string Notices = nameof(Notices);
     public const string IgnoredNotices = nameof(IgnoredNotices);

@@ -104,6 +104,7 @@ internal sealed partial class Pair
             InvalidateFolders(); Render();
             ui.Message(ui.GetString(Resource.String.editor_preview_changed));
         } else {
+            ScreenHost.CheckSave(result);
             var reason = ScreenHost.Failure(result);
             throw new WarningException(FolderChangeText.LocalOnlyFailure(result,request,reason,DeviceWords.Device) ?? reason);
         }

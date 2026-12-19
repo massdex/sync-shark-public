@@ -39,6 +39,14 @@
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
         </Style.Triggers>
     </Style>
+    <Style x:Key="RepairAction" TargetType="Button" BasedOn="{StaticResource IconButton}">
+      <Setter Property="ToolTip" Value="{Binding Tag,RelativeSource={RelativeSource Self}}"/>
+      <Setter Property="ContentTemplate"><Setter.Value><DataTemplate><local:CommandGlyph IconName="sync"/></DataTemplate></Setter.Value></Setter>
+      <Style.Triggers><DataTrigger Binding="{Binding CommandParameter.CanCancelRepair,RelativeSource={RelativeSource Self}}" Value="True">
+        <Setter Property="ToolTip" Value="{t:Text Key=Cancel}"/>
+        <Setter Property="ContentTemplate"><Setter.Value><DataTemplate><local:CommandGlyph IconName="close"/></DataTemplate></Setter.Value></Setter>
+      </DataTrigger></Style.Triggers>
+    </Style>
     <Style x:Key="FilterChoiceButton" TargetType="CheckBox" BasedOn="{StaticResource IconButton}">
       <Setter Property="Width" Value="Auto"/><Setter Property="Height" Value="Auto"/>
       <Setter Property="Margin" Value="0"/><Setter Property="Padding" Value="4,3"/>
@@ -47,6 +55,10 @@
     <Style TargetType="local:OverflowMenuButton" BasedOn="{StaticResource IconButton}"/>
     <Style x:Key="DangerIconButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
       <Setter Property="Foreground" Value="{DynamicResource AttentionBrush}"/>
+    </Style>
+    <Style x:Key="OutlinedButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
+      <Setter Property="Width" Value="Auto"/><Setter Property="Padding" Value="12,0"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Border}"/><Setter Property="BorderThickness" Value="1"/>
     </Style>
     <Style x:Key="LinkButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
       <Setter Property="Width" Value="Auto"/><Setter Property="Height" Value="Auto"/><Setter Property="Margin" Value="0"/>

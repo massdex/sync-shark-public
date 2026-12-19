@@ -64,6 +64,9 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
             foreach(var (action,icon) in new[]{(Resource.String.pair_edit_action,Resource.Drawable.ic_settings),(Resource.String.sync_now,Resource.Drawable.ic_sync),
                 PauseAction.For(target.Definition.Rules.Paused),(Resource.String.show_history,Resource.Drawable.ic_activity)})
                 popup.Menu.Add(0,action,0,action).SetIcon(icon);
+            var repair=popup.Menu.FindItem(Resource.String.sync_now);
+            if(target.CanCancelRepair) repair.SetTitle(Resource.String.cancel).SetIcon(global::Android.Resource.Drawable.IcMenuCloseClearCancel);
+            else repair.SetEnabled(PairStateMapper.CanStartRepair(target));
             popup.SetForceShowIcon(true);
             popup.MenuItemClick+=(_,e)=>{
                 e.Handled=true; int action=e.Item.ItemId;

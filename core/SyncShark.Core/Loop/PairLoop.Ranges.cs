@@ -10,10 +10,10 @@ public sealed partial class PairLoop
     // A restored drive stops the pair; local root or binding loss retries the session; journal-free loss explains the next walk.
     private string? observationLost;
     /// <summary>Queues one whole-pair Repair, keeping the first cause and any explicit user request.</summary>
-    public void RequestRepair(bool requested = true, string reason = LogLine.Requested, int? native = null)
+    public void RequestRepair(bool requested = true, string reason = LogLine.Requested, int? native = null, bool userOnly = false)
     {
         var cause = Cause(reason, native);
-        PublishRepair(previous => Fold(previous, requested, cause));
+        PublishRepair(previous => Fold(previous, requested, cause, userOnly));
     }
     private void PublishRepair(Func<PendingRepair?, PendingRepair> next)
     {
@@ -27,8 +27,9 @@ public sealed partial class PairLoop
         Signal();
     }
     /// <summary>Keep the first cause; a rule edit supplies no separate cause.</summary>
-    public static PendingRepair Fold(PendingRepair? previous, bool requested, string? cause) =>
-        new(requested || previous?.Requested == true, previous?.Cause ?? cause ?? Cause(LogLine.Requested));
+    public static PendingRepair Fold(PendingRepair? previous, bool requested, string? cause, bool userOnly = false) =>
+        new(requested || previous?.Requested == true, previous?.Cause ?? cause ?? Cause(LogLine.Requested),
+            userOnly && previous?.UserOnly != false);
     /// <summary>Save the live slot before accepting or taking it; clear only when no successor is waiting.</summary>
     public Task<PendingRepair?> SaveRepairAsync(CancellationToken ct, bool clear = false, Action<PendingRepair?>? take = null) =>
         db.Pairs.SetRepairOwedAsync(current.Id, () => Volatile.Read(ref repair), clear, ct, take);
@@ -102,14 +103,14 @@ public sealed partial class PairLoop
         null;
 #endif
     // A range's first-sync Repair; only a Respect deletes range with a whole-pair scope or a Since lists and stages Dropbox deleted names.
-    private async Task<RepairResult> RangeRepair(string key, FirstSyncRange? first, IRemoteReader reader, bool owned, bool requested, string cause, CancellationToken ct, bool listRemote = true)
+    private async Task<RepairResult> RangeRepair(string key, FirstSyncRange? first, IRemoteReader reader, bool owned, bool requested, string cause, CancellationToken ct, bool listRemote = true, Func<bool>? retire = null)
     {
         var history = listRemote && first is { OneSide: OneSidePolicy.RespectDeletes } && (first.Path.Length == 0 || first.Since != null);
         if (history) await db.Pairs.BeginFirstSyncAsync(current.Id, key, ct);
         // Every Repair starts here: say why in the pair's own log just before its start line.
         log.Line(LogLine.Of("Stage", nameof(RequestRepair), key, cause, requested ? LogLine.Requested : LogLine.Automatic));
         trace?.Line(ObservationTrace.Observed, key, ObservationTrace.Walk, ObservationTrace.RangeStart);
-        var result = await Repair.RunAsync(current,Volatile.Read(ref scope),volume,db.Observed,reader,history,first?.Path,log,ct,owned,Reconcile(owned), requested, listRemote, trace);
+        var result = await Repair.RunAsync(current,Volatile.Read(ref scope),volume,db.Observed,reader,history,first?.Path,log,ct,owned,Reconcile(owned), requested, listRemote, trace, retire);
         trace?.Line(result.LocalComplete ? ObservationTrace.Recorded : ObservationTrace.Incomplete, key, ObservationTrace.Walk, ObservationTrace.RangeEnd);
         return result;
     }
@@ -123,7 +124,7 @@ public sealed partial class PairLoop
         var ran = false; var ct = session.Token;
         foreach (var range in current.Rules.FirstSyncs)
         {
-            if (range.Scanned) continue;
+            if (range.Scanned || scope.Ignores(range.Path, true)) continue;
             var key = PathNames.Key(range.Path);
             ran = true;
             var result = await RangeRepair(key, range, reader, owned, false, Cause(nameof(FirstSyncRange)), ct);
@@ -169,8 +170,9 @@ public sealed partial class PairLoop
         Published = status with { Phase = PairPhase.Idle, Dirty = 0 };
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
         var signal = wake.Reader.WaitToReadAsync(idle.Token).AsTask();
+        // Match the store's millisecond clock: Task.Delay truncates a fractional remainder to zero.
         if (due is long ms && ms != long.MaxValue)
-            await Task.WhenAny(signal, feed, settings.Backoff.WaitAsync(DateTimeOffset.FromUnixTimeMilliseconds(ms) - clock.GetUtcNow(), clock, idle.Token));
+            await Task.WhenAny(signal, feed, settings.Backoff.WaitAsync(TimeSpan.FromMilliseconds(ms - clock.GetUtcNow().ToUnixTimeMilliseconds()), clock, idle.Token));
         else await Task.WhenAny(signal, feed);
         idle.Cancel();
         return wake.Reader.TryRead(out _) || due == null || due == long.MaxValue;
@@ -189,29 +191,78 @@ public sealed partial class PairLoop
         interrupted.Remove(removal);
         return true;
     }
-    private async Task<RepairResult> RequestedRepair(PendingRepair? request,string cause,IRemoteReader reader,bool owned,CancellationToken ct,bool listRemote)
+    /// <summary>Claims only this session's user scan. A missing handle means saving won or the scan is mandatory.</summary>
+    public Task<bool>? CancelRepair()
+    {
+        var slot = activity;
+        lock (slot)
+        {
+            if (slot.CancelRepair is not {} cancel) return null;
+            slot.CancelRepair = null;
+            var result = cancel();
+            statusChanged?.Invoke();
+            return result;
+        }
+    }
+    private async Task<RepairResult> WholeRepair(IRemoteReader reader,bool owned,bool requested,string cause,CancellationToken ct,bool listRemote,Func<bool>? retire)
+    {
+        var whole = current.Rules.FirstSyncs.FirstOrDefault(r => r.Path.Length == 0);
+        var result = await RangeRepair("", whole, reader, owned, requested, cause, ct, listRemote, retire);
+        RequireComplete(result, listRemote);
+        if (whole != null) await db.Pairs.MarkScannedAsync(current.Id, whole, ct);
+#if WINDOWS
+        if (owned) Actor.MarkAgreedRoot(current,log);
+#endif
+        // The walk proved the local root; only a completed listing also proved the saved Dropbox root.
+        if (result.RemoteComplete && current.LastError == nameof(TextKey.FailRootChanged))
+            await ReplaceRootNotice(nameof(TextKey.FailRootChanged), null, ct);
+        Published = status with { LastRepairEnd = clock.GetUtcNow(), Phase = PairPhase.Observing };
+        return result;
+    }
+    private async Task SettleCancellation(Task callbacks,TaskCompletionSource<bool> settled,CancellationToken member)
+    {
+        var cleared = false;
+        try {
+            await callbacks;
+            await SaveRepairAsync(member, clear: true);
+            cleared = true;
+        } finally { settled.SetResult(cleared); }
+    }
+    private async Task<RepairResult> RequestedRepair(PendingRepair? request,string cause,IRemoteReader reader,bool owned,CancellationToken ct,bool listRemote,CancellationTokenSource? session)
     {
         if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Repairing };
+        var slot = activity;
+        Task? callbacks = null;
+        TaskCompletionSource<bool>? settled = null;
+        bool Retire()
+        {
+            lock (slot)
+            {
+                if (slot.CancelRepair != null) { slot.CancelRepair = null; statusChanged?.Invoke(); }
+                return callbacks != null;
+            }
+        }
         try
         {
-            var whole = current.Rules.FirstSyncs.FirstOrDefault(r => r.Path.Length == 0);
-            var result = await RangeRepair("", whole, reader, owned, request?.Requested == true, cause, ct, listRemote);
-            RequireComplete(result, listRemote);
-            if (whole != null) await db.Pairs.MarkScannedAsync(current.Id, whole, ct);
-#if WINDOWS
-            if (owned) Actor.MarkAgreedRoot(current,log);
-#endif
-            // The walk proved the local root; only a completed listing also proved the saved Dropbox root.
-            if (result.RemoteComplete && current.LastError == nameof(TextKey.FailRootChanged))
-                await ReplaceRootNotice(nameof(TextKey.FailRootChanged), null, ct);
-            Published = status with { LastRepairEnd = clock.GetUtcNow(), Phase = PairPhase.Observing };
-            return result;
+            if (session != null)
+            {
+                settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                lock (slot) slot.CancelRepair = () => { callbacks = session.CancelAsync(); return settled.Task; };
+                statusChanged?.Invoke();
+            }
+            return await WholeRepair(reader,owned,request?.Requested == true,cause,session?.Token ?? ct,listRemote,session == null ? null : Retire);
         }
         catch (Exception e) when (listRemote && (request != null || LocalErrors.RootStop(e) == null))
         {
-            if (request == null) RequestRepair(requested: false, reason: e.GetType().Name);
-            else PublishRepair(live => live == null ? request : Fold(request, live.Requested, live.Cause));
+            if (session != null && Retire())
+            {
+                try { await SettleCancellation(callbacks!,settled!,ct); }
+                catch { RestoreRequest(); throw; }
+            }
+            else if (request == null) RequestRepair(requested: false, reason: e.GetType().Name);
+            else RestoreRequest();
             throw;
         }
+        void RestoreRequest() => PublishRepair(live => live == null ? request! : Fold(request, live.Requested, live.Cause, live.UserOnly));
     }
 }

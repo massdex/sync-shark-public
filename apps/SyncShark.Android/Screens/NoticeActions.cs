@@ -56,6 +56,9 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
         notices.working = true;
         notices.live?.Cancel();
         try { await work(); }
+        catch (global::SyncShark.Core.Contracts.ItemFailedException e) when (e.Cause == global::SyncShark.Core.Contracts.TextKey.SettingsSaveFailed) {
+            ui.TryAgain(() => ui.Run(() => Busy(work)));
+        }
         catch (Exception e) when (e is WarningException or System.IO.IOException or InvalidOperationException or System.Text.Json.JsonException) {
             await notices.Load(result:e is WarningException ? e.Message : ui.GetString(Resource.String.request_not_completed));
         } finally { notices.working = false; }
@@ -68,8 +71,11 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
         if (NoticePreview.TooLarge(reply,page)) throw new WarningException(T(ClientKey.NoticeSelectFewer));
         return page ?? throw new WarningException(ScreenHost.Failure(reply));
     }
-    internal async Task Finished<TInput>(string method, TInput input, bool rename) {
+    internal async Task Finished<TInput>(string method, TInput input, bool rename, Action again = null) {
         var reply = await ui.Host.Request(method,input);
+        if (again != null && reply is { Status: ApiResult.Failed, Refusal: global::SyncShark.Core.Contracts.TextKey.SettingsSaveFailed }) {
+            ui.TryAgain(again); return;
+        }
         await notices.Load(result: reply.IsOk() ? NoticePreview.Result(ScreenHost.Value<NoticeActionResult>(reply.Value),rename,DeviceWords.Device) : ScreenHost.Failure(reply));
     }
     private async Task Action(Target target, Choice c) {
@@ -148,6 +154,7 @@ internal sealed class NoticeActions(ScreenActivity ui, Notices notices)
         var message=NoticePreview.Lines(page.Items,c.Effect.Value.ToString(),DeviceWords.Device);
         if (admitted.Length==0) { await notices.Load(result:message); return; }
         var confirmed=FolderChangeBatch.Batch(id,admitted.Select(o=>(o.Path,c.State,single!=null ? differs : null,single)),code,FolderChangeBatch.Outcomes(admitted));
-        Confirm(T(c.Label),string.Join(Environment.NewLine,new[]{item?.Path??owner.Definition.Name,message,effect}.Where(s=>s!=null)),()=>Finished(method,confirmed,false));
+        Confirm(T(c.Label),string.Join(Environment.NewLine,new[]{item?.Path??owner.Definition.Name,message,effect}.Where(s=>s!=null)),
+            () => Finished(method,confirmed,false,() => ui.Run(() => Busy(() => State(owner,item,c,differs,single,effect)))));
     }
 }

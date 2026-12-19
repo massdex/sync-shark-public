@@ -6,6 +6,10 @@ using Massdex.SyncShark.Desktop.Presentation;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels.Runs;
 using SyncShark.Cli.Shared;
+using Massdex.SyncShark.Desktop.Host.Fake;
+using Massdex.SyncShark.Desktop.ViewModels.Home;
+using Massdex.SyncShark.Desktop.Views.Home;
+using SyncShark.Core.Contracts;
 
 namespace Massdex.SyncShark.Desktop.Tests.Views;
 
@@ -20,6 +24,110 @@ public sealed class ActivityEventRenderTests(WpfTestApp wpf)
         try { render(app); }
         finally { resources[0] = prior; }
     });
+
+    /// <summary>The Activity lists share the same live file and
+    /// keep confirmed changes alongside it.</summary>
+    [Theory, InlineData("Light"), InlineData("Dark")]
+    public void Working_file_precedes_completed_rows(string theme) => Render(theme,app=>{
+        var state=new FakeHostState();
+        var commands=ReleasedCommandHost.Sample(state);
+        var host=TestHost.CreateHost();
+        var id=TestHost.DesignPairId;
+        var run=new FakeRunState("current",id,RunHistory.AutoSync,LogLine.Automatic,DateTimeOffset.Now);
+        state.Runs.Add(run.RunId,run);
+        state.Pairs[id]=state.Pairs[id] with {Activity=new(PairActivityKind.Upload)};
+        run.Append(FakeHostSamples.Effect(Op.Download,"Report.txt",Side.Local));
+        var prior=PairActivitySlot.Current.Value;
+        using var file=new PairActivitySlot.WorkingFile();
+        try {
+            PairActivitySlot.Current.Value=run.Activity;
+            file.Start(Op.Upload,"Draft.pdf",total:2200000);
+            file.Update(1200000);
+        }
+        finally {PairActivitySlot.Current.Value=prior;}
+        using var activity=new RunsViewModel(host,new SynchronousDispatcher(),commands) {Viewport=(0,2)};
+        activity.ApplyPairsAsync(commands.Pairs,true,requestedPair:id).GetAwaiter().GetResult();
+        var home=new HomeViewModel(commands,_=>Task.CompletedTask,_=>{},_=>{},reader:host) {PreviewCapacity=4};
+        home.ApplyStatus(host.GetStatusAsync(default).GetAwaiter().GetResult(),false);
+        home.ShowActivity(true);
+        try {
+            Picture(app,theme,new RunsView {DataContext=activity},"Activity",activity.Runs);
+            Picture(app,theme,new HomeView {DataContext=home},"Home",home.Recent.Cast<RunLineRowViewModel>());
+            using var tray=new Desktop.ViewModels.Tray.TrayViewModel(host,
+                new SynchronousDispatcher(),commands,()=>{},()=>{},_=>Task.CompletedTask,()=>{});
+            var status=TestHost.ReadStatusAsync(host).GetAwaiter().GetResult() with
+                {Pairs=commands.Pairs.Where(p=>p.Definition.Id==id).ToArray()};
+            var window=new Desktop.Views.Tray.TrayFlyoutWindow
+                {DataContext=tray,ShowActivated=false};
+            try {
+                var idle=status with
+                    {Pairs=[status.Pairs.Single() with {Activity=new(PairActivityKind.Idle)}]};
+                tray.ApplyStatus(idle,false,true);
+                window.Show();
+                XamlSmokeTests.Settle(window);
+                tray.RefreshActivity(status, false, status.Pairs);
+                XamlSmokeTests.Settle(window);
+                FolderChangesRenderTests.PictureFile(
+                    (FrameworkElement)window.Content, "Tray-working", theme);
+                var first = tray.Activity.Cast<RunLineRowViewModel>().First();
+                Assert.True(first.Line.IsWorking);
+                Assert.Equal("1.2 MB / 2.2 MB", first.SizeText);
+                Assert.Contains(XamlSmokeTests.FindVisualChildren<ProgressBar>(window),
+                    bar => bar.Name == "Transfer" && bar.IsVisible && !bar.IsIndeterminate);
+                var group = XamlSmokeTests.FindVisualChildren<GroupItem>(window).First();
+                var row = XamlSmokeTests.FindVisualChildren<ListBoxItem>(group).First();
+                Assert.Same(first, row.Content);
+                Assert.Equal(0, row.TranslatePoint(new Point(), group).Y);
+                tray.RefreshActivity(idle, false, idle.Pairs);
+                XamlSmokeTests.Settle(window);
+                FolderChangesRenderTests.PictureFile(
+                    (FrameworkElement)window.Content, "Tray-idle", theme);
+                Assert.DoesNotContain(tray.Activity.Cast<RunLineRowViewModel>(),
+                    r => r.Line.IsWorking);
+            } finally {window.Close();}
+        } finally {home.ShowActivity(false);}
+    });
+
+    private static void Picture(App app,string theme,Control view,string name,IEnumerable<RunLineRowViewModel> rows) {
+        var first=rows.First();
+        Assert.True(first.Line.IsWorking);
+        Assert.Null(first.PrimaryCommand);
+        Assert.Null(first.OpenPairCommand);
+        Assert.Equal("1.2 MB / 2.2 MB",first.SizeText);
+        Assert.Contains(rows,r=>r.IsCompletedEffect);
+        view.Background=(Brush)app.FindResource("Canvas");
+        view.Foreground=(Brush)app.FindResource("Ink");
+        view.Measure(new Size(960,640));
+        view.Arrange(new Rect(0,0,960,640));
+        view.UpdateLayout();
+        Assert.Contains(XamlSmokeTests.FindVisualChildren<ProgressBar>(view),bar=>bar.Name=="Transfer" && bar.Visibility==Visibility.Visible && !bar.IsIndeterminate);
+        FolderChangesRenderTests.PictureFile(view,name+"-working",theme);
+    }
+
+    /// <summary>Unmeasured and empty files never invent a fraction, and an active rename has no completed actions.</summary>
+    [Fact]
+    public void Working_metadata_updates_without_replacing_the_row() {
+        var item=new RunEvent(RunEventKind.Effect,nameof(Op.MoveLocal),"Dir/new.txt","Dir/old.txt",LogLine.InProgressOutcome);
+        var line=new RunLine(1,"p","A",null,item);
+        Assert.Equal(nameof(Op.RenameCaseLocal),RunEventText.DisplayOperation(item));
+        Assert.False(RunEventText.HasMovePaths(item));
+        Assert.Equal(nameof(Op.MoveLocal),RunEventText.DisplayOperation(item with {Detail="old.txt"}));
+        Assert.Null(line.Fraction);
+        Assert.Null((line with {Event=item with {Size=0},BytesDone=0}).Fraction);
+        var row=new RunLineRowViewModel(line with {Event=item with {Size=10}},new("p","Pair A",false));
+        var notices=new List<string?>();
+        row.PropertyChanged+=(_,e)=>notices.Add(e.PropertyName);
+        row.UpdateProgress(row.Line with {BytesDone=5});
+        Assert.Equal(0.5,row.Progress);
+        Assert.False(row.Indeterminate);
+        Assert.Equal([nameof(row.SizeText),nameof(row.Progress),nameof(row.Indeterminate)],notices);
+        notices.Clear();
+        row.UpdateProgress(row.Line);
+        Assert.Empty(notices);
+        row.UpdateProgress(row.Line with {BytesDone=11});
+        Assert.True(row.Indeterminate);
+        Assert.Null(row.SizeText);
+    }
 
     /// <summary>Checks both themes and saves renders when requested.</summary>
     [Theory, InlineData("Light"), InlineData("Dark")]

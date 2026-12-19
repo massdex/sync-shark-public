@@ -10,6 +10,28 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Runs;
 public sealed class RunLineRowViewModel(RunLine line, PairOption pair, RunHistory? run=null) : ViewModelBase
 {
     public RunLine Line => line;
+    /// <summary>Fraction written for the current transfer.</summary>
+    public double Progress => line.Fraction ?? 0;
+    /// <summary>True when no measured fraction is available.</summary>
+    public bool Indeterminate => line.Fraction==null;
+    internal void UpdateProgress(RunLine next) {
+        if(line.BytesDone==next.BytesDone) return;
+        var old=(SizeText,Progress,Indeterminate);
+        line=next;
+        if(old.SizeText!=SizeText) OnPropertyChanged(nameof(SizeText));
+        if(old.Progress!=Progress) OnPropertyChanged(nameof(Progress));
+        if(old.Indeterminate!=Indeterminate) OnPropertyChanged(nameof(Indeterminate));
+    }
+    internal static RunLineRowViewModel[] Preview(ref HistoryRow[] display,HistoryRow[]? work,
+        bool moreWork,int capacity,
+        IEnumerable<RunLineRowViewModel> recent,IReadOnlyCollection<RunLineRowViewModel> recorded) {
+        display=ActivityReader.Display(work??display,recorded.Select(r=>new HistoryRow(r.Line,r.Run,r.PairName)),(work??display).FirstOrDefault()?.Line.IsWorking==true?capacity:Math.Max(recorded.Count,capacity),moreWork);
+        var kept=recent.Where(r=>r.Line.IsWorking).Concat(recorded).ToDictionary(r=>r.Line.DisplayKey);
+        return display.Select(r=>{if(!kept.TryGetValue(r.Line.DisplayKey,out var vm) || vm.PairName!=r.PairName) return new RunLineRowViewModel(r.Line,new(r.Line.Pair!,r.PairName,false));
+            vm.UpdateProgress(r.Line);
+            return vm;
+        }).ToArray();
+    }
     public RunHistory? Run => run;
     public AsyncRelayCommand? ShowEvents { get; internal set; }
     public string PairName => pair.Name;
@@ -40,7 +62,7 @@ public sealed class RunLineRowViewModel(RunLine line, PairOption pair, RunHistor
     public System.Windows.Visibility CopyVisibility => CopyPathCommand == null ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
     public AsyncRelayCommand? CopyPathCommand { get; private set; }
     internal RunLineRowViewModel WithPathActions(PairDef? definition,IExternalActions external) {
-        if(!line.IsPerFile || string.IsNullOrEmpty(line.Event.Path)) return this;
+        if(line.IsWorking || !line.IsPerFile || string.IsNullOrEmpty(line.Event.Path)) return this;
         CopyPathCommand=Command(()=>external.CopyText(line.Event.Path));
         if(definition?.Id == pair.PairId && line.Pair == pair.PairId && PathNames.IsWindowsTransferPath(line.Event.Path)) {
             var path=Path.Combine(definition.LocalRoot,line.Event.Path);

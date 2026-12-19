@@ -39,6 +39,7 @@
 | `pause` | `pause [--pair <id>] [--for half-hour\|tomorrow]` | Pause one or all current pairs across restarts and upgrades; with --for, resume by itself after half an hour or at the start of tomorrow. |
 | `resume` | `resume [--pair <id>]` | Resume one pair or every paused pair. |
 | `repair` | `repair --pair <id> [--show-files]` | Compare both sides against the saved records, optionally showing individual file operations as they happen. |
+| `cancel-repair` | `cancel-repair --pair <id>` | Cancel a Repair you started before saving begins. |
 | `notices` | `notices --pair <id>` | List current notices for a pair. |
 | `notices ignored` | `notices ignored --pair <id>` | List hidden item notices for a pair. |
 | `notices exclude` | `notices exclude --pair <id> --rel <path> [--keep both\|dropbox]` | Stop syncing the item of this notice, while it still holds the notice; with dropbox, recoverably remove the PC copy. |

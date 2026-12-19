@@ -61,6 +61,13 @@ internal static class PathScopeChecks
             foreach (var type in new[] { DriveType.Fixed, DriveType.Removable }) {
                 var mapped = pair with { LocalRoot = dir.Root.FullName, LocalDriveType = type };
                 var saved = new PathScope(mapped);
+                Check.Require(saved.InLocalBin(PathNames.Key(ResourceNames.VolumeBinPrefix + "user" + "/item")), "Private volume bin entered sync");
+                foreach (var bin in new[] { Path.Combine(dir.Root.FullName, ResourceNames.VolumeBinPrefix + "user"),
+                    ResourceNames.RecoveryRoot(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)) })
+                {
+                    var inside = new PathScope(mapped with { LocalRoot = Path.Combine(bin, "inside") });
+                    Check.Require(inside.InLocalBin("CHILD"), "Pair inside a private bin admitted its contents");
+                }
                 Check.Require(saved.InLocalBin(PathNames.Key(ResourceNames.RootBinFolder)) == (type == DriveType.Removable) &&
                     saved.InLocalBin(PathNames.Key(ResourceNames.WindowsBinFolder)) == (type == DriveType.Fixed), "The pairing must protect only its own bin");
             }

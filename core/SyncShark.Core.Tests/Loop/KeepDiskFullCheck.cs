@@ -19,7 +19,7 @@ internal static class KeepDiskFullCheck
         var log = new RepairChecks.Log(); await using var volume = new VolumeFeed(root, db.Observed, log);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var ct = stop.Token;
         int pauses = 0; PairPhase? previous = null; var phaseGate = new object(); PairLoop loop = null!;
-        loop = new(pair, db, volume, new LocalWrites(), _ => (cloud, cloud), SettingsParser.Load(), log, TimeProvider.System,
+        loop = new(pair, db, volume, PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, TimeProvider.System,
             () => (true, true), (_, _) => Task.CompletedTask, () => {
                 lock (phaseGate)
                 {

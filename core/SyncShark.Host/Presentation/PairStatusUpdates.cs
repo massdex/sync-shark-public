@@ -13,7 +13,7 @@ public static class PairStatusUpdates
     public static PairInfo[] MergeLive(IReadOnlyCollection<PairInfo> rows, IReadOnlyDictionary<string, PairLiveStatus> livePairs) =>
         rows.Select(p => {
             var live = livePairs.GetValueOrDefault(p.Definition.Id);
-            return p with { Activity = live?.Activity, Phase = live?.Phase, Running = live != null, ObservationAttached = live?.ObservationAttached ?? false };
+            return p with { Activity = live?.Activity, Phase = live?.Phase, Running = live != null, CanCancelRepair = live != null && p.CanCancelRepair, ObservationAttached = live?.ObservationAttached ?? false };
         }).ToArray();
 
     /// <summary>Refreshes matching rows from definition-only pages without losing full status facts.</summary>
@@ -21,7 +21,7 @@ public static class PairStatusUpdates
     {
         var byId = definitionOnlyRows.ToDictionary(p => p.Definition.Id);
         return rows.Select(p => byId.TryGetValue(p.Definition.Id, out var live) ? p with {
-            Activity = live.Activity, Phase = live.Phase, Running = live.Running,
+            Activity = live.Activity, Phase = live.Phase, Running = live.Running, CanCancelRepair = live.CanCancelRepair,
             HoldReason = live.HoldReason, ObservationAttached = live.ObservationAttached } : p).ToArray();
     }
 }

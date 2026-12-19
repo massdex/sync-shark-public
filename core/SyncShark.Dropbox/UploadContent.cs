@@ -24,7 +24,8 @@ public sealed class UploadContent
             var staged = await Task.WhenAll(indexes.Select(i => StageItem(api, items, i, indexes.Length == 1, results, ct)));
             var pending = indexes.Zip(staged).Where(p => p.Second != null).ToArray();
             if (pending.Length == 0) continue;
-            using var finishing=PairActivitySlot.Show(new(PairActivityKind.FinishUpload,WriteSide:Side.Remote,WritePath:items[pending[0].First].RemoteRelativePath,ItemCount:pending.Length));
+            using var finishing=PairActivitySlot.Show(new(PairActivityKind.FinishUpload,WriteSide:Side.Remote,
+                WritePath:pending.Length==1?items[pending[0].First].RemoteRelativePath:null,ItemCount:pending.Length));
             WriteResult[] finished;
             try {finished=await Finish(api,items,pending,ct);} catch(OperationCanceledException) when(ct.IsCancellationRequested){finished=Enumerable.Repeat(WriteResult.Cancelled,pending.Length).ToArray();}
             for (int j = 0; j < pending.Length; j++) results[pending[j].First] = finished[j];
@@ -38,11 +39,14 @@ public sealed class UploadContent
         if (item.Source.Size < 0 || item.Source.IsFolder || !item.Content.CanRead ||
             (item.Content.CanSeek && (item.Content.Position != 0 || item.Content.Length != item.Source.Size)))
         { results[i] = Unread; return (Stage?)null; }
-        using var activity=PairActivitySlot.Show(new(PairActivityKind.Upload,Side.Local,Side.Remote,item.LocalRelativePath,item.RemoteRelativePath,items.Count,i+1,item.Source.Size>0?0:null,item.Source.Size>0?item.Source.Size:null)); using var hash = new ContentHash();
+        item.File?.Start(Op.Upload,item.RemoteRelativePath!,total:item.Source.Size);
+        using var activity=PairActivitySlot.Show(new(PairActivityKind.Upload,Side.Local,Side.Remote,item.LocalRelativePath,item.RemoteRelativePath,items.Count,i+1,item.Source.Size>0?0:null,item.Source.Size>0?item.Source.Size:null)
+            {Reason=Text.Get(item.IfRev==null?TextKey.ReasonAddRemote:TextKey.ReasonUpdateRemote)});
+        using var hash = new ContentHash();
         var commit = Commit(item);
         if (single && item.Source.Size <= Routes.ContentRequestBytes)
         {
-            using var body = new Body(item.Content, item.Source.Size, true, hash, activity, 0, true);
+            using var body = new Body(item.Content, item.Source.Size, true, hash, activity, 0, true,item.File);
             results[i] = await api.CommitAsync(async token => {
                 var (reply, failure) = await api.WriteAsync(Upload, JsonSerializer.Serialize(commit), body, token,itemPath:item.RemoteRelativePath ?? item.RemotePath);
                 return body.Failure ?? failure ?? Verified(item, reply, hash.Finish());
@@ -54,7 +58,7 @@ public sealed class UploadContent
             long length = Math.Min(item.Source.Size - offset, Routes.ContentRequestBytes);
             bool close = offset + length == item.Source.Size;
             object arg = session == null ? new { close } : new { cursor = new { session_id = session, offset }, close };
-            using var body = new Body(item.Content, length, close, hash, activity, offset, false);
+            using var body = new Body(item.Content, length, close, hash, activity, offset, false,item.File);
             var (reply, failure) = await api.WriteAsync(session == null ? UploadSessionStart : UploadSessionAppend, JsonSerializer.Serialize(arg), body, ct,itemPath:item.RemoteRelativePath ?? item.RemotePath);
             if ((body.Failure ?? failure) is {} error) { results[i] = error.Outcome == Outcome.Lost ? error with { Outcome = Outcome.Transient } : error; return null; }
             if (session == null && (session = StringValue(DropboxErrors.Field(reply, SessionId))) is null or "")
@@ -83,7 +87,7 @@ public sealed class UploadContent
         catch (Exception e) when (e is InvalidDataException or InvalidOperationException or JsonException or FormatException or KeyNotFoundException) { return DropboxErrors.Unknown; }
     }
 
-    internal sealed class Body(Stream source, long count, bool last, ContentHash hash, PairActivitySlot.OperationScope? activity,long offset,bool direct) : HttpContent
+    internal sealed class Body(Stream source, long count, bool last, ContentHash hash, PairActivitySlot.OperationScope? activity,long offset,bool direct,PairActivitySlot.WorkingFile? file=null) : HttpContent
     {
         public WriteResult? Failure { get; private set; }
         protected override bool TryComputeLength(out long length) { length = count; return true; }
@@ -103,7 +107,9 @@ public sealed class UploadContent
                     } catch (Exception e) when (!ct.IsCancellationRequested && e is IOException or UnauthorizedAccessException or ObjectDisposedException) { Failure ??= Unread; throw; }
                     hash.Append(buffer.AsSpan(0, read));
                     await stream.WriteAsync(buffer.AsMemory(0, read), ct);
-                    activity?.Update(offset+count-remaining,direct && remaining==0);
+                    var position=offset+count-remaining;
+                    file?.Update(position);
+                    activity?.Update(position,direct && remaining==0);
                 } while (remaining > 0);
             } finally { ArrayPool<byte>.Shared.Return(buffer); }
         }

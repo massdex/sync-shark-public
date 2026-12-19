@@ -153,6 +153,7 @@ internal static partial class VolumeFeedChecks
     }
     private sealed class Recorder : IObservedStore, ILog
     {
+        public Task<(string Entry, string Path)?> RecoveryAsync(string id, string hash, string after, CancellationToken ct) => throw new NotSupportedException();
         internal readonly System.Collections.Concurrent.ConcurrentQueue<(string Pair,JournalPosition? Position)> Saves=new();
         internal readonly Dictionary<long,IReadOnlyList<string>> Known=[];
         internal readonly Dictionary<string,Dictionary<string,LocalFacts?>> Seen=[];

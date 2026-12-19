@@ -34,7 +34,7 @@ internal static class CaughtUpBoundaryCheck
         var journal = new ScriptedJournal(9) { End = 100 }; var log = new RepairChecks.Log();
         await using var volume = new VolumeFeed(root, db.Observed, log, journal);
         await volume.AttachAsync(pair, () => new(pair, DriveType.Fixed), new(9, 100), () => { }, (_, _) => throw new InvalidDataException("Unexpected repair"), ct);
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (cloud, cloud), SettingsParser.Load(), log, TimeProvider.System);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, TimeProvider.System);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct); var pump = volume.RunAsync(stop.Token);
         try
         {

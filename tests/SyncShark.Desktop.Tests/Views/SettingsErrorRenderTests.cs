@@ -15,6 +15,32 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 
 public sealed partial class ReviewRegressionTests
 {
+    /// <summary>A rejected toggle keeps its prior value and shows an explicit action in both themes.</summary>
+    [Theory, InlineData(ThemeMode.Light), InlineData(ThemeMode.Dark)]
+    public void Settings_save_rejected(ThemeMode mode) => wpf.Run(app => {
+        var directory = Directory.CreateTempSubdirectory(); var palette = app.Resources.MergedDictionaries[0];
+        try {
+            using var themes = new ThemeService(app, Path.Combine(directory.FullName, "theme.txt")); themes.Select(mode);
+            var source = new DriveSettingsTests.Source();
+            var cause = global::SyncShark.Core.Contracts.TextKey.SettingsSaveFailed;
+            source.SetReply.SetResult(new(ApiResult.Failed, Refusal:cause));
+            var settings = new SettingsViewModel(themes, new RecordingExternalActions(), source);
+            settings.FixWindowsNames.Value = true;
+            WithView(new SettingsView { DataContext = settings }, view => {
+                Assert.False(settings.FixWindowsNames.Value);
+                Assert.Equal(global::SyncShark.Core.Contracts.Text.Get(cause), settings.FixWindowsNames.ErrorMessage);
+                FolderChangesRenderTests.PictureFile(view, "Settings-save", mode.ToString());
+                var retry = Assert.Single(XamlSmokeTests.FindVisualChildren<Button>(view), b => b.IsVisible && Equals(b.Content, ClientText.Get(ClientKey.TryAgain)));
+                source.SetReply = new(); source.SetReply.SetResult(ApiResult.Success);
+                retry.Command.Execute(null);
+                Assert.True(settings.FixWindowsNames.Value); Assert.False(settings.CanTryAgain); Assert.False(settings.FixWindowsNames.HasError);
+                source.SetReply = new(); source.SetReply.SetResult(new(ApiResult.Unknown));
+                settings.FixWindowsNames.Value = false;
+                Assert.False(settings.CanTryAgain); Assert.True(settings.FixWindowsNames.Value);
+            });
+        } finally { app.Resources.MergedDictionaries[0] = palette; directory.Delete(true); }
+    });
+
     /// <summary>An unreadable icon choice shows the applied marks until it is repaired.</summary>
     [Theory, InlineData(ThemeMode.Light), InlineData(ThemeMode.Dark)]
     public void Unreadable_icon_choice_shows_the_applied_marks_until_repaired(ThemeMode mode) => wpf.Run(app => {

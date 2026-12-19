@@ -21,10 +21,18 @@ public sealed partial class HomeViewModel : ViewModelBase
     internal LiveHost? Live { get; init; }
     private StatusRead status = new(new(ApiResult.Unavailable), null, []);
     private bool starting;
+    internal Func<string> Account {get;init;}=()=>string.Empty;
+    private CancellationTokenSource? sampling;
+    private HistoryRow[] display=[];
+    private bool moreWork;
+    private Runs.RunLineRowViewModel[] recorded=[];
     private int previewCapacity;
     private (string? Pair,string Show,string Period,DateTime Day) shown;
     // Rows already read still cover a smaller list; only a list the old capacity may have cut short needs a read, and a running read has kept only the old capacity.
-    public int PreviewCapacity { get => previewCapacity; set { var old=previewCapacity; if(SetProperty(ref previewCapacity,value) && (Reading ? value>old : value>Recent.Count && Recent.Count>=old)) Reload(); } }
+    public int PreviewCapacity { get => previewCapacity; set {
+        var old=previewCapacity;
+        if(SetProperty(ref previewCapacity,value) && (Reading ? value>old : value>recorded.Length && recorded.Length>=old)) Reload();
+    } }
     private string period=ActivityFilter.DefaultPeriod, show=ActivityFilter.DefaultShow, progress=string.Empty;
     /// <summary>The selected pair's first page of notices, each row with its own actions; the Notices page holds the rest.</summary>
     public NoticesViewModel Notices { get; }
@@ -48,6 +56,9 @@ public sealed partial class HomeViewModel : ViewModelBase
         foreach(var count in Counts) count.Count=counts?[count.Category] ?? 0;
         SetProperty(ref hasCounts, counts != null, nameof(LoadingCounts));
     }
+    /// <summary>Completed items in the current Activity preview, in display order.</summary>
+    public IEnumerable<Runs.RunLineRowViewModel> Completed => Recent.OfType<Runs.RunLineRowViewModel>()
+        .Where(r=>r.IsCompletedEffect && r.Line.Event.Path.Length!=0);
     public IReadOnlyList<object> Recent { get; private set; } = [];
     public AsyncRelayCommand OpenCount { get; }
     public AsyncRelayCommand TogglePause { get; }
@@ -66,7 +77,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         TogglePause=Bind(duration=>PausePair(Selected?.Definition.Rules.Paused != true, duration), _=>Selected!=null);
         var pairs=host.Pairs; var first=pairs.FirstOrDefault(); selectedId=first?.Definition.Id; displayed=first==null ? [] : [first]; PairOptions=Runs.PairOption.For([],pairs,SelectedPairId,true);
         countdown.Tick+=(_,_)=>UpdateActivity();
-        Sync = Command(async () => { if(Selected is {} p) Output=await SyncAllCoordinator.Repair(host,p.Definition.Id,p.Definition.Name); },()=>SinglePair);
+        Sync = SyncAllCoordinator.PairAction(host,target=>target as PairInfo ?? Selected,text=>Output=text,canStart:()=>!Sync!.IsExecuting);
         RunsPage = Command(() => { if (openActivity != null) openActivity(SelectedPairId,Show,Period,null); else openRuns(SelectedPairId); }); NoticesPage = Command(() => openNotices(SelectedPairId),()=>SinglePair);
     }
     /// <summary>The choices shown in the pair picker.</summary>
@@ -88,7 +99,12 @@ public sealed partial class HomeViewModel : ViewModelBase
     public string PairState => Card?.Headline ?? PairStateMapper.StateText(State, Selected);
     public TrayState State => Card?.Mark ?? Coarse;
     private TrayState Coarse => TrayStateMapper.Map(status,starting,displayed);
-    public void ApplyStatus(StatusRead value,bool isStarting,bool refreshNotices=false) { status=value; starting=isStarting; Refresh(refreshNotices); }
+    public void ApplyStatus(StatusRead value,bool isStarting,bool refreshNotices=false) {
+        if(status.Host?.Instance!=value.Host?.Instance) sampling?.Cancel();
+        status=value;
+        starting=isStarting;
+        Refresh(refreshNotices);
+    }
     public string LastRepair {
         get {
             var owner=Selected ?? displayed.MaxBy(p=>p.LastEndedFull?.EndTime);
@@ -112,7 +128,7 @@ public sealed partial class HomeViewModel : ViewModelBase
         var next=selectedId==string.Empty && pairs.Count!=0 ? string.Empty : (pairs.FirstOrDefault(p=>p.Definition.Id==selectedId) ?? pairs.FirstOrDefault())?.Definition.Id;
         bool newId=picked || next!=selectedId;
         var rows=pairs.Where(p=>next==string.Empty || p.Definition.Id==next).ToArray();
-        bool membershipChanged=!displayed.Select(p=>p.Definition.Id).SequenceEqual(rows.Select(p=>p.Definition.Id));
+        bool membershipChanged=!displayed.Select(p=>(p.Definition.Id,p.Definition.ConnectionId)).SequenceEqual(rows.Select(p=>(p.Definition.Id,p.Definition.ConnectionId)));
         bool changed=newId || membershipChanged || displayed.Zip(rows).Any(x=>x.First.Definition.Name!=x.Second.Definition.Name ||
             x.Second.CurrentLog!=null && x.Second.CurrentLog!=x.First.CurrentLog);
         bool noticesChanged=!displayed.Select(p=>(p.Definition.Name,p.Notices)).SequenceEqual(rows.Select(p=>(p.Definition.Name,p.Notices)));
@@ -124,13 +140,21 @@ public sealed partial class HomeViewModel : ViewModelBase
         if(membershipChanged) shown=default;
         // A status fire reads again only a catch-up that never completed; the same status read re-follows a completed one from its cursor.
         if (changed || shown.Day!=default && shown.Day!=DateTime.Today || Progress==DesktopText.Get("HomePartial") && resume==null) Reload();
-        else if (shownHome && (refreshNotices || noticesChanged || Notices.ReadError!=null)) Notices.Refresh();
+        else {
+            if (shownHome && (refreshNotices || noticesChanged || Notices.ReadError!=null)) Notices.Refresh();
+            FollowFiles();
+        }
     }
     private void NotifySelectedFacts() { UpdateActivity(); OnPropertyChanged(nameof(NoticeCountText)); OnPropertyChanged(nameof(PairState)); OnPropertyChanged(nameof(State)); OnPropertyChanged(nameof(LastRepair)); OnPropertyChanged(nameof(PauseLabel)); TogglePause.RaiseCanExecuteChanged(); Sync.RaiseCanExecuteChanged(); NoticesPage.RaiseCanExecuteChanged(); }
     private async Task PausePair(bool paused, object? duration=null) { if (Selected is {} p) { Output = await SyncAllCoordinator.Pause(host,p,paused,duration); Refresh(); } }
 
     private Action? resume;
-    private void PauseHistory() { history.Advance(); Notices.StopPreview(); Live?.FollowHome([]); }
+    private void PauseHistory() {
+        sampling?.Cancel();
+        history.Advance();
+        Notices.StopPreview();
+        Live?.FollowHome([]);
+    }
     internal void StopHistory() { PauseHistory(); resume=null; }
 
     internal void Reload()
@@ -141,8 +165,17 @@ public sealed partial class HomeViewModel : ViewModelBase
         Notices.Refresh();
         var scope=(Pair: SelectedPairId,Show,Period,Day: DateTime.Today);
         if ((shown.Pair,shown.Period,shown.Day)!=(scope.Pair,scope.Period,scope.Day)) ShowCounts(null);
-        if(shown!=scope) { shown=scope; Recent=[]; OnPropertyChanged(nameof(Recent)); }
+        if(shown!=scope) {
+            shown=scope;
+            recorded=[];
+            display=[];
+            moreWork=false;
+            Recent=[];
+            OnPropertyChanged(nameof(Recent));
+            OnPropertyChanged(nameof(Completed));
+        }
         SetProperty(ref streamCounts,!hasCounts,nameof(RefreshingCounts)); Progress=DesktopText.Get("HomeCounting");
+        FollowFiles();
         if (reader != null && displayed.Count!=0) _=ReadHistory(reader,displayed,generation);
         else Progress=string.Empty;
     }
@@ -154,14 +187,9 @@ public sealed partial class HomeViewModel : ViewModelBase
         var (since,until)=ActivityFilter.Bounds(DateTime.Today,ActivityFilter.Days(Period));
         var counts=new HomeChanges(since,until);
         // A read streams into a panel that was empty when it started; a shown panel changes only to a complete read or by its tail's own lines.
-        bool streamRows=Recent is []; int gaps=0;
+        bool streamRows=recorded is [];
+        int gaps=0;
         List<(RunLines Target,LogReader Reader)> logs=[];
-        void Follow() {
-            if(status.Host is not {} peer || !peer.Methods.Contains(HostMethods.HostWatch)) return;
-            generation=history.Generation;
-            if(Live is {} live) live.FollowHome(logs);
-            else foreach(var (target,display) in logs) _=LogReader.WatchLog(host,source,peer.Generation,target,[display],history.Token,followActivity:peer.SupportsActivityWatch ? false : null);
-        }
         foreach(var pair in pairs) {
             if(!history.IsCurrent(generation)) return;
             var pairLink=Command(()=>openPair(pair.Definition.Id)); var option=new Runs.PairOption(pair.Definition.Id,pair.Definition.Name,false);
@@ -186,7 +214,13 @@ public sealed partial class HomeViewModel : ViewModelBase
                 if(stopped!=null) partial=true;
             } catch(Exception ex) { if(!history.IsCurrent(generation)) return; partial=true; ErrorMessage=ex.Message; }
         }
-        await history.FinishReadAsync(generation,()=>FinishHistory(partial,streamRows,counts,rows,Follow));
+        await history.FinishReadAsync(generation,()=>FinishHistory(partial,streamRows,counts,rows,()=>FollowLogs(source,logs,ref generation)));
+    }
+    private void FollowLogs(IHostClient source,List<(RunLines Target,LogReader Reader)> logs,ref long generation) {
+        if(status.Host is not {} peer || !peer.Methods.Contains(HostMethods.HostWatch)) return;
+        generation=history.Generation;
+        if(Live is {} live) live.FollowHome(logs);
+        else foreach(var (target,display) in logs) _=LogReader.WatchLog(host,source,peer.Generation,target,[display],history.Token,followActivity:peer.SupportsActivityWatch ? false : null);
     }
     private void Publish(bool complete,bool streamRows,HomeChanges counts,List<Runs.RunLineRowViewModel> rows) {
         if(complete || streamCounts) ShowCounts(counts);
@@ -199,7 +233,10 @@ public sealed partial class HomeViewModel : ViewModelBase
         Progress=partial ? DesktopText.Get("HomePartial") : string.Empty;
         if(!partial) resume=follow; // Only a complete catch-up is resumed; the status listener reads a partial one again.
         // The tail adds its lines to what is shown, so a partial catch-up keeps following without showing a lower prefix.
-        if(partial) { rows.Clear(); rows.AddRange(Recent.Cast<Runs.RunLineRowViewModel>()); }
+        if(partial) {
+            rows.Clear();
+            rows.AddRange(recorded);
+        }
         follow();
     }
     // A partial catch-up's shown counts include lines its own tally lacks; a tail page adds to the shown counts, keeping that difference.
@@ -219,7 +256,24 @@ public sealed partial class HomeViewModel : ViewModelBase
             projection.Accept(line,Show,since,until,rows,PreviewCapacity,r=>r.Line,create,ready);
         }
     }
-    private void ShowRows(List<Runs.RunLineRowViewModel> rows) {
-        if(!rows.SequenceEqual(Recent)) { Recent=rows.ToArray(); OnPropertyChanged(nameof(Recent)); }
+    private void FollowFiles() {
+        var (since,until)=ActivityFilter.Bounds(DateTime.Today,ActivityFilter.Days(Period));
+        var selection=new ActivityRequest(ActivityRead.Open,new(since,until,Show,"",[],[]),Account() is {Length:>0} account?account:null,selectedId is {Length:>0}?selectedId:null);
+        _=ActivityReader.FollowProgress(ref sampling,history.Token,()=> (shownHome && !starting && HostConnectionStateMapper.IsUsable(HostConnectionStateMapper.Map(status))?selection:null,displayed,PreviewCapacity,0,PreviewCapacity,display,null,moreWork),
+            host.Call,(work,_,more)=>{
+                if(ErrorMessage==ClientText.Get(ClientKey.ActivityUnreadable)) ClearError();
+                ShowRows(recorded,work,more);
+            },()=>ErrorMessage=ClientText.Get(ClientKey.ActivityUnreadable));
+    }
+    private void ShowRows(IEnumerable<Runs.RunLineRowViewModel> rows,HistoryRow[]? work=null,bool more=false) {
+        if(work!=null) moreWork=more;
+        recorded=rows as Runs.RunLineRowViewModel[] ?? rows.ToArray();
+        var next=Runs.RunLineRowViewModel.Preview(ref display,work,moreWork,PreviewCapacity,
+            Recent.Cast<Runs.RunLineRowViewModel>(),recorded);
+        if(!next.SequenceEqual(Recent)) {
+            Recent=next;
+            OnPropertyChanged(nameof(Recent));
+            OnPropertyChanged(nameof(Completed));
+        }
     }
 }

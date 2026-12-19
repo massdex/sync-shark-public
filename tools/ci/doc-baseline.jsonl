@@ -36,11 +36,8 @@
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Folder(PairDef, string, LocalFacts?):LocalFacts", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.HasEntries(PairDef, string, LocalFacts?):bool", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Move(PairDef, string, string, LocalFacts?, bool):LocalFacts", ""], "value": 1}
-{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Place(PairDef, string, RemoteFacts, LocalFacts?, Stream, IContentHash, Func<Task<bool>>, CancellationToken, Func<IContentHash>?):Task<LocalFacts>", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Read(PairDef, string):LocalFacts?", ""], "value": 1}
-{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Recycle(PairDef, string, LocalFacts, CancellationToken, Func<IContentHash>?):Task", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.Source(PairDef, string, LocalFacts?):LocalReadStream", ""], "value": 1}
-{"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:LocalWrites.TrimBinAsync(IEnumerable<string>, TimeProvider, CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Storage:PrivateBin.SizeAsync(CancellationToken):Task<long>", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ConvergenceTests.ConvergenceTests()", ""], "value": 1}
 {"key": ["SyncShark.Android", "CS1591", "SyncShark.Android.Tests:ConvergenceTests.ConvergenceTests(nint, JniHandleOwnership)", ""], "value": 1}
@@ -447,8 +444,6 @@
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IObservedStore.RemovalTargetsAsync(string, string, CancellationToken):IAsyncEnumerable<ItemRow>", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IObservedStore.SubtreeAsync(string, string, CancellationToken, string):IAsyncEnumerable<ItemRow>", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.AcceptRootsAsync(PairDef, RootIds, FirstSyncRange?, CancellationToken):Task", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.AddAsync(PairDef, CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.After(string, CancellationToken):IAsyncEnumerable<PairDef>", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.BeginFirstSyncAsync(string, string, CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.Counts(string, string, Side):(long Files, long Bytes)", ""], "value": 1}
@@ -457,9 +452,7 @@
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.FinishRemovalAsync(string, PendingRemoval, string?, CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.ListAsync(CancellationToken):Task<IReadOnlyList<PairDef>>", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.MarkScannedAsync(string, FirstSyncRange, CancellationToken):Task", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.NameNoticesDueAsync(string, CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.NoticesAsync(string?, CancellationToken, bool, string?, string?, string?):IAsyncEnumerable<Notice>", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.RemoveAsync(string, CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.RetryAsync(string, string, CancellationToken, string?):Task<(bool Found, bool Unread)>", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.SetDropboxIconAsync(string, bool, CancellationToken):Task", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:IPairStore.SetNameAsync(string, string, CancellationToken):Task", ""], "value": 1}
@@ -480,17 +473,6 @@
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:MoveMatch.MovedOn", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:MoveMatch.To", ""], "value": 1}
 {"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:RecordKind", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Recorded", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Recorded.Again", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Recorded.Kind", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Recorded.Local", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Recorded.NewPath", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Recorded.NextTryMs", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Recorded.Note", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Recorded.Other", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Recorded.Read", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Recorded.Recorded(ItemRow, RecordKind, LocalFacts?, RemoteFacts?, string?, string?, long, ItemRow?, bool)", ""], "value": 1}
-{"key": ["SyncShark.Core", "CS1591", "SyncShark.Core.Store:Recorded.Remote", ""], "value": 1}
 {"key": ["SyncShark.Core.Tests", "CS1591", "SyncShark.Core.Tests.Convergence:PcUser.Apply(string, Stimulus):void", ""], "value": 1}
 {"key": ["SyncShark.Core.Tests", "CS1591", "SyncShark.Core.Tests.Convergence:PcUser.At(string):string", ""], "value": 1}
 {"key": ["SyncShark.Core.Tests", "CS1591", "SyncShark.Core.Tests.Convergence:PcUser.Block(string, Fault):void", ""], "value": 1}

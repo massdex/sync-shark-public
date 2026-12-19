@@ -12,6 +12,7 @@ internal sealed class VisiblePairs(ScreenActivity ui)
 {
     private CancellationTokenSource source;
     internal IReadOnlyList<PairInfo> Items { get; private set; }
+    internal string Instance { get; private set; }
     internal bool Failed { get; private set; }
     internal long? Generation { get; private set; }
     internal void Stop()
@@ -34,7 +35,10 @@ internal sealed class VisiblePairs(ScreenActivity ui)
             while (true) {
                 var pairs = await host.Rows<PairInfo>(ScreenHost.Method(CommandKeys.PairsList), after => new PageFrom(after));
                 token.ThrowIfCancellationRequested();
-                Items = pairs; Generation = generation; ui.PairsChanged();
+                Instance=info.Instance;
+                Items = pairs;
+                Generation = generation;
+                ui.PairsChanged();
                 var wake = ScreenHost.Value<Wake>(await host.Call(ScreenHost.Method(CommandKeys.HostWatch), new Watch(generation)));
                 generation = wake.Generation;
             }

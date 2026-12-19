@@ -38,7 +38,7 @@ internal static class RemovalChecks
         public override bool HasEntries(PairDef pair, string path, LocalFacts? unchanged = null) => throw new UnauthorizedAccessException(path);
     }
 
-    private static async Task RecycleUsesStoredDriveType(ILocalFiles files, PairDef pair)
+    private static async Task CancelledRecycle(ILocalFiles files, PairDef pair)
     {
         var drive = new DriveInfo(Path.GetPathRoot(pair.LocalRoot)!);
         Check.Require(drive.DriveType == DriveType.Fixed && drive.DriveFormat == "NTFS", "Recycle check needs a fixed NTFS volume");
@@ -46,7 +46,7 @@ internal static class RemovalChecks
         var original = "original"u8.ToArray();
         File.WriteAllBytes(path, original);
         var expected = files.Read(pair, "held")!;
-        // Only the removable bin needs delete access before cancellation, which this reader denies.
+        // Every volume now uses the same custody operation.
         using var held = File.OpenRead(path);
         var cancelled = new CancellationToken(canceled: true);
         foreach (var type in new DriveType?[] { DriveType.Fixed, null, DriveType.Removable })
@@ -56,11 +56,7 @@ internal static class RemovalChecks
                 await files.Recycle(pair with { LocalDriveType = type }, "held", expected, cancelled);
                 throw new InvalidDataException("Recycle ignored cancellation");
             }
-            catch (OperationCanceledException e) when (e.CancellationToken == cancelled)
-            {
-                Check.Require(type != DriveType.Removable, "Recycle ignored the pairing's removable drive type");
-            }
-            catch (IOException e) when (type == DriveType.Removable && LocalErrors.Cause(e, TextKey.RecycleFailed) == TextKey.FailLocalInUse) { }
+            catch (OperationCanceledException e) when (e.CancellationToken == cancelled) { }
             Check.Require(File.ReadAllBytes(path).SequenceEqual(original), "Recycle changed the held file");
         }
     }
@@ -75,12 +71,11 @@ internal static class RemovalChecks
             var impostor = dir.CreateSubdirectory("other");
             var leaf = Path.Combine(impostor.FullName, "leaf"); File.WriteAllText(leaf, "original");
             var expected = SyncShark.Core.LocalFeed.LocalStat.Read(leaf)!;
-            ILocalFiles files = new LocalWrites();
-            await RecycleUsesStoredDriveType(files, pair);
+            ILocalFiles files = Convergence.PcUser.Device();
+            await CancelledRecycle(files, pair);
             foreach (var type in new[] { DriveType.Fixed, DriveType.Removable }) {
                 var classified = pair with { LocalDriveType = type };
-                using (var target = new LocalWrites.Target(classified, "leaf"))
-                    Check.Require(PathScope.EffectiveType(target.Full, target.LocalDriveType) == type, "Held target lost the pairing's bin");
+                Check.Require(PathScope.EffectiveType(classified.LocalRoot, classified.LocalDriveType) == type, "Scope lost the stored legacy classification");
                 var stale = classified with { LocalRoot = impostor.FullName };
                 try { await files.Recycle(stale, "leaf", expected, default); throw new InvalidDataException("Recycled under a replacement root"); }
                 catch (ChangedUnderneathException) { }
@@ -107,11 +102,12 @@ internal static class RemovalChecks
             File.WriteAllText(Full("F/new.txt"), "never synced");
             var rootId = SyncShark.Core.LocalFeed.LocalStat.Read(Full("F"))!.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var stub = new Pages();
-            var actor = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base,new LocalWrites(), stub, stub, SettingsParser.Load(), new Sink(), TimeProvider.System, () => { });
+            var actor = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base,Convergence.PcUser.Device(), stub, stub, SettingsParser.Load(), new Sink(), TimeProvider.System, () => { });
             Check.Require(await actor.RemoveAsync(new("F", Side.Local, rootId), false, () => false, default) == null && File.Exists(Full("F/a.txt")), "A removal whose entry a later Save deleted must stop before any item");
             var left = await actor.RemoveAsync(new("F", Side.Local, rootId), false, () => true, default);
             Check.Require(!File.Exists(Full("F/a.txt")) && !File.Exists(Full("F/S/d.txt")) && !Directory.Exists(Full("F/S")), "Pinned items matching their saved version are removed, an emptied folder last");
             Check.Require(File.Exists(Full("F/b.txt")) && File.Exists(Full("F/new.txt")) && Directory.Exists(Full("F")) && left == 2, $"Changed and never-synced items stay, so the root stays: left {left}");
+            Check.Require(await db.Observed.RecoveryAsync("r-F/a.txt", "h", "", default) == null, "Indexed an exclusion removal");
             Check.Require(File.Exists(Full("Other/a.txt")), "A sibling with identical old rows is never touched");
             File.Delete(Full("F/b.txt")); File.Delete(Full("F/new.txt"));
             var replaced = await actor.RemoveAsync(new("F", Side.Local, "999"), false, () => true, default);
@@ -150,18 +146,18 @@ internal static class RemovalChecks
             var kId = SyncShark.Core.LocalFeed.LocalStat.Read(Full("K"))!.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
             Directory.Delete(Full("K"), true); // Hidden from the probe, as an inaccessible folder is on a platform without access.
             var failures = new List<string>();
-            var denied = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base, new Denied(new LocalWrites()), stub, stub, SettingsParser.Load(), new Loop.RepairChecks.Log(failures.Add), TimeProvider.System, () => { });
+            var denied = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base, new Denied(Convergence.PcUser.Device()), stub, stub, SettingsParser.Load(), new Loop.RepairChecks.Log(failures.Add), TimeProvider.System, () => { });
             var unread = await denied.RemoveAsync(new("K", Side.Local, kId), false, () => true, default);
             Check.Require(unread == 2, $"An item the local files could not read was counted as removed: left {unread}");
             Check.Require(failures.SequenceEqual(new[] { "K/a.txt", "K" }.Select(path =>
                 LogLine.Of("Failed", "RemoveAsync", path, "UnauthorizedAccessException: " + path, "Transient"))), "Missing removal error or wrong item");
             // Dropbox: a first page that is empty but has more entries is not empty.
             var more = new Pages(new RemotePage([], "c1", true), new RemotePage([new("/Pair/F/x", new RemoteFacts(false, "x", "r", "h", 1, 1))], "c2", false));
-            var remoteActor = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base,new LocalWrites(), more, more, SettingsParser.Load(), new Sink(), TimeProvider.System, () => { });
+            var remoteActor = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base,Convergence.PcUser.Device(), more, more, SettingsParser.Load(), new Sink(), TimeProvider.System, () => { });
             Check.Require(await remoteActor.RemoveAsync(new("G", Side.Remote, "fid"), false, () => true, default) == 1 && more.Deletes.Count == 0, "A first empty page with more to come is not an empty folder");
             var empty = new Pages(new RemotePage([], "c1", true), new RemotePage([], "c2", false));
             var run = new List<string>(); var app = new List<string>();
-            var emptyActor = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base,new LocalWrites(), empty, empty, SettingsParser.Load(), new Loop.RepairChecks.Log(run.Add), TimeProvider.System, () => { }, new Loop.RepairChecks.Log(app.Add));
+            var emptyActor = new Actor(pair, () => new(pair, DriveType.Fixed), db.Observed, db.Base,Convergence.PcUser.Device(), empty, empty, SettingsParser.Load(), new Loop.RepairChecks.Log(run.Add), TimeProvider.System, () => { }, new Loop.RepairChecks.Log(app.Add));
             Check.Require(await emptyActor.RemoveAsync(new("G", Side.Remote, "fid"), false, () => true, default) == 0 && empty.Deletes.Single().ParentRev == null, "Every page empty: the folder is deleted");
             Check.Require(run.Count == 0 && app.SequenceEqual([LogLine.Of("Issue", "RemoveAsync", "G", pair.Id, "DeleteAsync")]), "Successful removal must appear only in process diagnostics");
         }

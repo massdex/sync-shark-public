@@ -11,7 +11,11 @@
         <TextBlock x:Name="ActionSubtitle" Margin="0,3,0,0" FontSize="12" Foreground="{DynamicResource MutedInkBrush}" TextTrimming="CharacterEllipsis" Text="{Binding Subtitle}"/>
         <TextBlock Margin="0,3,0,0" FontSize="11" Text="{Binding PairName}"/>
       </StackPanel>
-      <TextBlock x:Name="Size" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource MutedInkBrush}" Text="{Binding SizeText,FallbackValue=''}" ToolTip="{t:Text Key=ActivitySize}" AutomationProperties.Name="{t:Text Key=ActivitySize}"/>
+      <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+      <ProgressBar x:Name="Transfer" Visibility="Collapsed" Height="6" Width="{StaticResource RoomyActivityRowHeight}" Margin="0,0,8,0" Maximum="1" Value="{Binding Progress,Mode=OneWay,FallbackValue=0}" IsIndeterminate="{Binding Indeterminate,FallbackValue=False}" AutomationProperties.Name="{t:Text Key=ActivitySize}"/>
+      <TextBlock x:Name="Size" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource MutedInkBrush}" Text="{Binding SizeText,FallbackValue=''}" ToolTip="{t:Text Key=ActivitySize}" AutomationProperties.Name="{t:Text Key=ActivitySize}"/>
+      </StackPanel>
+      <p:CommandGlyph x:Name="Working" Grid.Column="4" IconName="sync" Visibility="Collapsed" Width="16" Height="16" Margin="8,0" AutomationProperties.Name="{t:Text Key=Working}"/>
       <TextBlock x:Name="Time" Grid.Column="3" FontSize="11" Foreground="{DynamicResource MutedInkBrush}" Text="{Binding TimeText}" ToolTip="{Binding ExactTime}" VerticalAlignment="Center" Margin="4,0"/>
       <p:CommandGlyph x:Name="Completed" Grid.Column="4" IconName="check" Visibility="Collapsed" Width="16" Height="16" Margin="8,0" Foreground="{DynamicResource FinishedBrush}"/>
       <p:CommandGlyph x:Name="Disclosure" Grid.Column="4" Visibility="Collapsed" IconName="right" Width="14" Height="14" Foreground="{DynamicResource MutedInkBrush}"/>
@@ -38,6 +42,7 @@
     <DataTemplate.Triggers>
       <DataTrigger Binding="{Binding MarkState,FallbackValue={x:Null}}" Value="{x:Null}"><Setter TargetName="RunMark" Property="Visibility" Value="Collapsed"/><Setter TargetName="ItemIcon" Property="Visibility" Value="Visible"/></DataTrigger>
       <DataTrigger Binding="{Binding IconName}" Value="attention"><Setter TargetName="Disclosure" Property="Visibility" Value="Visible"/><Setter TargetName="Badge" Property="Visibility" Value="Visible"/></DataTrigger>
+      <DataTrigger Binding="{Binding Line.IsWorking,FallbackValue=False}" Value="True"><Setter TargetName="Transfer" Property="Visibility" Value="Visible"/><Setter TargetName="Working" Property="Visibility" Value="Visible"/></DataTrigger>
       <DataTrigger Binding="{Binding IsCompletedEffect, FallbackValue=False}" Value="True"><Setter TargetName="Completed" Property="Visibility" Value="Visible"/></DataTrigger>
       <DataTrigger Binding="{Binding OpenPathCommand, FallbackValue={x:Null}}" Value="{x:Null}"><Setter TargetName="PathTitle" Property="Visibility" Value="Collapsed"/><Setter TargetName="PlainTitle" Property="Visibility" Value="Visible"/></DataTrigger>
       <DataTrigger Binding="{Binding IsPairHeader,FallbackValue=False}" Value="True"><Setter TargetName="Frame" Property="BorderThickness" Value="0"/></DataTrigger>

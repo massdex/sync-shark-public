@@ -12,11 +12,17 @@ internal static class UiWait
         yield return view;
         if(view is ViewGroup group)for(int i=0;i<group.ChildCount;i++)foreach(var child in Tree(group.GetChildAt(i)!))yield return child;
     }
-    internal static async Task<T> Opened<T>(Instrumentation runner,Action open) where T:Activity
+    internal static Task<T> Opened<T>(Instrumentation runner,Action open) where T:Activity =>
+        Opened<T>(runner,openAsync:()=>{
+            runner.RunOnMainSync(open);
+            return Task.CompletedTask;
+        });
+
+    internal static async Task<T> Opened<T>(Instrumentation runner,Func<Task> openAsync) where T:Activity
     {
         var monitor=runner.AddMonitor(Java.Lang.Class.FromType(typeof(T)).Name!,null,false)!;
         try {
-            runner.RunOnMainSync(open);
+            await openAsync();
             return await Task.Run(()=>{
                 // Java's Object.wait may return early without a notify (spurious wake-up), and the monitor
                 // reports that as null, the same as a timeout; only the spent budget means "not opened".

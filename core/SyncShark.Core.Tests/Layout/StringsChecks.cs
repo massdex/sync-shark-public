@@ -17,10 +17,10 @@ public static class StringsChecks
             "The moved item was kept at new. It was no longer at its old path on the other side.", "A split move must not be reported as a deletion");
         var android = OperatingSystem.IsAndroid();
         Check.Require(ClientText.Get(ClientKey.PcNoun) == (android ? "phone" : "PC") &&
-            ClientText.Get(ClientKey.RecycleBin) == (android ? "app-private bin" : "Recycle Bin"), "Incorrect device words");
+            ClientText.Get(ClientKey.RecycleBin) == (android ? "app-private bin" : "private recovery bin"), "Incorrect device words");
         Check.Require(Text.All[TextKey.InfoNewestRemoteWon] == (android
             ? "The newer Dropbox version was used. The previous phone version is in the app-private bin."
-            : "The newer Dropbox version was used. The previous PC version is in the Recycle Bin."), "Incorrect platform template");
+            : "The newer Dropbox version was used. The previous PC version is in the private recovery bin."), "Incorrect platform template");
         Check.Require(Text.Get(TextKey.ReadLocalFailed, (TextArg.Path, "{0}"), (TextArg.Message, "{1}")) ==
             $"Could not read {{0}} on this {DeviceWords.Device}. {{1}}", "Argument braces were reinterpreted");
         return StringsChecks.ProviderLimitsAsync();

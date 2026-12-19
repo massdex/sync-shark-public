@@ -39,6 +39,8 @@ public static class CliChecks
         Check.Require(parsed is not null, "valid pairs exclude did not parse");
         Check.Require(parsed!.Value("Pair") == "p1" && parsed.Value("Keep") == null &&
             parsed.Value("Rel") == "Child", "option values lost");
+        Check.Require(CliSyntax.Parse(["cancel-repair"]) == null && CliSyntax.Parse(["cancel-repair","--pair","p"]) is {} cancel &&
+            CliSyntax.Method(cancel.CommandKey) == "pair.cancelRepair", "Cancel must name one pair");
         Check.Require(CliSyntax.Parse(["repair", "--pair", "p", "--show-files"])!.Flag(OptionKeys.ShowFiles), "flag lost");
 
         Check.Require(CliSyntax.Parse(["bogus"]) is null, "unknown command accepted");

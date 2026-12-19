@@ -56,7 +56,7 @@ internal static class PairLoopChecks
         await db.Observed.ApplyLocalAsync(pair.Id, [new("item", LocalStat.Read(path))], volume.Head(), default);
         await db.Observed.ApplyRemoteAsync(pair.Id, [new("item", remote)], cloud.Snapshot(pair.RemoteRoot).Cursor, default);
         var reader = new Reader(cloud);
-        var actor = new SyncShark.Core.Act.Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,new LocalWrites(),reader,cloud,SettingsParser.Load(),log,TimeProvider.System,()=>throw new InvalidOperationException());
+        var actor = new SyncShark.Core.Act.Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,Convergence.PcUser.Device(),reader,cloud,SettingsParser.Load(),log,TimeProvider.System,()=>throw new InvalidOperationException());
         var before=DueBatch.Read(db, pair.Id,long.MaxValue,1,default).Batch.Rows.Single();
         await actor.RunAsync([new(Op.Download,before)],true,default);
         var gap=DueBatch.Read(db, pair.Id,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),1,default).Batch.Rows.Single();
@@ -64,7 +64,7 @@ internal static class PairLoopChecks
         var decision=SyncShark.Core.Decide.Decider.For(new(gap,null,DateTimeOffset.UtcNow,null,false,null,reader.Clock,SettingsParser.Load().CaseRenameSuffix));
         Check.Require(decision.Op==Op.DeleteRemote && await actor.RunAsync([decision],false,default) && await db.Observed.NextDueAsync(pair.Id,default) <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() && cloud.Snapshot(pair.RemoteRoot).Entries.Single().Facts==remote,"A held delete changed the revision or scheduled a retry");
         await db.Observed.ApplyLocalAsync(pair.Id,[new("item",LocalStat.Read(path))],volume.Head(),default);
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (reader, cloud), SettingsParser.Load(), log, TimeProvider.System);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (reader, cloud), SettingsParser.Load(), log, TimeProvider.System);
         var running = loop.RunAsync(stop.Token);
         try { while (!running.IsCompleted && loop.Status.Phase != PairPhase.Idle) await Task.Yield(); }
         finally {
@@ -90,7 +90,7 @@ internal static class PairLoopChecks
         await db.Observed.ApplyRemoteAsync(pair.Id,[new("item",winner)],cloud.Snapshot(pair.RemoteRoot).Cursor,default);
         JournalPosition before=default!;
         var reader=new Reader(cloud){BeforeDownload=()=>{before=volume.Head();volume.AttachAsync(pair,()=>new(pair,DriveType.Fixed),before,()=>{},(_,_)=>{},default).GetAwaiter().GetResult();}};
-        var loop=new PairLoop(pair,db,volume, new LocalWrites(),_=>(reader,cloud),SettingsParser.Load(),log,TimeProvider.System);
+        var loop=new PairLoop(pair,db,volume, Convergence.PcUser.Device(),_=>(reader,cloud),SettingsParser.Load(),log,TimeProvider.System);
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(30)); var running=Task.Run(()=>loop.RunAsync(stop.Token)); Task? pump=null;
         try { while(reader.Calls[nameof(reader.Clock)]<2) { stop.Token.ThrowIfCancellationRequested();if(running.IsCompleted)await running;await Task.Yield(); }
             // A stale feed wake can cause one recheck. With no new observations, the provider must not be consulted repeatedly.
@@ -515,7 +515,7 @@ internal static class PairLoopChecks
             if (attempts >= 2) retryPhases.Add(loop.Status.Phase);
             if (++attempts is 2 or 3) throw new System.ComponentModel.Win32Exception(112);
         };
-        loop = new PairLoop(pair,db,volume, new LocalWrites(),_=>(cloud,cloud),SettingsParser.Load(),log,clock);
+        loop = new PairLoop(pair,db,volume, Convergence.PcUser.Device(),_=>(cloud,cloud),SettingsParser.Load(),log,clock);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var running = loop.RunAsync(stop.Token);
         try {
             for (int retry = 0; retry < 2; retry++)
@@ -543,7 +543,7 @@ internal static class PairLoopChecks
         await using var volume = new VolumeFeed(pair.LocalRoot, db.Observed, log);
         cloud.Faults.Add(new(nameof(cloud.ListAsync), 0, 1, FaultKind.ListingFailed));
         var first = true;
-        loop = new(pair, db, volume, new LocalWrites(), _ => {
+        loop = new(pair, db, volume, Convergence.PcUser.Device(), _ => {
             if (first) { first = false; throw new System.ComponentModel.Win32Exception(112); }
             phases.Add(loop.Status.Phase);
             return (cloud, cloud);
@@ -586,7 +586,7 @@ internal static class PairLoopChecks
     private static (PairLoop Loop, CancellationTokenSource Stop, Task Running) StartLoop(
         PairDef pair, Db db, ILocalObserver volume, Reader reader, FakeDropbox cloud, RepairChecks.Log log, TimeProvider clock)
     {
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (reader, cloud), SettingsParser.Load(), log, clock);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (reader, cloud), SettingsParser.Load(), log, clock);
         var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         return (loop, stop, loop.RunAsync(stop.Token));
     }
@@ -609,7 +609,7 @@ internal static class PairLoopChecks
             await db.Pairs.SetPairErrorAsync(pair.Id, null, default);
             using var stop = new CancellationTokenSource();
             var calls = new List<bool>();
-            var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => {
+            var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => {
                 // Allow materialization, then stop at the entry to ordinary observation.
                 if (eligible || binding != true || calls.Contains(false)) stop.Cancel();
                 return (cloud, cloud);
@@ -667,7 +667,7 @@ internal static class PairLoopChecks
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         long? connection = null;
         PairLoop? loop = null;
-        loop = new(pair, db, volume, new LocalWrites(), _ => (cloud, cloud), SettingsParser.Load(), log, TimeProvider.System,
+        loop = new(pair, db, volume, Convergence.PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, TimeProvider.System,
             () => (true, CloudFiles.Binding(root, pair.Id)), (bound, _) => {
                 Check.Require(bound, "Unexpected unbind");
                 if (CloudFiles.Binding(root, pair.Id) == null)
@@ -756,7 +756,7 @@ internal static class PairLoopChecks
             } else { using var op=PairActivitySlot.Show(next); newEntered.SetResult(); await Task.Delay(Timeout.Infinite,ct); }
             await Task.Delay(Timeout.Infinite,ct); throw new InvalidOperationException();
         });
-        var loop=new PairLoop(pair,db,volume, new LocalWrites(),_=>(reader,cloud),SettingsParser.Load(),log,TimeProvider.System);
+        var loop=new PairLoop(pair,db,volume, Convergence.PcUser.Device(),_=>(reader,cloud),SettingsParser.Load(),log,TimeProvider.System);
         async Task Drain(Task task,CancellationTokenSource stop) { stop.Cancel(); try { await task; } catch(OperationCanceledException) when(stop.IsCancellationRequested) {} }
         var run=loop.RunAsync(first.Token);
         try {
@@ -831,7 +831,7 @@ internal static class PairLoopChecks
         }
         await using var observer = volume = new JournalFree(new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log), db.Observed, Save);
         var reader = new Reader(cloud);
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => { lock (volume) return (reader, cloud); }, SettingsParser.Load(), log, clock);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => { lock (volume) return (reader, cloud); }, SettingsParser.Load(), log, clock);
         bool Uploaded(string name) => cloud.Snapshot(pair.RemoteRoot).Entries.Any(e => e.Path.EndsWith("/" + name, StringComparison.Ordinal));
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var running = loop.RunAsync(stop.Token);
         async Task Settle(int walks)
@@ -967,7 +967,7 @@ internal static class PairLoopChecks
             cloud.User.CreateFolder(pair.RemoteRoot + "/changed");
             var timer = Stopwatch.StartNew();
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
-            var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (reader, cloud), SettingsParser.Load(), log, TimeProvider.System);
+            var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (reader, cloud), SettingsParser.Load(), log, TimeProvider.System);
             var volumeTask = volume.RunAsync(stop.Token); var loopTask = loop.RunAsync(stop.Token);
             try
             {

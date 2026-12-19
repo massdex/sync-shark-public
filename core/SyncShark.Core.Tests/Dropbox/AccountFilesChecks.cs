@@ -61,16 +61,23 @@ internal static class AccountFilesChecks
                 input.Status==ApiResult.Failed && input.Refusal==TextKey.RequestFailed && calls.Count==before,
                 "Unsupported route input reached the provider or changed its refusal");
         }
+        const string argument = """{"path":"/file"}""";
+        async Task Accept(string path) {
+            var upload = await api.Call(method,new DropboxCall(account,DropboxProtocol.Upload,false,"@"+path,In:path));
+            Check.Require(upload.IsOk() && upload.Value is JsonElement sent && sent.GetProperty("content").GetString()==argument &&
+                sent.GetProperty("argument").GetString()==argument,
+                "Resident route inputs were not sent");
+        }
         using var pc = new Convergence.PcUser();
         Directory.CreateDirectory(pc.At("real"));
-        await File.WriteAllTextAsync(pc.At("real/file"),"{}");
+        await File.WriteAllTextAsync(pc.At("real/file"),argument);
         pc.Junction("","alias","real");
         await Reject(Path.Combine(pc.Root,"alias","file"));
         await Reject(pc.At("missing"));
         await Reject(pc.At("real"));
         await Reject(pc.At("alias"));
         pc.Apply("",new("",Side.Local,Convergence.StimulusKind.HardLink,"real/file","other"));
-        await Reject(pc.At("other"));
+        await Accept(pc.At("other"));
 
         var root = folder.CreateSubdirectory("cloud").FullName;
         if (!PlaceholdersChecks.RegistrationAvailable(root,nameof(AccountFilesChecks))) return;
@@ -87,7 +94,6 @@ internal static class AccountFilesChecks
                     CloudFiles.CfConvertToPlaceholder(handle,null,dehydrate:false);
                 Check.Require(File.GetAttributes(parent).HasFlag(FileAttributes.ReparsePoint),"Missing cloud directory tag");
                 var path = Path.Combine(parent,"file");
-                const string argument = """{"path":"/file"}""";
                 var bytes = System.Text.Encoding.UTF8.GetBytes(argument);
                 await File.WriteAllBytesAsync(path,bytes);
                 using var hash = new ContentHash();
@@ -98,10 +104,7 @@ internal static class AccountFilesChecks
                     CloudFiles.CfSetPinState(handle,PinState.Pinned);
                 }
                 Check.Require(File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint|LocalFacts.Pinned),"Missing pinned cloud file");
-                var upload = await api.Call(method,new DropboxCall(account,DropboxProtocol.Upload,false,"@"+path,In:path));
-                Check.Require(upload.IsOk() && upload.Value is JsonElement sent && sent.GetProperty("content").GetString()==argument &&
-                    sent.GetProperty("argument").GetString()==argument,
-                    "Resident route inputs under a cloud directory were not sent");
+                await Accept(path);
                 CloudFiles.CfCreatePlaceholders(parent,"cold",version,DateTimeOffset.UtcNow);
                 await Reject(Path.Combine(parent,"cold"));
                 Check.Require(Volatile.Read(ref fetches)==0,"Route input recalled a cloud-only file");

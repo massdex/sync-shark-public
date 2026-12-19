@@ -19,7 +19,12 @@ public sealed partial class HomeViewModel
         if(old?.Mark!=value?.Mark) OnPropertyChanged(nameof(State));
     } }
     internal void RefreshActivity() {
+        var before=Selected;
         displayed=host.Pairs.Where(p=>selectedId==string.Empty || p.Definition.Id==selectedId).ToArray();
+        if (before?.Activity?.RepairFolder != Selected?.Activity?.RepairFolder || before?.CanCancelRepair != Selected?.CanCancelRepair) {
+            OnPropertyChanged(nameof(Selected)); Sync.RaiseCanExecuteChanged();
+        }
+        FollowFiles();
         UpdateActivity(); OnPropertyChanged(nameof(PairState)); OnPropertyChanged(nameof(State));
     }
     internal void ShowActivity(bool visible) {
@@ -27,7 +32,11 @@ public sealed partial class HomeViewModel
         shownHome=visible; UpdateActivity();
         if(!visible) PauseHistory();
         else if(resume==null || shown.Day!=DateTime.Today) Reload();
-        else { Notices.Refresh(); resume(); }
+        else {
+            Notices.Refresh();
+            resume();
+            FollowFiles();
+        }
     }
     private readonly System.Windows.Threading.DispatcherTimer countdown=new() {Interval=TimeSpan.FromTicks(TimeSpan.TicksPerSecond)};
     internal bool CountdownEnabled => countdown.IsEnabled;
@@ -39,7 +48,8 @@ public sealed partial class HomeViewModel
         if(visible) foreach(var pair in displayed) {
             string? headline=null;
             if(pair is { Running:true, CurrentLog:not null, Activity:{} activity } && PairStateMapper.ShowsActivity(pair)) {
-                var operation=HomeActivityCard.From(activity,pair,now,DesktopText.Get("ThisPc"),DesktopText.Device,out headline);
+                var operation=HomeActivityCard.From(activity,pair,now,DesktopText.Get("ThisPc"),DesktopText.Device);
+                headline=operation.Headline;
                 cards.Add(new(SinglePair ? string.Empty : pair.Definition.Name,operation));
                 ticking |= activity is { Kind:PairActivityKind.WaitForRetry or PairActivityKind.WaitForDropbox,RetryAtUtc:{} due } && due>now;
             }

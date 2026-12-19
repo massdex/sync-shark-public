@@ -25,6 +25,43 @@ internal static class UnusableRenameCheck
                 "Could not use n: on this PC: Windows does not allow that name. m", "A name-refusal text changed its device words");
         await Case(folder: false);
         await Case(folder: true);
+        await FolderCoverage("new", covered: false);
+        await FolderCoverage("new", covered: true);
+        await FolderCoverage("bad?", covered: false);
+    }
+
+    private static async Task FolderCoverage(string target, bool covered)
+    {
+        using var pc = new PcUser();
+        var (pair, cloud) = await RepairChecks.Bound(pc);
+        var files = PcUser.Device(); var settings = SettingsParser.Load(); var clock = TimeProvider.System;
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds)); var ct = stop.Token;
+        await using var db = await Db.OpenAsync(pc.At("fixture.db"),ct); await db.Pairs.AddAsync(pair,ct);
+        Directory.CreateDirectory(pc.At("pair/old")); File.WriteAllBytes(pc.At("pair/old/child"),[42]);
+        var folder = cloud.User.CreateFolder("/Parent/old"); var item = cloud.User.Create("/Parent/old/child",[42]);
+        var effects = new List<string>();
+        var log = new RepairChecks.Log(line => { if (line.StartsWith("Effect\t",StringComparison.Ordinal)) effects.Add(line.Split('\t')[1]); });
+        await using var volume = new VolumeFeed(Path.GetPathRoot(pair.LocalRoot)!,db.Observed,log);
+        var loop = new PairLoop(pair,db,volume,files,_ => (cloud,cloud),settings,log,clock);
+        var actor = new Actor(pair,()=>new(pair),db.Observed,db.Base,files,cloud,cloud,settings,log,clock,()=>throw new InvalidOperationException());
+        ItemRow? Row(string name) => db.Pairs.Find(pair.Id,PathNames.Key(name));
+        await db.Observed.ApplyLocalAsync(pair.Id,[new("old",LocalStat.Read(pc.At("pair/old"))),new("old/child",LocalStat.Read(pc.At("pair/old/child")))],null,ct);
+        await db.Observed.ApplyRemoteAsync(pair.Id,[new("old",folder),new("old/child",item)],null,ct);
+        await actor.RunAsync([new(Op.Record,Row("old")!),new(Op.Record,Row("old/child")!)],true,ct);
+        await db.Observed.ApplyRemoteAsync(pair.Id,[new("old",null),new(target,folder)],null,ct);
+        if (covered) await db.Observed.ApplyRemoteAsync(pair.Id,[new(target + "/child",item)],null,ct);
+        var batch = DueBatch.Read(db,pair.Id,db.NowMs,int.MaxValue,ct).Batch;
+        Check.Require(batch.Moves.Any(m => m.From.Path == "old" && m.To.Path == target),"Folder move fixture was not paired");
+        var feed = new RemoteFeed.RemoteFeed(pair,()=>batch.Scope,cloud,db.Observed);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = feed.RunAsync(cloud.Snapshot(pair.RemoteRoot).Cursor,()=>ready.TrySetResult(),ct);
+        try {
+            await ready.Task.WaitAsync(ct);
+            await BatchPlanner.Turn(loop,actor,batch,cloud,feed,true,false,clock.GetUtcNow(),db,settings,log,new(),ct);
+            if (target == "bad?") Check.Require(Row("old")?.LastError == $"{nameof(TextKey.FailNameForbidden)}\t{target}" && File.Exists(pc.At("pair/old/child")),"Coverage gap deleted the source of a refused move");
+            else if (covered) TreeCompare.Multiset([nameof(Op.MoveLocal)],effects,"Fully observed folder move");
+            else TreeCompare.Multiset([nameof(Op.CreateLocalFolder),nameof(Op.DeleteLocal)],effects,"Unobserved child must prevent a whole move");
+        } finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (ct.IsCancellationRequested) { } }
     }
 
     private static async Task Case(bool folder)

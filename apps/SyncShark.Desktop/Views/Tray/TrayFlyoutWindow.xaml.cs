@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Controls;
 using Massdex.SyncShark.Desktop.Services;
 
 namespace Massdex.SyncShark.Desktop.Views.Tray;
@@ -35,6 +36,15 @@ public partial class TrayFlyoutWindow : Window
         if (!place(this))
         {
             Hide();
+        }
+    }
+
+    private void TrackViewport(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.OriginalSource is ScrollViewer scroll && scroll.TemplatedParent == sender &&
+            DataContext is ViewModels.Tray.TrayViewModel tray)
+        {
+            Runs.RunsView.VisibleRows((ListBox)sender, scroll, ref tray.Viewport);
         }
     }
 

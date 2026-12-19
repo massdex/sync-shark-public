@@ -4,6 +4,8 @@ namespace SyncShark.Core.Store;
 
 public interface IObservedStore
 {
+    /// <summary>Next private copy of this version, ordered by entry; releases the reader before device I/O.</summary>
+    Task<(string Entry, string Path)?> RecoveryAsync(string id, string hash, string after, CancellationToken ct);
     Task ForgetLocalCursorAsync(string pairId, CancellationToken ct);
     // True for pushed, false for kept, null when no ancestor carries a pin.
     Task<bool?> PinnedAncestorAsync(string pairId, string key, CancellationToken ct);

@@ -31,6 +31,12 @@ internal static class HealthScreenTests
                     c.Kind==HealthChecks.Check.Notifications?c with {CanFix=true,Detail=Resource.String.health_notif_off}:c).ToList();
                 health.Display(checks);
                 View Fix(HealthChecks.Row check)=>ListRow.Trailing(health.Page.GetChildAt(checks.IndexOf(check))!).GetChildAt(0)!;
+                var target=checks.Single(c=>c.PairId=="second"); var fix=(Button)Fix(target);
+                health.Display(checks.Select(c=>c==target ? c with {CanCancel=true,CanStart=false} : c).ToList());
+                Check.Require(fix.Enabled && fix.Text==health.GetString(Resource.String.cancel),"A user Repair must offer Cancel");
+                health.Display(checks.Select(c=>c==target ? c with {CanCancel=false,CanStart=false} : c).ToList());
+                Check.Require(!fix.Enabled && fix.Text==health.GetString(Resource.String.health_fix),"A protected Repair must disable Fix");
+                health.Display(checks);
                 using var monitor=new Capture(); runner.AddMonitor(monitor);
                 try {
                     Check.Require(Fix(checks.Single(c=>c.Kind==HealthChecks.Check.Notifications)).PerformClick(),nameof(HealthScreenTests));

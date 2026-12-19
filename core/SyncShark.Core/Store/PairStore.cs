@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.Data.Sqlite;
 
 namespace SyncShark.Core.Store;
 
@@ -8,37 +7,21 @@ internal sealed class PairStore(Db db) : IPairStore
 {
     private const int FilesColumn = 0, BytesColumn = 1;
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    // A pair is its row, which holds its sync state, joined with its definition in the settings; a row with no definition is no pair.
-    private static PairDef? Pair(SettingsFile settings, SqliteDataReader r)
-    {
-        var id = (string)r["id"];
-        if (!settings.Pairs.TryGetValue(id, out var d)) return null;
-        var state = JsonSerializer.Deserialize<PairRules>((string)r["state_json"], Json) ?? throw new InvalidDataException(id);
-        var since = state.Exclusions.ToLookup(e => PathNames.Key(e.Path), e => e.Since);
-        var rules = state with { Exclusions = [.. d.Exclusions.Select(e => e with { Since = since[PathNames.Key(e.Path)].FirstOrDefault() })], Ignores = d.Ignores,
-            NewFilesOnlineOnly = d.NewFilesOnlineOnly, DropboxIcon = d.DropboxIcon, Paused = d.Paused || state.ResumeAt != null, FixWindowsNames = d.FixWindowsNames };
-        return new(id, d.Name, d.LocalRoot, d.RemoteRoot, d.Provider, d.ConnectionId, rules, StoreConnection.Num(r, "local_volume_serial")is long serial ? new(serial, (string)r["local_root_file_id"], (string)r["remote_root_id"], (string)r["remote_namespace_id"]) : null, StoreConnection.Str(r, "last_error"))
-            { LocalDriveType = (DriveType?)StoreConnection.Num(r, "local_drive_type") };
-    }
-    private static List<PairDef> Pairs(StoreConnection c, SqlKey key, params (string, object?)[] args) => [.. c.Rows(key, r => Pair(c.Settings, r), args).OfType<PairDef>()];
+    private static List<PairDef> Pairs(StoreConnection c, SqlKey key, params (string, object?)[] args) => [.. c.Rows(key, r => PairSettings.Read(c.Settings, r), args).OfType<PairDef>()];
     /// <summary>The pair as this connection sees it; throws when there is none.</summary>
     internal static PairDef One(StoreConnection c, string p) => Pairs(c, SqlKey.OnePair, ("p", p)).Single();
     private static PairDef? Find(StoreConnection c, string p) => Pairs(c, SqlKey.OnePair, ("p", p)).SingleOrDefault();
-    /// <summary>Writes the pair: its sync state to its row, its definition to the settings the write saves after its commit. A timed pause
+    /// <summary>Writes the pair: its sync state to its row, its definition to the settings the write saves with its commit. A timed pause
     /// keeps its resume time with the state; only a pause with none is the user's standing choice.</summary>
     internal static void Save(StoreConnection c, PairDef pair, PendingRepair? owed = null)
     {
         var r = pair.Rules;
         var state = new PairRules([.. r.Exclusions.Where(e => e.Since != null).Select(e => new Exclusion(e.Path, Since: e.Since))], [], ResumeAt: r.Paused ? r.ResumeAt : null,
             FirstSyncs: r.FirstSyncs, Removals: r.Removals, FirstSynced: r.FirstSynced);
-        c.Exec(SqlKey.SetState, ("p", pair.Id), ("v", JsonSerializer.Serialize(state, Json)), ("owed", owed == null ? null : JsonSerializer.Serialize(owed, Json)));
-        var definition = Definition(pair);
+        var definition = PairSettings.Definition(pair);
         if (!c.Settings.Pairs.TryGetValue(pair.Id, out var saved) || saved != definition) c.Settings = c.Settings.With(pair.Id, definition);
+        c.Exec(SqlKey.SetState, ("p", pair.Id), ("v", JsonSerializer.Serialize(state, Json)), ("owed", owed == null ? null : JsonSerializer.Serialize(owed, Json)));
     }
-    /// <summary>The pair's definition as the settings file holds it.</summary>
-    internal static PairSettings Definition(PairDef pair) => new(pair.Name, pair.LocalRoot, pair.RemoteRoot, pair.Provider, pair.ConnectionId,
-        [.. pair.Rules.Exclusions.Select(e => e with { Since = null })], pair.Rules.Ignores, pair.Rules.NewFilesOnlineOnly, pair.Rules.DropboxIcon,
-        pair.Rules.Paused && pair.Rules.ResumeAt == null, pair.Rules.FixWindowsNames);
     internal static int Add(StoreConnection c, PairDef p)
     {
         var n = c.Exec(SqlKey.AddPair, ("id", p.Id), ("local_volume_serial", p.Roots?.VolumeSerial), ("local_root_file_id", p.Roots?.LocalRootFileId), ("remote_root_id", p.Roots?.RemoteRootId), ("remote_namespace_id", p.Roots?.RemoteNamespaceId), ("type", (int?)p.LocalDriveType), ("last_error", p.LastError));
@@ -50,6 +33,7 @@ internal sealed class PairStore(Db db) : IPairStore
         if (Find(c, pairId) is not {} pair || change(pair) is not {} next) return null;
         var owed = pending?.Invoke(next);
         Save(c, next, owed);
+        if (!pair.Rules.FixesNames(c.Settings.FixWindowsNames) && next.Rules.FixesNames(c.Settings.FixWindowsNames)) NameNoticesDue(c, pairId);
         return owed;
     }, ct, publish);
     public Task<IReadOnlyList<PairDef>> ListAsync(CancellationToken ct)
@@ -73,11 +57,19 @@ internal sealed class PairStore(Db db) : IPairStore
     public async IAsyncEnumerable<PairDef> After(string after, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         var settings = db.Settings;
-        await foreach (var pair in db.Stream(SqlKey.PairsAfter, r => Pair(settings, r), [("after", after)], ct)) if (pair != null) yield return pair;
+        await foreach (var pair in db.Stream(SqlKey.PairsAfter, r => PairSettings.Read(settings, r), [("after", after)], ct)) if (pair != null) yield return pair;
     }
-    public Task AddAsync(PairDef pair, CancellationToken ct) => db.Write(c => Add(c, pair), ct);
-    public Task RemoveAsync(string pairId, CancellationToken ct) => db.Write(c =>
+    public Task AddAsync(PairDef pair, CancellationToken ct, IEnumerable<string>? invalidate = null) => db.Write(c => {
+        ForgetCursors(c, invalidate);
+        return Add(c, pair);
+    }, ct);
+    private static void ForgetCursors(StoreConnection c, IEnumerable<string>? invalidate)
     {
+        foreach (var id in invalidate ?? []) c.Exec(SqlKey.ForgetLocalCursor, ("p", id));
+    }
+    public Task RemoveAsync(string pairId, CancellationToken ct, IEnumerable<string>? invalidate = null) => db.Write(c =>
+    {
+        ForgetCursors(c, invalidate);
         var n = c.Exec(SqlKey.RemovePair, ("p", pairId));
         c.Settings = c.Settings.Without(pairId);
         DropFinished(c);
@@ -96,7 +88,10 @@ internal sealed class PairStore(Db db) : IPairStore
         if (key == PathNames.Fold(to)) return;
         var pair = One(c, p);
         var next = pair.Rules.FollowMove(from, to, key, copy);
-        if (next != null) Save(c, pair with { Rules = next });
+        if (next == null) return;
+        (c.SettingsSources ??= []).Add((p, key));
+        Save(c, pair with { Rules = next });
+        if (c.Find(p, key)?.LastError == nameof(TextKey.SettingsSaveFailed)) c.Exec(SqlKey.ClearNotice, ("p", p), ("k", key));
     }
 
     public Task SetRulesAsync(string pairId, Func<PairRules, PairRules> edit, CancellationToken ct, Func<PairDef, PendingRepair?>? pending = null, Action<PendingRepair?>? publish = null) =>
@@ -119,8 +114,9 @@ internal sealed class PairStore(Db db) : IPairStore
     public Task<bool> SeedDriveTypeAsync(string pairId, RootIds roots, DriveType type, CancellationToken ct) => db.Write(c =>
         c.Exec(SqlKey.SeedDriveType, ("p", pairId), ("serial", roots.VolumeSerial), ("local", roots.LocalRootFileId),
             ("remote", roots.RemoteRootId), ("ns", roots.RemoteNamespaceId), ("type", (int)type)) != 0, ct);
-    public Task AcceptRootsAsync(PairDef target, RootIds roots, FirstSyncRange? first, CancellationToken ct) => db.Write(c =>
+    public Task AcceptRootsAsync(PairDef target, RootIds roots, FirstSyncRange? first, CancellationToken ct, IEnumerable<string>? invalidate = null) => db.Write(c =>
     {
+        ForgetCursors(c, invalidate);
         var pairId = target.Id; var stored = One(c, pairId);
         if (!stored.SameEndpoints(target))
         {
@@ -274,7 +270,8 @@ internal sealed class PairStore(Db db) : IPairStore
         return notice == null ? 0 : c.Exec(SqlKey.SetNotice, ("p", pairId), ("k", key), ("note", notice));
     }, ct);
     /// <summary>Makes every visible names notice of the pair due, so its next decision records it again for the automatic rename.</summary>
-    public Task NameNoticesDueAsync(string pairId, CancellationToken ct) => db.Write(c => c.Exec(SqlKey.NameNoticesDue, ("p", pairId), ("reason", nameof(TextKey.FailNameForbidden))), ct);
+    internal static int NameNoticesDue(StoreConnection c, string pairId) =>
+        c.Exec(SqlKey.NameNoticesDue, ("p", pairId), ("reason", nameof(TextKey.FailNameForbidden)));
     public Task<bool> IgnoreAsync(string pairId, string path, CancellationToken ct, bool hidden = true, string? notice = null, bool mute = false) =>
         db.Write(c => Ignore(c, pairId, path, hidden, notice, null, mute), ct);
     private static bool Ignore(StoreConnection c, string pairId, string path, bool hidden, string? notice, Notice? listed, bool mute = false)

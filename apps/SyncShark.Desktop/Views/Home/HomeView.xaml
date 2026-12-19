@@ -6,12 +6,19 @@
       <Border Grid.Row="1" Style="{StaticResource Card}">
       <!-- Ceiling of the measured upload at 100-200%: PageTitle, five Segoe UI 13 lines, 6 DIP progress and focused notice link (147.2 DIP). -->
       <ScrollViewer Height="148" Focusable="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
-        <DockPanel><WrapPanel Visibility="{Binding SinglePair,Converter={StaticResource BooleanToVisibilityConverter}}" DockPanel.Dock="Right" VerticalAlignment="Top"><Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=SyncNow}" Command="{Binding Sync}"><g:CommandGlyph IconName="sync"/></Button>
+        <DockPanel><WrapPanel Visibility="{Binding SinglePair,Converter={StaticResource BooleanToVisibilityConverter}}" DockPanel.Dock="Right" VerticalAlignment="Top"><Button Style="{StaticResource RepairAction}" Command="{Binding Sync}" Tag="{text:Text Key=SyncNow}" CommandParameter="{Binding Selected}"/>
           <g:OverflowMenuButton Style="{StaticResource IconButton}" ToolTip="{Binding PauseLabel}" AutomationProperties.Name="{Binding PauseLabel}" Visibility="{Binding Selected.Definition.Rules.Paused,Converter={StaticResource InverseBoolToVisibility}}" ><g:CommandGlyph IconName="pause"/>
             <g:OverflowMenuButton.ContextMenu><ContextMenu Style="{StaticResource WorkspaceMenu}" DataContext="{Binding PlacementTarget.DataContext,RelativeSource={RelativeSource Self}}" Tag="{Binding TogglePause}" ItemsSource="{x:Static g:WorkspaceMenuItem.PauseChoices}"/></g:OverflowMenuButton.ContextMenu>
           </g:OverflowMenuButton>
-          <Button Style="{StaticResource IconButton}" ToolTip="{Binding PauseLabel}" AutomationProperties.Name="{Binding PauseLabel}" Command="{Binding TogglePause}" Visibility="{Binding Selected.Definition.Rules.Paused,Converter={StaticResource BooleanToVisibilityConverter}}" ><g:CommandGlyph IconName="play"/></Button>
-</WrapPanel><DockPanel><ContentPresenter Focusable="False" IsHitTestVisible="False" DockPanel.Dock="Left" VerticalAlignment="Top" Width="38" Height="38" Margin="0,0,18,0" Content="{Binding State}" ContentTemplate="{StaticResource StatusMark}"/><StackPanel><TextBlock VerticalAlignment="Center" Style="{StaticResource PageTitle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding PairState}" x:Name="LiveHeadline" Text="{Binding PairState}"/>
+          <Button Style="{StaticResource IconButton}" ToolTip="{Binding PauseLabel}" AutomationProperties.Name="{Binding PauseLabel}" Command="{Binding TogglePause}" Visibility="{Binding Selected.Definition.Rules.Paused,Converter={StaticResource BooleanToVisibilityConverter}}" ><g:CommandGlyph IconName="play"/></Button></WrapPanel>
+          <ToggleButton x:Name="Details" Style="{StaticResource IconButton}" ToolTip="{Binding Tag,ElementName=DisclosureGlyph}" DockPanel.Dock="Right" VerticalAlignment="Top" Visibility="{Binding HasItems,ElementName=CompletedRows,Converter={StaticResource BooleanToVisibilityConverter}}">
+            <g:CommandGlyph x:Name="DisclosureGlyph"><g:CommandGlyph.Style><Style TargetType="g:CommandGlyph">
+              <Setter Property="Tag" Value="{text:Text Key=HomeShowDetails}"/>
+              <Setter Property="IconName" Value="right"/>
+              <Style.Triggers><DataTrigger Binding="{Binding IsChecked,ElementName=Details}" Value="True"><Setter Property="IconName" Value="down"/><Setter Property="Tag" Value="{text:Text Key=HomeHideDetails}"/></DataTrigger></Style.Triggers>
+            </Style></g:CommandGlyph.Style></g:CommandGlyph>
+          </ToggleButton>
+          <DockPanel><ContentPresenter Focusable="False" IsHitTestVisible="False" DockPanel.Dock="Left" VerticalAlignment="Top" Width="38" Height="38" Margin="0,0,18,0" Content="{Binding State}" ContentTemplate="{StaticResource StatusMark}"/><StackPanel><TextBlock VerticalAlignment="Center" Style="{StaticResource PageTitle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding PairState}" x:Name="LiveHeadline" Text="{Binding PairState}"/>
           <ItemsControl ItemsSource="{Binding Operations}" Focusable="False"><ItemsControl.ItemTemplate><DataTemplate>
           <DataTemplate.Resources>
             <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
@@ -21,12 +28,12 @@
           </DataTemplate.Resources>
           <StackPanel>
             <StackPanel Visibility="{Binding Key,Converter={StaticResource StringNotEmptyToVisibility}}"><TextBlock FontWeight="SemiBold" Text="{Binding Key}"/><TextBlock Text="{Binding Value.Headline}"/></StackPanel>
-          <TextBlock Text="{Binding Value.Read}" Visibility="{Binding Value.Read,Converter={StaticResource StringNotEmptyToVisibility},FallbackValue=Collapsed}"/>
-          <TextBlock Text="{Binding Value.Write}" Visibility="{Binding Value.Write,Converter={StaticResource StringNotEmptyToVisibility},FallbackValue=Collapsed}"/>
+          <TextBlock Text="{Binding Value.Operation}" Visibility="{Binding Value.Operation,Converter={StaticResource StringNotEmptyToVisibility},FallbackValue=Collapsed}"/>
           <TextBlock x:Name="ItemNote" Text="{Binding Value.CompactNote}" ToolTip="{Binding Value.Note}" AutomationProperties.Name="{Binding Value.Note}" Visibility="{Binding Value.Note,Converter={StaticResource StringNotEmptyToVisibility},FallbackValue=Collapsed}"/>
-          <TextBlock Text="{Binding Value.Batch}" Visibility="{Binding Value.Batch,Converter={StaticResource StringNotEmptyToVisibility},FallbackValue=Collapsed}"/>
-          <TextBlock Text="{Binding Value.Bytes}" Visibility="{Binding Value.Bytes,Converter={StaticResource StringNotEmptyToVisibility},FallbackValue=Collapsed}"/>
-          <ProgressBar Focusable="False" x:Name="TransferProgress" Height="6" Value="{Binding Value.Percent,Mode=OneWay}" AutomationProperties.Name="{Binding Value.ProgressName}" Visibility="{Binding Value.Bytes,Converter={StaticResource StringNotEmptyToVisibility},FallbackValue=Collapsed}"/>
+          <TextBlock Text="{Binding Value.Contents}" Visibility="{Binding Value.Contents,Converter={StaticResource StringNotEmptyToVisibility},FallbackValue=Collapsed}"/>
+          <TextBlock Text="{Binding Value.Reason}" Visibility="{Binding Value.Reason,Converter={StaticResource StringNotEmptyToVisibility},FallbackValue=Collapsed}"/>
+          <ProgressBar Focusable="False" x:Name="TransferProgress" Height="6" Value="{Binding Value.Percent,Mode=OneWay}" AutomationProperties.Name="{Binding Value.ProgressName}" Visibility="{Binding Value.ProgressName,Converter={StaticResource StringNotEmptyToVisibility},FallbackValue=Collapsed}"/>
+          <TextBlock Text="{Binding Value.ProgressText}" Visibility="{Binding Value.ProgressText,Converter={StaticResource StringNotEmptyToVisibility},FallbackValue=Collapsed}"/>
           </StackPanel>
           <DataTemplate.Triggers><DataTrigger Binding="{Binding Value.CompactNote}" Value="{x:Null}"><Setter TargetName="ItemNote" Property="Text" Value="{Binding Value.Note}"/></DataTrigger></DataTemplate.Triggers>
           </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
@@ -34,13 +41,22 @@
           <StackPanel Visibility="{Binding NoticeCountText,Converter={StaticResource StringNotEmptyToVisibility}}">
           <Button Style="{StaticResource LinkButton}" Padding="0" Visibility="{Binding SinglePair,Converter={StaticResource BooleanToVisibilityConverter}}" HorizontalAlignment="Left" Command="{Binding NoticesPage}" ToolTip="{text:Text Key=ViewAllNotices}" Content="{Binding NoticeCountText}"/>
           <TextBlock Visibility="{Binding SinglePair,Converter={StaticResource InverseBoolToVisibility}}" Text="{Binding NoticeCountText}"/></StackPanel>
+          <StackPanel Visibility="{Binding IsChecked,ElementName=Details,Converter={StaticResource BooleanToVisibilityConverter}}">
+            <TextBlock FontWeight="SemiBold" Text="{text:Text Key=HomeCompleted}" Visibility="{Binding HasItems,ElementName=CompletedRows,Converter={StaticResource BooleanToVisibilityConverter}}"/>
+            <ItemsControl x:Name="CompletedRows" Focusable="False" ItemsSource="{Binding Completed}"><ItemsControl.ItemTemplate><DataTemplate>
+              <DockPanel ToolTip="{Binding RowToolTip}" AutomationProperties.Name="{Binding RowToolTip}">
+                <TextBlock Text="{Binding PairName}" ToolTip="{Binding PairName}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,0,8,0" Visibility="{Binding DataContext.SinglePair,RelativeSource={RelativeSource AncestorType=ItemsControl},Converter={StaticResource InverseBoolToVisibility}}"/>
+                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+              </DockPanel>
+            </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+          </StackPanel>
         </StackPanel></DockPanel></DockPanel>
         <TextBlock Visibility="{Binding Output,Converter={StaticResource StringNotEmptyToVisibility}}" x:Name="CommandFeedback" Text="{Binding Output}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
         <TextBlock Visibility="{Binding HasError,Converter={StaticResource BooleanToVisibilityConverter}}" Text="{Binding ErrorMessage}" Style="{StaticResource ErrorText}"/>
       </StackPanel></ScrollViewer></Border>
       <Grid Grid.Row="2" Margin="0,18,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="7*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
         <Border Style="{StaticResource Card}" Margin="0,0,8,0"><DockPanel>
-          <DockPanel DockPanel.Dock="Top"><Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" ToolTip="{text:Text Key=ViewAllActivity}" Command="{Binding RunsPage}"><g:CommandGlyph IconName="external"/></Button><ComboBox DockPanel.Dock="Right" Style="{StaticResource IconPicker}" Tag="filter" ToolTip="{Binding SelectedItem.Content,RelativeSource={RelativeSource Self}}" AutomationProperties.Name="{text:Text Key=ActivityShow}" ItemsSource="{StaticResource ShowChoices}" SelectedValuePath="Tag" SelectedValue="{Binding Show}"/><TextBlock Style="{StaticResource SectionTitle}" TextWrapping="Wrap" Text="{text:Text Key=RecentActivityHeading}"/></DockPanel>
+          <DockPanel DockPanel.Dock="Top"><Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" ToolTip="{text:Text Key=ViewAllActivity}" Command="{Binding RunsPage}"><g:CommandGlyph IconName="external"/></Button><ComboBox DockPanel.Dock="Right" Style="{StaticResource IconPicker}" Tag="filter" ToolTip="{Binding SelectedItem.Content,RelativeSource={RelativeSource Self}}" AutomationProperties.Name="{text:Text Key=ActivityShow}" ItemsSource="{StaticResource ShowChoices}" SelectedValuePath="Tag" SelectedValue="{Binding Show}"/><TextBlock Style="{StaticResource SectionTitle}" TextWrapping="Wrap" Text="{text:Text Key=ActivityTab}"/></DockPanel>
 
           <Canvas MinHeight="260" x:Name="PreviewSpace" ClipToBounds="True"><ListBox AutomationProperties.HelpText="{text:Text Key=ActivityNoMatch}" Tag="{Binding Reading}" Style="{StaticResource ActivityRows}" x:Name="RecentList" SizeChanged="MeasurePreview" DataContextChanged="PreviewChanged" Width="{Binding ActualWidth,ElementName=PreviewSpace}" Height="{Binding ActualHeight,ElementName=PreviewSpace}" ItemsSource="{Binding Recent}" ItemTemplate="{StaticResource ActivityRow}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"></ListBox></Canvas>
         </DockPanel></Border>

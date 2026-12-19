@@ -91,6 +91,8 @@ internal sealed class HostDispatch(Host host)
                 if (route.Key is not (HostGet or CommandKeys.HostStop or CommandKeys.HostWatch) && host.StartupState != HostInfo.Ready) return new(ApiResult.NotReady,Reason:host.Refusal);
                 return await route.Handle(call.Params,value => input=value,Output,ct);
             } catch (KeyNotFoundException e) { return new(ApiResult.Absent,Reason:e.Message); }
+            catch (ItemFailedException e) when (e.Cause == TextKey.SettingsSaveFailed) { return new(ApiResult.Failed,Reason:e.Message,Refusal:e.Cause); }
+            catch (ItemFailedException e) when (e.Cause == TextKey.RequestFailed) { return new(ApiResult.Unknown); }
             catch (InvalidDataException e) { return new(ApiResult.Refused,Reason:e.Message); }
             catch (ArgumentException e) { return new(ApiResult.Invalid,Reason:e.Message); }
             catch (Exception e) when (e is JsonException or FormatException) { return new(ApiResult.Invalid); }

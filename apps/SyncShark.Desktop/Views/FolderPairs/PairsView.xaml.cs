@@ -23,10 +23,11 @@ public partial class PairsView : UserControl
     }
     private async void OpenActions(object sender, RoutedEventArgs e) {
         if (e is ContextMenuEventArgs) e.Handled = true;
-        if(DataContext is PairsViewModel vm && sender is Button {DataContext:PairInfo pair,ContextMenu:{} menu} button && await vm.SelectAsync(pair)) {
+        if(DataContext is PairsViewModel vm && sender is Button {DataContext:PairInfo pair,ContextMenu:{} menu} button && (await vm.SelectAsync(pair) || pair.CanCancelRepair)) {
             menu.DataContext=vm; menu.PlacementTarget=button;
             void Target(ItemCollection items) {
                 foreach(var item in items.OfType<MenuItem>()) {
+                    if (item.Name == nameof(vm.Sync)) item.Header=ClientText.Get(pair.CanCancelRepair ? ClientKey.Cancel : ClientKey.RepairNow);
                     item.CommandParameter=item.Tag switch { "duplicate" => pair.Definition, string duration => (pair,duration), _ => (object)pair };
                     Target(item.Items);
                 }

@@ -68,8 +68,7 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
     }
     private Task<ApiResult> ReadActivity(ActivityRequest request, Func<object?,Task> progress, CancellationToken ct)
     {
-        var selected = Pairs.Where(p => (request.Pair == null || p.Definition.Id == request.Pair) &&
-            (string.IsNullOrEmpty(request.Account) || p.Definition.ConnectionId == request.Account)).ToArray();
+        var selected = Pairs.Where(p => ActivityReader.Selected(request,p.Definition)).ToArray();
         return new FakeRunService(state, new()).ReadActivity(request, selected, progress, ct);
     }
 
@@ -90,7 +89,7 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
             reply = new(ApiResult.Faults.Invalid, Reason: e.Message);
         }
         if (LoseNextReply) { LoseNextReply = false; return new(ApiResult.Unknown); }
-        if(reply.IsOk() && ChangingMethods.Contains(method) && input is not (RepairPair or SetExclusion { Preview:true } or AcceptRoots { Preview:true } or AddPair { Preview:true })) Changed?.Invoke();
+        if(reply.IsOk() && ChangingMethods.Contains(method) && input is not (EmptyBin { Preview:true } or RepairPair or SetExclusion { Preview:true } or AcceptRoots { Preview:true } or AddPair { Preview:true })) Changed?.Invoke();
         if (HoldReplies is { } hold) await hold.WaitAsync(ct).ConfigureAwait(false);
         return reply;
     }
@@ -100,11 +99,11 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         case FolderChildren folder when method == HostMethods.For<FolderChildren>():
             return ListFolders(folder);
         case PairUpdate update: return UpdatePair(update);
+        case PairId cancel when method == HostMethods.PairCancelRepair:
+            if (!pairs.TryGetValue(cancel.Id,out var target)) return new(ApiResult.Absent);
+            return new(TryCancelRepair(target) ? ApiResult.Ok : ApiResult.Stale);
         case RepairPair r: var p=pairs[r.Id]; return !p.Running||p.Definition.LastError!=null ? new(ApiResult.Failed,Reason:p.Definition.LastError??FakeHostText.RepairBlocked):new(ApiResult.Ok,FakeHostSamples.RepairEnd);
-        case SetPaused s: foreach (var entry in s.Id == null ? pairs.Values.ToArray() : new[] { pairs[s.Id] }) {
-                var definition = entry.Definition with { Rules = entry.Definition.Rules with { Paused = s.Paused } };
-                Put(entry with { Definition=definition, Running=!s.Paused });
-            } break;
+        case SetPaused s: SetPausedState(s); break;
         case AccountId a: accounts.Remove(a.Id); return new(ApiResult.Ok,a);
         case AccountList query when method==HostMethods.For<AccountList>(): return new(ApiResult.Ok,accounts.Values.Where(a => query.Id == null || a.Id == query.Id).ToArray());
         case Empty when method==HostMethods.For<AccountList>(): return new(ApiResult.Ok,accounts.Values.ToArray());
@@ -128,11 +127,26 @@ public sealed partial class ReleasedCommandHost : IStructuredHost
         case SetIgnored s when s.Mute || !s.Ignored && s.Notice == EngineText.MutedItemCode:
             return ApplyMute(s) ? new(ApiResult.Ok) : new(ApiResult.Absent);
         case SetIgnored s:var notices=Items(s.Pair);var i=notices.FindIndex(n=>n.Item.Path==s.Path&&n.Hidden!=s.Ignored);if(i<0)return new(ApiResult.Absent);SetVisibility(notices,i,s.Ignored);break;
+        case EmptyBin bin: return new(ApiResult.Ok, bin.Preview ? 0L : null);
         case HostSettings: break;
         case ItemPath v: if(!Items(v.Pair).Any(n=>n.Item.Path==v.Path&&!n.Hidden))return new(ApiResult.Absent);break;
         default: return new(ApiResult.Unsupported);
         }
         return new(ApiResult.Ok);
+    }
+
+    // Only the state change lives here; the reply words stay with the dispatch that owns them.
+    private bool TryCancelRepair(PairInfo target) {
+        if (!target.CanCancelRepair) return false;
+        Put(target with {CanCancelRepair=false, Phase=PairPhase.Observing.ToString(), Activity=null});
+        return true;
+    }
+
+    private void SetPausedState(SetPaused change) {
+        foreach (var entry in change.Id == null ? pairs.Values.ToArray() : new[] { pairs[change.Id] }) {
+            var definition = entry.Definition with { Rules = entry.Definition.Rules with { Paused = change.Paused } };
+            Put(entry with { Definition=definition, Running=!change.Paused });
+        }
     }
 
     private bool ApplyMute(SetIgnored s) {

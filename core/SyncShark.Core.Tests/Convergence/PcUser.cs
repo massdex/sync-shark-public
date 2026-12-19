@@ -11,13 +11,15 @@ using SyncShark.Core.Tests.LocalFeed;
 
 namespace SyncShark.Core.Tests.Convergence;
 
-/// <summary>The Windows device fixture: NTFS user changes, snapshots, the shell bin, LocalWrites and the USN journal feed.</summary>
+/// <summary>The Windows device fixture: NTFS user changes, snapshots, the private bin, LocalWrites and the USN journal feed.</summary>
 public sealed class PcUser : IDeviceFixture
 {
     private readonly TimeProvider clock;
     public PcUser() : this(new FakeTimeProvider()) { }
     internal PcUser(TimeProvider clock) => this.clock = clock;
     internal static readonly Lazy<DirectoryInfo> InvocationRoot = new(() => Directory.CreateTempSubdirectory());
+    internal static string Bin => Path.Combine(InvocationRoot.Value.FullName, "Recovery");
+    internal static LocalWrites Device() => new() { RecoveryRoot = Bin };
     public string Root { get; } = InvocationRoot.Value.CreateSubdirectory(Path.GetRandomFileName()).FullName;
     private readonly Dictionary<string, FileStream> holds = new(PathNames.Comparer);
     private readonly Dictionary<string, (FileStream File, FileSecurity Original)> denied = new(PathNames.Comparer);
@@ -60,7 +62,7 @@ public sealed class PcUser : IDeviceFixture
             }
         }
     }
-    public ILocalFiles Files => new LocalWrites();
+    public ILocalFiles Files => PcUser.Device();
     public ILocalObserver Observe(IObservedStore observed, ILog log) => new VolumeFeed(Path.GetPathRoot(Root)!, observed, log);
     public long FileId(string path) => LocalStat.Read(path)!.FileId;
     public IEnumerable<string> RecoveredVersions() => new RecycleBinReader().RecoveredVersions(Root);

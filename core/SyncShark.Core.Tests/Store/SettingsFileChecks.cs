@@ -3,17 +3,14 @@ using SyncShark.Core.Store;
 
 namespace SyncShark.Core.Tests.Store;
 
-/// <summary>Each pair's definition lives in the settings file beside the store and its sync state in the store: a definition survives a
-/// restart, a version 4 store copies its definitions into the file and keeps them as the source a missing file is made again from, an
-/// engine folder move carries an exclusion's path into the file, removing a pair removes its entry, and a failed replacement retries the committed snapshot.
-/// A file of another shape, a newer one, or one that cannot be read refuses the open.</summary>
+/// <summary>Settings and sync evidence commit together; interrupted replacements recover only a matching preimage.</summary>
 internal static class SettingsFileChecks
 {
     private static readonly DateTimeOffset Since = DateTimeOffset.UnixEpoch.AddDays(3);
 
     public static async Task Run()
     {
-        foreach (var check in new Func<string, Task>[] { SurvivesRestart, RepairState, Migration, DriveTypeMigration, NoticeMigration, Refusals, EngineMove, Remove, FailedSave })
+        foreach (var check in new Func<string, Task>[] { SurvivesRestart, RepairState, Migration, DriveTypeMigration, NoticeMigration, Refusals, EngineMove, Remove, FailedSave, InterruptedSave, StampCollision })
         {
             var temp = Directory.CreateTempSubdirectory();
             try { await check(temp.FullName); }
@@ -73,7 +70,7 @@ internal static class SettingsFileChecks
         await store.AddAsync(Defined("b", root), default);
         await store.AcceptRootsAsync(pair, roots, null, default);
         Check.Require(store.RepairOwed("a") == null, "Keep created a request on an old row");
-        var request = new PendingRepair(true, "first");
+        var request = new PendingRepair(true, "first", UserOnly:true);
         await store.SetRepairOwedAsync("a", () => request, false, default);
         Raw(db, "UPDATE pair SET state_json=json_set(state_json,'$.obsolete',1) WHERE id='a'");
         await store.SetPausedAsync(["a"], true, default);
@@ -121,34 +118,20 @@ internal static class SettingsFileChecks
         }
     }
 
-    // Upgrade from the pre-file database, including retry after a failed save and recovery from kept columns.
     private static async Task Migration(string root)
     {
         var path = Path.Combine(root, "store.db");
-        var pair = Defined("a", root);
         await using (var db = await Db.OpenAsync(path, default))
         {
-            await db.Pairs.AddAsync(pair, default);
-            Raw(db, Version4("Pair A", root, "/Parent") + $"UPDATE pair SET rules_json='{JsonSerializer.Serialize(pair.Rules, PairStore.Json)}'; PRAGMA user_version=4;");
+            await db.Pairs.AddAsync(Defined("a", root), default);
+            Raw(db, Version4("Pair A", root, "/Parent") + "DROP TABLE settings_save; PRAGMA user_version=4;");
         }
-        System.IO.File.Delete(SettingsPath(root));
-        var blocked = Directory.CreateDirectory(SettingsPath(root) + ".new");
-        await using (var attempt = await Db.OpenAsync(path, default))
-            Check.Require(attempt.Pairs.Find("a") != null && !System.IO.File.Exists(SettingsPath(root)),
-                "Failed migration save discarded the in-memory definition or left a partial file");
-        blocked.Delete();
-        await using (var db = await Db.OpenAsync(path, default))
-        {
-            using (var c = db.Connect()) Check.Require((long)c.Scalar(SqlKey.Version)! == 7, "The upgrade did not reach version 7");
-            Check.Require(Column(db, "name", "a") == "Pair A" && Column(db, "rules_json", "a").Contains(".tmp"), "The upgrade did not keep the definition columns");
-            Check.Require(db.Pairs.Find("a") is {} back && Json(back) == Json(pair), "The upgrade changed the pair");
-            Check.Require(!db.FixWindowsNames && Pairs(root).GetProperty("a").GetProperty("name").GetString() == "Pair A", "The upgrade changed the default app setting or did not write the definition");
-        }
-        System.IO.File.Delete(SettingsPath(root));
-        var lines = new List<string>();
-        await using (var db = await Db.OpenAsync(path, default, TimeProvider.System, null, new Loop.RepairChecks.Log(lines.Add)))
-            Check.Require(db.Pairs.Find("a") is {} back && Json(back) == Json(pair) && lines.SequenceEqual([Text.Get(TextKey.SettingsFileMissing, (TextArg.Path, SettingsPath(root)))])
-                && System.IO.File.Exists(SettingsPath(root)), "A missing settings file was not made again from the kept columns with one log line");
+        File.Delete(SettingsPath(root));
+        try { await using var db = await Db.OpenAsync(path, default); throw new InvalidOperationException("Legacy-only definitions imported"); }
+        catch (InvalidDataException e) { Check.Require(e.Message.Contains(SettingsPath(root)) && !File.Exists(SettingsPath(root)), "Legacy refusal lost its path or recreated the file"); }
+        using var source = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        source.Open(); using var command = source.CreateCommand(); command.CommandText = "PRAGMA user_version";
+        Check.Require((long)command.ExecuteScalar()! == 4, "Legacy refusal changed the source");
     }
 
     private static async Task DriveTypeMigration(string root)
@@ -190,6 +173,8 @@ internal static class SettingsFileChecks
         var original = System.IO.File.ReadAllText(settings);
         var newer = Text.Get(TextKey.SettingsFileNewer, (TextArg.Path, settings), (TextArg.Value, "2"));
         foreach (var (text, refusal) in new[] {
+            ("{\"version\":1,\"fixWindowsNames\":true,\"pairs\":{},\"saveTimestamp\":null}", settings),
+            ("{\"version\":1,\"fixWindowsNames\":true,\"pairs\":{},\"saveTimestamp\":\"bad\"}", settings),
             (NullRule("exclusions"), settings), (NullRule("ignores"), settings),
             ("{}", settings), ("{\"version\":2,\"fixWindowsNames\":true}", settings), ("{\"version\":1,\"fixWindowsNames\":false}", settings), ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":null}", settings),
             ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":{\"a\":null}}", settings), ("{\"version\":\"one\",\"fixWindowsNames\":false,\"pairs\":{}}", settings),
@@ -226,14 +211,20 @@ internal static class SettingsFileChecks
                 await db.Observed.ApplyRemoteAsync("m", [new(name, remote)], null, default);
                 await db.Base.RecordAsync("m", [new(db.Pairs.Find("m", PathNames.Key(name))!, RecordKind.Synced, local, remote, null, null, 0)], default);
             }
-            foreach (var (name, local) in new[] { ("Old", (LocalFacts?)null), ("New", folder), ("New/child", file) }) await db.Observed.ApplyLocalAsync("m", [new(name, local)], null, default);
-            var source = db.Pairs.Find("m", PathNames.Key("Old"))!; var target = db.Pairs.Find("m", PathNames.Key("New"))!;
             var blocked = Directory.CreateDirectory(SettingsPath(root) + ".new");
-            await db.Base.RecordAsync("m", [new(source, RecordKind.Synced, folder, cloudFolder, "New", null, 0, target)], default);
-            Check.Require(db.Pairs.Find("m")!.Rules.Exclusions.Single().Path == "New/Held", "Failed replacement discarded a committed move");
-            await db.RetrySettingsAsync();
+            Task Move() => db.Observed.ApplyLocalAsync("m", [new("Old", null), new("New", folder), new("New/child", file)], new(1, 2), default);
+            await Refused(Move);
+            await Refused(Move);
+            Check.Require(await db.Pairs.NoticesAsync("m", default).ToListAsync() is [{ Path: "Old", Error: nameof(TextKey.SettingsSaveFailed) }]
+                && (await db.Pairs.RetryAsync("m", "Old", default, nameof(TextKey.SettingsSaveFailed))).Found, "Move failure did not leave one retryable item notice");
+            Check.Require(db.Pairs.Find("m")!.Rules.Exclusions.Single().Path == "Old/Held" &&
+                db.Pairs.Find("m", PathNames.Key("Old"))!.Local == folder && await db.Observed.LocalCursorAsync("m", default) == null,
+                "Failed replacement published a moved exclusion, observation or cursor");
             blocked.Delete();
-            await db.RetrySettingsAsync();
+            await Move();
+            Check.Require(db.Pairs.VisibleNotice("m", "Old") == null, "Successful replay kept the failure notice");
+            var source = db.Pairs.Find("m", PathNames.Key("Old"))!; var target = db.Pairs.Find("m", PathNames.Key("New"))!;
+            await db.Base.RecordAsync("m", [new(source, RecordKind.Synced, folder, cloudFolder, "New", null, 0, target)], default);
         }
         Check.Require(Pairs(root).GetProperty("m").GetProperty("exclusions")[0].GetProperty("path").GetString() == "New/Held", "The folder move did not update the exclusion in the settings file");
         await using (var db = await Db.OpenAsync(path, default))
@@ -246,8 +237,7 @@ internal static class SettingsFileChecks
         var path = Path.Combine(root, "store.db");
         await using (var db = await Db.OpenAsync(path, default))
         {
-            await db.Pairs.AddAsync(Defined("a", root), default);
-            await db.Pairs.AddAsync(Defined("b", root), default);
+            foreach (var id in new[] { "a", "b" }) await db.Pairs.AddAsync(Defined(id, root), default);
             await db.Pairs.RemoveAsync("a", default);
         }
         Check.Require(Pairs(root).EnumerateObject().Select(p => p.Name).SequenceEqual(["b"]), "Removing a pair left its entry in the settings file or removed another");
@@ -255,22 +245,62 @@ internal static class SettingsFileChecks
             Check.Require((await db.Pairs.ListAsync(default)).Select(p => p.Id).SequenceEqual(["b"]), "A removed pair came back after a restart");
     }
 
-    // A failed replacement does not undo the pause; retry needs no second pause command.
+    private static async Task Refused(Func<Task> save)
+    {
+        try { await save(); throw new InvalidOperationException("Expected the settings save to fail"); }
+        catch (ItemFailedException e) when (e.Cause == TextKey.SettingsSaveFailed) { }
+    }
+
     private static async Task FailedSave(string root)
     {
         var path = Path.Combine(root, "store.db");
         await using var db = await Db.OpenAsync(path, default);
         await db.Pairs.AddAsync(Defined("a", root), default);
-        var blocker = Directory.CreateDirectory(SettingsPath(root) + ".new"); // the save's temporary file cannot be created
-        var request = new PendingRepair(true, "rules");
-        await db.Pairs.SetRulesAsync("a", r => r with { Ignores = [] }, default, _ => request);
-        await using (var old = await Db.OpenAsync(path, default))
-            Check.Require(old.Pairs.Find("a")!.Rules.Ignores.Count == 1 && old.Pairs.RepairOwed("a") == request,
-                "Failed replacement should leave the old definition and committed request on disk");
-        await db.Pairs.SetPausedAsync(["a"], true, default);
-        Check.Require(db.Pairs.Find("a")!.Rules.Paused && !Pairs(root).GetProperty("a").TryGetProperty("paused", out _), "Failed replacement discarded the pause or changed the old file");
+        var original = File.ReadAllBytes(SettingsPath(root));
+        var blocker = Directory.CreateDirectory(SettingsPath(root) + ".new");
+        var published = false;
+        await Refused(() => db.Pairs.SetRulesAsync("a", r => r with { Ignores = [] }, default, _ => new(true, "rules"), _ => published = true));
         blocker.Delete();
-        await db.RetrySettingsAsync();
-        Check.Require(db.Pairs.Find("a")!.Rules.Paused && Pairs(root).GetProperty("a").GetProperty("paused").GetBoolean(), "Retry did not persist the pause");
+        Raw(db, "CREATE TRIGGER refuse BEFORE UPDATE ON settings_save BEGIN SELECT RAISE(ABORT,'refuse'); END");
+        await Refused(() => db.Pairs.SetPausedAsync(["a"], true, default));
+        Raw(db, "DROP TRIGGER refuse");
+        await db.Pairs.SetPairErrorAsync("a", null, default);
+        Check.Require(!published && db.Pairs.RepairOwed("a") == null && db.Pairs.Find("a")!.Rules is { Paused:false, Ignores.Count:1 }
+            && original.SequenceEqual(File.ReadAllBytes(SettingsPath(root))), "Failed save leaked settings, debt, a publication or a retry");
+        await using var old = await Db.OpenAsync(path, default);
+        Check.Require(!old.Pairs.Find("a")!.Rules.Paused && old.Pairs.RepairOwed("a") == null, "Failed changes survived restart");
+    }
+
+    private static async Task InterruptedSave(string root)
+    {
+        var path = Path.Combine(root, "store.db"); var file = SettingsPath(root); var previous = file + ".previous";
+        await using (var db = await Db.OpenAsync(path, default)) await db.SetFixWindowsNamesAsync(true, default);
+        var original = File.ReadAllText(file);
+        var stamp = JsonDocument.Parse(original).RootElement.GetProperty("saveTimestamp").GetString()!;
+        Check.Require(stamp.EndsWith('Z'), "Stamp was not UTC");
+        var torn = original.Replace(stamp, DateTime.UnixEpoch.ToString("O", System.Globalization.CultureInfo.InvariantCulture)).Replace("true", "false");
+        File.WriteAllText(previous, torn);
+        await using (var db = await Db.OpenAsync(path, default)) Check.Require(db.FixWindowsNames && File.Exists(previous), "Equal stamps read stale backup");
+        File.WriteAllText(file, torn);
+        try { await using var db = await Db.OpenAsync(path, default); throw new InvalidOperationException("Wrong-stamped backup was trusted"); }
+        catch (InvalidDataException) { Check.Require(File.ReadAllText(file) == torn && File.ReadAllText(previous) == torn, "Refusal lost evidence"); }
+        File.WriteAllText(previous, original);
+        await using (var db = await Db.OpenAsync(path, default)) Check.Require(db.FixWindowsNames && File.ReadAllText(file) == original && !File.Exists(previous), "Startup did not restore the exact committed file");
+        File.Delete(path);
+        for (var start = 0; start < 2; start++)
+        {
+            await using var db = await Db.OpenAsync(path, default);
+            using var c = db.Connect();
+            Check.Require(db.FixWindowsNames && (string?)c.Scalar(SqlKey.SettingsSaveTimestamp) == stamp, "Missing database did not adopt the stamp across restarts");
+        }
+    }
+
+    private static async Task StampCollision(string root)
+    {
+        await using var db = await Db.OpenAsync(Path.Combine(root, "store.db"), default, new TestDoubles.FakeTimeProvider());
+        await db.SetFixWindowsNamesAsync(true, default);
+        await db.SetFixWindowsNamesAsync(true, default);
+        await Refused(() => db.SetFixWindowsNamesAsync(false, default));
+        Check.Require(db.FixWindowsNames, "A repeated clock value replaced committed settings");
     }
 }

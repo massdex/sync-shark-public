@@ -14,7 +14,7 @@ internal static partial class ActorChecks
             var version=new RemoteFacts(false,"id","rev",digest,bytes.Length,1);
             string[] paths=["a","b","c","d"];
             await db.Observed.ApplyRemoteAsync(pair.Id,paths.Select(p=>new RemoteSeen(p,version with {Id=p})).ToArray(),null,default);
-            var actor=new Actor(pair,()=>scope,db.Observed,db.Base,new LocalWrites(),provider,provider,SettingsParser.Load(),new Sink(),TimeProvider.System,()=>{});
+            var actor=new Actor(pair,()=>scope,db.Observed,db.Base,Convergence.PcUser.Device(),provider,provider,SettingsParser.Load(),new Sink(),TimeProvider.System,()=>{});
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30)); var watch=timeout.Token;
             var reply=Signal(); int opened=0;
             provider.Open=async (_,_)=>{ Interlocked.Increment(ref opened); await reply.Task.WaitAsync(watch); return new MemoryStream(bytes); };

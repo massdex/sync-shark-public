@@ -7,4 +7,5 @@ public sealed record PairInfo(PairDef Definition, bool Running, string? Phase, l
     RepairSpan? RunningFull = null, RepairSpan? LastEndedFull = null, bool HistoryReadable = false, string? ProblemText = null,
     string? CurrentLog = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SyncShark.Core.Contracts.PairActivityInfo? Activity = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HoldReason = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ObservationAttached = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ObservationAttached = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CanCancelRepair = false);

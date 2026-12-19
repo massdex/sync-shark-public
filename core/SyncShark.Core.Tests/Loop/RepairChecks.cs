@@ -12,7 +12,7 @@ internal static class RepairChecks
     internal static async Task<PairDef> Bound(string root, FakeDropbox account)
     {
         account.User.CreateFolder("/Parent");
-        var (ids, _) = await SyncShark.Host.Host.ReadRootsAsync(new SyncShark.Core.Act.LocalWrites(), root, "/Parent", account, default);
+        var (ids, _) = await SyncShark.Host.Host.ReadRootsAsync(Convergence.PcUser.Device(), root, "/Parent", account, default);
         return new("pair", "Pair", root, "/Parent", account.Provider, "account", new([], []), ids, null);
     }
     /// <summary>Waits until <c>done</c> holds, surfacing a failure of the running loop or volume pump at once.</summary>
@@ -23,7 +23,7 @@ internal static class RepairChecks
     internal static (PairLoop Loop, Task Work, Func<Func<bool>, Task> Until) Start(PairDef pair, Db db, VolumeFeed volume, FakeDropbox cloud, ILog log,
         TimeProvider clock, CancellationToken ct)
     {
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (cloud, cloud), SettingsParser.Load(), log, clock);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, clock);
         var pump = volume.RunAsync(ct); var running = loop.RunAsync(ct);
         return (loop, Task.WhenAll(running, pump), Until(pump, running, ct));
     }
@@ -456,7 +456,7 @@ internal static class RepairChecks
             folder.Delete(); account.User.Create("/Parent/" + child, [1]);
             await db.Observed.ApplyLocalAsync(pair.Id, [new(name, null)], null, default);
         }
-        var actor = new SyncShark.Core.Act.Actor(pair, () => scope, db.Observed, db.Base, new LocalWrites(), account, account, SettingsParser.Load(), log, TimeProvider.System, () => {});
+        var actor = new SyncShark.Core.Act.Actor(pair, () => scope, db.Observed, db.Base, Convergence.PcUser.Device(), account, account, SettingsParser.Load(), log, TimeProvider.System, () => {});
         using var read = db.Connect();
         await actor.RunAsync([new(destination == Side.Local ? Op.DeleteLocal : Op.DeleteRemote, read.Find(pair.Id, key)!)], true, default);
         Check.Require(!Directory.Exists(folder.FullName) && (await account.ReadOneAsync("/Parent/" + name, default)).Facts == null && read.Find(pair.Id, PathNames.Key(child)) == null, "Folder delete must carry its previously synced lock file: " + destination);
@@ -476,7 +476,7 @@ internal static class RepairChecks
         var token = SyncShark.Dropbox.SignIn.AccessTokenSource(api.SendAsync, vault, id, "fixture", "root", "home");
         var scoped = api.CreateAccountScope(log, token, "root");
         var provider = new SyncShark.Dropbox.DropboxProvider(scoped, new SyncShark.Dropbox.Dispatcher(scoped));
-        await new PairLoop(pair, db, volume, new LocalWrites(), _ => (provider, provider), SettingsParser.Load(), log, TimeProvider.System).RunAsync(default);
+        await new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (provider, provider), SettingsParser.Load(), log, TimeProvider.System).RunAsync(default);
         var notice = false;
         await foreach (var n in db.Pairs.NoticesAsync(pair.Id, default)) notice |= n.Path == null && n.Error == nameof(TextKey.AccountMissing);
         Check.Require(calls == 1 && notice, "Rejected refresh did not stop with an account notice");
@@ -493,7 +493,7 @@ internal static class RepairChecks
         });
         // The pair's bound roots are valid; only the local journal-head read has no volume.
         await using var volume = new VolumeFeed(string.Empty, db.Observed, log);
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (account, account), SettingsParser.Load(), log, new TestDoubles.FakeTimeProvider());
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (account, account), SettingsParser.Load(), log, new TestDoubles.FakeTimeProvider());
         try { await loop.RunAsync(stop.Token); } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         var records = lines.Select(line => line.Split(LogLine.FieldSeparator)).ToArray();
         try { volume.Head(); throw new InvalidDataException("Expected the empty volume to reject a journal read"); }

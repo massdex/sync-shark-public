@@ -31,6 +31,12 @@ internal static class HistoryFeedTests
         }
         var first = await ReadWindow(open, names[..^1]);
         Check.Require(first.OlderAvailable, "older hit not advertised");
+        var projected=first.Rows[0] with {Line=first.Rows[0].Line with {RecordStart=null,RecordEnd=null,At=null,
+            Event=first.Rows[0].Line.Event with {Outcome=LogLine.InProgressOutcome}}};
+        var mixed=ActivityReader.Display([projected],first.Rows,first.Rows.Length,false);
+        Check.Require(mixed[0].Line.IsWorking && mixed[1]==first.Rows[0] && mixed[0].Line.DisplayKey!=mixed[1].Line.DisplayKey,"Working key hid an equal-sequence effect");
+        var seam=ActivityReader.ScrollRequest(first.Next,ActivityRead.Older,1,above,mixed);
+        Check.Require(seam.Action==ActivityRead.Progress && seam.Before==projected.Line.Sequence && seam.Anchor==null && above.Count==0,"Working movement consumed history");
         var down = ActivityReader.ScrollRequest(first.Next, ActivityRead.Older, first.Rows.Length - 1, above);
         var last = await ReadWindow(down, names[1..]);
         Check.Require(!last.OlderAvailable && above.Single() == first.Next.Anchor![0], "short final move");

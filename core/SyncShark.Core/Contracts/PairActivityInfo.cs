@@ -17,4 +17,12 @@ public sealed record PairActivityInfo(
     int? DropboxPage = null,
     string? RepairFolder = null,
     string? WaitReason = null,
-    long? FileSize = null);
+    long? FileSize = null)
+{
+    /// <summary>The producer's known cause, not a deduction from the path or the plan.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Reason { get; init; }
+    /// <summary>The affected item's type, when known for a move or deletion.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? IsFolder { get; init; }
+}

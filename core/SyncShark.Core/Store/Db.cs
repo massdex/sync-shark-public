@@ -16,7 +16,6 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
     private readonly TimeProvider clock;
     private readonly ILocalFiles? localFiles;
     private readonly string settingsPath;
-    private volatile bool settingsDirty;
     private ILog? log;
     // Publish staged settings only when their transaction commits.
     private volatile SettingsFile settings = SettingsFile.Empty;
@@ -27,9 +26,18 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
 
     /// <summary>Persists or removes a drive preference for one account.</summary>
     public Task SetDriveAsync(string account, DrivePreference? preference, CancellationToken ct) => Write(c => {
+        preference = preference?.Validate();
+        if (c.Settings.Drives?.GetValueOrDefault(account) == preference) return c.Settings;
         var drives = new Dictionary<string, DrivePreference>(c.Settings.Drives ?? new Dictionary<string, DrivePreference>());
-        if (preference == null) drives.Remove(account); else drives[account] = preference.Validate();
+        if (preference == null) drives.Remove(account); else drives[account] = preference;
         return c.Settings = c.Settings with { Drives = drives.Count == 0 ? null : drives };
+    }, ct);
+
+    /// <summary>After physical trim or empty, remove hints whose entry is no longer available.</summary>
+    public Task PruneRecoveryAsync(IReadOnlySet<string> entries, CancellationToken ct) => Write(c =>
+    {
+        c.Connection.CreateFunction<string, bool>("retained", entry => { ct.ThrowIfCancellationRequested(); return entries.Contains(entry); });
+        return c.Exec(SqlKey.PruneRecovery);
     }, ct);
 
     internal long NowMs => clock.GetUtcNow().ToUnixTimeMilliseconds();
@@ -62,56 +70,63 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
     // A store opened without the device's local files (checks and tools only) keeps the Windows rule.
     internal string LocalPath(string path) => localFiles?.LocalPath(path) ?? PathNames.NormalizeRelative(path);
     public static Task<Db> OpenAsync(string filePath, CancellationToken ct) => OpenAsync(filePath, ct, TimeProvider.System);
-    /// <summary>Opens the store that records local names by the rules of <paramref name="localFiles"/>, the device's files, and reads its
-    /// settings file; <paramref name="log"/> gets the line saying the settings file of a store that had one is missing.</summary>
+    /// <summary>Opens the store with the device's local name rules and reports any interrupted save.</summary>
     public static Task<Db> OpenAsync(string filePath, ILocalFiles localFiles, CancellationToken ct, ILog? log = null) => OpenAsync(filePath, ct, TimeProvider.System, localFiles, log);
     /// <summary>Opens existing state or settings; neither being present leaves the host without a store.</summary>
-    public static async Task<Db?> OpenExistingAsync(string filePath, ILocalFiles localFiles, CancellationToken ct, ILog log)
-    {
-        var saved = SettingsFile.Read(SettingsFile.PathFor(filePath));
-        if (saved == null)
-        {
-            try { File.GetAttributes(filePath); }
-            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
-        }
-        return await OpenAsync(filePath, ct, TimeProvider.System, localFiles, log, saved);
-    }
+    public static Task<Db?> OpenExistingAsync(string filePath, ILocalFiles localFiles, CancellationToken ct, ILog log) =>
+        Task.FromResult(Open(filePath, ct, TimeProvider.System, localFiles, log, existingOnly: true));
     internal static Task<Db> OpenAsync(string filePath, CancellationToken ct, TimeProvider clock, ILocalFiles? localFiles = null, ILog? log = null) =>
-        OpenAsync(filePath, ct, clock, localFiles, log, SettingsFile.Read(SettingsFile.PathFor(filePath)));
-    private static async Task<Db> OpenAsync(string filePath, CancellationToken ct, TimeProvider clock, ILocalFiles? localFiles, ILog? log, SettingsFile? saved)
+        Task.FromResult(Open(filePath, ct, clock, localFiles, log, existingOnly: false)!);
+    private static Db? Open(string filePath, CancellationToken ct, TimeProvider clock, ILocalFiles? localFiles, ILog? log, bool existingOnly)
     {
         ct.ThrowIfCancellationRequested();
         var db = new Db(filePath, clock, localFiles) { log = log };
+        SettingsFile? saved = null;
+        bool missing = false;
+        try { File.GetAttributes(filePath); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            missing = true;
+            saved = SettingsFile.Read(db.settingsPath);
+            if (existingOnly && saved == null) return null;
+        }
         using var c = db.Connect();
         var version = (long)c.Scalar(SqlKey.Version)!;
-        if (version == 0)
-        {
-            c.Exec(SqlKey.Wal);
-            using var stream = typeof(Db).Assembly.GetManifestResourceStream(SchemaResource) ?? throw new InvalidDataException(SchemaResource);
-            using var reader = new StreamReader(stream);
-            using var tx = c.Connection.BeginTransaction();
-            using var cmd = c.Connection.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = reader.ReadToEnd();
-            cmd.ExecuteNonQuery();
-            tx.Commit();
-        }
+        if (version is < 0 or > 7)
+            throw new InvalidDataException(Text.Get(TextKey.UnsupportedStoreVersion, (TextArg.Value, version.ToString())));
+        if (!missing) saved = SettingsFile.Read(db.settingsPath);
+        if (version is > 0 and < 5 && saved == null && (long)c.Scalar(SqlKey.HasLegacyDefinitions)! != 0)
+            throw new InvalidDataException(Text.Get(TextKey.SettingsFileMissing, (TextArg.Path, db.settingsPath)));
+        if (version == 0) CreateSchema(c, missing ? saved?.SaveTimestamp : null);
         else if (version is >= 1 and <= 6)
             Upgrade(c, clock);
-        else if (version != 7)
-            throw new InvalidDataException(Text.Get(TextKey.UnsupportedStoreVersion, (TextArg.Value, version.ToString())));
+        c.Exec(SqlKey.RecoveryTable);
         c.Exec(SqlKey.OnlineOnlyIndex);
         c.Exec(SqlKey.NoticeReasonIndex);
-        // Without the file, recover the definitions kept before version 5; later definitions exist only in the file.
-        if (saved == null)
-        {
-            if (version >= 5) log?.Line(Text.Get(TextKey.SettingsFileMissing, (TextArg.Path, db.settingsPath)));
-            saved = StoreUpgrade.Definitions(c);
-            db.settingsDirty = saved.Pairs.Count > 0;
-        }
-        db.settings = saved;
-        if (db.settingsDirty) await db.SaveSettings().ConfigureAwait(false);
+        if (version != 0) c.Exec(SqlKey.CreateSettingsSave);
+        var stamp = (string?)c.Scalar(SqlKey.SettingsSaveTimestamp);
+        db.settings = SettingsFile.Recover(db.settingsPath, saved, stamp, log);
+        if (version >= 5 && saved == null && stamp == null && (long)c.Scalar(SqlKey.HasLegacyDefinitions)! != 0)
+            throw new InvalidDataException(Text.Get(TextKey.SettingsFileMissing, (TextArg.Path, db.settingsPath)));
         return db;
+    }
+
+    private static void CreateSchema(StoreConnection c, string? initial)
+    {
+        c.Exec(SqlKey.Wal);
+        c.Exec(SqlKey.DurableCommit);
+        using var stream = typeof(Db).Assembly.GetManifestResourceStream(SchemaResource) ?? throw new InvalidDataException(SchemaResource);
+        using var reader = new StreamReader(stream);
+        using var tx = c.Connection.BeginTransaction();
+        using var cmd = c.Connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = reader.ReadToEnd();
+        cmd.ExecuteNonQuery();
+        c.Transaction = tx;
+        c.Exec(SqlKey.CreateSettingsSave);
+        if (initial != null) c.Exec(SqlKey.SetSettingsSaveTimestamp, ("v", initial));
+        tx.Commit();
+        c.Transaction = null;
     }
 
     // Brings an older store to the current version in one transaction; a store another process upgraded meanwhile is left as it is.
@@ -133,7 +148,7 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
         }
         // A pair once switched off is paused: one flag stops a pair. A pair that has ever synced (none pending, or any item or cursor) has completed one.
         if (version == 3) { c.Exec(SqlKey.MarkFirstSynced); c.Exec(SqlKey.PauseDisabledPairs); version = 4; }
-        // The definition columns stay as they are, as the source the settings file is made from; the sync state moves to its own column.
+        // Retain the old columns, but only migrate sync state.
         if (version == 4) { c.Exec(SqlKey.AddStateColumn); version = 5; }
         if (version == 5) { c.Exec(SqlKey.AddDriveTypeColumn); version = 6; }
         if (version == 6) c.Exec(SqlKey.AddNoticeMute);
@@ -148,22 +163,19 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
         {
             using var owned = existing is null ? Connect() : null;
             var c = existing ?? owned!;
+            c.Exec(SqlKey.DurableCommit);
             using var tx = c.Connection.BeginTransaction();
             c.Transaction = tx;
-            c.DueAt = NowMs;
+            var now = clock.GetUtcNow();
+            c.DueAt = now.ToUnixTimeMilliseconds();
             c.Unstage();
             var saved = c.Settings;
             try
             {
                 var result = await run(c).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
-                tx.Commit();
-                if (!ReferenceEquals(c.Settings, saved))
-                {
-                    settings = c.Settings;
-                    settingsDirty = true;
-                    await SaveSettings().ConfigureAwait(false);
-                }
+                if (ReferenceEquals(c.Settings, saved)) tx.Commit();
+                else await CommitSettings(c, tx, saved, now.UtcDateTime).ConfigureAwait(false);
                 if (result is not null) publish?.Invoke(result);
                 return result;
             }
@@ -175,35 +187,59 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
             }
         }
         catch (Exception e) when (SqliteFull.Normalize(e) is { } full) { throw full; }
-        finally
-        {
-            gate.Release();
-        }
+        finally { gate.Release(); }
     }
 
-    // Called under the write gate: a failed replacement leaves the latest committed snapshot pending.
-    private async Task SaveSettings()
+    private async Task CommitSettings(StoreConnection c, SqliteTransaction tx, SettingsFile saved, DateTime now)
     {
-        try { await settings.WriteAsync(settingsPath).ConfigureAwait(false); settingsDirty = false; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log.Result(nameof(SaveSettings), e.GetType().Name); }
+        var stamp = now.ToString(LogLine.TimestampFormat, System.Globalization.CultureInfo.InvariantCulture);
+        var candidate = c.Settings with { SaveTimestamp = stamp };
+        bool replaced = false;
+        try
+        {
+            if (stamp == saved.SaveTimestamp) throw new IOException(nameof(SettingsFile.SaveTimestamp));
+            await candidate.ReplaceAsync(settingsPath, saved).ConfigureAwait(false);
+            replaced = true;
+            c.Exec(SqlKey.SetSettingsSaveTimestamp, ("v", stamp));
+        }
+        catch (Exception error) when (error is not (OutOfMemoryException or ItemFailedException))
+        {
+            throw RollbackSettings(c, tx, replaced, error);
+        }
+        try { tx.Commit(); }
+        catch (SqliteException error) { throw new ItemFailedException(settingsPath, TextKey.RequestFailed, error); }
+        settings = candidate;
+        SettingsFile.Confirm(settingsPath, log);
     }
-    /// <summary>Retries a pending settings replacement on the host tick, including when every pair is paused.</summary>
-    public async Task RetrySettingsAsync()
+
+    private ItemFailedException RollbackSettings(StoreConnection c, SqliteTransaction tx, bool replaced, Exception error)
     {
-        if (!settingsDirty) return;
-        await gate.WaitAsync().ConfigureAwait(false);
-        try { if (settingsDirty) await SaveSettings().ConfigureAwait(false); }
-        finally { gate.Release(); }
+        try
+        {
+            tx.Rollback();
+            c.Transaction = null;
+            if (replaced) SettingsFile.Restore(settingsPath);
+        }
+        catch (Exception rollback) when (rollback is not OutOfMemoryException)
+        { return new(settingsPath, TextKey.RequestFailed, rollback); }
+        log.Result(nameof(CommitSettings), error.GetType().Name);
+        // The unacknowledged feed page or unrecorded action owns retry, not the settings file.
+        if (c.SettingsSources != null)
+            foreach (var (pair, key) in c.SettingsSources)
+                if (c.Find(pair, key)?.LastError != nameof(TextKey.SettingsSaveFailed))
+                    c.Exec(SqlKey.SetNotice, ("p", pair), ("k", key), ("note", nameof(TextKey.SettingsSaveFailed)));
+        return new(settingsPath, TextKey.SettingsSaveFailed, error);
     }
 
     internal Task<T> Write<T>(Func<StoreConnection, T> run, CancellationToken ct, Action<T>? publish = null) =>
         Write<T>(c => Task.FromResult(run(c)), ct, publish: publish);
-    /// <summary>Returns true only when the settings snapshot containing this choice was persisted.</summary>
-    public async Task<bool> SetFixWindowsNamesAsync(bool on, CancellationToken ct)
-    {
-        var snapshot = await Write(c => c.Settings = c.Settings with { FixWindowsNames = on }, ct).ConfigureAwait(false);
-        return !settingsDirty && ReferenceEquals(settings, snapshot);
-    }
+    /// <summary>Commits the app choice and the notices made actionable by it together.</summary>
+    public Task SetFixWindowsNamesAsync(bool on, CancellationToken ct, IEnumerable<string>? turnedOn = null) => Write(c => {
+        if (c.Settings.FixWindowsNames == on) return c.Settings;
+        c.Settings = c.Settings with { FixWindowsNames = on };
+        foreach (var id in turnedOn ?? []) PairStore.NameNoticesDue(c, id);
+        return c.Settings;
+    }, ct);
     internal async IAsyncEnumerable<T> Stream<T>(SqlKey sql, Func<SqliteDataReader, T> map, (string, object? )[] args, [EnumeratorCancellation] CancellationToken ct)
     {
         using var c = Connect();

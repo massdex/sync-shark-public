@@ -101,6 +101,11 @@ internal static class LiveOutputChecks
                 broken.Line(Stage(LogLine.Requested)); broken.Line(Stage("local=1; remote=0", LogLine.EndedOutcome));
                 Check.Require(await waiting == RunEvent.Parse(Stage("local=1; remote=0", LogLine.EndedOutcome)), "log failure hid partial repair completion");
             }
+            using (var broken = new RunLog(new BrokenFiles((_,_)=>new BrokenWriter()),"unused",settings.LogBufferCharacters)) {
+                var cancelled = new LiveOutput().FollowAsync(broken,()=>Task.CompletedTask,false,_=>Task.CompletedTask,settings,default,deadline.Token);
+                broken.Line(Stage(LogLine.Requested)); broken.Line(Stage(LogLine.Stopped,LogLine.EndedOutcome));
+                Check.Require(await cancelled is { Detail: LogLine.Stopped, SuccessfulRepairEnd: false }, "Cancel lost the terminal event without a writable log");
+            }
             var id = ResourceNames.NewId();
             var path = new LogFiles().Resolve(folder.FullName,"pair",id)!;
             var opens = 0;

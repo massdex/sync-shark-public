@@ -1,6 +1,4 @@
-using static System.Globalization.CultureInfo;
 using static SyncShark.Core.Contracts.PairActivitySlot;
-using System.Diagnostics;
 using SyncShark.Core.Store;
 #if WINDOWS
 using SyncShark.Core.LocalFeed;
@@ -18,7 +16,6 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         return PathNames.Folder(row.Path) + leaf;
     }
     private string Remote(string path) => PathNames.RootedDropboxPath(pair.RemoteRoot, PathNames.NormalizeInventoryPath(path));
-    private static Side Destination(Op op) => op is Op.Upload or Op.MoveRemote or Op.RenameCaseRemote or Op.RenameRemote or Op.DeleteRemote or Op.CreateRemoteFolder ? Side.Remote : Side.Local;
     private Recorded Status(Step s, RecordKind kind, string? note = null, TimeSpan? wait = null)
     {
         var next = kind switch {
@@ -54,23 +51,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         ItemFailedException item => Status(s,RecordKind.Failed,item.Cause.ToString()),
         _ => Status(s,RecordKind.Failed,LocalErrors.Cause(e,s.Op==Op.Download ? TextKey.DownloadIncomplete :
             side==Side.Local?TextKey.FailLocalUnreadable:TextKey.FailRemoteUnreadable).ToString()) };
-    private System.Collections.Concurrent.ConcurrentQueue<ItemRow>? named;
     internal void Relist() { log.Line(LogLine.Of("Stage",nameof(Relist),"","",LogLine.EndedOutcome)); relist(); } // Names the restart's start walk as this refresh.
-    private async Task Record(List<Recorded> batch,CancellationToken ct)
-    {
-        if(batch.Count==0) return;
-        var start=Stopwatch.GetTimestamp();
-        await store.RecordAsync(pair.Id,batch,ct);
-        if(named!=null) foreach(var r in batch) if(r.Kind==RecordKind.Failed && r.Note?.Split('\t',2)[0]==nameof(TextKey.FailNameForbidden)) named.Enqueue(r.Read with {LastError=r.Note});
-        foreach (var record in batch)
-            if (record.Note != null && record.Kind is RecordKind.Refused or RecordKind.Lost or RecordKind.Split or RecordKind.ExportOnly or RecordKind.Waiting)
-                log.Result(record.Note, record.Kind.ToString(), record.Read.Path);
-        // The move reply names the folder, not the revisions or missing names beneath it.
-        if(batch.Any(r=>r.Kind==RecordKind.Lost || r is {Kind:RecordKind.Synced,Other:not null,Read:{Remote:not null,Base.IsFolder:true}})) Relist();
-        log.Line(LogLine.Of("Stage","RecordAsync","",Text.Get(TextKey.RecordStageDetail,
-            (TextArg.Count, batch.Count.ToString(InvariantCulture)),
-            (TextArg.Elapsed, Stopwatch.GetElapsedTime(start).TotalMilliseconds.ToString("F0", InvariantCulture))),LogLine.EndedOutcome));
-    }
     public async Task<IReadOnlyList<Prepared>> PrepareAsync(IReadOnlyList<Step> needs,CancellationToken ct)
     {
         var ready=new List<Prepared>(); var errors=new List<Recorded>();
@@ -82,12 +63,12 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                 DeletionRecord? history=null;
                 if(s.Op==Op.NeedDeletion)
                 {
-                    side=Side.Remote; using var lookup=Show(new(PairActivityKind.ReadFile,side,ReadPath:On(s.Row,side))); history=await reader.LastDeletionAsync(Remote(On(s.Row,side)),ct) ?? new(false,null,null);
+                    side=Side.Remote; using var lookup=Show(new(PairActivityKind.ReadFile,side,ReadPath:On(s.Row,side)) {Reason=Text.Get(TextKey.ReasonDeletion)}); history=await reader.LastDeletionAsync(Remote(On(s.Row,side)),ct) ?? new(false,null,null);
                     if(history is not {IsDeleted:true,LastHash:not null}) {ready.Add(new(s.Row,null,history)); continue;}
                 }
                 else if(s.Op!=Op.NeedHash) throw new ArgumentOutOfRangeException(nameof(needs));
                 side=Side.Local;
-                using var reading=Show(new(PairActivityKind.ReadFile,side,ReadPath:On(s.Row,side)));
+                using var reading=Show(new(PairActivityKind.ReadFile,side,ReadPath:On(s.Row,side)) {Reason=Text.Get(TextKey.ReasonHash)});
 #if WINDOWS
                 if(LocalFacts.IsPointer(s.Row.Local))
                 {
@@ -112,7 +93,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         {OneSide:OneSidePolicy.MatchExactly} => side==Side.Local ? row.Local!=null && row.Remote==null : row.Remote!=null && row.Local==null,
         _ => false };
     // childOfRemoval: a child its folder's removal already admitted (recorded and unchanged, or owned by a losing conflict folder).
-    private async Task<Recorded> One(Step s,bool caught,CancellationToken ct,Func<Exception,bool> diskFull,bool childOfRemoval=false,bool ownedRoot=false,bool loser=false)
+    private async Task<Recorded> One(Step s,WorkingFile file,bool caught,CancellationToken ct,Func<Exception,bool> diskFull,bool childOfRemoval=false,bool ownedRoot=false,bool loser=false,bool replacement=false)
     {
         var r=s.Row; var l=r.Local; var remote=r.Remote; var path=On(r,Side.Local);
         switch(s.Op)
@@ -129,16 +110,24 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                     await using var rows=observed.SubtreeAsync(pair.Id,ancestor,ct).GetAsyncEnumerator(ct);
                     if(await rows.MoveNextAsync() && rows.Current.Key==ancestor && rows.Current.Local?.IsFolder==true && rows.Current.Remote?.IsFolder==false) return Status(s,RecordKind.Waiting);
                 }
-                if((side==Side.Local?l?.IsFolder:remote?.IsFolder)==true) return await FolderDelete(s,side,caught,ct,diskFull,loser);
-                using(Show(new(PairActivityKind.Delete,WriteSide:side,WritePath:path))) await files.Recycle(pair,path,l!,ct,reader.NewHash);
-                return Deleted(s,side);
+                if((side==Side.Local?l?.IsFolder:remote?.IsFolder)==true) return await FolderDelete(s,side,caught,ct,diskFull,loser,replacement);
+                file.Start(s.Op,path);
+                using(Show(new(PairActivityKind.Delete,WriteSide:side,WritePath:path) {IsFolder=l?.IsFolder}))
+                {
+                    var copy = await files.Recycle(pair,path,l!,ct,reader.NewHash);
+                    return Deleted(s,side) with { Recovery = !replacement && remote == null ? copy : null };
+                }
             case Op.CreateLocalFolder:
                 using(Show(new(PairActivityKind.CreateFolder,WriteSide:Side.Local,WritePath:path))) return Settle(s,ownedRoot,path,files.Folder(pair,path,l),remote);
 #if WINDOWS
-            case Op.PlaceOnline: using(Show(new(PairActivityKind.PlaceOnline,WriteSide:Side.Local,WritePath:path))) return PlaceOnline(s);
+            case Op.PlaceOnline:
+                file.Start(s.Op,path);
+                using(Show(new(PairActivityKind.PlaceOnline,WriteSide:Side.Local,WritePath:path))) return PlaceOnline(s);
 #endif
             case Op.MoveLocal: case Op.RenameCaseLocal:
-                using(Show(new(PairActivityKind.Move,Side.Local,Side.Local,path,s.Target)))
+                if(l?.IsFolder==false) file.Start(s.Op,s.Target!,path);
+                using(Show(new(PairActivityKind.Move,Side.Local,Side.Local,path,s.Target)
+                    {IsFolder=l?.IsFolder,Reason=Text.Get(TextKey.ReasonChangedRemote)}))
                     return Done(s,files.Move(pair,path,s.Target!,l,s.Op==Op.RenameCaseLocal),s.Other?.Remote ?? remote,s.Target);
             default: throw new ArgumentOutOfRangeException(nameof(s));
         }
@@ -151,30 +140,36 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
 #else
         Done(s,local,remote);
 #endif
-    private async Task<Task<Recorded>?> ApplyLocal(Step s,bool caught,bool ownedRoot,CancellationToken ct,Func<Exception,bool> diskFull,CancellationToken spaceExhausted)
+    private async Task<Task<Recorded>?> ApplyLocal(Step s,WorkingFile file,bool caught,bool ownedRoot,CancellationToken ct,Func<Exception,bool> diskFull,CancellationToken spaceExhausted)
     {
         var r=s.Row;
 #if WINDOWS
-        if(s.Op==Op.Release) return await PooledRelease(s,ct,spaceExhausted);
+        if(s.Op==Op.Release) return await PooledRelease(s,file,ct,spaceExhausted);
         if(ownedRoot && r.Base is {IsFolder:false} b && r.Local is {IsFolder:false} l && l.FileId==b.LocalFileId && LocalNative.IsLink(l.Cloud) &&
             (s.Op==Op.DeleteLocal || s.Op is Op.Download or Op.PlaceOnline && r.Remote?.Hash!=b.RemoteHash)) Badge(s.Op,On(r,Side.Local),l,null,b);
 #endif
-        if(s.Op!=Op.Download) return One(s,caught,ct,diskFull,ownedRoot:ownedRoot);
+        if(s.Op!=Op.Download) return One(s,file,caught,ct,diskFull,ownedRoot:ownedRoot);
 #if WINDOWS
         if(LocalFacts.IsPointer(r.Local))
         {
-            using var reading=PairActivitySlot.Show(new(PairActivityKind.Download,Side.Remote,Side.Local,On(r,Side.Remote),On(r,Side.Local)));
+            using var reading=PairActivitySlot.Show(new(PairActivityKind.Download,Side.Remote,Side.Local,On(r,Side.Remote),On(r,Side.Local))
+                {Reason=Text.Get(TextKey.ReasonKeep)});
+            file.Start(r.Local!.Cloud.HasFlag(LocalFacts.Pinned)?Op.Keep:s.Op,On(r,Side.Local));
             await Keep(s,ct); return null;
         }
 #endif
-        return await Download(s,caught,ct,ownedRoot,diskFull,spaceExhausted);
+        return await Download(s,file,caught,ct,ownedRoot,diskFull,spaceExhausted);
     }
-    private async Task<Task<Recorded>?> Download(Step s,bool caught,CancellationToken ct,bool ownedRoot,Func<Exception,bool> diskFull,CancellationToken spaceExhausted)
+    private async Task<Task<Recorded>?> Download(Step s,WorkingFile file,bool caught,CancellationToken ct,bool ownedRoot,Func<Exception,bool> diskFull,CancellationToken spaceExhausted)
     {
         var r=s.Row; var l=r.Local; var remote=r.Remote; var path=On(r,Side.Local);
         files.CheckName(path);
         if(remote is not {IsFolder:false,Rev:not null,Hash:not null,Size:>=0}) return Task.FromResult(Status(s,RecordKind.Failed,nameof(TextKey.FailRemoteUnreadable)));
-        var reading=Show(new(PairActivityKind.Download,Side.Remote,Side.Local,On(r,Side.Remote),path,FileSize:remote.Size));
+        if (await Restore(s, path, remote, ownedRoot, Replacing, ct, spaceExhausted) is {} restored) return Task.FromResult(restored);
+        if (spaceExhausted.IsCancellationRequested) return null;
+        file.Start(s.Op,path,total:remote.Size);
+        var reading=Show(new(PairActivityKind.Download,Side.Remote,Side.Local,On(r,Side.Remote),path,FileSize:remote.Size)
+            {Reason=Text.Get(l==null?TextKey.ReasonAddLocal:TextKey.ReasonUpdateLocal)});
         Stream body;
         // A full disk stops only the open: the link ends before the body is read, so a started write finishes under ct.
         var opening=spaceExhausted.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(ct,spaceExhausted) : null;
@@ -185,105 +180,28 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         catch { reading?.Dispose(); throw; }
         finally { opening?.Dispose(); }
         if(spaceExhausted.IsCancellationRequested) { reading?.Dispose(); await body.DisposeAsync(); return null; }
-        return Place();
-        async Task<Recorded> Place()
+        return Place(s, path, remote, ownedRoot, Replacing, reading, body, ct, file);
+        async Task<bool> Replacing()
         {
-            using var transferring=reading; await using var stream=body; using var hash=reader.NewHash();
-            async Task<bool> Replacing()
+            if(!l!.IsFolder)
             {
-                if(!l!.IsFolder)
-                {
-                    // The checked PC file is replaced by the recorded Dropbox version (a who-wins choice): drop the record first, or a stop
-                    // between recycling it and installing would read as a PC delete of a synced file and delete Dropbox's copy.
-                    if(r.Base is {IsFolder:false} saved && saved.RemoteHash==remote.Hash) await store.RecordAsync(pair.Id,[Status(s,RecordKind.Unbase,r.LastError)],ct);
-                    return true;
-                }
-                var result=await FolderDelete(new(Op.DeleteLocal,r),Side.Local,caught,ct,diskFull);
-                if (result.Kind is RecordKind.Unbase or RecordKind.Synced) Report(new(Op.DeleteLocal,r),Side.Local,result);
-                else if (result.Kind != RecordKind.Waiting || result.Note != null) log.Result(nameof(Op.DeleteLocal), result.Kind.ToString(), path, result.Note ?? "");
-                if(result.Kind==RecordKind.Failed && result.Note==nameof(TextKey.RecycleFailed)) throw new ItemFailedException(path,TextKey.RecycleFailed,null);
-                return result.Local==null && result.Kind is RecordKind.Unbase or RecordKind.Synced && result.Note!=nameof(TextKey.InfoFolderKept);
+                // The checked PC file is replaced by the recorded Dropbox version (a who-wins choice): drop the record first, or a stop
+                // between recycling it and installing would read as a PC delete of a synced file and delete Dropbox's copy.
+                if(r.Base is {IsFolder:false} saved && saved.RemoteHash==remote.Hash) await store.RecordAsync(pair.Id,[Status(s,RecordKind.Unbase,r.LastError)],ct);
+                return true;
             }
-            var facts=await files.Place(pair,path,remote,l,stream,hash,Replacing,ct,reader.NewHash);
-            return Settle(s,ownedRoot,path,facts,remote);
+            var result=await FolderDelete(new(Op.DeleteLocal,r),Side.Local,caught,ct,diskFull);
+            if (result.Kind is RecordKind.Unbase or RecordKind.Synced) Report(new(Op.DeleteLocal,r),Side.Local,result);
+            else if (result.Kind != RecordKind.Waiting || result.Note != null) log.Result(nameof(Op.DeleteLocal), result.Kind.ToString(), path, result.Note ?? "");
+            if(result.Kind==RecordKind.Failed && result.Note==nameof(TextKey.RecycleFailed)) throw new ItemFailedException(path,TextKey.RecycleFailed,null);
+            return result.Local==null && result.Kind is RecordKind.Unbase or RecordKind.Synced && result.Note!=nameof(TextKey.InfoFolderKept);
         }
     }
-    // One action batch holds execution results until store recording; order and cancellation apply to the same steps.
-    private async Task RemoteBatch(List<Step> steps,List<Recorded> results,CancellationToken ct,bool ownedRoot=false,bool admitted=false,Dictionary<Step,WriteResult?>? received=null)
+    private async Task<Recorded> Place(Step s, string path, RemoteFacts remote, bool ownedRoot, Func<Task<bool>> replacing,
+        IDisposable? reading, Stream body, CancellationToken ct, WorkingFile file)
     {
-        if(steps.Count==0) return;
-        var op=steps[0].Op; var sent=new List<Step>(); var uploads=new List<UploadItem>(); var paths=new List<string>(); var moves=new List<MoveItem>(); var deletes=new List<DeleteItem>();
-        try
-        {
-            foreach(var s in steps)
-            {
-                ct.ThrowIfCancellationRequested(); var r=s.Row;
-                try
-                {
-                    var destination=On(r,Side.Remote); var path=Remote(destination);
-                    switch(op)
-                    {
-                        case Op.Upload:
-                            if(r.Remote is {Rev:null} || r.Remote?.IsFolder==true) {results.Add(Status(s,RecordKind.Refused)); continue;}
-                            var source=On(r,Side.Local); uploads.Add(new(files.Source(pair,source,r.Local),path,r.Remote?.Rev,r.Local!,source,destination)); break;
-                        case Op.DeleteRemote:
-                            if(!(admitted || MayDelete(r,Side.Remote)) || r.Remote is not {IsFolder:false,Rev:not null}) {results.Add(Status(s,RecordKind.Refused)); continue;}
-                            deletes.Add(new(path,r.Remote.Rev)); break;
-                        case Op.CreateRemoteFolder: paths.Add(path); break;
-                        case Op.MoveRemote: case Op.RenameCaseRemote: case Op.RenameRemote:
-                            moves.Add(new(path,Remote(s.Target!),op==Op.RenameRemote ? r.Remote!.Id : null)); break;
-                        default: throw new ArgumentOutOfRangeException(nameof(steps));
-                    }
-                    sent.Add(s);
-                }
-                catch(Exception e) when(!ct.IsCancellationRequested)
-                {
-                    if(received!=null) { received[s]=new(Outcome.Permanent,null,null,null); continue; }
-                    var side=op==Op.Upload?Side.Local:Side.Remote;
-                    results.Add(Report(s,side,Error(s,e,side),e));
-                }
-            }
-            if(sent.Count==0) return;
-            await Submit(sent,uploads,paths,moves,deletes,results,ct,ownedRoot,received);
-        }
-        finally {foreach(var u in uploads) u.Content.Dispose();}
-    }
-    private static IDisposable? Submitted(Op op,List<Step> sent) {
-        if(op==Op.Upload) return null;
-        var kind=op.IsMove()?PairActivityKind.Move:op==Op.DeleteRemote?PairActivityKind.Delete:PairActivityKind.CreateFolder;
-        var path=sent.Count==1?On(sent[0].Row,Side.Remote):null;
-        return Show(new(kind,kind==PairActivityKind.Move?Side.Remote:null,Side.Remote,
-            kind==PairActivityKind.Move?path:null,kind==PairActivityKind.Move?(sent.Count==1?sent[0].Target:null):path,ItemCount:sent.Count));
-    }
-    private async Task Submit(List<Step> sent,List<UploadItem> uploads,List<string> paths,List<MoveItem> moves,List<DeleteItem> deletes,List<Recorded> results,CancellationToken ct,bool ownedRoot,Dictionary<Step,WriteResult?>? received)
-    {
-        var op=sent[0].Op;
-        IReadOnlyList<WriteResult> replies;
-        try
-        {
-            using var group=Submitted(op,sent);
-            replies=op switch {Op.Upload=>await writer.UploadAsync(uploads,ct),Op.DeleteRemote=>await writer.DeleteAsync(deletes,ct),Op.MoveRemote or Op.RenameCaseRemote or Op.RenameRemote=>await writer.MoveAsync(moves,ct),_=>await writer.CreateFoldersAsync(paths,ct)};
-            if(ct.IsCancellationRequested) {
-                if(replies.Any(r => r.Outcome==Outcome.Lost)) Relist();
-                ct.ThrowIfCancellationRequested();
-            }
-            if(replies.Count!=sent.Count) throw new InvalidDataException();
-        }
-        catch(Exception) when(!ct.IsCancellationRequested) { replies=[]; }
-        for(int i=0;i<sent.Count;i++)
-        {
-            var s=sent[i];
-            // The feed settles a Dropbox rename; until then its row backs off and the caller gets the actual reply.
-            if(received!=null) { received[s]=replies.Count==0?null:replies[i]; if(replies.Count!=0 && replies[i].Outcome==Outcome.Done) results.Add(Status(s,RecordKind.Refused)); continue; }
-            var failure=op==Op.Upload ? ((LocalReadStream)uploads[i].Content).Failure : null;
-            if(failure!=null) results.Add(Error(s,failure,Side.Local));
-            else if(replies.Count==0) results.Add(Status(s,RecordKind.Lost));
-            else if(replies[i].Outcome!=Outcome.Done) results.Add(RemoteError(s,replies[i]));
-            else if(op==Op.DeleteRemote) results.Add(Deleted(s,Side.Remote));
-            else if(replies[i].Facts==null) results.Add(Status(s,RecordKind.Lost));
-            else if(op is Op.Upload or Op.CreateRemoteFolder) results.Add(Settle(s,ownedRoot,On(s.Row,Side.Local),s.Row.Local,replies[i].Facts));
-            else results.Add(Done(s,s.Other?.Local ?? s.Row.Local,replies[i].Facts,s.Target));
-            Report(s,Side.Remote,results[^1],failure);
-        }
+        using var transferring = reading; await using var stream = body; using var hash = reader.NewHash();
+        var facts = await files.Place(pair, path, remote, s.Row.Local, stream, hash, replacing, ct, reader.NewHash, file.Update);
+        return Settle(s, ownedRoot, path, facts, remote);
     }
 }

@@ -539,6 +539,36 @@ internal static class ScreensTests
         }
     }
 
+    private static async Task HomeHistory(Instrumentation runner, Main main, TestHost fixture)
+    {
+        const string other = "another", renamed = "renamed";
+        Task Expect(string count, string newest) => UiWait.Rendered(runner, main, () =>
+            main.Page.FindViewById(Resource.Id.home_uploads_row) is {} row &&
+            ListRow.Trailing(row).GetChildAt(0) is TextView value && value.Text == count &&
+            UiWait.Tree(main.Page).OfType<TextView>().FirstOrDefault(v => v.Id == Resource.Id.activity_pair)?.Text == newest,
+            $"Home uploads {count}, newest pair {newest}");
+        var original = fixture.Definition("pair").Name;
+        await Expect("1", original);
+        await fixture.Add(other, "/Another");
+        try {
+            await fixture.Store.Pairs.SetPausedAsync([other], true, default);
+            ShellNavigationTests.SeedRun(fixture, other);
+            await RefreshPairs(runner, main);
+            await Expect("2", other);
+            await fixture.Store.Pairs.SetNameAsync(other, renamed, default);
+            await RefreshPairs(runner, main);
+            await Expect("2", renamed);
+            ShellNavigationTests.Pick(runner, () => main.Page.FindViewById(Resource.Id.home_pair_picker), renamed);
+            await Expect("1", renamed);
+        } finally {
+            await fixture.Store.Pairs.RemoveAsync(other, default);
+            fixture.Accounts.Remove(other);
+            await RefreshPairs(runner, main);
+        }
+        await Expect("1", original);
+        runner.RunOnMainSync(() => Check.Require(main.Page.FindViewById(Resource.Id.home_pair_picker)!.TooltipText ==
+            ClientText.Get(ClientKey.TrayAllPairs), "Removing the selected pair restores all pairs"));
+    }
     private static async Task AllPairsActivity(Instrumentation runner,Main main,TestHost fixture)
     {
         const string first="pair", second="second", leaf="activity-second.txt";
@@ -546,13 +576,18 @@ internal static class ScreensTests
         await fixture.Settle();
         await UiWait.Rendered(runner,main,()=>main.Pairs.Count(p=>p.CurrentLog!=null)==2);
         await NoticeSync(runner,main,fixture,second);
+        await fixture.Call(ScreenHost.Method(CommandKeys.Pause),new SetPaused(true,first));
+        await UiWait.Rendered(runner,main,()=>main.Pairs.Any(p=>p.Definition.Id==first && p.CurrentLog==null));
         var logId = ResourceNames.NewId();
         var names = SeedActivity(fixture, first, logId: logId);
+        await fixture.Call(ScreenHost.Method(CommandKeys.Pause),new SetPaused(false,first));
+        await UiWait.Rendered(runner,main,()=>main.Pairs.Count(p=>p.CurrentLog!=null)==2);
         runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_activity);
         ActivityRows? Rows()=>UiWait.Tree(main.Page).OfType<ListView>().Select(list=>list.Adapter)
             .OfType<HeaderViewListAdapter>().Select(adapter=>adapter.WrappedAdapter).OfType<ActivityRows>().FirstOrDefault();
         ActivityRows? initial=null;
-        await UiWait.Rendered(runner,main,()=> (initial=Rows()) is { Count: >0 } && initial[0].Line.Log == logId);
+        await UiWait.Rendered(runner,main,()=> (initial=Rows()) is { Count: >0 } && initial.Count==names.Length-1 && initial[0].Line.Log == logId &&
+            initial[0].Line.Event.Path==names[0] && initial[initial.Count-1].Line.Event.Path==names[^2] && !List().IsLayoutRequested && List().ChildCount>0);
         ListView List() => UiWait.Tree(main.Page).OfType<ListView>().Single(v => v.Adapter is HeaderViewListAdapter { WrappedAdapter: ActivityRows });
         bool Unreadable() => UiWait.Tree(main.Page).OfType<TextView>().Any(v => v.IsShown && v.Text == ClientText.Get(ClientKey.ActivityUnreadable));
         runner.SetInTouchMode(false);
@@ -607,6 +642,7 @@ internal static class ScreensTests
                 setup?.PerformClick();
             });
             runner.WaitForIdleSync();
+            await HomeHistory(runner, main, fixture);
             runner.RunOnMainSync(() => Peers(main));
             await LiveNotices(runner,main,fixture);
             var notices = new Notices(main);

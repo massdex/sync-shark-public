@@ -6,6 +6,7 @@ namespace Massdex.SyncShark.Desktop.ViewModels.Tray;
 
 public sealed partial class TrayViewModel
 {
+    internal (int First,int Count) Viewport;
     internal void RefreshActivity(StatusRead status,bool starting,IReadOnlyCollection<PairInfo> scoped) {
         int i=0;
         foreach(var row in scoped) {
@@ -14,6 +15,7 @@ public sealed partial class TrayViewModel
             i++;
         }
         ApplyState(TrayStateMapper.Map(status,starting),status.Pairs);
+        feed.FollowFiles();
     }
 
     private void ApplyState(TrayState state, IReadOnlyList<PairInfo>? pairs = null)

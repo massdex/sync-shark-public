@@ -84,9 +84,15 @@ internal static class ServiceRestartTests
     {
         using var intent = new Intent(context, typeof(Main)).AddFlags(ActivityFlags.NewTask)!;
         var main = (Main)runner.StartActivitySync(intent)!;
+        var measure = Main.BinSize;
+        var reads = 0;
+        Main.BinSize = _ => Task.FromResult((long)Interlocked.Increment(ref reads));
         try {
             runner.RunOnMainSync(() => main.Navigation.SelectedItemId = Resource.Id.tab_settings);
             var page = main.Page;
+            var size = string.Format(main.GetString(Resource.String.bin_bytes), 1);
+            await UiWait.Rendered(runner, main, () => UiWait.Tree(page).OfType<TextView>().Any(v => v.Text == size));
+            Check.Require(reads == 1 && !SyncService.Api.IsCompleted, "Bin size waited for startup or measured twice");
             var banner = main.FindViewById<TextView>(Resource.Id.screen_message)!;
             var offline = main.GetString(Resource.String.sign_in_offline);
             void Connect() {
@@ -113,7 +119,7 @@ internal static class ServiceRestartTests
                 main.Message(nameof(OfflineSignIn)); Connect();
                 Check.Require(banner.IsShown && banner.Text == nameof(OfflineSignIn), "Connect cleared unrelated feedback");
             });
-        } finally { runner.RunOnMainSync(main.Finish); }
+        } finally { Main.BinSize = measure; runner.RunOnMainSync(main.Finish); }
     }
 
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);

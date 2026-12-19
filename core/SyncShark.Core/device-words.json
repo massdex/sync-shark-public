@@ -1,4 +1,4 @@
 {
-  "windows": { "device": "PC", "bin": "Recycle Bin", "os": "Windows" },
+  "windows": { "device": "PC", "bin": "private recovery bin", "os": "Windows" },
   "android": { "device": "phone", "bin": "app-private bin", "os": "Android" }
 }

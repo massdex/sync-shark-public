@@ -17,6 +17,8 @@ public sealed record ApiResult(string Status, object? Value = null, string? Reas
     public static class Faults {
         public static readonly string Missing = ApiResult.Missing, Invalid = ApiResult.Invalid, Unreadable = ApiResult.Unreadable,
             Malformed = ApiResult.Malformed, Unavailable = ApiResult.Unavailable;
+        /// <summary>The selected source changed during the read.</summary>
+        public static readonly string Stale = ApiResult.Stale;
         /// <summary>Some sources returned usable results.</summary>
         public static readonly string Partial = ApiResult.Partial;
         /// <summary>The selected target does not exist.</summary>

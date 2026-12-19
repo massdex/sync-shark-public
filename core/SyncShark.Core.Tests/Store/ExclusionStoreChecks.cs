@@ -52,8 +52,12 @@ internal static class ExclusionStoreChecks
                 "UPDATE pair SET first_sync_policy='LocalWins', first_sync_done=0, rules_json='{\"exclusions\":[{\"side\":0,\"path\":\"Docs\"},{\"side\":1,\"path\":\"docs\"},{\"side\":1,\"path\":\"Other\"}],\"ignores\":[]}' WHERE id='old';" +
                 "UPDATE pair SET first_sync_done=1, enabled=0, rules_json='{\"exclusions\":[],\"ignores\":[],\"resumeAt\":\"2030-01-01T00:00:00+00:00\"}' WHERE id='done'; PRAGMA user_version=2;");
         }
-        // Version 2 had no settings file; discard the current fixture definition before reopening.
-        System.IO.File.Delete(Path.Combine(root, ResourceNames.SettingsFile));
+        // Settings are authoritative even while the historical state columns are upgraded.
+        var file = Path.Combine(root, ResourceNames.SettingsFile);
+        var snapshot = SettingsFile.Read(file)!;
+        snapshot = snapshot.With("old", snapshot.Pairs["old"] with { Exclusions = [new("Docs"), new("Other")] });
+        snapshot = snapshot.With("done", snapshot.Pairs["done"] with { Paused = true });
+        System.IO.File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(snapshot, PairStore.Json));
         await using (var db = await Db.OpenAsync(path, default))
         {
             using var c = db.Connect();

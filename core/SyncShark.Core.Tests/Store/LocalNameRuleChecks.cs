@@ -23,7 +23,7 @@ internal static class LocalNameRuleChecks
                 Check.Require(portable.Pairs.Find(p, PathNames.Key("CON.txt"))?.Path == "CON.txt", "A device whose rules allow CON.txt could not record it");
                 foreach (var path in new[] { "..", "a/../b", ".", "a\\b", "a//b", "a\u0001b" }) await Refused(portable, p, path);
             }
-            await using (var windows = await Db.OpenAsync(Path.Combine(temp.FullName, "windows.db"), new LocalWrites(), default))
+            await using (var windows = await Db.OpenAsync(Path.Combine(temp.FullName, "windows.db"), Convergence.PcUser.Device(), default))
             {
                 var p = await Pair(windows, temp.FullName);
                 foreach (var path in new[] { "CON.txt", "trailing.", "..", "a\u0001b" }) await Refused(windows, p, path);

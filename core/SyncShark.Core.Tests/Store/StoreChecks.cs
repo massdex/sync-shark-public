@@ -235,6 +235,33 @@ internal static class StoreChecks
             else { await Remote(db, p, "m", null); await Remote(db, p, "n", R(0)); }
             var source = (await Row(db, p, "m"))!;
             var target = (await Row(db, p, "n"))!;
+            if (!pcMoved)
+            {
+                var pair = db.Pairs.Find(p)!;
+                bool Covered() => DueBatch.Covered(db, pair, new(source, target, Side.Remote), default);
+                Check.Require(!Covered(), "A parent arrival after a covering tombstone carried unobserved children");
+                for (int i = 1; i < tree.Length; i++) await Remote(db, p, "n" + tree[i][1..], R(i));
+                const string child = "n/sub/f0";
+                var changed = R(2) with { Rev = "edited", Hash = "different" };
+                await Remote(db, p, child, changed);
+                Check.Require(Covered(), "A changed revision with the same identity prevented a complete move");
+                foreach (var gap in new RemoteFacts?[] { null, changed with { Id = "other" }, changed with { Id = "" },
+                    changed with { Size = -1 }, changed with { IsFolder = true } })
+                {
+                    await Remote(db, p, child, gap);
+                    Check.Require(!Covered(), "A missing, unreadable or different descendant was carried");
+                }
+                await Remote(db, p, child, changed);
+                await Local(db, p, child, L(2));
+                Check.Require(!Covered(), "Occupied destination was carried");
+                await Local(db, p, child, null);
+                Check.Require(Covered(), "A cleared destination did not become eligible again");
+                using var connection = db.Connect();
+                using var rename = connection.Connection.CreateCommand();
+                rename.CommandText = "ALTER TABLE item RENAME TO unavailable_item"; rename.ExecuteNonQuery();
+                try { Check.Require(!Covered(), "A failed coverage read allowed a whole move"); }
+                finally { rename.CommandText = "ALTER TABLE unavailable_item RENAME TO item"; rename.ExecuteNonQuery(); }
+            }
             Traced.Clear();
             Check.Require(sqlite3_auto_extension(TraceOpen) == 0, "Could not trace the recorder");
             try { await db.Base.RecordAsync(p, [new(source, RecordKind.Synced, L(0), R(0), "n", null, 0, target)], default); }

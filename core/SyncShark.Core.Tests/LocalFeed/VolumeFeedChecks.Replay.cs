@@ -70,7 +70,7 @@ internal static partial class VolumeFeedChecks
         var log=new RepairChecks.Log(line=>{ if(line.Split(LogLine.FieldSeparator) is [_,nameof(PairLoop.RequestRepair),_,var cause,..]) repair.TrySetResult(cause); });
         var journal=new ReplayJournal(head,new(NtfsUsnPageStatus.Complete,head.NextUsn,null,[]),first:128);
         await using var volume=new VolumeFeed(pair.LocalRoot,db.Observed,log,journal);
-        var loop=new PairLoop(pair,db,volume,new LocalWrites(),_=>(cloud,cloud),SettingsParser.Load(),log,TimeProvider.System);
+        var loop=new PairLoop(pair,db,volume,Convergence.PcUser.Device(),_=>(cloud,cloud),SettingsParser.Load(),log,TimeProvider.System);
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
         var run=loop.RunAsync(stop.Token);
         try
@@ -93,7 +93,7 @@ internal static partial class VolumeFeedChecks
                 errors["changed"]==nameof(NtfsUsnPageStatus.JournalChanged),"Only genuine history loss should request Repair; the valid reader must advance");
             var expired=db.Pairs.Find("expired")!;
             await db.Observed.ApplyRemoteAsync(expired.Id,[],cloud.Snapshot(expired.RemoteRoot).Cursor,ct);
-            run=new PairLoop(expired,db,volume,new LocalWrites(),_=>(cloud,cloud),SettingsParser.Load(),log,TimeProvider.System).RunAsync(stop.Token);
+            run=new PairLoop(expired,db,volume,Convergence.PcUser.Device(),_=>(cloud,cloud),SettingsParser.Load(),log,TimeProvider.System).RunAsync(stop.Token);
             Check.Require(await repair.Task.WaitAsync(ct)==Text.Get(TextKey.RepairCauseDetail,(TextArg.Reason,errors["expired"]),(TextArg.Value,"")),
                 "A saved position below the journal window must start Repair for lost history");
         }
@@ -125,7 +125,7 @@ internal static partial class VolumeFeedChecks
         var log=new RepairChecks.Log(line=>{ if(line.Split(LogLine.FieldSeparator)[1]==nameof(PairLoop.RequestRepair)) Interlocked.Increment(ref repairs); });
         await using var volume=new VolumeFeed(root,db.Observed,log,journal);
         int starts=0;
-        var loop=new PairLoop(pair,db,volume,new LocalWrites(),_=>(reader,cloud),SettingsParser.Load(),log,clock,
+        var loop=new PairLoop(pair,db,volume,Convergence.PcUser.Device(),_=>(reader,cloud),SettingsParser.Load(),log,clock,
             ()=>(true,++starts==1 || !foreign),(_,_)=>Task.CompletedTask);
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
         var run=loop.RunAsync(stop.Token);
@@ -285,7 +285,7 @@ internal static partial class VolumeFeedChecks
                 Interlocked.Increment(ref repairs);
         });
         await using var volume = new VolumeFeed(pair.LocalRoot, db.Observed, log, journal);
-        var loop = new PairLoop(pair, db, volume, new LocalWrites(), _ => (reader, cloud), SettingsParser.Load(), log, clock);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (reader, cloud), SettingsParser.Load(), log, clock);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var run = loop.RunAsync(stop.Token);
         try

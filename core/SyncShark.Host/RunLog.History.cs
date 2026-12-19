@@ -33,7 +33,7 @@ public sealed partial class RunLog
                 repair = new(RunHistory.Repair, item.Detail, at, RunHistory.Running);
                 Line(repair.Line());
             } else if (repair != null && item.Outcome == LogLine.EndedOutcome) {
-                var end = repair with { Outcome = StopReason ?? (item.SuccessfulRepairEnd ? RunHistory.Completed : RunHistory.Failure) };
+                var end = repair with { Outcome = item.Detail == LogLine.Stopped ? LogLine.Stopped : StopReason ?? (item.SuccessfulRepairEnd ? RunHistory.Completed : RunHistory.Failure) };
                 repair = null;
                 Line(end.Line());
             }

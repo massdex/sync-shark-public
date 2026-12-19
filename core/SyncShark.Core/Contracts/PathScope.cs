@@ -1,6 +1,7 @@
 namespace SyncShark.Core.Contracts;
 public sealed class PathScope
 {
+    private readonly bool volumeRoot;
     private readonly PrefixSet localBin = new();
     private readonly PrefixSet excluded;
     private static readonly IReadOnlyList<IgnoreRule> DefaultIgnores = IgnoreRule.Normalize(IgnoreRule.Parse(SettingsParser.Load().DefaultIgnoreRules));
@@ -15,16 +16,27 @@ public sealed class PathScope
         ignores = pair.Rules.Ignores.Count == 0 ? DefaultIgnores : [.. DefaultIgnores, .. pair.Rules.Ignores];
         Exclusions = pair.Rules.Exclusions;
         var root = PathNames.NormalizeLocalPath(pair.LocalRoot);
-        var bin = Path.Combine(Path.GetPathRoot(root)!, driveType == DriveType.Removable ? ResourceNames.RootBinFolder : ResourceNames.WindowsBinFolder);
-        if (PathNames.RelativeUnderLocalRoot(root, bin) is { } rel) localBin.Add(PathNames.Key(rel));
-        else if (PathNames.SameSpelling(root, bin) || PathNames.RelativeUnderLocalRoot(bin, root) is not null) localBin.Add(string.Empty);
+        void Protect(string bin)
+        {
+            if (PathNames.RelativeUnderLocalRoot(root, bin) is { } rel) localBin.Add(PathNames.Key(rel));
+            else if (PathNames.SameSpelling(root, bin) || PathNames.RelativeUnderLocalRoot(bin, root) is not null) localBin.Add(string.Empty);
+        }
+        var volume = Path.GetPathRoot(root)!;
+        volumeRoot = false;
+        Protect(Path.Combine(volume, driveType == DriveType.Removable ? ResourceNames.RootBinFolder : ResourceNames.WindowsBinFolder));
+#if WINDOWS
+        Protect(ResourceNames.RecoveryRoot(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
+        volumeRoot = PathNames.SameSpelling(root, volume);
+        if (root.AsSpan(volume.Length).StartsWith(ResourceNames.VolumeBinPrefix, StringComparison.OrdinalIgnoreCase)) localBin.Add(string.Empty);
+#endif
         excluded = pair.Rules.ExcludedPaths();
         foreach (var range in pair.Rules.FirstSyncs) ranges[PathNames.Key(range.Path)] = range;
     }
     public IReadOnlyList<Exclusion> Exclusions { get; }
     public bool CoversKey(Side side, string key) => excluded.ResponsibilityOverlaps(key, false) || side == Side.Local && InLocalBin(key);
-    internal bool InLocalBin(string key) => localBin.ResponsibilityOverlaps(key,false);
-    public bool HasRuleAtOrUnder(Side side, string key) => excluded.ResponsibilityOverlaps(key, true) || side == Side.Local && localBin.ResponsibilityOverlaps(key, true);
+    internal bool InLocalBin(string key) => localBin.ResponsibilityOverlaps(key,false) ||
+        volumeRoot && key.StartsWith(ResourceNames.VolumeBinPrefix, StringComparison.OrdinalIgnoreCase);
+    public bool HasRuleAtOrUnder(Side side, string key) => excluded.ResponsibilityOverlaps(key, true) || side == Side.Local && (InLocalBin(key) || localBin.ResponsibilityOverlaps(key, true));
     /// <summary>Outside the synced scope: under or at a rule, in the PC Recycle Bin, ignored or a stage name. Nothing here is decided or acted on.</summary>
     public bool Excludes(string? localPath, string? remotePath, bool? isFolder) =>
         localPath is not null && Outside(Side.Local, localPath, isFolder) || remotePath is not null && Outside(Side.Remote, remotePath, isFolder);

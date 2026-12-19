@@ -11,6 +11,8 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
 {
     /// <summary>Signals a change to the visible operation without invalidating full pair status.</summary>
     public Action? ActivityChanged { private get; init; }
+    /// <summary>Executing files in this pair's current session.</summary>
+    public PairActivitySlot.WorkingFile[] Files => activity.Files;
     private volatile PairActivitySlot activity = new() { Phase = new(PairActivityKind.Starting) };
     public PairActivityInfo? Activity => activity.Read();
     private readonly Channel<bool> wake = Channel.CreateBounded<bool>(1);
@@ -34,7 +36,9 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             var snapshot = status;
             var phase = journalDiskFull?.Invoke() == true ? PairPhase.DiskFull : pending && snapshot.Phase == PairPhase.Idle ? PairPhase.Observing : snapshot.Phase;
             var attached = snapshot.ObservationAttached && observationSession is { IsCancellationRequested: false };
-            return attached != snapshot.ObservationAttached || phase != snapshot.Phase ? snapshot with { Phase = phase, ObservationAttached = attached } : snapshot;
+            var cancel = activity.CancelRepair != null;
+            return cancel || attached != snapshot.ObservationAttached || phase != snapshot.Phase
+                ? snapshot with { Phase = phase, ObservationAttached = attached, CanCancelRepair = cancel } : snapshot;
         }
     }
     private Actor ActorFor((IRemoteReader Reader, IRemoteWriter Writer) account, Action relist) =>
@@ -109,7 +113,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
             Task? feed = null;
             try
             {
-                if (await OpenSessionAsync(failure, ct) is not var (reader, writer, owned, pc, cloud)) return;
+                if (await OpenSessionAsync(failure, session, ct) is not var (reader, writer, owned, pc, cloud)) return;
                 failure = null;
                 await AttachAsync(pc!, session, owned, ct);
                 if (current.LastError != null)
@@ -158,7 +162,7 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         return (failures, feed?.Exception?.InnerException);
     }
     // One session's start: binding, cursors and the requested or required Repair. Null when the root is refused.
-    private async Task<(IRemoteReader Reader, IRemoteWriter Writer, bool Owned, JournalPosition? Pc, string? Cloud)?> OpenSessionAsync(Exception? feedFailure, CancellationToken ct)
+    private async Task<(IRemoteReader Reader, IRemoteWriter Writer, bool Owned, JournalPosition? Pc, string? Cloud)?> OpenSessionAsync(Exception? feedFailure, CancellationTokenSource session, CancellationToken ct)
     {
         interrupted.Clear(); lock (proven) proven.Clear();
         if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Observing };
@@ -179,12 +183,14 @@ public sealed partial class PairLoop(PairDef pair, Db db, ILocalObserver volume,
         var request = Volatile.Read(ref repair) == null ? null :
             await SaveRepairAsync(ct, take: saved => Interlocked.CompareExchange(ref repair, null, saved));
         var first = current.Rules.FirstSyncs.Any(r => r.Path.Length == 0 && !r.Scanned);
-        if (pc == null || cloud == null || first || volume.WalksEveryStart || request != null)
+        var needsScan = pc == null || cloud == null || first || volume.WalksEveryStart;
+        if (needsScan || request != null)
         {
-            // A missing journal position alone needs only a walk. Placeholder recovery and unfinished first sync need both inventories.
-            var listRemote = cloud == null || first || request != null ||
-                !volume.WalksEveryStart && (owned || !current.FirstSyncDone);
-            var result = await RequestedRepair(request,StartCause(pc,cloud,first,request),reader,owned,ct,listRemote);
+            var settled = current.FirstSyncDone;
+            var needsList = needsScan && (cloud == null || first || !volume.WalksEveryStart && (owned || !settled));
+            var listRemote = needsList || request != null;
+            var cancellable = request?.UserOnly == true && !needsList && settled;
+            var result = await RequestedRepair(request,StartCause(pc,cloud,first,request),reader,owned,ct,listRemote,cancellable ? session : null);
             if (request != null) await SaveRepairAsync(ct, clear: true);
             activity.SetPhase(PairActivityKind.Starting);
             (pc, cloud) = (result.LocalStart, listRemote ? result.RemoteStart : cloud);

@@ -11,4 +11,6 @@ public enum ActivityRead
     Newer,
     /// <summary>Resume a failed read.</summary>
     Retry,
+    /// <summary>Read the executing prefix without touching physical history.</summary>
+    Progress,
 }

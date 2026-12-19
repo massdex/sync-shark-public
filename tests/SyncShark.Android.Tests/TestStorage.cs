@@ -27,18 +27,8 @@ internal sealed class TestStorage(Context context, string? key = null) : IDispos
         ILocalFiles files = disk.Files;
         var choice = Path.Combine(disk.State, "choice");
         Check.Require(files.RootExists(disk.Root) && !files.RootExists(choice), "Expected only the existing root");
-        var cancelled = new CancellationToken(canceled: true);
-        Check.Require(await files.ReadDesktopFixNamesAsync(choice, cancelled) is null, "Missing choice was not absent");
-
         await File.WriteAllTextAsync(choice, bool.TrueString);
         Check.Require(!files.RootExists(choice), "A file is not a root");
-        Check.Require(await files.ReadDesktopFixNamesAsync(choice, default) == bool.TrueString, "Wrong stored choice");
-        try
-        {
-            await files.ReadDesktopFixNamesAsync(choice, cancelled);
-            throw new InvalidDataException("Read ignored cancellation");
-        }
-        catch (OperationCanceledException e) when (e.CancellationToken == cancelled) { }
     }
 
     public void Dispose()

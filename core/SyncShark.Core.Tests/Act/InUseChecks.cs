@@ -17,10 +17,10 @@ internal static class InUseChecks
             var pair=LocalWalkChecks.Pair(dir.FullName); var path=Path.Combine(dir.FullName,"file"); File.WriteAllText(path,"locked");
             var expected=LocalStat.Read(path); using(var held=File.Open(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
             {
-                try {using var read=new LocalWrites().Source(pair,"file",expected); throw new InvalidDataException("Read a locked source");}
+                try {using var read=Convergence.PcUser.Device().Source(pair,"file",expected); throw new InvalidDataException("Read a locked source");}
                 catch(IOException e) when(LocalErrors.Cause(e,TextKey.ReadLocalFailed)==TextKey.FailLocalInUse) { }
             }
-            using (var available=new LocalWrites().Source(pair,"file",expected)) Check.Require(available.Length==expected!.Size,"Source did not recover after release");
+            using (var available=Convergence.PcUser.Device().Source(pair,"file",expected)) Check.Require(available.Length==expected!.Size,"Source did not recover after release");
             await OpenFileUpload(pair,path);
             await SameSizeOpenSave(pair,path);
             await ChangedAtEnd(pair);
@@ -43,7 +43,7 @@ internal static class InUseChecks
         await db.Pairs.AddAsync(pair,default);
         var remote = new FakeDropbox(clock);
         bool relist = false;
-        var actor = new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,new ReportsChange(new LocalWrites(),"edited"),remote,remote,SettingsParser.Load(),new Loop.RepairChecks.Log(_=>{}),clock,()=>relist=true);
+        var actor = new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,new ReportsChange(Convergence.PcUser.Device(),"edited"),remote,remote,SettingsParser.Load(),new Loop.RepairChecks.Log(_=>{}),clock,()=>relist=true);
         using var read = db.Connect();
         ItemRow Row(string name) => read.Find(pair.Id,PathNames.Key(name))!;
         foreach (var name in new[]{"kept","edited"}) File.WriteAllText(Path.Combine(pair.LocalRoot,name),name);
@@ -61,7 +61,7 @@ internal static class InUseChecks
         await db.Pairs.AddAsync(pair,default);
         string? uploadLine = null;
         var log = new Loop.RepairChecks.Log(line => { if (line.StartsWith("Effect	Upload	",StringComparison.Ordinal)) uploadLine = line; });
-        var actor = new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,new LocalWrites(),remote,remote,settings,log,TimeProvider.System,()=>{});
+        var actor = new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,Convergence.PcUser.Device(),remote,remote,settings,log,TimeProvider.System,()=>{});
         using var read = db.Connect();
         ItemRow Row() => read.Find(pair.Id,PathNames.Key("file"))!;
         Task Observe() => db.Observed.ApplyLocalAsync(pair.Id,[new("file",LocalStat.Read(path))],null,default);
@@ -109,7 +109,7 @@ internal static class InUseChecks
         await db.Pairs.AddAsync(pair,default);
         var remote = new FakeDropbox(clock);
         var writer = new ActorChecks.Provider();
-        var actor = new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,new LocalWrites(),remote,writer,SettingsParser.Load(),new Loop.RepairChecks.Log(_=>{}),clock,()=>{});
+        var actor = new Actor(pair,()=>new(pair,DriveType.Fixed),db.Observed,db.Base,Convergence.PcUser.Device(),remote,writer,SettingsParser.Load(),new Loop.RepairChecks.Log(_=>{}),clock,()=>{});
         using var read = db.Connect();
         ItemRow Row() => read.Find(pair.Id,PathNames.Key("file"))!;
         async Task Upload()

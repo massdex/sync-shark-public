@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SyncShark.Android.Runtime;
 using SyncShark.Cli.Shared.Api;
+using SyncShark.Cli.Shared;
 using SyncShark.Core.Contracts;
 using SyncShark.Host.Presentation;
 
@@ -24,6 +25,9 @@ internal sealed class ScreenHost(CancellationToken token, Func<string, object, C
     }
 
     internal static string Method(string key) => Methods[key];
+
+    internal Task<ApiResult> Repair(string id,bool cancel) => cancel
+        ? Request(Method(CommandKeys.CancelRepair),new PairId(id)) : Request(Method(CommandKeys.Repair),new RepairPair(id));
 
     internal async Task<ApiResult> Request<T>(string method, T input, Func<JsonElement, Task> progress = null)
     {
@@ -47,12 +51,19 @@ internal sealed class ScreenHost(CancellationToken token, Func<string, object, C
 
     internal static string Failure(ApiResult result) => DisplayRefusal(result) ?? ClientText.Get(result.Status == ApiResult.Unknown ? ClientKey.ResultUnknown : ClientKey.SyncSharkDidNotComplete);
 
+    internal static void CheckSave(ApiResult result)
+    {
+        if (result is { Status: ApiResult.Failed, Refusal: TextKey.SettingsSaveFailed })
+            throw new ItemFailedException(string.Empty, TextKey.SettingsSaveFailed, null);
+    }
+
     // Only for callers that require a completed, single-value reply. Choice, Partial and cursors use Request.
     internal async Task<object> Call<T>(string method, T input)
     {
         var result = await Request(method, input);
         if (!result.IsOk()) {
-            if (DisplayRefusal(result) is {} refusal) throw new WarningException(refusal);
+            CheckSave(result);
+            if (result.Status == ApiResult.Unknown || result.Refusal.HasValue) throw new WarningException(Failure(result));
             throw new InvalidOperationException(result.Reason ?? result.Status);
         }
         return result.Value;
