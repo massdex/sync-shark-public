@@ -10,6 +10,13 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.106
+
+### Fixed
+
+- Activity rows in the tray, the Home Activity card and the Activity page now show file names across the space above the size and time. Long names are shortened only when they reach the row icons.
+- The Home status card title and icon now stay in place while the lines below change.
+
 ## 0.4.105
 
 ### Changed
