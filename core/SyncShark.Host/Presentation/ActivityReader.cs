@@ -33,16 +33,15 @@ public sealed class ActivityReader
     private readonly List<HistoryRow> rows = [];
     private readonly ActivityQuery query;
     private readonly int capacity;
-    private readonly string device, bin;
+    private readonly Func<RunLine,RunHistory?,string,bool> matches;
     private readonly Func<RunLines,CancellationToken,Func<DateTime,Task>?,Task<ApiResult>> read;
     private DateTime? PreviousDay;
 
-    private ActivityReader(ActivityQuery query, int capacity, string device, string bin,
+    private ActivityReader(ActivityQuery query, int capacity, Func<RunLine,RunHistory?,string,bool> search,
         Func<RunLines,CancellationToken,Func<DateTime,Task>?,Task<ApiResult>> read) {
         this.query = query;
         this.capacity = capacity;
-        this.device = device;
-        this.bin = bin;
+        matches = search;
         this.read = read;
     }
 
@@ -60,9 +59,10 @@ public sealed class ActivityReader
         if(q.Action!=ActivityRead.Progress || q.Query==null || !Current(q.Query) || q.Account!=null && string.IsNullOrWhiteSpace(q.Account) || q.Pair!=null && string.IsNullOrWhiteSpace(q.Pair) || q.Before<=0 ||
             q.Take is not >0 || q.Take>capacity || q.First is not >=0 || q.Count is not >=0 || q.Count>q.Take-q.First ||
             q.Move==0 || q.Move>q.Take || q.Move< -q.Take || q.Move!=null && q.Before==null || !ValidQuery(q) || !Fit(q)) return new(ApiResult.Faults.Invalid);
+        var search=Matches(q.Query.Search,device,bin);
         var matches=(from source in live from file in source.Files
             let line=RunLine.Working(source.Pair.Id,source.Log,file)
-            where Matches(q.Query,line,null,source.Pair.Name,device,bin)
+            where Matches(q.Query,line,null,source.Pair.Name,search)
             orderby file.Sequence descending select (file,row:new HistoryRow(line,null,source.Pair.Name))).ToArray();
         int edge=q.Before==null?0:matches.TakeWhile(x=>x.file.Sequence>=q.Before).Count();
         int start=Math.Max(0,edge+Math.Min(0,q.Move??0)), end=start+Math.Min(matches.Length-start,q.Take.Value);
@@ -221,11 +221,12 @@ public sealed class ActivityReader
     public static async Task<ApiResult> ReadPage(ActivityRequest request, IReadOnlyList<PairInfo> pairs,
         Func<RunList,CancellationToken,IAsyncEnumerable<(string Key,RunInfo Row)>> list,
         Func<RunLines,CancellationToken,Func<DateTime,Task>?,Task<ApiResult>> read,
-        int capacity, string device, string bin, Func<object?,Task> progress, CancellationToken ct) {
+        int capacity, string device, string bin, Func<object?,Task> progress, CancellationToken ct,
+        Func<RunLine,RunHistory?,string,bool>? search=null) {
         ct.ThrowIfCancellationRequested();
         if (request.Query == null || capacity <= 0 || request.Action==ActivityRead.Progress || request.Before!=null || request.Move!=null || request.Take!=null || request.First!=null || request.Count!=null) return new(ApiResult.Faults.Invalid);
         if (request.Account == string.Empty) request = request with { Account = null };
-        var reader = new ActivityReader(request.Query,capacity,device,bin,read) { PreviousDay = request.PreviousDay };
+        var reader = new ActivityReader(request.Query,capacity,search ?? Matches(request.Query.Search ?? string.Empty,device,bin),read) { PreviousDay = request.PreviousDay };
         async Task Earlier(DateTime date) {
             if (reader.PreviousDay >= date || date >= request.Query.Since) return;
             ct.ThrowIfCancellationRequested();
@@ -343,17 +344,27 @@ public sealed class ActivityReader
                     prior.Kind == run.Kind && prior.Start == run.Start);
             }
         }
-        if(evt.Kind==RunEventKind.Stage ? run==null || query.Show==ActivityFilter.FileChanges : query.Show==ActivityFilter.Runs || query.Show==ActivityFilter.FileChanges && (!line.IsPerFile || RunEventText.IsExplorerStatusFailure(evt)))return null;
+        if(!ActivityMatch.Shown(query.Show,evt.Kind,run!=null,RunEventText.IsExplorerStatusFailure(evt)))return null;
         var name=names[s.Pair];
-        return ActivityFilter.InPeriod(line,run,query.Since,query.Until) && Matches(query,line,run,name,device,bin)?new(line,run,name):null;
+        return ActivityFilter.InPeriod(line,run,query.Since,query.Until) && Matches(query,line,run,name,matches)?new(line,run,name):null;
     }
-    private static bool Matches(ActivityQuery q,RunLine line,RunHistory? run,string name,string device,string bin) =>
+    private static bool Matches(ActivityQuery q,RunLine line,RunHistory? run,string name,Func<RunLine,RunHistory?,string,bool> search) =>
         q.Path?.Matches(line.Event.Path)!=false && (q.Category==null || RunHistory.Category(line.Event)==q.Category) &&
-        ActivityMatch.Matches(line.Event,q.Operations,q.Types) && Matches(line,run,name,q.Search,device,bin);
-    /// <summary>Whether the given line matches the search text through its recorded and shown words.</summary>
-    public static bool Matches(RunLine line,RunHistory? run,string pair,string search,string device,string bin) {
-        bool Has(string text)=>text.Contains(search,StringComparison.CurrentCultureIgnoreCase);
-        return search.Length==0 || Has(pair) || Has(line.Event.Kind.ToString()) || (run==null
+        ActivityMatch.Matches(line.Event,q.Operations,q.Types) && search(line,run,name);
+
+    /// <summary>Prepare one selection without changing the spelling displayed or returned in its bookmark.</summary>
+    public static Func<RunLine,RunHistory?,string,bool> Matches(string search,string device,string bin) => Matches(search,device,bin,out _,out _);
+
+    internal static Func<RunLine,RunHistory?,string,bool> Matches(string search,string device,string bin,
+        out Func<string,bool> field,out Func<string,bool> label) {
+        if (search.Length == 0) { field=label=static _=>true; return static (_,_,_) => true; }
+        var term = PathNames.Composed(search);
+        bool Has(string text) => PathNames.Composed(text).Contains(term,StringComparison.OrdinalIgnoreCase);
+        // Only selected pair names and event kinds repeat across the selection, never retain row text.
+        var labels = new Dictionary<string,bool>();
+        bool Label(string text) => labels.TryGetValue(text,out var found) ? found : labels[text] = Has(text);
+        field=Has; label=Label;
+        return (line,run,pair) => Label(pair) || Label(line.Event.Kind.ToString()) || (run==null
             ? Has(line.Text) || Has(RunLineText.Subtitle(line,null,device,bin)) || !line.IsPerFile && Has(RunLineText.Title(line,null))
             : Has(run.Kind) || Has(run.Outcome) || Has(RunLineText.Title(line,run)+" "+RunLineText.Subtitle(line,run,device,bin)+" "+RunLineText.Detail(line,run)));
     }

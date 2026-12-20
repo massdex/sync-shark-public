@@ -61,6 +61,8 @@ internal static class BackwardPageChecks
             await ColdOpen(host, folder, logs, Line, failures);
         }
         await Windows(host,folder,Line);
+        await Indexed(host,folder);
+        await Residual(host,folder);
         Check.Require(failures.Count == 0, string.Join("; ", failures));
     }
 
@@ -174,6 +176,106 @@ internal static class BackwardPageChecks
         if (!result.IsOk() || result.Value is not ActivityPage { Rows: [{ Line.Event.Path: "hit" }], OlderAvailable: false } page ||
             calls != logs + 1 || rows != 1 || days.Count != 1 || page.Next.PreviousDay != days.Single())
             failures.Add($"{logs} logs: extra calls, wrong prior day or payload before first hit");
+    }
+
+    private static async Task Residual(SyncShark.Host.Host host,string folder) {
+        var files=new LogFiles();var pair=ResourceNames.NewId();var id=ResourceNames.NewId();var path=files.Resolve(folder,pair,id)!;
+        var day=DateTime.Today;var at=new DateTimeOffset(day).AddHours(1);var width=host.Settings.LogReadBufferBytes;
+        string Line(string name)=>at.ToString("O")+LogLine.FieldSeparator+LogLine.Effect("Upload",name,"","Remote",1)+"\n";
+        var whole=Line(new string('a',width-Line("").Length));
+        await File.WriteAllTextAsync(path,whole);
+        var index=new SyncShark.Host.ActivityIndex(files,host.Settings);await index.Extend(path,width,default);
+        var q=new ActivityRequest(ActivityRead.Open,new(day,day.AddDays(1),ActivityFilter.FileChanges,"missing",[],[]));
+        ActivityReader.Matches(q.Query.Search,DeviceWords.Device,DeviceWords.Bin,out var field,out var label);
+        var input=new RunLines(pair,id,ShowFiles:true,Since:at.AddHours(-1),Until:at.AddHours(1),Older:new());
+        Task<ApiResult> Read(CancellationToken ct=default)=>host.RunReader.Read(input,ct,_=>Task.CompletedTask,index,q,"Pair A",field,label,new(host.Settings));
+        Check.Require((await Read()).Value is LinePage { Items.Count:0,Older.Before:null },"empty tail did not use the verified boundary");
+        using var cancelled=new CancellationTokenSource();cancelled.Cancel();
+        try { await Read(cancelled.Token);throw new InvalidDataException("cancelled indexed scan completed"); }
+        catch(OperationCanceledException) when(cancelled.IsCancellationRequested) { }
+        int limit=PipeFrame.MaximumPayload-SyncShark.Host.RunReader.Envelope(true,true)-(host.Settings.StoragePageSize-1)*index.Bound;
+        foreach(int extra in new[]{0,1}) {
+            var name="x";
+            int Size()=>SyncShark.Host.RunReader.Size(new(at,RunEvent.Parse(LogLine.Effect("Upload",name,"","Remote",1)),width+Line(name).Length,false,width));
+            name=new string('x',limit-Size()+1);name=new string('x',name.Length+limit-Size()+extra);
+            Check.Require(Size()==limit+extra,"tail size fixture");
+            using(var tail=File.OpenWrite(path)) { tail.Position=width;await tail.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Line(name))); }
+            var reply=await Read();
+            Check.Require(reply.IsOk() && reply.Value is LinePage page && page.Items.Count==1+extra && page.Older?.Before==null,
+                "residual bound equality must cross once; one byte over must finish raw");
+        }
+    }
+
+    private static async Task Indexed(SyncShark.Host.Host host,string folder) {
+        var files=new LogFiles();var id=ResourceNames.NewId();var log=ResourceNames.NewId();var path=files.Resolve(folder,id,log)!;
+        var pair=new PairInfo(new(id,"Pair A","","","","a",new([],[]),null,null),false,null,null,null);
+        var day=DateTime.Today;var at=new DateTimeOffset(day).AddHours(1);
+        string Line(string body,int days=0)=>at.AddDays(days).ToString("O")+LogLine.FieldSeparator+body+"\r\n";
+        string Effect(string text,int days=0)=>Line(LogLine.Effect("Upload",text,"","Remote",1),days);
+        var marker=new RunHistory(RunHistory.Repair,LogLine.Automatic,at,RunHistory.Running);
+        var first=Effect("folder/selected.txt");
+        var text=first+Line(marker.Line())+string.Concat(Enumerable.Range(0,host.Settings.StoragePageSize*2).Select(i=>
+            i%2==0 ? Effect("folder/café界.txt") : Line(LogLine.Of("Wait","","","",""))))+
+            Line((marker with {Outcome=RunHistory.Completed}).Line())+Effect("folder/prior",-1)+Effect("folder/past",-3);
+        await File.WriteAllTextAsync(path,text,new System.Text.UTF8Encoding(true));
+        var index=new SyncShark.Host.ActivityIndex(files,host.Settings);
+        var length=new FileInfo(path).Length;
+        await index.Extend(path,length,default);
+        var copy=path+ResourceNames.ActivitySuffix;
+        Check.Require(index.Available(path) && new FileInfo(copy).Length>0,"no covered intervals");
+        var open=new ActivityRequest(ActivityRead.Open,new(day,day.AddDays(1),ActivityFilter.FileChanges,"",[],[]),Pair:id);
+        async Task<(ApiResult Result,List<DateTime> Days)> Read(ActivityRequest q,bool cached) {
+            var days=new List<DateTime>();var search=ActivityReader.Matches(q.Query.Search,DeviceWords.Device,DeviceWords.Bin,out var field,out var label);
+            var window=new SyncShark.Host.ActivityBlockWindow(host.Settings);
+            var result=await ActivityReader.ReadPage(q,[pair],host.RunReader.Runs,(input,ct,previous)=>cached
+                ? host.RunReader.Read(input,ct,previous,index,q,pair.Definition.Name,field,label,window) : host.RunReader.Lines(input,ct,previous),
+                host.Settings.StoragePageSize,DeviceWords.Device,DeviceWords.Bin,d=>{days.Add((DateTime)d!);return Task.CompletedTask;},default,search);
+            return (result,days);
+        }
+        async Task<ActivityPage> Same(ActivityRequest q) {
+            var expected=await Read(q,false);var actual=await Read(q,true);
+            Check.Require(ApiWire.ResultFrame(expected.Result).SequenceEqual(ApiWire.ResultFrame(actual.Result)) && expected.Days.SequenceEqual(actual.Days),
+                "indexed reply, continuation or previous day changed: "+q.Query.Search);
+            return (ActivityPage)actual.Result.Value!;
+        }
+        var all=open.Query with {Show=ActivityFilter.AllActivity};
+        foreach(var query in new[]{all,all with {Show=ActivityFilter.Runs},all with {Path=new("folder",true),Search="cafe\u0301"},
+            all with {Path=new("folder/selected.txt",false)},all with {Operations=["FilterWait","FilterUpload"],Types=[FileGroup.CodeText,FileGroup.Images]},
+            all with {Search="Pair A"},all with {Search="Upload folder"},all with {Search="missing"}}.Concat(
+            ActivityMatch.Operations.Select(op=>all with {Operations=[op.Key]})).Concat(Enum.GetValues<FileGroup>().Select(type=>all with {Types=[type]}))
+            .Concat(Enumerable.Range(RunHistory.Upload,RunHistory.Move+1).Select(category=>all with {Category=category})))
+            await Same(open with {Query=query});
+        var page=await Same(open);var above=new List<HistoryKey>();
+        foreach(var direction in new[]{ActivityRead.Older,ActivityRead.Newer,ActivityRead.Older}) {
+            var sent=ActivityReader.ScrollRequest(page.Next,direction,1,above);page=await Same(sent);
+            Check.Require(ActivityReader.AcceptScroll(sent,page.Next,above),"indexed move rejected");
+        }
+        var miss=open with {Query=open.Query with {Search="missing"}};
+        using(var guard=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite|FileShare.Delete)) {
+            guard.Lock(0,1);
+            var raw=await Read(miss,false);var skipped=await Read(miss,true);
+            Check.Require(raw.Result.Status==ApiResult.Partial && skipped.Result.IsOk(),"an excluded range was read or the raw error was hidden");
+            var failed=await Read(open with {Query=open.Query with {Search="selected"}},true);
+            Check.Require(failed.Result.Status==ApiResult.Partial && failed.Result.Value is ActivityPage {Next.Positions:[{FailedRead.Older:not null}]},"original failure lost Retry");
+            guard.Unlock(0,1);
+            var retry=((ActivityPage)failed.Result.Value!).Next with {Action=ActivityRead.Retry};
+            Check.Require((await Same(retry)).Rows is [{Line.Event.Path:"folder/selected.txt"}],"Retry missed the selected original");
+            guard.Lock(System.Text.Encoding.UTF8.GetPreamble().Length+System.Text.Encoding.UTF8.GetByteCount(first),1);
+            Check.Require((await Read(miss,true)).Result.Status==ApiResult.Partial,"marker read failure hidden");
+        }
+        using(var guard=File.Open(copy,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite|FileShare.Delete)) {
+            guard.Lock(0,guard.Length);await Same(miss);guard.Unlock(0,guard.Length);
+        }
+        using(File.Open(copy,FileMode.Open,FileAccess.Read,FileShare.None))await Same(open);
+        using(File.Open(path,FileMode.Open,FileAccess.Read,FileShare.None))Check.Require((await Read(miss,true)).Result.Status==ApiResult.Partial,"denied source ignored");
+        using(var torn=File.OpenWrite(copy))torn.SetLength(torn.Length-1);
+        index=new(files,host.Settings);await index.Extend(path,length,default);await Same(miss);
+        await File.AppendAllTextAsync(path,Effect("tail")+Effect("folder/older",-2));
+        await Same(open with { Query=all with { Path=new("folder",true) } });
+        await File.AppendAllTextAsync(path,"bad"+LogLine.TearMarker+"\n"+Effect("tail")+Line(LogLine.Of("Stage",nameof(RunHistory),"","{","")));
+        await Same(open);
+        await File.WriteAllTextAsync(path,Effect("replacement"));
+        Check.Require((await Same(open)).Rows is [{Line.Event.Path:"replacement"}],"old prefix survived shrink");
     }
 
     private static async Task Windows(SyncShark.Host.Host host, string folder, Func<int,string,string> line) {

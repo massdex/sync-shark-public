@@ -150,7 +150,7 @@ public static class CliParityChecks
                     var request = ApiWire.Input<ActivityRequest>(call.Params);
                     Check.Require(request is { Action: ActivityRead.Open, Pair: "p", Account: "a", Query.Search: "hit" } &&
                         request.Query.Show == ActivityFilter.DefaultShow && call.Instance == Sample,"wrong Activity selection or instance");
-                    var next = request with { Action = ActivityRead.Older, Anchor = [], Positions = [] };
+                    var next = request with { Action = ActivityRead.Older, Anchor = [], Positions = [new("p","log",42,17,42,Head:new("p","log",0,17),HeadAt:DateTimeOffset.UnixEpoch)] };
                     return new(ApiResult.Partial,new ActivityPage([],next,false),ApiResult.Unreadable);
                 }
                 if (rename || exclude) {
@@ -183,7 +183,7 @@ public static class CliParityChecks
         if (invocation.CommandKey == CommandKeys.DropboxRoutes) return previews is [false] && output.ToString().Contains("count");
         if (invocation.CommandKey == CommandKeys.Activity)
             return previews is [false] && exit.ExitCode == CliSyntax.TransientExitCode && error.ToString().Trim() == ApiResult.Unreadable &&
-                JsonSerializer.Deserialize<ActivityPage>(output.ToString(),ApiWire.Json) is { Rows.Length: 0, Next.Action: ActivityRead.Older, OlderAvailable: false };
+                JsonSerializer.Deserialize<ActivityPage>(output.ToString(),ApiWire.Json) is { Rows.Length: 0, Next.Action: ActivityRead.Older, Next.Positions: [{ Before:17, Head.RecordEnd:17 }], OlderAvailable: false };
         return rename || exclude ? previews is [true, false] : previews.Count != 0;
     }
 }

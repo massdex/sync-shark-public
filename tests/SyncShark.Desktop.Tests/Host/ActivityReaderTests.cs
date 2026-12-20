@@ -404,6 +404,32 @@ public sealed class ActivityReaderTests
         Assert.True(page.OlderAvailable);
     }
 
+    /// <summary>The shared reader preserves physical order and spelling across cultures and a request round trip.</summary>
+    [Theory]
+    [InlineData("cafe\u0301", "CAFÉ", "cafe\u0301", "ca\u00adfé")]
+    [InlineData("strasse", "STRASSE", "Strasse", "Straße")]
+    [InlineData("upload folder/", "folder/a", "FOLDER/b", "other/folder/")]
+    [InlineData("office", "OFFICE", "Office", "o\ufb03ce")]
+    [InlineData("file", "FILE", "File", "F\u0130LE")]
+    [InlineData("FILE", "file", "File", "f\u0131le")]
+    public async Task Search_matches_composed_ordinal_words_in_physical_order(string search, string first, string last, string excluded)
+    {
+        await using var wire = new Wire();
+        wire.Logs["A"] = [File(3, first), File(2, excluded), File(1, last)];
+        var request = new ActivityRequest(ActivityRead.Open, Query(search));
+        var page = await wire.Reader(request, 3);
+        Assert.Equal(["A/3", "A/1"], Keys(page));
+        Assert.Equal([last, first], page.Rows.Select(row => row.Line.Event.Path));
+        Assert.False(page.OlderAvailable);
+        Assert.Equal(search, page.Next.Query.Search);
+        var decoded = JsonSerializer.Deserialize<ActivityRequest>(JsonSerializer.SerializeToUtf8Bytes(request, ApiWire.Json), ApiWire.Json)!;
+        var prior = System.Globalization.CultureInfo.CurrentCulture;
+        try {
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("tr-TR");
+            Assert.Equal(JsonSerializer.Serialize(page, ApiWire.Json), JsonSerializer.Serialize(await wire.Reader(decoded, 3), ApiWire.Json));
+        } finally { System.Globalization.CultureInfo.CurrentCulture = prior; }
+    }
+
     /// <summary>One search crosses all gaps; a reverse move only reopens exact keys.</summary>
     [Fact]
     public async Task T9_T11_Search_crosses_empty_pages_once_and_resumes_settled_matches()

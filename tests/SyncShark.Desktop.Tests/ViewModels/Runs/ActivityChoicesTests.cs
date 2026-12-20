@@ -55,6 +55,8 @@ public sealed class ActivityChoicesTests
         foreach(var choice in choices.FileTypes) {
             choice.Selected=true; Assert.Equal(choice.Label==expected,choices.Matches(item));
             Assert.Equal(choice.Label==expected,choices.Matches(item with {What="Keep"}));
+            Assert.Equal(choice.Label==expected,choices.Matches(item with {Kind=RunEventKind.Failed}));
+            Assert.False(choices.Matches(item with {Path=""}));
             Assert.Equal(choice.Label=="Folders",choices.Matches(item with {What="CreateRemoteFolder"}));
             Assert.False(choices.Matches(item with {Kind=RunEventKind.Stage,Path=""})); choice.Selected=false;
         }

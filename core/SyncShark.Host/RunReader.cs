@@ -41,8 +41,16 @@ internal sealed class RunReader(Host host, LogFiles files)
             if(string.CompareOrdinal(key,input.After)>0) yield return (key,row);
         }
     }
+    internal static int Size(LogLineInfo row) => JsonSerializer.SerializeToUtf8Bytes(row,ApiWire.Json).Length + 1;
+    internal static int Envelope(bool since,bool older) => ApiWire.Frame(PipeFrame.Result,new ApiResult(ApiResult.Unrepresentable,
+        new LinePage([],long.MaxValue,long.MaxValue,since ? DateTimeOffset.MaxValue : null,long.MaxValue,older ? new(long.MaxValue) : null))).Length;
+
+    internal Task<ApiResult> Lines(RunLines input,CancellationToken ct,Func<DateTime,Task>? previous=null) =>
+        Read(input,ct,previous,null,null,null,null,null,null);
+
     // One read owns validation, the snapshot end fence, the cursor direction and the reply byte budget; every early return reports the same page position.
-    internal async Task<ApiResult> Lines(RunLines input,CancellationToken ct,Func<DateTime,Task>? previous=null) {
+    internal async Task<ApiResult> Read(RunLines input,CancellationToken ct,Func<DateTime,Task>? previous,ActivityIndex? index,
+        ActivityRequest? request,string? name,Func<string,bool>? field,Func<string,bool>? label,ActivityBlockWindow? window) {
         if (!Guid.TryParseExact(input.Log,ResourceNames.IdFormat,out _) || input.After < 0 || input.End < input.After || input.Until < input.Since ||
             input.Older != null && (input.After != 0 || input.Older.Before < 0)) return new(ApiResult.Invalid);
         var path = files.Resolve(host.Logs,input.Pair,input.Log); if (path == null) return new(ApiResult.Invalid);
@@ -55,53 +63,122 @@ internal sealed class RunReader(Host host, LogFiles files)
             if (input.Older?.Before>(input.End??end)) return new(ApiResult.Invalid);
             end=Math.Min(end,input.End??end);
             if (input.After>end) return new(ApiResult.Invalid);
-            var items = new List<LogLineInfo>(); long from=older ? input.Older!.Before??end : input.After, position=from;
-            DateTimeOffset? prior = null;
-            LinePage Page(bool more) => older ? new(items,end,null,prior,end,new(more ? position : null)) : new(items,position,more ? position : null,prior,more ? end : null);
-            var envelope = ApiWire.Frame(PipeFrame.Result,new ApiResult(ApiResult.Unrepresentable,new LinePage([],long.MaxValue,long.MaxValue,input.Since.HasValue ? DateTimeOffset.MaxValue : null,long.MaxValue,older ? new(long.MaxValue) : null))).Length;
-            var records=older ? files.Backward(path,from,host.Settings.LogReadBufferBytes,ct) : files.Positioned(path,from,end,host.Settings.LogReadBufferBytes,ct,bounded:true);
-            var bytes = envelope;
-            var status=ApiResult.Ok;
-            await foreach (var record in records) {
-                var (text,valid,next)=record;
-                if(record.Oversized){if(!older)return new(ApiResult.Unrepresentable,Page(false));status=ApiResult.Unrepresentable;}
-                if(older && !valid && next==from) { if(input.Older!.Before.HasValue || input.End.HasValue) return new(ApiResult.Invalid); continue; }
-                if (!valid || text != null) {
-                    if (!valid || !RunEvent.TryParseStored(text,out var at,out var evt)) {
-                        if(!older) return new(ApiResult.Malformed,Page(false));
-                        status=ApiResult.Malformed;
-                    } else {
-                        bool scoped = input.Scope?.Matches(evt.Path) ?? true;
-                        if (at < input.Since && (!older || scoped) && (prior == null || at > prior)) {
-                            if (previous != null && (prior == null || at.LocalDateTime.Date > prior.Value.LocalDateTime.Date))
-                                await previous(at.LocalDateTime.Date);
-                            prior = at;
-                        }
-                        RunHistory? run;
-                        try {run=input.RunWindow || older || previous != null ? RunHistory.Read(evt) : null;}
-                        catch(Exception e) when(e is FormatException or JsonException){return new(ApiResult.Malformed,Page(false));}
-                        bool open=run?.Outcome==RunHistory.Running && log?.Id==input.Log && log.IsOpen(run);
-                        // A terminal marker can settle an in-period Start even after the clock went backwards.
-                        bool inWindow = older && run != null || (run?.InWindow(at,input.Since,input.Until,open) ?? !(at < input.Since || at >= input.Until));
-                        if ((older || inWindow) && (input.ShowFiles || evt.Kind != RunEventKind.Effect) && (scoped || previous != null && run != null)) {
-                            var row = new LogLineInfo(at,evt,older ? position : next,open,older ? next : position);
-                            var size = JsonSerializer.SerializeToUtf8Bytes(row,ApiWire.Json).Length + 1;
-                            // Date filtering must not hide a record that cannot fit even in an empty reply.
-                            if ((inWindow ? bytes : envelope) + size > PipeFrame.MaximumPayload) {
-                                if(inWindow && position!=from && size<=PipeFrame.MaximumPayload)return new(status,Page(true));
-                                if(!older)return new(ApiResult.Unrepresentable,Page(false));
-                                status=ApiResult.Unrepresentable;
-                            } else if (inWindow) {
-                                items.Add(row);
-                                bytes += size;
+            if(index!=null && (older && input.End==null || !older && request!.Growth is {} growth && growth.Pair==input.Pair && growth.Log==input.Log && input.End==growth.End))
+                index.Request(path,end);
+            if(!older || index==null || !index.Available(path))return await Slice(null,null,null);
+            using var source=LogFiles.ReadLog(path);
+            if(source.Length<end)return new(ApiResult.Unreadable);
+            FileStream? copy=null;
+            ActivityIndex.Prefix? prefix;
+            try {
+                var stamp=LogFiles.Stamp(source);
+                copy=LogFiles.ReadLog(path+ResourceNames.ActivitySuffix);
+                prefix=index.Pin(path,stamp,copy);
+            } catch(Exception e) when(ActivityIndex.Failure(e)) { ActivityIndex.Report(e);prefix=null; }
+            using(copy) return await Slice(prefix,source,copy);
+
+            // A derived fault abandons this whole slice, not just its unconsumed portion. The outer snapshot stays fixed.
+            async Task<ApiResult> Slice(ActivityIndex.Prefix? prefix,FileStream? original,FileStream? projection) {
+                window?.Bind(prefix);
+                var items = new List<LogLineInfo>(); long from=older ? input.Older!.Before??end : input.After, position=from;
+                int capacity=host.Settings.StoragePageSize;
+                long covered=prefix?.End ?? 0;
+                DateTimeOffset? prior = null;
+                LinePage Page(bool more) => older ? new(items,end,null,prior,end,new(more ? position : null)) : new(items,position,more ? position : null,prior,more ? end : null);
+                async ValueTask Earlier(DateTimeOffset at) {
+                    if(prior==null || at>prior) {
+                        ct.ThrowIfCancellationRequested();
+                        if(previous!=null && (prior==null || at.LocalDateTime.Date>prior.Value.LocalDateTime.Date)) await previous(at.LocalDateTime.Date);
+                        prior=at;
+                    }
+                }
+                var envelope=Envelope(input.Since.HasValue,older);
+                var records=older ? files.Backward(path,from,host.Settings.LogReadBufferBytes,ct) : files.Positioned(path,from,end,host.Settings.LogReadBufferBytes,ct,bounded:true);
+                var bytes = envelope;
+                var status=ApiResult.Ok;
+                if (prefix!=null && from<=covered) return await Indexed();
+                await foreach (var record in records) {
+                    var (text,valid,next)=record;
+                    if(record.Oversized){if(!older)return new(ApiResult.Unrepresentable,Page(false));status=ApiResult.Unrepresentable;}
+                    if(older && !valid && next==from) { if(input.Older!.Before.HasValue || input.End.HasValue) return new(ApiResult.Invalid); continue; }
+                    if (!valid || text != null) {
+                        if (!valid || !RunEvent.TryParseStored(text,out var at,out var evt)) {
+                            if(!older) return new(ApiResult.Malformed,Page(false));
+                            status=ApiResult.Malformed;
+                        } else {
+                            bool scoped = input.Scope?.Matches(evt.Path) ?? true;
+                            if((!older || scoped) && at<input.Since) await Earlier(at);
+                            RunHistory? run;
+                            try {run=input.RunWindow || older || previous != null ? RunHistory.Read(evt) : null;}
+                            catch(Exception e) when(e is FormatException or JsonException){return new(ApiResult.Malformed,Page(false));}
+                            bool open=run?.Outcome==RunHistory.Running && log?.Id==input.Log && log.IsOpen(run);
+                            // A terminal marker can settle an in-period Start even after the clock went backwards.
+                            bool inWindow = older && run != null || (run?.InWindow(at,input.Since,input.Until,open) ?? !(at < input.Since || at >= input.Until));
+                            if ((older || inWindow) && (input.ShowFiles || evt.Kind != RunEventKind.Effect) && (scoped || previous != null && run != null)) {
+                                var row = new LogLineInfo(at,evt,older ? position : next,open,older ? next : position);
+                                var size = Size(row);
+                                // Date filtering must not hide a record that cannot fit even in an empty reply.
+                                if ((inWindow ? bytes : envelope) + size > PipeFrame.MaximumPayload) {
+                                    if(inWindow && position!=from && size<=PipeFrame.MaximumPayload)return new(status,Page(true));
+                                    if(!older)return new(ApiResult.Unrepresentable,Page(false));
+                                    status=ApiResult.Unrepresentable;
+                                } else if (inWindow) {
+                                    items.Add(row);
+                                    bytes += size;
+                                }
                             }
                         }
                     }
+                    position = next;
+                    if (older && (items.Count==host.Settings.StoragePageSize || input.Older!.Search && from-position>=host.Settings.LogReadBufferBytes)) break;
+                    if(prefix!=null && position==covered && status==ApiResult.Ok && bytes+(capacity-items.Count)*index!.Bound<=PipeFrame.MaximumPayload)
+                        return await Indexed();
                 }
-                position = next;
-                if (older && (items.Count==host.Settings.StoragePageSize || input.Older!.Search && from-position>=host.Settings.LogReadBufferBytes)) break;
+                return new(status,Page(older ? position>0 : position<end && position>from));
+
+                // Verified descriptors continue the raw tail's cursor, admitted count and prior day; any doubt replays the whole slice raw.
+                async Task<ApiResult> Indexed() {
+                    var query=request!.Query;
+                    bool pairMatches=label!(name!);
+                    int admitted=items.Count;
+                    while(position>0 && admitted<capacity) {
+                        ct.ThrowIfCancellationRequested();
+                        var block=prefix!.Find(position);
+                        if(position==block.End && !block.Markers && (block.Min>=input.Until?.UtcTicks || block.Max<input.Since?.UtcTicks && block.Max<=prior?.UtcTicks)) {
+                            position=block.Start;continue;
+                        }
+                        ReadOnlyMemory<byte> data;
+                        try { data=await block.Body(window!,projection!,ct); }
+                        catch(Exception e) when(ActivityIndex.Failure(e)) { ActivityIndex.Report(e);return await Slice(null,null,null); }
+                        long origin=block.Origin(host.Settings.LogReadBufferBytes);
+                        var payload=block.Payload(data);
+                        for(int i=block.Count-1;i>=0 && admitted<capacity;i--) {
+                            ct.ThrowIfCancellationRequested();
+                            var row=block.Descriptor(data,i);
+                            if(origin+row.End>position)continue;
+                            if(origin+row.End!=position)return await Slice(null,null,null);
+                            bool scoped=row.Scoped(input.Scope,payload);
+                            if(scoped && row.Ticks<input.Since?.UtcTicks && (prior==null || row.Ticks>prior.Value.UtcTicks))
+                                await Earlier(new DateTimeOffset(row.Ticks,TimeSpan.Zero));
+                            long start=origin+row.Start;
+                            if(row.IsMarker || scoped && !(row.Ticks<input.Since?.UtcTicks || row.Ticks>=input.Until?.UtcTicks)) {
+                                admitted++;
+                                if(row.IsMarker || row.Candidate(query,pairMatches,label,field!,payload,i==0 ? 0 : block.Descriptor(data,i-1).TitleEnd)) {
+                                    var text=await LogFiles.Original(original!,start,position,ct);
+                                    if(!RunEvent.TryParseStored(text,out var actual,out var evt))return new(ApiResult.Malformed,Page(false));
+                                    RunHistory? marker;
+                                    try { marker=RunHistory.Read(evt); }
+                                    catch(Exception e) when(e is FormatException or JsonException) { return new(ApiResult.Malformed,Page(false)); }
+                                    items.Add(new(actual,evt,position,marker?.Outcome==RunHistory.Running && log?.Id==input.Log && log.IsOpen(marker),start));
+                                }
+                            }
+                            position=start;
+                        }
+                        if(admitted<capacity && position!=block.Start)return await Slice(null,null,null);
+                    }
+                    return new(ApiResult.Ok,Page(position>0));
+                }
             }
-            return new(status,Page(older ? position>0 : position<end && position>from));
         } catch (Exception e) when (e is JsonException or FormatException) { return new(ApiResult.Malformed); }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return new(ApiResult.Missing); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new(ApiResult.Unreadable); }

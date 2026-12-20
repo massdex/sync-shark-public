@@ -36,7 +36,12 @@ public sealed record RunLine(long Sequence, string? Pair, string? Log, DateTimeO
     public bool IsPerFile => Event.Kind == RunEventKind.Effect;
     /// <summary>Searchable words from the stored event.</summary>
     [JsonIgnore]
-    public string Text => string.Join(" ", new[]{Event.What, Event.Path, Event.Detail, Event.Outcome}.Where(value => !string.IsNullOrEmpty(value)));
+    public string Text => SearchText(out _);
+    internal string SearchText(out int pathStart) {
+        const string space=" ";
+        pathStart=Event.Path.Length==0 || Event.What.Length==0 ? 0 : Event.What.Length+space.Length;
+        return string.Join(space, new[]{Event.What, Event.Path, Event.Detail, Event.Outcome}.Where(value => !string.IsNullOrEmpty(value)));
+    }
 
     /// <summary>The activity list order: newest first, then pair, log and sequence. Stable across rescans, including simultaneous events in different logs.</summary>
     public static int Order(RunLine a,RunLine b){var n=Nullable.Compare(b.At,a.At);if(n==0)n=string.CompareOrdinal(a.Pair,b.Pair);if(n==0)n=string.CompareOrdinal(a.Log,b.Log);return n!=0?n:b.Sequence.CompareTo(a.Sequence);}

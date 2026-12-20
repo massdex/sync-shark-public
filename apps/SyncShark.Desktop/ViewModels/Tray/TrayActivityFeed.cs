@@ -126,6 +126,7 @@ internal sealed class TrayActivityFeed : IDisposable
         try
         {
             feedDay = tray.Clock.GetLocalNow().Date; var (since, until) = ActivityFilter.Bounds(feedDay, ActivityFilter.Days(tray.Period));
+            var matches = ActivityReader.Matches(tray.Search, DesktopText.Device, DesktopText.Bin);
             foreach (var pair in tray.Pairs.Where(p => tray.Chosen(p.PairId)).ToArray())
             {
                 var openPair = tray.OpenPairCommand(pair); var option = new PairOption(pair.PairId,pair.Name,tray.HasFixtureData);
@@ -134,7 +135,7 @@ internal sealed class TrayActivityFeed : IDisposable
                     var projection=new ActivityHistory<RunLineRowViewModel>(log.Current,tray.Choices.Matches);
                     Func<RunLine,RunHistory?,RunLineRowViewModel> create=(shown,run)=>new(shown,option,run);
                     Func<RunLineRowViewModel,bool> ready=row=>{
-                        if(!row.Matches(tray.Search)) return false;
+                        if(!matches(row.Line,row.Run,row.PairName)) return false;
                         row.OpenPairCommand=openPair;row.WithPathActions(pair.Status.Definition,tray.External);return true;
                     };
                     void Accept(RunLine line)=>projection.Accept(line,tray.Show,since,until,history,RunsViewModel.DisplayLimit,r=>r.Line,create,ready);

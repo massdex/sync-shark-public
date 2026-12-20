@@ -42,6 +42,8 @@ public static class ResourceNames
     /// <summary>Returns the setup lock path under the product's local application data.</summary>
     public static string SetupLockPath(string localAppData) => Path.Combine(localAppData,ProductFolder,SetupLockFile);
     public const string LogsFolder = "logs";
+    /// <summary>Private Windows search data appended to an exact run-log name.</summary>
+    public const string ActivitySuffix = ".activity";
     public const string LogExtension = ".log";
     /// <summary>Names a log from its extensionless basename.</summary>
     public static string LogFileName(string basename) => basename + LogExtension;

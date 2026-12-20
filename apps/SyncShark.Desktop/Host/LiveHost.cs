@@ -69,9 +69,9 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
             NoticeActionResult? result = null;
             try {
                 ct.ThrowIfCancellationRequested();
-                if (original == null) { if (Actions.Contains(method)) LogFiles.Result(method,ApiResult.Faults.Unavailable); return reply = new(ApiResult.Unavailable); }
+                if (original == null) { if (ApiWire.IsAction(Actions.Contains(method),input)) LogFiles.Result(method,ApiResult.Faults.Unavailable); return reply = new(ApiResult.Unavailable); }
                 return reply = await WithPeer(method,ct,async (pipe,instance,token) => {
-                    if (instance != original || fullInfo?.Instance != original) { var stale = new ApiResult(ApiResult.Stale); LogFiles.Result(method,stale.Status); return stale; }
+                    if (instance != original || fullInfo?.Instance != original) { if (ApiWire.IsAction(Actions.Contains(method),input)) LogFiles.Result(method,ApiResult.Stale); return new(ApiResult.Stale); }
                     var terminal = await ApiExchange.Send(pipe,method,input,original,token);
                     if (!terminal.IsOk()) return terminal;
                     try { result = ApiExchange.Optional<NoticeActionResult>(terminal); }
@@ -97,7 +97,7 @@ internal sealed class LiveHost(string? setupClaimPath = null, string? hostPipe =
     {
         bool discovery = method == HostMethods.HostGet, listing = method == HostMethods.PairList;
         var current = listing ? info : fullInfo;
-        var action = Actions.Contains(method) && input is not (EmptyBin {Preview:true} or AddPair {Preview:true} or AcceptRoots {Preview:true} or ItemRename {Preview:true} or SetExclusion {Preview:true});
+        var action = ApiWire.IsAction(Actions.Contains(method),input);
         ApiResult Refuse(string status) { if (action) LogFiles.Result(method,status); return new(status); }
         if (!discovery && current?.State != HostInfo.Ready) return Refuse(ApiResult.Unavailable);
         if (!discovery && current?.Methods.Contains(method) != true) return Refuse(ApiResult.Unsupported);

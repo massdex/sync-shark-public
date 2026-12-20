@@ -10,6 +10,21 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.108
+
+### Fixed
+
+- Activity search now builds its background index for pairs created before pair IDs became GUIDs. In 0.4.107, indexing silently skipped those pairs.
+- Support exports once again include sync run logs for those older pairs. The logs had been missing from exports since 0.4.90.
+- Desktop no longer logs refused previews or reads as actions. It now uses a shared check that Android can use for logging too.
+
+## 0.4.107
+
+### Changed
+
+- Activity searches on Windows are much faster. Sync Shark indexes Activity history in the background and removes each index with its log. If the index is unavailable or fails, search reads the log directly.
+- Activity search now uses a faster, case-insensitive comparison. Some language-specific matches work differently: for example, German “ß” and “ss” are treated as different text.
+
 ## 0.4.106
 
 ### Fixed

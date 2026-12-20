@@ -58,9 +58,9 @@ internal static class HostContractChecks
             Check.Require(result == expected, $"{string.Join(' ', args)} returned {result}: {error}");
             return output.ToString() + error.ToString();
         }
-        public async Task<PairDef> AddPaused(string name, string account = "account") {
+        public async Task<PairDef> AddPaused(string name, string account = "account", string? id = null) {
             var pc = Folder.CreateSubdirectory(name).FullName; Cloud.User.CreateFolder("/" + name);
-            var pair = new PairDef(ResourceNames.NewId(),name,pc,"/" + name,Cloud.Provider,account,new([],[],Paused:true,FirstSyncs:[new("",FirstRunPolicy.LocalWins,OneSidePolicy.RespectDeletes,Scanned:true)]),null,null);
+            var pair = new PairDef(id ?? ResourceNames.NewId(),name,pc,"/" + name,Cloud.Provider,account,new([],[],Paused:true,FirstSyncs:[new("",FirstRunPolicy.LocalWins,OneSidePolicy.RespectDeletes,Scanned:true)]),null,null);
             await Host.Add(pair,default); return Host.Store!.Pairs.Find(pair.Id)!;
         }
         public async Task<PairDef> Add(string name)
@@ -550,8 +550,39 @@ internal static class HostContractChecks
         Check.Require(f.Host.Store.Pairs.Find(first.Id)!.LocalDriveType == actual, "A resumed pair started without its drive type");
     }
 
+    private static async Task IndexedHistory(string id) {
+        await using var f=new Fixture(databaseName:"activity-fixture.db");await f.Start();
+        var pair=await f.AddPaused("Pair A",id:id);
+        Directory.CreateDirectory(f.LogFolder);
+        var log=ResourceNames.NewId();var path=new LogFiles().Resolve(f.LogFolder,pair.Id,log)!;
+        var at=new DateTimeOffset(DateTime.Today).AddHours(1);
+        var line=at.ToString("O")+LogLine.FieldSeparator+LogLine.Effect("Upload","folder/café.txt","","Remote",1);
+        await File.WriteAllLinesAsync(path,Enumerable.Repeat(line,f.Host.Settings.StoragePageSize*2));
+        var request=new ActivityRequest(ActivityRead.Open,new(DateTime.Today,DateTime.Today.AddDays(1),ActivityFilter.FileChanges,"cafe\u0301",[],[]),Pair:pair.Id);
+        async Task<ActivityPage> Page(ActivityRequest input) {
+            var reply=await new HostApi(f.Host,f.Commands).Call("activity.page",input);
+            Check.Require(reply.IsOk(),reply.Status);return ApiExchange.Optional<ActivityPage>(reply)!;
+        }
+        var first=await Page(request);
+        Check.Require(first.Rows.Length==f.Host.Settings.StoragePageSize && first.OlderAvailable,"first page did not fill");
+        var copy=path+ResourceNames.ActivitySuffix;
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30)); // Existing host contract guard.
+        while(!f.Host.Index!.Available(path)) { deadline.Token.ThrowIfCancellationRequested();await Task.Yield(); }
+        var next=await Page(first.Next);
+        Check.Require(!next.OlderAvailable && next.Rows.Length==first.Rows.Length && next.Rows[0].Line.RecordEnd==first.Rows[^1].Line.RecordStart,
+            "crossing into indexed history lost or repeated a record");
+        await f.Restart();
+        Check.Require(File.Exists(copy) && JsonSerializer.Serialize(await Page(request),ApiWire.Json)==JsonSerializer.Serialize(first,ApiWire.Json),
+            "restart changed Activity keys or continuation");
+        Check.Require((await new HostApi(f.Host,f.Commands).Call("pair.update",new PairUpdate(pair.Id,Name:"Renamed"))).IsOk(),"rename failed");
+        var renamed=await Page(request with { Query=request.Query with { Search="Renamed" }});
+        Check.Require(renamed.Rows.Length==first.Rows.Length && renamed.Rows.All(x=>x.PairName=="Renamed") &&
+            (await Page(request with { Query=request.Query with { Search="Pair A" }})).Rows.Length==0,"cached pair name survived rename");
+    }
+
     public static async Task Run()
     {
+        foreach (var id in LogFilesChecks.PairIds) await IndexedHistory(id);
         await RuleEdits(false); await RuleEdits(true);
         await RefusedCatalog();
         await BrokenUploadDelivery();

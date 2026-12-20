@@ -49,6 +49,7 @@ public sealed class SharedActivityTests
         var download = new RunEvent(RunEventKind.Effect, "Download", "a.txt", "", "Local");
         var folder = new RunEvent(RunEventKind.Effect, "CreateLocalFolder", "f", "", "Local");
         Assert.Contains(ActivityMatch.Operations, op => op.Key == "FilterDownload");
+        Assert.False(ActivityMatch.Matches(download with { Outcome="Failed" },new HashSet<string> { "FilterDownload" },new HashSet<FileGroup>()));
         Assert.True(ActivityMatch.Matches(download, new HashSet<string> { "FilterDownload", "FilterUpload" }, new HashSet<FileGroup>()));
         Assert.False(ActivityMatch.Matches(download, new HashSet<string> { "FilterDownload" }, new HashSet<FileGroup> { FileGroup.Images }));
         Assert.True(ActivityMatch.Matches(folder, new HashSet<string>(), new HashSet<FileGroup> { FileGroup.Folders }));

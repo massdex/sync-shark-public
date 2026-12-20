@@ -61,6 +61,34 @@ public sealed class LiveHostTests
         Assert.Equal(recover ? 1 : 0, wakes);
     }
 
+    /// <summary>An unavailable endpoint refuses reads and previews too, but records only confirmed actions.</summary>
+    [Fact]
+    public async Task Refusals_log_actions_but_not_reads_or_previews()
+    {
+        var preview = new ItemRename("pair", [], Preview: true);
+        var confirm = preview with { Preview = false };
+        Assert.True(ApiWire.IsAction(true, confirm));
+        Assert.False(ApiWire.IsAction(false, confirm));
+        foreach (var input in new object[] { preview, new EmptyBin(true), new AddPair("pair", "local", "/remote", "account", Preview: true),
+            new AcceptRoots("pair", "choice", Preview: true), new SetExclusion("pair", [], Preview: true), new DropboxCall("account", "route", true) })
+            Assert.False(ApiWire.IsAction(true, input));
+
+        var root = Directory.CreateTempSubdirectory();
+        try {
+            using var live = new LiveHost();
+            var send = live.BindNoticeAction();
+            var rename = HostMethods.For<ItemRename>();
+            using (LogFiles.OpenApp(root.FullName)) {
+                Assert.Equal(ApiResult.Unavailable, (await live.Call(HostMethods.PairList, new PageFrom())).Status);
+                Assert.Equal(ApiResult.Unavailable, (await live.Call(HostMethods.For<DropboxCall>(), new DropboxCall("account", "route", true))).Status);
+                Assert.Equal(ApiResult.Unavailable, (await send(rename, preview, default)).Status);
+                Assert.Equal(ApiResult.Unavailable, (await send(rename, confirm, default)).Status);
+            }
+            var file = Assert.Single(Directory.GetFiles(ResourceNames.LogDirectory(root.FullName)));
+            Assert.EndsWith("\tIssue\titem.rename\t\t\tunavailable", Assert.Single(File.ReadAllLines(file)));
+        } finally { root.Delete(true); }
+    }
+
     /// <summary>Only the original wire call can send; detached batch and row retries must report unavailability.</summary>
     [Theory]
     [InlineData(null, null)]

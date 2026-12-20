@@ -18,6 +18,8 @@ internal static class HistoryCloseChecks
             var log=host.CurrentLog(pair.Id)!;var cursor=log.Snapshot.Position;var label=pause?"before-pause":"before-save";
             var open = new ActivityRequest(ActivityRead.Open,new(DateTime.MinValue,DateTime.MaxValue,ActivityFilter.FileChanges,label,[],[]),Pair:pair.Id);
             var before = ApiExchange.Optional<ActivityPage>(await Call("activity.page",open))!;
+            // Cross an interval before retiring so Growth must request the final append, not just the current writer.
+            log.Line(LogLine.Of("Stage","work","",new string('a',host.Settings.LogReadBufferBytes),""));
             log.Line(LogLine.Effect("Upload",label,"","Remote",1));
             await change();var wake=ApiExchange.Optional<Wake>(await Call("host.watch",new Watch(host.Generation,pair.Id,log.Id,cursor)))!;
             Check.Require(wake.Closed && wake.Available && wake.Position>cursor && wake.Fault==null,"missing proved final boundary");

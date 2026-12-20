@@ -22,13 +22,19 @@ internal static class LogFilesChecks
         public TextWriter Open(string path, int buffer) => throw new InvalidOperationException();
     }
 
-    private static async Task PruneLockedLog()
+    internal static string[] PairIds => ["pair123456789abcd", ResourceNames.NewId()];
+
+    private static async Task PruneLockedLog(string pair)
     {
         await using var f = new HostContractChecks.Fixture();
         Directory.CreateDirectory(f.LogFolder);
         var logs = new LogFiles();
-        var locked = logs.Resolve(f.LogFolder, "pair", "locked")!;
-        var sibling = logs.Resolve(f.LogFolder, "pair", "sibling")!;
+        string PathForLog() => logs.Resolve(f.LogFolder,pair,ResourceNames.NewId())!;
+        var locked=PathForLog();var sibling=PathForLog();var kept=PathForLog();var orphan=PathForLog();
+        var unrelated=Path.Combine(f.LogFolder,"unowned.log");
+        File.WriteAllText(kept,"");
+        foreach(var path in new[]{locked,sibling,kept,orphan,unrelated})File.WriteAllText(path+ResourceNames.ActivitySuffix,"cached");
+        File.SetLastWriteTimeUtc(kept+ResourceNames.ActivitySuffix,DateTime.UnixEpoch);
         foreach (var path in new[] { locked, sibling }) {
             File.WriteAllText(path, ""); File.SetLastWriteTimeUtc(path, DateTime.UnixEpoch);
         }
@@ -38,11 +44,22 @@ internal static class LogFilesChecks
         Check.Require(f.Host.StartupState == SyncShark.Cli.Shared.Api.HostInfo.Ready && File.Exists(locked) && !File.Exists(sibling) &&
             lines.Count == 1 && lines[0].StartsWith(nameof(IOException) + "; ", StringComparison.Ordinal) && !lines[0].Contains(locked),
             "A locked old log must report once without its path, allow sibling pruning and leave the host ready");
+        Check.Require(File.Exists(locked+ResourceNames.ActivitySuffix) && !File.Exists(sibling+ResourceNames.ActivitySuffix) &&
+            File.Exists(kept+ResourceNames.ActivitySuffix) && !File.Exists(orphan+ResourceNames.ActivitySuffix) && File.Exists(unrelated+ResourceNames.ActivitySuffix),
+            "Denied deletion is not absence; keep retained and unowned copies, remove expired and orphaned copies");
         await f.Restart();
-        Check.Require(!File.Exists(locked) && lines.Count == 1, "The next start did not prune the released log cleanly");
+        Check.Require(!File.Exists(locked+ResourceNames.ActivitySuffix) && !File.Exists(locked) && lines.Count == 1, "The next start did not prune the released log cleanly");
+        var denied=PathForLog();File.WriteAllText(denied,"");File.SetLastWriteTimeUtc(denied,DateTime.UnixEpoch);
+        File.WriteAllText(denied+ResourceNames.ActivitySuffix,"cached");
+        File.SetAttributes(denied,FileAttributes.ReadOnly);
+        var errors=new List<Exception>();
+        try {
+            logs.Prune(f.LogFolder,TimeSpan.FromDays(1),DateTimeOffset.UtcNow,errors.Add);
+            Check.Require(errors is [UnauthorizedAccessException] && File.Exists(denied+ResourceNames.ActivitySuffix),"Access denied was treated as absence");
+        } finally { File.SetAttributes(denied,FileAttributes.Normal); }
     }
 
-    private static async Task ExportSnapshot()
+    private static async Task ExportSnapshot(string pair)
     {
         var dir = Directory.CreateTempSubdirectory();
         try {
@@ -51,10 +68,14 @@ internal static class LogFilesChecks
             using var app = LogFiles.OpenApp(root);
             Check.Require(!Directory.Exists(logs),"Opening an idle client created state");
             ((ILog)app).Result("request","answer","a\nb");
-            var run = new LogFiles().Resolve(logs,ResourceNames.NewId(),ResourceNames.NewId())!;
+            var run = new LogFiles().Resolve(logs,pair,ResourceNames.NewId())!;
             byte[] tail = [.. Encoding.UTF8.GetBytes("old error with /Parent/Child"), 0xc2];
+            File.WriteAllText(run+ResourceNames.ActivitySuffix,"private index");
             File.WriteAllBytes(run,tail); File.WriteAllText(Path.Combine(logs,"trace.log"),"private trace");
             File.WriteAllText(Path.Combine(logs,"settings.json"),"private settings");
+            foreach (var invalid in new[] { "", "bad.id", "extra-part" })
+                File.WriteAllText(Path.Combine(logs,ResourceNames.LogFileName(invalid+ResourceNames.LogNameSeparator+ResourceNames.NewId())),"private");
+            File.WriteAllText(new LogFiles().Resolve(logs,pair,"invalid")!,"private");
             await LogFiles.ExportAsync(logs,path,3,default);
             var original = File.ReadAllBytes(path); var text = Encoding.UTF8.GetString(original);
             Check.Require(original.AsSpan().IndexOf(tail) >= 0 && text.Contains(Path.GetFileName(run)) && !text.Contains("private") &&
@@ -69,8 +90,10 @@ internal static class LogFilesChecks
 
     public static async Task Run()
     {
-        await PruneLockedLog();
-        await ExportSnapshot();
+        foreach (var pair in PairIds) {
+            await PruneLockedLog(pair);
+            await ExportSnapshot(pair);
+        }
         var dir = Directory.CreateTempSubdirectory();
         try
         {

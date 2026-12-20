@@ -62,12 +62,19 @@ public sealed partial class HostApi
             return result;
         }
         var pairs = await Selected();
-        var result = await Presentation.ActivityReader.ReadPage(request,pairs,host.RunReader.Runs,host.RunReader.Lines,
-            host.Settings.StoragePageSize,DeviceWords.Device,DeviceWords.Bin,progress,ct);
+        var index=request.Query is {Span:null,SpanEnd:null} && request.DetailLog==null ? host.Index : null;
+        var names=pairs.ToDictionary(p=>p.Definition.Id,p=>p.Definition.Name);
+        var search=Presentation.ActivityReader.Matches(request.Query?.Search ?? string.Empty,DeviceWords.Device,DeviceWords.Bin,out var field,out var label);
+        var window=index==null ? null : new ActivityBlockWindow(host.Settings);
+        Task<ApiResult> Read(RunLines input,CancellationToken token,Func<DateTime,Task>? previous) => index==null
+            ? host.RunReader.Lines(input,token,previous)
+            : host.RunReader.Read(input,token,previous,index,request,names[input.Pair],field,label,window);
+        var result = await Presentation.ActivityReader.ReadPage(request,pairs,host.RunReader.Runs,Read,
+            host.Settings.StoragePageSize,DeviceWords.Device,DeviceWords.Bin,progress,ct,search);
         var current = await Selected();
         if (!pairs.Select(p => p.Definition.Id).SequenceEqual(current.Select(p => p.Definition.Id))) return new(ApiResult.Stale);
         if (result.Value is ActivityPage page && !pairs.Select(p => p.Definition.Name).SequenceEqual(current.Select(p => p.Definition.Name))) {
-            var names = current.ToDictionary(p => p.Definition.Id,p => p.Definition.Name);
+            names = current.ToDictionary(p => p.Definition.Id,p => p.Definition.Name);
             var rows = page.Rows.Select(row => row with { PairName = names[row.Line.Pair!] }).ToArray();
             result = result with { Value = page with { Rows = rows } };
         }

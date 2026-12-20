@@ -21,6 +21,12 @@ internal static class RunLogChecks
                 Check.Require(ReferenceEquals(sink,SyncShark.Host.Host.OpenAppLog(root,buffer)),"Service recreation replaced the process log");
                 var only = Directory.GetFiles(ResourceNames.LogDirectory(root)).Single();
                 Check.Require(ProcessLines(root).Length == 2 && Guid.TryParseExact(Path.GetFileNameWithoutExtension(only),"N",out _),"App and no-pair provider did not share one process log");
+                LogFiles.Start("batch", "pair");
+                LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, "page");
+                LogFiles.Summary("batch", 2, 1);
+                Check.Require(ProcessLines(root).Skip(2).Select(row => row[(row.IndexOf('\t') + 1)..]).SequenceEqual(new[] {
+                    "Issue\tbatch\t\tpair\tInProgress", "Issue\tNavigate\tpage\t\tRequested",
+                    "Issue\tbatch\t\tdone=2; failed=1; unknown=0; cancelled=0\tEnded" }), "Process log operation fields changed");
             }
             using (var next = LogFiles.OpenApp(root,buffer)) LogFiles.Result("start","ok");
             Check.Require(Directory.GetFiles(ResourceNames.LogDirectory(root)).Length==2,"New process reused a closed log");

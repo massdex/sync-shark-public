@@ -19,6 +19,7 @@ public sealed partial class Host
     internal readonly HostNames Names;
     internal readonly HostDrives Drives;
     internal readonly RunReader RunReader;
+    internal ActivityIndex? Index { get; private set; }
     /// <summary>Uses the platform's local files and one change observer per volume root.</summary>
     public Host(Func<string, (IRemoteReader, IRemoteWriter, IAccountFiles?)> providerFor, ILocalFiles local,
         Func<string, IObservedStore, ILocalObserver> observe, EngineSettings? settings = null)
@@ -83,6 +84,7 @@ public sealed partial class Host
         await Gate.WaitAsync(ct);
         try { await StartLocked(ct); } finally { Gate.Release(); }
 #if WINDOWS
+        Index?.Start(Logs,topology);
         if (started) await Drives.RestoreDrives(ct);
 #endif
     }
@@ -95,6 +97,9 @@ public sealed partial class Host
             e => new DiagnosticLog().Line(RunLog.FailureTag(e)), LogFiles.App);
         SetTopology(pairs);
         foreach (var pair in pairs) { await Launch(pair, ct); ScheduleResume(pair); }
+#if WINDOWS
+        Index=new(files,Settings);
+#endif
         started = true; Changed(); LogFiles.Result(nameof(StartAsync), HostInfo.Ready);
         try
         {
@@ -267,17 +272,22 @@ public sealed partial class Host
 #if WINDOWS
         await Drives.EndDrives();
 #endif
+        Task? indexing=null;
         await Gate.WaitAsync(ct);
         try {
             if (stopped) return;
             stopped = true; Changed();
+            indexing=Index?.Stop();
             foreach (var id in pauseWaits.Keys.ToArray()) CancelResume(id);
             try { await Task.WhenAll(members.Keys.ToArray().Select(id => Cancel(id, ShutdownReason))); }
             finally { try { foreach (var root in roots.Values) root.Disconnect();
                     await Task.WhenAll(feeds.Values.Select(f => f.DisposeAsync().AsTask())); }
                 finally { if (Store != null) await Store.DisposeAsync(); Store = null; } }
             LogFiles.Result(nameof(StopAsync), ShutdownReason);
-        } finally { Gate.Release(); }
+        } finally {
+            Gate.Release();
+            if(indexing!=null) await indexing;
+        }
     }
     private Task Sweep(PairDef pair, CancellationToken ct) => StageSweep.RecycleAsync(local, pair, ct, LogFiles.App); // StageSweep stays in Host.cs (layout rule)
 }
