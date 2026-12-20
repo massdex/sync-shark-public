@@ -63,6 +63,7 @@ internal static class BackwardPageChecks
         await Windows(host,folder,Line);
         await Indexed(host,folder);
         await Residual(host,folder);
+        await EmptySlices(folder);
         Check.Require(failures.Count == 0, string.Join("; ", failures));
     }
 
@@ -276,6 +277,100 @@ internal static class BackwardPageChecks
         await Same(open);
         await File.WriteAllTextAsync(path,Effect("replacement"));
         Check.Require((await Same(open)).Rows is [{Line.Event.Path:"replacement"}],"old prefix survived shrink");
+    }
+
+    private static async Task EmptySlices(string folder) {
+        // Two slots distinguish the start of a slice from its last record. Keep each copy read inside one block.
+        var settings=SettingsParser.Load() with { StoragePageSize=2,LogReadBufferBytes=16 };
+        var host=new SyncShark.Host.Host(_=>throw new InvalidOperationException(),null!,(_,_)=>throw new InvalidOperationException(),settings);
+        host.Attach(null,null,"",folder,()=>{});
+        var files=new LogFiles();var index=new SyncShark.Host.ActivityIndex(files,settings);
+        var day=DateTime.Today;var at=new DateTimeOffset(day).AddHours(1);
+        string Line(string body,int days=0)=>at.AddDays(days).ToString("O")+LogLine.FieldSeparator+body+"\n";
+        var miss=Line(LogLine.Effect("Upload","other","","Remote",1));
+        var hit=Line(LogLine.Effect("Upload","selected","","Remote",1));
+        var marker=Line(new RunHistory(RunHistory.Repair,LogLine.Automatic,at,RunHistory.Completed).Line());
+        var gap=string.Concat(Enumerable.Repeat(miss,2*settings.StoragePageSize));
+        foreach(var (first,following) in new[]{(marker,""),(hit,""),(hit,miss)}) {
+            var id=ResourceNames.NewId();var log=ResourceNames.NewId();var path=files.Resolve(folder,id,log)!;
+            var pair=new PairInfo(new(id,"Pair A","","","","a",new([],[]),null,null),false,null,null,null);
+            var request=new ActivityRequest(ActivityRead.Open,new(day,day.AddDays(1),ActivityFilter.FileChanges,"selected",[],[]),Pair:id);
+            var copyPath=path+ResourceNames.ActivitySuffix;
+            await File.WriteAllTextAsync(path,first);
+            await index.Extend(path,files.Length(path),default);
+            var blockBytes=files.Length(copyPath);
+            await File.AppendAllTextAsync(path,following+gap);
+            var end=files.Length(path);var before=end-System.Text.Encoding.UTF8.GetByteCount(gap);
+            await index.Extend(path,end,default);
+            var calls=new List<RunLines>();var days=new List<DateTime>();
+            int returned=0,examined=0;
+            async Task<ActivityPage> Page(ActivityRequest q,string status=ApiResult.Ok) {
+                calls.Clear();days.Clear();returned=examined=0;
+                var window=new SyncShark.Host.ActivityBlockWindow(settings);
+                var match=ActivityReader.Matches(q.Query.Search,"PC","bin",out var field,out var label);
+                var result=await ActivityReader.ReadPage(q,[pair],host.RunReader.Runs,async (input,token,previous)=>{
+                    calls.Add(input);
+                    var reply=await host.RunReader.Read(input,token,previous,index,q,pair.Definition.Name,field,value=>{
+                        if(value==nameof(RunEventKind.Effect))examined++;
+                        return label(value);
+                    },window);
+                    if(reply.Value is LinePage slice)returned+=slice.Items.Count;
+                    return reply;
+                },settings.StoragePageSize,"PC","bin",value=>{days.Add((DateTime)value!);return Task.CompletedTask;},default,match);
+                Check.Require(result.Status==status,result.Status);
+                return (ActivityPage)result.Value!;
+            }
+            var page=await Page(request);
+            Check.Require(calls.Count==2 && calls[1].Older?.Before==before && calls[1].End==end && !page.OlderAvailable &&
+                (first==marker ? page.Next.Positions!.Single().Ended?.Count==1 : page.Rows is [{Line.Event.Path:"selected"}]),
+                "empty slices did not stop exactly before the marker or match slice");
+            if(first==hit && following.Length==0) {
+                await File.AppendAllTextAsync(path,hit+miss);
+                await index.Extend(path,files.Length(path),default);
+                var sparse=await Page(request);
+                Check.Require(calls.Count==3 && sparse.Rows.Length==2 && sparse.Rows[0].Line.RecordStart==end &&
+                    sparse.Rows[1].Line.RecordStart==0,"separated matches changed order or reopened each empty slice");
+            }
+            if(following.Length==0)continue;
+
+            var absent=request with {Query=request.Query with {Search="absent"}};
+            Check.Require((await Page(absent)).Next.Positions is [{Before:0,Fault:null}] && calls.Count==1,"miss did not exhaust in one read");
+            using var cancelled=new CancellationTokenSource();
+            int visits=0;
+            bool Count(string value) {
+                if(value==nameof(RunEventKind.Effect) && ++visits>settings.StoragePageSize)cancelled.Cancel();
+                return false;
+            }
+            try {
+                await host.RunReader.Read(new(id,log,ShowFiles:true,Older:new()),cancelled.Token,null,index,absent,"Pair A",_=>false,Count,new(settings));
+                throw new InvalidDataException("scan returned before cancellation in its second slice");
+            } catch(OperationCanceledException) when(cancelled.IsCancellationRequested) { }
+
+            await File.AppendAllTextAsync(path,Line(LogLine.Effect("Upload","prior","","Remote",1),-1));
+            page=await Page(request);
+            Check.Require(calls.Count==2 && calls[1].Older?.Before==before && calls[1].End==files.Length(path) &&
+                days.SequenceEqual([day.AddDays(-1)]) && page.Rows is [{Line.Event.Path:"selected"}],"raw tail lost progress or changed the slice boundary");
+            using var source=File.Open(path,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite|FileShare.Delete);
+            using var copy=File.Open(copyPath,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite|FileShare.Delete);
+            foreach(bool copyFault in new[]{false,true}) {
+                if(copyFault)copy.Lock(0,blockBytes);
+                source.Lock(0,1);
+                var failed=await Page(request,ApiResult.Partial);
+                if(copyFault)Check.Require(examined==2*settings.StoragePageSize+2,"copy fault rescanned committed slices");
+                Check.Require(calls.Count==2 && failed.Next.Positions is [{Fault:ApiResult.Unreadable,FailedRead:var read}] &&
+                    read==calls[1] && read?.Older?.Before==before,"failure did not retain the exact later slice input");
+                source.Unlock(0,1);
+                var retry=await Page(failed.Next with {Action=ActivityRead.Retry});
+                Check.Require(calls.Count==1 && returned==(copyFault ? 2 : 1) && calls[0].Older?.Before==before && retry.Rows is [{Line.Event.Path:"selected"}] &&
+                    retry.Next.Positions is [{Fault:null,Before:0}],"Retry repeated the empty prefix or lost the selected row");
+                if(copyFault)copy.Unlock(0,blockBytes);
+            }
+            // Preserve the pin as for an append, but break the first descriptor's link after publication.
+            await copy.WriteAsync(new byte[blockBytes]);copy.SetLength(copy.Length+1);await copy.FlushAsync();
+            page=await Page(request);
+            Check.Require(calls.Count==2 && calls[1].Older?.Before==before && returned==2 && page.Rows is [{Line.Event.Path:"selected"}] &&
+                page.Next.Positions is [{Fault:null,Before:0}],"broken chain did not replay just its own slice raw");
+        }
     }
 
     private static async Task Windows(SyncShark.Host.Host host, string folder, Func<int,string,string> line) {

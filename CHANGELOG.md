@@ -10,6 +10,12 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.109
+
+### Changed
+
+- Activity searches on Windows over the last 7 or 30 days are much faster when few or no entries match. Sync Shark no longer reopens each log for every block of the index with no matches.
+
 ## 0.4.108
 
 ### Fixed

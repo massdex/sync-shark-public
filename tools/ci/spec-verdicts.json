@@ -5623,11 +5623,12 @@
         "SyncShark.Host:SyncShark.Host.RunReader",
         "Read(RunLines,CancellationToken,Func<DateTime, Task>?,ActivityIndex?,ActivityRequest?,string?,Func<string, bool>?,Func<string, bool>?,ActivityBlockWindow?)"
       ],
-      "hash": "3800c754656a~c200d272c46d~0aae39f4b0a1~9c5a0385a08d~31e44855d59f~a5c9",
-      "size": 133,
+      "hash": "80e76488843c~010dcd040dff~57bbebd235dd~1795fe3c4b89~d4dfc6d2e4c4~2005",
+      "size": 146,
       "members": [
         "Earlier(DateTimeOffset)",
         "Indexed()",
+        "RestartSlice()",
         "Slice(ActivityIndex.Prefix?,FileStream?,FileStream?)"
       ],
       "verdict": "REASON-RECORDED"
@@ -5639,11 +5640,12 @@
         "SyncShark.Host:SyncShark.Host.RunReader",
         "Read(RunLines,CancellationToken,Func<DateTime, Task>?,ActivityIndex?,ActivityRequest?,string?,Func<string, bool>?,Func<string, bool>?,ActivityBlockWindow?)::Slice(ActivityIndex.Prefix?,FileStream?,FileStream?)"
       ],
-      "hash": "88cbcc365c06~76c679992971~6ba51b478ed4~1fa0fcf01902~892420e78d33~a8e4",
-      "size": 100,
+      "hash": "cd36bb542f06~7d92872168cb~07ac91e0fa4c~1001d0063505~bcb90d5bd797~fe88",
+      "size": 113,
       "members": [
         "Earlier(DateTimeOffset)",
-        "Indexed()"
+        "Indexed()",
+        "RestartSlice()"
       ],
       "verdict": "REASON-RECORDED"
     },
@@ -5654,9 +5656,11 @@
         "SyncShark.Host:SyncShark.Host.RunReader",
         "Read(RunLines,CancellationToken,Func<DateTime, Task>?,ActivityIndex?,ActivityRequest?,string?,Func<string, bool>?,Func<string, bool>?,ActivityBlockWindow?)::Indexed()"
       ],
-      "hash": "e4e780d3044c~fff6cd9a251b~b5c1603e8bdb~46d7cdc57dbc~069ffa4a580d~69ac",
-      "size": 41,
-      "members": [],
+      "hash": "5ec0e63136a3~f6c31341b4c8~e58a8fca818e~7069f4e1af38~f07e471ae015~f6da",
+      "size": 53,
+      "members": [
+        "RestartSlice()"
+      ],
       "verdict": "REASON-RECORDED"
     },
     {
@@ -5701,7 +5705,7 @@
       "members": [],
       "verdict": "FALSE-POSITIVE",
       "occurrence": 0,
-      "use": "3800c754656a~c200d272c46d~0aae39f4b0a1~9c5a0385a08d~31e44855d59f~a5c9",
+      "use": "80e76488843c~010dcd040dff~57bbebd235dd~1795fe3c4b89~d4dfc6d2e4c4~2005",
       "reason": "Zero is the start of the log. A backward read has more only while its byte cursor is positive."
     },
     {
@@ -5716,7 +5720,7 @@
       "members": [],
       "verdict": "FALSE-POSITIVE",
       "occurrence": 0,
-      "use": "3800c754656a~c200d272c46d~0aae39f4b0a1~9c5a0385a08d~31e44855d59f~a5c9",
+      "use": "80e76488843c~010dcd040dff~57bbebd235dd~1795fe3c4b89~d4dfc6d2e4c4~2005",
       "reason": "Zero is the start of the log. The verified-copy traversal has more only while its byte cursor is positive."
     },
     {

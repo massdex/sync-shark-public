@@ -141,6 +141,13 @@ internal sealed class RunReader(Host host, LogFiles files)
                     var query=request!.Query;
                     bool pairMatches=label!(name!);
                     int admitted=items.Count;
+                    long sliceStart=from;
+                    // Only the first slice can replay raw or fail an original read at this request's Retry cursor.
+                    async Task<ApiResult> RestartSlice() {
+                        if(sliceStart==from)return await Slice(null,null,null);
+                        position=sliceStart;
+                        return new(ApiResult.Ok,Page(true));
+                    }
                     while(position>0 && admitted<capacity) {
                         ct.ThrowIfCancellationRequested();
                         var block=prefix!.Find(position);
@@ -149,14 +156,14 @@ internal sealed class RunReader(Host host, LogFiles files)
                         }
                         ReadOnlyMemory<byte> data;
                         try { data=await block.Body(window!,projection!,ct); }
-                        catch(Exception e) when(ActivityIndex.Failure(e)) { ActivityIndex.Report(e);return await Slice(null,null,null); }
+                        catch(Exception e) when(ActivityIndex.Failure(e)) { ActivityIndex.Report(e);return await RestartSlice(); }
                         long origin=block.Origin(host.Settings.LogReadBufferBytes);
                         var payload=block.Payload(data);
                         for(int i=block.Count-1;i>=0 && admitted<capacity;i--) {
                             ct.ThrowIfCancellationRequested();
                             var row=block.Descriptor(data,i);
                             if(origin+row.End>position)continue;
-                            if(origin+row.End!=position)return await Slice(null,null,null);
+                            if(origin+row.End!=position)return await RestartSlice();
                             bool scoped=row.Scoped(input.Scope,payload);
                             if(scoped && row.Ticks<input.Since?.UtcTicks && (prior==null || row.Ticks>prior.Value.UtcTicks))
                                 await Earlier(new DateTimeOffset(row.Ticks,TimeSpan.Zero));
@@ -164,6 +171,7 @@ internal sealed class RunReader(Host host, LogFiles files)
                             if(row.IsMarker || scoped && !(row.Ticks<input.Since?.UtcTicks || row.Ticks>=input.Until?.UtcTicks)) {
                                 admitted++;
                                 if(row.IsMarker || row.Candidate(query,pairMatches,label,field!,payload,i==0 ? 0 : block.Descriptor(data,i-1).TitleEnd)) {
+                                    if(sliceStart!=from)return await RestartSlice();
                                     var text=await LogFiles.Original(original!,start,position,ct);
                                     if(!RunEvent.TryParseStored(text,out var actual,out var evt))return new(ApiResult.Malformed,Page(false));
                                     RunHistory? marker;
@@ -174,7 +182,11 @@ internal sealed class RunReader(Host host, LogFiles files)
                             }
                             position=start;
                         }
-                        if(admitted<capacity && position!=block.Start)return await Slice(null,null,null);
+                        if(admitted<capacity && position!=block.Start)return await RestartSlice();
+                        if(admitted==capacity && items.Count==0) {
+                            sliceStart=position;
+                            admitted=0;
+                        }
                     }
                     return new(ApiResult.Ok,Page(position>0));
                 }
