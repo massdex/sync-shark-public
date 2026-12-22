@@ -10,6 +10,12 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.111
+
+### Fixed
+
+- A file or folder in Dropbox with a tab, a line break or another invisible character in its name no longer stops the whole pair from syncing. If your device cannot use the name, you get a notice for that item and everything else keeps syncing.
+
 ## 0.4.110
 
 ### Added

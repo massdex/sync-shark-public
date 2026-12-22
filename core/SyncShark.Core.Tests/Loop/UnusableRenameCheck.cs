@@ -23,8 +23,10 @@ internal static class UnusableRenameCheck
                 "Renamed in Dropbox to a/x:.txt, a name Windows cannot use. The PC copy keeps its old name until the name is fixed in Dropbox." &&
             Text.Get(TextKey.LocalNameInvalid, (TextArg.Path, "n:"), (TextArg.Message, "m")) ==
                 "Could not use n: on this PC: Windows does not allow that name. m", "A name-refusal text changed its device words");
-        await Case(folder: false);
-        await Case(folder: true);
+        await Case(folder: false, ":", "?");
+        await Case(folder: true, ":", "?");
+        await Case(folder: false, "\t", "\n");
+        await Case(folder: true, "\u0001", "\t");
         await FolderCoverage("new", covered: false);
         await FolderCoverage("new", covered: true);
         await FolderCoverage("bad?", covered: false);
@@ -64,11 +66,11 @@ internal static class UnusableRenameCheck
         } finally { stop.Cancel(); try { await running; } catch (OperationCanceledException) when (ct.IsCancellationRequested) { } }
     }
 
-    private static async Task Case(bool folder)
+    private static async Task Case(bool folder, string firstMark, string secondMark)
     {
         string Named(string mark) => folder ? $"a/f{mark}" : $"a/x{mark}.txt";
         string Content(string path) => folder ? path + "/c.txt" : path;
-        string old = Named(""), colon = Named(":"), question = Named("?"), fixedName = Named("_");
+        string old = Named(""), first = Named(firstMark), second = Named(secondMark), fixedName = Named("_");
         var clock = new TestDoubles.FakeTimeProvider();
         using var pc = new PcUser(clock);
         var (pair, cloud) = await RepairChecks.Bound(pc); var root = pair.LocalRoot;
@@ -88,11 +90,10 @@ internal static class UnusableRenameCheck
         var (loop, work, until) = RepairChecks.Start(pair, db, volume, cloud, log, clock, ct);
         List<string> Waiting() { using var c = db.Connect(); ObservedStore.Scope(c, pair.Id); return c.Rows(SqlKey.WaitingMoveFolders, r => (string)r["key"], ("p", pair.Id),
             ("now", db.NowMs), ("never", long.MaxValue), ("refused", nameof(TextKey.FailNameForbidden))); }
-        bool Quiet() => loop.Status.Phase == PairPhase.Idle && DueBatch.Read(db, pair.Id, db.NowMs, int.MaxValue, ct).Batch.Rows.Count == 0;
         async Task Refused(string from, string to, int expected)
         {
             cloud.User.Move("/Parent/" + from, "/Parent/" + to);
-            await until(() => Volatile.Read(ref failures) > expected || Volatile.Read(ref failures) == expected && Quiet());
+            await until(() => Volatile.Read(ref failures) > expected || Volatile.Read(ref failures) == expected && RepairChecks.Quiet(loop, db, pair, ct));
             Check.Require(failures == expected, $"The refused move to {to} re-ran instead of waiting for observation ({failures} failures)");
             var row = db.Pairs.Find(pair.Id, PathNames.Key(old));
             Check.Require(row is { Base: not null } && row.LastError == $"{nameof(TextKey.FailNameForbidden)}\t{to}",
@@ -105,12 +106,12 @@ internal static class UnusableRenameCheck
                 "Move readiness read a notice that is not a refused move source");
         }
         try {
-            await until(() => db.Pairs.Find(pair.Id, PathNames.Key(Content(old)))?.Base != null && db.Pairs.VisibleNotice(pair.Id, unrelated) != null && Quiet());
+            await until(() => db.Pairs.Find(pair.Id, PathNames.Key(Content(old)))?.Base != null && db.Pairs.VisibleNotice(pair.Id, unrelated) != null && RepairChecks.Quiet(loop, db, pair, ct));
             effects.Clear();
-            await Refused(old, colon, 1);
-            await Refused(colon, question, 2);
-            cloud.User.Move("/Parent/" + question, "/Parent/" + fixedName);
-            await until(() => File.Exists(pc.At("pair/" + Content(fixedName))) && Quiet());
+            await Refused(old, first, 1);
+            await Refused(first, second, 2);
+            cloud.User.Move("/Parent/" + second, "/Parent/" + fixedName);
+            await until(() => File.Exists(pc.At("pair/" + Content(fixedName))) && RepairChecks.Quiet(loop, db, pair, ct));
             Check.Require(File.ReadAllBytes(pc.At("pair/" + Content(fixedName))).SequenceEqual(bytes) && !Path.Exists(pc.At("pair/" + old)),
                 "A usable name did not complete the PC rename");
             TreeCompare.Multiset([nameof(Op.MoveLocal)], effects, "Effects of a Dropbox rename through two unusable names");

@@ -27,6 +27,8 @@ internal static class PathScopeChecks
         Check.Require(PathNames.CaseOnly("cafe\u0301", "CAFÉ") && !PathNames.Same("i\u0307", "İ") && !PathNames.Same("①", "1"), "Case or compatibility mapping changed");
         Check.Require(IgnoreRule.IsIgnored("ignored/\uD800", false, [new(IgnoreRule.KindName.FolderName, "ignored")]),
             "A malformed leaf must not escape its ignored parent folder");
+        Check.Require(IgnoreRule.IsIgnored("cache/a\tb", false, [new(IgnoreRule.KindName.FolderName, "cache")]),
+            "A control character in a name must not escape its ignored parent folder");
         foreach (var depth in new[] { 2, 4 })
         {
             var path = string.Join('/', Enumerable.Repeat("é", depth));

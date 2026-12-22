@@ -25,7 +25,8 @@ internal static class PairLoopChecks
             catch (DirectoryNotFoundException) { throw new RemoteReadStoppedException(TextKey.FailRootChanged, Text.Get(TextKey.FailRootChanged)); }
         }
         public Task<RemoteSeen> ReadOneAsync(string path, CancellationToken ct) { Calls.Count(nameof(ReadOneAsync)); return account.ReadOneAsync(path, ct); }
-        public IAsyncEnumerable<RemotePage> ListAsync(string path, bool deleted, CancellationToken ct) { Calls.Count(nameof(ListAsync)); return account.ListAsync(path, deleted, ct); }
+        internal Func<string,bool,CancellationToken,IAsyncEnumerable<RemotePage>>? Listing { get; init; }
+        public IAsyncEnumerable<RemotePage> ListAsync(string path, bool deleted, CancellationToken ct) { Calls.Count(nameof(ListAsync)); return Listing?.Invoke(path, deleted, ct) ?? account.ListAsync(path, deleted, ct); }
         public IAsyncEnumerable<RemotePage> ChildrenAsync(string path, CancellationToken ct, bool retry = true) { Calls.Count(nameof(ChildrenAsync)); return account.ChildrenAsync(path, ct, retry); }
         public Task<RemotePage> ContinueAsync(string cursor, CancellationToken ct, bool retry = true) { Calls.Count(nameof(ContinueAsync)); if (!retry) Calls.Count("OneShotContinue"); return delayedRead?.Invoke(cursor, ct) ?? account.ContinueAsync(cursor, ct, retry); }
         public Task<bool> WaitForChangeAsync(string cursor, CancellationToken ct) => account.WaitForChangeAsync(cursor, ct);

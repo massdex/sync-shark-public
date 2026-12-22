@@ -9,9 +9,9 @@ public interface ILocalFiles
     void CheckName(string path);
 
     /// <summary>The stored form of a relative path this device reports, by this device's name rules; throws <see cref="ArgumentException"/>
-    /// for a name they refuse. Every rule refuses an empty path, "." and ".." segments, and characters U+0000 to U+001F; Windows keeps
-    /// <see cref="PathNames.NormalizeRelative"/>, which reads a backslash as a separator, and other devices refuse it with
-    /// <see cref="PathNames.NormalizeInventoryPath"/>.</summary>
+    /// for a name they refuse. Every rule refuses an empty path, "." and ".." segments, and NUL; Windows keeps
+    /// <see cref="PathNames.NormalizeRelative"/>, which also refuses U+0001 to U+001F and reads a backslash as a separator, and other devices
+    /// refuse a backslash with <see cref="PathNames.NormalizeInventoryPath"/>.</summary>
     string LocalPath(string path);
 
     /// <summary>Resolve a missed composed folder for listing. Null is unproved; a result without facts proves absence.</summary>

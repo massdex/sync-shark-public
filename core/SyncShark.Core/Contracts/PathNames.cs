@@ -72,7 +72,6 @@ public static partial class PathNames
         });
     }
     /// <summary>The Dropbox spelling of a finished case rename.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static string CaseRenamePath(string path, string suffix) => path + suffix;
     /// <summary>Appends one name to a relative path, omitting the separator at the root.</summary>
     public static string Child(string parentPath, string name) =>
@@ -212,7 +211,7 @@ public static partial class PathNames
     /// <summary>Normalizes a relative path after rejecting unsafe segments.</summary>
     public static string NormalizeRelative(string value)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        ArgumentException.ThrowIfNullOrEmpty(value);
         var path = value.AsSpan().Trim("/\\");
         if (path.IsEmpty || Path.IsPathRooted(path)) throw new ArgumentException(Text.Get(TextKey.RelativePathRequired), nameof(value));
         if (!RelativePaths.ValidSegments(path, out var changed)) throw new ArgumentException(Text.Get(TextKey.UnsafePathSegment), nameof(value));
@@ -237,8 +236,9 @@ public static partial class PathNames
     public static string NormalizeInventoryPath(string value)
     {
         ArgumentException.ThrowIfNullOrEmpty(value);
+        // SQLite's text functions stop at NUL, so a stored path never holds one.
         if (value.StartsWith('/') || value.Contains('\\') ||
-            value.Any(char.IsControl) || value.Split('/').Any(part => part.Length == 0 || part is "." or ".."))
+            value.Contains('\0') || value.Split('/').Any(part => part.Length == 0 || part is "." or ".."))
             throw new ArgumentException(Text.Get(TextKey.InvalidInventoryPath), nameof(value));
         return value;
     }

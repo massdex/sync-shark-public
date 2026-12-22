@@ -19,11 +19,14 @@ internal static class RepairChecks
     internal static Func<Func<bool>, Task> Until(Task pump, Task running, CancellationToken ct) => async done => {
         while (!done()) { ct.ThrowIfCancellationRequested(); if (running.IsCompleted) await running; if (pump.IsCompleted) await pump; await Task.Yield(); }
     };
+    /// <summary>Whether the pair has settled: its loop is idle and none of its rows is due.</summary>
+    internal static bool Quiet(PairLoop loop, Db db, PairDef pair, CancellationToken ct) =>
+        loop.Status.Phase == PairPhase.Idle && DueBatch.Read(db, pair.Id, db.NowMs, int.MaxValue, ct).Batch.Rows.Count == 0;
     /// <summary>Starts the pair's loop on this volume and the volume's pump; <c>Work</c> ends when both stop.</summary>
     internal static (PairLoop Loop, Task Work, Func<Func<bool>, Task> Until) Start(PairDef pair, Db db, VolumeFeed volume, FakeDropbox cloud, ILog log,
-        TimeProvider clock, CancellationToken ct)
+        TimeProvider clock, CancellationToken ct, IRemoteReader? reader = null)
     {
-        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, clock);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (reader ?? cloud, cloud), SettingsParser.Load(), log, clock);
         var pump = volume.RunAsync(ct); var running = loop.RunAsync(ct);
         return (loop, Task.WhenAll(running, pump), Until(pump, running, ct));
     }

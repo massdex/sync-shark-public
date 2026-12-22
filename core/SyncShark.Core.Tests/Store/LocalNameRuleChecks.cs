@@ -19,14 +19,19 @@ internal static class LocalNameRuleChecks
             await using (var portable = await Db.OpenAsync(Path.Combine(temp.FullName, "portable.db"), new PortableNames(), default))
             {
                 var p = await Pair(portable, temp.FullName);
-                await Local(portable, p, "CON.txt");
-                Check.Require(portable.Pairs.Find(p, PathNames.Key("CON.txt"))?.Path == "CON.txt", "A device whose rules allow CON.txt could not record it");
-                foreach (var path in new[] { "..", "a/../b", ".", "a\\b", "a//b", "a\u0001b" }) await Refused(portable, p, path);
+                foreach (var path in new[] { "CON.txt", "a\u0001b" })
+                {
+                    await Local(portable, p, path);
+                    Check.Require(portable.Pairs.Find(p, PathNames.Key(path))?.Path == path, "A device whose rules allow " + path + " could not record it exactly");
+                }
+                foreach (var path in new[] { "..", "a/../b", ".", "a\\b", "a//b", "a\0b" }) await Refused(portable, p, path);
             }
             await using (var windows = await Db.OpenAsync(Path.Combine(temp.FullName, "windows.db"), Convergence.PcUser.Device(), default))
             {
                 var p = await Pair(windows, temp.FullName);
-                foreach (var path in new[] { "CON.txt", "trailing.", "..", "a\u0001b" }) await Refused(windows, p, path);
+                foreach (var path in new[] { "CON.txt", "trailing.", "..", "a\u0001b", " ", "  ", " /a" }) await Refused(windows, p, path);
+                await Local(windows, p, "\u0085");
+                Check.Require(windows.Pairs.Find(p, PathNames.Key("\u0085"))?.Path == "\u0085", "Windows can use a name that is one invisible blank, but its record was refused");
                 await Local(windows, p, "a\\b");
                 Check.Require(windows.Pairs.Find(p, PathNames.Key("a/b"))?.Path == "a/b", "The Windows rule no longer joins a backslash path");
             }

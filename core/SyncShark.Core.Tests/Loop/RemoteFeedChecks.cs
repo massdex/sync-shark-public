@@ -19,7 +19,7 @@ internal static class RemoteFeedChecks
         }
     }
 
-    private static async Task<string> SeedSyncedFile(PairDef pair, FakeDropbox cloud, Db db, VolumeFeed volume, CancellationToken ct)
+    internal static async Task<string> SeedSyncedFile(PairDef pair, FakeDropbox cloud, Db db, VolumeFeed volume, CancellationToken ct)
     {
         var path = Path.Combine(pair.LocalRoot, "old"); File.WriteAllBytes(path, [42]);
         var local = LocalStat.Read(path)!; var remote = cloud.User.Create(pair.RemoteRoot + "/old", [42]);

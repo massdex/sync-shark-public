@@ -97,8 +97,6 @@ public sealed record IgnoreRule([property: System.Text.Json.Serialization.JsonRe
     public static bool IsIgnored(string relativePath, bool isDirectory, IReadOnlyList<IgnoreRule> rules)
     {
         if (relativePath.Length == 0 || rules.Count == 0) return false;
-        // A malformed listed name (control character, empty segment, '.' or '..') matches no rule, so the item
-        // reaches its own item-level name check and gets one notice instead of failing the whole run.
         string path;
         try { path = PathNames.NormalizeInventoryPath(relativePath.Replace('\\', '/')); }
         catch (ArgumentException) { return false; }
