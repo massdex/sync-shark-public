@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Windows;
 using Massdex.SyncShark.Desktop.Services;
-using ThemeMode = Massdex.SyncShark.Desktop.Services.ThemeMode;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels;
 using Massdex.SyncShark.Desktop.ViewModels.Settings;
@@ -22,7 +21,7 @@ public sealed class SettingsShortcutTests(WpfTestApp wpf)
         var window = new Window { DataContext = shell, Content = view, ShowActivated = false, ShowInTaskbar = false };
         try {
             window.Show(); window.UpdateLayout();
-            Assert.Equal(new[] { ThemeMode.System, ThemeMode.Light, ThemeMode.Dark, ThemeMode.Amoled }, settings.Choices);
+            Assert.Equal(new[] { ThemeMode.System, ThemeMode.Light, ThemeMode.Dark, ThemeMode.Amoled, ThemeMode.HighContrast }, settings.Choices);
             Assert.Equal(TrayState.Watching,view.FinPreview.Content);
             Assert.Same(view.FindResource("StatusMark"),view.FinPreview.ContentTemplate);
             Assert.Same(shell.Tray.PauseResumeCommand, view.PauseResume.Command);

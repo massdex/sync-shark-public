@@ -10,7 +10,7 @@ using SyncShark.Core.Contracts;
 namespace SyncShark.Android.Storage;
 
 /// <summary>Keeps displaced versions in private, no-backup storage. Retention starts at recycling, not the source mtime.</summary>
-public sealed class PrivateBin(string dataRoot, int retentionDays)
+public sealed class PrivateBin(string dataRoot)
 {
     private readonly string root = Path.Combine(dataRoot, ResourceNames.RootBinFolder);
     // Trim cannot remove a copy between the flush and removal of its original.
@@ -126,7 +126,7 @@ public sealed class PrivateBin(string dataRoot, int retentionDays)
     }
 
     internal Task<IReadOnlySet<string>> EmptyAsync(CancellationToken ct) => ClearAsync(null, ct);
-    internal Task<IReadOnlySet<string>> TrimAsync(TimeProvider clock, CancellationToken ct) => ClearAsync(clock.GetUtcNow().UtcDateTime.AddDays(-retentionDays), ct);
+    internal Task<IReadOnlySet<string>> TrimAsync(TimeProvider clock, int days, CancellationToken ct) => ClearAsync(AppSettings.TrimCutoff(clock, days), ct);
 
     private async Task<IReadOnlySet<string>> ClearAsync(DateTime? cutoff, CancellationToken ct)
     {

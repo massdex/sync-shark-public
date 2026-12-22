@@ -55,7 +55,7 @@ internal static partial class ActorChecks
             await db.Observed.ApplyRemoteAsync(pair.Id,[new("old",null)],null,default);
             await actor.RunAsync([new(Op.DeleteLocal,db.Pairs.Find(pair.Id,PathNames.Key("old"))!)],true,default);
             Check.Require(!Directory.Exists(At("old")) && await files.BinSizeAsync([],default)==2*bytes.Length,"Whole-folder custody lost a version");
-            await db.PruneRecoveryAsync(await files.TrimBinAsync([],TimeProvider.System,default),default);
+            await db.PruneRecoveryAsync(await files.TrimBinAsync([],TimeProvider.System,db.AppSettings.TrimDays(SettingsParser.Load()),default),default);
         }
         await using var reopened = await Db.OpenAsync(database,default);
         var engine = Engine(reopened);
@@ -106,8 +106,10 @@ internal static partial class ActorChecks
         var installed = await files.TryRestore(pair,"installed",remote,null,extraCopy,provider.NewHash,()=>Task.FromResult(true),default);
         Check.Require(installed != null && files.Read(pair,"installed")==installed && reopened.Pairs.Find(pair.Id,PathNames.Key("installed"))==null,
             "A published file was not observable before its store commit");
-        Directory.SetLastWriteTimeUtc(Path.Combine(root,sibling.Entry),DateTime.UnixEpoch);
-        await reopened.PruneRecoveryAsync(await files.TrimBinAsync([],TimeProvider.System,default),default);
+        Directory.SetLastWriteTimeUtc(Path.Combine(root,sibling.Entry), DateTime.UtcNow.AddDays(-2));
+        Check.Require((await files.TrimBinAsync([], TimeProvider.System, int.MaxValue, default)).Contains(sibling.Entry),
+            "A long retention overflowed or lost a recent entry");
+        await reopened.PruneRecoveryAsync(await files.TrimBinAsync([], TimeProvider.System, 1, default), default);
         Check.Require(await Find("old/b",remote.Hash!)==null && !File.Exists(bad),"Expired entry or its hint survived startup");
         await reopened.Observed.ApplyRemoteAsync(pair.Id,[new("again",null)],null,default);
         await engine.RunAsync([new(Op.DeleteLocal,reopened.Pairs.Find(pair.Id,PathNames.Key("again"))!)],true,default);

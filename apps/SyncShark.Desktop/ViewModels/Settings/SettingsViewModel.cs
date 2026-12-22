@@ -7,46 +7,51 @@ using Massdex.SyncShark.Desktop.Host;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Settings;
 
-/// <summary>Exposes the Desktop preferences and the host's app setting for names Windows cannot use.</summary>
+/// <summary>Exposes Desktop preferences and the host's settings for Windows names, theme, status icons and recycle bin retention.</summary>
 public sealed class SettingsViewModel : ViewModelBase
 {
+    private readonly ThemeService themes;
+    private readonly global::SyncShark.Core.Contracts.EngineSettings defaults = global::SyncShark.Core.Contracts.SettingsParser.Load();
+    private int binDays;
+
     /// <summary>Connect the preference editors to their saved values.</summary>
     public SettingsViewModel(ThemeService themes, IExternalActions external, IStructuredHost? host = null, Connections.ConnectionsViewModel? accounts = null, IDialogService? dialogs = null) : this(themes, external, WpfExternalActions.RunKey, host, accounts: accounts, dialogs: dialogs) { }
 
     internal SettingsViewModel(ThemeService themes, IExternalActions external, string runKey, IStructuredHost? host = null, ReleaseUpdates? updates = null, Connections.ConnectionsViewModel? accounts = null, IDialogService? dialogs = null)
     {
-        // The host saves the app setting: the row shows the value of the last status read and saves through host.setSettings; a refusal stays on the row.
+        this.themes = themes;
+        binDays = defaults.RecycleBinTrimDays;
+        Task<ApiResult> Save(HostSettings change) => host?.Call(HostMethods.HostSetSettings, change)
+            ?? throw new InvalidOperationException(ClientText.Get(ClientKey.ConnectionNotRunningTitle));
+        static void RequireSaved(ApiResult reply)
+        {
+            if (!reply.IsOk()) throw new InvalidOperationException(HostOutcomeText.Display(reply));
+        }
         Drives = new(host, accounts);
         BinAction = new(action => host == null ? Task.CompletedTask : RunBinAction(host, dialogs, action),
             _ => host != null, error => BinError = error.Message);
         FixWindowsNames = new(() => fixWindowsNames, async value => {
-            if (host == null) return;
             CanTryAgain = false;
-            var reply = await host.Call(HostMethods.HostSetSettings, new HostSettings(FixWindowsNames: value));
-            if (!reply.IsOk()) {
-                CanTryAgain = HostOutcomeText.SaveFailed(reply) && value != fixWindowsNames;
-                throw new InvalidOperationException(HostOutcomeText.Display(reply));
-            }
+            var reply = await Save(new(FixWindowsNames: value));
+            CanTryAgain = HostOutcomeText.SaveFailed(reply) && value != fixWindowsNames;
+            RequireSaved(reply);
             fixWindowsNames = value;
         });
         TryAgain = Command(() => { if (CanTryAgain) FixWindowsNames.Value = !fixWindowsNames; });
         StartWithWindows = new(nameof(StartWithWindows), () => WpfExternalActions.StartsWithWindows(runKey), value => WpfExternalActions.SetStartWithWindows(value, runKey));
-        IconStyle = new(nameof(IconStyle), themes.ReadIconStyle, themes.SelectIcons, () => themes.IconStyle);
-        Choice = new(nameof(Choice), themes.ReadPreference, themes.Select, () => themes.Preference);
+        IconStyle = new(() => themes.IconStyle, async value => { RequireSaved(await Save(new(StatusIcons: value))); themes.SelectIcons(value); });
+        Choice = new(() => themes.Preference, async value => { RequireSaved(await Save(new(Theme: value))); themes.Select(value); });
+        BinDays = new(() => binDays, async value => {
+            if (value < 1) throw new ArgumentException(ClientText.Get(ClientKey.BinDaysInvalid));
+            RequireSaved(await Save(new(RecycleBinTrimDays: value)));
+            binDays = value;
+            OnPropertyChanged(nameof(BinHint));
+        });
         ExportDiagnostics = Command(ExportLogs);
         updates ??= ReleaseUpdates.Default;
         // Keep the button parameter null: foreground events pass EventArgs so failed automatic checks stay silent.
         CheckForUpdates = Bind(parameter => CheckForUpdatesAsync(updates, parameter is EventArgs), _ => !updateBusy);
-        UpdateNow = Command(async () => {
-            if (offer == null) return;
-            BeginUpdate("UpdateDownloading");
-            try {
-                await updates.DownloadAndLaunchAsync(offer);
-                updateText = DesktopText.Format(nameof(ClientKey.UpdateLaunchedFormat), EngineText.Get(TextKey.UpdateLaunched));
-            }
-            catch (Exception ex) { updateText = DesktopText.Get("UpdateFailed") + ex.Data[TextKey.UpdateCleanup]; throw; }
-            finally { EndUpdate(); }
-        }, () => !updateBusy && offer != null);
+        UpdateNow = Command(() => UpdateNowAsync(updates), () => !updateBusy && offer != null);
         OpenInstalledApps = Command<string>(link => { external.OpenLink(link); ClearError(); });
     }
 
@@ -70,6 +75,18 @@ public sealed class SettingsViewModel : ViewModelBase
             ? ClientText.Format(ClientKey.BinBytes, bytes) : null;
         OnPropertyChanged(nameof(BinSize));
         if (BinSize == null) throw new InvalidOperationException(result.IsOk() ? ClientText.Get(ClientKey.SyncSharkDidNotComplete) : HostOutcomeText.Display(result));
+    }
+
+    private async Task UpdateNowAsync(ReleaseUpdates updates)
+    {
+        if (offer == null) return;
+        BeginUpdate("UpdateDownloading");
+        try {
+            await updates.DownloadAndLaunchAsync(offer);
+            updateText = DesktopText.Format(nameof(ClientKey.UpdateLaunchedFormat), EngineText.Get(TextKey.UpdateLaunched));
+        }
+        catch (Exception ex) { updateText = DesktopText.Get("UpdateFailed") + ex.Data[TextKey.UpdateCleanup]; throw; }
+        finally { EndUpdate(); }
     }
 
     private async Task CheckForUpdatesAsync(ReleaseUpdates updates, bool automatic)
@@ -115,8 +132,10 @@ public sealed class SettingsViewModel : ViewModelBase
     public string? BinError { get => binError; private set => SetProperty(ref binError, value); }
     /// <summary>Last measured logical size of retained files.</summary>
     public string? BinSize { get; private set; }
+    /// <summary>Days to retain removed and replaced files at startup.</summary>
+    public SettingPreference<int> BinDays { get; }
     /// <summary>Where to copy files out before startup expires them.</summary>
-    public string BinHint => ClientText.Format(ClientKey.BinLocation, global::SyncShark.Core.Contracts.SettingsParser.Load().RecycleBinTrimDays);
+    public string BinHint => ClientText.Format(ClientKey.BinLocation, binDays);
 
     /// <summary>Copies retained logs to a fresh text file in Downloads without contacting the host.</summary>
     public AsyncRelayCommand ExportDiagnostics { get; }
@@ -148,6 +167,12 @@ public sealed class SettingsViewModel : ViewModelBase
     internal void ApplyStatus(StatusRead status)
     {
         if (status.Host?.Settings is not { } settings) return;
+        var theme = settings.Theme ?? ThemeMode.System;
+        var icons = settings.StatusIcons ?? StatusIconStyle.Combined;
+        if (themes.Preference != theme) { themes.Select(theme); Choice.Reload(); }
+        if (themes.IconStyle != icons) { themes.SelectIcons(icons); IconStyle.Reload(); }
+        themes.ImportChoices(settings, Choice, IconStyle);
+        if (SetProperty(ref binDays, settings.TrimDays(defaults), nameof(BinHint))) BinDays.Reload();
         if (fixWindowsNames != settings.FixWindowsNames) CanTryAgain = false;
         fixWindowsNames = settings.FixWindowsNames; FixWindowsNames.Reload();
     }
@@ -155,7 +180,7 @@ public sealed class SettingsViewModel : ViewModelBase
     public string? Version { get; } = ReleaseUpdates.InstalledVersion;
     /// <summary>Opens the Windows installed-apps page, without initiating uninstall.</summary>
     public AsyncRelayCommand OpenInstalledApps { get; }
-    /// <summary>The supported persistent theme selections, excluding system-enforced high contrast.</summary>
+    /// <summary>The supported theme selections.</summary>
     public IReadOnlyList<ThemeMode> Choices => ThemeService.Choices;
     /// <summary>Labels for each supported activity mark style.</summary>
     public IReadOnlyDictionary<StatusIconStyle,string> IconStyles { get; } = Enum.GetValues<StatusIconStyle>().ToDictionary(s => s, s => Text.DesktopText.Get(s.ToString()));

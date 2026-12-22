@@ -5,7 +5,7 @@
     <Path Fill="{DynamicResource DropboxCloud}" Data="{Binding Source={x:Static core:BrandMark.WavePath},Mode=OneTime}"/>
     <Border x:Name="Corner" Canvas.Left="62" Canvas.Top="62" Width="36" Height="36" CornerRadius="18" Background="{DynamicResource Surface}"><g:CommandGlyph x:Name="Symbol" Width="28" Height="28" IconName="{Binding Converter={StaticResource StatusColour}}" Foreground="{DynamicResource Ink}"/></Border>
   </Canvas></Viewbox><DataTemplate.Triggers>
-    <Trigger SourceName="Mark" Property="Tag" Value="{x:Static s:StatusIconStyle.Symbol}"><Setter TargetName="Fin" Property="Fill" Value="{DynamicResource Ink}"/></Trigger>
-    <Trigger SourceName="Mark" Property="Tag" Value="{x:Static s:StatusIconStyle.Colour}"><Setter TargetName="Corner" Property="Visibility" Value="Collapsed"/></Trigger>
+    <Trigger SourceName="Mark" Property="Tag" Value="{x:Static core:StatusIconStyle.Symbol}"><Setter TargetName="Fin" Property="Fill" Value="{DynamicResource Ink}"/></Trigger>
+    <Trigger SourceName="Mark" Property="Tag" Value="{x:Static core:StatusIconStyle.Colour}"><Setter TargetName="Corner" Property="Visibility" Value="Collapsed"/></Trigger>
   </DataTemplate.Triggers></DataTemplate>
 </ResourceDictionary>

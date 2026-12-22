@@ -54,7 +54,7 @@ public interface ILocalFiles
     (long Volume, string FileId, DriveType? Type) RootIdentity(string path);
 
     /// <summary>Trims expired entries and returns names of entries still present in accessible private bins.</summary>
-    Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct);
+    Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, int days, CancellationToken ct);
 
     /// <summary>Permanently empties accessible private bins and returns names of entries still present; null if unsupported.</summary>
     Func<IEnumerable<string>, CancellationToken, Task<IReadOnlySet<string>>>? EmptyBin => null;

@@ -1,4 +1,6 @@
 global using System;
+global using ThemeMode = SyncShark.Core.Contracts.ThemeMode;
+global using StatusIconStyle = SyncShark.Core.Contracts.StatusIconStyle;
 global using System.Collections.Generic;
 global using System.IO;
 global using System.Linq;

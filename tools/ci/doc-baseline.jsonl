@@ -985,8 +985,6 @@
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:ThemeServiceTests.Absent_prefe~rence_files_~use_the_defa~ults():void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:ThemeServiceTests.An_unreadabl~e_theme_file~_starts_with~_defaults_an~d_reports_on~_the_setting~s_row():void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:ThemeServiceTests.High_contras~t_overrides_~every_saved_~choice(ThemeMode):void", ""], "value": 1}
-{"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:ThemeServiceTests.Icon_style_u~pdates_activ~ity_marks_an~d_survives_r~estart_indep~endently_of_~theme():void", ""], "value": 1}
-{"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:ThemeServiceTests.Restart_loads_the_saved_theme():void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:ThemeServiceTests.System_follo~ws_Windows_b~ut_explicit_~choices_do_n~ot():void", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:ThemeServiceTests.ThemeServiceTests(WpfTestApp)", ""], "value": 1}
 {"key": ["SyncShark.Desktop.Tests", "CS1591", "Massdex.SyncShark.Desktop.Tests.Services:TrayPlacementTests.A_hundred_pe~rcent_monito~r_uses_its_p~hysical_work~_area():void", ""], "value": 1}

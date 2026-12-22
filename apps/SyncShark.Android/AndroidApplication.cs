@@ -25,7 +25,7 @@ public sealed class AndroidApplication(IntPtr handle, JniHandleOwnership ownersh
         var root = FolderAccess.DataRoot(this);
         var appLog = Runner.OpenAppLog(root, settings.LogBufferCharacters);
         RegisterActivityLifecycleCallbacks(new Update.UpdateForeground());
-        var local = new LocalWrites(this, settings, appLog);
+        var local = new LocalWrites(this, appLog);
         Main.BinSize = local.Bin.SizeAsync;
         Main.RetentionDays = settings.LogRetentionDays;
         var api = new DropboxApi(DropboxHttp.CreateClient(settings), settings.Clock, settings, appLog);

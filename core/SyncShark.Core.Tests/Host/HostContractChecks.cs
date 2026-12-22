@@ -331,7 +331,7 @@ internal static class HostContractChecks
             });
         await f.Start(); var pair = await f.AddPaused("Rules"); var id = pair.Id; var db = f.Host.Store!;
         var a = new IgnoreRule(IgnoreRule.KindName.FileName, "alpha"); var b = a with { Value = "bravo" }; var c = a with { Value = "charlie" };
-        await db.SetFixWindowsNamesAsync(true, ct);
+        await db.SetAppSettingsAsync(true, null, null, null, ct);
         await db.Pairs.SetRulesAsync(id, r => r with { Ignores = [a,b], Exclusions = [new("kept")], FirstSynced = false }, ct);
         if (running) await f.Host.Pause(db.Pairs.Find(id), false, ct);
         var scope = running ? await attached.Task.WaitAsync(ct) : null;
@@ -485,7 +485,7 @@ internal static class HostContractChecks
 
     private sealed class FullBin : PortableNames, ILocalFiles
     {
-        Task<IReadOnlySet<string>> ILocalFiles.TrimBinAsync(IEnumerable<string> roots, TimeProvider clock, CancellationToken ct) =>
+        Task<IReadOnlySet<string>> ILocalFiles.TrimBinAsync(IEnumerable<string> roots, TimeProvider clock, int days, CancellationToken ct) =>
             throw new InsufficientSpaceException(new IOException());
     }
 

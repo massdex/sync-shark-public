@@ -45,7 +45,7 @@
     {"key": "ItemPin", "method": "item.pin", "kind": "act", "cli": ["MakeOnlineOnly", "KeepOnThisPc"]},
     {"key": "ItemDeleteRefusedVersion", "method": "item.deleteRefusedVersion", "kind": "act", "cli": ["DeleteNotice"]},
     {"key": "ItemRename", "method": "item.rename", "kind": "act", "cli": ["NoticesRename", "NoticesRenameAll"]},
-    {"key": "HostSetSettings", "method": "host.setSettings", "kind": "act", "cli": ["SettingsFixNames"]}
+    {"key": "HostSetSettings", "method": "host.setSettings", "kind": "act", "cli": ["SettingsFixNames", "SettingsTheme", "SettingsStatusIcons", "SettingsBinDays"]}
   ],
   "commands": [
     {
@@ -116,6 +116,27 @@
       "effect": "Set the app-wide choice to rename in Dropbox by itself the names Windows cannot use.",
       "key": "SettingsFixNames",
       "options": ["Choice"]
+    },
+    {
+      "command": "settings theme",
+      "usage": "settings theme --choice system|light|dark|amoled|high-contrast",
+      "effect": "Choose the application theme.",
+      "key": "SettingsTheme",
+      "options": ["Choice"]
+    },
+    {
+      "command": "settings status-icons",
+      "usage": "settings status-icons --choice colour|symbol|combined",
+      "effect": "Choose how activity status icons are shown.",
+      "key": "SettingsStatusIcons",
+      "options": ["Choice"]
+    },
+    {
+      "command": "settings bin-days",
+      "usage": "settings bin-days --days <n>",
+      "effect": "Keep removed and replaced files for a whole number of days (at least 1).",
+      "key": "SettingsBinDays",
+      "options": ["Days"]
     },
     {
       "command": "make online-only",
@@ -496,9 +517,12 @@
         "dropbox",
         "app",
         "on",
-        "off"
+        "off",
+        "system", "light", "dark", "amoled", "high-contrast",
+        "colour", "symbol", "combined"
       ]
     },
+    { "key": "Days", "flag": "--days", "takesValue": true, "values": [] },
     {
       "key": "FirstSync",
       "flag": "--first-sync",

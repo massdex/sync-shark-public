@@ -11,9 +11,7 @@ public sealed class ThemeService : IDisposable
 {
     private const string PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     private readonly Application _application;
-    private readonly PreferencePaths _preferencePaths;
-    private Exception? _themeFailure;
-    private Exception? _iconFailure;
+    private string? legacyTheme;
     /// <summary>The saved user choice before system theme and high-contrast overrides.</summary>
     public ThemeMode Preference { get; private set; }
     private ThemeMode? _applied;
@@ -24,23 +22,25 @@ public sealed class ThemeService : IDisposable
     public ThemeService(Application application, string? preferenceFile = null)
     {
         _application = application;
-        _preferencePaths = preferenceFile is null ? PreferencePaths.Default : PreferencePaths.Beside(preferenceFile);
-        Preference = LoadChoice(_preferencePaths.Theme, ThemeMode.System, IsChoice, out _themeFailure);
-        _application.Resources[nameof(StatusIconStyle)] = LoadChoice(_preferencePaths.IconStyle, StatusIconStyle.Combined, Enum.IsDefined, out _iconFailure);
+        legacyTheme = preferenceFile ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), InstanceName.Product, "theme.txt");
+        _application.Resources[nameof(StatusIconStyle)] = StatusIconStyle.Combined;
     }
 
     /// <summary>The theme last applied.</summary>
     public ThemeMode Current => _applied ?? ThemeMode.Light;
 
-    /// <summary>Applies the current Windows theme and starts following changes.</summary>
-    public void Start()
+    /// <summary>Applies the saved appearance before the first host status and follows Windows changes.</summary>
+    public void Start(string localAppData)
     {
-        Apply();
-        if (_started)
-        {
-            return;
+        if (_started) return;
+        try {
+            var saved = global::SyncShark.Core.Store.LaunchAppearance.Read(localAppData);
+            Preference = saved.Theme;
+            SelectIcons(saved.Icons);
+        } catch (InvalidDataException error) {
+            global::SyncShark.Cli.Shared.LogFiles.Result(nameof(ThemeService), error.GetType().Name);
         }
-
+        Apply();
         _started = true;
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
@@ -103,63 +103,47 @@ public sealed class ThemeService : IDisposable
         AppearanceChanged?.Invoke();
     }
 
-    private static T LoadChoice<T>(string path, T fallback, Func<T,bool> allowed, out Exception? failure) where T : struct, Enum
+    // Consult the old files only on the first attached status, and only for missing settings.
+    internal void ImportChoices(global::SyncShark.Core.Contracts.AppSettings settings,
+        ViewModels.Settings.SettingPreference<ThemeMode> theme, ViewModels.Settings.SettingPreference<StatusIconStyle> icons)
     {
-        failure = null;
-        string text;
-        try { text = File.ReadAllText(path); }
-        catch (FileNotFoundException) { return fallback; }
-        catch (DirectoryNotFoundException) { return fallback; }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { failure = error; return fallback; }
-        return Enum.TryParse<T>(text, out var saved) && allowed(saved) ? saved : fallback;
+        if (legacyTheme is not { } path) return;
+        legacyTheme = null;
+        if (settings.Theme == null) Import(path, theme, ClientKey.ThemeChoice);
+        if (settings.StatusIcons == null) Import(Path.Combine(Path.GetDirectoryName(path) ?? "", "status-icons.txt"), icons, ClientKey.StatusIconStyle);
     }
 
-    /// <summary>The saved theme, or the remembered read failure the Settings row reports.</summary>
-    internal ThemeMode ReadPreference() => _themeFailure is null ? Preference : throw PreferenceFailure(_themeFailure, ClientKey.ThemeChoice);
+    private static void Import<T>(string path, ViewModels.Settings.SettingPreference<T> row, ClientKey key) where T : struct, Enum
+    {
+        try {
+            if (global::SyncShark.Core.Contracts.EnumNames.TryExact<T>(File.ReadAllText(path).Trim(), out var saved)) row.Import(saved);
+        }
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+            row.ErrorMessage = ClientText.PreferenceUnreadable(ClientText.Get(key), error.Message);
+        }
+    }
 
-    /// <summary>The saved activity-mark style, or the remembered read failure the Settings row reports.</summary>
-    internal StatusIconStyle ReadIconStyle() => _iconFailure is null ? IconStyle : throw PreferenceFailure(_iconFailure, ClientKey.StatusIconStyle);
+    internal static IReadOnlyList<ThemeMode> Choices { get; } = Array.AsReadOnly(new[] { ThemeMode.System, ThemeMode.Light, ThemeMode.Dark, ThemeMode.Amoled, ThemeMode.HighContrast });
 
-    private static InvalidOperationException PreferenceFailure(Exception cause, ClientKey choice) =>
-        new(ClientText.PreferenceUnreadable(ClientText.Get(choice), cause.Message));
-
-    internal static IReadOnlyList<ThemeMode> Choices { get; } = Array.AsReadOnly(new[] { ThemeMode.System, ThemeMode.Light, ThemeMode.Dark, ThemeMode.Amoled });
-    internal static bool IsChoice(ThemeMode mode) => Choices.Contains(mode);
-
-    /// <summary>Persists the requested theme and reapplies the effective palette.</summary>
+    /// <summary>Apply a choice confirmed by the host, respecting Windows high contrast.</summary>
     public void Select(ThemeMode choice)
     {
-        if (!IsChoice(choice)) throw new ArgumentOutOfRangeException(nameof(choice));
-        SaveChoice(_preferencePaths.Theme, choice.ToString());
-        _themeFailure = null;
+        if (!Enum.IsDefined(choice)) throw new ArgumentOutOfRangeException(nameof(choice));
         Preference = choice;
         Apply();
     }
 
     /// <summary>The appearance of internal activity status marks, independent of the theme.</summary>
     public StatusIconStyle IconStyle => (StatusIconStyle)_application.Resources[nameof(StatusIconStyle)];
-    /// <summary>Persists the new style and immediately updates visible activity marks.</summary>
+    /// <summary>Apply the host's style to visible activity marks.</summary>
     public void SelectIcons(StatusIconStyle choice)
     {
-        SelectAppearance(_preferencePaths.IconStyle, choice);
-        _iconFailure = null;
-    }
-
-    private void SelectAppearance<T>(string path, T choice) where T : struct, Enum
-    {
         if (!Enum.IsDefined(choice)) throw new ArgumentOutOfRangeException(nameof(choice));
-        SaveChoice(path, choice.ToString());
-        _application.Resources[typeof(T).Name] = choice;
+        if (IconStyle == choice) return;
+        _application.Resources[nameof(StatusIconStyle)] = choice;
         AppearanceChanged?.Invoke();
-    }
-
-    private static void SaveChoice(string path, string value)
-    {
-        var directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-        var temporary = path + ".new";
-        File.WriteAllText(temporary, value);
-        File.Move(temporary, path, true);
     }
 
     internal static ThemeMode Resolve(ThemeMode choice, bool highContrast, bool windowsDark) => highContrast ? ThemeMode.HighContrast : choice != ThemeMode.System ? choice : windowsDark ? ThemeMode.Dark : ThemeMode.Light;

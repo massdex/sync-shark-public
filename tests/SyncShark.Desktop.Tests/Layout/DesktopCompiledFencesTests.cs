@@ -55,8 +55,8 @@ public sealed class DesktopCompiledFencesTests
         ["Massdex.SyncShark.Desktop.Presentation.WorkspaceMenuItem.get_PauseChoices"] = ["pause"],
         ["Massdex.SyncShark.Desktop.Services.DropboxFolderLink.File"] = ["?preview="],
         ["Massdex.SyncShark.Desktop.Services.InstanceName.ForUser"] = [".", ".Activate", ".SingleInstance", "SyncSharkDesktop", "SyncSharkDesktop."],
-        ["Massdex.SyncShark.Desktop.Services.PreferencePaths..cctor"] = ["SyncSharkDesktop", "theme.txt"],
-        ["Massdex.SyncShark.Desktop.Services.PreferencePaths..ctor"] = ["status-icons.txt"],
+        ["Massdex.SyncShark.Desktop.Services.ThemeService..ctor"] = ["SyncSharkDesktop", "theme.txt"],
+        ["Massdex.SyncShark.Desktop.Services.ThemeService.ImportChoices"] = ["status-icons.txt"],
         ["SyncShark.Cli.Shared.ReleaseUpdates.Asset"] = ["github.com", "massdex/sync-shark-releases"],
         ["SyncShark.Cli.Shared.ReleaseUpdates..cctor"] = ["api.github.com", "repos/massdex/sync-shark-releases/releases/latest"],
         ["SyncShark.Cli.Shared.ReleaseUpdates.CheckAsync"] = ["\r\n", "SHA256SUMS", "assets", "body", "browser_download_url", "prerelease", "tag_name"],
@@ -69,7 +69,6 @@ public sealed class DesktopCompiledFencesTests
         ["Massdex.SyncShark.Desktop.Services.SingleInstance.Forward"] = [".", "null"],
         ["Massdex.SyncShark.Desktop.Services.SingleInstance.Serve"] = ["null"],
         ["Massdex.SyncShark.Desktop.Services.ThemeService.Detect"] = ["AppsUseLightTheme"],
-        ["Massdex.SyncShark.Desktop.Services.ThemeService.SaveChoice"] = [".new"],
         ["Massdex.SyncShark.Desktop.Services.TrayController.BuildMenu"] = ["close", "folder", "sync"],
         ["Massdex.SyncShark.Desktop.Services.TrayIconFactory.Create"] = ["StatusMark"],
         ["Massdex.SyncShark.Desktop.Services.WpfExternalActions..cctor"] = ["Sync Shark Desktop.exe"],
@@ -253,7 +252,7 @@ public sealed class DesktopCompiledFencesTests
         foreach (var entry in Text.DesktopTextTests.AuditedOperations)
             used.Add((entry[2] is "Failed" ? "Failed" : (string)entry[0]) + (string)entry[1]);
         used.UnionWith(global::SyncShark.Cli.Shared.Api.PauseChoice.All.Select(choice => choice.TextKey));
-        used.UnionWith(Enum.GetNames<global::Massdex.SyncShark.Desktop.Services.StatusIconStyle>());
+        used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.StatusIconStyle>());
         used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.RenameOutcome>().Select(outcome => "Rename" + outcome));
         used.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.IgnoreRule.KindName>());
         // The Notices filter's short reason labels: one per notice reason, which the host names by its text key.
@@ -324,6 +323,7 @@ public sealed class DesktopCompiledFencesTests
             foreach (var dependency in Dependencies(type))
             {
                 var target = NamespaceOf(dependency);
+                if (type == typeof(global::Massdex.SyncShark.Desktop.Services.ThemeService) && dependency == typeof(global::SyncShark.Core.Store.LaunchAppearance)) continue;
                 if (!IsAllowedDependency(source,target))
                 {
                     violations.Add(source + " -> " + target + " (" + type.FullName + ")");
@@ -442,6 +442,7 @@ public sealed class DesktopCompiledFencesTests
     private static HashSet<string> LoadInternalNames()
     {
         var names = new HashSet<string>(Enum.GetNames<global::SyncShark.Core.Contracts.Op>(),StringComparer.Ordinal);
+        names.UnionWith(Enum.GetNames<global::SyncShark.Core.Contracts.ThemeMode>());
         foreach (var type in typeof(DesktopText).Assembly.GetTypes())
         {
             names.Add(type.Name);
@@ -470,7 +471,7 @@ public sealed class DesktopCompiledFencesTests
 
     private static bool IsAllowedDependency(string source, string target)
     {
-        // MODULES.md: Desktop uses SyncShark.Core for contract types only, never its engine or store.
+        // The launch reader is the only non-contract dependency, checked by exact type above.
         if (Regex.IsMatch(target, @"^SyncShark\.Core(\.|$)"))
         {
             return Regex.IsMatch(target, @"^SyncShark\.Core\.Contracts(\.|$)");

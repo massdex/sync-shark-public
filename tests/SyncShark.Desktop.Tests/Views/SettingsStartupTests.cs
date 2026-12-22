@@ -10,7 +10,6 @@ using Massdex.SyncShark.Desktop.Text;
 using Massdex.SyncShark.Desktop.ViewModels.Settings;
 using Massdex.SyncShark.Desktop.Views.Settings;
 using Microsoft.Win32;
-using ThemeMode = Massdex.SyncShark.Desktop.Services.ThemeMode;
 
 namespace Massdex.SyncShark.Desktop.Tests.Views;
 
@@ -118,17 +117,16 @@ public sealed class SettingsStartupTests(WpfTestApp wpf)
         var palette = app.Resources.MergedDictionaries[0];
         try
         {
-            var parent = Path.Combine(directory.FullName, "blocked");
-            File.WriteAllText(parent, "");
-            using var themes = new ThemeService(app, Path.Combine(parent, "theme.txt"));
-            var settings = new SettingsViewModel(themes, new RecordingExternalActions());
+            var host = new Massdex.SyncShark.Desktop.Host.Fake.ReleasedCommandHost([]) { StartupRefusal = "Save refused" };
+            using var themes = new ThemeService(app, Path.Combine(directory.FullName, "theme.txt"));
+            var settings = new SettingsViewModel(themes, new RecordingExternalActions(), host);
             settings.Choice.Value = ThemeMode.Dark;
             Assert.True(settings.Choice.HasError);
             Assert.False(settings.IconStyle.HasError);
             settings.IconStyle.Value = StatusIconStyle.Symbol;
             Assert.True(settings.IconStyle.HasError);
             Assert.Null(settings.ErrorMessage);
-            File.Delete(parent);
+            host.StartupRefusal = null;
             settings.Choice.Value = ThemeMode.Dark;
             Assert.False(settings.Choice.HasError);
             Assert.True(settings.IconStyle.HasError);

@@ -31,8 +31,8 @@ public sealed partial class LocalWrites(ILog? appLog = null) : ILocalFiles, ISel
     }
 
     /// <inheritdoc/>
-    public Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) =>
-        Task.Run(() => RecycleBin.Visit(pairRoots, RecoveryRoot, clock.GetUtcNow().UtcDateTime.AddDays(-SettingsParser.Load().RecycleBinTrimDays), false, ct, appLog).Entries, ct);
+    public Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, int days, CancellationToken ct) =>
+        Task.Run(() => RecycleBin.Visit(pairRoots, RecoveryRoot, AppSettings.TrimCutoff(clock, days), false, ct, appLog).Entries, ct);
     /// <inheritdoc/>
     public Func<IEnumerable<string>, CancellationToken, Task<IReadOnlySet<string>>> EmptyBin => (roots, ct) =>
         Task.Run(() => RecycleBin.Visit(roots, RecoveryRoot, null, false, ct, appLog).Entries, ct);

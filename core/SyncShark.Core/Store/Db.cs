@@ -21,6 +21,13 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
     private volatile SettingsFile settings = SettingsFile.Empty;
     /// <summary>The app setting: rename names Windows cannot use in Dropbox by itself.</summary>
     public bool FixWindowsNames => settings.FixWindowsNames;
+    /// <summary>One committed snapshot, including the appearance choices left unset on older installations.</summary>
+    public AppSettings AppSettings {
+        get {
+            var s = settings;
+            return new(s.FixWindowsNames, s.Drives, s.Theme, s.StatusIcons, s.RecycleBinTrimDays);
+        }
+    }
     /// <summary>Returns the saved drive preferences by account.</summary>
     public IReadOnlyDictionary<string, DrivePreference>? Drives => settings.Drives;
 
@@ -233,10 +240,13 @@ public sealed class Db : IAsyncDisposable, IDrivePreferences
 
     internal Task<T> Write<T>(Func<StoreConnection, T> run, CancellationToken ct, Action<T>? publish = null) =>
         Write<T>(c => Task.FromResult(run(c)), ct, publish: publish);
-    /// <summary>Commits the app choice and the notices made actionable by it together.</summary>
-    public Task SetFixWindowsNamesAsync(bool on, CancellationToken ct, IEnumerable<string>? turnedOn = null) => Write(c => {
-        if (c.Settings.FixWindowsNames == on) return c.Settings;
-        c.Settings = c.Settings with { FixWindowsNames = on };
+    /// <summary>Commits the four app settings together with any newly actionable name notices.</summary>
+    public Task SetAppSettingsAsync(bool fixWindowsNames, ThemeMode? theme, StatusIconStyle? statusIcons, int? recycleBinTrimDays,
+        CancellationToken ct, IEnumerable<string>? turnedOn = null) => Write(c => {
+        var next = c.Settings with { FixWindowsNames = fixWindowsNames, Theme = theme,
+            StatusIcons = statusIcons, RecycleBinTrimDays = recycleBinTrimDays };
+        if (next == c.Settings) return c.Settings;
+        c.Settings = next;
         foreach (var id in turnedOn ?? []) PairStore.NameNoticesDue(c, id);
         return c.Settings;
     }, ct);

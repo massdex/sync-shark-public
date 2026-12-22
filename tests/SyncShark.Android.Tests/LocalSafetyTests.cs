@@ -45,7 +45,7 @@ internal static class LocalSafetyTests
         {
             var full = Path.Combine(context.NoBackupFilesDir!.AbsolutePath, "full-bin-fixture");
             Check.Require(Directory.Exists(full) && new Java.IO.File(full).UsableSpace == 0, "Missing isolated full-bin mount");
-            files = new LocalWrites(new TestStorage.BinContext(context, full), SettingsParser.Load());
+            files = new LocalWrites(new TestStorage.BinContext(context, full));
         }
         if (scenario == "failed bin copy") File.WriteAllText(Path.Combine(disk.State, ResourceNames.RootBinFolder), "not a directory");
         string? replacedStage = null;
@@ -62,7 +62,7 @@ internal static class LocalSafetyTests
         using var hash = new ContentHash();
         var lines = new List<string>();
         if (scenario == "place recycle log")
-            files = new LocalWrites(new TestStorage.BinContext(context, disk.State), SettingsParser.Load(), new ObserverMoveTests.PollLog(lines.Add));
+            files = new LocalWrites(new TestStorage.BinContext(context, disk.State), new ObserverMoveTests.PollLog(lines.Add));
         try
         {
             await files.Place(pair, name, remote, expected, body, hash, () => Task.FromResult(true), default);

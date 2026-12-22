@@ -107,7 +107,7 @@ public static class CliParityChecks
     private static CliInvocation? Invocation(JsonElement command, Dictionary<string, JsonElement> options)
     {
         string[] Candidates(JsonElement option) => option.GetProperty("key").GetString() switch {
-            OptionKeys.Rules => [NoRules], OptionKeys.For => [PauseChoice.HalfHour], OptionKeys.Character => [Colon],
+            OptionKeys.Days => ["1"], OptionKeys.Rules => [NoRules], OptionKeys.For => [PauseChoice.HalfHour], OptionKeys.Character => [Colon],
             _ => option.GetProperty("values").EnumerateArray().Select(v => v.GetString()!).DefaultIfEmpty(Sample).ToArray() };
         var args = new List<string>(command.GetProperty("command").GetString()!.Split(' ')); string[] choices = [];
         foreach (var option in command.GetProperty("options").EnumerateArray().Select(k => options[k.GetString()!]))

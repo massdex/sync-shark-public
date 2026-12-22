@@ -10,6 +10,17 @@ Version numbers do not always descend: a few versions were tagged after later
 numbers had already shipped, and their position here follows when their code
 actually landed.
 
+## 0.4.110
+
+### Added
+
+- In Windows Settings, you can now choose how many days Sync Shark keeps removed and replaced files in its recycle bin.
+- The new `settings theme`, `settings status-icons` and `settings bin-days` commands let you change these settings from the command line.
+
+### Changed
+
+- Sync Shark now saves the theme, status icon style and recycle bin retention period in `settings.json`. Your current theme and icon choices carry over when you upgrade.
+
 ## 0.4.109
 
 ### Changed

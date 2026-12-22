@@ -27,7 +27,8 @@ public partial class App : Application
     /// <inheritdoc />
     protected override async void OnStartup(StartupEventArgs e)
     {
-        global::SyncShark.Cli.Shared.LogFiles.OpenApp(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),SettingsParser.Load().LogBufferCharacters);
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        global::SyncShark.Cli.Shared.LogFiles.OpenApp(localAppData,SettingsParser.Load().LogBufferCharacters);
         base.OnStartup(e);
         try
         {
@@ -44,7 +45,7 @@ public partial class App : Application
         }
 
         _themeService = new ThemeService(this);
-        _themeService.Start();
+        _themeService.Start(localAppData);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
         var dispatcher = new WpfUiDispatcher();
@@ -66,6 +67,11 @@ public partial class App : Application
         _trayController = new TrayController(_shell.Tray, _themeService);
         if (!e.Args.Contains(DesktopLaunch.TrayArgument, StringComparer.OrdinalIgnoreCase)) _mainWindow.Show();
         await _shell.LoadAsync();
+        await ServeRequestsAsync();
+    }
+
+    private async Task ServeRequestsAsync()
+    {
         await foreach (var request in requests.Reader.ReadAllAsync())
         {
             if (_shell == null) break;

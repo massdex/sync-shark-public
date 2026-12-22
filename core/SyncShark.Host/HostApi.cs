@@ -41,7 +41,7 @@ public sealed partial class HostApi
         dispatch.Bind<Pin>("ItemPin", (p,ct) => Mutate(async () => { host.Pin(await Pair(p.Pair,ct),PathNames.NormalizeCommandPath(p.Path),p.Pinned); return new(ApiResult.Ok); },ct));
         dispatch.Bind<DeleteRefusedVersion>("ItemDeleteRefusedVersion", Delete);
         dispatch.Bind<ItemRename>("ItemRename", RenameItems);
-        dispatch.Bind<HostSettings>("HostSetSettings", (p,ct) => Mutate(async () => { await host.Names.SetAppSettings(p,ct); return new(ApiResult.Ok); },ct));
+        dispatch.Bind<HostSettings>("HostSetSettings", (p,ct) => Mutate(async () => { await SetAppSettings(p,ct); return new(ApiResult.Ok); },ct));
         dispatch.Bind<AccountList>("AccountList",(p,ct) => commands.Accounts(ct,p.Id));
         dispatch.Bind<Empty>("AccountConnect",(_,ct) => commands.Connect(host,ct));
         dispatch.Bind<AccountId>("AccountDisconnect",async (p,ct) => await commands.Disconnect(host,p.Id,ct) is {} reason ? new(ApiResult.Partial,p,reason) : new(ApiResult.Ok,p));
@@ -51,6 +51,19 @@ public sealed partial class HostApi
         dispatch.Bind<PairId>("PairCancelRepair",CancelRepair);
         dispatch.CheckCatalog();
     }
+    private async Task SetAppSettings(HostSettings p, CancellationToken ct)
+    {
+        if (p.RecycleBinTrimDays is < 1) throw new ArgumentException(nameof(p.RecycleBinTrimDays));
+        var store = await host.OpenStore(ct);
+        var current = store.AppSettings;
+        var fixNames = p.FixWindowsNames ?? current.FixWindowsNames;
+        var turnedOn = !current.FixWindowsNames && fixNames
+            ? (await host.List(ct)).Where(pair => pair.Rules.FixWindowsNames == null).Select(pair => pair.Id).ToArray() : [];
+        await store.SetAppSettingsAsync(fixNames, p.Theme ?? current.Theme, p.StatusIcons ?? current.StatusIcons,
+            p.RecycleBinTrimDays ?? current.RecycleBinTrimDays, ct, turnedOn);
+        foreach (var id in turnedOn) host.Loop(id)?.Wake();
+    }
+
     // A notice action names its row by the stored inventory path, which a command path may refuse (a top-level drive-like name).
     internal static string NoticePath(string path,string? notice,bool mute = false) => notice == null ? PathNames.NormalizeCommandPath(path,allowDriveName:mute) : PathNames.NormalizeInventoryPath(path);
     private void BindReads() {

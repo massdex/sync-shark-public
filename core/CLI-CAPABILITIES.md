@@ -24,6 +24,9 @@
 | `pairs new-files` | `pairs new-files --pair <id> --choice online-only\|download` | Choose how new Dropbox files arrive in this pair. |
 | `pairs fix-names` | `pairs fix-names --pair <id> --choice app\|on\|off` | Choose whether this pair renames in Dropbox by itself the names Windows cannot use; app follows the app-wide choice. |
 | `settings fix-names` | `settings fix-names --choice on\|off` | Set the app-wide choice to rename in Dropbox by itself the names Windows cannot use. |
+| `settings theme` | `settings theme --choice system\|light\|dark\|amoled\|high-contrast` | Choose the application theme. |
+| `settings status-icons` | `settings status-icons --choice colour\|symbol\|combined` | Choose how activity status icons are shown. |
+| `settings bin-days` | `settings bin-days --days <n>` | Keep removed and replaced files for a whole number of days (at least 1). |
 | `make online-only` | `make online-only --pair <id> --rel <path>` | Mark a file or folder as online-only. Check progress with online-only list. |
 | `keep on this pc` | `keep on this pc --pair <id> --rel <path>` | Mark a file or folder to keep on this PC. Check progress with online-only list. |
 | `online-only list` | `online-only list [--pair <id>]` | Show online-only files and folder pin states without starting the host. |
@@ -74,7 +77,7 @@ First send `{"version":1,"method":"host.get","params":{}}`. An `ok` result's `va
 
 `activity.page` returns `rows`, `next` and `olderAvailable` in one read. Only an improving previous local day is sent as progress. For the CLI, supply just the JSON `next` object on standard input to `activity` without arguments while `olderAvailable` is true. It returns the next disjoint block, keeping the original period. `next` remains a bookmark even at the end. A partial read prints its page and exits unsuccessfully. Unlike `logs`, this command needs a running host and never starts it.
 
-Every host method that changes state has a CLI command; no action is client-only. Client display preferences (start at sign-in, theme, activity mark style) are per-device looks, not app actions, and stay in each client. Desktop-only interactive browsing: Files streams account folder rows, searches, thumbnails and live folder changes for its visible workspace. `item.stat` reads a specific account item by path or ID and returns the ID, version, size and Dropbox content hash from the same metadata response. These read-only host methods have no CLI aliases.
+Every host method that changes state has a CLI command; no action is client-only. Start at sign-in is a local operating-system registration. Theme, activity marks and recovery retention are host settings. Desktop-only interactive browsing: Files streams account folder rows, searches, thumbnails and live folder changes for its visible workspace. `item.stat` reads a specific account item by path or ID and returns the ID, version, size and Dropbox content hash from the same metadata response. These read-only host methods have no CLI aliases.
 
 For a single item, `item.setIgnored` with `mute: true` and `ignored: false` hides current and future notices for that pair and item without changing sync. Restore the `MutedItem` entry with `ignored: false` and its listed `notice` code. Ordinary Ignore continues to hide just the current issue. The optional `detail` on a download notice is for the opened notice, not its list text.
 

@@ -12,10 +12,56 @@ internal static class AppSettingsChecks
     public static async Task Run()
     {
         await Survives();
+        await AppearanceAndRetention();
+        await TrimUsesSavedDays();
         await DrivePreferencesSurvive();
         await UnreadableFileRefuses();
         await SettingsWithoutDatabase();
         await SaveMakesNamesDue();
+    }
+
+    private static async Task AppearanceAndRetention()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var defaults = SettingsParser.Load();
+        Check.Require((await Saved(f)).TrimDays(defaults) == defaults.RecycleBinTrimDays, "Missing retention ignored engine settings");
+        await f.Call(0, "settings", "theme", "--choice", "high-contrast");
+        await f.Call(0, "settings", "status-icons", "--choice", "symbol");
+        await f.Call(0, "settings", "bin-days", "--days", "1");
+        await f.Restart();
+        var saved = await Saved(f);
+        Check.Require(saved is { Theme: ThemeMode.HighContrast, StatusIcons: StatusIconStyle.Symbol, RecycleBinTrimDays: 1 }
+            && saved.TrimDays(defaults) == 1, "A CLI setting was lost or ignored after restart");
+        using var file = JsonDocument.Parse(await File.ReadAllTextAsync(SettingsFile(f)));
+        var root = file.RootElement;
+        Check.Require(root.GetProperty("version").GetInt32() == 1 && root.GetProperty("theme").GetString() == "HighContrast"
+            && root.GetProperty("statusIcons").GetString() == "Symbol" && root.GetProperty("recycleBinTrimDays").GetInt32() == 1,
+            "Settings did not use the shared file names and types");
+        foreach (var days in new[] { "0", "-1", "1.2", "text" }) await f.Call(CliSyntax.UsageExitCode, "settings", "bin-days", "--days", days);
+        await f.Call(CliSyntax.UsageExitCode, "settings", "theme", "--choice", "symbol");
+        await f.Call(CliSyntax.UsageExitCode, "settings", "status-icons", "--choice", "dark");
+        var api = new HostApi(f.Host, f.Commands);
+        Check.Require((await api.Call("host.setSettings", new { recycleBinTrimDays = 1.5 })).Status == ApiResult.Invalid,
+            "A fractional retention period was accepted");
+        Check.Require((await api.Call("host.setSettings", new HostSettings(Theme: ThemeMode.Dark, RecycleBinTrimDays: 0))).Status == ApiResult.Invalid
+            && await Saved(f) == saved, "Invalid days changed settings");
+    }
+
+    private static async Task TrimUsesSavedDays()
+    {
+        using var pc = new Convergence.PcUser();
+        var root = pc.At("bin");
+        await using var f = new HostContractChecks.Fixture(wrapLocal: _ => new SyncShark.Core.Act.LocalWrites { RecoveryRoot = root });
+        await f.Start();
+        await f.Call(0, "settings", "bin-days", "--days", "1");
+        var pair = LocalFeed.LocalWalkChecks.Pair(pc.Root);
+        var files = f.Host.LocalFiles;
+        File.WriteAllText(pc.At("old"), "saved");
+        var copy = (await files.Recycle(pair, "old", files.Read(pair, "old")!, default))!.Value;
+        var entry = Path.Combine(root, copy.Entry);
+        Directory.SetLastWriteTimeUtc(entry, DateTime.UtcNow.AddDays(-2));
+        await f.Restart();
+        Check.Require(!Directory.Exists(entry), "Startup trim ignored the saved one-day retention");
     }
 
     private static async Task DrivePreferencesSurvive()

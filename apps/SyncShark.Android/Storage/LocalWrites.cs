@@ -15,9 +15,9 @@ using SyncShark.Core.Contracts;
 namespace SyncShark.Android.Storage;
 
 /// <summary>Applies checked sync effects to Android shared storage.</summary>
-public sealed class LocalWrites(Context context, EngineSettings settings, ILog? appLog = null) : ILocalFiles, ISelectedFolders
+public sealed class LocalWrites(Context context, ILog? appLog = null) : ILocalFiles, ISelectedFolders
 {
-    public PrivateBin Bin { get; } = new(FolderAccess.DataRoot(context), settings.RecycleBinTrimDays);
+    public PrivateBin Bin { get; } = new(FolderAccess.DataRoot(context));
 
     LocalFacts ISelectedFolders.CreateChild(string directory,string name) =>
         LocalInventory.Read(FolderAccess.Create(directory,name)) is { IsFolder:true } child ? child : throw new ChangedUnderneathException(directory);
@@ -255,7 +255,7 @@ public sealed class LocalWrites(Context context, EngineSettings settings, ILog? 
     public Task<long> BinSizeAsync(IEnumerable<string> pairRoots, CancellationToken ct) => Bin.SizeAsync(ct);
 
     /// <inheritdoc/>
-    public Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => Bin.TrimAsync(clock, ct);
+    public Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, int days, CancellationToken ct) => Bin.TrimAsync(clock, days, ct);
     // The host has drained this pair's transfers; Android cannot check other apps' open handles.
     bool ILocalFiles.MayMoveStage(PairDef pair, string path) => true;
 }

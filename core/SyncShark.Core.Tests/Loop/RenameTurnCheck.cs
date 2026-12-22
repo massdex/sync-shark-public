@@ -117,7 +117,7 @@ internal static class RenameTurnCheck
             await until(() => db.Pairs.VisibleNotice(pair.Id, "o:.txt") != null && db.Pairs.VisibleNotice(pair.Id, "c:.txt") != null &&
                 db.Pairs.Find(pair.Id, PathNames.Key("s.txt"))?.Base != null && Quiet());
             // Pair Off overrides app On: a paired Dropbox rename to an unusable name stays a notice.
-            await Choose(false); clock.AdvanceSave(); await db.SetFixWindowsNamesAsync(true, ct); Volatile.Write(ref app, true);
+            await Choose(false); clock.AdvanceSave(); await db.SetAppSettingsAsync(true, null, null, null, ct); Volatile.Write(ref app, true);
             cloud.User.Move("/Parent/s.txt", "/Parent/s:.txt");
             await until(() => db.Pairs.VisibleNotice(pair.Id, "s.txt") != null && Quiet());
             Check.Require(await At("s:.txt") != null && await At("o:.txt") != null, "A pair set Off renamed in Dropbox");
@@ -130,7 +130,7 @@ internal static class RenameTurnCheck
             Check.Require(await At("c:.txt") != null && File.ReadAllBytes(pc.At("pair/c_.txt")) is [4] && db.Pairs.VisibleNotice(pair.Id, "c:.txt") != null && failures == before + 1,
                 $"A clash with a recorded PC-only file was renamed, lost its notice or looped ({failures - before} failures)");
             // App Off, pair On: a new unusable name is renamed by the pair's own choice.
-            clock.AdvanceSave(); await db.SetFixWindowsNamesAsync(false, ct); Volatile.Write(ref app, false); await Choose(true);
+            clock.AdvanceSave(); await db.SetAppSettingsAsync(false, null, null, null, ct); Volatile.Write(ref app, false); await Choose(true);
             cloud.User.Create("/Parent/p:.txt", [5]);
             await until(() => File.Exists(pc.At("pair/p_.txt")) && Quiet());
             Check.Require(await At("p:.txt") == null, "A pair set On did not rename while the app setting was off");

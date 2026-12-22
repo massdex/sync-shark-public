@@ -24,6 +24,8 @@
     <Compile Include="../SyncShark.Core/Contracts/TextKey.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/EnumNames.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/Side.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/ThemeMode.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/StatusIconStyle.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/CliCatalogResource.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/CliSyntax.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/CommandKeys.cs" LinkBase="Shared" />

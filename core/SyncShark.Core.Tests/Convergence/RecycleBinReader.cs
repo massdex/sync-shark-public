@@ -43,7 +43,8 @@ public sealed class RecycleBinReader
     internal static async Task CheckTrim(PcUser pc,TimeProvider clock,TrimBin step,CancellationToken ct) {
         var bin = pc.At("trim");
         var files = new SyncShark.Core.Act.LocalWrites { RecoveryRoot = bin };
-        var cutoff = clock.GetUtcNow().AddDays(-SettingsParser.Load().RecycleBinTrimDays);
+        var days = SettingsParser.Load().RecycleBinTrimDays;
+        var cutoff = clock.GetUtcNow().AddDays(-days);
         var names = new Dictionary<string,string>();
         foreach (var item in step.Entries) {
             var path = pc.At(item.Entry.Path);
@@ -54,12 +55,12 @@ public sealed class RecycleBinReader
             names.Add(copy.Entry,item.Entry.Path);
             Directory.SetLastWriteTimeUtc(Path.Combine(bin,copy.Entry),(cutoff+item.CreationOffsetFromCutoff).UtcDateTime);
         }
-        var remaining = await files.TrimBinAsync([],clock,ct);
+        var remaining = await files.TrimBinAsync([],clock,days,ct);
         TreeCompare.Multiset(step.ExpectedSurvivors,remaining.Select(id=>names[id]),"trim survivors");
-        await CheckLegacyTrim(pc,clock,step,ct,files);
+        await CheckLegacyTrim(pc,clock,step,ct,files,days,cutoff);
     }
     // Only the disposable mapped volume may be trimmed, never the host drive.
-    private static async Task CheckLegacyTrim(PcUser pc,TimeProvider clock,TrimBin step,CancellationToken ct,ILocalFiles files) {
+    private static async Task CheckLegacyTrim(PcUser pc,TimeProvider clock,TrimBin step,CancellationToken ct,ILocalFiles files,int days,DateTimeOffset cutoff) {
         var sandbox=Directory.CreateDirectory(pc.At("trim-volume")).FullName;
         var drive=Enumerable.Range('A','Z'-'A'+1).Reverse().Select(c=>(char)c+":").First(d=>!DriveInfo.GetDrives().Any(v=>v.Name.StartsWith(d,StringComparison.OrdinalIgnoreCase)));
         var root=drive+Path.DirectorySeparatorChar;
@@ -69,14 +70,13 @@ public sealed class RecycleBinReader
         try {
             Check.Require(File.ReadAllText(Path.Combine(root,marker))==marker,"Trim volume is not the fixture");
             var bin=Directory.CreateDirectory(Path.Combine(sandbox,ResourceNames.RootBinFolder)).FullName;
-            var cutoff=clock.GetUtcNow().AddDays(-SettingsParser.Load().RecycleBinTrimDays);
             foreach(var item in step.Entries) {
                 Check.Require(PathNames.IsSingleSegment(item.Entry.Path),item.Entry.Path);
                 var path=Path.Combine(bin,item.Entry.Path);
                 if(item.Entry.Bytes==null) Directory.CreateDirectory(path); else File.WriteAllBytes(path,item.Entry.Bytes);
                 File.SetCreationTimeUtc(path,(cutoff+item.CreationOffsetFromCutoff).UtcDateTime);
             }
-            await files.TrimBinAsync([root],clock,ct);
+            await files.TrimBinAsync([root],clock,days,ct);
             TreeCompare.Multiset(step.ExpectedSurvivors,Directory.EnumerateFileSystemEntries(bin).Select(p=>Path.GetFileName(p)!),"trim survivors");
         } finally { Map("/D"); }
         void Map(string arg) {

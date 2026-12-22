@@ -23,6 +23,8 @@ public static class OptionKeys
     /// <summary>Non-replacing export destination.</summary>
     public const string Out = nameof(Out);
     public const string Account = nameof(Account);
+    /// <summary>Whole days to retain recovery entries.</summary>
+    public const string Days = nameof(Days);
     public const string Choice = nameof(Choice);
     public const string FirstSync = nameof(FirstSync);
     public const string Local = nameof(Local);
@@ -48,6 +50,9 @@ public static class OptionKeys
     public const string Swap = nameof(Swap);
     public const string Confirm = nameof(Confirm);
 
+    internal static T? Appearance<T>(string choice) where T : struct, Enum =>
+        Enum.TryParse<T>(choice.Replace("-", ""), true, out var value) && Enum.IsDefined(value) ? value : null;
+
     // A removal choice is not confirmation to reset a pair's baseline. A pause length is one of the choices every client offers. A character
     // names one part Windows refuses, so a wrong one is refused rather than read as a wider group.
     internal static bool AcceptsChoice(CliInvocation cmd) => (cmd.Value(For) is not { } length || length is Api.PauseChoice.HalfHour or Api.PauseChoice.Tomorrow) &&
@@ -59,6 +64,8 @@ public static class OptionKeys
         CommandKeys.PairsExplorerIcon => choice is SyncSharkValue or DropboxValue,
         CommandKeys.PairsNewFiles => choice is OnlineOnlyValue or DownloadValue,
         CommandKeys.PairsFixNames => choice is Api.PairUpdate.AsApp or Api.PairUpdate.On or Api.PairUpdate.Off,
+        CommandKeys.SettingsTheme => Appearance<SyncShark.Core.Contracts.ThemeMode>(choice) != null,
+        CommandKeys.SettingsStatusIcons => Appearance<SyncShark.Core.Contracts.StatusIconStyle>(choice) != null,
         CommandKeys.SettingsFixNames => choice is Api.PairUpdate.On or Api.PairUpdate.Off,
         _ => false
     });

@@ -59,7 +59,7 @@ public sealed partial class Host
     internal Action StopIntake { get; private set; } = null!;
 
     /// <summary>The app settings the store's settings file holds; the defaults while there is no store, none before the host has started.</summary>
-    internal AppSettings? AppSettings => started ? new(FixWindowsNames, DrivePreferences?.Drives) : null;
+    internal AppSettings? AppSettings => started ? Store?.AppSettings ?? new() : null;
     internal IDrivePreferences? DrivePreferences => Store;
     internal bool FixWindowsNames => Store?.FixWindowsNames == true;
     internal PairLoop? Loop(string id) => members.GetValueOrDefault(id)?.Loop;
@@ -103,7 +103,7 @@ public sealed partial class Host
         started = true; Changed(); LogFiles.Result(nameof(StartAsync), HostInfo.Ready);
         try
         {
-            var entries = await local.TrimBinAsync(BinRoots, Settings.Clock, ct);
+            var entries = await local.TrimBinAsync(BinRoots, Settings.Clock, AppSettings!.TrimDays(Settings), ct);
             if (Store != null) await Store.PruneRecoveryAsync(entries, ct);
         }
         catch (Exception error) when (error is ItemFailedException or InsufficientSpaceException || LocalErrors.IsFileFailure(error)) { LogFiles.Result(nameof(ILocalFiles.TrimBinAsync), error.Message); }

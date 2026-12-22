@@ -113,6 +113,10 @@ public enum ClientKey
     NoticeShortInfoNewestRemoteWon, NoticeShortInfoTiePcWon, NoticeShortInfoCapitalsDiffer, NoticeShortInfoMovedTwice, NoticeShortInfoMoveDeleted, NoticeShortInfoMoveEdited,
     NoticeShortFailRemovalLeftItems, NoticeShortDownloadIncomplete, NoticeShortDownloadHashMismatch, NoticeShortDownloadRevisionMismatch, NoticeShortDropboxRefused, NoticeShortClashNameTaken,
     NoticeShortFailDropboxTooManyFiles, NoticeShortFailDropboxNoPermission, NoticeShortFailDropboxNoSpace, NoticeShortFailDropboxNameRejected, NoticeShortInfoAppearedOnPc, NoticeShortInfoAppearedInDropbox,
+    /// <summary>Retention editor title.</summary>
+    BinDays,
+    /// <summary>Explains why a retention period was rejected.</summary>
+    BinDaysInvalid,
     RecoveryBinTitle, BinBytes, BinLocation, SeeBinSize, EmptyBinNow, EmptyBinWarning,
     ExportDiagnostics, DiagnosticsSaved, DiagnosticsFailed,
     UpdatesTitle, CheckForUpdates, UpdateNow, UpdateChecking, UpdateDownloading,

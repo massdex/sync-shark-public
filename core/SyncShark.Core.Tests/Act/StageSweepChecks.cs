@@ -60,6 +60,6 @@ internal static class StageSweepChecks
         public (long Volume, string FileId, DriveType? Type) RootIdentity(string path) => throw new NotSupportedException();
         public Task<long> BinSizeAsync(IEnumerable<string> roots, CancellationToken ct) => throw new NotSupportedException();
         public Task<LocalFacts?> TryRestore(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, (string Entry, string Path) copy, Func<IContentHash> newHash, Func<Task<bool>> replacing, CancellationToken ct) => throw new NotSupportedException();
-        public Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, int days, CancellationToken ct) => throw new NotSupportedException();
     }
 }

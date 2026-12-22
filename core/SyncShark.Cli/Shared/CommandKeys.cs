@@ -27,6 +27,12 @@ public static class CommandKeys
     public const string PairsExplorerIcon = nameof(PairsExplorerIcon);
     public const string PairsNewFiles = nameof(PairsNewFiles);
     public const string PairsFixNames = nameof(PairsFixNames);
+    /// <summary>Select an application theme.</summary>
+    public const string SettingsTheme = nameof(SettingsTheme);
+    /// <summary>Select the activity mark style.</summary>
+    public const string SettingsStatusIcons = nameof(SettingsStatusIcons);
+    /// <summary>Set the recovery retention period.</summary>
+    public const string SettingsBinDays = nameof(SettingsBinDays);
     public const string SettingsFixNames = nameof(SettingsFixNames);
     public const string MakeOnlineOnly = nameof(MakeOnlineOnly);
     public const string KeepOnThisPc = nameof(KeepOnThisPc);

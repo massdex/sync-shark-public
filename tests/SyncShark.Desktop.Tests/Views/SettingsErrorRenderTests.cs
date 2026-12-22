@@ -9,7 +9,6 @@ using Massdex.SyncShark.Desktop.Views.Connections;
 using Massdex.SyncShark.Desktop.Views.Settings;
 using Massdex.SyncShark.Desktop.Views.Files;
 using Massdex.SyncShark.Desktop.ViewModels.Files;
-using ThemeMode = Massdex.SyncShark.Desktop.Services.ThemeMode;
 
 namespace Massdex.SyncShark.Desktop.Tests.Views;
 
@@ -48,9 +47,12 @@ public sealed partial class ReviewRegressionTests
         var key = nameof(StatusIconStyle); var previous = app.Resources[key];
         try {
             var path = Path.Combine(directory.FullName, "theme.txt");
-            using var held = File.Open(PreferencePaths.Beside(path).IconStyle, FileMode.Create, FileAccess.Write, FileShare.None);
+            using var held = File.Open(Path.Combine(directory.FullName, "status-icons.txt"), FileMode.Create, FileAccess.Write, FileShare.None);
             using var themes = new ThemeService(app, path); themes.Select(mode);
-            var settings = new SettingsViewModel(themes, new RecordingExternalActions()); var page = new SettingsView { DataContext = settings };
+            var source = new DriveSettingsTests.Source(); source.SetReply.SetResult(ApiResult.Success);
+            var settings = new SettingsViewModel(themes, new RecordingExternalActions(), source);
+            settings.ApplyStatus(new(ApiResult.Success, new("host", ApiWire.Version, [], HostInfo.Ready, null, 0, new(Theme: mode)), []));
+            var page = new SettingsView { DataContext = settings };
             WithView(page, view => {
                 var choice = ((StackPanel)page.FinPreview.Parent).Children.OfType<ComboBox>().Single();
                 FolderChangesRenderTests.PictureFile(view, "Icon-read-failure", mode.ToString());

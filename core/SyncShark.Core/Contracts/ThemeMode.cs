@@ -1,4 +1,4 @@
-namespace Massdex.SyncShark.Desktop.Services;
+namespace SyncShark.Core.Contracts;
 
 /// <summary>The theme the Desktop is following now.</summary>
 public enum ThemeMode

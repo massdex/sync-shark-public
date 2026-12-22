@@ -1,3 +1,5 @@
+using System.IO;
+using Massdex.SyncShark.Desktop.Tests.ViewModels.Settings;
 using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.Services;
 using Massdex.SyncShark.Desktop.ViewModels.Settings;
@@ -5,66 +7,105 @@ namespace Massdex.SyncShark.Desktop.Tests.Services;
 [Collection(nameof(WpfCollection))]
 public sealed class ThemeServiceTests(WpfTestApp wpf)
 {
-    [Fact]
-    public void Restart_loads_the_saved_theme() => wpf.Run(app =>
+    private static StatusRead Status(ThemeMode? theme = null, StatusIconStyle? icons = null, int? days = null) =>
+        new(ApiResult.Success, new("host", ApiWire.Version, [], HostInfo.Ready, null, 0, new(Theme: theme, StatusIcons: icons, RecycleBinTrimDays: days)), []);
+
+    // Give each check its own preference folder and restore the shared application's appearance.
+    private void RunWithPreferences(Action<App, string> check) => wpf.Run(app =>
     {
-        var directory = System.IO.Directory.CreateTempSubdirectory();
-        var original = app.Resources.MergedDictionaries[0];
+        var directory = Directory.CreateTempSubdirectory();
+        var palette = app.Resources.MergedDictionaries[0];
+        var key = nameof(StatusIconStyle); var original = app.Resources[key];
         try {
-            var path = System.IO.Path.Combine(directory.FullName,"theme.txt");
-            using (var first = new ThemeService(app,path)) first.Select(ThemeMode.Amoled);
-            using var restarted = new ThemeService(app,path);
-            Assert.Equal(ThemeMode.Amoled,restarted.Preference);
-        } finally { app.Resources.MergedDictionaries[0] = original; directory.Delete(true); }
+            check(app, directory.FullName);
+        } finally { app.Resources.MergedDictionaries[0] = palette; if (original == null) app.Resources.Remove(key); else app.Resources[key] = original; directory.Delete(true); }
+    });
+
+    /// <summary>Check legacy import, host writes, and restoring a host snapshot with stale files still present.</summary>
+    [Fact]
+    public void Host_choices_survive_restart_and_override_old_files() => RunWithPreferences((app, directory) =>
+    {
+        var path = Path.Combine(directory,"theme.txt");
+        File.WriteAllText(path, nameof(ThemeMode.Amoled));
+        File.WriteAllText(Path.Combine(directory,"status-icons.txt"), nameof(StatusIconStyle.Symbol));
+        var host = new DriveSettingsTests.Source(); host.SetReply.SetResult(ApiResult.Success);
+        using var first = new ThemeService(app,path);
+        var vm = new SettingsViewModel(first, new RecordingExternalActions(), host);
+        Assert.Equal(ThemeMode.System, first.Preference); Assert.Empty(host.SettingsChanges);
+        vm.ApplyStatus(Status());
+        Assert.Equal(ThemeMode.Amoled, first.Preference); Assert.Equal(StatusIconStyle.Symbol, app.Resources[nameof(StatusIconStyle)]);
+        Assert.Equal(new HostSettings(Theme: ThemeMode.Amoled), host.SettingsChanges[0]);
+        Assert.Equal(new HostSettings(StatusIcons: StatusIconStyle.Symbol), host.SettingsChanges[1]);
+        vm.Choice.Value = ThemeMode.Dark;
+        foreach (var style in Enum.GetValues<StatusIconStyle>()) {
+            vm.IconStyle.Value = style;
+            Assert.Equal(style, app.Resources[nameof(StatusIconStyle)]); Assert.Equal(ThemeMode.Dark, first.Preference);
+            Assert.Equal(new HostSettings(StatusIcons: style), host.SettingsChanges.Last());
+        }
+        vm.BinDays.Value = 0; Assert.True(vm.BinDays.HasError);
+        vm.BinDays.Value = 7; Assert.False(vm.BinDays.HasError);
+        Assert.Equal(new HostSettings(RecycleBinTrimDays: 7), host.SettingsChanges.Last());
+        Assert.Equal(new HostSettings(Theme: ThemeMode.Dark), host.SettingsChanges[2]);
+        Assert.Equal(7, host.SettingsChanges.Count);
+        vm.ApplyStatus(Status());
+        Assert.Equal(7, host.SettingsChanges.Count);
+        using var restarted = new ThemeService(app,path);
+        var loaded = new SettingsViewModel(restarted, new RecordingExternalActions(), host);
+        loaded.ApplyStatus(Status(ThemeMode.Dark, StatusIconStyle.Combined, 7));
+        Assert.Equal(ThemeMode.Dark, restarted.Preference); Assert.Equal(StatusIconStyle.Combined, restarted.IconStyle);
+        Assert.Equal(7, loaded.BinDays.Value); Assert.Equal(ClientText.Format(ClientKey.BinLocation, 7), loaded.BinHint);
+        Assert.Equal(7, host.SettingsChanges.Count); Assert.Equal(nameof(ThemeMode.Amoled), File.ReadAllText(path));
+    });
+
+    /// <summary>Launch reads only the saved appearance, falling back without repairing an absent or invalid file.</summary>
+    [Fact]
+    public void Launch_reads_the_saved_appearance_before_host_status() => RunWithPreferences((app, directory) =>
+    {
+        var database = global::SyncShark.Core.Contracts.ResourceNames.DatabasePath(directory);
+        var path = Path.Combine(Path.GetDirectoryName(database)!, global::SyncShark.Core.Contracts.ResourceNames.SettingsFile);
+        void Launch(ThemeMode theme, StatusIconStyle icons) {
+            using var service = new ThemeService(app, Path.Combine(directory, "theme.txt"));
+            service.Start(directory);
+            Assert.Equal(theme, service.Preference);
+            Assert.Equal(icons, service.IconStyle);
+            Assert.False(File.Exists(database));
+        }
+        Launch(ThemeMode.System, StatusIconStyle.Combined);
+        Assert.False(File.Exists(path));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        const string saved = """{"version":1,"fixWindowsNames":false,"pairs":{},"theme":"Dark","statusIcons":"Symbol"}""";
+        File.WriteAllText(path, saved);
+        Launch(ThemeMode.Dark, StatusIconStyle.Symbol);
+        Assert.Equal(saved, File.ReadAllText(path));
+        File.WriteAllText(path, "{");
+        Launch(ThemeMode.System, StatusIconStyle.Combined);
+        Assert.Equal("{", File.ReadAllText(path));
     });
 
     [Fact]
-    public void Icon_style_updates_activity_marks_and_survives_restart_independently_of_theme() => wpf.Run(app =>
+    public void Absent_preference_files_use_the_defaults() => RunWithPreferences((app, directory) =>
     {
-        var directory = System.IO.Directory.CreateTempSubdirectory();
-        var key = nameof(StatusIconStyle); var original = app.Resources[key];
-        try {
-            var path = System.IO.Path.Combine(directory.FullName,"theme.txt");
-            using var first = new ThemeService(app,path); Assert.Equal(StatusIconStyle.Combined, first.IconStyle);
-            foreach (var style in Enum.GetValues<StatusIconStyle>()) {
-                first.SelectIcons(style); Assert.Equal(style, app.Resources[key]);
-                using var restarted = new ThemeService(app,path);
-                Assert.Equal(style, restarted.IconStyle); Assert.Equal(ThemeMode.System, restarted.Preference);
-            }
-        } finally { if (original == null) app.Resources.Remove(key); else app.Resources[key] = original; directory.Delete(true); }
+        var path = Path.Combine(directory,"theme.txt");
+        using var themes = new ThemeService(app,path);
+        Assert.Equal(ThemeMode.System, themes.Preference);
+        Assert.Equal(StatusIconStyle.Combined, themes.IconStyle);
     });
 
     [Fact]
-    public void Absent_preference_files_use_the_defaults() => wpf.Run(app =>
+    public void An_unreadable_theme_file_starts_with_defaults_and_reports_on_the_settings_row() => RunWithPreferences((app, directory) =>
     {
-        var directory = System.IO.Directory.CreateTempSubdirectory();
-        var key = nameof(StatusIconStyle); var original = app.Resources[key];
-        try {
-            var path = System.IO.Path.Combine(directory.FullName,"theme.txt");
-            using var themes = new ThemeService(app,path);
-            Assert.Equal(ThemeMode.System, themes.Preference);
-            Assert.Equal(StatusIconStyle.Combined, themes.IconStyle);
-        } finally { if (original == null) app.Resources.Remove(key); else app.Resources[key] = original; directory.Delete(true); }
-    });
-
-    [Fact]
-    public void An_unreadable_theme_file_starts_with_defaults_and_reports_on_the_settings_row() => wpf.Run(app =>
-    {
-        var directory = System.IO.Directory.CreateTempSubdirectory();
-        var key = nameof(StatusIconStyle); var original = app.Resources[key];
-        try {
-            var path = System.IO.Path.Combine(directory.FullName,"theme.txt");
-            using var held = new System.IO.FileStream(path,System.IO.FileMode.Create,System.IO.FileAccess.ReadWrite,System.IO.FileShare.None);
-            using var themes = new ThemeService(app,path);
-            Assert.Equal(ThemeMode.System, themes.Preference);
-            var row = new SettingsViewModel(themes, new RecordingExternalActions()).Choice;
-            Assert.False(row.HasError);
-            _ = row.Value;
-            Assert.True(row.HasError);
-            var prefix = ClientText.Format(ClientKey.PreferenceUnreadable, ClientText.Get(ClientKey.ThemeChoice), "").TrimEnd();
-            Assert.StartsWith(prefix, row.ErrorMessage!);
-            Assert.False(string.IsNullOrWhiteSpace(row.ErrorMessage![prefix.Length..]));
-        } finally { if (original == null) app.Resources.Remove(key); else app.Resources[key] = original; directory.Delete(true); }
+        var path = Path.Combine(directory,"theme.txt");
+        using var held = new FileStream(path,FileMode.Create,FileAccess.ReadWrite,FileShare.None);
+        using var themes = new ThemeService(app,path);
+        Assert.Equal(ThemeMode.System, themes.Preference);
+        var vm = new SettingsViewModel(themes, new RecordingExternalActions(), new DriveSettingsTests.Source());
+        var row = vm.Choice;
+        Assert.False(row.HasError);
+        vm.ApplyStatus(Status());
+        Assert.True(row.HasError);
+        var prefix = ClientText.Format(ClientKey.PreferenceUnreadable, ClientText.Get(ClientKey.ThemeChoice), "").TrimEnd();
+        Assert.StartsWith(prefix, row.ErrorMessage!);
+        Assert.False(string.IsNullOrWhiteSpace(row.ErrorMessage![prefix.Length..]));
     });
 
     [Theory]

@@ -104,6 +104,9 @@ internal static class SettingsFileChecks
         await using (var db = await Db.OpenAsync(path, default))
             foreach (var p in new[] { pair, timed, paused }) await db.Pairs.AddAsync(p, default);
         var text = System.IO.File.ReadAllText(SettingsPath(root));
+        using var document = JsonDocument.Parse(text);
+        Check.Require(new[] { "theme", "statusIcons", "recycleBinTrimDays" }.All(key => !document.RootElement.TryGetProperty(key, out _)),
+            "Unset app settings must be omitted");
         Check.Require(text.Contains("\"Pair A\"") && text.Contains(".tmp") && !text.Contains("since") && !text.Contains("firstSyncs") && !text.Contains("resumeAt"),
             "The settings file lacks the definition or holds sync state");
         Check.Require(!Pairs(root).GetProperty("b").TryGetProperty("paused", out _) && Pairs(root).GetProperty("c").GetProperty("paused").GetBoolean(),
@@ -175,6 +178,9 @@ internal static class SettingsFileChecks
         foreach (var (text, refusal) in new[] {
             ("{\"version\":1,\"fixWindowsNames\":true,\"pairs\":{},\"saveTimestamp\":null}", settings),
             ("{\"version\":1,\"fixWindowsNames\":true,\"pairs\":{},\"saveTimestamp\":\"bad\"}", settings),
+            ("{\"version\":1,\"fixWindowsNames\":true,\"pairs\":{},\"theme\":\"Missing\"}", settings),
+            ("{\"version\":1,\"fixWindowsNames\":true,\"pairs\":{},\"statusIcons\":1}", settings),
+            ("{\"version\":1,\"fixWindowsNames\":true,\"pairs\":{},\"recycleBinTrimDays\":0}", settings),
             (NullRule("exclusions"), settings), (NullRule("ignores"), settings),
             ("{}", settings), ("{\"version\":2,\"fixWindowsNames\":true}", settings), ("{\"version\":1,\"fixWindowsNames\":false}", settings), ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":null}", settings),
             ("{\"version\":1,\"fixWindowsNames\":false,\"pairs\":{\"a\":null}}", settings), ("{\"version\":\"one\",\"fixWindowsNames\":false,\"pairs\":{}}", settings),
@@ -274,7 +280,7 @@ internal static class SettingsFileChecks
     private static async Task InterruptedSave(string root)
     {
         var path = Path.Combine(root, "store.db"); var file = SettingsPath(root); var previous = file + ".previous";
-        await using (var db = await Db.OpenAsync(path, default)) await db.SetFixWindowsNamesAsync(true, default);
+        await using (var db = await Db.OpenAsync(path, default)) await db.SetAppSettingsAsync(true, null, null, null, default);
         var original = File.ReadAllText(file);
         var stamp = JsonDocument.Parse(original).RootElement.GetProperty("saveTimestamp").GetString()!;
         Check.Require(stamp.EndsWith('Z'), "Stamp was not UTC");
@@ -298,9 +304,9 @@ internal static class SettingsFileChecks
     private static async Task StampCollision(string root)
     {
         await using var db = await Db.OpenAsync(Path.Combine(root, "store.db"), default, new TestDoubles.FakeTimeProvider());
-        await db.SetFixWindowsNamesAsync(true, default);
-        await db.SetFixWindowsNamesAsync(true, default);
-        await Refused(() => db.SetFixWindowsNamesAsync(false, default));
+        await db.SetAppSettingsAsync(true, null, null, null, default);
+        await db.SetAppSettingsAsync(true, null, null, null, default);
+        await Refused(() => db.SetAppSettingsAsync(false, null, null, null, default));
         Check.Require(db.FixWindowsNames, "A repeated clock value replaced committed settings");
     }
 }

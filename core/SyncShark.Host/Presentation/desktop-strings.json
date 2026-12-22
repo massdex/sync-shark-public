@@ -474,6 +474,8 @@
   "HomePage": "Home",
   "ConnectionsPage": "Connections",
   "SettingsPage": "Settings",
+  "BinDays": "Days to keep files in the bin",
+  "BinDaysInvalid": "Enter a whole number of days, at least 1.",
   "RecoveryBinTitle": "Private recovery bin",
   "BinBytes": "{0:N0} bytes",
   "BinLocation": "Removed and replaced files are kept for {0} days. Copy files out of %LOCALAPPDATA%\\Massdex\\SyncShark\\Recovery or the SyncShark-Recovery folder on the original drive.",

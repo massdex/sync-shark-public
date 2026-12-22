@@ -79,6 +79,8 @@ public static class CliSyntax
 
     private static bool Accepts(Command command, Dictionary<string, string> values, ref string? problem)
     {
+        if (command.Key == CommandKeys.SettingsBinDays && (!int.TryParse(values[OptionKeys.Days], System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var days) || days < 1)) return false;
         if (command.Key == CommandKeys.NoticesExclude && values.GetValueOrDefault(OptionKeys.Keep) == OptionKeys.PcValue) {
             problem = Text.Get(TextKey.NoticeKeepPcRefused);
             return false;
