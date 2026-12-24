@@ -1,0 +1,576 @@
+{
+  "version": 2,
+  "verdicts": [
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Host/LogReader.cs",
+        "long-member",
+        "SyncShark.Desktop:Massdex.SyncShark.Desktop.Host.LogReader",
+        "static WatchLog(IStructuredHost,IHostClient,long,RunLines?,LogReader[],CancellationToken,Func<Wake, Task<Action?>>?,Action?,bool?)"
+      ],
+      "hash": "ebc24bffd3ec~16914e18818d~a55a73c5a132~788be592e1ad~196815af9858~d69f",
+      "size": 55,
+      "members": [
+        "Recover(string)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Cli/Shared/PeerIdentity.cs",
+        "magic-tunables",
+        "PeerIdentity",
+        "static Image(Process)"
+      ],
+      "hash": "a4a3b79eaa72~ee64699ee61b~cb2c9bf0d966~cc462e030ef3~08cc351bb0b4~ff80",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "88c9bc535885~285c440406df~37177186c0a7~159967b70023~bb1c2d5ace8e~7978",
+      "reason": "UNICODE_STRING.Length is a ushort byte count, so the longest image path is ushort.MaxValue / sizeof(char) UTF-16 units, plus the terminator QueryFullProcessImageNameW needs."
+    },
+    {
+      "key": [
+        "core/SyncShark.Core/LocalFeed/LocalWalk.cs",
+        "magic-tunables",
+        "LocalWalk",
+        "static Enumerate(SafeFileHandle,string?)"
+      ],
+      "hash": "6c415b830a47~ad0b58daf59c~44630349a32a~5e017c3c02aa~508f2925b67b~5a67",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "cd2ee0736dee~44ce76eb86ae~dd7c86dea229~5116b0050bfc~6dac24e93ac8~1fed",
+      "reason": ".NET FileSystemEnumerator.StandardBufferSize is 4096 bytes (dotnet/runtime System.IO.Enumeration); EnumerationOptions.BufferSize documents typical 4K. The comment at the site cites both."
+    },
+    {
+      "key": [
+        "core/SyncShark.Dropbox/SignInCallback.cs",
+        "user-strings",
+        "SignInCallback",
+        "static ReadCallbackTargetAsync(Stream,CancellationToken)"
+      ],
+      "hash": "9b62a3fa0dc8~d51b600d7d29~61502f7d523b~eb5357178db7~f366bbde3b35~a841",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "27d955b35df1~446754aab9d8~dc23771040d7~6a1dd510ed80~ead195d70435~4929",
+      "reason": "RFC 9112 request-line framing (method, target, version, CRLF), used only for its length when sizing the read buffer; never shown to a user."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/TrayController.cs",
+        "magic-tunables",
+        "TrayController",
+        "static MaxTooltipLength"
+      ],
+      "hash": "d41c97155a3f~8555080fb3d6~6fe4360855f2~9a1299f10034~7cd550e11384~831e",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "8b685cafc9a2~2ada5fbee7eb~5af650c54cc0~9da9c81ed17b~f9403224cce0~409d",
+      "reason": "The .NET 10 System.Windows.Forms.NotifyIcon.Text setter rejects a tooltip longer than 127 characters (set_Text IL: get_Length; ldc.i4.s 127; ble.s, else throw, checked on 10.0.16); the tray truncates to that platform limit."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Services/TrayPlacement.cs",
+        "magic-tunables",
+        "TrayPlacement",
+        "static SwpNoSize"
+      ],
+      "hash": "3ad8302cbc24~f89bb5b1d578~845533b200f7~3473352f9c79~9aa771ee8251~d70a",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "ef3060c3476f~29ef4d8e9d59~e75b371d2c80~82bfe6efde6e~e0277e040bcc~cbac",
+      "reason": "winuser.h SWP_NOSIZE = 0x0001: move the flyout window without resizing it."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Views/Files/FilesView.xaml.cs",
+        "magic-tunables",
+        "FilesView",
+        "FitPath()"
+      ],
+      "hash": "0fe29d3bd616~c33bcf8b46f4~745e5ac1b3d4~ac8268434468~64ef4b31e952~ea60",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "eeb84b0eb5a8~2f6ef0b78f18~de269cc788a2~ccb197e71495~816ef2a39bba~bb6b",
+      "reason": "Fewer than three breadcrumb rows (first, overflow, last) need no overflow row; a positional invariant, not a threshold."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Views/Files/FilesView.xaml.cs",
+        "magic-tunables",
+        "FilesView",
+        "FitPath()"
+      ],
+      "hash": "b195e49f460f~da7af25bc8f9~0d6f9670c6a6~13e41b766c46~9942b3906382~1ba6",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "eeb84b0eb5a8~2f6ef0b78f18~de269cc788a2~ccb197e71495~816ef2a39bba~bb6b",
+      "reason": "The hide loop starts after the first two breadcrumb rows, so the leading crumb and the row hosting the overflow button both stay visible; a positional invariant."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Views/Files/FilesView.xaml.cs",
+        "magic-tunables",
+        "FilesView",
+        "FitPath()"
+      ],
+      "hash": "480b3abffa83~9f88b2007c56~6c1ea3bbc22c~475a2e5c6dd2~7f4e77fc54ec~ab9d",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "eeb84b0eb5a8~2f6ef0b78f18~de269cc788a2~ccb197e71495~816ef2a39bba~bb6b",
+      "reason": "Skip the leading breadcrumb before listing the middle crumbs; a positional invariant."
+    },
+    {
+      "key": [
+        "ExplorerMenu/ExplorerRequest.cs",
+        "user-strings",
+        "ExplorerRequest",
+        "static Parse(string[])"
+      ],
+      "hash": "f5de9c16f327~1dd244692013~b27cb5026b7d~dc829d407396~3833c3e78bd7~b900",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "af09fbb2ccbd~0475e57cb322~0d40277235a9~a8c79f3d8d2f~fca4c009d639~ca7e",
+      "reason": "Key passed to DesktopText.Get; the visible message is already catalogued."
+    },
+    {
+      "key": [
+        "ExplorerMenu/ExplorerRequest.cs",
+        "user-strings",
+        "ExplorerRequest",
+        "static Deserialize(string)"
+      ],
+      "hash": "f5de9c16f327~1dd244692013~b27cb5026b7d~dc829d407396~3833c3e78bd7~b900",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "c770f3d5e3ac~cee324dca929~491a6f21fd65~37204fbb291a~06982e2c90b6~b373",
+      "reason": "Key passed to DesktopText.Get; the visible message is already catalogued."
+    },
+    {
+      "key": [
+        "core/SyncShark.Cli/Shared/Update/ReleaseUpdates.cs",
+        "user-strings",
+        "ReleaseUpdates",
+        "static SetupName(Version,Architecture)"
+      ],
+      "hash": "ce844113a71a~dbd52690df75~47df7c288f5c~05da9fd1fbe4~5ecd9a1240ec~c162",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "ee2b4980ef1d~425452abab98~5447dea13b90~d1b526c88c31~9802e494ccae~fd89",
+      "reason": "Exact release asset filename from Get-SyncSharkSetupName, not a displayed message."
+    },
+    {
+      "key": [
+        "core/SyncShark.DriveMount/AccountVolume.cs",
+        "magic-tunables",
+        "AccountVolume",
+        "static Describe(DriveNode)"
+      ],
+      "hash": "f672cb526b7c~699dd8229e75~59435bf8a21e~14176ebd5e85~a8defdf33907~ba1f",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "7cd13599de91~c45e6c2d6eb9~070e5914c542~88653d4c1323~075a9fd6db11~d234",
+      "reason": "FILE_INFO size fallback: 0 is the structural unknown length (the field is unsigned and has no negative unknown), not a tunable; the line comment states it."
+    },
+    {
+      "key": [
+        "core/SyncShark.Cli/Shared/LogFiles.cs",
+        "magic-tunables",
+        "LogFiles",
+        "static MarkedOversize(FileStream,long,CancellationToken)"
+      ],
+      "hash": "ea3fa972284a~363a32a536e7~0aebbba861df~9157b77a544e~1c80ea5b09fc~7705",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "5947330e40f9~45b1698edca3~1347e79197d6~03293ff9d6e2~29b7550d9479~1667",
+      "reason": "Reads the tear marker plus its two-byte CRLF line end; a fixed format width, not a tunable."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Presentation/ActivityReader.cs",
+        "long-member",
+        "SyncShark.Host:SyncShark.Host.Presentation.ActivityReader",
+        "Page(ActivityRequest,string?,Func<DateTime, Task>,CancellationToken)"
+      ],
+      "hash": "b337060c6aab~79e7dfa7c9e3~342633165560~ed42ce7f857a~9b7a7d5e774a~eda1",
+      "size": 55,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Presentation/ActivityReader.cs",
+        "long-member",
+        "SyncShark.Host:SyncShark.Host.Presentation.ActivityReader",
+        "ReadThrough(Source,long,Func<DateTime, Task>,CancellationToken)"
+      ],
+      "hash": "edf956a65cf9~4594300fc0ef~79f654aa727b~3d854345d400~69150839ace0~4e02",
+      "size": 46,
+      "members": [],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/ActivityScreen.cs",
+        "long-member",
+        "SyncShark.Android:SyncShark.Android.Screens.ActivityScreen",
+        "Scroll()"
+      ],
+      "hash": "ab25876a1520~00770ef683be~49044f986400~44da79263aca~0807868089b0~a69b",
+      "size": 51,
+      "members": [
+        "Move(float)"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/ActivityScreen.cs",
+        "magic-tunables",
+        "ActivityScreen",
+        "Scroll()"
+      ],
+      "hash": "c156deddbb62~7af4d8d812fb~493ddb3c8d81~6606bb5da912~018f2d7970d4~92dc",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "ab25876a1520~00770ef683be~49044f986400~44da79263aca~0807868089b0~a69b",
+      "reason": "A laid-out row may measure zero pixels; one pixel is the smallest stride that can divide the gesture."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/ActivityScreen.cs",
+        "magic-tunables",
+        "ActivityScreen",
+        "Scroll()"
+      ],
+      "hash": "6dfceef8e6ec~4e721506c36d~23c54ecf8071~a2e57ccff8c2~c02008113d92~8728",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "ab25876a1520~00770ef683be~49044f986400~44da79263aca~0807868089b0~a69b",
+      "reason": "this caps fallback demand at window size minus one to retain an anchor, except a one-row window requests one row."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/ActivityScreen.cs",
+        "magic-tunables",
+        "ActivityScreen",
+        "Scroll()"
+      ],
+      "hash": "7beb8c3eb779~b75410adf164~ae328db6b91c~9a208431ff00~badcabd776bd~d2b6",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "ab25876a1520~00770ef683be~49044f986400~44da79263aca~0807868089b0~a69b",
+      "reason": "Keep one row of overlap when the window holds more than one row; a one-row window still moves one row."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/ActivityScreen.cs",
+        "magic-tunables",
+        "ActivityScreen",
+        "Progress(ActivityRequest)"
+      ],
+      "hash": "78828d6c784d~2199c0ad5830~31335c42c4c0~43199b646b5a~eda6a8a66e76~b7ae",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "1de491eeab16~af9b56b647c0~3d43ad3f09ec~132173505ea8~cd2ef6d3a818~0705",
+      "reason": "A visible-row count is never negative; the host rejects a negative Count (ActivityReader.ReadProgress admission)."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Android/Screens/ActivityScreen.cs",
+        "magic-tunables",
+        "ActivityScreen",
+        "Progress(ActivityRequest)"
+      ],
+      "hash": "dc8c661b8cb2~dbe1280328ef~a42c87cdffe2~774b1ac4a596~494972cc91a9~aee6",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "1de491eeab16~af9b56b647c0~3d43ad3f09ec~132173505ea8~cd2ef6d3a818~0705",
+      "reason": "Visible positions past the bound rows are not rows; the window ends at the adapter count."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Views/Runs/RunsView.xaml.cs",
+        "magic-tunables",
+        "RunsView",
+        "KeepReadingPosition(NotifyCollectionChangedAction?,double)"
+      ],
+      "hash": "31e0c3e596db~29735839c8ca~a44bdd8d0e62~3d8d8e709ad2~ef368a9844ef~5e38",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "679883bcb568~0202d1065f56~71fbab1d62ad~f0668daf8fd7~84f760ec3986~63c5",
+      "reason": "this caps fallback demand at window size minus one to retain an anchor, except a one-row window requests one row."
+    },
+    {
+      "key": [
+        "apps/SyncShark.Desktop/Views/Runs/RunsView.xaml.cs",
+        "magic-tunables",
+        "RunsView",
+        "KeepReadingPosition(NotifyCollectionChangedAction?,double)"
+      ],
+      "hash": "6fb2c52c5278~89d92c780b89~9dd9f2a5851b~30cdacb067cc~1bbd5f5df822~d5a6",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "679883bcb568~0202d1065f56~71fbab1d62ad~f0668daf8fd7~84f760ec3986~63c5",
+      "reason": "Keep one row of overlap when more than one row is visible; a single visible row still moves one row."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Presentation/ActivityReader.cs",
+        "magic-tunables",
+        "ActivityReader",
+        "static AcceptProgress(ActivityPage?,ActivityRequest,int,HashSet<(string, string?)>,bool,long?,HistoryRow[],Action<HistoryRow[], long?, bool>,Action,ref bool)"
+      ],
+      "hash": "480b3abffa83~9f88b2007c56~6c1ea3bbc22c~475a2e5c6dd2~7f4e77fc54ec~ab9d",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "7ed9787ad564~b15ddfc679ed~814d997ebc05~d8c31747ee07~4a6a13671725~106b",
+      "reason": "Each row is compared with the next one to prove strictly descending start order."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Presentation/ActivityReader.cs",
+        "magic-tunables",
+        "ActivityReader",
+        "Capture(ActivityRequest,string?,int,int)"
+      ],
+      "hash": "635a7b72a7be~6b6b77e2ed4b~4922fa62183d~76a19ad028dc~804f2b1ba624~ff36",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "653867f5d0ca~d155c4fb1270~b201fe77de5e~83295c96bb9b~8dcdf6de940e~f7cc",
+      "reason": "An array has one fewer commas than elements and no commas when empty."
+    },
+    {
+      "key": [
+        "core/SyncShark.Cli/Shared/LogFiles.cs",
+        "class-size",
+        "SyncShark.Cli:SyncShark.Cli.Shared.LogFiles",
+        ""
+      ],
+      "hash": "3524b176d618~587652b40d99~9b80096c00f7~65452f0fd691~c69f3603b1e6~9b3d",
+      "size": 347,
+      "members": [
+        "LogFiles.Record:Deconstruct(out string?,out bool,out long)",
+        "LogFiles:Append(string)",
+        "LogFiles:Available",
+        "LogFiles:Backward(string,long,int,CancellationToken)",
+        "LogFiles:CloseWriter()",
+        "LogFiles:Dispose()",
+        "LogFiles:History(string,string,int,CancellationToken)",
+        "LogFiles:ILog.Line(string)",
+        "LogFiles:Length(string)",
+        "LogFiles:LogFiles()",
+        "LogFiles:LogFiles(ILogFiles,string,int,bool)",
+        "LogFiles:Open(string,int)",
+        "LogFiles:Position",
+        "LogFiles:Positioned(string,long,long,int,CancellationToken,bool)",
+        "LogFiles:Prune(string,TimeSpan,DateTimeOffset,Action<Exception>,ILog?)",
+        "LogFiles:ReadAsync(string,long,long,int,CancellationToken)",
+        "LogFiles:Record",
+        "LogFiles:Resolve(string,string,string)",
+        "LogFiles:Retained(string,string)",
+        "LogFiles:field:Downloads",
+        "LogFiles:field:Navigate",
+        "LogFiles:field:NewLineByte",
+        "LogFiles:field:ReplyRecordBudget",
+        "LogFiles:field:Requested",
+        "LogFiles:field:Stopped",
+        "LogFiles:field:StrictUtf8",
+        "LogFiles:field:TearMarkerBytes",
+        "LogFiles:field:Unconfirmed",
+        "LogFiles:field:Utf8Preamble",
+        "LogFiles:field:bufferCharacters",
+        "LogFiles:field:disposed",
+        "LogFiles:field:files",
+        "LogFiles:field:offset",
+        "LogFiles:field:partial",
+        "LogFiles:field:path",
+        "LogFiles:field:writer",
+        "LogFiles:static ActivityCopy(string,bool)",
+        "LogFiles:static App",
+        "LogFiles:static Decode(ReadOnlySpan<byte>,bool)",
+        "LogFiles:static Decoded(ReadOnlySpan<byte>,bool,long)",
+        "LogFiles:static ExportAsync(string,string,int,CancellationToken)",
+        "LogFiles:static ExportName",
+        "LogFiles:static GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle,uint[])",
+        "LogFiles:static LogFailure(Exception)",
+        "LogFiles:static LogId(string,out string?)",
+        "LogFiles:static MarkedOversize(FileStream,long,CancellationToken)",
+        "LogFiles:static OpenApp(string,int)",
+        "LogFiles:static Original(FileStream,long,long,CancellationToken)",
+        "LogFiles:static Output(string,FileMode,FileShare)",
+        "LogFiles:static Owned(string)",
+        "LogFiles:static Positioned(FileStream,long,long,int,CancellationToken,bool)",
+        "LogFiles:static ReadLog(string)",
+        "LogFiles:static Result(string,string,string,string)",
+        "LogFiles:static Stamp(FileStream,bool)",
+        "LogFiles:static Start(string,string)",
+        "LogFiles:static Summary(string,long,long,string?,long,long)",
+        "LogFiles:static TryDecode(ReadOnlySpan<byte>,int,out string)",
+        "type:LogFiles.Record"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Cli/Shared/LogFiles.cs",
+        "file-size",
+        "",
+        ""
+      ],
+      "hash": "a2924fed39ea~b21c55f8572a~6c05b6f97264~ca6ce071d5fa~c99091179bfb~5ab9",
+      "size": 355,
+      "members": [
+        "LogFiles.Record:Deconstruct(out string?,out bool,out long)",
+        "LogFiles:Append(string)",
+        "LogFiles:Available",
+        "LogFiles:Backward(string,long,int,CancellationToken)",
+        "LogFiles:CloseWriter()",
+        "LogFiles:Dispose()",
+        "LogFiles:History(string,string,int,CancellationToken)",
+        "LogFiles:ILog.Line(string)",
+        "LogFiles:Length(string)",
+        "LogFiles:LogFiles()",
+        "LogFiles:LogFiles(ILogFiles,string,int,bool)",
+        "LogFiles:Open(string,int)",
+        "LogFiles:Position",
+        "LogFiles:Positioned(string,long,long,int,CancellationToken,bool)",
+        "LogFiles:Prune(string,TimeSpan,DateTimeOffset,Action<Exception>,ILog?)",
+        "LogFiles:ReadAsync(string,long,long,int,CancellationToken)",
+        "LogFiles:Record",
+        "LogFiles:Resolve(string,string,string)",
+        "LogFiles:Retained(string,string)",
+        "LogFiles:field:Downloads",
+        "LogFiles:field:Navigate",
+        "LogFiles:field:NewLineByte",
+        "LogFiles:field:ReplyRecordBudget",
+        "LogFiles:field:Requested",
+        "LogFiles:field:Stopped",
+        "LogFiles:field:StrictUtf8",
+        "LogFiles:field:TearMarkerBytes",
+        "LogFiles:field:Unconfirmed",
+        "LogFiles:field:Utf8Preamble",
+        "LogFiles:field:bufferCharacters",
+        "LogFiles:field:disposed",
+        "LogFiles:field:files",
+        "LogFiles:field:offset",
+        "LogFiles:field:partial",
+        "LogFiles:field:path",
+        "LogFiles:field:writer",
+        "LogFiles:static ActivityCopy(string,bool)",
+        "LogFiles:static App",
+        "LogFiles:static Decode(ReadOnlySpan<byte>,bool)",
+        "LogFiles:static Decoded(ReadOnlySpan<byte>,bool,long)",
+        "LogFiles:static ExportAsync(string,string,int,CancellationToken)",
+        "LogFiles:static ExportName",
+        "LogFiles:static GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle,uint[])",
+        "LogFiles:static LogFailure(Exception)",
+        "LogFiles:static LogId(string,out string?)",
+        "LogFiles:static MarkedOversize(FileStream,long,CancellationToken)",
+        "LogFiles:static OpenApp(string,int)",
+        "LogFiles:static Original(FileStream,long,long,CancellationToken)",
+        "LogFiles:static Output(string,FileMode,FileShare)",
+        "LogFiles:static Owned(string)",
+        "LogFiles:static Positioned(FileStream,long,long,int,CancellationToken,bool)",
+        "LogFiles:static ReadLog(string)",
+        "LogFiles:static Result(string,string,string,string)",
+        "LogFiles:static Stamp(FileStream,bool)",
+        "LogFiles:static Start(string,string)",
+        "LogFiles:static Summary(string,long,long,string?,long,long)",
+        "LogFiles:static TryDecode(ReadOnlySpan<byte>,int,out string)",
+        "type:LogFiles",
+        "type:LogFiles.Record"
+      ],
+      "verdict": "REASON-RECORDED"
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Presentation/ActivityReader.cs",
+        "magic-tunables",
+        "ActivityReader",
+        "static ReadProgress(ActivityRequest,IEnumerable<(PairDef Pair, string Log, PairActivitySlot.WorkingFile[]Files)>,int,string,string,CancellationToken)"
+      ],
+      "hash": "474b3927303f~820a44bc6047~5774e790c6bc~ffc58e9d6db2~082153dbd31a~16bf",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "e5a620fef800~b0d8fd4cda47~017497383b04~46f2ab07f363~c4982c599997~a410",
+      "reason": "Zero is the first match index; a move toward newer rows cannot start before it."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/Presentation/ActivityReader.cs",
+        "magic-tunables",
+        "ActivityReader",
+        "static ReadProgress(ActivityRequest,IEnumerable<(PairDef Pair, string Log, PairActivitySlot.WorkingFile[]Files)>,int,string,string,CancellationToken)"
+      ],
+      "hash": "f08587b024e6~bd0d621418c1~dcd6d7191e20~e5a888b344e5~c15762b18673~66bc",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "e5a620fef800~b0d8fd4cda47~017497383b04~46f2ab07f363~c4982c599997~a410",
+      "reason": "Only a move toward newer rows (negative) shifts the start; a move toward older rows starts at the edge."
+    },
+    {
+      "key": [
+        "core/SyncShark.Host/ActivityBlockWindow.cs",
+        "magic-tunables",
+        "ActivityBlockWindow",
+        "Read(long,int,FileStream,CancellationToken)"
+      ],
+      "hash": "1f723a7c2b8a~5b503d492cc3~8853d026357c~2bfb3a42cf5c~d6edd5139c5a~8475",
+      "size": 1,
+      "members": [],
+      "verdict": "FALSE-POSITIVE",
+      "occurrence": 0,
+      "use": "c498ab6e1580~b4e045bed453~f344e8157b23~0081cf26c7cb~b61709c8c515~3bb7",
+      "reason": "Zero is the start of the copy file; the read window ending at the requested block cannot begin before it."
+    }
+  ],
+  "register_reviews": []
+}

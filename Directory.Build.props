@@ -1,0 +1,22 @@
+<Project>
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- XML documentation is a build artifact, not an installed application file. -->
+    <PublishDocumentationFiles>false</PublishDocumentationFiles>
+    <DocumentationWarningIds>CS1591;CS1570;CS1573;CS1587</DocumentationWarningIds>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);$(DocumentationWarningIds)</WarningsNotAsErrors>
+    <Version Condition="'$(Version)' == ''">0.4.72</Version>
+    <SyncSharkSourceRevision Condition="'$(SyncSharkSourceRevision)' == ''">UNBOUND</SyncSharkSourceRevision>
+    <InformationalVersion>$(Version)+$(SyncSharkSourceRevision)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(ContinuousIntegrationBuild)' == 'true'">true</RestoreLockedMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="SyncSharkSourceRevision" Value="$(SyncSharkSourceRevision)" />
+  </ItemGroup>
+  <Target Name="RequireBoundSyncSharkReleaseIdentity" BeforeTargets="CoreCompile"
+          Condition="'$(Configuration)' == 'Release' and ('$(MSBuildProjectName)' == 'SyncShark.Cli' or '$(MSBuildProjectName)' == 'SyncShark.Core' or '$(MSBuildProjectName)' == 'SyncShark.Dropbox' or '$(MSBuildProjectName)' == 'SyncShark.Host' or '$(MSBuildProjectName)' == 'SyncShark.DriveMount') and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(SyncSharkSourceRevision)', '^[0-9a-f]{40}$'))">
+    <Error Text="Release builds require SyncSharkSourceRevision to be the exact lowercase 40-character candidate commit." />
+  </Target>
+</Project>
