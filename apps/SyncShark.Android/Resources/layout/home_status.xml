@@ -1,0 +1,21 @@
+<!-- What the status card says: the headline, then the chosen pair or one line for each pair. HomePage fixes the height, and what does not fit scrolls. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false" android:gravity="center_vertical">
+    <ImageView android:id="@+id/home_fin" android:layout_width="@dimen/home_fin_size" android:layout_height="@dimen/home_fin_size" android:layout_marginEnd="@dimen/shell_gap" android:importantForAccessibility="no"/>
+    <TextView android:id="@+id/home_headline" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:maxLines="2" android:ellipsize="end" android:textAppearance="@style/SheetTitle"/>
+  </LinearLayout>
+  <com.google.android.material.button.MaterialButton android:id="@+id/home_add_pair" style="@style/ShellMainAction" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="@dimen/shell_gutter" android:visibility="gone"/>
+  <ScrollView android:id="@+id/home_viewport" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="@dimen/shell_gap" android:focusable="true" android:nestedScrollingEnabled="true">
+    <LinearLayout android:id="@+id/home_details" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+      <ProgressBar android:id="@+id/home_progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="@dimen/home_bar" android:layout_marginBottom="@dimen/shell_gap"/>
+      <LinearLayout android:id="@+id/home_pair" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:background="?attr/selectableItemBackground">
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical">
+          <TextView android:id="@+id/home_pair_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:drawablePadding="@dimen/shell_gap" android:singleLine="true" android:ellipsize="end" android:textAppearance="@style/RowLabel"/>
+          <TextView android:id="@+id/home_fact" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="@dimen/row_text_gap" android:paddingStart="@dimen/home_indent" android:textAppearance="@style/RowText"/>
+        </LinearLayout>
+        <ImageView android:id="@+id/home_fact_opens" android:layout_width="@dimen/shell_icon_size" android:layout_height="@dimen/shell_icon_size" android:layout_marginStart="@dimen/shell_gap" android:importantForAccessibility="no"/>
+      </LinearLayout>
+      <LinearLayout android:id="@+id/home_pairs" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
+    </LinearLayout>
+  </ScrollView>
+</LinearLayout>

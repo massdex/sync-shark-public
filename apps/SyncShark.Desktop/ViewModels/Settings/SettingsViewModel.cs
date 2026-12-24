@@ -1,0 +1,128 @@
+using SyncShark.Cli.Shared;
+using Massdex.SyncShark.Desktop.Services;
+using Massdex.SyncShark.Desktop.Presentation;
+using Massdex.SyncShark.Desktop.Host;
+
+namespace Massdex.SyncShark.Desktop.ViewModels.Settings;
+
+/// <summary>Exposes Desktop preferences and the host's settings for Windows names, theme, status icons and recycle bin retention.</summary>
+public sealed class SettingsViewModel : ViewModelBase
+{
+    private readonly ThemeService themes;
+    private readonly global::SyncShark.Core.Contracts.EngineSettings defaults;
+    private int binDays;
+
+    /// <summary>Connect the preference editors to their saved values.</summary>
+    public SettingsViewModel(ThemeService themes, IExternalActions external, IStructuredHost? host = null, Connections.ConnectionsViewModel? accounts = null, IDialogService? dialogs = null, global::SyncShark.Core.Contracts.EngineSettings? settings = null) : this(themes, external, WindowsStartup.RunKey, host, accounts: accounts, dialogs: dialogs, settings: settings) { }
+
+    internal SettingsViewModel(ThemeService themes, IExternalActions external, string runKey, IStructuredHost? host = null, ReleaseUpdates? updates = null, Connections.ConnectionsViewModel? accounts = null, IDialogService? dialogs = null, global::SyncShark.Core.Contracts.EngineSettings? settings = null, AdministratorApproval? approval = null)
+    {
+        this.themes = themes;
+        defaults = settings ?? global::SyncShark.Core.Contracts.SettingsParser.Load();
+        binDays = defaults.RecycleBinTrimDays;
+        Task<ApiResult> Save(HostSettings change) => host?.Call(HostMethods.HostSetSettings, change)
+            ?? throw new InvalidOperationException(ClientText.Get(ClientKey.ConnectionNotRunningTitle));
+        async Task<string?> Saved(HostSettings change, Action apply)
+        {
+            var reply = await Save(change);
+            if (!reply.IsOk()) return HostOutcomeText.Display(reply);
+            apply();
+            return null;
+        }
+        Drives = new(host, accounts, dialogs);
+        Bin = new(host, dialogs);
+        Backup = new(host, dialogs);
+        Approval = new(approval ?? AdministratorApproval.Installed);
+        FixWindowsNames = new(() => fixWindowsNames, async value => {
+            CanTryAgain = false;
+            var reply = await Save(new(FixWindowsNames: value));
+            CanTryAgain = HostOutcomeText.SaveFailed(reply) && value != fixWindowsNames;
+            if (!reply.IsOk()) return HostOutcomeText.Display(reply);
+            fixWindowsNames = value;
+            return null;
+        });
+        TryAgain = Command(() => { if (CanTryAgain) FixWindowsNames.Value = !fixWindowsNames; });
+        StartWithWindows = new(nameof(StartWithWindows), () => WindowsStartup.IsOn(runKey), value => WindowsStartup.Set(value, runKey));
+        IconStyle = new(() => themes.IconStyle, value => Saved(new(StatusIcons: value), () => themes.SelectIcons(value)));
+        Choice = new(() => themes.Preference, value => Saved(new(Theme: value), () => themes.Select(value)));
+        BinDays = new(() => binDays, value => {
+            if (value < 1) throw new ArgumentException(ClientText.Get(ClientKey.BinDaysInvalid));
+            return Saved(new(RecycleBinTrimDays: value), () => { binDays = value; OnPropertyChanged(nameof(BinHint)); });
+        });
+        ExportDiagnostics = Command(ExportLogs);
+        Updates = new(updates ?? ReleaseUpdates.Default);
+        OpenInstalledApps = Command<string>(link => { external.OpenLink(link); ClearError(); });
+    }
+
+    private async Task ExportLogs()
+    {
+        DiagnosticsText = null; OnPropertyChanged(nameof(DiagnosticsText));
+        try {
+            var path = Path.Combine(ReleaseUpdates.KnownFolder(LogFiles.Downloads), LogFiles.ExportName);
+            var folder = global::SyncShark.Core.Contracts.ResourceNames.LogDirectory(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+            await Task.Run(() => LogFiles.ExportAsync(folder,path,defaults.LogReadBufferBytes,CancellationToken.None));
+            LogFiles.Result(nameof(ExportDiagnostics),ApiResult.Success.Status);
+            DiagnosticsText = ClientText.Format(ClientKey.DiagnosticsSaved,path);
+        } catch (Exception error) when (error is not OutOfMemoryException) {
+            DiagnosticsText = ClientText.Format(ClientKey.DiagnosticsFailed,LogFiles.Report(nameof(ExportDiagnostics),error));
+        }
+        OnPropertyChanged(nameof(DiagnosticsText));
+    }
+
+    /// <summary>The recovery bin's size and its Empty action.</summary>
+    public RecoveryBin Bin { get; }
+    /// <summary>Saving and restoring a copy of the pairs and settings.</summary>
+    public SettingsCopy Backup { get; }
+    /// <summary>The administrator approval, while something of it is missing.</summary>
+    public ApprovalOption Approval { get; }
+    /// <summary>The release check and installation of the About tab.</summary>
+    public AppUpdates Updates { get; }
+    /// <summary>The check the app also runs when it comes to the foreground.</summary>
+    public AsyncRelayCommand CheckForUpdates => Updates.Check;
+    /// <summary>Days to retain removed and replaced files at startup.</summary>
+    public SettingPreference<int> BinDays { get; }
+    /// <summary>Where to copy files out before startup expires them.</summary>
+    public string BinHint => ClientText.Format(ClientKey.BinLocation, binDays);
+
+    /// <summary>Copies retained logs to a fresh text file in Downloads without contacting the host.</summary>
+    public AsyncRelayCommand ExportDiagnostics { get; }
+    /// <summary>The saved location or the reason the export failed.</summary>
+    public string? DiagnosticsText { get; private set; }
+    /// <summary>Settings and commands for mounting connected account drives.</summary>
+    public DriveSettings Drives {get;}
+    /// <summary>Reapply the declined choice to the current setting only.</summary>
+    public AsyncRelayCommand TryAgain { get; }
+    private bool canTryAgain;
+    /// <summary>Only a definite refusal can offer another attempt.</summary>
+    public bool CanTryAgain { get => canTryAgain; private set => SetProperty(ref canTryAgain, value); }
+    private bool fixWindowsNames;
+    /// <summary>Shows the app settings of a status read; a host with no store yet reports none, and the row keeps its value.</summary>
+    internal void ApplyStatus(StatusRead status)
+    {
+        if (status.Host?.Settings is not { } settings) return;
+        var theme = settings.Theme ?? ThemeMode.System;
+        var icons = settings.StatusIcons ?? StatusIconStyle.Combined;
+        if (themes.Preference != theme) { themes.Select(theme); Choice.Reload(); }
+        if (themes.IconStyle != icons) { themes.SelectIcons(icons); IconStyle.Reload(); }
+        themes.OldFiles.Import(settings, Choice, IconStyle);
+        if (SetProperty(ref binDays, settings.TrimDays(defaults), nameof(BinHint))) BinDays.Reload();
+        if (fixWindowsNames != settings.FixWindowsNames) CanTryAgain = false;
+        fixWindowsNames = settings.FixWindowsNames; FixWindowsNames.Reload();
+    }
+    /// <summary>The version and source revision stamped into this running Desktop build.</summary>
+    public string? Version { get; } = ReleaseUpdates.InstalledVersion;
+    /// <summary>Opens the Windows installed-apps page, without initiating uninstall.</summary>
+    public AsyncRelayCommand OpenInstalledApps { get; }
+    /// <summary>Labels for each supported theme.</summary>
+    public IReadOnlyDictionary<ThemeMode,string> Choices { get; } = ThemeService.Choices.ToDictionary(t => t, t => ClientText.Get(t.ToString()));
+    /// <summary>Labels for each supported activity mark style.</summary>
+    public IReadOnlyDictionary<StatusIconStyle,string> IconStyles { get; } = Enum.GetValues<StatusIconStyle>().ToDictionary(s => s, s => ClientText.Get(s.ToString()));
+    /// <summary>Start the Desktop in the tray at Windows sign-in.</summary>
+    public SettingPreference<bool> StartWithWindows { get; }
+    /// <summary>The saved style of activity marks.</summary>
+    public SettingPreference<StatusIconStyle> IconStyle { get; }
+    /// <summary>Rename names Windows cannot use in Dropbox automatically, for pairs set to As in Settings.</summary>
+    public SettingPreference<bool> FixWindowsNames { get; }
+    /// <summary>The saved theme choice edited by the Settings page.</summary>
+    public SettingPreference<ThemeMode> Choice { get; }
+}
