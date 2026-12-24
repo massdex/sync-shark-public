@@ -1,0 +1,491 @@
+using System.Text.Json;
+using Android.Views;
+using Android.Views.Inspectors;
+using Android.Widget;
+using SyncShark.Android.Screens;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Host.Presentation;
+using Screen = SyncShark.Android.Tests.FilesPageTests.Screen;
+
+namespace SyncShark.Android.Tests;
+
+/// <summary>The actions of the Files page: what is offered, what is sent, what is said about it, and what outlives the screen.</summary>
+internal static class FilesActionsTests
+{
+    internal static readonly Func<Screen,Task>[] Cases=[Ticks,Delete,Move,RenamedDestination,SearchInFolder,TopFolder,Rename,LostDestination,SaysWhy,LinksAndRetry,GoneAccount,LinkElsewhere,TwoAtOnce,Deleted,Restores,LatePage,DeleteAgain,RestoreAgain,SameDestinationAgain,Repaints,ManyJobs,OpenSheet,ClipFault];
+    private const string First="First account",Second="Second account";
+    private static string T(ClientKey key)=>ClientText.Get(key);
+    private static string Totals(ClientKey label,int done,int failed,int unknown,int cancelled)=>ClientText.Format(ClientKey.FilesActionTotals,T(label),done,failed,unknown,cancelled);
+    private static FolderChild Item(string name,bool folder=false,string folderOf=null)=>new(name,folder,folder ? null : 1,Folder:folderOf,Id:"id:"+name,Rev:folder ? null : "rev"+name);
+    private static Func<object,Func<FolderChild[],Task>,Task<ApiResult>> Lists(Func<string,FolderChild[]> rows)=>async(input,page)=>{
+        if(input is FolderChildren list) await page(rows(list.Path)); return Screen.Reply(input); };
+
+    private static LinearLayout Bar(Screen s)=>s.Find<LinearLayout>(Resource.Id.files_bar);
+    private static LinearLayout Jobs(Screen s)=>s.Find<LinearLayout>(Resource.Id.files_jobs);
+    private static string Buttons(View form)=>string.Join("|",UiWait.Tree(form).OfType<Button>().Select(b=>b.Text));
+    private static string Labels(params ClientKey[] keys)=>string.Join("|",keys.Select(T));
+    private static View Row(Screen s,string name)
+    {
+        int at=Enumerable.Range(0,s.Table.Count).First(i=>s.Table[i].Item.Name==name);
+        return ((ViewGroup)s.List.GetChildAt(at-s.List.FirstVisiblePosition)!).GetChildAt(0)!;
+    }
+    private static void Hold(Screen s,string name)=>s.Do(()=>Check.Require(Row(s,name).PerformLongClick(),"long press "+name));
+    private static void Press(Screen s,View form,ClientKey label)=>s.Do(()=>Check.Require(UiWait.Tree(form).OfType<Button>().Single(b=>b.Text==T(label)).PerformClick(),"press "+label));
+    private static async Task<View> Sheet(Screen s,Action open)
+    {
+        s.Do(open); View sheet=null!;
+        await s.Until(()=>(sheet=WindowInspector.GlobalWindowViews.LastOrDefault(v=>v.FindViewById(Resource.Id.sheet_actions)?.IsShown==true)!)!=null,"sheet");
+        return sheet;
+    }
+    /// <summary>Opens the sheet of one row and, when a label is given, picks it there.</summary>
+    private static async Task<string> Details(Screen s,string name,ClientKey? pick=null)
+    {
+        var sheet=await Sheet(s,()=>Check.Require(Row(s,name).FindViewById(Resource.Id.activity_menu)!.PerformClick(),"dots of "+name)); var offers="";
+        s.Do(()=>offers=Buttons(sheet.FindViewById(Resource.Id.sheet_body)!));
+        if(pick is {} label) Press(s,sheet,label); else { s.Runner.SendKeyDownUpSync(Keycode.Back); await Closed(s); }
+        return offers;
+    }
+    private static Task Closed(Screen s)=>s.Until(()=>s.Main.HasWindowFocus,"sheet closed");
+    /// <summary>Answers a question box after reading it.</summary>
+    private static async Task<string> Answer(Screen s,Action ask,bool yes,Action first=null,ClientKey? pick=null)
+    {
+        first?.Invoke(); if(pick is {} label) { await s.Choose(label); ask=()=>{}; }
+        var box=await Sheet(s,ask); var text="";
+        s.Do(()=>{ text=box.FindViewById<TextView>(global::Android.Resource.Id.Message)!.Text!; Check.Require(box.FindViewById(yes ? global::Android.Resource.Id.Button1 : global::Android.Resource.Id.Button2)!.PerformClick(),"answer"); });
+        await Closed(s); return text;
+    }
+    private static Task Says(Screen s,params string[] totals)=>s.Until(()=>!s.Reading && Jobs(s).ChildCount==totals.Length &&
+        totals.Select((text,i)=>Jobs(s).GetChildAt(i)!.FindViewById<TextView>(Resource.Id.row_title)!.Text==text).All(same=>same),string.Join(" / ",totals));
+    private static Task<View> Job(Screen s,int at=0)=>Sheet(s,()=>Jobs(s).GetChildAt(at)!.PerformClick());
+    private static string Texts(View sheet)=>string.Join("|",UiWait.Tree(sheet.FindViewById(Resource.Id.sheet_body)!).OfType<TextView>().Select(v=>v.Text));
+    private static string Offers(View sheet)=>Buttons(sheet.FindViewById(Resource.Id.sheet_actions)!);
+    private static async Task Leave(Screen s) { s.Runner.SendKeyDownUpSync(Keycode.Back); await Closed(s); }
+    /// <summary>The names of the rows on screen that show a tick.</summary>
+    private static void Marked(Screen s,string names)=>s.Do(()=>{
+        var seen=string.Join("|",Enumerable.Range(0,s.List.ChildCount).Where(i=>s.List.GetChildAt(i)!.FindViewById<CheckBox>(global::Android.Resource.Id.Checkbox) is { Checked:true,Visibility:ViewStates.Visible }).Select(i=>s.Table[i+s.List.FirstVisiblePosition].Item.Name));
+        Check.Require(seen==names,"ticked "+seen+", not "+names);
+    });
+    /// <summary>Whether the waiting items can be moved to the place on screen.</summary>
+    private static bool Here(Screen s)=>UiWait.Tree(Bar(s)).OfType<Button>().Single(b=>b.Text==T(ClientKey.FilesMoveHere)).Enabled;
+    private static async Task<EditText> NameBox(Screen s,string item)
+    {
+        await Details(s,item,ClientKey.Rename); EditText box=null!; await s.Until(()=>(box=Screen.Sheet<EditText>(Resource.Id.picker_child_name))!=null,"name box"); return box;
+    }
+    private static async Task Named(Screen s,string item,string name)
+    {
+        var box=await NameBox(s,item); s.Do(()=>{ box.Text=name; Screen.Sheet<Button>(global::Android.Resource.Id.Button1).PerformClick(); }); await Closed(s);
+    }
+    /// <summary>Answers every action with the given ends, by path.</summary>
+    private static Func<object,Func<ItemOutcome,Task>,CancellationToken,Task<ApiResult>> Ends(params ItemOutcome[] ends)=>async(input,output,_)=>{
+        var items=(IFileSelection)input; for(int i=0;i<items.Count;i++) await output(ends.Single(e=>e.Path==items.PathAt(i))); return new(ApiResult.Partial); };
+    private static Func<object,Func<ItemOutcome,Task>,CancellationToken,Task<ApiResult>> Done=>async(input,output,_)=>{
+        var items=(IFileSelection)input; for(int i=0;i<items.Count;i++) await output(new(items.PathAt(i),ApiResult.Ok)); return new(ApiResult.Ok); };
+
+    /// <summary>Ticks belong to items, not to places in the list; they survive scrolling and a new read, and Back takes them away first.</summary>
+    private static async Task Ticks(Screen s)
+    {
+        FolderChild[] rows=[..Enumerable.Range(0,60).Select(i=>Item(i.ToString("D2")))]; s.Answer=Lists(_=>rows);
+        await s.Open(First); await s.Until(()=>!s.Reading && s.Table.Count==60 && s.List.ChildCount!=0,"list");
+        Hold(s,"00"); s.Tap("01");
+        Marked(s,"00|01"); s.Do(()=>Check.Require(s.Main.Title==ClientText.Format(ClientKey.FilesSelected,2) && Buttons(Bar(s))==Labels(ClientKey.FilesMove,ClientKey.Copy,ClientKey.FilesDelete),"Wrong selection bar"));
+        s.Do(()=>s.List.SetSelection(40)); await s.Until(()=>s.List.FirstVisiblePosition==40 && !s.List.IsLayoutRequested,"scrolled away"); Marked(s,"");
+        s.Do(()=>s.List.SetSelection(0)); await s.Until(()=>s.List.FirstVisiblePosition==0 && !s.List.IsLayoutRequested,"scrolled back"); Marked(s,"00|01");
+        // Another file has the path of the second tick now: that tick is gone.
+        rows[1]=rows[1] with { Id="id:other" }; s.Do(()=>{ s.Page.Stop(); s.Page.Open(); }); await s.Until(()=>!s.Reading && !s.List.IsLayoutRequested,"read again");
+        Marked(s,"00"); s.Do(()=>Check.Require(s.Main.Title==ClientText.Format(ClientKey.FilesSelected,1),"The number of ticks is old"));
+        s.Back(true); s.Runner.WaitForIdleSync(); Marked(s,""); s.Do(()=>Check.Require(s.Main.Title==T(ClientKey.FilesTab) && !Bar(s).IsShown && s.Crumbs.EndsWith(First),"Back did not only end the selection"));
+        Hold(s,"00"); await s.Choose(ClientKey.SelectAll); s.Do(()=>Check.Require(s.Main.Title==ClientText.Format(ClientKey.FilesSelected,60),"Select all")); s.Back(true);
+    }
+
+    /// <summary>Nothing goes out without a yes; the question says how many, where, and where they go; then exactly the ticked items are sent, once.</summary>
+    private static async Task Delete(Screen s)
+    {
+        s.Answer=Lists(_=>[Item("a"),Item("b",true),Item("c")]); s.Act=Done;
+        await s.Open(First); await s.Shows("b|a|c",""); Hold(s,"a"); s.Tap("b"); s.Sent.Clear();
+        void Ask()=>Check.Require(UiWait.Tree(Bar(s)).OfType<Button>().Single(b=>b.Text==T(ClientKey.FilesDelete)).PerformClick(),"delete");
+        var question=await Answer(s,Ask,false); Check.Require(question==ClientText.Format(ClientKey.FilesDeleteQuestion,2,First),question);
+        s.Do(()=>Check.Require(s.Sent.Count==0 && s.Main.Title==ClientText.Format(ClientKey.FilesSelected,2),"No is not no"));
+        await Answer(s,Ask,true); await Says(s,Totals(ClientKey.FilesDelete,2,0,0,0));
+        var sent=s.Sent.OfType<ItemDelete>().Single();
+        Check.Require(sent.Account=="account-one" && sent.Items.SequenceEqual([new LiveItem("a","id:a","reva"),new LiveItem("b","id:b")]),"Not the ticked items were sent");
+        Check.Require(s.Sent.OfType<FolderChildren>().Count()==1 && s.Sent.Count==2,"The folder was not read once afterwards"); s.Do(()=>Check.Require(s.Main.Title==T(ClientKey.FilesTab),"The selection stayed"));
+        // One item, from its own sheet; and Dismiss takes the result away.
+        Check.Require(await Details(s,"c")==Labels(ClientKey.FilesOnline,ClientKey.FilesLink,ClientKey.Rename,ClientKey.FilesMove,ClientKey.Copy,ClientKey.FilesDelete),"Wrong offers for one file");
+        Press(s,await Sheet(s,()=>Jobs(s).GetChildAt(0)!.PerformClick()),ClientKey.FilesDismiss); await Says(s);
+    }
+
+    /// <summary>Moved items wait for a folder that can take them, keep waiting when the phone is turned, and are sent once with the folder's ID.</summary>
+    private static async Task Move(Screen s)
+    {
+        s.Answer=Lists(path=>path switch { ""=>[Item("A",true),Item("B",true),Item("top")],"A"=>[Item("Deep",true),Item("x")],_=>[] }); s.Act=Done;
+        await s.Open(First); await s.Shows("A|B|top",""); Hold(s,"A"); s.Tap("top"); Press(s,Bar(s),ClientKey.FilesMove);
+        s.Do(()=>Check.Require(s.Find<TextView>(Resource.Id.files_waiting).Text==ClientText.Format(ClientKey.FilesPending,2,First) && Here(s) && s.Main.Title==T(ClientKey.FilesTab),"The items do not wait"));
+        s.Tap("A"); await s.Shows("Deep|x",""); s.Do(()=>Check.Require(!Here(s),"A folder can go into itself"));
+        s.Tap("Deep"); await s.Shows("",T(ClientKey.FilesEmpty)); s.Do(()=>Check.Require(!Here(s),"A folder can go below itself"));
+        s.Back(true); await s.Shows("Deep|x",""); s.Back(true); await s.Shows("A|B|top","");
+        s.Back(true); await s.Shows(First+"|"+Second+"|Third account",""); s.Do(()=>Check.Require(!Here(s),"All accounts can take items"));
+        s.Tap(Second); await s.Shows("A|B|top",""); s.Do(()=>Check.Require(!Here(s),"Another account can take the items"));
+        s.Do(()=>{ s.Page.Stop(); s.Page=new(s.Main,null,s.Request); }); await s.Open(First); await s.Shows("A|B|top",""); s.Do(()=>Check.Require(Here(s),"The items no longer wait on a new page"));
+        // The top folder already holds both: nothing is sent, and the page says so.
+        s.Sent.Clear(); Press(s,Bar(s),ClientKey.FilesMoveHere); s.Do(()=>Check.Require(s.Sent.Count==0 && s.Banner==ClientText.Format(ClientKey.FilesNoMove,2) && !Bar(s).IsShown,"Items were moved to where they are"));
+        Hold(s,"A"); s.Tap("top"); Press(s,Bar(s),ClientKey.Copy); s.Tap("B"); await s.Shows("",T(ClientKey.FilesEmpty)); s.Sent.Clear();
+        Press(s,Bar(s),ClientKey.FilesCopyHere); await Says(s,Totals(ClientKey.Copy,2,0,0,0));
+        var sent=(ItemMove)s.Sent[0]; var to=new LiveItem("B","id:B");
+        Check.Require(sent.Copy==true && sent.Moves.SequenceEqual([new(new("A","id:A"),to,"A"),new(new("top","id:top","revtop"),to,"top")]) && s.Sent.Count==2,"Wrong copy, a lookup, or no read afterwards");
+        s.Do(()=>Check.Require(FilesJobs.Waiting==null && s.Banner=="","The items still wait"));
+    }
+
+    /// <summary>The user opened folder A; by the time of Move here another folder has its path. The items go to the one that was opened.</summary>
+    private static async Task RenamedDestination(Screen s)
+    {
+        s.Answer=Lists(path=>path=="" ? [Item("A",true),Item("top")] : []); s.Act=Done;
+        await s.Open(First); await s.Shows("A|top",""); await Details(s,"top",ClientKey.FilesMove); await Closed(s); s.Tap("A"); await s.Shows("",T(ClientKey.FilesEmpty));
+        // A new page takes over inside A.
+        s.Answer=Lists(path=>path switch { ""=>[Item("A",true) with { Id="id:impostor" },Item("top")],"A"=>[Item("Deep",true)],_=>[] });
+        using var state=new global::Android.OS.Bundle(); s.Do(()=>{ s.Page.Stop(); state.PutAll(s.Page.Store()); s.Page=new(s.Main,state,s.Request); s.Page.Open(); }); await s.Shows("Deep",""); s.Sent.Clear();
+        Press(s,Bar(s),ClientKey.FilesMoveHere); await Says(s,Totals(ClientKey.FilesMove,1,0,0,0));
+        Check.Require(s.Sent[0] is ItemMove { Moves:[{ ToParent.Id:"id:A" }] },"The destination is not the folder that was opened");
+        // The impostor is another folder: opened by its row it has its own ID, and on the way back no ID is taken from an earlier visit.
+        s.Act=(input,output,stop)=>input is ItemStat ? Task.FromResult(new ApiResult(ApiResult.Ok,new ItemMetadata("A","id:now",null,true,null,null,null))) : Done(input,output,stop);
+        s.Back(true); await s.Shows("A|top",""); await Details(s,"top",ClientKey.Copy); await Closed(s); s.Tap("A"); await s.Shows("Deep",""); s.Sent.Clear();
+        Press(s,Bar(s),ClientKey.FilesCopyHere); await Says(s,Totals(ClientKey.FilesMove,1,0,0,0),Totals(ClientKey.Copy,1,0,0,0));
+        Check.Require(s.Sent[0] is ItemMove { Moves:[{ ToParent.Id:"id:impostor" }] },"An earlier visit gave the ID");
+        s.Back(true); await s.Shows("A|top",""); await Details(s,"top",ClientKey.Copy); await Closed(s); s.Tap("A"); await s.Shows("Deep",""); s.Tap("Deep"); await s.Shows("",T(ClientKey.FilesEmpty)); s.Back(true); await s.Shows("Deep",""); s.Sent.Clear();
+        Press(s,Bar(s),ClientKey.FilesCopyHere); await Says(s,Totals(ClientKey.FilesMove,1,0,0,0),Totals(ClientKey.Copy,1,0,0,0),Totals(ClientKey.Copy,1,0,0,0));
+        Check.Require(s.Sent[0] is ItemStat { Path:"A" } && s.Sent[1] is ItemMove { Moves:[{ ToParent.Id:"id:now" }] },"A folder that was not opened by its row was not looked up");
+    }
+
+    /// <summary>A search inside a folder that was opened by its row still knows that folder: a hit directly in it is renamed there, whatever has its path by now. A hit below it is looked up, and nothing can be put into a search.</summary>
+    private static async Task SearchInFolder(Screen s)
+    {
+        var spelled="A"; s.Answer=async(input,page)=>{
+            if(input is FolderChildren list) await page(list.Path=="" ? [Item("A",true),Item("top")] : [Item("x")]);
+            if(input is ItemSearch) await page([Item("deep",false,"A/Sub"),Item("x",false,spelled)]); return Screen.Reply(input); };
+        // Another folder has each path by now.
+        s.Act=(input,output,stop)=>input is ItemStat ? Task.FromResult(new ApiResult(ApiResult.Ok,new ItemMetadata("","id:now",null,true,null,null,null))) : Done(input,output,stop);
+        await s.Open(First); await s.Shows("A|top",""); await Details(s,"top",ClientKey.FilesMove); await Closed(s); s.Tap("A"); await s.Shows("x",""); s.Do(()=>Check.Require(Here(s),"The open folder takes nothing"));
+        s.Submit("e"); await s.Shows("deep|x",""); s.Do(()=>Check.Require(!Here(s),"A search can take items"));
+        var renamed=Totals(ClientKey.Rename,1,0,0,0);
+        foreach(var done in new string[][]{[renamed],[renamed,renamed]}) {
+            s.Sent.Clear(); spelled="a"; // for the read afterwards: Dropbox may spell the folder of a hit differently
+            await Named(s,"x","y"); await s.Until(()=>s.Sent.OfType<ItemSearch>().Any(),"read again"); await Says(s,done); await s.Shows("deep|x","");
+            Check.Require(s.Sent[0] is ItemMove { Moves:[{ ToParent:{ Path:"A",Id:"id:A" },Name:"y" }] } && !s.Sent.OfType<ItemStat>().Any(),"The search forgot which folder is open");
+        }
+        s.Sent.Clear(); await Named(s,"deep","y"); await Says(s,renamed,renamed,renamed);
+        Check.Require(s.Sent[0] is ItemStat { Path:"A/Sub" } && s.Sent[1] is ItemMove { Moves:[{ ToParent:{ Path:"A/Sub",Id:"id:now" } }] },"A folder below the open one was not looked up");
+        s.Back(true); await s.Shows("x",""); s.Do(()=>Check.Require(Here(s),"The folder takes nothing after the search"));
+    }
+
+    /// <summary>A new page that starts at all accounts does not take the folder of an earlier visit for the top folder.</summary>
+    private static async Task TopFolder(Screen s)
+    {
+        s.Answer=Lists(path=>path=="" ? [Item("A",true)] : [Item("x")]);
+        s.Act=(input,output,stop)=>input is ItemStat ? Task.FromResult(new ApiResult(ApiResult.Ok,new ItemMetadata("","id:top",null,true,null,null,null))) : Done(input,output,stop);
+        await s.Open(First); await s.Shows("A",""); s.Tap("A"); await s.Shows("x",""); await Details(s,"x",ClientKey.FilesMove); await Closed(s);
+        s.Back(true); await s.Shows("A",""); s.Back(true); await s.Shows(First+"|"+Second+"|Third account","");
+        using var state=new global::Android.OS.Bundle(); s.Do(()=>{ s.Page.Stop(); state.PutAll(s.Page.Store()); s.Page=new(s.Main,state,s.Request); }); await s.Open(First); await s.Shows("A",""); s.Sent.Clear();
+        Press(s,Bar(s),ClientKey.FilesMoveHere); await Says(s,Totals(ClientKey.FilesMove,1,0,0,0));
+        Check.Require(s.Sent[0] is ItemStat { Path:"" } && s.Sent[1] is ItemMove { Moves:[{ ToParent:{ Path:"",Id:"id:top" } }] },"The top folder has the ID of another folder");
+    }
+
+    /// <summary>A search result is renamed in its own folder; a wrong name is refused in the box and an unchanged one is not sent.</summary>
+    private static async Task Rename(Screen s)
+    {
+        s.Answer=async(input,page)=>{ if(input is FolderChildren) await page([Item("In",true)]); if(input is ItemSearch) await page([Item("hit",false,"In")]); return Screen.Reply(input); };
+        s.Act=(input,output,stop)=>input is ItemStat ? Task.FromResult(new ApiResult(ApiResult.Ok,new ItemMetadata("In","id:In",null,true,null,null,null))) : Done(input,output,stop);
+        await s.Open(First); await s.Shows("In",""); s.Submit("hit"); await s.Shows("hit",""); s.Sent.Clear();
+        async Task<string> Type(string name)
+        {
+            var box=await NameBox(s,"hit"); var error="";
+            s.Do(()=>{ Check.Require(box.Text=="hit","The box does not start with the old name"); box.Text=name; Screen.Sheet<Button>(global::Android.Resource.Id.Button1).PerformClick();
+                error=UiWait.Tree(box.RootView!).OfType<Google.Android.Material.TextField.TextInputLayout>().Single().Error?.ToString() ?? ""; if(error!="") Screen.Sheet<Button>(global::Android.Resource.Id.Button2).PerformClick(); });
+            await Closed(s); return error;
+        }
+        Check.Require(await Type("")==T(ClientKey.RenameEmpty) && await Type(" ")==T(ClientKey.RenameEmpty) && await Type("a/b")==T(ClientKey.RenameSlash) && await Type("hit")=="" && s.Sent.Count==0,"A name was not checked before it was sent");
+        Check.Require(await Type("Hit")=="","A change of case is a change"); await Says(s,Totals(ClientKey.Rename,1,0,0,0));
+        Check.Require(s.Sent[0] is ItemStat { Path:"In" } && s.Sent[1] is ItemMove { Copy:null,Moves:[{ Name:"Hit" } one] } && one.From==new LiveItem("In/hit","id:hit","revhit") && one.ToParent==new LiveItem("In","id:In"),"The hit was not renamed in its own folder");
+    }
+
+    /// <summary>When the destination cannot be found, nothing is sent and every item failed with the reason; Cancel during the lookup cancels every item.</summary>
+    private static async Task LostDestination(Screen s)
+    {
+        s.Answer=Lists(_=>[Item("a"),Item("b")]); ApiResult found=null!; TaskCompletionSource<ApiResult> held=null!;
+        s.Act=(input,_,_)=>input is ItemStat ? held?.Task ?? (found==null ? throw new IOException("raw") : Task.FromResult(found)) : throw new InvalidDataException("An action was sent without its destination");
+        await s.Open(First); await s.Shows("a|b","");
+        async Task Renamed(string totals,string reason,Action between=null)
+        {
+            await Named(s,"a","new"); between?.Invoke();
+            await Says(s,totals); var sheet=await Sheet(s,()=>Jobs(s).GetChildAt(0)!.PerformClick());
+            s.Do(()=>Check.Require(UiWait.Tree(sheet).OfType<TextView>().Any(v=>v.Text==ClientText.Format(ClientKey.FilesProblem,"a",reason)),"The reason is missing: "+reason)); Press(s,sheet,ClientKey.FilesDismiss); await Says(s);
+        }
+        var looked=UpdateCheckTests.Results(nameof(ItemStat)); var moves=UpdateCheckTests.Results(ScreenHost.Method(nameof(ItemMove)));
+        int Refused()=>moves().Count(r=>r.StartsWith(ApiResult.NotReady+"|"));
+        foreach(var reply in new ApiResult[]{null!,new(ApiResult.Absent),new(ApiResult.Absent,Reason:"raw host text"),Screen.Failure(ApiResult.Failed),new(ApiResult.Ok,new ItemMetadata("","id:file","r",false,1,1,null)),new(ApiResult.Ok,new ItemMetadata("","",null,true,null,null,null))}) {
+            found=reply; await Renamed(Totals(ClientKey.Rename,0,1,0,0),global::SyncShark.Core.Contracts.Text.Get(TextKey.FilesDestinationUnbound));
+        }
+        Check.Require(looked().Length==2,"A failed lookup and the host's text for one are not in the log");
+        Check.Require(Refused()==6,"An action that was not sent is not in the log once: "+Refused());
+        held=new(); s.Closing=()=>held.TrySetCanceled();
+        await Renamed(Totals(ClientKey.Rename,0,0,0,1),ApiResult.Cancelled,()=>{ s.Do(()=>{ FilesJobs.All[0].Job.Cancel(); Check.Require(s.Token.IsCancellationRequested,"Cancel did not reach the lookup"); held.SetResult(new(ApiResult.Unknown)); }); });
+        Check.Require(Refused()==6,"A cancelled action is in the log as refused");
+    }
+
+    /// <summary>A refused rename and a refused move say why, in the sentence of the reason; the technical text behind a sentence is in the app's log only. A reply with the host's own sentence shows it as it stands; one whose reason is for the log gets the general sentence.</summary>
+    private static async Task SaysWhy(Screen s)
+    {
+        const string raw="raw host text";
+        static string Said(TextKey key)=>global::SyncShark.Core.Contracts.Text.Get(key,(TextArg.Path,"a"));
+        s.Answer=Lists(path=>path=="" ? [Item("In",true),Item("a")] : []);
+        await s.Open(First); await s.Shows("In|a","");
+        foreach(var label in new[]{ClientKey.Rename,ClientKey.FilesMove}) foreach(var (outcome,reply,reason) in new (ItemOutcome,ApiResult,string)[]{
+            (new("a",ApiResult.Failed,Said(TextKey.FailDropboxNoPermission)),new(ApiResult.Partial),Said(TextKey.FailDropboxNoPermission)),
+            (null!,new(ApiResult.Failed,Reason:raw,Refusal:TextKey.FailLocalNoSpace),Said(TextKey.FailLocalNoSpace)),
+            (null!,new(ApiResult.Partial,Reason:raw),Said(TextKey.RequestFailed)),(null!,new(ApiResult.Refused,Reason:raw),raw)}) {
+            s.Act=async(input,output,_)=>{
+                if(input is ItemStat) return new(ApiResult.Ok,new ItemMetadata("","id:top",null,true,null,null,null));
+                if(outcome!=null) await output(outcome); return reply; };
+            var results=UpdateCheckTests.Results(ScreenHost.Method(nameof(ItemMove)));
+            if(label==ClientKey.Rename) await Named(s,"a","new");
+            else { await Details(s,"a",label); await Closed(s); s.Tap("In"); await s.Shows("",T(ClientKey.FilesEmpty)); Press(s,Bar(s),ClientKey.FilesMoveHere); }
+            await Says(s,Totals(label,0,outcome!=null ? 1 : 0,outcome!=null ? 0 : 1,0)); await s.Until(()=>FilesJobs.All[0].Job is { Running:false } && !s.Reading,"the end of the action");
+            var sheet=await Job(s); var text=""; s.Do(()=>text=Texts(sheet));
+            Check.Require(text.Contains(raw)==(reason==raw) && text.EndsWith(ClientText.Format(ClientKey.FilesProblem,"a",reason)),label+" does not say why: "+text);
+            Check.Require(results().Count(r=>r.EndsWith("|"+raw))==(reply.Reason==null ? 0 : 1),label+": the host's text is not in the log once");
+            Press(s,sheet,ClientKey.FilesDismiss); await Closed(s); await Says(s);
+            if(label==ClientKey.FilesMove) { s.Back(true); await s.Shows("In|a",""); }
+        }
+    }
+
+    /// <summary>Only links that exist are copied; Retry sends only what failed, and what is unknown is never sent again.</summary>
+    private static async Task LinksAndRetry(Screen s)
+    {
+        s.Answer=Lists(_=>[Item("a"),Item("b"),Item("c")]);
+        s.Act=async(_,output,_)=>{ await output(new("a",ApiResult.Ok,Value:"https://example.invalid/a")); await output(new("b",ApiResult.Failed,"denied")); return new(ApiResult.Partial); };
+        await s.Open(First); await s.Shows("a|b|c",""); Hold(s,"a"); s.Tap("b"); s.Tap("c"); var copied=UpdateCheckTests.Results(nameof(ClientKey.Copy)); await s.Choose(ClientKey.FilesLink); await Says(s,Totals(ClientKey.FilesLink,1,1,1,0));
+        string Clip()=>((ClipboardManager)s.Main.GetSystemService(Context.ClipboardService)!).PrimaryClip?.GetItemAt(0)?.Text ?? "";
+        s.Do(()=>Check.Require(Clip()=="https://example.invalid/a","clipboard: "+Clip())); Check.Require(copied() is [var copy] && copy.StartsWith(ApiResult.Ok+"|") && !copy.Contains("example.invalid"),"The copied link is not in the log once, or its address is: "+string.Join(", ",copied()));
+        s.Act=Done; s.Sent.Clear(); Press(s,await Sheet(s,()=>Jobs(s).GetChildAt(0)!.PerformClick()),ClientKey.FilesRetryFailed); await Says(s,Totals(ClientKey.FilesLink,2,0,1,0));
+        Check.Require(s.Sent[0] is ItemLink { Account:"account-one",Paths:["b"] },"Retry sent something else than the failed item");
+        var sheet=await Sheet(s,()=>Jobs(s).GetChildAt(0)!.PerformClick()); s.Do(()=>Check.Require(Buttons(sheet.FindViewById(Resource.Id.sheet_actions)!)==T(ClientKey.FilesDismiss),"An unknown item can be sent again")); Press(s,sheet,ClientKey.FilesDismiss);
+    }
+
+    /// <summary>The account is gone by the time of Retry: the item fails in our own words, and the host's own text is in the app's log only.</summary>
+    private static async Task GoneAccount(Screen s)
+    {
+        const string raw="The given key was not present in the dictionary.";
+        s.Answer=Lists(_=>[Item("a")]); s.Act=Ends(new ItemOutcome("a",ApiResult.Failed,"denied"));
+        await s.Open(First); await s.Shows("a",""); await Details(s,"a",ClientKey.FilesLink); await Closed(s); await Says(s,Totals(ClientKey.FilesLink,0,1,0,0));
+        var results=UpdateCheckTests.Results(ScreenHost.Method(nameof(ItemLink))); s.Act=(_,_,_)=>Task.FromResult(new ApiResult(ApiResult.Absent,Reason:raw,Refusal:TextKey.RequestFailed)); s.Sent.Clear();
+        Press(s,await Job(s),ClientKey.FilesRetryFailed); await s.Until(()=>s.Sent.Count==1 && FilesJobs.All[0].Job is { Running:false },"the end of the retry");
+        var sheet=await Job(s); var text=""; s.Do(()=>text=Texts(sheet));
+        Check.Require(!text.Contains(raw) && text.EndsWith(ClientText.Format(ClientKey.FilesProblem,"a",global::SyncShark.Core.Contracts.Text.Get(TextKey.RequestFailed))),text);
+        Check.Require(results().Any(r=>r.EndsWith("|"+raw)),"The host's text is not in the log"); await Leave(s);
+    }
+
+    /// <summary>A link changes no folder: its end reads nothing, and ticks on rows beyond the first page of another folder stay.</summary>
+    private static async Task LinkElsewhere(Screen s)
+    {
+        s.Answer=async(input,page)=>{
+            if(input is FolderChildren list) { if(list.Path=="B") { await page([Item("p1")]); await page([Item("p2")]); } else await page(list.Path=="" ? [Item("A",true),Item("B",true)] : [Item("a")]); }
+            return Screen.Reply(input); };
+        var end=new TaskCompletionSource<ApiResult>(); Func<ItemOutcome,Task> tell=null!; s.Closing=()=>end.TrySetCanceled(); s.Act=(_,output,_)=>{ tell=output; return end.Task; };
+        await s.Open(First); await s.Shows("A|B",""); s.Tap("A"); await s.Shows("a",""); await Details(s,"a",ClientKey.FilesLink); await Closed(s);
+        s.Back(true); await s.Shows("A|B",""); s.Tap("B"); await s.Shows("p1|p2",""); Hold(s,"p2"); s.Tap("p1"); s.Sent.Clear();
+        await tell(new("a",ApiResult.Ok,Value:"https://example.invalid/a")); end.SetResult(new(ApiResult.Ok)); await Says(s,Totals(ClientKey.FilesLink,1,0,0,0));
+        s.Runner.WaitForIdleSync(); Marked(s,"p1|p2");
+        s.Do(()=>Check.Require(s.Sent.Count==0 && s.Main.Title==ClientText.Format(ClientKey.FilesSelected,2),"The end of a link read the folder again or took ticks away"));
+        s.Back(true);
+    }
+
+    /// <summary>Two actions run on while the phone is turned; each keeps its own totals and Cancel, and the end of one reads the place in view again.</summary>
+    private static async Task TwoAtOnce(Screen s)
+    {
+        s.Answer=Lists(_=>[Item("a"),Item("b")]); var held=new List<(TaskCompletionSource<ApiResult> End,Func<ItemOutcome,Task> Output,CancellationToken Token)>();
+        s.Act=(_,output,token)=>{ var end=new TaskCompletionSource<ApiResult>(); held.Add((end,output,token)); return end.Task; }; s.Closing=()=>{ foreach(var one in held) one.End.TrySetCanceled(); };
+        await s.Open(First); await s.Shows("a|b","");
+        foreach(var name in new[]{"a","b"}) await Answer(s,()=>UiWait.Tree(Bar(s)).OfType<Button>().Single(b=>b.Text==T(ClientKey.FilesDelete)).PerformClick(),yes:true,first:()=>Hold(s,name));
+        await Says(s,Totals(ClientKey.FilesDelete,0,0,0,0),Totals(ClientKey.FilesDelete,0,0,0,0));
+        s.Do(()=>{ s.Page.Stop(); s.Page=new(s.Main,null,s.Request); }); await s.Open(Second); await s.Shows("a|b",""); s.Sent.Clear();
+        await held[1].Output(new("b",ApiResult.Failed,"denied")); held[1].End.SetResult(new(ApiResult.Partial)); await Says(s,Totals(ClientKey.FilesDelete,0,0,0,0),Totals(ClientKey.FilesDelete,0,1,0,0));
+        s.Runner.WaitForIdleSync(); Check.Require(s.Sent is [FolderChildren { Account:"account-two" }] && !held[0].Token.IsCancellationRequested,"The place in view was not read once, or the first action was stopped");
+        Press(s,await Sheet(s,()=>Jobs(s).GetChildAt(0)!.PerformClick()),ClientKey.Cancel); Check.Require(held[0].Token.IsCancellationRequested,"Cancel did not reach the action");
+        // The page is out of view when the action ends; its result is there on return.
+        s.Do(s.Page.Stop); await held[0].Output(new("a",ApiResult.Cancelled)); held[0].End.SetResult(new(ApiResult.Partial)); s.Runner.WaitForIdleSync(); Check.Require(s.Sent.Count==1,"A page out of view was read");
+        s.Do(s.Page.Open); await Says(s,Totals(ClientKey.FilesDelete,0,0,0,1),Totals(ClientKey.FilesDelete,0,1,0,0));
+    }
+
+    /// <summary>Deleted items show only when asked for, are never found by a search, and offer to be restored; no version is chosen for the user.</summary>
+    private static async Task Deleted(Screen s)
+    {
+        var gone=new FolderChild("gone",false,Deleted:true);
+        s.Answer=async(input,page)=>{ if(input is FolderChildren list) await page(list.IncludeDeleted==true ? [Item("live"),gone] : [Item("live")]); if(input is ItemSearch) await page([Item("live",false,"")]); return Screen.Reply(input); };
+        s.Act=async(_,output,_)=>{ await output(new("gone",ApiResult.Failed,global::SyncShark.Core.Contracts.Text.Get(TextKey.FilesRestoreNoHistory))); return new(ApiResult.Partial); };
+        await s.Open(First); await s.Shows("live",""); await s.Choose(ClientKey.FilesShowDeleted); await s.Shows("gone|live","");
+        s.Do(()=>Check.Require(Row(s,"gone").FindViewById<TextView>(Resource.Id.row_detail)!.Text==T(ClientKey.FilesDeleted),"The row does not say that it is deleted"));
+        Check.Require(!(await Details(s,"live")).Contains(T(ClientKey.FilesRestore)) && await Details(s,"gone")==Labels(ClientKey.FilesRestore,ClientKey.FilesDeletedWebsite),"Wrong offers");
+        Hold(s,"gone"); s.Tap("live"); s.Do(()=>Check.Require(!Bar(s).IsShown,"Live and deleted items have an action in common")); s.Back(true);
+        s.Submit("live"); await s.Shows("live",""); s.Back(true); await s.Shows("gone|live","");
+        using var state=new global::Android.OS.Bundle(); s.Do(()=>{ s.Page.Stop(); state.PutAll(s.Page.Store()); s.Page=new(s.Main,state,s.Request); s.Page.Open(); }); await s.Shows("gone|live","");
+        var sheet=await Sheet(s,()=>Row(s,"gone").FindViewById(Resource.Id.activity_menu)!.PerformClick()); s.Sent.Clear();
+        var question=await Answer(s,()=>UiWait.Tree(sheet).OfType<Button>().Single(b=>b.Text==T(ClientKey.FilesRestore)).PerformClick(),true); Check.Require(question==ClientText.Format(ClientKey.FilesRestoreQuestion,"gone",First),question);
+        await Says(s,Totals(ClientKey.FilesRestore,0,1,0,0)); Check.Require(s.Sent[0] is ItemRestore { Items:[{ Path:"gone",Rev:null }] },"A version was chosen");
+        s.Sent.Clear(); await s.Choose(ClientKey.Clear); await s.Shows("live",""); Check.Require(s.Sent.Count==1,"Clear read "+s.Sent.Count+" times");
+    }
+
+    /// <summary>Several deleted items at once: each has its own end, and every reason is shown.</summary>
+    private static async Task Restores(Screen s)
+    {
+        string live=global::SyncShark.Core.Contracts.Text.Get(TextKey.FilesRestoreLive),none=global::SyncShark.Core.Contracts.Text.Get(TextKey.FilesRestoreNoHistory);
+        s.Answer=async(input,page)=>{ if(input is FolderChildren { IncludeDeleted:true }) await page([..new[]{"back","denied","empty","live"}.Select(n=>new FolderChild(n,false,Deleted:true))]); return Screen.Reply(input); };
+        s.Act=Ends(new("back",ApiResult.Ok),new("denied",ApiResult.Failed,"No permission"),new("empty",ApiResult.Failed,none),new("live",ApiResult.Failed,live));
+        await s.Open(First); await s.Shows("",T(ClientKey.FilesEmpty)); await s.Choose(ClientKey.FilesShowDeleted); await s.Shows("back|denied|empty|live","");
+        Hold(s,"back"); foreach(var name in new[]{"denied","empty","live"}) s.Tap(name); s.Sent.Clear();
+        var question=await Answer(s,null,true,pick:ClientKey.FilesRestore); Check.Require(question==ClientText.Format(ClientKey.FilesRestoreQuestion,4,First),question);
+        await Says(s,Totals(ClientKey.FilesRestore,1,3,0,0)); Check.Require(s.Sent[0] is ItemRestore { Items.Length:4 } sent && sent.Items.All(i=>i.Rev==null),"Not every item was sent, or a version was chosen");
+        var sheet=await Job(s); var text=""; s.Do(()=>text=Texts(sheet));
+        Check.Require(text.EndsWith(string.Join(System.Environment.NewLine,new[]{("denied","No permission"),("empty",none),("live",live)}.Select(p=>ClientText.Format(ClientKey.FilesProblem,p.Item1,p.Item2)))),text); await Leave(s);
+    }
+
+    /// <summary>A tick belongs to what the row shows now: as soon as another item has the path, or none, it is gone, also while the rest of the folder is still being read and when it never comes.</summary>
+    private static async Task LatePage(Screen s)
+    {
+        var deleted=new List<string>(); s.Act=Done;
+        foreach(var end in new[]{ApiResult.Ok,ApiResult.Partial}) {
+            s.Answer=Lists(_=>[Item("a"),Item("gone"),Item("same")]); s.Do(s.Page.Open);
+            if(end==ApiResult.Ok) { await s.Shows(First+"|"+Second+"|Third account",""); s.Tap(First); }
+            await s.Shows("a|gone|same",""); Hold(s,"a"); s.Tap("gone"); s.Tap("same");
+            var rest=new TaskCompletionSource<ApiResult>(); s.Closing=()=>rest.TrySetCanceled();
+            s.Answer=async(_,page)=>{ await page([Item("a") with { Id="id:other" },Item("same")]); return await rest.Task; };
+            s.Do(()=>{ s.Page.Stop(); s.Page.Open(); }); await s.Until(()=>s.Reading && s.Names=="a|same" && !s.List.IsLayoutRequested,"first page while the rest is read"); Marked(s,"same");
+            s.Do(()=>Check.Require(s.Main.Title==ClientText.Format(ClientKey.FilesSelected,1),"A tick stayed on another item, or on none: "+s.Main.Title));
+            await Answer(s,()=>UiWait.Tree(Bar(s)).OfType<Button>().Single(b=>b.Text==T(ClientKey.FilesDelete)).PerformClick(),false);
+            s.Do(()=>rest.SetResult(end==ApiResult.Ok ? Screen.Reply(null) : Screen.Failure(end))); await s.Until(()=>!s.Reading && !s.List.IsLayoutRequested,"end of the read"); Marked(s,"same");
+            s.Do(()=>Check.Require(s.Main.Title==ClientText.Format(ClientKey.FilesSelected,1),"The end of the read changed the ticks")); s.Sent.Clear(); deleted.Add(Totals(ClientKey.FilesDelete,1,0,0,0));
+            await Answer(s,()=>UiWait.Tree(Bar(s)).OfType<Button>().Single(b=>b.Text==T(ClientKey.FilesDelete)).PerformClick(),true); await Says(s,[..deleted]);
+            Check.Require(s.Sent[0] is ItemDelete { Items:[var one] } && one==new LiveItem("same","id:same","revsame"),"Another item was sent than the one that kept its tick");
+        }
+    }
+
+    /// <summary>Retry of a delete asks again, from any page: how many items it sends and in which account. No sends nothing.</summary>
+    private static async Task DeleteAgain(Screen s)
+    {
+        s.Answer=Lists(_=>[Item("a"),Item("b",true),Item("c")]); s.Act=Ends(new("a",ApiResult.Ok),new("b",ApiResult.Failed,"denied"),new("c",ApiResult.Failed,"denied"));
+        await s.Open(First); await s.Shows("b|a|c",""); Hold(s,"a"); s.Tap("b"); s.Tap("c");
+        await Answer(s,()=>UiWait.Tree(Bar(s)).OfType<Button>().Single(b=>b.Text==T(ClientKey.FilesDelete)).PerformClick(),true); await Says(s,Totals(ClientKey.FilesDelete,1,2,0,0));
+        s.Back(true); await s.Shows(First+"|"+Second+"|Third account",""); s.Tap(Second); await s.Shows("b|a|c",""); s.Act=Done;
+        foreach(var yes in new[]{false,true}) {
+            s.Sent.Clear(); var sheet=await Job(s); var question=await Answer(s,()=>UiWait.Tree(sheet).OfType<Button>().Single(b=>b.Text==T(ClientKey.FilesRetryFailed)).PerformClick(),yes);
+            Check.Require(question==ClientText.Format(ClientKey.FilesDeleteQuestion,2,First),question);
+            if(!yes) { s.Runner.WaitForIdleSync(); Check.Require(s.Sent.Count==0,"No is not no"); }
+        }
+        await Says(s,Totals(ClientKey.FilesDelete,3,0,0,0));
+        Check.Require(s.Sent.OfType<ItemDelete>().Select(d=>(d.Account,d.Items.Single())).SequenceEqual([("account-one",new LiveItem("b","id:b")),("account-one",new LiveItem("c","id:c","revc"))]),"Retry sent other items");
+    }
+
+    /// <summary>Retry of a restore asks the question of the first time again: how many items it sends, or which one, and in which account. No sends nothing.</summary>
+    private static async Task RestoreAgain(Screen s)
+    {
+        s.Answer=async(input,page)=>{ if(input is FolderChildren { IncludeDeleted:true }) await page([..new[]{"a","b","c"}.Select(n=>new FolderChild(n,false,Deleted:true))]); return Screen.Reply(input); };
+        s.Act=Ends(new("a",ApiResult.Ok),new("b",ApiResult.Failed,"denied"),new("c",ApiResult.Failed,"denied"));
+        await s.Open(First); await s.Shows("",T(ClientKey.FilesEmpty)); await s.Choose(ClientKey.FilesShowDeleted); await s.Shows("a|b|c",""); Hold(s,"a"); s.Tap("b"); s.Tap("c");
+        await Answer(s,null,true,pick:ClientKey.FilesRestore); await Says(s,Totals(ClientKey.FilesRestore,1,2,0,0));
+        s.Act=Ends(new("b",ApiResult.Ok),new("c",ApiResult.Failed,"denied"));
+        foreach(var (what,yes) in new (object,bool)[]{(2,false),(2,true),("c",false)}) {
+            s.Sent.Clear(); var sheet=await Job(s); var question=await Answer(s,()=>UiWait.Tree(sheet).OfType<Button>().Single(b=>b.Text==T(ClientKey.FilesRetryFailed)).PerformClick(),yes);
+            Check.Require(question==ClientText.Format(ClientKey.FilesRestoreQuestion,what,First),question);
+            if(yes) { await Says(s,Totals(ClientKey.FilesRestore,2,1,0,0)); Check.Require(s.Sent.OfType<ItemRestore>().Select(r=>r.Items.Single().Path).SequenceEqual(["b","c"]),"Retry sent other items"); }
+            else { s.Runner.WaitForIdleSync(); Check.Require(s.Sent.Count==0,"No is not no"); }
+        }
+    }
+
+    /// <summary>The destination is looked up once. When the move then fails, Retry goes to the same folder, whatever has its path by then.</summary>
+    private static async Task SameDestinationAgain(Screen s)
+    {
+        s.Answer=async(input,page)=>{ if(input is FolderChildren) await page([Item("In",true)]); if(input is ItemSearch) await page([Item("hit",false,"In")]); return Screen.Reply(input); }; int looks=0;
+        var fails=Ends(new ItemOutcome("In/hit",ApiResult.Failed,"busy"));
+        s.Act=(input,output,stop)=>input is ItemStat ? Task.FromResult(new ApiResult(ApiResult.Ok,new ItemMetadata("In","id:look"+ ++looks,null,true,null,null,null))) : fails(input,output,stop);
+        await s.Open(First); await s.Shows("In",""); s.Submit("hit"); await s.Shows("hit",""); await Named(s,"hit","new");
+        await Says(s,Totals(ClientKey.Rename,0,1,0,0)); s.Sent.Clear(); Press(s,await Job(s),ClientKey.FilesRetryFailed); await s.Until(()=>s.Sent.Count==2 && !s.Reading,"sent again");
+        Check.Require(looks==1 && s.Sent[0] is ItemMove { Moves:[{ ToParent.Id:"id:look1" }] },"Retry looked for the destination again");
+    }
+
+    /// <summary>One result repaints one row: the work grows with the results, not with the actions that are listed, also when the host refuses all items at once.</summary>
+    private static async Task Repaints(Screen s)
+    {
+        FolderChild[] rows=[..Enumerable.Range(0,20).Select(i=>Item(i.ToString("D2")))]; s.Answer=Lists(_=>rows); s.Act=Done; await s.Open(First); await s.Until(()=>!s.Reading && s.Table.Count==20,"list");
+        foreach(var others in new[]{1,6}) foreach(var count in new[]{10,20}) foreach(var refused in new[]{false,true}) {
+            var held=new TaskCompletionSource(); s.Closing=()=>held.TrySetCanceled(); int own=0,other=0; View[] panel=[]; View[] Panel()=>[..Enumerable.Range(0,Jobs(s).ChildCount).Select(i=>Jobs(s).GetChildAt(i)!)];
+            s.Do(()=>{ FilesJobs.All.Clear(); for(int i=0;i<others;i++) FilesJobs.Start(ClientKey.FilesLink,"other","Other",new ItemLink("other",["x"]),s.Request); s.Page.Stop(); });
+            await s.Until(()=>FilesJobs.All.All(job=>job.Job is { Running:false }),"earlier actions");
+            s.Act=async(input,output,stop)=>{ await held.Task; return refused ? new(ApiResult.NotReady,Reason:"no") : await Done(input,output,stop); };
+            s.Do(()=>{
+                FilesJobs.Start(ClientKey.FilesLink,"other","Other",new ItemLink("other",[..rows[..count].Select(r=>r.Name)]),s.Request); s.Page.Open(); var last=FilesJobs.All[^1];
+                foreach(var job in FilesJobs.All) { var shown=job.Shown; job.Shown=text=>{ if(job==last) own++; else other++; shown(text); }; }
+                panel=Panel(); held.SetResult();
+            });
+            await s.Until(()=>FilesJobs.All[^1].Totals==Totals(ClientKey.FilesLink,refused ? 0 : count,refused ? count : 0,0,0) && FilesJobs.All[^1].Job is not { Running:true },"results"); s.Act=Done;
+            s.Do(()=>Check.Require(own==count+1 && other==0,$"{count} results with {others} other actions: {own} own and {other} other repaints"));
+            s.Do(()=>Check.Require(panel.Length==others+1 && Panel().SequenceEqual(panel),"The rows of the actions were made again"));
+        }
+    }
+
+    /// <summary>However many actions are listed, the pinned head keeps its size and the list stays in view; the actions follow the rows.</summary>
+    private static async Task ManyJobs(Screen s)
+    {
+        s.Answer=Lists(_=>[Item("a")]); s.Act=Done;
+        s.Do(()=>{ for(int i=0;i<40;i++) FilesJobs.Start(ClientKey.FilesLink,"other","Other",new ItemLink("other",["x"]),s.Request); });
+        await s.Until(()=>FilesJobs.All.All(job=>job.Job is { Running:false }),"listed actions");
+        await s.Open(First); await s.Shows("a","");
+        s.Do(()=>Check.Require(Jobs(s).ChildCount==40 && Screen.Visible(s.Path) && Screen.Visible(Row(s,"a")),"The actions pushed the list out of view"));
+    }
+
+    /// <summary>The sheet of a running action turns into the sheet of the finished one.</summary>
+    private static async Task OpenSheet(Screen s)
+    {
+        s.Answer=Lists(_=>[Item("a")]); var end=new TaskCompletionSource<ApiResult>(); Func<ItemOutcome,Task> tell=null!; s.Closing=()=>end.TrySetCanceled(); s.Act=(_,output,_)=>{ tell=output; return end.Task; };
+        await s.Open(First); await s.Shows("a",""); await Details(s,"a",ClientKey.FilesLink); await Closed(s); var sheet=await Job(s); s.Do(()=>Check.Require(Offers(sheet)==T(ClientKey.Cancel),"A running action offers "+Offers(sheet)));
+        await tell(new("a",ApiResult.Failed,"denied")); end.SetResult(new(ApiResult.Partial));
+        await s.Until(()=>WindowInspector.GlobalWindowViews.LastOrDefault(v=>v.FindViewById(Resource.Id.sheet_actions)?.IsShown==true) is {} now && Offers(now)==Labels(ClientKey.FilesRetryFailed,ClientKey.FilesDismiss) &&
+            Texts(now)==string.Join("|",Totals(ClientKey.FilesLink,0,1,0,0),First,ClientText.Format(ClientKey.FilesProblem,"a","denied")),"the sheet of the finished action");
+        await Leave(s);
+    }
+
+    /// <summary>Android refuses a clip of several megabytes. The failed copy is logged and said above the page; while the page is away it is said when the page is back. The item that failed is still shown and can be sent again.</summary>
+    private static async Task ClipFault(Screen s)
+    {
+        s.Answer=Lists(_=>[Item("a"),Item("b")]); s.Act=Ends(new("a",ApiResult.Ok,Value:new string('x',4*1024*1024)),new("b",ApiResult.Failed,"denied"));
+        await s.Open(First); await s.Shows("a|b",""); Hold(s,"a"); s.Tap("b"); var results=UpdateCheckTests.Results(nameof(ClientKey.Copy)); await s.Choose(ClientKey.FilesLink); await Says(s,Totals(ClientKey.FilesLink,1,1,0,0));
+        Check.Require(results().Length==1,"The failed copy is not in the log");
+        s.Do(()=>Check.Require(s.Banner==s.Main.GetString(Resource.String.request_not_completed),"The failed copy is not said: "+s.Banner));
+        var sheet=await Job(s); s.Do(()=>Check.Require(Texts(sheet).EndsWith(First+"|"+ClientText.Format(ClientKey.FilesProblem,"b","denied")) && Offers(sheet)==Labels(ClientKey.FilesRetryFailed,ClientKey.FilesDismiss),"The failed item is hidden: "+Texts(sheet))); await Leave(s);
+        s.Do(()=>{ s.Main.Message(null); s.Page.Stop(); FilesJobs.Start(ClientKey.FilesLink,"other","Other",new ItemLink("other",["a","b"]),s.Request); });
+        await s.Until(()=>FilesJobs.All[^1].Job is { Running:false },"the action without its page"); Check.Require(results().Length==2,"The failed copy without the page is not in the log");
+        s.Do(()=>Check.Require(s.Banner=="" && FilesJobs.All[^1].Totals==Totals(ClientKey.FilesLink,1,1,0,0),"The action without its page: "+s.Banner));
+        s.Do(s.Page.Open); await s.Until(()=>s.Banner==s.Main.GetString(Resource.String.request_not_completed),"the failed copy said on return");
+    }
+
+    /// <summary>The phone is really turned inside a folder while items wait and an action runs: the new activity stands in the same folder, still knows which one it is, and shows, cancels and follows the action.</summary>
+    internal static async Task<Main> Turned(Instrumentation runner,Main main)
+    {
+        var s=new Screen(runner,main) { Answer=Lists(path=>path=="" ? [Item("A",true),Item("top")] : []) }; FilesPage original=null!;
+        var end=new TaskCompletionSource<ApiResult>(); Func<ItemOutcome,Task> tell=null!; CancellationToken running=default; s.Act=(_,output,token)=>{ tell=output; running=token; return end.Task; };
+        void Tab(Main at,int id) { runner.RunOnMainSync(()=>at.Navigation.SelectedItemId=id); runner.WaitForIdleSync(); }
+        Tab(main,Resource.Id.tab_home); s.Do(()=>{ original=main.files; main.files=s.Page; });
+        try {
+            Tab(main,Resource.Id.tab_files); await s.Shows(First+"|"+Second+"|Third account",""); s.Tap(First); await s.Shows("A|top","");
+            await Details(s,"top",ClientKey.FilesLink); await Closed(s); await Details(s,"top",ClientKey.FilesMove); await Closed(s); s.Tap("A"); await s.Shows("",T(ClientKey.FilesEmpty)); Tab(main,Resource.Id.tab_home); s.Sent.Clear();
+            var next=await UiWait.Opened<Main>(runner,main.Recreate); original=null!; main=next;
+            var after=new Screen(runner,next) { Answer=Lists(path=>path=="" ? [Item("A",true) with { Id="id:impostor" },Item("top")] : []),Act=Done };
+            // The page of the new activity has not been opened yet, so this is what Android gave it back.
+            after.Do(()=>{ original=next.files; after.Page=new(next,original.Store(),after.Request); next.files=after.Page; });
+            Tab(next,Resource.Id.tab_files); await after.Shows("",T(ClientKey.FilesEmpty)); after.Do(()=>Check.Require(after.Crumbs.EndsWith(First+"|A"),"Another place after turning: "+after.Crumbs));
+            Press(after,Bar(after),ClientKey.FilesMoveHere); await Says(after,Totals(ClientKey.FilesLink,0,0,0,0),Totals(ClientKey.FilesMove,1,0,0,0));
+            Check.Require(after.Sent.OfType<ItemMove>().Single().Moves.Single().ToParent==new LiveItem("A","id:A") && !after.Sent.OfType<ItemStat>().Any(),"The folder lost its identity when the phone was turned");
+            await after.Until(()=>FilesJobs.All[1].Job is { Running:false } && !after.Reading,"the read after the move");
+            Check.Require(!running.IsCancellationRequested,"Turning the phone stopped the action"); Press(after,await Job(after),ClientKey.Cancel); await Closed(after); Check.Require(running.IsCancellationRequested,"The new activity cannot cancel the action");
+            after.Sent.Clear(); await tell(new("top",ApiResult.Cancelled)); end.SetResult(new(ApiResult.Partial)); await after.Until(()=>FilesJobs.All[0].Job is { Running:false },"the end of the action");
+            await Says(after,Totals(ClientKey.FilesLink,0,0,0,1),Totals(ClientKey.FilesMove,1,0,0,0)); after.Runner.WaitForIdleSync(); Check.Require(after.Sent.Count==0 && s.Sent.Count==0,"The end of a link read a folder");
+            return next;
+        } finally { end.TrySetCanceled(); runner.RunOnMainSync(()=>{ FilesJobs.All.Clear(); FilesJobs.Waiting=null; }); Tab(main,Resource.Id.tab_home); runner.RunOnMainSync(()=>{ if(original!=null) main.files=original; }); Tab(main,Resource.Id.tab_files); }
+    }
+}

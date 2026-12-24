@@ -1,0 +1,5 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+  <ImageView android:id="@+id/row_working" android:layout_width="@dimen/shell_icon_size" android:layout_height="@dimen/shell_icon_size" android:layout_marginStart="@dimen/shell_gap" android:visibility="gone" android:importantForAccessibility="no"/>
+  <TextView android:id="@+id/row_completed" android:layout_marginStart="@dimen/shell_gap" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/glyph_check" android:textColor="@color/shell_tick" android:importantForAccessibility="no"/>
+  <include android:id="@+id/activity_menu" layout="@layout/row_overflow"/>
+</LinearLayout>

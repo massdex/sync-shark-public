@@ -1,0 +1,187 @@
+using Massdex.SyncShark.Desktop.Services;
+using Massdex.SyncShark.Desktop.ViewModels.Notices;
+using Massdex.SyncShark.Desktop.Host;
+using Massdex.SyncShark.Desktop.Presentation;
+using Massdex.SyncShark.Desktop.Text;
+
+namespace Massdex.SyncShark.Desktop.ViewModels.Home;
+
+/// <summary>Presents the picked pairs' status and links Home actions to their target pages; <see cref="HomeHistory"/> owns the counts and rows.</summary>
+public sealed class HomeViewModel : ViewModelBase
+{
+    private readonly IStructuredHost host;
+    private readonly IDialogService dialogs;
+    private readonly HomeHistory history;
+    private StatusRead status = new(new(ApiResult.Unavailable), null, []);
+    private bool starting, shownHome;
+    private IReadOnlyList<PairInfo> displayed = [];
+    private string? selectedId;
+    private string period=ActivityFilter.DefaultPeriod, show=ActivityFilter.DefaultShow, output=string.Empty;
+
+    /// <summary>Binds Home actions and navigation to the supplied host and page callbacks.</summary>
+    public HomeViewModel(IStructuredHost host, Func<string?,Task> openPairs, Action<string?> openRuns, Action<string?> openNotices, IDialogService dialogs, IUiDispatcher dispatcher, IExternalActions external, Action<string?,string,string,int?>? openActivity=null, IHostClient? reader=null, global::SyncShark.Core.Contracts.EngineSettings? settings=null)
+    {
+        this.host = host; this.dialogs=dialogs;
+        history=new(host,reader ?? host as IHostClient,dispatcher,
+            ()=>new(SelectedPairId,displayed,Show,Period,Account(),status.Host,shownHome && !starting && Usable),
+            pair=>{ var open=Command(()=>openPairs(pair.Definition.Id)); return row=>{row.OpenPairCommand=open;row.WithPathActions(pair.Definition,external);}; },
+            error=>ErrorMessage=error);
+        history.PropertyChanged+=(_,e)=>OnPropertyChanged(e.PropertyName);
+        history.NeedsReload+=Reload;
+        Notices=new NoticesViewModel(host,dialogs,external,hasPicker:false,settings:settings) { PreviewPairs=()=>shownHome ? displayed : null };
+        OpenCount=Command<int>(category=>openActivity?.Invoke(SelectedPairId,ActivityFilter.FileChanges,Period,category),()=>openActivity!=null);
+        TogglePause=Bind(duration=>PausePair(Selected?.Definition.Rules.Paused != true, duration), _=>Selected!=null);
+        var pairs=host.Pairs; selectedId=StartingPair(pairs); displayed=InPicker(pairs,selectedId); PairOptions=PairOption.For([],pairs,SelectedPairId,true);
+        countdown.Tick+=(_,_)=>UpdateActivity();
+        RunsPage = Command(() => { if (openActivity != null) openActivity(SelectedPairId,Show,Period,null); else openRuns(SelectedPairId); });
+        NoticesPage = Command(() => openNotices(SelectedPairId));
+    }
+
+    internal Func<string> Account {get;init;}=()=>string.Empty;
+    internal LiveHost? Live { init => history.Live=value; }
+    internal TimeProvider Clock { init => history.Clock=value; }
+    private bool Usable => HostConnectionStateMapper.IsUsable(HostConnectionStateMapper.Map(status));
+
+    public int PreviewCapacity { get => history.PreviewCapacity; set => history.PreviewCapacity=value; }
+    /// <summary>The selected pair's first page of notices, each row with its own actions; the Notices page holds the rest.</summary>
+    public NoticesViewModel Notices { get; }
+    public string Period { get => period; set { if (SetProperty(ref period,value)) Reload(); } }
+    public string Show { get => show; set { if (SetProperty(ref show,value)) Reload(); } }
+    public bool Reading => history.Reading;
+    /// <summary>Show the Changes loader only until this scope has counts.</summary>
+    public bool LoadingCounts => history.LoadingCounts;
+    /// <summary>Show the header loader while a read replaces counts shown before it started.</summary>
+    public bool RefreshingCounts => history.RefreshingCounts;
+    /// <summary>The partial-result message while counts are incomplete; null while counting or complete.</summary>
+    public string? PartialStatus => history.ReadState==HomeReadState.Partial ? ClientText.Get(ClientKey.HomePartial) : null;
+    public string Progress => Reading ? ClientText.Get(ClientKey.HomeCounting) : PartialStatus ?? string.Empty;
+    /// <summary>The period's completed changes by category, in category order, each the link to Activity filtered to that category.</summary>
+    public IReadOnlyList<HomeCount> Counts => history.Counts;
+    public IReadOnlyList<object> Recent => history.Recent;
+    public AsyncRelayCommand OpenCount { get; }
+    public AsyncRelayCommand TogglePause { get; }
+    /// <summary>Opens the Runs page for the selected pair.</summary>
+    public AsyncRelayCommand RunsPage { get; }
+    /// <summary>Opens Notices with the same pair filter as Home.</summary>
+    public AsyncRelayCommand NoticesPage { get; }
+    public string PauseLabel => ClientText.Format(Selected?.Definition.Rules.Paused == true ? ClientKey.HomeResumePair : ClientKey.HomePausePair,Selected?.Definition.Name);
+    /// <summary>The returned command text displayed on this page.</summary>
+    public string Output { get => output; private set => SetProperty(ref output, value); }
+
+    /// <summary>The choices shown in the pair picker.</summary>
+    public IReadOnlyList<PairOption> PairOptions { get; private set; }
+    /// <summary>The currently selected target for the page's commands.</summary>
+    public PairInfo? Selected => selectedId is { Length:>0 } ? displayed.FirstOrDefault() : null;
+    /// <summary>Pair-only commands have a real target.</summary>
+    public bool SinglePair => Selected != null;
+    /// <summary>Setting a null, unknown or unchanged pair ID leaves the selection unchanged.</summary>
+    public string? SelectedPairId {
+        get=>selectedId;
+        set {
+            if(value==null || value==selectedId || !PairOptions.Any(o=>o.PairId==value)) return;
+            selectedId=value; RefreshSelection(host.Pairs,true);
+        }
+    }
+    // Home starts on All pairs when there is a choice; a selected pair that is gone starts it again.
+    private static string? StartingPair(IReadOnlyCollection<PairInfo> pairs) => pairs.Count>1 ? PairOption.All.PairId : pairs.FirstOrDefault()?.Definition.Id;
+    private static PairInfo[] InPicker(IEnumerable<PairInfo> pairs,string? id) => pairs.Where(p=>id==PairOption.All.PairId || p.Definition.Id==id).ToArray();
+    /// <summary>The displayed pairs' open-notice count in words, the unknown mark while one pair's count is unknown, or null when there are none.</summary>
+    public string? NoticeCountText => displayed.Count==0 ? null
+        : PairStateMapper.NoticeCount(displayed) is {} count ? ClientText.OpenNotices(count) : ClientText.Get(ClientKey.UnknownCount);
+    /// <summary>Reports the selected pair's known configuration and notice state, not an inferred transfer outcome.</summary>
+    public string PairState => Card?.Headline ?? PairStateMapper.StateText(State, Selected);
+    public TrayState State => TrayStateMapper.Map(status,starting,displayed);
+
+    public void ApplyStatus(StatusRead value,bool isStarting,bool refreshNotices=false) {
+        if(status.Host?.Instance!=value.Host?.Instance) history.ResetSampling();
+        status=value;
+        starting=isStarting;
+        Refresh(refreshNotices);
+    }
+    /// <summary>Refreshes the page's displayed values after a command or selection change.</summary>
+    public void Refresh(bool refreshNotices=false) {
+        RefreshSelection(host.Pairs,false,refreshNotices);
+    }
+    private void RefreshSelection(IReadOnlyCollection<PairInfo> pairs,bool picked,bool refreshNotices=false) {
+        var next=selectedId==PairOption.All.PairId && pairs.Count!=0 || pairs.Any(p=>p.Definition.Id==selectedId) ? selectedId : StartingPair(pairs);
+        bool newId=picked || next!=selectedId;
+        var rows=InPicker(pairs,next);
+        bool membershipChanged=!displayed.Select(p=>(p.Definition.Id,p.Definition.ConnectionId)).SequenceEqual(rows.Select(p=>(p.Definition.Id,p.Definition.ConnectionId)));
+        bool changed=newId || membershipChanged || displayed.Zip(rows).Any(x=>x.First.Definition.Name!=x.Second.Definition.Name ||
+            x.Second.CurrentLog!=null && x.Second.CurrentLog!=x.First.CurrentLog);
+        bool noticesChanged=!displayed.Select(p=>(p.Definition.Name,p.Notices)).SequenceEqual(rows.Select(p=>(p.Definition.Name,p.Notices)));
+        displayed=rows; selectedId=next; OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(SinglePair));
+        var options=PairOption.For(PairOptions,pairs,next,true); bool newOptions=!ReferenceEquals(options,PairOptions);
+        if(newOptions) { PairOptions=options; OnPropertyChanged(nameof(PairOptions)); }
+        if(newOptions || newId) OnPropertyChanged(nameof(SelectedPairId));
+        UpdateActivity(); OnPropertyChanged(nameof(NoticeCountText)); OnPropertyChanged(nameof(PairState)); OnPropertyChanged(nameof(State)); OnPropertyChanged(nameof(PauseLabel)); TogglePause.RaiseCanExecuteChanged();
+        if(membershipChanged) history.Forget();
+        // A status fire reads again only a catch-up that never completed; the same status read re-follows a completed one from its cursor.
+        if (changed || history.Outdated) Reload();
+        else {
+            if (shownHome && (refreshNotices || noticesChanged || Notices.ReadError!=null)) Notices.Refresh();
+            history.FollowFiles();
+        }
+    }
+    private async Task PausePair(bool paused, object? duration=null) { if (Selected is {} p) { Output = await PairActions.Pause(host,p,paused,dialogs,duration); Refresh(); } }
+
+    internal void StopHistory() { history.Stop(); Notices.StopPreview(); }
+    internal void Reload()
+    {
+        ClearError();
+        StopHistory();
+        if(!shownHome) return;
+        Notices.Refresh();
+        history.Read();
+    }
+
+    // The status card.
+    private readonly System.Windows.Threading.DispatcherTimer countdown=new() {Interval=TimeSpan.FromTicks(TimeSpan.TicksPerSecond)};
+    private Dictionary<string,string> headlines = [];
+    private HomeActivityCard? card;
+    internal event Action<string>? Announce;
+    internal bool CountdownEnabled => countdown.IsEnabled;
+    /// <summary>The observed operations in picker order. Each operation carries its pair label.</summary>
+    public IReadOnlyList<KeyValuePair<string,HomeActivityCard>> Operations { get; private set; } = [];
+    public HomeActivityCard? Card { get=>card; private set {
+        var old=card; if(!SetProperty(ref card,value)) return;
+        if(old?.Headline!=value?.Headline) OnPropertyChanged(nameof(PairState));
+    } }
+    internal void RefreshActivity() {
+        displayed=InPicker(host.Pairs,selectedId);
+        history.FollowFiles();
+        UpdateActivity(); OnPropertyChanged(nameof(PairState)); OnPropertyChanged(nameof(State));
+    }
+    internal void ShowActivity(bool visible) {
+        if(shownHome==visible) return;
+        shownHome=visible; UpdateActivity();
+        if(!visible) { history.Pause(); Notices.StopPreview(); }
+        else if(history.Resume()) Notices.Refresh();
+        else Reload();
+    }
+    internal void UpdateActivity() => UpdateActivity(DateTimeOffset.UtcNow);
+    internal void UpdateActivity(DateTimeOffset now) {
+        var visible=shownHome && !starting && Usable;
+        var cards=new List<KeyValuePair<string,HomeActivityCard>>();
+        var next=new Dictionary<string,string>(); var changed=new List<string>(); bool ticking=false;
+        if(visible) foreach(var pair in displayed) {
+            string? headline=null;
+            if(HomeActivityCard.Summary(pair,now,ClientText.Format(ClientKey.ThisDevice,DesktopText.Device),DesktopText.Device) is {} operation) {
+                headline=operation.Headline;
+                cards.Add(new(pair.Definition.Name,operation));
+                ticking |= HomeActivityCard.CountsDown(pair,now);
+            }
+            headline ??= PairStateMapper.StateText(TrayStateMapper.Map(status,starting,[pair]),pair);
+            var label=HostOutcomeText.ForPair(pair.Definition.Name,headline);
+            next.Add(pair.Definition.Id,label);
+            if(headlines.GetValueOrDefault(pair.Definition.Id)!=label) changed.Add(label);
+        }
+        Card=SinglePair && cards.Count!=0 ? cards[0].Value : null;
+        if(!Operations.SequenceEqual(cards)) { Operations=cards; OnPropertyChanged(nameof(Operations)); }
+        countdown.IsEnabled=ticking;
+        if(visible && Announce is {} announce) {
+            headlines=next;
+            if(changed.Count!=0) announce(string.Join(Environment.NewLine,changed));
+        }
+    }
+}

@@ -1,0 +1,97 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Host.Presentation;
+
+namespace SyncShark.Android.Screens;
+
+/// <summary>Tracks one Home subscription and combines the selected pairs' contributions.</summary>
+internal sealed class HomeHistoryReader(PairInfo pair,CancellationTokenSource source)
+{
+    private static readonly IComparer<RunLine> RecentOrder=Comparer<RunLine>.Create(RunLine.Order);
+    // A log rotation replaces only this pair's cursor and contribution to the shared cards.
+    private readonly (string Name,string Log,bool Readable) Key=(pair.Definition.Name,pair.CurrentLog,pair.HistoryReadable);
+    private HomeChanges Counts;
+    private List<HistoryRow> Preview;
+    // This read ended without an answer; the next status update reads the pair again.
+    private bool Failed;
+    // Part of the period is missing, from a failure until a read of this pair succeeds.
+    private bool Partial;
+    private void Stop(){source.Cancel();source.Dispose();}
+    internal static void Cancel(Dictionary<string,HomeHistoryReader> histories)
+    {
+        foreach(var read in histories.Values)read.Stop();
+        histories.Clear();
+    }
+    internal static void Sync(HomePage page,Main ui,Dictionary<string,HomeHistoryReader> histories,
+        IEnumerable<PairInfo> pairs,DateTime day,string period,bool changed)
+    {
+        var scope=pairs.ToDictionary(p=>p.Definition.Id);
+        foreach(var id in histories.Keys.Except(scope.Keys).ToArray()){histories[id].Stop();histories.Remove(id);changed=true;}
+        foreach(var (id,p) in scope){
+            if(histories.TryGetValue(id,out var prior) && !prior.Failed && prior.Key==(p.Definition.Name,p.CurrentLog??prior.Key.Log,p.HistoryReadable))continue;
+            prior?.Stop();changed=true;
+            var source=CancellationTokenSource.CreateLinkedTokenSource(ui.Token);var token=source.Token;
+            var read=histories[id]=new HomeHistoryReader(p,source){Counts=prior?.Counts,Preview=prior?.Preview,Partial=prior?.Partial==true};
+            if(p.HistoryReadable)read.ReadCounts(page,ui,histories,p,day,period,token);
+        }
+        if(changed)Publish(page,ui,histories);
+    }
+    private void ReadCounts(HomePage page,Main ui,Dictionary<string,HomeHistoryReader> histories,PairInfo p,DateTime day,string period,CancellationToken token) =>
+        ui.Run(async ()=>{
+            try {
+                await Read(new ScreenHost(token),p,day,period,page.PreviewCapacity,ui.Snapshot.Generation,(counts,preview)=>{
+                    Counts=counts; Preview=preview;
+                    if(Partial) {
+                        Partial=false;
+                        if(ui.FindViewById<global::Android.Widget.TextView>(Resource.Id.screen_message).Text==global::SyncShark.Core.Contracts.Text.Get(global::SyncShark.Core.Contracts.TextKey.RequestFailed)) ui.Message(null);
+                    }
+                    Publish(page,ui,histories);
+                },token);
+            } catch when(!token.IsCancellationRequested){Failed=Partial=true;Publish(page,ui,histories);throw;}
+        },token);
+    // A pair that cannot be read leaves the other pairs' numbers and rows, and its own last ones, on screen with a note.
+    private static void Publish(HomePage page,Main ui,Dictionary<string,HomeHistoryReader> histories)
+    {
+        var read=histories.Values.Where(r=>r.Counts!=null).ToArray();
+        bool Unread(HomeHistoryReader r)=>!r.Key.Readable || r.Partial;
+        bool counting=histories.Values.Any(r=>r.Counts==null && !Unread(r)), partial=histories.Values.Any(Unread);
+        bool empty=(counting || partial) && read.Length==0;
+        string note=counting?ClientText.Get(ClientKey.HomeCounting):partial?ClientText.Get(empty?ClientKey.Unavailable:ClientKey.HomePartial):null;
+        string Value(int category)=>empty?note:string.Join(ui.GetString(Resource.String.row_separator),
+            new[]{read.Sum(r=>r.Counts[category]).ToString(),note}.Where(part=>part!=null));
+        var values=HomeChanges.Categories.Select(x=>(x.Category,ClientText.Get(x.Label),Value(x.Category))).ToArray();
+        var rows=empty?[]:read.SelectMany(r=>r.Preview).OrderBy(e=>e.Line,RecentOrder).Take(page.PreviewCapacity).ToArray();
+        page.Publish(values,rows,note);
+    }
+    internal static async Task Read(ScreenHost host,PairInfo p,DateTime day,string period,int capacity,long? generation,
+        Action<HomeChanges,List<HistoryRow>> publish,CancellationToken token)
+    {
+        var (since,until)=ActivityFilter.Bounds(day,ActivityFilter.Days(period));var counts=new HomeChanges(since,until);
+        var preview=new List<HistoryRow>();var pair=p.Definition.Id;
+        HistoryFeed live=null;
+        var logs=await host.Rows<RunInfo>(ScreenHost.Method(nameof(RunList)),after=>new RunList(pair,after,since));
+        foreach(var log in logs) {
+            if(log.PreviousUtc!=null)continue;
+            var q=ActivityFilter.PeriodRead(pair,log.Log,ActivityFilter.FileChanges,since,until);
+            var projection=new ActivityHistory<HistoryRow>(log.Current);
+            Func<RunLine,RunHistory,HistoryRow> create=(l,r)=>new(l,r,p.Definition.Name);
+            void Accept(RunLine line){counts.Add(line);
+                projection.Accept(line,ActivityFilter.FileChanges,since,until,preview,capacity,e=>e.Line,create,_=>true);
+            }
+            var feed=new HistoryFeed(host,q,Accept,token);
+            await feed.Drain();
+            if(feed.Failed) throw new InvalidOperationException();
+            if(log.Current) live=feed;
+        }
+        token.ThrowIfCancellationRequested();publish(counts,preview);
+        if(generation is {} g && live!=null) await live.Follow(g,()=>{
+            if(live.Failed) throw new InvalidOperationException();
+            publish(counts,preview);
+        });
+    }
+}

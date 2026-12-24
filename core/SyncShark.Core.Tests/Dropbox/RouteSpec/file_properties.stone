@@ -1,0 +1,46 @@
+namespace file_properties
+
+# Additional declarations reconstructed from the v0.3.95 spec snapshot (docs/design/dropbox-routes.json).
+route properties/add (Arg, Res, Err)
+    attrs
+        scope = "files.metadata.write"
+
+route properties/overwrite (Arg, Res, Err)
+    attrs
+        scope = "files.metadata.write"
+
+route properties/remove (Arg, Res, Err)
+    attrs
+        scope = "files.metadata.write"
+
+route properties/search (Arg, Res, Err)
+    attrs
+        scope = "files.metadata.read"
+
+route properties/search/continue (Arg, Res, Err)
+    attrs
+        scope = "files.metadata.read"
+
+route properties/update (Arg, Res, Err)
+    attrs
+        scope = "files.metadata.write"
+
+route templates/add_for_user (Arg, Res, Err)
+    attrs
+        scope = "files.metadata.write"
+
+route templates/get_for_user (Arg, Res, Err)
+    attrs
+        scope = "files.metadata.read"
+
+route templates/list_for_user (Void, Res, Err)
+    attrs
+        scope = "files.metadata.read"
+
+route templates/remove_for_user (Arg, Res, Err)
+    attrs
+        scope = "files.metadata.write"
+
+route templates/update_for_user (Arg, Res, Err)
+    attrs
+        scope = "files.metadata.write"
