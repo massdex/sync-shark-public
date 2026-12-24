@@ -1,0 +1,326 @@
+using System.Text.Json.Nodes;
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Core.Store;
+using SyncShark.Core.Tests.Dropbox;
+using SyncShark.Dropbox;
+using SyncShark.Host;
+using SyncShark.Host.Presentation;
+using static SyncShark.Core.Tests.Harness.SqlTrace;
+
+namespace SyncShark.Core.Tests.Host;
+
+/// <summary>A saved copy of the settings comes back through the ordinary admissions: nothing existing changes, nothing is deleted, and
+/// each pair's failure is its own.</summary>
+internal static class BackupChecks
+{
+    private static readonly string Account = Connections.CreateConnectionId("fixture-account");
+    private static readonly string Other = Connections.CreateConnectionId("other-account");
+    private static readonly HttpClient Offline = new(new DropboxProviderChecks.ReplyWire((_, _) => throw new InvalidOperationException()));
+
+    public static async Task Run()
+    {
+        await WholeCopy();
+        await KeepsWhatEachSideHas();
+        await MissingFolders();
+        await UnusableFiles();
+        await PairsAndDrivesFailAlone();
+        await FailedSettingsStop();
+        await PhoneChoicesComeBack();
+    }
+
+    private static async Task<HostContractChecks.Fixture> App(FakeDropbox cloud, bool onlineOnly = false)
+    {
+        var f = new HostContractChecks.Fixture(cloud: cloud, registerShellRoots: onlineOnly);
+        var root = f.Folder.FullName;
+        f.Commands = new(root, DropboxProviderChecks.BoundApi(Offline, TimeProvider.System), new CredentialStoreChecks.Vault().Store(), new SignInChecks.FakeAuthorizer("fixture"));
+        f.Commands.Connections.SetConnected(root, ref root, Account, true, "Account A");
+        await f.Start();
+        return f;
+    }
+
+    private static string Live(HostContractChecks.Fixture f) => Path.Combine(f.Folder.FullName, ResourceNames.SettingsFile);
+
+    private static async Task<string> Save(HostContractChecks.Fixture f, string name = "Backup")
+    {
+        var path = Path.Combine(f.Folder.CreateSubdirectory(name).FullName, ResourceNames.SettingsFile);
+        Check.Require((await f.Call(0, "settings", "save", "--path", path)).Trim() == path, "Save did not print the path it wrote");
+        return path;
+    }
+
+    // Changes a saved copy as text, for what this app would not write itself.
+    private static void Edit(string path, Action<JsonNode> change)
+    {
+        var root = JsonNode.Parse(File.ReadAllText(path))!;
+        change(root);
+        File.WriteAllText(path, root.ToJsonString());
+    }
+
+    private static string[] Lines(string output) => output.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+    private static Task<ApiResult> Send(HostContractChecks.Fixture f, BackupRestore request) => new HostApi(f.Host, f.Commands).Call("settings.restore", request);
+    private static Page<RestoreRow> Rows(ApiResult reply) => ApiExchange.Optional<Page<RestoreRow>>(reply) ?? throw new InvalidDataException(reply.Status);
+
+    // How often the work reads the whole pair list from the store.
+    private static async Task<int> PairLists(Func<Task> work)
+    {
+        var lists = 0; var query = Sql.Get(SqlKey.ListPairs);
+        Statement count = (_, sql) => { if (sql == query) Interlocked.Increment(ref lists); };
+        OpenHook open = (handle, _, _) => { sqlite3_trace(handle, count, 0); return 0; };
+        Check.Require(sqlite3_auto_extension(open) == 0, "Cannot trace the pair list");
+        try { await work(); }
+        finally { sqlite3_cancel_auto_extension(open); GC.KeepAlive(count); }
+        return lists;
+    }
+
+    // Cases 1, 3 (a paused pair), 4, 10 and 11.
+    private static async Task WholeCopy()
+    {
+        var cloud = new FakeDropbox(TimeProvider.System);
+        await using var old = await App(cloud);
+        await old.Call(0, "settings", "theme", "--choice", "dark");
+        await old.Call(0, "settings", "bin-days", "--days", "7");
+        var one = await old.AddPaused("One", Account);
+        await old.AddPaused("Two", Account);
+        await old.Host.Store!.Pairs.SetRulesAsync(one.Id, r => r with { Exclusions = [new("Held"), new("Kept", Kept.Local), new("Cloud", Kept.Remote)],
+            // The saved form of a typed J with a caron; preparing it again would compose the two characters.
+            Ignores = [new(IgnoreRule.KindName.FileExtension, ".tmp"), new(IgnoreRule.KindName.FileName, "j\u030C")],
+            NewFilesOnlineOnly = true, DropboxIcon = true, FixWindowsNames = true }, default);
+        // Dropbox's own app ignores this folder too; the saved choice for it stays the one kept on the PC.
+        File.WriteAllText(Directory.CreateDirectory(Path.Combine(one.LocalRoot, "Kept")).FullName + ":com.dropbox.ignored", "1");
+        var saved = await old.Host.List(default);
+        var path = await Save(old);
+        var bytes = File.ReadAllBytes(path);
+        Check.Require(bytes.SequenceEqual(File.ReadAllBytes(Live(old))), "The copy differs from the committed settings");
+        await old.Call(0, "settings", "theme", "--choice", "light");
+        var numbered = (await old.Call(0, "settings", "save", "--path", path)).Trim();
+        Check.Require(Path.GetFileName(numbered) == "settings (2).json" && File.ReadAllBytes(path).SequenceEqual(bytes) && !File.ReadAllBytes(numbered).SequenceEqual(bytes),
+            "A taken name was replaced or not numbered");
+        var live = File.ReadAllBytes(Live(old));
+        Check.Require((await old.Call(0, "settings", "save", "--path", Live(old))).Trim() == Path.Combine(old.Folder.FullName, "settings (2).json") &&
+            File.ReadAllBytes(Live(old)).SequenceEqual(live), "Saving into the app's own folder touched the live settings");
+
+        // When an exclusion began is history of the PC that saved it, even if the file names a date.
+        Edit(path, root => root["pairs"]![one.Id]!["exclusions"]![0]!["since"] = "2020-01-01T00:00:00+00:00");
+        await using var fresh = await App(cloud);
+        await fresh.Call(0, "settings", "status-icons", "--choice", "symbol");
+        var output = "";
+        var lists = await PairLists(async () => output = await fresh.Call(0, "settings", "restore", "--path", path));
+        Check.Require(Lines(output).ToHashSet().SetEquals(saved.Select(p => $"{p.Id} {p.Name}: Pair added")),
+            "Restore did not print each pair's id and outcome");
+        var restored = await fresh.Host.List(default);
+        Check.Require(restored.Count == saved.Count && fresh.Host.AppSettings is { Theme: ThemeMode.Dark, RecycleBinTrimDays: 7, StatusIcons: StatusIconStyle.Symbol },
+            "An app setting was lost, or one missing from the file changed");
+        foreach (var before in saved)
+        {
+            var after = restored.Single(p => p.Name == before.Name);
+            Check.Require(after.Id != before.Id && PairDef.SameValues(after, before with { Id = after.Id, Roots = after.Roots, Rules = before.Rules with { FirstSyncs = after.Rules.FirstSyncs } }) &&
+                after.Rules.FirstSyncs.Single() is { Path: "", Differs: FirstRunPolicy.NewestWins, OneSide: OneSidePolicy.KeepEverything } && after.Rules.Removals.Count == 0,
+                "A restored pair lost a choice, reused its id or did not start with Keep everything");
+            Check.Require(fresh.Host.Progress(after.Id) == null, "A paused pair started");
+        }
+        Check.Require(await PairLists(async () => output = await fresh.Call(0, "settings", "restore", "--path", path)) == 0 &&
+            Lines(output).ToHashSet().SetEquals(saved.Select(p => $"{p.Id} {p.Name}: Already paired")),
+            "Restoring again read the pair list or did not report the pairs as already here");
+        var again = await fresh.Host.List(default);
+        Check.Require(again.Count == restored.Count && again.All(p => PairDef.SameValues(p, restored.Single(r => r.Id == p.Id))), "Restoring again changed an existing pair");
+        // Only a restore compares endpoints: an ordinary Add still accepts them.
+        var ordinary = await PairLists(() => fresh.Call(0, "pairs", "add", "--name", "Twice", "--local", one.LocalRoot, "--path", one.RemoteRoot, "--account", Account));
+        Check.Require(ordinary > 0 && lists == saved.Count * ordinary, $"Restoring {saved.Count} pairs read the pair list {lists} times, an ordinary Add {ordinary} times");
+        Check.Require((await fresh.Host.List(default)).Count == saved.Count + 1, "Ordinary Add changed its admission");
+
+        await using var empty = await App(cloud);
+        var none = await Save(empty);
+        Check.Require(empty.Host.Store == null && !File.Exists(empty.PathToStore) && Rows(await Send(empty, new(none, Preview: true))).Items.Last().Text == ClientText.Get(ClientKey.EmptyPairs),
+            "Saving with no store created one or wrote a file that does not read as empty");
+    }
+
+    // Cases 2 and 3: a PC file that Dropbox history shows as deleted stays and is uploaded; excluded and ignored copies are left alone in
+    // both directions, and a new Dropbox file arrives online-only when the pair says so.
+    private static async Task KeepsWhatEachSideHas()
+    {
+        var cloud = new FakeDropbox(TimeProvider.System);
+        await using var old = await App(cloud);
+        var pair = await old.AddPaused("One", Account);
+        await old.Host.Store!.Pairs.SetRulesAsync(pair.Id, r => r with { Exclusions = [new("Held"), new("Kept", Kept.Local), new("Cloud", Kept.Remote)],
+            Ignores = [new(IgnoreRule.KindName.FileExtension, ".tmp")], NewFilesOnlineOnly = true }, default);
+        await old.Host.Store.Pairs.SetPausedAsync([pair.Id], false, default);
+        await using var fresh = await App(cloud, onlineOnly: true);
+        var folder = fresh.Folder.CreateSubdirectory("One").FullName; // the app that registers the folder also removes it
+        string At(string name) => Path.Combine(folder, name);
+        async Task<bool> InCloud(string name) => (await cloud.ReadOneAsync(pair.RemoteRoot + "/" + name, default)).Facts != null;
+        cloud.User.Create(pair.RemoteRoot + "/gone.txt", [1]); File.WriteAllBytes(At("gone.txt"), [1]);
+        File.SetLastWriteTimeUtc(At("gone.txt"), DateTime.UtcNow.AddDays(-1)); cloud.User.Delete(pair.RemoteRoot + "/gone.txt");
+        Directory.CreateDirectory(At("Held")); File.WriteAllBytes(At("Held/pc.txt"), [2]);
+        cloud.User.CreateFolder(pair.RemoteRoot + "/Held"); cloud.User.Create(pair.RemoteRoot + "/Held/cloud.txt", [3]);
+        Directory.CreateDirectory(At("Kept")); File.WriteAllBytes(At("Kept/pc.txt"), [4]);
+        cloud.User.CreateFolder(pair.RemoteRoot + "/Cloud"); cloud.User.Create(pair.RemoteRoot + "/Cloud/cloud.txt", [5]);
+        File.WriteAllBytes(At("pc.tmp"), [6]); cloud.User.Create(pair.RemoteRoot + "/cloud.tmp", [7]); cloud.User.Create(pair.RemoteRoot + "/new.txt", [8]);
+        var path = await Save(old); Edit(path, root => root["pairs"]![pair.Id]!["localRoot"] = folder);
+        await fresh.Call(0, "settings", "restore", "--path", path);
+        var id = (await fresh.Host.List(default)).Single().Id;
+        using var stop = new CancellationTokenSource(Check.HangLimit);
+        while (fresh.Host.Store!.Pairs.Find(id) is { FirstSyncDone: false } || fresh.Host.Progress(id)?.Phase != PairPhase.Idle) { stop.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
+        Check.Require(File.ReadAllBytes(At("gone.txt")) is [1] && await InCloud("gone.txt"), "A file on the PC only was deleted or not uploaded");
+        Check.Require(File.Exists(At("Held/pc.txt")) && !File.Exists(At("Held/cloud.txt")) && await InCloud("Held/cloud.txt") && !await InCloud("Held/pc.txt") &&
+            File.Exists(At("Kept/pc.txt")) && !await InCloud("Kept/pc.txt") && !File.Exists(At("Cloud/cloud.txt")) && await InCloud("Cloud/cloud.txt"), "An excluded copy moved or was removed");
+        Check.Require(File.Exists(At("pc.tmp")) && !await InCloud("pc.tmp") && !File.Exists(At("cloud.tmp")) && await InCloud("cloud.tmp"), "An ignored file moved or was removed");
+        Check.Require(LocalFacts.IsOnlineOnlyAttributes(File.GetAttributes(At("new.txt"))), "A Dropbox file was downloaded into an online-only pair");
+    }
+
+    // Cases 4 (an unplugged drive), 5, 6 and 7.
+    private static async Task MissingFolders()
+    {
+        var cloud = new FakeDropbox(TimeProvider.System);
+        await using var old = await App(cloud);
+        var pairs = new[] { await old.AddPaused("One", Account), await old.AddPaused("Two", Account), await old.AddPaused("Three", Account) };
+        await old.Call(0, "settings", "theme", "--choice", "dark");
+        var path = await Save(old);
+        foreach (var pair in pairs.Take(2)) Directory.Delete(pair.LocalRoot);
+        try {
+            var definitions = File.ReadAllBytes(Live(old));
+            Check.Require(Rows(await Send(old, new(path))).Items.Select(r => (r.Pair, r.Status)).ToHashSet().SetEquals(pairs.Select(p => ((string?)p.Id, ApiResult.Conflict))), "A pair on an unplugged drive was not recognised");
+            using (var before = System.Text.Json.JsonDocument.Parse(definitions)) using (var after = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Live(old))))
+                Check.Require(System.Text.Json.JsonElement.DeepEquals(before.RootElement.GetProperty("pairs"), after.RootElement.GetProperty("pairs")), "Restore changed an existing definition");
+        }
+        finally { foreach (var pair in pairs.Take(2)) Directory.CreateDirectory(pair.LocalRoot); }
+
+        // A path with no drive is another platform's, even where Windows would find that folder on the current drive.
+        var foreign = Environment.CurrentDirectory[Path.GetPathRoot(Environment.CurrentDirectory)!.TrimEnd('\\').Length..].Replace('\\', '/');
+        Check.Require(Directory.Exists(foreign), "Setup: the foreign path must exist on the current drive");
+        Edit(path, root => {
+            foreach (var pair in pairs.Take(2)) root["pairs"]![pair.Id]!["localRoot"] = Path.Combine(old.Folder.FullName, "Absent", pair.Name);
+            root["pairs"]![pairs[2].Id]!["localRoot"] = foreign;
+        });
+        await using var fresh = await App(cloud);
+        var listed = Rows(await Send(fresh, new(path, Preview: true)));
+        string Saved(PairDef pair) => pair == pairs[2] ? foreign : Path.Combine(old.Folder.FullName, "Absent", pair.Name);
+        Check.Require(fresh.Host.Store == null && fresh.Providers == 0 && listed.Items.Where(r => r.Pair != null).Select(r => (r.Pair, r.Text)).ToHashSet()
+            .SetEquals(pairs.Select(p => ((string?)p.Id, $"{p.Name}: {Saved(p)} <-> Account A {p.RemoteRoot}"))), "The list changed something, or a line lost its pair or folders");
+        var reply = await Send(fresh, new(path));
+        Check.Require(reply.Status == ApiResult.Partial && Rows(reply).Items is { Count: 3 } asked && asked.All(r => r.Status == ApiResult.Missing && r.Text == $"{r.Name}: choose a folder before saving.") &&
+            (await fresh.Host.List(default)).Count == 0, "A missing or foreign folder was not asked for");
+        await fresh.Call(0, "settings", "theme", "--choice", "light");
+        // The first pair's saved folder comes back before the answer; the chosen one still wins.
+        Directory.CreateDirectory(Saved(pairs[0]));
+        var chosen = fresh.Folder.CreateSubdirectory("Chosen").FullName; var expected = new HashSet<(string, string, string, string)>();
+        for (var i = 0; i < 2; i++)
+        {
+            var folder = i == 0 ? chosen : fresh.Folder.CreateSubdirectory("Second").FullName;
+            expected.Add((pairs[i].Name, folder, pairs[i].RemoteRoot, Account));
+            Check.Require((await Send(fresh, new(path, Pair: pairs[i].Id, Local: folder))).IsOk() &&
+                (await fresh.Host.List(default)).Select(p => (p.Name, p.LocalRoot, p.RemoteRoot, p.ConnectionId)).ToHashSet().SetEquals(expected), "A folder answer added more or less than its own pair, or not in the chosen folder");
+        }
+        Check.Require(fresh.Host.AppSettings!.Theme == ThemeMode.Light, "A folder answer applied the app settings again");
+        foreach (var same in new[] { chosen, chosen + Path.DirectorySeparatorChar })
+            Check.Require(Rows(await Send(fresh, new(path, Pair: pairs[0].Id, Local: same))).Items.Single() is { Status: ApiResult.Conflict, Text: "One: Already paired" } &&
+                (await fresh.Host.List(default)).Count == 2, "A folder that is already paired was paired again");
+    }
+
+    // Case 9, and the refused command forms of case 12.
+    private static async Task UnusableFiles()
+    {
+        var cloud = new FakeDropbox(TimeProvider.System);
+        await using var old = await App(cloud); await old.AddPaused("One", Account); await old.Call(0, "settings", "theme", "--choice", "dark");
+        var good = await Save(old); var text = File.ReadAllText(good);
+        await using var fresh = await App(cloud);
+        var path = Path.Combine(fresh.Folder.FullName, "chosen.json");
+        async Task Refused(string reason) {
+            var reply = await Send(fresh, new(path));
+            Check.Require(reply.Status == ApiResult.Refused && reply.ShownReason()?.Contains(reason, StringComparison.Ordinal) == true &&
+                fresh.Host.Store == null, $"An unusable file was applied, or its reason was lost: {reply.Status} {reply.ShownReason()}");
+        }
+        var unreadable = Text.Get(TextKey.SettingsFileUnreadable, (TextArg.Path, path), (TextArg.Reason, ""));
+        await Refused(unreadable);
+        File.WriteAllText(path, "{ not json"); await Refused(unreadable);
+        File.WriteAllText(path, text); Edit(path, root => root["version"] = 2); await Refused("newer version");
+        File.WriteAllText(path, text); Edit(path, root => { root["version"] = 2; root["later"] = true; }); await Refused("newer version");
+        foreach (var drive in new JsonNode?[] { null, new JsonObject { ["letter"] = "X", ["title"] = "" } })
+        {
+            File.WriteAllText(path, text); Edit(path, root => root["drives"] = new JsonObject { [Account] = drive });
+            await Refused(unreadable);
+        }
+        File.WriteAllText(path, text); Edit(path, root => root["pairs"]!.AsObject().Single().Value!["exclusions"] = new JsonArray(new JsonObject { ["path"] = @"A\B" }));
+        await Refused(unreadable);
+        async Task Cancelled(Func<CancellationToken, Task> work) {
+            try { await work(new(true)); } catch (OperationCanceledException) { return; }
+            throw new InvalidOperationException("A cancelled backup went on");
+        }
+        await Cancelled(ct => SettingsBackup.ReadAsync(good, ct));
+        await using (var copy = File.Create(Path.Combine(fresh.Folder.FullName, "cancelled.json"))) await Cancelled(ct => SettingsBackup.WriteAsync(old.Host.Store, copy, ct));
+        await fresh.Call(CliSyntax.UsageExitCode, "settings", "restore", "--path", path, "--pair", "x");
+        await fresh.Call(CliSyntax.UsageExitCode, "settings", "restore", "--path", path, "--local", fresh.Folder.FullName);
+        await fresh.Call(CliSyntax.UsageExitCode, "settings", "restore", "--path", "chosen.json");
+        await fresh.Call(CliSyntax.UsageExitCode, "settings", "save", "--path", "chosen.json");
+        Check.Require(fresh.Host.Store == null, "A refused command changed the settings");
+    }
+
+    // Cases 8, 11 (drives) and 12 (the log).
+    private static async Task PairsAndDrivesFailAlone()
+    {
+        var cloud = new FakeDropbox(TimeProvider.System);
+        await using var old = await App(cloud);
+        var unsigned = await old.AddPaused("One", Other); var unnamed = await old.AddPaused("Two", Account); var good = await old.AddPaused("Three", Account);
+        await old.Host.Store!.SetDriveAsync(Account, new('Y', "Saved"), default); await old.Host.Store.SetDriveAsync(Other, new('Z', "Unsigned"), default);
+        var path = await Save(old); Edit(path, root => root["pairs"]![unnamed.Id]!["name"] = " ");
+        await using var fresh = await App(cloud);
+        await fresh.Host.OpenStore(default);
+        await fresh.Host.Store!.SetDriveAsync(Account, new('X', "Mine"), default);
+        // An account saved under an email address is listed by its id, for its drive and for both its pairs.
+        var product = fresh.Folder.FullName; fresh.Commands.Connections.SetConnected(product, ref product, Account, true, "person@example.com");
+        var listed = Rows(await Send(fresh, new(path, Preview: true))).Items;
+        Check.Require(listed.Count(r => r.Text.Contains(Account)) == 3 && !listed.Any(r => r.Text.Contains('@')), "The list showed an email address");
+        using var log = LogFiles.OpenApp(fresh.Folder.FullName);
+        var lines = Lines(await fresh.Call(CliSyntax.TransientExitCode, "settings", "restore", "--path", path));
+        var missing = Text.Get(TextKey.AccountMissing, (TextArg.Account, Other));
+        Check.Require(lines.ToHashSet().SetEquals([$"Unsigned: {missing}", $"{unsigned.Id} One: {missing}", $"{unnamed.Id}  : {Text.Get(TextKey.PairNameRequired)}", $"{good.Id} Three: Pair added"]) &&
+            (await fresh.Host.List(default)).Single().Name == "Three", "One pair's failure stopped the others or lost its reason: " + string.Join('|', lines));
+        Check.Require(fresh.Host.AppSettings!.Drives is { Count: 1 } drives && drives[Account] == new DrivePreference('X', "Mine"), "A configured drive changed");
+        var logged = RunLogChecks.ProcessLines(fresh.Folder.FullName);
+        Check.Require(new[] { (unsigned.Id, ApiResult.Absent), (unnamed.Id, ApiResult.Invalid), (good.Id, ApiResult.Ok) }.All(p => logged.Any(line =>
+            line.Contains(nameof(BackupRestore)) && line.Contains(p.Id) && line.EndsWith(LogLine.FieldSeparator + p.Item2, StringComparison.Ordinal))), "A pair's outcome is not in the app log");
+    }
+
+    private static async Task FailedSettingsStop()
+    {
+        var cloud = new FakeDropbox(TimeProvider.System);
+        await using var old = await App(cloud); await old.AddPaused("One", Account); await old.Call(0, "settings", "theme", "--choice", "dark");
+        var path = await Save(old);
+        await using var fresh = await App(cloud); await fresh.Call(0, "settings", "theme", "--choice", "light");
+        var blocked = Directory.CreateDirectory(Live(fresh) + ".new");
+        Check.Require(await Send(fresh, new(path)) is { Status: ApiResult.Failed, Refusal: TextKey.SettingsSaveFailed } && fresh.Providers == 0 && (await fresh.Host.List(default)).Count == 0,
+            "Pairs were tried after the app settings could not be saved");
+        blocked.Delete();
+    }
+
+    // The choices of the phone app are saved as they stand, named before a restore and come back with it; one missing from the file is not
+    // named and stays as it is.
+    private static async Task PhoneChoicesComeBack()
+    {
+        static async Task Choose(HostContractChecks.Fixture f, bool? allowed) =>
+            Check.Require((await new HostApi(f.Host, f.Commands).Call("host.setSettings", new HostSettings(MobileData: allowed, PinFilesHeader: allowed, MagicCapsule: allowed))).IsOk(), "Could not save the choices of the phone app");
+        static bool Holds(string path, bool? allowed) => JsonNode.Parse(File.ReadAllText(path))!.AsObject() is var root &&
+            new[] { "mobileData", "pinFilesHeader", "magicCapsule" }.All(name => root.ContainsKey(name) == allowed.HasValue && root[name]?.GetValue<bool>() == allowed);
+        foreach (var saved in new bool?[] { null, true, false })
+        {
+            var cloud = new FakeDropbox(TimeProvider.System);
+            await using var old = await App(cloud);
+            await Choose(old, saved);
+            await old.AddPaused("One", Account); await old.Call(0, "settings", "theme", "--choice", "dark");
+            var path = await Save(old);
+            Check.Require(Holds(Live(old), saved) && Holds(path, saved), $"The copy does not hold the choices of the phone app {saved}");
+
+            var own = saved != true; var expected = saved ?? own;
+            await using var fresh = await App(cloud);
+            await Choose(fresh, own);
+            await fresh.Host.Store!.SetDriveAsync(Account, new('X', "Mine"), default);
+            var word = saved == true ? "On" : "Off";
+            string[] named = saved == null ? [] : ["Allow Sync on Mobile Data: " + word, "Pin the top part of Files: " + word, "Show sync in Magic Capsule: " + word];
+            var listed = Rows(await Send(fresh, new(path, Preview: true))).Items.Select(r => r.Text).ToArray();
+            Check.Require(listed.Where(line => line.Contains("Mobile Data") || line.Contains("top part") || line.Contains("Magic Capsule")).SequenceEqual(named),
+                $"The question before a restore did not name the choice {saved}: {string.Join('|', listed)}");
+            Check.Require((await Send(fresh, new(path))).IsOk() && (await fresh.Host.List(default)).Count == 1 &&
+                fresh.Host.AppSettings is { Theme: ThemeMode.Dark, Drives.Count: 1 } now && now.MobileData == expected && now.PinFilesHeader == expected && now.MagicCapsule == expected && Holds(await Save(fresh), expected),
+                $"Restoring the choice {saved} over {own} did not leave {expected}");
+        }
+    }
+}

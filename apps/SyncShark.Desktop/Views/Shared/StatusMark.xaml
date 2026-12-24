@@ -1,0 +1,11 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:core="clr-namespace:SyncShark.Core.Contracts;assembly=SyncShark.Core" xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:s="clr-namespace:Massdex.SyncShark.Desktop.Services">
+  <s:StatusColour x:Key="StatusColour"/>
+  <DataTemplate x:Key="StatusMark"><Viewbox><Canvas Width="100" Height="100" Tag="{DynamicResource StatusIconStyle}" x:Name="Mark">
+    <Path x:Name="Fin" Fill="{Binding Converter={StaticResource StatusColour}}" Data="{Binding Source={x:Static core:BrandMark.FinPath},Mode=OneTime}"/>
+    <Path Fill="{DynamicResource DropboxCloud}" Data="{Binding Source={x:Static core:BrandMark.WavePath},Mode=OneTime}"/>
+    <Border x:Name="Corner" Canvas.Left="{StaticResource StatusSignOffset}" Canvas.Top="{StaticResource StatusSignOffset}" Width="{StaticResource StatusSignSize}" Height="{StaticResource StatusSignSize}" CornerRadius="{StaticResource StatusSignRadius}" Background="{DynamicResource Surface}"><g:CommandGlyph x:Name="Symbol" Width="{StaticResource StatusSignGlyphSize}" Height="{StaticResource StatusSignGlyphSize}" IconName="{Binding Converter={StaticResource StatusColour}}" Foreground="{DynamicResource Ink}"/></Border>
+  </Canvas></Viewbox><DataTemplate.Triggers>
+    <Trigger SourceName="Mark" Property="Tag" Value="{x:Static core:StatusIconStyle.Symbol}"><Setter TargetName="Fin" Property="Fill" Value="{DynamicResource Ink}"/></Trigger>
+    <Trigger SourceName="Mark" Property="Tag" Value="{x:Static core:StatusIconStyle.Colour}"><Setter TargetName="Corner" Property="Visibility" Value="Collapsed"/></Trigger>
+  </DataTemplate.Triggers></DataTemplate>
+</ResourceDictionary>

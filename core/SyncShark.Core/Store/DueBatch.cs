@@ -1,0 +1,105 @@
+namespace SyncShark.Core.Store;
+
+/// <summary>The next items due for a decision, with the moves found among them and the rules they are decided by.</summary>
+public sealed record DueBatch(IReadOnlyList<ItemRow> Rows, IReadOnlyList<MoveMatch> Moves, PairDef Pair, PathScope Scope)
+{
+    /// <summary>When nothing is due: the file of the next try, unless another item has a next try too.</summary>
+    internal string? WaitingFile { get; private init; }
+    internal static bool Covered(Db db, PairDef pair, MoveMatch move, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            using var c = db.Connect();
+            ObservedStore.Scope(c, pair);
+            return c.Scalar(SqlKey.MoveGap, ("p", pair.Id), ("k", move.From.Key), ("to", move.To.Key)) == null;
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested && (e is Microsoft.Data.Sqlite.SqliteException or InsufficientSpaceException || LocalErrors.IsFileFailure(e)))
+        {
+            db.Log.Result(nameof(Covered), e.GetType().Name, move.From.Path, pair.Id, e);
+            return false;
+        } // Unproven coverage leaves ordinary sync in charge.
+    }
+
+    internal static (DueBatch Batch, long? NextDueMs) Read(Db db, string pairId, long nowMs, int limit, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var c = db.Connect();
+        using var tx = c.Connection.BeginTransaction(deferred: true);
+        c.Transaction = tx;
+        var pair = PairStore.One(c, pairId);
+        var scope = ObservedStore.Scope(c, pair);
+        var (selected, candidates) = ReadCandidates(c, pair, nowMs, limit);
+        var moves = Match(c, pair.Id, candidates, nowMs, ct, scope, row => selected.TryAdd(row.Key, row));
+        var (due, file) = selected.Count == 0 ? NextDue(c, pairId, nowMs) : default;
+        return (new(selected.Values.ToArray(), moves, pair, scope) { WaitingFile = file }, due);
+    }
+
+    // The earliest next try, and its file when no other item has one: beside one min(), SQLite reads a column from the row of the minimum
+    // (sqlite.org/lang_select.html, bare columns). Any other item counts, also one that is held or excluded: asking whether it could run
+    // would read every row behind the first.
+    internal static (long? DueMs, string? File) NextDue(StoreConnection c, string pairId, long after) =>
+        c.Rows(SqlKey.NextDue, r => (StoreConnection.Num(r, "next_try"), StoreConnection.Str(r, "file")), ("p", pairId), ("after", after)).Single();
+
+    // Both names of a refused or waiting move have the old name's next try, with everything below them; a later change comes due and
+    // PlanMoves gives it that time again. A folder refused for its new name has no next try: what is below its old name goes on syncing.
+    internal static Task Wait(Db db, string pairId, MoveMatch move, bool waits, CancellationToken ct) => db.Write(c => Wait(c, pairId, move.From.Key, move.To.Key, waits), ct);
+    internal static int Wait(StoreConnection c, string pairId, string from, string to, bool waits = true) =>
+        new[] { from, to }.Sum(key => c.Exec(waits ? SqlKey.MoveWaits : SqlKey.MoveWaitEnds, ("p", pairId), ("k", key), ("from", from)));
+
+    // Only an item of the same kind can be the one that left: a phone gives the number of a deleted file to the next file or folder it makes.
+    // A deadline never hides an arrival: a departure decided without it would read as a deletion.
+    // An arrival whose wait is over, because its old name is due or taken by another item, or it is no longer the only new name, goes to ended.
+    internal static List<MoveMatch> Match(StoreConnection c, string pairId, IEnumerable<ItemRow> candidates, long nowMs, CancellationToken ct, PathScope scope, Action<ItemRow>? ended = null)
+    {
+        var moves = new List<MoveMatch>();
+        var seen = new HashSet<(Side, object, bool)>();
+        void Join(Side side, object? id, bool folder, bool departed)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (id is null or 0L or "" || !seen.Add((side, id, folder))) return;
+            var (newNames, oldNames) = side == Side.Local ? (SqlKey.DueLocalArrival, SqlKey.MoveLocal) : (SqlKey.DueRemoteArrival, SqlKey.MoveRemote);
+            List<(ItemRow Row, bool Waits)> Arrivals() => c.Rows(newNames, r => (StoreConnection.Row(r), StoreConnection.Num(r, "waits") == 1), ("p", pairId), ("id", id), ("folder", folder), ("now", nowMs));
+            var arrivals = departed ? Arrivals() : null;
+            if (arrivals is { Count: 0 }) return;
+            var sources = c.Rows(oldNames, r => (Row: StoreConnection.Row(r), Due: StoreConnection.Num(r, "next_try") <= nowMs, Only: StoreConnection.Num(r, "only_name") == 1), ("p", pairId), ("id", id), ("folder", folder));
+            if (sources.Count == 0 && !departed) return;
+            arrivals ??= Arrivals();
+            var waits = false;
+            // Rows in a pending range are decided by that range, never moved there or from there.
+            if (sources is [var source] && source.Only && arrivals is [var arrival] && scope.Range(source.Row.Key) == null && scope.Range(arrival.Row.Key) == null)
+            {
+                // A name refused as unusable waits only for that name; another new name is tried at once.
+                waits = !source.Due && (source.Row.LastError?.StartsWith(Forbidden, StringComparison.Ordinal) != true || source.Row.LastError == Forbidden + arrival.Row.Path);
+                moves.Add(new(source.Row, arrival.Row, side, waits));
+            }
+            if (!waits) foreach (var over in arrivals.Where(a => a.Waits)) ended?.Invoke(over.Row);
+        }
+        foreach (var row in candidates)
+        {
+            if (row.Base is { } saved)
+            {
+                if (row.Local?.FileId != saved.LocalFileId) Join(Side.Local, saved.LocalFileId, saved.IsFolder, departed: true);
+                if (row.Remote?.Id != saved.RemoteId) Join(Side.Remote, saved.RemoteId, saved.IsFolder, departed: true);
+                continue;
+            }
+            if (row.Local is { } local) Join(Side.Local, local.FileId, local.IsFolder, departed: false);
+            if (row.Remote is { } remote) Join(Side.Remote, remote.Id, remote.IsFolder, departed: false);
+        }
+        return moves;
+    }
+    private static readonly string Forbidden = SavedNotice.Of(nameof(TextKey.FailNameForbidden), string.Empty);
+
+    private static (Dictionary<string, ItemRow> Selected, List<ItemRow> Candidates) ReadCandidates(StoreConnection c, PairDef pair, long nowMs, int limit)
+    {
+        var rows = c.Rows(SqlKey.Due, StoreConnection.Row, ("p", pair.Id), ("now", nowMs), ("limit", limit));
+        var selected = rows.ToDictionary(row => row.Key);
+        // Match the seed paths and their enclosing folders in the same snapshot. PlanMoves lets
+        // an outer folder move carry its subtree, regardless of which endpoint became due first.
+        var ancestors = rows.SelectMany(r => PathNames.Ancestors(r.Key)).Distinct().Where(k => !selected.ContainsKey(k)).ToArray();
+        var candidates = new List<ItemRow>(rows);
+        if (ancestors.Length != 0)
+            candidates.AddRange(c.Rows(SqlKey.DueMoveFolders, StoreConnection.Row, ("p", pair.Id), ("ancestors", System.Text.Json.JsonSerializer.Serialize(ancestors))));
+        return (selected, candidates);
+    }
+}

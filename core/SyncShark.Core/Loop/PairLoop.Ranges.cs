@@ -1,0 +1,317 @@
+using SyncShark.Core.Act;
+using SyncShark.Core.Store;
+
+namespace SyncShark.Core.Loop;
+
+// Pending first-sync ranges and confirmed removals, and the between-batch wait that schedules them: run in the pair's ordered turn.
+public sealed partial class PairLoop
+{
+    private PendingRepair? repair = db.Pairs.RepairOwed(pair.Id);
+    // A restored drive stops the pair; local root or binding loss retries the session; journal-free loss explains the next walk.
+    private string? observationLost;
+    /// <summary>Queues one whole-pair Repair, keeping the first cause and any explicit user request.</summary>
+    public void RequestRepair(bool requested = true, string reason = LogLine.Requested, int? native = null, bool userOnly = false)
+    {
+        var cause = Cause(reason, native);
+        PublishRepair(previous => Fold(previous, requested, cause, userOnly));
+    }
+    private void PublishRepair(Func<PendingRepair?, PendingRepair> next)
+    {
+        PendingRepair? previous;
+        PendingRepair replacement;
+        do
+        {
+            previous = Volatile.Read(ref repair);
+            replacement = next(previous);
+        } while (!ReferenceEquals(Interlocked.CompareExchange(ref repair, replacement, previous), previous));
+        Signal();
+    }
+    /// <summary>Keep the first cause; a rule edit supplies no separate cause.</summary>
+    public static PendingRepair Fold(PendingRepair? previous, bool requested, string? cause, bool userOnly = false) =>
+        new(requested || previous?.Requested == true, previous?.Cause ?? cause ?? Cause(LogLine.Requested),
+            userOnly && previous?.UserOnly != false);
+    /// <summary>Save the live slot before accepting or taking it; clear only when no successor is waiting.</summary>
+    public Task<PendingRepair?> SaveRepairAsync(CancellationToken ct, bool clear = false, Action<PendingRepair?>? take = null) =>
+        db.Pairs.SetRepairOwedAsync(current.Id, () => Volatile.Read(ref repair), clear, ct, take);
+    private static string Cause(string reason, int? native = null) => Text.Get(TextKey.RepairCauseDetail, (TextArg.Reason, reason),
+        (TextArg.Value, native?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? ""));
+    // The fact that made a start's Repair run, in the order OpenSessionAsync applies them. Without a journal every start
+    // walks, so the loss that ended the session before it is consumed here whichever fact wins.
+    private string StartCause(JournalPosition? pc, string? cloud, bool first, PendingRepair? request)
+    {
+        var lost = Interlocked.Exchange(ref observationLost, null);
+        return pc == null ? Cause(nameof(IObservedStore.LocalCursorAsync)) : cloud == null ? Cause(nameof(IObservedStore.RemoteCursorAsync))
+            : first ? Cause(nameof(FirstSyncRange)) : request?.Cause ?? lost ?? Cause(nameof(ILocalObserver.WalksEveryStart));
+    }
+    // Removals found at session start are finished item by item.
+    private readonly HashSet<PendingRemoval> interrupted = [];
+    // Removals whose Save proved, before hiding the folder, that every observation was caught up; only these may go in one step.
+    private readonly HashSet<PendingRemoval> proven = [];
+    /// <summary>Edits the current rules and publishes the committed scope and whole-pair request only on change. An edit of only the
+    /// new-files switch needs neither: the next turn reads it with the pair.</summary>
+    public Task UpdateRulesAsync(Func<PairRules, PairRules> edit, CancellationToken ct)
+    {
+        PairRules? before = null;
+        PathScope? prepared = null;
+        return db.Pairs.SetRulesAsync(current.Id, rules => edit(before = rules), ct, next => {
+            if (before!.NewFilesOnlineOnly != next.Rules.NewFilesOnlineOnly && before.Ignores.SequenceEqual(next.Rules.Ignores)) return null;
+            prepared = new PathScope(next);
+            return Fold(Volatile.Read(ref repair), true, null);
+        }, request => {
+            Volatile.Write(ref scope, prepared!);
+            Volatile.Write(ref repair, request);
+            Signal();
+        });
+    }
+    /// <summary>A Save stored new folder states: observe with them at once; range Repairs and removals run as the loop's next work.
+    /// provenRemovals are the removals the Save proved caught up before it hid their folders.</summary>
+    public void RulesSaved(PairRules rules, IEnumerable<PendingRemoval>? provenRemovals = null)
+    {
+        // Only the latest Save's proofs stand: a cancelled or replaced confirmation never keeps an older proof.
+        lock (proven) { proven.Clear(); proven.UnionWith(provenRemovals ?? []); }
+        Volatile.Write(ref scope, new(current with { Rules = rules }));
+        Signal();
+    }
+    /// <summary>One fresh caught-up check shared by every path of a Save: the PC observation has recorded the journal up to its end as it
+    /// stood when the check began, and one Dropbox continue call on the saved cursor is the last page. A path is caught up when that page
+    /// has nothing in it or at any ancestor of it; an entry at the pair root or outside it, a page with more, or an unavailable probe
+    /// proves none. Returns the caught-up paths.</summary>
+    public async Task<IReadOnlyList<string>> CaughtUpAsync(IReadOnlyList<string> paths, CancellationToken ct)
+    {
+        if (paths.Count == 0) return [];
+        try
+        {
+            // A fixed boundary: writes made on the volume after the check began never fail it.
+            var start = volume.Head();
+            var reached = volume.ReachedAsync(current.Id, start);
+            // A failing or stopped observer makes no progress to wait for: no proof now. Read after registering, so a failure
+            // that released the waiters before this registration is still seen.
+            if (!reached.IsCompleted && volume.Stalled) return [];
+            await reached.WaitAsync(ct);
+            if (!volume.CaughtUp(current.Id, start) || await db.Observed.RemoteCursorAsync(current.Id, ct) is not { } cursor) return [];
+            var page = await (await provider(ct)).Item1.ContinueAsync(cursor, ct, retry: false);
+            var root = PathNames.TrimDropboxRoot(current.RemoteRoot);
+            var changed = page.Entries.Select(e => PathNames.RelativeUnderDropboxRoot(root, e.Path)).ToArray();
+            if (page.HasMore || changed.Any(rel => rel is not { Length: > 0 })) return [];
+            return paths.Where(path => PathNames.Key(path) is var key && !changed.Any(rel =>
+                PathNames.IsSelfOrUnderKey(PathNames.Key(rel!), key) || PathNames.IsUnderKey(key, PathNames.Key(rel!)))).ToArray();
+        }
+        catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) { return []; }
+    }
+    // Only a Windows Cloud Files root is ever owned; it reconciles pin state while it is observed.
+    private Action<string,long,bool>? Reconcile(bool owned) =>
+#if WINDOWS
+        owned ? (path,id,excluded) => Actor.ReconcilePin(current,path,id,excluded,log) : null;
+#else
+        null;
+#endif
+    // A range's first-sync Repair; only a Respect deletes range with a whole-pair scope or a Since lists and stages Dropbox deleted names.
+    private async Task<RepairResult> RangeRepair(string key, FirstSyncRange? first, IRemoteReader reader, bool owned, bool requested, string cause, CancellationToken ct, bool listRemote = true, Func<bool>? retire = null)
+    {
+        var history = listRemote && first is { OneSide: OneSidePolicy.RespectDeletes } && (first.Path.Length == 0 || first.Since != null);
+        if (history) await db.Pairs.BeginFirstSyncAsync(current.Id, key, ct);
+        // Every Repair starts here: say why in the pair's own log just before its start line.
+        log.Line(LogLine.Of(LogLine.StageKind, nameof(RequestRepair), key, cause, requested ? LogLine.Requested : LogLine.Automatic));
+        trace?.Line(ObservationTrace.Observed, key, ObservationTrace.Walk, ObservationTrace.RangeStart);
+        var result = await Repair.RunAsync(current,Volatile.Read(ref scope),volume,db.Observed,reader,history,first?.Path,log,ct,owned,Reconcile(owned), requested, listRemote, trace, retire);
+        trace?.Line(result.LocalComplete ? ObservationTrace.Recorded : ObservationTrace.Incomplete, key, ObservationTrace.Walk, ObservationTrace.RangeEnd);
+        return result;
+    }
+    private static void RequireComplete(RepairResult result, bool listRemote)
+    {
+        if (!result.LocalComplete || listRemote && !result.RemoteComplete) throw new IOException(result.LocalComplete ? nameof(TextKey.ReadDropboxFailed) : nameof(TextKey.ReadLocalFailed));
+    }
+    // A failed scan leaves the range unscanned for the next session.
+    private async Task<bool> ObserveRanges(IRemoteReader reader, bool owned, CancellationTokenSource session)
+    {
+        var ran = false; var ct = session.Token;
+        foreach (var range in current.Rules.FirstSyncs)
+        {
+            if (range.Scanned || scope.Ignores(range.Path, true)) continue;
+            var key = PathNames.Key(range.Path);
+            ran = true;
+            var result = await RangeRepair(key, range, reader, owned, false, Cause(nameof(FirstSyncRange)), ct);
+            // Without a journal the attachment continues from what it had recorded, or the walk's start if earlier, so nothing it held is skipped.
+            if (volume.WalksEveryStart && await db.Observed.LocalCursorAsync(current.Id, ct) is var done)
+                await AttachAsync(done is { } d && d.JournalId == result.LocalStart.JournalId && d.NextUsn < result.LocalStart.NextUsn ? d : result.LocalStart, session, owned, ct);
+            RequireComplete(result, true);
+            await db.Pairs.MarkScannedAsync(current.Id, range, ct);
+        }
+        return ran;
+    }
+    // Records the pair's local changes from start; a lost observation restarts the session (with a Repair where a journal can lose history).
+    private async Task AttachAsync(JournalPosition start, CancellationTokenSource session, bool owned, CancellationToken ct)
+    {
+        SetObservationSession(null);
+        journalDiskFull = await volume.AttachAsync(current, () => Volatile.Read(ref scope), start, Signal, (cause, native) =>
+        {
+            if (cause is nameof(TextKey.FailDriveRestored) or nameof(TextKey.FailRootChanged) or nameof(TextKey.LocalRootMissing)) observationLost = cause;
+            else if (volume.WalksEveryStart
+#if WINDOWS
+                || cause == nameof(LocalFeed.CloudFiles.Binding)
+#endif
+            ) observationLost = Cause(cause, native);
+            else RequestRepair(requested:false, reason:cause, native:native);
+            session.Cancel(); statusChanged?.Invoke();
+        }, ct, owned: owned, reconcile: Reconcile(owned));
+        SetObservationSession(session);
+    }
+    // Settles each observed range with no owned dirty row and no pending range inside it.
+    private async Task<bool> SettleRanges(CancellationToken ct)
+    {
+        var settled = false;
+        foreach (var range in current.Rules.FirstSyncs.Where(r => r.Scanned).ToArray())
+            if (await db.Pairs.SettleAsync(current.Id, range, ct)) { settled = true; appLog.Result(nameof(SettleRanges),nameof(Outcome.Done),range.Path,current.Id); }
+        return settled;
+    }
+    // Why the change journal's end could not be read, and how many reads in a row failed; null while it can be read.
+    private (string Reason, int Count)? unreadHead;
+    // An unknown end counts as not caught up: steps that need the PC side observed wait, and the rest of the turn goes on.
+    private JournalPosition? ReadHead()
+    {
+        try
+        {
+            var head = volume.Head();
+            unreadHead = null;
+            return head;
+        }
+        catch (IOException e) when (!volume.WalksEveryStart)
+        {
+            VerifyLocalRoot(); // A missing or replaced root fails the same read and still ends the session.
+            unreadHead = (e.Message, (unreadHead?.Count ?? 0) + 1);
+            log.Line(LogLine.Of("Wait", nameof(PairLoop), current.LocalRoot, e.Message, nameof(Outcome.Transient)));
+            return null;
+        }
+    }
+    private Task HeadReachedAsync(JournalPosition? head, CancellationToken ct) => head != null ? volume.ReachedAsync(current.Id, head)
+        : ClockWait.WaitAsync(settings.Backoff.RetryDelay(unreadHead?.Count ?? 0), clock, ct);
+    // The between-batch wait: sleeps until the next due item, feed event, request or retry of the head, then reports whether the head must be re-read.
+    private async Task<bool> Idle(long? due,string? file,Task feed,Action onIdle,CancellationToken sessionToken,CancellationToken ct)
+    {
+        if (unreadHead is { } unread) due = Math.Min(due ?? long.MaxValue, (clock.GetUtcNow() + settings.Backoff.RetryDelay(unread.Count)).ToUnixTimeMilliseconds());
+        var retry = due is long msDue && msDue != long.MaxValue ? DateTimeOffset.FromUnixTimeMilliseconds(msDue) : (DateTimeOffset?)null;
+        if (unreadHead != null) file = null; // The whole pair waits for the journal, not one file.
+        activity.Phase = new(retry != null ? PairActivityKind.WaitForRetry : PairActivityKind.Idle,ReadPath:file,RetryAtUtc:retry,WaitReason:unreadHead?.Reason) { IsFolder = file == null ? null : false };
+        onIdle();
+        Published = status with { Phase = unreadHead == null ? PairPhase.Idle : PairPhase.Observing };
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
+        var signal = wake.Reader.WaitToReadAsync(idle.Token).AsTask();
+        // Match the store's millisecond clock: Task.Delay truncates a fractional remainder to zero.
+        if (due is long ms && ms != long.MaxValue)
+            await Task.WhenAny(signal, feed, ClockWait.WaitAsync(TimeSpan.FromMilliseconds(ms - clock.GetUtcNow().ToUnixTimeMilliseconds()), clock, idle.Token));
+        else await Task.WhenAny(signal, feed);
+        idle.Cancel();
+        return wake.Reader.TryRead(out _) || due == null || due == long.MaxValue;
+    }
+    // An untick of a folder that was not in sync: once nothing in it waits to sync any more, its rule is written and its removal starts.
+    // The check only decides whether the removal may go in one step. It also brings in the latest PC changes, so the folder is looked at again after it.
+    private async Task<bool> StartRemoval(CancellationToken ct)
+    {
+        var waiting = current.Rules.Removals.Where(r => !r.Started).ToArray();
+        if (waiting.Length == 0) return false;
+        IReadOnlySet<string> Syncing(IEnumerable<PendingRemoval> removals) => db.Pairs.StillToSync(current.Id, [.. removals.Select(r => PathNames.Key(r.Path))]);
+        var syncing = Syncing(waiting);
+        if (waiting.FirstOrDefault(r => !syncing.Contains(PathNames.Key(r.Path))) is not { } next) return false;
+        var caughtUp = (await CaughtUpAsync([next.Path], ct)).Count != 0;
+        if (Syncing([next]).Count != 0) return true;
+        var (rules, started) = await db.Pairs.SaveRulesAsync<(PairRules Rules, PendingRemoval? Started)>(current.Id, null, (pair, find, _) =>
+        {
+            if (!pair.Rules.Removals.Contains(next)) return (pair.Rules, [], (pair.Rules, null)); // Ticked again or replaced meanwhile.
+            // Nothing was observed under a rule that this one replaces.
+            caughtUp &= !pair.Rules.Exclusions.Any(e => PathNames.IsUnderKey(PathNames.Key(e.Path), PathNames.Key(next.Path)));
+            var (saved, effect) = pair.Rules.KeepOneSide(next.Path, next.Kept, find(PathNames.Key(next.Path)));
+            return (saved, effect == null ? [] : [effect], (saved, saved.Removals.FirstOrDefault(r => r.Path == next.Path)));
+        }, ct);
+        RulesSaved(rules, caughtUp && started != null ? [started] : []);
+        appLog.Result(nameof(StartRemoval), nameof(Outcome.Done), next.Path, current.Id);
+        return true;
+    }
+    // The next confirmed removal: one step only for a removal this session's Save wrote and a fresh caught-up check passed. The proof covers
+    // only the removal that runs straight after it: once any removal has run, later ones go item by item, each bound to its recorded version.
+    private async Task<bool> RunRemoval(Actor actor, CancellationToken ct)
+    {
+        if (current.Rules.Removals.FirstOrDefault(r => r.Started) is not { } removal) return false;
+        bool oneStep; lock (proven) { oneStep = proven.Contains(removal) && !interrupted.Contains(removal); proven.Clear(); }
+        int? left = null;
+        try {
+            left = await actor.RemoveAsync(removal, oneStep, () => db.Pairs.Find(current.Id)?.Rules.Removals.Contains(removal) == true, ct);
+            if (left != null) await db.Pairs.FinishRemovalAsync(current.Id, removal, left == 0 ? null : nameof(TextKey.FailRemovalLeftItems), ct);
+        } finally { appLog.Result(nameof(RunRemoval), left == null ? LogLine.Stopped : LogLine.EndedOutcome, removal.Path, left == null ? current.Id : current.Id + " " + left.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+        interrupted.Remove(removal);
+        return true;
+    }
+    /// <summary>Claims only this session's user scan. A missing handle means saving won or the scan is mandatory.</summary>
+    public Task<bool>? CancelRepair()
+    {
+        var slot = activity;
+        lock (slot)
+        {
+            if (cancelRepair is not {} cancel) return null;
+            cancelRepair = null;
+            var result = cancel();
+            statusChanged?.Invoke();
+            return result;
+        }
+    }
+    private async Task<RepairResult> WholeRepair(IRemoteReader reader,bool owned,bool requested,string cause,CancellationToken ct,bool listRemote,Func<bool>? retire)
+    {
+        var whole = current.Rules.FirstSyncs.FirstOrDefault(r => r.Path.Length == 0);
+        var result = await RangeRepair("", whole, reader, owned, requested, cause, ct, listRemote, retire);
+        RequireComplete(result, listRemote);
+        if (whole != null) await db.Pairs.MarkScannedAsync(current.Id, whole, ct);
+#if WINDOWS
+        if (owned) Actor.MarkAgreedRoot(current,log);
+#endif
+        // The walk proved the local root; only a completed listing also proved the saved Dropbox root.
+        if (result.RemoteComplete && current.LastError == nameof(TextKey.FailRootChanged))
+            await ReplaceRootNotice(nameof(TextKey.FailRootChanged), null, ct);
+        Published = status with { LastRepairEnd = clock.GetUtcNow(), Phase = PairPhase.Observing };
+        return result;
+    }
+    private async Task SettleCancellation(Task callbacks,TaskCompletionSource<bool> settled,CancellationToken member)
+    {
+        var cleared = false;
+        try {
+            await callbacks;
+            await SaveRepairAsync(member, clear: true);
+            cleared = true;
+        } finally { settled.SetResult(cleared); }
+    }
+    private async Task<RepairResult> RequestedRepair(PendingRepair? request,string cause,IRemoteReader reader,bool owned,CancellationToken ct,bool listRemote,CancellationTokenSource? session)
+    {
+        if (status.Phase != PairPhase.DiskFull) Published = status with { Phase = PairPhase.Repairing };
+        var slot = activity;
+        Task? callbacks = null;
+        TaskCompletionSource<bool>? settled = null;
+        bool Retire()
+        {
+            lock (slot)
+            {
+                if (cancelRepair != null) { cancelRepair = null; statusChanged?.Invoke(); }
+                return callbacks != null;
+            }
+        }
+        try
+        {
+            if (session != null)
+            {
+                settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                lock (slot) cancelRepair = () => { callbacks = session.CancelAsync(); return settled.Task; };
+                statusChanged?.Invoke();
+            }
+            return await WholeRepair(reader,owned,request?.Requested == true,cause,session?.Token ?? ct,listRemote,session == null ? null : Retire);
+        }
+        catch (Exception e) when (listRemote && (request != null || LocalErrors.RootStop(e) == null))
+        {
+            if (session != null && Retire())
+            {
+                try { await SettleCancellation(callbacks!,settled!,ct); }
+                catch { RestoreRequest(); throw; }
+            }
+            else if (request == null) RequestRepair(requested: false, reason: e.GetType().Name);
+            else RestoreRequest();
+            throw;
+        }
+        void RestoreRequest() => PublishRepair(live => live == null ? request! : Fold(request, live.Requested, live.Cause, live.UserOnly));
+    }
+}

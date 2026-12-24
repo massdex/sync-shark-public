@@ -1,0 +1,109 @@
+using SyncShark.Core.Store;
+using static SyncShark.Core.Tests.Store.StoreChecks;
+
+namespace SyncShark.Core.Tests.Store;
+
+/// <summary>What the result of an action records beside newer observations, and which item is due next.</summary>
+internal static class RecordingChecks
+{
+    internal static async Task Recording(Db db, string p)
+    {
+        var o = db.Observed;
+        var b = db.Base;
+        var l = new LocalFacts(false, 27, 20, 100);
+        var r = new RemoteFacts(false, "move", "one", "hash", 20, 1);
+        await Local(db, p, "old", l);
+        await Remote(db, p, "old", r);
+        var old = (await Row(db, p, "old"))!;
+        var newer = l with
+        {
+            Size = 30
+        };
+        await Local(db, p, "old", newer);
+        Task Record(ItemRow row, RecordKind kind, string? note = null, long next = 0) => b.RecordAsync(p, [new(row, kind, l, r, null, note, next)], default);
+        await Record(old, RecordKind.Synced);
+        old = (await Row(db, p, "old"))!;
+        Check.Require(old.Local == newer && old.Base?.LocalSize == l.Size, "A receipt overwrote a newer observation");
+        foreach (var held in new[] { nameof(TextKey.FailLocalInUse), nameof(TextKey.FailLocalInUseOrAccessDenied) })
+        {
+            await Record(old, RecordKind.Failed, held, 100);
+            Check.Require((await NoticeFor(db, p, old.Path))?.NextTryMs == 100, "In-use or ambiguous error lost its retry deadline");
+        }
+        await Record(old, RecordKind.Failed, nameof(TextKey.FailLocalInUse), long.MaxValue);
+        await Local(db, p, "old", newer);
+        Check.Require(DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Rows.Any(x => x.Key == old.Key), "Close did not wake an in-use row");
+        var failure = nameof(TextKey.FailLocalUnreadable);
+        await Record(old, RecordKind.Failed, failure, 200);
+        var notice = await NoticeFor(db, p, old.Path);
+        Check.Require(notice?.Error == failure && notice.NextTryMs == 200, "Permanent failure lost its notice or retry deadline");
+        await Record(old, RecordKind.Waiting, null, 300);
+        Check.Require(await NoticeFor(db, p, old.Path) == null, "Transient retry retained a failure notice");
+        Check.Require(!DueBatch.Read(db, p, 299, int.MaxValue, default).Batch.Rows.Any(x => x.Key == old.Key), "Transient retried before its due time");
+        var attempted = (await Row(db, p, "old"))!;
+        await Local(db, p, "old", newer with { Size = 31 });
+        await Record(attempted, RecordKind.Waiting, null, long.MaxValue);
+        Check.Require(DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Rows.Any(x => x.Key == old.Key),
+            "A waiting result delayed a newer change");
+        await Local(db, p, "old", LocalFacts.Unread(false, TextKey.SkipLink));
+        var skipped = (await Row(db, p, "old"))!;
+        await Record(attempted, RecordKind.Waiting, null, long.MaxValue);
+        Check.Require(skipped.LastError != null && await Row(db, p, "old") == skipped, "A waiting result erased a newer notice");
+        await Local(db, p, "old", null);
+        await Local(db, p, "new", l);
+        await Local(db, p, "alias", l);
+        Check.Require(!DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Moves.Any(x => x.From.Key == old.Key), "Ambiguous file identity matched a move");
+        await Local(db, p, "alias", null);
+        var move = DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Moves.Single(x => x.From.Key == old.Key);
+        await Local(db, p, "new", newer);
+        await b.RecordAsync(p, [new(move.From, RecordKind.Synced, l, r, "new", null, 0, move.To)], default);
+        var dest = await Row(db, p, "new");
+        Check.Require(await Row(db, p, "old") == null && dest?.Base?.LocalFileId == l.FileId && dest.Local == newer, "Move duplicated a base or overwrote an edit");
+    }
+
+    internal static async Task EarlyEcho(Db db, string p)
+    {
+        const string path = "echo";
+        var local = new LocalFacts(false, 29, 1, 100);
+        var remote = new RemoteFacts(false, "id", "old", "other", 1, 1);
+        await Local(db, p, path, local);
+        await Remote(db, p, path, remote);
+        var read = (await Row(db, p, path))!;
+        await db.Base.RecordAsync(p, [new(read, RecordKind.Synced, local, remote, null, null, 0)], default);
+        read = (await Row(db, p, path))!;
+        var output = remote with { Rev = "winning", Hash = "winner" };
+        var won = nameof(TextKey.InfoNewestPcWon);
+        await Remote(db, p, path, output);
+        await db.Base.RecordAsync(p, [new(read, RecordKind.Synced, local, output, null, won, 0)], default);
+        bool Due() => DueBatch.Read(db, p, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), int.MaxValue, default).Batch.Rows.Any(x => x.Key == read.Key);
+        Check.Require(!Due() && (await NoticeFor(db, p, path))?.Error == won, "Early winning revision queued another turn or lost the conflict notice");
+        read = (await Row(db, p, path))!;
+        var edit = output with { Rev = "later" };
+        await Remote(db, p, path, edit);
+        await db.Base.RecordAsync(p, [new(read, RecordKind.Synced, local, output, null, won, 0)], default);
+        Check.Require(Due() && (await Row(db, p, path))?.Remote == edit, "A later revision was settled as an echo");
+        read = (await Row(db, p, path))!;
+        var changed = local with { FileId = local.FileId + 1 };
+        await Local(db, p, path, changed);
+        await db.Base.RecordAsync(p, [new(read, RecordKind.Synced, local, null, null, null, 0)], default);
+        var after = await Row(db, p, path);
+        Check.Require(Due() && after?.Local == changed && after.Remote == null, "A concurrent PC observation hid the completed remote delete");
+    }
+
+    internal static async Task RetryAmongFresh(Db db, PairDef pair)
+    {
+        var id = pair.Id + "-queue";
+        await db.Pairs.AddAsync(pair with { Id = id }, default);
+        var file = new LocalFacts(false, 1, 1, 1);
+        await Local(db, id, "retry", file);
+        var retry = (await Row(db, id, "retry"))!;
+        var overdue = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 1;
+        await db.Base.RecordAsync(id, [new(retry, RecordKind.Failed, file, null, null, nameof(TextKey.FailLocalUnreadable), overdue)], default);
+        foreach (var name in new[] { "a", "b", "c" })
+        {
+            await Local(db, id, name, file);
+            var batch = DueBatch.Read(db, id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 1, default).Batch;
+            Check.Require(batch.Rows.Single().Key == retry.Key, "Fresh work overtook the overdue retry");
+        }
+        await db.Pairs.RemoveAsync(id, default);
+    }
+}

@@ -1,0 +1,938 @@
+using Android.App;
+using Android.Views;
+using Android.Views.Inspectors;
+using Android.Widget;
+using SyncShark.Android.Screens;
+using SyncShark.Android.Runtime;
+using SyncShark.Android.Storage;
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Core.Store;
+using SyncShark.Host;
+using SyncShark.Host.Presentation;
+
+namespace SyncShark.Android.Tests;
+
+internal static class ScreensTests
+{
+    internal static void Picker(Instrumentation runner, Activity activity) => FolderPickerTests.Run(runner,activity);
+
+    internal static void ClickDialog(int id)
+    {
+        var button = WindowInspector.GlobalWindowViews.Select(v => v.FindViewById<Button>(id)).Last(b => b?.IsShown == true);
+        Check.Require(button!.PerformClick(), nameof(Button.PerformClick));
+    }
+
+    internal static async Task Backend(Context context)
+    {
+        const string id = "pair", leaf = "blocked";
+        await using var host = new TestHost(context);
+        await host.Open(); await host.Add(id);
+        await Archive(context,host);
+        await host.Store.Pairs.SetPausedAsync([id], true, default);
+        await host.Start();
+        var status = ScreenHost.Value<HostInfo>(await host.Call(ScreenHost.Method(CommandKeys.Status), new Empty()));
+        var pairs = ScreenHost.Value<Page<PairInfo>>(await host.Call(ScreenHost.Method(CommandKeys.PairsList), new PageFrom()));
+        Check.Require(status.State == HostInfo.Ready && pairs.Items.Single().Notices == 0, nameof(HostInfo.Ready));
+        await host.Call("pair.update", new PairUpdate(id, Name: leaf));
+        Check.Require(ScreenHost.Value<PairInfo>(await host.Call("pair.get", new PairId(id))).Definition.Name == leaf, nameof(PairUpdate));
+        Check.Require(ScreenHost.Value<AccountInfo[]>(await host.Call(ScreenHost.Method(nameof(AccountList)), new AccountList())).Length == 0, nameof(AccountList));
+        var runs = ScreenHost.Value<Page<RunInfo>>(await host.Call(ScreenHost.Method(nameof(RunList)), new RunList(id)));
+        Check.Require(runs.Items.Count == 0, nameof(RunList));
+        await HistoryFeedTests.Windows(host, id, SeedActivity(host, id));
+        await RecordNotice(host, id, leaf);
+        var info = ScreenHost.Value<PairInfo>(await host.Call("pair.get", new PairId(id)));
+        var method = ScreenHost.Method(nameof(ItemList));
+        var visible = ScreenHost.Value<Page<ItemInfo>>(await host.Call(method, new NoticeFilter().Page(id, false, null, null)));
+        Check.Require(info.Notices == 1 && visible.Items.Single().Path == leaf, nameof(ItemList.Notices));
+        await host.Call(ScreenHost.Method(CommandKeys.Ignore), new SetIgnored(id, leaf, true));
+        var hidden = ScreenHost.Value<Page<ItemInfo>>(await host.Call(method, new NoticeFilter().Page(id, true, null, null)));
+        Check.Require(hidden.Items.Single().Path == leaf && ScreenHost.Value<PairInfo>(await host.Call("pair.get", new PairId(id))).Notices == 0, nameof(ItemList.Ignored));
+    }
+    private static async Task Archive(Context context,TestHost host)
+    {
+        var root=host.Disk.Root; var cache=host.Disk.State;
+        var log=Directory.CreateDirectory(ResourceNames.LogDirectory(root));
+        var database=ResourceNames.DatabasePath(root); Directory.CreateDirectory(Path.GetDirectoryName(database)!);
+        StoreBackup.CopyTo(Path.Combine(cache,"fixture.db"),database);
+        const string logName="fixture.log";
+        File.WriteAllText(Path.Combine(log.FullName,logName),logName);
+        File.WriteAllText(Path.Combine(log.FullName,"credentials.json"),nameof(Archive));
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(database)!,ResourceNames.SettingsFile),nameof(Archive));
+        var path=await DiagnosticArchive.Build(root,cache,DiagnosticsProvider.ExportDirectory(context,cache),nameof(Archive),nameof(HealthChecks),default);
+        using var zip=System.IO.Compression.ZipFile.OpenRead(path);
+        var expected=new HashSet<string>{"version.txt","health-check.txt",ResourceNames.LogsFolder+"/"+logName,ResourceNames.EngineFolder+"/"+ResourceNames.DatabaseFile};
+        Check.Require(zip.Entries.Count==expected.Count && expected.SetEquals(zip.Entries.Select(e=>e.FullName)),nameof(DiagnosticArchive));
+
+    }
+    // One more hit than fits: the final move must release only one key, not a viewport's worth.
+    internal static string[] SeedActivity(TestHost host, string pair, string? newest = null, string? logId = null)
+    {
+        var settings = SettingsParser.Load();
+        var files = new LogFiles();
+        var path = files.Resolve(host.Disk.State, pair, logId ?? ResourceNames.NewId())!;
+        using var log = new RunLog(files, path, settings.LogBufferCharacters);
+        var names = Enumerable.Range(0, settings.StoragePageSize + 1).Select(i => $"sample-{i}.txt").ToArray();
+        if (newest != null) names[0] = newest;
+        foreach (var name in names.Reverse())
+            log.Line(LogLine.Of(nameof(RunEventKind.Effect), nameof(Op.Upload), name, "", nameof(Side.Remote)));
+        return names;
+    }
+
+    internal static async Task SeedNotice(TestHost host)
+    {
+        const string id = "pair";
+        await host.Add(id);
+        await host.Store.Pairs.SetPausedAsync([id], true, default);
+        await RecordNotice(host, id, "blocked");
+        ShellNavigationTests.SeedRun(host,id);
+    }
+
+    internal static Task RecordNotice(TestHost host, string id, string leaf, TextKey reason = TextKey.FailLocalInUse) =>
+        RecordNotices(host,id,[leaf],reason);
+
+    private static async Task RecordNotices(TestHost host,string id,string[] paths,TextKey reason)
+    {
+        var facts = new LocalFacts(false, 1, 1, 1);
+        await host.Store.Observed.ApplyLocalAsync(id,paths.Select(path=>new LocalSeen(path,facts)).ToArray(),null,default);
+        await host.Store.Base.RecordAsync(id,paths.Select(path=>new Recorded(host.Store.Pairs.Find(id,PathNames.Key(path))!,
+            RecordKind.Failed,facts,null,null,reason.ToString(),long.MaxValue)).ToArray(),default);
+    }
+
+    internal static async Task OnScreen(Instrumentation runner,Func<Task> action,string step)
+    {
+        Task pending = null!;
+        runner.RunOnMainSync(()=>pending=action());
+        await StageLimit.Run(step,token=>pending.WaitAsync(token));
+    }
+
+    private static ListView Items(Notices sheet) => sheet.overlay.FindViewById<ListView>(Resource.Id.notice_items)!;
+    private static string Feedback(Notices sheet) => sheet.overlay.FindViewById<TextView>(Resource.Id.notice_feedback)!.Text!;
+    private static View Bulk(Notices sheet) => sheet.overlay.FindViewById(Resource.Id.notice_bulk)!;
+    private static string CountLabel(Main main,int count) => string.Format(main.GetString(Resource.String.bulk_actions),count);
+    private static IEnumerable<View> Visible() => WindowInspector.GlobalWindowViews.SelectMany(UiWait.Tree).Where(v=>v.IsShown);
+    /// <summary>What stands in place of the rows when there is none.</summary>
+    private static bool Nothing(Notices sheet,ClientKey text) => Items(sheet).Visibility==ViewStates.Gone && Shows(sheet.overlay.FindViewById(Resource.Id.notice_empty)!,Notices.T(text));
+    private static string SetLabel(ClientKey action,int count) => ClientText.Format(action switch {
+        ClientKey.Retry=>ClientKey.NoticeRetryAll, ClientKey.NoticeIgnore=>ClientKey.NoticeIgnoreAll, _=>ClientKey.NoticeUnhideAll },count);
+    private static View Choice(ClientKey name) => Visible().Single(v=>v.Id==Resource.Id.choice_box && v.FindViewById<TextView>(Resource.Id.choice_label)!.Text==Notices.T(name));
+    private static string Chosen(ClientKey name) => Choice(name).FindViewById<TextView>(Resource.Id.choice_input)!.Text!;
+    private static bool Shows(View list,string text) => UiWait.Tree(list).OfType<TextView>().Any(v=>v.IsShown && v.Text==text);
+    private static IMenuItem Bell(Main main) => main.FindViewById<Google.Android.Material.AppBar.MaterialToolbar>(Resource.Id.screen_bar)!.Menu.FindItem(Resource.Id.notices_action)!;
+
+    internal static async Task RefreshPairs(Instrumentation runner,Main main)
+    {
+        IReadOnlyList<PairInfo> before=null!;
+        runner.RunOnMainSync(()=>{
+            before=main.Snapshot.Items;
+            SyncService.Status.Refresh();
+        });
+        await UiWait.Rendered(runner,main,()=>main.Snapshot.Items!=null && !ReferenceEquals(before,main.Snapshot.Items));
+    }
+
+    private static async Task LiveBell(Instrumentation runner,Main main,TestHost host)
+    {
+        const string id="pair", leaf="blocked";
+        TextView Badge()=>Bell(main).ActionView!.FindViewById<TextView>(Resource.Id.notice_count)!;
+        Task Change(bool hide)=>host.Call(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored(id,leaf,hide));
+        async Task Warning(string? error) {
+            await host.Store.Pairs.SetPairErrorAsync(id,error,default);
+            await RefreshPairs(runner,main);
+        }
+        foreach(bool options in new[]{false,true}) {
+            runner.RunOnMainSync(()=>Check.Require(options?main.OnOptionsItemSelected(Bell(main)):Bell(main).ActionView!.PerformClick(),nameof(LiveBell)));
+            ListView? list=null;
+            await UiWait.Rendered(runner,main,()=>Badge().Text=="1" && (list=Visible().OfType<ListView>().LastOrDefault(v=>v.Id==Resource.Id.notice_items))!=null &&
+                Shows(list,leaf) && list.RootView!.FindViewById(Resource.Id.notice_filter)!.Enabled,"A1 seeded notice");
+            View root=null!;
+            runner.RunOnMainSync(()=>root=list!.RootView!);
+            try {
+                if (!options) {
+                    await Change(true);
+                    await UiWait.Rendered(runner,main,()=>Badge().Visibility==ViewStates.Gone && !list.IsShown && list.Count==0 &&
+                        Shows(root,Notices.T(ClientKey.EmptyNotices)) && !root.FindViewById(Resource.Id.notice_bulk)!.IsShown,"A1 zero badge and empty open sheet");
+                    await Change(false);
+                    await UiWait.Rendered(runner,main,()=>Badge().Text=="1" && Shows(list,leaf),"A4 second live badge and row");
+                }
+                await Warning(nameof(TextKey.FailRootChanged));
+                await UiWait.Rendered(runner,main,()=>Badge().Text=="2" && list.Count==2 && Shows(list,Notices.T(ClientKey.Notices)) &&
+                    main.CurrentNotices.filter.Reasons.Sum(r=>r.Count)==2 && Bulk(main.CurrentNotices) is {IsShown:true} bulk && bulk.ContentDescription==CountLabel(main,1),
+                    "A1 pair warning counts, and the set actions leave it out");
+                await Warning(null);
+                await UiWait.Rendered(runner,main,()=>Badge().Text=="1" && list.Count==1 && Shows(list,leaf) && !Shows(list,Notices.T(ClientKey.Notices)),"A1 only the unrelated row survives");
+            } finally {
+                runner.RunOnMainSync(()=>root.FindViewById(Resource.Id.notice_close)!.PerformClick());
+                await UiWait.Rendered(runner,main,()=>!list.IsShown);
+            }
+            await Change(true);
+            await UiWait.Rendered(runner,main,()=>Badge().Visibility==ViewStates.Gone && !Visible().Any(v=>v.Id==Resource.Id.notice_items),"A4 no dismissed sheet");
+            await Change(false);
+            await UiWait.Rendered(runner,main,()=>Badge().Text=="1");
+        }
+    }
+
+    private static async Task NoticeChoices(Instrumentation runner,Main main,TestHost host,Notices sheet,string id)
+    {
+        const string leaf="match.", other="match ";
+        await RecordNotices(host,id,[leaf,other,"outside."],TextKey.FailNameForbidden);
+        await RefreshPairs(runner,main);
+        sheet.pair=main.Pairs.Single(p=>p.Definition.Id==id);
+        sheet.search="match";
+        sheet.filter.ChooseReason(nameof(TextKey.FailNameForbidden));
+        sheet.filter.ChoosePart(WindowsNames.EndsWithDot);
+        await OnScreen(runner,sheet.Show,"A2 selected filter");
+        var list=Items(sheet);
+        await UiWait.Rendered(runner,main,()=>Shows(list,leaf) && list.Count==1 && sheet.filter.Characters.Count==2);
+        var before=sheet.filter.Reasons;
+        await host.Store.Pairs.SetNameAsync(id,"renamed",default);
+        await host.Store.Pairs.IgnoreAsync("pair","blocked",default);
+        await RefreshPairs(runner,main);
+        runner.RunOnMainSync(()=>Check.Require(sheet.live==null && ReferenceEquals(before,sheet.filter.Reasons) &&
+            sheet.overlay.FindViewById<TextView>(Resource.Id.notice_scope)!.Text!.EndsWith(id,StringComparison.Ordinal),"A2 out of scope and name-only change"));
+        await host.Store.Pairs.IgnoreAsync(id,leaf,default);
+        await RefreshPairs(runner,main);
+        await UiWait.Rendered(runner,main,()=>list.Count==0 && !Bulk(sheet).IsShown && sheet.filter.Scope is [{Count:0}] &&
+            sheet.filter.Part==WindowsNames.EndsWithDot && sheet.filter.Reason==nameof(TextKey.FailNameForbidden) && sheet.search=="match" && sheet.Id==id,
+            "A2 selected zero-count character survives");
+        runner.RunOnMainSync(()=>sheet.overlay.FindViewById(Resource.Id.notice_filter)!.PerformClick());
+        await UiWait.Rendered(runner,main,()=>Visible().Count(v=>v.Id==Resource.Id.choice_box)==4 && Chosen(ClientKey.NoticeCharacter)==NoticeFilter.PartLabel(sheet.filter.Scope.Single()) &&
+            UiWait.Tree(Choice(ClientKey.NoticeReason)).OfType<CheckedTextView>().First().Text==ClientText.Format(ClientKey.NoticeChoice,main.GetString(Resource.String.all_choices),1),"A2 filter totals");
+        runner.RunOnMainSync(()=>Visible().OfType<Button>().Last(b=>b.Text==main.GetString(Resource.String.apply_filters)).PerformClick());
+        await UiWait.Rendered(runner,main,()=>sheet.RowsReady && list.Count==0);
+        await host.Call(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored(id,leaf,false,nameof(TextKey.FailNameForbidden)));
+        await UiWait.Rendered(runner,main,()=>Shows(list,leaf) && list.Count==1 && Bulk(sheet).ContentDescription==CountLabel(main,1) && Bulk(sheet).IsShown);
+    }
+
+    private static void Prompt(Instrumentation runner,Main main,Notices sheet,ClientKey action,int count)
+    {
+        ShellNavigationTests.Pick(runner,()=>Bulk(sheet),SetLabel(action,count));
+        var asked=action==ClientKey.NoticeIgnore && count>1 ? ClientText.Format(ClientKey.IgnoreQuestionHint,count) : CountLabel(main,count);
+        runner.RunOnMainSync(()=>Check.Require(Visible().OfType<TextView>().Any(v=>v.Id==global::Android.Resource.Id.Message && v.Text==asked),"A3 prompt count"));
+    }
+
+    private static void ChooseOpenAction(Instrumentation runner,ClientKey label)
+    {
+        runner.WaitForIdleSync();
+        runner.RunOnMainSync(()=>{
+            var text=Visible().OfType<TextView>().Last(v=>v.Text==Notices.T(label));
+            var list=Visible().OfType<ListView>().Last(l=>UiWait.Tree(l).Contains(text));
+            int position=list.GetPositionForView(text);
+            Check.Require(list.PerformItemClick(list.GetChildAt(position-list.FirstVisiblePosition),position,list.GetItemIdAtPosition(position)),label.ToString());
+        });
+    }
+
+    private static async Task MuteItem(Instrumentation runner,Main main,TestHost host,Notices sheet,string id)
+    {
+        const string leaf="example.txt", message="Connection lost";
+        await RecordNotice(host,id,leaf);
+        var row=host.Store.Pairs.Find(id,PathNames.Key(leaf))!;
+        await host.Store.Base.RecordAsync(id,[new(row,RecordKind.Failed,row.Local,null,null,nameof(TextKey.DownloadIncomplete)+"\t"+message,long.MaxValue)],default);
+        await RefreshPairs(runner,main); sheet.pair=main.Pairs.Single(p=>p.Definition.Id==id);
+        await OnScreen(runner,sheet.Show,"Mute action"); var list=Items(sheet);
+        await UiWait.Rendered(runner,main,()=>Shows(list,leaf) && sheet.RowsReady);
+        runner.RunOnMainSync(()=>{
+            var actions=new Screens.NoticeActions(main,sheet);
+            Check.Require(!actions.Offered(null!).Any(c=>c.Word==NoticeOffer.Mute) && GlyphPaths.Stop!=GlyphPaths.Pause &&
+                actions.Offered(new(sheet.pair,new(leaf,Actions:[NoticeOffer.Mute],IsFolder:true))).Single().Label==ClientKey.NoticeMuteFolder,
+                "Mute belongs only to the file or folder row");
+            Check.Require(!UiWait.Tree(list).OfType<TextView>().Any(v=>v.Text?.Contains(message)==true),"Detail on notice row");
+            ((ViewGroup)list.GetChildAt(0)!).GetChildAt(0)!.PerformClick();
+        });
+        await UiWait.Rendered(runner,main,()=>Visible().OfType<TextView>().Any(v=>v.Text?.EndsWith(message,StringComparison.Ordinal)==true));
+        runner.RunOnMainSync(()=>{
+            string[] buttons=Visible().OfType<Button>().Where(b=>((View)b.Parent!).Id==Resource.Id.sheet_actions).Select(b=>b.Text!).ToArray();
+            Check.Require(buttons.SequenceEqual([Notices.T(ClientKey.NoticeIgnore)+"\n"+Notices.T(ClientKey.IgnoreHint),Notices.T(ClientKey.Retry)]),"The opened notice offers "+string.Join(", ",buttons));
+            Check.Require(Visible().Last(v=>v.Id==Resource.Id.sheet_close).PerformClick(),nameof(Resource.Id.sheet_close));
+        });
+        // Undo takes the choice back; without it the file stays on the list of ignored notices.
+        foreach(bool undo in new[]{true,false}) {
+            ShellNavigationTests.Pick(runner,()=>list.GetChildAt(0)!.FindViewById(Resource.Id.activity_menu),Notices.T(ClientKey.NoticeMuteFile));
+            await UiWait.Rendered(runner,main,()=>sheet.RowsReady && !sheet.working && list.Count==0 && Visible().OfType<TextView>().Any(v=>v.Text==ClientText.Format(ClientKey.MutedNow,leaf)));
+            if(!undo) break;
+            runner.RunOnMainSync(()=>Check.Require(Visible().OfType<Button>().Last(b=>b.Text==Notices.T(ClientKey.Undo)).PerformClick(),nameof(ClientKey.Undo)));
+            await UiWait.Rendered(runner,main,()=>sheet.RowsReady && !sheet.working && Shows(list,leaf),"Undo brings the notice back");
+        }
+        await OnScreen(runner,async ()=>{sheet.hidden=true;await sheet.Load();},"Ignored after mute");
+        await UiWait.Rendered(runner,main,()=>Shows(list,"Always ignored") && Shows(list,leaf));
+        ShellNavigationTests.Pick(runner,()=>list.GetChildAt(0)!.FindViewById(Resource.Id.activity_menu),Notices.T(ClientKey.NoticeUnhide));
+        await UiWait.Rendered(runner,main,()=>sheet.RowsReady && !sheet.working && list.Count==0);
+    }
+
+    private static async Task ChangedMenu(Instrumentation runner,Main main,TestHost host,Notices sheet,string id)
+    {
+        const string b="extra";
+        await RecordNotice(host,id,b,TextKey.FailLocalNoSpace);
+        await host.Store.Pairs.IgnoreAsync(id,b,default);
+        await RefreshPairs(runner,main);
+        await OnScreen(runner,sheet.Show,"A3 one-group menu");
+        await UiWait.Rendered(runner,main,()=>Bulk(sheet).IsShown && Bulk(sheet).IsLaidOut);
+        runner.RunOnMainSync(()=>Bulk(sheet).PerformClick());
+        await UiWait.Rendered(runner,main,()=>Visible().OfType<TextView>().Any(t=>t.Text==Notices.T(ClientKey.NoticeExclude)));
+        await host.Call(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored(id,b,false));
+        await UiWait.Rendered(runner,main,()=>Items(sheet).Count==2 && Bulk(sheet).ContentDescription==CountLabel(main,2),"A3 changed menu before tap");
+        ChooseOpenAction(runner,ClientKey.NoticeExclude);
+        await UiWait.Rendered(runner,main,()=>!sheet.working && Question() is {} text && text.Contains(host.Definition("pair").Name) && !text.Contains(host.Definition(id).Name),
+            "A3 the question covers only the notices the menu was opened for");
+        runner.RunOnMainSync(()=>ClickDialog(global::Android.Resource.Id.Button2));
+        Check.Require(host.Definition(id).Rules.Exclusions.Count==0 && host.Definition("pair").Rules.Exclusions.Count==0,"A3 unexpected exclusion");
+    }
+
+    private static string? Question() => Visible().OfType<TextView>().LastOrDefault(v=>v.Id==global::Android.Resource.Id.Message)?.Text;
+
+    /// <summary>Exclude for two reasons of two pairs: one question names both pairs, one yes saves both, Cancel saves none, and a notice that changed after the question is refused.</summary>
+    private static async Task SeveralPairs(Instrumentation runner,Main main,TestHost host,Notices sheet,string id)
+    {
+        const string tail="tail", first="several-a", second="several-b", third="several-c", fourth="several-d";
+        await host.Add(tail,"/Tail");
+        await host.Store.Pairs.SetPausedAsync([tail],true,default);
+        string[] Excluded(string pair)=>host.Definition(pair).Rules.Exclusions.Select(e=>e.Path).ToArray();
+        async Task Seed(string one,string other) {
+            await RecordNotice(host,id,one,TextKey.FailLocalInUse);
+            await RecordNotice(host,tail,other,TextKey.FailLocalNoSpace);
+            await RefreshPairs(runner,main);
+        }
+        async Task Ask() {
+            await UiWait.Rendered(runner,main,()=>!sheet.working && sheet.RowsReady && Items(sheet).Count==2 && Bulk(sheet).IsShown && Bulk(sheet).IsLaidOut,"two notices of two pairs");
+            ShellNavigationTests.Pick(runner,()=>Bulk(sheet),Notices.T(ClientKey.NoticeExclude));
+            var line=ClientText.Format(ClientKey.NoticePreviewLine,1,Notices.T(ClientKey.FolderKeepBoth));
+            await UiWait.Rendered(runner,main,()=>!sheet.working && Question() is {} text && text.Split(System.Environment.NewLine) is {Length:4} lines &&
+                lines.Contains(host.Definition(id).Name) && lines.Contains(host.Definition(tail).Name) && lines.Count(l=>l==line)==2,"one question lists both pairs");
+        }
+        async Task Yes(string result) {
+            runner.RunOnMainSync(()=>ClickDialog(global::Android.Resource.Id.Button1));
+            await UiWait.Rendered(runner,main,()=>!sheet.working && sheet.RowsReady && Items(sheet).Count==0 && Feedback(sheet).Contains(result),result);
+        }
+        await Seed(first,second);
+        sheet.search="several-";
+        await OnScreen(runner,sheet.Show,"notices of two pairs");
+        await Ask();
+        runner.RunOnMainSync(()=>ClickDialog(global::Android.Resource.Id.Button2));
+        await UiWait.Rendered(runner,main,()=>Question()==null,"question closed");
+        Check.Require(Excluded(id).Length==0 && Excluded(tail).Length==0,"Cancel saved an exclusion");
+        await Ask();
+        await Yes(ClientText.Format(ClientKey.NoticeStateDone,2));
+        Check.Require(Excluded(id).SequenceEqual([first]) && Excluded(tail).SequenceEqual([second]),"One yes did not save both pairs");
+        // Only a count that was shown as gone makes the sheet read the next notices.
+        await UiWait.Rendered(runner,main,()=>main.Pairs.Where(p=>p.Definition.Id!="pair").All(p=>p.Notices==0));
+        await Seed(third,fourth);
+        await Ask();
+        await host.Call(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored(tail,fourth,true));
+        await UiWait.Rendered(runner,main,()=>sheet.RowsReady && Items(sheet).Count==1,"a notice left while the question was open");
+        await Yes(ClientText.Format(ClientKey.NoticeGroupFailed,1,2,Notices.T(ClientKey.NoticeChanged)));
+        Check.Require(Excluded(id).Order().SequenceEqual([first,third]) && Excluded(tail).SequenceEqual([second]),"A notice that changed after the question was saved, or the other one was not");
+    }
+
+    private static async Task Consent(Instrumentation runner,Main main,TestHost host,Notices sheet,string id,ClientKey action,bool vanish=false,bool cancel=false)
+    {
+        const string a="batch-a", b="batch-b";
+        bool restore=action==ClientKey.NoticeUnhide, retry=action==ClientKey.Retry;
+        await RecordNotice(host,id,a);
+        await RecordNotice(host,id,b,TextKey.FailLocalNoSpace);
+        await host.Store.Pairs.IgnoreAsync(id,restore?a:b,default);
+        await RefreshPairs(runner,main);
+        sheet.search="batch";
+        sheet.hidden=restore;
+        await OnScreen(runner,sheet.Show,"A3 initial scope");
+        var list=Items(sheet);
+        await UiWait.Rendered(runner,main,()=>list.Count==1 && Shows(list,a));
+        Prompt(runner,main,sheet,action,1);
+        Task Change(string path,bool hide)=>host.Call(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored(id,path,hide));
+        bool answered=false;
+        try {
+            await Change(b,restore);
+            await UiWait.Rendered(runner,main,()=>list.Count==2 && Shows(list,b) && Bulk(sheet).ContentDescription==CountLabel(main,2),"A3 underlying two-count repaint");
+            if (vanish) {
+                await Change(a,true);
+                await UiWait.Rendered(runner,main,()=>list.Count==1 && Shows(list,b) && !Shows(list,a));
+            }
+            runner.RunOnMainSync(()=>ClickDialog(cancel?global::Android.Resource.Id.Button2:global::Android.Resource.Id.Button1));
+            answered=true;
+            await UiWait.Rendered(runner,main,()=>!sheet.working && sheet.RowsReady);
+            var page=ScreenHost.Value<Page<ItemInfo>>(await host.Call(ScreenHost.Method(nameof(ItemList)),new NoticeFilter().Page(id,restore,null,null)));
+            Check.Require(page.Items.Any(i=>i.Path==b && i.NextRetryMs==long.MaxValue && i.Attempts==1),"A3 unconfirmed group B was touched");
+            Check.Require(page.Items.Any(i=>i.Path==a && i.NextRetryMs<long.MaxValue && i.Attempts==0)==(retry && !cancel) &&
+                page.Items.Any(i=>i.Path==a)==(cancel || retry),"A3 wrong group A outcome");
+            var result=ClientText.Format(retry?ClientKey.NoticeRetryQueued:restore?ClientKey.NoticeRestored:ClientKey.NoticeIgnored,vanish?0:1);
+            runner.RunOnMainSync(()=>Check.Require(cancel?string.IsNullOrEmpty(Feedback(sheet)):Feedback(sheet)==result,"A3 acknowledged total"));
+        } finally { if(!answered)runner.RunOnMainSync(()=>ClickDialog(global::Android.Resource.Id.Button2)); }
+    }
+
+    private static async Task NoticePages(Instrumentation runner,Main main,TestHost host,Notices sheet,string id,bool bulk)
+    {
+        const string tail="tail", last="page-last", first="page-first";
+        var paths=Enumerable.Range(0,ScreenHost.PageSize+1).Select(i=>$"page-{i}").ToArray();
+        await RecordNotices(host,id,paths,TextKey.FailLocalInUse);
+        await host.Add(tail,"/Tail");
+        await host.Store.Pairs.SetPausedAsync([tail],true,default);
+        await RecordNotices(host,tail,[first,last],TextKey.FailLocalInUse);
+        await RefreshPairs(runner,main);
+        sheet.search="page-";
+        await OnScreen(runner,sheet.Show,"A2 first page");
+        if (bulk) {
+            await NoticeTotals(runner,main,host,sheet,tail,last,paths.Length+2);
+            return;
+        }
+        var list=Items(sheet);
+        var next=sheet.overlay.FindViewById(Resource.Id.notice_next)!;
+        await UiWait.Rendered(runner,main,()=>next.IsShown && list.Count==paths.Length);
+        runner.RunOnMainSync(()=>next.PerformClick());
+        await UiWait.Rendered(runner,main,()=>list.Count==2 && Shows(list,first) && Shows(list,last) && !next.IsShown);
+        int top=0;
+        runner.RunOnMainSync(()=>top=list.GetChildAt(0)!.Top);
+        await host.Call(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored(tail,last,true));
+        await UiWait.Rendered(runner,main,()=>list.Count==1 && Shows(list,first) && !Shows(list,last) && !next.IsShown &&
+            list.GetChildAt(0)?.Top==top,"A2 retained later page and anchor");
+        await host.Store.Pairs.RemoveAsync(tail,default);
+        host.Accounts.Remove(tail);
+        await RefreshPairs(runner,main);
+        await UiWait.Rendered(runner,main,()=>list.Count==0 && !next.IsShown && Nothing(sheet,ClientKey.ActivityNoMatch),"A2 cursor owner removed");
+    }
+
+    private static async Task NoticeTotals(Instrumentation runner,Main main,TestHost host,Notices sheet,string tail,string last,int total)
+    {
+        await UiWait.Rendered(runner,main,()=>Bulk(sheet).IsShown && Bulk(sheet).IsLaidOut && Bulk(sheet).ContentDescription==CountLabel(main,total));
+        var logged=UpdateCheckTests.Results(nameof(ClientKey.NoticeIgnored));
+        Prompt(runner,main,sheet,ClientKey.NoticeIgnore,total);
+        runner.RunOnMainSync(()=>ClickDialog(global::Android.Resource.Id.Button1));
+        string result=ClientText.Format(ClientKey.NoticeIgnored,total);
+        await UiWait.Rendered(runner,main,()=>!sheet.working && sheet.RowsReady && Feedback(sheet).Contains(result) &&
+            Nothing(sheet,ClientKey.ActivityNoMatch) && Items(sheet).Count==0,"A3 continuation across two owners");
+        Check.Require(logged()[0].StartsWith(LogLine.InProgressOutcome,StringComparison.Ordinal) && logged().Length>=3 && logged()[^1].StartsWith(LogLine.EndedOutcome+"|"+LogLine.OperationCounts(total,0,0,0),StringComparison.Ordinal),
+            "The log of the app does not hold a start, each page and one summary: "+string.Join(", ",logged()));
+        Check.Require(host.Store.Pairs.VisibleNotice("pair","blocked")!=null,"A3 search widened");
+        // Accept the post-action counts before the external restore, even when the action's own read won the race.
+        await UiWait.Rendered(runner,main,()=>main.Pairs.Where(p=>p.Definition.Id!="pair").All(p=>p.Notices==0) && main.Pairs.Count==3);
+        await host.Call(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored(tail,last,false));
+        await UiWait.Rendered(runner,main,()=>Shows(Items(sheet),last) && Feedback(sheet)==result && Bulk(sheet).ContentDescription==CountLabel(main,1),"A2 restored row retains result without empty text");
+    }
+
+    private static async Task IgnoredChanges(Instrumentation runner,Main main,TestHost host,Notices sheet,string id)
+    {
+        const string leaf="hidden";
+        await RecordNotice(host,id,leaf);
+        await RefreshPairs(runner,main);
+        sheet.hidden=true;
+        await OnScreen(runner,sheet.Show,"A5 ignored view");
+        Task Change(bool hide)=>host.Call(ScreenHost.Method(CommandKeys.Ignore),new SetIgnored(id,leaf,hide));
+        await Change(true);
+        await UiWait.Rendered(runner,main,()=>Shows(Items(sheet),leaf),"A5 externally ignored row appears");
+        await Change(false);
+        await UiWait.Rendered(runner,main,()=>Items(sheet).Count==0 && !Bulk(sheet).IsShown,"A5 externally restored row leaves");
+        using var intent=new Intent(runner.TargetContext,typeof(HealthActivity)).AddFlags(ActivityFlags.NewTask)!;
+        var cover=(HealthActivity)runner.StartActivitySync(intent)!;
+        try {
+            await UiWait.Rendered(runner,cover,()=>!main.Lifecycle.CurrentState.IsAtLeast(AndroidX.Lifecycle.Lifecycle.State.Started) && cover.Pairs.Count==2);
+            await Change(true);
+            await UiWait.Rendered(runner,cover,()=>cover.Pairs.Any(p=>p.Definition.Id==id && p.Notices==0));
+            runner.RunOnMainSync(()=>Check.Require(Items(sheet).Count==0 && main.Pairs.Any(p=>p.Definition.Id==id && p.Notices==1),"A5 stopped activity"));
+        } finally { runner.RunOnMainSync(cover.Finish); }
+        await UiWait.Rendered(runner,main,()=>Shows(Items(sheet),leaf),"A5 resumed snapshot");
+    }
+
+    private static async Task BusyChange(Instrumentation runner,Main main,TestHost host,Notices sheet,string id)
+    {
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var actions=new Screens.NoticeActions(main,sheet);
+        Task busy=null!;
+        runner.RunOnMainSync(()=>busy=actions.Busy(()=>release.Task));
+        try {
+            await RecordNotice(host,id,"waiting");
+            await RefreshPairs(runner,main);
+            runner.RunOnMainSync(()=>Check.Require(sheet.working && main.Pairs.Any(p=>p.Definition.Id==id && p.Notices==1) &&
+                !Shows(Items(sheet),"waiting"),"A5 changed snapshot during Busy"));
+        } finally { release.SetResult(); }
+        await StageLimit.Run("A5 release Busy",token=>busy.WaitAsync(token));
+        runner.RunOnMainSync(()=>Check.Require(!sheet.working && sheet.live==null && Items(sheet).Count==0,"A5 no replay on release"));
+    }
+
+    private static async Task Supersession(Instrumentation runner,Main main,TestHost host,Notices sheet,string id,bool fail)
+    {
+        await RefreshPairs(runner,main);
+        sheet.pair=main.Pairs.Single(p=>p.Definition.Id==id);
+        await OnScreen(runner,sheet.Show,"A5 selected empty pair");
+        // An action that fails says the general words, and the exact reason is in the log once.
+        const string raw="raw action text"; var logged=UpdateCheckTests.Results(nameof(Screens.NoticeActions));
+        await OnScreen(runner,()=>new Screens.NoticeActions(main,sheet).Busy(()=>Task.FromException(new IOException(raw))),"A5 failed action");
+        runner.RunOnMainSync(()=>Check.Require(Feedback(sheet).Contains(global::SyncShark.Core.Contracts.Text.Get(TextKey.RequestFailed)) && !Feedback(sheet).Contains(raw),"The failed action does not say our words: "+Feedback(sheet)));
+        Check.Require(logged() is [var entry] && entry.Contains(raw,StringComparison.Ordinal),"The exact reason is not in the log once: "+string.Join(", ",logged()));
+        await OnScreen(runner,()=>sheet.Load(),"A5 list without the result");
+        await BusyChange(runner,main,host,sheet,id);
+        if (fail) {
+            // The accepted snapshot still lists the pair. Its actual request must fail and offer manual Retry.
+            await host.Store.Pairs.RemoveAsync(id,default);
+            host.Accounts.Remove(id);
+            runner.RunOnMainSync(main.PairsChanged);
+            var retry=sheet.overlay.FindViewById(Resource.Id.notice_retry_read)!;
+            await UiWait.Rendered(runner,main,()=>retry.IsShown && !sheet.RowsReady && !Bulk(sheet).IsShown && !string.IsNullOrEmpty(Feedback(sheet)),"A6 current read failure offers Retry");
+            await RefreshPairs(runner,main);
+            runner.RunOnMainSync(()=>retry.PerformClick());
+            await UiWait.Rendered(runner,main,()=>sheet.RowsReady && !retry.IsShown && sheet.Id==id && Items(sheet).Count==0,"A6 removed selection never widens");
+            return;
+        }
+        await OnScreen(runner,()=>{
+            main.PairsChanged();
+            sheet.search="winner";
+            return sheet.Load(result:nameof(Supersession));
+        },"A6 manual filter over the accepted delta");
+        await RecordNotice(host,id,"winner");
+        await RefreshPairs(runner,main);
+        await UiWait.Rendered(runner,main,()=>sheet.RowsReady && Items(sheet).Count==1 && Shows(Items(sheet),"winner") &&
+            Feedback(sheet)==nameof(Supersession) && Bulk(sheet).ContentDescription==CountLabel(main,1) &&
+            !sheet.overlay.FindViewById(Resource.Id.notice_next)!.IsShown && !sheet.overlay.FindViewById(Resource.Id.notice_progress)!.IsShown,
+            "A6 winning filter, feedback and continuation");
+    }
+
+    private static async Task LatestNotice(Instrumentation runner,Main main,TestHost host,Notices sheet,string id)
+    {
+        const string leaf="latest";
+        await RefreshPairs(runner,main);
+        sheet.pair=main.Pairs.Single(p=>p.Definition.Id==id);
+        await OnScreen(runner,sheet.Show,"A2 empty before overlap");
+        await BusyChange(runner,main,host,sheet,id);
+        // The next status must win before the held one-row reply is released.
+        bool Winner()=>Items(sheet).Count==2 && Shows(Items(sheet),leaf) && Bulk(sheet).ContentDescription==CountLabel(main,2);
+        var (delayed,held,release)=HeldRead(main,host);
+        try {
+            runner.RunOnMainSync(()=>sheet.PairsChanged(delayed));
+            await StageLimit.Run("A2 one-row reply held",token=>held.WaitAsync(token));
+            await RecordNotice(host,id,leaf);
+            await RefreshPairs(runner,main);
+            await UiWait.Rendered(runner,main,Winner,"A2 newer status supersedes held read");
+        } finally { runner.RunOnMainSync(()=>release.SetResult()); }
+        runner.WaitForIdleSync();
+        runner.RunOnMainSync(()=>Check.Require(Winner(),"A2 late page cannot replace the winner"));
+    }
+
+    // Holds the actual reply with the rows even if its reader is cancelled.
+    private static (ScreenHost Reader,Task Held,TaskCompletionSource Release) HeldRead(Main main,TestHost host)
+    {
+        var held=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release=new TaskCompletionSource();
+        return (new ScreenHost(main.Token,async (method,input,token,progress)=>{
+            var reply=await host.ServiceEndpoint.Api.Call(method,input,token,progress);
+            if(input is ItemList { GroupBy:null }) {
+                held.SetResult();
+                await release.Task;
+            }
+            return reply;
+        }),held.Task,release);
+    }
+
+    /// <summary>A superseded read that ends while the newer one still runs leaves the newer one in charge: the same status is not read again.</summary>
+    private static async Task RunningNotice(Instrumentation runner,Main main,TestHost host,Notices sheet,string id)
+    {
+        const string first="older", second="newer";
+        await RefreshPairs(runner,main);
+        sheet.pair=main.Pairs.Single(p=>p.Definition.Id==id);
+        await OnScreen(runner,sheet.Show,"empty before two held reads");
+        // From here on only this test tells the sheet about a change, so that it can hold both reads.
+        runner.RunOnMainSync(()=>main.CurrentNotices=null);
+        var older=HeldRead(main,host); var newer=HeldRead(main,host);
+        async Task<CancellationTokenSource> Change(string leaf,int count,(ScreenHost Reader,Task Held,TaskCompletionSource Release) read) {
+            await RecordNotice(host,id,leaf);
+            await RefreshPairs(runner,main);
+            await UiWait.Rendered(runner,main,()=>main.Pairs.Any(p=>p.Definition.Id==id && p.Notices==count),"status with "+leaf);
+            CancellationTokenSource source=null!;
+            runner.RunOnMainSync(()=>{ sheet.PairsChanged(read.Reader); source=sheet.live; });
+            await StageLimit.Run("held reply with "+leaf,token=>read.Held.WaitAsync(token));
+            return source;
+        }
+        // A read disposes its source as its last step.
+        static bool Ended(CancellationTokenSource source) {
+            try { _=source.Token; return false; } catch(ObjectDisposedException) { return true; }
+        }
+        try {
+            var superseded=await Change(first,1,older);
+            await Change(second,2,newer);
+            runner.RunOnMainSync(()=>older.Release.SetResult());
+            await UiWait.Rendered(runner,main,()=>Ended(superseded),"end of the superseded read");
+            int again=0;
+            runner.RunOnMainSync(()=>sheet.PairsChanged(new ScreenHost(main.Token,(method,input,token,progress)=>{
+                again++;
+                return host.ServiceEndpoint.Api.Call(method,input,token,progress);
+            })));
+            Check.Require(again==0,"The end of a superseded read made the sheet forget the read that still runs");
+        } finally { runner.RunOnMainSync(()=>{ older.Release.TrySetResult(); newer.Release.TrySetResult(); }); }
+        await UiWait.Rendered(runner,main,()=>sheet.live==null && Items(sheet).Count==2 && Shows(Items(sheet),first) && Shows(Items(sheet),second),"rows of the newer read");
+    }
+
+    private static async Task LiveNotices(Instrumentation runner,Main main,TestHost host)
+    {
+        const string id="sample";
+        var failures=new List<Exception>();
+        async Task Scenario(string name,Func<Notices,Task> run,bool add=true) {
+            var sheet=new Notices(main);
+            try {
+                if(add) {
+                    await host.Add(id,"/Sample");
+                    await host.Store.Pairs.SetPausedAsync([id],true,default);
+                }
+                await run(sheet);
+                SharedStorage.Report(runner,name+" passed");
+            } catch(Exception error) {
+                SharedStorage.Report(runner,name+" failed: "+error.Message);
+                failures.Add(new InvalidDataException(name,error));
+            } finally {
+                runner.RunOnMainSync(()=>sheet.overlay?.Dismiss());
+                foreach(var pair in new[]{id,"tail"})
+                    if(host.Accounts.Remove(pair))await host.Store.Pairs.RemoveAsync(pair,default);
+                await host.Store.Pairs.SetPairErrorAsync("pair",null,default);
+                await host.Store.Pairs.IgnoreAsync("pair","blocked",default,false);
+                await RefreshPairs(runner,main);
+            }
+        }
+        await Scenario("A1/A4 bell",_=>LiveBell(runner,main,host),false);
+        await Scenario("A2 choices",s=>NoticeChoices(runner,main,host,s,id));
+        await Scenario("A2 overlap",s=>LatestNotice(runner,main,host,s,id));
+        await Scenario("A2 running read",s=>RunningNotice(runner,main,host,s,id));
+        await Scenario("A2 cursor",s=>NoticePages(runner,main,host,s,id,false));
+        await Scenario("A2/A3 result",s=>NoticePages(runner,main,host,s,id,true));
+        foreach(var action in new[]{ClientKey.Retry,ClientKey.NoticeIgnore,ClientKey.NoticeUnhide})
+            await Scenario("A3 "+action,s=>Consent(runner,main,host,s,id,action));
+        await Scenario("Mute item",s=>MuteItem(runner,main,host,s,id));
+        await Scenario("A3 popup",s=>ChangedMenu(runner,main,host,s,id));
+        await Scenario("A3 several pairs",s=>SeveralPairs(runner,main,host,s,id));
+        await Scenario("A3 vanished",s=>Consent(runner,main,host,s,id,ClientKey.NoticeIgnore,vanish:true));
+        await Scenario("A4 cancel",s=>Consent(runner,main,host,s,id,ClientKey.NoticeIgnore,cancel:true));
+        await Scenario("Late reset",s=>LateReset(runner,main,host,s,id));
+        await Scenario("A5 ignored",s=>IgnoredChanges(runner,main,host,s,id));
+        await Scenario("A5/A6 manual",s=>Supersession(runner,main,host,s,id,false));
+        await Scenario("A6 failure",s=>Supersession(runner,main,host,s,id,true));
+        if(failures.Count!=0)throw new AggregateException(failures);
+    }
+
+    /// <summary>A yes to Reset does nothing once the pair has recovered, from its notice and from its editor; while the pair is stopped it is sent.</summary>
+    private static async Task LateReset(Instrumentation runner,Main main,TestHost host,Notices sheet,string id)
+    {
+        var sent=UpdateCheckTests.Results("PairAcceptRoots"); var root=host.Definition(id).LocalRoot;
+        async Task Error(ScreenActivity ui,string? code) {
+            await host.Store.Pairs.SetPairErrorAsync(id,code,default);
+            runner.RunOnMainSync(SyncService.Status.Refresh);
+            await UiWait.Rendered(runner,ui,()=>ui.Pairs.Any(p=>p.Definition.Id==id && p.Definition.LastError==code),"pair error "+code);
+        }
+        async Task Answers(ScreenActivity ui,Func<Task> ask,Func<bool> idle) {
+            foreach(var recovered in new[]{true,false}) {
+                await Error(ui,nameof(TextKey.FailRootChanged)); int before=sent().Length;
+                await ask();
+                await UiWait.Rendered(runner,ui,()=>Visible().OfType<TextView>().Any(v=>v.Id==global::Android.Resource.Id.Message && v.Text?.Contains(PairQuestions.PhonePlace(ui,root))==true),"Reset question");
+                if(recovered) await Error(ui,null);
+                runner.RunOnMainSync(()=>ClickDialog(global::Android.Resource.Id.Button1));
+                await UiWait.Rendered(runner,ui,idle,"end of Reset");
+                Check.Require(sent().Length==before+(recovered ? 0 : 1),ui.GetType().Name+(recovered ? ": a recovered pair was reset" : ": a stopped pair was not reset once"));
+            }
+        }
+        await Error(main,nameof(TextKey.FailRootChanged));
+        sheet.pair=main.Pairs.Single(p=>p.Definition.Id==id);
+        await OnScreen(runner,sheet.Show,"Reset from the notice");
+        await UiWait.Rendered(runner,main,()=>sheet.RowsReady && Items(sheet).Count==1 && Items(sheet).ChildCount==1,"notice of the stopped pair");
+        await Answers(main,async()=>{
+            // The sheet reads its rows again for each change of the pair.
+            await UiWait.Rendered(runner,main,()=>sheet.RowsReady && !sheet.working && Items(sheet).Count==1 && Items(sheet).ChildCount==1,"notice of the stopped pair");
+            ShellNavigationTests.Pick(runner,()=>Items(sheet).GetChildAt(0)!.FindViewById(Resource.Id.activity_menu),ClientText.Get(ClientKey.ConfirmResetRootsTitle));
+        },()=>!sheet.working);
+        runner.RunOnMainSync(sheet.overlay.Dismiss);
+        await Error(main,nameof(TextKey.FailRootChanged));
+        var editor=await UiWait.Opened<PairActivity>(runner,()=>PairActivity.Open(main,id));
+        try {
+            await UiWait.Rendered(runner,editor,()=>editor.FindViewById(Resource.Id.editor_fields)?.IsShown==true,"editor of the stopped pair");
+            runner.RunOnMainSync(()=>{
+                var tabs=editor.FindViewById<Google.Android.Material.Tabs.TabLayout>(Resource.Id.editor_tabs)!;
+                Enumerable.Range(0,tabs.TabCount).Select(tabs.GetTabAt).Single(t=>t!.Text==ClientText.Get(ClientKey.SettingsPage))!.Select();
+            });
+            await Answers(editor,()=>{ runner.RunOnMainSync(()=>UiWait.Tree(editor.Page).OfType<Button>().Single(b=>b.Text==ClientText.Get(ClientKey.ConfirmResetRoots)).PerformClick()); return Task.CompletedTask; },
+                ()=>(editor.Window!.Attributes!.Flags & WindowManagerFlags.NotTouchable)==0);
+        } finally { runner.RunOnMainSync(editor.Finish); }
+        await UiWait.Rendered(runner,main,()=>main.HasWindowFocus,"back from the editor");
+    }
+
+    private static async Task NoticeSync(Instrumentation runner,Main main,TestHost fixture,string id)
+    {
+        const string marker="notice-signal", leaf="notice-transfer";
+        var cloud=fixture.Accounts[id];
+        string root=fixture.Definition(id).RemoteRoot, remote=root+"/"+leaf;
+        byte[] payload=System.Text.Encoding.UTF8.GetBytes(leaf);
+        cloud.User.Create(root+"/"+marker,payload);
+        await fixture.Settle();
+        var row=fixture.Store.Pairs.Find(id,PathNames.Key(marker))!;
+        await fixture.Store.Base.RecordAsync(id,[new(row,RecordKind.Failed,row.Local,row.Remote,null,nameof(TextKey.FailLocalInUse),long.MaxValue)],default);
+        foreach(bool? hidden in new bool?[]{null,false,true}) {
+            await RefreshPairs(runner,main);
+            var view=hidden==null?"closed":hidden.Value?"ignored":"current";
+            var sheet=hidden==null?null:new Notices(main){hidden=hidden.Value,search=marker};
+            if(sheet!=null)await OnScreen(runner,sheet.Show,"K1 "+view);
+            try {
+                if(sheet!=null)await UiWait.Rendered(runner,main,()=>Items(sheet).Count==(sheet.hidden?0:1),"K1 baseline "+view);
+                Check.Require(await fixture.Store.Pairs.IgnoreAsync(id,marker,default),"K1 current marker");
+                runner.RunOnMainSync(SyncService.Status.Refresh);
+                cloud.User.Create(remote,payload);
+                var watch=System.Diagnostics.Stopwatch.StartNew();
+                await fixture.Settle();
+                watch.Stop();
+                var cursor=await fixture.Store.Observed.RemoteCursorAsync(id,default);
+                var bytes=File.ReadAllBytes(Path.Combine(fixture.Parent,leaf));
+                string line=$"K1 {view} SettleMs={watch.Elapsed.TotalMilliseconds} RepairCount={fixture.RepairCount(LogLine.InProgressOutcome)} cursor={cursor} bytes={Convert.ToHexString(bytes)}";
+                fixture.Line(line);
+                SharedStorage.Report(runner,line);
+                Check.Require(bytes.SequenceEqual(payload) && cursor==cloud.Snapshot(root).Cursor,"K1 settled transfer "+view);
+                if(sheet!=null)await UiWait.Rendered(runner,main,()=>sheet.hidden?Shows(Items(sheet),marker):Items(sheet).Count==0,"K1 repaint "+view);
+            } finally { runner.RunOnMainSync(()=>sheet?.overlay.Dismiss()); }
+            cloud.User.Delete(remote);
+            await fixture.Settle();
+            Check.Require(await fixture.Store.Pairs.IgnoreAsync(id,marker,default,false),"K1 restore marker");
+        }
+    }
+
+    private static async Task RestoreIgnored(Instrumentation runner,Main main,Notices notices)
+    {
+        const string leaf="blocked";
+        ShellNavigationTests.Pick(runner,()=>notices.overlay.FindViewById(Resource.Id.notice_bulk),SetLabel(ClientKey.NoticeIgnore,1));
+        runner.RunOnMainSync(()=>ClickDialog(global::Android.Resource.Id.Button1));
+        await UiWait.Rendered(runner,main,()=>notices.RowsReady && !notices.working &&
+            notices.overlay.FindViewById<TextView>(Resource.Id.notice_feedback)!.Text!.Contains(ClientText.Format(ClientKey.NoticeIgnored,1)) &&
+            notices.overlay.FindViewById(Resource.Id.notice_bulk)!.Visibility==ViewStates.Gone,"bulk ignore reported the committed count");
+        void Click(string text)=>Check.Require(Visible().OfType<TextView>().Last(v=>v.Text==text).PerformClick(),text);
+        runner.RunOnMainSync(()=>notices.overlay.FindViewById(Resource.Id.notice_filter)!.PerformClick()); runner.WaitForIdleSync();
+        runner.RunOnMainSync(()=>{
+            Check.Require(Chosen(ClientKey.Pair)==Notices.T(ClientKey.AllPairs) && ((ViewGroup)Choice(ClientKey.Pair).FindViewById(Resource.Id.choice_options)!).ChildCount==main.Pairs.Count+1,
+                "Default notice scope must include all pairs");
+            UiWait.Tree(Choice(ClientKey.ActivityShow)).OfType<CheckedTextView>().Single(v=>v.Text==Notices.T(ClientKey.IgnoredRows)).PerformClick();
+            Check.Require(Chosen(ClientKey.ActivityShow)==Notices.T(ClientKey.IgnoredRows),nameof(ClientKey.IgnoredRows)); Click(main.GetString(Resource.String.apply_filters));
+        });
+        await UiWait.Rendered(runner,main,()=>notices.RowsReady && notices.hidden && Visible().OfType<TextView>().Any(v=>v.Text==leaf));
+        runner.RunOnMainSync(()=>notices.overlay.FindViewById<ListView>(Resource.Id.notice_items)!.GetChildAt(0)!.FindViewById(Resource.Id.activity_menu)!.PerformClick());
+        ChooseOpenAction(runner,ClientKey.NoticeUnhide);
+        await UiWait.Rendered(runner,main,()=>notices.RowsReady && notices.overlay.FindViewById<ListView>(Resource.Id.notice_items)!.Count==0);
+        var restored=ScreenHost.Value<Page<ItemInfo>>(await main.Host.Call(ScreenHost.Method(nameof(ItemList)),new NoticeFilter().Page("pair",false,null,null)));
+        Check.Require(restored.Items.Single().Path==leaf,nameof(RestoreIgnored));
+    }
+
+    /// <summary>A notice that names the kept version offers it first, in the words for this phone; a word the app does not know offers nothing.</summary>
+    private static void KeptVersion(Main main)
+    {
+        var sheet=new Notices(main); var actions=new Screens.NoticeActions(main,sheet); var pair=main.Pairs[0];
+        foreach(var code in new[]{nameof(TextKey.InfoNewestRemoteWon),nameof(TextKey.InfoTieRemoteWon)}) {
+            var target=new NoticeRows.Target(pair,new("a.txt",code,Actions:[NoticeOffer.UseThisVersion,NoticeOffer.Ignore,"unknownWord"]));
+            var offered=actions.Offered(target);
+            Check.Require(offered.Select(c=>c.Word).SequenceEqual([NoticeOffer.UseThisVersion,NoticeOffer.Ignore]) && actions.Label(offered[0],target)=="Use This Phone's Version","Offered for "+code+": "+string.Join(", ",offered.Select(c=>c.Word)));
+        }
+        var refused=new NoticeRows.Target(pair,new("a.txt",nameof(TextKey.RecycleUnavailable),Actions:[NoticeOffer.Retry,NoticeOffer.DeleteRefusedVersion],Version:"version"));
+        Check.Require(actions.Refused(refused) && actions.Label(NoticeAction.Retry,refused)==Notices.T(ClientKey.TryBinAgain),"A version the bin refused is not sent to the bin again by name");
+    }
+
+    private static void LargeHomeSummary(Main main)
+    {
+        var config=new global::Android.Content.Res.Configuration(main.Resources!.Configuration){FontScale=2f};
+        using var context=new global::Android.Views.ContextThemeWrapper(main.CreateConfigurationContext(config),Resource.Style.ShellTheme);
+        var row=LayoutInflater.From(context)!.Inflate(Resource.Layout.home_pair_line,null)!;
+        var name=row.FindViewById<TextView>(Resource.Id.home_line_name)!;
+        var word=row.FindViewById<TextView>(Resource.Id.home_line_word)!;
+        name.Text="Archive \u6587\u4ef6\u5939 - long pair name for a narrow screen";
+        word.Text=ClientText.Get(ClientKey.HomeIdle);
+        int width=(int)(360*context.Resources!.DisplayMetrics!.Density);
+        row.Measure(View.MeasureSpec.MakeMeasureSpec(width,MeasureSpecMode.Exactly),View.MeasureSpec.MakeMeasureSpec(0,MeasureSpecMode.Unspecified));
+        row.Layout(0,0,width,row.MeasuredHeight);
+        Check.Require(name.LineCount==1 && name.Layout!.GetEllipsisCount(0)>0 && name.Right<=word.Left &&
+            word.Width>=word.Paint!.MeasureText(word.Text!) && word.Right<=width,nameof(LargeHomeSummary));
+    }
+
+    private static void SummaryCases(Main main)
+    {
+        var def=main.Pairs.First().Definition;
+        var upload=new PairActivityInfo(PairActivityKind.Upload,Side.Local,Side.Remote,"source","target",2,
+            BytesDone:3,BytesTotal:4,ProcessedChanges:1,PlannedChanges:2);
+        var pair=new PairInfo(def with {Rules=def.Rules with {Paused=false},LastError=null},true,null,6,null,CurrentLog:"run",Activity:upload);
+        var now=DateTimeOffset.UtcNow;
+        HomeActivityCard? Card(PairInfo value)=>HomeActivityCard.Summary(value,now,main.GetString(Resource.String.this_phone),DeviceWords.Device);
+        Check.Require(Card(pair) is {Headline:"Uploading 2 files",Source:Side.Local,Destination:Side.Remote,
+            ProgressText:"1 of 2",Percent:50,Note:null,Contents:null,Reason:null},"plan before bytes, even with notices");
+        foreach(var stale in new[]{pair with {Running=false},pair with {CurrentLog=null},pair with {ProblemText="problem"},
+            pair with {Phase=nameof(PairPhase.DiskFull)},pair with {Definition=def with {Rules=def.Rules with {Paused=true}}}})
+            Check.Require(Card(stale)==null,"stale operation replaced by state");
+        HomeActivityCard Show(PairActivityInfo activity)=>Card(pair with {Activity=activity})!;
+        Check.Require(Show(upload with {Kind=PairActivityKind.Download}) is {Source:Side.Remote,Destination:Side.Local},"reverse transfer");
+        var rename=upload with {Kind=PairActivityKind.Move,ReadSide=Side.Remote,ItemCount=1};
+        Check.Require(Show(rename) is {Headline:"Renaming 1 item",Source:Side.Remote,Destination:null} &&
+            Show(rename with {WritePath="another/target"}).Headline=="Moving 1 item","rename or move");
+        Check.Require(Show(upload with {ProcessedChanges=0}).Percent==0 && Show(upload with {ProcessedChanges=2}).Percent==100 &&
+            Show(upload with {PlannedChanges=null}).Percent==75 && Show(rename with {PlannedChanges=0}) is {ProgressText:not null,ProgressName:null},"progress bounds");
+        var waiting=Show(new(PairActivityKind.WaitForRetry,RetryAtUtc:now));
+        Check.Require(waiting.ProgressText==null,"no progress while waiting");
+        Check.Require(ClientText.OpenNotices(PairStateMapper.NoticeCount([pair,pair with {Notices=null}]))==null,"no partial count");
+    }
+
+    private static async Task CardNotices(Instrumentation runner,Main main,string? id,int count)
+    {
+        var label=ClientText.OpenNotices(count)!;
+        await UiWait.Rendered(runner,main,()=>main.HasWindowFocus && !main.Page.IsLayoutRequested,label);
+        runner.RunOnMainSync(()=>{
+            var card=main.Page.GetChildAt(0)!;
+            var buttons=UiWait.Tree(card).OfType<Google.Android.Material.Button.MaterialButton>().Where(b=>b.IsShown).ToArray();
+            var notice=buttons.Single(b=>b.ContentDescription==label);
+            var red=Google.Android.Material.Color.MaterialColors.GetColor(main,Resource.Attribute.colorError,label);
+            Check.Require(buttons.Length==(id==null?1:2) && notice.TooltipText==label && notice.IconTint!.DefaultColor==red &&
+                notice.Width>=main.Resources!.GetDimensionPixelSize(Resource.Dimension.touch_target) && notice.PerformClick(),label);
+        });
+        await UiWait.Rendered(runner,main,()=>main.CurrentNotices is {RowsReady:true} sheet && sheet.overlay.IsShowing &&
+            sheet.Id==id && !sheet.hidden && Items(sheet).Count==count,label);
+        runner.RunOnMainSync(()=>main.CurrentNotices.overlay.Dismiss());
+        await UiWait.Rendered(runner,main,()=>main.HasWindowFocus);
+    }
+
+    private static void Peers(Main main)
+    {
+        var nav = main.FindViewById<Google.Android.Material.BottomNavigation.BottomNavigationView>(Resource.Id.peer_navigation)!;
+        Check.Require(nav.Menu.Size() == 5 && nav.SelectedItemId == Resource.Id.tab_home, nameof(Resource.Id.peer_navigation));
+        Check.Require(!main.FindViewById(Resource.Id.add_pair_fab)!.IsShown, nameof(Resource.Id.tab_home));
+        nav.SelectedItemId = Resource.Id.tab_pairs;
+        Check.Require(main.FindViewById(Resource.Id.add_pair_fab)!.IsShown, nameof(Resource.Id.add_pair_fab));
+        var bell = Bell(main).ActionView!;
+        Check.Require(bell.IsShown && bell.FindViewById<TextView>(Resource.Id.notice_count)!.Text == "1", nameof(Notices));
+        foreach (var peer in new[]{Resource.Id.tab_settings,Resource.Id.tab_activity,Resource.Id.tab_pairs}) {
+            Check.Require(nav.FindViewById(peer)!.PerformClick() && nav.SelectedItemId == peer, nameof(nav.SelectedItemId));
+            Check.Require(main.FindViewById(Resource.Id.add_pair_fab)!.IsShown == (peer == Resource.Id.tab_pairs), nameof(Resource.Id.add_pair_fab));
+        }
+    }
+
+    private static async Task HomeHistory(Instrumentation runner, Main main, TestHost fixture)
+    {
+        const string other = "another", renamed = "renamed";
+        Task Expect(string count, string newest) => UiWait.Rendered(runner, main, () =>
+            main.Page.FindViewById(Resource.Id.home_uploads_row) is {} row &&
+            ListRow.Trailing(row).GetChildAt(0) is TextView value && value.Text == count &&
+            UiWait.Tree(main.Page).OfType<TextView>().FirstOrDefault(v => v.Id == Resource.Id.row_pair)?.Text == newest,
+            $"Home uploads {count}, newest pair {newest}");
+        var original = fixture.Definition("pair").Name;
+        await Expect("1", original);
+        await fixture.Add(other, "/Another");
+        try {
+            await fixture.Store.Pairs.SetPausedAsync([other], true, default);
+            await RecordNotices(fixture,other,["blocked","two","three","four","five"],TextKey.FailLocalInUse);
+            ShellNavigationTests.SeedRun(fixture, other);
+            await RefreshPairs(runner, main);
+            await Expect("2", other);
+            await CardNotices(runner,main,null,6);
+            ShellNavigationTests.Pick(runner,()=>main.Page.FindViewById(Resource.Id.home_pair_picker),original);
+            await CardNotices(runner,main,"pair",1);
+            await Expect("1",original);
+            ShellNavigationTests.Pick(runner,()=>main.Page.FindViewById(Resource.Id.home_pair_picker),ClientText.Get(ClientKey.AllPairs));
+            await fixture.Store.Pairs.SetNameAsync(other, renamed, default);
+            await RefreshPairs(runner, main);
+            await Expect("2", renamed);
+            ShellNavigationTests.Pick(runner, () => main.Page.FindViewById(Resource.Id.home_pair_picker), renamed);
+            await Expect("1", renamed);
+        } finally {
+            await fixture.Store.Pairs.RemoveAsync(other, default);
+            fixture.Accounts.Remove(other);
+            await RefreshPairs(runner, main);
+        }
+        await Expect("1", original);
+        runner.RunOnMainSync(() => Check.Require(main.Page.FindViewById(Resource.Id.home_pair_picker)!.TooltipText ==
+            original && main.Page.FindViewById(Resource.Id.home_pair_name)==null,
+            "Removing the selected pair shows the only one left, a paused one without its own line"));
+    }
+    private static async Task AllPairsActivity(Instrumentation runner,Main main,TestHost fixture)
+    {
+        const string first="pair", second="second", leaf="activity-second.txt";
+        await fixture.Call(ScreenHost.Method(CommandKeys.Pause),new SetPaused(false,first));
+        await fixture.Settle();
+        await UiWait.Rendered(runner,main,()=>main.Pairs.Count(p=>p.CurrentLog!=null)==2);
+        await NoticeSync(runner,main,fixture,second);
+        await fixture.Call(ScreenHost.Method(CommandKeys.Pause),new SetPaused(true,first));
+        await UiWait.Rendered(runner,main,()=>main.Pairs.Any(p=>p.Definition.Id==first && p.CurrentLog==null));
+        var logId = ResourceNames.NewId();
+        var names = SeedActivity(fixture, first, logId: logId);
+        await fixture.Call(ScreenHost.Method(CommandKeys.Pause),new SetPaused(false,first));
+        await UiWait.Rendered(runner,main,()=>main.Pairs.Count(p=>p.CurrentLog!=null)==2);
+        runner.RunOnMainSync(()=>main.Navigation.SelectedItemId=Resource.Id.tab_activity);
+        ActivityRows? Rows()=>UiWait.Tree(main.Page).OfType<ListView>().Select(list=>list.Adapter)
+            .OfType<ActivityRows>().FirstOrDefault();
+        ActivityRows? initial=null;
+        await UiWait.Rendered(runner,main,()=> (initial=Rows()) is { Count: >0 } && initial.Count==names.Length-1 && initial[0].Line.Log == logId &&
+            initial[0].Line.Event.Path==names[0] && initial[initial.Count-1].Line.Event.Path==names[^2] && !List().IsLayoutRequested && List().ChildCount>0);
+        ListView List() => UiWait.Tree(main.Page).OfType<ListView>().Single(v => v.Adapter is ActivityRows);
+        bool Unreadable() => UiWait.Tree(main.Page).OfType<TextView>().Any(v => v.IsShown && v.Text == ClientText.Get(ClientKey.ActivityUnreadable));
+        runner.SetInTouchMode(false);
+        runner.RunOnMainSync(() => {
+            var list = List();
+            Check.Require(list.RequestFocus(), nameof(View.RequestFocus));
+            list.SetSelectionFromTop(names.Length - 2, 0);
+        });
+        await UiWait.Rendered(runner, main, () => List().FirstVisiblePosition > 0 && !List().CanScrollVertically(1));
+        // Temporarily shorten only the synthetic, closed seed log to fail an overlapping Older read.
+        var path = new LogFiles().Resolve(fixture.Disk.State, first, logId)!;
+        var seed = File.ReadAllBytes(path);
+        try {
+            File.WriteAllBytes(path, Array.Empty<byte>());
+            runner.RunOnMainSync(() => {
+                using var key = new KeyEvent(KeyEventActions.Down, Keycode.DpadDown);
+                Check.Require(List().DispatchKeyEvent(key), "Older edge not handled");
+            });
+            await UiWait.Rendered(runner, main, Unreadable, "failed movement offers retry");
+            runner.RunOnMainSync(() => Check.Require(initial![0].Line.Event.Path == names[0], "failed movement shifted the list"));
+        } finally { File.WriteAllBytes(path, seed); runner.SetInTouchMode(true); }
+        // Append only after the initial snapshot was painted. A reopened view must not satisfy the test.
+        fixture.Accounts[second].User.Create(fixture.Definition(second).RemoteRoot+"/"+leaf,[1]);
+        bool unreadable = false;
+        await UiWait.Rendered(runner, main, () => {
+            if (!ReferenceEquals(initial, Rows()) || !Enumerable.Range(0, initial!.Count).Any(i =>
+                initial[i].Line is { Pair: second, Event.Path: leaf, IsPerFile: true, RecordEnd: not null })) return false;
+            unreadable = Unreadable();
+            return true;
+        });
+        Check.Require(!unreadable, "A stale movement retry survived a newer live page");
+        // Renaming a followed pair while Activity is open relabels its rows in the same view.
+        const string renamed="renamed pair";
+        await fixture.Call("pair.update",new PairUpdate(second,Name:renamed));
+        await UiWait.Rendered(runner,main,()=>ReferenceEquals(initial,Rows()) &&
+            Enumerable.Range(0,initial!.Count).Where(i=>initial[i].Line.Pair==second).All(i=>initial[i].PairName==renamed) &&
+            UiWait.Tree(main.Page).OfType<TextView>().Any(v=>v.IsShown && v.Id==Resource.Id.row_pair && v.Text==renamed),"renamed pair");
+    }
+    internal static async Task Overlay(Instrumentation runner, TestHost fixture)
+    {
+        using var intent = new Intent(runner.TargetContext, typeof(Main)).AddFlags(ActivityFlags.NewTask)!;
+        var main = (Main)runner.StartActivitySync(intent)!;
+        try
+        {
+            var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var root = main.Window!.DecorView;
+            void Layout(object? sender, EventArgs args)
+            {
+                if (main.Pairs.Any(p => p.Notices > 0)) rendered.TrySetResult();
+            }
+            runner.RunOnMainSync(() => { root.ViewTreeObserver!.GlobalLayout += Layout; Layout(null, EventArgs.Empty); });
+            try { await StageLimit.Run("Main shows the seeded notice", token => rendered.Task.WaitAsync(token)); }
+            finally { runner.RunOnMainSync(() => root.ViewTreeObserver!.GlobalLayout -= Layout); }
+            // A fresh Main may also have its own first-run setup in front of the toolbar: Android 13 and later ask a question first, then come the steps.
+            foreach (var answer in new[] { global::Android.Resource.Id.Button2, Resource.Id.sheet_close }) {
+                runner.RunOnMainSync(() => Visible().LastOrDefault(v => v.Id == answer)?.PerformClick());
+                runner.WaitForIdleSync();
+            }
+            await HomeHistory(runner, main, fixture);
+            await HistoryMemoryTests.HomeRecovers(runner, main, fixture);
+            await HistoryMemoryTests.RemovedPairResetsChoice(runner, main, fixture);
+            await HistoryMemoryTests.GoneBookmarkOpensAgain(runner, main, fixture);
+            await HistoryFeedTests.Rows(runner, main);
+            runner.RunOnMainSync(() => HistoryFeedTests.Days(main));
+            runner.RunOnMainSync(() => KeptVersion(main));
+            await AppearanceTests.Run(runner, main, fixture);
+            runner.RunOnMainSync(() => Peers(main));
+            await LiveNotices(runner,main,fixture);
+            var notices = new Notices(main);
+            await OnScreen(runner,notices.Show,"notice overlay loaded");
+            runner.RunOnMainSync(() => {
+                Check.Require(notices.overlay.IsShowing && notices.filter.Reasons.Single().Count == 1, nameof(Notices));
+                LargeHomeSummary(main);
+                SummaryCases(main);
+            });
+            await RestoreIgnored(runner,main,notices); runner.RunOnMainSync(notices.overlay.Dismiss);
+            await FolderPickerTests.Account(runner, main);
+            await ExportScreenTests.Cancel(runner,main);
+            await FolderSettingsTests.Editor(runner,main,fixture);
+            await ShellNavigationTests.Run(runner,main);
+            var cards=(Main)runner.StartActivitySync(intent)!;
+            try { await PairCardTests.Run(runner,cards,fixture); await HealthScreenTests.Run(runner,fixture); await AllPairsActivity(runner,cards,fixture); } finally { runner.RunOnMainSync(cards.Finish); }
+            await FilesPageTests.Run(runner);
+        }
+        finally { runner.RunOnMainSync(main.Finish); }
+    }
+}

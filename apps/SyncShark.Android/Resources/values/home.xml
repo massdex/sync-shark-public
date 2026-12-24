@@ -1,0 +1,19 @@
+<resources>
+  <item type="id" name="home_pair_picker"/>
+  <item type="id" name="home_uploads_row"/>
+  <item type="id" name="home_period_picker"/>
+  <item type="id" name="home_open_recent"/>
+  <item type="id" name="home_health_summary"/>
+  <!-- The pairs page builds its button in code. -->
+  <item type="id" name="retry_pairs"/>
+  <!-- Android activity_icon_size (28dp) enlarged by the desktop fin ratio of 42 / 38. -->
+  <dimen name="home_fin_size">30.947368dp</dimen>
+  <!-- From the approved drawings: the bar, the space between the parts of a choice, and three pairs in view. -->
+  <dimen name="home_bar">4dp</dimen>
+  <dimen name="home_picker_gap">5dp</dimen>
+  <integer name="home_pairs_in_view">3</integer>
+  <!-- A text below a sign starts where the text beside the sign starts: shell_icon_size and shell_gap. -->
+  <dimen name="home_indent">32dp</dimen>
+  <integer name="home_preview_height_divisor">3</integer>
+  <integer name="home_preview_min_rows">1</integer>
+</resources>
