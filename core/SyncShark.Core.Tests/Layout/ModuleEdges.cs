@@ -1,0 +1,148 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace SyncShark.Core.Tests.Layout;
+
+/// <summary>Which module may use which member of another module.</summary>
+internal static class ModuleEdges
+{
+    internal static IEnumerable<string> Faults(SyntaxNode node, ISymbol symbol, INamedTypeSymbol type, string module, string file)
+    {
+        var target = CoreLayoutChecks.Module(type); var name = symbol.Name; var member = symbol is not INamedTypeSymbol;
+        // Inactive until the Windows SDK target supplies the WinRT symbols to this compilation.
+        if (type.Name == "StorageProviderSyncRootManager" && type.ContainingNamespace.ToDisplayString() == "Windows.Storage.Provider" && member && !(module == "LocalFeed" && file == "CloudFiles.cs")) yield return "C3 sync root declaration owner";
+        if (target == "LocalFeed" && type.Name == "CloudFiles" && member && module == "LocalFeed" && file != "CloudFiles.cs" && !CloudAccess(module, name)) yield return $"C3 {module} -> CloudFiles.{name}";
+        if (symbol is IMethodSymbol)
+        {
+            if ((type.Name is "Decider" or "Actor") && target != module && module != "Loop") yield return "C2 entry point";
+            if (type.Name == "RecycleBin" && name == "TrimAsync" && !(module == "Act" && file == "LocalWrites.cs")) yield return "C2 recycle trim";
+            if (type.Name == "IRemoteWriter" && module != "Act") yield return "C3 remote write";
+            if (type.Name == "IBaseStore" && module != "Act") yield return "C4 base write";
+        }
+        if (module is "LocalFeed" or "RemoteFeed" or "Repair" && member && (target is "Decide" or "Act" || type.Name is "IBaseStore" or "IRemoteWriter" or "IPairStore" || type.Name == "IObservedStore" && !Observed(module, name) && !(module == "LocalFeed" && LocalListing(type.Name, name, member, file, node)))) yield return $"C5 observer -> {name}";
+        if (target == "Dropbox" && type.Name == "DropboxApi" && member && module != "Dropbox" &&
+            !(module == "Host" && file == "Commands.cs" && name is ".ctor" or "CreateAccountScope" or "WithBearer" or "SendAsync"))
+            yield return $"C3 Dropbox request outside adapter: {name}";
+        if (target == "Contracts" && type.Name == "IRemoteReader" && member && !Reader(module, name, file)) yield return $"C6 reader -> {name}";
+        if (target != "" && module != target && !Allowed(module, target, type.Name, name, member, file, node)) yield return $"C6 {module} -> {type.Name}.{name}";
+    }
+
+    private static bool Reader(string module, string name, string file = "") => module switch
+    {
+        "Act" => name is "RootIdAsync" or "ReadOneAsync" or "Clock" or "DownloadAsync" or "LastDeletionAsync" or "NewHash" or "ChildrenAsync" or "WithTransferAsync", "Repair" => name is "ListAsync" or "ReadOneAsync" or "RootIdAsync", "Host" => name is "RootIdAsync" or "ChildrenAsync" || (file, name) == ("HostProviders.cs", "ForObserver"),
+        "RemoteFeed" => name is "RootIdAsync" or "ContinueAsync" or "WaitForChangeAsync", "Loop" => name is "Clock" or "RootIdAsync" or "ContinueAsync", _ => module is "Dropbox" or "Contracts"
+    };
+    private static bool Observed(string module, string name) => name switch
+    {
+        "RecoveryAsync" => module == "Act",
+        "ApplyRemoteAsync" => module == "RemoteFeed", "ApplyLocalAsync" => module == "LocalFeed",
+        "ForgetLocalCursorAsync" or "PinnedAncestorAsync" => module == "Loop", "OnlineOnlyListAsync" => module == "Host",
+        "OpenRepairAsync" => module == "Repair", _ => true
+    };
+
+    // The local feed lists a folder that was unread through the store's session of a scan. It stores the PC side alone there: nothing it
+    // stages or completes may speak for Dropbox, where a missing name would count as deleted.
+    private static bool LocalListing(string type, string name, bool member, string file, SyntaxNode? site) =>
+        file == "VolumeFeed.cs" && site?.FirstAncestorOrSelf<MethodDeclarationSyntax>()?.Identifier.ValueText == "WalkFolders" && (type, name) switch {
+            ("IObservedStore", "OpenRepairAsync") or ("IRepairSession", "AddLocalAsync") => true,
+            ("IRepairSession", "MergeAsync") => site.Parent?.Parent is InvocationExpressionSyntax { ArgumentList.Arguments: [_, { NameColon: null } remoteComplete, ..] } && remoteComplete.Expression.IsKind(SyntaxKind.FalseLiteralExpression),
+            _ => type == "IRepairSession" && !member };
+
+    private static bool Allowed(string from, string to, string type, string name, bool member, string file, SyntaxNode? site = null)
+    {
+        if (from == "Act" && to == "LocalFeed" && file == "RecycleBin.cs")
+        {
+            if (type == "IdentityPaths") return !member || name == "FinalPath";
+            if (type == "DirectoryIdentity") return !member || name == "VolumeSerialNumber";
+        }
+        if (to == "Contracts" || DriveEdge(from,to,type,name,member,file)) return true;
+        if (from == "Host" && file == "HostApi.Backup.cs" && to == "Store" && type == "SettingsBackup") return !member || name is "WriteAsync" or "ReadAsync";
+        if (from == "Host" && file == "HostApi.Backup.cs" && to == "Act" && type == "SelectedFiles") return !member || name == "Export";
+        if(to=="LocalFeed" && type=="LocalChildren")return (!member || name=="In") && (from=="Act" && file=="SelectedUpload.cs" || from=="Host" && file=="PairChildren.cs");
+        if(to=="Act" && type=="AccountActions")return (from=="Loop" && file=="PairLoop.cs" && (!member || name==".ctor")) || (from=="Host" && (file=="DropboxRouteCalls.cs" ? !member || name is "Files" or "RouteFiles" : file.StartsWith("AccountFileActions",StringComparison.Ordinal) && (!member || name is "Files" or "Stat" or "Root" or "Delete" or "Preview" or "Download" or "Upload")));
+        if (to == "LocalFeed" && type == "ReadOplock")
+        {
+            // Act receives the native proof; only the source factory may hand it to the read stream.
+            if (from != "Act" || site?.FirstAncestorOrSelf<TypeDeclarationSyntax>()?.Identifier.ValueText + ".cs" != file) return false;
+            var owner = site?.FirstAncestorOrSelf<MemberDeclarationSyntax>();
+            return (file, owner) switch {
+                ("LocalWrites.cs", MethodDeclarationSyntax m) when m.Identifier.ValueText == "SourceFile" => member ? name is "Verify" or "Dispose" : site is IdentifierNameSyntax { IsVar: true },
+                _ => false };
+        }
+        if (to == "LocalFeed" && type == "CloudFiles") return (from is "Host" or "Loop" or "Repair" or "Act") && (!member || CloudAccess(from, name));
+        if (from == "Host" && file == "Render.cs" && to == "LocalFeed" && type == "LocalStat") return !member || name == "Read";
+        if (to == "Store" && type == "IObservedStore") return (from is "Act" or "Loop" or "Repair" or "LocalFeed" or "RemoteFeed") && (!member || Observed(from, name) || from == "LocalFeed" && LocalListing(type, name, member, file, site)) || from == "Host" && (!member || file is ("Render.cs" or "NoticeLists.cs") && name is "SubtreeAsync" or "OnlineOnlyListAsync") || (from, file, name) == ("Act", "Actor.Unread.cs", "ApplyLocalAsync");
+        return from switch
+        {
+            "Act" => to == "Store" && type is "IBaseStore" or "Recorded" or "RecordKind" || to == "LocalFeed" && type is "LocalStat" or "LocalWalk" or "WalkBatch" or "LocalNative" or "HeldInfo" || to == "LocalFeed" && (type == "DriveIdentity" && (!member || name == "ToExtendedWindowsPath") || file == "LocalWrites.cs" && (type, name) is ("DriveIdentity", "Open" or "Read") or ("DirectoryIdentity", "FileId" or "FileIdHigh" or "VolumeSerialNumber")),
+            "Repair" => to == "Store" && type == "IRepairSession", "LocalFeed" => to == "Store" && LocalListing(type, name, member, file, site),
+            "Loop" => to is "Repair" or "RemoteFeed" || to == "Decide" && type is "Decider" or "DecideInput" or "RenameChecks" || to == "Act" && type == "Actor" || to == "Store" && (type is "Db" or "IPairStore" or "DueBatch" or "MoveMatch" or "DirtyKey" or "RecordKind" || type == "IBaseStore" && !member),
+            "Host" => to is "Dropbox" or "Shared" || to == "Decide" && type == "RenameChecks" || to == "Loop" && type is "PairLoop" or "PairStatus" || to == "Act" && (type == "LocalWrites" && file == "Host.cs" && (!member || name == ".ctor") || type == "RecycleRefusal" && (!member || (file, name) is ("Commands.cs", "Delete") or ("Render.cs", "BoundHash") or ("NoticeLists.cs", "BoundHash")) || type == "StageSweep" && file == "Host.cs" && (!member || name == "RecycleAsync") || type == "DownloadNote" && file == "Host.cs" && (!member || name == "Clear")) || to == "LocalFeed" && type == "VolumeFeed" || to == "Store" && (type == "Db" && (!member || name is "OpenAsync" or "DisposeAsync" or "Base" or "Pairs" or "Observed" or "FixWindowsNames" or "AppSettings" or "SetAppSettingsAsync" or "OpenExistingAsync" || name == "PruneRecoveryAsync" && file is "Host.cs" or "HostApi.cs") || type is "IPairStore" or "Notice"),
+            "Cli" => to == "Shared", _ => false
+        };
+    }
+
+    // Native entry names are also the edge vocabulary; Binding is the typed root-info read.
+    internal static string CloudEntry(string name) => name switch
+    {
+        "Register" or "Unregister" or "CfConnectSyncRoot" or "CfDisconnectSyncRoot" => "Host",
+        "CfCreatePlaceholders" or "CfConvertToPlaceholder" or "CfUpdatePlaceholder" or "CfSetPinState" or "CfSetInSyncState" or "CfHydratePlaceholder" or "CfExecute" or "CfReportProviderProgress" => "Act",
+        "CfGetSyncRootInfoByPath" or "Binding" => "Binding", "CfGetPlaceholderInfo" or "CfGetPlaceholderStateFromAttributeTag" or "IsInSync" => "Info", _ => ""
+    };
+
+    private static bool CloudAccess(string module, string name) => CloudEntry(name) switch
+    {
+        "Binding" => module is "Loop" or "Repair" or "LocalFeed" or "Host",
+        "Info" => module is "LocalFeed" or "Act", "Host" => module == "Host", "Act" => module == "Act",
+        _ => false
+    };
+
+    private static bool DriveEdge(string from,string to,string type,string name,bool member,string file) {
+        if (from=="DriveMount" && to=="Shared") return true; // Same typed pipe client boundary as the CLI.
+        if (to=="Act" && (from,file) is ("Shared","DriveProgram.cs") or ("Host","HostApi.DrivePeer.cs") or
+            ("DriveMount","DriveOperations.cs" or "WinFspInstaller.cs")) {
+            if (type=="SelectedFiles") return !member || name=="OpenFile";
+            if (type=="DirectoryChain") return !member || name==".ctor";
+        }
+        if (to=="Act" && type=="DriveImages") return (from,file) switch {
+            ("DriveMount","DriveClient.cs") => !member || name is "NewBody" or "KeepFailedSave",
+            ("DriveMount","WinFspInstaller.cs") or ("Host","HostDrives.cs") => !member || name=="NewRun",
+            ("Host","HostApi.DrivePeer.cs") => !member || name=="Body",
+            ("Host","HostDrives.Notices.cs") => !member || name is "Root" or "ReadFailedSaves",
+            _ => false };
+        if (from!="Act" || to!="LocalFeed") return false;
+        return (file,type) switch {
+            ("NativeWrites.cs","IoStatusBlock") => !member,
+            ("HeldTarget.cs","DriveIdentity") => !member || name=="Open",
+            ("LocalWrites.cs","IdentityPaths") => !member || name=="FinalPath",
+            ("DriveImages.Validation.cs","DriveIdentity") => !member || name=="Open",
+            ("DriveImages.Validation.cs","IdentityPaths") => !member || name=="FinalPath",
+            ("DirectoryChain.cs" or "SelectedFiles.OpenFile.cs","DriveIdentity") => !member || name=="Basic",
+            ("DirectoryChain.cs","ByHandleFileInformation") => !member || name=="FileAttributes",
+            ("SelectedFiles.OpenFile.cs","ByHandleFileInformation") => !member || name is "FileAttributes" or "NumberOfLinks",
+            _ => false
+        };
+    }
+
+    /// <summary>Answers the table must keep, at the edges a wrong row would open.</summary>
+    internal static void Probe(List<string> faults)
+    {
+        if (!CloudAccess("Act", "CfExecute") || CloudAccess("Host", "CfExecute") || CloudAccess("LocalFeed", "CfHydratePlaceholder") ||
+            !CloudAccess("Host", "Register") || CloudAccess("Act", "Register") || !CloudAccess("Loop", "Binding") || !CloudAccess("Repair", "Binding") ||
+            !Reader("Act", "ReadOneAsync") || Reader("Host", "ReadOneAsync") || !Reader("Host", "ChildrenAsync") || !Observed("Loop", "ForgetLocalCursorAsync") || Observed("Repair", "PinnedAncestorAsync") ||
+            !Allowed("Host", "Store", "IObservedStore", "OnlineOnlyListAsync", true, "Render.cs") || Observed("LocalFeed", "OnlineOnlyListAsync") ||
+            Allowed("Host", "LocalFeed", "LocalWalk", "WalkAsync", true, "Render.cs") || !Allowed("Host", "LocalFeed", "LocalStat", "Read", true, "Render.cs") ||
+            Allowed("Host", "LocalFeed", "LocalStat", "Write", true, "Render.cs")) faults.Add("Online-only module boundaries");
+        if (!Allowed("Act", "Store", "IObservedStore", "ApplyLocalAsync", true, "Actor.Unread.cs") || Allowed("Act", "Store", "IObservedStore", "ApplyLocalAsync", true, "Actor.cs")) faults.Add("Local facts have two writers in Act");
+        if (Allowed("Host", "LocalFeed", "LocalChildren", "In", true, "Host.Children.cs")) faults.Add("Pair children ownership");
+        if (Allowed("Host","Act","AccountActions","RouteFiles",true,"AccountFileActions.cs") ||
+            !Allowed("Host","Act","AccountActions","RouteFiles",true,"DropboxRouteCalls.cs")) faults.Add("Dropbox route file ownership");
+        if (Allowed("Host","Act","SelectedFiles","Export",true,"HostApi.cs") || Allowed("Host","Act","SelectedFiles","Upload",true,"HostApi.Backup.cs") ||
+            Allowed("Host","Store","SettingsBackup","ReadAsync",true,"HostApi.cs") || Allowed("Host","Store","SettingsFile","Read",true,"HostApi.Backup.cs")) faults.Add("Settings backup ownership");
+        if (Allowed("Host","Act","DownloadNote","Clear",true,"HostApi.cs") || Allowed("Host","Act","DownloadNote","Write",true,"Host.cs")) faults.Add("Download note ownership");
+        if (DriveEdge("DriveMount","Store","Db","OpenAsync",true,"DriveClient.cs") ||
+            DriveEdge("Shared","Act","SelectedFiles","Export",true,"DriveProgram.cs") ||
+            DriveEdge("Host","Act","DriveImages","KeepFailedSave",true,"HostDrives.Notices.cs")) faults.Add("Drive ownership boundaries");
+    }
+}

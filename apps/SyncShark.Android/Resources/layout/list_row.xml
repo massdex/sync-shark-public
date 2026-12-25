@@ -1,0 +1,18 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="@dimen/touch_target" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="@dimen/shell_gutter" android:background="?attr/selectableItemBackground">
+  <ImageView android:id="@+id/row_icon" android:layout_width="@dimen/shell_icon_size" android:layout_height="@dimen/shell_icon_size" android:layout_marginEnd="12dp" android:tint="?attr/colorOnSurfaceVariant" android:importantForAccessibility="no" />
+  <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:paddingVertical="@dimen/shell_gap">
+    <TextView android:id="@+id/row_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="@style/RowLabel"/>
+    <TextView android:id="@+id/row_detail" android:maxLines="1" android:ellipsize="end" android:layout_width="match_parent" android:layout_height="wrap_content" android:textAppearance="@style/RowText"/>
+    <ProgressBar android:id="@+id/row_progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone"/>
+    <!-- ListRow puts the time and the size here at large text. -->
+    <LinearLayout android:id="@+id/row_last" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="end" android:orientation="horizontal">
+      <TextView android:id="@+id/row_pair" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginTop="@dimen/row_text_gap" android:singleLine="true" android:ellipsize="end" android:textAppearance="@style/RowText" android:visibility="gone"/>
+    </LinearLayout>
+  </LinearLayout>
+  <LinearLayout android:id="@+id/row_facts" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="@dimen/shell_gap" android:gravity="end" android:orientation="vertical">
+    <TextView android:id="@+id/row_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textAppearance="@style/RowText"/>
+    <TextView android:id="@+id/row_size" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="@dimen/row_text_gap" android:textAppearance="@style/RowText"/>
+  </LinearLayout>
+  <ImageView android:id="@+id/row_state" android:layout_width="@dimen/row_state_size" android:layout_height="@dimen/row_state_size" android:layout_marginStart="@dimen/shell_gap" android:importantForAccessibility="no" android:visibility="gone"/>
+  <FrameLayout android:id="@+id/row_trailing" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+</LinearLayout>

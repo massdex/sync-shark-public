@@ -1,0 +1,97 @@
+using System.Text.Json.Serialization;
+
+namespace SyncShark.Core.Contracts;
+
+/// <summary>What the user chose for a pair, with its first syncs and removals that are not finished.</summary>
+public sealed record PairRules(IReadOnlyList<Exclusion> Exclusions, IReadOnlyList<IgnoreRule> Ignores,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool NewFilesOnlineOnly = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DropboxIcon = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Paused = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ResumeAt = null,
+    IReadOnlyList<FirstSyncRange>? FirstSyncs = null, IReadOnlyList<PendingRemoval>? Removals = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FirstSynced = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FixWindowsNames = null)
+{
+    // FirstSynced: the whole pair's first sync has completed once. Starting over within that mapping does not undo it.
+    /// <summary>Pending first syncs; empty when none.</summary>
+    public IReadOnlyList<FirstSyncRange> FirstSyncs { get; init; } = FirstSyncs ?? [];
+    /// <summary>Confirmed removals not yet finished; empty when none.</summary>
+    public IReadOnlyList<PendingRemoval> Removals { get; init; } = Removals ?? [];
+
+    /// <summary>The rules as the folder trees show them: a removal that has not started counts as the rule it will become.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<Exclusion> Shown
+    {
+        get
+        {
+            var waiting = Removals.Where(r => !r.Started).ToArray();
+            if (waiting.Length == 0) return Exclusions;
+            var folders = new PrefixSet();
+            foreach (var removal in waiting) folders.Add(PathNames.Key(removal.Path));
+            return [.. Exclusions.Where(e => !folders.Covers(PathNames.Key(e.Path))), .. waiting.Select(r => new Exclusion(r.Path, r.Kept))];
+        }
+    }
+
+    /// <summary>Keeps path on one side only: its rule replaces every rule, first sync and removal in it, and the copy on the other side is
+    /// named for removal. Effect is set when that side has no copy: then the saved records go at once, not after a removal.</summary>
+    public (PairRules Rules, RangeEffect? Effect) KeepOneSide(string path, Kept kept, ItemRow? root)
+    {
+        var key = PathNames.Key(path);
+        bool Outside(string other) => !PathNames.IsSelfOrUnderKey(PathNames.Key(other), key);
+        var removals = Removals.Where(r => Outside(r.Path));
+        var removal = PendingRemoval.Of(path, kept == Kept.Remote ? Side.Local : Side.Remote, root);
+        return (this with
+        {
+            Exclusions = [.. Exclusions.Where(e => Outside(e.Path)), new(path, kept)],
+            FirstSyncs = [.. FirstSyncs.Where(r => Outside(r.Path))],
+            Removals = [.. removal == null ? removals : removals.Append(removal)]
+        }, removal == null ? new(key, BaseClear.All, false) : null);
+    }
+
+    /// <summary>Whether this pair renames names Windows cannot use in Dropbox by itself: its own choice, otherwise the app setting.</summary>
+    public bool FixesNames(bool app) => FixWindowsNames ?? app;
+
+    // Rules, pending ranges and pending removals follow the moves of one write together, each by the deepest old name above it. A move to
+    // the same name says that the item stayed there. A copy keeps the old rules too: a rule root renamed on one side while the other side
+    // still holds the old path. A destination whose own record stays keeps it; one whose record moves away in the same write is free.
+    internal PairRules? FollowMoves(IReadOnlyList<(string Key, string From, string To, bool Copy)> moves)
+    {
+        var byOldName = moves.ToLookup(m => m.Key);
+        IReadOnlyList<T> Follow<T>(IReadOnlyList<T> list, Func<T, string> path, Func<T, string, T> with, bool copies)
+        {
+            IEnumerable<(T Record, string Key, bool Moved, bool Copied)> Places(T e)
+            {
+                var own = PathNames.Composed(path(e)); var key = PathNames.Fold(own);
+                foreach (var m in PathNames.Ancestors(key).Prepend(key).SelectMany(old => byOldName[old]))
+                {
+                    if (m.Copy && !copies) continue;
+                    if (PathNames.Key(m.To) == m.Key) break;
+                    var to = m.To + own[m.From.Length..];
+                    yield return (with(e, to), PathNames.Key(to), true, m.Copy);
+                    if (!m.Copy) yield break;
+                }
+                yield return (e, key, false, false);
+            }
+            var places = list.SelectMany(Places).ToArray();
+            if (!places.Any(x => x.Moved)) return list;
+            var taken = places.Where(x => !x.Moved).Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
+            // In place for a move, appended for a copy; one record per key.
+            return [.. places.Where(x => !x.Moved || taken.Add(x.Key)).OrderBy(x => x.Copied).Select(x => x.Record)];
+        }
+        var next = this with
+        {
+            Exclusions = Follow(Exclusions, e => e.Path, (e, v) => e with { Path = v }, true),
+            FirstSyncs = Follow(FirstSyncs, e => e.Path, (e, v) => e with { Path = v }, false),
+            Removals = Follow(Removals, e => e.Path, (e, v) => e with { Path = v }, false)
+        };
+        return ReferenceEquals(next.Exclusions, Exclusions) && ReferenceEquals(next.FirstSyncs, FirstSyncs) &&
+            ReferenceEquals(next.Removals, Removals) ? null : next;
+    }
+
+    public PrefixSet ExcludedPaths()
+    {
+        var paths = new PrefixSet();
+        foreach (var rule in Exclusions) paths.Add(PathNames.Key(rule.Path));
+        return paths;
+    }
+}

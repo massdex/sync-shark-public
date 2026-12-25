@@ -1,0 +1,1 @@
+<CheckedTextView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="@dimen/touch_target" android:gravity="center_vertical" android:paddingHorizontal="14dp" android:paddingVertical="6dp" android:clickable="true" android:focusable="true" android:textAppearance="@style/RowLabel"/>
