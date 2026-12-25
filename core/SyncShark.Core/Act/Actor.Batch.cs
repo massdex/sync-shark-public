@@ -1,0 +1,281 @@
+using static System.Globalization.CultureInfo;
+using System.Diagnostics;
+using SyncShark.Core.Store;
+
+namespace SyncShark.Core.Act;
+
+public sealed partial class Actor
+{
+    private static Side Destination(Op op) => op is Op.Upload or Op.MoveRemote or Op.RenameCaseRemote or Op.RenameRemote or Op.DeleteRemote or Op.CreateRemoteFolder ? Side.Remote : Side.Local;
+    private static int Phase(Op op) => op switch {
+        Op.CreateLocalFolder or Op.CreateRemoteFolder=>1,Op.Upload=>2,_ when op.IsMove()=>3,
+        Op.DeleteLocal or Op.DeleteRemote=>4,Op.Download or Op.Release or Op.PlaceOnline=>5,_=>0 };
+
+    private static ILookup<Op?,Step> Partition(IReadOnlyList<Step> steps, HashSet<Step> owned)
+    {
+        var endpoints=new HashSet<string>(); var dependent=new HashSet<string>();
+        foreach(var s in steps.Where(s=>Phase(s.Op)!=0))
+        {
+            endpoints.Add(s.Row.Key);
+            if(s.Target!=null) endpoints.Add(s.Other?.Key ?? PathNames.Key(s.Target));
+        }
+        foreach(var key in endpoints) foreach(var ancestor in PathNames.Ancestors(key))
+            if(endpoints.Contains(ancestor)) { dependent.Add(key); dependent.Add(ancestor); }
+        return steps.Where(s=>!owned.Contains(s)).ToLookup(s=>Phase(s.Op)==5 && !dependent.Contains(s.Row.Key) ? (Op?)s.Op : null);
+    }
+
+    // One action batch holds execution results until store recording; order and cancellation apply to the same steps.
+    /// <summary>Runs one action batch; true when a step was held for the feeds. named receives each row this batch recorded a names notice on,
+    /// with that note.</summary>
+    public async Task<bool> RunAsync(IReadOnlyList<Step> steps,bool feedsCaughtUp,CancellationToken ct,bool ownedRoot=false,System.Collections.Concurrent.ConcurrentQueue<ItemRow>? named=null)
+    {
+        this.named=named;
+        // Rows under a folder delete belong to it (plan rule 12) while they match their record: FolderDelete removes them whole or walks them
+        // itself. Any other goes by its own decision, deepest first, so that a folder it leaves empty can go after it.
+        var owners=steps.Where(s=>s.Op==Op.DeleteRemote && s.Row.Remote?.IsFolder==true || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true).Select(s=>(s.Op,s.Row.Key)).ToHashSet();
+        var owned=steps.Where(s=>PathNames.Ancestors(s.Row.Key).Any(a=>owners.Contains((s.Op,a))) && Matches(s.Row,Destination(s.Op))).ToHashSet();
+        var parts=Partition(steps,owned);
+        Exception? full=null; using var stop=new CancellationTokenSource();
+        // The first full disk, or the answer that the account has moved, cancels downloads still waiting to open; callbacks run off the throwing thread.
+        Func<Exception,bool> diskFull=e=>
+        {
+            if(!InsufficientSpaceException.IsDiskFull(e) && !RemoteReadStoppedException.IsAccountMoved(e)) return false;
+            if(Interlocked.CompareExchange(ref full,e,null)==null) _=stop.CancelAsync();
+            return true;
+        };
+        var spaceExhausted=stop.Token;
+        try { return (await Task.WhenAll(parts.Select(RunPart))).Any(held=>held); }
+        finally {
+#if WINDOWS
+            foreach(var kind in Interlocked.Exchange(ref unticked,new()).GroupBy(f=>(f.Error.GetType(),f.Error.HResult)))
+                appLog.Result(nameof(Badge),nameof(RecordKind.Failed),kind.First().Path,pair.Id+" "+Text.Get(TextKey.NoticeGroupNotDone,(TextArg.Count,kind.Count().ToString(InvariantCulture)),(TextArg.Reason,kind.First().Path)),kind.First().Error);
+#endif
+            if(full!=null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(full); }
+
+        async Task<bool> RunPart(IGrouping<Op?,Step> part)
+        {
+            await Task.Yield();
+            bool beside=part.Key.HasValue, held=false;
+            var failed=beside ? null : new HashSet<(Side,string)>(); var ensured=beside ? null : new HashSet<string>();
+            var groups=part.GroupBy(s=>(phase:Phase(s.Op),depth:Phase(s.Op) switch {1=>s.Row.Path.Count(c=>c=='/'),4=>-s.Row.Path.Count(c=>c=='/'),_=>0},s.Op));
+            try
+            {
+                foreach(var group in groups.OrderBy(g=>g.Key.phase).ThenBy(g=>g.Key.depth))
+                {
+                    var outcome=await RunGroup(group,failed,ensured,feedsCaughtUp,ownedRoot,spaceExhausted,diskFull,ct);
+                    held |= outcome.held;
+                    if(outcome.stopped) return held;
+                }
+                if(failed!=null) await Record(owned.Where(s=>PathNames.Ancestors(s.Row.Key).Any(a=>failed.Contains((Destination(s.Op),a)))).Select(s=>Status(s,RecordKind.Waiting)).ToList(),ct);
+                return held;
+            }
+            // Rethrows unchanged; the filter records the first full disk so the other parts stop.
+            catch(Exception e) when(diskFull(e)) {throw;}
+        }
+    }
+
+    private async Task<(bool held,bool stopped)> RunGroup(IGrouping<(int phase,int depth,Op Op),Step> group,
+        HashSet<(Side,string)>? failed,HashSet<string>? ensured,bool feedsCaughtUp,bool ownedRoot,
+        CancellationToken spaceExhausted,Func<Exception,bool> diskFull,CancellationToken ct)
+    {
+        bool held=false, stopped=false; var op=group.Key.Op; var side=Destination(op); var results=new List<Recorded>(); var remote=new List<Step>(); var matching=new List<Step>();
+        var placements=op==Op.Download || (failed==null && op==Op.Release) ? new List<Task<Recorded?>>() : null;
+        var folders=new HashSet<string>(); var staged=new Dictionary<string,bool>();
+        try
+        {
+            foreach(var s in await DropWinnerRecords(group,ct))
+            {
+                if(op==Op.Download && placements is {Count:>0} && LocalFacts.IsPointer(s.Row.Local)) await Drain(placements,results);
+                // After a full disk no download or Keep starts in any part; the ordered part's other steps still run.
+                if(spaceExhausted.IsCancellationRequested && (failed==null || s.Op==Op.Download)) continue;
+                ct.ThrowIfCancellationRequested(); var path=s.Target ?? s.Row.Path;
+                using var file=new PairActivitySlot.WorkingFile();
+                Recorded? completed=null; Exception? error=null;
+                try
+                {
+                    // A new folder at the old place is settled only then too: until that, the number of the last sync tells where the old one went.
+                    if(!feedsCaughtUp && (s.Op==Op.DeleteRemote || s.Row is {Local:{IsFolder:true,Size:>=0} now,Base:{IsFolder:true} last} && now.FileId!=last.LocalFileId || s.Op==Op.DeleteLocal && s.Row.Local?.IsFolder==true || s.Op is Op.MoveRemote or Op.MoveLocal && s.Row.Base?.IsFolder==true || s.Op==Op.Download && s.Row.Local?.IsFolder==true)) { held=true; continue; }
+                    if((failed!=null && PathNames.Ancestors(path).Any(a=>failed.Contains((side,PathNames.Key(a))))) || Excluded(s)) completed=Status(s,RecordKind.Waiting);
+                    else if(side==Side.Remote && !(s.Op==Op.DeleteRemote && s.Row.Remote?.IsFolder==true)) remote.Add(s);
+                    else if(op==Op.Record) matching.Add(s);
+                    else if(placements!=null && (op==Op.Release || !LocalFacts.IsPointer(s.Row.Local) && InFolder(folders,On(s.Row,Side.Local))))
+                        placements.Add(Finish(s,feedsCaughtUp,ownedRoot,spaceExhausted,side,diskFull,ct));
+                    else if(await ApplyLocal(s,file,feedsCaughtUp,ownedRoot,ct,diskFull,failed!=null && op==Op.Release ? default : spaceExhausted,staged) is {} effect) completed=await effect;
+                    else if(op==Op.Download && LocalFacts.IsPointer(s.Row.Local)) Advance(1);
+                }
+                catch(Exception e) when(diskFull(e)) {stopped=true; break;}
+                catch(Exception e) when(!ct.IsCancellationRequested) { error=e; completed=Error(s,e,side); }
+                if(completed==null) continue;
+                results.Add(Report(s,side,completed,error));
+                Advance(1);
+            }
+        }
+        finally { if(placements!=null) await Drain(placements,results); }
+        if(op==Op.Record) {
+            var settled=new Recorded?[matching.Count]; // As many at once as the PC has processors, the default of ForEachAsync.
+            await Parallel.ForEachAsync(Enumerable.Range(0,settled.Length),ct,async (i,_)=>settled[i]=await Finish(matching[i],feedsCaughtUp,ownedRoot,spaceExhausted,side,diskFull,ct));
+            results.AddRange(settled.OfType<Recorded>());
+        }
+        if(!stopped) await SendRemote(op,remote,results,failed,ensured,ownedRoot,ct);
+        if(failed!=null) MarkDependencies(results,op,side,ensured!,failed);
+        await RecordGroup(results,ownedRoot,ct);
+        return (held,stopped);
+    }
+
+    // In a pending range the who-wins choice can take a file over a folder, or a folder over a file, that is unchanged since its last sync.
+    // Drop its record before the loser goes, or a stop in between would read as a deletion of the winner.
+    private async Task<IEnumerable<Step>> DropWinnerRecords(IGrouping<(int phase,int depth,Op Op),Step> group,CancellationToken ct)
+    {
+        if(group.Key.Op is not (Op.DeleteRemote or Op.DeleteLocal or Op.Download)) return group;
+        var rules=scope();
+        var clashes=group.Where(s=>s.Row.Base!=null && KindChange(s.Row) && rules.Range(s.Row.Key)!=null).ToHashSet();
+        if(clashes.Count==0) return group;
+        await store.RecordAsync(pair.Id,clashes.Select(s=>Status(s,RecordKind.Unbase,s.Row.LastError)).ToArray(),ct);
+        return group.Select(s=>clashes.Contains(s) ? s with {Row=s.Row with {Base=null}} : s);
+    }
+
+    private async Task SendRemote(Op op,List<Step> remote,List<Recorded> results,HashSet<(Side,string)>? failed,
+        HashSet<string>? ensured,bool ownedRoot,CancellationToken ct)
+    {
+        if(op is Op.CreateRemoteFolder or Op.Upload) {
+            var before=results.Count;
+            await EnsureParents(remote,results,failed!,ensured!,ct);
+            Advance(results.Count-before);
+        }
+        var sentBefore=results.Count;
+        // A file that has a new name on the PC goes up there first; its move takes it along, or its upload leaves the old name free.
+        if(op==Op.DeleteRemote && remote.Count!=0) {
+            var moved=await observed.MovedOutAsync(pair.Id,[..remote.Select(s=>s.Row.Key)],ct);
+            results.AddRange(remote.Where(s=>moved.Contains(s.Row.Key)).Select(s=>Status(s,RecordKind.Refused)));
+            remote.RemoveAll(s=>moved.Contains(s.Row.Key));
+        }
+        await RemoteBatch(remote,results,ct,ownedRoot);
+        Advance(results.Count-sentBefore);
+    }
+
+    private static void Advance(int count)
+    {
+        if(count>0 && PairActivitySlot.Current.Value is {} slot) lock(slot)
+            if(slot.Phase is {Kind:PairActivityKind.Apply,ProcessedChanges:{} done} plan)
+                slot.Phase=plan with {ProcessedChanges=done+count};
+    }
+
+    private async Task<Recorded?> Finish(Step s,bool caught,bool ownedRoot,CancellationToken spaceExhausted,Side side,Func<Exception,bool> diskFull,CancellationToken ct)
+    {
+        using var file=new PairActivitySlot.WorkingFile();
+        Recorded completed; Exception? error=null;
+        try {
+            if(await ApplyLocal(s,file,caught,ownedRoot,ct,diskFull,spaceExhausted) is not {} placement) return null;
+            completed=await placement;
+        }
+        catch(Exception e) when(diskFull(e)) {return null;}
+        catch(Exception e) when(!ct.IsCancellationRequested) { error=e; completed=Error(s,e,side); }
+        var reported=Report(s,side,completed,error);
+        Advance(1);
+        return reported;
+    }
+
+    // The effect gate: a step whose source or destination is at or under a rule or an ignore pattern is not run.
+    private bool Excluded(Step s)
+    {
+        var path=s.Target ?? s.Row.Path; var folder=s.Row.Local?.IsFolder ?? s.Row.Remote?.IsFolder ?? false;
+        return scope().Excludes(s.Row.Path,s.Row.Path,folder) || scope().Excludes(path,path,folder);
+    }
+
+    /// <summary>Renames each target in Dropbox (<see cref="Op.RenameRemote"/> steps) through the effect gate and the move route, and returns
+    /// each step's outcome. A successful rename schedules the row for retry; other outcomes leave it unchanged.</summary>
+    public async Task<IReadOnlyList<RenameOutcome>> RenameAsync(IReadOnlyList<Step> steps,CancellationToken ct)
+    {
+        var send=steps.Where(s=>!Excluded(s)).ToList(); var received=new Dictionary<Step,WriteResult?>(); var results=new List<Recorded>();
+        await RemoteBatch(send,results,ct,received:received);
+        if (results.Count != 0) await store.RecordAsync(pair.Id,results,ct);
+        return [.. steps.Select(s=>received.TryGetValue(s,out var reply) ? Reply(reply) : RenameOutcome.Changed)];
+    }
+    private static RenameOutcome Reply(WriteResult? reply) => reply switch {
+        {Outcome:Outcome.Done}=>RenameOutcome.Done, {Outcome:Outcome.Changed}=>RenameOutcome.Changed, {Outcome:Outcome.Transient}=>RenameOutcome.Busy,
+        {Outcome:Outcome.Permanent,Error:nameof(TextKey.FailDropboxTooManyFiles)}=>RenameOutcome.TooMany, {Outcome:Outcome.Permanent}=>RenameOutcome.Refused,
+        _=>RenameOutcome.Unconfirmed };
+    private Recorded RemoteError(Step s,WriteResult w) => w.Outcome switch {
+        Outcome.Changed=>Status(s,RecordKind.Refused),Outcome.Lost=>Status(s,RecordKind.Lost),
+        Outcome.Transient=>Status(s,RecordKind.Waiting,Limited(w) || w == WriteResult.Cancelled ? null : s.Op.ToString(),w.Wait),
+        Outcome.Permanent when s.Op==Op.MoveRemote && w.Error is nameof(TextKey.FailDropboxTooManyFiles)=>Status(s,RecordKind.Split),_=>Status(s,RecordKind.Failed,w.Error ?? nameof(TextKey.FailRemoteUnreadable)) };
+
+    // Joins the started placements once: their results go to the group record and the list is emptied. A Keep holds its file while it
+    // transfers, so it waits here for the downloads already started, and a full disk they find stops it.
+    private static async Task Drain(List<Task<Recorded?>> started,List<Recorded> results)
+    {
+        results.AddRange((await Task.WhenAll(started)).OfType<Recorded>()); started.Clear();
+    }
+
+    // An ordinary download into a confirmed folder opens concurrently; the Dropbox transfer limiter bounds how many are in flight.
+    // An unconfirmed folder (absent, or an ancestor missing) takes the one-at-a-time path, which creates it or reports why not.
+    private bool InFolder(HashSet<string> folders,string path)
+    {
+        var parent=PathNames.Parent(path);
+        if(parent.Length==0 || folders.Contains(parent)) return true;
+        try { return files.Read(pair,parent) is {IsFolder:true} && folders.Add(parent); }
+        catch(Exception e) when(e is ChangedUnderneathException or UnauthorizedAccessException ||
+            e is IOException && (LocalErrors.Missing(e.HResult) || (e.HResult & ushort.MaxValue)==LocalErrors.ErrorAccessDenied)) { return false; }
+    }
+
+    private static void MarkDependencies(List<Recorded> results,Op op,Side side,HashSet<string> ensured,HashSet<(Side,string)> failed)
+    {
+        foreach(var x in results)
+        {
+            if(op==Op.CreateRemoteFolder && x.Kind==RecordKind.Synced) ensured.Add(x.Read.Key);
+            if(x.Kind is not (RecordKind.Synced or RecordKind.Unbase)) failed.Add((side,x.Read.Key));
+        }
+    }
+
+    private Recorded Report(Step step,Side side,Recorded record,Exception? error=null)
+    {
+        if (record.Kind == RecordKind.Failed)
+        {
+            log.Line(LogLine.Of(nameof(RecordKind.Failed),step.Op.ToString(),record.Read.Path,record.Note ?? "",nameof(RecordKind.Failed),
+                WriteResult.LogRefusal(log,step.Op.ToString(),record.Read.Path,error) ? null : error));
+            if (record.Note == nameof(TextKey.DownloadIncomplete) &&
+                (error is ItemFailedException ? error.InnerException : error)?.Message is { Length: > 0 } message)
+                return record with { Note = SavedNotice.Of(record.Note, message) };
+        }
+        if (record.Kind is not (RecordKind.Synced or RecordKind.Unbase)) return record;
+        if (Phase(step.Op) != 0 && record.Note != nameof(TextKey.InfoFolderKept)) log.Line(EffectLine(step.Op,side,record));
+        else if (!string.IsNullOrEmpty(record.Note)) log.Result(step.Op.ToString(),record.Note,record.Read.Path);
+        return record;
+    }
+
+    internal static string EffectLine(Op op,Side side,Recorded record)
+    {
+        if (op == Op.Download && record.Recovery is {} copy)
+            return LogLine.Effect(nameof(Op.MoveLocal), record.Read.Path, copy.Path, nameof(Side.Local), record.Local?.Size, false);
+        var note = SavedNotice.KeptEntry(record.Note) == null ? record.Note ?? "" : SavedNotice.Read(record.Note).Reason!;
+        // A deletion has no resulting file; its size belongs to the removed side before the effect.
+        var local = op == Op.DeleteLocal ? record.Read.Local : record.Local;
+        var remote = op == Op.DeleteRemote ? record.Read.Remote : record.Remote;
+        var (folder, size) = side == Side.Local ? (local?.IsFolder, local?.Size) : (remote?.IsFolder, remote?.Size);
+        return LogLine.Effect(op.ToString(),record.NewPath ?? record.Read.Path,record.NewPath == null ? note : On(record.Read,side),side.ToString(),size,folder == true);
+    }
+
+    private System.Collections.Concurrent.ConcurrentQueue<ItemRow>? named;
+    private async Task Record(List<Recorded> batch,CancellationToken ct)
+    {
+        if(batch.Count==0) return;
+        var start=Stopwatch.GetTimestamp();
+        await store.RecordAsync(pair.Id,batch,ct);
+        if(named!=null) foreach(var r in batch) if(r.Kind==RecordKind.Failed && SavedNotice.Read(r.Note).Reason==nameof(TextKey.FailNameForbidden)) named.Enqueue(r.Read with {LastError=r.Note});
+        foreach (var record in batch)
+            if (record.Note != null && record.Kind is RecordKind.Refused or RecordKind.Lost or RecordKind.Split or RecordKind.ExportOnly or RecordKind.Waiting)
+                log.Result(record.Note, record.Kind.ToString(), record.Read.Path);
+        // The move reply names the folder, not the revisions or missing names beneath it.
+        if(batch.Any(r=>r.Kind==RecordKind.Lost || r is {Kind:RecordKind.Synced,Other:not null,Read:{Remote:not null,Base.IsFolder:true}})) Relist();
+        log.Line(LogLine.Of(LogLine.StageKind,"RecordAsync","",Text.Get(TextKey.RecordStageDetail,
+            (TextArg.Count, batch.Count.ToString(InvariantCulture)),
+            (TextArg.Elapsed, Stopwatch.GetElapsedTime(start).TotalMilliseconds.ToString("F0", InvariantCulture))),LogLine.EndedOutcome));
+    }
+    private Task RecordGroup(List<Recorded> results,bool ownedRoot,CancellationToken ct)
+    {
+        if(ownedRoot) for(int i=0;i<results.Count;i++)
+            if(results[i] is {Kind:RecordKind.Synced,Local:{IsFolder:false,Size:>=0} local} record &&
+                local.Cloud.HasFlag(LocalFacts.IsPointer(local)?LocalFacts.Pinned:LocalFacts.Unpinned)) results[i]=record with {Again=true};
+        return Record(results,ct);
+    }
+}
