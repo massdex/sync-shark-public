@@ -1,0 +1,177 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using Android.OS;
+using Android.Views;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Cli.Shared;
+using SyncShark.Host.Presentation;
+
+namespace SyncShark.Android.Screens;
+
+/// <summary>Owns Activity's visible query, run drill-down and list position.</summary>
+internal sealed class HistoryPage
+{
+    private readonly Main ui;
+    private CancellationTokenSource? visible;
+    private ActivityScreen? screen;
+    internal string Show = ActivityFilter.DefaultShow, Period = ActivityFilter.DefaultPeriod, Search = string.Empty;
+    internal string? PairId;
+    private HistoryPath? scope;
+    internal HistoryPath? Scope => scope;
+    internal int Days => Period==ActivityFilter.Retention ? Main.RetentionDays : ActivityFilter.Days(Period);
+    internal void SelectPair(string? pair){if(PairId!=pair) scope=null; PairId=pair;}
+    internal void Target(string? pair,string? path,bool folder)
+    {
+        Stop();
+        memory.Reset();
+        memory.ParentReading=default;
+        Run=null; LastDay=null; Show=ActivityFilter.DefaultShow; Period=ActivityFilter.Retention; PairId=pair;
+        scope=string.IsNullOrEmpty(path)?null:new HistoryPath(path,folder); Search=folder?string.Empty:path ?? string.Empty;
+        Operations.Clear(); Types.Clear();
+    }
+    internal HashSet<string> Operations = []; internal HashSet<FileGroup> Types = [];
+    // Snapshot.Items supplies a real list, including for a known empty selection.
+    internal IReadOnlyList<PairInfo> Pairs => memory.Pairs;
+    internal readonly HistoryMemory memory;
+    internal DateTime? LastDay;
+    internal Bundle? Run { get; private set; }
+    internal bool HasDetail => Run != null;
+    internal HistoryPage(Main ui, Bundle? state)
+    {
+        this.ui = ui;
+        memory = (HistoryMemory)new AndroidX.Lifecycle.ViewModelProvider(ui).Get(Java.Lang.Class.FromType(typeof(HistoryMemory)));
+        if (state == null) return;
+        Show = state.GetString(nameof(Show)) ?? Show; Period = state.GetString(nameof(Period)) ?? Period;
+        PairId = state.GetString(nameof(PairId)); Search = state.GetString(nameof(Search)) ?? string.Empty;
+        Operations.UnionWith(state.GetStringArray(nameof(Operations)) ?? []);
+        Types.UnionWith((state.GetStringArray(nameof(Types)) ?? []).Select(Enum.Parse<FileGroup>));
+        if(state.ContainsKey(nameof(LastDay)))LastDay=new DateTime(state.GetLong(nameof(LastDay)));
+        if(state.GetString(nameof(scope)) is {} path) scope=new HistoryPath(path,state.GetBoolean(nameof(HistoryPath.Folder)));
+        Run = state.GetBundle(nameof(Run));
+    }
+    internal Bundle Store()
+    {
+        var state = new Bundle();
+        state.PutString(nameof(Show),Show); state.PutString(nameof(Period),Period); state.PutString(nameof(PairId),PairId); state.PutString(nameof(Search),Search);
+        state.PutStringArray(nameof(Operations),[..Operations]); state.PutStringArray(nameof(Types),Types.Select(t=>t.ToString()).ToArray());
+        if(LastDay is {} day)state.PutLong(nameof(LastDay),day.Ticks);
+        screen?.Saved();
+        if(scope!=null){state.PutString(nameof(scope),scope.Path); state.PutBoolean(nameof(HistoryPath.Folder),scope.Folder);}
+        state.PutBundle(nameof(Run),Run); return state;
+    }
+    internal void Stop()
+    {
+        screen?.Saved();
+        visible?.Cancel(); visible?.Dispose(); visible = null; screen = null;
+    }
+    internal void HostChanged() {
+        if(ui.Snapshot.Items is not {} pairs) {
+            bool attached=screen!=null;
+            Stop();
+            memory.Reset();
+            memory.ParentReading=default;
+            memory.Pairs=[];
+            if(attached) Open();
+            return;
+        }
+        var selected=Run?.GetString(nameof(RunLines.Pair))??PairId;
+        // Only a list that just arrived can tell that the shown pair is gone; a new pair is chosen before its list arrives.
+        if(selected!=null && !ReferenceEquals(memory.Pairs,pairs) && !pairs.Any(p=>p.Definition.Id==selected)) {
+            // The page below a run of all pairs keeps its day.
+            if(PairId!=null) LastDay=null;
+            SelectPair(selected=null);
+            Run=null;
+            memory.ParentReading=default;
+            ui.UpdateNavigation();
+        }
+        var (since,until)=ActivityFilter.Bounds(LastDay??DateTime.Today,Days);
+        var run=Opened;
+        long? end=Run?.ContainsKey(nameof(RunLines.End))==true?Run.GetLong(nameof(RunLines.End)):null;
+        var request=new ActivityRequest(ActivityRead.Open,new(since,until,Show,Search,[..Operations],[..Types],Scope,Span:run,SpanEnd:end),Pair:selected,DetailLog:Run?.GetString(nameof(RunLines.Log)));
+        bool Changed(string? id,bool logs) {
+            IEnumerable<(string,string,string?)> Members(IEnumerable<PairInfo> rows)=>rows.Where(p=>id==null || p.Definition.Id==id)
+                .Select(p=>(p.Definition.Id,p.Definition.ConnectionId,logs?p.CurrentLog:null));
+            return memory.Instance!=ui.Snapshot.Instance || !Members(Pairs).ToHashSet().SetEquals(Members(pairs));
+        }
+        if(HasDetail && Changed(PairId,screen==null)) memory.ParentReading=default;
+        bool same=ActivityReader.SameSelection(memory.Selection??memory.Reading.Page?.Next,request) && !Changed(selected,false);
+        bool open=!same || screen==null && Changed(selected,true);
+        memory.Pairs=pairs;
+        memory.Instance=ui.Snapshot.Instance;
+        if(open) {
+            bool replace=screen!=null && (memory.Selection!=null || memory.Reading.Page!=null);
+            if(replace) Stop();
+            memory.Open(request,same);
+            if(replace) {
+                Open();
+                return;
+            }
+        }
+        screen?.HostChanged();
+    }
+    internal void Preview() => new ActivityScreen(ui,this,CancellationToken.None).BuildView();
+    internal void Resume() { if (visible == null) Open(); }
+    internal void Open()
+    {
+        Stop(); visible = CancellationTokenSource.CreateLinkedTokenSource(ui.Token);
+        var token = visible.Token;
+        screen = new ActivityScreen(ui,this,token);
+        screen.BuildView();
+        if(ui.Snapshot.Items!=null && ui.Snapshot.Generation!=null) HostChanged();
+    }
+    internal void DrillDown(RunLine line, RunHistory run)
+    {
+        Stop();
+        memory.ParentReading = memory.Reading;
+        memory.ParentReading.Before=null;
+        memory.Reset();
+        Run = new Bundle(); Run.PutString(nameof(RunLines.Pair),line.Pair); Run.PutString(nameof(RunLines.Log),line.Log);
+        Run.PutString(nameof(RunHistory),System.Text.Json.JsonSerializer.Serialize(run));
+        if (run.Outcome is not (RunHistory.Running or RunHistory.Unexpected) && line.RecordEnd is {} end) Run.PutLong(nameof(RunLines.End),end);
+        Open(); ui.UpdateNavigation();
+    }
+    internal void LeavePeer() => Stop();
+    internal void CloseDetail()
+    {
+        Stop();
+        Run = null;
+        memory.Reset();
+        memory.Reading = memory.ParentReading;
+        memory.ParentReading = default;
+        Open();
+        ui.UpdateNavigation();
+    }
+    internal void Changed() {
+        Stop();
+        memory.Reset();
+        Open();
+        ui.UpdateNavigation();
+    }
+    internal void Clear()
+    {
+        LastDay=null; Show = ActivityFilter.DefaultShow; Period = ActivityFilter.DefaultPeriod; PairId = null; scope=null; Search = string.Empty;
+        Operations.Clear(); Types.Clear(); Changed();
+    }
+    internal bool Filtered => ActivityFilter.IsActive(Show,Period,PairId) || Search.Length != 0 || Operations.Count != 0 || Types.Count != 0;
+    internal void AddFilterItem(IMenu menu)
+    {
+        var title = Filtered ? ui.GetString(Resource.String.filters_active) : ClientText.Get(ClientKey.ActivityFilters);
+        var item = menu.Add(0,Resource.Id.activity_filter,0,title)!;
+        item.SetIcon(Filtered ? Resource.Drawable.ic_filter_active : Resource.Drawable.ic_filter); item.SetShowAsAction(ShowAsAction.Always);
+    }
+    internal void Filters() => new HistoryFilters(ui,this).Show();
+    /// <summary>The line below the title: pair, period and kind, or the run whose events are shown.</summary>
+    internal string Showing()
+    {
+        string? Name(string? id) => Pairs.FirstOrDefault(p=>p.Definition.Id==id)?.Definition.Name ?? id;
+        string Joined(params string?[] parts) => string.Join(ui.GetString(Resource.String.row_separator),parts);
+        if(Run is {} detail && Opened is {} run) return Joined(Name(detail.GetString(nameof(RunLines.Pair))),
+            ClientText.Get(run.Kind==RunHistory.AutoSync ? ClientKey.RunKindAutoSync : ClientKey.RunKindRepair),RunLineText.LocalTime(run.Start));
+        return Joined([PairId==null ? ClientText.Get(ClientKey.AllPairs) : Name(PairId),
+            LastDay is {} day ? ActivityRows.DayText(day) : HistoryFilters.Periods(ui).First(p=>p.Id==Period).Label,
+            ..(Operations.Count==0 ? HistoryFilters.Shows.Where(s=>s.Id==Show) : HistoryFilters.Kinds.Where(k=>Operations.Contains(k.Id))).Select(k=>k.Label)]);
+    }
+    private RunHistory? Opened => Run?.GetString(nameof(RunHistory)) is {} text ? System.Text.Json.JsonSerializer.Deserialize<RunHistory>(text) : null;
+}

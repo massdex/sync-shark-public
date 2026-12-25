@@ -1,0 +1,6 @@
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+  <TextView android:id="@+id/preview_line" android:layout_width="match_parent" android:layout_height="wrap_content" android:accessibilityLiveRegion="polite"/>
+  <ImageView android:id="@+id/preview_page" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center_horizontal" android:adjustViewBounds="true" android:visibility="gone"/>
+  <!-- Without a height the video gets no surface and never opens; the sheet sets the real size once it is known. -->
+  <VideoView android:id="@+id/preview_video" android:layout_width="match_parent" android:layout_height="1dp" android:layout_gravity="center_horizontal" android:visibility="gone"/>
+</merge>

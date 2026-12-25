@@ -1,0 +1,120 @@
+using Massdex.SyncShark.Desktop.Host;
+using Massdex.SyncShark.Desktop.Presentation;
+using OptionKeys = SyncShark.Cli.Shared.OptionKeys;
+using PathNames = SyncShark.Core.Contracts.PathNames;
+
+namespace Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
+
+/// <summary>The open pair's two folder trees: what they list, and which folders are picked or ticked in them.</summary>
+public sealed class PairFolders : ObservableObject
+{
+    private readonly PairsViewModel page;
+    private readonly IStructuredHost host;
+    private readonly FolderDraft draft;
+    internal PairFolders(PairsViewModel page,IStructuredHost host,FolderDraft draft) { this.page=page; this.host=host; this.draft=draft; }
+    /// <summary>The drives of this PC, or nothing while no pair is open.</summary>
+    public FolderNode[] LocalTree { get; private set; } = [];
+    /// <summary>The root of the pair's Dropbox account, or nothing without an account.</summary>
+    public FolderNode[] RemoteTree { get; private set; } = [];
+    internal FolderSelection Selection { get; private set; }=new();
+    internal FolderListings Listings { get; private set; }=new();
+    /// <summary>Whether the picked folders share no folder that could be the pair's own.</summary>
+    internal bool SelectionError { get; private set; }
+    /// <summary>Whether the pair keeps its folders and only ticks differ; Save then stages those.</summary>
+    internal bool ProjectUnchanged { get; set; }
+    internal void NewListingSnapshot()=>Listings=new();
+    internal void LoadTrees(PairDef? def) {
+        Selection=new(); ProjectUnchanged=false; SelectionError=false;
+        if(def!=null) { Selection.Replace(OptionKeys.LocalValue,def.LocalRoot); Selection.Replace(SetExclusion.Remote,def.RemoteRoot); }
+        if(ReferenceEquals(def,page.Selected?.Definition)) ShowStates();
+        BuildTrees(def);
+    }
+    /// <summary>The Dropbox browser shared by the inline tree and its focused window.</summary>
+    public FolderTreeBrowser? Browser { get; private set; }
+    /// <summary>Browse or filter folders already listed on this computer.</summary>
+    public FolderTreeBrowser? PcBrowser {get;private set;}
+    internal void BuildTrees(PairDef? def) {
+        NewListingSnapshot();
+        LocalTree=def==null ? [] : DriveInfo.GetDrives().Select(d=>d.Name).Concat(def.LocalRoot.Length>0 && Path.GetPathRoot(def.LocalRoot) is {} volume ? [volume] : Array.Empty<string>()).Distinct(PathNames.Comparer).Select(volume=>new FolderNode(page,def,OptionKeys.LocalValue,volume,volume,true)).ToArray();
+        RemoteTree=def is { ConnectionId.Length:>0 } ? [new(page,def,SetExclusion.Remote,FolderPicker.Location,FolderPicker.Location,true)] : [];
+        PcBrowser?.Dispose(); PcBrowser=def==null?null:new(page,host,def,true); OnPropertyChanged(nameof(PcBrowser));
+        Browser?.Dispose(); Browser=RemoteTree.Length==0 ? null : new(page,host,def!); OnPropertyChanged(nameof(Browser));
+        OnPropertyChanged(nameof(LocalTree)); OnPropertyChanged(nameof(RemoteTree));
+    }
+    internal Action UndoFocusedTicks() {
+        var owner=Selection; var before=page.Editing!; var projected=ProjectUnchanged; var invalid=SelectionError; var error=page.ErrorMessage;
+        var undoChoices=Selection.UndoPoint(); var staged=draft.Staged.ToDictionary();
+        return ()=>{
+            if(!CurrentTree(owner) || page.Account!=before.ConnectionId) return;
+            undoChoices(); draft.RestoreStaged(staged); page.Define(before); ProjectUnchanged=projected; SelectionError=invalid; page.ErrorMessage=error; page.NotifyTicks();
+        };
+    }
+    private static string Endpoint(PairDef pair,string side) => side==OptionKeys.LocalValue ? pair.LocalRoot : pair.RemoteRoot;
+    private static (string Side,string Root) Opposite(PairDef pair,string side) { var other=side==OptionKeys.LocalValue ? SetExclusion.Remote : OptionKeys.LocalValue; return (other,Endpoint(pair,other)); }
+    // Inside the pair as saved; while its folders are being changed, no address is.
+    internal string? SavedPath(string side,string address) => SavedPair is {} pair ? FolderSelection.Relative(side,Endpoint(pair,side),address) : null;
+    private PairDef? SavedPair => page.Selected?.Definition is {} pair && !PairDraft.IsUnsaved(pair) && ReferenceEquals(page.Editing,pair) ? pair : null;
+    // A pair that keeps its folders has one draft, their states: the ticks that the top row shows, and that a click on it changes, are made from it.
+    private PairDef? FromStates => ProjectUnchanged || SelectionError ? null : SavedPair;
+    internal bool? ExplorerTick(string side,string address,bool appeared) => !ProjectUnchanged && SavedPath(side,address) is {Length:>0} path ? page.Tick(page.Selected!.Definition,path,side,appeared) : Selection.Tick(side,address);
+    internal bool CurrentTree(FolderSelection owner) => ReferenceEquals(owner,Selection);
+    internal bool ShowStates() {
+        if(FromStates is not {} pair || page.LoadingExclusions || !page.RulesLoaded(pair)) return false;
+        Selection.Load(pair,page.ExcludedPaths.Select(rule=>rule.Title),draft); return true;
+    }
+    // Before a change of the folders; while the page still reads the pair's rules, straight from those.
+    internal void SeedChoices() { if(!ShowStates() && FromStates is {} pair) Selection.Load(pair); }
+    internal void PickRoot(string side,string address) { if(page.Editing is not {} def || !RootsEditable(def)) return; SeedChoices(); Selection.PickRoot(side,address); UpdateRoots(def); }
+    // Whether the pair's folders can change now; the reason is shown when they cannot.
+    private bool RootsEditable(PairDef pair) {
+        if(PairDraft.AccountEditable(pair,page.Edited)) return true;
+        page.ErrorMessage=PairDraft.AccountTip(pair,false); return false;
+    }
+    private void UpdateRoots(PairDef def) {
+        try { var local=Selection.Root(OptionKeys.LocalValue); var remote=Selection.Root(SetExclusion.Remote); SelectionError=false; var next=def with {LocalRoot=local,RemoteRoot=remote}; page.Define(next);
+            ProjectUnchanged=page.Selected?.Definition is {} saved && !PairDraft.IsUnsaved(saved) && saved.SameEndpoints(next) && Selection.Differs(saved); }
+        catch(InvalidDataException ex) { SelectionError=true; page.ErrorMessage=ex.Message; }
+        page.NotifyTicks();
+    }
+    internal async Task ExplorerToggle(string side,string address,bool file,bool? tick,Func<bool> appeared) {
+        if(page.Editing is not {} pair || !page.Editable) return;
+        if(!ProjectUnchanged && SavedPath(side,address) is {Length:>0} path) { await page.Toggle(pair,side,path,appeared,tick); return; }
+        if(file) return;
+        SeedChoices();
+        // On the top row the unsaved ticks are in the selection now, so they do not lock it as other edits do.
+        var staged=draft.Staged.ToDictionary(); if(FromStates!=null && SavedPath(side,address)!=null) draft.Clear();
+        if(!RootsEditable(pair)) { draft.RestoreStaged(staged); return; }
+        Selection.SetFolder(side,address,tick!=true); UpdateRoots(pair);
+    }
+    internal Task<FolderChild[]> Listing(string side,string address) {
+        var def=page.Editing!; var path=SavedPath(side,address);
+        return Listings.Get(side,address,()=>Children(path!=null || side==OptionKeys.LocalValue
+            ? new(path!=null ? def.Id : null,side,path??address,Paged:true,SingleSide:true)
+            : new(null,null,address.Trim('/'),true,def.ConnectionId)));
+    }
+    private async Task<FolderChild[]> Children(FolderChildren request) {
+        var children=new List<FolderChild>();
+        void Add(FolderChild[] page) {
+            if(page.Any(row=>row==null)) throw new InvalidDataException(HostOutcomeText.Display(new(ApiResult.Malformed)));
+            children.AddRange(FolderPicker.Listable(page));
+        }
+        var reply=await host.Stream(request,Add,default);
+        if(!reply.IsOk()) throw new InvalidDataException(HostOutcomeText.Display(reply));
+        if(request.Account==null) Add(ApiExchange.Optional<FolderChild[]>(reply)??throw new InvalidDataException(HostOutcomeText.Display(new(ApiResult.Malformed))));
+        return children.ToArray();
+    }
+    internal bool Both(string side,string address) {
+        if(page.Editing is not {} def || FolderSelection.Relative(side,Endpoint(def,side),address) is not {Length:>0} path) return false;
+        var (other,root)=Opposite(def,side);
+        return root.Length!=0 && Listings.ContainsFolder(side,FolderSelection.Child(side,Endpoint(def,side),PathNames.Parent(path)),PathNames.Name(path)) && Listings.ContainsFolder(other,FolderSelection.Child(other,root,PathNames.Parent(path)),PathNames.Name(path));
+    }
+    internal bool DraftBroken(string side,string address) => page.Editing is {} def && FolderSelection.Relative(side,Endpoint(def,side),address) is {} path && Selection.Broken(path,def,true);
+    internal async Task Counterpart(string side,string address) {
+        if(page.Editing is not {} def || FolderSelection.Relative(side,Endpoint(def,side),address) is not {} path) return;
+        var (other,root)=Opposite(def,side); if(root.Length==0) return;
+        try { await Listing(other,FolderSelection.Child(other,root,path)); }
+        // This read only adds the two-sided badge. The other side's own row shows why that side cannot be read; here the reason goes to the log only.
+        catch(Exception e) when(e is not OutOfMemoryException) { page.Report(e); return; }
+        page.NotifyTicks();
+    }
+}

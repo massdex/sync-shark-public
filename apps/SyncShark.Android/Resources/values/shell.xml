@@ -1,0 +1,89 @@
+<resources>
+  <!-- A button made in code takes its look from the theme. -->
+  <attr name="shellMainAction" format="reference"/>
+  <attr name="shellDangerAction" format="reference"/>
+  <style name="ShellTheme" parent="Theme.Material3.DayNight.NoActionBar">
+    <item name="bottomSheetDialogTheme">@style/ThemeOverlay.SyncShark.Sheet</item>
+    <item name="android:popupMenuStyle">@style/ShellPopupMenu</item>
+    <item name="materialButtonStyle">@style/ShellAction</item>
+    <item name="shellMainAction">@style/ShellMainAction</item>
+    <item name="snackbarStyle">@style/ShellMessage</item>
+    <item name="snackbarTextViewStyle">@style/ShellMessageText</item>
+    <item name="snackbarButtonStyle">@style/ShellMessageAction</item>
+    <item name="shellDangerAction">@style/ShellDangerAction</item>
+    <item name="android:windowBackground">@color/shell_canvas</item>
+    <item name="android:colorAccent">@color/shell_accent</item>
+    <item name="colorPrimary">@color/shell_accent</item>
+    <item name="colorOnPrimary">@color/shell_on_accent</item>
+    <item name="colorPrimaryContainer">@color/brand_fill</item>
+    <item name="colorOnPrimaryContainer">@android:color/white</item>
+    <item name="colorSecondaryContainer">@color/shell_selected</item>
+    <item name="colorOnSecondaryContainer">@color/shell_ink</item>
+    <item name="colorSurface">@color/shell_canvas</item>
+    <item name="colorSurfaceContainer">@color/shell_surface</item>
+    <item name="colorSurfaceContainerHigh">@color/shell_raised</item>
+    <item name="colorOnSurface">@color/shell_ink</item>
+    <item name="colorOnSurfaceVariant">@color/shell_muted</item>
+    <item name="colorOutline">@color/shell_edge</item>
+    <item name="colorOutlineVariant">@color/shell_outline</item>
+    <item name="colorError">@color/shell_danger</item>
+    <item name="android:textColorPrimary">?attr/colorOnSurface</item>
+  </style>
+  <style name="ThemeOverlay.SyncShark.Popup" parent="ThemeOverlay.Material3">
+    <item name="android:popupMenuStyle">@style/ShellPopupMenu</item>
+    <item name="android:listPopupWindowStyle">@style/ShellListPopup</item>
+    <item name="android:textColorPrimary">?attr/colorOnSurface</item>
+    <item name="android:textColorSecondary">?attr/colorOnSurfaceVariant</item>
+    <item name="android:colorControlActivated">?attr/colorPrimary</item>
+  </style>
+  <!-- The surface of a menu, with its edge; a tint would paint over the edge. -->
+  <style name="ShellMessage" parent="Widget.Material3.Snackbar"><item name="android:background">@drawable/popup_surface</item><item name="backgroundTint">@null</item></style>
+  <style name="ShellMessageText" parent="Widget.Material3.Snackbar.TextView"><item name="android:textColor">?attr/colorOnSurface</item></style>
+  <style name="ShellMessageAction" parent="Widget.Material3.Button.TextButton.Snackbar"><item name="android:textColor">?attr/colorPrimary</item></style>
+  <style name="ShellListPopup" parent="@android:style/Widget.Material.ListPopupWindow">
+    <item name="android:popupBackground">@drawable/popup_surface</item>
+  </style>
+  <style name="ShellPopupMenu" parent="@android:style/Widget.Material.PopupMenu">
+    <item name="android:popupBackground">@drawable/popup_surface</item>
+  </style>
+  <style name="ThemeOverlay.SyncShark.Sheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+    <item name="bottomSheetStyle">@style/ShellSheetPanel</item>
+    <item name="android:windowSoftInputMode">adjustResize</item>
+    <item name="android:textColorPrimary">?attr/colorOnSurface</item>
+    <item name="android:textColorSecondary">?attr/colorOnSurfaceVariant</item>
+  </style>
+  <style name="ShellSheetPanel" parent="Widget.Material3.BottomSheet.Modal">
+    <item name="backgroundTint">?attr/colorSurfaceContainerHigh</item>
+    <item name="paddingBottomSystemWindowInsets">true</item>
+  </style>
+  <dimen name="shell_outline_width">1dp</dimen>
+  <style name="ShellAmoled" parent="ShellTheme">
+    <item name="colorSurface">@android:color/black</item>
+    <item name="android:windowBackground">@android:color/black</item>
+    <item name="colorSurfaceContainer">#101113</item><item name="colorSurfaceContainerHigh">#15171A</item>
+  </style>
+  <style name="ShellContrast" parent="ShellAmoled">
+    <item name="elevationOverlayEnabled">false</item>
+    <item name="colorSurfaceContainer">@android:color/black</item><item name="colorSurfaceContainerHigh">@android:color/black</item>
+    <item name="colorOnSurface">@android:color/white</item><item name="colorOnSurfaceVariant">@android:color/white</item>
+    <item name="colorOutline">@android:color/white</item><item name="colorOutlineVariant">@android:color/white</item><item name="colorSecondaryContainer">@android:color/white</item>
+    <item name="colorOnSecondaryContainer">@android:color/black</item>
+  </style>
+  <!-- Material spacing and the Android minimum touch target. -->
+  <dimen name="shell_icon_size">24dp</dimen>
+  <dimen name="activity_icon_size">28dp</dimen>
+  <dimen name="shell_gutter">16dp</dimen>
+  <dimen name="shell_gap">8dp</dimen>
+  <dimen name="touch_target">48dp</dimen>
+  <dimen name="shell_card_corner">12dp</dimen>
+  <dimen name="shell_card_pad">12dp</dimen>
+  <dimen name="row_height">72dp</dimen>
+  <dimen name="row_state_size">18dp</dimen>
+  <dimen name="page_actions_height">64dp</dimen>
+  <dimen name="empty_mark_size">40dp</dimen>
+  <item type="id" name="notices_action" />
+  <item type="id" name="activity_filter"/>
+  <style name="PageSubtitle" parent="RowText"/>
+  <style name="SectionTitle" parent="TextAppearance.Material3.TitleMedium"><item name="android:textSize">16sp</item><item name="android:textFontWeight">600</item></style>
+  <style name="SheetTitle" parent="SectionTitle"><item name="android:textSize">19sp</item></style>
+</resources>
