@@ -1,0 +1,119 @@
+using SyncShark.Core.Act;
+using SyncShark.Core.Decide;
+using SyncShark.Core.Store;
+
+namespace SyncShark.Core.Loop;
+
+internal static class BatchPlanner
+{
+    private static bool Unread(ItemRow r) => r.Local?.Size == -1 || r.Remote?.Size < 0;
+    private static async Task PlanMoves(Actor actor, Db db, PairDef pair, PathScope scope, IReadOnlyList<MoveMatch> moves, HashSet<string> keys, List<Step> steps, Dictionary<string,string> notes, CancellationToken ct)
+    {
+        // The old and new names of the moves that stand. A move carries everything at and under both, so those names leave the turn together.
+        var carried = new PrefixSet();
+        bool Open(string key) => keys.Contains(key) && !carried.Covers(key);
+        bool Outside(ItemRow r) => scope.Excludes(r.Path, r.Path, r.Local?.IsFolder ?? r.Remote?.IsFolder ?? false);
+        // A folder gets its new name before anything moves into it: in Dropbox and in Windows the first move into a missing folder makes it, and its name is taken.
+        var targets = moves.Select(m => m.To.Key).ToHashSet();
+        foreach (var group in moves.GroupBy(m => m.From.Key).OrderBy(g => g.Max(m => PathNames.Ancestors(m.To.Key).Count(targets.Contains))).ThenBy(g => g.Key, StringComparer.Ordinal))
+        {
+            bool twice = group.Select(m => m.MovedOn).Distinct().Count() > 1;
+            var ordered = group.OrderBy(m => m.To.Key, StringComparer.Ordinal).ToArray();
+            foreach (var m in ordered)
+            {
+                using var planning=PairActivitySlot.Current.Value?.At(PairActivityKind.Compare,m.From.Path);
+                // What goes into a moved folder waits with its old name until that move is recorded; alone, the old name would count as deleted.
+                if (carried.CoversAbove(m.To.Key)) carried.Add(m.From.Key);
+                if (!Open(m.To.Key)) continue;
+                var (move, note) = Outside(m.From) || Unread(m.From) || Unread(m.To) ? default : Decider.ForMove(m.From, m.To, m.MovedOn, twice);
+                // Dropbox and Windows move a folder with its current contents, so one folder move is mirrored only while the other side's subtree is unchanged.
+                if (move != null && m.From.Base?.IsFolder == true && !m.Waits)
+                {
+                    // An unusable new name must still reach the paired move refusal, never a deletion.
+                    bool? whole = move.Op == Op.MoveLocal && !DueBatch.Covered(db, pair, m, ct) && actor.CanName(m.To.Path) ? false
+                        : await actor.MovesWhole(m.From,m.To, m.MovedOn == Side.Local ? Side.Remote : Side.Local, ct);
+                    if (whole == null) { keys.Remove(m.From.Key); keys.Remove(m.To.Key); }
+                    if (whole != true) move = null;
+                }
+                // The one place that decides whether a move stands also gives its names their wait, or ends it once the old name is due.
+                if (move != null ? m.Waits : m.From.Base?.IsFolder == true && Open(m.From.Key))
+                    await DueBatch.Wait(db, pair.Id, m, move != null, ct);
+                if (move != null)
+                {
+                    if (!m.Waits) steps.Add(move);
+                    // The move carries the subtree; its rows are decided again once the move is recorded.
+                    carried.Add(m.From.Key);
+                    carried.Add(m.To.Key);
+                }
+                else if (note != null && (!twice || m == ordered[0] && ordered[0].To.Key != ordered[^1].To.Key))
+                    notes[m.To.Key] = note;
+            }
+        }
+        keys.RemoveWhere(carried.Covers);
+    }
+    private static async ValueTask<(bool Online, bool ReadAncestor)> Residency(Db db, PairDef current, ItemRow row, bool owned, CancellationToken ct)
+    {
+        if (!owned) return (false, false);
+        if (row.Local is { IsFolder: false } file)
+            return (LocalFacts.IsOnlineOnlyAttributes(file.Cloud) ? !file.Cloud.HasFlag(LocalFacts.Pinned) : file.Cloud.HasFlag(LocalFacts.Unpinned), false);
+        if (row.Local != null || row.Remote is not { IsFolder: false }) return (false, false);
+        if (current.Rules.NewFilesOnlineOnly) return (true, false);
+        return (await db.Observed.PinnedAncestorAsync(current.Id, row.Key, ct) == true, true);
+    }
+    // An unread item keeps its one notice and is tried again, exactly like a locked file; it starts no Repair. Only a pressed Retry scans it
+    // again, or for a folder that syncs again also a change or a start: a Repair of that item alone.
+    private static Step PlanUnread(ItemRow row) => new(Op.Fail, row, Note: row.Local?.Size != -1 ? nameof(TextKey.FailRemoteUnreadable)
+        : LocalFacts.IsSkipped(row.LastError) ? row.LastError : nameof(TextKey.FailLocalUnreadable));
+    // The new name of a due old name can join their move; only a due row is decided on its own.
+    internal static async Task<(bool,bool)> Turn(PairLoop loop, Actor actor, DueBatch batch,
+        IRemoteReader reader, RemoteFeed.RemoteFeed remote, bool caught, bool owned, DateTimeOffset now,
+        Db db, EngineSettings settings, ILog log, PairActivitySlot activity, CancellationToken ct)
+    {
+        activity.SetPhase(PairActivityKind.Compare,batch.Rows.Count);
+        var keys = batch.Rows.Concat(batch.Moves.Select(m => m.To)).Select(r => r.Key).ToHashSet(); var notes = new Dictionary<string,string>();
+        var steps = new List<Step>();
+        await PlanMoves(actor, db, batch.Pair, batch.Scope, batch.Moves, keys, steps, notes, ct);
+        var inputs = new Dictionary<string,DecideInput>();
+        int ancestorReads = 0; var unread = new List<ItemRow>();
+        foreach (var r in batch.Rows.Where(r => keys.Contains(r.Key)))
+        {
+            using var planning=activity.At(PairActivityKind.Compare,r.Path);
+            if (r.Remote?.Size == RemoteFacts.NonDownloadable) { steps.Add(new(Op.ExportOnly, r)); continue; }
+            var range = batch.Scope.Range(r.Key);
+            if (range is { Scanned: false }) continue; // Held until its range is scanned.
+            if (Unread(r)) { unread.Add(r); continue; }
+            // Missing on the side that a waiting removal empties: new on the side that keeps the folder, whatever was saved or chosen before.
+            var anew = r.Local == null && batch.Scope.Leaves(Side.Local, r.Key) || r.Remote == null && batch.Scope.Leaves(Side.Remote, r.Key);
+            if (anew) range = null;
+            var deleted = range is { OneSide: OneSidePolicy.RespectDeletes } && (range.Path.Length == 0 || range.Since != null) &&
+                r.Base == null && r.Local != null && r.Remote == null && await db.Observed.IsDeletedNameAsync(batch.Pair.Id, r.Key, ct);
+            // What arrives in a folder that only the PC will keep has to be on the PC.
+            var (wantOnline, readAncestor) = await Residency(db, batch.Pair, r, owned && !(r.Local == null && batch.Scope.Leaves(Side.Remote, r.Key)), ct);
+            if (readAncestor) ancestorReads++;
+            var input = new DecideInput(anew ? r with { Base = null } : r, range, now, null, deleted, null, reader.Clock, settings.CaseRenameSuffix, wantOnline);
+            inputs.Add(r.Key, input); steps.Add(Decider.For(input));
+        }
+        // A file can be read again without a change of its own, so each try looks at the disk before the stored answer counts.
+        var read = await actor.ReadAgainAsync(unread, ct);
+        steps.AddRange(unread.Where(r => !read.Contains(r.Key)).Select(PlanUnread));
+        if (ancestorReads != 0) log.Line(LogLine.Of(LogLine.StageKind, nameof(IObservedStore.PinnedAncestorAsync), "", ancestorReads.ToString(System.Globalization.CultureInfo.InvariantCulture), LogLine.EndedOutcome));
+        // A folder deleted in Dropbox decides about the unchanged files in it, unread, whether they are due in this turn or not.
+        var leaving = new PrefixSet();
+        foreach (var s in steps) if (s is { Op: Op.DeleteLocal, Row: { Local.IsFolder: true, Remote: null, Base: not null } }) leaving.Add(s.Row.Key);
+        for (int i = 0; i < steps.Count; i++)
+            if (steps[i] is { Op: Op.NeedHash, Row: { Local: { } local, Remote: null, Base: { } saved } row } && leaving.CoversAbove(row.Key) && Decider.LocalChanged(local, saved, null) == false)
+                steps[i] = new(Op.DeleteLocal, row);
+        var needs = steps.Where(s => s.Op is Op.NeedHash or Op.NeedDeletion).ToArray();
+        if (needs.Length != 0)
+        {
+            steps.RemoveAll(s => s.Op is Op.NeedHash or Op.NeedDeletion);
+            foreach (var p in await actor.PrepareAsync(needs, ct)) { using var planning=activity.At(PairActivityKind.Compare,p.Row.Path); steps.Add(Decider.For(inputs[p.Row.Key] with {LocalHash = p.LocalHash, Deletion = p.Deletion})); }
+        }
+        for (int i = 0; i < steps.Count; i++)
+            if (steps[i].Note == null && notes.TryGetValue(steps[i].Row.Key, out var note)) steps[i] = steps[i] with {Note = note};
+        lock(activity) activity.Phase=new(PairActivityKind.Apply,PlannedChanges:steps.Count,ProcessedChanges:0);
+        var named = new System.Collections.Concurrent.ConcurrentQueue<ItemRow>(); var held=await actor.RunAsync(steps, remote.CaughtUp && caught, ct, ownedRoot: owned, named: named); await loop.FixNames(actor, named, ct);
+        return (steps.Any(s => s.Op == Op.Download && s.Row.Local != null ||
+            !held && s.Op == Op.MoveLocal && s.Row.Base?.IsFolder == true),held);
+    }
+}

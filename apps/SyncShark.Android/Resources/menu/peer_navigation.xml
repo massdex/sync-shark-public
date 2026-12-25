@@ -1,0 +1,8 @@
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- ScreenActivity gives each tab its shared words, and the shared signs of Pairs, Files and Activity. -->
+  <item android:id="@+id/tab_home" android:icon="@drawable/ic_grid" />
+  <item android:id="@+id/tab_pairs" />
+  <item android:id="@+id/tab_files" />
+  <item android:id="@+id/tab_activity" />
+  <item android:id="@+id/tab_settings" android:icon="@drawable/ic_settings" />
+</menu>

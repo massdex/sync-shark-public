@@ -1,0 +1,7 @@
+namespace check
+
+# Additional declarations reconstructed from the v0.3.95 spec snapshot (docs/design/dropbox-routes.json).
+route user (Arg, Res, Err)
+    attrs
+        scope = "account_info.read"
+        is_preview = true

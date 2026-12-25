@@ -1,0 +1,5 @@
+<!-- The round actions of the status card, before the pair picker. -->
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+  <com.google.android.material.button.MaterialButton android:id="@+id/home_notices" style="@style/ShellRoundAction"/>
+  <com.google.android.material.button.MaterialButton android:id="@+id/home_pause" style="@style/ShellRoundAction"/>
+</merge>
