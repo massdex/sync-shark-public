@@ -1,0 +1,91 @@
+using System.Collections.Concurrent;
+using Android.OS;
+using Android.OS.Storage;
+using Microsoft.Win32.SafeHandles;
+
+namespace SyncShark.Android.Tests;
+
+/// <summary>Files that another app gives to Android's own window. An address ends in a number; what the app states about the file is up to the test.</summary>
+[ContentProvider(new[] { SelectedDocuments.Authority }, Exported = false)]
+public sealed class SelectedDocuments : ContentProvider
+{
+    private const string Authority = "io.massdex.syncshark.tests.selected";
+    private static readonly ConcurrentDictionary<string, Document> Documents = new();
+    private static int last;
+
+    public SelectedDocuments() { }
+    public SelectedDocuments(IntPtr handle, global::Android.Runtime.JniHandleOwnership ownership) : base(handle, ownership) { }
+
+    /// <summary>What the app states, null for what it does not, how it opens the file, and what it does before it states anything; that gets the signal
+    /// of a cancel, null when the asker gave none.</summary>
+    internal sealed record Document(string? Name, long? Size, long? Modified, Func<ParcelFileDescriptor> Open, Action<CancellationSignal?>? Asked = null);
+
+    internal static string Serve(Document document)
+    {
+        var id = Interlocked.Increment(ref last).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Documents[id] = document;
+        return ContentResolver.SchemeContent + "://" + Authority + "/document/" + id;
+    }
+
+    internal static ParcelFileDescriptor OnDisk(string path) => ParcelFileDescriptor.Open(new Java.IO.File(path), ParcelFileMode.ReadOnly)!;
+
+    /// <summary>A pipe that gives the bytes and then ends, with the failure if there is one. It stays open until <paramref name="end"/>.</summary>
+    internal static ParcelFileDescriptor Pipe(byte[] bytes, string? failure = null, Task? end = null)
+    {
+        var pipe = ParcelFileDescriptor.CreateReliablePipe()!;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using (var to = new FileStream(new SafeFileHandle(pipe[1].Fd, ownsHandle: false), FileAccess.Write, bufferSize: 0)) await to.WriteAsync(bytes);
+                if (end != null) await end;
+            }
+            finally
+            {
+                if (failure == null) pipe[1].Close();
+                else pipe[1].CloseWithError(failure);
+            }
+        });
+        return pipe[0];
+    }
+
+    /// <summary>A file that its app only imitates: Android asks the app for each part of it.</summary>
+    internal static ParcelFileDescriptor Imitated(byte[] bytes) =>
+        ((StorageManager)global::Android.App.Application.Context.GetSystemService(Context.StorageService)!)
+            .OpenProxyFileDescriptor(ParcelFileMode.ReadOnly, new Parts(bytes), new Handler(Looper.MainLooper!));
+
+    private sealed class Parts(byte[] bytes) : ProxyFileDescriptorCallback
+    {
+        public override long OnGetSize() => bytes.Length;
+        public override int OnRead(long offset, int size, byte[]? data)
+        {
+            var count = (int)Math.Clamp(bytes.Length - offset, 0, size);
+            Array.Copy(bytes, offset, data!, 0, count);
+            return count;
+        }
+        public override void OnRelease() { }
+    }
+
+    public override bool OnCreate() => true;
+    public override string? GetType(global::Android.Net.Uri uri) => null;
+    public override global::Android.Database.ICursor? Query(global::Android.Net.Uri uri, string[]? projection, string? selection, string[]? args, string? order)
+    {
+        var document = Documents[uri.LastPathSegment!];
+        var stated = new List<(string Column, Java.Lang.Object Value)>();
+        if (document.Name is { } name) stated.Add((global::Android.Provider.IOpenableColumns.DisplayName, new Java.Lang.String(name)));
+        if (document.Size is { } size) stated.Add((global::Android.Provider.IOpenableColumns.Size, Java.Lang.Long.ValueOf(size)!));
+        if (document.Modified is { } modified) stated.Add((global::Android.Provider.DocumentsContract.Document.ColumnLastModified, Java.Lang.Long.ValueOf(modified)!));
+        var row = new global::Android.Database.MatrixCursor(stated.Select(s => s.Column).ToArray());
+        row.AddRow(stated.Select(s => s.Value).ToArray());
+        return row;
+    }
+    public override global::Android.Database.ICursor? Query(global::Android.Net.Uri uri, string[]? projection, string? selection, string[]? args, string? order, CancellationSignal? stop)
+    {
+        Documents[uri.LastPathSegment!].Asked?.Invoke(stop);
+        return Query(uri, projection, selection, args, order);
+    }
+    public override ParcelFileDescriptor? OpenFile(global::Android.Net.Uri uri, string mode) => Documents[uri.LastPathSegment!].Open();
+    public override global::Android.Net.Uri? Insert(global::Android.Net.Uri uri, ContentValues? values) => throw new NotSupportedException();
+    public override int Delete(global::Android.Net.Uri uri, string? s, string[]? args) => throw new NotSupportedException();
+    public override int Update(global::Android.Net.Uri uri, ContentValues? values, string? s, string[]? args) => throw new NotSupportedException();
+}
