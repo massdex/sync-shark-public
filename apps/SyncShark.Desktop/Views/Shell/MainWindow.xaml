@@ -1,0 +1,74 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:text="clr-namespace:Massdex.SyncShark.Desktop.Text" xmlns:presentation="clr-namespace:Massdex.SyncShark.Desktop.Presentation" x:Class="Massdex.SyncShark.Desktop.Views.Shell.MainWindow" Title="{text:Text Key=AppTitle}" WindowStyle="None" Width="{StaticResource ShellWidth}" Height="{StaticResource ShellHeight}" MaxHeight="{Binding Height,Source={x:Static SystemParameters.WorkArea}}" MaxWidth="{Binding Width,Source={x:Static SystemParameters.WorkArea}}" MinWidth="{StaticResource ShellMinWidth}" MinHeight="{StaticResource ShellMinHeight}" WindowStartupLocation="CenterScreen" Background="{DynamicResource Canvas}" Foreground="{DynamicResource Ink}" FontFamily="Segoe UI" FontSize="{StaticResource WindowFontSize}" UseLayoutRounding="True">
+  <WindowChrome.WindowChrome>
+    <WindowChrome CaptionHeight="{StaticResource ShellCaptionHeight}" ResizeBorderThickness="{StaticResource ResizeBorder}" CornerRadius="0" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
+  </WindowChrome.WindowChrome>
+  <DockPanel Background="{DynamicResource Canvas}">
+    <Border DockPanel.Dock="Top" Height="{StaticResource ShellCaptionHeight}" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="{StaticResource RowBorder}">
+      <DockPanel Margin="{StaticResource ShellCaptionMargin}">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True" VerticalAlignment="Top">
+          <Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=Minimize}" Click="MinimizeWindow"><presentation:CommandGlyph IconName="minimize"/></Button>
+          <Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=Maximize}" Click="MaximizeWindow"><presentation:CommandGlyph IconName="maximize"/></Button>
+          <Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=CloseWindow}" Click="CloseWindow"><presentation:CommandGlyph IconName="close"/></Button>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Image Style="{StaticResource BrandFin}"/>
+          <StackPanel Margin="{StaticResource ShellTitleMargin}" VerticalAlignment="Center"><TextBlock Style="{StaticResource BrandTitle}" Text="{text:Text Key=AppName}"/><TextBlock FontSize="{StaticResource CaptionFontSize}" Foreground="{DynamicResource MutedInkBrush}" Text="{text:Text Key=AppSubtitle}"/></StackPanel>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition x:Name="Sidebar" Width="{StaticResource ExpandedRailColumn}"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <Border Grid.Column="0" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="{StaticResource RailBorder}">
+        <DockPanel Margin="{StaticResource RailMargin}">
+          <Button x:Name="RailToggle" DockPanel.Dock="Bottom" Style="{StaticResource IconButton}" ToolTip="{text:Text Key=WorkspaceMenu}" AutomationProperties.Name="{text:Text Key=WorkspaceMenu}" Click="ToggleSidebar"><presentation:CommandGlyph IconName="compactRows"/></Button>
+          <ListBox x:Name="Rail" Tag="{x:Static Visibility.Visible}" DockPanel.Dock="Top" ItemsSource="{Binding Navigation}" SelectedItem="{Binding SelectedNavigation}" Style="{StaticResource NavListStyle}" >
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate>
+                <presentation:NavigationRailPanel/>
+              </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <StackPanel Orientation="Horizontal" ToolTip="{Binding Title}">
+                  <presentation:CommandGlyph IconName="{Binding IconName}" Width="{StaticResource RailIconSize}" Height="{StaticResource RailIconSize}"><presentation:CommandGlyph.Style><Style TargetType="presentation:CommandGlyph"><Setter Property="Margin" Value="{StaticResource RailIconMargin}"/><Style.Triggers><DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType=ListBox}}" Value="Collapsed"><Setter Property="Margin" Value="0"/></DataTrigger></Style.Triggers></Style></presentation:CommandGlyph.Style></presentation:CommandGlyph>
+                  <TextBlock Visibility="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBox}}" Text="{Binding Title}" Foreground="{Binding RelativeSource={RelativeSource AncestorType=ListBoxItem}, Path=Foreground}"/>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </Border>
+      <Grid Grid.Column="1">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <Border Grid.Row="0" Background="{DynamicResource PausedBrush}" Padding="{StaticResource ShellBannerPadding}" Visibility="{Binding HasBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
+          <TextBlock Text="{Binding BannerText}" Foreground="{DynamicResource OnWarning}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+        </Border>
+        <ContentControl Grid.Row="1" Content="{Binding CurrentViewModel}" IsEnabled="{Binding IsInteractionEnabled}"/>
+        <Border Grid.RowSpan="2" Background="{DynamicResource Canvas}" Visibility="{Binding IsConnecting, Converter={StaticResource BooleanToVisibilityConverter}}">
+          <ContentControl Template="{StaticResource PageLoading}" AutomationProperties.Name="{text:Text Key=ConnectingTitle}">
+            <StackPanel><TextBlock Text="{text:Text Key=ConnectingTitle}" HorizontalAlignment="Center"/><TextBlock Text="{text:Text Key=ConnectingDetail}" Style="{StaticResource Caption}" HorizontalAlignment="Center"/></StackPanel>
+          </ContentControl>
+        </Border>
+        <Border Grid.RowSpan="2" Background="{DynamicResource Canvas}" Visibility="{Binding ShowConnectionPanel, Converter={StaticResource BooleanToVisibilityConverter}}">
+          <Grid>
+          <ContentControl Template="{StaticResource PageLoading}" Content="{Binding ConnectionTitle}" AutomationProperties.Name="{Binding ConnectionTitle}" Visibility="{Binding Tray.IsUpdating,Converter={StaticResource BooleanToVisibilityConverter}}"/>
+          <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="{StaticResource ConnectionMaxWidth}" Visibility="{Binding Tray.IsUpdating,Converter={StaticResource InverseBoolToVisibility}}">
+            <TextBlock Text="{Binding ConnectionTitle}" FontSize="{StaticResource ConnectionTitleFontSize}" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding ConnectionDetail}" Style="{StaticResource Caption}" Margin="{StaticResource ConnectionDetailMargin}" TextAlignment="Center" TextWrapping="Wrap"/>
+            <StackPanel HorizontalAlignment="Center" Margin="{StaticResource ConnectionActionsMargin}">
+              <Button Style="{StaticResource IconButton}" ToolTip="{text:Text Key=StartSyncShark}" Command="{Binding StartHostCommand}" Visibility="{Binding ShowStartButton, Converter={StaticResource BooleanToVisibilityConverter}}"><presentation:CommandGlyph IconName="play"/></Button>
+            </StackPanel>
+          </StackPanel>
+          </Grid>
+        </Border>
+        <TextBlock Grid.RowSpan="2" VerticalAlignment="Top" Style="{StaticResource ErrorText}" Text="{Binding ErrorMessage}" Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+      </Grid>
+    </Grid>
+  </DockPanel>
+</Window>

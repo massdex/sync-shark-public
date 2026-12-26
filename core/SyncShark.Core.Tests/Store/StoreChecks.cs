@@ -1,0 +1,84 @@
+using System.Security.Cryptography;
+
+namespace SyncShark.Core.Tests.Store;
+
+/// <summary>Runs the store's scenarios in order on one shared store and holds what they share.</summary>
+internal static class StoreChecks
+{
+    public static async Task Run()
+    {
+        using var schema = typeof(Db).Assembly.GetManifestResourceStream(Db.SchemaResource)!;
+        Check.Require(Convert.ToHexString(SHA256.HashData(schema)).Equals(SchemaPin.Sha256, StringComparison.OrdinalIgnoreCase), "Embedded schema differs");
+        var temp = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(temp.FullName, "store.db");
+        try
+        {
+            await using (var db = await Db.OpenAsync(path, default))
+            {
+                using (var c = db.Connect()) Check.Require((long)c.Scalar(SqlKey.Version)! == Db.CurrentVersion, "A new store is not of the current version");
+                var pair = new PairDef("pair", "Pair", temp.FullName, "", "dropbox", "account", new([new("excluded")], []), null, null);
+                await db.Pairs.AddAsync(pair, default);
+                await PauseAll(db, pair);
+                await RecordingChecks.RetryAmongFresh(db, pair);
+                await RecordingChecks.RefusedOlderVersion(db, pair);
+                await RecordingChecks.ScannedTimes(db, pair);
+                await ObservationChecks.Observations(db, pair);
+                await ObservationChecks.RemotePageWithReservedName(db, pair.Id);
+                await RepairSessionChecks.Repair(db, pair.Id);
+                await RepairSessionChecks.RangeEvidence(db, pair);
+                await ObservationChecks.PreparedIgnores(db, pair);
+                await RecordingChecks.Recording(db, pair.Id);
+                await RecordingChecks.EarlyEcho(db, pair.Id);
+                await StoreLookupChecks.PreviewSnapshot(db, pair.Id);
+                StoreLookupChecks.LookupPlans(db, pair.Id);
+                await StoreMoveChecks.MoveRules(db, pair.Id);
+                await ObservationChecks.FolderReplacement(db, pair.Id);
+                await TombstoneChecks.Run(db, pair);
+                await ObservationChecks.FolderBecameFile(db, pair.Id);
+                await StoreLookupChecks.PathsById(db, pair.Id, path);
+            }
+            await CloudStoreChecks.CloudStore(temp.FullName);
+            await StoreMoveChecks.FolderMoveStatements(temp.FullName);
+            await StoreMoveChecks.ConfirmedMoveNotesDropbox(temp.FullName);
+            await StoreMoveChecks.MoveOnPcNotesNoDropbox(temp.FullName);
+            await FullDiskChecks.FullDisk(temp.FullName);
+            Check.Require(!File.Exists(path + "-wal") && !File.Exists(path + "-shm"), "Store disposal left WAL sidecars open");
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+
+    // Pausing several pairs is one write: all of them or none.
+    private static async Task PauseAll(Db db, PairDef pair)
+    {
+        var other = pair with { Id = "second" };
+        await db.Pairs.AddAsync(other, default);
+        using (var c = db.Connect()) {
+            using var cmd = c.Connection.CreateCommand();
+            cmd.CommandText = "CREATE TRIGGER reject_pause BEFORE UPDATE OF state_json ON pair WHEN OLD.id='second' BEGIN SELECT RAISE(ABORT,'save failed'); END";
+            cmd.ExecuteNonQuery();
+            try { await db.Pairs.SetPausedAsync([pair.Id,other.Id],true,default); throw new InvalidOperationException("Expected save failure"); }
+            catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode == 19) { }
+            Check.Require((await db.Pairs.ListAsync(default)).All(p => !p.Rules.Paused),"Pause all left a partial update");
+            cmd.CommandText = "DROP TRIGGER reject_pause"; cmd.ExecuteNonQuery();
+        }
+        await db.Pairs.SetPausedAsync([pair.Id,other.Id],true,default);
+        Check.Require((await db.Pairs.ListAsync(default)).All(p => p.Rules.Paused),"Pause all missed a pair");
+        await db.Pairs.SetPausedAsync([pair.Id,other.Id],false,default);
+        Check.Require((await db.Pairs.ListAsync(default)).All(p => !p.Rules.Paused),"Resume all missed a pair");
+        await db.Pairs.RemoveAsync(other.Id,default);
+    }
+
+    internal static Task<ItemRow?> Row(Db db, string p, string name) => Task.FromResult(db.Pairs.Find(p,PathNames.Key(name)));
+
+    internal static Task Local(Db db, string p, string name, LocalFacts? f) => db.Observed.ApplyLocalAsync(p, [new(name, f)], null, default);
+    internal static Task Remote(Db db, string p, string name, RemoteFacts? f) => db.Observed.ApplyRemoteAsync(p, [new(name, f)], null, default);
+    internal static async Task<Notice?> NoticeFor(Db db, string p, string path)
+    {
+        await foreach (var notice in db.Notices.NoticesAsync(p, default))
+            if (notice.Path == path) return notice;
+        return null;
+    }
+}
