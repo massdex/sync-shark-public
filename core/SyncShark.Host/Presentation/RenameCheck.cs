@@ -11,21 +11,21 @@ public static class RenameCheck
 {
     /// <summary>The text of a refused part: the character itself, or the name of a final dot, final space or reserved name.</summary>
     public static string PartText(string part) => part switch {
-        PathNames.EndsWithDot => ClientText.Get(ClientKey.PartEndsWithDot), PathNames.EndsWithSpace => ClientText.Get(ClientKey.PartEndsWithSpace),
-        PathNames.ReservedName => ClientText.Get(ClientKey.PartReservedName), _ => ClientText.Format(ClientKey.PartCharacter, part) };
+        WindowsNames.EndsWithDot => ClientText.Get(ClientKey.PartEndsWithDot), WindowsNames.EndsWithSpace => ClientText.Get(ClientKey.PartEndsWithSpace),
+        WindowsNames.ReservedName => ClientText.Get(ClientKey.PartReservedName), _ => ClientText.Format(ClientKey.PartCharacter, part) };
 
     /// <summary>The text of a rename outcome word.</summary>
     public static string OutcomeText(string word) =>
-        Enum.GetValues<RenameOutcome>().Where(o => NoticeActionResult.Word(o) == word).Select(o => ClientText.Get("Rename" + o)).FirstOrDefault() ?? word;
+        Enum.GetValues<RenameOutcome>().Where(o => NoticeActionResult.Word(o) == word).Select(o => ClientText.Format("Rename" + o, DeviceWords.Os)).FirstOrDefault() ?? word;
 
     /// <summary>The box's title.</summary>
-    public static string Title(bool swap) => ClientText.Get(swap ? ClientKey.SwapCharacterTitle : ClientKey.RenameTitle);
+    public static string Title(bool swap) => ClientText.Get(swap ? ClientKey.SwapCharacter : ClientKey.RenameTitle);
 
     /// <summary>What Swap replaces: the chosen part, or every refused part; none for Rename.</summary>
     public static string? SwapLabel(bool swap, string? part) => !swap ? null : part is { } chosen ? ClientText.Format(ClientKey.SwapReplace, PartText(chosen)) : ClientText.Get(ClientKey.SwapReplaceAll);
 
     /// <summary>Why the typed replacement cannot be used, or null.</summary>
-    public static string? Refused(bool swap, string replacement) => swap && PathNames.RefusedCharacter(replacement) is { } refused ? ClientText.Format(ClientKey.SwapRefused, refused) : null;
+    public static string? Refused(bool swap, string replacement) => swap && WindowsNames.RefusedCharacter(replacement) is { } refused ? ClientText.Format(ClientKey.SwapRefused, refused) : null;
 
     /// <summary>The check the client makes as the user types, before anything is sent.</summary>
     public static string? Local(string newName) => newName.Length == 0 ? ClientText.Get(ClientKey.RenameEmpty) : newName.Contains(PathNames.PathSeparator[0]) ? ClientText.Get(ClientKey.RenameSlash) : null;
@@ -41,7 +41,7 @@ public static class RenameCheck
         Local(newName) ?? (line.Outcome == NoticeActionResult.Changed ? ClientText.Get(ClientKey.NoticeChanged) : line.Outcome is { } word ? OutcomeText(word) : null);
 
     /// <summary>The single target's explanation, when one item is renamed; <paramref name="device"/> is the client's word for its own side.</summary>
-    public static string? Explanation(IReadOnlyList<RenameLine> lines, string device) => lines is [{ } one] ? ClientText.Format(ClientKey.RenameExplain, PathNames.Name(one.Target ?? one.Path), device) : null;
+    public static string? Explanation(IReadOnlyList<RenameLine> lines, string device) => lines is [{ } one] ? ClientText.Format(ClientKey.RenameExplain, PathNames.Name(one.Target ?? one.Path), device, DeviceWords.Os) : null;
 
     /// <summary>
     /// The preview of the asked rows first, then of the current <paramref name="lines"/> (NewName null where the user did not edit it);

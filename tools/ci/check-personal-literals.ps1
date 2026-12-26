@@ -1,7 +1,7 @@
 #requires -Version 7.0
 # Requires: PowerShell 7 and git with PCRE grep.
 # Fail when a tracked file carries the owner's personal data or a real fixture name.
-# Tracked mode excludes separately published documentation.
+# Tracked mode leaves out docs/ and the agent instructions, which the export does not carry.
 #
 # Generic shapes only; private patterns come from outside the repository.
 [CmdletBinding()]
@@ -30,7 +30,7 @@ if ($ExportRoot) {
     if (-not $NoExclusions -or $Staged) { throw 'Export scans require -NoExclusions and cannot use -Staged.' }
     if (-not $PrivatePatterns) { throw 'Export scans require the private literal list (SYNCSHARK_PRIVATE_LITERALS).' }
     $suffix = @('resources[\\/]+(?:evidence|references|worklists)', '[\\/]\.claude[\\/]', '[\\/]worktrees[\\/]',
-        'subagents?[\\/]', '\bD-\d{4}-\d+\b', '\b(?:product|process)-\d{4}\b|\bruling R?\d+\b', '"family"\s*:', '\b(?:AGENTS|CLAUDE)\.md\b')
+        'subagents?[\\/]', '\bD-\d{4}-\d+\b', '\b(?:product|process|gui|pend)-(?:v\d+-)?\d{3,}\b|\bruling R?\d+\b', '"family"\s*:', '\b(?:AGENTS|CLAUDE)\.md\b')
     if ($BuiltInPatterns) { $BuiltInPatterns.Value = $shapes + $suffix }
     $patterns = $shapes + $PrivatePatterns + $suffix
     if ($GetPatterns) { return $patterns }
@@ -66,9 +66,8 @@ try {
     } elseif ($Staged) { throw 'Staged scans require SYNCSHARK_PRIVATE_LITERALS.' } else { Write-Host 'private literal list not set; generic shapes only' }
     if ($Staged -and -not $private) { throw 'Staged scans require a nonempty private literal list.' }
     $patterns = $shapes + $private
-    # '.' keeps the search rooted at the work tree; the exclusions drop the
-    # separately published material.
-    $pathspecs = @('.', ':(exclude)docs/', ':(exclude)[A]GENTS.md')
+    # '.' keeps the search rooted at the work tree; the exclusions drop what the export leaves out.
+    $pathspecs = @('.', ':(exclude)docs/', ':(exclude)[A]GENTS.md', ':(exclude)[C]LAUDE.md')
 
     $found = $false
     $index = 0

@@ -28,6 +28,10 @@ public sealed record ApiResult(string Status, object? Value = null, string? Reas
     }
     /// <summary>Whether the host returned a successful result.</summary>
     public bool IsOk() => Status == Ok;
+    /// <summary>Whether the reply says that nothing was done: the call was refused before it was sent or before its work began.</summary>
+    public bool NothingDone() => Status is Invalid or Absent or NotReady or Unsupported or NotRunning or NotTrusted or Unavailable or Stale;
+    /// <summary>Whether a log was read up to a line that cannot be shown; reading it again gives the same answer.</summary>
+    public bool LogDamaged() => Status is Malformed or Unrepresentable;
     /// <summary>The refusal's text when the host set one, else the diagnostic reason.</summary>
     public string? ShownReason() => Refusal is {} key ? Text.Get(key) : Reason;
 }

@@ -1,13 +1,8 @@
 using Massdex.SyncShark.Desktop.Views.Runs;
 using System.Globalization;
-using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
 using Massdex.SyncShark.Desktop.Presentation;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels.Runs;
 using SyncShark.Cli.Shared;
-using Massdex.SyncShark.Desktop.Host.Fake;
 using Massdex.SyncShark.Desktop.ViewModels.Home;
 using Massdex.SyncShark.Desktop.Views.Home;
 using SyncShark.Core.Contracts;
@@ -39,18 +34,10 @@ public sealed class ActivityEventRenderTests(WpfTestApp wpf)
         } finally { CultureInfo.CurrentCulture=prior; }
     });
 
-    private void Render(string theme, Action<App> render) => wpf.Run(app => {
-        var resources = app.Resources.MergedDictionaries;
-        var prior = resources[0];
-        resources[0] = new ResourceDictionary { Source = new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
-        try { render(app); }
-        finally { resources[0] = prior; }
-    });
-
     /// <summary>The Activity lists share the same live file and
     /// keep confirmed changes alongside it.</summary>
     [Theory, InlineData("Light"), InlineData("Dark")]
-    public void Working_file_precedes_completed_rows(string theme) => Render(theme,app=>{
+    public void Working_file_precedes_completed_rows(string theme) => wpf.Run(theme, app=>{
         var state=new FakeHostState();
         var commands=ReleasedCommandHost.Sample(state);
         var host=TestHost.CreateHost();
@@ -67,16 +54,16 @@ public sealed class ActivityEventRenderTests(WpfTestApp wpf)
             file.Update(1200000);
         }
         finally {PairActivitySlot.Current.Value=prior;}
-        using var activity=new RunsViewModel(host,new SynchronousDispatcher(),commands) {Viewport=(0,2)};
+        using var activity=new RunsViewModel(new SynchronousDispatcher(),commands, new RecordingExternalActions()) {Viewport=(0,2)};
         activity.ApplyPairsAsync(commands.Pairs,true,requestedPair:id).GetAwaiter().GetResult();
-        var home=new HomeViewModel(commands,_=>Task.CompletedTask,_=>{},_=>{},reader:host) {PreviewCapacity=4};
+        var home=new HomeViewModel(commands,_=>Task.CompletedTask,_=>{},_=>{}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader:host) {PreviewCapacity=4};
         home.ApplyStatus(host.GetStatusAsync(default).GetAwaiter().GetResult(),false);
         home.ShowActivity(true);
         try {
             Picture(app,theme,new RunsView {DataContext=activity},"Activity",activity.Runs);
             Picture(app,theme,new HomeView {DataContext=home},"Home",home.Recent.Cast<RunLineRowViewModel>());
             using var tray=new Desktop.ViewModels.Tray.TrayViewModel(host,
-                new SynchronousDispatcher(),commands,()=>{},()=>{},_=>Task.CompletedTask,()=>{});
+                new SynchronousDispatcher(),commands,()=>{},_=>Task.CompletedTask,()=>{}, new RecordingDialogService(), new RecordingExternalActions());
             var status=TestHost.ReadStatusAsync(host).GetAwaiter().GetResult() with
                 {Pairs=commands.Pairs.Where(p=>p.Definition.Id==id).ToArray()};
             var window=new Desktop.Views.Tray.TrayFlyoutWindow
@@ -136,7 +123,7 @@ public sealed class ActivityEventRenderTests(WpfTestApp wpf)
         Assert.Equal(nameof(Op.MoveLocal),RunEventText.DisplayOperation(item with {Detail="old.txt"}));
         Assert.Null(line.Fraction);
         Assert.Null((line with {Event=item with {Size=0},BytesDone=0}).Fraction);
-        var row=new RunLineRowViewModel(line with {Event=item with {Size=10}},new("p","Pair A",false));
+        var row=new RunLineRowViewModel(line with {Event=item with {Size=10}},new("p","Pair A"));
         var notices=new List<string?>();
         row.PropertyChanged+=(_,e)=>notices.Add(e.PropertyName);
         row.UpdateProgress(row.Line with {BytesDone=5});
@@ -153,11 +140,11 @@ public sealed class ActivityEventRenderTests(WpfTestApp wpf)
 
     /// <summary>Checks both themes and saves renders when requested.</summary>
     [Theory, InlineData("Light"), InlineData("Dark")]
-    public void Activity_rows_show_recorded_folder_file_and_download(string theme) => Render(theme, app => {
+    public void Activity_rows_show_recorded_folder_file_and_download(string theme) => wpf.Run(theme, app => {
         var rows=new StackPanel { Background=(Brush)app.FindResource("Canvas") };
         foreach(var (op,path,fact,icon) in new[]{("DeleteLocal","Archive.zip","\tFolder","folder"),("DeleteLocal","Notes","","file"),("Download","Report.txt","\t5","file")}) {
             var item=RunEvent.Parse($"Effect\t{op}\t{path}\t\tLocal{fact}");
-            var row=new RunLineRowViewModel(new(1,"p","log",null,item),new("p","Pair A",true));
+            var row=new RunLineRowViewModel(new(1,"p","log",null,item),new("p","Pair A"));
             Assert.Equal(icon=="folder",ActivityMatch.Matches(item,new HashSet<string>{"FilterDelete"},new HashSet<FileGroup>{FileGroup.Folders}));
             Assert.False(ActivityMatch.Matches(item,new HashSet<string>{"FilterFolderCreated"},new HashSet<FileGroup>()));
             rows.Children.Add(new ContentControl { Content=row, ContentTemplate=(DataTemplate)app.FindResource("ActivityRow"), Foreground=(Brush)app.FindResource("Ink") });
@@ -169,9 +156,9 @@ public sealed class ActivityEventRenderTests(WpfTestApp wpf)
 
     /// <summary>Compare the shared Activity view and its filter across navigation, scroll, follow and failure.</summary>
     [Theory, InlineData("Light"), InlineData("Dark")]
-    public void Activity_surfaces_follow_the_selected_theme(string theme) => Render(theme, app => {
+    public void Activity_surfaces_follow_the_selected_theme(string theme) => wpf.Run(theme, app => {
         var host = TestHost.CreateHost();
-        using var vm = new RunsViewModel(host, new SynchronousDispatcher(), host);
+        using var vm = new RunsViewModel(new SynchronousDispatcher(), host, new RecordingExternalActions());
         var view = new RunsView { DataContext = vm };
         var id = TestHost.DesignPairId;
         var log = TestHost.DesignAutoSyncLogAsync(host).GetAwaiter().GetResult();
@@ -217,8 +204,8 @@ public sealed class ActivityEventRenderTests(WpfTestApp wpf)
         vm.ApplyPairsAsync(facts, true, true, id, ("Reports", true)).GetAwaiter().GetResult();
         Picture(view, "explorer");
         vm.ClearFilters.Execute(null);
-        for (int i = 0; i < RunsViewModel.DisplayLimit; i++) host.EmitLiveLine(log, $"row-{i}", true);
-        Assert.Equal(RunsViewModel.DisplayLimit, vm.Runs.Count);
+        for (int i = 0; i < TestHost.PageSize; i++) host.EmitLiveLine(log, $"row-{i}", true);
+        Assert.Equal(TestHost.PageSize, vm.Runs.Count);
         Picture(view, "live");
         var list = (ListBox)view.FindName("HistoryList");
         list.ScrollIntoView(vm.Runs[^1]);
@@ -235,8 +222,8 @@ public sealed class ActivityEventRenderTests(WpfTestApp wpf)
         var host = TestHost.CreateHost();
         var reader = new TestHostProxy(host);
         var log = TestHost.DesignAutoSyncLogAsync(host).GetAwaiter().GetResult();
-        for (int i = 0; i < RunsViewModel.DisplayLimit * 2; i++) host.EmitLiveLine(log, $"item-{i}", true);
-        using var vm = new RunsViewModel(reader, new SynchronousDispatcher(), reader);
+        for (int i = 0; i < TestHost.PageSize * 2; i++) host.EmitLiveLine(log, $"item-{i}", true);
+        using var vm = new RunsViewModel(new SynchronousDispatcher(), reader, new RecordingExternalActions());
         vm.ApplyPairsAsync(host.Pairs, true, requestedPair: TestHost.DesignPairId).GetAwaiter().GetResult();
         var view = new RunsView { DataContext = vm };
         var window = new Window { Content = view, Height = 360, Width = 900, ShowActivated = false, ShowInTaskbar = false };

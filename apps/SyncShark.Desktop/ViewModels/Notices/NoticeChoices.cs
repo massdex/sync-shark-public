@@ -11,6 +11,7 @@ public sealed class NoticeChoices(Action changed) : ObservableObject
     public IReadOnlyList<ActivityChoice> Characters { get; private set; } = [];
     public bool HasCharacters => Characters.Count != 0;
 
+    /// <summary>The summaries of the filtered set that offer actions; a pair's own notice offers none.</summary>
     internal NoticeTarget[] Scope { get; private set; } = [];
     internal void Clear() { Scope=[]; Filter.Clear(); Rebuild(); }
 
@@ -20,13 +21,13 @@ public sealed class NoticeChoices(Action changed) : ObservableObject
         static ItemInfo[] Totals(List<NoticeTarget> targets) => [.. targets.GroupBy(t=>t.Item.Code,t=>t.Item)
             .Select(group=>group.First() with {Count=NoticeOffer.Count(group)})];
         Filter.Show(Totals(reasons),Totals(parts));
-        Scope=[.. (Filter.Part==null ? reasons : parts).Where(t=>Filter.Group==null || t.Item.Code==Filter.Group)];
+        Scope=[.. Filter.Chosen(reasons,parts,t=>t.Item).Where(t=>t.Item.Actions!=null)];
         Rebuild();
     }
 
     private void Rebuild()
     {
-        Reasons = Options(Filter.Reasons, row => NoticeFilter.ReasonLabel(row, Text.DesktopText.Device, Text.DesktopText.Bin), Filter.Reason, Filter.ChooseReason);
+        Reasons = Options(Filter.Reasons, row => NoticeFilter.ReasonLabel(row, Text.DesktopText.Device), Filter.Reason, Filter.ChooseReason);
         Characters = Options(Filter.Characters, NoticeFilter.PartLabel, Filter.Part, Filter.ChoosePart);
         OnPropertyChanged(nameof(Reasons)); OnPropertyChanged(nameof(Characters)); OnPropertyChanged(nameof(HasCharacters));
     }

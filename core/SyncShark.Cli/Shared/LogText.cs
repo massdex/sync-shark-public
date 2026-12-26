@@ -17,7 +17,7 @@ public static class LogText
         var clock = DisplayClock(recordedAt);
         switch (value.Kind)
         {
-            case RunEventKind.Stage: return StageText(value, clock);
+            case RunEventKind.Stage: return StageText(value, clock, recordedAt);
             case RunEventKind.ProviderRequest:
                 var active = Text.Get(TextKey.HumanStageActive, (TextArg.Time, clock));
                 return value.Detail.Length == 0 ? active : active + Environment.NewLine + Text.Get(TextKey.HumanIndent) + LogLine.EscapeDisplay(value.Detail);
@@ -28,17 +28,18 @@ public static class LogText
                 return AttentionText(value, clock, stopped ? TextKey.HumanStopped : TextKey.HumanError,
                     stopped ? TextKey.HumanAttentionStoppedResult : null);
             default:
-                var informational = value.What.StartsWith("Info", StringComparison.Ordinal);
-                var failing = value.What.StartsWith("Fail", StringComparison.Ordinal);
+                var informational = NoticeKeys.Informs(value.What);
+                var failing = NoticeKeys.NotSynced(value.What);
                 return AttentionText(value, clock, informational ? TextKey.HumanNotice : failing
                     ? TextKey.HumanAttentionFileNotSynced : TextKey.HumanAttention,
                     informational ? TextKey.HumanAttentionAutomaticResult : TextKey.HumanAttentionUnsyncedResult);
         }
     }
 
-    private static string StageText(RunEvent item, string clock)
+    private static string StageText(RunEvent item, string clock, DateTimeOffset recordedAt)
     {
-        var typed = Enum.TryParse<TextKey>(item.What, out var key) && key.ToString() == item.What && Enum.IsDefined(key);
+        if (RunHistory.Read(item) is { } run) return RunText(run, clock, recordedAt);
+        var typed = EnumNames.TryExact<TextKey>(item.What, out var key);
         var name = typed ? Text.Get(key) : LogLine.EscapeDisplay(item.What);
         var ended = item.Outcome == LogLine.EndedOutcome;
         // The run's completion line: the finished banner, then its applied count and elapsed time.
@@ -48,18 +49,32 @@ public static class LogText
                 + Environment.NewLine + LogLine.EscapeDisplay(item.Detail);
         var heading = Text.Get(TextKey.HumanStageHeading, (TextArg.Time, clock), (TextArg.Name, name));
         var builder = new StringBuilder(heading);
-        if (item.Outcome == nameof(RunEventKind.Failed) || (ended && item.RepairStage && !item.SuccessfulRepairEnd))
-            builder.AppendLine().Append(Text.Get(TextKey.HumanStageInterrupted, (TextArg.Indent, Text.Get(TextKey.HumanIndent)),
-                (TextArg.Name, name), (TextArg.Elapsed, Text.Get(TextKey.HumanNotMeasured))));
-        else if (ended)
-        {
-            builder.AppendLine().Append(Text.Get(TextKey.HumanStageCompleteNoCount, (TextArg.Indent, Text.Get(TextKey.HumanIndent)),
-                (TextArg.Name, name), (TextArg.Elapsed, Text.Get(TextKey.HumanNotMeasured))));
-        }
+        if (ended || item.Outcome == nameof(RunEventKind.Failed))
+            builder.AppendLine().Append(EndText(EndTemplate(item.RepairEnd ?? (ended ? RunHistory.Completed : RunHistory.Failure)), name));
         var detail = item.Detail;
         if (detail.Length != 0) builder.AppendLine().Append(LogLine.EscapeDisplay(detail));
         return builder.ToString();
     }
+
+    /// <summary>A run boundary: its name, and for an ended run how it ended, how long it took and its totals.</summary>
+    private static string RunText(RunHistory run, string clock, DateTimeOffset recordedAt)
+    {
+        var builder = new StringBuilder(Text.Get(TextKey.HumanStageHeading, (TextArg.Time, clock), (TextArg.Name, LogLine.EscapeDisplay(run.Kind))));
+        if (run.Outcome == RunHistory.Running) return builder.ToString();
+        var elapsed = new TimeSpan((recordedAt - run.Start).Ticks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond);
+        builder.AppendLine().Append(EndText(EndTemplate(run.Outcome), run.Kind, elapsed.ToString()));
+        foreach (var (label, count) in new[] { (TextKey.HumanOperationUpload, run.Uploads), (TextKey.HumanOperationDownload, run.Downloads),
+            (TextKey.HumanOperationRemove, run.Deletions), (TextKey.HumanOperationMove, run.Moves), (TextKey.HumanAttentionFileNotSynced, run.Failed) })
+            if (count != 0) builder.AppendLine().Append(Text.Get(TextKey.HumanIndent)).Append(Text.Get(label)).Append(' ').Append(count.ToString(CultureInfo.InvariantCulture));
+        return builder.ToString();
+    }
+
+    private static TextKey EndTemplate(string outcome) => outcome switch {
+        RunHistory.Completed => TextKey.HumanStageCompleteNoCount, LogLine.Stopped => TextKey.HumanStageCancelled, _ => TextKey.HumanStageInterrupted };
+
+    // Only a run end carries its start; a stage has no measured time, so its line ends at the outcome.
+    private static string EndText(TextKey template, string name, string elapsed = "") =>
+        Text.Get(template, (TextArg.Indent, Text.Get(TextKey.HumanIndent)), (TextArg.Name, name), (TextArg.Elapsed, elapsed)).TrimEnd();
 
     /// <summary>A live line under the current time, as every block heading shows it.</summary>
     internal static string Heading(string text) =>

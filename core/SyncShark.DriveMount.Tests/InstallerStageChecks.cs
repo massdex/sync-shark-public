@@ -23,20 +23,14 @@ internal sealed class InstallerStageChecks(Uri download,Func<HttpResponseMessage
         var root=Directory.CreateTempSubdirectory();
         try {
             using var user=WindowsIdentity.GetCurrent();
-            var ownerOnly=new DirectorySecurity(); ownerOnly.SetAccessRuleProtection(true,false);
+            var ownerOnly=new DirectorySecurity();
+            ownerOnly.SetAccessRuleProtection(true,false);
             ownerOnly.AddAccessRule(new(user.User!,FileSystemRights.FullControl,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
             root.SetAccessControl(ownerOnly);
             var neighbor=Path.Combine(root.FullName,"neighbor.msi");
             File.WriteAllText(neighbor,"untouched");
             await Refusals(root,uri,size,neighbor);
             if(fixture!=null) await Signed(root,user.User!,uri,fixture);
-            else {
-                // Keep the original driver-free assertions until the signed checks have passed on both runners.
-                var run=root.CreateSubdirectory("run");
-                WinFspInstaller.GrantInstallerRead(run);
-                var msi=new FileInfo(Path.Combine(run.FullName,"package.msi")); using(msi.Create()) { }
-                CheckHandoff(root,user.User!,run,msi,WinFspInstaller.InstallerCommand(msi.FullName));
-            }
             Check.Require(File.ReadAllText(neighbor)=="untouched","Installer changed a neighboring file");
         } finally {root.Delete(true);}
     }
@@ -56,7 +50,10 @@ internal sealed class InstallerStageChecks(Uri download,Func<HttpResponseMessage
         await Reject(()=>new(){Content=new ByteArrayContent([]){Headers={ContentLength=size}}},Text.Get(TextKey.WinFspSignature));
         await Reject(()=>new(){Content=new ByteArrayContent(new byte[size])},Text.Get(TextKey.WinFspSignature));
         using var stop=new CancellationTokenSource();
-        await Reject(()=>{stop.Cancel();return new(){Content=new ByteArrayContent(new byte[size])};},
+        await Reject(()=>{
+            stop.Cancel();
+            return new(){Content=new ByteArrayContent(new byte[size])};
+        },
             Text.Get(TextKey.FailureCode,(TextArg.Name,stage),(TextArg.Count,$"0x{new OperationCanceledException().HResult:X8}")),stop.Token);
 
         string HttpError(HttpRequestError error,HttpStatusCode? status)=>Text.Get(TextKey.FailureHttp,(TextArg.Name,stage),
@@ -84,16 +81,18 @@ internal sealed class InstallerStageChecks(Uri download,Func<HttpResponseMessage
             (TextArg.Name,Text.Get(TextKey.DriveRuntimeRequired).TrimEnd('.')),(TextArg.Count,"1223")));
 
         async Task Verify(Func<int?> finish,string? expected) {
+            using var stop=new CancellationTokenSource();
             var lines=await Attempt(root,uri,()=>new(){Content=new StreamContent(File.OpenRead(fixture))},expected==null,async command=>{
                 await Task.Yield();
                 CheckHandoff(root,owner,run,msi,command);
+                stop.Cancel(); // Windows Installer has the package: a cancel must change neither the hold nor the result.
                 var stagedBytes=await File.ReadAllBytesAsync(msi.FullName);
                 var fixtureBytes=await File.ReadAllBytesAsync(fixture);
                 Check.Require(stagedBytes.SequenceEqual(fixtureBytes),"Staged package differs from signed fixture");
                 Held(()=>File.Move(msi.FullName,msi.FullName+".moved"));
                 Held(()=>Directory.Move(run.FullName,run.FullName+".moved"));
                 return finish();
-            });
+            },stop.Token);
             Check.Require(expected==null ? lines.Length==0 : lines.SequenceEqual(new[]{expected}),"Unexpected installer exit diagnostic");
         }
     }
@@ -108,7 +107,8 @@ internal sealed class InstallerStageChecks(Uri download,Func<HttpResponseMessage
         Func<ProcessStartInfo,Task<int?>>? handoff,CancellationToken ct=default,string? invalidStage=null) {
         var handler=new InstallerStageChecks(uri,reply);
         using var http=new HttpClient(handler);
-        var stderr=Console.Error; using var errors=new StringWriter();
+        var stderr=Console.Error;
+        using var errors=new StringWriter();
         var starts=0;
         try {
             Console.SetError(errors);

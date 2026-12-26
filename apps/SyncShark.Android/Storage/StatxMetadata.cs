@@ -1,43 +1,63 @@
-using System.Runtime.InteropServices;
+using System;
+using System.ComponentModel;
+using System.IO;
 using Android.Systems;
+using Microsoft.Win32.SafeHandles;
+using Metadata = SyncShark.Cli.Shared.StatxMetadata;
 
 namespace SyncShark.Android.Storage;
 
-// Linux UAPI linux/stat.h: struct statx has a fixed ABI, including space for fields we do not use.
-[StructLayout(LayoutKind.Explicit, Size = RecordLength)]
-internal struct StatxMetadata
+/// <summary>Which item stands at a path or behind an open file, and which version of it; the shared reader makes the call and this owns Android's answer to a refusal.</summary>
+internal static class StatxMetadata
 {
-    private const int RecordLength = 0x100;
-    [FieldOffset(0x00)] private uint mask;
-    [FieldOffset(0x1c)] internal ushort Mode;
-    [FieldOffset(0x20)] internal long Inode;
-    [FieldOffset(0x28)] internal long Length;
-    [FieldOffset(0x70)] internal long Modified;
-    [FieldOffset(0x78)] internal uint ModifiedNanos;
-
-    // linux/fcntl.h and linux/stat.h. A cached FUSE name can outlive the lower unlink that woke inotify.
-    private const int CurrentDirectory = -100, NoFollow = 0x100, NoAutomount = 0x800, ForceSync = 0x2000;
-    private const uint BasicStats = 0x7ff, Type = 0x01, InodeNumber = 0x100, FileLength = 0x200, ModificationTime = 0x40;
-
-    [DllImport("libc", SetLastError = true)]
-    private static extern int statx(int directory, string path, int flags, uint request, out StatxMetadata result);
-
-    internal static bool TryRead(string path, out StatxMetadata stat)
+    internal static bool TryRead(string path, out Metadata stat)
     {
-        if (statx(CurrentDirectory, path, NoFollow | NoAutomount | ForceSync, BasicStats, out stat) != 0)
-        {
-            var error = Marshal.GetLastPInvokeError();
-            if (error == OsConstants.Enoent || error == OsConstants.Enotdir) return false;
-            throw new ErrnoException(nameof(statx), error);
-        }
-        stat.Require(Type | InodeNumber);
+        var error = Metadata.Read(path, out stat);
+        if (error == OsConstants.Enoent || error == OsConstants.Enotdir) return false;
+        if (error != 0) throw Failure(path, error);
+        Require(path, stat.HasIdentity);
         return true;
     }
 
-    internal readonly void RequireFileData() => Require(FileLength | ModificationTime);
-
-    private readonly void Require(uint fields)
+    /// <summary>The folder at a path, for a later look whether the same one is still there.</summary>
+    internal static (long Device, long Inode) Identity(string path)
     {
-        if ((mask & fields) != fields) throw new ErrnoException(nameof(statx), OsConstants.Eio);
+        if (!TryRead(path, out var stat)) throw new ChangedUnderneathException(path);
+        return (stat.Device, stat.Inode);
+    }
+
+    /// <summary>The version of the file at a path; a link is never its target.</summary>
+    internal static (long Device, long Inode, long Size, long Modified, long ModifiedNs, long Changed, long ChangedNs) Stamp(string path) =>
+        TryRead(path, out var stat) ? Version(stat, path) : throw new ChangedUnderneathException(path);
+
+    /// <summary>The version of an open file, also after another file has taken its <paramref name="path"/>.</summary>
+    internal static (long Device, long Inode, long Size, long Modified, long ModifiedNs, long Changed, long ChangedNs) Stamp(SafeFileHandle file, string path)
+    {
+        var error = Metadata.Read(file, out var stat);
+        if (error == 0) return Version(stat, path);
+        // Shared storage can answer for an open file by its name, which may be gone.
+        throw error == OsConstants.Enoent ? new ChangedUnderneathException(path) : Failure(path, error);
+    }
+
+    private static (long, long, long, long, long, long, long) Version(in Metadata stat, string path)
+    {
+        Require(path, stat.HasVersion);
+        return (stat.Device, stat.Inode, stat.Length, stat.Modified, stat.ModifiedNanos, stat.Changed, stat.ChangedNanos);
+    }
+
+    internal static void RequireFileData(this in Metadata stat, string path) => Require(path, stat.HasFileData);
+
+    private static void Require(string path, bool supplied)
+    {
+        if (!supplied) throw Failure(path, OsConstants.Eio);
+    }
+
+    /// <summary>The managed exception the engine knows for a refused metadata call; the native error stays inner.</summary>
+    internal static Exception Failure(string path, int errno)
+    {
+        var native = new Win32Exception(errno);
+        var message = Text.Get(TextKey.PathFailure, (TextArg.Path, path), (TextArg.Message, native.Message));
+        return errno == OsConstants.Eacces || errno == OsConstants.Eperm
+            ? new UnauthorizedAccessException(message, native) : new IOException(message, native);
     }
 }

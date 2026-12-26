@@ -13,7 +13,7 @@ public static class DocSymbol
         int position = tree.GetText().Lines[line - 1].Start + column - 1;
         var scope = tree.GetRoot().FindToken(position).Parent.AncestorsAndSelf().ToArray();
         var member = scope.OfType<MemberDeclarationSyntax>().FirstOrDefault();
-        // REPOSITORIES:44 covers public types/functions (including constructors, properties and events), not fields or enum values.
+        // The documentation rule covers public types and functions (including constructors, properties and events), not fields or enum values.
         if (member is FieldDeclarationSyntax || member is EnumMemberDeclarationSyntax) return null;
         if (rule != "CS1591" && scope.OfType<MemberDeclarationSyntax>().Any(IsHidden)) return null;
         var ns = string.Join(".", scope.OfType<BaseNamespaceDeclarationSyntax>().Reverse().Select(n => n.Name.ToString()));

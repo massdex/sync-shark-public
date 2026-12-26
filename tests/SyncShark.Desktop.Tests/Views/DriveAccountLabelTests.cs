@@ -1,11 +1,6 @@
 using System.IO;
-using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
 using Massdex.SyncShark.Desktop.Tests.ViewModels.Settings;
-using Massdex.SyncShark.Desktop.Services;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels.Connections;
 using Massdex.SyncShark.Desktop.ViewModels.Settings;
 using Massdex.SyncShark.Desktop.Views.Settings;
 
@@ -17,16 +12,14 @@ public sealed class DriveAccountLabelTests(WpfTestApp wpf)
 {
     /// <summary>Renders the Account drives tab and checks its connected-account choices carry the account switcher's names.</summary>
     [Theory, InlineData("Light"), InlineData("Dark")]
-    public void Account_drives_picker_labels_each_account_with_its_readable_name(string theme) => wpf.Run(app =>
+    public void Account_drives_picker_labels_each_account_with_its_readable_name(string theme) => wpf.Run(theme, app =>
     {
         var host = new DriveSettingsTests.Source { Drives = [new(TestHost.WorkAccountId, null, false, null, null), new("personal", null, false, null, null)] };
         host.Facts[TestHost.WorkAccountId] = new(TestHost.WorkAccountId, "Work account");
-        host.Facts["personal"] = new("personal", "Personal account");
+        host.Facts["personal"] = new("personal");
         var accounts = new ConnectionsViewModel(host, new RecordingExternalActions());
         Assert.Empty(accounts.Names);
         var temp = Directory.CreateTempSubdirectory();
-        var resources = app.Resources.MergedDictionaries; var prior = resources[0];
-        resources[0] = new ResourceDictionary { Source = new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
         try
         {
             using var themes = new ThemeService(app, Path.Combine(temp.FullName, "theme.txt"));
@@ -43,6 +36,8 @@ public sealed class DriveAccountLabelTests(WpfTestApp wpf)
             Assert.Contains("Work account", labels);
             Assert.DoesNotContain("acct-work", labels);
             var drives = settings.Drives;
+            var letter = XamlSmokeTests.FindVisualChildren<ComboBox>(view).Single(combo => ReferenceEquals(combo.ItemsSource, drives.Letters));
+            var title = XamlSmokeTests.FindVisualChildren<TextBox>(view).Single(box => box.Text == drives.Title);
             var buttons = XamlSmokeTests.FindVisualChildren<Button>(view).ToArray();
             var enable = buttons.Single(b => b.Command == drives.Enable);
             var disable = buttons.Single(b => b.Command == drives.Disable);
@@ -55,11 +50,16 @@ public sealed class DriveAccountLabelTests(WpfTestApp wpf)
             app.Dispatcher.Invoke(() => {}, System.Windows.Threading.DispatcherPriority.Background);
             Assert.True(pending.IsCompletedSuccessfully);
             State("On", "Mounted", false, true);
+            drives.Selected = drives.Accounts[1]; view.UpdateLayout();
+            Assert.Contains("personal", XamlSmokeTests.FindVisualChildren<TextBlock>(picker).Select(block => block.Text));
+            State("Other", "Not mounted", true, false);
 
             void State(string name, string status, bool canEnable, bool canDisable)
             {
                 view.UpdateLayout();
                 Assert.Equal(canEnable, enable.IsEnabled); Assert.Equal(canDisable, disable.IsEnabled); Assert.True(refresh.IsEnabled);
+                // The letter and the name of a drive that is on cannot be typed to no effect.
+                Assert.Equal(canEnable, letter.IsEnabled); Assert.Equal(canEnable, title.IsEnabled);
                 var loaders = XamlSmokeTests.FindVisualChildren<ContentControl>(view).Where(c => c.Template == view.FindResource("PageLoading") && c.Visibility == Visibility.Visible);
                 if (name == "Setup") Assert.Equal(status, Assert.Single(loaders).Content);
                 else Assert.Empty(loaders);
@@ -69,6 +69,6 @@ public sealed class DriveAccountLabelTests(WpfTestApp wpf)
                 WpfPng.Save(view, width, height, destination, $"DriveAccount-{name}-{theme}.png");
             }
         }
-        finally { resources[0] = prior; temp.Delete(true); }
+        finally { temp.Delete(true); }
     });
 }

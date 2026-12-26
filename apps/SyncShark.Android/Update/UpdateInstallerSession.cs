@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using SyncShark.Cli.Shared;
 using static SyncShark.Cli.Shared.ReleaseMetadata;
 
 namespace SyncShark.Android.Update;
@@ -13,7 +14,7 @@ namespace SyncShark.Android.Update;
 internal static class UpdateInstallerSession
 {
     private const string Entry = "base.apk";
-    private static PackageInstaller Installer => Application.Context.PackageManager.PackageInstaller;
+    private static PackageInstaller Installer => Application.Context.PackageManager!.PackageInstaller;
     internal static void Abandon(int id)
     {
         using var info = Installer.GetSessionInfo(id);
@@ -23,7 +24,7 @@ internal static class UpdateInstallerSession
         Installer.AbandonSession(id);
     }
 
-    internal static async Task Submit(UpdateJob job, Stream snapshot, CancellationToken token)
+    internal static async Task Submit(UpdateSelection updates, UpdateJob job, Stream snapshot, CancellationToken token)
     {
         var context = Application.Context;
         using var options = new PackageInstaller.SessionParams(PackageInstallMode.FullInstall);
@@ -31,25 +32,29 @@ internal static class UpdateInstallerSession
         options.SetSize(job.Asset.Size);
         if (OperatingSystem.IsAndroidVersionAtLeast(31)) options.SetRequireUserAction((int)PackageInstallUserAction.Required);
         var id = Installer.CreateSession(options);
-        var updates = UpdateCheck.Current;
         var bound = job with { Session = id };
         try
         {
             updates.Select(job, bound);
             using var session = Installer.OpenSession(id);
-            using (var output = session.OpenWrite(Entry, 0, job.Asset.Size))
+            try
             {
-                await snapshot.CopyToAsync(output, token);
-                await Task.Run(() => session.Fsync(output), token);
+                using (var output = session.OpenWrite(Entry, 0, job.Asset.Size))
+                {
+                    await snapshot.CopyToAsync(output, token);
+                    await Task.Run(() => session.Fsync(output), token);
+                }
+                token.ThrowIfCancellationRequested();
+                if (!bound.CanSubmit(updates.State.Job, UpdateDownload.Read(bound)?.Complete == true, context.PackageManager!.CanRequestPackageInstalls())) throw Invalid();
+                using var callback = new Intent(context, typeof(UpdateInstallResult));
+                callback.SetIdentifier(id.ToString())!.PutExtra(DownloadManager.ExtraDownloadId, job.Id);
+                // PackageInstaller supplies the status and confirmation intent at send time.
+                var flags = OperatingSystem.IsAndroidVersionAtLeast(31) ? PendingIntentFlags.Mutable : PendingIntentFlags.UpdateCurrent;
+                using var result = PendingIntent.GetBroadcast(context, id, callback, flags)!;
+                session.Commit(result.IntentSender);
             }
-            token.ThrowIfCancellationRequested();
-            if (!bound.CanSubmit(updates.State.Job, UpdateDownload.Read(bound)?.Complete == true, context.PackageManager.CanRequestPackageInstalls())) throw Invalid();
-            using var callback = new Intent(context, typeof(UpdateInstallResult));
-            callback.SetIdentifier(id.ToString()).PutExtra(DownloadManager.ExtraDownloadId, job.Id);
-            // PackageInstaller supplies the status and confirmation intent at send time.
-            var flags = OperatingSystem.IsAndroidVersionAtLeast(31) ? PendingIntentFlags.Mutable : PendingIntentFlags.UpdateCurrent;
-            using var result = PendingIntent.GetBroadcast(context, id, callback, flags);
-            session.Commit(result.IntentSender);
+            finally { session.Close(); } // Dispose releases only the binding: Android counts the session as active until it is closed.
+            LogFiles.Result(nameof(Submit), LogLine.Requested, detail: job.Asset.Version.ToString());
         }
         catch
         {

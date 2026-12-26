@@ -23,8 +23,11 @@ public interface ILocalObserver : IAsyncDisposable
     /// <summary>True while observation is failing (waiting to retry) or has stopped, so a wait would not end on progress.</summary>
     bool Stalled => false;
 
+    /// <summary>A pressed Retry: an observer that waits to retry tries at once, and its waits start again from the shortest step.</summary>
+    void TryNow() { }
+
     /// <summary>Starts recording the pair's changes from <paramref name="start"/>, after the walk that took it has been stored, so a
-    /// change made while the walk ran is recorded over the walk's facts. A journal-free pair is attached again after each range walk
+    /// change made while the walk ran is recorded over the walk's facts. A pair is attached again after each range walk
     /// of a running session; that attachment continues the existing one from the earlier of the walk's start and the position the
     /// pair last recorded, so a change already seen but not yet recorded is never skipped. <paramref name="changed"/> wakes the pair;
     /// <paramref name="repair"/> reports lost observation, including changes after <paramref name="start"/> the observer did not keep,
@@ -39,7 +42,8 @@ public interface ILocalObserver : IAsyncDisposable
     /// <summary>Runs the observer until cancelled or disposed.</summary>
     Task RunAsync(CancellationToken ct);
 
-    /// <summary>Walks the pair's tree, or the selected folder <paramref name="rangeRoot"/>, under the pair's recorded root identity.</summary>
+    /// <summary>Walks the pair's tree, or the selected folder <paramref name="rangeRoot"/>, under the pair's recorded root identity. One that is
+    /// gone, or is no folder that can be read, has nothing to list; an observer that looks into unread folders for what was moved there does so then too.</summary>
     IAsyncEnumerable<WalkBatch> WalkAsync(PairDef pair, PathScope scope, LocalSeen? rangeRoot, CancellationToken ct,
         bool owned = false, Action<string, long, bool>? reconcile = null);
 

@@ -1,3 +1,4 @@
+using SyncShark.Cases.Tests.Convergence;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Host;
 using System.Security.AccessControl;
@@ -5,7 +6,6 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using SyncShark.Core.Tests.TestDoubles;
 using SyncShark.Core.Act;
-using SyncShark.Core.Store;
 using SyncShark.Core.Loop;
 using SyncShark.Core.Tests.LocalFeed;
 
@@ -19,8 +19,13 @@ public sealed class PcUser : IDeviceFixture
     internal PcUser(TimeProvider clock) => this.clock = clock;
     internal static readonly Lazy<DirectoryInfo> InvocationRoot = new(() => Directory.CreateTempSubdirectory());
     internal static string Bin => Path.Combine(InvocationRoot.Value.FullName, "Recovery");
-    internal static LocalWrites Device() => new() { RecoveryRoot = Bin };
+    internal static LocalWrites Device(string? bin = null) => new()
+    {
+        RecoveryRoot = bin ?? Bin, DownloadNotes = ResourceNames.DownloadNotes(Path.Combine(InvocationRoot.Value.FullName, ResourceNames.DatabaseFile))
+    };
     public string Root { get; } = InvocationRoot.Value.CreateSubdirectory(Path.GetRandomFileName()).FullName;
+    /// <summary>This user's own bin, beside its files, so nothing another case displaced can stand in for a lost version.</summary>
+    internal string OwnBin => Root + "-bin";
     private readonly Dictionary<string, FileStream> holds = new(PathNames.Comparer);
     private readonly Dictionary<string, (FileStream File, FileSecurity Original)> denied = new(PathNames.Comparer);
     public string At(string relative) {
@@ -62,19 +67,19 @@ public sealed class PcUser : IDeviceFixture
             }
         }
     }
-    public ILocalFiles Files => PcUser.Device();
+    public ILocalFiles Files => Device(OwnBin);
     public ILocalObserver Observe(IObservedStore observed, ILog log) => new VolumeFeed(Path.GetPathRoot(Root)!, observed, log);
     public long FileId(string path) => LocalStat.Read(path)!.FileId;
-    public IEnumerable<string> RecoveredVersions() => new RecycleBinReader().RecoveredVersions(Root);
+    public IEnumerable<string> RecoveredVersions() => new RecycleBinReader().RecoveredVersions(OwnBin);
     /// <inheritdoc/>
-    public IEnumerable<(string? Path, string Digest)> RecoveredFiles() => new RecycleBinReader().RecoveredFiles(Root);
+    public IEnumerable<(string? Path, string Digest)> RecoveredFiles() => new RecycleBinReader().RecoveredFiles(OwnBin);
     private (PairDef Pair, SyncRoot Root)? registration;
     /// <inheritdoc/>
-    public PairLoop OnlineLoop(PairDef pair, Db db, ILocalObserver observer, Fakes.FakeDropbox account, ILog log) {
+    public PairLoop OnlineLoop(PairDef pair, Db db, ILocalObserver observer, FakeDropbox account, ILog log) {
         Check.Require(SyncRoot.Eligible(pair.Id, SyncRoot.Paths([pair])), "Online-only fixture needs a fixed NTFS volume");
         var root = new SyncRoot(pair, log);
         registration = (pair, root);
-        return root.Entry = new(pair, db, observer, Files, _ => (account, account), SettingsParser.Load(), log, clock,
+        return root.Entry = new(pair, db, observer, Files, _ => new((account, account)), SettingsParser.Load(), log, clock,
             () => root.State(true), root.SetBound);
     }
     /// <inheritdoc/>
@@ -82,24 +87,17 @@ public sealed class PcUser : IDeviceFixture
     public Task Trim(TrimBin step, CancellationToken ct) => RecycleBinReader.CheckTrim(this, clock, step, ct);
     IEnumerable<TreeEntry> IDeviceFixture.Local(string root, bool inFlight) => Local(root, inFlight);
     public void Pin(PairLoop loop, string path, bool pinned) => loop.Pin(path, pinned);
-    public async Task Reset(PairDef pair, Fakes.FakeDropbox account, string database, CancellationToken ct) {
-        // Exercise Host's first-sync command, not the store-only root fixture below.
-        var host = new SyncShark.Host.Host(_ => (account, account, null));
+    public async Task Reset(PairDef pair, FakeDropbox account, string database, CancellationToken ct) {
+        // Exercise the host's own first-sync command instead of writing the store.
+        var host = new SyncShark.Host.Host(_ => Task.FromResult<(IRemoteReader, IRemoteWriter, IAccountFiles?)>((account, account, null)));
         host.Attach(await Db.OpenAsync(database, ct, clock), null, database, Root, () => { });
         try {
             await host.Pause(null, true, ct);
-            await host.Root(pair, new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes), await host.ReadRoots(pair,ct), ct);
+            await host.Root(pair, new("", FirstRunPolicy.NewestWins, OneSidePolicy.RespectDeletes), await host.ReadRoots(pair,ct), ct, download: true);
         } finally { await host.StopAsync(CancellationToken.None); }
     }
-    public bool CanRun(CaseRow row) {
-        if (row.RemovableVolumeOnly && new DriveInfo(Path.GetPathRoot(Root)!).DriveType != DriveType.Removable)
-        {
-            Console.WriteLine($"SKIPPED {row.Id}: requires removable storage");
-            return false;
-        }
-
-        return row.Random?.Family != RandomFamily.OnlineOnly || PlaceholdersChecks.RegistrationAvailable(Root, row.Id);
-    }
+    public bool CanRun(CaseRow row) =>
+        row.Random?.Family != RandomFamily.OnlineOnly || PlaceholdersChecks.RegistrationAvailable(Root, row.Id);
     public string? Residency(string path, bool cold) {
         var bits = File.GetAttributes(path);
         using var handle = LocalNative.Open(path, LocalNative.ReadAttributes, FileShare.ReadWrite | FileShare.Delete);
@@ -153,7 +151,10 @@ public sealed class PcUser : IDeviceFixture
                 Check.Require(File.ReadAllBytes(p).AsSpan().SequenceEqual(s.Bytes!), "Open returned wrong version: " + s.Path);
                 break;
             case StimulusKind.SafeSave:
-                var temp=p+Guid.NewGuid().ToString("N"); File.WriteAllBytes(temp,s.Bytes!); File.Move(temp,p,true); break;
+                var temp=p+Guid.NewGuid().ToString("N"); File.WriteAllBytes(temp,s.Bytes!);
+                // Windows replaces no file that is open, and the running pair may be reading this one: like any program, the user saves again.
+                Check.Require(SpinWait.SpinUntil(() => { try { File.Move(temp,p,true); return true; } catch (UnauthorizedAccessException) { return false; } }, Check.HangLimit), "Not saved, the file stayed open: " + s.Path);
+                break;
             case StimulusKind.CreateReparseLink: if (s.Bytes is null) Directory.CreateSymbolicLink(p,target!); else File.CreateSymbolicLink(p,target!); break;
             case StimulusKind.CreatePlaceholder: File.WriteAllBytes(p,s.Bytes ?? []); File.SetAttributes(p,File.GetAttributes(p)|FileAttributes.Offline); break;
             default: throw new ArgumentOutOfRangeException(nameof(s),s.Operation,null);
@@ -176,13 +177,12 @@ public sealed class PcUser : IDeviceFixture
         info.Environment["SS_TEST_LINK"]=link;
         info.Environment["SS_TEST_TARGET"]=to;
         using var cmd=System.Diagnostics.Process.Start(info)!;
-        cmd.WaitForExit();
+        if (!cmd.WaitForExit(Check.HangLimit)) { cmd.Kill(); throw new TimeoutException($"Not within {Check.HangLimit}: the junction {path} was made"); }
         Check.Require(cmd.ExitCode==0 && File.GetAttributes(link).HasFlag(FileAttributes.ReparsePoint),"NTFS junction creation failed");
     }
-    public void Block(string p,Fakes.Fault fault) {
-        if (fault.Kind == Fakes.FaultKind.FileInUse) holds.Add(p,new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.None));
+    public void Block(string p,Fault fault) {
         // A parent granting DELETE_CHILD can override a file's delete ACL. Deny delete sharing instead.
-        else if (fault.Call == "Recycle") holds.Add(p,new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.ReadWrite));
+        if (fault.Call == "Recycle") holds.Add(p,new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.ReadWrite));
         else Deny(p,(uint)FileSystemRights.ReadData);
     }
     /// <summary>Refuses new names in the folder (FILE_ADD_FILE) until Unblock.</summary>
@@ -209,6 +209,7 @@ public sealed class PcUser : IDeviceFixture
             foreach (var path in denied.Keys.ToArray()) Unblock(path);
             RemoveLinks(new DirectoryInfo(Root));
             Directory.Delete(Root,true);
+            if (Directory.Exists(OwnBin)) Directory.Delete(OwnBin,true);
         }
         static void RemoveLinks(DirectoryInfo dir) {
             foreach(var child in dir.EnumerateDirectories()) {

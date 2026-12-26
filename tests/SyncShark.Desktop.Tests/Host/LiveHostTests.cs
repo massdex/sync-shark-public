@@ -2,7 +2,6 @@ using System.IO;
 using System.IO.Pipes;
 using System.Text.Json;
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using SyncShark.Cli.Shared;
 using SyncShark.Core.Contracts;
 
@@ -57,7 +56,7 @@ public sealed class LiveHostTests
         using var live = new LiveHost();
         int wakes = 0;
         live.HostChanged += (_, _) => wakes++;
-        await live.WatchState(wire, fake, 1, new CancellationTokenSource());
+        await live.Logs.WatchState(wire, fake, 1, new CancellationTokenSource());
         Assert.Equal(recover ? 1 : 0, wakes);
     }
 
@@ -125,45 +124,57 @@ public sealed class LiveHostTests
         }
     }
 
-    /// <summary>The slowest cursor sets the watch, but only raw displays consume the line stream.</summary>
-    [Theory, InlineData(false), InlineData(true)]
-    public async Task History_awaits_the_position_before_status_and_never_reads_raw_lines(bool tray)
+    /// <summary>An unknown catalog operation kind is refused, never silently treated as a read.</summary>
+    [Fact]
+    public void An_unknown_operation_kind_is_refused() => Assert.Throws<InvalidDataException>(() => CliCatalogResource.ChangesState("bogus"));
+
+    /// <summary>A log is asked for as long as a display reads it; one that ended is not asked for at the next status read.</summary>
+    [Fact]
+    public async Task Status_reads_ask_only_for_logs_that_can_still_grow()
     {
         var fake = TestHost.CreateHost();
-        var raw = new TestHostProxy(fake) { ReadPageHook = (q, _) => {
-            Assert.Equal(3, q.After);
-            return Task.FromResult(new ApiResult(ApiResult.Ok, new LinePage([], q.End!.Value, null)));
+        var asked = new List<string?>();
+        var ended = false;
+        var wire = new StatusPairsHost(fake.Commands) { WatchLog = (watch, ct) => {
+            asked.Add(watch.Log);
+            return watch.Log == null ? Task.FromResult(new ApiResult(ApiResult.Unsupported))
+                : ended ? Task.FromResult(new ApiResult(ApiResult.Ok, new Wake(1, 0, true) { Closed = true })) : new TaskCompletionSource<ApiResult>().Task.WaitAsync(ct);
         } };
-        var wire = new StatusPairsHost(fake.Commands);
         using var live = new LiveHost();
-        live.History.Select("log", 2, 0);
-        var entered = new TaskCompletionSource();
-        var release = new TaskCompletionSource();
-        var positions = new List<long?>();
-        live.Follow(live.History, null, async (wake, ct) => {
-            entered.TrySetResult();
-            await release.Task.WaitAsync(ct);
-            live.History.Position = wake.Position!.Value;
-        });
-        if (tray) {
-            live.Activity.Select("another", 3, 0);
-            live.Follow(live.Activity, _ => { });
-            Assert.False(live.FollowingHistory);
-            live.Activity.Select("log", 3, 0);
+        Task Watch() => live.Logs.WatchState(wire, fake, 1, new CancellationTokenSource());
+        void Read(string log)
+        {
+            live.Logs.Activity.Select(new("one", log), 0, 0);
+            live.Logs.Follow(live.Logs.Activity, _ => { });
         }
-        Assert.True(live.FollowingHistory);
-        wire.WatchLog = (watch, _) => {
-            positions.Add(watch.Position);
-            return Task.FromResult(new ApiResult(ApiResult.Ok, new Wake(2, 4, true)));
-        };
-        var watching = live.WatchDisplays(wire, raw, 1, new("pair", "log"), default);
-        await entered.Task;
-        Assert.False(watching.IsCompleted);
-        release.SetResult();
-        Assert.NotNull(await watching);
-        Assert.Equal(2, Assert.Single(positions));
-        Assert.Equal(4, live.History.Position);
-        Assert.Equal(tray ? 1 : 0, raw.HistoryReads);
+        Read("first");
+        await Watch();
+        await Watch();
+        ended = true;
+        await Watch();
+        await Watch();
+        Read("second");
+        await Watch();
+        Assert.Equal(["first", null, "first", null, "first", null, null, "second", null], asked);
+    }
+
+    /// <summary>One log that fails tells only its own display; the other log's lines go on.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public void A_failed_log_holds_up_no_other_log(bool wait)
+    {
+        using var log = new FailureLog();
+        var fake = TestHost.CreateHost();
+        var wire = new StatusPairsHost(fake.Commands) { WatchLog = (watch, ct) => wait && watch.Log == "bad" ? Task.FromResult(new ApiResult(ApiResult.Unknown))
+            : watch.Position == 0 ? Task.FromResult(new ApiResult(ApiResult.Ok, new Wake(1, 1, true))) : new TaskCompletionSource<ApiResult>().Task.WaitAsync(ct) };
+        var source = new TestHostProxy(fake) { ReadPageHook = (q, _) => Task.FromResult(q.Log == "bad" ? new ApiResult(ApiResult.Unreadable)
+            : new ApiResult(ApiResult.Ok, new LinePage([new(DateTimeOffset.Now, new(RunEventKind.Effect, "Upload", "entry", "", "ok"))], 1, null))) };
+        var told = new List<(string Log, bool Failed, string Items)>();
+        LogReader Display(string id) => new() { Target = new("pair", id), Deliver = e => told.Add((e.RunId, e.Error != null, string.Join("|", e.Lines.Select(line => line.Event.Path)))) };
+        using var stop = new CancellationTokenSource();
+        LogReader.FollowLogs(wire, source, [Display("bad"), Display("good")], stop.Token);
+        Assert.Equal([("bad", true, ""), ("good", false, "entry")], told);
+        stop.Cancel();
+        Assert.Equal(2, told.Count);
     }
 
     /// <summary>Null-position recovery drains the retired log once, then stops without an extra page at equal position.</summary>
@@ -171,25 +182,25 @@ public sealed class LiveHostTests
     public async Task History_commits_only_the_proved_final_boundary(bool append)
     {
         var fake = TestHost.CreateHost(global::Massdex.SyncShark.Desktop.Host.Fake.FakeHostScenario.LiveAutoSyncAndRepair);
+        fake.RemoveRun("run-design-live-repair");
+        var log = fake.Pairs.Single(p => p.Definition.Id == TestHost.DesignPairId).CurrentLog!;
+        var paused = new TaskCompletionSource();
+        long? final = null;
         var commands = new TestHostProxy(fake);
-        using var live = new LiveHost();
-        using var vm = new global::Massdex.SyncShark.Desktop.ViewModels.Runs.RunsViewModel(live, new SynchronousDispatcher(), commands);
-        await vm.ApplyPairsAsync(fake.Pairs, true, requestedPair: TestHost.DesignPairId);
-        var log = live.History.Log!;
-        var before = live.History.Position;
-        var final = append ? fake.EmitLiveLine(log, "last", true).RecordEnd : before;
-        var wire = new StatusPairsHost(fake.Commands);
-        var seen = new List<Watch>();
-        wire.WatchLog = (watch, _) => {
-            seen.Add(watch);
-            Assert.True(seen.Count <= 2);
-            return Task.FromResult(new ApiResult(ApiResult.Ok, seen.Count == 1 ?
-                new Wake(1, null, false) { Fault = ApiResult.Unreadable } : new Wake(2, final, true) { Closed = true }));
+        commands.WatchHook = async (_, _) => {
+            Assert.True(commands.Watches.Count <= 2);
+            if (commands.Watches.Count == 2) return new(ApiResult.Ok, new Wake(2, final, true) { Closed = true, LastStatusChange = 2 });
+            await paused.Task;
+            return new(ApiResult.Ok, new Wake(1, null, false) { Fault = ApiResult.Unreadable });
         };
-        using var stop = new CancellationTokenSource();
-        await live.WatchDisplays(wire, commands, 1, new(TestHost.DesignPairId, log), stop.Token);
-        Assert.Equal(new long?[] { before, null }, seen.Select(q => q.Position));
-        Assert.All(seen, watch => Assert.Equal(log, watch.Log));
+        using var vm = new global::Massdex.SyncShark.Desktop.ViewModels.Runs.RunsViewModel(new SynchronousDispatcher(), commands, new RecordingExternalActions());
+        await vm.ApplyPairsAsync(fake.Pairs, true, requestedPair: TestHost.DesignPairId);
+        var before = Assert.Single(commands.Watches).Position;
+        Assert.False(vm.Snapshot);
+        final = append ? fake.EmitLiveLine(log, "last", true).RecordEnd : before;
+        paused.SetResult();
+        Assert.Equal(new long?[] { before, null }, commands.Watches.Select(q => q.Position));
+        Assert.All(commands.Watches, watch => Assert.Equal(log, watch.Log));
         Assert.Equal(append ? 2 : 1, commands.ActivityCalls.Count);
         Assert.True(vm.Snapshot);
         Assert.Null(vm.ReadError);

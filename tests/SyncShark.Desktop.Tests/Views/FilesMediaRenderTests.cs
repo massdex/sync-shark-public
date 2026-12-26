@@ -1,13 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using System.Threading;
-using System.Windows;
-using System.Windows.Controls;
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.Tests.ViewModels;
-using Massdex.SyncShark.Desktop.Text;
-using Massdex.SyncShark.Desktop.ViewModels.Connections;
 using Massdex.SyncShark.Desktop.ViewModels.Files;
 using Massdex.SyncShark.Desktop.Views.Files;
 using SyncShark.Core.Contracts;
@@ -18,12 +13,11 @@ namespace Massdex.SyncShark.Desktop.Tests.Views;
 [Collection(nameof(WpfCollection))]
 public sealed class FilesMediaRenderTests(WpfTestApp wpf)
 {
-    /// <summary>The Files PDF preview renders in the light and dark themes.</summary>
+    /// <summary>The Files PDF preview renders in the light and dark themes; one that Windows cannot read says so in our words.</summary>
     [Theory, InlineData("Light"), InlineData("Dark")]
     public async Task Files_pdf_preview_renders_in_both_themes(string theme) {
-        if(Environment.GetEnvironmentVariable("SYNC_SHARK_FOLDER_SCREENSHOTS") is null) return;
         var pdf=MinimalPdf();
-        var source=new FilesReadTests.Source { Children=[new FolderChild("Report.pdf",false,Id:"id:pdf")] };
+        var source=new FilesReadTests.Source { Children=[new FolderChild("Report.pdf",false,Id:"id:pdf",Preview:true)] };
         source.Preview=async (input,output)=>{await output(JsonSerializer.SerializeToElement(new PreviewChunk(pdf),ApiWire.Json));return new ApiResult(ApiResult.Ok,new PreviewResult("pdf"));};
         var actions=new RecordingExternalActions();
         var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
@@ -33,7 +27,7 @@ public sealed class FilesMediaRenderTests(WpfTestApp wpf)
         async Task Capture(Application app) {
             var resources=app.Resources.MergedDictionaries; var before=resources[0];
             resources[0]=new ResourceDictionary {Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
-            var window=new Window {Width=1000,SizeToContent=SizeToContent.Height,ShowInTaskbar=false,ShowActivated=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=SystemParameters.VirtualScreenLeft-1100};
+            var window=new Window {Width=1000,Height=600,ShowInTaskbar=false,ShowActivated=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=SystemParameters.VirtualScreenLeft-1100};
             try {
                 var view=new FilesView {DataContext=vm}; window.Content=view; window.Show(); window.UpdateLayout();
                 vm.Selection([row]);
@@ -43,8 +37,9 @@ public sealed class FilesMediaRenderTests(WpfTestApp wpf)
                 var image=(Image)view.FindName("PdfPage");
                 Assert.NotNull(image.Source);
                 var count=(TextBlock)view.FindName("PageCount");
-                Assert.Equal(DesktopText.Format("FilesPageCount",1),count.Text);
+                Assert.Equal(ClientText.Format(ClientKey.FilesPageCount,1),count.Text);
                 foreach(FrameworkElement part in new FrameworkElement[]{image,count}) {
+                    part.BringIntoView(); window.UpdateLayout(); // The window is lower than the details.
                     var bounds=part.TransformToAncestor(view).TransformBounds(new Rect(part.RenderSize));
                     Assert.True(bounds.Width>0 && bounds.Height>0 && new Rect(view.RenderSize).Contains(bounds),bounds.ToString());
                 }
@@ -52,6 +47,10 @@ public sealed class FilesMediaRenderTests(WpfTestApp wpf)
                 await Render(()=>vm.Selection([]));
                 Assert.Null(image.Source);
                 Assert.Empty(count.Text);
+                pdf=[0]; vm.Selection([row]); using var log=new FailureLog();
+                await Render(()=>preview.Command.Execute(null));
+                Assert.Equal(FailureLog.Shown,count.Text);
+                Assert.Collection(log.Lines(),line=>Assert.EndsWith("\tNavigate\tFilesPreview\t\tRequested",line),line=>Assert.Contains("\t"+nameof(FilesViewModel)+"\t",line));
             } finally { vm.SetVisible(false); window.DataContext=null; window.Close(); resources[0]=before; }
         }
     }

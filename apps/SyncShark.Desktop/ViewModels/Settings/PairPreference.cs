@@ -10,18 +10,18 @@ public sealed class PairPreference<T> : ViewModelBase where T : notnull
     private readonly AsyncRelayCommand save;
     private readonly Func<PairRules,T> read;
     private PairInfo? pair;
-    internal PairPreference(IStructuredHost host, Func<PairRules,T> read, Func<string,T,PairUpdate> update, IReadOnlyDictionary<T,string>? choices = null) {
+    internal PairPreference(IStructuredHost host, Services.IDialogService dialogs, Func<PairRules,T> read, Func<string,T,PairUpdate> update, IReadOnlyDictionary<T,string>? choices = null) {
         this.read=read; Choices=choices ?? new Dictionary<T,string>();
         save=Bind(async value=>{
             if(pair is not {} target || value is not T choice) return;
             ApiResult result;
             do { result=await host.Call(HostMethods.For<PairUpdate>(),update(target.Definition.Id,choice)); }
-            while (pair?.Definition.Id == target.Definition.Id && HostOutcomeText.TryAgain(result, new Services.WpfDialogService()) &&
+            while (pair?.Definition.Id == target.Definition.Id && HostOutcomeText.TryAgain(result, dialogs) &&
                 pair?.Definition.Id == target.Definition.Id && EqualityComparer<T>.Default.Equals(Value,read(target.Definition.Rules)));
             // A reply for a pair that is no longer open belongs to neither this row nor its value.
             if(pair?.Definition.Id==target.Definition.Id) {
                 ErrorMessage=result.IsOk()?null:HostOutcomeText.ForPair(target.Definition.Name,result);
-                if(result.IsOk() && HostOutcomeText.Data<PairDef>(result) is {} saved) pair=pair with {Definition=saved};
+                if(result.IsOk() && ApiExchange.Optional<PairDef>(result) is {} saved) pair=pair with {Definition=saved};
             }
             OnPropertyChanged(nameof(Value));
         },value=>pair!=null && value is T);

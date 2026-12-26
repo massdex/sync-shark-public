@@ -1,8 +1,10 @@
-using SyncShark.Core.Store;
+using SyncShark.Cli.Shared;
+using SyncShark.Cli.Shared.Api;
+using SyncShark.Host;
 
 namespace SyncShark.Core.Tests.Store;
 
-/// <summary>Store side of the exclusion redesign: the version 3 upgrade, range-owned deleted names and settle,
+/// <summary>Store side of the exclusion redesign: range-owned deleted names and settle,
 /// rule moves, derived and root notices (1.4) and the end of a removal pass.</summary>
 internal static class ExclusionStoreChecks
 {
@@ -14,17 +16,16 @@ internal static class ExclusionStoreChecks
         var temp = Directory.CreateTempSubdirectory();
         try
         {
-            await Upgrade(Path.Combine(temp.FullName, "old.db"), temp.FullName);
-            var v3 = Path.Combine(temp.FullName, "v3.db");
-            await using (var db = await Db.OpenAsync(v3, default))
-                Raw(db, SettingsFileChecks.Version4("Pair A", temp.FullName, "") + "ALTER TABLE pair ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1; PRAGMA user_version=3;");
-            await using (var db = await Db.OpenAsync(v3, default))
-            using (var c = db.Connect()) Check.Require((long)c.Scalar(SqlKey.Version)! == 7, "Version 3 did not upgrade");
             await Ranges(Path.Combine(temp.FullName, "ranges.db"), temp.FullName);
             await FrozenAndMoves(Path.Combine(temp.FullName, "frozen.db"), temp.FullName);
             await NewDropboxFolder(Path.Combine(temp.FullName, "endpoint.db"), temp.FullName);
+            await KeptRecords(Path.Combine(temp.FullName, "kept.db"), temp.FullName);
             await StaleRootNotice(Path.Combine(temp.FullName, "stale.db"), temp.FullName);
+            await EndOfRemoval(Path.Combine(temp.FullName, "ended.db"), temp.FullName);
             await NoticeOrder(Path.Combine(temp.FullName, "order.db"), temp.FullName);
+            await StillToSync(Path.Combine(temp.FullName, "waits.db"), temp.FullName);
+            await ManyFoldersChecks.Run(Path.Combine(temp.FullName, "many.db"), temp.FullName);
+            await PageCost(Path.Combine(temp.FullName, "page.db"), temp.FullName);
         }
         finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
     }
@@ -35,46 +36,6 @@ internal static class ExclusionStoreChecks
         await db.Observed.ApplyRemoteAsync(p, [new(path, folder ? CloudFolder : CloudFile)], null, default);
         var row = db.Pairs.Find(p, PathNames.Key(path))!;
         await db.Base.RecordAsync(p, [new(row, RecordKind.Synced, row.Local, row.Remote, null, null, 0)], default);
-    }
-
-    private static void Raw(Db db, string sql) { using var c = db.Connect(); using var cmd = c.Connection.CreateCommand(); cmd.CommandText = sql; cmd.ExecuteNonQuery(); }
-
-    // A version 2 store: duplicate {side, path} rules, a pending first sync, baselines under and outside a rule. Nothing on disk changes.
-    private static async Task Upgrade(string path, string root)
-    {
-        await using (var db = await Db.OpenAsync(path, default))
-        {
-            await db.Pairs.AddAsync(new("old", "Pair A", root, "", "dropbox", "account", new([], []), null, null), default);
-            await db.Pairs.AddAsync(new("done", "Pair B", root, "", "dropbox", "account", new([], []), null, null), default);
-            await db.Pairs.AddAsync(new("fresh", "Pair C", root, "", "dropbox", "account", new([], []), null, null), default);
-            await Synced(db, "old", "Docs", true); await Synced(db, "old", "Docs/a.txt", false); await Synced(db, "old", "keep.txt", false);
-            Raw(db, SettingsFileChecks.Version4("Pair A", root, "") + "ALTER TABLE pair ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)); ALTER TABLE pair ADD COLUMN first_sync_policy TEXT NOT NULL DEFAULT 'NewestWins'; ALTER TABLE pair ADD COLUMN first_sync_done INTEGER NOT NULL DEFAULT 0 CHECK (first_sync_done IN (0, 1));" +
-                "UPDATE pair SET first_sync_policy='LocalWins', first_sync_done=0, rules_json='{\"exclusions\":[{\"side\":0,\"path\":\"Docs\"},{\"side\":1,\"path\":\"docs\"},{\"side\":1,\"path\":\"Other\"}],\"ignores\":[]}' WHERE id='old';" +
-                "UPDATE pair SET first_sync_done=1, enabled=0, rules_json='{\"exclusions\":[],\"ignores\":[],\"resumeAt\":\"2030-01-01T00:00:00+00:00\"}' WHERE id='done'; PRAGMA user_version=2;");
-        }
-        // Settings are authoritative even while the historical state columns are upgraded.
-        var file = Path.Combine(root, ResourceNames.SettingsFile);
-        var snapshot = SettingsFile.Read(file)!;
-        snapshot = snapshot.With("old", snapshot.Pairs["old"] with { Exclusions = [new("Docs"), new("Other")] });
-        snapshot = snapshot.With("done", snapshot.Pairs["done"] with { Paused = true });
-        System.IO.File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(snapshot, PairStore.Json));
-        await using (var db = await Db.OpenAsync(path, default))
-        {
-            using var c = db.Connect();
-            Check.Require((long)c.Scalar(SqlKey.Version)! == 7, "Upgrade did not reach version 7");
-            using (var cmd = c.Connection.CreateCommand()) { cmd.CommandText = "SELECT count(*) FROM pragma_table_info('pair') WHERE name='enabled'"; Check.Require((long)cmd.ExecuteScalar()! == 0, "The switched-off column was not dropped"); }
-            using (var cmd = c.Connection.CreateCommand()) { cmd.CommandText = "SELECT count(*) FROM pragma_table_info('pair') WHERE name LIKE 'first_sync%'"; Check.Require((long)cmd.ExecuteScalar()! == 0, "First-sync columns were not dropped"); }
-            var old = db.Pairs.Find("old")!; var done = db.Pairs.Find("done")!;
-            Check.Require(old.Rules.Exclusions.Select(e => (e.Path, e.Kept)).SequenceEqual([("Docs", Kept.Both), ("Other", Kept.Both)]) && old.Rules.Exclusions.All(e => e.Since != null),
-                "Duplicates must become one Not synced record per key with Since");
-            Check.Require(old.Rules.FirstSyncs.SequenceEqual([new FirstSyncRange("", FirstRunPolicy.LocalWins, OneSidePolicy.RespectDeletes)]) && !old.FirstSyncDone && done.FirstSyncDone && done.Rules.FirstSyncs.Count == 0,
-                "A pending first sync continues as the whole-pair range with Respect deletes");
-            Check.Require(db.Pairs.Find("old", PathNames.Key("docs"))!.Base == null && db.Pairs.Find("old", PathNames.Key("docs/a.txt"))!.Base == null && db.Pairs.Find("old", PathNames.Key("keep.txt"))!.Base != null,
-                "The upgrade clears baselines only under migrated exclusions");
-            Check.Require(!old.Rules.Paused && done.Rules is { Paused: true, ResumeAt: null }, "A switched-off pair must become paused with no resume time");
-            // "old" is pending again but has synced rows (a Start over before the upgrade); only a pair that never synced stays unlocked.
-            Check.Require(done.Rules.FirstSynced && old.Rules.FirstSynced && !db.Pairs.Find("fresh")!.Rules.FirstSynced, "Only a pair that never synced may still change account");
-        }
     }
 
     private static async Task Ranges(string path, string root)
@@ -94,6 +55,9 @@ internal static class ExclusionStoreChecks
         await Stage(PathNames.Key("a"), PathNames.Key("a/y"), PathNames.Key("a/b/z"));
         Check.Require(await db.Observed.IsDeletedNameAsync("p", PathNames.Key("a/b/x"), default), "A child's deleted names must survive the parent's Repair");
         Check.Require(await db.Observed.IsDeletedNameAsync("p", PathNames.Key("a/y"), default) && !await db.Observed.IsDeletedNameAsync("p", PathNames.Key("a/b/z"), default), "Each range stages only the names it owns");
+        // A first sync asks this for every file found only on the PC.
+        var asked = await StoreTrace.Of(async () => { foreach (var name in new[] { "a/y", "a/b/x", "a/b/z" }) await db.Observed.IsDeletedNameAsync("p", PathNames.Key(name), default); });
+        Check.Require(asked.Connections == 0, $"Asking for deleted names opened {asked.Connections} connections");
         Check.Require(!await db.Pairs.SettleAsync("p", parent, default), "A range with a pending range inside it does not settle");
         Check.Require(await db.Pairs.SettleAsync("p", child, default) && !await db.Observed.IsDeletedNameAsync("p", PathNames.Key("a/b/x"), default) && await db.Observed.IsDeletedNameAsync("p", PathNames.Key("a/y"), default), "Settling clears only the names the range owns");
         await db.Observed.ApplyLocalAsync("p", [new("A", Folder), new("A/new.txt", File)], null, default);
@@ -101,31 +65,56 @@ internal static class ExclusionStoreChecks
         var row = db.Pairs.Find("p", PathNames.Key("a/new.txt"))!;
         await db.Base.RecordAsync("p", [new(row, RecordKind.Synced, row.Local, null, null, null, 0), new(db.Pairs.Find("p", PathNames.Key("a"))!, RecordKind.Synced, Folder, null, null, null, 0)], default);
         Check.Require(await db.Pairs.SettleAsync("p", parent, default) && db.Pairs.Find("p")!.Rules.FirstSyncs.Count == 0, "A settled range leaves the rules");
+        // One changed file, first with a retry time, then waiting for a new observation.
+        await db.Observed.ApplyLocalAsync("p", [new("A/new.txt", File with { MtimeTicks = File.MtimeTicks + 1 })], null, default);
+        async Task Fail(string note, long next)
+        {
+            var failed = db.Pairs.Find("p", PathNames.Key("a/new.txt"))!;
+            await db.Base.RecordAsync("p", [new(failed, RecordKind.Failed, failed.Local, null, null, note, next)], default);
+        }
+        foreach (var range in new[] { parent, parent with { Path = "" } })
+        {
+            await db.Pairs.SetRulesAsync("p", r => r with { FirstSyncs = [range] }, default);
+            await Fail(nameof(TextKey.FailBothCopiesKept), db.NowMs + 1);
+            Check.Require(!await db.Pairs.SettleAsync("p", range, default), $"A row with a retry time keeps the range '{range.Path}' pending");
+            await Fail(nameof(TextKey.FailNameForbidden), long.MaxValue);
+            Check.Require(await db.Pairs.SettleAsync("p", range, default), $"A row that waits for a new observation kept the range '{range.Path}' pending");
+        }
         // Root rows are observed; rows under a rule are not. The derived notice and a root failure show; a notice below the rule stays hidden.
         await db.Observed.ApplyLocalAsync("p", [new("D", Folder), new("D/inner.txt", File), new("N", Folder)], null, default);
         Check.Require(db.Pairs.Find("p", PathNames.Key("d")) != null && db.Pairs.Find("p", PathNames.Key("d/inner.txt")) == null, "A rule root is observed, its contents are not");
         var notices = new List<Notice>();
-        await foreach (var n in db.Pairs.NoticesAsync("p", default)) notices.Add(n);
+        await foreach (var n in db.Notices.NoticesAsync("p", default)) notices.Add(n);
         Check.Require(notices.Any(n => n is { Path: "D", Error: nameof(TextKey.InfoAppearedOnPc) }), "D* shows the derived special-case notice");
         await db.Pairs.FinishRemovalAsync("p", new("D", Side.Local, "5"), nameof(TextKey.FailRemovalLeftItems), default);
         await db.Pairs.SetRulesAsync("p", r => r with { Removals = [new("D", Side.Local, "5")] }, default);
         await db.Pairs.FinishRemovalAsync("p", new("D", Side.Local, "5"), nameof(TextKey.FailRemovalLeftItems), default);
-        notices.Clear(); await foreach (var n in db.Pairs.NoticesAsync("p", default)) notices.Add(n);
+        notices.Clear(); await foreach (var n in db.Notices.NoticesAsync("p", default)) notices.Add(n);
         Check.Require(db.Pairs.Find("p")!.Rules.Removals.Count == 0 && notices.Any(n => n is { Path: "D", Error: nameof(TextKey.FailRemovalLeftItems) }), "A refused removal shows its notice on the rule's root");
         Check.Require(await db.Pairs.IgnoreAsync("p", "d", default, mute:true), "Could not mute the rule root");
-        notices.Clear(); await foreach (var n in db.Pairs.NoticesAsync("p", default)) notices.Add(n);
-        var open = await db.Pairs.NoticeCountsAsync("p", false, default);
-        var hidden = await db.Pairs.NoticeCountsAsync("p", true, default);
+        notices.Clear(); await foreach (var n in db.Notices.NoticesAsync("p", default)) notices.Add(n);
+        var open = await db.Notices.NoticeCountsAsync("p", false, default);
+        var hidden = await db.Notices.NoticeCountsAsync("p", true, default);
         Check.Require(notices.All(n=>n.Path!="D") && !open!.ContainsKey(nameof(TextKey.InfoAppearedOnPc)) && !open.ContainsKey(nameof(TextKey.FailRemovalLeftItems)) &&
             hidden![nameof(TextKey.MutedItem)] == 1, "A stored and a derived issue must yield just one marker");
         Check.Require(await db.Pairs.IgnoreAsync("p", "D", default, false, nameof(TextKey.MutedItem)) &&
-            (await db.Pairs.NoticesAsync("p", default).ToListAsync()).Count(n=>n.Path=="D" && n.IsFolder)==2, "Restore did not show both current folder issues");
+            (await db.Notices.NoticesAsync("p", default).ToListAsync()).Count(n=>n.Path=="D" && n.IsFolder)==2, "Restore did not show both current folder issues");
         // Rename: a rule root renamed on one side keeps its rule at the old path too; a destination record is kept.
         await db.Write(c => { PairStore.MoveExclusions(c, "p", "N", "M", copy: true); return 0; }, default);
         Check.Require(db.Pairs.Find("p")!.Rules.Exclusions.Select(e => e.Path).Order().SequenceEqual(["D", "M", "N"]), "A one-side rename copies the rule");
         await db.Write(c => { PairStore.MoveExclusions(c, "p", "N", "M"); return 0; }, default);
         Check.Require(db.Pairs.Find("p")!.Rules.Exclusions.Select(e => e.Path).Order().SequenceEqual(["D", "M"]), "A move onto a recorded path keeps one record");
-        Check.Require(db.Pairs.Counts("p", PathNames.Key("a"), Side.Local) == (1, 3), "Save box counts come from one range aggregate of records");
+        var one = PathNames.Key("a/new.txt");
+        Check.Require(db.Pairs.Counts("p", PathNames.Key("a"), Side.Local) == (1, 3) && db.Pairs.Counts("p", one, Side.Local) == (1, 3) && db.Pairs.Counts("p", one, Side.Remote) == (0, 0),
+            "Save box counts come from one range aggregate of records: a file counts itself on the side that has it, a folder does not");
+        // On the PC a file takes the place of a left-out folder, whose file stays recorded: the count is of the new file alone. Dropbox still has the folder.
+        await db.Observed.ApplyLocalAsync("p", [new("S", Folder with { FileId = 20 }), new("S/x.txt", File with { FileId = 21 })], null, default);
+        await db.Observed.ApplyRemoteAsync("p", [new("S", CloudFolder), new("S/x.txt", CloudFile)], null, default);
+        await db.Pairs.SetRulesAsync("p", r => r with { Exclusions = [.. r.Exclusions, new("S")] }, default);
+        await db.Observed.ApplyLocalAsync("p", [new("S", File with { FileId = 22, Size = 5 })], null, default);
+        var place = PathNames.Key("S");
+        Check.Require(db.Pairs.Find("p", PathNames.Key("S/x.txt"))?.Local != null, "Setup: the file of the replaced folder is no longer recorded");
+        Check.Require(db.Pairs.Counts("p", place, Side.Local) == (1, 5) && db.Pairs.Counts("p", place, Side.Remote) == (1, 3), "A file in the place of a left-out folder counted what the folder had, or the folder in Dropbox did not count its file");
         foreach (var (old, from) in new[] { ("Cafe\u0301", "Café"), ("Café", "Cafe\u0301") })
         {
             await db.Pairs.SetRulesAsync("p", _ => new([new(old + "/hold"), new("Cafés/next")], [],
@@ -134,6 +123,31 @@ internal static class ExclusionStoreChecks
             var moved = db.Pairs.Find("p")!.Rules;
             Check.Require(moved.Exclusions.Select(e => e.Path).SequenceEqual(["départ/hold", "Cafés/next"]) &&
                 moved.FirstSyncs.Single().Path == "départ/child" && moved.Removals.Single().Path == "départ/hold", "A move sliced a different spelling or consumed its neighbor");
+        }
+    }
+
+    // A removal ends before a feed tells of it, and the folder is ticked again with choices that delete the kept copy. Whether its copy went or
+    // stayed, or another folder was made at the name meanwhile, it syncs by the ordinary rules; the choices never count.
+    private static async Task EndOfRemoval(string path, string root)
+    {
+        await using var db = await Db.OpenAsync(path, default);
+        var key = PathNames.Key("D");
+        foreach (var side in new[] { Side.Local, Side.Remote }) foreach (var (what, stayed, another) in new[] { ("gone", false, false), ("stayed", true, false), ("another", false, true) })
+        {
+            var id = side + what; var pc = side == Side.Local;
+            await db.Pairs.AddAsync(new(id, id, root, "", "dropbox", "account", new([], []), null, null), default);
+            await Synced(db, id, "D", true);
+            await db.Pairs.SetRulesAsync(id, r => r.KeepOneSide("D", pc ? Kept.Remote : Kept.Local, db.Pairs.Find(id, key)).Rules, default);
+            if (another && pc) await db.Observed.ApplyLocalAsync(id, [new("D", Folder with { FileId = 9 })], null, default);
+            if (another && !pc) await db.Observed.ApplyRemoteAsync(id, [new("D", CloudFolder with { Id = "other" })], null, default);
+            await db.Pairs.FinishRemovalAsync(id, db.Pairs.Find(id)!.Rules.Removals.Single(), stayed ? nameof(TextKey.FailRemovalLeftItems) : null, default);
+            var row = db.Pairs.Find(id, key)!;
+            var (emptied, kept) = pc ? (row.Local != null, row.Remote != null) : (row.Remote != null, row.Local != null);
+            Check.Require(kept && emptied == (stayed || another), $"{id}: after the removal the emptied side has a copy: {emptied}, the kept side: {kept}");
+            var again = FolderStatePlan.Evaluate([new("D", FolderStateChange.Synced, pc ? OptionKeys.PcValue : OptionKeys.DropboxValue, FolderStateChange.Match)],
+                SettingsParser.Load(), db.Pairs.Find(id)!, [row], DateTimeOffset.UnixEpoch, false, _ => []);
+            Check.Require(again.Rules.FirstSyncs.Single() is { Differs: FirstRunPolicy.NewestWins, OneSide: OneSidePolicy.KeepEverything } && again.Rows.Single().Appeared == (stayed || another),
+                $"{id}: ticked again: {again.Rules.FirstSyncs.Single()}, appeared {again.Rows.Single().Appeared}");
         }
     }
 
@@ -146,10 +160,65 @@ internal static class ExclusionStoreChecks
         await db.Observed.ApplyLocalAsync("o", [new(Supplementary, Folder), new(Private, File)], null, default);
         var stored = db.Pairs.Find("o", PathNames.Key(Private))!;
         await db.Base.RecordAsync("o", [new(stored, RecordKind.Failed, stored.Local, null, null, nameof(TextKey.FailLocalUnreadable), long.MaxValue)], default);
-        var all = new List<string?>(); await foreach (var n in db.Pairs.NoticesAsync("o", default)) all.Add(n.Path);
-        var next = new List<string?>(); await foreach (var n in db.Pairs.NoticesAsync("o", default, after: PathNames.Key(Private))) next.Add(n.Path);
+        var all = new List<string?>(); await foreach (var n in db.Notices.NoticesAsync("o", default)) all.Add(n.Path);
+        var next = new List<string?>(); await foreach (var n in db.Notices.NoticesAsync("o", default, after: PathNames.Key(Private))) next.Add(n.Path);
         Check.Require(all.FirstOrDefault() == Private && all.Contains(Supplementary), $"Notices left the stored key order: {string.Join(" ", all)}");
         Check.Require(next.Contains(Supplementary) && !next.Contains(Private), "The page after the stored notice dropped the derived one");
+    }
+
+    // A page that touches no rule runs the same statements with 10 left-out folders as with 100.
+    private static async Task PageCost(string path, string root)
+    {
+        await using var db = await Db.OpenAsync(path, default);
+        async Task<(int Pc, int Dropbox)> Page(int rules)
+        {
+            var p = "rules" + rules;
+            var names = Enumerable.Range(1, rules).Select(i => "Parent/Out" + i).Prepend("Parent").ToArray();
+            await db.Pairs.AddAsync(new(p, "Pair A", root, "", "dropbox", "account", new([.. names.Skip(1).Select(n => new Exclusion(n))], []), null, null), default);
+            await db.Observed.ApplyLocalAsync(p, [.. names.Select((n, i) => new LocalSeen(n, Folder with { FileId = 100 + i }))], null, default);
+            await db.Observed.ApplyRemoteAsync(p, [.. names.Select((n, i) => new RemoteSeen(n, CloudFolder with { Id = "id" + i }))], null, default);
+            Check.Require(db.Pairs.Find(p, PathNames.Key(names[^1])) is { Local: not null, Remote: not null }, "The left-out folders of the page cost fixture were not recorded");
+            var pc = await StoreTrace.Of(() => db.Observed.ApplyLocalAsync(p, [new("plain.txt", File)], null, default));
+            var dropbox = await StoreTrace.Of(() => db.Observed.ApplyRemoteAsync(p, [new("plain.txt", CloudFile)], null, default));
+            return (pc.Statements.Length, dropbox.Statements.Length);
+        }
+        var (few, many) = (await Page(10), await Page(100));
+        Console.WriteLine($"Statements of a page with one file: 10 rules={few} 100 rules={many}");
+        Check.Require(few.Pc > 0 && few.Dropbox > 0 && few == many, $"A page's statements grew with the left-out folders: {few} -> {many}");
+    }
+
+    // What an untick waits for: an item that is due, or is tried again without a notice that it did not sync. The pair's clean rows cost nothing.
+    private static async Task StillToSync(string path, string root)
+    {
+        await using var db = await Db.OpenAsync(path, default);
+        await db.Pairs.AddAsync(new("w", "Pair A", root, "", "dropbox", "account", new([new("Out")], []), null, null), default);
+        long id = 100;
+        foreach (var folder in new[] { "A", "AB", "Out" }) await db.Observed.ApplyLocalAsync("w", [new(folder, Folder with { FileId = id++ }), new(folder + "/file", File with { FileId = id++ })], null, default);
+        string[] Waits(params string[] folders) => [.. db.Pairs.StillToSync("w", [.. folders.Select(PathNames.Key)]).Order(StringComparer.Ordinal)];
+        Check.Require(Waits("A", "AB", "Out", "None").SequenceEqual([PathNames.Key("A"), PathNames.Key("AB")]), "A new file does not wait, or something in a left-out or empty place does");
+        async Task Note(string? note, long next)
+        {
+            foreach (var name in new[] { "A", "A/file" })
+            {
+                var row = db.Pairs.Find("w", PathNames.Key(name))!;
+                await db.Base.RecordAsync("w", [new(row, note == null ? RecordKind.Waiting : RecordKind.Failed, row.Local, null, null, note, next)], default);
+            }
+        }
+        long later = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds();
+        foreach (var (note, next, waits) in new (string?, long, bool)[] { (null, later, true), (nameof(TextKey.InfoNewestPcWon), later, true), (nameof(TextKey.FailLocalInUse), later, true),
+            (nameof(TextKey.FailLocalInUse), 0, true), (nameof(TextKey.FailNameForbidden), long.MaxValue, false) })
+        {
+            await Note(note, next);
+            Check.Require(Waits("A").Length == (waits ? 1 : 0), $"An item with {note ?? "no notice"}, tried at {next}, {(waits ? "does not wait" : "waits")}");
+        }
+        foreach (var range in new[] { "", "A", "A/file" })
+        {
+            await db.Pairs.SetRulesAsync("w", r => r with { FirstSyncs = [new(range, FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything)] }, default);
+            Check.Require(Waits("A").Length == 1, $"A first sync of '{range}' that has not looked yet is not waited for");
+        }
+        await db.Pairs.SetRulesAsync("w", r => r with { FirstSyncs = [] }, default);
+        var asked = await StoreTrace.Of(() => { Waits("A", "AB", "None"); return Task.CompletedTask; });
+        Check.Require(asked.Connections == 1, $"Asking for three folders opened {asked.Connections} connections");
     }
 
     // Another Dropbox folder starts the pair afresh, as pair add does: no record of the old folder survives, its own rules stay.
@@ -169,6 +238,9 @@ internal static class ExclusionStoreChecks
         var moved = db.Pairs.Find("e")!;
         Check.Require(moved is { ConnectionId: "other", RemoteRoot: "/New", Name: "Pair A", LastError: null } && moved.Roots == ids && moved.Rules.FirstSyncs.SequenceEqual([fresh])
             && moved.Rules.Removals.Count == 0 && moved.Rules.Exclusions.Single().Path == "X" && moved.Rules.Ignores.SequenceEqual([kept]), "The moved pair must keep its own rules and start only the chosen first sync");
+        await db.Pairs.AcceptRootsAsync(moved with { RemoteRoot = "/Next", Rules = moved.Rules with { Removals = [new("Y", Side.Remote), new("Z", Side.Remote, "old")] } }, ids, fresh, default);
+        Check.Require(db.Pairs.Find("e")!.Rules.Removals.SequenceEqual([new("Y", Side.Remote)]), "A move dropped the removal chosen for the new folder, or kept one that names a copy in the old one");
+        await db.Pairs.AcceptRootsAsync(moved, ids, fresh, default);
         Check.Require(db.Pairs.Find("e", PathNames.Key("a")) == null && !await db.Observed.IsDeletedNameAsync("e", PathNames.Key("a/gone"), default) && await db.Observed.RemoteCursorAsync("e", default) == null,
             "Records of the old Dropbox folder survived the move");
         Check.Require(await db.Pairs.SettleAsync("e", fresh, default) && db.Pairs.Find("e")!.Rules.FirstSynced, "A settled whole-pair first sync is recorded on the pair");
@@ -195,7 +267,7 @@ internal static class ExclusionStoreChecks
     }
 
     // Rows under a rule keep the state they had at the Save: an effect that finishes later records nothing there.
-    // A move never lands in, or leaves, a pending range: that range decides its rows itself.
+    // A move never lands in, or leaves, a folder whose scan for a first sync has not ended: that first sync decides its rows. After the scan it is a move.
     private static async Task FrozenAndMoves(string path, string root)
     {
         await using var db = await Db.OpenAsync(path, default);
@@ -226,8 +298,9 @@ internal static class ExclusionStoreChecks
             return DueBatch.Read(db, "f", long.MaxValue, 100, default).Batch.Moves.Count(m => m.From.Key == PathNames.Key("Out/m.txt"));
         }
         Check.Require(await Moves() == 1, "The move fixture does not match a move outside ranges");
-        Check.Require(await Moves(new FirstSyncRange("In", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything, Scanned: true)) == 0, "A move landed inside a pending range");
-        Check.Require(await Moves(new FirstSyncRange("Out", FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything, Scanned: true)) == 0, "A move left a pending range");
+        foreach (var scanned in new[] { false, true })
+            foreach (var folder in new[] { "In", "Out" })
+                Check.Require(await Moves(new FirstSyncRange(folder, FirstRunPolicy.NewestWins, OneSidePolicy.KeepEverything, Scanned: scanned)) == (scanned ? 1 : 0), $"A move with {folder} in a first sync, scanned {scanned}, was taken wrongly");
         // A move that was in flight when a Save froze its destination records nothing there.
         await db.Pairs.SetRulesAsync("f", r => r with { FirstSyncs = [] }, default);
         var move = DueBatch.Read(db, "f", long.MaxValue, 100, default).Batch.Moves.Single(m => m.From.Key == PathNames.Key("Out/m.txt"));
@@ -265,6 +338,19 @@ internal static class ExclusionStoreChecks
             "A parent folder move recorded descendants into a nested frozen rule");
     }
 
+    // A folder that syncs again under Keep everything loses its records; what stays left out in it keeps its own for its own Sync again.
+    private static async Task KeptRecords(string path, string root)
+    {
+        await using var db = await Db.OpenAsync(path, default);
+        await db.Pairs.AddAsync(new("k", "Pair A", root, "", "dropbox", "account", new([], []), null, null), default);
+        foreach (var (name, folder) in new[] { ("A", true), ("A/x.txt", false), ("A/out", true), ("A/out/y.txt", false), ("B.txt", false) }) await Synced(db, "k", name, folder);
+        await db.Pairs.SaveRulesAsync<int>("k", null, (pair, _, _) => (pair.Rules with { Exclusions = [new("A/out", Kept.Both)] }, [new(PathNames.Key("A"), BaseClear.All, true)], 0), default);
+        bool Recorded(string name) => db.Pairs.Find("k", PathNames.Key(name))!.Base != null;
+        Check.Require(!Recorded("A") && !Recorded("A/x.txt") && Recorded("A/out") && Recorded("A/out/y.txt") && Recorded("B.txt"), "Sync again cleared the records of what stays left out or outside, or kept its own");
+        await db.Pairs.SaveRulesAsync<int>("k", null, (pair, _, _) => (pair.Rules, [new(PathNames.Key("A/out"), BaseClear.All, false)], 0), default);
+        Check.Require(!Recorded("A/out") && !Recorded("A/out/y.txt"), "A folder that is left out kept the records its own Save clears");
+    }
+
     // A Save clears the note on a new rule's own root, and a result recorded there after the Save writes none; a removal's notice stays.
     private static async Task StaleRootNotice(string path, string root)
     {
@@ -278,7 +364,7 @@ internal static class ExclusionStoreChecks
         Task Save(Func<PairRules, PairRules> change) => db.Pairs.SaveRulesAsync("s", null, (def, _, _) => (change(def.Rules), Array.Empty<RangeEffect>(), 0), default);
         await Save(r => r with { Exclusions = [new("X.txt", Kept.Both)] });
         var notices = new List<Notice>();
-        await foreach (var n in db.Pairs.NoticesAsync("s", default)) notices.Add(n);
+        await foreach (var n in db.Notices.NoticesAsync("s", default)) notices.Add(n);
         Check.Require(db.Pairs.Find("s", key)!.LastError == null && !notices.Any(n => n.Path == "X.txt"), "A Save kept the old notice on the rule's root");
         await db.Base.RecordAsync("s", [new(inFlight, RecordKind.Failed, null, null, null, nameof(TextKey.FailLocalInUse), long.MaxValue)], default);
         Check.Require(db.Pairs.Find("s", key)!.LastError == null, "A failure recorded after the Save wrote a note on the rule's root");

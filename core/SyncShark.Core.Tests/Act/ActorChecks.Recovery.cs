@@ -1,5 +1,4 @@
 using SyncShark.Core.Act;
-using SyncShark.Core.Store;
 using SyncShark.Core.Tests.Convergence;
 using SyncShark.Core.Tests.LocalFeed;
 
@@ -11,7 +10,7 @@ internal static partial class ActorChecks
     {
         await db.Observed.ApplyRemoteAsync(pair.Id,[new("queued",remote with { Id="old/a" }),new("full",remote)],null,default);
         Step Download(string name) => new(Op.Download,db.Pairs.Find(pair.Id,PathNames.Key(name))!);
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+        using var stop = new CancellationTokenSource(Check.HangLimit);
         var waiting = false;
         provider.AdmitRestore = token => { waiting = true; return Task.Delay(Timeout.Infinite,token).WaitAsync(stop.Token); };
         provider.Admit = (_,_) => throw new InsufficientSpaceException(new IOException());
@@ -55,7 +54,7 @@ internal static partial class ActorChecks
             await db.Observed.ApplyRemoteAsync(pair.Id,[new("old",null)],null,default);
             await actor.RunAsync([new(Op.DeleteLocal,db.Pairs.Find(pair.Id,PathNames.Key("old"))!)],true,default);
             Check.Require(!Directory.Exists(At("old")) && await files.BinSizeAsync([],default)==2*bytes.Length,"Whole-folder custody lost a version");
-            await db.PruneRecoveryAsync(await files.TrimBinAsync([],TimeProvider.System,db.AppSettings.TrimDays(SettingsParser.Load()),default),default);
+            await db.PruneRecoveryAsync((await files.TrimBinAsync([],TimeProvider.System,db.AppSettings.TrimDays(SettingsParser.Load()),default)).Contains,default);
         }
         await using var reopened = await Db.OpenAsync(database,default);
         var engine = Engine(reopened);
@@ -104,17 +103,27 @@ internal static partial class ActorChecks
         Check.Require(File.Exists(Path.Combine(root,extraCopy.Entry,extraCopy.Path)) && await Find("unrecorded",remote.Hash!)==null,
             "An interruption before record lost custody or invented a hint");
         var installed = await files.TryRestore(pair,"installed",remote,null,extraCopy,provider.NewHash,()=>Task.FromResult(true),default);
-        Check.Require(installed != null && files.Read(pair,"installed")==installed && reopened.Pairs.Find(pair.Id,PathNames.Key("installed"))==null,
+        Check.Require(installed != null && files.Read(pair,"installed")==installed.Value.Facts && reopened.Pairs.Find(pair.Id,PathNames.Key("installed"))==null,
             "A published file was not observable before its store commit");
         Directory.SetLastWriteTimeUtc(Path.Combine(root,sibling.Entry), DateTime.UtcNow.AddDays(-2));
         Check.Require((await files.TrimBinAsync([], TimeProvider.System, int.MaxValue, default)).Contains(sibling.Entry),
             "A long retention overflowed or lost a recent entry");
-        await reopened.PruneRecoveryAsync(await files.TrimBinAsync([], TimeProvider.System, 1, default), default);
+        await reopened.PruneRecoveryAsync((await files.TrimBinAsync([], TimeProvider.System, 1, default)).Contains, default);
         Check.Require(await Find("old/b",remote.Hash!)==null && !File.Exists(bad),"Expired entry or its hint survived startup");
         await reopened.Observed.ApplyRemoteAsync(pair.Id,[new("again",null)],null,default);
         await engine.RunAsync([new(Op.DeleteLocal,reopened.Pairs.Find(pair.Id,PathNames.Key("again"))!)],true,default);
         Check.Require(await Find("old/a",remote.Hash!)!=null,"Single removal was not indexed");
-        await reopened.PruneRecoveryAsync(await files.EmptyBin!([],default),default);
-        Check.Require(await Find("old/a",remote.Hash!)==null && await files.BinSizeAsync([],default)==0,"Empty retained a hint or file");
+        await EmptyListed(reopened,files,remote.Hash!);
+    }
+
+    private static async Task EmptyListed(Db db, ILocalFiles files, string hash)
+    {
+        var listed = await files.EmptyBin!([],null,default);
+        var removed = await files.EmptyBin([],listed,default);
+        await db.PruneRecoveryAsync(entry => !removed.Contains(entry),default);
+        Check.Require(listed.Count != 0 && removed.SetEquals(listed) && await files.BinSizeAsync([],default)==0,"Empty retained a listed entry or a file");
+        // A restore leaves its entry folder empty; that folder and its hint stay until the startup trim.
+        for (var hint = await db.Observed.RecoveryAsync("old/a",hash,"",default); hint is {} copy; hint = await db.Observed.RecoveryAsync("old/a",hash,copy.Entry,default))
+            Check.Require(!listed.Contains(copy.Entry),"Empty retained the hint of a removed entry");
     }
 }

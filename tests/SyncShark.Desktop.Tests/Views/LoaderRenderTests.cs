@@ -5,16 +5,9 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
-using Massdex.SyncShark.Desktop.Text;
-using static Massdex.SyncShark.Desktop.Tests.Views.XamlSmokeTests;
 using static Massdex.SyncShark.Desktop.Tests.Services.ReleaseUpdatesTests;
-using Massdex.SyncShark.Desktop.Services;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels.Home;
-using Massdex.SyncShark.Desktop.ViewModels.Runs;
 using Massdex.SyncShark.Desktop.ViewModels.Settings;
 using Massdex.SyncShark.Desktop.Views.Home;
 using Massdex.SyncShark.Desktop.Views.Runs;
@@ -41,32 +34,63 @@ public sealed class LoaderRenderTests(WpfTestApp wpf)
             var feed = new Feed { Tag = $"v{installed.Major}.{installed.Minor}.{installed.Build + 1}" };
             using var http = new HttpClient(feed);
             const string error = "Earlier settings error";
-            var settings = new SettingsViewModel(themes, new RecordingExternalActions(), "SyncShark", updates: new ReleaseUpdates(http)) { ErrorMessage = error };
+            var settings = new SettingsViewModel(themes, new RecordingExternalActions(), "SyncShark", updates: new ReleaseUpdates(http)).Updates;
+            settings.ErrorMessage = error;
             bool loaderShown = false;
-            settings.PropertyChanged += (_, args) => loaderShown |= args.PropertyName == nameof(settings.UpdateBusy) && settings.UpdateBusy;
-            await settings.CheckForUpdates.ExecuteAsync(EventArgs.Empty);
-            var text = settings.UpdateText;
+            settings.PropertyChanged += (_, args) => loaderShown |= args.PropertyName == nameof(settings.Busy) && settings.Busy;
+            await settings.Check.ExecuteAsync(EventArgs.Empty);
+            var text = settings.Text;
             Assert.Contains(feed.Tag[1..], text);
             Assert.Contains("Public notes", text);
             CheckOffer(1);
 
             feed.Offline = true;
-            await settings.CheckForUpdates.ExecuteAsync(EventArgs.Empty);
+            await settings.Check.ExecuteAsync(EventArgs.Empty);
             CheckOffer(2);
 
             feed.Offline = false;
             feed.Body = new StreamContent(new BrokenBody());
-            await settings.CheckForUpdates.ExecuteAsync(EventArgs.Empty);
+            await settings.Check.ExecuteAsync(EventArgs.Empty);
             CheckOffer(3);
 
             void CheckOffer(int expectedRequests) {
                 Assert.Equal(expectedRequests, feed.Calls);
                 Assert.False(loaderShown);
                 Assert.True(settings.HasOffer);
-                Assert.True(settings.UpdateNow.CanExecute(null));
-                Assert.Equal(text, settings.UpdateText);
+                Assert.True(settings.Install.CanExecute(null));
+                Assert.Equal(text, settings.Text);
                 Assert.Equal(error, settings.ErrorMessage);
             }
+        }
+    }
+
+    /// <summary>An installation whose download fails is one line of the log, with its cause.</summary>
+    [Fact]
+    public async Task A_failed_installation_is_logged_once()
+    {
+        using var log = new FailureLog();
+        Task run = Task.CompletedTask;
+        wpf.Run(app => run = InstallAsync(app));
+        await run;
+        var logged = Assert.Single(log.Lines(), line => !line.Contains(nameof(SettingsViewModel.CheckForUpdates)));
+        Assert.Contains(nameof(HttpRequestException) + ": ", logged);
+
+        static async Task InstallAsync(App app)
+        {
+            var temp = Directory.CreateTempSubdirectory();
+            using var themes = new ThemeService(app, Path.Combine(temp.FullName, "theme.txt"));
+            var installed = ReleaseMetadata.Stable(ReleaseUpdates.InstalledVersion?.Split('+')[0]);
+            var feed = new Feed { Tag = $"v{installed.Major}.{installed.Minor}.{installed.Build + 1}", SetupResponse = () => new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable) };
+            feed.PrepareManifest();
+            using var http = new HttpClient(feed);
+            try
+            {
+                var updates = new SettingsViewModel(themes, new RecordingExternalActions(), "SyncShark", updates: new ReleaseUpdates(http, temp.FullName)).Updates;
+                await updates.Check.ExecuteAsync(EventArgs.Empty);
+                await updates.Install.ExecuteAsync();
+                Assert.StartsWith(ClientText.Get(ClientKey.UpdateFailed), updates.Text);
+            }
+            finally { temp.Delete(true); }
         }
     }
 
@@ -80,28 +104,22 @@ public sealed class LoaderRenderTests(WpfTestApp wpf)
         var temp = Directory.CreateTempSubdirectory();
         try
         {
-            wpf.Run(app =>
+            wpf.Run(theme, app =>
             {
-                var resources = app.Resources.MergedDictionaries; var prior = resources[0];
-                resources[0] = new ResourceDictionary { Source = new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
-                try
-                {
-                    var reader = new TestHostProxy(host) { ActivityRequestHook = (_, ct) => release.Task.WaitAsync(ct), ListLogsHook = (_, ct) => release.Task.WaitAsync(ct) };
-                    var runs = new RunsViewModel(reader, new SynchronousDispatcher(), reader);
-                    _ = runs.ApplyPairsAsync(host.Pairs, true, requestedPair: TestHost.DesignPairId);
-                    Picture(new RunsView { DataContext = runs }, "Activity", 900, 520);
+                var reader = new TestHostProxy(host) { ActivityRequestHook = (_, ct) => release.Task.WaitAsync(ct), ListLogsHook = (_, ct) => release.Task.WaitAsync(ct) };
+                var runs = new RunsViewModel(new SynchronousDispatcher(), reader, new RecordingExternalActions());
+                _ = runs.ApplyPairsAsync(host.Pairs, true, requestedPair: TestHost.DesignPairId);
+                Picture(new RunsView { DataContext = runs }, "Activity", 900, 520);
 
-                    var settings = new SettingsViewModel(new ThemeService(app, Path.Combine(temp.FullName, "theme.txt")), new RecordingExternalActions(), "SyncShark", null,
-                        new ReleaseUpdates(new HttpClient(new HangHandler(about))));
-                    settings.CheckForUpdates.Execute(null);
-                    Picture(new SettingsView { DataContext = settings }, "SettingsAbout", 900, 620);
+                var settings = new SettingsViewModel(new ThemeService(app, Path.Combine(temp.FullName, "theme.txt")), new RecordingExternalActions(), "SyncShark", null,
+                    new ReleaseUpdates(new HttpClient(new HangHandler(about))));
+                settings.CheckForUpdates.Execute(null);
+                Picture(new SettingsView { DataContext = settings }, "SettingsAbout", 900, 620);
 
-                    var home = new HomeViewModel(host, _ => Task.CompletedTask, _ => { }, _ => { }, reader: reader);
-                    home.ShowActivity(true);
-                    try { Picture(new HomeView { DataContext = home }, "Home", 1200, 760); }
-                    finally { home.ShowActivity(false); }
-                }
-                finally { resources[0] = prior; }
+                var home = new HomeViewModel(host, _ => Task.CompletedTask, _ => { }, _ => { }, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader: reader);
+                home.ShowActivity(true);
+                try { Picture(new HomeView { DataContext = home }, "Home", 1200, 760); }
+                finally { home.ShowActivity(false); }
 
                 void Picture(FrameworkElement view, string name, int width, int height)
                 {
@@ -115,7 +133,7 @@ public sealed class LoaderRenderTests(WpfTestApp wpf)
                         if (view is SettingsView)
                         {
                             var tabs = FindVisualChildren<TabControl>(view).Single();
-                            tabs.SelectedItem = tabs.Items.Cast<TabItem>().Single(tab => Equals(tab.Header, DesktopText.Get("AboutTab")));
+                            tabs.SelectedItem = tabs.Items.Cast<TabItem>().Single(tab => Equals(tab.Header, ClientText.Get(ClientKey.AboutTab)));
                         }
                         window.UpdateLayout();
                         Assert.True(view.ActualWidth > 0 && view.ActualHeight > 0);
@@ -142,7 +160,7 @@ public sealed class LoaderRenderTests(WpfTestApp wpf)
                 static void CheckMark(Control loader)
                 {
                     Assert.Single(FindVisualChildren<Image>(loader), image => image.IsVisible && image.Source != null && image.ActualWidth > 0);
-                    Assert.Contains(FindVisualChildren<TextBlock>(loader), text => text.IsVisible && text.ActualHeight > 0 && text.Text == DesktopText.Get("LoadingRows"));
+                    Assert.Contains(FindVisualChildren<TextBlock>(loader), text => text.IsVisible && text.ActualHeight > 0 && text.Text == ClientText.Get(ClientKey.LoadingRows));
                 }
             });
         }

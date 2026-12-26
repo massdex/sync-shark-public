@@ -1,7 +1,4 @@
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Host.Contracts;
-using Massdex.SyncShark.Desktop.Host.Fake;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels.Notices;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
@@ -10,11 +7,20 @@ public class NoticeRenameTests
 {
     private const string Names = "FailNameForbidden";
 
+    /// <summary>The path of an item whose name Windows refuses opens its folder on the web, where the item is; any other path is copied.</summary>
+    [Theory, InlineData(Names,"Sub/a:b","https://www.dropbox.com/home/Pair/Sub"), InlineData(Names,"a:b","https://www.dropbox.com/home/Pair"), InlineData("FailLocalInUse","Sub/a",null)]
+    public async Task A_refused_names_path_opens_its_folder_in_Dropbox(string code,string path,string? link) {
+        var pair = TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","a"); var external = new RecordingExternalActions();
+        var vm = new NoticesViewModel(new ReleasedCommandHost([pair]),new RecordingDialogService(),external);
+        await vm.ToRow(pair,new(path,code),false).DetailFields.Single(f => f.Value == path).Command!.ExecuteAsync();
+        Assert.Equal(link == null ? [] : new[] { link },external.OpenedLinks); Assert.Equal(link == null ? [path] : Array.Empty<string>(),external.CopiedTexts);
+    }
+
     [Fact]
     public async Task A_filtered_rename_previews_once_and_confirms_only_the_admitted_lines()
     {
         var (vm, host, dialogs) = await Open();
-        host.Preview = input => Reply(new Page<RenameLine>([Line("a:","a_",null),Line("b:","b_","clash"),Line("c:","c_","changed")],null));
+        host.Preview = input => Reply(new Page<RenameLine>([Line("a:","a_",null),Line("b:","b_","clash"),Line("c:","c_",NoticeActionResult.Word(global::SyncShark.Core.Contracts.RenameOutcome.Unusable))],null));
         RenameForm? shown = null;
         dialogs.EditRename = form => { form.Previewing.GetAwaiter().GetResult(); shown = form; return true; };
         await vm.Rename.ExecuteAsync(vm.Choices);
@@ -123,7 +129,7 @@ public class NoticeRenameTests
         host.Preview = input => Reply(new Page<RenameLine>([.. (input.Rows.Count == 0 ? [new RenameLine("a:",Names)] : input.Rows).Select(r => Line(r.Path,r.NewName ?? "a" + (input.Replacement ?? "_"),null))],null));
         var form = new RenameForm(host,new("p",[new("a:",Names)],true,Part:":"),swap:true);
         await form.Preview();
-        Assert.Equal("Swap Character",form.Title); Assert.Equal("Swap character",NoticeActionDisplay.Swap.Label);
+        Assert.Equal("Swap Character",form.Title); Assert.Equal("Swap Character",NoticeActionDisplay.Swap.Label);
         Assert.Equal("a_",Assert.Single(form.Lines).NewName); Assert.True(form.Ready);
         Assert.Equal("Replace \u201C:\u201D with:",form.SwapLabel);
         var sent = host.Renames.Count;
@@ -163,6 +169,47 @@ public class NoticeRenameTests
         Assert.Equal([("a:","a2")],form.Confirm().Rows.Select(r => (r.Path,r.NewName)));
     }
 
+    /// <summary>A notice that clears after the first preview takes its line, valid or not, out of the box.</summary>
+    [Fact]
+    public async Task A_line_that_clears_during_editing_leaves_the_box()
+    {
+        var (_, host, _) = await Open();
+        host.Preview = _ => Reply(new Page<RenameLine>([Line("a:","a_",null),Line("b:","b_",null)],null));
+        var form = new RenameForm(host,new("p",[new("a:",Names),new("b:",Names)],true));
+        await form.Preview();
+        host.Preview = _ => Reply(new Page<RenameLine>([Line("a:","a2",null),Line("b:","b_",NoticeActionResult.Changed)],null));
+        form.Lines[0].NewName = "a2"; await form.Previewing;
+        Assert.Equal(["a:"],form.Lines.Select(l => l.Target)); Assert.Equal(form.Lines,form.Shown);
+    }
+
+    /// <summary>Typing keeps the rows and the published list, cancels the preview it replaces, and never hides the row being typed in.</summary>
+    [Fact]
+    public async Task Typing_updates_the_rows_in_place()
+    {
+        var (_, host, _) = await Open();
+        var clash = NoticeActionResult.Word(global::SyncShark.Core.Contracts.RenameOutcome.Clash);
+        host.Preview = _ => Reply(new Page<RenameLine>([Line("a:","a_",clash),Line("b:","b_",null)],null));
+        var form = new RenameForm(host,new("p",[new("a:",Names),new("b:",Names)],true));
+        await form.Preview();
+        form.ShowOnlyClashes = true;
+        var (row,shown) = (Assert.Single(form.Shown),form.Shown);
+        var published = 0; form.PropertyChanged += (_,e) => { if (e.PropertyName == nameof(form.Shown)) published++; };
+        host.Preview = input => Reply(new Page<RenameLine>([.. input.Rows.Select(r => Line(r.Path,r.NewName ?? "b_",null))],null));
+        var held = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.PendingPreview = new TaskCompletionSource<ApiResult>().Task; host.Asked = held.SetResult;
+        row.NewName = "x"; var replaced = form.Previewing;
+        var asked = await held.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(asked.IsCancellationRequested); Assert.Equal(2,host.Renames.Count(r => r.Preview));
+        host.PendingPreview = null; host.Asked = null;
+        row.NewName = "xy"; await form.Previewing;
+        Assert.True(asked.IsCancellationRequested);
+        await replaced.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Same(row,form.Lines[0]); Assert.Same(shown,form.Shown); Assert.Equal(0,published);
+        Assert.Equal(("xy",(string?)null),(row.NewName,row.Status)); Assert.True(form.Ready);
+        form.ShowOnlyClashes = false; form.ShowOnlyClashes = true;
+        Assert.Empty(form.Shown);
+    }
+
     [Fact]
     public async Task Rename_and_swap_are_offered_only_from_the_host_table()
     {
@@ -180,7 +227,7 @@ public class NoticeRenameTests
         var inner = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);
         foreach (var name in new[] { "a:", "b:", "c:" }) inner.Items("p").Add((new(name,Names,"Name.",Actions:["rename","swap","keepDropboxOnly","ignore"]),false));
         var host = new RenamingHost(inner); var dialogs = new RecordingDialogService();
-        var vm = new NoticesViewModel(host,dialogs);
+        var vm = new NoticesViewModel(host,dialogs, new RecordingExternalActions());
         vm.Refresh(); await vm.Load;
         vm.Choices.Reasons.Single().Selected = true; await vm.Load;
         return (vm, host, dialogs);
@@ -199,12 +246,15 @@ public class NoticeRenameTests
         }
         public List<ItemRename> Renames { get; } = [];
         internal Task<ApiResult>? PendingPreview { get; set; }
+        /// <summary>Takes the token of a preview once its answer is settled on.</summary>
+        internal Action<CancellationToken>? Asked { get; set; }
         public Func<ItemRename,ApiResult> Preview { get; set; } = _ => new(ApiResult.Failed);
         public override Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default)
         {
             if (input is not ItemRename rename) return Host.Call(method,input,ct);
+            var pending = PendingPreview;
             lock (Renames) { Renames.Add(rename); if (rename.Preview) Order.Add("preview"); }
-            if (rename.Preview) return PendingPreview ?? Task.FromResult(Preview(rename));
+            if (rename.Preview) { Asked?.Invoke(ct); return pending?.WaitAsync(ct) ?? Task.FromResult(Preview(rename)); }
             return Task.FromResult(Reply(Outcomes ?? new NoticeActionResult(new Dictionary<string,long> { ["done"] = rename.Rows.Count },null)));
         }
     }

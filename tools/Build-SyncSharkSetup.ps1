@@ -25,43 +25,44 @@ $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $PublishedAp
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'The published application has no stable version.' }
 [void][IO.Directory]::CreateDirectory($OutputDirectory)
 $work = if ($StageOnly) { $OutputDirectory } else { Join-Path $OutputDirectory ('setup-build-' + [guid]::NewGuid().ToString('N')) }
-$payload = Join-Path $work 'app'; [void](New-Item -ItemType Directory -Path $payload -ErrorAction Stop)
+$payload = Join-Path $work $names.ProgramFolder; [void](New-Item -ItemType Directory -Path $payload -ErrorAction Stop)
+$tokens = @{
+    '@UNINSTALL@'=$uninstallPath[0]; '@REGISTRATION@'=$registration[0]; '@CLI@'=$names.CliExecutable; '@HOST@'=$names.HostExecutable
+    '@DESKTOP@'=$names.DesktopExecutable; '@PRODUCT@'=$names.ProductFolder; '@SETUPLOCK@'=$names.SetupLockFile; '@ENGINE@'=$names.EngineFolder
+    '@PROGRAM@'=$names.ProgramFolder; '@STAGING@'=$names.StagingFolder; '@RESTART@'=$names.RestartFile
+    '@STATUS@'=$command.Status; '@HOSTSTART@'=$command.HostStart; '@HOSTSTOP@'=$command.HostStop; '@HOSTABSENT@'=[string]$names.HostAbsentExitCode
+    '@TITLE@'=(Get-Content -Raw -LiteralPath (Join-Path $repository 'core/SyncShark.Host/Presentation/client-strings.json') | ConvertFrom-Json).AppName
+    '@PUBLISHED_VERSION@'=$version
+}
+# Every token stands inside a single-quoted PowerShell string.
+function Expand-Script([string[]]$Paths) {
+    $text = @(foreach ($path in $Paths) { [IO.File]::ReadAllText((Join-Path $repository $path)) }) -join "`r`n"
+    foreach ($token in $tokens.Keys) { $text = $text.Replace($token, $tokens[$token].Replace("'", "''")) }
+    $text
+}
+Add-Type -Path (Join-Path $repository 'ExplorerMenu/SyncShark.IdentityPackage.cs')
+$roles = (Get-SyncSharkSignerIdentity).roles
+$tokens['@REGISTRATION_FACTS@'] = [ordered]@{
+    contract = Get-Content -Raw -LiteralPath (Join-Path $repository 'ExplorerMenu/contract.json') | ConvertFrom-Json
+    appName = $tokens['@TITLE@']; vendor = [IO.Path]::GetDirectoryName($names.ProductFolder); programFolder = $names.ProgramFolder; launcher = [SyncSharkIdentityPackage]::LauncherName
+    packageFile = @($files | Where-Object { $_.EndsWith('.msix', [StringComparison]::Ordinal) })[0]
+    package = @{ subject = $roles.package.subject; thumbprint = $roles.package.thumbprints[-1] }
+    publisher = @{ subject = $roles.publisher.subject; thumbprint = $roles.publisher.thumbprints[-1] }
+} | ConvertTo-Json -Compress
 $members = @(foreach ($name in $files) {
     $target = Join-Path $payload $name
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
     if ($name -ceq $uninstallPath[0]) { continue }
-    $source = if ($name -ceq $registration[0]) { Join-Path $repository $name }
-        elseif ($name.StartsWith('tools/',[StringComparison]::Ordinal)) { Join-Path (Join-Path $repository 'Installer') ([IO.Path]::GetFileName($name)) }
-        else { Join-Path $PublishedApp $name }
     if ($name -ceq $registration[0]) {
-        $include = ". (Join-Path `$PSScriptRoot '../ExplorerMenu/Registration.ps1')"
-        $module = [IO.File]::ReadAllText($source)
-        $lookup = "(Get-Content -Raw -LiteralPath (Join-Path `$PSScriptRoot 'SyncShark.SignerIdentity.json') | ConvertFrom-Json).roles"
-        $roles = (Get-SyncSharkSignerIdentity).roles
-        $subjects = [ordered]@{package=@{subject=$roles.package.subject;thumbprints=@($roles.package.thumbprints[-1])};publisher=@{subject=$roles.publisher.subject}} | ConvertTo-Json -Compress
-        # The installed module has no ExplorerMenu folder, so its one contract lookup is replaced by the contract itself.
-        $contractLookup = "(Get-Content -Raw -LiteralPath (Join-Path `$PSScriptRoot '../ExplorerMenu/contract.json') | ConvertFrom-Json)"
-        $contract = Get-Content -Raw -LiteralPath (Join-Path $repository 'ExplorerMenu/contract.json') | ConvertFrom-Json | ConvertTo-Json -Compress
-        if (!$module.Contains($include) -or !$module.Contains($lookup) -or !$module.Contains($contractLookup)) { throw 'Missing Explorer registration source or signer lookup.' }
-        $builder = "Add-Type -Path (Join-Path `$PSScriptRoot '../ExplorerMenu/SyncShark.IdentityPackage.cs')"
-        $launcherLookup = '([SyncSharkIdentityPackage]::LauncherName)'
-        if (!$module.Contains($builder) -or !$module.Contains($launcherLookup)) { throw 'Missing Explorer launcher lookup.' }
-        Add-Type -Path (Join-Path $repository 'ExplorerMenu/SyncShark.IdentityPackage.cs')
-        $module = $module.Replace($builder,'').Replace($launcherLookup,"'$([SyncSharkIdentityPackage]::LauncherName)'")
-        # The signed standalone module also reports tree errors before the setup shell loads.
-        $catalogLookup = "(Get-Content -Raw -LiteralPath (Join-Path `$PSScriptRoot '../Installer/setup-strings.xml'))"
-        if (!$module.Contains($catalogLookup)) { throw 'Missing setup catalog lookup.' }
-        $catalog = Get-Content -Raw -LiteralPath (Join-Path $repository 'Installer/setup-strings.xml')
-        $module = $module.Replace($catalogLookup, "'$($catalog.Replace("'", "''"))'")
-        $module = $module.Replace($contractLookup, "(ConvertFrom-Json '$($contract.Replace("'", "''"))')")
-        $module = $module.Replace($lookup, "(ConvertFrom-Json '$($subjects.Replace("'", "''"))')")
-        [IO.File]::WriteAllText($target,$module.Replace($include,[IO.File]::ReadAllText((Join-Path $repository 'ExplorerMenu/Registration.ps1'))))
-    } else { [IO.File]::Copy($source,$target) }
-    [ordered]@{Path=$name;Hash=(Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash}
+        [IO.File]::WriteAllText($target, (Expand-Script 'ExplorerMenu/Registration.ps1', 'Installer/SetupApproval.ps1', 'Installer/SyncShark.Registration.psm1'))
+    } else {
+        $source = if ($name.StartsWith('tools/', [StringComparison]::Ordinal)) { Join-Path $repository 'Installer' ([IO.Path]::GetFileName($name)) } else { Join-Path $PublishedApp $name }
+        [IO.File]::Copy($source, $target)
+    }
+    [ordered]@{ Path = $name; Hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash }
 })
-$encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $members -Compress)))
-$uninstall = [IO.File]::ReadAllText((Join-Path $repository $uninstallPath[0])).Replace('@PUBLISHED_MEMBERS@',$encoded).Replace('@PUBLISHED_VERSION@',$version).Replace('@UNINSTALL@',$uninstallPath[0]).Replace('@CLI@',$names.CliExecutable).Replace('@HOST@',$names.HostExecutable).Replace('@DESKTOP@',$names.DesktopExecutable).Replace('@PRODUCT@',$names.ProductFolder).Replace('@SETUPLOCK@',$names.SetupLockFile).Replace('@REGISTRATION@',$registration[0]).Replace('@HOSTSTOP@',$command.HostStop)
-[IO.File]::WriteAllText((Join-Path $payload $uninstallPath[0]),$uninstall,[Text.UTF8Encoding]::new($false))
+$tokens['@PUBLISHED_MEMBERS@'] = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $members -Compress)))
+[IO.File]::WriteAllText((Join-Path $payload $uninstallPath[0]), (Expand-Script $uninstallPath[0]), [Text.UTF8Encoding]::new($false))
 $paths = [Collections.Generic.HashSet[string]]::new($files,[StringComparer]::Ordinal)
 foreach ($name in $files) {
     for ($parent=[IO.Path]::GetDirectoryName($name); $parent; $parent=[IO.Path]::GetDirectoryName($parent)) { [void]$paths.Add($parent.Replace('\','/') + '/') }
@@ -73,10 +74,11 @@ foreach ($item in Get-ChildItem -LiteralPath $payload -Force -Recurse) {
 }
 if ($paths.Count) { throw "Missing staged members: $($paths -join ', ')" }
 if ($StageOnly) { return }
-$layout = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $files -Compress)))
-$install = [IO.File]::ReadAllText((Join-Path $repository 'Installer/setup.ps1')).Replace('../core/SyncShark.Host/HostPipeAdmission.cs', 'HostPipeAdmission.cs').Replace('@UNINSTALL@',$uninstallPath[0]).Replace('@LAYOUT@',$layout).Replace('@ENGINE@',$names.EngineFolder).Replace('@CLI@',$names.CliExecutable).Replace('@HOST@',$names.HostExecutable).Replace('@DESKTOP@',$names.DesktopExecutable).Replace('@PRODUCT@',$names.ProductFolder).Replace('@SETUPLOCK@',$names.SetupLockFile).Replace('@REGISTRATION@',$registration[0]).Replace('@STATUS@',$command.Status).Replace('@HOSTSTART@',$command.HostStart).Replace('@HOSTABSENT@',[string]$names.HostAbsentExitCode)
-if ($install.Contains('../')) { throw 'setup.ps1 still references a repository path after the build rewrite.' }
-[IO.File]::WriteAllText((Join-Path $work 'setup.ps1'),$install,[Text.UTF8Encoding]::new($false))
+foreach ($name in 'setup.ps1', 'SetupBackup.ps1', 'SetupApproval.ps1') {
+    $script = (Expand-Script "Installer/$name").Replace('../core/SyncShark.Host/HostPipeAdmission.cs', 'HostPipeAdmission.cs')
+    if ($script.Contains('../')) { throw "$name still references a repository path after the build rewrite." }
+    [IO.File]::WriteAllText((Join-Path $work $name), $script, [Text.UTF8Encoding]::new($false))
+}
 $payloadName = "payload-$Architecture.zip"
 $archive = Join-Path $work $payloadName
 $zip = [IO.Compression.ZipFile]::Open($archive,[IO.Compression.ZipArchiveMode]::Create)
@@ -85,6 +87,12 @@ finally { $zip.Dispose() }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $setup = Join-Path $OutputDirectory (Get-SyncSharkSetupName $version $Architecture)
 if (Test-Path -LiteralPath $setup) { throw 'Setup output already exists; use a new output directory.' }
-& $compiler /nologo /target:exe /optimize+ /reference:System.Xml.dll "/out:$setup" "/resource:$archive,$payloadName" "/resource:$(Join-Path $repository 'core/SyncShark.Host/HostPipeAdmission.cs'),HostPipeAdmission.cs" "/resource:$(Join-Path $work 'setup.ps1'),setup.ps1" "/resource:$(Join-Path $repository 'Installer/SetupFileSystem.cs'),SetupFileSystem.cs" "/resource:$(Join-Path $repository 'Installer/SetupMessages.cs'),SetupMessages.cs" "/resource:$(Join-Path $repository 'Installer/setup-strings.xml'),setup-strings.xml" "/win32manifest:$(Join-Path $repository 'Installer/setup.manifest')" (Join-Path $repository 'Installer/SyncSharkSetup.cs') (Join-Path $repository 'Installer/SetupMessages.cs') (Join-Path $repository 'Installer/SetupFileSystem.cs')
+$installer = Join-Path $repository 'Installer'
+$resources = @("/resource:$archive,$payloadName", "/resource:$(Join-Path $repository 'core/SyncShark.Host/HostPipeAdmission.cs'),HostPipeAdmission.cs",
+    "/resource:$(Join-Path $payload $registration[0]),$([IO.Path]::GetFileName($registration[0]))") +
+    @('setup.ps1', 'SetupBackup.ps1', 'SetupApproval.ps1' | ForEach-Object { "/resource:$(Join-Path $work $_),$_" }) +
+    @('SetupFileSystem.cs', 'SetupMessages.cs', 'setup-strings.xml' | ForEach-Object { "/resource:$(Join-Path $installer $_),$_" })
+$sources = 'SyncSharkSetup.cs', 'SetupMessages.cs', 'SetupFileSystem.cs' | ForEach-Object { Join-Path $installer $_ }
+& $compiler /nologo /target:exe /optimize+ /reference:System.Xml.dll /reference:System.Windows.Forms.dll "/out:$setup" @resources "/win32manifest:$(Join-Path $installer 'setup.manifest')" @sources
 if ($LASTEXITCODE -ne 0) { throw "Setup compilation failed: $LASTEXITCODE" }
 Write-Host "Unsigned setup: $setup. Owner signs this final executable separately. Retained build inputs: $work"

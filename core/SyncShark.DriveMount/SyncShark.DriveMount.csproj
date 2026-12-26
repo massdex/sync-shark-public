@@ -16,6 +16,9 @@
     <Compile Include="../SyncShark.Core/Contracts/LogLine.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/RunEvent.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/RunEventKind.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Cli/Shared/RunHistory.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/Op.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/MoveOperation.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/Api/RepairSpan.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/ResourceNames.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/DeviceWords.cs" LinkBase="Shared" />
@@ -24,18 +27,17 @@
     <Compile Include="../SyncShark.Core/Contracts/TextKey.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/EnumNames.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/Side.cs" LinkBase="Shared" />
-    <Compile Include="../SyncShark.Core/Contracts/ThemeMode.cs" LinkBase="Shared" />
-    <Compile Include="../SyncShark.Core/Contracts/StatusIconStyle.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/CliCatalogResource.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/EmbeddedJson.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/TextTemplate.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/CliSyntax.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/CommandKeys.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/CliInvocation.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/OptionKeys.cs" LinkBase="Shared" />
-    <Compile Include="../SyncShark.Cli/Shared/Api/PairUpdate.cs" LinkBase="Shared" />
-    <Compile Include="../SyncShark.Cli/Shared/Api/PauseChoice.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/IgnoreRule.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/DrivePreference.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/PathNames.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Contracts/WindowsNames.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/PathCaseTable.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/RelativePaths.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Contracts/FrozenPathComparer.cs" LinkBase="Shared" />
@@ -75,7 +77,9 @@
     <Compile Include="../SyncShark.Cli/Shared/PipeName.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/InstallerNames.Images.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Cli/Shared/PeerIdentity.cs" LinkBase="Shared" />
-    <Compile Include="../SyncShark.Core/Act/SelectedFiles.DirectoryChain.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Act/HeldFolders.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Act/DirectoryChain.cs" LinkBase="Shared" />
+    <Compile Include="../SyncShark.Core/Act/SelectedFiles.OpenFile.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/Act/DriveImages.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/LocalFeed/DriveIdentity.Path.cs" LinkBase="Shared" />
     <Compile Include="../SyncShark.Core/LocalFeed/LocalNative.Open.cs" LinkBase="Shared" />

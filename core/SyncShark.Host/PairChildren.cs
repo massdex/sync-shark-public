@@ -6,14 +6,15 @@ namespace SyncShark.Host;
 
 internal static class PairChildren
 {
-    internal static async Task<ApiResult> ListChildren(Func<PairDef,CancellationToken,IRemoteReader> rootReader, string side, string path, PairDef pair, FolderChildPage pageBuffer,
+    internal static async Task<ApiResult> ListChildren(Func<PairDef,CancellationToken,Task<IRemoteReader>> rootReader, string side, string path, PairDef pair, FolderChildPage pageBuffer,
         Func<string, bool, ValueTask> add, CancellationToken ct, bool retry = true, ILocalFiles? files = null)
     {
         bool listing = false;
         try {
             if (side == OptionKeys.LocalValue) return await ListLocal(path, pair, pageBuffer, add, ct, files);
+            if (RelativePaths.IsRespelled(path)) return new(ApiResult.Invalid);
             var folder = PathNames.RootedDropboxPath(pair.RemoteRoot, path);
-            var pages = rootReader(pair,ct).ChildrenAsync(folder, ct, retry);
+            var pages = (await rootReader(pair,ct)).ChildrenAsync(folder, ct, retry);
             listing = true;
             await foreach (var page in pages) {
                 listing = false;

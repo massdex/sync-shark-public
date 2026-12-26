@@ -14,7 +14,7 @@
     <ProjectReference Include="../SyncShark.Host/SyncShark.Host.csproj" />
     <ProjectReference Include="../SyncShark.Cli/SyncShark.Cli.csproj" Aliases="cli" />
     <ProjectReference Include="../SyncShark.Cases.Tests/SyncShark.Cases.Tests.csproj" />
-    <Using Include="SyncShark.Core.Contracts" />
+    <Using Include="SyncShark.Core.Contracts;SyncShark.Core.Store;SyncShark.Cases.Tests;SyncShark.Cases.Tests.Fakes;SyncShark.Cases.Tests.TestDoubles" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
   </ItemGroup>
   <Target Name="CopyMountLayoutReference" AfterTargets="Build">

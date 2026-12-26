@@ -33,6 +33,10 @@ public static class CommandKeys
     public const string SettingsStatusIcons = nameof(SettingsStatusIcons);
     /// <summary>Set the recovery retention period.</summary>
     public const string SettingsBinDays = nameof(SettingsBinDays);
+    /// <summary>Save a copy of the settings.</summary>
+    public const string SettingsSave = nameof(SettingsSave);
+    /// <summary>Restore a saved copy of the settings.</summary>
+    public const string SettingsRestore = nameof(SettingsRestore);
     public const string SettingsFixNames = nameof(SettingsFixNames);
     public const string MakeOnlineOnly = nameof(MakeOnlineOnly);
     public const string KeepOnThisPc = nameof(KeepOnThisPc);
@@ -58,6 +62,7 @@ public static class CommandKeys
     public const string MuteNotice = nameof(MuteNotice);
     public const string RestoreNotice = nameof(RestoreNotice);
     public const string DeleteNotice = nameof(DeleteNotice);
+    public const string UseThisVersion = nameof(UseThisVersion);
     public const string NoticesRename = nameof(NoticesRename);
     public const string NoticesRenameAll = nameof(NoticesRenameAll);
     public const string NoticesExclude = nameof(NoticesExclude);
@@ -67,6 +72,10 @@ public static class CommandKeys
     /// <summary>Read a selected window from the running host.</summary>
     public const string Activity = nameof(Activity);
     public const string Logs = nameof(Logs);
+    /// <summary>Save the retained logs to one file without contacting the host.</summary>
+    public const string DiagnosticsExport = nameof(DiagnosticsExport);
+    /// <summary>Ask again for the administrator approval of setup.</summary>
+    public const string SetupApprove = nameof(SetupApprove);
     public const string AccountsConnect = nameof(AccountsConnect);
     public const string AccountsDisconnect = nameof(AccountsDisconnect);
     public const string PairsAccount = nameof(PairsAccount);

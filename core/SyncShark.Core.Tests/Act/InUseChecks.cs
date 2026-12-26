@@ -1,8 +1,6 @@
 using System.IO.MemoryMappedFiles;
 using SyncShark.Core.Act;
 using SyncShark.Core.Decide;
-using SyncShark.Core.Store;
-using SyncShark.Core.Tests.Fakes;
 using static SyncShark.Core.Tests.Dropbox.DropboxProviderChecks;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Tests.LocalFeed;
@@ -24,8 +22,52 @@ internal static class InUseChecks
             await OpenFileUpload(pair,path);
             await SameSizeOpenSave(pair,path);
             await ChangedAtEnd(pair);
+            await LeftOutWhileQueued(pair);
         }
         finally {dir.Delete(true);}
+    }
+
+    /// <summary>The account's writer with one place for uploads: the next file waits until the one before it is sent and its turn comes.</summary>
+    public class OneByOne : System.Reflection.DispatchProxy
+    {
+        internal IRemoteWriter Account = null!;
+        internal Action NextTurn = null!;
+        internal Exception? Refused;
+        protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args) => method!.Name == nameof(IRemoteWriter.UploadAsync)
+            ? Upload((IReadOnlyList<UploadItem>)args![0]!, (CancellationToken)args[1]!) : method.Invoke(Account, System.Reflection.BindingFlags.DoNotWrapExceptions, null, args, null);
+        private async Task<IReadOnlyList<WriteResult>> Upload(IReadOnlyList<UploadItem> items, CancellationToken ct)
+        {
+            Check.Require(items.Count == 2, $"Setup: {items.Count} files in the group");
+            var first = await Account.UploadAsync([items[0]], ct);
+            NextTurn();
+            var second = await Account.UploadAsync([items[1]], ct);
+            Refused = ((LocalReadStream)items[1].Content).Failure;
+            return [.. first, .. second];
+        }
+    }
+
+    // Two files go up in one group, and the folder of the second one is set to Not synced while that file waits for its place.
+    private static async Task LeftOutWhileQueued(PairDef pair)
+    {
+        await using var db = await Db.OpenAsync(Path.Combine(pair.LocalRoot,"queued.db"),default);
+        await db.Pairs.AddAsync(pair,default);
+        string[] paths = ["Stays/first.txt","Leaves/second.txt"];
+        foreach (var path in paths)
+        {
+            var full = Path.Combine(pair.LocalRoot,path); Directory.CreateDirectory(Path.GetDirectoryName(full)!); File.WriteAllText(full,"queued");
+            await db.Observed.ApplyLocalAsync(pair.Id,[new(PathNames.Parent(path),LocalStat.Read(Path.GetDirectoryName(full)!)),new(path,LocalStat.Read(full))],null,default);
+        }
+        var cloud = new FakeDropbox(TimeProvider.System); var rules = pair;
+        var writer = System.Reflection.DispatchProxy.Create<IRemoteWriter,OneByOne>(); var queue = (OneByOne)(object)writer;
+        queue.Account = cloud;
+        queue.NextTurn = () => rules = pair with { Rules = pair.Rules with { Exclusions = [new("Leaves")] } };
+        var actor = new Actor(pair,()=>new(rules,DriveType.Fixed),db.Observed,db.Base,Convergence.PcUser.Device(),cloud,writer,SettingsParser.Load(),new Loop.RepairChecks.Log(_=>{}),TimeProvider.System,()=>{});
+        using var read = db.Connect();
+        ItemRow Row(string path) => read.Find(pair.Id,PathNames.Key(path))!;
+        async Task<bool> Sent(string path) => (await cloud.ReadOneAsync(PathNames.RootedDropboxPath(pair.RemoteRoot,path),default)).Facts != null;
+        await actor.RunAsync([.. paths.Select(path => new Step(Op.Upload,Row(path)))],true,default);
+        Check.Require(queue.Refused is ChangedUnderneathException && !await Sent(paths[1]) && Row(paths[1]) is { Base: null, LastError: null }, "A file of a left-out folder was opened for its upload, or is reported");
+        Check.Require(await Sent(paths[0]) && Row(paths[0]).Base != null, "The file before it did not go up or was not recorded");
     }
 
     // A device whose end check reports the change itself, rather than as a failed read.
@@ -38,7 +80,7 @@ internal static class InUseChecks
 
     private static async Task ChangedAtEnd(PairDef pair)
     {
-        var clock = new TestDoubles.FakeTimeProvider();
+        var clock = new FakeTimeProvider();
         await using var db = await Db.OpenAsync(Path.Combine(pair.LocalRoot,"changed-at-end.db"),default,clock);
         await db.Pairs.AddAsync(pair,default);
         var remote = new FakeDropbox(clock);
@@ -104,7 +146,7 @@ internal static class InUseChecks
 
     private static async Task OpenFileUpload(PairDef pair, string path)
     {
-        var clock = new TestDoubles.FakeTimeProvider();
+        var clock = new FakeTimeProvider();
         await using var db = await Db.OpenAsync(Path.Combine(pair.LocalRoot,"fixture.db"),default,clock);
         await db.Pairs.AddAsync(pair,default);
         var remote = new FakeDropbox(clock);
@@ -123,8 +165,7 @@ internal static class InUseChecks
         byte[] old = "AAAABBBB"u8.ToArray(), next = "CCCCDDDD"u8.ToArray();
         File.WriteAllBytes(path,old);
         using var held = File.Open(path,FileMode.Open,FileAccess.ReadWrite,share);
-        int submissions = 0;
-        writer.Upload = async item => { submissions++; return (await remote.UploadAsync([item],default)).Single(); };
+        writer.Upload = async item => (await remote.UploadAsync([item],default)).Single();
         using (var mapping = MemoryMappedFile.CreateFromFile(held,null,0,MemoryMappedFileAccess.ReadWrite,HandleInheritability.None,true))
         using (var view = mapping.CreateViewAccessor())
         using (var raw = new FileStream(path,FileMode.Open,FileAccess.Read,share,1))
@@ -133,7 +174,7 @@ internal static class InUseChecks
             raw.ReadExactly(mixed.AsSpan(0,half)); view.WriteArray(0,next,0,next.Length); view.Flush(); raw.ReadExactly(mixed.AsSpan(half));
             Check.Require(mixed.AsSpan().SequenceEqual("AAAADDDD"u8),"Unprotected read did not reproduce the mapped-writer mixture");
             await Upload();
-            Check.Require(submissions == 0 && remote.History.Count == 0 && await Due(),"Mapped source reached the provider or stopped retrying");
+            Check.Require(remote.History.Count == 0 && Row().LastError == nameof(TextKey.FailLocalInUse) && await Due(),"Mapped source reached Dropbox, lost the in-use reason or stopped retrying");
         }
 
         bool wrote = false, published = false;
@@ -160,6 +201,6 @@ internal static class InUseChecks
         await Upload();
         var rev = remote.History.Single().Rev!;
         using var revision = remote.OpenRevision(rev); using var bytes = new MemoryStream(); await revision.CopyToAsync(bytes);
-        Check.Require(submissions == 1 && bytes.ToArray().SequenceEqual(next) && Row().Base?.RemoteRev == rev,"Open replacement did not sync its exact saved revision");
+        Check.Require(bytes.ToArray().SequenceEqual(next) && Row().Base?.RemoteRev == rev,"Open replacement did not sync its exact saved revision");
     }
 }

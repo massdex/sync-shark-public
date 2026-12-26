@@ -7,7 +7,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace SyncShark.Core.LocalFeed;
 
-/// <summary>Reads local root identities and resolves a full NTFS file identity to its current path without enumerating parents or hydrating content.</summary>
+/// <summary>Resolves a full NTFS file identity to its current path without enumerating parents or hydrating content.</summary>
 public sealed class IdentityPaths
 {
     private const uint FileIdType = 0; // winbase.h FILE_ID_TYPE.FileIdType
@@ -17,21 +17,21 @@ public sealed class IdentityPaths
 
     // A retired id opens as file or path not found, or as ERROR_INVALID_PARAMETER on current Windows. 87 is observed,
     // not documented (the OpenFileById reference names no error for a missing id), and a malformed descriptor or
-    // handle answers it too; with documentedAbsenceOnly it counts only after a control open of the root succeeds.
+    // handle answers it too.
     private static bool Retired(SafeFileHandle volume, DirectoryIdentity root, int openError)
     {
         if (openError is ErrorFileNotFound or ErrorPathNotFound) return true;
         if (openError != ErrorInvalidParameter) return false;
-        // B-179: the root's own id opening through the same handle and call proves the 87 is this id's answer.
+        // The root's own id opening through the same handle and call proves the 87 is this id's answer.
         using var control = OpenById(volume, root.FileId);
         return !control.IsInvalid;
     }
 
+    /// <summary>The current full path of a file identity, or all its hard-link names when enumerateLinks is set; empty when the identity is gone.</summary>
     // The verified volume and opened identity stay held through path and optional link resolution.
     public static IReadOnlyList<string> NamesById(string rootPath,
         DirectoryIdentity expectedRoot, ulong fileId, bool enumerateLinks, CancellationToken cancellationToken)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         ArgumentException.ThrowIfNullOrEmpty(rootPath);
         ArgumentNullException.ThrowIfNull(expectedRoot);
         cancellationToken.ThrowIfCancellationRequested();
@@ -135,7 +135,7 @@ public sealed class IdentityPaths
                 buffer = new byte[(int)needed];
                 continue;
             }
-            if (status != 0) throw new Win32Exception(unchecked((int)RtlNtStatusToDosError(status)));
+            if (status != 0) throw new Win32Exception(unchecked((int)LocalWalk.RtlNtStatusToDosError(status)));
             if (io.Information > (nuint)buffer.Length) throw new ChangedUnderneathException(LocalIdentity.FileIdText(fileId));
             return ParseLinks(buffer.AsSpan(0, checked((int)io.Information)), fileId);
         }
@@ -187,19 +187,9 @@ public sealed class IdentityPaths
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
     private static extern uint GetFinalPathNameByHandle(SafeFileHandle h,[Out] char[] chars,uint length,uint flags);
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IoStatusBlock
-    {
-        public IntPtr Status;
-        public nuint Information;
-    }
-
     [DllImport("ntdll.dll")]
-    private static extern int NtQueryInformationFile(SafeFileHandle handle, out IoStatusBlock io,
+    private static extern int NtQueryInformationFile(SafeFileHandle handle, out LocalWalk.IoStatusBlock io,
         [Out] byte[] buffer, uint length, int informationClass);
-
-    [DllImport("ntdll.dll")]
-    private static extern uint RtlNtStatusToDosError(int status);
 
     /// <summary>Opens a file or directory by identity without following reparse points or hydrating content.
     /// The caller owns the returned handle and interprets the native error when it is invalid.</summary>

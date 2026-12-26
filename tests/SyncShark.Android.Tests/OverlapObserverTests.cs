@@ -41,7 +41,7 @@ internal static class OverlapObserverTests
     // Wait only on Dropbox. A snapshot and its cursor describe the same instant, so a wake cannot be missed.
     private static async Task WaitForRemote(FakeDropbox right, Change change)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+        using var timeout = new CancellationTokenSource(Check.HangLimit);
         while (true)
         {
             var (entries, cursor) = right.Snapshot("/right");

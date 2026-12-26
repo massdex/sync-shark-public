@@ -2,46 +2,52 @@ using System.Text;
 
 namespace SyncShark.Core.Contracts;
 
-internal static class RelativePaths
+/// <summary>The rules for the parts of a relative path.</summary>
+public static class RelativePaths
 {
-    private static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
+    // Win32 "Naming Files, Paths, and Namespaces": U+0000 to U+001F and these nine, on every device that names or repairs a Windows name.
+    private static readonly char[] WindowsCharacters = [.. "\"<>|:*?\\/", .. Enumerable.Range('\0', ' ').Select(c => (char)c)];
+    private static readonly char[] DeviceCharacters = Path.GetInvalidFileNameChars();
+    // How a listed part that is no name is marked. The escapes are character numbers in decimal: composition joins no accent to a digit, and a digit has no capital.
+    private const string UnusableMark = "?:";
+
+    // SQLite's text functions stop at NUL, so a stored path never holds one.
+    internal static bool IsStoredPart(string part) => part.Length != 0 && part is not ("." or "..") && !part.Contains('\\') && !part.Contains('\0');
+
+    /// <summary>A listed path as the store keeps it: a part that no stored path may hold gets a spelling that every device refuses.</summary>
+    public static string StoredPath(string listed) => string.Join('/', listed.Split('/').Select(part =>
+        IsStoredPart(part) ? part : UnusableMark + part.Replace("\\", "%92").Replace("\0", "%00")));
+
+    /// <summary>Whether a part of the path has a spelling <see cref="StoredPath"/> makes: Dropbox listed the item, but not under this path.</summary>
+    public static bool IsRespelled(string path) => path.Split('/').Any(IsRespelledPart);
+    private static bool IsRespelledPart(string part) => part.StartsWith(UnusableMark, StringComparison.Ordinal) &&
+        !IsStoredPart(part[UnusableMark.Length..].Replace("%92", "\\").Replace("%00", "\0"));
+
+    /// <summary>The most UTF-8 bytes a name can have on Android: NAME_MAX of the Linux UAPI limits.h, which leaves out the NUL (byte.MaxValue).</summary>
+    public const int AndroidNameBytes = byte.MaxValue;
+
+    /// <summary>Whether Android cannot use this part of a path: no name, one with a NUL, one that is too long, or a spelling <see cref="StoredPath"/> makes.</summary>
+    public static bool AndroidRefuses(string part) => part is "" or "." or ".." || part.Contains('\0') || IsRespelledPart(part) || Encoding.UTF8.GetByteCount(part) > AndroidNameBytes;
     internal static string JoinSegments(ReadOnlySpan<char> span)
     {
         var builder = new StringBuilder(span.Length);
-        var partStart = 0;
-        for (var i = 0; i <= span.Length; i++)
+        foreach (var segment in span.SplitAny('/', '\\'))
         {
-            if (i != span.Length && span[i] != '/' && span[i] != '\\') continue;
-            var part = span[partStart..i];
-            if (part.Length > 0)
-            {
-                if (builder.Length > 0) builder.Append('/');
-                builder.Append(part);
-            }
-            partStart = i + 1;
+            if (span[segment].IsEmpty) continue;
+            if (builder.Length > 0) builder.Append('/');
+            builder.Append(span[segment]);
         }
         return builder.ToString();
     }
 
     internal static bool ValidSegments(ReadOnlySpan<char> span, out bool changed)
     {
-        changed = false;
-        var partStart = 0;
-        for (var i = 0; i <= span.Length; i++)
+        changed = span.Contains('\\');
+        foreach (var segment in span.SplitAny('/', '\\'))
         {
-            if (i != span.Length && span[i] != '/' && span[i] != '\\') continue;
-            var part = span[partStart..i];
-            if (part.Length == 0)
-            {
-                changed = true;
-            }
-            else
-            {
-                if (part.SequenceEqual(".") || part.SequenceEqual("..") || RefusedPart(part) != null)
-                    return false;
-                if (i != span.Length && span[i] == '\\') changed = true;
-            }
-            partStart = i + 1;
+            var part = span[segment];
+            if (part.IsEmpty) changed = true;
+            else if (part is "." or ".." || RefusedPart(part, DeviceCharacters) != null) return false;
         }
         return true;
     }
@@ -49,13 +55,15 @@ internal static class RelativePaths
     // The parts of a segment Windows refuses that are not a character.
     internal const string EndsWithDot = "endsWithDot", EndsWithSpace = "endsWithSpace", ReservedName = "reservedName";
 
-    internal static bool IsRefusedCharacter(char value) => Array.IndexOf(InvalidFileNameChars, value) >= 0;
+    internal static bool IsRefusedCharacter(char value) => Array.IndexOf(WindowsCharacters, value) >= 0;
 
     /// <summary>The first part of a segment Windows refuses, left to right: a reserved stem, a refused character, a final dot or space; null when usable.</summary>
-    internal static string? RefusedPart(ReadOnlySpan<char> segment)
+    internal static string? RefusedPart(ReadOnlySpan<char> segment) => RefusedPart(segment, WindowsCharacters);
+
+    private static string? RefusedPart(ReadOnlySpan<char> segment, char[] characters)
     {
         if (IsReservedStem(Stem(segment))) return ReservedName;
-        var refused = segment.IndexOfAny(InvalidFileNameChars);
+        var refused = segment.IndexOfAny(characters);
         if (refused >= 0) return segment[refused].ToString();
         return segment.EndsWith(".") ? EndsWithDot : segment.EndsWith(" ") ? EndsWithSpace : null;
     }

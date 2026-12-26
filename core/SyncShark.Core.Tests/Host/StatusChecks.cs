@@ -1,5 +1,4 @@
 using SyncShark.Cli.Shared;
-using SyncShark.Core.Loop;
 using SyncShark.Host;
 
 namespace SyncShark.Core.Tests.Host;
@@ -21,7 +20,7 @@ internal static class StatusChecks
         }
         var history = await files.History(logs,p.Id,f.Host.Settings.LogReadBufferBytes,default);
         Check.Require(history.Latest?.StartTime == now.AddMinutes(-1) && history.Latest.EndTime == now, "History must preserve both Repair marker times");
-        var restarted = new SyncShark.Host.Host(_ => throw new InvalidOperationException(), Convergence.PcUser.Device(), (root, store) => new SyncShark.Core.LocalFeed.VolumeFeed(root, store, new SyncShark.Host.Host.DiagnosticLog()));
+        var restarted = new SyncShark.Host.Host(_ => throw new InvalidOperationException(), Convergence.PcUser.Device(), HostContractChecks.Fixture.Observe);
         restarted.Attach(f.Host.Store, null, f.PathToStore, logs, () => {});
         using (File.Open(log, FileMode.Open, FileAccess.Read, FileShare.None))
             Check.Require((await restarted.RunReader.History(p.Id, default)).Success == null, "Locked history was reported as readable");
@@ -38,9 +37,7 @@ internal static class StatusChecks
         f.Cloud.DuringDownload = () => throw new System.ComponentModel.Win32Exception(112);
         foreach (var pair in new[] {p, other}) f.Cloud.User.Create(pair.RemoteRoot + "/item", [1,2]);
         await f.Call(0,"resume");
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        while (f.Host.Progress(p.Id)?.Phase != PairPhase.DiskFull || f.Host.Progress(other.Id)?.Phase != PairPhase.DiskFull)
-        { stop.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
+        await HostWaits.Until(f.Host, "both pairs were disk-full", () => new[] { p, other }.All(pair => f.Host.Progress(pair.Id)?.Phase == PairPhase.DiskFull));
         var lines = (await f.Call(0,"status")).Split(Environment.NewLine);
         Check.Require(lines.Count(line => line == Text.Get(TextKey.StatusDiskFull)) == 1, "Two full pairs must show one disk-full line");
     }

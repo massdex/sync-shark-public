@@ -1,13 +1,23 @@
 using System.Text.Json;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
+using SyncShark.Dropbox;
 
 namespace SyncShark.Host;
 
 internal sealed class HostDispatch(Host host)
 {
     internal readonly string instance = ResourceNames.NewId();
-    internal const string HostGet = nameof(HostGet);
+    // Catalog keys whose request type has another name.
+    internal const string HostGet = nameof(HostGet), PairList = nameof(PairList),
+        PairGet = nameof(PairGet), PairSetPaused = nameof(PairSetPaused),
+        PairSetExclusion = nameof(PairSetExclusion), PairAcceptRoots = nameof(PairAcceptRoots),
+        ItemRetry = nameof(ItemRetry), ItemSetIgnored = nameof(ItemSetIgnored),
+        ItemPin = nameof(ItemPin), ItemDeleteRefusedVersion = nameof(ItemDeleteRefusedVersion), ItemUseThisVersion = nameof(ItemUseThisVersion),
+        HostSetSettings = nameof(HostSetSettings), AccountConnect = nameof(AccountConnect),
+        AccountDisconnect = nameof(AccountDisconnect), PairRemove = nameof(PairRemove),
+        PairAdd = nameof(PairAdd), PairRepair = nameof(PairRepair),
+        PairCancelRepair = nameof(PairCancelRepair);
     private readonly Dictionary<string, (string Key, bool Act, Func<JsonElement,Action<object>,Func<object?,Task>,CancellationToken,Task<ApiResult>> Handle)> routes = new(StringComparer.Ordinal);
     private readonly Dictionary<string,JsonElement> rows = Catalog();
     internal string[] Methods => routes.Keys.ToArray();
@@ -29,23 +39,28 @@ internal sealed class HostDispatch(Host host)
             if(selectedFolder!=null && body.ValueKind==JsonValueKind.Object && body.TryGetProperty(CreateLocalFolder.ParentField,out _)) {
                 bound(key == nameof(ItemMove) ? nameof(RenameLocalFolder) : nameof(CreateLocalFolder));
                 try { return selectedFolder(body); }
-                catch(Exception e) when(LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException) { return new ApiResult(ApiResult.Failed,Reason:e.Message); }
+                catch(Exception e) when(LocalErrors.IsFileFailure(e) || e is ChangedUnderneathException) { return new ApiResult(ApiResult.Failed,Reason:LogFiles.Report(key,e)); }
             }
-            T? input = null; ApiResult result;
+            T? input = null;
+            ApiResult result;
             if (noticeBatch != null && body.ValueKind == JsonValueKind.Object && body.TryGetProperty(ApiWire.Json.PropertyNamingPolicy!.ConvertName(nameof(ItemList.View)), out _))
             {
-                var page = ApiWire.Input<ItemList>(body); bound(page); result = await noticeBatch(method,page,ct);
+                var page = ApiWire.Input<ItemList>(body);
+                bound(page);
+                result = await noticeBatch(method,page,ct);
             }
             else {
-                input = ApiWire.Input<T>(body); bound(input);
+                input = ApiWire.Input<T>(body);
+                bound(input);
                 result = await handler(input,progress,ct);
             }
             // A preview changes nothing, so it does not make watchers reload.
-            if (act && input is not (DropboxCall { Preview: true } or EmptyBin { Preview: true } or ItemRename { Preview: true } or SetExclusion { Preview: true }) && result.Status is ApiResult.Ok or ApiResult.Partial) host.Changed(); return result;
+            if (ApiWire.IsAction(act,input) && result.Status is ApiResult.Ok or ApiResult.Partial) host.Changes.Changed();
+            return result;
         }));
     }
     private static Dictionary<string,JsonElement> Catalog() {
-        using var doc = CliCatalogResource.Load(typeof(Text).Assembly, ResourceNames.Cli);
+        using var doc = EmbeddedJson.Load(typeof(Text).Assembly, ResourceNames.Cli);
         var rows = doc.RootElement.GetProperty("operations").EnumerateArray().ToDictionary(x => x.GetProperty("key").GetString()!, x => x.Clone());
         var aliases = new HashSet<string>(StringComparer.Ordinal);
         var commandsInCatalog = doc.RootElement.GetProperty("commands").EnumerateArray().Select(r => r.GetProperty("key").GetString()).ToHashSet();
@@ -55,16 +70,25 @@ internal sealed class HostDispatch(Host host)
     }
     internal async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default,Func<JsonElement,Task>? progress = null) {
         var frame = ApiWire.CallFrame(method,input,instance);
-        var pages = ListingPages.For(input,progress != null); var whole = true;
+        var pages = ListingPages.For(input,progress != null);
+        var whole = true;
         Func<object?,Task>? outputs = progress != null ? output => progress(JsonSerializer.SerializeToElement(output,ApiWire.Json))
-            : pages != null ? output => { whole &= pages.Add(JsonSerializer.SerializeToUtf8Bytes(output,ApiWire.Json)); return Task.CompletedTask; } : null;
+            : pages != null ? output => {
+                whole &= pages.Add(JsonSerializer.SerializeToUtf8Bytes(output,ApiWire.Json));
+                return Task.CompletedTask;
+            } : null;
         // Host work, such as building an account's provider, may block; an app's UI thread gets the task back at once. A cancelled call never dispatches.
         var result = await Task.Run(() => Call(frame,ct,outputs),ct).ConfigureAwait(false);
         var reply = JsonSerializer.Deserialize<ApiResult>(ApiWire.ResultFrame(result).AsSpan(1),ApiExchange.Reply)!;
         return pages == null ? reply : whole && pages.Join(reply) is {} joined ? joined : new(ApiResult.Unknown);
     }
+    // One function: one call has one terminal log line, which needs the operation, the input, the reply and a failed delivery of the same call.
     internal async Task<ApiResult> Call(byte[] frame,CancellationToken ct,Func<object?,Task>? progress = null) {
-        string key = nameof(ApiCall); bool act = true; Exception? delivery = null; object? input = null; ApiResult? result = null;
+        string key = nameof(ApiCall);
+        bool act = true;
+        Exception? delivery = null;
+        object? input = null;
+        ApiResult? result = null;
         try { return result = await Dispatch(); }
         finally {
             if (act && !(result?.IsOk() == true && (input is ItemList || result.Value is NoticeActionResult)) &&
@@ -74,7 +98,12 @@ internal sealed class HostDispatch(Host host)
         async Task Output(object? value) {
             if (value is ItemOutcome item) LogFiles.Result(key,item.Status,input is ItemUpload ? item.Destination ?? "" : item.Path,input is ItemMove {Copy:true} ? OptionKeys.CopyFile : "");
             if (progress == null) return;
-            try { await progress(value); } catch (Exception error) { delivery = error; progress = null; throw; }
+            try { await progress(value); }
+            catch (Exception error) {
+                delivery = error;
+                progress = null;
+                throw;
+            }
         }
         async Task<ApiResult> Dispatch() {
             try {
@@ -90,15 +119,25 @@ internal sealed class HostDispatch(Host host)
                 if (call.Instance != instance && (route.Key != HostGet || call.Instance != null)) return new(ApiResult.Stale);
                 if (route.Key is not (HostGet or CommandKeys.HostStop or CommandKeys.HostWatch) && host.StartupState != HostInfo.Ready) return new(ApiResult.NotReady,Reason:host.Refusal);
                 return await route.Handle(call.Params,value => input=value,Output,ct);
-            } catch (KeyNotFoundException e) { return new(ApiResult.Absent,Reason:e.Message); }
-            catch (ItemFailedException e) when (e.Cause == TextKey.SettingsSaveFailed) { return new(ApiResult.Failed,Reason:e.Message,Refusal:e.Cause); }
-            catch (ItemFailedException e) when (e.Cause == TextKey.RequestFailed) { return new(ApiResult.Unknown); }
-            catch (InvalidDataException e) { return new(ApiResult.Refused,Reason:e.Message); }
-            catch (ArgumentException e) { return new(ApiResult.Invalid,Reason:e.Message); }
-            catch (Exception e) when (e is JsonException or FormatException) { return new(ApiResult.Invalid); }
-            catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { return new(ApiResult.Failed,Reason:RunLog.FailureTag(e),Refusal:TextKey.RequestFailed); }
+            } catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException)) { return Failed(e); }
         }
     }
+    /// <summary>The result a failed request replies.</summary>
+    internal static ApiResult Failed(Exception error) => error switch {
+        KeyNotFoundException => Worded(ApiResult.Absent,error),
+        ItemFailedException { Cause: TextKey.RequestFailed } => new(ApiResult.Unknown),
+        ItemFailedException => new(ApiResult.Failed,Reason:LogFiles.Report(nameof(HostDispatch),error),Refusal:Sentence(error)),
+        InsufficientSpaceException => new(ApiResult.Failed,Reason:error.Message,Refusal:TextKey.FailLocalNoSpace),
+        InvalidDataException => Worded(ApiResult.Refused,error),
+        ArgumentException => Worded(ApiResult.Invalid,error),
+        JsonException or FormatException => new(ApiResult.Invalid),
+        _ => new(ApiResult.Failed,Reason:RunLog.FailureTag(error),Refusal:Sentence(error) ?? TextKey.RequestFailed)
+    };
+    // Our own sentence goes to the client; any other text stays in the log.
+    private static ApiResult Worded(string status,Exception error) => LogFiles.Ours(error) ? new(status,Reason:error.Message,Refusal:Sentence(error))
+        : new(status,Reason:LogFiles.Report(nameof(HostDispatch),error),Refusal:TextKey.RequestFailed);
+    /// <summary>The key of a failure whose text is one whole sentence of ours, so that every client can show it.</summary>
+    internal static TextKey? Sentence(Exception error) => Text.All.Where(t => t.Value == error.Message).Select(t => (TextKey?)t.Key).FirstOrDefault();
     private static void Terminal(string key,object? input,ApiResult reply) {
         string variant = input switch {
             string local => local, DriveSet d => d.Preference == null ? CommandKeys.DrivesDisable : CommandKeys.DrivesEnable,
@@ -109,6 +148,8 @@ internal sealed class HostDispatch(Host host)
             AddPair { FirstSync: OptionKeys.PcValue or OptionKeys.DropboxValue or OptionKeys.NewestValue } a => a.FirstSync,
             PairUpdate p => p.Name != null ? nameof(p.Name) : p.DropboxIcon != null ? nameof(p.DropboxIcon) : p.FixWindowsNames != null ? nameof(p.FixWindowsNames) :
                 p.NewFilesOnlineOnly != null ? nameof(p.NewFilesOnlineOnly) : p.IgnoreRuleDelta != null ? nameof(p.IgnoreRuleDelta) : nameof(p.Ignores),
+            // Only a name of our own catalogue; any other is text the caller typed.
+            DropboxCall c when Routes.Admits(c.Route) => c.Route,
             _ => ""
         };
         var (pair,path) = input switch { ItemPath i => (i.Pair,i.Path), SetIgnored i => (i.Pair,i.Path), Pin i => (i.Pair,i.Path),

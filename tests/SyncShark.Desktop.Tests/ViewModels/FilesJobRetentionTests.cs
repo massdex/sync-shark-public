@@ -1,7 +1,5 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels.Connections;
 using Massdex.SyncShark.Desktop.ViewModels.Files;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
@@ -20,7 +18,7 @@ public sealed class FilesJobRetentionTests
     private static WeakReference Complete(FilesViewModel vm,FilesReadTests.Source source){
         vm.Scope("account");vm.Selection([new(new("A",false,Id:"id:a"),"")]);
         source.Action=async (job,output)=>{await output(JsonSerializer.SerializeToElement(new ItemOutcome(((ItemLink)job).Paths.Single(),ApiResult.Ok),ApiWire.Json));return new(ApiResult.Ok);};
-        vm.RowActions.Single(a=>a.Label=="Copy link").Command.ExecuteAsync().GetAwaiter().GetResult();
+        vm.RowActions.Single(a=>a.Label=="Copy Link").Command.ExecuteAsync().GetAwaiter().GetResult();
         var request=new WeakReference(Assert.Single(source.Reads).Input);source.Reads.Clear();return request;
     }
 }

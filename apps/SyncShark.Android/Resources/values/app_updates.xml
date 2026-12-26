@@ -1,41 +1,4 @@
 <resources>
   <!-- Android updater 2.0.3, AppUpdateManager.isStalled: display only, not a retry deadline. -->
   <integer name="update_stall_seconds">45</integer>
-  <string name="app_updates">App Updates</string>
-  <string name="update_build">Version {0} · Build {1} · Target SDK {2}</string>
-  <string name="update_attempt">Last checked: {0:g}</string>
-  <string name="update_never">Not checked yet</string>
-  <string name="update_check">Check for Updates</string>
-  <string name="update_checking">Checking…</string>
-  <string name="update_tags">Finding Android versions…</string>
-  <string name="update_release">Checking the latest Android release…</string>
-  <string name="update_current">Sync Shark is up to date.</string>
-  <string name="update_invalid">No valid Android release was found.</string>
-  <string name="update_network">Could not read the release from GitHub.</string>
-  <string name="update_storage">Could not access the saved app update or download.</string>
-  <string name="update_changelog">Current Changelog</string>
-  <string name="update_link">GitHub Releases</string>
-  <string name="update_no_notes">No release notes were provided.</string>
-  <string name="update_notes_failed">Could not read the installed version’s release notes.</string>
-  <string name="update_get">Get Update</string>
-  <string name="update_versions">Sync Shark {0} → {1}</string>
-  <string name="update_both">Download &amp; Install</string>
-  <string name="update_only">Download Only</string>
-  <string name="update_pending">Waiting to download</string>
-  <string name="update_running">Downloading</string>
-  <string name="update_paused">Download paused</string>
-  <string name="update_stalled">Download stalled</string>
-  <string name="update_speed"> · {0}/s</string>
-  <string name="update_eta"> · About {0:N0} seconds left</string>
-  <string name="update_failed">Download failed.</string>
-  <string name="update_clear">Clear</string>
-  <string name="update_retry">Retry</string>
-  <string name="update_remove">Remove Download</string>
-  <string name="update_ready">Ready to Install</string>
-  <string name="update_install">Install</string>
-  <string name="update_verifying">Checking the download, package, version and signing certificates…</string>
-  <string name="update_allow">To install this update, allow Sync Shark under Install Unknown Apps.</string>
-  <string name="update_submitting">Opening the Android installer…</string>
-  <string name="update_verify_failed">The selected update could not be verified or submitted. Remove the download in Settings to start again.</string>
-  <string name="update_stopped">Android did not install the update.</string>
 </resources>

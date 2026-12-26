@@ -2,8 +2,6 @@ using System.Threading.Channels;
 using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
-using SyncShark.Core.Store;
-using SyncShark.Core.Tests.Fakes;
 
 namespace SyncShark.Core.Tests.Loop;
 
@@ -26,7 +24,7 @@ internal static class CaughtUpBoundaryCheck
 
     public static async Task Run()
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var ct = deadline.Token;
+        using var deadline = new CancellationTokenSource(Check.HangLimit); var ct = deadline.Token;
         using var pc = new Convergence.PcUser(); var root = Directory.CreateDirectory(pc.At("pair")).FullName;
         var cloud = new FakeDropbox(TimeProvider.System); var pair = await RepairChecks.Bound(root, cloud);
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), ct); await db.Pairs.AddAsync(pair, ct);
@@ -34,7 +32,7 @@ internal static class CaughtUpBoundaryCheck
         var journal = new ScriptedJournal(9) { End = 100 }; var log = new RepairChecks.Log();
         await using var volume = new VolumeFeed(root, db.Observed, log, journal);
         await volume.AttachAsync(pair, () => new(pair, DriveType.Fixed), new(9, 100), () => { }, (_, _) => throw new InvalidDataException("Unexpected repair"), ct);
-        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, TimeProvider.System);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((cloud, cloud)), SettingsParser.Load(), log, TimeProvider.System);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct); var pump = volume.RunAsync(stop.Token);
         try
         {

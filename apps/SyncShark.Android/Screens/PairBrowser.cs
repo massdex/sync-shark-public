@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -8,151 +9,98 @@ using Android.App;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
-using SyncShark.Cli.Shared.Api;
-using SyncShark.Core.Contracts;
+using SyncShark.Cli.Shared;
 using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Screens;
 
-/// <summary>Cancellable Dropbox account folder chooser.</summary>
-internal sealed class PairBrowser(ScreenActivity ui, string account, string accountLabel)
+/// <summary>The pair page's Dropbox chooser: ticks, texts, Save and discard over one account walker.</summary>
+internal sealed class PairBrowser(ScreenActivity ui, string account, string accountLabel, Func<string,object,CancellationToken,Func<JsonElement,Task>?,Task<ApiResult>> call)
 {
-    private Func<string,object,CancellationToken,Func<JsonElement,Task>,Task<ApiResult>> Call { get; init; } = HostRequest;
-    private static Task<ApiResult> HostRequest(string method,object input,CancellationToken token,Func<JsonElement,Task> page) =>
+    private static Task<ApiResult> HostRequest(string method,object input,CancellationToken token,Func<JsonElement,Task>? page) =>
         new ScreenHost(token).Request(method,input,page);
-    private Action<bool> finish;
-    private Func<bool> changed;
-    private View root, create;
-    internal Func<string,FolderChild,Action,FolderRow> Model;
-    internal Func<string,Task<FolderChild[]>> Children;
-    internal Action Created;
-    private string notice;
-    private ProgressBar progress;
-    private EditText search;
-    private FolderItems items;
-    private TextView status;
-
-    private string path;
+    private Action<bool>? finish;
+    private Func<bool> changed = () => false;
+    private DropboxBrowser? walker;
+    internal Func<string,FolderChild,Action,FolderRow>? Model;
+    internal Func<string,Task<FolderChild[]>>? Children;
+    internal Action? Created;
+    /// <summary>Whether the folders belong to a pair that already syncs; the page then says what unticking does.</summary>
+    internal bool Syncs;
+    private FolderItems? items;
     private (FolderChild Child,string Path)[] destinations = [];
-    private readonly FolderQuery current = new(ui);
-    private bool loaded;
+    private (bool Reading,string? Failed) read;
     /// <summary>Creates a browser scoped to a single account.</summary>
     internal static PairBrowser AccountRoot(ScreenActivity ui,string account,string label,
-        Func<string,object,CancellationToken,Func<JsonElement,Task>,Task<ApiResult>> request = null) => new(ui,account,label) { Call=request ?? HostRequest };
+        Func<string,object,CancellationToken,Func<JsonElement,Task>?,Task<ApiResult>>? request = null) => new(ui,account,label,request ?? HostRequest);
 
     internal void Store(Bundle state)
     {
-        if (finish == null) return;
-        state.PutString("browserPath",path); state.PutString("browserQuery",search.Text);
+        if (finish == null || walker == null) return;
+        state.PutString("browserPath",walker.Path); state.PutString("browserQuery",walker.Query);
     }
     internal void Show(string start, string query, Action<bool> closed, Func<bool> changed)
     {
-        path = (start ?? "").Trim('/');
         finish = closed; this.changed = changed;
-        ui.StartPage(accountLabel,false);
-        root = ui.LayoutInflater.Inflate(Resource.Layout.folder_task,ui.Page,false); ui.Page.AddView(root);
-        status=root.FindViewById<TextView>(Resource.Id.folder_message);
-        items=new(root,Navigate); progress=root.FindViewById<ProgressBar>(Resource.Id.folder_progress);
-        search=FolderNavigation.Search(root,query,Refresh);
-        BindNavigation(root);
-        FolderNavigation.Actions(root,Close);
-        Refresh();
+        var root = FolderNavigation.Open(ui,ClientText.Get(ClientKey.DropboxFolderBrowserTitle),accountLabel,Syncs,Close);
+        walker ??= new(ui,account,call,Shown); walker.Children=Children; walker.Created=Created;
+        items=new(root,walker.Navigate);
+        var refresh=FolderNavigation.Sign(root,Resource.Id.folder_refresh,GlyphPaths.Refresh,ClientKey.Refresh); refresh.Visibility=ViewStates.Visible;
+        refresh.Click+=(_,_)=>{ LogFiles.Result(LogFiles.Navigate,LogFiles.Requested,nameof(ClientKey.Refresh)); Created?.Invoke(); walker.Refresh(); }; // drops what the pair has listed so far; the ticks stay
+        FolderNavigation.DropboxSearch(ui,root,query,text=>walker.Search(text));
+        walker.Show(root,start,query);
     }
-    private void BindNavigation(View root)
+    private string Shown(IReadOnlyList<FolderChild> rows,string path,string query,ApiResult? reply)
     {
-        create=root.FindViewById(Resource.Id.folder_new);
-        create.Click+=(_,_)=>AskName(ui,FolderPicker.ChosenRoot(path),CreateChild);
+        destinations=rows.Count==0 ? [] : Results(rows,path,query);
+        read=(reply==null,reply==null || reply.IsOk() ? null : Line(ui,destinations.Length,reply)); Paint();
+        return ""; // the page says it below its rows
     }
-    private void Navigation() {
-        create.Enabled=loaded && search.Text.Length==0;
-        FolderNavigation.Crumbs(root,ui.GetString(Resource.String.picker_root),"",path,PathNames.Child,Navigate);
-    }
-    private async Task<string> CreateChild(string name)
-    {
-        var parent=path;
-        ApiResult result;
-        try { result=await Call(ScreenHost.Method(nameof(CreateFolder)),new CreateFolder(account,parent,name),ui.Token,null); }
-        catch(Exception e) when(e is JsonException or InvalidOperationException or System.IO.IOException or System.ComponentModel.WarningException or System.OperationCanceledException) {
-            if(finish!=null && !ui.IsDestroyed && !ui.Token.IsCancellationRequested && parent==path) Recheck();
-            return null;
-        }
-        if(finish==null || ui.IsDestroyed || parent!=path) return null;
-        if(result.Status==ApiResult.Conflict) return ScreenHost.DisplayRefusal(result) ?? ui.GetString(Resource.String.picker_conflict);
-        if(result.IsOk()) { Created?.Invoke(); Navigate(ScreenHost.Value<string>(result.Value).Trim('/')); return null; }
-        if(result.Status!=ApiResult.Unknown) return ScreenHost.Failure(result);
-        // Re-list this exact parent rather than resubmitting an operation with an uncertain outcome.
-        Recheck(); return null;
-    }
-    private void Recheck() { Created?.Invoke(); notice=ui.GetString(Resource.String.picker_uncertain); Refresh(); }
+    /// <summary>What an answered read or search says beside its rows; "" when the rows say it all. The walker puts a message that is safe to show into its own failed reply.</summary>
+    internal static string Line(ScreenActivity ui,int rows,ApiResult reply) => reply.IsOk() ? rows==0 ? ui.GetString(Resource.String.editor_empty) : ""
+        : reply.Status==ApiResult.Partial ? ui.GetString(Resource.String.editor_partial) : ScreenHost.DisplayRefusal(reply) ?? reply.Value as string ?? ui.GetString(Resource.String.request_not_completed);
 
-    internal static bool ValidName(string name) => !string.IsNullOrWhiteSpace(name) && PathNames.IsSingleSegment(name);
-    internal static void AskName(Activity activity,string destination,Func<string,Task<string>> createChild)
+    internal static bool ValidName([NotNullWhen(true)] string? name) => !string.IsNullOrWhiteSpace(name) && PathNames.IsSingleSegment(name);
+    internal static void AskName(Activity activity,string destination,Func<string,Task<string?>> createChild,(string Title,string Hint,string Text)? rename=null)
     {
+        var (title,hint,text)=rename ?? (ClientText.Get(ClientKey.NewFolderAction),ClientText.Get(ClientKey.FolderName),"");
         var field=new Google.Android.Material.TextField.TextInputLayout(activity);
-        var input=new Google.Android.Material.TextField.TextInputEditText(activity); input.Id = Resource.Id.picker_child_name; input.SetSingleLine();
-        field.Hint=activity.GetString(Resource.String.picker_name); field.AddView(input);
-        var dialog=DetailSheet.Confirmation(activity).SetTitle(Resource.String.picker_new)
-            .SetMessage(destination).SetView(field).SetNegativeButton(Resource.String.cancel,(_,_)=>{})
-            .SetPositiveButton(Resource.String.picker_create,null).Dialog;
-        dialog.Show(); var button=dialog.FindViewById<Button>(global::Android.Resource.Id.Button1);
+        var input=new Google.Android.Material.TextField.TextInputEditText(activity); input.Id = Resource.Id.picker_child_name; input.SetSingleLine(); input.Text=text;
+        field.Hint=hint; field.AddView(input);
+        var dialog=DetailSheet.Confirmation(activity).SetTitle(title)
+            .SetMessage(destination).SetView(field).SetNegativeButton(ClientText.Get(ClientKey.Cancel),(_,_)=>{})
+            .SetPositiveButton(rename==null ? activity.GetString(Resource.String.picker_create) : title,null).Dialog;
+        dialog.Show(); var button=dialog.FindViewById<Button>(global::Android.Resource.Id.Button1)!; var cancel=dialog.FindViewById<Button>(global::Android.Resource.Id.Button2)!;
         button.Click+=async (_,_)=>{
-            var name=input.Text;
-            if(!ValidName(name)) { field.Error=activity.GetString(Resource.String.picker_invalid); return; }
-            button.Enabled=false; dialog.SetCancelable(false); dialog.FindViewById<Button>(global::Android.Resource.Id.Button2).Enabled=false;
+            var name=input.Text!;
+            var wrong=(rename==null ? null : RenameCheck.Local(name.Trim())) ?? (ValidName(name) ? null : activity.GetString(Resource.String.picker_invalid));
+            if(wrong!=null) { field.Error=wrong; return; }
+            button.Enabled=false; dialog.SetCancelable(false); cancel.Enabled=false;
             try {
                 var error=await createChild(name);
                 if(error==null) dialog.Dismiss(); else field.Error=error;
-            } catch(Exception e) when(e is System.ComponentModel.WarningException or JsonException or InvalidOperationException or System.IO.IOException or System.OperationCanceledException) {
+            } catch(Exception e) when(InlineFolderLoad.Expected(e) || e is System.OperationCanceledException) {
                 field.Error=activity.GetString(Resource.String.request_not_completed);
-            } finally { if(dialog.IsShowing) { button.Enabled=true; dialog.SetCancelable(true); dialog.FindViewById<Button>(global::Android.Resource.Id.Button2).Enabled=true; } }
+            } finally { if(dialog.IsShowing) { button.Enabled=true; dialog.SetCancelable(true); cancel.Enabled=true; } }
         };
     }
-    private void Paint() {
-        items.Update(destinations,search.Text.Length!=0,Model,Paint);
+    internal void Paint() {
+        if(walker==null || items==null) return; // not shown yet
+        items.Update(walker.Path,walker.Path.Length==0 ? ClientText.Get(ClientKey.DropboxTop) : PathNames.Name(walker.Path),destinations,walker.Query.Length!=0,Model,Paint);
+        items.Say(read.Reading,read.Failed,walker.Query.Trim(),walker.Refresh);
     }
     private void Close(bool keep)
     {
         var callback=finish; Detach(); callback?.Invoke(keep);
     }
-    internal void Detach() { finish=null; current.Cancel(); }
+    internal void Detach() { finish=null; walker?.Stop(); }
     internal void Back() => FolderNavigation.Back(ui,changed,()=>Close(false));
-    private void Navigate(string next) { path = next; if (search.Text.Length != 0) search.Text = ""; else Refresh(); }
-    private void Refresh()
-    {
-        current.Start(Read);
-    }
-    private async Task Read(CancellationToken token)
-    {
-        var here = path; var query = search.Text.Trim();
-        loaded = false; destinations = []; Paint();
-        Navigation(); progress.Visibility=ViewStates.Visible;
-        status.Text = ClientText.Get("LoadingRows");
-        var rows = new List<FolderChild>();
-        Task Add(JsonElement frame) { var chunk = ScreenHost.Value<FolderChild[]>(frame); rows.AddRange(chunk); return Task.CompletedTask; }
-        ApiResult result;
-        try {
-            if(query.Length==0 && Children!=null) {
-                rows.AddRange(await Children(here)); result=new ApiResult(ApiResult.Ok);
-            } else {
-                result=query.Length!=0 ? await Call(ScreenHost.Method(nameof(ItemSearch)),FolderPicker.Search(account,FolderPicker.ChosenRoot(here),query),token,Add) :
-                    await Call(ScreenHost.Method(nameof(FolderChildren)),new FolderChildren(null,null,here,Paged:true,Account:account),token,Add);
-                if(result.IsOk()) ScreenHost.Value<FolderCursor>(result.Value);
-            }
-            if(token.IsCancellationRequested)return;
-            destinations=Results(rows,here,query); Paint();
-            loaded = result.IsOk();
-            create.Enabled = loaded && query.Length == 0;
-            status.Text = loaded && notice != null ? notice : loaded ? destinations.Length == 0 ? ui.GetString(Resource.String.editor_empty) : "" : (result.Status == ApiResult.Partial ? ui.GetString(Resource.String.editor_partial) : ScreenHost.DisplayRefusal(result) ?? ui.GetString(Resource.String.request_not_completed));
-            if(loaded) notice=null;
-        } catch (Exception e) when (e is JsonException or InvalidOperationException or System.ComponentModel.WarningException or System.IO.IOException or UnauthorizedAccessException) { if (!token.IsCancellationRequested) status.Text = ui.GetString(Resource.String.request_not_completed); }
-        finally { if (!token.IsCancellationRequested) progress.Visibility=ViewStates.Gone; }
-    }
-    internal static (FolderChild Child,string Path)[] Results(List<FolderChild> rows,string here,string query)
+    internal static (FolderChild Child,string Path)[] Results(IReadOnlyList<FolderChild> rows,string here,string query)
     {
         var names=StringComparer.CurrentCultureIgnoreCase;var children=FolderPicker.Listable(rows).Where(r=>r.IsFolder);
         if(query.Length==0)return FolderPicker.ListOrder(children,names).Select(r=>(r,PathNames.Child(here,r.Name))).ToArray();
-        var found=children.Select(r=>(Child:r,Path:FolderPicker.Found(r,FolderPicker.Location))).Where(r=>r.Path!=null);
+        var found=new List<(FolderChild Child,string Path)>();
+        foreach(var child in children) if(FolderPicker.Found(child,FolderPicker.Location) is {} path) found.Add((child,path));
         return FolderPicker.ResultOrder(found,r=>r.Child.Name,r=>r.Path,names).ToArray();
     }
-
 }

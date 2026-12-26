@@ -6,11 +6,12 @@ namespace Massdex.SyncShark.Desktop.Host;
 public sealed class LiveLinesEventArgs : EventArgs
 {
     /// <summary>Creates the event with one run's newly arrived lines.</summary>
-    public LiveLinesEventArgs(string runId, IReadOnlyList<RunLine> lines,string? error=null,bool closed=false,long? position=null)
+    public LiveLinesEventArgs(string runId, IReadOnlyList<RunLine> lines,string? error=null,bool closed=false)
     {
         RunId = runId;
         Lines = lines;
-        Error = error; Closed=closed;Position=position;
+        Error = error;
+        Closed = closed;
     }
 
     /// <summary>The run these lines belong to.</summary>
@@ -20,9 +21,7 @@ public sealed class LiveLinesEventArgs : EventArgs
     public string? Error { get; }
 
     /// <summary>Whether the live read observed the log close with its final lines.</summary>
-    public bool Closed {get;}
-    /// <summary>The last delivered record position, when the delivery carries one.</summary>
-    public long? Position {get;}
+    public bool Closed { get; }
 
     /// <summary>The delivered rows with their sequence identities.</summary>
     public IReadOnlyList<RunLine> Lines { get; }

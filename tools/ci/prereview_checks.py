@@ -5,8 +5,8 @@ Requires: Python 3.10+ (standard library only) and git on PATH; any OS and shell
 
 Read-only: never edits a tracked file. Imports the ratchet's own register,
 content-hash, type-declaration and unit-measurement code, and receives the
-CheckRegistry index from the gate's parser. Registration/witness analysis remains
-here; namespace parsing calls the shared identity owner. Run with python -I.
+CheckRegistry index from the gate's parser. prereview_registration.py owns the
+registration and witness analysis. Run with python -I.
 
 Exit 0 when every selected check passes, 1 when any finding is printed, 2 on bad
 input. Findings are one FAIL line each, with a precise file:line where one
@@ -14,67 +14,28 @@ exists, plus the exact action that clears it.
 """
 import argparse
 import collections
-import importlib.util
 import json
 import re
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-
-
-def _load(name, filename):
-    spec = importlib.util.spec_from_file_location(name, HERE / filename)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-lex = _load('spec_cslex', 'spec_cslex.py')
-reviews = _load('spec_reviews', 'spec_reviews.py')
-ratchet = _load('spec_ratchet', 'check-spec-ratchet.py')
+sys.path.insert(0, str(HERE))  # python -I leaves the script folder out
+import prereview_registration as registration
+from prereview_git import changed_entries, head_text
+import spec_comparison as comparison
+import spec_cslex as lex
+import spec_reviews as reviews
 
 REFRESH_HINT = 'python -I tools/ci/check-spec-ratchet.py --refresh-register '
-CHECK_REGISTRY = 'core/SyncShark.Core.Tests/CheckRegistry.cs'
-PUBLIC_STATIC_CHECK = re.compile(r'public\s+static\s+(?:async\s+)?(?:void|(?:System\.Threading\.Tasks\.)?Task)\s+([A-Za-z_]\w*)\s*\(\s*\)')
-
-
-def git(repo, *args):
-    result = subprocess.run(['git', '-C', str(repo), *args], capture_output=True)
-    if result.returncode != 0:
-        raise ValueError('git ' + ' '.join(args) + ' failed: ' + result.stderr.decode('utf-8', 'replace').strip())
-    return result.stdout.decode('utf-8-sig')
-
-
-def changed_entries(repo, base, head):
-    """Changed files with rename detection: (status, new path, old path or None)."""
-    entries = []
-    for line in git(repo, 'diff', '--name-status', '--find-renames', base + '..' + head).splitlines():
-        if not line.strip():
-            continue
-        parts = line.split('\t')
-        status = parts[0]
-        if status.startswith('R') and len(parts) >= 3:
-            entries.append({'status': 'R', 'path': parts[2], 'old': parts[1]})
-        else:
-            entries.append({'status': status[0], 'path': parts[1], 'old': None})
-    return entries
 
 
 def product_source(path):
     parts = Path(path).parts
-    return (any(path.startswith(root + '/') for root in reviews.ACCEPTED_ROOTS) and
+    return (any(path.startswith(root + '/') for root in reviews.SOURCE_ROOTS) and
             not (len(parts) > 1 and parts[0] == 'core' and parts[1].endswith(('.Tests', '.Export'))))
-
-
-def head_text(repo, rev, relative):
-    if not rev:
-        return None
-    result = subprocess.run(['git', '-C', str(repo), 'show', rev + ':' + relative], capture_output=True)
-    return result.stdout.decode('utf-8-sig') if result.returncode == 0 else None
 
 
 def section_lines(repo):
@@ -126,8 +87,8 @@ def measure_units(relative, text):
         temp = handle.name
     try:
         def collect(key, unit):
-            units[ratchet.canonical_key(key)] = unit
-        for _row in ratchet.file_rows(Path(temp), relative, collect):
+            units[comparison.canonical_key(key)] = unit
+        for _row in comparison.file_rows(Path(temp), relative, collect):
             pass
     finally:
         try:
@@ -156,7 +117,7 @@ def check_grown(repo, base, head):
     ledger = reviews.read_ledger(repo)
     verdicts = collections.defaultdict(list)
     for row in ledger['verdicts']:
-        verdicts[ratchet.canonical_key(row['key'])].append(row)
+        verdicts[comparison.canonical_key(row['key'])].append(row)
     for entry in changed_entries(repo, base, head):
         if entry['status'] == 'D' or not product_source(entry['path']):
             continue
@@ -195,164 +156,6 @@ def _grown_location(relative, identity, text):
     return relative + ((':' + str(line)) if line else '') + ' ' + owner_label + identity[3]
 
 
-def _type_regions(masked):
-    """Top-level type regions from the ratchet's own declaration finder."""
-    return [{'name': name, 'opening': opening, 'closing': closing}
-            for name, _kind, _start, opening, closing in ratchet.type_declarations(masked)]
-
-
-def _innermost(regions, position):
-    best = None
-    for region in regions:
-        if region['opening'] < position < region['closing']:
-            if best is None or (region['closing'] - region['opening']) < (best['closing'] - best['opening']):
-                best = region
-    return best
-
-
-def _namespace_last(masked):
-    return ratchet.identity.type_prefix('', masked).partition(':')[2].rstrip('.').split('.')[-1]
-
-
-def _by_class_method(methods):
-    index = collections.defaultdict(list)
-    for token in methods:
-        parts = token.split('.')
-        if len(parts) >= 2:
-            index[(parts[-2], parts[-1])].append(token)
-    return index
-
-
-def _is_wired(by_cm, namespace_last, owner, name):
-    """Only a real CheckRegistry token counts; namespace disambiguates same names."""
-    for token in by_cm.get((owner, name), []):
-        parts = token.split('.')
-        if parts[-2:] != [owner, name]:
-            continue
-        if len(parts) == 2 or parts[-3] == namespace_last:
-            return True
-    return False
-
-
-def _method_body(masked, method):
-    """The body text of a method: its block, or an expression-bodied statement."""
-    match = re.search(r'static[^;{}()]*\b' + re.escape(method) + r'\s*\(', masked)
-    if match is None:
-        return None
-    opening = masked.index('(', match.start())
-    closing = lex.match_close(masked, opening, '(', ')')
-    index = closing + 1
-    while index < len(masked) and masked[index].isspace():
-        index += 1
-    if index < len(masked) and masked[index] == '{':
-        end = lex.match_close(masked, index, '{', '}')
-        return masked[index:end + 1]
-    if masked[index:index + 2] == '=>':
-        end = masked.find(';', index)
-        return masked[index:end if end >= 0 else len(masked)]
-    return None
-
-
-def _witness_groups(by_cm, methods, witness):
-    # shortcut: a witness wired only through an action list (e.g. OfflineCases)
-    # reports "not registered"; model action-list members if a control ever targets one.
-    parts = witness.split('.')
-    if len(parts) < 2:
-        return set()
-    owner, method = parts[-2], parts[-1]
-    namespace_last = parts[-3] if len(parts) >= 3 else None
-    groups = set()
-    for token in by_cm.get((owner, method), []):
-        token_parts = token.split('.')
-        if namespace_last and len(token_parts) >= 3 and token_parts[-3] != namespace_last:
-            continue
-        groups.update(methods.get(token, []))
-    return groups
-
-
-def check_witness(by_cm, methods, controls_path):
-    findings = []
-    controls = json.loads(Path(controls_path).read_text(encoding='utf-8-sig'))
-    for name, spec in controls.items():
-        witness = spec.get('witness', '')
-        submitted = spec.get('groups') or ([spec['group']] if spec.get('group') else [])
-        groups = _witness_groups(by_cm, methods, witness)
-        if not groups:
-            findings.append('FAIL witness ' + name + ' -> ' + str(witness)
-                            + ' is not registered in CheckRegistry (register the witness)')
-        elif not (groups & set(submitted)):
-            findings.append('FAIL witness ' + name + ' -> ' + str(witness) + ' is in group(s) '
-                            + ', '.join(sorted(groups)) + '; the control is submitted to '
-                            + (', '.join(submitted) if submitted else 'no group')
-                            + ' (submit the control to the witness group)')
-    return findings
-
-
-def _scan_files(repo, base, head):
-    root = repo / 'core/SyncShark.Core.Tests'
-    if base and head:
-        entries = changed_entries(repo, base, head)
-        if any(entry['path'] == CHECK_REGISTRY for entry in entries):
-            candidates = [path for path in ratchet.reader_files(root) if 'Checks' in path.name]
-        else:
-            candidates = [repo / entry['path'] for entry in entries
-                          if entry['status'] != 'D'
-                          and entry['path'].startswith('core/SyncShark.Core.Tests/')
-                          and entry['path'].endswith('.cs') and 'Checks' in entry['path'].rsplit('/', 1)[-1]]
-    else:
-        candidates = [path for path in ratchet.reader_files(root) if 'Checks' in path.name]
-    return [path for path in candidates if '/bin/' not in path.as_posix() and '/obj/' not in path.as_posix()]
-
-
-def registration_inventory(repo, methods):
-    """Declarations and direct calls from registered entry points, parsed once."""
-    declarations, calls = [], collections.defaultdict(set)
-    by_cm = _by_class_method(methods)
-    for path in _scan_files(repo, None, None):
-        text = path.read_text(encoding='utf-8-sig')
-        masked = lex.mask(text)
-        regions = _type_regions(masked)
-        namespace = _namespace_last(masked)
-        for match in PUBLIC_STATIC_CHECK.finditer(masked):
-            region = _innermost(regions, match.start())
-            if region is None or not region['name'].endswith('Checks'):
-                continue
-            owner, name = region['name'], match.group(1)
-            declarations.append((path, namespace, owner, name, text.count('\n', 0, match.start()) + 1))
-            if not _is_wired(by_cm, namespace, owner, name):
-                continue
-            body = _method_body(masked[match.start():region['closing']], name) or ''
-            groups = _witness_groups(by_cm, methods, namespace + '.' + owner + '.' + name)
-            # shortcut: one direct static call from a registered entry point, not arbitrary call graphs.
-            for token in re.findall(r'(?<![\w.])((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*Checks\.[A-Za-z_]\w*)\s*\(\s*\)', body):
-                if token.count('.') == 1:
-                    token = namespace + '.' + token
-                calls[token].update(groups)
-    return declarations, calls
-
-
-def check_tests(repo, base, head, registry_path, controls_path=None):
-    findings = []
-    methods = json.loads((Path(registry_path) if Path(registry_path).is_absolute()
-                          else repo / registry_path).read_text(encoding='utf-8-sig'))
-    selected = set(_scan_files(repo, base, head))
-    declarations, calls = registration_inventory(repo, methods)
-    for token, groups in calls.items():
-        methods[token] = sorted(set(methods.get(token, [])) | groups)
-    by_cm = _by_class_method(methods)
-    for path, namespace, owner, name, line in declarations:
-        if path not in selected:
-            continue
-        if _is_wired(by_cm, namespace, owner, name):
-            continue
-        findings.append('FAIL register ' + path.relative_to(repo).as_posix() + ':' + str(line) + ' ' + owner + '.' + name
-                        + '() is not registered in CheckRegistry (add it to ' + CHECK_REGISTRY
-                        + ' as ' + owner + '.' + name + ', unless it is wired through an action list)')
-    if controls_path:
-        findings.extend(check_witness(by_cm, methods, controls_path))
-    return findings
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', choices=('receipt', 'grown', 'tests'), required=True)
@@ -367,7 +170,7 @@ def main():
         if args.check == 'tests':
             if not args.registry:
                 raise ValueError('--registry is required for the tests check')
-            findings = check_tests(repo, args.base, args.head, args.registry, args.controls)
+            findings = registration.check_tests(repo, args.base, args.head, args.registry, args.controls)
         else:
             if not args.base:
                 raise ValueError('--base is required for the ' + args.check + ' check')

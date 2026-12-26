@@ -1,8 +1,3 @@
-using Massdex.SyncShark.Desktop.Host.Contracts;
-using Massdex.SyncShark.Desktop.Services;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
-using Massdex.SyncShark.Desktop.ViewModels.Runs;
 using SyncShark.Cli.Shared;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels.Runs;
@@ -28,7 +23,7 @@ public sealed class RunsRefreshFenceTests
             return new ApiResult(ApiResult.Ok, new ActivityPage([new(line, null, "Pair A")],
                 target with { Action = ActivityRead.Older, Anchor = [new(TestHost.DesignPairId, "log", 0, 1)], Positions = [] }, false));
         };
-        using var viewModel = new RunsViewModel(proxy, new SynchronousDispatcher(), proxy);
+        using var viewModel = new RunsViewModel(new SynchronousDispatcher(), proxy, new RecordingExternalActions());
         var reachable = await TestHost.ReadStatusAsync(host);
         var firstLoad = viewModel.ApplyPairsAsync(reachable.Pairs,true,true);
         await entered.Task;

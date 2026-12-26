@@ -12,7 +12,8 @@ public static class NoticeOffer
     public static readonly string Retry = JsonNamingPolicy.CamelCase.ConvertName(nameof(Retry)), Ignore = JsonNamingPolicy.CamelCase.ConvertName(nameof(Ignore)), Restore = JsonNamingPolicy.CamelCase.ConvertName(nameof(Restore)),
         Exclude = JsonNamingPolicy.CamelCase.ConvertName(nameof(Exclude)), KeepDropboxOnly = JsonNamingPolicy.CamelCase.ConvertName(nameof(KeepDropboxOnly)),
         SyncAgain = JsonNamingPolicy.CamelCase.ConvertName(nameof(SyncAgain)), KeepNotSynced = JsonNamingPolicy.CamelCase.ConvertName(nameof(KeepNotSynced)),
-        Rename = JsonNamingPolicy.CamelCase.ConvertName(nameof(Rename)), Swap = JsonNamingPolicy.CamelCase.ConvertName(nameof(Swap));
+        Rename = JsonNamingPolicy.CamelCase.ConvertName(nameof(Rename)), Swap = JsonNamingPolicy.CamelCase.ConvertName(nameof(Swap)),
+        UseThisVersion = JsonNamingPolicy.CamelCase.ConvertName(nameof(UseThisVersion));
     /// <summary>Hide every issue on this one item until restored.</summary>
     public static readonly string Mute = JsonNamingPolicy.CamelCase.ConvertName(nameof(Mute));
     // The action is the wire name of the command that performs it, so it is derived from that command's input record.
@@ -32,7 +33,7 @@ public static class NoticeOffer
     /// <summary>Whether every summary of the non-empty filtered set allows the action.</summary>
     public static bool Set(IReadOnlyCollection<ItemInfo> scope, string action) => scope.Count > 0 && scope.All(s => Allows(s, action));
 
-    /// <summary>A set action that previews through the host names one host summary, so it needs the filtered set to be one summary.</summary>
+    /// <summary>A set action whose one question covers one host summary, as Rename and Swap do, needs the filtered set to be one summary.</summary>
     public static bool OneSet(IReadOnlyCollection<ItemInfo> scope, string action) => scope.Count == 1 && Set(scope, action);
 
     /// <summary>How many notices the summaries count.</summary>

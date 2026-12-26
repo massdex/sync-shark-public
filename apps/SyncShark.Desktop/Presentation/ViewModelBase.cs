@@ -40,10 +40,15 @@ public abstract class ViewModelBase : ObservableObject
         Bind(value => { action((T)value!); return Task.CompletedTask; }, value => value is T && (allowed?.Invoke() ?? true));
 
     /// <summary>A command that stays available while it runs, for an action whose newer run replaces the older one.</summary>
-    protected AsyncRelayCommand Restarting(Func<Task> execute) => new(_ => execute(), null, ex => ErrorMessage = ex.Message, restarts: true);
+    protected AsyncRelayCommand Restarting(Func<Task> execute) => new(_ => execute(), null, Fail, restarts: true);
 
     protected internal AsyncRelayCommand Bind(Func<object?, Task> execute, Func<object?, bool> allowed) =>
-        new(execute, allowed, ex => ErrorMessage = ex.Message);
+        new(execute, allowed, Fail);
+
+    private void Fail(Exception error) => ErrorMessage = Report(error);
+
+    /// <summary>Writes the exception text to the log and returns our wording for the screen.</summary>
+    protected internal string Report(Exception error) => global::SyncShark.Cli.Shared.LogFiles.Report(GetType().Name, error);
 
     /// <summary>Clears the last error before a new attempt.</summary>
     protected void ClearError()

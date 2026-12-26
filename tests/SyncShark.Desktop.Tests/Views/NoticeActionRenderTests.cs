@@ -1,9 +1,5 @@
-using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Host.Fake;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels.Notices;
 using Massdex.SyncShark.Desktop.Views.Notices;
 using SyncShark.Core.Contracts;
@@ -19,9 +15,10 @@ public sealed class NoticeActionRenderTests(WpfTestApp wpf)
     public Task Retained_files_are_flat(string theme) => OnDispatcher(async () => {
         var host = new NoticeHost(new([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]));
         var external = new RecordingExternalActions();
-        var vm = new NoticesViewModel(host,new RecordingDialogService(),external);
+        var accounts = new ConnectionsViewModel(host,external); await accounts.LoadAccounts();
+        var vm = new NoticesViewModel(host,new RecordingDialogService(),external,accounts:accounts);
         vm.Refresh(); await vm.Load; Picture(vm,theme,"empty");
-        host.Retained = true; vm.Refresh(); await vm.Load; Picture(vm,theme,"retained","Drive stopped");
+        host.Retained = true; vm.Refresh(); await vm.Load; Picture(vm,theme,"retained","Drive stopped",names:("Account A",NoticeHost.Account));
         var row = Assert.Single(vm.FailedSaves); await row.Copy.ExecuteAsync(); await row.Open.ExecuteAsync();
         Assert.Equal(row.Save.LocalPath,Assert.Single(external.CopiedTexts));
         Assert.Equal(row.Save.LocalPath,Assert.Single(external.OpenedLocalFolders));
@@ -34,7 +31,7 @@ public sealed class NoticeActionRenderTests(WpfTestApp wpf)
         const string reason = "FailNameForbidden";
         inner.Items("p").Add((new("a:",reason,"Name.",Actions:["rename","swap","ignore"]),false));
         var host = new ViewModels.NoticeRenameTests.RenamingHost(inner);
-        var dialogs = new RecordingDialogService(); var vm = new NoticesViewModel(host,dialogs);
+        var dialogs = new RecordingDialogService(); var vm = new NoticesViewModel(host,dialogs, new RecordingExternalActions());
         vm.Refresh(); await vm.Load;
         await ViewModels.NoticeRenameTests.OpenHeldSwap(vm,host,dialogs,[new("a:",reason,"a:","id:a:","a_")],
             _ => Picture(vm,theme,"preview","a:"));
@@ -48,7 +45,7 @@ public sealed class NoticeActionRenderTests(WpfTestApp wpf)
         inner.Items("p").Add(TestHost.Notice("Locked","Notes/two.txt",null));
         inner.Items("p").Add(TestHost.Notice("Hidden","Notes/three.txt",null,true));
         var host = new NoticeHost(inner);
-        var vm = new NoticesViewModel(host,new RecordingDialogService()) { IsShown = () => inner.Present };
+        var vm = new NoticesViewModel(host,new RecordingDialogService(), new RecordingExternalActions()) { IsShown = () => inner.Present };
         vm.ShowVisible(inner.Pairs.Single()); vm.Ignored = true; await vm.Load; Picture(vm,theme,"ignored","three.txt");
         vm.Ignored = false; vm.Search = "Notes"; await vm.Load; Picture(vm,theme,"filtered","one.txt");
         var pending = vm.Retry.ExecuteAsync(vm.Choices);
@@ -60,7 +57,7 @@ public sealed class NoticeActionRenderTests(WpfTestApp wpf)
         await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load; Picture(vm,theme,"mixed","1 skipped");
         host.Outcome = ApiResult.Unknown;
         await vm.Retry.ExecuteAsync(vm.Choices); await vm.Load; Picture(vm,theme,"unknown","may have been saved");
-        inner.Present = true; vm.ApplyPairs(true); await vm.Load; Picture(vm,theme,"reconnected","2 open for this pair");
+        inner.Present = true; vm.ApplyPairs(true); await vm.Load; Picture(vm,theme,"reconnected","2 current notices");
     });
 
     /// <summary>Only the row menu offers the stop action; Restore all brings back the current issue.</summary>
@@ -69,13 +66,13 @@ public sealed class NoticeActionRenderTests(WpfTestApp wpf)
         var host = new ReleasedCommandHost([TestHost.Pair("p","Pair A",@"C:\Pair","/Pair","account")]);
         var item = new ItemInfo("Notes/example.txt",nameof(TextKey.DownloadIncomplete),"Incomplete",Actions:["ignore","mute"],Detail:"Connection lost");
         host.Items("p").Add((item,false));
-        var vm = new NoticesViewModel(host,new RecordingDialogService()); vm.Refresh(); await vm.Load;
+        var vm = new NoticesViewModel(host,new RecordingDialogService(), new RecordingExternalActions()); vm.Refresh(); await vm.Load;
         var row = Assert.Single(vm.ActivityRows);
         Assert.False(vm.Mute.CanExecute(vm.Choices)); Assert.True(vm.Mute.CanExecute(row.Target));
-        Assert.Equal(("Always ignore this file","stop","pause"),(row.Mute.Label,row.Mute.Icon,NoticeActionDisplay.Ignore.Icon));
-        Assert.Equal("Always ignore this folder",(row with { Target=row.Target with { Item=item with { IsFolder=true } } }).Mute.Label);
+        Assert.Equal(("Always Ignore This File","stop","pause"),(row.Mute.Label,row.Mute.Icon,NoticeActionDisplay.Ignore.Icon));
+        Assert.Equal("Always Ignore This Folder",(row with { Target=row.Target with { Item=item with { IsFolder=true } } }).Mute.Label);
         Assert.DoesNotContain(item.Detail!,row.Subtitle!); vm.Detail=row; Picture(vm,theme,"download",item.Detail);
-        await vm.Mute.ExecuteAsync(row.Target); await vm.Load;
+        await vm.Mute.ExecuteAsync(row.Target); vm.ApplyPairs(true); await vm.Load; // The host's signal.
         Assert.Empty(vm.ActivityRows); Assert.Equal(0,host.Pairs.Single().Notices);
         vm.Ignored=true; await vm.Load; var marker=Assert.Single(vm.ActivityRows);
         Assert.Equal(new[]{item.Path,"Always ignored"},marker.DetailFields.Select(f=>f.Value));
@@ -89,17 +86,17 @@ public sealed class NoticeActionRenderTests(WpfTestApp wpf)
         Task run=Task.CompletedTask; wpf.Run(_ => run=exercise()); return run;
     }
 
-    private void Picture(NoticesViewModel vm,string theme,string name,string? expected = null,bool waiting = false) => wpf.Run(app => {
-        var resources=app.Resources.MergedDictionaries; var previous=resources[0];
-        resources[0]=new ResourceDictionary {Source=new Uri($"/Sync Shark Desktop;component/Themes/{theme}Theme.xaml",UriKind.Relative)};
-        try {
-            var view = new NoticesView { DataContext=vm, Width=544, Height=440, Background=(Brush)app.FindResource("Canvas") };
-            view.Measure(new(view.Width,view.Height)); view.Arrange(new(0,0,view.Width,view.Height)); view.UpdateLayout();
-            FolderChangesRenderTests.PictureFile(view,"Notices-"+name,theme);
-            Assert.Empty(XamlSmokeTests.FindVisualChildren<Expander>(view));
-            if (expected != null) Assert.Contains(XamlSmokeTests.FindVisualChildren<TextBlock>(view),b => Shown(b) && b.Text.Contains(expected));
-            Assert.Equal(waiting ? 1 : 0,XamlSmokeTests.FindVisualChildren<ProgressBar>(view).Count(Shown));
-        } finally { resources[0]=previous; }
+    private void Picture(NoticesViewModel vm,string theme,string name,string? expected = null,bool waiting = false,(string Shown,string Raw)? names = null) => wpf.Run(theme, app => {
+        var view = new NoticesView { DataContext=vm, Width=544, Height=440, Background=(Brush)app.FindResource("Canvas") };
+        view.Measure(new(view.Width,view.Height)); view.Arrange(new(0,0,view.Width,view.Height)); view.UpdateLayout();
+        FolderChangesRenderTests.PictureFile(view,"Notices-"+name,theme);
+        Assert.Empty(XamlSmokeTests.FindVisualChildren<Expander>(view));
+        if (expected != null) Assert.Contains(XamlSmokeTests.FindVisualChildren<TextBlock>(view),b => Shown(b) && b.Text.Contains(expected));
+        if (names is {} n) {
+            var texts = XamlSmokeTests.FindVisualChildren<TextBlock>(view).Select(b => b.Text).ToArray();
+            Assert.Equal(2,texts.Count(t => t == n.Shown)); Assert.DoesNotContain(n.Raw,texts);
+        }
+        Assert.Equal(waiting ? 1 : 0,XamlSmokeTests.FindVisualChildren<ProgressBar>(view).Count(Shown));
     });
 
     // Offscreen visuals have no presentation source, so IsVisible is false even for a rendered child.
@@ -112,13 +109,15 @@ public sealed class NoticeActionRenderTests(WpfTestApp wpf)
     private sealed class NoticeHost(ReleasedCommandHost inner) : ForwardingHost(inner)
     {
         internal bool Retained { get; set; }
+        internal const string Account = "id-a";
         internal string Outcome { get; set; } = NoticeActionResult.Done;
         internal TaskCompletionSource First { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Second { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override async Task<ApiResult> Call<T>(string method,T input,CancellationToken ct = default) {
-            if (Retained && method == HostMethods.DriveList) return new(ApiResult.Ok,new DriveStateRow[] { new("Account A",null,false,"Drive stopped",null) });
-            if (Retained && method == HostMethods.FailedSaves) return new(ApiResult.Ok,new FailedSaveRow[] { new("Account A","report.txt","Save failed",@"C:\Saved\report.txt") });
+            if (Retained && method == HostMethods.DriveList) return new(ApiResult.Ok,new DriveStateRow[] { new(Account,null,false,"Drive stopped",null) });
+            if (Retained && method == HostMethods.FailedSaves) return new(ApiResult.Ok,new FailedSaveRow[] { new(Account,"report.txt","Save failed",@"C:\Saved\report.txt") });
+            if (input is AccountList) return new(ApiResult.Ok,new AccountInfo[] { new(Account,"Account A") });
             if (method != HostMethods.ItemRetry) return await Host.Call(method,input,ct);
             if (input is ItemList { Group:"In use" }) { await First.Task; return new(ApiResult.Ok,NoticeActionResult.Of([NoticeActionResult.Done])); }
             Second.TrySetResult(); await Release.Task;

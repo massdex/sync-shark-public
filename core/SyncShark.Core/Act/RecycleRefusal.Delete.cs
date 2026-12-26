@@ -9,12 +9,12 @@ public static partial class RecycleRefusal
     {
         if (BoundHash(pair,row,version) is not {} content)
             throw new InvalidDataException(Text.Get(TextKey.NoticeDeleteRefused, (TextArg.Path, row.Path)));
-        using var target = new LocalWrites.Target(pair, row.Path);
+        using var target = new HeldTarget(pair, row.Path);
         using var file = target.Open(LocalNative.ReadData | LocalNative.DeleteAccess, FileShare.Read);
         var facts = LocalNative.Facts(file);
         using var source = new FileStream(file, FileAccess.Read);
         if (facts.Size < 0 || facts != row.Local ||
-            await ContentDigest.Digest(source, hash, null, ct) != content)
+            !await ContentDigest.Matches(source, hash, content, ct))
             throw new InvalidDataException(Text.Get(TextKey.FailChanged, (TextArg.Path, row.Path)));
         await confirm((current, item) => {
             ct.ThrowIfCancellationRequested();

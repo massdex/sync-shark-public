@@ -4,6 +4,7 @@
   <message key="version.upgrade">Setup requires a version newer than the installed predecessor.</message>
   <message key="manifest.duplicate">Duplicate setup manifest path.</message>
   <message key="manifest.invalid">Invalid setup manifest path.</message>
+  <message key="approval.failed">Windows did not complete the changes you approved (exit {0}). Sync Shark works without them.</message>
   <message key="payload.missing">Program payload is missing: {0}</message>
   <message key="recovery.changed">Setup recovery found a changed object; it was retained: {0}</message>
   <message key="recovery.foreign">Setup recovery found a foreign object; it was retained: {0}</message>
@@ -65,7 +66,6 @@
   <message key="registration.uninstall">The installed uninstall entry point is missing.</message>
   <message key="registration.remains">Application registration remains.</message>
   <message key="registration.missing">Application registration is missing.</message>
-  <message key="shortcut.target">Start menu must launch the Desktop app.</message>
   <message key="registration.differs">Application registration differs: {0}</message>
   <message key="shell.architecture">This setup is for {0} PCs. Download the {1} setup for this PC.</message>
   <message key="shell.unsupported">Sync Shark setup requires an x64 or ARM64 PC.</message>

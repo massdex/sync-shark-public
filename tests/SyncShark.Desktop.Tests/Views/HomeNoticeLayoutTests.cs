@@ -1,11 +1,6 @@
-using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Data;
 using System.Threading.Channels;
-using Massdex.SyncShark.Desktop.ViewModels.Runs;
 using SyncShark.Cli.Shared;
-using Massdex.SyncShark.Desktop.Host.Fake;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
 using Massdex.SyncShark.Desktop.ViewModels.Home;
 using Massdex.SyncShark.Desktop.Views.Home;
 
@@ -23,7 +18,7 @@ public sealed class HomeNoticeLayoutTests(WpfTestApp wpf)
         for (int i = 0; i < count; i++)
             host.Items("p").Add((new($"Folder/file{i}", Text: $"Reason {i}.", Actions: ["retry", "ignore"]), false));
         HomeViewModel home = null!; HomeView view = null!;
-        wpf.Run(_ => { home = new HomeViewModel(host, _ => Task.CompletedTask, _ => {}, _ => {}); home.ShowActivity(true); });
+        wpf.Run(_ => { home = new HomeViewModel(host, _ => Task.CompletedTask, _ => {}, _ => {}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions()); home.ShowActivity(true); });
         await home.Notices.Load;
         wpf.Run(_ => { view = new HomeView { DataContext = home, Width = 840, Height = 600 }; Layout(view); });
         await home.Notices.Load; // the first layout sets PreviewCapacity, which rereads the notices
@@ -58,7 +53,7 @@ public sealed class HomeNoticeLayoutTests(WpfTestApp wpf)
             var tall = new DataTrigger { Binding = new Binding(nameof(RunLineRowViewModel.Title)), Value = "tall.txt" };
             tall.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, list.ActualHeight));
             var style = new Style(typeof(ListBoxItem), list.ItemContainerStyle); style.Triggers.Add(tall); list.ItemContainerStyle = style;
-            view.DataContext = home = new HomeViewModel(host, _ => Task.CompletedTask, _ => {}, _ => {}, reader: reader);
+            view.DataContext = home = new HomeViewModel(host, _ => Task.CompletedTask, _ => {}, _ => {}, new RecordingDialogService(), new WpfUiDispatcher(), new RecordingExternalActions(), reader: reader);
             Layout(view); home.ShowActivity(true);
         });
         var request = default((long After, TaskCompletionSource<ApiResult> Reply));

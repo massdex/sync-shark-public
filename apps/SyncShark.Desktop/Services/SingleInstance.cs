@@ -12,19 +12,29 @@ public sealed class SingleInstance : IDisposable
     private readonly Mutex mutex;
     private readonly string pipeName;
     private readonly CancellationTokenSource stop = new();
-    private static readonly int TimeoutMs = SettingsParser.Load().HostPipeConnectTimeoutMilliseconds;
+    private readonly int connectMs;
     public bool IsFirstInstance { get; }
 
-    internal SingleInstance(ExplorerRequest? initial, Action<ExplorerRequest?> accept, (string Mutex,string Pipe)? namesOverride = null)
+    internal SingleInstance(ExplorerRequest? initial, Action<ExplorerRequest?> accept, (string Mutex,string Pipe)? namesOverride = null, EngineSettings? settings = null)
     {
+        connectMs = (settings ?? SettingsParser.Load()).HostPipeConnectTimeoutMilliseconds;
         var names = namesOverride ?? InstanceName.ForCurrentUser();
         pipeName = names.Pipe;
         mutex = new Mutex(false, names.Mutex, out var first);
         IsFirstInstance = first;
         if (first)
         {
-            try { var server = NewServer(); if (initial != null) accept(initial); _ = Listen(server, accept); }
-            catch { Dispose(); throw; }
+            try
+            {
+                var server = NewServer();
+                if (initial != null) accept(initial);
+                _ = Listen(server, accept);
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
         }
     }
 
@@ -34,29 +44,39 @@ public sealed class SingleInstance : IDisposable
     internal async Task Forward(ExplorerRequest? request)
     {
         using var client = new NamedPipeClientStream(".",pipeName,PipeDirection.InOut,PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        // One attempt from connect to acknowledgement: a first instance that accepts but never answers cannot hold this launch open. Never resent.
-        using var attempt = new CancellationTokenSource(TimeoutMs);
-        byte[] reply;
-        try {
-            await client.ConnectAsync(attempt.Token);
-            byte[] message = [PipeFrame.Call,..Encoding.UTF8.GetBytes(request?.Serialize() ?? "null")];
-            await PipeFrame.WriteAsync(client,message,attempt.Token);
-            reply = await PipeFrame.ReadAsync(client,attempt.Token);
-        } catch (OperationCanceledException) { reply = []; } // No acknowledgement: the same refusal as a wrong reply.
+        try { await client.ConnectAsync(connectMs,stop.Token); }
+        catch (TimeoutException) { throw new IOException(ClientText.Get(ClientKey.InstanceUnavailable)); }
+        // Once connected, wait for the first instance itself: it queues the request before it answers, so giving up earlier would report an
+        // accepted request as failed. The wait ends with its answer or, if it exits, with the broken pipe. Never resent.
+        byte[] message = [PipeFrame.Call,..Encoding.UTF8.GetBytes(request?.Serialize() ?? "null")];
+        await PipeFrame.WriteAsync(client,message,stop.Token);
+        var reply = await PipeFrame.ReadAsync(client,stop.Token);
         if (!reply.AsSpan().SequenceEqual(new byte[]{PipeFrame.Result,(byte)'1'})) throw new IOException(ClientText.Get(ClientKey.InstanceUnavailable));
     }
 
-    private async Task Listen(NamedPipeServerStream server,Action<ExplorerRequest?> accept)
+    internal async Task Listen(NamedPipeServerStream server,Action<ExplorerRequest?> accept)
     {
         try {
             while (true) {
                 await server.WaitForConnectionAsync(stop.Token).ConfigureAwait(false);
                 // Open the next instance before serving this one, and serve off this loop, so a concurrent launch never waits for this request.
                 var connected = server;
-                try { server = NewServer(); } catch { connected.Dispose(); throw; }
+                try { server = NewServer(); }
+                catch
+                {
+                    connected.Dispose();
+                    throw;
+                }
+
                 _ = Task.Run(() => Serve(connected,accept));
             }
-        } catch (OperationCanceledException) { server.Dispose(); }
+        } catch (OperationCanceledException) {
+            server.Dispose();
+        } catch (Exception error) {
+            // Nobody awaits this loop: without this line every later launch would be refused with nothing in the log.
+            LogFiles.Result(nameof(SingleInstance),error.GetType().Name,detail:error.Message);
+            server.Dispose();
+        }
     }
 
     // shortcut: open requests and the queued launches they add have no cap, because only the same user's Explorer clicks reach this pipe; add a bound if any other sender is ever admitted.

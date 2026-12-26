@@ -10,8 +10,6 @@ namespace SyncShark.Host.Presentation;
 /// </summary>
 public sealed class NoticeFilter
 {
-    private const string NoticeShort = nameof(NoticeShort);
-    private const string NoticeChoice = nameof(NoticeChoice);
     private ItemInfo[] reasons = [], parts = [];
     private string? reason, part;
 
@@ -30,7 +28,10 @@ public sealed class NoticeFilter
     public string? Part => part;
     public bool Active => reason != null;
     /// <summary>The host summaries of the filtered set: the chosen character's, the chosen reason's, or every reason's.</summary>
-    public ItemInfo[] Scope => part != null ? [.. parts.Where(p => p.Code == part)] : reason != null ? [.. reasons.Where(r => r.Code == reason)] : reasons;
+    public ItemInfo[] Scope => [.. Chosen(reasons, parts, row => row)];
+    /// <summary>The rows of the filtered set among reason and character rows that each hold a host summary.</summary>
+    public IEnumerable<T> Chosen<T>(IEnumerable<T> reasonRows, IEnumerable<T> partRows, Func<T, ItemInfo> summary) =>
+        (part == null ? reasonRows : partRows).Where(row => Group == null || summary(row).Code == Group);
     /// <summary>How the host lists the filtered set: by character, by reason, or not grouped.</summary>
     public string? GroupBy => part != null ? ItemList.ByCharacter : reason != null ? ItemList.ByReason : null;
     public string? Group => part ?? reason;
@@ -56,15 +57,15 @@ public sealed class NoticeFilter
     private static ItemInfo[] Keep(ItemInfo[] rows, string? chosen) =>
         chosen == null || rows.Any(r => r.Code == chosen) ? rows : [.. rows, new ItemInfo(null, chosen, Count: 0)];
 
-    /// <summary>A reason choice's words: its short label, given the client's device and bin words, else the host's text, with its count.</summary>
-    public static string ReasonLabel(ItemInfo row, string device, string bin) =>
-        ClientText.Format(NoticeChoice, ClientText.Find(NoticeShort + row.Code, device, bin) ?? row.Text ?? row.Code!, row.Count);
+    /// <summary>A reason choice's words: its short label, given the client's device word, else the host's text, with its count.</summary>
+    public static string ReasonLabel(ItemInfo row, string device) =>
+        ClientText.Format(ClientKey.NoticeChoice, RunEventText.ShortReason(row.Code, device) ?? row.Text ?? row.Code!, row.Count);
 
     /// <summary>A character choice's words with its count.</summary>
-    public static string PartLabel(ItemInfo row) => ClientText.Format(NoticeChoice, RenameCheck.PartText(row.Code!), row.Count);
+    public static string PartLabel(ItemInfo row) => ClientText.Format(ClientKey.NoticeChoice, RenameCheck.PartText(row.Code!), row.Count);
 
     /// <summary>The character summaries of refused Windows parts only.</summary>
-    public static ItemInfo[] WindowsParts(IEnumerable<ItemInfo> rows) => [.. rows.Where(p => p.Code is {} code && PathNames.IsWindowsPart(code))];
+    public static ItemInfo[] WindowsParts(IEnumerable<ItemInfo> rows) => [.. rows.Where(p => p.Code is {} code && WindowsNames.IsWindowsPart(code))];
 
     /// <summary>The reason summary (counts and actions per reason) of the shown or ignored notices.</summary>
     public static ItemList Summary(string pair, bool hidden, string? search) => new(pair, View(hidden), GroupBy: ItemList.ByReason, Search: search);

@@ -1,9 +1,9 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using SyncShark.Core.Tests.Convergence;
+using SyncShark.Cases.Tests.Convergence;
 
-namespace SyncShark.Core.Tests.Exporter;
+namespace SyncShark.Cases.Export;
 
 /// <summary>
 /// Writes the shared case data and engine input→output vectors as versioned JSON for other platforms.
@@ -20,7 +20,7 @@ internal static class Program
         {
             var directory = Path.Combine(ProjectDirectory(), "export");
             var cases = new JsonArray();
-            foreach (var row in Cases.Rows.Concat(CasesB.Rows).Concat(Cases.FolderOperations()))
+            foreach (var row in Tests.Convergence.Cases.Rows.Concat(CasesB.Rows).Concat(Tests.Convergence.Cases.FolderOperations()))
             {
                 if (row.Random is not { } run) { cases.Add(CaseExport.Row(row, null, null, null)); continue; }
                 var seeds = run.Seeds.Count > 0 ? run.Seeds : Seeds;

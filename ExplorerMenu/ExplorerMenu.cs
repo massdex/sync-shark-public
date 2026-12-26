@@ -1,4 +1,3 @@
-using Massdex.SyncShark.Desktop.Text;
 using Massdex.SyncShark.Desktop.ViewModels;
 using SyncShark.Core.Contracts;
 
@@ -22,7 +21,7 @@ internal static class ExplorerMenu
             if (suffix is null || root.Length <= depth) continue;
             (best,relative,depth) = (pair.Definition,suffix,root.Length);
         }
-        if (best is null || !folder && relative == string.Empty) throw new InvalidDataException(DesktopText.Get("ExplorerOutsidePair"));
+        if (best is null || !folder && relative == string.Empty) throw new InvalidDataException(ClientText.Get(ClientKey.ExplorerOutsidePair));
         await ExplorerHandlers.Commands[request.Operation].Run(shell,best,relative!,folder);
     }
 }

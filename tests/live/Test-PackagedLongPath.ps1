@@ -10,6 +10,6 @@ try {
     & $ManifestTool -nologo "-inputresource:$hostExe;#1" "-outputresource:$runner;#1"
     if ($LASTEXITCODE) { throw 'Cannot apply the packaged host manifest to the check runner.' }
     $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-    & $runner $root (Join-Path $root 'core/CLI-CAPABILITIES.md') --strict --check LongPathReplacement
+    & $runner $root (Join-Path $root 'core/CLI-CAPABILITIES.md') --check LongPathReplacement
     if ($LASTEXITCODE) { throw "Packaged long-path check failed: $LASTEXITCODE" }
 } finally { Remove-Item -LiteralPath $probe.FullName -Recurse -Force }

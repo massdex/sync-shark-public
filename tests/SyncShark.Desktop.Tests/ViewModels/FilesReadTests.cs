@@ -1,7 +1,5 @@
 using System.Text.Json;
 using Massdex.SyncShark.Desktop.Host;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels.Connections;
 using Massdex.SyncShark.Desktop.ViewModels.Files;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels;
@@ -18,12 +16,14 @@ public sealed class FilesReadTests
         internal Task<ApiResult>? ThumbnailTerminal;
         internal Func<IFileSelection,Func<JsonElement,Task>,Task<ApiResult>>? Action;
         internal Func<ItemPreview,Func<JsonElement,Task>,Task<ApiResult>>? Preview;
+        internal Func<Func<JsonElement,Task>,Task<ApiResult>>? Search;
         internal FolderChild[]? Children;
         internal IEnumerable<FolderChild[]>? Listing;
         internal ApiResult? ChangesResult;
         internal AccountInfo[] Accounts=[];
+        internal Func<object,ApiResult>? Reply;
         public Task<ApiResult> Call<T>(string method,T input,CancellationToken ct=default)=>input is AccountList
-            ? Task.FromResult(new ApiResult(ApiResult.Ok,Accounts)) : throw new InvalidOperationException();
+            ? Task.FromResult(new ApiResult(ApiResult.Ok,Accounts)) : Task.FromResult((Reply??throw new InvalidOperationException())(input!));
         public async Task<ApiResult> StreamAsync<T>(string method,T input,Func<JsonElement,Task> output,CancellationToken ct){
             Reads.Add((input!,ct,output));
             if(input is ItemThumbnails batch){
@@ -38,7 +38,7 @@ public sealed class FilesReadTests
                 foreach(var page in Listing??[Children??[new FolderChild(folder.Path.Length==0?"Root file":"Child",false)]])await output(Frame(page));
                 return new(ApiResult.Ok,new FolderCursor("one"));
             }
-            if(input is ItemSearch)return new(ApiResult.Partial,Reason:"fixture");
+            if(input is ItemSearch)return Search!=null?await Search(output):new(ApiResult.Partial,Reason:"fixture");
             if(input is FolderChanges && ChangesResult is {} once){ChangesResult=null;return once;}
             if(Children==null && Reads.Count(r=>r.Input is FolderChanges)==1){await output(Frame(new FolderChild("Root file",false,Deleted:true),new FolderChild("Added",true)));return new(ApiResult.Ok,new FolderCursor("two"));}
             await Task.Delay(Timeout.Infinite,ct);throw new InvalidOperationException();
@@ -52,15 +52,14 @@ public sealed class FilesReadTests
         var source=new Source{ThumbnailPage=(_,_)=>Task.FromResult(new Page<Thumbnail>(rows,null)),ThumbnailTerminal=terminal.Task};
         var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
         vm.Scope("account");string[] paths=[rows[0].Path,rows[1].Path,rows[0].Path,rows[2].Path];
-        var read=vm.Thumbnails(paths,global::SyncShark.Core.Contracts.FileThumbnail.List,default);
+        var read=vm.Thumbnails(paths,ThumbnailSize.List,default);
         Assert.False(read.IsCompleted);
         terminal.SetResult(new(ApiResult.Ok));
         var result=await read;
         var batch=Assert.IsType<ItemThumbnails>(Assert.Single(source.Reads).Input);
-        Assert.Equal("account",batch.Account);Assert.Equal(global::SyncShark.Core.Contracts.FileThumbnail.List,batch.Size);
-        Assert.Equal(rows.Select(r=>r.Path),batch.Paths);Assert.Equal(rows,result);
-        var images=result.ToDictionary(r=>r.Path);
-        Assert.Equal(new string?[]{"AQ==",null,"AQ==","Aw=="},paths.Select(path=>images[path].Jpeg));
+        Assert.Equal("account",batch.Account);Assert.Equal(ThumbnailSize.List,batch.Size);
+        Assert.Equal(rows.Select(r=>r.Path),batch.Paths);Assert.Equal(rows,result.Values);
+        Assert.Equal(new string?[]{"AQ==",null,"AQ==","Aw=="},paths.Select(path=>result[path].Jpeg));
     }
     /// <summary>A refused, lost or cancelled terminal discards even valid output without fetching again.</summary>
     [Theory, InlineData(ApiResult.Failed), InlineData(ApiResult.Unknown), InlineData(ApiResult.Ok)]
@@ -69,7 +68,7 @@ public sealed class FilesReadTests
         var terminal=new TaskCompletionSource<ApiResult>();
         var source=new Source{ThumbnailPage=(p,_)=>Task.FromResult(new Page<Thumbnail>([new(p.Paths[0],"AQ==")],null)),ThumbnailTerminal=terminal.Task};
         var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
-        vm.Scope("account");var read=vm.Thumbnails(["A.png","B.png"],global::SyncShark.Core.Contracts.FileThumbnail.Grid,stop.Token);
+        vm.Scope("account");var read=vm.Thumbnails(["A.png","B.png"],ThumbnailSize.Grid,stop.Token);
         Assert.False(read.IsCompleted);
         if(status==ApiResult.Ok)stop.Cancel();
         terminal.SetResult(new(status));
@@ -82,7 +81,7 @@ public sealed class FilesReadTests
         vm.Scope("account");vm.SetVisible(true);Assert.Equal("Added",Assert.Single(vm.Rows).Name);var open=source.Reads.Last();Assert.Equal("two",Assert.IsType<FolderChanges>(open.Input).Cursor);
         vm.SetVisible(false);Assert.True(open.Token.IsCancellationRequested);vm.SetVisible(true);Assert.Equal("two",Assert.IsType<FolderChanges>(source.Reads.Last().Input).Cursor);
         Assert.Single(source.Reads,r=>r.Input is FolderChildren);vm.Search="needle";Assert.DoesNotContain(source.Reads,r=>r.Input is ItemSearch);
-        await vm.SubmitSearch.ExecuteAsync();await open.Page(Source.Frame(new("Late",false),new("Stale",false)));Assert.Empty(vm.Rows);Assert.Equal(Massdex.SyncShark.Desktop.Text.DesktopText.Format("FilesPartialSearch","fixture"),vm.ErrorMessage);Assert.IsType<ItemSearch>(source.Reads.Last().Input);
+        await vm.SubmitSearch.ExecuteAsync();await open.Page(Source.Frame(new("Late",false),new("Stale",false)));Assert.Empty(vm.Rows);Assert.Equal(ClientText.Format(ClientKey.FilesPartialSearch,"fixture"),vm.ErrorMessage);Assert.IsType<ItemSearch>(source.Reads.Last().Input);
         vm.SetVisible(false);
     }
     [Fact] public void A_listed_row_whose_name_is_not_one_folder_level_is_not_shown(){
@@ -100,7 +99,7 @@ public sealed class FilesReadTests
             if(calls==1){Assert.Equal(new[]{"A","B"},link.Paths);await output(JsonSerializer.SerializeToElement(new ItemOutcome("A",ApiResult.Ok,Value:"https://example.invalid/a"),ApiWire.Json));}
             else Assert.Equal(new[]{"B"},link.Paths);
             await output(JsonSerializer.SerializeToElement(new ItemOutcome("B",ApiResult.Failed,"denied"),ApiWire.Json));return new(ApiResult.Partial);};
-        await vm.RowActions.Single(a=>a.Label=="Copy link").Command.ExecuteAsync();vm.Scope("other");await Assert.Single(vm.Actions).Retry.ExecuteAsync();
+        await vm.RowActions.Single(a=>a.Label=="Copy Link").Command.ExecuteAsync();vm.Scope("other");await Assert.Single(vm.Actions).Retry.ExecuteAsync();
         Assert.Equal(2,calls);Assert.Equal("https://example.invalid/a",Assert.Single(actions.CopiedTexts));
     }
     /// <summary>Cancelling a retry keeps the unsent failures for the next retry.</summary>
@@ -108,7 +107,7 @@ public sealed class FilesReadTests
         var source=new Source();var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
         vm.Scope("account");vm.Selection([new(new("A",false,Id:"id:a"),""),new(new("B",false,Id:"id:b"),"")]);
         source.Action=async (input,output)=>{foreach(var path in ((ItemLink)input).Paths)await output(JsonSerializer.SerializeToElement(new ItemOutcome(path,ApiResult.Failed),ApiWire.Json));return new(ApiResult.Partial);};
-        await vm.RowActions.Single(a=>a.Label=="Copy link").Command.ExecuteAsync();var job=Assert.Single(vm.Actions);
+        await vm.RowActions.Single(a=>a.Label=="Copy Link").Command.ExecuteAsync();var job=Assert.Single(vm.Actions);
         var first=new TaskCompletionSource<ApiResult>();var sent=new List<string>();
         source.Action=(input,_)=>{sent.Add(Assert.Single(((ItemLink)input).Paths));return first.Task;};
         var retry=job.Retry.ExecuteAsync();await job.Cancel.ExecuteAsync();Assert.True(source.Reads.Last().Token.IsCancellationRequested);
@@ -138,6 +137,15 @@ public sealed class FilesReadTests
         vm.Scope("account");vm.SetVisible(true);
         Assert.Equal(listings,source.Reads.Count(r=>r.Input is FolderChildren));Assert.Equal("Kept",Assert.Single(vm.Rows).Name);
         Assert.Equal(status==ApiResult.Failed,vm.ErrorMessage!=null);
+        vm.SetVisible(false);
+    }
+    /// <summary>A complete answer without a single frame, as the host gives for no results, empties the list.</summary>
+    [Fact] public async Task A_search_that_finds_nothing_again_leaves_no_old_row(){
+        var source=new Source();var actions=new RecordingExternalActions();var vm=new FilesViewModel(source,new ConnectionsViewModel(source,actions),actions,()=>{},()=>{});
+        source.Search=async output=>{await output(Source.Frame(new FolderChild("Gone",false)));return new(ApiResult.Ok);};
+        vm.Scope("account");vm.SetVisible(true);vm.Search="needle";await vm.SubmitSearch.ExecuteAsync();Assert.Equal("Gone",Assert.Single(vm.Rows).Name);
+        source.Search=_=>Task.FromResult(new ApiResult(ApiResult.Ok));await vm.Retry.ExecuteAsync();
+        Assert.Equal(2,source.Reads.Count(r=>r.Input is ItemSearch));Assert.Empty(vm.Rows);Assert.False(vm.HasError);
         vm.SetVisible(false);
     }
 }

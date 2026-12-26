@@ -5,7 +5,7 @@ namespace SyncShark.Core.Contracts;
 /// <see cref="ChangedUnderneathException"/> and changes nothing. A full volume surfaces as <see cref="InsufficientSpaceException"/>.</summary>
 public interface ILocalFiles
 {
-    /// <summary>Refuses a name this device cannot store with <see cref="ItemFailedException"/> (FailNameForbidden).</summary>
+    /// <summary>Refuses a name this device cannot store, or a respelled path (<see cref="RelativePaths.IsRespelled"/>), with <see cref="ItemFailedException"/> (FailNameForbidden).</summary>
     void CheckName(string path);
 
     /// <summary>The stored form of a relative path this device reports, by this device's name rules; throws <see cref="ArgumentException"/>
@@ -36,16 +36,34 @@ public interface ILocalFiles
     /// the item when its bytes cannot be kept there; <paramref name="newHash"/> lets a refusal name the refused content. Returns the entry and actual leaf, or null for no payload.</summary>
     Task<(string Entry, string Path)?> Recycle(PairDef pair, string path, LocalFacts expected, CancellationToken ct, Func<IContentHash>? newHash = null);
 
-    /// <summary>Installs a verified private copy, or returns null before installation if the copy is unusable. Installation errors propagate.</summary>
-    Task<LocalFacts?> TryRestore(PairDef pair, string path, RemoteFacts source, LocalFacts? expected,
-        (string Entry, string Path) copy, Func<IContentHash> newHash, Func<Task<bool>> replacing, CancellationToken ct);
+    /// <summary>Moves the folder that matches <paramref name="expected"/> into the bin only while it holds nothing. A folder that something has
+    /// come into keeps its place and content, and <see cref="ChangedUnderneathException"/> is thrown.</summary>
+    Task RecycleEmptied(PairDef pair, string path, LocalFacts expected, CancellationToken ct) =>
+        HasEntries(pair, path, expected) ? throw new ChangedUnderneathException(path) : Recycle(pair, path, expected, ct);
+
+    /// <summary>Whether the bin takes a folder apart, copying and removing one item after the other, because it lies in another storage. A folder with
+    /// recorded files then goes item by item, so that each file goes only in its recorded version.</summary>
+    bool TakesFoldersApart => false;
+
+    /// <summary>Deletes for good the version with these facts and this content, which the bin refused. <paramref name="confirm"/> gets the deletion
+    /// once the content is checked and runs it only while the user's confirmation still holds. Windows deletes through its held handle instead.</summary>
+    Task DeleteVersionAsync(PairDef pair, string path, LocalFacts expected, string content, IContentHash hash, Func<Action, Task> confirm, CancellationToken ct) => throw new NotSupportedException();
+
+    /// <summary>Installs a verified private copy, or returns null before installation if the copy is unusable. Installation errors propagate.
+    /// Without a <paramref name="source"/> the copy is known by its entry alone and keeps its own time. Kept is the bin entry of the replaced file.</summary>
+    Task<(LocalFacts Facts, string? Kept)?> TryRestore(PairDef pair, string path, RemoteFacts? source, LocalFacts? expected,
+        (string Entry, string Path) copy, Func<IContentHash>? newHash, Func<Task<bool>> replacing, CancellationToken ct);
 
     /// <summary>Writes the verified body to a download stage, then installs it at the path: over the file that still matches
     /// <paramref name="expected"/> after recycling it, over a folder only when <paramref name="replacing"/> removed it, or into a free name.
     /// <paramref name="replacing"/> runs once the body is staged and the existing target is checked, just before it is removed; for a folder, false keeps it.
-    /// An occupied or changed target keeps the target and discards the stage.</summary>
-    Task<LocalFacts> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body,
+    /// An occupied or changed target keeps the target and discards the stage. Kept is the bin entry of the replaced file.</summary>
+    Task<(LocalFacts Facts, string? Kept)> Place(PairDef pair, string path, RemoteFacts source, LocalFacts? expected, Stream body,
         IContentHash hash, Func<Task<bool>> replacing, CancellationToken ct, Func<IContentHash>? newHash = null, Action<long>? progress = null);
+
+    /// <summary>Makes room for this many bytes beside the pair's files by deleting the oldest entries of the bin there; false, with nothing deleted,
+    /// when even the whole bin would not be enough. A device without online-only files makes room only in <see cref="Place"/>.</summary>
+    bool MakeRoom(PairDef pair, long bytes, CancellationToken ct) => true;
 
     /// <summary>Checks a proposed root without opening it for identity verification.</summary>
     bool RootExists(string path);
@@ -56,13 +74,16 @@ public interface ILocalFiles
     /// <summary>Trims expired entries and returns names of entries still present in accessible private bins.</summary>
     Task<IReadOnlySet<string>> TrimBinAsync(IEnumerable<string> pairRoots, TimeProvider clock, int days, CancellationToken ct);
 
-    /// <summary>Permanently empties accessible private bins and returns names of entries still present; null if unsupported.</summary>
-    Func<IEnumerable<string>, CancellationToken, Task<IReadOnlySet<string>>>? EmptyBin => null;
+    /// <summary>Without a list, removes nothing and returns the complete entries each accessible private bin holds when it is read. Given that list,
+    /// permanently removes exactly those entries and returns the names it removed. Null if unsupported.</summary>
+    Func<IEnumerable<string>, IReadOnlySet<string>?, CancellationToken, Task<IReadOnlySet<string>>>? EmptyBin { get; }
 
     /// <summary>Logical bytes in accessible private bins, without removing anything.</summary>
     Task<long> BinSizeAsync(IEnumerable<string> pairRoots, CancellationToken ct);
 
-    /// <summary>Whether this pair's download stage may be moved to the bin now because no writer can still be using it.
-    /// The default answers no and leaves every stage in place.</summary>
-    bool MayMoveStage(PairDef pair, string path) => false;
+    /// <summary>The items in the pair's folder that Dropbox's own app was told to ignore, the outermost one of each branch. A device without that app has none.</summary>
+    Task<IReadOnlyList<string>> IgnoredByDropboxAsync(PairDef pair, CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
+
+    /// <summary>Whether this pair's download stage may be moved to the bin now because no writer can still be using it.</summary>
+    bool MayMoveStage(PairDef pair, string path);
 }

@@ -2,13 +2,15 @@ using System.Buffers;
 
 namespace SyncShark.Dropbox;
 
-// Read, Write and Flush share the pending operations, timers and one disposal gate so each operation retires once.
+// Read, Write and Flush share the pending operations, timers and one disposal gate so each
+// operation retires once.
 internal sealed partial class ProviderActivityStream : Stream
 {
     private readonly Stream inner;
     private readonly TimeSpan readAllowance;
     private readonly TimeSpan writeAllowance;
     private readonly TimeProvider time;
+    private readonly int writeBytes;
     private readonly object gate = new();
     private PendingOperation? read;
     private PendingOperation? write;
@@ -16,7 +18,7 @@ internal sealed partial class ProviderActivityStream : Stream
     private bool faulted;
 
     internal ProviderActivityStream(Stream inner, TimeSpan readAllowance,
-        TimeSpan writeAllowance, TimeProvider time)
+        TimeSpan writeAllowance, TimeProvider time, int writeBytes)
     {
         ArgumentNullException.ThrowIfNull(inner);
         ArgumentNullException.ThrowIfNull(time);
@@ -26,13 +28,17 @@ internal sealed partial class ProviderActivityStream : Stream
         this.readAllowance = readAllowance;
         this.writeAllowance = writeAllowance;
         this.time = time;
+        this.writeBytes = writeBytes;
     }
 
     public override bool CanRead => !disposed && inner.CanRead;
     public override bool CanWrite => !disposed && inner.CanWrite;
     public override bool CanSeek => !disposed && inner.CanSeek;
     public override long Length => inner.Length;
-    public override long Position { get => inner.Position; set => inner.Position = value; }
+    public override long Position
+    {
+        get => inner.Position; set => inner.Position = value;
+    }
     public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
     public override void SetLength(long value) => inner.SetLength(value);
 
@@ -70,7 +76,8 @@ internal sealed partial class ProviderActivityStream : Stream
         PendingOperation operation = BeginOperation(true, cancellationToken);
         try
         {
-            int count = await inner.ReadAsync(buffer, operation.Cancellation.Token).ConfigureAwait(false);
+            int count = await inner.ReadAsync(buffer,
+                operation.Cancellation.Token).ConfigureAwait(false);
             CompleteOperation(operation, cancellationToken, false);
             return count;
         }
@@ -93,7 +100,8 @@ internal sealed partial class ProviderActivityStream : Stream
 
     public override void Write(ReadOnlySpan<byte> buffer)
     {
-        byte[] rented = ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length, EngineSettings.StreamCopyBufferBytes));
+        byte[] rented = ArrayPool<byte>.Shared.Rent(
+            Math.Min(buffer.Length, writeBytes));
         try
         {
             CheckAvailable(CancellationToken.None);
@@ -103,7 +111,7 @@ internal sealed partial class ProviderActivityStream : Stream
             }
             while (!buffer.IsEmpty)
             {
-                int count = Math.Min(buffer.Length, EngineSettings.StreamCopyBufferBytes);
+                int count = Math.Min(buffer.Length, writeBytes);
                 buffer[..count].CopyTo(rented);
                 Write(rented, 0, count);
                 buffer = buffer[count..];
@@ -133,11 +141,12 @@ internal sealed partial class ProviderActivityStream : Stream
         }
         while (!buffer.IsEmpty)
         {
-            int count = Math.Min(buffer.Length, EngineSettings.StreamCopyBufferBytes);
+            int count = Math.Min(buffer.Length, writeBytes);
             PendingOperation operation = BeginOperation(false, cancellationToken);
             try
             {
-                await inner.WriteAsync(buffer[..count], operation.Cancellation.Token).ConfigureAwait(false);
+                await inner.WriteAsync(buffer[..count],
+                    operation.Cancellation.Token).ConfigureAwait(false);
                 CompleteOperation(operation, cancellationToken, true);
             }
             catch

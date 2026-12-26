@@ -11,7 +11,6 @@ public static class OptionKeys
     public const string CancelValue = "cancel";
     public const string DownloadValue = "download";
     public const string NowValue = "now";
-    public const string SyncSharkValue = "sync-shark";
     public const string OnlineOnlyValue = "online-only";
     public const string LocalValue = "local";
     /// <summary>Catalog name of the Dropbox route.</summary>
@@ -49,24 +48,15 @@ public static class OptionKeys
     public const string Search = nameof(Search);
     public const string Swap = nameof(Swap);
     public const string Confirm = nameof(Confirm);
+    /// <summary>Agrees to download the online-only files that a change to a pair needs.</summary>
+    public const string Download = nameof(Download);
 
     internal static T? Appearance<T>(string choice) where T : struct, Enum =>
         Enum.TryParse<T>(choice.Replace("-", ""), true, out var value) && Enum.IsDefined(value) ? value : null;
 
-    // A removal choice is not confirmation to reset a pair's baseline. A pause length is one of the choices every client offers. A character
+    // A removal choice is not confirmation to reset a pair's baseline, so each command takes only the choices its catalog row names. A character
     // names one part Windows refuses, so a wrong one is refused rather than read as a wider group.
-    internal static bool AcceptsChoice(CliInvocation cmd) => (cmd.Value(For) is not { } length || length is Api.PauseChoice.HalfHour or Api.PauseChoice.Tomorrow) &&
-        (cmd.Value(Character) is not { } part || SyncShark.Core.Contracts.PathNames.IsWindowsPart(part)) &&
-        (cmd.Value(Choice) is not { } choice || cmd.CommandKey switch
-    {
-        CommandKeys.PairsRoot => choice is KeepValue or FirstSyncValue,
-        CommandKeys.PairsRemove => choice is CancelValue or DownloadValue or NowValue,
-        CommandKeys.PairsExplorerIcon => choice is SyncSharkValue or DropboxValue,
-        CommandKeys.PairsNewFiles => choice is OnlineOnlyValue or DownloadValue,
-        CommandKeys.PairsFixNames => choice is Api.PairUpdate.AsApp or Api.PairUpdate.On or Api.PairUpdate.Off,
-        CommandKeys.SettingsTheme => Appearance<SyncShark.Core.Contracts.ThemeMode>(choice) != null,
-        CommandKeys.SettingsStatusIcons => Appearance<SyncShark.Core.Contracts.StatusIconStyle>(choice) != null,
-        CommandKeys.SettingsFixNames => choice is Api.PairUpdate.On or Api.PairUpdate.Off,
-        _ => false
-    });
+    internal static bool AcceptsChoice(CliInvocation cmd) =>
+        (cmd.Value(Character) is not { } part || SyncShark.Core.Contracts.WindowsNames.IsWindowsPart(part)) &&
+        (cmd.Value(Choice) is not { } choice || cmd.Choices.Contains(choice));
 }

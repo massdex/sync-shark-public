@@ -1,4 +1,4 @@
-namespace SyncShark.Core.Tests.Fakes;
+namespace SyncShark.Cases.Tests.Fakes;
 
 /// <summary>Members are zero-based; occurrences count whole calls, starting at one after arming.</summary>
 public sealed class Faults
@@ -6,6 +6,7 @@ public sealed class Faults
     private readonly Dictionary<(string, int, int), Fault> pending = [];
     private readonly Dictionary<string, int> counts = [];
 
+    /// <summary>Arms a fault, counted from the calls made so far.</summary>
     public void Add(Fault fault)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(fault.Member);

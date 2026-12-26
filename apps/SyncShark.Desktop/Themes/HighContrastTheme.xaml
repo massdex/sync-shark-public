@@ -1,9 +1,8 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:local="clr-namespace:Massdex.SyncShark.Desktop.Presentation">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <SolidColorBrush x:Key="OnAccent" Color="{x:Static SystemColors.HighlightTextColor}" />
     <SolidColorBrush x:Key="OnWarning" Color="{x:Static SystemColors.WindowColor}" />
-    <SolidColorBrush x:Key="DropboxBrandBlue" Color="#FF0061FF" />
+    <SolidColorBrush x:Key="DropboxBrandBlue" Color="#0061FE" />
     <SolidColorBrush x:Key="DropboxCloud" Color="{x:Static SystemColors.HighlightColor}" />
     <SolidColorBrush x:Key="SelectedInk" Color="{x:Static SystemColors.HighlightTextColor}" />
     <SolidColorBrush x:Key="Canvas" Color="{x:Static SystemColors.WindowColor}" />
@@ -24,4 +23,21 @@
     <SolidColorBrush x:Key="MutedInkBrush" Color="{x:Static SystemColors.GrayTextColor}" />
     <SolidColorBrush x:Key="FinishedBrush" Color="{x:Static SystemColors.WindowTextColor}" />
     <s:Boolean xmlns:s="clr-namespace:System;assembly=mscorlib" x:Key="HighlightOnHover">True</s:Boolean>
+    <SolidColorBrush x:Key="SelectedPageInk" Color="{x:Static SystemColors.HighlightTextColor}" />
+    <!-- Windows pairs the highlight only with the highlight text, so everything inside a hovered or selected row uses that pair. -->
+    <Style x:Key="MarkedRow" TargetType="Border">
+        <Style.Resources>
+            <SolidColorBrush x:Key="Ink" Color="{x:Static SystemColors.HighlightTextColor}" />
+            <SolidColorBrush x:Key="MutedInkBrush" Color="{x:Static SystemColors.HighlightTextColor}" />
+            <SolidColorBrush x:Key="FocusBrush" Color="{x:Static SystemColors.HighlightTextColor}" />
+            <SolidColorBrush x:Key="AttentionBrush" Color="{x:Static SystemColors.HighlightTextColor}" />
+            <SolidColorBrush x:Key="PausedBrush" Color="{x:Static SystemColors.HighlightTextColor}" />
+            <SolidColorBrush x:Key="FinishedBrush" Color="{x:Static SystemColors.HighlightTextColor}" />
+            <SolidColorBrush x:Key="Border" Color="{x:Static SystemColors.HighlightTextColor}" />
+            <SolidColorBrush x:Key="Divider" Color="{x:Static SystemColors.HighlightTextColor}" />
+            <SolidColorBrush x:Key="Surface" Color="{x:Static SystemColors.HighlightColor}" />
+            <SolidColorBrush x:Key="RaisedSurface" Color="{x:Static SystemColors.HighlightColor}" />
+            <SolidColorBrush x:Key="ControlSurface" Color="{x:Static SystemColors.HighlightColor}" />
+        </Style.Resources>
+    </Style>
 </ResourceDictionary>

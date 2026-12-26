@@ -20,17 +20,26 @@ HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('ratchet', HERE / 'check-spec-ratchet.py')
 ratchet = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ratchet)
+import spec_comparison as comparison
+import spec_cslex as lex
+import spec_file_identity as identity
+import spec_literals as literals
+import spec_members
+import spec_receipts as receipts
+import spec_reviews as reviews
+import spec_trust as trust
+import spec_units as units
 
 
 def long_method(name='Run', extra=0):
     return '    public void ' + name + '()\n    {\n' + '        Work();\n' * (41 + extra) + '    }\n'
 
 
-def artifact_rows(tree, root, source_roots=('src',)):
-    for path in ratchet.identity.source_files(root, source_roots):
+def artifact_rows(tree, root, source_roots=('core',)):
+    for path in identity.source_files(root, source_roots):
         source = path.read_text(encoding='utf-8-sig')
         spans = []
-        ratchet.lex.mask(source, spans)
+        lex.mask(source, spans)
         sites, counts = [], {}
         for start, end in sorted(spans):
             line, text = source.count('\n', 0, start) + 1, source[start:end]
@@ -47,13 +56,13 @@ class RatchetChecks(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='spec-ratchet-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        (self.root / 'src').mkdir()
-        self.source = self.root / 'src' / 'Example.cs'
+        (self.root / 'core').mkdir()
+        self.source = self.root / 'core' / 'Example.cs'
         self.baseline = self.root / 'baseline.jsonl'
         self.put(long_method())
         with self.baseline.open('w', encoding='utf-8', newline='\n') as stream:
-            for row in ratchet.scan(self.root):
-                ratchet.write_row(stream, row)
+            for row in comparison.scan(self.root):
+                comparison.write_row(stream, row)
 
         self.seed_identity()
 
@@ -63,7 +72,7 @@ class RatchetChecks(unittest.TestCase):
     def check(self):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            code = ratchet.compare(self.root, self.baseline)
+            code = comparison.compare(self.root, self.baseline)
         return code, output.getvalue()
 
     def test_tunable_identifier_words(self):
@@ -71,25 +80,25 @@ class RatchetChecks(unittest.TestCase):
                             ('RootVerifyAttempts', 1), ('RestoredEvidenceReleaseAttempts', 1),
                             ('VerificationPublicationPages', 1), ('_ordinaryHistoryMaintenanceBatches', 1), ('pages', 1)):
             with self.subTest(name=name):
-                self.assertEqual(count, ratchet.tunable_count('int ' + name + ' = 0;', Path('Example.cs')))
+                self.assertEqual(count, literals.tunable_count('int ' + name + ' = 0;', Path('Example.cs')))
 
     def test_protocol_fact_defaults(self):
-        path = Path('src/SyncShark.Engine/Dropbox/ConnectionListFormat.cs')
+        path = Path('core/SyncShark.Dropbox/ConnectionListFormat.cs')
         source = 'class ConnectionListFormat { private const int MaximumAppendRecords = 100; }'
-        self.assertEqual(0, ratchet.tunable_count(source, path))
-        self.assertEqual(1, ratchet.tunable_count(source, Path('Example.cs')))
-        self.assertEqual(1, ratchet.tunable_count(source.replace('MaximumAppendRecords', 'RetryLimit'), path))
+        self.assertEqual(0, literals.tunable_count(source, path))
+        self.assertEqual(1, literals.tunable_count(source, Path('Example.cs')))
+        self.assertEqual(1, literals.tunable_count(source.replace('MaximumAppendRecords', 'RetryLimit'), path))
         for value in ('22', '23'):
             with self.subTest(value=value):
-                self.assertEqual(1, ratchet.tunable_count('class StateSchema { private const int PlanDepthColumn = ' + value + '; }',
-                                                          Path('src/SyncShark.Engine/Storage/StateSchema.cs')))
+                self.assertEqual(1, literals.tunable_count('class StateSchema { private const int PlanDepthColumn = ' + value + '; }',
+                                                          Path('core/SyncShark.Core/Store/StateSchema.cs')))
 
     def test_listed_protocol_fact_is_bound_to_its_declaration(self):
         # A fact names its file, owner type chain, member, attribute argument or method local, and exact tokens.
-        journal = Path('src/SyncShark.Engine/Local/JournalDevice.cs')
+        journal = Path('core/SyncShark.Core/LocalFeed/JournalDevice.cs')
         source = 'class JournalDevice { private const int JournalStateBytes = 56; }'
-        self.assertEqual(0, ratchet.tunable_count(source, journal))
-        for path, text in ((Path('src/SyncShark.Engine/Other/JournalDevice.cs'), source),  # same basename, other folder
+        self.assertEqual(0, literals.tunable_count(source, journal))
+        for path, text in ((Path('core/SyncShark.Core/Other/JournalDevice.cs'), source),  # same basename, other folder
                            (Path('Example.cs'), source),
                            (journal, source.replace('56', '8192')),  # same declaration, changed value
                            (journal, source.replace('56', '(56)')),  # same value, other tokens
@@ -99,25 +108,22 @@ class RatchetChecks(unittest.TestCase):
                            (journal, source.replace('}', 'void Apply() { int JournalStateBytes = 56; ApplyLimit(JournalStateBytes); } }')),
                            (journal, source.replace('}', 'class Probe { const int JournalStateBytes = 56; } }'))):
             with self.subTest(path=path, text=text):
-                self.assertEqual(1, ratchet.tunable_count(text, path))
+                self.assertEqual(1, literals.tunable_count(text, path))
         unsourced = {(journal.as_posix(), 'JournalDevice.JournalStateBytes'): ('56', ' ')}
-        self.assertEqual(1, ratchet.tunable_count(source, journal, facts=unsourced))
-        process = Path('src/SyncShark.Engine/Local/InUse.cs')
-        field = ('class InUse { private struct ProcessInfo {\n    [MarshalAs(UnmanagedType.ByValTStr,\n'
-                 '        SizeConst = 256)]\n    public string Name; } }')  # a multiline attribute
-        self.assertEqual(0, ratchet.tunable_count(field, process))
-        for text in (field.replace('Name;', 'Title;'), field.replace('256', '64'), field.replace('ProcessInfo', 'Other'),
-                     field.replace('MarshalAs(', 'Marshal('), field.replace('public string Name;', 'void Run() { }')):
+        self.assertEqual(1, literals.tunable_count(source, journal, facts=unsourced))
+        layout = Path('core/SyncShark.Core/LocalFeed/IdentityPaths.cs')
+        listing = 'class LocalWalk { internal const int MaxNameCharacters = 255; }'
+        self.assertEqual(0, literals.tunable_count(listing, Path('core/SyncShark.Core/LocalFeed/LocalWalk.cs')))
+        self.assertEqual(1, literals.tunable_count('class IdentityPaths { private const int MaximumNameCharacters = 255; }', layout))
+        descriptor = ('class IdentityPaths { [StructLayout(LayoutKind.Explicit,\n    Size = 24)]\n'  # a multiline attribute
+                      'private struct FileIdDescriptor { } }')
+        self.assertEqual(0, literals.tunable_count(descriptor, layout))
+        for text in (descriptor.replace('FileIdDescriptor', 'IoStatusBlock'), descriptor.replace('24', '32'),
+                     descriptor.replace('class IdentityPaths', 'class Other'), descriptor.replace('StructLayout(', 'Struct('),
+                     descriptor.replace('private struct FileIdDescriptor { }', 'void Run() { }')):
             with self.subTest(text=text):
-                self.assertEqual(1, ratchet.tunable_count(text, process))
-        layout = Path('src/SyncShark.Engine/Local/IdentityPaths.cs')
-        listing = 'class DirectoryListing { private const int MaxNameCharacters = 255; }'
-        self.assertEqual(0, ratchet.tunable_count(listing, Path('src/SyncShark.Engine/Local/DirectoryListing.cs')))
-        self.assertEqual(1, ratchet.tunable_count('class IdentityPaths { private const int MaximumNameCharacters = 255; }', layout))
-        descriptor = 'class IdentityPaths { [StructLayout(LayoutKind.Explicit, Size = 24)] private struct FileIdDescriptor { } }'
-        self.assertEqual(0, ratchet.tunable_count(descriptor, layout))
-        self.assertEqual(1, ratchet.tunable_count(descriptor.replace('FileIdDescriptor', 'IoStatusBlock'), layout))
-        side = Path('src/SyncShark.Engine/Local/LocalSide.cs')
+                self.assertEqual(1, literals.tunable_count(text, layout))
+        side = Path('core/SyncShark.Core/LocalFeed/LocalSide.cs')
         digest = ('class LocalSide { internal static async Task<string> Digest(Stream input,Stream? output,CancellationToken ct)'
                   ' { const int readBufferBytes=128*1024; Use(readBufferBytes); } }')
         # A method local counts unless independently approved by an exact-site receipt.
@@ -126,9 +132,12 @@ class RatchetChecks(unittest.TestCase):
                                 'return (readBufferBytes, true); } Use(RecoveryCap());')
         for text in (digest, nested, digest.replace('Digest(', 'Hash(')):
             with self.subTest(text=text):
-                self.assertEqual(1, ratchet.tunable_count(text, side))
-        self.assertTrue(all(isinstance(path, str) and (path.startswith('src/') or path in ratchet.CORE_FACT_PATHS.values()) and '.' in name and value.strip() and source.strip()
-                            for (path, name), (value, source) in ratchet.PROTOCOL_FACTS.items()))
+                self.assertEqual(1, literals.tunable_count(text, side))
+        for (path, name), (value, reason) in literals.PROTOCOL_FACTS.items():
+            with self.subTest(fact=name):  # every fact names a declaration that is in the tree, and a source
+                self.assertTrue(value.strip() and reason.strip())
+                masked = lex.mask((HERE.parents[1] / path).read_text(encoding='utf-8-sig'))
+                self.assertIn(name, [key for key, _ in spec_members.member_index(masked)[1].values()])
 
     def test_numbers_count_without_inferred_roles(self):
         # No index, bracket, accumulator-seed or one-holder role is inferred; a real mutex needs a receipt.
@@ -169,7 +178,7 @@ class RatchetChecks(unittest.TestCase):
                               ('Task.Delay(1);', 1), ('TimeSpan.FromSeconds(1);', 1), ('items.WaitAsync(1);', 1),
                               ('DelaySeconds = 1;', 1), ('var DelaySeconds = x + 1;', 1), ('var pollInterval = x - 1;', 1)):
             with self.subTest(source=source):
-                self.assertEqual(count, ratchet.tunable_count('class Example { void Run() { ' + source + ' } }', Path('Example.cs')))
+                self.assertEqual(count, literals.tunable_count('class Example { void Run() { ' + source + ' } }', Path('Example.cs')))
         for source, count in (('void Read(out int bytesReturned) { bytesReturned = 0; }', 1),  # an out result's zero
                               ('void A() { long copyBytes = 0; } void B() { copyBytes += a; }', 1),
                               (probe + 'void Launch() { nint size = 0; ' + native + '(0, 1, 0, ref size); }', 1),
@@ -177,7 +186,7 @@ class RatchetChecks(unittest.TestCase):
                               ('class SemaphoreSlim { public SemaphoreSlim(int batch) { } } '
                                'void Run() { var limiter = new SemaphoreSlim(1); }', 1)):
             with self.subTest(source=source):
-                self.assertEqual(count, ratchet.tunable_count('class Example { ' + source + ' }', Path('Example.cs')))
+                self.assertEqual(count, literals.tunable_count('class Example { ' + source + ' }', Path('Example.cs')))
 
     def test_reviewed_finding_receipt_is_bound_to_its_exact_site(self):
         # A FALSE-POSITIVE receipt keyed [path, category, owner, Member.key()] with the site hash, its occurrence
@@ -189,7 +198,7 @@ class RatchetChecks(unittest.TestCase):
             return '    void ' + name + '() { ' + ' '.join(statements) + ' }\n'
 
         def scanned():
-            return {r[0][1]: r[1] for r in ratchet.scan(self.root)}.get('user-strings', 0)
+            return {r[0][1]: r[1] for r in comparison.scan(self.root)}.get('user-strings', 0)
 
         self.put(body(line))
         self.assertEqual((1, 1), (scanned(), self.trusted_strings()))
@@ -226,7 +235,7 @@ class RatchetChecks(unittest.TestCase):
         load = '    void Load() { const int readBufferBytes = 128 * 1024; Use(readBufferBytes); }\n'
 
         def counts():
-            scanned = {r[0][1]: r[1] for r in ratchet.scan(self.root)}.get('magic-tunables', 0)
+            scanned = {r[0][1]: r[1] for r in comparison.scan(self.root)}.get('magic-tunables', 0)
             return scanned, self.trusted_strings(category='magic-tunables')
 
         self.put(digest.format('Use'))
@@ -238,223 +247,45 @@ class RatchetChecks(unittest.TestCase):
         self.put(digest.format('Other'))  # the use changes while the declaration is unchanged
         self.assertEqual((1, 1), counts())
 
-    def trusted_strings(self, sink=None, category='user-strings', *, sink_site=None):
-        """Count trusted findings; sink_site restricts a synthetic binding to one (path, literal text)."""
+    def trusted_strings(self, category='user-strings'):
+        """Count trusted findings."""
         artifact = self.root / 'literal-sites.jsonl'
-        rows = list(artifact_rows('candidate', self.root))
-        sites = [site for row in rows for site in row['sites']
-                 if sink_site is None or (row['path'], site['text']) == sink_site]
-        if sink_site is not None:
-            self.assertEqual(1, len(sites))
-        for site in sites:
-            site['sink'] = sink
-        artifact.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
-        with contextlib.closing(ratchet.trust.sqlite3.connect(':memory:')) as connection:
-            ratchet.trust.literal_sites.load(connection, artifact)
-            found = [row for row in ratchet.trust.findings(self.root, ratchet, connection, 'candidate')
+        artifact.write_text(''.join(json.dumps(row) + '\n' for row in artifact_rows('candidate', self.root)),
+                            encoding='utf-8')
+        with contextlib.closing(trust.sqlite3.connect(':memory:')) as connection:
+            trust.literal_sites.load(connection, artifact)
+            found = [row for row in trust.findings(self.root, connection, 'candidate')
                      if row[0] == category]
-            if sink is not None:
-                def permissions(path):
-                    return ratchet.trust.literal_sites.permitted(connection, 'candidate', path)
-                scanned = ratchet.scan(self.root, permissions=permissions)
-                self.assertEqual(len(found), sum(count for key, count in scanned if key[1] == category))
         artifact.unlink()
         return len(found)
 
     def ledger(self, *rows):
-        ledger = self.root / ratchet.reviews.LEDGER
+        ledger = self.root / reviews.LEDGER
         ledger.parent.mkdir(parents=True, exist_ok=True)
         ledger.write_text(json.dumps({'version': 1, 'verdicts': list(rows), 'register_reviews': []}), encoding='utf-8')
 
     def receipt(self, reason, category='user-strings'):
-        """One receipt for the only counted site of category in src/Example.cs as it is now."""
+        """One receipt for the only counted site of category in core/Example.cs as it is now."""
         source = self.source.read_text(encoding='utf-8')
         spans = []
-        masked = ratchet.lex.mask(source, spans)
+        masked = lex.mask(source, spans)
         sites = []
         if category == 'user-strings':
-            ratchet.text_count(source, masked, spans, Path('src/Example.cs'), lambda a, b: sites.append((a, b)))
+            literals.text_count(source, masked, spans, Path('core/Example.cs'), lambda a, b: sites.append((a, b)))
         else:
-            ratchet.tunable_count(masked, Path('src/Example.cs'), lambda a, b: sites.append((a, b)))
-        (_, identity), = ratchet.site_identities(source, masked, 'src/Example.cs', category, sites,
-                                                 ratchet.const_readers(self.root))
-        self.bound({'key': list(identity[:4]), 'hash': identity[4], 'occurrence': identity[5], 'use': identity[6],
-                    'size': 1, 'members': [], 'verdict': 'FALSE-POSITIVE', 'family': 'openai', 'reason': reason})
-
-    def bound(self, *rows):
-        """The ledger with every user-strings receipt and sink row bound to the rows' sink set."""
-        current = ratchet.sink_set(self.root, rows)
-        self.ledger(*(dict(row, sinks=current) if row['key'][1] in ('user-strings', ratchet.reviews.SINK) else row
-                      for row in rows))
-        return current
+            literals.tunable_count(masked, Path('core/Example.cs'), lambda a, b: sites.append((a, b)))
+        (_, identity), = receipts.site_identities(source, masked, 'core/Example.cs', category, sites,
+                                                 receipts.const_readers(self.root))
+        self.ledger({'key': list(identity[:4]), 'hash': identity[4], 'occurrence': identity[5], 'use': identity[6],
+                     'size': 1, 'members': [], 'verdict': 'FALSE-POSITIVE', 'family': 'openai', 'reason': reason})
 
     def projected(self, *rows):
         """The same rows exported to a version 2 ledger on disk, as the private exporter writes it."""
-        self.bound(*rows)
-        path = self.root / ratchet.reviews.LEDGER
-        public = ratchet.reviews.public_ledger(json.loads(path.read_text(encoding='utf-8')))
+        self.ledger(*rows)
+        path = self.root / reviews.LEDGER
+        public = reviews.public_ledger(json.loads(path.read_text(encoding='utf-8')))
         path.write_text(json.dumps(public, ensure_ascii=False), encoding='utf-8')
         return public
-
-    def storage_example(self):
-        storage = self.root / 'src' / 'SyncShark.Engine' / 'Storage'
-        storage.mkdir(parents=True)
-        self.source.unlink()
-        self.source = storage / 'Example.cs'
-        return 'src/SyncShark.Engine/Storage/Example.cs'
-
-    def sink_row(self, relative, name, parameter, symbol,
-                 reason='parameter {} is used only as SQL text: its one use is the CommandText assignment.'):
-        source = self.source.read_text(encoding='utf-8')
-        member, = [m for m in ratchet.member_index(ratchet.lex.mask(source, []), Path(relative))[0]
-                   if m.name == name and m.params == symbol[1]]
-        return {'key': [relative, ratchet.reviews.SINK, member.owner, member.key()],
-                'hash': ratchet.reviews.content_hash(source[member.start:member.end], ratchet.lex),
-                'parameter': name + '.' + parameter, 'symbol': symbol[0], 'size': 1, 'members': [],
-                'verdict': 'FALSE-POSITIVE', 'family': 'anthropic+openai', 'reason': reason.format(parameter)}
-
-    def test_sql_sink_receipt_is_bound_to_the_whole_helper(self):
-        # An argument the literals owner reports as bound to a method parameter, [path, identifier offset,
-        # documentation ID, parameter], is SQL only through a sink receipt naming that symbol and bound to that
-        # method's whole member hash with the reason 'parameter <p> is used only as SQL text'.
-        relative = self.storage_example()
-        helper = '    static void Run(SqliteCommand cmd, string text)\n    {\n        cmd.CommandText = text;\n    }\n'
-        # One parameter that is display text or SQL by mode.
-        dual = ('    static void Run(SqliteCommand cmd, string text)\n    {\n'
-                '        if (inspect) present(text); else cmd.CommandText = text;\n    }\n')
-        call = '    void M(SqliteCommand cmd) => Run(cmd, "Please inspect the saved item.");\n'
-        symbol = 'M:Example.Example.Run(Microsoft.Data.Sqlite.SqliteCommand,System.String)'
-
-        def reported(parameter='text', name=symbol, path=relative):
-            source = self.source.read_text(encoding='utf-8')
-            return [path, source.index('Run('), name, parameter]
-
-        self.put(helper + call)
-        self.assertEqual(1, self.trusted_strings(reported()))  # no sink receipt
-        reviewed = self.sink_row(relative, 'Run', 'text', (symbol, ['SqliteCommand', 'string']))
-        self.bound(reviewed)
-        self.assertEqual(0, self.trusted_strings(reported()))
-        self.assertEqual(1, self.trusted_strings())  # not reported as bound to the helper
-        for site in (reported('cmd'), reported(name=symbol.replace('Run', 'Other')),
-                     reported(path='src/SyncShark.Engine/Storage/Other.cs'),
-                     [relative, len(self.source.read_text(encoding='utf-8')) - 3, symbol, 'text']):  # outside Run
-            with self.subTest(site=site):
-                self.assertEqual(1, self.trusted_strings(site))
-        for row in (dict(reviewed, reason='Reviewed helper.'), dict(reviewed, parameter='Run.cmd'),
-                    dict(reviewed, parameter='Other.text'), dict(reviewed, verdict='REASON-RECORDED'),
-                    dict(reviewed, symbol=symbol.replace('Run', 'Other'))):
-            with self.subTest(row=row):
-                self.bound(row)
-                self.assertEqual(1, self.trusted_strings(reported()))
-        self.bound(reviewed)
-        self.ledger(dict(reviewed, sinks='0' * 12 + ('~' + '0' * 12) * 4 + '~0000'))  # another sink set
-        self.assertEqual(1, self.trusted_strings(reported()))
-        self.bound(reviewed)
-        self.put(dual + call)  # the helper body changed to the dual-use form: the sink is void
-        self.assertEqual(1, self.trusted_strings(reported()))
-        self.put(helper + call.replace('M(', 'N('))  # The sink binds its whole file, a caller there included
-        self.assertEqual(1, self.trusted_strings(reported()))
-        self.put(helper.replace('    {', '#if DEBUG\n    {\n#endif', 1) + call)  # A directive in the sink
-        self.assertEqual(1, self.trusted_strings(reported()))
-
-    def test_same_line_overload_does_not_share_the_reviewed_sink(self):
-        # An unreviewed overload declared after the reviewed method's closing brace, on the same line, is
-        # another symbol at another offset; neither its symbol nor its identifier offset matches the reviewed row.
-        relative = self.storage_example()
-        reviewed_text = '    static void Run(SqliteCommand cmd, string text) { cmd.CommandText = text; }'
-        overload = ' static void Run(SqliteCommand cmd, string text, int n) { present(text); }\n'
-        call = '    void M(SqliteCommand cmd) => Run(cmd, "Please inspect the saved item.", 1);\n'
-        symbol = 'M:Example.Example.Run(Microsoft.Data.Sqlite.SqliteCommand,System.String)'
-        other = 'M:Example.Example.Run(Microsoft.Data.Sqlite.SqliteCommand,System.String,System.Int32)'
-        self.put(reviewed_text + overload + call)
-        self.bound(self.sink_row(relative, 'Run', 'text', (symbol, ['SqliteCommand', 'string'])))
-        source = self.source.read_text(encoding='utf-8')
-        second = source.index('Run(', source.index('Run(') + 1)
-        for site in ([relative, second, other, 'text'], [relative, second, symbol, 'text']):
-            with self.subTest(site=site):
-                self.assertEqual(1, self.trusted_strings(site))
-        self.assertEqual(0, self.trusted_strings([relative, source.index('Run('), symbol, 'text']))
-
-    def test_any_sink_edit_voids_every_sink_and_string_receipt(self):
-        # Write delegates to Create; Create's body changes while Write, the direct Create call and
-        # the receipted fragment stay unchanged. The sink set changes, so all of them count again.
-        relative = self.storage_example()
-        create = '    static void Create(SqliteCommand cmd, string sql) { cmd.CommandText = sql; }\n'
-        write = '    static void Write(SqliteCommand cmd, string sql) { Create(cmd, sql); cmd.ExecuteNonQuery(); }\n'
-        calls = ('    void M(SqliteCommand cmd) => Write(cmd, "Please inspect the saved item.");\n'
-                 '    void N(SqliteCommand cmd) { var sql = "Please inspect the saved item now."; Create(cmd, sql); }\n')
-        types = ['SqliteCommand', 'string']
-        created = ('M:Example.Example.Create(Microsoft.Data.Sqlite.SqliteCommand,System.String)', types)
-        written = ('M:Example.Example.Write(Microsoft.Data.Sqlite.SqliteCommand,System.String)', types)
-        self.put(create + write + calls)
-        source = self.source.read_text(encoding='utf-8')
-        sinks = [self.sink_row(relative, 'Create', 'sql', created), self.sink_row(relative, 'Write', 'sql', written)]
-        spans = []
-        masked = ratchet.lex.mask(source, spans)
-        sites = []
-        ratchet.text_count(source, masked, spans, Path(relative), lambda a, b: sites.append((a, b)))
-        found, = [i for _, i in ratchet.site_identities(source, masked, relative, 'user-strings', sites)
-                  if i[3].startswith('N(')]
-        fragment = {'key': list(found[:4]), 'hash': found[4], 'occurrence': found[5], 'use': found[6], 'size': 1,
-                    'members': [], 'verdict': 'FALSE-POSITIVE', 'family': 'openai', 'reason': 'Reviewed SQL.'}
-        self.bound(*sinks, fragment)
-
-        def at_write():
-            return [relative, self.source.read_text(encoding='utf-8').index('Write('), written[0], 'sql']
-        self.assertEqual(1, self.trusted_strings())  # N's fragment is cleared by its receipt; M's reports no sink here
-        self.assertEqual(0, self.trusted_strings(at_write()))  # and M's literal through the Write sink
-        # Only the downstream Create row becomes ineligible, its source and the upstream Write row
-        # unchanged: a reason that does not assert SQL-only use (the set digest is unchanged), or a valid but stale
-        # sink-set digest. The whole set is rejected, so the fragment and the literal through Write both count.
-        for ineligible in (dict(sinks[0], reason='Reviewed helper.'),
-                           dict(sinks[0], sinks='0' * 12 + ('~' + '0' * 12) * 4 + '~0000')):
-            with self.subTest(create=ineligible):
-                current = self.bound(*sinks, fragment)
-                rows = [r for r in ratchet.ledger_rows(self.root) if r['key'][3] != sinks[0]['key'][3]]
-                self.ledger(*rows, ineligible if 'sinks' in ineligible else dict(ineligible, sinks=current))
-                self.assertEqual(current, ratchet.sink_set(self.root, ratchet.ledger_rows(self.root)))
-                self.assertEqual((2, 2), (self.trusted_strings(), self.trusted_strings(at_write())))
-        wrong = self.sink_row(relative, 'Create', 'sq1', created)
-        self.bound(wrong, sinks[1], fragment)
-        self.assertEqual((2, 2), (self.trusted_strings(), self.trusted_strings(at_write())))
-        self.bound(*sinks, fragment)
-        self.put(create.replace('cmd.CommandText = sql;', 'present(sql);') + write + calls)  # only Create changes
-        self.assertIsNone(ratchet.sink_set(self.root, ratchet.ledger_rows(self.root)))
-        self.assertEqual((2, 2), (self.trusted_strings(), self.trusted_strings(at_write())))
-
-    def test_overload_added_to_a_sink_file_voids_every_sink_and_string_receipt(self):
-        # The reviewed Create takes object; a more specific string overload is
-        # added to the sink's file. The callers and both reviewed bodies are unchanged, but both existing string calls
-        # (Write's and N's) now bind the new overload, so the sink set changes and the receipted fragment and the
-        # literal through Write count again.
-        relative = self.storage_example()
-        create = '    static void Create(SqliteCommand cmd, object sql) { cmd.CommandText = (string)sql; }\n'
-        overload = '    static void Create(SqliteCommand cmd, string sql) { present(sql); }\n'
-        write = '    static void Write(SqliteCommand cmd, string sql) { Create(cmd, sql); cmd.ExecuteNonQuery(); }\n'
-        calls = ('    void M(SqliteCommand cmd) => Write(cmd, "Please inspect the saved item.");\n'
-                 '    void N(SqliteCommand cmd) { var sql = "Please inspect the saved item now."; Create(cmd, sql); }\n')
-        types = ['SqliteCommand', 'string']
-        created = ('M:Example.Example.Create(Microsoft.Data.Sqlite.SqliteCommand,System.Object)', ['SqliteCommand', 'object'])
-        written = ('M:Example.Example.Write(Microsoft.Data.Sqlite.SqliteCommand,System.String)', types)
-        self.put(create + write + calls)
-        source = self.source.read_text(encoding='utf-8')
-        sinks = [self.sink_row(relative, 'Create', 'sql', created), self.sink_row(relative, 'Write', 'sql', written)]
-        spans = []
-        masked = ratchet.lex.mask(source, spans)
-        sites = []
-        ratchet.text_count(source, masked, spans, Path(relative), lambda a, b: sites.append((a, b)))
-        found, = [i for _, i in ratchet.site_identities(source, masked, relative, 'user-strings', sites)
-                  if i[3].startswith('N(')]
-        fragment = {'key': list(found[:4]), 'hash': found[4], 'occurrence': found[5], 'use': found[6], 'size': 1,
-                    'members': [], 'verdict': 'FALSE-POSITIVE', 'family': 'openai', 'reason': 'Reviewed SQL.'}
-        bound = self.bound(*sinks, fragment)
-
-        def at_write():
-            return [relative, self.source.read_text(encoding='utf-8').index('Write('), written[0], 'sql']
-        self.assertEqual((1, 0), (self.trusted_strings(), self.trusted_strings(at_write())))
-        self.put(create + overload + write + calls)  # only the overload is added; callers and old bodies unchanged
-        self.assertNotIn(ratchet.sink_set(self.root, ratchet.ledger_rows(self.root)), (None, bound))
-        self.assertEqual((2, 2), (self.trusted_strings(), self.trusted_strings(at_write())))
 
     def test_const_receipt_is_private_and_bound_to_the_whole_file(self):
         # A declaration-only receipt is allowed only for a private const and binds the whole
@@ -464,7 +295,7 @@ class RatchetChecks(unittest.TestCase):
         use = '    void Run() { Execute(Note); }\n'
 
         def scanned():
-            return {r[0][1]: r[1] for r in ratchet.scan(self.root)}.get('user-strings', 0)
+            return {r[0][1]: r[1] for r in comparison.scan(self.root)}.get('user-strings', 0)
 
         self.put(const + use)
         self.receipt('Reviewed text.')
@@ -491,7 +322,7 @@ class RatchetChecks(unittest.TestCase):
                 '.GetRawConstantValue()!; void Run() {{ {} }} }}\n')
 
         def scanned():
-            return {r[0][1]: r[1] for r in ratchet.scan(self.root)}.get('user-strings', 0)
+            return {r[0][1]: r[1] for r in comparison.scan(self.root)}.get('user-strings', 0)
 
         self.put(const + use)
         self.receipt('Reviewed text.')
@@ -524,66 +355,54 @@ class RatchetChecks(unittest.TestCase):
     def identities(self):
         source = self.source.read_text(encoding='utf-8')
         spans = []
-        masked = ratchet.lex.mask(source, spans)
+        masked = lex.mask(source, spans)
         sites = []
-        ratchet.text_count(source, masked, spans, Path('src/Example.cs'), lambda a, b: sites.append((a, b)))
+        literals.text_count(source, masked, spans, Path('core/Example.cs'), lambda a, b: sites.append((a, b)))
         self.assertTrue(sites)
-        return list(ratchet.site_identities(source, masked, 'src/Example.cs', 'user-strings', sites,
-                                            ratchet.const_readers(self.root)))
+        return list(receipts.site_identities(source, masked, 'core/Example.cs', 'user-strings', sites,
+                                            receipts.const_readers(self.root)))
 
-    def test_receipt_identity_is_extended_only_for_literal_and_sink_rows(self):
-        # Literal receipts and sinks are unique by their full identity; every other row keeps the
+    def test_receipt_identity_is_extended_only_for_literal_rows(self):
+        # Literal receipts are unique by their full identity; every other row keeps the
         # base key/hash uniqueness, so a contradictory size verdict with another occurrence or use is a duplicate.
         digest = 'a' * 12 + ('~' + 'b' * 12) * 4 + '~cccc'
         other = 'd' * 12 + ('~' + 'e' * 12) * 4 + '~ffff'
-        literal = {'key': ['src/Example.cs', 'user-strings', 'Example', 'Run()'], 'hash': digest, 'occurrence': 0,
-                   'use': other, 'sinks': other, 'size': 1, 'members': [], 'verdict': 'FALSE-POSITIVE',
+        literal = {'key': ['core/Example.cs', 'user-strings', 'Example', 'Run()'], 'hash': digest, 'occurrence': 0,
+                   'use': other, 'size': 1, 'members': [], 'verdict': 'FALSE-POSITIVE',
                    'family': 'openai', 'reason': 'Reviewed text.'}
-        size = {'key': ['src/Example.cs', 'long-member', 'Example', 'Run()'], 'hash': digest, 'size': 45, 'members': [],
-                'verdict': 'SPLIT-PENDING', 'family': 'anthropic', 'register': ratchet.reviews.REGISTER.as_posix()}
-        sinkrow = dict(literal, key=['src/Example.cs', ratchet.reviews.SINK, 'Example', 'Run()'], parameter='Run.text',
-                       symbol='M:Example.Example.Run')
-        del sinkrow['occurrence'], sinkrow['use']
-        tunable = dict(literal, key=['src/Example.cs', 'magic-tunables', 'Example', 'Run()'])
-        del tunable['sinks']
-        no_set = dict(literal)
-        del no_set['sinks']
-        no_symbol = dict(sinkrow)
-        del no_symbol['symbol']
+        size = {'key': ['core/Example.cs', 'long-member', 'Example', 'Run()'], 'hash': digest, 'size': 45, 'members': [],
+                'verdict': 'SPLIT-PENDING', 'family': 'anthropic', 'register': reviews.REGISTER.as_posix()}
+        tunable = dict(literal, key=['core/Example.cs', 'magic-tunables', 'Example', 'Run()'])
         for rows, valid in (([literal, dict(literal, occurrence=1)], True),  # two legitimate occurrences
                             ([literal, dict(literal)], False),  # one true duplicate
                             ([size, dict(size)], False),  # the unchanged structural duplicate
                             ([size, dict(size, occurrence=1, use=other, verdict='REASON-RECORDED')], False),  # contradictory
-                            ([sinkrow, dict(sinkrow, parameter='Run.sql')], True), ([sinkrow, dict(sinkrow)], False),
                             ([dict(literal, occurrence=-1)], False), ([dict(literal, use='x')], False),
                             ([dict(literal, reason=' ')], False), ([dict(literal, occurrence='0')], False),
-                            ([dict(sinkrow, parameter='text')], False),
-                            # User-strings receipts and sinks bind the sink set; a sink names a symbol.
-                            ([tunable], True), ([no_set], False), ([dict(sinkrow, sinks='x')], False),
-                            ([no_symbol], False), ([dict(sinkrow, symbol='Run')], False)):
+                            ([tunable], True)):
             with self.subTest(rows=rows):
                 self.ledger(*rows)
                 if valid:
-                    ratchet.reviews.read_ledger(self.root)
+                    reviews.read_ledger(self.root)
                 else:
                     with self.assertRaises(ValueError):
-                        ratchet.reviews.read_ledger(self.root)
+                        reviews.read_ledger(self.root)
 
     def test_storage_text_counts_unless_the_literals_owner_permits_it(self):
         # The literals owner's permission is the only way a counted Storage literal leaves the ratchet.
         source = 'class A { string Sql() => "SELECT id FROM item WHERE id=$id"; string Reason() => "Please inspect the saved item."; }'
         spans = []
-        masked = ratchet.lex.mask(source, spans)
-        path = Path('src/SyncShark.Engine/Storage/A.cs')
-        self.assertEqual(2, ratchet.text_count(source, masked, spans, path))
+        masked = lex.mask(source, spans)
+        path = Path('core/SyncShark.Core/Store/A.cs')
+        self.assertEqual(2, literals.text_count(source, masked, spans, path))
         sql = next(start for start, _ in spans if source[start:].startswith('"SELECT'))
-        self.assertEqual(1, ratchet.text_count(source, masked, spans, path, permitted={sql}))
+        self.assertEqual(1, literals.text_count(source, masked, spans, path, permitted={sql}))
 
     def test_log_call_on_same_line_cannot_hide_user_text(self):
         source = 'logger.Log("offline", "metadata"); throw new Exception("Broken upload"); var key = "token";'
         spans, found = [], []
-        masked = ratchet.lex.mask(source, spans)
-        ratchet.text_count(source, masked, spans, self.source,
+        masked = lex.mask(source, spans)
+        literals.text_count(source, masked, spans, self.source,
                            lambda start, end: found.append(source[start:end]))
         self.assertEqual(['"offline"', '"Broken upload"'], found)
 
@@ -592,9 +411,9 @@ class RatchetChecks(unittest.TestCase):
             with self.subTest(suffix=suffix):
                 source = 'class Example { object Message = "null"' + suffix + '; }'
                 spans = []
-                masked = ratchet.lex.mask(source, spans)
+                masked = lex.mask(source, spans)
                 self.assertEqual(['"null"' + suffix], [source[a:b] for a, b in spans])
-                self.assertEqual(0, ratchet.text_count(source, masked, spans, Path('Example.cs')))
+                self.assertEqual(0, literals.text_count(source, masked, spans, Path('Example.cs')))
 
     def test_new_long_method_fails(self):
         self.put(long_method() + long_method('Added'))
@@ -623,20 +442,20 @@ class RatchetChecks(unittest.TestCase):
     def test_overloads_nested_records_and_delegates(self):
         self.put(long_method() + long_method().replace('Run()', 'Run(int value)') +
                  '    class Nested\n    {\n' + long_method() + '    }\n')
-        rows = list(ratchet.scan(self.root))
+        rows = list(comparison.scan(self.root))
         methods = [r for r in rows if r[0][1] == 'long-member']
         self.assertEqual(3, len(methods))
         self.assertEqual(3, len({r[0] for r in methods}))
         self.source.write_text('namespace Example { record One(int Value); delegate void Two(); }', encoding='utf-8')
-        self.assertEqual(2, dict((r[0][1], r[1]) for r in ratchet.scan(self.root))['top-level-types'])
+        self.assertEqual(2, dict((r[0][1], r[1]) for r in comparison.scan(self.root))['top-level-types'])
 
     def test_literals_and_storage_edges_ignore_comments(self):
         self.put('// Microsoft.Data.Sqlite; TimeSpan.FromSeconds(20); "hello there people"\n'
                  '    void M() { var x = "Microsoft.Data.Sqlite"; }\n')
-        rows = list(ratchet.scan(self.root))
+        rows = list(comparison.scan(self.root))
         self.assertFalse(any(r[0][1] in ('data-outside-storage', 'magic-tunables') for r in rows))
         self.put('    void M() { Console.WriteLine("Please retry this operation."); Task.Delay(20); }\n')
-        counts = {r[0][1]: r[1] for r in ratchet.scan(self.root)}
+        counts = {r[0][1]: r[1] for r in comparison.scan(self.root)}
         self.assertEqual(1, counts['user-strings'])
         self.assertEqual(1, counts['magic-tunables'])
         self.assertEqual(1, self.check()[0])
@@ -644,8 +463,8 @@ class RatchetChecks(unittest.TestCase):
     def test_long_local_function_cannot_hide_inside_a_shrinking_outer(self):
         self.put(long_method(extra=20))
         with self.baseline.open('w', encoding='utf-8', newline='\n') as stream:
-            for row in ratchet.scan(self.root):
-                ratchet.write_row(stream, row)
+            for row in comparison.scan(self.root):
+                comparison.write_row(stream, row)
         self.put('    public void Run() {\n' + long_method('Local').replace('public ', '') + '    }\n')
         code, output = self.check()
         self.assertEqual(1, code)
@@ -654,16 +473,15 @@ class RatchetChecks(unittest.TestCase):
     def test_record_variable_is_not_a_type(self):
         self.put('    void Read() { foreach (var record in records) { if (record is null) {\n' +
                  '        Work();\n' * 45 + '    } } }\n')
-        keys = [row[0] for row in ratchet.scan(self.root)]
+        keys = [row[0] for row in comparison.scan(self.root)]
         self.assertFalse(any('.in' in key[2] or '.is' in key[2] for key in keys))
 
     def seed_identity(self):
-        ratchet.identity.write_manifest(self.root, ratchet.identity_manifest(self.baseline),
-                                        ratchet.lex, ratchet.type_declarations, ratchet.safe_key)
+        identity.write_manifest(self.root, comparison.identity_manifest(self.baseline))
 
     def test_pure_rename_passes(self):
         self.seed_identity()
-        self.source.rename(self.root / 'src' / 'Example.Moved.cs')
+        self.source.rename(self.root / 'core' / 'Example.Moved.cs')
         self.assertEqual(0, self.check()[0])
         before = self.baseline.read_bytes()
         self.assertEqual(0, self.check()[0])
@@ -671,26 +489,26 @@ class RatchetChecks(unittest.TestCase):
 
     def test_rename_with_growth_fails(self):
         self.seed_identity()
-        self.source.rename(self.root / 'src' / 'Example.Moved.cs')
-        self.source = self.root / 'src' / 'Example.Moved.cs'
+        self.source.rename(self.root / 'core' / 'Example.Moved.cs')
+        self.source = self.root / 'core' / 'Example.Moved.cs'
         self.put(long_method(extra=1))
         self.assertEqual(1, self.check()[0])
 
     def test_member_move_to_partial_file_passes(self):
         self.put('')
-        (self.root / 'src' / 'Example.Part.cs').write_text(
+        (self.root / 'core' / 'Example.Part.cs').write_text(
             'namespace Example;\npublic partial class Example\n{\n' + long_method() + '}\n', encoding='utf-8')
         self.assertEqual(0, self.check()[0])
 
     def test_counted_file_rename_preserves_ceiling(self):
         self.put('void Text() { Console.WriteLine("Please retry this operation."); }\n')
         with self.baseline.open('w', encoding='utf-8', newline='\n') as stream:
-            for row in ratchet.scan(self.root):
-                ratchet.write_row(stream, row)
+            for row in comparison.scan(self.root):
+                comparison.write_row(stream, row)
         self.seed_identity()
-        self.source.rename(self.root / 'src' / 'Example.Moved.cs')
+        self.source.rename(self.root / 'core' / 'Example.Moved.cs')
         self.assertEqual(0, self.check()[0])
-        self.source = self.root / 'src' / 'Example.Moved.cs'
+        self.source = self.root / 'core' / 'Example.Moved.cs'
         self.put('void Text() { Console.WriteLine("Please retry this operation."); '
                  'Console.WriteLine("Please inspect the next operation."); }\n')
         self.assertEqual(1, self.check()[0])
@@ -698,8 +516,8 @@ class RatchetChecks(unittest.TestCase):
     def seed_current(self):
         self.seed_identity()
         with self.baseline.open('w', encoding='utf-8', newline='\n') as stream:
-            for row in ratchet.scan(self.root):
-                ratchet.write_row(stream, row)
+            for row in comparison.scan(self.root):
+                comparison.write_row(stream, row)
 
     def test_constant_moved_between_files_passes(self):
         constant = '    const int RetryLimit = 20;\n'
@@ -707,7 +525,7 @@ class RatchetChecks(unittest.TestCase):
         self.seed_current()
         before = self.baseline.read_bytes()
         self.put('')
-        (self.root / 'src' / 'SettingsKeys.cs').write_text(
+        (self.root / 'core' / 'SettingsKeys.cs').write_text(
             'class SettingsKeys {\n' + constant + '}\n', encoding='utf-8')
         code, output = self.check()
         self.assertEqual(0, code)
@@ -717,25 +535,25 @@ class RatchetChecks(unittest.TestCase):
     def test_added_constant_anywhere_fails(self):
         self.put('    const int RetryLimit = 20;\n')
         self.seed_current()
-        (self.root / 'src' / 'SettingsKeys.cs').write_text(
+        (self.root / 'core' / 'SettingsKeys.cs').write_text(
             'class SettingsKeys { const int BatchLimit = 50; }', encoding='utf-8')
         self.assertEqual(1, self.check()[0])
 
     def test_string_moved_to_catalogue_improves_total(self):
         self.put('void Text() { Console.WriteLine("Please retry this operation."); }\n')
         self.seed_current()
-        before = dict(ratchet.baseline_rows(self.baseline))
+        before = dict(comparison.baseline_rows(self.baseline))
         self.put('void Text() { Console.WriteLine(EdgeMessages.Text("retry")); }\n')
-        (self.root / 'src' / 'messages.json').write_text(
+        (self.root / 'core' / 'messages.json').write_text(
             '{"retry": "Please retry this operation."}', encoding='utf-8')
         code, output = self.check()
         self.assertEqual(0, code)
         self.assertIn('improved @total | user-strings', output)
-        self.assertEqual(before, dict(ratchet.baseline_rows(self.baseline)))
+        self.assertEqual(before, dict(comparison.baseline_rows(self.baseline)))
 
     def test_snapshot_without_git_or_history(self):
         self.assertFalse((self.root / '.git').exists())
-        self.source.rename(self.root / 'src' / 'Example.Snapshot.cs')
+        self.source.rename(self.root / 'core' / 'Example.Snapshot.cs')
         with mock.patch('subprocess.run', side_effect=AssertionError('Git must not run')):
             self.assertEqual(0, self.check()[0])
 
@@ -746,36 +564,36 @@ class RatchetChecks(unittest.TestCase):
         source = self.source.read_text()
         self.source.unlink()
         for name in ('Example.One.cs', 'Example.Two.cs'):
-            (self.root / 'src' / name).write_text(source, encoding='utf-8')
+            (self.root / 'core' / name).write_text(source, encoding='utf-8')
         self.assertEqual(1, self.check()[0])
 
     def test_long_names_are_privacy_safe_and_reversible(self):
         name = 'Long' * 15
-        key = ratchet.safe_key(name)
+        key = identity.safe_key(name)
         self.assertNotIn(name, key)
-        self.assertEqual(name, ratchet.order_key(((key,), 1))[0])
+        self.assertEqual(name, comparison.order_key(((key,), 1))[0])
 
     def write_reviews(self, verdict='FALSE-POSITIVE'):
         units = []
         def collect(key, unit):
             units.append(dict(key=list(key), hash=unit['hash'], size=unit['size'],
                               members=unit['members'], verdict=verdict, family='openai',
-                              register=ratchet.reviews.REGISTER.as_posix()))
-        list(ratchet.scan(self.root, collect))
-        self.ledger = self.root / ratchet.reviews.LEDGER
+                              register=reviews.REGISTER.as_posix()))
+        list(comparison.scan(self.root, collect))
+        self.ledger = self.root / reviews.LEDGER
         self.ledger.parent.mkdir(parents=True, exist_ok=True)
         self.ledger.write_text(json.dumps({'version': 1, 'verdicts': units, 'register_reviews': []}))
-        self.register = self.root / ratchet.reviews.REGISTER
+        self.register = self.root / reviews.REGISTER
         self.register.parent.mkdir(parents=True, exist_ok=True)
         if verdict == 'SPLIT-PENDING':
-            self.register.write_text('# Structure debt\n\n## src/Example.cs\n\nPending review.\n')
-            ratchet.reviews.refresh_register(self.root, ['src/Example.cs'], ratchet.lex)
+            self.register.write_text('# Structure debt\n\n## core/Example.cs\n\nPending review.\n')
+            reviews.refresh_register(self.root, ['core/Example.cs'], lex)
         elif not self.register.exists():
             self.register.write_text('# Structure debt\n')
 
     def test_all_review_dispositions_admit_new_sizes_without_raising_baseline(self):
         before = self.baseline.read_bytes()
-        for verdict in ratchet.reviews.VERDICTS:
+        for verdict in reviews.VERDICTS:
             with self.subTest(verdict=verdict):
                 self.put('// One acquisition lifetime.\n' + long_method() +
                          '// One acquisition lifetime.\n' + long_method('Added'))
@@ -784,7 +602,7 @@ class RatchetChecks(unittest.TestCase):
                 self.assertEqual(before, self.baseline.read_bytes())
 
     def test_settings_basename_does_not_clear_new_tunable(self):
-        (self.root / 'src' / 'EngineSettings.cs').write_text('class Other { int RetryLimit = 17; }')
+        (self.root / 'core' / 'EngineSettings.cs').write_text('class Other { int RetryLimit = 17; }')
         self.assertEqual(1, self.check()[0])
 
     def test_foreign_worktree_is_not_source_or_receipt_evidence(self):
@@ -924,7 +742,7 @@ class RatchetChecks(unittest.TestCase):
 
     def test_public_register_rejects_provenance(self):
         data = self.public_ledger()
-        data['register_reviews'].append({'path': 'src/Example.cs', 'hash': data['verdicts'][0]['hash'], 'family': 'fixture'})
+        data['register_reviews'].append({'path': 'core/Example.cs', 'hash': data['verdicts'][0]['hash'], 'family': 'fixture'})
         self.ledger.write_text(json.dumps(data))
         with self.assertRaisesRegex(ValueError, 'private provenance'):
             self.check()
@@ -932,57 +750,37 @@ class RatchetChecks(unittest.TestCase):
     def test_private_caller_requires_full_ledger(self):
         self.public_ledger()
         with self.assertRaisesRegex(ValueError, 'unsupported'):
-            ratchet.reviews.read_ledger(self.root, private=True)
+            reviews.read_ledger(self.root, private=True)
 
     def test_resolved_verdict_keeps_only_the_canonical_register_path(self):
         self.write_reviews()
         self.assertEqual(0, self.check()[0])
         data = json.loads(self.ledger.read_text())
-        data['verdicts'][0]['register'] = 'src/Example.cs'
+        data['verdicts'][0]['register'] = 'core/Example.cs'
         self.ledger.write_text(json.dumps(data))
         with self.assertRaises(ValueError):
             self.check()
 
-    def test_projected_ledger_clears_only_reviewed_receipts_and_sinks(self):
+    def test_projected_ledger_clears_only_reviewed_receipts(self):
         # A version 2 ledger from the private exporter, read by the public reader, still binds every receipt to its
-        # exact reviewed site and every sink to its bound argument; its released fields alone must be enough.
+        # exact reviewed site; its released fields alone must be enough.
         literal = 'Console.WriteLine("Please retry this operation.");'
         reviewed = '    void Text() { ' + literal + ' Task.Delay(20); }\n'
         self.put(reviewed)
-        (self.root / 'src' / 'Other.cs').write_text(
-            'namespace Example;\npublic class Other\n{\n    void Text() { Task.Delay(30); }\n}\n', encoding='utf-8')
+        (self.root / 'core' / 'Other.cs').write_text(
+            'namespace Example;\npublic class Other\n{\n    void Text() { Console.WriteLine("Please inspect the saved item."); '
+            'Task.Delay(30); }\n}\n', encoding='utf-8')
         self.receipt('Reviewed text.')
-        strings, = ratchet.ledger_rows(self.root)
+        strings, = receipts.ledger_rows(self.root)
         self.receipt('Reviewed delay.', 'magic-tunables')
-        tunable, = ratchet.ledger_rows(self.root)
+        tunable, = receipts.ledger_rows(self.root)
 
-        relative = 'src/SyncShark.Engine/Storage/Example.cs'
-        storage = self.root / relative
-        storage.parent.mkdir(parents=True)
-        helper = '    static void Run(SqliteCommand cmd, string text)\n    {\n        cmd.CommandText = text;\n    }\n'
-        argument = '"Please inspect the saved item."'
-        call = f'    void M(SqliteCommand cmd) => Run(cmd, {argument});\n'
-        kept = self.source
-        self.source = storage
-        self.put(helper + call)
-        symbol = 'M:Example.Example.Run(Microsoft.Data.Sqlite.SqliteCommand,System.String)'
-        sink = self.sink_row(relative, 'Run', 'text', (symbol, ['SqliteCommand', 'string']))
-        self.source = kept
-
-        def with_binding(parameter='text'):
-            source = storage.read_text(encoding='utf-8')
-            sink_report = [relative, source.index('Run('), symbol, parameter]
-            return self.trusted_strings(sink_report, sink_site=(relative, argument))
-
-        public = self.projected(strings, tunable, sink)
-        self.assertEqual(2, ratchet.reviews.read_ledger(self.root)['version'])
-        self.assertEqual({'user-strings', 'magic-tunables', ratchet.reviews.SINK},
-                         {row['key'][1] for row in public['verdicts']})
+        public = self.projected(strings, tunable)
+        self.assertEqual(2, reviews.read_ledger(self.root)['version'])
+        self.assertEqual({'user-strings', 'magic-tunables'}, {row['key'][1] for row in public['verdicts']})
         # Each receipt clears only its own reviewed site; the unreviewed literal and decoy tunable still count.
         self.assertEqual(1, self.trusted_strings())
         self.assertEqual(1, self.trusted_strings(category='magic-tunables'))
-        # The current sink clears only the argument it names; the same literal under another parameter counts.
-        self.assertEqual((0, 1), (with_binding(), with_binding('cmd')))
 
         # A changed use of the reviewed literal, and any other edit to its member, void both receipts.
         self.put('    void Text() { var note = "Please retry this operation."; Console.WriteLine(note); '
@@ -991,52 +789,21 @@ class RatchetChecks(unittest.TestCase):
         self.put('    void Text() { ' + literal + ' Task.Delay(20); Work(); }\n')
         self.assertEqual(2, self.trusted_strings())
 
-        # An ineligible sink binding, and a changed sink body, each void the sink and every string receipt.
-        self.put(reviewed)
-        self.projected(strings, tunable, sink)
-        self.assertEqual((0, 1), (with_binding(), with_binding('cmd')))
-        self.source = storage
-        wrong = self.sink_row(relative, 'Run', 'sq1', (symbol, ['SqliteCommand', 'string']))
-        self.source = kept
-        self.projected(strings, tunable, wrong)
-        self.assertEqual(2, with_binding())
-        self.projected(strings, tunable, sink)
-        self.source = storage
-        self.put(helper.replace('cmd.CommandText = text;', 'present(text);') + call)
-        self.source = kept
-        self.assertEqual(2, with_binding())
-        self.source = storage
-        self.put(helper + call)
-        self.source = kept
-
-        # A stale sink-set binding on a user-string receipt voids that receipt while the sink still clears its site.
-        public = self.projected(strings, tunable, sink)
-        stale = '0' * 12 + ('~' + '0' * 12) * 4 + '~0000'
-        next(row for row in public['verdicts'] if row['key'][1] == 'user-strings')['sinks'] = stale
-        (self.root / ratchet.reviews.LEDGER).write_text(json.dumps(public), encoding='utf-8')
-        self.assertEqual(2, ratchet.reviews.read_ledger(self.root)['version'])
-        self.assertEqual((2, 1), (self.trusted_strings(), with_binding()))
-
-        # A sink-only field on a projected receipt, and a receipt-only field on a projected sink, are rejected.
-        public = self.projected(strings, tunable, sink)
-        path = self.root / ratchet.reviews.LEDGER
-        for category, field, value in (('user-strings', 'parameter', 'Run.text'),
-                                       (ratchet.reviews.SINK, 'occurrence', 0)):
-            broken = json.loads(json.dumps(public))
-            next(row for row in broken['verdicts'] if row['key'][1] == category)[field] = value
-            path.write_text(json.dumps(broken), encoding='utf-8')
-            with self.assertRaisesRegex(ValueError, 'private provenance'):
-                ratchet.reviews.read_ledger(self.root)
+        # A field that a public receipt does not carry is rejected.
+        public['verdicts'][0]['parameter'] = 'Run.text'
+        (self.root / reviews.LEDGER).write_text(json.dumps(public), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'private provenance'):
+            reviews.read_ledger(self.root)
 
     def register_file(self):
         self.write_reviews()
         self.ledger.write_text(json.dumps({'version': 1, 'verdicts': [], 'register_reviews': []}))
-        self.register.write_text('# Structure debt\n\n## src/Example.cs\n\nPending split.\n')
-        ratchet.reviews.refresh_register(self.root, ['src/Example.cs'], ratchet.lex)
+        self.register.write_text('# Structure debt\n\n## core/Example.cs\n\nPending split.\n')
+        reviews.refresh_register(self.root, ['core/Example.cs'], lex)
 
     def test_register_sections_name_files_under_any_source_root(self):
         text = '# Debt\n\n## core/SyncShark.Core/Example.cs\n\nPending split.\n\n## Tooling review reasons\n\nProse.\n'
-        self.assertEqual(['core/SyncShark.Core/Example.cs'], [s[0] for s in ratchet.reviews.register_sections(text)])
+        self.assertEqual(['core/SyncShark.Core/Example.cs'], [s[0] for s in reviews.register_sections(text)])
 
     def test_current_root_split_receipt_survives_export_and_other_headings_supply_none(self):
         relative = 'Installer/Example.cs'
@@ -1044,25 +811,25 @@ class RatchetChecks(unittest.TestCase):
         (self.root / relative).write_text(self.source.read_text(encoding='utf-8'), encoding='utf-8')
         pending = {'key': [relative, 'long-member', 'Example', 'Run()'], 'verdict': 'SPLIT-PENDING'}
         ledger = {'verdicts': [pending], 'register_reviews': []}
-        register = self.root / ratchet.reviews.REGISTER
+        register = self.root / reviews.REGISTER
         register.parent.mkdir(parents=True, exist_ok=True)
         register.write_text('# Debt\n\n## ' + relative + '\n\nPending split.\n', encoding='utf-8')
-        ratchet.reviews.refresh_register(self.root, [relative], ratchet.lex)
-        receipt = ratchet.reviews.RECEIPT.search(register.read_text(encoding='utf-8'))[0]
+        reviews.refresh_register(self.root, [relative], lex)
+        receipt = reviews.RECEIPT.search(register.read_text(encoding='utf-8'))[0]
         public = self.root / 'public.md'
         with contextlib.redirect_stdout(io.StringIO()):
-            ratchet.reviews._main(['spec_reviews.py', '--register', str(register), str(public)])
+            reviews._main(['spec_reviews.py', '--register', str(register), str(public)])
         self.assertEqual('# Structure debt register\n\n## ' + relative + '\n' + receipt + '\n',
                          public.read_text(encoding='utf-8'))
         register.write_bytes(public.read_bytes())
-        self.assertEqual(0, ratchet.reviews.check_register(self.root, ledger, ratchet.lex, []))
+        self.assertEqual(0, reviews.check_register(self.root, ledger, lex, []))
         # The same receipt under a non-source heading belongs to that heading, not to the section above it.
         for heading in ('## tests/Example.cs', '## Tooling notes', '##\tTooling notes', '  ## Tooling notes'):
             with self.subTest(heading=heading):
                 register.write_text('# Debt\n\n## ' + relative + '\n\nPending split.\n\n' + heading + '\n\n'
                                     + receipt + '\n', encoding='utf-8')
-                self.assertEqual(1, ratchet.reviews.check_register(self.root, ledger, ratchet.lex, []))
-                self.assertNotIn(receipt, ratchet.reviews.public_register(register.read_text(encoding='utf-8')))
+                self.assertEqual(1, reviews.check_register(self.root, ledger, lex, []))
+                self.assertNotIn(receipt, reviews.public_register(register.read_text(encoding='utf-8')))
 
     def test_register_requires_its_own_section_update_each_time(self):
         self.register_file()
@@ -1071,11 +838,11 @@ class RatchetChecks(unittest.TestCase):
         code, output = self.check()
         self.assertEqual(1, code)
         self.assertIn('REGISTER review required', output)
-        self.register.write_text(self.register.read_text() + '\n## src/Other.cs\n\nOther review.\n')
-        (self.root / 'src/Other.cs').write_text('class Other {}')
-        ratchet.reviews.refresh_register(self.root, ['src/Other.cs'], ratchet.lex)
+        self.register.write_text(self.register.read_text() + '\n## core/Other.cs\n\nOther review.\n')
+        (self.root / 'core/Other.cs').write_text('class Other {}')
+        reviews.refresh_register(self.root, ['core/Other.cs'], lex)
         self.assertEqual(1, self.check()[0])
-        ratchet.reviews.refresh_register(self.root, ['src/Example.cs'], ratchet.lex)
+        reviews.refresh_register(self.root, ['core/Example.cs'], lex)
         self.assertEqual(0, self.check()[0])
         self.put(long_method().replace('Work();', 'ChangedAgain();', 1))
         self.assertEqual(1, self.check()[0])
@@ -1084,8 +851,8 @@ class RatchetChecks(unittest.TestCase):
         self.register_file()
         self.put(long_method().replace('Work();', 'Changed();', 1))
         data = json.loads(self.ledger.read_text())
-        data['register_reviews'] = [{'path': 'src/Example.cs', 'family': 'openai',
-                                    'hash': ratchet.reviews.content_hash(self.source.read_text(), ratchet.lex),
+        data['register_reviews'] = [{'path': 'core/Example.cs', 'family': 'openai',
+                                    'hash': reviews.content_hash(self.source.read_text(), lex),
                                     'reason': 'Extraction is owned by the current split lane.'}]
         self.ledger.write_text(json.dumps(data))
         self.assertEqual(0, self.check()[0])
@@ -1099,8 +866,8 @@ class RatchetChecks(unittest.TestCase):
     def test_register_exception_requires_known_family(self):
         self.register_file()
         data = json.loads(self.ledger.read_text())
-        data['register_reviews'] = [{'path': 'src/Example.cs', 'family': 'unrecognized',
-                                    'hash': ratchet.reviews.content_hash(self.source.read_text(), ratchet.lex),
+        data['register_reviews'] = [{'path': 'core/Example.cs', 'family': 'unrecognized',
+                                    'hash': reviews.content_hash(self.source.read_text(), lex),
                                     'reason': 'The extraction remains assigned.'}]
         self.ledger.write_text(json.dumps(data))
         with self.assertRaisesRegex(ValueError, 'reviewer family'):
@@ -1114,15 +881,15 @@ class RatchetChecks(unittest.TestCase):
         original = self.source.read_text()
         self.source.write_bytes(('// Export-safe comment\r\n' + original.replace('\n', '\r\n')).encode())
         self.assertEqual(0, self.check()[0])
-        digest = ratchet.reviews.content_hash
-        self.assertEqual(digest('class A { string Name = "a b"; }', ratchet.lex),
-                         digest('#if FLAG\nclass A{string Name="a b";} // comment\n#endif', ratchet.lex))
-        self.assertNotEqual(digest('class A { string Name = "a b"; }', ratchet.lex),
-                            digest('class A { string Name = "ab"; }', ratchet.lex))
-        self.assertNotEqual(digest("class A { char Value = 'a'; }", ratchet.lex),
-                            digest("class A { char Value = 'b'; }", ratchet.lex))
-        self.assertNotEqual(digest('class A { int Value = x + ++y; }', ratchet.lex),
-                            digest('class A { int Value = x++ + y; }', ratchet.lex))
+        digest = reviews.content_hash
+        self.assertEqual(digest('class A { string Name = "a b"; }', lex),
+                         digest('#if FLAG\nclass A{string Name="a b";} // comment\n#endif', lex))
+        self.assertNotEqual(digest('class A { string Name = "a b"; }', lex),
+                            digest('class A { string Name = "ab"; }', lex))
+        self.assertNotEqual(digest("class A { char Value = 'a'; }", lex),
+                            digest("class A { char Value = 'b'; }", lex))
+        self.assertNotEqual(digest('class A { int Value = x + ++y; }', lex),
+                            digest('class A { int Value = x++ + y; }', lex))
 
     def test_export_shaped_tree_has_no_docs_dependency(self):
         self.write_reviews()
@@ -1167,7 +934,7 @@ class RatchetChecks(unittest.TestCase):
     def test_duplicate_sections_do_not_hide_unreviewed_debt(self):
         self.register_file()
         current = self.register.read_text()
-        self.register.write_text('# Structure debt\n\n## src/Example.cs\n\nUnreviewed debt.\n\n' + current)
+        self.register.write_text('# Structure debt\n\n## core/Example.cs\n\nUnreviewed debt.\n\n' + current)
         code, output = self.check()
         self.assertEqual(1, code)
         self.assertIn('REGISTER review required', output)
@@ -1212,7 +979,7 @@ class RatchetChecks(unittest.TestCase):
         self.put(long_method(extra=300))
         self.seed_current()
         self.write_reviews()
-        renamed = self.root / 'src/Example.Part.cs'
+        renamed = self.root / 'core/Example.Part.cs'
         self.source.rename(renamed)
         self.assertEqual(0, self.check()[0])
         renamed.write_text(renamed.read_text().replace('        Work();', '        Work();\n        Work();', 1))
@@ -1221,18 +988,18 @@ class RatchetChecks(unittest.TestCase):
     def test_fresh_verdict_at_renamed_path_uses_lineage(self):
         self.put(long_method(extra=300))
         self.seed_current()
-        self.source.rename(self.root / 'src/Example.Part.cs')
-        self.source = self.root / 'src/Example.Part.cs'
+        self.source.rename(self.root / 'core/Example.Part.cs')
+        self.source = self.root / 'core/Example.Part.cs'
         self.put(long_method(extra=400))
         self.assertEqual(1, self.check()[0])
         self.write_reviews()
-        self.assertTrue(all(row['key'][0] == 'src/Example.Part.cs'
+        self.assertTrue(all(row['key'][0] == 'core/Example.Part.cs'
                             for row in json.loads(self.ledger.read_text())['verdicts']))
         self.assertEqual(0, self.check()[0])
 
     def test_missing_registered_source_reports_review_failure(self):
         self.register_file()
-        self.source.rename(self.root / 'src/Example.Part.cs')
+        self.source.rename(self.root / 'core/Example.Part.cs')
         try:
             code, output = self.check()
         except FileNotFoundError as error:
@@ -1251,17 +1018,17 @@ class RatchetChecks(unittest.TestCase):
 
     def test_duplicate_refresh_refuses_explicitly_and_atomically(self):
         self.register_file()
-        self.register.write_text(self.register.read_text() + '\n## src/Example.cs\n\nDuplicate debt.\n')
+        self.register.write_text(self.register.read_text() + '\n## core/Example.cs\n\nDuplicate debt.\n')
         before = self.register.read_bytes()
-        with self.assertRaisesRegex(ValueError, 'duplicate structure register section: src/Example.cs'):
-            ratchet.reviews.refresh_register(self.root, ['src/Example.cs'], ratchet.lex)
+        with self.assertRaisesRegex(ValueError, 'duplicate structure register section: core/Example.cs'):
+            reviews.refresh_register(self.root, ['core/Example.cs'], lex)
         self.assertEqual(before, self.register.read_bytes())
 
     def test_register_refresh_unknown_path_is_atomic(self):
         self.register_file()
         before = self.register.read_bytes()
         with self.assertRaises(ValueError):
-            ratchet.reviews.refresh_register(self.root, ['src/Example.cs', 'src/Missing.cs'], ratchet.lex)
+            reviews.refresh_register(self.root, ['core/Example.cs', 'core/Missing.cs'], lex)
         self.assertEqual(before, self.register.read_bytes())
 
 
@@ -1277,100 +1044,100 @@ class ReviewNegativeControls(unittest.TestCase):
         print('EXPECTED MUTATION REJECTED:', name, '|', test)
 
     def test_missing_verdict_control(self):
-        self.rejected_mutation(ratchet, 'size_review', lambda *args: 0,
+        self.rejected_mutation(comparison, 'size_review', lambda *args: 0,
                                'test_new_long_method_fails')
 
     def test_changed_body_control(self):
-        self.rejected_mutation(ratchet.reviews, 'current_verdict',
+        self.rejected_mutation(reviews, 'current_verdict',
                                lambda rows, unit: rows[0]['verdict'] if rows else None,
                                'test_review_requires_the_same_body_not_just_size_and_members')
 
     def test_partial_span_control(self):
-        self.rejected_mutation(ratchet, 'members_in_spans',
+        self.rejected_mutation(units, 'members_in_spans',
                                lambda members, spans: [key for _, key in members],
                                'test_partial_review_excludes_intervening_sibling')
 
     def test_operator_token_control(self):
-        self.rejected_mutation(ratchet.reviews, 'CODE_TOKEN', re.compile(r'\w+|[^\w\s]'),
+        self.rejected_mutation(reviews, 'CODE_TOKEN', re.compile(r'\w+|[^\w\s]'),
                                'test_register_hash_ignores_comments_and_line_endings_not_literals')
 
     def test_missing_reason_control(self):
-        self.rejected_mutation(ratchet.reviews, 'preceding_comment', lambda *args: True,
+        self.rejected_mutation(reviews, 'preceding_comment', lambda *args: True,
                                'test_removed_reason_invalidates_exact_content_verdict')
 
     def test_generic_spacing_fail_closed_control(self):
-        self.rejected_mutation(ratchet.reviews, 'CODE_TOKEN', re.compile(r'\w+|[^\w\s]'),
+        self.rejected_mutation(reviews, 'CODE_TOKEN', re.compile(r'\w+|[^\w\s]'),
                                'test_ambiguous_generic_spacing_requires_receipt_review')
 
     def test_export_location_control(self):
-        self.rejected_mutation(ratchet.reviews, 'REGISTER', Path('docs/structure-debt.md'),
+        self.rejected_mutation(reviews, 'REGISTER', Path('docs/structure-debt.md'),
                                'test_export_shaped_tree_has_no_docs_dependency')
 
     def test_escalation_control(self):
-        self.rejected_mutation(ratchet.reviews, 'read_ledger',
-                               lambda root: json.loads((root / ratchet.reviews.LEDGER).read_text()),
+        self.rejected_mutation(reviews, 'read_ledger',
+                               lambda root: json.loads((root / reviews.LEDGER).read_text()),
                                'test_deepseek_non_split_requires_escalation')
 
     def test_pending_section_control(self):
-        original = ratchet.reviews.check_register
+        original = reviews.check_register
         def ignore_pending(root, ledger, lex):
             return original(root, dict(ledger, verdicts=[]), lex)
-        self.rejected_mutation(ratchet.reviews, 'check_register', ignore_pending,
+        self.rejected_mutation(reviews, 'check_register', ignore_pending,
                                'test_pending_verdict_requires_register_section')
 
     def test_duplicate_section_control(self):
-        original = ratchet.reviews.register_sections
+        original = reviews.register_sections
         def last_section_only(text):
             return {section[0]: section for section in original(text)}.values()
-        self.rejected_mutation(ratchet.reviews, 'register_sections', last_section_only,
+        self.rejected_mutation(reviews, 'register_sections', last_section_only,
                                'test_duplicate_sections_do_not_hide_unreviewed_debt')
 
     def test_attribute_anchor_control(self):
-        self.rejected_mutation(ratchet, 'type_reason_start',
+        self.rejected_mutation(units, 'type_reason_start',
                                lambda masked, start: masked.rfind('\n', 0, start) + 1,
                                'test_type_attributes_preserve_reason_anchor')
 
     def test_rename_identity_control(self):
-        original = ratchet.canonical_key
+        original = comparison.canonical_key
         def without_lineage(key, renames=None):
             return original(key)
-        self.rejected_mutation(ratchet, 'canonical_key', without_lineage,
+        self.rejected_mutation(comparison, 'canonical_key', without_lineage,
                                'test_reviewed_file_rename_uses_existing_lineage')
 
     def test_fresh_rename_lookup_control(self):
-        original = ratchet.canonical_key
+        original = comparison.canonical_key
         def old_ledger_lookup(key, renames=None):
             # Ledger keys are JSON lists; scanned unit keys are tuples.
             return original(key, None if isinstance(key, list) else renames)
-        self.rejected_mutation(ratchet, 'canonical_key', old_ledger_lookup,
+        self.rejected_mutation(comparison, 'canonical_key', old_ledger_lookup,
                                'test_fresh_verdict_at_renamed_path_uses_lineage')
 
     def test_register_family_control(self):
-        self.rejected_mutation(ratchet.reviews, 'review_families', lambda value: set(value.split('+')),
+        self.rejected_mutation(reviews, 'review_families', lambda value: set(value.split('+')),
                                'test_register_exception_requires_known_family')
 
     def test_duplicate_refresh_control(self):
-        original = ratchet.reviews.register_sections
+        original = reviews.register_sections
         def first_section_only(text):
             seen = set()
             for section in original(text):
                 if section[0] not in seen:
                     seen.add(section[0])
                     yield section
-        self.rejected_mutation(ratchet.reviews, 'register_sections', first_section_only,
+        self.rejected_mutation(reviews, 'register_sections', first_section_only,
                                'test_duplicate_refresh_refuses_explicitly_and_atomically')
 
     def test_missing_registered_source_control(self):
-        original = ratchet.reviews.check_register
+        original = reviews.check_register
         def unreadable(root, ledger, lex):
-            for relative, *_ in ratchet.reviews.register_sections((root / ratchet.reviews.REGISTER).read_text()):
-                ratchet.reviews.register_source(root, relative)
+            for relative, *_ in reviews.register_sections((root / reviews.REGISTER).read_text()):
+                reviews.register_source(root, relative)
             return original(root, ledger, lex)
-        self.rejected_mutation(ratchet.reviews, 'check_register', unreadable,
+        self.rejected_mutation(reviews, 'check_register', unreadable,
                                'test_missing_registered_source_reports_review_failure')
 
     def test_unreviewed_register_control(self):
-        self.rejected_mutation(ratchet.reviews, 'check_register', lambda *args: 0,
+        self.rejected_mutation(reviews, 'check_register', lambda *args: 0,
                                'test_register_requires_its_own_section_update_each_time')
 
 
@@ -1381,31 +1148,23 @@ class TrustedRatchetChecks(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='trusted-ratchet-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.source = self.root / 'src' / 'Example.cs'
+        self.source = self.root / 'core' / 'Example.cs'
         self.source.parent.mkdir()
-        self.put('Shipped message one.')
-        for relative in (*ratchet.trust.ENFORCEMENT, ratchet.trust.LITERAL_PRODUCER):
+        self.put('Shipped message one.', 'Shipped message two.')
+        for relative in (*trust.ENFORCEMENT, trust.LITERAL_PRODUCER):
             path = self.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('fixture\n', encoding='utf-8')
-        self.baseline = self.root / ratchet.trust.BASELINE
-        with self.baseline.open('w', encoding='utf-8') as stream:
-            for row in ratchet.scan(self.root):
-                ratchet.write_row(stream, row)
-        ratchet.identity.write_manifest(self.root, self.root / ratchet.trust.MANIFEST,
-                                        ratchet.lex, ratchet.type_declarations, ratchet.safe_key)
-        (self.root / ratchet.reviews.LEDGER).write_text(
+        (self.root / reviews.LEDGER).write_text(
             json.dumps({'version': 1, 'verdicts': [], 'register_reviews': []}), encoding='utf-8')
-        (self.root / ratchet.reviews.REGISTER).write_text('# Debt\n', encoding='utf-8')
-        # The shipped source exceeds its old committed baseline; this is inherited debt.
-        self.put('Shipped message one.', 'Shipped message two.')
+        (self.root / reviews.REGISTER).write_text('# Debt\n', encoding='utf-8')
         self.git('init', '-q')
         self.commit()
         self.live = self.git('rev-parse', 'HEAD')
         self.git('tag', 'v1.0.0')
 
     def git(self, *args):
-        return ratchet.trust.git(self.root, *args)
+        return trust.git(self.root, *args)
 
     def commit(self, message='Fixture'):
         self.git('add', '-A')
@@ -1417,15 +1176,15 @@ class TrustedRatchetChecks(unittest.TestCase):
                                ' '.join('Console.WriteLine(' + json.dumps(s) + ');' for s in messages) +
                                ' } }\n', encoding='utf-8')
 
-    def artifact(self, tag='v1.0.0', commit=None, source_roots=('src',)):
+    def artifact(self, tag='v1.0.0', commit=None, source_roots=('core',)):
         with tempfile.TemporaryDirectory(prefix='literal-release-') as directory:
             release = Path(directory) / 'release'
             with contextlib.redirect_stdout(io.StringIO()):
-                ratchet.trust.snapshot(self.root, tag, commit or self.live, release)
+                trust.snapshot(self.root, tag, commit or self.live, release)
             return (list(artifact_rows('release', release, source_roots)) +
                     list(artifact_rows('candidate', self.root, source_roots)))
 
-    def check(self, tag='v1.0.0', commit=None, artifact=True, source_roots=('src',)):
+    def check(self, tag='v1.0.0', commit=None, artifact=True, source_roots=('core',)):
         output, error = io.StringIO(), io.StringIO()
         argv = ['check-spec-ratchet.py', '--root', str(self.root), '--live-tag', tag,
                 '--live-commit', commit or self.live, '--source-root', *source_roots]
@@ -1455,8 +1214,8 @@ class TrustedRatchetChecks(unittest.TestCase):
                 self.assertIn('NEW FINDING user-strings', output)
 
     def test_required_entrance_refuses_missing_product_root(self):
-        missing = ratchet.trust.SOURCE_ROOTS[-1]
-        for name in ratchet.trust.SOURCE_ROOTS[:-1]:
+        missing = trust.SOURCE_ROOTS[-1]
+        for name in trust.SOURCE_ROOTS[:-1]:
             (self.root / name).mkdir(parents=True, exist_ok=True)
         artifact = self.root / 'literal-sites.jsonl'
         artifact.touch()
@@ -1467,7 +1226,7 @@ class TrustedRatchetChecks(unittest.TestCase):
         self.assertIn('candidate source directory missing: ' + missing, errors.getvalue())
 
     def test_source_root_absent_from_release_starts_at_zero_debt(self):
-        roots = ('src', 'apps/SyncShark.Android')
+        roots = ('core', 'apps/SyncShark.Android')
         code, output = self.check(source_roots=roots)
         self.assertEqual(2, code, output)
         self.assertIn('candidate source directory missing: apps/SyncShark.Android', output)
@@ -1485,14 +1244,14 @@ class TrustedRatchetChecks(unittest.TestCase):
     def test_literal_producer_changes_require_policy_review(self):
         code, output = self.check()
         self.assertEqual(0, code, output)
-        self.assertNotIn(ratchet.trust.LITERAL_PRODUCER, output)  # the release archive holds the same producer
-        (self.root / ratchet.trust.LITERAL_PRODUCER).write_text('changed fixture\n', encoding='utf-8')
+        self.assertNotIn(trust.LITERAL_PRODUCER, output)  # the release archive holds the same producer
+        (self.root / trust.LITERAL_PRODUCER).write_text('changed fixture\n', encoding='utf-8')
         code, output = self.check()
         self.assertEqual(0, code, output)
-        self.assertIn('POLICY REVIEW changed ' + ratchet.trust.LITERAL_PRODUCER, output)
+        self.assertIn('POLICY REVIEW changed ' + trust.LITERAL_PRODUCER, output)
 
     def test_optional_policy_archive_and_review(self):
-        for relative in ratchet.trust.OPTIONAL_POLICY:
+        for relative in trust.OPTIONAL_POLICY:
             for change in ('unchanged', 'changed', 'added', 'removed'):
                 with self.subTest(path=relative, change=change):
                     fixture = TrustedRatchetChecks()
@@ -1544,13 +1303,13 @@ class TrustedRatchetChecks(unittest.TestCase):
                     elif defect == 'missing file':
                         rows.remove(row)
                     else:
-                        rows.append(dict(row, path='src/Extra.cs'))
+                        rows.append(dict(row, path='core/Extra.cs'))
                     code, output = self.check(artifact=rows)
                     self.assertEqual(2, code, output)
                     self.assertIn('INCOMPLETE: literal artifact:', output)
 
     def test_permitted_schema_fragments_are_excluded(self):
-        schema = self.root / 'src/SyncShark.Engine/Storage/StateSchema.cs'
+        schema = self.root / 'core/SyncShark.Core/Store/StateSchema.cs'
         schema.parent.mkdir(parents=True)
         schema.write_text('class StateSchema { const string Bound = "SELECT 1 FROM synced_entry WHERE pair_id = $p"; }', encoding='utf-8')
         rows = self.artifact()
@@ -1577,13 +1336,15 @@ class TrustedRatchetChecks(unittest.TestCase):
             site['permitted'] = True
         self.assertEqual(0, self.check(artifact=rows)[0])
 
-    def test_live_measurement_not_committed_baseline(self):
-        before = self.baseline.read_bytes()
-        code, output = self.check()
+    def test_unreviewed_size_is_named_without_failing(self):
+        self.source.write_text(self.source.read_text().replace('class Example {', 'class Example {\n' + long_method()),
+                               encoding='utf-8')
+        self.commit()
+        self.live = self.git('rev-parse', 'HEAD')
+        self.git('tag', 'v1.0.1')
+        code, output = self.check('v1.0.1')
         self.assertEqual(0, code, output)
-        self.assertIn('INHERITED DEBT total user-strings 1 -> 2 delta=1', output)
-        self.assertIn('INHERITED DEBT slice src/Example.cs', output)
-        self.assertEqual(before, self.baseline.read_bytes())
+        self.assertIn('UNREVIEWED | core/Example.cs | long-member | :Example.Example | Run() | 44', output)
 
     def test_new_string_fails_by_entity(self):
         self.put('Shipped message one.', 'Shipped message two.', 'A newly hard coded message.')
@@ -1606,23 +1367,6 @@ class TrustedRatchetChecks(unittest.TestCase):
         self.assertEqual(1, code, output)
         self.assertIn('NEW FINDING user-strings | :Example.Other |', output)
 
-    def test_candidate_baseline_addition_and_raise_fail(self):
-        original = list(ratchet.baseline_rows(self.baseline))
-        for rows in ([(key, value + 1) for key, value in original],
-                     original + [(('src/Other.cs', 'user-strings', '', ''), 1)]):
-            with self.subTest(rows=rows), self.baseline.open('w', encoding='utf-8') as stream:
-                for row in sorted(rows, key=ratchet.order_key):
-                    ratchet.write_row(stream, row)
-            code, output = self.check()
-            self.assertEqual(1, code, output)
-            self.assertIn('FAIL candidate baseline added/raised', output)
-
-    def test_candidate_manifest_change_is_reported_not_used(self):
-        (self.root / ratchet.trust.MANIFEST).write_text('', encoding='utf-8')
-        code, output = self.check()
-        self.assertEqual(0, code, output)
-        self.assertIn('POLICY REVIEW changed tools/ci/spec-baseline-files.jsonl', output)
-
     def test_missing_tag_or_mismatched_pin_is_incomplete(self):
         for tag, commit in (('v9.0.0', self.live), ('v1.0.0', '0' * 40)):
             with self.subTest(tag=tag, commit=commit):
@@ -1631,7 +1375,7 @@ class TrustedRatchetChecks(unittest.TestCase):
                 self.assertIn('INCOMPLETE:', output)
 
     def test_missing_trusted_file_is_incomplete(self):
-        (self.root / ratchet.trust.MANIFEST).unlink()
+        (self.root / reviews.REGISTER).unlink()
         self.commit()
         self.live = self.git('rev-parse', 'HEAD')
         self.git('tag', 'v1.0.1')
@@ -1639,12 +1383,10 @@ class TrustedRatchetChecks(unittest.TestCase):
         self.assertEqual(2, code, output)
         self.assertIn('trusted file missing:', output)
 
-    def test_semantic_entity_rename_and_lowering_pass(self):
+    def test_semantic_entity_rename_passes(self):
         self.source.rename(self.source.with_name('Example.Moved.cs'))
-        self.baseline.write_text('', encoding='utf-8')
         code, output = self.check()
         self.assertEqual(0, code, output)
-        self.assertIn('POLICY REVIEW changed tools/ci/spec-baseline.jsonl', output)
 
     def test_old_version_stamp_and_waiver_cannot_accept_growth(self):
         (self.root / 'Directory.Build.props').write_text('<Project><Version>0.3.82</Version></Project>', encoding='utf-8')
@@ -1666,20 +1408,20 @@ class TrustedRatchetChecks(unittest.TestCase):
         def collect(key, unit):
             units.append(dict(key=list(key), hash=unit['hash'], size=unit['size'],
                               members=unit['members'], verdict='SPLIT-PENDING', family='openai',
-                              register=ratchet.reviews.REGISTER.as_posix()))
-        list(ratchet.scan(self.root, collect))
-        (self.root / ratchet.reviews.LEDGER).write_text(
+                              register=reviews.REGISTER.as_posix()))
+        list(comparison.scan(self.root, collect))
+        (self.root / reviews.LEDGER).write_text(
             json.dumps({'version': 1, 'verdicts': units, 'register_reviews': []}), encoding='utf-8')
-        (self.root / ratchet.reviews.REGISTER).write_text('# Debt\n\n## src/Example.cs\n\nPending split.\n', encoding='utf-8')
+        (self.root / reviews.REGISTER).write_text('# Debt\n\n## core/Example.cs\n\nPending split.\n', encoding='utf-8')
         code, output = self.check()
         self.assertEqual(1, code, output)
         self.assertIn('REGISTER review required:', output)
-        ratchet.reviews.refresh_register(self.root, ['src/Example.cs'], ratchet.lex)
+        reviews.refresh_register(self.root, ['core/Example.cs'], lex)
         code, output = self.check()
         self.assertEqual(0, code, output)
         self.assertIn('REVIEW SPLIT-PENDING', output)
         self.assertNotIn('REGISTER review required:', output)
-        for relative in ratchet.trust.POLICY:
+        for relative in trust.POLICY:
             self.assertIn('POLICY REVIEW changed ' + relative, output)
 
     def test_same_type_constant_rename_passes_but_new_content_fails(self):
@@ -1701,20 +1443,21 @@ class TrustedRatchetChecks(unittest.TestCase):
         self.assertIn('NEW FINDING user-strings | :Example.Example |', output)
         self.assertIn('trusted findings=1 comparison=FAIL', output)
 
-    def test_missing_candidate_baseline_keeps_all_diagnostics(self):
-        self.baseline.unlink()
+    def test_removed_evidence_keeps_all_diagnostics(self):
+        removed = self.root / 'tools/ci/test-spec-ratchet.py'
+        removed.unlink()
         self.source.write_text(self.source.read_text().replace('class Example {',
                                'class Example {\n' + long_method()), encoding='utf-8')
-        (self.root / ratchet.reviews.REGISTER).write_text('# Debt\n\n## src/Example.cs\n\nPending split.\n', encoding='utf-8')
+        (self.root / reviews.REGISTER).write_text('# Debt\n\n## core/Example.cs\n\nPending split.\n', encoding='utf-8')
         code, output = self.check()
         self.assertEqual(1, code, output)
-        self.assertIn('FAIL removed required evidence ' + ratchet.trust.BASELINE, output)
+        self.assertIn('FAIL removed required evidence tools/ci/test-spec-ratchet.py', output)
         self.assertIn('REGISTER review required:', output)
         self.assertIn('REVIEW REQUIRED', output)
         self.assertIn('comparison=FAIL', output)
 
     def test_removed_ledger_register_or_enforcement_test_fails(self):
-        for relative in (*ratchet.trust.POLICY, 'tools/ci/test-spec-ratchet.py'):
+        for relative in (*trust.POLICY, 'tools/ci/test-spec-ratchet.py'):
             path = self.root / relative
             before = path.read_bytes()
             try:

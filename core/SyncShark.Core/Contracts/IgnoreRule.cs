@@ -1,7 +1,7 @@
 namespace SyncShark.Core.Contracts;
 
 /// <summary>One ignore rule, shared by configuration edits and path filtering.</summary>
-public sealed record IgnoreRule([property: System.Text.Json.Serialization.JsonRequired] IgnoreRule.KindName Kind, [property: System.Text.Json.Serialization.JsonRequired] string Value)
+public sealed partial record IgnoreRule([property: System.Text.Json.Serialization.JsonRequired] IgnoreRule.KindName Kind, [property: System.Text.Json.Serialization.JsonRequired] string Value)
 {
     /// <summary>Matches a file extension, file name, folder component or file prefix.</summary>
     public enum KindName { FileExtension, FileName, FolderName, FileNamePrefix }
@@ -18,7 +18,8 @@ public sealed record IgnoreRule([property: System.Text.Json.Serialization.JsonRe
             if (separator <= 0 || separator == entry.Length - 1)
                 throw new InvalidDataException(Text.Get(TextKey.InvalidIgnoreFormat, (TextArg.Value, entry)));
             var kindText = entry[..separator].Replace("-", string.Empty, StringComparison.Ordinal);
-            if (!Enum.TryParse<KindName>(kindText, ignoreCase: true, out var kind))
+            // The parser also reads a number, declared or not, or a comma list as a kind; only one kind's own name counts.
+            if (!Enum.TryParse<KindName>(kindText, ignoreCase: true, out var kind) || !Enum.IsDefined(kind) || !kind.ToString().Equals(kindText.Trim(), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException(Text.Get(TextKey.InvalidIgnoreKind, (TextArg.Value, entry[..separator]), (TextArg.Kind, string.Join(',', Enum.GetNames<KindName>()))));
             parsed.Add(new IgnoreRule(kind, entry[(separator + 1)..]));
         }
@@ -75,7 +76,7 @@ public sealed record IgnoreRule([property: System.Text.Json.Serialization.JsonRe
                 if (!value.StartsWith('.')) value = "." + value;
             }
             if (value.Length == 0 || value is "." or ".." ||
-                value.Any(ch => char.IsControl(ch) || "\\/:*?\"<>|".Contains(ch)) || value.EndsWith('.'))
+                value.Any(ch => char.IsControl(ch) || RelativePaths.IsRefusedCharacter(ch)) || value.EndsWith('.'))
                 return TextKey.InvalidIgnoreValue;
             target.Add(new(rule.Kind, value));
         }

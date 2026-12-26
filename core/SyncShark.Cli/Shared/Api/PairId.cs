@@ -1,4 +1,6 @@
+using System.Text.Json.Serialization;
+
 namespace SyncShark.Cli.Shared.Api;
 
-/// <summary>Wire input for PairId.</summary>
-public sealed record PairId([property: System.Text.Json.Serialization.JsonRequired] string Id, bool DefinitionOnly = false);
+/// <summary>Names one pair; DefinitionOnly leaves out history and notice counts.</summary>
+public sealed record PairId([property: JsonRequired] string Id, bool DefinitionOnly = false);

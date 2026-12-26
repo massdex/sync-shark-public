@@ -1,11 +1,13 @@
 using System.Globalization;
 using SyncShark.Core.Contracts;
 using System.Buffers;
+using System.ComponentModel;
 using System.Text;
 
 namespace SyncShark.Cli.Shared;
 
 /// <summary>Owns process and run log file I/O, including the shared append and bounded export.</summary>
+// One type: every reader, writer, export and removal of a log goes through the one file-name grammar and one tear format here, so no second log I/O type exists.
 public sealed class LogFiles : ILogFiles, ILog, IDisposable
 {
     /// <summary>Outcome and operation for a navigation request, before the destination opens.</summary>
@@ -21,6 +23,18 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
     /// <summary>Writes an outcome to the open process log, not to a pair run.</summary>
     public static void Result(string operation, string outcome, string path = "", string detail = "") =>
         LogLine.Result(App, operation, outcome, path, detail);
+    /// <summary>Writes the text of a failure and of its causes to the log and returns our wording for the user.</summary>
+    public static string Report(string operation, Exception error)
+    {
+        LogLine.Result(App, operation, error.GetType().Name, error: error);
+        return Ours(error) ? error.Message : Core.Contracts.Text.Get(TextKey.RequestFailed);
+    }
+    // .NET and Windows word their failures for programmers; ours is a text that our code wrote.
+    // The thrower tells .NET apart: its assemblies are strong-named and ours are not. An exception that nothing threw, as WPF hands over for a video, has none.
+    // Our code can also throw a failure with the text Windows gives its code, or with none, which .NET then fills in.
+    internal static bool Ours(Exception error) => error.TargetSite?.Module.Assembly.GetName().GetPublicKeyToken() is { Length: 0 }
+        && error.Message != new Win32Exception(error is Win32Exception native ? native.NativeErrorCode : error.HResult & ushort.MaxValue).Message
+        && error.Message != (error.GetType().GetConstructor(Type.EmptyTypes)?.Invoke(null) as Exception)?.Message;
     private readonly ILogFiles? files;
     private readonly string? path;
     private readonly int bufferCharacters;
@@ -30,8 +44,9 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
     internal long Position => offset;
     internal bool Available => writer != null;
     internal static LogFiles? App { get; private set; }
-    internal static LogFiles OpenApp(string root, int buffer = default) => App ??= new(new LogFiles(),
-        Path.Combine(ResourceNames.LogDirectory(root), ResourceNames.LogFileName(ResourceNames.NewId())), buffer, lazy:true);
+    internal static LogFiles OpenApp(string root, int buffer = default) => App ??= new(new LogFiles(), NewAppLog(root), buffer, lazy:true);
+    /// <summary>A new log for one start of a program. The host deletes it with the others once it is old.</summary>
+    internal static string NewAppLog(string root) => Path.Combine(ResourceNames.LogDirectory(root), ResourceNames.LogFileName(ResourceNames.NewId()));
 
     /// <summary>Provides file services without opening a stream.</summary>
     public LogFiles() { }
@@ -88,6 +103,13 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
     }
     private static FileStream Output(string path, FileMode mode, FileShare share) => new(path, new FileStreamOptions { Mode=mode, Access=FileAccess.Write, Share=share, Options=mode == FileMode.CreateNew ? FileOptions.Asynchronous : FileOptions.None });
 
+    /// <summary>Copies every retained log under the app data root into one new file in the given folder and returns its path.</summary>
+    internal static async Task<string> ExportToAsync(string root, string downloads, int bufferBytes, CancellationToken ct)
+    {
+        var path = Path.Combine(downloads, ExportName);
+        await ExportAsync(ResourceNames.LogDirectory(root), path, bufferBytes, ct);
+        return path;
+    }
     internal static async Task ExportAsync(string folder, string destination, int bufferBytes, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferBytes);
@@ -137,96 +159,157 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
     {
         await foreach (var row in Positioned(path,start,end,bufferBytes,ct)) yield return (row.Text,row.WellFormed);
     }
-    internal readonly record struct Record(string? Text,bool WellFormed,long Position,bool Oversized=false) {
-        public void Deconstruct(out string? text,out bool valid,out long position)=>(text,valid,position)=(Text,WellFormed,Position);
+    internal readonly record struct Record(string? Text, bool WellFormed, long Position, bool Oversized = false)
+    {
+        public void Deconstruct(out string? text, out bool valid, out long position) => (text, valid, position) = (Text, WellFormed, Position);
     }
     // A canonical field can use a six-byte Unicode escape for a single decoded character.
-    private const int ReplyRecordBudget=PipeFrame.MaximumPayload*LogLine.LongestFieldEscape;
-    private static async Task<bool> MarkedOversize(FileStream stream,long end,CancellationToken ct){
-        var saved=stream.Position;int length=(int)Math.Min(end,TearMarkerBytes.Length+2);var suffix=new byte[length];
-        stream.Position=end-length;await stream.ReadExactlyAsync(suffix,ct);stream.Position=saved;
-        return suffix.AsSpan(0,length-1).TrimEnd((byte)'\r').EndsWith(TearMarkerBytes);
+    private const int ReplyRecordBudget = PipeFrame.MaximumPayload * LogLine.LongestFieldEscape;
+    private static async Task<bool> MarkedOversize(FileStream stream, long end, CancellationToken ct)
+    {
+        var saved = stream.Position;
+        int length = (int)Math.Min(end, TearMarkerBytes.Length + 2);
+        var suffix = new byte[length];
+        stream.Position = end - length;
+        await stream.ReadExactlyAsync(suffix, ct);
+        stream.Position = saved;
+        return suffix.AsSpan(0, length - 1).TrimEnd((byte)'\r').EndsWith(TearMarkerBytes);
     }
-    internal async IAsyncEnumerable<Record> Positioned(string path,long start,long end,int bufferBytes,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct,bool bounded=false) {
-        ArgumentOutOfRangeException.ThrowIfNegative(start); ArgumentOutOfRangeException.ThrowIfLessThan(end, start); ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferBytes);
+    internal async IAsyncEnumerable<Record> Positioned(string path, long start, long end, int bufferBytes,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool bounded = false)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+        ArgumentOutOfRangeException.ThrowIfLessThan(end, start);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferBytes);
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferBytes, true);
-        await foreach(var record in Positioned(stream,start,end,bufferBytes,ct,bounded)) yield return record;
+        await foreach (var record in Positioned(stream, start, end, bufferBytes, ct, bounded)) yield return record;
     }
-    internal static async IAsyncEnumerable<Record> Positioned(FileStream stream,long start,long end,int bufferBytes,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct,bool bounded) {
+    internal static async IAsyncEnumerable<Record> Positioned(FileStream stream, long start, long end, int bufferBytes,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool bounded)
+    {
         var bytes = new byte[bufferBytes];
-        if (bounded && start > 0) {
-            stream.Position = start - 1;
-            await stream.ReadExactlyAsync(bytes.AsMemory(0,1),ct);
-            if (bytes[0] != NewLineByte) { yield return new(null,false,start); yield break; }
+        if (bounded && start > 0 && !await FollowsLineEnd(stream, start, bytes, ct))
+        {
+            yield return new(null, false, start);
+            yield break;
         }
-        stream.Position = start; bool oversized=false; var first = start == 0; var pending = new ArrayBufferWriter<byte>();
-        while (stream.Position < end) {
-            var read = await stream.ReadAsync(bytes.AsMemory(0,(int)Math.Min(bytes.Length,end-stream.Position)),ct); if (read == 0) throw new EndOfStreamException();
-            for (int at = 0; at < read;) {
-                ct.ThrowIfCancellationRequested(); int nl = Array.IndexOf(bytes,NewLineByte,at,read-at); int stop = nl < 0 ? read : nl;
-                oversized|=bounded && stop-at>ReplyRecordBudget-pending.WrittenCount;
-                if(!oversized)pending.Write(bytes.AsSpan(at,stop-at));if(nl<0)break;
+        stream.Position = start;
+        bool oversized = false, first = start == 0;
+        var pending = new ArrayBufferWriter<byte>();
+        while (stream.Position < end)
+        {
+            var read = await stream.ReadAsync(bytes.AsMemory(0, (int)Math.Min(bytes.Length, end - stream.Position)), ct);
+            if (read == 0) throw new EndOfStreamException();
+            for (int at = 0; at < read;)
+            {
+                ct.ThrowIfCancellationRequested();
+                int nl = Array.IndexOf(bytes, NewLineByte, at, read - at);
+                int stop = nl < 0 ? read : nl;
+                oversized |= bounded && stop - at > ReplyRecordBudget - pending.WrittenCount;
+                if (!oversized) pending.Write(bytes.AsSpan(at, stop - at));
+                if (nl < 0) break;
                 // A marked tear advances the byte cursor but has no event text, even if its UTF-8 was cut mid-character.
-                var next=stream.Position-read+nl+1;
-                var row=oversized ? new Record(null,true,next,!await MarkedOversize(stream,next,ct)) : Decoded(pending.WrittenSpan,first,next);
-                first=false;oversized=false;pending.Clear();at=nl+1;yield return row;
+                var next = stream.Position - read + nl + 1;
+                var row = oversized ? new Record(null, true, next, !await MarkedOversize(stream, next, ct)) : Decoded(pending.WrittenSpan, first, next);
+                first = false;
+                oversized = false;
+                pending.Clear();
+                at = nl + 1;
+                yield return row;
             }
         }
-        if (pending.WrittenCount != 0) yield return new(null,false,stream.Position);
+        if (pending.WrittenCount != 0) yield return new(null, false, stream.Position);
     }
-    internal static async Task<string?> Original(FileStream source,long start,long end,CancellationToken ct) {
-        var bytes = new byte[checked((int)(end-start))];
-        source.Position=start; await source.ReadExactlyAsync(bytes,ct);
-        if (bytes[^1]!=NewLineByte || bytes.AsSpan(..^1).Contains(NewLineByte)) return null;
-        return Decode(bytes.AsSpan(..^1),start==0).Text;
+    private static async Task<bool> FollowsLineEnd(FileStream stream, long start, byte[] bytes, CancellationToken ct)
+    {
+        stream.Position = start - 1;
+        await stream.ReadExactlyAsync(bytes.AsMemory(0, 1), ct);
+        return bytes[0] == NewLineByte;
+    }
+    internal static async Task<string?> Original(FileStream source, long start, long end, CancellationToken ct)
+    {
+        var bytes = new byte[checked((int)(end - start))];
+        source.Position = start;
+        await source.ReadExactlyAsync(bytes, ct);
+        if (bytes[^1] != NewLineByte || bytes.AsSpan(..^1).Contains(NewLineByte)) return null;
+        return Decode(bytes.AsSpan(..^1), start == 0).Text;
     }
 
-    private static Record Decoded(ReadOnlySpan<byte> bytes,bool first,long position){var (text,ok)=Decode(bytes,first);return new(text,ok,position);}
-    private static (string? Text,bool Valid) Decode(ReadOnlySpan<byte> bytes,bool first) {
-        if (bytes.TrimEnd((byte)'\r').EndsWith(TearMarkerBytes)) return (null,true);
-        return TryDecode(bytes,first && bytes.StartsWith(Utf8Preamble) ? Utf8Preamble.Length : 0,out var text) ? (text,true) : (null,false);
+    private static Record Decoded(ReadOnlySpan<byte> bytes, bool first, long position)
+    {
+        var (text, ok) = Decode(bytes, first);
+        return new(text, ok, position);
+    }
+    private static (string? Text, bool Valid) Decode(ReadOnlySpan<byte> bytes, bool first)
+    {
+        if (bytes.TrimEnd((byte)'\r').EndsWith(TearMarkerBytes)) return (null, true);
+        return TryDecode(bytes, first && bytes.StartsWith(Utf8Preamble) ? Utf8Preamble.Length : 0, out var text) ? (text, true) : (null, false);
     }
 
     // One backward scan owns block reads, reversed record reassembly and tear/oversize marking over one buffer; helpers would pass that state in and out.
-    internal async IAsyncEnumerable<Record> Backward(string path,long before,int bufferBytes,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct) {
+    internal async IAsyncEnumerable<Record> Backward(string path, long before, int bufferBytes,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
         using var stream = ReadLog(path);
-        var block = new byte[bufferBytes]; var pending = new ArrayBufferWriter<byte>();
-        bool incomplete=false,oversized=false;long recordEnd=before;
-        for (long right=before; right>0;) {
-            int count=(int)Math.Min(block.Length,right); stream.Position=right-count;
-            await stream.ReadExactlyAsync(block.AsMemory(0,count),ct);
-            int end=count;
-            if(right==before) {
-                if(block[end-1]==NewLineByte) end--;
-                else { yield return new(null,false,before); incomplete=true; }
+        var block = new byte[bufferBytes];
+        var pending = new ArrayBufferWriter<byte>();
+        bool incomplete = false, oversized = false;
+        long recordEnd = before;
+        for (long right = before; right > 0;)
+        {
+            int count = (int)Math.Min(block.Length, right);
+            stream.Position = right - count;
+            await stream.ReadExactlyAsync(block.AsMemory(0, count), ct);
+            int end = count;
+            if (right == before)
+            {
+                if (block[end - 1] == NewLineByte) end--;
+                else
+                {
+                    yield return new(null, false, before);
+                    incomplete = true;
+                }
             }
-            right-=count;
-            while(end>0 || (end==0 && right==0)) {
+            right -= count;
+            while (end > 0 || (end == 0 && right == 0))
+            {
                 ct.ThrowIfCancellationRequested();
-                int nl=end==0 ? -1 : Array.LastIndexOf(block,NewLineByte,end-1,end);
-                int length=end-nl-1;
-                bool complete=nl>=0 || right==0;
-                var start=right+nl+1;
-                oversized|=length>ReplyRecordBudget-pending.WrittenCount;
-                if(oversized && !incomplete){
-                    if(!complete)break;
-                    yield return new(null,true,start,!await MarkedOversize(stream,recordEnd,ct));
-                    pending.Clear();oversized=false;recordEnd=start;end=nl;continue;
+                int nl = end == 0 ? -1 : Array.LastIndexOf(block, NewLineByte, end - 1, end);
+                int length = end - nl - 1;
+                bool complete = nl >= 0 || right == 0;
+                var start = right + nl + 1;
+                oversized |= length > ReplyRecordBudget - pending.WrittenCount;
+                if (oversized && !incomplete)
+                {
+                    if (!complete) break;
+                    yield return new(null, true, start, !await MarkedOversize(stream, recordEnd, ct));
+                    pending.Clear();
+                    oversized = false;
+                    recordEnd = start;
+                    end = nl;
+                    continue;
                 }
-                (string? Text,bool Valid) row;
-                if(incomplete) { if(!complete) break; row=(null,false); incomplete=oversized=false; }
-                else if(complete && pending.WrittenCount==0) row=Decode(block.AsSpan(nl+1,length),right+nl+1==0);
-                else {
-                    Array.Reverse(block,nl+1,length); pending.Write(block.AsSpan(nl+1,length));
-                    if(!complete) break;
-                    var record=pending.WrittenMemory.ToArray(); Array.Reverse(record);
-                    row=Decode(record,right+nl+1==0); pending.Clear();
+                (string? Text, bool Valid) row;
+                if (incomplete)
+                {
+                    if (!complete) break;
+                    row = (null, false);
+                    incomplete = oversized = false;
                 }
-                yield return new(row.Text,row.Valid,start);recordEnd=start;
-                end=nl;
+                else if (complete && pending.WrittenCount == 0) row = Decode(block.AsSpan(nl + 1, length), right + nl + 1 == 0);
+                else
+                {
+                    Array.Reverse(block, nl + 1, length);
+                    pending.Write(block.AsSpan(nl + 1, length));
+                    if (!complete) break;
+                    var record = pending.WrittenMemory.ToArray();
+                    Array.Reverse(record);
+                    row = Decode(record, right + nl + 1 == 0);
+                    pending.Clear();
+                }
+                yield return new(row.Text, row.Valid, start);
+                recordEnd = start;
+                end = nl;
             }
         }
     }
@@ -251,7 +334,7 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
                         else if (evt.FullRepair) {
                             if (evt.Outcome == LogLine.InProgressOutcome) start = (position,at);
                             if (evt.Outcome == LogLine.EndedOutcome) {
-                                if (start is {} marker && (latest == null || at >= latest.EndTime)) latest = new(id,marker.Position,next,at,evt.SuccessfulRepairEnd,marker.Time);
+                                if (start is {} marker && (latest == null || at >= latest.EndTime)) latest = new(id,marker.Position,next,at,evt.RepairEnd,marker.Time);
                                 if (evt.SuccessfulRepairEnd && (success == null || at > success)) success = at;
                                 start = null;
                             }
@@ -287,6 +370,7 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
 
     internal static FileStream ReadLog(string path) => new(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite | FileShare.Delete,1,true);
 
+#if WINDOWS
     // BY_HANDLE_FILE_INFORMATION (minwinbase.h): creation, last write, volume, length, links and NTFS file index.
     [System.Runtime.InteropServices.DllImport("kernel32.dll",SetLastError=true)]
     private static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle,
@@ -298,6 +382,15 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
         static ulong Join(uint high,uint low) => ((ulong)high<<32)|low;
         return (info[7],Join(info[11],info[12]),(long)Join(info[2],info[1]),checked((long)Join(info[8],info[9])),(long)Join(info[6],info[5]));
     }
+#else
+    // Logs are private, append-only and named by run. The volume number can change at a restart and not every file system keeps a creation time; both stay zero.
+    internal static (uint Volume,ulong Id,long Created,long Length,long Written) Stamp(FileStream file,bool copy=false) {
+        var error=StatxMetadata.Read(file.SafeFileHandle,out var stat);
+        if(error!=0) throw new IOException(null,new System.ComponentModel.Win32Exception(error));
+        if(!stat.HasIdentity || !stat.HasFileData || copy && stat.Links!=1) throw new InvalidDataException();
+        return (default,(ulong)stat.Inode,default,stat.Length,checked(stat.Modified*TimeSpan.TicksPerSecond*TimeSpan.NanosecondsPerTick+stat.ModifiedNanos));
+    }
+#endif
     internal static FileStream ActivityCopy(string path,bool replace) {
         var copy=path+ResourceNames.ActivitySuffix;
         if (replace) File.Delete(copy);
@@ -325,18 +418,18 @@ public sealed class LogFiles : ILogFiles, ILog, IDisposable
         var logs = new DirectoryInfo(folder);
         try
         {
-            foreach (var log in logs.EnumerateFiles(OperatingSystem.IsWindows() ? "*" : ResourceNames.LogPattern, SearchOption.TopDirectoryOnly))
+            foreach (var log in logs.EnumerateFiles("*", SearchOption.TopDirectoryOnly))
             {
                 try
                 {
-                    if (OperatingSystem.IsWindows() && log.Name.EndsWith(ResourceNames.ActivitySuffix,StringComparison.Ordinal)) {
+                    if (log.Name.EndsWith(ResourceNames.ActivitySuffix,StringComparison.Ordinal)) {
                         var source=log.FullName[..^ResourceNames.ActivitySuffix.Length];
                         if (!Owned(source)) continue;
                         try { File.GetAttributes(source); }
                         catch (FileNotFoundException) { log.Delete(); }
-                    } else if (log.Name.EndsWith(ResourceNames.LogExtension,StringComparison.OrdinalIgnoreCase) && now.UtcDateTime - log.LastWriteTimeUtc > olderThan) {
+                    } else if (log.Name.EndsWith(ResourceNames.LogExtension,OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) && now.UtcDateTime - log.LastWriteTimeUtc > olderThan) {
                         log.Delete();
-                        if (OperatingSystem.IsWindows() && Owned(log.Name)) File.Delete(log.FullName+ResourceNames.ActivitySuffix);
+                        if (Owned(log.Name)) File.Delete(log.FullName+ResourceNames.ActivitySuffix);
                         logSink.Result(nameof(Prune), nameof(File.Delete), log.Name);
                     }
                 }

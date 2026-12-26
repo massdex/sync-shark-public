@@ -1,4 +1,7 @@
 using System.Text.Json;
+using Android.App;
+using Android.Views;
+using Android.Widget;
 using SyncShark.Android.Screens;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
@@ -55,11 +58,105 @@ internal static class HistoryFeedTests
         await ReadWindow(ActivityReader.ScrollRequest(returned.Next, ActivityRead.Older, 1, above), names[1..]);
     }
 
+    /// <summary>The shared list binds a reused row in place, and keeps the next surviving row still when the first one on screen goes.</summary>
+    internal static async Task Rows(Instrumentation runner,Main main)
+    {
+        const int above=3;
+        HistoryRow Row(int i)=>new(new RunLine(i,"pair","log",DateTimeOffset.UnixEpoch.AddSeconds(i),
+            new(RunEventKind.Effect,nameof(Op.Upload),i+".txt","",nameof(Side.Remote))),null,"Pair A");
+        var items=Enumerable.Range(1,ScreenHost.PageSize).Select(Row).ToArray();
+        // Any request but the opening one keeps the place of a list that was scrolled.
+        var later=new ActivityRequest(ActivityRead.Newer,new(DateTime.Today,DateTime.Today.AddDays(1),ActivityFilter.FileChanges,"",[],[]));
+        FrameLayout host=null!; ListView list=null!; ActivityRows rows=null!;
+        runner.RunOnMainSync(()=>{
+            host=main.FindViewById<FrameLayout>(global::Android.Resource.Id.Content)!;
+            list=new ListView(main);
+            rows=new ActivityRows(main,null!,_=>{});
+            rows.Update(list,items);
+            var view=(ViewGroup)rows.GetView(0,null!,list);
+            int moved=0;
+            view.ChildViewRemoved+=(_,_)=>moved++;
+            rows.GetView(1,view,list);
+            Check.Require(moved==0 && view.ChildCount==1 && view.FindViewById<TextView>(Resource.Id.row_title)!.Text=="2.txt","A reused row left its place to be bound");
+            list.Adapter=rows;
+            host.AddView(list,host.Width,host.Height/2);
+        });
+        try {
+            await Drawn(()=>list.ChildCount>1);
+            runner.RunOnMainSync(()=>list.SetSelectionFromTop(above,-list.GetChildAt(0)!.Height/2));
+            await Drawn(()=>list.FirstVisiblePosition==above && list.GetChildAt(0)!.Top<0);
+            int top=0;
+            runner.RunOnMainSync(()=>{
+                top=list.GetChildAt(1)!.Top;
+                items=items.Where((_,i)=>i!=above).ToArray();
+                rows.Update(list,items,later);
+            });
+            await Drawn(()=>!list.IsLayoutRequested);
+            runner.RunOnMainSync(()=>{
+                var next=list.GetChildAt(above-list.FirstVisiblePosition)!;
+                Check.Require(next.FindViewById<TextView>(Resource.Id.row_title)!.Text==above+2+".txt" && next.Top==top,"The surviving row moved");
+            });
+        } finally { runner.RunOnMainSync(()=>host.RemoveView(list)); }
+
+        Task Drawn(Func<bool> ready)=>UiWait.Rendered(runner,main,()=>!list.IsLayoutRequested && ready(),nameof(Rows));
+    }
+
+    /// <summary>Equal waits of one pair and day that follow each other stand in one row; a new day has its heading below the last row before it; a failed row says why in red.</summary>
+    internal static void Days(Main main)
+    {
+        DateTimeOffset noon=new(DateTime.Today.AddHours(12)); string list_folder=global::SyncShark.Dropbox.DropboxProtocol.ListFolder;
+        HistoryRow Wait(int i,DateTimeOffset at,string what,string pair="a")=>new(new RunLine(i,pair,"log",at,new(RunEventKind.Wait,what,"","","Transient")),null,pair);
+        HistoryRow[] rows=[Wait(9,noon,list_folder),Wait(8,noon.AddMinutes(-1),list_folder),Wait(7,noon.AddMinutes(-2),list_folder),
+            Wait(6,noon.AddMinutes(-3),""),Wait(5,noon.AddMinutes(-4),list_folder),Wait(4,noon.AddMinutes(-5),list_folder,"b"),Wait(3,noon.AddDays(-1),list_folder,"b"),
+            new(new RunLine(2,"a","log",noon.AddDays(-1).AddMinutes(-1),new(RunEventKind.Failed,nameof(Op.Upload),"folder/a.txt","FailDropboxNoPermission; HttpRequestException: 403","Failed")),null,"a")];
+        var list=new ListView(main); var table=new ActivityRows(main,null!,_=>{});
+        table.Update(list,rows);
+        Check.Require(table.Count==6 && table[0]==rows[0] && table[1]==rows[3],"Joined "+table.Count);
+        var first=table.GetView(0,null!,list)!;
+        TextView Part(View row,int id)=>row.FindViewById<TextView>(id)!;
+        Check.Require(Part(first,Resource.Id.row_title).Text==ClientText.Get(ClientKey.ActivityListingWait) &&
+            Part(first,Resource.Id.row_detail).Text==ClientText.Format(ClientKey.WaitBegan,3,noon.AddMinutes(-2).LocalDateTime.ToShortTimeString()) &&
+            Part(first,Resource.Id.row_time).Text!.StartsWith(ClientText.Get(ClientKey.LastStart),StringComparison.Ordinal),"The joined wait says: "+Part(first,Resource.Id.row_detail).Text);
+        // One older wait joins while the newest stays: the row it was drawn in must count again.
+        HistoryRow[] more=[..rows[..3],Wait(1,noon.AddMinutes(-2).AddSeconds(-1),list_folder),..rows[3..]];
+        table.Update(list,more);
+        Check.Require(Part(table.GetView(0,first,list)!,Resource.Id.row_detail).Text!.Contains("4") && table.Reads(1,true)==4 && table.Reads(1,false)==1 && table.Reads(table.Count,true)==more.Length,"The count of a joined wait is old");
+        Check.Require(((ViewGroup)table.GetView(2,null!,list)!).ChildCount==1 && ((ViewGroup)table.GetView(3,null!,list)!).GetChildAt(1) is TextView {Visibility:ViewStates.Visible} heading &&
+            heading.Text==ClientText.Get(ClientKey.Yesterday),"The heading of a day");
+        var failed=table.GetView(5,null!,list)!; var reason=Part(failed,Resource.Id.row_detail);
+        int red=Google.Android.Material.Color.MaterialColors.GetColor(main,Resource.Attribute.colorError,nameof(Days));
+        Check.Require(Part(failed,Resource.Id.row_title).Text=="a.txt" && reason.Text==ClientText.Get("NoticeShortFailDropboxNoPermission") &&
+            reason.CurrentTextColor==red,"The failed row says: "+reason.Text);
+        Check.Require(Part(table.GetView(1,failed,list)!,Resource.Id.row_detail).CurrentTextColor!=red,"A reused row kept its red words");
+        Bindings(main);
+    }
+
+    // Every row is bound once, at the place the list already knows: no row is looked for among the others.
+    private static void Bindings(Main main)
+    {
+        var noon=new DateTimeOffset(DateTime.Today.AddHours(12));
+        foreach(var (kind,what) in new[]{(RunEventKind.Effect,nameof(Op.Upload)),(RunEventKind.Wait,global::SyncShark.Dropbox.DropboxProtocol.ListFolder)}) {
+            var list=new ListView(main); var table=new CountedRows(main);
+            // A wait of another pair joins no other wait.
+            table.Update(list,Enumerable.Range(1,ScreenHost.PageSize).Select(i=>new HistoryRow(new RunLine(i,"pair"+i,"log",noon,new(kind,what,i+".txt","","")),null,"pair"+i)).ToArray());
+            var view=table.GetView(0,null!,list)!; int bound=0;
+            view.FindViewById<TextView>(Resource.Id.row_detail)!.AfterTextChanged+=(_,_)=>bound++;
+            table.Keys=0;
+            for(int i=1;i<table.Count;i++) table.GetView(i,view,list);
+            Check.Require(table.Count==ScreenHost.PageSize && table.Keys==0 && bound==table.Count-1,$"{kind}: {table.Count} rows, {table.Keys} keys compared, {bound} bindings");
+        }
+    }
+    private sealed class CountedRows(Main main) : ActivityRows(main,null!,_=>{})
+    {
+        internal int Keys;
+        protected override (bool,string?,string?,long) Key(HistoryRow r) { Keys++; return base.Key(r); }
+    }
+
     internal static async Task Run(Outage outage)
     {
         using var stop=new CancellationTokenSource();
         var watches=new List<Watch>(); var reads=new List<RunLines>(); var accepted=new List<RunLine>(); int published=0;
-        Task<ApiResult> Reply(string method,object input,CancellationToken token,Func<JsonElement,Task> progress)
+        Task<ApiResult> Reply(string method,object input,CancellationToken token,Func<JsonElement,Task>? progress)
         {
             if(input is RunLines read) {
                 Check.Require(method==ScreenHost.Method(nameof(RunLines)),method); reads.Add(read);
@@ -76,7 +173,7 @@ internal static class HistoryFeedTests
         var feed=new HistoryFeed(new ScreenHost(stop.Token,Reply),new RunLines("pair","log"),accepted.Add,stop.Token);
         await feed.Drain();
         var cancelled=await StageLimit.Run("history follow across an unavailable log",async token=>{
-            try { await feed.Follow(1,()=>published++).WaitAsync(token); return false; }
+            try { await feed.Follow(()=>published++).WaitAsync(token); return false; }
             catch(OperationCanceledException) when(stop.IsCancellationRequested && !token.IsCancellationRequested) { return true; }
         });
         // Failed is what makes the Activity screen say some history could not be read.

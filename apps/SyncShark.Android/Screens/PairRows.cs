@@ -2,32 +2,43 @@ using System;
 using System.Collections.Generic;
 using Android.Views;
 using Android.Widget;
-using SyncShark.Cli.Shared.Api;
-using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
+using SyncShark.Android.Storage;
 using SyncShark.Host.Presentation;
+using DeviceWords = SyncShark.Core.Contracts.DeviceWords;
+using PairDef = SyncShark.Core.Contracts.PairDef;
 
 namespace SyncShark.Android.Screens;
 
 /// <summary>Binds the visible native list rows to the host's latest pair facts.</summary>
 internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
 {
+    private IReadOnlyDictionary<string,string>? accounts;
     internal IReadOnlyList<PairInfo> Pairs { get; private set; } = [];
     public override int Count => Pairs.Count;
     public override PairInfo this[int position] => Pairs[position];
     public override long GetItemId(int position) => position;
 
-    internal void Update(IReadOnlyList<PairInfo> pairs)
+    /// <summary>Shows these pairs; an account with a name in <paramref name="names"/> stands behind its Dropbox path.</summary>
+    internal void Update(IReadOnlyList<PairInfo> pairs, IReadOnlyDictionary<string,string>? names = null)
     {
-        Pairs = pairs;
+        Pairs = pairs; accounts = names;
         NotifyDataSetChanged();
     }
 
-    public override View GetView(int position, View convertView, ViewGroup parent)
+    public override View GetView(int position, View? convertView, ViewGroup? parent)
     {
-        var view = convertView ?? ui.LayoutInflater.Inflate(Resource.Layout.pair_row, parent, false);
-        if (view.Tag is not Row row) view.Tag = row = new Row(ui, view);
-        row.Bind(this[position]);
+        var view = convertView ?? ui.LayoutInflater.Inflate(Resource.Layout.pair_row, parent, false)!;
+        if (view.Tag is not Row row) view.Tag = row = new Row(ui, view, this[position]);
+        row.Bind(this[position],accounts?.GetValueOrDefault(this[position].Definition.ConnectionId));
         return view;
+    }
+
+    /// <summary>A folder by its names below the root that every pair of its side has; the root itself by the name it has for the user.</summary>
+    internal static string Place(string path, string root, string name)
+    {
+        var inside = path == root ? string.Empty : path.StartsWith(root + "/", StringComparison.Ordinal) ? path[root.Length..] : path;
+        var folders = inside.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return folders.Length == 0 ? name : string.Join(" / ", folders);
     }
 
     // Handlers use the facts actually displayed by this recycled row, never a captured list position.
@@ -38,59 +49,73 @@ internal sealed class PairRows(Main ui) : BaseAdapter<PairInfo>
         private readonly TextView name, status, local, remote;
         private readonly ImageView fin;
         private readonly CompoundButton toggle;
+        private readonly string shared = FolderAccess.SharedRoot;
         private PairInfo pair;
 
-        internal Row(Main ui, View view)
+        internal Row(Main ui, View view, PairInfo first)
         {
-            this.ui = ui;
-            menu = view.FindViewById(Resource.Id.pair_menu);
-            name = view.FindViewById<TextView>(Resource.Id.pair_name_text);
-            status = view.FindViewById<TextView>(Resource.Id.pair_state);
-            local = view.FindViewById<TextView>(Resource.Id.pair_local_root);
-            remote = view.FindViewById<TextView>(Resource.Id.pair_remote_root);
+            this.ui = ui; pair = first;
+            menu = view.FindViewById(Resource.Id.pair_menu)!;
+            name = view.FindViewById<TextView>(Resource.Id.pair_name_text)!;
+            status = view.FindViewById<TextView>(Resource.Id.pair_state)!;
+            local = view.FindViewById<TextView>(Resource.Id.pair_local_root)!;
+            remote = view.FindViewById<TextView>(Resource.Id.pair_remote_root)!;
+            local.SetCompoundDrawablesRelativeWithIntrinsicBounds(ActivityIcon.Sign(ui,GlyphPaths.Phone),null,null,null);
             remote.SetCompoundDrawablesRelativeWithIntrinsicBounds(ActivityIcon.Dropbox(),null,null,null);
-            toggle = view.FindViewById<CompoundButton>(Resource.Id.pair_switch);
+            toggle = view.FindViewById<CompoundButton>(Resource.Id.pair_switch)!;
             toggle.Click += (_,_)=>{
                 toggle.Checked=!pair.Definition.Rules.Paused; // Show confirmed host state, including on refusal.
                 ui.Command(pair,false,chooseDuration:false);
             };
-            fin = view.FindViewById<ImageView>(Resource.Id.pair_fin);
+            fin = view.FindViewById<ImageView>(Resource.Id.pair_fin)!;
             menu.Click += (_,_)=>OpenMenu();
         }
         private void OpenMenu()
         {
-            var popup=ChoiceMenu.Popup(menu); var target=pair;
-            // Menu items carry icon + label; Edit opens the pair's folder settings.
-            foreach(var (action,icon) in new[]{(Resource.String.pair_edit_action,Resource.Drawable.ic_settings),(Resource.String.sync_now,Resource.Drawable.ic_sync),
-                PauseAction.For(target.Definition.Rules.Paused),(Resource.String.show_history,Resource.Drawable.ic_activity)})
-                popup.Menu.Add(0,action,0,action).SetIcon(icon);
-            var repair=popup.Menu.FindItem(Resource.String.sync_now);
-            if(target.CanCancelRepair) repair.SetTitle(Resource.String.cancel).SetIcon(global::Android.Resource.Drawable.IcMenuCloseClearCancel);
-            else repair.SetEnabled(PairStateMapper.CanStartRepair(target));
-            popup.SetForceShowIcon(true);
-            popup.MenuItemClick+=(_,e)=>{
-                e.Handled=true; int action=e.Item.ItemId;
-                if(action==Resource.String.pair_edit_action) PairActivity.Open(ui,target.Definition.Id);
-                else if(action==Resource.String.show_history) ui.PairHistory(target.Definition.Id);
-                else ui.Command(target,action==Resource.String.sync_now);
-            }; popup.Show();
+            var target=pair; var id=target.Definition.Id; bool paused=target.Definition.Rules.Paused;
+            var popup=ChoiceMenu.Popup(menu,target.Definition.Name);
+            void Add(string label,string? sign,Action act,bool enabled=true)=>ChoiceMenu.Add(popup,label,sign,act,enabled:enabled);
+            Add(ui.GetString(Resource.String.pair_edit_action),GlyphPaths.Edit,()=>PairActivity.Open(ui,id));
+            if(target.CanCancelRepair) Add(ClientText.Get(ClientKey.CancelRepair),GlyphPaths.Close,()=>ui.Command(target,true));
+            else Add(ClientText.Get(ClientKey.RepairNow),GlyphPaths.For(TrayState.Working),()=>ui.Command(target,true),!paused && PairStateMapper.CanStartRepair(target));
+            if(paused) Add(ClientText.Get(ClientKey.ResumeSync),GlyphPaths.Play,()=>ui.Command(target,false));
+            else {
+                Add(ClientText.Get(ClientKey.PauseSync),GlyphPaths.Pause,()=>ui.Command(target,false,chooseDuration:false));
+                Add(ui.GetString(Resource.String.home_pause),GlyphPaths.Clock,()=>ui.Command(target,false));
+            }
+            Add(ui.GetString(Resource.String.show_history),GlyphPaths.Activity,()=>ui.PairHistory(id));
+            var link=DropboxFolderLink.Build(target.Definition.RemoteRoot);
+            ChoiceMenu.AddCopy(popup,ui,ClientText.Format(ClientKey.CopyLocalPath,DeviceWords.Device),target.Definition.LocalRoot);
+            ChoiceMenu.AddLink(popup,ui,ClientKey.OpenRemoteFolder,link);
+            ChoiceMenu.AddCopy(popup,ui,ClientText.Get(ClientKey.CopyRemoteLink),link);
+            Add(ClientText.Get(ClientKey.ConfirmKeepRoots),GlyphPaths.For(TrayState.Watching),()=>Accept(target.Definition,keep:true));
+            Add(ClientText.Get(ClientKey.ConfirmResetRoots),null,()=>Accept(target.Definition,keep:false));
+            Add(ClientText.Get(ClientKey.DuplicatePairFields),GlyphPaths.Copy,()=>PairActivity.Open(ui,template:id));
+            Add(ClientText.Get(ClientKey.RemovePairMenu),GlyphPaths.RemovePair,()=>ui.Run(()=>Pair.RemoveQuestion(ui,target.Definition)));
+            popup.Show();
         }
+        private void Accept(PairDef definition,bool keep) => ui.Run(async()=>
+            await Pair.AcceptExisting(ui,definition,await Pair.Accounts(ui),keep,FirstSyncChoice.DefaultDiffers,FirstSyncChoice.DefaultOneSide));
 
-        internal void Bind(PairInfo value)
+        internal void Bind(PairInfo value,string? account)
         {
             pair = value;
             name.Text = pair.Definition.Name;
-            var state = PairStateMapper.Map([pair]);
-            var card = PairStateMapper.ShowsActivity(pair) && pair.Activity is {} activity
-                ? HomeActivityCard.From(activity, pair, DateTimeOffset.UtcNow, ui.GetString(Resource.String.this_phone), DeviceWords.Device) : null;
-            var words = card?.Headline ?? PairStateMapper.StateText(state, pair);
-            status.Text = words;
-            fin.SetImageDrawable(ActivityIcon.Draw(ui,state,ui.Appearance.Badges,extent:Resource.Dimension.shell_icon_size));
+            status.Text = PairStateMapper.Word(pair);
+            fin.SetImageDrawable(ActivityIcon.Mark(ui,PairStateMapper.Map([pair]),ui.Appearance.Badges,Resource.Dimension.shell_icon_size));
             toggle.Checked=!pair.Definition.Rules.Paused;
             toggle.Enabled=!PairDraft.IsUnsaved(pair.Definition);
-            toggle.ContentDescription=string.Format(ui.GetString(Resource.String.pair_action),name.Text,ui.GetString(toggle.Checked?Resource.String.pause:Resource.String.resume));
-            PathLabel.Show(local,pair.Definition.LocalRoot); PathLabel.Show(remote,pair.Definition.RemoteRoot);
+            toggle.ContentDescription=string.Format(ui.GetString(Resource.String.pair_action),name.Text,ClientText.Get(toggle.Checked?ClientKey.PauseSync:ClientKey.ResumeSync));
+            Folder(local,ui.GetString(Resource.String.this_phone),Place(pair.Definition.LocalRoot,shared,ui.GetString(Resource.String.picker_storage)));
+            // A long path is cut at its start, so the account stays in view.
+            var place=Place(pair.Definition.RemoteRoot,string.Empty,ClientText.Get(ClientKey.Dropbox));
+            Folder(remote,ClientText.Get(ClientKey.Dropbox),account==null?place:place+ui.GetString(Resource.String.row_separator)+account);
             menu.ContentDescription=string.Format(ui.GetString(Resource.String.pair_action),name.Text,ui.GetString(Resource.String.row_options));
+        }
+        private void Folder(TextView view,string side,string place)
+        {
+            view.Text=place;
+            view.ContentDescription=string.Format(ui.GetString(Resource.String.pair_action),side,place);
         }
     }
 }

@@ -6,7 +6,7 @@ using Android.Widget;
 namespace SyncShark.Android.Screens;
 
 /// <summary>Updates the leading rows of a column by stable key; unchanged models keep their bound view and focus.</summary>
-internal sealed class StableRows<TKey, T>(LinearLayout column, Func<T,TKey> key, Func<T,View> create, Action<View,T> bind)
+internal sealed class StableRows<TKey, T>(LinearLayout column, Func<T,TKey> key, Func<T,View> create, Action<View,T> bind) where TKey : notnull
 {
     private Dictionary<TKey,(View View,T Model)> rows = new();
 
@@ -34,16 +34,16 @@ internal sealed class StableRows<TKey, T>(LinearLayout column, Func<T,TKey> key,
             focus?.RequestFocus();
         }
         rows = next;
-        if (inset is {} offset && anchor.Parent == column && column.IsLayoutRequested)
+        if (anchor != null && scroll != null && inset is {} offset && anchor.Parent == column && column.IsLayoutRequested)
             AndroidX.Core.View.OneShotPreDrawListener.Add(column,new Java.Lang.Runnable(() => {
                 if (anchor.Parent == column) scroll.ScrollTo(0,anchor.Top - offset);
             }));
     }
-    private View FirstVisible(ScrollView scroll)
+    private View? FirstVisible(ScrollView? scroll)
     {
         if (scroll == null) return null;
         for (int i = 0; i < column.ChildCount; i++) {
-            var child = column.GetChildAt(i);
+            var child = column.GetChildAt(i)!;
             if (child.Bottom > scroll.ScrollY) return child;
         }
         return null;

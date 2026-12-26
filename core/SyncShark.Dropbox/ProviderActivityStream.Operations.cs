@@ -12,7 +12,8 @@ internal sealed partial class ProviderActivityStream
                 {
                     throw new InvalidOperationException();
                 }
-                var operation = new PendingOperation(reading, reading ? readAllowance : writeAllowance,
+                var operation = new PendingOperation(reading, reading ? readAllowance
+                    : writeAllowance,
                     time.GetTimestamp(), cancellationToken);
                 if (reading)
                 {
@@ -57,7 +58,8 @@ internal sealed partial class ProviderActivityStream
     private bool ExpireIfDue(PendingOperation operation, out TimeSpan remaining)
     {
         remaining = operation.Allowance - time.GetElapsedTime(operation.Started);
-        if (remaining > TimeSpan.Zero) return false;
+        if (remaining > TimeSpan.Zero)
+            return false;
         operation.Expired = true;
         operation.Active = false;
         faulted = true;
@@ -65,13 +67,15 @@ internal sealed partial class ProviderActivityStream
         return true;
     }
 
-    private void CompleteOperation(PendingOperation operation, CancellationToken caller, bool progress)
+    private void CompleteOperation(PendingOperation operation, CancellationToken caller,
+        bool progress)
     {
         lock (gate)
         {
             caller.ThrowIfCancellationRequested();
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (operation.Active) ExpireIfDue(operation, out _);
+            if (operation.Active)
+                ExpireIfDue(operation, out _);
             if (!operation.Expired)
             {
                 operation.Active = false;
@@ -129,7 +133,8 @@ internal sealed partial class ProviderActivityStream
     {
         internal readonly bool Reading = reading;
         internal readonly TimeSpan Allowance = allowance;
-        internal readonly CancellationTokenSource Cancellation = CancellationTokenSource.CreateLinkedTokenSource(caller);
+        internal readonly CancellationTokenSource Cancellation =
+            CancellationTokenSource.CreateLinkedTokenSource(caller);
         internal long Started = started;
         internal ITimer? Timer;
         internal bool Active = true;

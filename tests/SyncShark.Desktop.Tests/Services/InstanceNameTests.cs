@@ -1,8 +1,8 @@
-using System.Reflection;
+using System.Text.RegularExpressions;
 
 namespace Massdex.SyncShark.Desktop.Tests.Services;
 
-/// <summary>R13: instance object names are scoped to the Windows user, not only a terminal session.</summary>
+/// <summary>Instance object names are scoped to the Windows user, not only a terminal session.</summary>
 public sealed class InstanceNameTests
 {
     [Fact]
@@ -16,22 +16,14 @@ public sealed class InstanceNameTests
         Assert.NotEqual(first.Pipe, second.Pipe);
     }
 
+    /// <summary>A launch takes its names from the signed-in Windows user. A failure must not print that user's ID.</summary>
     [Fact]
-    public void There_is_no_session_local_fallback_scope()
-    {
-        Assert.Null(typeof(Massdex.SyncShark.Desktop.Services.InstanceName)
-            .GetMethod("LocalForUser", BindingFlags.Public | BindingFlags.Static));
-        Assert.StartsWith(@"Global\", Massdex.SyncShark.Desktop.Services.InstanceName
-            .ForUser("S-1-5-21-111").Mutex, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void The_current_user_names_are_nonempty()
+    public void The_current_user_has_global_names()
     {
         var names = Massdex.SyncShark.Desktop.Services.InstanceName.ForCurrentUser();
-
-        Assert.False(string.IsNullOrWhiteSpace(names.Mutex));
-        Assert.False(string.IsNullOrWhiteSpace(names.Pipe));
+        static string Masked(string name) => Regex.Replace(name, @"\d", "0");
+        Assert.Matches(@"^Global\\SyncSharkDesktop\.S-0-[0-]+\.SingleInstance$", Masked(names.Mutex));
+        Assert.Matches(@"^SyncSharkDesktop\.S-0-[0-]+\.Activate$", Masked(names.Pipe));
     }
 
     /// <summary>Shutdown closes a silent activation connection.</summary>

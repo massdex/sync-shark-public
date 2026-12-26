@@ -1,6 +1,4 @@
 using Massdex.SyncShark.Desktop.Presentation;
-using Massdex.SyncShark.Desktop.Tests.TestSupport;
-using Massdex.SyncShark.Desktop.ViewModels.Runs;
 using SyncShark.Cli.Shared;
 
 namespace Massdex.SyncShark.Desktop.Tests.ViewModels.Runs;
@@ -16,9 +14,9 @@ public sealed class ActivityChoicesTests
     [InlineData("RenameCaseLocal", "Rename", "")]
     [InlineData("MoveLocal", "Move", "previous/old.txt")]
     [InlineData("MoveRemote", "Move", "")]
-    [InlineData("DeleteRemote", "Delete/Recycle", "")]
-    [InlineData("DeleteLocal", "Delete/Recycle", "")]
-    [InlineData("Keep", "Keep on this PC", "")]
+    [InlineData("DeleteRemote", "Deletions", "")]
+    [InlineData("DeleteLocal", "Deletions", "")]
+    [InlineData("Keep", "Keep on This PC", "")]
     [InlineData("Release", "Online-only / free space", "")]
     [InlineData("PlaceOnline", "Online-only / free space", "")]
     public void Operation_matches_exactly_one_choice(string op,string expected,string prior) =>
@@ -64,7 +62,7 @@ public sealed class ActivityChoicesTests
     [Fact]
     public void Both_sections_compose_with_search_and_clear_resets_the_dot()
     {
-        var host=TestHost.CreateHost(); using var vm=new RunsViewModel(host,new SynchronousDispatcher(),host);
+        var host=TestHost.CreateHost(); using var vm=new RunsViewModel(new SynchronousDispatcher(),host, new RecordingExternalActions());
         var f=vm.Choices; var item=new RunEvent(RunEventKind.Effect,"Upload","sample.json","","Remote");
         Assert.False(vm.FilterActive); f.Operations.Single(x=>x.Label=="Upload").Selected=true;
         f.Operations.Single(x=>x.Label=="Download").Selected=true; f.FileTypes.Single(x=>x.Label=="Code/text").Selected=true;

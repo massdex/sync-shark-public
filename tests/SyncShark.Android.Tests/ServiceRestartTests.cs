@@ -5,6 +5,7 @@ using Android.Widget;
 using SyncShark.Android.Runtime;
 using SyncShark.Android.Screens;
 using SyncShark.Cli.Shared.Api;
+using SyncShark.Host.Presentation;
 
 namespace SyncShark.Android.Tests;
 
@@ -14,16 +15,10 @@ internal static class ServiceRestartTests
     internal static async Task Run(Instrumentation runner)
     {
         var context = runner.TargetContext!;
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+        using var limit = new CancellationTokenSource(Check.HangLimit);
         var deadline = limit.Token;
-        var wifi = (WifiManager)context.GetSystemService(Context.WifiService)!;
-        var automation = runner.UiAutomation!;
-        automation.AdoptShellPermissionIdentity(global::Android.Manifest.Permission.AccessWifiState);
-        bool restoreWifi;
-        try { restoreWifi = wifi.IsWifiEnabled; } finally { automation.DropShellPermissionIdentity(); }
-        bool restoreMobile = NetworkPolicy.AllowsMobileData(context);
-        using var launch = new Intent(context, typeof(ServiceTests)).AddFlags(ActivityFlags.NewTask)!;
-        var activity = (ServiceTests)runner.StartActivitySync(launch)!;
+        var restoreWifi = WifiEnabled(runner);
+        var activity = ServiceActivity.Launch(runner, context);
         using var service = new Intent(context, typeof(SyncService));
         await using var first = new TestHost(context);
         await using var next = new TestHost(context);
@@ -32,12 +27,11 @@ internal static class ServiceRestartTests
         const string id = "network";
         try {
             if (restoreWifi) await SetRadio(runner, "wifi", false, deadline);
-            NetworkPolicy.SetMobileData(context, true);
             var connectivity = (ConnectivityManager)context.GetSystemService(Context.ConnectivityService)!;
             while (connectivity.GetNetworkCapabilities(connectivity.ActiveNetwork)?.HasTransport(TransportType.Cellular) != true || !NetworkPolicy.HasInternet(context)) {
                 deadline.ThrowIfCancellationRequested(); await Task.Yield();
             }
-            await first.Open(observer => new StartupCursorTests.InterruptedWalk(observer, (_, _) => Task.CompletedTask, async () => {
+            await first.Open(observer => new InterruptedWalk(observer, (_, _) => Task.CompletedTask, async () => {
                 atStop.TrySetResult(); await finishStop.Task.WaitAsync(deadline); throw refused;
             }), local: new StartupFiles(first.Disk.Files, async () => { atTrim.TrySetResult(); await finishStart.Task.WaitAsync(deadline); }));
             await first.Add(id); await next.Open();
@@ -48,13 +42,14 @@ internal static class ServiceRestartTests
             await OfflineSignIn(runner, context, deadline);
             // Trim follows membership creation. Even on allowed cellular there must be no launch until startup finishes.
             Check.Require(first.Observer == null && !opened.IsCompleted, "runner admitted during startup");
-            NetworkPolicy.SetMobileData(context, false);
+            await first.Store.SetAppSettingsAsync(false, null, null, null, deadline, mobileData: false);
             finishStart.TrySetResult();
-            var api = await opened.WaitAsync(deadline);
+            var api = (await opened.WaitAsync(deadline))!;
             async Task<PairInfo> Pair() => ScreenHost.Value<PairInfo>((await api.Call("pair.get", new PairId(id, true), deadline)).Value);
             var held = await Pair();
-            Check.Require(!held.Running && !held.Definition.Rules.Paused && held.HoldReason == context.GetString(Resource.String.waiting_for_wifi), "service ignored startup network change");
-            NetworkPolicy.SetMobileData(context, true);
+            Check.Require(!held.Running && !held.Definition.Rules.Paused && held.HoldReason == context.GetString(Resource.String.waiting_for_wifi), "service ignored the choice saved during its start");
+            Check.Require(!await NetworkPolicy.MobileData(context).WaitAsync(deadline), "the saved choice was not read");
+            await NetworkPolicy.SetMobileData(context, true).WaitAsync(deadline);
             while ((await Pair()).CurrentLog == null) { deadline.ThrowIfCancellationRequested(); await Task.Yield(); }
             Check.Require(context.StopService(service), "stop first service");
             await atStop.Task.WaitAsync(deadline);
@@ -72,9 +67,8 @@ internal static class ServiceRestartTests
         } finally {
             finishStart.TrySetResult(); finishStop.TrySetResult();
             context.StopService(service);
-            NetworkPolicy.SetMobileData(context, restoreMobile);
             runner.RunOnMainSync(activity.Finish);
-            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+            using var cleanup = new CancellationTokenSource(Check.HangLimit);
             if (restoreWifi) await SetRadio(runner, "wifi", true, cleanup.Token);
         }
     }
@@ -83,16 +77,18 @@ internal static class ServiceRestartTests
     private static async Task OfflineSignIn(Instrumentation runner, Context context, CancellationToken deadline)
     {
         using var intent = new Intent(context, typeof(Main)).AddFlags(ActivityFlags.NewTask)!;
-        var main = (Main)runner.StartActivitySync(intent)!;
+        var main = UiWait.Start<Main>(runner, intent);
         var measure = Main.BinSize;
         var reads = 0;
         Main.BinSize = _ => Task.FromResult((long)Interlocked.Increment(ref reads));
         try {
             runner.RunOnMainSync(() => main.Navigation.SelectedItemId = Resource.Id.tab_settings);
             var page = main.Page;
-            var size = string.Format(main.GetString(Resource.String.bin_bytes), 1);
+            var size = ClientText.Format(ClientKey.BinBytes, ClientText.FormatSize(1));
+            // The bin is measured by the app itself, so its size is there before the host has started.
+            runner.RunOnMainSync(() => Check.Require(UiWait.Tree(page).Single(v => v.Clickable && v.FindViewById<TextView>(Resource.Id.row_title)?.Text == ClientText.Get(ClientKey.SeeBinSize)).PerformClick(), nameof(ClientKey.SeeBinSize)));
             await UiWait.Rendered(runner, main, () => UiWait.Tree(page).OfType<TextView>().Any(v => v.Text == size));
-            Check.Require(reads == 1 && !SyncService.Api.IsCompleted, "Bin size waited for startup or measured twice");
+            Check.Require(reads == 1 && !SyncService.Api.IsCompleted, $"Bin size waited for startup or measured twice: {reads} reads, start {SyncService.Api.Status}");
             var banner = main.FindViewById<TextView>(Resource.Id.screen_message)!;
             var offline = main.GetString(Resource.String.sign_in_offline);
             void Connect() {
@@ -108,7 +104,7 @@ internal static class ServiceRestartTests
                     Connect(); Check.Require(banner.IsShown && banner.Text == offline, "Still offline after retry");
                 });
             } finally {
-                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(EngineSettings.QuietSeconds));
+                using var cleanup = new CancellationTokenSource(Check.HangLimit);
                 await SetRadio(runner, "data", true, cleanup.Token);
             }
             await UiWait.Rendered(runner, main, () => NetworkPolicy.HasInternet(main));
@@ -123,7 +119,15 @@ internal static class ServiceRestartTests
     }
 
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static async Task SetRadio(Instrumentation runner, string radio, bool enabled, CancellationToken deadline)
+    /// <summary>The setting itself: a phone can have Wi-Fi on and use another network.</summary>
+    internal static bool WifiEnabled(Instrumentation runner)
+    {
+        var wifi = (WifiManager)runner.TargetContext!.GetSystemService(Context.WifiService)!;
+        var automation = runner.UiAutomation!;
+        automation.AdoptShellPermissionIdentity(global::Android.Manifest.Permission.AccessWifiState);
+        try { return wifi.IsWifiEnabled; } finally { automation.DropShellPermissionIdentity(); }
+    }
+    internal static async Task SetRadio(Instrumentation runner, string radio, bool enabled, CancellationToken deadline)
     {
         using var result = runner.UiAutomation!.ExecuteShellCommand($"svc {radio} {(enabled ? "enable" : "disable")}");
         using var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)result!.Fd, ownsHandle: false);

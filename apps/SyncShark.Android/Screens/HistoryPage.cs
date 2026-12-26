@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading;
 using Android.OS;
 using Android.Views;
-using SyncShark.Cli.Shared.Api;
 using SyncShark.Cli.Shared;
 using SyncShark.Host.Presentation;
 
@@ -14,14 +13,15 @@ namespace SyncShark.Android.Screens;
 internal sealed class HistoryPage
 {
     private readonly Main ui;
-    private CancellationTokenSource visible;
-    private ActivityScreen screen;
-    internal string Show = ActivityFilter.DefaultShow, Period = ActivityFilter.DefaultPeriod, PairId, Search = string.Empty;
-    private HistoryPath scope;
-    internal HistoryPath Scope => scope;
+    private CancellationTokenSource? visible;
+    private ActivityScreen? screen;
+    internal string Show = ActivityFilter.DefaultShow, Period = ActivityFilter.DefaultPeriod, Search = string.Empty;
+    internal string? PairId;
+    private HistoryPath? scope;
+    internal HistoryPath? Scope => scope;
     internal int Days => Period==ActivityFilter.Retention ? Main.RetentionDays : ActivityFilter.Days(Period);
-    internal void SelectPair(string pair){if(PairId!=pair) scope=null; PairId=pair;}
-    internal void Target(string pair,string path,bool folder)
+    internal void SelectPair(string? pair){if(PairId!=pair) scope=null; PairId=pair;}
+    internal void Target(string? pair,string? path,bool folder)
     {
         Stop();
         memory.Reset();
@@ -35,9 +35,9 @@ internal sealed class HistoryPage
     internal IReadOnlyList<PairInfo> Pairs => memory.Pairs;
     internal readonly HistoryMemory memory;
     internal DateTime? LastDay;
-    internal Bundle Run { get; private set; }
+    internal Bundle? Run { get; private set; }
     internal bool HasDetail => Run != null;
-    internal HistoryPage(Main ui, Bundle state)
+    internal HistoryPage(Main ui, Bundle? state)
     {
         this.ui = ui;
         memory = (HistoryMemory)new AndroidX.Lifecycle.ViewModelProvider(ui).Get(Java.Lang.Class.FromType(typeof(HistoryMemory)));
@@ -65,6 +65,7 @@ internal sealed class HistoryPage
         screen?.Saved();
         visible?.Cancel(); visible?.Dispose(); visible = null; screen = null;
     }
+    // One function: the new pairs are compared with those of the last time more than once, so these are replaced only after the last comparison.
     internal void HostChanged() {
         if(ui.Snapshot.Items is not {} pairs) {
             bool attached=screen!=null;
@@ -76,12 +77,21 @@ internal sealed class HistoryPage
             return;
         }
         var selected=Run?.GetString(nameof(RunLines.Pair))??PairId;
+        // Only a list that just arrived can tell that the shown pair is gone; a new pair is chosen before its list arrives.
+        if(selected!=null && !ReferenceEquals(memory.Pairs,pairs) && !pairs.Any(p=>p.Definition.Id==selected)) {
+            // The page below a run of all pairs keeps its day.
+            if(PairId!=null) LastDay=null;
+            SelectPair(selected=null);
+            Run=null;
+            memory.ParentReading=default;
+            ui.UpdateNavigation();
+        }
         var (since,until)=ActivityFilter.Bounds(LastDay??DateTime.Today,Days);
-        var run=Run==null?null:System.Text.Json.JsonSerializer.Deserialize<RunHistory>(Run.GetString(nameof(RunHistory)));
+        var run=Opened;
         long? end=Run?.ContainsKey(nameof(RunLines.End))==true?Run.GetLong(nameof(RunLines.End)):null;
         var request=new ActivityRequest(ActivityRead.Open,new(since,until,Show,Search,[..Operations],[..Types],Scope,Span:run,SpanEnd:end),Pair:selected,DetailLog:Run?.GetString(nameof(RunLines.Log)));
-        bool Changed(string id,bool logs) {
-            IEnumerable<(string,string,string)> Members(IEnumerable<PairInfo> rows)=>rows.Where(p=>id==null || p.Definition.Id==id)
+        bool Changed(string? id,bool logs) {
+            IEnumerable<(string,string,string?)> Members(IEnumerable<PairInfo> rows)=>rows.Where(p=>id==null || p.Definition.Id==id)
                 .Select(p=>(p.Definition.Id,p.Definition.ConnectionId,logs?p.CurrentLog:null));
             return memory.Instance!=ui.Snapshot.Instance || !Members(Pairs).ToHashSet().SetEquals(Members(pairs));
         }
@@ -99,7 +109,7 @@ internal sealed class HistoryPage
                 return;
             }
         }
-        screen?.HostChanged(ui.Snapshot.Generation.Value);
+        screen?.HostChanged();
     }
     internal void Preview() => new ActivityScreen(ui,this,CancellationToken.None).BuildView();
     internal void Resume() { if (visible == null) Open(); }
@@ -113,6 +123,7 @@ internal sealed class HistoryPage
     }
     internal void DrillDown(RunLine line, RunHistory run)
     {
+        LogFiles.Result(LogFiles.Navigate,LogFiles.Requested,nameof(ClientKey.RunEvents));
         Stop();
         memory.ParentReading = memory.Reading;
         memory.ParentReading.Before=null;
@@ -148,8 +159,20 @@ internal sealed class HistoryPage
     internal void AddFilterItem(IMenu menu)
     {
         var title = Filtered ? ui.GetString(Resource.String.filters_active) : ClientText.Get(ClientKey.ActivityFilters);
-        var item = menu.Add(0,Resource.Id.activity_filter,0,title);
+        var item = menu.Add(0,Resource.Id.activity_filter,0,title)!;
         item.SetIcon(Filtered ? Resource.Drawable.ic_filter_active : Resource.Drawable.ic_filter); item.SetShowAsAction(ShowAsAction.Always);
     }
     internal void Filters() => new HistoryFilters(ui,this).Show();
+    /// <summary>The line below the title: pair, period and kind, or the run whose events are shown.</summary>
+    internal string Showing()
+    {
+        string? Name(string? id) => Pairs.FirstOrDefault(p=>p.Definition.Id==id)?.Definition.Name ?? id;
+        string Joined(params string?[] parts) => string.Join(ui.GetString(Resource.String.row_separator),parts);
+        if(Run is {} detail && Opened is {} run) return Joined(Name(detail.GetString(nameof(RunLines.Pair))),
+            ClientText.Get(run.Kind==RunHistory.AutoSync ? ClientKey.RunKindAutoSync : ClientKey.RunKindRepair),RunLineText.LocalTime(run.Start));
+        return Joined([PairId==null ? ClientText.Get(ClientKey.AllPairs) : Name(PairId),
+            LastDay is {} day ? ActivityRows.DayText(day) : HistoryFilters.Periods(ui).First(p=>p.Id==Period).Label,
+            ..(Operations.Count==0 ? HistoryFilters.Shows.Where(s=>s.Id==Show) : HistoryFilters.Kinds.Where(k=>Operations.Contains(k.Id))).Select(k=>k.Label)]);
+    }
+    private RunHistory? Opened => Run?.GetString(nameof(RunHistory)) is {} text ? System.Text.Json.JsonSerializer.Deserialize<RunHistory>(text) : null;
 }

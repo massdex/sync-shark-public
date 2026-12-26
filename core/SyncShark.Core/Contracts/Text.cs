@@ -10,18 +10,14 @@ public static class Text
 
     /// <summary>Fills the template for key with the supplied named values.</summary>
     public static string Get(TextKey key, params (TextArg Name, string Value)[] values) =>
-        CliCatalogResource.Fill(Templates.Value[key], values.Select(v => (v.Name.ToString(), v.Value)).ToArray());
+        TextTemplate.Fill(Templates.Value[key], values.Select(v => (v.Name.ToString(), v.Value)).ToArray());
 
     /// <summary>All templates; loading throws if a key and a template don't match one to one.</summary>
     public static IReadOnlyDictionary<TextKey, string> All => Templates.Value;
 
-    /// <summary>The read-failure cause for an item on that side (the repeated ternary callers would otherwise copy).</summary>
-    public static TextKey ReadFailedOn(Side side) =>
-        side == Side.Local ? TextKey.ReadLocalFailed : TextKey.ReadDropboxFailed;
-
     private static IReadOnlyDictionary<TextKey, string> Load()
     {
-        using var doc = CliCatalogResource.Load(typeof(Text).Assembly, ResourceNames.Strings);
+        using var doc = EmbeddedJson.Load(typeof(Text).Assembly, ResourceNames.Strings);
         var map = new Dictionary<TextKey, string>();
         foreach (var property in doc.RootElement.EnumerateObject())
         {

@@ -1,9 +1,6 @@
 using SyncShark.Core.Act;
 using SyncShark.Core.LocalFeed;
 using SyncShark.Core.Loop;
-using SyncShark.Core.Store;
-using SyncShark.Core.Tests.Fakes;
-using SyncShark.Core.Tests.TestDoubles;
 
 namespace SyncShark.Core.Tests.Loop;
 
@@ -24,13 +21,13 @@ internal static class StopDuringFailedWalkCheck
         var cloud = new FakeDropbox(clock); var pair = await RepairChecks.Bound(root, cloud);
         await using var db = await Db.OpenAsync(pc.At("fixture.db"), default, clock);
         await db.Pairs.AddAsync(pair, default);
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var stopped = false;
+        using var stop = new CancellationTokenSource(Check.HangLimit); var stopped = false;
         void Stop() { stopped = true; stop.Cancel(); }
         var log = new RepairChecks.Log(line => {
             if (!stopFirst && !stopped && line.Split(LogLine.FieldSeparator) is ["Stage", nameof(TextKey.StageRepair), _, _, LogLine.EndedOutcome]) Stop();
         });
         await using var volume = new PairLoopChecks.JournalFree(new VolumeFeed(Path.GetPathRoot(root)!, db.Observed, log), db.Observed, _ => { }, stopFirst ? Stop : null);
-        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => (cloud, cloud), SettingsParser.Load(), log, clock);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((cloud, cloud)), SettingsParser.Load(), log, clock);
         Exception? ended = null;
         try { await loop.RunAsync(stop.Token); } catch (Exception e) { ended = e; }
         Check.Require(stopped && volume.Walks == 1, $"The stop did not meet the failed first walk (stop first: {stopFirst})");

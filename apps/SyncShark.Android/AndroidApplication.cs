@@ -1,4 +1,3 @@
-#nullable enable
 using System;
 using System.IO;
 using Android.App;
@@ -7,7 +6,6 @@ using SyncShark.Android.Account;
 using SyncShark.Android.Runtime;
 using SyncShark.Android.Screens;
 using SyncShark.Android.Storage;
-using SyncShark.Core.Contracts;
 using SyncShark.Dropbox;
 using SyncShark.Host;
 using Runner = SyncShark.Host.Host;
@@ -25,14 +23,15 @@ public sealed class AndroidApplication(IntPtr handle, JniHandleOwnership ownersh
         var root = FolderAccess.DataRoot(this);
         var appLog = Runner.OpenAppLog(root, settings.LogBufferCharacters);
         RegisterActivityLifecycleCallbacks(new Update.UpdateForeground());
-        var local = new LocalWrites(this, appLog);
+        var local = new LocalWrites(this, settings, appLog);
         Main.BinSize = local.Bin.SizeAsync;
         Main.RetentionDays = settings.LogRetentionDays;
         var api = new DropboxApi(DropboxHttp.CreateClient(settings), settings.Clock, settings, appLog);
         var commands = new Commands(Path.Combine(root, ResourceNames.ProductFolder), api,
             new TokenStore(this).Open(), new SignInBrowser(this));
+        SyncService.AppLog = appLog;
         SyncService.CreateHost = async (stop, ct) => {
-            var host = new Runner(id => commands.ProviderFor(id, ct), local, (_, store) => new ChangeObserver(store, settings, local));
+            var host = new Runner(id => commands.ProviderFor(id, ct), local, (_, store) => new ChangeObserver(store, settings, local, appLog));
             await host.AttachAsync(root, stop, ct);
             return (host, new HostApi(host, commands));
         };

@@ -1,8 +1,10 @@
+using SyncShark.Core.Contracts;
 using Massdex.SyncShark.Desktop.Host;
 using Massdex.SyncShark.Desktop.ViewModels.FolderPairs;
 using Massdex.SyncShark.Desktop.Host.Contracts;
 using Massdex.SyncShark.Desktop.Presentation;
 using Massdex.SyncShark.Desktop.Services;
+using LogFiles = SyncShark.Cli.Shared.LogFiles;
 
 namespace Massdex.SyncShark.Desktop.ViewModels.Notices;
 
@@ -12,7 +14,12 @@ public sealed partial class NoticesViewModel : ViewModelBase
 {
     private readonly IStructuredHost host;
     private PairInfo? pair;
+    /// <summary>How many rows one page holds.</summary>
+    internal int PageLength { get; }
     private readonly bool hasPicker;
+    private readonly Connections.ConnectionsViewModel? accounts;
+    /// <summary>Readable account names keyed by connection id, from the account switcher's source.</summary>
+    public IReadOnlyDictionary<string,string>? AccountNames => accounts?.Names;
     private NoticeRow? detail;
     private readonly Func<string, AsyncRelayCommand> copyPath;
     private (string? Id,bool Hidden) scope;
@@ -25,43 +32,49 @@ public sealed partial class NoticesViewModel : ViewModelBase
     private long generation;
     private CancellationTokenSource reads = new();
     internal NoticeRow[] Roots { get; private set; } = [];
-    private const string NoticeRetryAll = nameof(NoticeRetryAll);
-    private const string NoticeIgnoreAll = nameof(NoticeIgnoreAll);
-    private const string NoticeUnhideAll = nameof(NoticeUnhideAll);
     internal Task Load { get; private set; } = Task.CompletedTask;
-    private readonly NoticeActions actions;
+    internal readonly NoticeActions actions;
     private bool reading;
     public bool Reading { get => reading; internal set { if (SetProperty(ref reading,value)) RaiseActions(); } }
 
     /// <summary>Bind commands to an explicit row, the page's selected notice, or the filtered set.</summary>
-    public NoticesViewModel(IStructuredHost host, IDialogService dialogs, IExternalActions? external = null,bool hasPicker=true)
+    public NoticesViewModel(IStructuredHost host, IDialogService dialogs, IExternalActions external,bool hasPicker=true,Connections.ConnectionsViewModel? accounts=null,EngineSettings? settings=null)
     {
-        this.host = host;
+        this.host = host; this.accounts=accounts; PageLength=(settings ?? SettingsParser.Load()).StoragePageSize;
+        if(accounts!=null) accounts.PropertyChanged+=(_,e)=>{ if(e.PropertyName==nameof(accounts.Names)) OnPropertyChanged(nameof(AccountNames)); };
         actions = new(this, host, dialogs);
-        this.external=external ??= new WpfExternalActions();
+        this.external=external;
         copyPath = path => Command(() => external.CopyText(path));
         this.hasPicker=hasPicker;
-        if(hasPicker) PairOptions=Runs.PairOption.For(PairOptions,host.Pairs,Runs.PairOption.All.PairId,includeAll:true);
-        Choices = new(() => { Done = null; page = default; OnPropertyChanged(nameof(FilterActive)); Refresh(); });
-        ClearFilters = Command(() => { ShowVisible(null); Refresh(); });
-        RefreshRead = Command(Refresh);
+        if(hasPicker) PairOptions=PairOption.For(PairOptions,host.Pairs,PairOption.All.PairId,includeAll:true);
+        Choices = new(() => { Done = null; page = default; OnPropertyChanged(nameof(FilterActive)); Narrow(); });
+        ClearFilters = Command(() => { ShowVisible(null); Narrow(); });
+        RefreshRead = Command(() => { LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, ClientKey.Retry.ToString()); Refresh(); });
         // The page after keeps its start until its read succeeds, so a failed read can be tried again.
-        NextPage = Bind(_ => { page = (page.Next,page.Next); Refresh(); return Load; }, _ => MorePages);
+        NextPage = Bind(_ => { LogFiles.Result(LogFiles.Navigate, LogFiles.Requested, nameof(ClientKey.NoticeNextPage)); page = (page.Next,page.Next); Narrow(); return Load; }, _ => MorePages);
         // Only Mute follows the item when its listed reason changes.
         Retry = actions.Action(NoticeOffer.Retry, t => host.Call(HostMethods.ItemRetry, new ItemPath(t.PairId,t.Item.Path!,t.Item.Code)));
         Ignore = actions.Action(NoticeOffer.Ignore, t => host.Call(HostMethods.ItemSetIgnored,new SetIgnored(t.PairId,t.Item.Path!,true,t.Item.Code)));
         Mute = actions.Action(NoticeOffer.Mute, t => host.Call(HostMethods.ItemSetIgnored,new SetIgnored(t.PairId,t.Item.Path!,false,t.Item.Code,Mute:true)),set:false);
         Restore = actions.Action(NoticeOffer.Restore, t => host.Call(HostMethods.ItemSetIgnored,new SetIgnored(t.PairId,t.Item.Path!,false,t.Item.Code)));
         SyncAgain=actions.Folder(NoticeOffer.SyncAgain,FolderChangeRow.Both,FolderChangeRow.Synced);
-        KeepNotSynced=actions.StateAction(NoticeOffer.KeepNotSynced,FolderStateChange.NotSynced,ClientKey.KeepNotSyncedTitle,ClientKey.NoticeKeepNotSyncedCount,ClientKey.FolderKeepBoth,null);
-        Exclude=actions.StateAction(NoticeOffer.Exclude,FolderStateChange.NotSynced,ClientKey.NoticeExclude,ClientKey.NoticeExcludeCount,ClientKey.FolderKeepBoth,actions.Folder(NoticeOffer.Exclude,FolderChangeRow.Synced,FolderChangeRow.Both));
-        KeepDropboxOnly=actions.StateAction(NoticeOffer.KeepDropboxOnly,FolderStateChange.DropboxOnly,ClientKey.KeepDropboxOnlyTitle,ClientKey.NoticeKeepDropboxOnlyCount,ClientKey.NoticeKeptDropboxOnly,null);
+        KeepNotSynced=actions.StateAction(NoticeAction.KeepNotSynced,ClientKey.NoticeKeepNotSyncedCount,null);
+        Exclude=actions.StateAction(NoticeAction.Exclude,ClientKey.NoticeExcludeCount,actions.Folder(NoticeOffer.Exclude,FolderChangeRow.Synced,FolderChangeRow.Both));
+        KeepDropboxOnly=actions.StateAction(NoticeAction.KeepDropboxOnly,ClientKey.NoticeKeepDropboxOnlyCount,null);
+        KeepRoots = actions.Roots(reset:false);
+        ResetRoots = actions.Roots(reset:true);
         Rename = actions.RenameAction(NoticeOffer.Rename,swap:false);
         Swap = actions.RenameAction(NoticeOffer.Swap,swap:true);
+        UseThisVersion = actions.Action(NoticeOffer.UseThisVersion, t => host.Call(HostMethods.ItemUseThisVersion,new ItemPath(t.PairId,t.Item.Path!,t.Item.Code)),set:false);
         Delete = actions.Action(NoticeOffer.DeleteRefusedVersion, t =>
-            dialogs.Confirm(ConfirmRequest.DeletePcFile(NoticeActionDisplay.Delete.Label,t.PairName,t.Item.Path!))
+            dialogs.Confirm(ConfirmRequest.DeletePcFile(NoticeActionDisplay.Delete.Label,t.PairName,FullPath(t)))
                 ? host.Call(HostMethods.ItemDeleteRefusedVersion,new DeleteRefusedVersion(t.PairId,t.Item.Path!,t.Item.Version!)) : null, set:false);
+        SetActions = [.. NoticeActionDisplay.Set.Select(a => new NoticeButton(a, this, Choices))];
     }
+
+    // A pair that is gone has no folder to name; the host then refuses the action.
+    private string FullPath(NoticeTarget target) => host.Pairs.FirstOrDefault(p=>p.Definition.Id==target.PairId) is {} owner
+        ? PathNames.NormalizeLocalPath(Path.Combine(owner.Definition.LocalRoot,target.Item.Path!)) : target.Item.Path!;
 
     // The host matches Search on the list, the summaries, the set walks and the set previews alike.
     internal string? HostSearch => Search.Length == 0 ? null : Search;
@@ -74,15 +87,15 @@ public sealed partial class NoticesViewModel : ViewModelBase
     }
 
     /// <summary>Pairs available for filtering.</summary>
-    public IReadOnlyList<Runs.PairOption> PairOptions { get; private set; }=[];
+    public IReadOnlyList<PairOption> PairOptions { get; private set; }=[];
     /// <summary>Setting a null, unknown or unchanged pair ID leaves the selection unchanged.</summary>
     public string? SelectedPairId {
         get=>pair?.Definition.Id ?? PairOptions.FirstOrDefault()?.PairId;
         set {
             if(value==null || value==SelectedPairId) return;
             var pairs=host.Pairs;
-            if(value==Runs.PairOption.All.PairId) ReadPair(null,pairs);
-            else if(pairs.FirstOrDefault(p=>p.Definition.Id==value) is {} next) ReadPair(next,[next]);
+            if(value==PairOption.All.PairId) ReadPair(null,pairs,saves:false);
+            else if(pairs.FirstOrDefault(p=>p.Definition.Id==value) is {} next) ReadPair(next,[next],saves:false);
         }
     }
     /// <summary>The filter's reason and character choices; as a command parameter, the filtered set.</summary>
@@ -92,15 +105,13 @@ public sealed partial class NoticesViewModel : ViewModelBase
     /// <summary>Pair whose current notices are displayed.</summary>
     public PairInfo? Pair { get => pair; set { if (SetProperty(ref pair,value)) Refresh(); } }
     /// <summary>Show ignored notices instead of visible notices.</summary>
-    public bool Ignored { get => ignored; set { if (SetProperty(ref ignored,value)) Refresh(); } }
+    public bool Ignored { get => ignored; set { if (SetProperty(ref ignored,value)) Narrow(); } }
     /// <summary>Filter by path; the host searches the whole filtered set.</summary>
-    public string Search { get => search; set { if (SetProperty(ref search,value)) { Done = null; OnPropertyChanged(nameof(FilterActive)); page = default; Refresh(); } } }
+    public string Search { get => search; set { if (SetProperty(ref search,value)) { Done = null; OnPropertyChanged(nameof(FilterActive)); page = default; Narrow(); } } }
     /// <summary>Whether the list has a page after the shown one.</summary>
     public bool MorePages => page.Next != null;
-    /// <summary>The shown notices: the page's rows, the pair notice first on the unfiltered list's first page.</summary>
-    public IReadOnlyList<ItemInfo> Rows => [.. Roots.Select(r => r.Target.Item)];
     public string? ReadError { get; private set; }
-    public bool FilterActive => Search.Length!=0 || Ignored || pair != null && PairOptions.Any(o=>o!=Runs.PairOption.All && o.PairId!=SelectedPairId) || Choices.Filter.Active;
+    public bool FilterActive => Search.Length!=0 || Ignored || pair != null && PairOptions.Any(o=>o!=PairOption.All && o.PairId!=SelectedPairId) || Choices.Filter.Active;
     public string HeaderStatus => ReadError ?? ItemCountLabel;
     internal Func<bool>? IsShown { get; init; }
     /// <summary>Show the bulk loader only in its original scope.</summary>
@@ -110,40 +121,41 @@ public sealed partial class NoticesViewModel : ViewModelBase
         get {
             if (progress is not {} action || action.Id != SelectedPairId) return null;
             return IsShown?.Invoke() != false && host.Pairs.FirstOrDefault(p => p.Definition.Id == action.Id)?.Notices is {} count
-                ? ClientText.Format(ClientKey.HomeDetailPair,action.Text,ClientText.Format(ClientKey.NoticeOpenForPair,count)) : action.Text;
+                ? ClientText.Format(ClientKey.HomeDetailPair,action.Text,count==1 ? ClientText.Get(ClientKey.OneCurrentNotice) : ClientText.Format(ClientKey.NoticeOpenForPair,count)) : action.Text;
         }
     }
     internal (string Id,string Text)? Done {
         get => progress;
         set { progress = value; OnPropertyChanged(nameof(ActionText)); OnPropertyChanged(nameof(IsApplying)); }
     }
-    private long SetCount => NoticeOffer.Count(Choices.Filter.Scope);
-    public string ItemCountLabel => ReadError != null && Roots.Length == 0 ? string.Empty : ClientText.Format(ClientKey.NoticeItemCount,SetCount);
-    public string RetryLabel => Text.DesktopText.Format(NoticeRetryAll,SetCount);
-    public string IgnoreLabel => Text.DesktopText.Format(NoticeIgnoreAll,SetCount);
-    public string RestoreLabel => Text.DesktopText.Format(NoticeUnhideAll,SetCount);
+    /// <summary>The title row's actions on the filtered set.</summary>
+    public IReadOnlyList<NoticeButton> SetActions { get; }
+    public string ItemCountLabel => ReadError != null && Roots.Length == 0 ? string.Empty : ClientText.Format(ClientKey.NoticeItemCount,NoticeOffer.Count(Choices.Filter.Scope));
     internal NoticeRow ToRow(PairInfo owner, ItemInfo item, bool hidden) => new(new(owner.Definition.Id,owner.Definition.Name,
         Offers == null ? item : item with { Actions = [.. item.Actions?.Where(Offers.Contains) ?? []] },hidden),
-        OpenPair == null ? null : Command(() => OpenPair(owner.Definition.Id)),this) { CopyPath = copyPath };
+        OpenPair == null ? null : Command(() => OpenPair(owner.Definition.Id)),this) {
+        // An item under a name Windows refuses is only in Dropbox, so its path opens its folder there.
+        PathLink = item.Code != nameof(TextKey.FailNameForbidden) ? copyPath : path => Command(() =>
+            external.OpenLink(DropboxFolderLink.Build(PathNames.Parent(PathNames.RootedDropboxPath(owner.Definition.RemoteRoot,path))))) };
     /// <summary>The row actions offered, or null for every action the host lists.</summary>
     internal string[]? Offers { get; init; }
     /// <summary>Opens a row's pair, or null for rows without that action.</summary>
     internal Func<string,Task>? OpenPair { get; init; }
-    public IReadOnlyList<NoticeRow> ActivityRows { get; private set; } = [];
+    /// <summary>The shown notices: the page's rows, the pair notice first on the unfiltered list's first page.</summary>
+    public IReadOnlyList<NoticeRow> ActivityRows => Roots;
     /// <summary>Replace the shown page with the one after it.</summary>
     public AsyncRelayCommand NextPage { get; }
-    /// <summary>Capture the list's pair and visibility with its selection.</summary>
-    public ItemInfo? Row
-    {
-        get => Detail?.Target.Item;
-        set => Detail = value != null && pair != null ? ToRow(pair, value, Ignored) : null;
-    }
+    /// <summary>The selected notice, or null.</summary>
     public NoticeRow? Detail
     {
         get => detail;
-        set { detail = value; OnPropertyChanged(nameof(Row)); OnPropertyChanged(); RaiseActions(); }
+        set { detail = value; OnPropertyChanged(); RaiseActions(); }
     }
-    internal void RaiseActions() { foreach (var command in new[] { Retry, Ignore, Mute, Restore, Exclude, SyncAgain, KeepNotSynced, KeepDropboxOnly, Rename, Swap, Delete }) command?.RaiseCanExecuteChanged(); }
+    internal void RaiseActions()
+    {
+        foreach (var command in NoticeActionDisplay.All.Select(a => a.Command(this)).Concat([KeepRoots, ResetRoots])) command?.RaiseCanExecuteChanged();
+        foreach (var action in SetActions) action.Changed();
+    }
     /// <summary>Retry the item.</summary>
     public AsyncRelayCommand Retry { get; }
     /// <summary>Hide the notice.</summary>
@@ -158,10 +170,16 @@ public sealed partial class NoticesViewModel : ViewModelBase
     public AsyncRelayCommand KeepNotSynced { get; }
     /// <summary>Keep the notice's Dropbox item out of this PC, previewed first; refused where the item is also on this PC.</summary>
     public AsyncRelayCommand KeepDropboxOnly { get; }
+    /// <summary>Accept the roots of the notice's own pair and keep its history, confirmed first.</summary>
+    public AsyncRelayCommand KeepRoots { get; }
+    /// <summary>Accept the roots of the notice's own pair and start a first sync, confirmed first.</summary>
+    public AsyncRelayCommand ResetRoots { get; }
     /// <summary>Rename the names Windows cannot use in Dropbox, previewed first.</summary>
     public AsyncRelayCommand Rename { get; }
     /// <summary>Replace the characters Windows cannot use in names, previewed first.</summary>
     public AsyncRelayCommand Swap { get; }
+    /// <summary>Put this PC's version, which a conflict replaced, back in place.</summary>
+    public AsyncRelayCommand UseThisVersion { get; }
     /// <summary>Confirm deletion of the refused version only.</summary>
     public AsyncRelayCommand Delete { get; }
 
@@ -169,52 +187,58 @@ public sealed partial class NoticesViewModel : ViewModelBase
     {
         Roots = rows;
         Detail = null;
-        ShowRows();
+        OnPropertyChanged(nameof(ActivityRows));
     }
 
-    private void ShowRows() { ActivityRows = Roots; OnPropertyChanged(nameof(ActivityRows)); }
     internal void ShowReadError(string? reason) {
-        ReadError=reason == null ? null : ClientText.Format(ClientKey.NoticeRefreshFailed,reason.TrimEnd('.'));
+        ReadError=reason == null ? null : RefreshFailed(reason);
         OnPropertyChanged(nameof(ReadError)); OnPropertyChanged(nameof(ItemCountLabel)); OnPropertyChanged(nameof(HeaderStatus));
     }
 
+    internal Task<ApiResult> ReadList(ItemList query,CancellationToken ct) => host.Call(HostMethods.For<ItemList>(),query,ct);
+    internal static string ReadFailure(ApiResult reply) => HostOutcomeText.ForPair(null,reply,ClientKey.NoticeUnreadable);
+    private static string RefreshFailed(string reason) => ClientText.Format(ClientKey.NoticeRefreshFailed,reason.TrimEnd('.'));
+
+    // A filter or page change reads the notices only: the stopped drives and the preserved saves do not depend on it.
+    private void Narrow() { if(PreviewPairs==null) ApplyPairs(true,true,saves:false); else Refresh(); }
     /// <summary>Read current notices for the selection, discarding superseded responses.</summary>
     public void Refresh() {
         if(PreviewPairs==null) { ApplyPairs(true,true); return; }
         // No pairs (null) suspends the preview: nothing is read and the shown rows stay until the view reads again.
         if(PreviewPairs() is not {} owners) return; StopPreview(); var read=generation; reads=new();
         pair=owners.Count==1 ? owners[0] : null;
-        Load=NoticePreviewRows.ReadPreview(this,host,owners,read,reads.Token);
+        Load=NoticePreviewRows.ReadPreview(this,owners,read,reads.Token);
     }
     internal void StopPreview() { page = default; ++generation; reads.Cancel(); }
     internal Func<IReadOnlyList<PairInfo>?>? PreviewPairs { get; init; }
     internal string? PreviewSearch { get; set; }
     internal long Generation => generation;
 
-    internal void ApplyPairs(bool shown,bool force=false) {
+    internal void ApplyPairs(bool shown,bool force=false,bool saves=true) {
         if (progress != null) { OnPropertyChanged(nameof(ActionText)); OnPropertyChanged(nameof(IsApplying)); }
         var pairs=host.Pairs;
         var next=pair==null ? null : pairs.FirstOrDefault(p=>p.Definition.Id==SelectedPairId) ?? pairs.FirstOrDefault();
-        var options=hasPicker ? Runs.PairOption.For(PairOptions,pairs,next?.Definition.Id ?? Runs.PairOption.All.PairId,includeAll:true) : PairOptions;
+        var options=hasPicker ? PairOption.For(PairOptions,pairs,next?.Definition.Id ?? PairOption.All.PairId,includeAll:true) : PairOptions;
         if(!ReferenceEquals(options,PairOptions)) {
             PairOptions=options; OnPropertyChanged(nameof(PairOptions)); OnPropertyChanged(nameof(SelectedPairId)); OnPropertyChanged(nameof(FilterActive));
         }
         IReadOnlyCollection<PairInfo> selected=next==null ? pairs : [next];
         if(shown && (force || reads.IsCancellationRequested || owners.Count!=selected.Count || owners.Zip(selected).Any(x=>
-            !PairDef.SameValues(x.First.Definition,x.Second.Definition) || x.First.Notices!=x.Second.Notices))) ReadPair(next,selected);
+            !PairDef.SameValues(x.First.Definition,x.Second.Definition) || x.First.Notices!=x.Second.Notices))) ReadPair(next,selected,saves);
+        else RaiseActions(); // A pair can start or stop waiting without a change of its notices.
     }
-    private void ReadPair(PairInfo? nextPair,IReadOnlyCollection<PairInfo> selected) {
+    private void ReadPair(PairInfo? nextPair,IReadOnlyCollection<PairInfo> selected,bool saves) {
         var next=(nextPair?.Definition.Id ?? PairOptions.FirstOrDefault()?.PairId,Ignored);
         if (actions.Applying && scope == next) return;
         var read = Interlocked.Increment(ref generation);
         pair=nextPair; OnPropertyChanged(nameof(Pair)); OnPropertyChanged(nameof(SelectedPairId));
         bool changed=!owners.Select(p=>p.Definition.Id).SequenceEqual(selected.Select(p=>p.Definition.Id));
         owners=selected;
-        if(scope!=next || changed) { Done=null; scope=next; Row=null; page=default; Choices.Clear(); Roots=[]; ReadError=null; OnPropertyChanged(nameof(ReadError)); OnPropertyChanged(nameof(Rows)); ShowRows(); }
+        if(scope!=next || changed) { Done=null; scope=next; Detail=null; page=default; Choices.Clear(); Roots=[]; ReadError=null; OnPropertyChanged(nameof(ReadError)); OnPropertyChanged(nameof(ActivityRows)); }
         OnPropertyChanged(nameof(FilterActive));
         reads.Cancel(); reads = new();
         Reading = owners.Count!=0;
-        Load = Task.WhenAll(ReadFailedSaves(read,reads.Token), Reading ? ReadNotices(Ignored,read,reads.Token) : Task.CompletedTask);
+        Load = Task.WhenAll(saves ? ReadFailedSaves() : Task.CompletedTask, Reading ? ReadNotices(Ignored,read,reads.Token) : Task.CompletedTask);
     }
     // The reason summary (counts and actions per reason), the chosen names reason's character summary, then the one page; all match Search.
     private async Task ReadNotices(bool hidden,long read,CancellationToken ct)
@@ -223,16 +247,18 @@ public sealed partial class NoticesViewModel : ViewModelBase
         {
             var query = Choices.Filter.Page(string.Empty,hidden,null,HostSearch);
             var selected=owners; var start=page.After; var characters=Choices.Filter.ReadsCharacters;
-            var result = await Task.Run(() => NoticeQuery.Page(host,selected,query,hidden,characters,start,ct),ct);
+            var result = await Task.Run(() => NoticePages.Read(ReadList,selected,query,hidden,characters,start,PageLength,ct),ct);
             if (read != generation) return;
-            if (result.Error != null) { ShowReadError(result.Error); return; }
-            Choices.Show(result.Reasons,result.Parts);
+            var failure = result.Failed is {} reply ? ReadFailure(reply) : null;
+            if (failure != null && result.Rows.Count == 0) { ShowReadError(failure); return; } // Nothing newer to show in place of the rows.
+            List<NoticeTarget> Targets(List<(PairInfo Owner,ItemInfo Item)> rows) => rows.ConvertAll(row => new NoticeTarget(row.Owner.Definition.Id,row.Owner.Definition.Name,row.Item,hidden));
+            Choices.Show(Targets(result.Reasons),Targets(result.Parts));
             Roots = [.. result.Rows.Select(row => ToRow(row.Owner,row.Item,hidden))];
-            page.Next = result.Next; ReadError = null;
-            ShowRows(); RaiseActions(); NextPage.RaiseCanExecuteChanged();
-            foreach (var name in new[] { nameof(ReadError), nameof(Rows), nameof(ItemCountLabel), nameof(HeaderStatus), nameof(MorePages), nameof(FilterActive), nameof(RetryLabel), nameof(IgnoreLabel), nameof(RestoreLabel) }) OnPropertyChanged(name);
+            page.Next = result.Next; ReadError = failure == null ? null : RefreshFailed(failure);
+            RaiseActions(); NextPage.RaiseCanExecuteChanged();
+            foreach (var name in new[] { nameof(ActivityRows), nameof(ReadError), nameof(ItemCountLabel), nameof(HeaderStatus), nameof(MorePages), nameof(FilterActive) }) OnPropertyChanged(name);
         }
-        catch (Exception) { if (read == generation && !ct.IsCancellationRequested) ShowReadError(ClientText.Get(ClientKey.NoticeUnreadable)); }
+        catch (Exception e) { if (read == generation && !ct.IsCancellationRequested) { Report(e); ShowReadError(ClientText.Get(ClientKey.NoticeUnreadable)); } }
         finally { if (read == generation) Reading=false; }
     }
 }

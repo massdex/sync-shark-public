@@ -1,4 +1,3 @@
-#if WINDOWS
 using Fsp;
 
 namespace SyncShark.DriveMount;
@@ -14,9 +13,19 @@ internal sealed class MountedVolume : IDisposable
         var mount=preference().Letter+":";
         driver=new(volume) { Prefix=DrivePreference.NetworkPrefix(account), FileSystemName="SyncShark", CasePreservedNames=true,
             UnicodeOnDisk=true, PostCleanupWhenModifiedOnly=false, FlushAndPurgeOnCleanup=true };
-        try { int status=driver.Preflight(mount); if(status>=0) status=driver.Mount(mount); if(status<0) throw new IOException(Text.Get(TextKey.DriveMountFailed,(TextArg.Path,mount),(TextArg.Value,status.ToString("X8",System.Globalization.CultureInfo.InvariantCulture)))); }
-        catch { driver.Dispose(); throw; }
+        try {
+            int status=driver.Preflight(mount);
+            if(status>=0) status=driver.Mount(mount);
+            if(status<0) throw new IOException(Text.Get(TextKey.DriveMountFailed,(TextArg.Path,mount),(TextArg.Value,status.ToString("X8",System.Globalization.CultureInfo.InvariantCulture))));
+        }
+        catch {
+            driver.Dispose();
+            throw;
+        }
     }
-    public void Dispose() { volume.Stop(); try { driver.Dispose(); } finally { volume.ReleaseClean(); } }
+    public void Dispose() {
+        volume.Stop();
+        try { driver.Dispose(); }
+        finally { volume.ReleaseClean(); }
+    }
 }
-#endif

@@ -1,5 +1,3 @@
-using Massdex.SyncShark.Desktop.Services;
-
 namespace Massdex.SyncShark.Desktop.Tests.TestSupport;
 
 /// <summary>Records the OS actions the path buttons request, without touching the desktop.</summary>
@@ -10,6 +8,9 @@ public sealed class RecordingExternalActions : IExternalActions
 
     /// <summary>Links asked to open.</summary>
     public List<string> OpenedLinks { get; } = [];
+
+    /// <summary>What Windows does with a link after it was asked; a test lets it fail here.</summary>
+    public Action Launch { get; set; } = () => { };
 
     /// <summary>Texts copied.</summary>
     public List<string> CopiedTexts { get; } = [];
@@ -24,11 +25,13 @@ public sealed class RecordingExternalActions : IExternalActions
     public void OpenLink(string path)
     {
         OpenedLinks.Add(path);
+        Launch();
     }
 
     /// <inheritdoc />
-    public void CopyText(string text)
+    public ApiResult CopyText(IReadOnlyList<string> lines)
     {
-        CopiedTexts.Add(text);
+        CopiedTexts.Add(string.Join(Environment.NewLine, lines));
+        return ApiResult.Success;
     }
 }

@@ -6,8 +6,7 @@ namespace SyncShark.Host.Presentation;
 
 /// <summary>
 /// The two first-sync choices one action carries (which side wins when files differ; what happens to one-sided items):
-/// their order, engine defaults, wire values, words and effect. <c>device</c> is the client's word for its own side (PC, phone)
-/// and <c>bin</c> the word for where it puts removed local files.
+/// their order, engine defaults, wire values, words and effect. <c>device</c> is the client's word for its own side (PC, phone).
 /// </summary>
 public static class FirstSyncChoice
 {
@@ -27,7 +26,7 @@ public static class FirstSyncChoice
 
     /// <summary>The words for a "when files differ" choice.</summary>
     public static string DiffersText(FirstRunPolicy rule, string device) => rule switch {
-        FirstRunPolicy.LocalWins => ClientText.Format(ClientKey.FirstSyncThisPc, device), FirstRunPolicy.DropboxWins => ClientText.Get(ClientKey.FirstSyncDropbox), _ => ClientText.Get(ClientKey.FirstSyncNewest) };
+        FirstRunPolicy.LocalWins => ClientText.Format(ClientKey.FirstSyncThisDevice, device), FirstRunPolicy.DropboxWins => ClientText.Get(ClientKey.FirstSyncDropbox), _ => ClientText.Get(ClientKey.FirstSyncNewest) };
 
     /// <summary>The wire value of a "when files differ" choice.</summary>
     public static string DiffersValue(FirstRunPolicy rule) => FolderStateChange.DiffersChoices.First(c => c.Policy == rule).Word;
@@ -36,12 +35,23 @@ public static class FirstSyncChoice
     public static string OneSideText(string oneSide) => ClientText.Get(oneSide switch {
         FolderStateChange.Keep => ClientKey.KeepEverything, FolderStateChange.Match => ClientKey.MatchExactly, _ => ClientKey.RespectDeletes });
 
-    /// <summary>The engine's reason these two choices cannot be used together, otherwise the effect of the "files on one side" choice.</summary>
     /// <summary>The engine's reason these choices cannot be used together, or null when they can.</summary>
     public static string? Refusal(FirstRunPolicy differs, string oneSide) => FirstSyncRange.Refusal(differs, FolderStateChange.Policy(FolderStateChange.OneSideChoices,oneSide));
 
-    public static string Effect(FirstRunPolicy differs, string oneSide, string device, string bin) =>
-        Refusal(differs, oneSide) ?? (oneSide == FolderStateChange.Match
-            ? differs == FirstRunPolicy.LocalWins ? ClientText.Format(ClientKey.MatchPcEffect, device) : ClientText.Format(ClientKey.MatchDropboxEffect, device, bin)
-            : ClientText.Get(oneSide == FolderStateChange.Respect ? ClientKey.RespectEffect : ClientKey.KeepEverythingEffect));
+    /// <summary>What a "when files differ" choice does, or null when its own words say it all.</summary>
+    public static string? WinnerEffect(FirstRunPolicy rule, string device) => rule switch {
+        FirstRunPolicy.NewestWins => ClientText.Get(ClientKey.FirstSyncNewestEffect), FirstRunPolicy.LocalWins => ClientText.Format(ClientKey.FirstSyncDeviceEffect, device), _ => null };
+
+    /// <summary>The engine's reason these two choices cannot be used together, otherwise their effect: how Newest wins decides, then what happens to files on one side.
+    /// <paramref name="rejoin"/> is for a folder that syncs again, where a file deleted on either side takes the other copy with it;
+    /// without <paramref name="newest"/> the client shows <see cref="WinnerEffect"/> beside the first choice.</summary>
+    public static string Effect(FirstRunPolicy differs, string oneSide, string device, bool rejoin = false, bool newest = true)
+    {
+        if (Refusal(differs, oneSide) is { } refusal) return refusal;
+        if (oneSide == FolderStateChange.Match)
+            return ClientText.Format(differs == FirstRunPolicy.LocalWins ? ClientKey.MatchDeviceEffect : ClientKey.MatchDropboxEffect, device);
+        var kept = oneSide != FolderStateChange.Respect ? ClientText.Get(ClientKey.KeepEverythingEffect)
+            : rejoin ? ClientText.Get(ClientKey.RejoinDeleted) : ClientText.Format(ClientKey.RespectEffect, device);
+        return newest && differs == FirstRunPolicy.NewestWins ? string.Join(' ', WinnerEffect(differs, device), kept) : kept;
+    }
 }

@@ -8,8 +8,8 @@ $script:PackageVersion = '@PUBLISHED_VERSION@'
 $script:UninstallSource = $MyInvocation.MyCommand.ScriptBlock.Ast.Extent.Text
 
 # Return the same no-follow handle used for the hash; read-only sharing permits launching the CLI.
-function Open-PackageMember([string]$Path, [string]$Hash, [switch]$ForStop) {
-    $file = if ($ForStop) { [SetupFileSystem]::OpenFile($Path) } else { [SetupFileSystem]::OpenMutableFile($Path) }
+function Open-PackageMember([string]$Path, [string]$Hash) {
+    $file = [SetupFileSystem]::OpenFile($Path)
     try {
         if ($file.Hash() -cne $Hash) { throw ([Massdex.SyncShark.SetupMessages]::Text('uninstall.changed',[object[]]@($Path))) }
         return $file
@@ -30,78 +30,58 @@ function Stop-PackageDesktop($Desktop) {
     }
 }
 
+# Verify every runtime file and hold it against change while the app and then the host are stopped.
+function Stop-PackageRuntime([string]$target, $members, [scriptblock]$Stop) {
+    $launch = [Collections.Generic.List[IDisposable]]::new()
+    try {
+        $launch.Add([SetupFileSystem]::OpenDirectory($target))
+        $hostPresent = [SetupFileSystem]::Exists((Join-Path $target '@HOST@'))
+        $desktop = $null; $launcher = $null
+        foreach ($member in $members) {
+            if ([IO.Path]::GetFileName($member.Path) -cne $member.Path) { continue }
+            $path = Join-Path $target $member.Path
+            if (-not $hostPresent -and ($member.Path -cne '@DESKTOP@' -or -not [SetupFileSystem]::Exists($path))) { continue }
+            $verified = Open-PackageMember $path $member.Hash
+            $launch.Add($verified)
+            if ($member.Path -ceq '@CLI@') { $launcher = $verified.Path }
+            if ($member.Path -ceq '@DESKTOP@') { $desktop = $verified }
+        }
+        if ($desktop) { Stop-PackageDesktop $desktop }
+        if ($hostPresent) {
+            if (-not $launcher) { throw ([Massdex.SyncShark.SetupMessages]::Text('payload.missing',[object[]]@('@CLI@'))) }
+            & $Stop $launcher
+        }
+    } finally { foreach ($handle in $launch) { $handle.Dispose() } }
+}
+
 function Remove-SyncSharkPackage([string]$Root, [scriptblock]$Unregister, [scriptblock]$Stop) {
     $version = $script:PackageVersion
     if ($version -cnotmatch '^\d+\.\d+\.\d+$') { throw ([Massdex.SyncShark.SetupMessages]::Text('uninstall.unbuilt',[object[]]@())) }
     $members = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($script:PackageMembers)))
-    $target = [IO.Path]::GetFullPath((Join-Path $Root 'app'))
-    $held = [Collections.Generic.List[IDisposable]]::new(); $files = [Collections.Generic.List[object]]::new()
-    $support = [Collections.Generic.List[object]]::new()
-    $dirs = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
-    $sha = [Security.Cryptography.SHA256]::Create()
+    $target = [IO.Path]::GetFullPath((Join-Path $Root '@PROGRAM@'))
+    $held = [Collections.Generic.List[IDisposable]]::new()
     try {
         # Pin ordinary ancestors and share the setup claim through the last filesystem effect.
         foreach ($handle in [SetupFileSystem]::OpenAncestry($Root, $false)) { $held.Add($handle) }
-        $ancestry = [Collections.Generic.Stack[string]]::new()
         $held.Add([SetupFileSystem]::OpenClaim((Join-Path $Root '@SETUPLOCK@')))
-        $self = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($script:UninstallSource))).Replace('-','')
-        if ($Stop) {
-            $launch = [Collections.Generic.List[IDisposable]]::new()
-            try {
-                $launch.Add([SetupFileSystem]::OpenDirectory($target))
-                $hostPresent = [SetupFileSystem]::Exists((Join-Path $target '@HOST@'))
-                $desktop = $null; $launcher = $null
-                foreach ($member in $members) {
-                    if ([IO.Path]::GetFileName($member.Path) -cne $member.Path) { continue }
-                    $path = Join-Path $target $member.Path
-                    if (-not $hostPresent -and ($member.Path -cne '@DESKTOP@' -or -not [SetupFileSystem]::Exists($path))) { continue }
-                    $verified = Open-PackageMember $path $member.Hash -ForStop
-                    $launch.Add($verified)
-                    if ($member.Path -ceq '@CLI@') { $launcher = $verified.Path }
-                    if ($member.Path -ceq '@DESKTOP@') { $desktop = $verified }
-                }
-                if ($desktop) { Stop-PackageDesktop $desktop }
-                if ($hostPresent) {
-                    if (-not $launcher) { throw ([Massdex.SyncShark.SetupMessages]::Text('payload.missing',[object[]]@('@CLI@'))) }
-                    & $Stop $launcher
-                }
-            } finally { foreach ($handle in $launch) { $handle.Dispose() } }
-        }
-        $all = @($members) + @([pscustomobject]@{Path='@UNINSTALL@';Hash=$self})
-        foreach ($member in $all) {
-            $path = [IO.Path]::GetFullPath((Join-Path $target $member.Path))
-            if (-not $path.StartsWith(($target + [IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)) { throw ([Massdex.SyncShark.SetupMessages]::Text('manifest.invalid',[object[]]@())) }
-            $ancestry.Clear()
-            for ($dir=[IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($path)); $dir -and -not $dirs.ContainsKey($dir.FullName); $dir=$dir.Parent) {
-                $ancestry.Push($dir.FullName); if ($dir.FullName -ieq $target) { break }
+        if ($Stop) { Stop-PackageRuntime $target $members $Stop }
+        # The host goes first: a removal that stopped halfway then has no host left to stop when it is run again. What the
+        # uninstaller itself needs goes last.
+        $support = [IO.Path]::GetDirectoryName('@UNINSTALL@')
+        $runtime = @($members | Where-Object { [IO.Path]::GetDirectoryName($_.Path) -cne $support })
+        $runtime = @($runtime | Where-Object { $_.Path -ceq '@HOST@' }) + @($runtime | Where-Object { $_.Path -cne '@HOST@' })
+        $self = [SetupFileSystem]::Hash([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($script:UninstallSource)))
+        $last = @($members | Where-Object { [IO.Path]::GetDirectoryName($_.Path) -ceq $support }) + @([pscustomobject]@{Path='@UNINSTALL@';Hash=$self})
+        Remove-SyncSharkMembers $target $runtime $last -Strict -BeforeLast {
+            param($files, $lastFiles)
+            # Refuse finalization while a declared runtime member or an unremovable support file remains.
+            foreach ($file in $files) { if ([SetupFileSystem]::Exists($file.Path)) { throw ([Massdex.SyncShark.SetupMessages]::Text('uninstall.remains',[object[]]@($file.Path))) } }
+            foreach ($file in $lastFiles) {
+                if ([IO.File]::GetAttributes($file.Path) -band [IO.FileAttributes]::ReadOnly) { throw ([Massdex.SyncShark.SetupMessages]::Text('uninstall.readonly',[object[]]@($file.Path))) }
             }
-            while ($ancestry.Count) {
-                $folder=$ancestry.Pop(); $handle=[SetupFileSystem]::OpenMutableDirectory($folder); $held.Add($handle); $dirs.Add($folder,$handle)
-            }
-            if (-not [SetupFileSystem]::Exists($path)) { continue }
-            $file = Open-PackageMember $path $member.Hash; $held.Add($file)
-            if ([IO.Path]::GetDirectoryName($member.Path) -ceq [IO.Path]::GetDirectoryName('@UNINSTALL@')) { $support.Add($file) }
-            elseif ($member.Path -ceq '@HOST@') { $files.Insert(0,$file) }
-            else { $files.Add($file) }
+            & $Unregister $version
         }
-        foreach ($file in $files) { $file.Delete() }
-        # Refuse finalization while a declared runtime member or an unremovable support file remains.
-        foreach ($file in $files) { if ([SetupFileSystem]::Exists($file.Path)) { throw ([Massdex.SyncShark.SetupMessages]::Text('uninstall.remains',[object[]]@($file.Path))) } }
-        foreach ($file in $support) {
-            if ([IO.File]::GetAttributes($file.Path) -band [IO.FileAttributes]::ReadOnly) { throw ([Massdex.SyncShark.SetupMessages]::Text('uninstall.readonly',[object[]]@($file.Path))) }
-        }
-        & $Unregister $version
-        foreach ($file in $support) { $file.Delete() }
-        foreach ($folder in @($dirs.Keys | Sort-Object Length -Descending)) {
-            # Foreign contents keep the directory. Deletion itself is handle-bound and non-recursive.
-            try { $dirs[$folder].Delete() } catch {
-                $errorCause = $_.Exception.GetBaseException()
-                if ($errorCause -isnot [ComponentModel.Win32Exception] -or $errorCause.NativeErrorCode -ne 145) { throw }
-            }
-        }
-    } finally {
-        foreach ($item in $held) { $item.Dispose() }; $sha.Dispose()
-    }
+    } finally { foreach ($item in $held) { $item.Dispose() } }
 }
 
 $script:StopPackageHost = {
@@ -112,14 +92,14 @@ $script:StopPackageHost = {
 
 if ($MyInvocation.InvocationName -ne '.') {
     $root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) '@PRODUCT@'
-    $activeRoot = Join-Path $root 'app'
+    $activeRoot = Join-Path $root '@PROGRAM@'
     Import-Module (Join-Path $activeRoot '@REGISTRATION@') -Force
     $sources = @('SetupFileSystem.cs','SetupMessages.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
     Add-Type -Path $sources -ReferencedAssemblies ([System.Xml.XmlDocument].Assembly.Location)
     [Massdex.SyncShark.SetupMessages]::Load((Join-Path $PSScriptRoot 'setup-strings.xml'))
     Remove-SyncSharkPackage $root {
         param($v)
-        Invoke-SyncSharkAppRegistration $v Remove -HostExecutable '@HOST@' -DesktopExecutable '@DESKTOP@' -ProductRoot $root -UninstallEntry '@UNINSTALL@'
-        Invoke-SyncSharkAppRegistration $v VerifyAbsent -HostExecutable '@HOST@' -DesktopExecutable '@DESKTOP@' -ProductRoot $root -UninstallEntry '@UNINSTALL@'
+        Invoke-SyncSharkAppRegistration $v Remove -DesktopExecutable '@DESKTOP@' -ProductRoot $root -UninstallEntry '@UNINSTALL@'
+        Invoke-SyncSharkAppRegistration $v VerifyAbsent -DesktopExecutable '@DESKTOP@' -ProductRoot $root -UninstallEntry '@UNINSTALL@'
     } $script:StopPackageHost
 }

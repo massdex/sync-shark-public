@@ -2,7 +2,6 @@
   <DockPanel Margin="{StaticResource PageMargin}">
     <StackPanel DockPanel.Dock="Top">
       <h:PageHeader Title="{t:Text Key=ActivityTab}" SearchLabel="{t:Text Key=ActivitySearch}" FilterTemplate="{StaticResource HistoryFilter}" FilterActive="{Binding FilterActive}" StatusText="{Binding HeaderStatus}"><h:PageHeader.Actions><StackPanel Orientation="Horizontal"><Button Style="{StaticResource RepairAction}" Command="{Binding SyncNowCommand}" Tag="{t:Text Key=RunKindRepair}" CommandParameter="{Binding RepairTarget}"/></StackPanel></h:PageHeader.Actions></h:PageHeader>
-      <Button Style="{StaticResource LinkButton}" HorizontalAlignment="Left" Content="{t:Text Key=CheckAgain}" AutomationProperties.Name="{t:Text Key=CheckAgain}" Command="{Binding DataContext.CheckAgainCommand,RelativeSource={RelativeSource AncestorType=Window}}" Visibility="{Binding DataContext.ActivityRetryVisible,RelativeSource={RelativeSource AncestorType=Window},Converter={StaticResource BooleanToVisibilityConverter}}"/>
       <ContentControl Content="{Binding ReadError}" Tag="{Binding Retry}" Style="{StaticResource ReadFailureHost}"/>
       <TextBlock Visibility="{Binding ActionMessage,Converter={StaticResource StringNotEmptyToVisibility}}" Text="{Binding ActionMessage}"/>
     </StackPanel>

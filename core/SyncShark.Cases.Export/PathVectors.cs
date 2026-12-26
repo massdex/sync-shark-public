@@ -1,7 +1,6 @@
 using System.Text.Json.Nodes;
-using SyncShark.Core.Contracts;
 
-namespace SyncShark.Core.Tests.Exporter;
+namespace SyncShark.Cases.Export;
 
 /// <summary>Input→output vectors for the frozen path identity, the ignore rules and the pair scope.</summary>
 internal static class PathVectors
@@ -32,9 +31,9 @@ internal static class PathVectors
             Add(vectors, "Ancestors", new JsonObject { ["path"] = Json.Text(path) }, () => Json.Strings(PathNames.Ancestors(path)));
             Add(vectors, "IsSingleSegment", new JsonObject { ["name"] = Json.Text(path) }, () => JsonValue.Create(PathNames.IsSingleSegment(path)));
             Add(vectors, "TrimDropboxRoot", new JsonObject { ["root"] = Json.Text(path) }, () => Json.Text(PathNames.TrimDropboxRoot(path)));
-            Add(vectors, "IsWindowsTransferPath", new JsonObject { ["path"] = Json.Text(path) }, () => JsonValue.Create(PathNames.IsWindowsTransferPath(path)));
-            Add(vectors, "WindowsTarget", new JsonObject { ["path"] = Json.Text(path) }, () => Target(PathNames.WindowsTarget(path)));
-            Add(vectors, "RefusedCharacter", new JsonObject { ["text"] = Json.Text(path) }, () => Json.Text(PathNames.RefusedCharacter(path)?.ToString()));
+            Add(vectors, "IsWindowsTransferPath", new JsonObject { ["path"] = Json.Text(path) }, () => JsonValue.Create(WindowsNames.IsWindowsTransferPath(path)));
+            Add(vectors, "WindowsTarget", new JsonObject { ["path"] = Json.Text(path) }, () => Target(WindowsNames.WindowsTarget(path)));
+            Add(vectors, "RefusedCharacter", new JsonObject { ["text"] = Json.Text(path) }, () => Json.Text(WindowsNames.RefusedCharacter(path)?.ToString()));
             Add(vectors, "NormalizeInventoryPath", new JsonObject { ["value"] = Json.Text(path) }, () => Json.Text(PathNames.NormalizeInventoryPath(path)));
             Add(vectors, "NormalizeRelative", new JsonObject { ["value"] = Json.Text(path) }, () => Json.Text(PathNames.NormalizeRelative(path)));
             Add(vectors, "CaseHopOf", new JsonObject { ["name"] = Json.Text(path), ["suffix"] = Json.Text(".hop") }, () => Json.Text(PathNames.CaseHopOf(path, ".hop")));
@@ -43,7 +42,6 @@ internal static class PathVectors
         {
             Add(vectors, "Same", new JsonObject { ["left"] = Json.Text(left), ["right"] = Json.Text(right) }, () => JsonValue.Create(PathNames.Same(left, right)));
             Add(vectors, "CaseOnly", new JsonObject { ["left"] = Json.Text(left), ["right"] = Json.Text(right) }, () => JsonValue.Create(PathNames.CaseOnly(left, right)));
-            Add(vectors, "SameName", new JsonObject { ["left"] = Json.Text(left), ["right"] = Json.Text(right) }, () => JsonValue.Create(PathNames.SameName(left, right)));
         }
         foreach (var (parent, name) in new[] { ("", "item"), ("old", "item"), ("old/sub", "c"), ("a", "") })
             Add(vectors, "Child", new JsonObject { ["parent"] = Json.Text(parent), ["name"] = Json.Text(name) }, () => Json.Text(PathNames.Child(parent, name)));
@@ -68,9 +66,9 @@ internal static class PathVectors
             ("CON.txt", "_", null, null), ("bad:name", "_", ":", "%"), ("trail.", "_", null, null), ("trail ", "_", null, null),
             ("normal.txt", "_", null, null), ("com1.txt", "_", null, null),
         })
-            Add(vectors, "WindowsName", new JsonObject { ["name"] = Json.Text(name), ["replacement"] = Json.Text(replacement), ["part"] = Json.Text(part), ["part_replacement"] = Json.Text(partReplacement) }, () => Json.Text(PathNames.WindowsName(name, replacement, part, partReplacement)));
+            Add(vectors, "WindowsName", new JsonObject { ["name"] = Json.Text(name), ["replacement"] = Json.Text(replacement), ["part"] = Json.Text(part), ["part_replacement"] = Json.Text(partReplacement) }, () => Json.Text(WindowsNames.WindowsName(name, replacement, part, partReplacement)));
         foreach (var name in new[] { "normal.txt", "CON.txt", "bad:name", "trail.", "trail ", ".", "", "a/b" })
-            Add(vectors, "IsWindowsName", new JsonObject { ["name"] = Json.Text(name) }, () => JsonValue.Create(PathNames.IsWindowsName(name)));
+            Add(vectors, "IsWindowsName", new JsonObject { ["name"] = Json.Text(name) }, () => JsonValue.Create(WindowsNames.IsWindowsName(name)));
         foreach (var (root, candidate) in new[] { ("C:\\Pair", "C:\\Pair\\sub\\x"), ("C:\\Pair", "C:\\Other"), ("C:\\", "C:\\Pair\\x"), ("C:\\Pair", "c:\\pair\\x") })
         {
             Add(vectors, "NormalizeLocalPath", new JsonObject { ["path"] = Json.Text(candidate) }, () => Json.Text(PathNames.NormalizeLocalPath(candidate)));
@@ -141,12 +139,7 @@ internal static class PathVectors
                 ["setup"] = new JsonObject
                 {
                     ["name"] = Json.Text(scenario.Name),
-                    ["pair"] = new JsonObject
-                    {
-                        ["id"] = Json.Text(pair.Id), ["name"] = Json.Text(pair.Name), ["local_root"] = Json.Text(pair.LocalRoot),
-                        ["remote_root"] = Json.Text(pair.RemoteRoot), ["provider"] = Json.Text(pair.Provider), ["connection_id"] = Json.Text(pair.ConnectionId),
-                        ["rules"] = ContractJson.Rules(scenario.Rules),
-                    },
+                    ["pair"] = ContractJson.Pair(pair),
                     ["drive"] = Json.Text(scenario.Drive.ToString()),
                 },
                 ["queries"] = queries,
@@ -159,11 +152,6 @@ internal static class PathVectors
 
     private static JsonNode? Target((string Target, string Part)? target) => target is { } value ? new JsonObject { ["target"] = Json.Text(value.Target), ["part"] = Json.Text(value.Part) } : null;
 
-    private static void Add(JsonArray vectors, string call, JsonObject args, Func<JsonNode?> run)
-    {
-        var vector = new JsonObject { ["call"] = Json.Text(call), ["args"] = args };
-        try { vector["result"] = run(); }
-        catch (Exception error) { vector["throws"] = Json.Text(error.GetType().Name); }
-        vectors.Add(vector);
-    }
+    private static void Add(JsonArray vectors, string call, JsonObject args, Func<JsonNode?> run) =>
+        vectors.Add(Json.Outcome(new() { ["call"] = Json.Text(call), ["args"] = args }, run));
 }

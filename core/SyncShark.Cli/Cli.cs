@@ -4,7 +4,7 @@ using static SyncShark.Cli.Shared.CliSyntax;
 
 namespace SyncShark.Cli;
 
-/// <summary>Routes detached log reads and updates locally and sends other commands to the host.</summary>
+/// <summary>Routes detached log reads, the diagnostics export, updates and the administrator approval locally and sends other commands to the host.</summary>
 public static class Cli
 {
     /// <summary>Use ResourceNames.LogDirectory for detached log reads. Confirmed host absence renders HostNotRunning for a non-log read; never start the host on a read.</summary>
@@ -24,9 +24,15 @@ public static class Cli
         if (invocation.CommandKey == CommandKeys.Update)
             return await UpdateCommand.RunAsync(invocation, ReleaseUpdates.Default, output, error, ct);
 
+        if (invocation.CommandKey == CommandKeys.DiagnosticsExport)
+            return await DiagnosticsCommand.RunAsync(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), null, output, error, ct);
+
+        if (invocation.CommandKey == CommandKeys.SetupApprove)
+            return await ApprovalCommand.RunAsync(AdministratorApproval.Installed, error);
+
         Task<(int? ExitCode, bool ReceivedExit)> Send(CancellationToken token) =>
             new HostClient().SendAsync(invocation, output, error, token);
-        try { return await ResolveSend(invocation, await Send(ct), output, Send, HostClient.StartAsync, ct); }
+        try { return await ResolveSend(invocation, await Send(ct), output, Send, HostLaunch.StartAsync, ct); }
         catch (Exception e) {
             if (!invocation.IsPreview && !IsRead(invocation.CommandKey)) LogFiles.Result(invocation.CommandKey,ApiResult.Unknown,detail:e.GetType().Name);
             throw;

@@ -11,12 +11,7 @@ internal static class ActionStageChecks
         var pair = await ConnectedPair(f, "First"); var other = await ConnectedPair(f, "Other");
         f.Cloud.User.Delete(pair.RemoteRoot); f.Cloud.User.CreateFolder(pair.RemoteRoot);
         await f.Call(0, "resume", "--pair", pair.Id);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        while (true) {
-            var generation = f.Host.Generation;
-            if (f.Host.CurrentLog(pair.Id) == null) break;
-            await f.Host.Watch(new(generation), deadline.Token);
-        }
+        await HostWaits.Until(f.Host, "the pair stopped after its Dropbox folder was replaced", () => f.Host.CurrentLog(pair.Id) == null);
         Check.Require(f.Host.Store!.Pairs.Find(pair.Id)!.LastError == nameof(TextKey.FailRootChanged), "Expected a stopped runner after remote root replacement");
         var files = new LogFiles(); var runs = files.Retained(f.LogFolder, pair.Id).Count();
         await f.Call(0, "resume", "--pair", pair.Id); await f.Call(0, "resume");
@@ -34,6 +29,30 @@ internal static class ActionStageChecks
         Check.Require(f.Host.CurrentLog(first.Id) == null && !f.Host.Store!.Pairs.Find(first.Id)!.Rules.Paused, "Disconnect did not leave the resumed pair stopped");
         await f.Call(0, "resume");
         Check.Require(f.Host.CurrentLog(first.Id) == null && f.Host.CurrentLog(other.Id) != null, "Resume all restarted the disconnected pair or skipped the connected pair");
+    }
+
+    /// <summary>A pair that nobody paused is not running: its run ended by an error, or its account was disconnected. Taking an ignore rule away then
+    /// saves the scan that finds what the rule hid, and adding one saves none.</summary>
+    public static async Task IgnoreRemovedWhileStopped()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        foreach (var disconnected in new[] { false, true })
+        {
+            var pair = await ConnectedPair(f, disconnected ? "Disconnected" : "Failed");
+            Task Ignores(string rules) => f.Call(0, "ignores", "set", "--pair", pair.Id, "--rules", rules);
+            await Ignores("FileName:hidden.txt");
+            if (!disconnected) { f.Cloud.User.Delete(pair.RemoteRoot); f.Cloud.User.CreateFolder(pair.RemoteRoot); }
+            await f.Call(0, "resume", "--pair", pair.Id);
+            if (disconnected) await f.Call(0, "accounts", "disconnect", "--account", pair.ConnectionId);
+            await HostWaits.Until(f.Host, "the pair stopped", () => f.Host.CurrentLog(pair.Id) == null);
+            var pairs = f.Host.Store!.Pairs;
+            Check.Require(!pairs.Find(pair.Id)!.Rules.Paused, "Setup: the pair is paused, not stopped");
+            await Ignores("FileName:hidden.txt;FileName:other.txt");
+            var before = pairs.RepairOwed(pair.Id);
+            await Ignores("FileName:other.txt");
+            Check.Require(before == null && pairs.RepairOwed(pair.Id) is { Requested: true, UserOnly: false } && f.Host.CurrentLog(pair.Id) == null,
+                $"Disconnected {disconnected}: owed after adding a rule {before}, after taking one away {pairs.RepairOwed(pair.Id)}");
+        }
     }
 
     private static Task<PairDef> ConnectedPair(HostContractChecks.Fixture f, string name)
@@ -65,12 +84,11 @@ internal static class ActionStageChecks
     public static async Task NotifyCommittedResume()
     {
         await using var f = new HostContractChecks.Fixture(); await f.Start();
-        var pair = await f.AddPaused("Pair A"); var generation = f.Host.Generation;
-        // The invalid log path fails runner admission after persistence, before any runner can notify clients.
+        var pair = await f.AddPaused("Pair A"); var generation = f.Host.Changes.Generation;
+        // The invalid log path fails runner admission after persistence, before any runner can notify clients; the pair is switched off again.
         f.Host.Attach(f.Host.Store, null, f.PathToStore, "\0", () => { });
-        try { await f.Host.Pause(pair, false, default); throw new InvalidOperationException("Invalid log path was accepted"); }
-        catch (ArgumentException) { }
-        Check.Require(!f.Host.Store!.Pairs.Find(pair.Id)!.Rules.Paused && f.Host.CurrentLog(pair.Id) == null && f.Host.Generation > generation,
+        await f.Host.Pause(pair, false, default);
+        Check.Require(f.Host.Store!.Pairs.Find(pair.Id) is { Rules.Paused: true, LastError: nameof(TextKey.PairNotSyncing) } && f.Host.CurrentLog(pair.Id) == null && f.Host.Changes.Generation > generation,
             "Clients were not notified of the committed Resume after launch failed");
     }
 

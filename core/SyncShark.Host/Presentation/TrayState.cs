@@ -1,6 +1,6 @@
 namespace SyncShark.Host.Presentation;
 
-/// <summary>The one tray state the icon, tooltip and menu agree on (design section 2.2 R5).</summary>
+/// <summary>The one tray state the icon, tooltip and menu agree on.</summary>
 public enum TrayState
 {
     /// <summary>On and waiting; the icon is green.</summary>

@@ -16,15 +16,17 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         return PathNames.Folder(row.Path) + leaf;
     }
     private string Remote(string path) => PathNames.RootedDropboxPath(pair.RemoteRoot, PathNames.NormalizeInventoryPath(path));
+    // The path a request may carry: a respelled one is no Dropbox address, so its item fails as a name that cannot be used.
+    private string Address(string path) => RelativePaths.IsRespelled(path) ? throw new ItemFailedException(path,TextKey.FailNameForbidden,null) : Remote(path);
     private Recorded Status(Step s, RecordKind kind, string? note = null, TimeSpan? wait = null)
     {
         var next = kind switch {
-            RecordKind.Failed when note?.Split('\t', 2)[0] == nameof(TextKey.FailNameForbidden) || LocalFacts.IsSkipped(note) => long.MaxValue,
+            RecordKind.Failed when SavedNotice.Read(note).Reason == nameof(TextKey.FailNameForbidden) || LocalFacts.IsSkipped(note) => long.MaxValue,
             RecordKind.Waiting or RecordKind.Failed or RecordKind.Refused => (clock.GetUtcNow() + (wait ?? settings.Backoff.RetryDelay(kind == RecordKind.Waiting ? 1 : s.Row.Tries + 1))).ToUnixTimeMilliseconds(),
             _ => 0 };
         // For these four kinds the note is the operation name, used as a log label rather than a stored notice.
         if (kind is RecordKind.Refused or RecordKind.Lost or RecordKind.Split or RecordKind.ExportOnly) note = s.Op.ToString();
-        return new(s.Row,kind,s.Row.Local,s.Row.Remote,null,note,next);
+        return new(s.Row,kind,s.Row.Local,s.Row.Remote,null,note,next,s.Other);
     }
     private static Recorded Done(Step s,LocalFacts? local,RemoteFacts? remote,string? path=null,RecordKind kind=RecordKind.Synced) =>
         new(s.Row,kind,local,remote,path,s.Note == "KindChange" ? null : s.Note,0,s.Other,
@@ -32,26 +34,30 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
     private static Recorded Deleted(Step s,Side side) => Done(s,side==Side.Local?null:s.Row.Local,side==Side.Remote?null:s.Row.Remote,
         kind:(side==Side.Local?s.Row.Remote!=null:s.Row.Local!=null)?RecordKind.Unbase:RecordKind.Synced);
     private static bool Limited(WriteResult? result) => result is { Wait: not null, Error: nameof(TextKey.WaitTooManyRequests) or nameof(TextKey.WaitTooManyWrites) };
-    private Recorded Waiting(Step s, HttpRequestException error)
+    private Recorded Waiting(Step s, Exception error)
     {
-        var reply = error.Data[typeof(WriteResult)] as WriteResult;
-        if (error.StatusCode == System.Net.HttpStatusCode.TooManyRequests || Limited(reply)) return Status(s, RecordKind.Waiting);
-        log.Result(s.Op.ToString(), reply is { Outcome: not Outcome.Transient } ? reply.Outcome.ToString() : nameof(RecordKind.Waiting), s.Row.Path, error: error);
+        var reply = (error as RefusedReadException)?.Reply;
+        if (error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests } || Limited(reply)) return Status(s, RecordKind.Waiting);
+        var refused = WriteResult.LogRefusal(log, s.Op.ToString(), s.Row.Path, error);
+        log.Result(s.Op.ToString(), reply is { Outcome: not Outcome.Transient } ? reply.Outcome.ToString() : nameof(RecordKind.Waiting), s.Row.Path,
+            refused ? Text.Get(TextKey.WaitItemRetry) : "", refused ? null : error);
         return Status(s, RecordKind.Waiting);
     }
     private Recorded Error(Step s,Exception e,Side side) => e switch {
-        _ when side==Side.Remote && e.Data[typeof(WriteResult)] is WriteResult {Outcome:Outcome.Transient} retry => RemoteError(s,retry),
+        _ when side==Side.Remote && e is RefusedReadException {Reply:{Outcome:Outcome.Transient} retry} => RemoteError(s,retry),
+        // The connection dropped, or the answer broke off or cannot be parsed: Dropbox said nothing about the item.
+        _ when side==Side.Remote && e is HttpRequestException {StatusCode:null} or HttpIOException or System.Text.Json.JsonException or RefusedReadException {Reply.Outcome:Outcome.Lost} => Waiting(s,e),
         ChangedUnderneathException or FileNotFoundException => Status(s,RecordKind.Refused),
-        IOException io when LocalErrors.Missing(io.HResult) || (io.HResult & ushort.MaxValue) is 80 or LocalErrors.ErrorAlreadyExists => Status(s,RecordKind.Refused),
+        IOException io when LocalErrors.Missing(io.HResult) || (io.HResult & ushort.MaxValue) is LocalErrors.ErrorFileExists or LocalErrors.ErrorAlreadyExists => Status(s,RecordKind.Refused),
         ItemFailedException { Cause: TextKey.RecycleUnavailable, RefusedHash: {} hash } when s.Row.Local is { IsFolder: false, Size: >= 0 } =>
             Status(s, RecordKind.Failed, RecycleRefusal.Note(pair, s.Row, hash)),
         // A move refused at its destination names that path, as a move note names its other path.
         ItemFailedException { Cause: TextKey.FailNameForbidden } named when PathNames.Key(named.Path) != s.Row.Key =>
-            Status(s, RecordKind.Failed, $"{nameof(TextKey.FailNameForbidden)}\t{named.Path}"),
+            Status(s, RecordKind.Failed, SavedNotice.Of(nameof(TextKey.FailNameForbidden), named.Path)),
         ItemFailedException item => Status(s,RecordKind.Failed,item.Cause.ToString()),
         _ => Status(s,RecordKind.Failed,LocalErrors.Cause(e,s.Op==Op.Download ? TextKey.DownloadIncomplete :
             side==Side.Local?TextKey.FailLocalUnreadable:TextKey.FailRemoteUnreadable).ToString()) };
-    internal void Relist() { log.Line(LogLine.Of("Stage",nameof(Relist),"","",LogLine.EndedOutcome)); relist(); } // Names the restart's start walk as this refresh.
+    internal void Relist() { log.Line(LogLine.Of(LogLine.StageKind,nameof(Relist),"","",LogLine.EndedOutcome)); relist(); } // Names the restart's start walk as this refresh.
     public async Task<IReadOnlyList<Prepared>> PrepareAsync(IReadOnlyList<Step> needs,CancellationToken ct)
     {
         var ready=new List<Prepared>(); var errors=new List<Recorded>();
@@ -63,7 +69,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                 DeletionRecord? history=null;
                 if(s.Op==Op.NeedDeletion)
                 {
-                    side=Side.Remote; using var lookup=Show(new(PairActivityKind.ReadFile,side,ReadPath:On(s.Row,side)) {Reason=Text.Get(TextKey.ReasonDeletion)}); history=await reader.LastDeletionAsync(Remote(On(s.Row,side)),ct) ?? new(false,null,null);
+                    side=Side.Remote; using var lookup=Show(new(PairActivityKind.ReadFile,side,ReadPath:On(s.Row,side)) {Reason=Text.Get(TextKey.ReasonDeletion)}); history=await reader.LastDeletionAsync(Address(On(s.Row,side)),ct) ?? new(false,null,null);
                     if(history is not {IsDeleted:true,LastHash:not null}) {ready.Add(new(s.Row,null,history)); continue;}
                 }
                 else if(s.Op!=Op.NeedHash) throw new ArgumentOutOfRangeException(nameof(needs));
@@ -72,7 +78,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
 #if WINDOWS
                 if(LocalFacts.IsPointer(s.Row.Local))
                 {
-                    using var t=new LocalWrites.Target(pair,On(s.Row,side));
+                    using var t=new HeldTarget(pair,On(s.Row,side));
                     using var h=LocalWrites.Hold(t.Open(LocalNative.ReadAttributes,FileShare.Read),t.Full,s.Row.Local);
                     var version=CloudFiles.CfGetPlaceholderInfo(h).Version ?? throw new ChangedUnderneathException(t.Full);
                     ready.Add(new(s.Row,version.Hash,history)); continue;
@@ -82,7 +88,13 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                 using var hash=reader.NewHash(); var digest=await ContentDigest.Digest(source,hash,null,ct);
                 ready.Add(new(s.Row,digest,history));
             }
-            catch(Exception e) when(!ct.IsCancellationRequested) { errors.Add(side==Side.Remote && e is HttpRequestException http ? Waiting(s,http) : Report(s,side,Error(s,e,side),e)); }
+            // Dropbox's own answer about this path (409), which stays the same: a refused sign-in or right says nothing about the history.
+            catch(RefusedReadException e) when(e is {StatusCode:System.Net.HttpStatusCode.Conflict,Reply.Outcome:Outcome.Permanent})
+            {
+                WriteResult.LogRefusal(log,s.Op.ToString(),s.Row.Path,e);
+                ready.Add(new(s.Row,null,new(true,null,null)));
+            }
+            catch(Exception e) when(!ct.IsCancellationRequested && !RemoteReadStoppedException.IsAccountMoved(e)) { errors.Add(side==Side.Remote && e is HttpRequestException http ? Waiting(s,http) : Report(s,side,Error(s,e,side),e)); }
         }
         await Record(errors,ct); return ready;
     }
@@ -93,7 +105,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         {OneSide:OneSidePolicy.MatchExactly} => side==Side.Local ? row.Local!=null && row.Remote==null : row.Remote!=null && row.Local==null,
         _ => false };
     // childOfRemoval: a child its folder's removal already admitted (recorded and unchanged, or owned by a losing conflict folder).
-    private async Task<Recorded> One(Step s,WorkingFile file,bool caught,CancellationToken ct,Func<Exception,bool> diskFull,bool childOfRemoval=false,bool ownedRoot=false,bool loser=false,bool replacement=false)
+    private async Task<Recorded> One(Step s,WorkingFile file,bool caught,CancellationToken ct,Func<Exception,bool> diskFull,bool childOfRemoval=false,bool ownedRoot=false,bool loser=false,bool replacement=false,Dictionary<string,bool>? staged=null)
     {
         var r=s.Row; var l=r.Local; var remote=r.Remote; var path=On(r,Side.Local);
         switch(s.Op)
@@ -106,10 +118,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
                 if((side==Side.Local && l==null) || !(childOfRemoval || MayDelete(r,side))) return Status(s,RecordKind.Refused);
                 // A staged parent download owns its descendants even when the child is due in a different batch.
                 if(!childOfRemoval && side==Side.Local && remote==null) foreach(var ancestor in PathNames.Ancestors(r.Key))
-                {
-                    await using var rows=observed.SubtreeAsync(pair.Id,ancestor,ct).GetAsyncEnumerator(ct);
-                    if(await rows.MoveNextAsync() && rows.Current.Key==ancestor && rows.Current.Local?.IsFolder==true && rows.Current.Remote?.IsFolder==false) return Status(s,RecordKind.Waiting);
-                }
+                    if(await Staged(ancestor,staged ??= new(),ct)) return Status(s,RecordKind.Waiting);
                 if((side==Side.Local?l?.IsFolder:remote?.IsFolder)==true) return await FolderDelete(s,side,caught,ct,diskFull,loser,replacement);
                 file.Start(s.Op,path);
                 using(Show(new(PairActivityKind.Delete,WriteSide:side,WritePath:path) {IsFolder=l?.IsFolder}))
@@ -132,42 +141,53 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
             default: throw new ArgumentOutOfRangeException(nameof(s));
         }
     }
+    // Whether a file from Dropbox is to take this folder's place. The steps of one group share their parents, so each parent is read once for them.
+    private async Task<bool> Staged(string folder,Dictionary<string,bool> known,CancellationToken ct)
+    {
+        if(!known.TryGetValue(folder,out var staged))
+            known[folder]=staged=await At(folder,ct) is { Local.IsFolder:true, Remote.IsFolder:false };
+        return staged;
+    }
     // Only a Windows Cloud Files root is ever owned; elsewhere the settled facts are recorded as read.
     private Recorded Settle(Step s,bool ownedRoot,string path,LocalFacts? local,RemoteFacts? remote) =>
 #if WINDOWS
         Done(s,ownedRoot && local is {Size:>=0} && remote is {Size:>=0} && local.IsFolder==remote.IsFolder && !LocalFacts.IsPointer(local) &&
-            (remote.IsFolder || remote is {Rev:not null,Hash:not null}) ? Badge(s.Op,path,local,remote) : local,remote);
+            (remote.IsFolder || remote is {Rev:not null,Hash:not null}) ? ExplorerMarks.Badge(pair,unticked,s.Op,path,local,remote) : local,remote);
 #else
         Done(s,local,remote);
 #endif
-    private async Task<Task<Recorded>?> ApplyLocal(Step s,WorkingFile file,bool caught,bool ownedRoot,CancellationToken ct,Func<Exception,bool> diskFull,CancellationToken spaceExhausted)
+    private async Task<Task<Recorded>?> ApplyLocal(Step s,WorkingFile file,bool caught,bool ownedRoot,CancellationToken ct,Func<Exception,bool> diskFull,CancellationToken spaceExhausted,Dictionary<string,bool>? staged=null)
     {
         var r=s.Row;
 #if WINDOWS
         if(s.Op==Op.Release) return await PooledRelease(s,file,ct,spaceExhausted);
-        if(ownedRoot && r.Base is {IsFolder:false} b && r.Local is {IsFolder:false} l && l.FileId==b.LocalFileId && LocalNative.IsLink(l.Cloud) &&
-            (s.Op==Op.DeleteLocal || s.Op is Op.Download or Op.PlaceOnline && r.Remote?.Hash!=b.RemoteHash)) Badge(s.Op,On(r,Side.Local),l,null,b);
+        if(ownedRoot && r.Base is {IsFolder:false} b && r.Local is {IsFolder:false} l && l.FileId==b.LocalFileId && LocalNative.IsReparsePoint(l.Cloud) &&
+            (s.Op==Op.DeleteLocal || s.Op is Op.Download or Op.PlaceOnline && r.Remote?.Hash!=b.RemoteHash)) ExplorerMarks.Badge(pair,unticked,s.Op,On(r,Side.Local),l,null,b);
 #endif
-        if(s.Op!=Op.Download) return One(s,file,caught,ct,diskFull,ownedRoot:ownedRoot);
+        if(s.Op!=Op.Download) return One(s,file,caught,ct,diskFull,ownedRoot:ownedRoot,staged:staged);
 #if WINDOWS
         if(LocalFacts.IsPointer(r.Local))
         {
             using var reading=PairActivitySlot.Show(new(PairActivityKind.Download,Side.Remote,Side.Local,On(r,Side.Remote),On(r,Side.Local))
                 {Reason=Text.Get(TextKey.ReasonKeep)});
             file.Start(r.Local!.Cloud.HasFlag(LocalFacts.Pinned)?Op.Keep:s.Op,On(r,Side.Local));
-            await Keep(s,ct); return null;
+            await Keep(s,file,ct); return null;
         }
 #endif
         return await Download(s,file,caught,ct,ownedRoot,diskFull,spaceExhausted);
     }
+    // One function: the opened content and the shown activity go on to the placing or are closed here, on every way out, and what is replaced belongs to this same checked row.
     private async Task<Task<Recorded>?> Download(Step s,WorkingFile file,bool caught,CancellationToken ct,bool ownedRoot,Func<Exception,bool> diskFull,CancellationToken spaceExhausted)
     {
         var r=s.Row; var l=r.Local; var remote=r.Remote; var path=On(r,Side.Local);
         files.CheckName(path);
         if(remote is not {IsFolder:false,Rev:not null,Hash:not null,Size:>=0}) return Task.FromResult(Status(s,RecordKind.Failed,nameof(TextKey.FailRemoteUnreadable)));
+        if(await BothChanged(r,Side.Local,ct)) s=s with {Note=nameof(TextKey.InfoTieRemoteWon)};
         if (await Restore(s, path, remote, ownedRoot, Replacing, ct, spaceExhausted) is {} restored) return Task.FromResult(restored);
         if (spaceExhausted.IsCancellationRequested) return null;
-        file.Start(s.Op,path,total:remote.Size);
+        // A Keep of a changed version is started already and stays the same row under its own operation.
+        if(file.Sequence==0) file.Start(s.Op,path,total:remote.Size);
+        else file.Total=remote.Size;
         var reading=Show(new(PairActivityKind.Download,Side.Remote,Side.Local,On(r,Side.Remote),path,FileSize:remote.Size)
             {Reason=Text.Get(l==null?TextKey.ReasonAddLocal:TextKey.ReasonUpdateLocal)});
         Stream body;
@@ -180,6 +200,7 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         catch { reading?.Dispose(); throw; }
         finally { opening?.Dispose(); }
         if(spaceExhausted.IsCancellationRequested) { reading?.Dispose(); await body.DisposeAsync(); return null; }
+        if(Excluded(s)) { reading?.Dispose(); await body.DisposeAsync(); return Task.FromResult(Status(s,RecordKind.Refused)); } // Left out while it waited.
         return Place(s, path, remote, ownedRoot, Replacing, reading, body, ct, file);
         async Task<bool> Replacing()
         {
@@ -194,6 +215,8 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
             if (result.Kind is RecordKind.Unbase or RecordKind.Synced) Report(new(Op.DeleteLocal,r),Side.Local,result);
             else if (result.Kind != RecordKind.Waiting || result.Note != null) log.Result(nameof(Op.DeleteLocal), result.Kind.ToString(), path, result.Note ?? "");
             if(result.Kind==RecordKind.Failed && result.Note==nameof(TextKey.RecycleFailed)) throw new ItemFailedException(path,TextKey.RecycleFailed,null);
+            // Something in the folder could not go yet and keeps its own reason; the kinds do not stand in the way.
+            if(result.Kind is RecordKind.Waiting or RecordKind.Refused) throw new ChangedUnderneathException(path);
             return result.Local==null && result.Kind is RecordKind.Unbase or RecordKind.Synced && result.Note!=nameof(TextKey.InfoFolderKept);
         }
     }
@@ -201,7 +224,9 @@ public sealed partial class Actor(PairDef pair, Func<PathScope> scope, IObserved
         IDisposable? reading, Stream body, CancellationToken ct, WorkingFile file)
     {
         using var transferring = reading; await using var stream = body; using var hash = reader.NewHash();
-        var facts = await files.Place(pair, path, remote, s.Row.Local, stream, hash, replacing, ct, reader.NewHash, file.Update);
-        return Settle(s, ownedRoot, path, facts, remote);
+        var (facts, kept) = await files.Place(pair, path, remote, s.Row.Local, stream, hash, replacing, ct, reader.NewHash, file.Update);
+        return Naming(kept, Settle(s, ownedRoot, path, facts, remote));
     }
+    // A notice that this device's version was replaced names its bin entry, so that the user can take that version back.
+    private static Recorded Naming(string? kept, Recorded done) => kept != null && NoticeKeys.ReplacedLocal(done.Note) ? done with { Note = SavedNotice.Of(done.Note!, kept) } : done;
 }

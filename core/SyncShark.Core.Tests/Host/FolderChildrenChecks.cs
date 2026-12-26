@@ -1,8 +1,6 @@
 using System.Text.Json;
-using System.IO.Pipes;
 using SyncShark.Cli.Shared;
 using SyncShark.Cli.Shared.Api;
-using SyncShark.Core.Tests.Fakes;
 using SyncShark.Host;
 
 namespace SyncShark.Core.Tests.Host;
@@ -27,6 +25,8 @@ internal static class FolderChildrenChecks
 
     public static async Task Run()
     {
+        await UnusableFolder();
+        await BlankName();
         await using var f = new HostContractChecks.Fixture();
         await f.Start();
         var pair = await f.AddPaused("Pair A");
@@ -35,11 +35,7 @@ internal static class FolderChildrenChecks
         File.WriteAllText(Path.Combine(folder.FullName, "LocalFile"), "");
         f.Cloud.User.Create("/Pair A/Parent/Nested/Grandchild", []);
         f.Cloud.User.Create("/Pair A/Parent/RemoteFile", []);
-        var productRoot=f.Folder.FullName;
-        var commands=new Commands(productRoot,f.Commands.Api,f.Commands.Credentials);
-        var account=SyncShark.Dropbox.Connections.CreateConnectionId("fixture-account");
-        commands.Connections.SetConnected(productRoot,ref productRoot,account,true);
-        var api = new HostApi(f.Host, commands);
+        var (api, commands, account) = f.Connected(f.Commands.Api);
         await NewFolder(api,f.Folder.FullName,account);
         f.Cloud.User.CreateFolder("/Elsewhere");
         var created=await api.Call("folder.create",new CreateFolder(account,"/Elsewhere","Child"));
@@ -47,20 +43,42 @@ internal static class FolderChildrenChecks
         f.Cloud.User.Create("/Elsewhere/Taken",[]);
         Check.Require((await api.Call("folder.create",new CreateFolder(account,"/Elsewhere","Taken"))).Status==ApiResult.Conflict &&
             (await api.Call("folder.create",new CreateFolder(account,"/Elsewhere","../Bad"))).Status==ApiResult.Invalid, "Occupied or invalid child name accepted");
+        // A client gets our own sentence with its key; a text of .NET is replaced.
+        var ours=await api.Call("item.stat",new ItemStat(account,Path:"a/../b"));
+        Check.Require(ours is {Status:ApiResult.Invalid,Refusal:TextKey.InvalidInventoryPath} && ours.Reason==Text.Get(TextKey.InvalidInventoryPath),$"A path that leaves its folder was refused as {ours}");
+        try { ArgumentException.ThrowIfNullOrEmpty(""); }
+        catch(ArgumentException e) { Check.Require(HostDispatch.Failed(e)==new ApiResult(ApiResult.Invalid,Reason:Text.Get(TextKey.RequestFailed),Refusal:TextKey.RequestFailed),$"A text of .NET reached the client: {HostDispatch.Failed(e)}"); }
+        // A sentence with a place to fill in goes as text, because a key cannot carry the value.
+        try { throw new ItemFailedException("Leaf",TextKey.DownloadRevisionMismatch,null); }
+        catch(ItemFailedException e) { Check.Require(HostDispatch.Failed(e)==new ApiResult(ApiResult.Failed,Reason:"Dropbox returned a different revision of Leaf than requested. The download was not used. Sync tries again by itself."),$"A failure that names its item was answered as {HostDispatch.Failed(e)}"); }
+        // A failure that names its cause keeps it, for a request and for a listing.
+        static async IAsyncEnumerable<RemotePage> Broken(Exception error) { await Task.Yield(); if(error.Message.Length!=0) throw error; yield break; }
+        foreach(var (error,cause) in new (Exception,TextKey)[]{(new RemoteReadStoppedException(TextKey.AccountMoved,Text.Get(TextKey.AccountMoved)),TextKey.AccountMoved),
+            (new SyncShark.Dropbox.DropboxCredentialUnavailableException("example"),TextKey.AccountMissing),(new IOException("text of Windows"),TextKey.RequestFailed)})
+            foreach(var reply in new[]{HostDispatch.Failed(error),await AccountBrowser.Pages(Broken(error),_=>Task.CompletedTask,false,default)})
+                Check.Require(reply is {Status:ApiResult.Failed,Reason:{} tag} && reply.Refusal==cause && !tag.Contains(error.Message),$"{error.GetType().Name} was answered as {reply}");
+        var unconnected=await api.Call("item.move",new ItemMove("missing",[new(new("File","id:file"),new("Folder","id:folder"),"File")]));
+        Check.Require(unconnected is {Status:ApiResult.Absent,Refusal:TextKey.AccountMissing} && unconnected.ShownReason()=="The Dropbox account is not connected.",$"A move in an account that is not connected answered {unconnected}");
+        // An account that is disconnected while it is opened says the same.
+        HostProviders leaving=null!;
+        leaving=new(id=>{ leaving.Detach(id); return Task.FromResult<(IRemoteReader,IRemoteWriter,IAccountFiles?)>((null!,null!,null)); });
+        try { await leaving.ProviderAsync("account",default); throw new InvalidOperationException("A disconnected account got a provider"); }
+        catch(KeyNotFoundException e) { Check.Require(HostDispatch.Failed(e) is {Status:ApiResult.Absent,Refusal:TextKey.AccountMissing},$"An account that was disconnected meanwhile answered {HostDispatch.Failed(e)}"); }
         var invalidMove=await api.Call("item.delete",new ItemDelete(account,[new("Elsewhere/Taken","")]));
         Check.Require(invalidMove.Status==ApiResult.Invalid && (await api.Call("item.stat",new ItemStat(account,"Elsewhere","id:also"))).Status==ApiResult.Invalid &&
             (await api.Call("item.stat",new ItemStat("missing",Path:"Elsewhere"))).Status==ApiResult.Absent,"Files accepted missing identity, mixed addressing or unknown account");
-        Task<ApiResult> Call(string method, object input, string? instance = null) => api.Call(ApiWire.Frame(PipeFrame.Call,
-            new ApiCall(ApiWire.Version, method, JsonSerializer.SerializeToElement(input), instance)), default);
+        Task<ApiResult> Call(string method, object input, string? instance = null) => api.Call(ApiWire.CallFrame(method, input, instance), default);
         var hello = (HostInfo)(await Call("host.get", new {})).Value!;
         Task<ApiResult> Children(string side, string path) => Call("folder.children", new { pair = pair.Id, side, path }, hello.Instance);
         foreach(var args in new object[]{new {path=""},new {pair=pair.Id,account="account",side="remote",path=""},new {pair=pair.Id,side="remote",includeDeleted=false,path=""}})
             Check.Require((await Call("folder.children",args,hello.Instance)).Status==ApiResult.Invalid,"Ambiguous listing target accepted");
         Check.Require((await Call("item.search",new {account="missing",path="",query=" "},hello.Instance)).Status==ApiResult.Invalid,"Blank search accepted");
-        Check.Require((await Call("item.thumbnails",new {account="missing",paths=Array.Empty<string>(),size=FileThumbnail.List},hello.Instance)).Status==ApiResult.Invalid,"Empty thumbnail request accepted");
+        Check.Require((await Call("item.thumbnails",new {account="missing",paths=Array.Empty<string>(),size=ThumbnailSize.List},hello.Instance)).Status==ApiResult.Invalid,"Empty thumbnail request accepted");
+        Check.Require((await Call("item.thumbnails",new {account="missing",paths=new[]{"a.png"},size="Other"},hello.Instance)).Status==ApiResult.Invalid,"Unknown thumbnail size accepted");
         Check.Require((await Call("folder.children",new {account="missing",path=""},hello.Instance)).Status==ApiResult.Absent,"Unknown account browsable");
         await StrictAccountListing(commands,account);
         await Thumbnails(commands,account);
+        await FileTypes(commands,account);
         foreach (var side in new[] { OptionKeys.LocalValue, SetExclusion.Remote }) {
             var root = await Children(side, "");
             Check.Require(root.IsOk() && ((IEnumerable<FolderChild>)root.Value!).Contains(new("Parent", true)), "Pair root not listed");
@@ -109,12 +127,7 @@ internal static class FolderChildrenChecks
         for (int i=0; i<=PipeFrame.MaximumPayload/stem.Length; i++) {
             var name=stem+i; names.Add(name); f.Cloud.User.Create("/Pair A/Large/"+name,[]);
         }
-        var pipeName=Guid.NewGuid().ToString("N");
-        using var server=new NamedPipeServerStream(pipeName,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
-        using var client=new NamedPipeClientStream(".",pipeName,PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
-        var connecting=server.WaitForConnectionAsync(); await client.ConnectAsync(); await connecting;
-        var serving=HostServer.DispatchAsync(server,api,default);
-        try {
+        await CliAnswerChecks.Served(server=>HostServer.DispatchAsync(server,api,default),async client=>{
             var wire=await ApiExchange.Send(client,"folder.children",new { pair=pair.Id,side=SetExclusion.Remote,path="Large" },hello.Instance,default);
             Check.Require(wire.Status==ApiResult.Unrepresentable,"Legacy clients must not receive a partial success");
             var typedLarge=await api.Call("folder.children",new FolderChildren(pair.Id,SetExclusion.Remote,"Large"));
@@ -124,7 +137,8 @@ internal static class FolderChildrenChecks
             f.Cloud.Faults.Add(new(nameof(IRemoteReader.ChildrenAsync),names.Count-1,1,FaultKind.ListingFailed));
             var interrupted=await ApiExchange.Send(client,"folder.children",new FolderChildren(pair.Id,SetExclusion.Remote,"Large",true),hello.Instance,default);
             Check.Require(interrupted.Status==ApiResult.Partial && interrupted.Value is FolderChild[] partial && partial.Length==names.Count && names.SetEquals(partial.Select(row=>row.Name)), "Interrupted listing lost delivered children or reported success");
-        } finally { client.Dispose(); try { await serving; } catch(IOException) {} }
+            return true;
+        },"the large folder was listed over the pipe");
         f.Cloud.Faults.Add(new(nameof(IRemoteReader.ChildrenAsync), 1, 1, FaultKind.ListingFailed));
         Check.Require((await Children(SetExclusion.Remote, "Parent")).Status == ApiResult.Partial, "Interrupted listing reported complete");
         // A paused pair cannot repair a missing sibling exclusion after this Save.
@@ -165,26 +179,53 @@ internal static class FolderChildrenChecks
         try { Check.Require((await Children(OptionKeys.LocalValue, "Parent/RemoteOnly")).Status == ApiResult.Partial, "Offline local root listed as an empty folder"); }
         finally { Directory.Move(away, pair.LocalRoot); }
     }
+    // Dropbox allows a name of only a tab or another blank character: the folder syncs, so it can be opened and left out as well.
+    private static async Task BlankName()
+    {
+        await using var f = new HostContractChecks.Fixture(); await f.Start();
+        var pair = await f.AddPaused("Pair A"); var api = new HostApi(f.Host, f.Commands); var save = new FolderStatesSave(f.Host);
+        foreach (var name in new[] { "\t", "\u0085" })
+        {
+            f.Cloud.User.Create("/Pair A/" + name + "/inner", []);
+            var tree = await api.Call("folder.children", new FolderChildren(pair.Id, SetExclusion.Remote, name, true));
+            Check.Require(tree.IsOk() && tree.Value is FolderChild[] rows && rows is [{ Name: "inner" }], $"A folder with the blank name U+{(int)name[0]:X4} did not open: {tree.Status}");
+            await save.SaveFolders(f.Host.Store!.Pairs.Find(pair.Id)!, [new(name, FolderStateChange.NotSynced)], false, default);
+            Check.Require(f.Host.Store.Pairs.Find(pair.Id)!.Rules.Exclusions.Any(rule => rule.Path == name), $"A folder with the blank name U+{(int)name[0]:X4} was not left out");
+        }
+    }
+    // Dropbox has nothing at a respelled path, which reads like an empty folder: neither the tree nor the Save of a folder in it asks.
+    private static async Task UnusableFolder()
+    {
+        const string unusable = "?:..";
+        Loop.PairLoopChecks.Reader? reader = null;
+        await using var f = new HostContractChecks.Fixture(cloud => reader ??= new(cloud)); await f.Start();
+        var pair = await f.AddPaused("Pair A"); var save = new FolderStatesSave(f.Host);
+        await save.SaveFolders(pair, [new(unusable, FolderStateChange.NotSynced)], false, default);
+        PairDef Current() => f.Host.Store!.Pairs.Find(pair.Id)!;
+        var prior = Current(); string? stopped = null;
+        var tree = await new HostApi(f.Host, f.Commands).Call("folder.children", new FolderChildren(pair.Id, SetExclusion.Remote, unusable));
+        try { await save.SaveFolders(prior, [new(unusable + "/child", FolderStateChange.Synced, null, FolderStateChange.Keep)], false, default); }
+        catch (InvalidDataException e) { stopped = e.Message; }
+        Check.Require(tree == new ApiResult(ApiResult.Invalid) && stopped == ApiResult.Invalid, $"The tree of an unusable folder answered {tree} and the Save ended with {stopped ?? "success"}");
+        Check.Require(prior.Rules.Exclusions is [{ Path: unusable }] && Current().Rules.Exclusions.SequenceEqual(prior.Rules.Exclusions), "A refused Save changed the exclusions");
+        Check.Require((reader?.Calls[nameof(IRemoteReader.ChildrenAsync)] ?? 0) == 0, "Dropbox was asked for a respelled path");
+    }
     private static async Task Thumbnails(Commands commands, string account)
     {
-        var fetched = new List<string>();
+        var fetched = new List<string>(); string? size = null;
         var images = new Dictionary<string,string>();
         using var http = new HttpClient(new Dropbox.DropboxProviderChecks.ReplyWire(async (request, ct) => {
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             var paths = body.RootElement.GetProperty("entries").EnumerateArray().Select(e => e.GetProperty("path").GetString()!).ToArray();
+            size = body.RootElement.GetProperty("entries")[0].GetProperty("size").GetString();
             fetched.AddRange(paths);
             return await Dropbox.DropboxProviderChecks.Json(JsonSerializer.Serialize(new {
                 entries = paths.Select(path => new Dictionary<string,string> { [".tag"] = "success", ["thumbnail"] = images[path] }) }));
         }));
         await using var fixture = new HostContractChecks.Fixture(_ => Dropbox.DropboxProviderChecks.Provider(http)); await fixture.Start();
         var api = new HostApi(fixture.Host, commands);
-        var name = ResourceNames.NewId();
-        using var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        var wait = server.WaitForConnectionAsync(); await client.ConnectAsync(); await wait;
-        var serving = HostServer.DispatchAsync(server, api, default);
-        var input = new ItemThumbnails(account, ["a.png", "skip.txt", "b.png"], FileThumbnail.List);
-        async Task Read(string first, string last, string status, int delivered) {
+        var input = new ItemThumbnails(account, ["a.png", "skip.txt", "b.png"], ThumbnailSize.List);
+        async Task Read(Stream client, string first, string last, string status, int delivered) {
             fetched.Clear(); images["/a.png"] = first; images["/b.png"] = last;
             var rows = new List<Thumbnail>();
             var reply = await ApiExchange.Send(client, "item.thumbnails", input, api.instance, default, json => {
@@ -194,19 +235,48 @@ internal static class FolderChildrenChecks
             Check.Require(reply.Status == status && reply.Value == null && rows.SequenceEqual(expected.Take(delivered)) &&
                 fetched.SequenceEqual(["/a.png", "/b.png"]), "Thumbnail fetch count, frame order, null or terminal status changed");
         }
-        try {
+        await CliAnswerChecks.Served(server => HostServer.DispatchAsync(server, api, default), async client => {
             var half = new string('A', PipeFrame.MaximumPayload / 2);
             var oversized = new string('A', PipeFrame.MaximumPayload);
-            await Read("AQ==", "Ag==", ApiResult.Ok, input.Paths.Length);
-            await Read(half, half, ApiResult.Ok, input.Paths.Length);
-            await Read(oversized, half, ApiResult.Refused, 0);
-            await Read(half, oversized, ApiResult.Refused, input.Paths.Length - 1);
+            await Read(client, "AQ==", "Ag==", ApiResult.Ok, input.Paths.Length);
+            foreach (var (view, asked) in new[] { (ThumbnailSize.List, "w64h64"), (ThumbnailSize.Grid, "w256h256") })
+                Check.Require((await api.Call("item.thumbnails", input with { Size = view }, default, _ => Task.CompletedTask)).IsOk() && size == asked, $"The size {view} was asked for as {size}");
+            await Read(client, half, half, ApiResult.Ok, input.Paths.Length);
+            await Read(client, oversized, half, ApiResult.Refused, 0);
+            await Read(client, half, oversized, ApiResult.Refused, input.Paths.Length - 1);
             fetched.Clear();
             Check.Require((await api.Call("item.thumbnails", input with { Paths = [" "] })).Status == ApiResult.Invalid, "Blank thumbnail path accepted");
             try { await api.Call("item.thumbnails", input, new CancellationToken(true)); throw new InvalidDataException("Cancelled thumbnail request dispatched"); }
             catch (OperationCanceledException) { }
             Check.Require(fetched.Count == 0, "Invalid or cancelled thumbnail request reached the provider");
-        } finally { client.Dispose(); try { await serving; } catch (IOException) { } }
+            return true;
+        }, "the thumbnails were read over the pipe");
+    }
+    // Each row says what Dropbox makes of its file, for every type in the lists; one listing stays one request.
+    private static async Task FileTypes(Commands commands,string account) {
+        using var types=EmbeddedJson.Load(typeof(SyncShark.Dropbox.FileThumbnail).Assembly,ResourceNames.FileThumbnails);
+        static string[] Words(IEnumerable<JsonElement> list) => [..list.Select(e=>e.GetString()!)];
+        var pictures=Words(types.RootElement.GetProperty("extensions").EnumerateArray());
+        var previews=Words(types.RootElement.GetProperty(nameof(SyncShark.Dropbox.FilePreview)).EnumerateObject().SelectMany(kind=>kind.Value.EnumerateArray()));
+        string[] files=[..pictures.Concat(previews).SelectMany(type=>new[]{"lower"+type,"UPPER"+type.ToUpperInvariant()}),"sheet.xlsx","none"];
+        object Entry(string tag,string name) => new Dictionary<string,object> { [".tag"]=tag,["id"]="id:"+name,["path_display"]="/"+name,["rev"]="1",["size"]=1,["client_modified"]="2000-01-01T00:00:00Z" };
+        int calls=0;
+        using var http=new HttpClient(new Dropbox.DropboxProviderChecks.ReplyWire((_,_)=> {
+            calls++;
+            return Dropbox.DropboxProviderChecks.Json(JsonSerializer.Serialize(new { entries=files.Select(name=>Entry("file",name))
+                .Concat([Entry("folder","Folder.pdf"),Entry("folder","Folder.png"),Entry("deleted","Gone.pdf"),Entry("deleted","Gone.png")]),cursor="end",has_more=false }));
+        }));
+        await using var fixture=new HostContractChecks.Fixture(_=>Dropbox.DropboxProviderChecks.Provider(http)); await fixture.Start();
+        var rows=new List<JsonElement>();
+        var reply=await new HostApi(fixture.Host,commands).Call("folder.children",new FolderChildren(null,null,"",Paged:true,Account:account,IncludeDeleted:true),default,
+            page=>{ rows.AddRange(page.EnumerateArray().Select(row=>row.Clone())); return Task.CompletedTask; });
+        Check.Require(reply.IsOk() && rows.Count==files.Length+4 && calls==1 && pictures.Length>0 && previews.Length>0,$"The listing answered {reply.Status} with {rows.Count} rows after {calls} requests");
+        foreach(var row in rows) {
+            var name=row.GetProperty("name").GetString()!;
+            bool Marked(string mark) => row.TryGetProperty(mark,out var value) && value.GetBoolean();
+            bool Listed(string[] list) => files.Contains(name) && list.Contains(Path.GetExtension(name).ToLowerInvariant());
+            Check.Require(Marked("preview")==Listed(previews) && Marked("thumbnail")==Listed(pictures),$"{name} was marked wrongly: {row}");
+        }
     }
     private static async Task StrictAccountListing(Commands commands,string account) {
         bool emptyFirst=false;
