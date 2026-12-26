@@ -1,0 +1,488 @@
+using SyncShark.Core.Act;
+using SyncShark.Core.LocalFeed;
+using SyncShark.Core.Loop;
+using SyncShark.Core.Tests.Loop;
+
+namespace SyncShark.Core.Tests.LocalFeed;
+
+internal static partial class VolumeFeedChecks
+{
+    private sealed class ReplayJournal(JournalPosition head, NtfsUsnPage page, ulong first=0) : IVolumeJournal
+    {
+        internal readonly List<(JournalPosition Start,JournalPosition? End)> Reads=[];
+        internal readonly Queue<NtfsUsnPage> Failures=new(); // Answers the first reads.
+        internal JournalPosition? Grown; // The journal's end after the first failure.
+        internal TaskCompletionSource NextRead=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public (ulong,JournalPosition) Retained(string root) => (first,head);
+        public async Task<NtfsUsnPage> ReadAsync(string root,JournalPosition from,JournalPosition? end,int bytes,CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Reads.Add((from,end));
+            if(Failures.TryDequeue(out var failure)) { head=Grown ?? head; return failure; }
+            // Detaching another pair can interrupt the read before this page is applied.
+            if(Reads.Count==1 || from.NextUsn<page.ConsumedNextUsn) return page;
+            NextRead.TrySetResult();
+            await Task.Delay(Timeout.Infinite,ct);
+            throw new InvalidOperationException();
+        }
+    }
+
+    internal static async Task MatchedActivity(CancellationToken ct)
+    {
+        JournalPosition start=new(7,128), head=start with {NextUsn=256};
+        using var pc=new Convergence.PcUser(); var pair=LocalWalkChecks.Pair(pc.Root);
+        var parent=LocalWalk.Expected(pair.Roots!).FileId;
+        var leaf=Guid.NewGuid().ToString("N");
+        const string mixed="é-e\u0301";
+        var path=pc.At(mixed); File.WriteAllText(path,"original");
+        var id=LocalStat.Read(path)!.FileId;
+        File.AppendAllText(path," edit");
+        foreach(var matches in new[]{false,true})
+        {
+            UsnRecord deletion=new(parent^1,matches ? parent : parent^2,start.NextUsn,0x200,0,leaf);
+            var journal=new ReplayJournal(head,new(NtfsUsnPageStatus.Complete,head.NextUsn,null,
+                matches ? [deletion,new(unchecked((ulong)id),parent,start.NextUsn+1,0x2,0,mixed)] : [deletion]));
+            var store=new Recorder();
+            if(matches) store.Known[id]=[PathNames.Composed(mixed)];
+            await using var feed=new VolumeFeed(pair.LocalRoot,store,store,journal);
+            List<long> tokens=[]; PairActivitySlot slot=null!;
+            PairActivitySlot.Current.Value=slot=new(()=>tokens.Add(slot.LocalReadToken));
+            await feed.AttachAsync(pair,()=>new(pair,DriveType.Fixed),start,()=>{},(_,_)=>throw new InvalidDataException(),ct);
+            await RunUntil(feed,journal.NextRead.Task,ct);
+            Check.Require(feed.CaughtUp(pair.Id,head),"The reader must advance past the page");
+            if(matches) Check.Require(store.Seen[pair.Id].Any(row=>row.Key==mixed && row.Value is {} facts && facts==LocalStat.Read(path)),
+                "A stored composed name hid the edited file's journal spelling");
+            Check.Require(matches ? tokens.Count>=2 && tokens[0]>0 && tokens[^1]==0 : tokens.Count==0,
+                $"Unexpected journal activity (matching: {matches}): [{string.Join(',',tokens)}]");
+        }
+    }
+
+    // Runs the reader until this has come, then stops it.
+    private static async Task RunUntil(VolumeFeed feed,Task reached,CancellationToken ct)
+    {
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct); var running=feed.RunAsync(stop.Token);
+        try { await reached.WaitAsync(ct); }
+        finally { stop.Cancel(); try { await running; } catch(OperationCanceledException) when(stop.IsCancellationRequested) { } }
+    }
+
+    // A rename that Windows reports without the new name, to a name that an ordinary path would shorten, on the pair's own files and in a folder.
+    private static async Task UnnamedRename(CancellationToken ct)
+    {
+        JournalPosition start=new(7,128), head=start with {NextUsn=256};
+        using var pc=new Convergence.PcUser(); var pair=LocalWalkChecks.Pair(pc.Root);
+        var root=LocalWalk.Expected(pair.Roots!).FileId;
+        var folder=Directory.CreateDirectory(pc.At("folder")).FullName; var folderId=LocalStat.Read(folder)!.FileId;
+        foreach(var (parent,parentId) in new[]{("",root),("folder/",unchecked((ulong)folderId))})
+        foreach(var name in new[]{"a.","a "})
+        {
+            var exact=@"\\?\"+Path.Join(pair.LocalRoot,parent.Replace('/','\\'),name); File.WriteAllText(exact,"original");
+            try
+            {
+                var facts=LocalStat.Read(exact)!;
+                var journal=new ReplayJournal(head,new(NtfsUsnPageStatus.Complete,head.NextUsn,null,
+                    [new(unchecked((ulong)facts.FileId),parentId,start.NextUsn,0x2000,0,null)])); // USN_REASON_RENAME_NEW_NAME
+                var store=new Recorder(); store.Known[facts.FileId]=[parent+"a"]; store.Known[folderId]=["folder"];
+                await using var feed=new VolumeFeed(pair.LocalRoot,store,store,journal);
+                await feed.AttachAsync(pair,()=>new(pair,DriveType.Fixed),start,()=>{},(cause,_)=>throw new InvalidDataException(cause),ct);
+                await RunUntil(feed,journal.NextRead.Task,ct);
+                var rows=store.Seen[pair.Id];
+                Check.Require(rows.Count==2 && rows[parent+"a"]==null && rows.GetValueOrDefault(parent+name)==facts,
+                    $"A rename to '{parent}{name}' without its name was read as [{string.Join(", ",rows.Select(r=>$"{r.Key}={r.Value?.FileId}"))}]");
+            }
+            finally { File.Delete(exact); }
+        }
+    }
+
+    // Reads of a few records each, from any position.
+    private sealed class ShortReads(JournalPosition head, UsnRecord[] records, int count) : IVolumeJournal
+    {
+        internal readonly List<ulong> Starts=[];
+        internal readonly TaskCompletionSource Ended=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public (ulong,JournalPosition) Retained(string root) => (0,head);
+        public async Task<NtfsUsnPage> ReadAsync(string root,JournalPosition from,JournalPosition? end,int bytes,CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Starts.Add(from.NextUsn);
+            var left=records.Where(r=>r.Usn>=from.NextUsn).ToArray();
+            // A reader that does not move on would read one position for ever.
+            if(end==null || Starts.Count>records.Length+1) { Ended.TrySetResult(); await Task.Delay(Timeout.Infinite,ct); }
+            return new(NtfsUsnPageStatus.Complete,left.Length>count ? left[count].Usn : head.NextUsn,null,[.. left.Take(count)]);
+        }
+    }
+
+    // The records of another file stand between the halves of a rename. A read ends before the old name whose new name it lacks; one that starts with it moves on.
+    private static async Task RenameHalves(CancellationToken ct)
+    {
+        const ulong first=128;
+        JournalPosition start=new(7,first), head=start with {NextUsn=256};
+        using var pc=new Convergence.PcUser(); var pair=LocalWalkChecks.Pair(pc.Root);
+        var root=LocalWalk.Expected(pair.Roots!).FileId; ulong renamed=root^1, other=root^2;
+        UsnRecord[] records=[new(other,root,first,0x2,0,"other"),new(renamed,root,first+1,0x1000,0,"old"),new(other,root,first+2,0x2,0,"other"),new(renamed,root,first+3,0x2000,0,"new")];
+        foreach(var (count,expected) in new (int,ulong[])[]{(1,[first,first+1,first+2,first+3,256]),(2,[first,first+1,first+3,256]),(3,[first,first+1,256]),(4,[first,256])})
+        {
+            var journal=new ShortReads(head,records,count); var store=new Recorder();
+            await using var feed=new VolumeFeed(pair.LocalRoot,store,store,journal);
+            await feed.AttachAsync(pair,()=>new(pair,DriveType.Fixed),start,()=>{},(cause,_)=>throw new InvalidDataException(cause),ct);
+            await RunUntil(feed,journal.Ended.Task,ct);
+            Check.Require(journal.Starts.SequenceEqual(expected),$"Reads of {count} records started at {string.Join(", ",journal.Starts)}");
+            // The attachment saves the start; each read saves where the next one begins.
+            Check.Require(store.Saves.Select(s=>s.Position!.NextUsn).SequenceEqual(expected),$"Reads of {count} records saved {string.Join(", ",store.Saves.Select(s=>s.Position?.NextUsn))}");
+            Check.Require(new[]{"old","new","other"}.All(store.Seen[pair.Id].ContainsKey),"A name of the page was not looked at");
+        }
+    }
+
+    private static async Task SavedPositions(CancellationToken ct)
+    {
+        using var pc=new Convergence.PcUser(); var (pair,cloud)=await RepairChecks.Bound(pc);
+        await using var db=await Db.OpenAsync(pc.At("fixture.db"),ct);
+        await db.Pairs.AddAsync(pair,ct);
+        JournalPosition head=new(7,256), ahead=head with {NextUsn=head.NextUsn+1};
+        await db.Observed.ApplyLocalAsync(pair.Id,[],ahead,ct);
+        await db.Observed.ApplyRemoteAsync(pair.Id,[],cloud.Snapshot(pair.RemoteRoot).Cursor,ct);
+        var repair=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var log=new RepairChecks.Log(line=>{ if(line.Split(LogLine.FieldSeparator) is [_,nameof(PairLoop.RequestRepair),_,var cause,..]) repair.TrySetResult(cause); });
+        var journal=new ReplayJournal(head,new(NtfsUsnPageStatus.Complete,head.NextUsn,null,[]),first:128);
+        await using var volume=new VolumeFeed(pair.LocalRoot,db.Observed,log,journal);
+        var loop=new PairLoop(pair,db,volume,Convergence.PcUser.Device(),_ => new((cloud, cloud)),SettingsParser.Load(),log,TimeProvider.System);
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var run=loop.RunAsync(stop.Token);
+        try
+        {
+            while(!loop.Status.ObservationAttached && !run.IsCompleted) { ct.ThrowIfCancellationRequested(); await Task.Yield(); }
+            var errors=new Dictionary<string,string>();
+            foreach(var (id,start) in new[]{("expired",new JournalPosition(7,127)),("changed",ahead with {JournalId=8}),("valid",new JournalPosition(7,128))})
+            {
+                var peer=pair with {Id=id,Name=id}; await db.Pairs.AddAsync(peer,ct);
+                await volume.AttachAsync(peer,()=>new(peer,DriveType.Fixed),start,()=>{},(cause,_)=>errors.Add(id,cause),ct);
+            }
+            _=volume.RunAsync(stop.Token);
+            await Task.WhenAny(run,repair.Task).WaitAsync(ct);
+            Check.Require(!repair.Task.IsCompleted,"A restored drive started Repair");
+            await run;
+            Check.Require(db.Pairs.Find(pair.Id)?.LastError==nameof(TextKey.FailDriveRestored) && await db.Observed.LocalCursorAsync(pair.Id,ct)==ahead,
+                "The restored pair must stop with its notice and original position");
+            await journal.NextRead.Task.WaitAsync(ct);
+            Check.Require(volume.CaughtUp("valid",head) && errors.Count==2 && errors["expired"]==nameof(NtfsUsnPageStatus.HistoryLost) &&
+                errors["changed"]==nameof(NtfsUsnPageStatus.JournalChanged),"Only genuine history loss should request Repair; the valid reader must advance");
+            var expired=db.Pairs.Find("expired")!;
+            await db.Observed.ApplyRemoteAsync(expired.Id,[],cloud.Snapshot(expired.RemoteRoot).Cursor,ct);
+            run=new PairLoop(expired,db,volume,Convergence.PcUser.Device(),_ => new((cloud, cloud)),SettingsParser.Load(),log,TimeProvider.System).RunAsync(stop.Token);
+            Check.Require(await repair.Task.WaitAsync(ct)==Text.Get(TextKey.RepairCauseDetail,(TextArg.Reason,errors["expired"]),(TextArg.Value,"")),
+                "A saved position below the journal window must start Repair for lost history");
+        }
+        finally { stop.Cancel(); try { await run; } catch(OperationCanceledException) when(stop.IsCancellationRequested) { } }
+    }
+
+    private static async Task WaitForAttachment(PairLoop loop, Task run, CancellationToken ct)
+    {
+        while (!loop.Status.ObservationAttached)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (run.IsCompleted) await run;
+            await Task.Yield();
+        }
+    }
+
+    private static async Task BindingRetry(CancellationToken ct, bool foreign)
+    {
+        var clock=new FakeTimeProvider(); using var pc=new Convergence.PcUser(clock);
+        var (pair,cloud)=await RepairChecks.Bound(pc); var root=pair.LocalRoot;
+        await using var db=await Db.OpenAsync(pc.At("fixture.db"),ct,clock); await db.Pairs.AddAsync(pair,ct);
+        JournalPosition start=new(7,128), head=start with {NextUsn=256};
+        var parent=LocalWalk.Expected(pair.Roots!).FileId;
+        var journal=new ReplayJournal(head,new(NtfsUsnPageStatus.Complete,head.NextUsn,null,[new(parent^1,parent,start.NextUsn,0x200,0,"item")]));
+        await db.Observed.ApplyLocalAsync(pair.Id,[],start,ct);
+        await db.Observed.ApplyRemoteAsync(pair.Id,[],cloud.Snapshot(pair.RemoteRoot).Cursor,ct);
+        var reader=new PairLoopChecks.Reader(cloud);
+        int repairs=0;
+        var lines=new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var log=new RepairChecks.Log(line=>{ lines.Enqueue(line); if(line.Split(LogLine.FieldSeparator)[1]==nameof(PairLoop.RequestRepair)) Interlocked.Increment(ref repairs); });
+        await using var volume=new VolumeFeed(root,db.Observed,log,journal);
+        int starts=0;
+        var loop=new PairLoop(pair,db,volume,Convergence.PcUser.Device(),_ => new((reader, cloud)),SettingsParser.Load(),log,clock,
+            ()=>(true,++starts==1 || !foreign),(_,_)=>Task.CompletedTask);
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var run=loop.RunAsync(stop.Token);
+        try
+        {
+            await WaitForAttachment(loop, run, ct);
+            // A missing path fails the query, but only the original, unregistered root reaches it during replay.
+            var moved=pc.At("moved"); Directory.Move(root,moved);
+            var status=CloudFiles.ReadRootInfo(root,out _,out _);
+            try { CloudFiles.Binding(root,pair.Id); throw new InvalidOperationException("Expected a failed ownership query"); }
+            catch(Exception e) when(status<0 && e.HResult==status) { }
+            Directory.Move(moved,root);
+            status=CloudFiles.ReadRootInfo(root,out _,out _);
+            var pump=volume.RunAsync(stop.Token); var until=RepairChecks.Until(pump,run,ct);
+            await until(()=>loop.Status.Phase==PairPhase.Repairing || loop.Activity?.Kind==PairActivityKind.WaitForRetry || starts>1);
+            Check.Require(repairs==0 && reader.Calls[nameof(reader.ListAsync)]==0 && starts==1 && await db.Observed.LocalCursorAsync(pair.Id,ct)==start &&
+                lines.Any(l=>l.Contains(Text.Get(TextKey.RepairCauseDetail,(TextArg.Reason,nameof(CloudFiles.Binding)),(TextArg.Value,status.ToString(System.Globalization.CultureInfo.InvariantCulture))),StringComparison.Ordinal)),
+                "Failed ownership query did not hold the page on session backoff, or the log does not name it");
+            Check.Require(loop.Activity?.WaitReason==Text.Get(TextKey.ReadLocalFailed,(TextArg.Path,root),(TextArg.Message,"")).TrimEnd(),$"Home shows \"{loop.Activity?.WaitReason}\"");
+            File.WriteAllText(Path.Combine(root,"item"),"returned");
+            await until(clock.AdvanceToNextTimer);
+            if(foreign) await run.WaitAsync(ct); else await journal.NextRead.Task.WaitAsync(ct);
+            Check.Require(repairs==0 && reader.Calls[nameof(reader.ListAsync)]==0 && starts==2 && (foreign
+                ? db.Pairs.Find(pair.Id)?.LastError==nameof(TextKey.OnlineOnlyForeignRoot) && journal.Reads.Count==1
+                : journal.Reads is [var first,var second,..] && first.Start==start && second.Start==start && volume.CaughtUp(pair.Id,head)) &&
+                await db.Observed.LocalCursorAsync(pair.Id,ct)==(foreign ? start : head),"Expected replay or the foreign-owner stop, without Repair");
+        }
+        finally { stop.Cancel(); try { await run; } catch(OperationCanceledException) when(stop.IsCancellationRequested) { } }
+    }
+
+    private static async Task RootPages(CancellationToken ct, bool replaced)
+    {
+        using var pc = new Convergence.PcUser();
+        var pair = LocalWalkChecks.Pair(Directory.CreateDirectory(pc.At("pair")).FullName);
+        var peer = LocalWalkChecks.Pair(Directory.CreateDirectory(pc.At("peer")).FullName) with { Id = "peer" };
+        var root = LocalWalk.Expected(pair.Roots!).FileId;
+        var other = LocalWalk.Expected(peer.Roots!).FileId;
+        JournalPosition start = new(7, 128), head = start with { NextUsn = 256 };
+        UsnRecord self = new(root, 0, start.NextUsn, 0x1000, FileAttributes.Directory, null);
+        var original = pc.At("pair/file"); File.WriteAllText(original, "fixture");
+        UsnRecord file = new(unchecked((ulong)LocalStat.Read(original)!.FileId), root, start.NextUsn, 0x200, 0, "file");
+        File.Delete(original);
+        var removed = Directory.CreateDirectory(pc.At("pair/folder"));
+        File.WriteAllText(Path.Combine(removed.FullName, "child"), "fixture");
+        UsnRecord folder = new(DriveIdentity.Read(removed.FullName).Identity.FileId, root, start.NextUsn, 0x200, FileAttributes.Directory, "folder");
+        removed.Delete(true);
+        var substitute = Directory.CreateDirectory(pc.At("substitute")).FullName;
+        foreach (var path in new[] { pair.LocalRoot, substitute })
+        {
+            var arrived = Directory.CreateDirectory(Path.Combine(path, "arrived"));
+            File.WriteAllText(Path.Combine(arrived.FullName, "child"), "fixture");
+        }
+
+        var arrival = folder with { FileId = DriveIdentity.Read(pc.At("pair/arrived")).Identity.FileId, Reason = 0x2000, Name = "arrived" };
+        async Task<Dictionary<string,LocalFacts?>> Replay(UsnRecord[] records, bool stopsPair = true, bool returned = false, bool removeRoot = false)
+        {
+            // A peer starts earlier, so a stale self record can appear on the shared page.
+            var peerChange = file with { ParentId = other, Name = "deleted" };
+            var journal = new ReplayJournal(head, new(NtfsUsnPageStatus.Complete, head.NextUsn, null,
+                records.Length == 0 ? [] : [.. records, peerChange]));
+            var store = new Recorder();
+            var stalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var feed = new VolumeFeed(pair.LocalRoot, store, new RepairChecks.Log(_ => stalled.TrySetResult()), journal);
+            List<(string Id, string Cause, int? Native)> stops = [];
+            int changes = 0;
+            foreach (var member in new[] { pair, peer })
+                await feed.AttachAsync(member, () => new(member, DriveType.Fixed), member == pair ? start : start with { NextUsn = start.NextUsn - 1 },
+                    () => { if (member == pair) changes++; }, (cause, native) => stops.Add((member.Id, cause, native)), ct,
+                    owned: member == pair && replaced && !returned);
+            var reached = feed.ReachedAsync(pair.Id, head);
+            if (removeRoot) Directory.Delete(pair.LocalRoot, true);
+            else Directory.Move(pair.LocalRoot, pc.At("away"));
+            if (returned) Directory.Move(pc.At("away"), pair.LocalRoot);
+            else if (replaced) Directory.Move(substitute, pair.LocalRoot);
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var pump = feed.RunAsync(stop.Token);
+            try
+            {
+                await Task.WhenAny(stalled.Task, journal.NextRead.Task, pump).WaitAsync(ct);
+                Check.Require(reached.IsCompletedSuccessfully, "Page waiter was not released before pump shutdown");
+            }
+            finally
+            {
+                stop.Cancel(); try { await pump; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+                if (!returned && !removeRoot)
+                {
+                    if (replaced) Directory.Move(pair.LocalRoot, substitute);
+                    Directory.Move(pc.At("away"), pair.LocalRoot);
+                }
+            }
+            var rows = store.Seen[pair.Id];
+            var expected = replaced ? nameof(TextKey.FailRootChanged) : nameof(TextKey.LocalRootMissing);
+            Check.Require(!stalled.Task.IsCompleted && feed.CaughtUp(peer.Id, head) &&
+                (records.Length == 0 || store.Seen[peer.Id].ContainsKey("deleted")), "A root check stalled its peer or waiter");
+            Check.Require(stopsPair ? stops.SequenceEqual([(pair.Id, expected, (int?)null)]) && !feed.CaughtUp(pair.Id, head) && rows.Count == 0
+                : stops.Count == 0 && feed.CaughtUp(pair.Id, head), $"Unexpected root outcome: {string.Join(",", records.Select(r => r.Name))}");
+            var saves = store.Saves.Where(s => s.Pair == pair.Id);
+            Check.Require(rows.Count == 0 ? saves.Single().Position == start && changes == 0 : saves.Last().Position == head && changes > 0,
+                "The page published a partial change or missed its cursor");
+            if (stopsPair && records.Contains(self))
+                Check.Require(!store.Lookups.Keys.Any(k => k.Pair == pair.Id), "Root record checked after child placement");
+            return rows;
+        }
+
+        await Replay([file with { Name = null }]); // Existing identity lookup of an unnamed child.
+        await Replay([self]);
+        await Replay([self with { Name = "pair" }]);
+        await Replay([file, self, self with { Name = "pair" }, folder]);
+        await Replay([file]);
+        await Replay([folder]);
+        await Replay([file, folder, arrival]);
+        await Replay([], stopsPair: false);
+        Check.Require((await Replay([self with { Usn = start.NextUsn - 1 }, self with { Reason = 0 }], stopsPair: false)).Count == 0, "An ineligible record was published");
+        // Where a named child is now is asked by its number, below the pair's own root.
+        Check.Require((await Replay([file with { Name = Path.GetFileName(StageNames.For(pair)) }], stopsPair: false, returned: true)).Count == 0, "A filtered record was published");
+        Check.Require((await Replay([self], stopsPair: false, returned: true)).Count == 0, "Root became its own child");
+        var absent = await Replay([file, folder], stopsPair: false, returned: true);
+        Check.Require(absent["file"] == null && absent["folder"] == null, "An intact root blocked ordinary deletions");
+        var deleted = await Replay([self, file, folder, arrival], stopsPair: false, returned: true);
+        Check.Require(deleted["file"] == null && deleted["folder"] == null && deleted["arrived/child"] is { Size: > 0 },
+            "A returned root must allow genuine deletions and arrivals");
+        if (!replaced)
+        {
+            await Replay([file, folder], removeRoot: true); // Child deletions can precede the root record by pages.
+            return;
+        }
+        var present = pc.At("pair/file");
+        File.WriteAllText(present, "recreated");
+        Check.Require((await Replay([file], stopsPair: false, returned: true))["file"] == LocalStat.Read(present), "A delete bit is not an absence");
+        var acl = TestDoubles.AclFixture.Deny(present, TestDoubles.AclFixture.MetadataAccess);
+        try { Check.Require((await Replay([file], stopsPair: false, returned: true))["file"] is { Size: < 0 }, "Unread is not absent"); }
+        finally { TestDoubles.AclFixture.Restore(present, acl); }
+    }
+
+    // Renaming an ancestor need not produce a record for the root itself.
+    private static async Task MovedParent(CancellationToken ct)
+    {
+        var clock = new FakeTimeProvider(); using var pc = new Convergence.PcUser(clock);
+        var cloud = new FakeDropbox(clock);
+        var pair = await RepairChecks.Bound(Directory.CreateDirectory(pc.At("parent/pair")).FullName, cloud);
+        var path = Path.Combine(pair.LocalRoot, "item"); File.WriteAllBytes(path, [1]);
+        var local = LocalStat.Read(path)!;
+        var remote = cloud.User.Create(pair.RemoteRoot + "/item", [1]);
+        var key = PathNames.Key("item");
+        JournalPosition start = new(7, 128), head = start with { NextUsn = 256 };
+        await using var db = await Db.OpenAsync(pc.At("fixture.db"), ct, clock);
+        await db.Pairs.AddAsync(pair, ct);
+        await db.Observed.ApplyLocalAsync(pair.Id, [new("item", local)], start, ct);
+        await db.Observed.ApplyRemoteAsync(pair.Id, [new("item", remote)], cloud.Snapshot(pair.RemoteRoot).Cursor, ct);
+        await db.Base.RecordAsync(pair.Id, [new(db.Pairs.Find(pair.Id, key)!, RecordKind.Synced, local, remote, null, null, 0)], ct);
+        var baseline = db.Pairs.Find(pair.Id, key);
+        var journal = new ReplayJournal(head, new(NtfsUsnPageStatus.Complete, head.NextUsn, null,
+            [new(unchecked((ulong)local.FileId), LocalWalk.Expected(pair.Roots!).FileId, start.NextUsn, 1, 0, "item")]));
+        var reader = new PairLoopChecks.Reader(cloud);
+        int repairs = 0;
+        var log = new RepairChecks.Log(line => {
+            if (line.Split(LogLine.FieldSeparator)[1] is nameof(PairLoop.RequestRepair) or nameof(TextKey.StageRepair))
+                Interlocked.Increment(ref repairs);
+        });
+        await using var volume = new VolumeFeed(pair.LocalRoot, db.Observed, log, journal);
+        var loop = new PairLoop(pair, db, volume, Convergence.PcUser.Device(), _ => new((reader, cloud)), SettingsParser.Load(), log, clock);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var run = loop.RunAsync(stop.Token);
+        try
+        {
+            await WaitForAttachment(loop, run, ct);
+            Directory.Move(pc.At("parent"), pc.At("away"));
+            File.WriteAllBytes(pc.At("away/pair/item"), [2, 3]);
+            var until = RepairChecks.Until(volume.RunAsync(stop.Token), run, ct);
+            await until(() => loop.Activity?.Kind == PairActivityKind.WaitForRetry || journal.NextRead.Task.IsCompleted);
+            Check.Require(db.Pairs.Find(pair.Id)?.LastError == nameof(TextKey.LocalRootMissing), "A content event became a false deletion");
+            var firstWait = loop.Activity?.RetryAtUtc;
+            await until(clock.AdvanceToNextTimer);
+            await until(() => loop.Activity?.RetryAtUtc is {} next && next != firstWait);
+            Check.Require(!loop.Status.ObservationAttached && db.Pairs.Find(pair.Id, key) == baseline &&
+                cloud.Snapshot(pair.RemoteRoot).Entries.Single().Facts == remote && await db.Observed.LocalCursorAsync(pair.Id, ct) == start,
+                "A failed admission changed the saved agreement, cloud file or cursor");
+            Directory.Move(pc.At("away"), pc.At("parent"));
+            await until(clock.AdvanceToNextTimer);
+            await journal.NextRead.Task.WaitAsync(ct);
+            await until(() => db.Pairs.Find(pair.Id, key)?.Base?.LocalSize == 2);
+            using var hash = cloud.NewHash(); hash.Append([2, 3]);
+            Check.Require(cloud.Snapshot(pair.RemoteRoot).Entries.Single().Facts?.Hash == hash.Finish() &&
+                db.Pairs.Find(pair.Id)?.LastError == null && journal.Reads is [var first, var replay, ..] &&
+                first.Start == start && replay.Start == start && volume.CaughtUp(pair.Id, head), "The original root did not replay the edited file");
+            cloud.User.Create(pair.RemoteRoot + "/next", [4]);
+            await until(() => db.Pairs.Find(pair.Id, PathNames.Key("next"))?.Base != null);
+            Check.Require(File.ReadAllBytes(Path.Combine(pair.LocalRoot, "next")).SequenceEqual(new byte[] { 4 }) &&
+                repairs == 0 && reader.Calls[nameof(reader.ListAsync)] == 0 && db.Pairs.RepairOwed(pair.Id) == null,
+                "Resuming observation must keep syncing without Repair or a new listing");
+        }
+        finally { stop.Cancel(); try { await run; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } }
+    }
+
+    // The host keeps one feed for a volume while its pairs' sessions start and end.
+    private static async Task FaultInEachSession(PairDef pair,JournalPosition start,JournalPosition head,CancellationToken ct)
+    {
+        var journal=new ReplayJournal(head,new(NtfsUsnPageStatus.Complete,head.NextUsn,null,[]));
+        var store=new Recorder(); await using var feed=new VolumeFeed(pair.LocalRoot,store,store,journal);
+        var repair=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var running=feed.RunAsync(stop.Token);
+        try
+        {
+            for(var session=0;session<2;session++)
+            {
+                feed.Detach(pair.Id);
+                journal.NextRead=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                journal.Failures.Enqueue(new(NtfsUsnPageStatus.Unavailable,start.NextUsn,null));
+                // A page without this pair's changes leaves its saved position where it was.
+                var saved=store.Saves.LastOrDefault().Position ?? start;
+                await feed.AttachAsync(pair,()=>new(pair,DriveType.Fixed),saved,()=>{},(_,_)=>repair.TrySetResult(),ct);
+                await Task.WhenAny(journal.NextRead.Task,repair.Task,running).WaitAsync(ct);
+                Check.Require(!repair.Task.IsCompleted && feed.CaughtUp(pair.Id,head),$"A first failure started Repair or stopped the reader (session {session})");
+            }
+        }
+        finally { stop.Cancel(); try { await running; } catch(OperationCanceledException) when(stop.IsCancellationRequested) { } }
+        (JournalPosition,JournalPosition?) interval=(start,head), wait=(head,null);
+        Check.Require(journal.Reads.SequenceEqual([interval,interval,wait,interval,interval,wait]),$"Each session must fail once and read again: {string.Join(',',journal.Reads)}");
+    }
+
+    // Attaches the pair and a second one that is up to date, and runs the feed until the journal waits, both asked for Repair or the reader ended.
+    private static async Task<List<string>> RepairedPairs(VolumeFeed feed,ReplayJournal journal,PairDef pair,JournalPosition start,JournalPosition head,Action changed,CancellationToken ct)
+    {
+        List<string> repaired=[];
+        var bothRepaired=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        foreach(var (member,cursor) in new[]{(pair,start),(pair with {Id="current"},head)})
+            await feed.AttachAsync(member,()=>new(member,DriveType.Fixed),cursor,changed,(_,_)=>{
+                repaired.Add(member.Id); if(repaired.Count==2) bothRepaired.TrySetResult();
+            },ct);
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var running=feed.RunAsync(stop.Token);
+        try { await Task.WhenAny(journal.NextRead.Task,bothRepaired.Task,running).WaitAsync(ct); }
+        finally { stop.Cancel(); try { await running; } catch(OperationCanceledException) when(stop.IsCancellationRequested) { } }
+        return repaired;
+    }
+
+    private static async Task FaultWhileJournalGrows(PairDef pair,JournalPosition start,JournalPosition head,CancellationToken ct)
+    {
+        var grown=head with {NextUsn=head.NextUsn+128};
+        var journal=new ReplayJournal(head,new(NtfsUsnPageStatus.Complete,grown.NextUsn,null,[])) { Grown=grown };
+        for(var i=0;i<2;i++) journal.Failures.Enqueue(new(NtfsUsnPageStatus.Unavailable,start.NextUsn,null));
+        var store=new Recorder(); await using var feed=new VolumeFeed(pair.LocalRoot,store,store,journal);
+        var repaired=await RepairedPairs(feed,journal,pair,start,head,()=>{},ct);
+        Check.Require(repaired.SequenceEqual([pair.Id]) && feed.CaughtUp("current",grown),
+            $"A pair that was up to date at the first failure must read its own changes, not Repair: {string.Join(',',repaired)}");
+        Check.Require(journal.Reads.SequenceEqual([(start,head),(start,grown),(head,grown),(grown,null)]),$"Unexpected reads: {string.Join(',',journal.Reads)}");
+    }
+
+    internal static async Task ReplayOutcomes(CancellationToken ct)
+    {
+        await RootPages(ct, false);
+        await RootPages(ct, true);
+        await MovedParent(ct);
+        await SavedPositions(ct);
+        await BindingRetry(ct,false);
+        await BindingRetry(ct,true);
+        JournalPosition start=new(7,128), head=start with {NextUsn=256};
+        using var pc=new Convergence.PcUser(); var pair=LocalWalkChecks.Pair(pc.Root) with { Id="behind" };
+        await FaultInEachSession(pair,start,head,ct);
+        await FaultWhileJournalGrows(pair,start,head,ct);
+        var parent=LocalWalk.Expected(pair.Roots!).FileId;
+        foreach(var (status,tailWait,failures) in new[] {
+            (NtfsUsnPageStatus.Unavailable,false,1), (NtfsUsnPageStatus.Unavailable,false,2), (NtfsUsnPageStatus.NoProgress,false,2),
+            (NtfsUsnPageStatus.Unavailable,true,1), (NtfsUsnPageStatus.HistoryLost,false,1), (NtfsUsnPageStatus.Complete,false,0) })
+        {
+            var lost=status==NtfsUsnPageStatus.HistoryLost;
+            var twice=failures==2;
+            var success=!tailWait && !lost && !twice;
+            var leaf=Guid.NewGuid().ToString("N");
+            var journal=new ReplayJournal(head,new(NtfsUsnPageStatus.Complete,head.NextUsn,null,
+                [new(parent^1,parent,start.NextUsn,0x200,0,leaf)]));
+            for(var i=0;i<failures;i++) journal.Failures.Enqueue(new(status,start.NextUsn,null));
+            var store=new Recorder(); await using var feed=new VolumeFeed(pair.LocalRoot,store,store,journal);
+            int changes=0;
+            var repaired=await RepairedPairs(feed,journal,pair,tailWait ? head : start,head,()=>changes++,ct);
+            string[] expected=lost ? [pair.Id,"current"] : twice ? [pair.Id] : [];
+            Check.Require(repaired.Order().SequenceEqual(expected.Order()),$"Unexpected Repair targets for {status}: {string.Join(',',repaired)}");
+            (JournalPosition,JournalPosition?) interval=(start,head), wait=(head,null);
+            (JournalPosition,JournalPosition?)[] reads=lost ? [interval] : tailWait ? [wait,wait] : failures==0 ? [interval,wait] : [interval,interval,wait];
+            Check.Require(journal.Reads.SequenceEqual(reads),$"A failed interval must be read once more before Repair ({status}, {failures}): {string.Join(',',journal.Reads)}");
+            Check.Require(changes==(success ? 1 : 0) && store.Saves.Count==(success ? 3 : 2) &&
+                (!success || store.Saves.Last()==(pair.Id,head) && store.Seen[pair.Id].TryGetValue(leaf,out var facts) && facts==null),"Only successful replay may publish the deletion and cursor");
+        }
+    }
+}

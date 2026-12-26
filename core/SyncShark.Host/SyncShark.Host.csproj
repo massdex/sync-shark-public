@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>SyncShark.Core.Host</PackageId>
+    <TargetFrameworks>net10.0-windows;net10.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RuntimeIdentifiers Condition="'$(TargetFramework)' == 'net10.0-windows'">win-x64;win-arm64</RuntimeIdentifiers>
+    <AssemblyName>Sync Shark</AssemblyName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <ApplicationIcon>../../apps/SyncShark.Desktop/Assets/SyncShark.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <OutputType>WinExe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SyncShark.Core/SyncShark.Core.csproj" />
+    <ProjectReference Include="../SyncShark.Dropbox/SyncShark.Dropbox.csproj" />
+    <Using Include="SyncShark.Core.Contracts" />
+    <!-- The shared convergence driver reads real pair roots. -->
+    <InternalsVisibleTo Include="SyncShark.Cases.Tests" />
+    <!-- Every client renders its wording from this one table. -->
+    <EmbeddedResource Include="Presentation/client-strings.json" LogicalName="SyncShark.ClientStrings.json" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <None Include="$(ApplicationIcon)" Link="Assets/SyncShark.ico" />
+    <EmbeddedResource Include="Presentation/client-strings-windows.json" LogicalName="SyncShark.ClientStringsWindows.json" />
+    <EmbeddedResource Include="../../ExplorerMenu/contract.json" LogicalName="ExplorerMenu.contract.json" />
+    <EmbeddedResource Include="../../tools/SyncShark.SignerIdentity.json" LogicalName="SyncShark.SignerIdentity.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../SyncShark.Cli/Shared/**/*.cs" LinkBase="Shared" />
+    <Compile Remove="../SyncShark.Cli/Shared/HostLaunch.cs" />
+    <Compile Remove="../SyncShark.Cli/Shared/Update/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <Compile Remove="HostPipeAdmission.cs;HostServer.cs;Program.cs;ExplorerIntegration.cs;../SyncShark.Cli/Shared/PeerIdentity.cs;../SyncShark.Cli/Shared/PipeName.cs" />
+  </ItemGroup>
+</Project>
