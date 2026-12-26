@@ -1,0 +1,17 @@
+<Window x:Class="Massdex.SyncShark.Desktop.Views.Dialogs.ConfirmWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:g="clr-namespace:Massdex.SyncShark.Desktop.Presentation" xmlns:h="clr-namespace:Massdex.SyncShark.Desktop.Views.Shared" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{Binding Title}" Width="{StaticResource ConfirmWidth}" SizeToContent="Height" MaxHeight="{Binding Height,Source={x:Static SystemParameters.WorkArea}}"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="{DynamicResource Canvas}"
+        Foreground="{DynamicResource Ink}"
+        FontFamily="Segoe UI" FontSize="{StaticResource WindowFontSize}">
+  <Border Style="{StaticResource Card}" Margin="0">
+    <Grid Margin="{StaticResource ConfirmMargin}"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <TextBlock Text="{Binding Title}" FontSize="{StaticResource DialogTitleFontSize}" FontWeight="SemiBold" TextWrapping="Wrap" />
+      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"><TextBlock Text="{Binding Message}" TextWrapping="Wrap" Margin="{StaticResource ConfirmMessageMargin}" LineHeight="{StaticResource ConfirmLineHeight}" /></ScrollViewer>
+      <ContentControl Grid.Row="2" Content="{Binding Choices}" ContentTemplate="{StaticResource FirstSyncChoices}"><ContentControl.Resources><Style TargetType="g:SettingRow" BasedOn="{StaticResource StackedSettingRow}"/></ContentControl.Resources><ContentControl.Style><Style TargetType="ContentControl"><Style.Triggers><DataTrigger Binding="{Binding Choices}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></ContentControl.Style></ContentControl>
+      <h:ConfirmFooter Grid.Row="3" x:Name="Footer" Margin="{StaticResource ConfirmFooterMargin}" CancelText="{Binding CancelText}" AlternateText="{Binding AlternateText}" ConfirmText="{Binding ConfirmText}"/>
+    </Grid>
+  </Border>
+</Window>
